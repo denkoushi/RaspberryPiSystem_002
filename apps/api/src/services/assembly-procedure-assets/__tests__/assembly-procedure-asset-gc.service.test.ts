@@ -23,6 +23,12 @@ class FakeGcRepository implements AssemblyProcedureAssetGcRepository {
 
   constructor(private readonly assets: FakeAsset[]) {}
 
+  async deleteFileIfUnreferenced(storageKey: string, storage: { delete(ref: { storageKey: string }): Promise<void> }) {
+    if (this.assets.some((item) => item.storageKey === storageKey)) return false;
+    await storage.delete({ storageKey });
+    return true;
+  }
+
   async claimAndDeleteUnreferencedAssets(input: {
     cutoff: Date;
     limit: number;
@@ -149,5 +155,20 @@ describe('AssemblyProcedureAssetGcService', () => {
       ]
     });
     expect(warning).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the file while another row still points at the same storageKey', async () => {
+    const shared = 'assembly-procedure-assets/shared.jpg';
+    const repository = new FakeGcRepository([
+      asset('gone', { storageKey: shared }),
+      asset('kept', { storageKey: shared, overlayReferenceCount: 1 })
+    ]);
+    const storage = { delete: vi.fn(async () => undefined) };
+    const service = new AssemblyProcedureAssetGcService({ repository, storage });
+
+    const result = await service.collect({ now, minAgeMs: 0 });
+
+    expect(result).toMatchObject({ claimed: 1, physicallyDeleted: 0, physicalDeleteFailures: [] });
+    expect(storage.delete).not.toHaveBeenCalled();
   });
 });

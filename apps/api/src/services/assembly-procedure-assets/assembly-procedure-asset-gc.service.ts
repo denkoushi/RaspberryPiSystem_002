@@ -2,10 +2,8 @@ import { Prisma } from '@prisma/client';
 
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
-import type {
-  AssemblyProcedureAssetLocation,
-  AssemblyProcedureAssetStoragePort,
-} from './assembly-procedure-asset-storage.port.js';
+import type { AssemblyProcedureAssetStoragePort } from './assembly-procedure-asset-storage.port.js';
+import { deleteAssemblyProcedureAssetFileIfUnreferenced } from './assembly-procedure-asset-file-lock.js';
 import { getAssemblyProcedureAssetStorage } from './local-assembly-procedure-asset-storage.adapter.js';
 
 /**
@@ -47,11 +45,23 @@ export interface AssemblyProcedureAssetGcRepository {
     limit: number;
     candidateAssetIds?: readonly string[];
   }): Promise<AssemblyProcedureAssetGcCandidate[]>;
+  /** 行の削除が commit された後に呼ぶ。同じ storageKey の行が残っていれば消さず false。 */
+  deleteFileIfUnreferenced(
+    storageKey: string,
+    storage: Pick<AssemblyProcedureAssetStoragePort, 'delete'>,
+  ): Promise<boolean>;
 }
 
 export class PrismaAssemblyProcedureAssetGcRepository
   implements AssemblyProcedureAssetGcRepository
 {
+  deleteFileIfUnreferenced(
+    storageKey: string,
+    storage: Pick<AssemblyProcedureAssetStoragePort, 'delete'>,
+  ): Promise<boolean> {
+    return deleteAssemblyProcedureAssetFileIfUnreferenced(storageKey, storage);
+  }
+
   async claimAndDeleteUnreferencedAssets(input: {
     cutoff: Date;
     limit: number;
@@ -158,10 +168,10 @@ export class AssemblyProcedureAssetGcService {
     const physicalDeleteFailures: AssemblyProcedureAssetGcResult['physicalDeleteFailures'] = [];
     let physicallyDeleted = 0;
     for (const candidate of candidates) {
-      const reference: AssemblyProcedureAssetLocation = { storageKey: candidate.storageKey };
       try {
-        await this.storage.delete(reference);
-        physicallyDeleted += 1;
+        if (await this.repository.deleteFileIfUnreferenced(candidate.storageKey, this.storage)) {
+          physicallyDeleted += 1;
+        }
       } catch (error) {
         // DB metadata has already been deleted. Retaining the bytes is safe
         // for document correctness and leaves an auditable orphan for a

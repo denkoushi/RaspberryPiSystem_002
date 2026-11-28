@@ -9,7 +9,7 @@ import { prisma } from '../../lib/prisma.js';
 import { AssemblyProcedureImageStorage } from '../../lib/assembly-procedure-image-storage.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import type { DurableFileStorePort } from '../file-storage/durable-file-store.port.js';
-import { getAssemblyProcedureAssetStorage } from '../assembly-procedure-assets/index.js';
+import { deleteAssemblyProcedureAssetFileIfUnreferenced, getAssemblyProcedureAssetStorage } from '../assembly-procedure-assets/index.js';
 import { AssemblyProcedureDocumentAssetsService, type AssemblyProcedureOverlayAssetDto } from './assembly-procedure-document-assets.service.js';
 import { AssemblyTemplateAccessService } from './assembly-template-access.service.js';
 import { normalizeElement } from './assembly-procedure-overlay.persistence.js';
@@ -91,7 +91,7 @@ export class ProcedureMaterialPlacementService {
       // A failed transaction never returned the new asset to the editor.
       if (asset) {
         await prisma.assemblyProcedureAsset.deleteMany({ where: { id: asset.assetId } });
-        await getAssemblyProcedureAssetStorage().delete({ storageKey: asset.storageKey });
+        await deleteAssemblyProcedureAssetFileIfUnreferenced(asset.storageKey, getAssemblyProcedureAssetStorage());
       }
       throw error;
     }

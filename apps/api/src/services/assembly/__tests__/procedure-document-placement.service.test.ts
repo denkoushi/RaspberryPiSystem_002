@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => {
     assemblyProcedureDocumentRevision: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     assemblyProcedureDocumentPage: { aggregate: vi.fn(), create: vi.fn(), findUnique: vi.fn() },
     assemblyProcedureOverlayElement: { aggregate: vi.fn(), createMany: vi.fn() },
-    assemblyProcedureAsset: { create: vi.fn(), deleteMany: vi.fn() },
+    assemblyProcedureAsset: { create: vi.fn(), deleteMany: vi.fn(), count: vi.fn().mockResolvedValue(0) },
     procedureManualProcess: { findFirst: vi.fn() },
     procedureManualAssignment: { findMany: vi.fn(), create: vi.fn() },
     procedureMaterial: { findUnique: vi.fn(), updateMany: vi.fn() },

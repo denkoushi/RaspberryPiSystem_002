@@ -1,3 +1,4 @@
+export * from './assembly-procedure-asset-file-lock.js';
 export * from './assembly-procedure-asset-import.service.js';
 export * from './assembly-procedure-asset-gc.service.js';
 export * from './assembly-procedure-asset-roi.js';
