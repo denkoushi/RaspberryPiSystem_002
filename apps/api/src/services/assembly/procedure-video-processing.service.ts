@@ -10,6 +10,7 @@ import { logger } from '../../lib/logger.js';
 import type { DurableFileStorePort } from '../file-storage/durable-file-store.port.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-errors.js';
+import { lockByTextKey } from './assembly-advisory-lock.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { FfmpegProcedureVideoTranscoderAdapter } from './ffmpeg-procedure-video-transcoder.adapter.js';
 import { ProcedureVideoTranscodeError, type ProcedureVideoTranscoderPort } from './procedure-video-transcoder.port.js';
@@ -128,7 +129,7 @@ export class ProcedureVideoProcessingService {
             if (comments.length) await tx.procedureVideoComment.createMany({ data: comments });
           }
           // Writers and old-output cleanup share the same lock. Keep encoding outside it.
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${storageKey}))`;
+          await lockByTextKey(tx, storageKey);
           try {
             await this.store.writeStream({ key: storageKey, source: createReadStream(output), integrity: true, sizeHint: size });
           } catch (error) {
@@ -172,7 +173,7 @@ export class ProcedureVideoProcessingService {
   private async cleanupOriginal(videoId: string, sourceStorageKey: string): Promise<void> {
     try {
       const deleteOriginal = await runAssemblyTransaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${sourceStorageKey}))`;
+        await lockByTextKey(tx, sourceStorageKey);
         const video = await tx.procedureVideo.findUnique({ where: { id: videoId }, select: { status: true, sourceStorageKey: true } });
         if (video?.status !== 'READY' || video.sourceStorageKey !== sourceStorageKey) return false;
         const references = await tx.procedureVideo.count({ where: { sourceStorageKey } });
@@ -191,7 +192,7 @@ export class ProcedureVideoProcessingService {
       // READY is already committed. Hold the lock through deletion so another
       // conversion cannot publish this hash between the reference check and delete.
       await runAssemblyTransaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${storageKey}))`;
+        await lockByTextKey(tx, storageKey);
         if (await tx.procedureVideo.count({ where: { storageKey } })) return;
         await this.store.delete(storageKey, { integrity: true });
         if (posterStorageKey) await this.store.delete(posterStorageKey, { integrity: true });

@@ -14,6 +14,7 @@ import { InferenceDeferredError } from '../inference/ports/text-completion.port.
 import { InferenceUnavailableError, type MultiImageVisionCompletionPort } from '../inference/ports/multi-image-vision-completion.port.js';
 import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
 import type { LocalLlmRuntimeControllerPort } from '../inference/runtime/local-llm-runtime-control.port.js';
+import { lockByTextKey } from './assembly-advisory-lock.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { FfmpegProcedureVideoTranscoderAdapter } from './ffmpeg-procedure-video-transcoder.adapter.js';
 import { autoEditLatestOrder, autoEditPrompt, parseAutoEditSuggestion, PROCEDURE_VIDEO_AUTO_EDIT_PROMPT_VERSION } from './procedure-video-auto-edit.js';
@@ -113,7 +114,7 @@ export class ProcedureVideoAutoEditService {
       const processingToken = randomUUID();
       const candidate = await runAssemblyTransaction(async (tx) => {
         // This short claim lock is independent of video encoding. Do not hold a DB transaction during inference.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('procedure-video-auto-edit-worker'))`;
+        await lockByTextKey(tx, 'procedure-video-auto-edit-worker');
         await tx.procedureVideoAutoEditSuggestion.updateMany({
           where: { status: 'RUNNING', updatedAt: { lt: new Date(this.now().getTime() - 10 * 60_000) } },
           data: { status: 'PENDING', processingToken: null },

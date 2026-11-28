@@ -167,7 +167,9 @@ export class AssemblyProcedureAssetGcService {
 
     const physicalDeleteFailures: AssemblyProcedureAssetGcResult['physicalDeleteFailures'] = [];
     let physicallyDeleted = 0;
-    for (const candidate of candidates) {
+    // 同じファイルを指す行をまとめて消した回でも、ファイルの削除は1回だけにする。
+    const files = new Map(candidates.map((candidate) => [candidate.storageKey, candidate]));
+    for (const candidate of files.values()) {
       try {
         if (await this.repository.deleteFileIfUnreferenced(candidate.storageKey, this.storage)) {
           physicallyDeleted += 1;

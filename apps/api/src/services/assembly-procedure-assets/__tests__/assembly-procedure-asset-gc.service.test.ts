@@ -171,4 +171,19 @@ describe('AssemblyProcedureAssetGcService', () => {
     expect(result).toMatchObject({ claimed: 1, physicallyDeleted: 0, physicalDeleteFailures: [] });
     expect(storage.delete).not.toHaveBeenCalled();
   });
+
+  it('deletes the file once when rows sharing a storageKey are collected together', async () => {
+    const shared = 'assembly-procedure-assets/shared.jpg';
+    const repository = new FakeGcRepository([
+      asset('first', { storageKey: shared }),
+      asset('second', { storageKey: shared })
+    ]);
+    const storage = { delete: vi.fn(async () => undefined) };
+    const service = new AssemblyProcedureAssetGcService({ repository, storage });
+
+    const result = await service.collect({ now, minAgeMs: 0 });
+
+    expect(result).toMatchObject({ claimed: 2, physicallyDeleted: 1 });
+    expect(storage.delete).toHaveBeenCalledExactlyOnceWith({ storageKey: shared });
+  });
 });

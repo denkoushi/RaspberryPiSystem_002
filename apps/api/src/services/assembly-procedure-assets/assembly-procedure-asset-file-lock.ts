@@ -1,11 +1,12 @@
 import type { Prisma } from '@prisma/client';
 
+import { lockByTextKey } from '../assembly/assembly-advisory-lock.js';
 import { runAssemblyTransaction } from '../assembly/assembly-transaction.js';
 import type { AssemblyProcedureAssetStoragePort } from './assembly-procedure-asset-storage.port.js';
 
 /** 同じ storageKey のファイルの書き込み・削除を直列化する(取引の終わりで解放)。 */
 export async function lockAssemblyProcedureAssetFile(tx: Prisma.TransactionClient, storageKey: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${storageKey}))`;
+  await lockByTextKey(tx, storageKey);
 }
 
 /**

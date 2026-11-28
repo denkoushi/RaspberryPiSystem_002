@@ -4,7 +4,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../config/env/load-dotenv.js', () => ({}));
 
-const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim();
+const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() || (process.env.CI ? process.env.DATABASE_URL : undefined);
 const originalDatabaseUrl = process.env.DATABASE_URL;
 
 // Opt in only to an explicitly supplied test database (see the revision integration test).
