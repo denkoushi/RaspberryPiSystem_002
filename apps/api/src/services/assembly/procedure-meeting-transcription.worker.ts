@@ -6,6 +6,7 @@ import type { Prisma } from '@prisma/client';
 import { env } from '../../config/env.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
+import { lockByTextKey } from './assembly-advisory-lock.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { MeetingTranscriptionError, transcribeProcedureMeeting } from '../inference/adapters/http-meeting-transcription.adapter.js';
 
@@ -79,7 +80,7 @@ export class ProcedureMeetingTranscriptionWorker {
     const jobs = prisma.procedureMeetingTranscriptionJob;
 
     const job = await runAssemblyTransaction(async tx => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('procedure-meeting-transcription-worker'))`;
+      await lockByTextKey(tx, 'procedure-meeting-transcription-worker');
       const queue = tx.procedureMeetingTranscriptionJob;
       const claimTime = new Date();
       if (await queue.findFirst({ where: { status: 'RUNNING', leaseExpiresAt: { gt: claimTime } }, select: { id: true } })) return null;

@@ -3,6 +3,7 @@ import { deriveProcedureManualKanaRow, normalizeProcedureManualCommonSubject } f
 
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
+import { lockByTextKey } from './assembly-advisory-lock.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 
 export const COMMON_PARENT_ID = 'procedure-manual-common';
@@ -10,7 +11,7 @@ export const COMMON_PARENT_ID = 'procedure-manual-common';
 // All common catalog/assignment mutations take this lock before category/document locks.
 export async function lockProcedureManualCommon(tx: Prisma.TransactionClient) {
   // The parent row does not exist on the first seed; serialize that case too.
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${COMMON_PARENT_ID}))`;
+  await lockByTextKey(tx, COMMON_PARENT_ID);
   await tx.$queryRaw`SELECT id FROM "ProcedureManualProcess" WHERE id = ${COMMON_PARENT_ID} FOR UPDATE`;
 }
 
