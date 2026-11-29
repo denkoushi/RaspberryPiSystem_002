@@ -92,7 +92,6 @@ export async function deliverFileAlertNotice(type: string | undefined, timestamp
 }
 
 const minutesWarningExplanations: Record<string, string> = {
-  LARGE_DUE_CHANGE: '部品完成日が大きく変わりました',
   STALE_FILE: 'より新しい議事録の内容を残しました',
   DUPLICATE_SEIBAN: '同じ製番の日付が重複して一致しません',
   MERGED_ACROSS_HEADERS: '別の見出し列にまたがる結合セルです', UNREADABLE_ALIAS: '別名の製番を判別できません',
@@ -111,7 +110,8 @@ export async function deliverDScheduleMinutesNotice(
   kind: DScheduleMinutesKind = 'D_COMPANY'
 ): Promise<void> {
   // Many internal production numbers are outside the schedule by design; keep them in the import history only.
-  warnings = kind === 'INTERNAL' ? warnings.filter((warning) => warning.code !== 'NOT_IN_SCHEDULE') : warnings;
+  // Large due changes are applied as read and need no confirmation, so they stay in the import history too.
+  warnings = warnings.filter((warning) => warning.code !== 'LARGE_DUE_CHANGE' && !(kind === 'INTERNAL' && warning.code === 'NOT_IN_SCHEDULE'));
   if (warnings.length === 0) return;
   const name = minutesName(kind);
   const compact = (value: string | null) => (value ?? '—').replace(/\s+/g, ' ').slice(0, 120);
