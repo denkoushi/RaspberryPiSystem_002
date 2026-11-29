@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Prisma } from '@prisma/client';
 
 import { env } from '../../../config/env.js';
+import { lockByTextKey } from '../../../lib/advisory-lock.js';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { readWinnerRowsByFseibans } from '../grinding-planning-board/source.js';
@@ -52,7 +53,7 @@ export async function applyDScheduleMinutes(input: {
   };
   const run = await prisma.$transaction(async (tx) => {
     // Serialize apply/registration operations for this single dashboard.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('d-schedule-minutes'))`;
+    await lockByTextKey(tx, 'd-schedule-minutes');
     const existingRun = await tx.productionScheduleDScheduleMinutesImportRun.findUnique({
       where: { gmailMessageId_kind: { gmailMessageId: input.metadata.gmailMessageId, kind } }
     });

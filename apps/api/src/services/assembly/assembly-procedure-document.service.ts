@@ -1,3 +1,4 @@
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { AssemblyProcedureDocumentEditLeaseService, type AssemblyProcedureEditActor } from './assembly-procedure-document-edit-lease.service.js';
 import { procedureVideoLinksInclude } from './procedure-video.service.js';
 import { PrismaKnowledgeReviewerRepository } from '../knowledge/prisma-knowledge-reviewer.repository.js';
@@ -375,7 +376,7 @@ export class AssemblyProcedureDocumentService {
       let savedName = name.slice(0, 200);
       if (params.avoidDuplicateName) {
         // Serialize blank naming across API instances, including the first creation.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('assembly-procedure-blank-name'))`;
+        await lockByTextKey(tx, 'assembly-procedure-blank-name');
         let suffix = 1;
         while (await tx.assemblyProcedureDocument.findFirst({ where: { name: savedName }, select: { id: true } })) {
           suffix += 1;

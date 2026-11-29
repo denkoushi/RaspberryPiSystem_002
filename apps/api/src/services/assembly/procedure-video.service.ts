@@ -17,6 +17,7 @@ import type { DurableFileStorePort } from '../file-storage/durable-file-store.po
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-errors.js';
 import type { ProcedureMaterialVideo } from './procedure-material-gmail-packet-resolver.js';
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { AssemblyTemplateAccessService } from './assembly-template-access.service.js';
 
@@ -76,7 +77,7 @@ export class ProcedureVideoService {
     const sourceStorageKey = `procedure-videos/incoming/${video.sha256}/original`;
     try {
       return await runAssemblyTransaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${sourceStorageKey}))`;
+        await lockByTextKey(tx, sourceStorageKey);
         if (await tx.procedureVideo.findUnique({ where: { gmailDedupeKey: video.gmailDedupeKey } })) return false;
         try { await this.store.write({ key: sourceStorageKey, data: video.buffer, mode: 'create', integrity: true }); }
         catch (error) {

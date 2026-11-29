@@ -3825,7 +3825,7 @@ model AssemblyProcedureDocumentPage {
 model AssemblyProcedureAsset {
   id               String                              @id @default(uuid())
   kind             AssemblyProcedureAssetKind          @default(SOURCE)
-  storageKey       String                              @unique
+  storageKey       String
   sha256           String                              @db.Char(64)
   byteSize         Int
   contentType      String
@@ -3845,6 +3845,7 @@ model AssemblyProcedureAsset {
   derivedFromAsset AssemblyProcedureAsset? @relation("AssemblyProcedureAssetDerivation", fields: [derivedFromAssetId], references: [id], onDelete: Restrict)
   derivedAssets    AssemblyProcedureAsset[] @relation("AssemblyProcedureAssetDerivation")
 
+  @@index([storageKey], map: "AssemblyProcedureAsset_storageKey_idx")
   @@index([sha256], map: "AssemblyProcedureAsset_idx_sha256")
   @@index([derivedFromAssetId])
   @@index([ownerDocumentId, createdAt], map: "AssemblyProcedureAsset_idx_owner_created")
