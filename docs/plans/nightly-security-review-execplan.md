@@ -129,6 +129,8 @@ Weekly triage (2026-11-16, `summary --days 7`, 2026-11-10 to 2026-11-16): 7 nigh
 
 Weekly triage (2026-11-23, `summary --days 7`, 2026-11-17 to 2026-11-23): 6 nights, 0 skipped; 116 findings, 8 confirmed, 103 false alarms, 0 known, 0 refused chunks, 0 fixed; confirmed ratio 0.07.
 
+Weekly triage (2026-11-30, `summary --days 7`, 2026-11-24 to 2026-11-30): 7 nights, 0 skipped; 98 findings, 5 confirmed, 84 false alarms, 0 known, 0 refused chunks, 1 fixed; confirmed ratio 0.06.
+
 ## Context and Orientation
 
 Data flows through four parts: the Pi5 host, the Pi5 API containers, the DGX gateway, and Claude in the morning.
