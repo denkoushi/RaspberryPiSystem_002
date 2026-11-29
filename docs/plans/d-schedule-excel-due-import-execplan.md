@@ -111,7 +111,7 @@
   Rationale: 読取不能とファイルからの削除を区別し、本当に不在となった回にだけ自動登録を解除する（Task A）。
   Date/Author: 2026-11-04 / Codex
 
-- Decision: apply の advisory lock・同一メール判定の後、書込前に会議日が今回より古い最新 SUCCESS と比較する。主・別名の一意製番数が前回の 0.5 未満、または既存と新規の読取可能な部品完成日を10件以上比較して絶対差60日以上の割合が0.3超なら全体を取り消す。初回は比較しない。単発の大幅変更は保存して `LARGE_DUE_CHANGE` をフローティングチャットへ通知し、スキップ件数には含めない。不在製番の保存値は維持する。
+- Decision: apply の advisory lock・同一メール判定の後、書込前に会議日が今回より古い最新 SUCCESS と比較する。主・別名の一意製番数が前回の 0.5 未満、または既存と新規の読取可能な部品完成日を10件以上比較して絶対差60日以上の割合が0.3超なら全体を取り消す。初回は比較しない。単発の大幅変更は保存して `LARGE_DUE_CHANGE` を取込履歴に残し（フローティングチャットへの通知は 2026-11-30 のユーザー決定で廃止）、スキップ件数には含めない。不在製番の保存値は維持する。
   Rationale: ファイル異常による大量変更を防ぎ、比較失敗は専用エラーから Gmail の恒久コンテンツエラーへ変換する。メールは既読にし、既存の失敗アラートを使う（Task B）。閾値は `D_SCHEDULE_MINUTES_MIN_SEIBAN_RATIO`（既定0.5）、`D_SCHEDULE_MINUTES_LARGE_CHANGE_DAYS`（60）、`D_SCHEDULE_MINUTES_MAX_LARGE_CHANGE_RATIO`（0.3）、`D_SCHEDULE_MINUTES_MIN_COMPARED`（10）で設定でき、テストでは apply の任意 `thresholds` 引数で上書きする。
   Date/Author: 2026-11-04 / Codex
 

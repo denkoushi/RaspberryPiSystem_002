@@ -158,14 +158,25 @@ describe('D schedule Gmail intake and scheduler history', () => {
     expect(gmail.searchMessagesLimited).toHaveBeenCalledOnce();
   });
 
-  it('includes LARGE_DUE_CHANGE in floating notice and summary warnings without skipped counts', async () => {
+  it('keeps LARGE_DUE_CHANGE in summary warnings without skipped counts or a floating notice', async () => {
     const warning = { code: 'LARGE_DUE_CHANGE', seiban: 'AB1C2345', cell: 'B8', rawText: '2026-10-30→2027-01-15' };
     parse.mockResolvedValue({ ok: true, assigneeColumnFound: true, meetingDate: '2026-10-30', blocks: [], warnings: [warning] });
     await scheduler().runImport(row.id);
     expect(mocks.histories[0]).toMatchObject({ summary: { dScheduleMinutesGmail: {
       skipped: 0, warnings: [warning], runs: [expect.objectContaining({ skipped: 0, warnings: [warning] })]
     } } });
-    expect(mocks.createNotice.mock.calls[0][0].data.messages.create.body).toContain('製番 AB1C2345 / B8 / 「2026-10-30→2027-01-15」: 部品完成日が大きく変わりました');
+    expect(mocks.createNotice).not.toHaveBeenCalled();
+  });
+
+  it.each(['D_COMPANY', 'INTERNAL'] as const)('leaves LARGE_DUE_CHANGE out of the %s notice count and lines', async (kind) => {
+    await deliverDScheduleMinutesNotice('mail-large', [
+      { code: 'LARGE_DUE_CHANGE', seiban: 'AB1C2345', cell: 'B8', rawText: '2026-10-30→2027-01-15' },
+      { code: 'UNREADABLE_DATE', seiban: 'AB1C2346', cell: 'F9', rawText: '2月' }
+    ], kind);
+    const body = mocks.createNotice.mock.calls[0][0].data.messages.create.body;
+    expect(body).toContain('確認が必要な箇所が1件あります。');
+    expect(body).toContain('AB1C2346');
+    expect(body).not.toContain('AB1C2345');
   });
 
   it('continues past fatal parse, finalizes good mail, and fails history with the fatal ID', async () => {
