@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { AssemblyProcedureDocumentEditLeaseService, type AssemblyProcedureEditActor } from './assembly-procedure-document-edit-lease.service.js';
 import { mkdtemp, rm, writeFile } from 'fs/promises';
@@ -16,7 +17,6 @@ import { logger } from '../../lib/logger.js';
 import {
   cropAssemblyProcedureAssetRoi,
   CompositeTextCandidateAdapter,
-  getAssemblyProcedureOverlayImageMaxBytes,
   getAssemblyProcedureAssetMaxBytes,
   normalizeAssemblyProcedureAssetRoi,
   getAssemblyProcedureAssetStorage,
@@ -34,6 +34,8 @@ import { getImageOcrLayoutPort } from '../ocr/image-ocr-runtime.js';
 import { AssemblyProcedureImageStorage } from '../../lib/assembly-procedure-image-storage.js';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
+import { assemblyProcedureAssetUrl } from './assembly-procedure-document-revision.serializer.js';
+import { assertBytes, lockSharedMaterialFile, prepareOverlayBlob } from './assembly-procedure-overlay-blob.js';
 import { AssemblyTemplateAccessService } from './assembly-template-access.service.js';
 import { readableOverlayAssets, rotateOverlayImageBytes } from './assembly-procedure-overlay-image-access.js';
 
@@ -57,6 +59,8 @@ export type AssemblyProcedureDocumentAssetsServiceDeps = {
   layoutOcr?: ImageOcrLayoutPort;
   accessService?: AssemblyTemplateAccessService;
 };
+
+type OverlayImageParams = DocumentEditParams & { bytes: Buffer; contentType: string; originalFileName?: string | null };
 
 type DocumentEditParams = AssemblyProcedureEditActor & {
   documentId: string;
@@ -105,25 +109,6 @@ async function pageDimensions(buffer: Buffer) {
       throw new ApiError(400, '画像の画素数が大きすぎます');
     }
     throw error;
-  }
-}
-
-function extensionForContentType(contentType: string): string {
-  switch (contentType.trim().toLowerCase()) {
-    case 'image/png': return '.png';
-    case 'image/webp': return '.webp';
-    case 'image/tiff':
-    case 'image/tif': return '.tiff';
-    case 'image/jpeg':
-    case 'image/jpg': return '.jpg';
-    default: throw new ApiError(400, 'overlay画像はJPEG/PNG/WebP/TIFFのみ対応しています');
-  }
-}
-
-function assertBytes(buffer: Buffer): void {
-  if (!buffer.length) throw new ApiError(400, 'overlay画像が空です');
-  if (buffer.length > getAssemblyProcedureOverlayImageMaxBytes()) {
-    throw new ApiError(400, 'overlay画像が大きすぎます');
   }
 }
 
@@ -242,17 +227,42 @@ export class AssemblyProcedureDocumentAssetsService {
     return this.assertEditable(params.documentId, params.accessPassword, db);
   }
 
-  async uploadOverlayImage(params: DocumentEditParams & {
-    bytes: Buffer;
-    contentType: string;
-    originalFileName?: string | null;
-  }, db?: Prisma.TransactionClient): Promise<AssemblyProcedureOverlayAssetDto> {
+  async uploadOverlayImage(params: OverlayImageParams, db?: Prisma.TransactionClient): Promise<AssemblyProcedureOverlayAssetDto> {
     if (!db) return runAssemblyTransaction((tx) => this.uploadOverlayImage(params, tx));
     await this.lockEditableDocument(params, db);
+    return this.writeOverlayImage(params, db, null);
+  }
+
+  /** 同じ棚の写真は、新方式で最初に置いたファイルを共有する(行は置くたびに作る)。 */
+  async placeMaterialImage(params: OverlayImageParams & { materialStorageKey: string }, db: Prisma.TransactionClient): Promise<AssemblyProcedureOverlayAssetDto> {
+    await this.lockEditableDocument(params, db);
+    prepareOverlayBlob(params.bytes, params.contentType);
+    const source = await lockSharedMaterialFile(params.materialStorageKey, db);
+    if (source) {
+      const assetId = randomUUID();
+      const shared: StoredAssemblyProcedureAsset = {
+        assetId,
+        storageKey: source.storageKey,
+        relativeUrl: assemblyProcedureAssetUrl(assetId, source.storageKey),
+        sha256: source.sha256,
+        size: source.byteSize,
+        contentType: source.contentType
+      };
+      await this.createOwnedOverlayAsset(shared, params.documentId, db, {
+        originalFileName: params.originalFileName?.trim() || null,
+        materialStorageKey: params.materialStorageKey
+      });
+      return mapAsset(shared);
+    }
+    return this.writeOverlayImage(params, db, params.materialStorageKey);
+  }
+
+  private async writeOverlayImage(params: OverlayImageParams, db: Prisma.TransactionClient, materialStorageKey: string | null) {
     const saved = await this.saveOverlayBlob(params.bytes, params.contentType);
     try {
       await this.createOwnedOverlayAsset(saved, params.documentId, db, {
-        originalFileName: params.originalFileName?.trim() || null
+        originalFileName: params.originalFileName?.trim() || null,
+        ...(materialStorageKey ? { materialStorageKey } : {})
       });
       return mapAsset(saved);
     } catch (error) {
@@ -262,16 +272,15 @@ export class AssemblyProcedureDocumentAssetsService {
   }
 
   private saveOverlayBlob(bytes: Buffer, inputContentType: string) {
-    assertBytes(bytes);
-    const contentType = inputContentType.trim().toLowerCase();
-    return this.storage.save({ data: bytes, contentType, extension: extensionForContentType(contentType) });
+    const { contentType, extension } = prepareOverlayBlob(bytes, inputContentType);
+    return this.storage.save({ data: bytes, contentType, extension });
   }
 
   private createOwnedOverlayAsset(
     saved: StoredAssemblyProcedureAsset,
     documentId: string,
     db: Prisma.TransactionClient,
-    metadata: Pick<Prisma.AssemblyProcedureAssetUncheckedCreateInput, 'originalFileName' | 'derivedFromAssetId' | 'width' | 'height'>
+    metadata: Pick<Prisma.AssemblyProcedureAssetUncheckedCreateInput, 'originalFileName' | 'derivedFromAssetId' | 'width' | 'height' | 'materialStorageKey'>
   ) {
     return db.assemblyProcedureAsset.create({
       data: {

@@ -90,6 +90,10 @@ python3 <project>/scripts/deploy/deploy-status-state.py --file <project>/config/
 解除後、同じAPIで `isMaintenance: false` と `preNotice` 不在を確認し、次のポーリングで画面が戻ることを確認する。
 これは表示の復旧だけであり、リリース成功を示さない。health/rollbackとrecapの結果は別に確認する。
 
+## API を戻せる下限(共有ファイル)
+
+棚の写真を要領書へ置くとき、同じ棚の写真は1つのファイルを共有する。API を戻せる下限は `cdbb4057b8dd1ea716428bb29400fbffef6e91c3` で、それより前の版へ戻すと、共有中のファイルを消すおそれがある。
+
 ## 禁止事項
 
 - 個別container、gateway、serviceを操作して成功状態を作る
