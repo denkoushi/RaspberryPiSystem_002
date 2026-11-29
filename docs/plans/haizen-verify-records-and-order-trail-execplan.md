@@ -31,6 +31,8 @@ The phone versions of the two screens (mocks approved by the user) are a separat
 - `useHaizenWorkflow` (`apps/web/src/features/mobile-placement/haizen/useHaizenWorkflow.ts`) re-runs verify whenever the inputs change and on 再試行, so the same pair can be verified many times.
 - `ProductionScheduleActualHoursRaw.lotNo` is filled from `FSEZONO` (`production-actual-hours-import.service.ts`), so actual hours join to the production order directly.
 
+- 2026-11-29: on Pi5 the list took p50 2.6 s. One JSON condition per order (88 for 7 days) was compared with each of the 124,670 production schedule rows read. One `COALESCE("rowData"->>'ProductNo', '') = ANY(...)` comparison takes 0.17 s and returns the same 203 row ids (read-only check on Pi5). Without `COALESCE` the planner picks the ProductNo trigram index and takes 2.5 s. The same change turns JIT off for the parts query of `haizen-overview/unplaced-parts` (1,313 ms with JIT, 591 ms without, read-only check on Pi5), as in KB-418 and KB-452.
+
 ## Decision Log
 
 - Decision: record one verify per distinct input set and outcome. The input set is (transfer order, transfer part, actual order, actual fseiban, actual part). The phone remembers the last recorded input set and outcome; when a verify finishes with the same input set and the same outcome it is not recorded again. A pending verify is never recorded. A thrown error is recorded as outcome `error`. `part_required`, `order_not_found` and `transfer_not_found` are recorded (shown as 未登録). Rationale: the approved mock shows a 照合できず row followed a minute later by an 一致 row for the same order, and retries with the same result should not add rows. Date: 2026-10-29.

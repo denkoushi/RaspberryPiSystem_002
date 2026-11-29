@@ -1,10 +1,11 @@
 import { Prisma } from '@prisma/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ findMany: vi.fn(), query: vi.fn(), machineNames: vi.fn(), kinds: vi.fn() }));
+const mocks = vi.hoisted(() => ({ findMany: vi.fn(), query: vi.fn(), partsQuery: vi.fn(), execute: vi.fn(), machineNames: vi.fn(), kinds: vi.fn() }));
 vi.mock('../../production-schedule/d-schedule-minutes/kind-membership.js', () => ({ listDScheduleMinutesKinds: mocks.kinds }));
 vi.mock('../../production-schedule/seiban-machine-display-names.service.js', () => ({ resolveSeibanMachineDisplayNamesBatched: mocks.machineNames }));
-vi.mock('../../../lib/prisma.js', () => ({ prisma: { productionScheduleDScheduleMinutes: { findMany: mocks.findMany }, $queryRaw: mocks.query } }));
+vi.mock('../../../lib/prisma.js', () => ({ prisma: { productionScheduleDScheduleMinutes: { findMany: mocks.findMany }, $queryRaw: mocks.query,
+  $transaction: (run: (tx: unknown) => unknown) => run({ $executeRaw: mocks.execute, $queryRaw: (...args: unknown[]) => { mocks.partsQuery(...args); return mocks.query(...args); } }) } }));
 import { getScheduleSeiban, listHaizenUnplacedParts, listScheduleSeibans } from '../schedule-seiban-status.service.js';
 
 const schedule = (fseiban: string, extra = {}) => ({ fseiban, isAlias: false, aliasOf: null, partsCompleteDate: new Date('2026-11-05'),
@@ -36,6 +37,9 @@ describe('schedule seiban status', () => {
     expect(sql.values).toContainEqual(['BA1', 'BA2']);
     expect(sql.text).toContain('LIMIT 1');
     expect(mocks.machineNames).toHaveBeenCalledWith(['BA1']);
+    expect(mocks.execute.mock.calls.map(([sqlText]) => sqlText.join(''))).toEqual(['SET LOCAL jit = off']);
+    expect(mocks.partsQuery.mock.calls).toEqual([mocks.query.mock.calls[0]]);
+    expect(mocks.execute.mock.invocationCallOrder[0]).toBeLessThan(mocks.partsQuery.mock.invocationCallOrder[0]);
   });
   it('returns only unplaced unfinished parts under their parent seiban, including aliases and null dates', async () => {
     mocks.findMany.mockResolvedValue([schedule('BA1'), schedule('ALIAS', { isAlias: true, aliasOf: 'BA1' }), schedule('BA3', { partsCompleteDate: null })]);

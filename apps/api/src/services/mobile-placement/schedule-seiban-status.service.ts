@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { prisma } from '../../lib/prisma.js';
 import { readScheduleSourceExcludedFseibans } from '../production-schedule/grinding-planning-board/schedule-source.js';
+import { readWithoutJit } from '../production-schedule/grinding-planning-board-load-without-jit.js';
 import { resolveSeibanCandidateDateRange, shiftCalendarMonth, todayJstYmd } from '../production-schedule/grinding-planning-board-seiban-candidates.service.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../production-schedule/constants.js';
 import { buildProductionScheduleEffectiveCompletedSql } from '../production-schedule/production-schedule-effective-completion.sql.js';
@@ -78,7 +79,7 @@ async function aggregateScheduleSeibans(requestedFseiban?: string, view?: Schedu
   }
   const seibans = [...rootBySeiban.keys()];
   const machineNamesPending = resolveSeibanMachineDisplayNamesBatched(roots.map(row => row.fseiban));
-  const parts = await prisma.$queryRaw<PartRow[]>`
+  const parts = await readWithoutJit(prisma, tx => tx.$queryRaw<PartRow[]>`
     SELECT MIN(r."rowData"->>'FSEIBAN') AS "fseiban", r."rowData"->>'ProductNo' AS "productNo",
       MIN(r."rowData"->>'FHINCD') AS "fhincd", MIN(r."rowData"->>'FHINMEI') AS "fhinmei",
       bool_and(${buildProductionScheduleEffectiveCompletedSql()}) AS "completed"
@@ -91,7 +92,7 @@ async function aggregateScheduleSeibans(requestedFseiban?: string, view?: Schedu
       AND ${buildMaxProductNoWinnerCondition('r')}
     GROUP BY r."rowData"->>'ProductNo'
     ORDER BY r."rowData"->>'ProductNo'
-  `;
+  `);
   const { machineNames } = await machineNamesPending;
   const partsByRoot = new Map<string, PartRow[]>();
   for (const part of parts) {

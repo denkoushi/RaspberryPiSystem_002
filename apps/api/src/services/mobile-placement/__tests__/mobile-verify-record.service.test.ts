@@ -6,7 +6,7 @@ import { resolveSeibanMachineDisplayNamesBatched } from '../../production-schedu
 import { listMobileVerifyRecords } from '../mobile-verify-record.service.js';
 
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
-  mobileSlipVerifyRecord: { findMany: vi.fn() }, csvDashboardRow: { findMany: vi.fn() }, orderPlacementEvent: { findMany: vi.fn() }
+  mobileSlipVerifyRecord: { findMany: vi.fn() }, $queryRaw: vi.fn(), orderPlacementEvent: { findMany: vi.fn() }
 } }));
 vi.mock('../../production-schedule/seiban-machine-display-names.service.js', () => ({ resolveSeibanMachineDisplayNamesBatched: vi.fn() }));
 const row = { id: 'verify', verifiedAt: new Date('2026-10-29T03:00:00Z'), clientDeviceId: 'phone', clientDevice: { name: 'スマホ' },
@@ -16,7 +16,7 @@ const row = { id: 'verify', verifiedAt: new Date('2026-10-29T03:00:00Z'), client
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(prisma.mobileSlipVerifyRecord.findMany).mockResolvedValue([row] as never);
-  vi.mocked(prisma.csvDashboardRow.findMany).mockResolvedValue([{ rowData: { ProductNo: '0002178005', FSEIBAN: 'FS1', FHINCD: 'P1', FHINMEI: '部品' } }] as never);
+  vi.mocked(prisma.$queryRaw).mockResolvedValue([{ rowData: { ProductNo: '0002178005', FSEIBAN: 'FS1', FHINCD: 'P1', FHINMEI: '部品' } }] as never);
   vi.mocked(prisma.orderPlacementEvent.findMany).mockResolvedValue([{ clientRecordId: 'placement', clientDeviceId: 'phone', shelfCodeRaw: '棚', branchNo: 2 }] as never);
   vi.mocked(resolveSeibanMachineDisplayNamesBatched).mockResolvedValue({ machineNames: { FS1: '機械' } });
 });
@@ -28,9 +28,9 @@ describe('listMobileVerifyRecords', () => {
       where: { verifiedAt: { gte: new Date(Date.now() - Number(days) * 86400000) } },
       include: { clientDevice: { select: { name: true } } }, orderBy: [{ verifiedAt: 'desc' }, { id: 'asc' }], take: 500
     });
-    expect(prisma.csvDashboardRow.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
-      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: [{ rowData: { path: ['ProductNo'], equals: '0002178005' } }]
-    } }));
+    const [strings, ...values] = vi.mocked(prisma.$queryRaw).mock.calls[0];
+    expect(values).toEqual([PRODUCTION_SCHEDULE_DASHBOARD_ID, ['0002178005']]);
+    expect((strings as TemplateStringsArray).join('?')).toContain(`COALESCE(r."rowData"->>'ProductNo', '') = ANY(?::text[])`);
     expect(prisma.orderPlacementEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { clientRecordId: { in: ['placement'] } } }));
     expect(records).toEqual([{ id: 'verify', verifiedAt: '2026-10-29T03:00:00.000Z', deviceName: 'スマホ', result: 'mismatch', reason: 'different_seiban',
       recheckOutcome: null, recheckReason: null, recheckedAt: null,
@@ -47,13 +47,19 @@ describe('listMobileVerifyRecords', () => {
     });
   });
   it('returns null fields when schedule and placement data are absent', async () => {
-    vi.mocked(prisma.csvDashboardRow.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.$queryRaw).mockResolvedValue([]);
     vi.mocked(prisma.orderPlacementEvent.findMany).mockResolvedValue([]);
     expect((await listMobileVerifyRecords({ days: '7' }))[0]).toMatchObject({ transfer: { partNo: null, fseiban: null }, fhinmei: null, machineName: null, placedShelfCodeRaw: null, branchNo: null });
+  });
+  it('reads each order once, skips blank orders and keeps the first row of an order', async () => {
+    vi.mocked(prisma.mobileSlipVerifyRecord.findMany).mockResolvedValue([row, { ...row, id: 'spaced', transferOrderBarcodeRaw: ' 0002178005 ' }, { ...row, id: 'blank', transferOrderBarcodeRaw: ' ' }] as never);
+    vi.mocked(prisma.$queryRaw).mockResolvedValue([{ rowData: { ProductNo: '0002178005', FHINMEI: '先' } }, { rowData: { ProductNo: '0002178005', FHINMEI: '後' } }, { rowData: { ProductNo: 2178005 } }]);
+    expect((await listMobileVerifyRecords({ days: '7' })).map(record => record.fhinmei)).toEqual(['先', '先', null]);
+    expect(vi.mocked(prisma.$queryRaw).mock.calls[0][2]).toEqual(['0002178005']);
   });
   it('returns an empty list without enrichment queries', async () => {
     vi.mocked(prisma.mobileSlipVerifyRecord.findMany).mockResolvedValue([]);
     expect(await listMobileVerifyRecords({ days: '7' })).toEqual([]);
-    expect(prisma.csvDashboardRow.findMany).not.toHaveBeenCalled();
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
 });
