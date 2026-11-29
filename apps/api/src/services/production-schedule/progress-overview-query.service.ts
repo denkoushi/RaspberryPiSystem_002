@@ -11,6 +11,7 @@ import { getResourceNameMapByResourceCds } from './resource-master.service.js';
 import { buildMaxProductNoWinnerCondition } from './row-resolver/index.js';
 import { findSupplementMachineNamesForMissing } from './seiban-machine-name-supplement-backfill.js';
 import { buildProductionScheduleEffectiveCompletedSql } from './production-schedule-effective-completion.sql.js';
+import { buildCompletedOrPresentCondition, readScheduleRowPresence } from './schedule-row-presence.service.js';
 
 type ProgressOverviewRowRaw = {
   rowId: string;
@@ -22,6 +23,7 @@ type ProgressOverviewRowRaw = {
   fkojun: string;
   processingType: string | null;
   isCompleted: boolean;
+  isVisible: boolean;
 };
 
 type SeibanDueDateRow = {
@@ -168,6 +170,7 @@ export async function getProductionScheduleProgressOverview(
     };
   }
 
+  const { cutoff } = await readScheduleRowPresence();
   const [rows, seibanDueDateRows, seibanProcessingDueDateRows, resourceCategoryPolicy] = await Promise.all([
     prisma.$queryRaw<ProgressOverviewRowRaw[]>(Prisma.sql`
       SELECT
@@ -179,7 +182,8 @@ export async function getProductionScheduleProgressOverview(
         COALESCE(("CsvDashboardRow"."rowData"->>'FSIGENCD'), '') AS "fsigencd",
         COALESCE(("CsvDashboardRow"."rowData"->>'FKOJUN'), '') AS "fkojun",
         COALESCE("pp"."processingType", "n"."processingType") AS "processingType",
-        ${buildProductionScheduleEffectiveCompletedSql()} AS "isCompleted"
+        ${buildProductionScheduleEffectiveCompletedSql()} AS "isCompleted",
+        ${buildCompletedOrPresentCondition(cutoff)} AS "isVisible"
       FROM "CsvDashboardRow"
       LEFT JOIN "ProductionScheduleProgress" AS "p"
         ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
@@ -282,6 +286,9 @@ export async function getProductionScheduleProgressOverview(
     if (seibanItem.machineName === null && isMachinePartCode(fhincd) && row.fhinmei.trim().length > 0) {
       seibanItem.machineName = row.fhinmei.trim();
     }
+
+    // 機種名は届かなくなった MH/SH 行からも取り、工程だけを隠す
+    if (!row.isVisible) return;
 
     const partMapKey = buildProgressOverviewPartMapKey(row.productNo, fhincd);
     if (!seibanItem.parts.has(partMapKey)) {

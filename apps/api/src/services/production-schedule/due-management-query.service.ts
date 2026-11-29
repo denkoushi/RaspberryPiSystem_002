@@ -15,6 +15,7 @@ import { buildMaxProductNoWinnerCondition } from './row-resolver/index.js';
 import { findSupplementMachineNamesForMissing } from './seiban-machine-name-supplement-backfill.js';
 import { isMissingSeibanMachineName } from './seiban-machine-name-state.js';
 import { buildProductionScheduleEffectiveCompletedSql } from './production-schedule-effective-completion.sql.js';
+import { buildCompletedOrPresentCondition, readScheduleRowPresence } from './schedule-row-presence.service.js';
 import {
   createPartSupplementAggregate,
   finalizePartSupplementAggregate,
@@ -41,6 +42,7 @@ type SeibanRowRaw = {
   processingType: string | null;
   note: string | null;
   isCompleted: boolean;
+  isVisible: boolean;
   plannedQuantity: number | null;
   plannedStartDate: Date | null;
   plannedEndDate: Date | null;
@@ -103,32 +105,45 @@ const parseRequiredMinutes = (raw: string): number => {
 };
 
 export async function listDueManagementSummaries(locationKey: string): Promise<DueManagementSummaryItem[]> {
+  const { cutoff } = await readScheduleRowPresence();
+  // 機種名は届かなくなった MH/SH 行からも取り、件数と時間だけを絞る
+  const visible = buildCompletedOrPresentCondition(cutoff);
   const summaryRows = await prisma.$queryRaw<SeibanSummaryRaw[]>`
+    WITH "scheduleRow" AS MATERIALIZED (
+      SELECT
+        ("CsvDashboardRow"."rowData"->>'FSEIBAN') AS "fseiban",
+        ("CsvDashboardRow"."rowData"->>'FHINCD') AS "fhincd",
+        ("CsvDashboardRow"."rowData"->>'FHINMEI') AS "fhinmei",
+        ("CsvDashboardRow"."rowData"->>'FSIGENSHOYORYO') AS "requiredMinutes",
+        ${visible} AS "isVisible"
+      FROM "CsvDashboardRow"
+      LEFT JOIN "ProductionScheduleProgress" AS "p"
+        ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
+        AND "p"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+      LEFT JOIN "ProductionScheduleExternalCompletion" AS "ext"
+        ON "ext"."csvDashboardRowId" = "CsvDashboardRow"."id"
+        AND "ext"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+      WHERE "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+        AND ${buildMaxProductNoWinnerCondition('CsvDashboardRow')}
+        AND NULLIF(TRIM("CsvDashboardRow"."rowData"->>'FSEIBAN'), '') IS NOT NULL
+    )
     SELECT
-      ("CsvDashboardRow"."rowData"->>'FSEIBAN') AS "fseiban",
-      COUNT(DISTINCT ("CsvDashboardRow"."rowData"->>'FHINCD'))::bigint AS "partsCount",
-      COUNT(*)::bigint AS "processCount",
+      "fseiban",
+      COUNT(DISTINCT "fhincd") FILTER (WHERE "isVisible")::bigint AS "partsCount",
+      COUNT(*) FILTER (WHERE "isVisible")::bigint AS "processCount",
       SUM(
         CASE
-          WHEN ("CsvDashboardRow"."rowData"->>'FSIGENSHOYORYO') ~ '^\\s*-?\\d+(\\.\\d+)?\\s*$'
-          THEN (("CsvDashboardRow"."rowData"->>'FSIGENSHOYORYO'))::numeric
+          WHEN "requiredMinutes" ~ '^\\s*-?\\d+(\\.\\d+)?\\s*$' THEN "requiredMinutes"::numeric
           ELSE 0
         END
-      )::double precision AS "totalRequiredMinutes",
-      MIN(("CsvDashboardRow"."rowData"->>'FHINMEI')) FILTER (
-        WHERE (
-            UPPER(COALESCE("CsvDashboardRow"."rowData"->>'FHINCD', '')) LIKE 'MH%'
-            OR UPPER(COALESCE("CsvDashboardRow"."rowData"->>'FHINCD', '')) LIKE 'SH%'
-          )
-          AND ("CsvDashboardRow"."rowData"->>'FHINMEI') IS NOT NULL
-          AND ("CsvDashboardRow"."rowData"->>'FHINMEI') <> ''
+      ) FILTER (WHERE "isVisible")::double precision AS "totalRequiredMinutes",
+      MIN("fhinmei") FILTER (
+        WHERE (UPPER("fhincd") LIKE 'MH%' OR UPPER("fhincd") LIKE 'SH%') AND "fhinmei" <> ''
       ) AS "machineName"
-    FROM "CsvDashboardRow"
-    WHERE "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-      AND ${buildMaxProductNoWinnerCondition('CsvDashboardRow')}
-      AND NULLIF(TRIM("CsvDashboardRow"."rowData"->>'FSEIBAN'), '') IS NOT NULL
-    GROUP BY ("CsvDashboardRow"."rowData"->>'FSEIBAN')
-    ORDER BY ("CsvDashboardRow"."rowData"->>'FSEIBAN') ASC
+    FROM "scheduleRow"
+    GROUP BY "fseiban"
+    HAVING COUNT(*) FILTER (WHERE "isVisible") > 0
+    ORDER BY "fseiban" ASC
   `;
 
   const supplementMachineNames = await findSupplementMachineNamesForMissing(
@@ -157,10 +172,17 @@ export async function listDueManagementSummaries(locationKey: string): Promise<D
         "rowData"->>'FHINCD' AS "fhincd",
         "rowData"->>'FSIGENCD' AS "resourceCd"
       FROM "CsvDashboardRow"
-      WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+      LEFT JOIN "ProductionScheduleProgress" AS "p"
+        ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
+        AND "p"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+      LEFT JOIN "ProductionScheduleExternalCompletion" AS "ext"
+        ON "ext"."csvDashboardRowId" = "CsvDashboardRow"."id"
+        AND "ext"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+      WHERE "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
         AND ${buildMaxProductNoWinnerCondition('CsvDashboardRow')}
         AND "rowData"->>'FSEIBAN' IN (${fseibanList})
         AND COALESCE("rowData"->>'FPROGRESS', '') <> '完了'
+        AND ${visible}
     `);
     const actualHoursReadContext = await loadActualHoursReadContext({
       locationKey,
@@ -212,7 +234,8 @@ export async function getDueManagementSeibanDetail(params: {
   fseiban: string;
 }): Promise<DueManagementSeibanDetail> {
   const { locationKey, fseiban } = params;
-  const rows = await prisma.$queryRaw<SeibanRowRaw[]>`
+  const { cutoff } = await readScheduleRowPresence();
+  const allRows = await prisma.$queryRaw<SeibanRowRaw[]>`
     SELECT
       "CsvDashboardRow"."id",
       ("CsvDashboardRow"."rowData"->>'FSEIBAN') AS "fseiban",
@@ -225,6 +248,7 @@ export async function getDueManagementSeibanDetail(params: {
       COALESCE("pp"."processingType", "n"."processingType") AS "processingType",
       "n"."note" AS "note",
       ${buildProductionScheduleEffectiveCompletedSql()} AS "isCompleted",
+      ${buildCompletedOrPresentCondition(cutoff)} AS "isVisible",
       "sup"."plannedQuantity" AS "plannedQuantity",
       "sup"."plannedStartDate" AS "plannedStartDate",
       "sup"."plannedEndDate" AS "plannedEndDate"
@@ -253,6 +277,8 @@ export async function getDueManagementSeibanDetail(params: {
         ELSE NULL
       END) ASC
   `;
+
+  const rows = allRows.filter((row) => row.isVisible);
 
   const dueDate = await prisma.productionScheduleSeibanDueDate.findUnique({
     where: {
@@ -431,7 +457,7 @@ export async function getDueManagementSeibanDetail(params: {
         suggestedPriorityRank: index + 1
       };
     });
-  const machineNameFromRows = rows.find((row) => {
+  const machineNameFromRows = allRows.find((row) => {
     const normalized = row.fhincd?.trim().toUpperCase() ?? '';
     return (normalized.startsWith('MH') || normalized.startsWith('SH')) && row.fhinmei?.trim().length > 0;
   })?.fhinmei?.trim() ?? null;
