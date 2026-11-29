@@ -1,6 +1,6 @@
 # Mac から業務用 Pi5 を見張る
 
-- 更新日: 2026-11-13
+- 更新日: 2026-11-30
 - 対象: 運用者の Mac（ログイン中の LaunchAgent）
 - 関連: [M3 計画](../plans/fleet-100-scale-gap-execplan.md)、[システム通知](./kiosk-inquiry-inbox.md#システム通知)
 
@@ -54,6 +54,10 @@ down 開始時は Mac に通知し、down 継続中は30分ごとに念押しす
 `path_issue` 中は状態を維持し、停止・念押し通知や Chat 記録を行わない。
 最初の経路不調の確認開始時刻を `suspect_since` に保持し、後で down になった場合の停止開始時刻に使う。
 ok 状態で経路不調が6時間以上続いたら Mac にだけ一度通知し、健康確認が成功したら suspect と通知済み印を消す。
+復旧を確認すると、チャットに残す前に SSH で Pi5 の DB（`ClientLog`）を読む。
+停止とみなした間、端末（Pi5 自身を除く）の記録が3分を超えて途切れていなければ、Mac 側の通信の不調とみなし、
+Mac に「Pi5は止まっていませんでした」と知らせるだけで Chat には残さない（ログは `recovered_kept_running`）。
+3分を超える途切れがある、または読めないときは、停止として次のとおり扱う。3分以内の停止は Chat に残らない。
 復旧すると Mac に停止時間（suspect があればその時刻、なければ最初の失敗確認から復旧確認まで）を知らせ、SSH で
 `/opt/RaspberryPiSystem_002/scripts/generate-alert.sh` を呼び、
 `pi5-watchdog-recovered` を既存のファイル取り込み経路へ1件残す。

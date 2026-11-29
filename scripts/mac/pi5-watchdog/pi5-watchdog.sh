@@ -82,6 +82,33 @@ def healthy():
         return False
 
 
+# 端末(Pi5 自身を除く)の記録は数分おきに Pi5 の DB へ入り、時刻は DB 側で付く。届かない間隔の最大を求める。
+# 通常の間隔は最大3分弱(2026-11 の7日間の実測)。
+MAX_LOG_GAP_SECONDS = 180
+# 停止は、最初に失敗した確認より前(一つ前の確認の後)に始まったかもしれない。
+CHECK_INTERVAL_SECONDS = 300
+
+
+def kept_running(seconds):
+    """停止とみなした間も、端末の記録が Pi5 に届き続けていたか。確かめられないときは False。"""
+    sql = (f"select (select coalesce(max(extract(epoch from gap)), -1)::int from ("
+           f"select t - lag(t) over (order by t) gap from ("
+           f"select \"createdAt\" t from \"ClientLog\" where \"clientId\" <> 'raspberrypi5-server' "
+           f"and \"createdAt\" between p.since and p.until "
+           f"union all select p.since union all select p.until) x) y) "
+           f"from (select (now() at time zone 'utc') - interval '{seconds + CHECK_INTERVAL_SECONDS} seconds' since, "
+           f"now() at time zone 'utc' until) p")
+    inner = 'PGOPTIONS="-c statement_timeout=10000 -c default_transaction_read_only=on" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'
+    command = 'docker exec -i docker-db-1 sh -c ' + shlex.quote(inner)
+    try:
+        result = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', 'raspi5-tailscale', command],
+                                input=sql.encode(), check=True, timeout=30,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return 0 <= int(result.stdout) <= MAX_LOG_GAP_SECONDS
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
 def record_recovery(message):
     # Suppress generate-alert.sh's optional webhook; this alert is for the floating Chat only.
     command = 'WEBHOOK_URL= /opt/RaspberryPiSystem_002/scripts/generate-alert.sh pi5-watchdog-recovered ' + shlex.quote(message)
@@ -201,6 +228,10 @@ with STATE.with_suffix('.lock').open('a') as lock:
     temporary = STATE.with_suffix('.tmp')
     temporary.write_text(json.dumps(state) + '\n')
     temporary.replace(STATE)
+    if recovered and kept_running(seconds):
+        recovered = False
+        event = 'recovered_kept_running'
+        message = 'Macから業務用Pi5につながりました（Pi5は止まっていませんでした）。'
     log(event)
     if message:
         notify(message)
