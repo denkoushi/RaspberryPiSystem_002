@@ -58,13 +58,17 @@ export async function listMobileVerifyRecords(query: z.infer<typeof verifyRecord
     orderBy: [{ verifiedAt: 'desc' }, { id: 'asc' }], take: 500
   });
   if (!rows.length) return [];
-  const orders = [...new Set(rows.map(row => row.transferOrderBarcodeRaw.trim()))];
+  const orders = [...new Set(rows.map(row => row.transferOrderBarcodeRaw.trim()).filter(Boolean))];
   const links = rows.flatMap(row => row.clientRecordId ? [row.clientRecordId] : []);
   const [schedule, placements] = await Promise.all([
-    prisma.csvDashboardRow.findMany({
-      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: orders.map(order => ({ rowData: { path: ['ProductNo'], equals: order } })) },
-      select: { rowData: true }, orderBy: { id: 'asc' }
-    }),
+    // One list comparison instead of one JSON condition per order. COALESCE keeps the planner off
+    // the ProductNo trigram index, which is slower than the scan for a list of this size.
+    prisma.$queryRaw<{ rowData: Prisma.JsonValue }[]>`
+      SELECT r."rowData" FROM "CsvDashboardRow" r
+      WHERE r."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+        AND COALESCE(r."rowData"->>'ProductNo', '') = ANY(${orders}::text[])
+      ORDER BY r.id
+    `,
     links.length ? prisma.orderPlacementEvent.findMany({
       where: { clientRecordId: { in: links } },
       select: { clientRecordId: true, clientDeviceId: true, shelfCodeRaw: true, branchNo: true }
