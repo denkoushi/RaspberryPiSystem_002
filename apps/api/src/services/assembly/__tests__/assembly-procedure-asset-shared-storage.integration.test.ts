@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import sharp from 'sharp';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../config/env/load-dotenv.js', () => ({}));
@@ -86,5 +87,52 @@ describeIntegration('AssemblyProcedureAsset shared storageKey deletion', () => {
     await holder;
     await expect(deletion).resolves.toBe(false);
     expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  it('writes a new file when the candidate row is deleted while placement waits for the file lock', async () => {
+    const materialStorageKey = `material-${randomUUID()}`;
+    const candidateKey = `assembly-procedure-assets/candidate-${randomUUID()}.png`;
+    const document = await prisma.assemblyProcedureDocument.create({ data: { name: materialStorageKey, imageRelativePath: '/test.png' } });
+    const candidate = randomUUID();
+    createdIds.push(candidate);
+    await prisma.assemblyProcedureAsset.create({ data: { ...metadata, id: candidate, storageKey: candidateKey, materialStorageKey } });
+    const save = vi.fn(async (input: { extension: string }) => ({
+      assetId: randomUUID(), storageKey: `assembly-procedure-assets/new-${randomUUID()}${input.extension}`,
+      relativeUrl: '/new', sha256: 'c'.repeat(64), size: 1, contentType: 'image/png'
+    }));
+    const { AssemblyProcedureDocumentAssetsService } = await import('../assembly-procedure-document-assets.service.js');
+    const service = new AssemblyProcedureDocumentAssetsService({ storage: { save, delete: vi.fn() } as never, accessService: { requireAccessPassword: vi.fn() } as never, textCandidates: {} as never });
+    vi.spyOn(service as never, 'lockEditableDocument' as never).mockResolvedValue({} as never);
+
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    let locked!: () => void;
+    const lockHeld = new Promise<void>((resolve) => { locked = resolve; });
+    const holder = prisma.$transaction(async (tx) => {
+      await lockAssemblyProcedureAssetFile(tx, candidateKey);
+      locked();
+      await released;
+      await tx.assemblyProcedureAsset.delete({ where: { id: candidate } });
+    });
+    await lockHeld;
+    const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#fff' } }).png().toBuffer();
+    const placing = prisma.$transaction((tx) => service.placeMaterialImage({ documentId: document.id, bytes: png, contentType: 'image/png', materialStorageKey }, tx));
+    for (let attempt = 0; attempt < 500; attempt += 1) {
+      const [{ waiting }] = await prisma.$queryRaw<Array<{ waiting: number }>>`
+        SELECT count(*)::int AS waiting FROM pg_locks
+        WHERE locktype = 'advisory' AND NOT granted
+          AND objid = ((hashtext(${candidateKey}::text))::bigint & 4294967295)::oid`;
+      if (waiting > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (attempt === 499) throw new Error('placement never waited on the advisory lock');
+    }
+    release();
+    await holder;
+    const placed = await placing;
+    createdIds.push(placed.assetId);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(placed.storageKey).not.toBe(candidateKey);
+    await expect(prisma.assemblyProcedureAsset.findUnique({ where: { id: placed.assetId } })).resolves.toMatchObject({ materialStorageKey });
+    await prisma.assemblyProcedureDocument.delete({ where: { id: document.id } });
   });
 });

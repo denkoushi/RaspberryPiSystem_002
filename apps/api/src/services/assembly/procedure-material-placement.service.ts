@@ -76,7 +76,7 @@ export class ProcedureMaterialPlacementService {
           let widthRatio = 0.4;
           let heightRatio = widthRatio * photoHeight / photoWidth * pageSize.width / pageSize.height;
           if (heightRatio > 0.9) { widthRatio *= 0.9 / heightRatio; heightRatio = 0.9; }
-          asset = await this.assets.uploadOverlayImage({ documentId: params.documentId, accessPassword: params.accessPassword, bytes, contentType: material.contentType, originalFileName: material.originalFileName, holderKey: params.holderKey, holderToken: params.holderToken }, tx);
+          asset = await this.assets.placeMaterialImage({ materialStorageKey: material.storageKey, documentId: params.documentId, accessPassword: params.accessPassword, bytes, contentType: material.contentType, originalFileName: material.originalFileName, holderKey: params.holderKey, holderToken: params.holderToken }, tx);
           element = { ...base, kind: 'IMAGE', assetId: asset.assetId, objectFit: 'contain', bbox: { xRatio: (1 - widthRatio) / 2, yRatio: (1 - heightRatio) / 2, widthRatio, heightRatio } };
         } else {
           element = { ...base, kind: 'TEXT', text: material.text ?? '', bbox: { xRatio: 0.1, yRatio: 0.1, widthRatio: 0.8, heightRatio: 0.2 }, style: { fontSizeRatio: OVERLAY_DEFAULT_FONT_SIZE_RATIO, fontWeight: 'bold', color: '#0f172a', align: 'start' } };

@@ -3836,6 +3836,8 @@ model AssemblyProcedureAsset {
   /// The lease is cleared when an IMAGE overlay references the asset.
   ownerDocumentId  String?
   derivedFromAssetId String?
+  /// 棚の写真から置いた行が、同じ棚の写真のファイルを共有するための印(新方式の行だけ)。
+  materialStorageKey String?
   createdAt        DateTime                            @default(now())
   overlayElements  AssemblyProcedureOverlayElement[]
   sourceRevisions  AssemblyProcedureDocumentRevision[]
@@ -3846,6 +3848,7 @@ model AssemblyProcedureAsset {
   derivedAssets    AssemblyProcedureAsset[] @relation("AssemblyProcedureAssetDerivation")
 
   @@index([storageKey], map: "AssemblyProcedureAsset_storageKey_idx")
+  @@index([materialStorageKey], map: "AssemblyProcedureAsset_materialStorageKey_idx")
   @@index([sha256], map: "AssemblyProcedureAsset_idx_sha256")
   @@index([derivedFromAssetId])
   @@index([ownerDocumentId, createdAt], map: "AssemblyProcedureAsset_idx_owner_created")

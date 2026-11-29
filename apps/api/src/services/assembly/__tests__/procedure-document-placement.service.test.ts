@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => {
     assemblyProcedureDocumentRevision: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     assemblyProcedureDocumentPage: { aggregate: vi.fn(), create: vi.fn(), findUnique: vi.fn() },
     assemblyProcedureOverlayElement: { aggregate: vi.fn(), createMany: vi.fn() },
-    assemblyProcedureAsset: { create: vi.fn(), deleteMany: vi.fn(), count: vi.fn().mockResolvedValue(0) },
+    assemblyProcedureAsset: { create: vi.fn(), findFirst: vi.fn().mockResolvedValue(null), deleteMany: vi.fn(), count: vi.fn().mockResolvedValue(0) },
     procedureManualProcess: { findFirst: vi.fn() },
     procedureManualAssignment: { findMany: vi.fn(), create: vi.fn() },
     procedureMaterial: { findUnique: vi.fn(), updateMany: vi.fn() },
@@ -50,6 +50,8 @@ beforeEach(async () => {
   db.procedureManualAssignment.findMany.mockResolvedValue([{ sortOrder: 4 }]);
   db.procedureManualAssignment.create.mockResolvedValue({ id: 'assigned' });
   db.assemblyProcedureDocument.create.mockResolvedValue({ id: documentId });
+  db.assemblyProcedureAsset.create.mockReset();
+  db.assemblyProcedureAsset.findFirst.mockReset().mockResolvedValue(null);
   db.assemblyProcedureDocument.findUnique.mockResolvedValue({ ...locked, pages: [{ pageIndex: 0, imageRelativePath: path }], revisionMetadata: { ...locked } });
   db.assemblyProcedureDocumentPage.aggregate.mockResolvedValue({ _max: { pageIndex: 5 } });
   db.assemblyProcedureDocumentPage.findUnique.mockResolvedValue({ imageRelativePath: path });
@@ -175,6 +177,47 @@ describe('procedure-material placement', () => {
     expect(mocks.db.procedureMaterial.updateMany).toHaveBeenLastCalledWith({ where: { id: material.id, discardedAt: null }, data: { documentId: 'another-document', placedAt: expect.any(Date) } });
     expect(material).toMatchObject({ documentId: 'another-document', placedAt: expect.any(Date), discardedAt: null });
     expect(material.placedAt.getTime()).toBeGreaterThanOrEqual(beforeSecond);
+  });
+  describe('shared material photo file', () => {
+    const photo = { id: 'material', kind: 'PHOTO', storageKey: 'original', contentType: 'image/png' };
+    const place = (id = documentId) => service().place({ documentId: id, materialId: 'material', pageIndex: 0 });
+    // Keep the created rows so the second placement can find the first one.
+    const keepRows = (seed: Array<Record<string, unknown>> = []) => {
+      const rows = [...seed];
+      mocks.db.assemblyProcedureAsset.create.mockImplementation(async ({ data }) => { rows.push({ ...data, createdAt: new Date() }); return data; });
+      mocks.db.assemblyProcedureAsset.findFirst.mockImplementation(async ({ where }) =>
+        rows.find((row) => Object.entries(where).every(([key, value]) => row[key] === value)) ?? null);
+      return rows;
+    };
+    beforeEach(() => mocks.db.procedureMaterial.findUnique.mockResolvedValue(photo));
+
+    it('writes the file and records materialStorageKey the first time, then shares it without writing', async () => {
+      const rows = keepRows();
+      const first = await place();
+      const second = await place('another-document');
+      expect(mocks.assetSave).toHaveBeenCalledTimes(1);
+      expect(rows[0]).toMatchObject({ id: 'asset', materialStorageKey: 'original', storageKey: 'assembly-procedure-assets/asset.png' });
+      expect(rows[1]).toMatchObject({ storageKey: 'assembly-procedure-assets/asset.png', sha256: 'a'.repeat(64), materialStorageKey: 'original', ownerDocumentId: 'another-document' });
+      expect(rows[1]!.id).not.toBe('asset');
+      expect(second.asset).toMatchObject({ assetId: rows[1]!.id, storageKey: 'assembly-procedure-assets/asset.png', relativeUrl: '/api/storage/assembly-procedure-assets/asset.png' });
+      expect(second.element).toMatchObject({ kind: 'IMAGE', assetId: rows[1]!.id });
+      expect(first.asset?.assetId).toBe('asset');
+    });
+    it('keeps the shared file when the second placement fails', async () => {
+      keepRows();
+      await place();
+      mocks.db.procedureMaterial.updateMany.mockResolvedValueOnce({ count: 0 });
+      mocks.db.assemblyProcedureAsset.count.mockResolvedValueOnce(1);
+      await expect(place('another-document')).rejects.toMatchObject({ statusCode: 409 });
+      expect(mocks.assetDelete).not.toHaveBeenCalled();
+    });
+    it('does not share from a legacy row whose materialStorageKey is null', async () => {
+      keepRows([{ id: 'legacy', kind: 'OVERLAY_IMAGE', storageKey: 'assembly-procedure-assets/legacy.png', materialStorageKey: null }]);
+      const placed = await place();
+      expect(mocks.assetSave).toHaveBeenCalledTimes(1);
+      expect(placed.asset?.storageKey).toBe('assembly-procedure-assets/asset.png');
+      expect(mocks.db.assemblyProcedureAsset.create).toHaveBeenCalledWith({ data: expect.objectContaining({ materialStorageKey: 'original' }) });
+    });
   });
   it.each([{ discardedAt: new Date() }, { documentId, placedAt: new Date(), discardedAt: new Date() }])('rejects discarded materials %j', async (state) => {
     mocks.db.procedureMaterial.findUnique.mockResolvedValue({ kind: 'TEXT', text: '本文', ...state });
