@@ -1,4 +1,4 @@
-import { lockByTextKey } from './assembly-advisory-lock.js';
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { AssemblyProcedureDocumentEditLeaseService, type AssemblyProcedureEditActor } from './assembly-procedure-document-edit-lease.service.js';
 import { procedureVideoLinksInclude } from './procedure-video.service.js';
 import { PrismaKnowledgeReviewerRepository } from '../knowledge/prisma-knowledge-reviewer.repository.js';

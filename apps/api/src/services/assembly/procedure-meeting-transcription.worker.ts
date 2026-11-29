@@ -6,7 +6,7 @@ import type { Prisma } from '@prisma/client';
 import { env } from '../../config/env.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
-import { lockByTextKey } from './assembly-advisory-lock.js';
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { MeetingTranscriptionError, transcribeProcedureMeeting } from '../inference/adapters/http-meeting-transcription.adapter.js';
 

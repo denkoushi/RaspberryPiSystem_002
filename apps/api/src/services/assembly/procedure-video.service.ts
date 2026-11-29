@@ -17,7 +17,7 @@ import type { DurableFileStorePort } from '../file-storage/durable-file-store.po
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-errors.js';
 import type { ProcedureMaterialVideo } from './procedure-material-gmail-packet-resolver.js';
-import { lockByTextKey } from './assembly-advisory-lock.js';
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { AssemblyTemplateAccessService } from './assembly-template-access.service.js';
 

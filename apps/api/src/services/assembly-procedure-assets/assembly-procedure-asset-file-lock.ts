@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 
-import { lockByTextKey } from '../assembly/assembly-advisory-lock.js';
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { runAssemblyTransaction } from '../assembly/assembly-transaction.js';
 import type { AssemblyProcedureAssetStoragePort } from './assembly-procedure-asset-storage.port.js';
 

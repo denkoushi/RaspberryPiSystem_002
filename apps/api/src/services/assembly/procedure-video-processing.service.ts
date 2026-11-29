@@ -10,7 +10,7 @@ import { logger } from '../../lib/logger.js';
 import type { DurableFileStorePort } from '../file-storage/durable-file-store.port.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-errors.js';
-import { lockByTextKey } from './assembly-advisory-lock.js';
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { FfmpegProcedureVideoTranscoderAdapter } from './ffmpeg-procedure-video-transcoder.adapter.js';
 import { ProcedureVideoTranscodeError, type ProcedureVideoTranscoderPort } from './procedure-video-transcoder.port.js';

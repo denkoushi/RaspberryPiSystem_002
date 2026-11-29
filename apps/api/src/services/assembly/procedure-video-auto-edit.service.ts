@@ -14,7 +14,7 @@ import { InferenceDeferredError } from '../inference/ports/text-completion.port.
 import { InferenceUnavailableError, type MultiImageVisionCompletionPort } from '../inference/ports/multi-image-vision-completion.port.js';
 import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
 import type { LocalLlmRuntimeControllerPort } from '../inference/runtime/local-llm-runtime-control.port.js';
-import { lockByTextKey } from './assembly-advisory-lock.js';
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { FfmpegProcedureVideoTranscoderAdapter } from './ffmpeg-procedure-video-transcoder.adapter.js';
 import { autoEditLatestOrder, autoEditPrompt, parseAutoEditSuggestion, PROCEDURE_VIDEO_AUTO_EDIT_PROMPT_VERSION } from './procedure-video-auto-edit.js';

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { isMachineSectionAssigned } from './machine-section-assignee.js';
+import { lockByTextKey } from '../../../lib/advisory-lock.js';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
@@ -18,7 +19,7 @@ type RegistrationOwnership = { planningBoards: Record<string, string[]>; searchH
 export async function autoRegisterDScheduleMinutes(input: { runId: string; blocks: DScheduleMinutesBlock[] }): Promise<void> {
   // The lock serializes imports while existing write services retain their own optimistic concurrency checks.
   await prisma.$transaction(async (lock) => {
-    await lock.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('d-schedule-minutes'))`;
+    await lockByTextKey(lock, 'd-schedule-minutes');
     const run = await prisma.productionScheduleDScheduleMinutesImportRun.findUniqueOrThrow({ where: { id: input.runId } });
     if (run.status === 'SUCCESS') return;
     const previous = await prisma.productionScheduleDScheduleMinutesImportRun.findFirst({
