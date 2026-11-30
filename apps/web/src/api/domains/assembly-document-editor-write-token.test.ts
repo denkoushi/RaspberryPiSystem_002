@@ -32,7 +32,7 @@ const mutations = {
   discard: () => discardAssemblyProcedureDocumentRevision(input),
   upload: () => uploadAssemblyProcedureOverlayImage({ ...input, file: new File(['image'], 'image.png', { type: 'image/png' }) }),
   imageRegion: () => createAssemblyProcedureImageRegion({ ...input, pageIndex: 0, bbox: { xRatio: 0, yRatio: 0, widthRatio: 1, heightRatio: 1 } }),
-  videos: () => replaceProcedurePageVideos(input.id, 0, [], input.accessPassword, input.holderToken),
+  videos: () => replaceProcedurePageVideos(input.id, 0, [], input.holderToken),
   rename: () => renameAssemblyProcedureDocument(input.id, '変更後', input.holderToken),
   delete: () => deleteAssemblyProcedureDocument(input.id, input.accessPassword, input.holderToken)
 };

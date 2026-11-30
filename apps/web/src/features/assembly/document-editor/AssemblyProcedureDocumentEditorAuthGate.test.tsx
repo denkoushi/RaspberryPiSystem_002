@@ -61,7 +61,7 @@ describe('AssemblyProcedureDocumentEditorAuthGate', () => {
     show();
     expect(await screen.findByText('編集可能')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(apiMocks.createRevision).toHaveBeenCalledExactlyOnceWith('document-1', '');
+    expect(apiMocks.createRevision).toHaveBeenCalledExactlyOnceWith('document-1');
   });
 
   it('shows the failure message with the back button when the revision cannot be created', async () => {

@@ -53,8 +53,8 @@ export async function restoreProcedureMaterial(id: string) {
   await api.post(`/assembly/procedure-materials/${encodeURIComponent(id)}/restore`);
 }
 
-export async function placeProcedureMaterial(input: { holderToken?: string | null; employeeTagUid?: string; id: string; materialId: string; pageIndex: number; accessPassword: string }) {
-  const { data } = await api.post<{ element: AssemblyProcedureOverlayElement; asset?: AssemblyProcedureOverlayAssetDto }>(`/assembly/procedure-documents/${encodeURIComponent(input.id)}/materials/${encodeURIComponent(input.materialId)}/place`, { pageIndex: input.pageIndex, accessPassword: input.accessPassword, ...(input.employeeTagUid ? { employeeTagUid: input.employeeTagUid } : {}) }, procedureEditHeaders(input.holderToken));
+export async function placeProcedureMaterial(input: { holderToken?: string | null; employeeTagUid?: string; id: string; materialId: string; pageIndex: number }) {
+  const { data } = await api.post<{ element: AssemblyProcedureOverlayElement; asset?: AssemblyProcedureOverlayAssetDto }>(`/assembly/procedure-documents/${encodeURIComponent(input.id)}/materials/${encodeURIComponent(input.materialId)}/place`, { pageIndex: input.pageIndex, ...(input.employeeTagUid ? { employeeTagUid: input.employeeTagUid } : {}) }, procedureEditHeaders(input.holderToken));
   return data;
 }
 

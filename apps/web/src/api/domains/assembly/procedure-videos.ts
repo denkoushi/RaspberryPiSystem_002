@@ -40,8 +40,8 @@ export async function getProcedurePageVideos(id: string, pageIndex: number) {
   const { data } = await api.get<{ videos: import('../../../features/assembly/procedure-manuals/procedure-video-types').ProcedureVideoSummaryDto[] }>(`/assembly/procedure-documents/${encodeURIComponent(id)}/pages/${pageIndex}/videos`);
   return data.videos;
 }
-export async function replaceProcedurePageVideos(id: string, pageIndex: number, items: import('../../../features/assembly/procedure-manuals/procedure-video-types').ProcedureVideoLinkItem[], accessPassword: string, holderToken?: string | null) {
-  const { data } = await api.put<{ videos: import('../../../features/assembly/procedure-manuals/procedure-video-types').ProcedureVideoSummaryDto[] }>(`/assembly/procedure-documents/${encodeURIComponent(id)}/pages/${pageIndex}/videos`, { items, accessPassword }, procedureEditHeaders(holderToken));
+export async function replaceProcedurePageVideos(id: string, pageIndex: number, items: import('../../../features/assembly/procedure-manuals/procedure-video-types').ProcedureVideoLinkItem[], holderToken?: string | null) {
+  const { data } = await api.put<{ videos: import('../../../features/assembly/procedure-manuals/procedure-video-types').ProcedureVideoSummaryDto[] }>(`/assembly/procedure-documents/${encodeURIComponent(id)}/pages/${pageIndex}/videos`, { items }, procedureEditHeaders(holderToken));
   return data.videos;
 }
 

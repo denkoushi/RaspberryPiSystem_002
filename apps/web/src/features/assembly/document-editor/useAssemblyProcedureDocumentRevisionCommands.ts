@@ -37,8 +37,6 @@ export type AssemblyProcedureDocumentRevisionCommandSession = {
   document: AssemblyProcedureDocumentDto | null;
   elements: AssemblyProcedureOverlayElement[];
   appliedCaptionElementIds?: string[];
-  passwordInput: string;
-  setPasswordInput: StateSetter<string>;
   busy: boolean;
   isDirty: boolean;
   readOnly: boolean;
@@ -76,7 +74,6 @@ export function useAssemblyProcedureDocumentRevisionCommands(
       document,
       elements: sessionElements,
       isDirty,
-      passwordInput,
       readOnly,
       recovery,
       setBaselineSnapshot,
@@ -102,7 +99,6 @@ export function useAssemblyProcedureDocumentRevisionCommands(
       const saved = await saveAssemblyProcedureDocumentOverlays({
         ...(session.holderToken ? { holderToken: session.holderToken } : {}),
         id: document.id,
-        accessPassword: passwordInput,
         expectedEditVersion: document.editVersion ?? 0,
         elements,
         ...(session.appliedCaptionElementIds ? { appliedCaptionElementIds: session.appliedCaptionElementIds.slice(-200) } : {})
@@ -141,7 +137,6 @@ export function useAssemblyProcedureDocumentRevisionCommands(
       conflictEditVersion,
       document,
       elements,
-      passwordInput,
       readOnly,
       recovery,
       setBaselineSnapshot,
@@ -161,7 +156,6 @@ export function useAssemblyProcedureDocumentRevisionCommands(
       const saved = await saveAssemblyProcedureDocumentOverlays({
         ...(session.holderToken ? { holderToken: session.holderToken } : {}),
         id: document.id,
-        accessPassword: passwordInput,
         expectedEditVersion: conflictEditVersion,
         elements,
         ...(session.appliedCaptionElementIds ? { appliedCaptionElementIds: session.appliedCaptionElementIds.slice(-200) } : {})

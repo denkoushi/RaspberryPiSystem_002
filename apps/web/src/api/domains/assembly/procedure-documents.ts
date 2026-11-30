@@ -7,10 +7,10 @@ import { procedureEditHeaders } from './shared';
 import type { AssemblyProcedureDocumentDto, AssemblyProcedureDocumentSummaryDto, AssemblyProcedureOverlayAssetDto, AssemblyProcedureTextCandidateDto, AssemblyProcedureGmailImportResultDto } from '../../../features/assembly/types';
 import type { AssemblyProcedureOverlayElement, OverlayRegionImage, ProcedureDocumentFeedbackRatingRequest, ProcedureLayoutSuggestionRequest } from '@raspi-system/shared-types';
 
-export async function suggestAssemblyProcedureLayout(input: ProcedureLayoutSuggestionRequest & { id: string; accessPassword: string; holderToken?: string | null; signal: AbortSignal }) {
+export async function suggestAssemblyProcedureLayout(input: ProcedureLayoutSuggestionRequest & { id: string; holderToken?: string | null; signal: AbortSignal }) {
   const { data } = await api.post(
     `/assembly/procedure-documents/${encodeURIComponent(input.id)}/layout-suggestions`,
-    { ...procedureLayoutSuggestionRequestSchema.parse({ pageIndex: input.pageIndex, elements: input.elements }), accessPassword: input.accessPassword },
+    { ...procedureLayoutSuggestionRequestSchema.parse({ pageIndex: input.pageIndex, elements: input.elements }) },
     { ...procedureEditHeaders(input.holderToken), signal: input.signal }
   );
   return procedureLayoutSuggestionResponseSchema.parse(data);
@@ -42,10 +42,9 @@ export async function setAssemblyProcedureDocumentFeedbackTarget(id: string, nig
   return procedureDocumentFeedbackResponseSchema.parse(data);
 }
 
-export async function createAssemblyProcedureDocumentRevision(id: string, accessPassword: string) {
+export async function createAssemblyProcedureDocumentRevision(id: string) {
   const { data } = await api.post<{ document: AssemblyProcedureDocumentDto }>(
-    `/assembly/procedure-documents/${encodeURIComponent(id)}/revisions`,
-    { accessPassword }
+    `/assembly/procedure-documents/${encodeURIComponent(id)}/revisions`
   );
   return data.document;
 }
@@ -53,7 +52,6 @@ export async function createAssemblyProcedureDocumentRevision(id: string, access
 export async function saveAssemblyProcedureDocumentOverlays(input: {
   holderToken?: string | null;
   id: string;
-  accessPassword: string;
   expectedEditVersion: number;
   elements: AssemblyProcedureOverlayElement[];
   appliedCaptionElementIds?: string[];
@@ -61,7 +59,6 @@ export async function saveAssemblyProcedureDocumentOverlays(input: {
   const { data } = await api.put<{ document: AssemblyProcedureDocumentDto }>(
     `/assembly/procedure-documents/${encodeURIComponent(input.id)}/overlays`,
     {
-      accessPassword: input.accessPassword,
       expectedEditVersion: input.expectedEditVersion,
       elements: input.elements,
       ...(input.appliedCaptionElementIds ? { appliedCaptionElementIds: input.appliedCaptionElementIds } : {})
@@ -74,11 +71,9 @@ export async function saveAssemblyProcedureDocumentOverlays(input: {
 export async function uploadAssemblyProcedureOverlayImage(input: {
   holderToken?: string | null;
   id: string;
-  accessPassword: string;
   file: File;
 }) {
   const formData = new FormData();
-  formData.append('accessPassword', input.accessPassword);
   formData.append('file', input.file);
   const { data } = await api.post<{ asset: AssemblyProcedureOverlayAssetDto }>(
     `/assembly/procedure-documents/${encodeURIComponent(input.id)}/assets`,
@@ -92,14 +87,13 @@ export async function rotateAssemblyProcedureAsset(input: {
   id: string;
   assetId: string;
   direction: 'left' | 'right';
-  accessPassword: string;
   holderToken?: string | null;
 }) {
   const { data } = await api.post<{
     asset: AssemblyProcedureOverlayAssetDto & { originalAsset?: AssemblyProcedureOverlayAssetDto };
   }>(
     `/assembly/procedure-documents/${encodeURIComponent(input.id)}/assets/${encodeURIComponent(input.assetId)}/rotate`,
-    { accessPassword: input.accessPassword, direction: input.direction },
+    { direction: input.direction },
     procedureEditHeaders(input.holderToken)
   );
   return data.asset;
@@ -108,12 +102,11 @@ export async function rotateAssemblyProcedureAsset(input: {
 export async function sharpenAssemblyProcedureOverlayImage(input: {
   id: string;
   assetId: string;
-  accessPassword: string;
   holderToken?: string | null;
 }) {
   const { data } = await api.post<{ asset: AssemblyProcedureOverlayAssetDto & { derivedFromAssetId: string } }>(
     `/assembly/procedure-documents/${encodeURIComponent(input.id)}/assets/${encodeURIComponent(input.assetId)}/sharpen`,
-    { accessPassword: input.accessPassword },
+    {},
     procedureEditHeaders(input.holderToken)
   );
   return data.asset;
@@ -122,7 +115,6 @@ export async function sharpenAssemblyProcedureOverlayImage(input: {
 type AssemblyProcedureImageRegionInput = {
   holderToken?: string | null;
   id: string;
-  accessPassword: string;
   pageIndex: number;
   bbox: AssemblyProcedureOverlayElement['bbox'];
   overlays?: OverlayRegionImage[];
@@ -130,7 +122,6 @@ type AssemblyProcedureImageRegionInput = {
 
 function regionRequestBody(input: AssemblyProcedureImageRegionInput) {
   return {
-    accessPassword: input.accessPassword,
     pageIndex: input.pageIndex,
     bbox: input.bbox,
     ...(input.overlays ? { overlays: input.overlays } : {})
@@ -164,7 +155,6 @@ export async function createAssemblyProcedureTextRewriteRegion(input: AssemblyPr
 
 export async function findAssemblyProcedureTextCandidates(input: {
   id: string;
-  accessPassword: string;
   pageIndex: number;
   bbox: AssemblyProcedureOverlayElement['bbox'];
   overlays?: OverlayRegionImage[];
@@ -173,7 +163,6 @@ export async function findAssemblyProcedureTextCandidates(input: {
   const { data } = await api.post<{ candidates: AssemblyProcedureTextCandidateDto[] }>(
     `/assembly/procedure-documents/${encodeURIComponent(input.id)}/regions/text`,
     {
-      accessPassword: input.accessPassword,
       pageIndex: input.pageIndex,
       bbox: input.bbox,
       ...(input.overlays ? { overlays: input.overlays } : {}),
@@ -186,13 +175,11 @@ export async function findAssemblyProcedureTextCandidates(input: {
 export async function discardAssemblyProcedureDocumentRevision(input: {
   holderToken?: string | null;
   id: string;
-  accessPassword: string;
   expectedEditVersion?: number;
 }) {
   const { data } = await api.post<{ document: AssemblyProcedureDocumentDto }>(
     `/assembly/procedure-documents/${encodeURIComponent(input.id)}/discard-revision`,
     {
-      accessPassword: input.accessPassword,
       expectedEditVersion: input.expectedEditVersion
     },
     procedureEditHeaders(input.holderToken)
@@ -312,15 +299,14 @@ export async function createBlankAssemblyProcedureDocument(name: string, assignm
   return { ...data.document, assignmentError: data.assignmentError };
 }
 
-export async function addBlankAssemblyProcedurePage(input: { holderToken?: string | null; id: string; accessPassword: string; expectedEditVersion: number; afterPageIndex?: number }) {
-  const { data } = await api.post<{ document: AssemblyProcedureDocumentDto }>(`/assembly/procedure-documents/${encodeURIComponent(input.id)}/pages/blank`, { accessPassword: input.accessPassword, expectedEditVersion: input.expectedEditVersion, ...(input.afterPageIndex === undefined ? {} : { afterPageIndex: input.afterPageIndex }) }, procedureEditHeaders(input.holderToken));
+export async function addBlankAssemblyProcedurePage(input: { holderToken?: string | null; id: string; expectedEditVersion: number; afterPageIndex?: number }) {
+  const { data } = await api.post<{ document: AssemblyProcedureDocumentDto }>(`/assembly/procedure-documents/${encodeURIComponent(input.id)}/pages/blank`, { expectedEditVersion: input.expectedEditVersion, ...(input.afterPageIndex === undefined ? {} : { afterPageIndex: input.afterPageIndex }) }, procedureEditHeaders(input.holderToken));
   return data.document;
 }
 
 export async function importAssemblyProcedurePages(input: {
   holderToken?: string | null;
   id: string;
-  accessPassword: string;
   expectedEditVersion: number;
   sourceDocumentId: string;
   sourcePageIndexes: number[];
@@ -333,13 +319,13 @@ export async function importAssemblyProcedurePages(input: {
   return data.document;
 }
 
-export async function deleteAssemblyProcedurePage(input: { holderToken?: string | null; id: string; pageIndex: number; accessPassword: string; expectedEditVersion: number }) {
-  const { data } = await api.post<{ document: AssemblyProcedureDocumentDto }>(`/assembly/procedure-documents/${encodeURIComponent(input.id)}/pages/${input.pageIndex}/delete`, { accessPassword: input.accessPassword, expectedEditVersion: input.expectedEditVersion }, procedureEditHeaders(input.holderToken));
+export async function deleteAssemblyProcedurePage(input: { holderToken?: string | null; id: string; pageIndex: number; expectedEditVersion: number }) {
+  const { data } = await api.post<{ document: AssemblyProcedureDocumentDto }>(`/assembly/procedure-documents/${encodeURIComponent(input.id)}/pages/${input.pageIndex}/delete`, { expectedEditVersion: input.expectedEditVersion }, procedureEditHeaders(input.holderToken));
   return data.document;
 }
 
 export async function moveAssemblyProcedurePage({ id, pageIndex, holderToken, ...body }: {
-  id: string; pageIndex: number; toPageIndex: number; holderToken?: string | null; accessPassword: string; expectedEditVersion: number;
+  id: string; pageIndex: number; toPageIndex: number; holderToken?: string | null; expectedEditVersion: number;
 }) {
   const { data } = await api.post<{ document: AssemblyProcedureDocumentDto }>(
     `/assembly/procedure-documents/${encodeURIComponent(id)}/pages/${pageIndex}/move`, body, procedureEditHeaders(holderToken)

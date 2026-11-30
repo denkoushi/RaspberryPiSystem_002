@@ -17,7 +17,6 @@ type Session = {
   document: AssemblyProcedureDocumentDto | null;
   elements: AssemblyProcedureOverlayElement[];
   selectedElement: AssemblyProcedureOverlayElement | null;
-  passwordInput: string;
   holderToken: string | null;
   readOnly: boolean;
   busy: boolean;
@@ -122,7 +121,7 @@ export function useDocumentEditorImageRotation(session: Session) {
         const sourceAssetIds = [...new Set(images.map(image => image.assetId))];
         const results = await Promise.allSettled(sourceAssetIds.map(async (assetId) => [
           assetId, await rotateAssemblyProcedureAsset({
-            id: document.id, accessPassword: current.passwordInput, holderToken, assetId, direction
+            id: document.id, holderToken, assetId, direction
           })
         ] as const));
         if (!isCurrent()) return;

@@ -69,7 +69,6 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
   const [baselineSnapshot, setBaselineSnapshot] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [accessGranted, setAccessGranted] = useState(false);
-  const [passwordInput, setPasswordInput] = useState('');
   const [busy, setBusyState] = useState(false);
   const busyRef = useRef(false);
   const setBusy = useCallback((value: import('react').SetStateAction<boolean>) => {
@@ -152,7 +151,6 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     documentId: document?.id ?? null,
     pageIndex: selectedPageIndex,
     elements: selectedPageElements,
-    accessPassword: passwordInput,
     holderToken: editLease.holderToken,
     disabled: baseReadOnly || busy || conflict || !editLease.mine,
     onStart: () => { setSelectedOverlayId(null); setSelectionMode(false); setMessage(null); },
@@ -161,7 +159,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
       if (!document) return false;
       setBusy(true);
       try {
-        const next = await addBlankAssemblyProcedurePage({ id: document.id, holderToken: editLease.holderToken, accessPassword: passwordInput, expectedEditVersion: document.editVersion ?? 0, afterPageIndex: selectedPageIndex });
+        const next = await addBlankAssemblyProcedurePage({ id: document.id, holderToken: editLease.holderToken, expectedEditVersion: document.editVersion ?? 0, afterPageIndex: selectedPageIndex });
         setDocument(current => ({ ...next, assets: { ...next.assets, ...current?.assets } }));
         setBaselineSnapshot(current => current === null ? null : overlayDraftSnapshot(shiftOverlayPages(JSON.parse(current) as AssemblyProcedureOverlayElement[], selectedPageIndex)));
         dispatch({ type: 'shiftPages', afterPageIndex: selectedPageIndex });
@@ -185,8 +183,6 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     appliedCaptionElementIds: layoutSuggestions.appliedCaptionElementIds,
     document,
     elements,
-    passwordInput,
-    setPasswordInput,
     busy,
     isDirty,
     readOnly,
@@ -217,7 +213,6 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     elements,
     input.onNavigateAfterPublish,
     isDirty,
-    passwordInput,
     readOnly,
     recovery,
     commitMaterialPlacements,
@@ -241,7 +236,6 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     trackMaterialPlacement,
     document,
     elements,
-    passwordInput,
     get busy() { return busyRef.current; },
     pendingRange,
     readOnly,
@@ -266,7 +260,6 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     document,
     onEditLeaseError,
     editLease.holderToken,
-    passwordInput,
     pendingRange,
     readOnly,
     selectedElement,
@@ -301,7 +294,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
         setDocument(next);
         setSelectedPageIndex(next.pages[0]?.pageIndex ?? 0);
         try {
-          const editable = await createAssemblyProcedureDocumentRevision(next.id, '');
+          const editable = await createAssemblyProcedureDocumentRevision(next.id);
           if (cancelled) return;
           const nextElements = selectDocumentOverlayElements(editable);
           setDocument(editable);
@@ -413,7 +406,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
   const clearPageSelection = () => { setSelectedOverlayId(null); setPendingRange(null); setSelectionMode(false); setTextCandidates([]); setTextCandidateRange(null); };
   const { addBlankPage, importPages, deletePage, movePage } = useDocumentEditorPageCommands({
     document, history, draftElements, inlineDraft, baselineSnapshot, materials, recovery,
-    holderToken: editLease.holderToken, passwordInput, readOnly, busyRef, conflict, isDirty,
+    holderToken: editLease.holderToken, readOnly, busyRef, conflict, isDirty,
     dispatch, setDocument, setInlineDraft, setBaselineSnapshot, setSelectedPageIndex, setSelectedPage,
     clearPageSelection, setBusy, setMessage, setErrorMessage, setConflict, setConflictEditVersion, onEditLeaseError
   });
@@ -467,7 +460,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     setMessage(null);
     try {
       const asset = await sharpenAssemblyProcedureOverlayImage({
-        id: document.id, assetId: selectedImageAssetId, accessPassword: passwordInput, holderToken
+        id: document.id, assetId: selectedImageAssetId, holderToken
       });
       if (!isCurrentPhotoEdit(document.id, requestedDocumentId, holderToken, scope)) return;
       setDocument(current => current?.id === document.id
@@ -492,7 +485,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
 
   const beginOverlayDrag = useCallback(() => { if (!readOnly && !busyRef.current) dispatch({ type: 'beginDrag' }); }, [readOnly]);
   const endOverlayDrag = useCallback(() => dispatch({ type: 'endDrag' }), []);
-  const { undo, redo } = useDocumentEditorHistoryCommands({ history, dispatch, materials, document, setDocument, passwordInput, holderToken: editLease.holderToken, readOnly, materialPlacementAllowed: !conflict && editLease.mine, get busy() { return busyRef.current; }, setBusy, setErrorMessage, onEditLeaseError });
+  const { undo, redo } = useDocumentEditorHistoryCommands({ history, dispatch, materials, document, setDocument, holderToken: editLease.holderToken, readOnly, materialPlacementAllowed: !conflict && editLease.mine, get busy() { return busyRef.current; }, setBusy, setErrorMessage, onEditLeaseError });
   const selectOverlay = useEditorCallback((id: string | null) => { if (!layoutSuggestions.locked) { if (id !== selectedOverlayId) flushInlineText(); setSelectedOverlayId(id); } });
   const selectMode = useCallback((value: boolean) => { if (!layoutSuggestions.locked) setSelectionMode(value); }, [layoutSuggestions.locked]);
   const save = useEditorCallback(() => revisionCommands.save(flushInlineText()));
@@ -536,8 +529,6 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     conflictEditVersion,
     reloadConflict: revisionCommands.reloadConflict,
     retryConflictSave: revisionCommands.retryConflictSave,
-    passwordInput,
-    setPasswordInput,
     selectedPageIndex,
     setSelectedPageIndex: setSelectedPage,
     selectedPage,

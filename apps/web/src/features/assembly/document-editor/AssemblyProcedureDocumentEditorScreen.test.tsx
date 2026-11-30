@@ -127,8 +127,6 @@ function makeController(
     conflictEditVersion: null,
     reloadConflict: vi.fn(async () => undefined),
     retryConflictSave: vi.fn(async () => undefined),
-    passwordInput: '1234',
-    setPasswordInput: vi.fn(),
     selectedPageIndex: 0,
     setSelectedPageIndex: vi.fn(),
     selectedPage,

@@ -280,7 +280,6 @@ export function ProcedureManualWorkshop() {
     try {
       await discardAssemblyProcedureDocumentRevision({
         id: item.draftRevision.documentId,
-        accessPassword: '',
         expectedEditVersion: item.draftRevision.editVersion
       });
     } catch (cause) { setOperationMessage(readAssemblyApiErrorMessage(cause, '改版を破棄できません')); }

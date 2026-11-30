@@ -85,7 +85,7 @@ describe('procedure-manuals workshop', () => {
     expect(within(dialog).getByText('改版ラベル。元に戻せません')).toBeInTheDocument();
     mocks.overview.mockResolvedValue({ ...overview, processes: [{ processId: 'assembly', count: 1, items: [published] }] });
     fireEvent.click(within(dialog).getByRole('button', { name: '破棄' }));
-    await waitFor(() => expect(mocks.discard).toHaveBeenCalledExactlyOnceWith({ id: 'v3', accessPassword: '', expectedEditVersion: 8 }));
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalledExactlyOnceWith({ id: 'v3', expectedEditVersion: 8 }));
     await waitFor(() => expect(screen.queryByRole('button', { name: '改版を破棄' })).not.toBeInTheDocument());
     expect(mocks.allOverview).toHaveBeenCalledTimes(2);
     expect(mocks.replace).not.toHaveBeenCalled();
@@ -130,7 +130,7 @@ describe('procedure-manuals workshop', () => {
     } else {
       fireEvent.click(button);
       fireEvent.click(within(screen.getByRole('dialog', { name: '改版を破棄' })).getByRole('button', { name: '破棄' }));
-      await waitFor(() => expect(mocks.discard).toHaveBeenCalledExactlyOnceWith({ id: 'common-v3', accessPassword: '', expectedEditVersion: 5 }));
+      await waitFor(() => expect(mocks.discard).toHaveBeenCalledExactlyOnceWith({ id: 'common-v3', expectedEditVersion: 5 }));
     }
   });
 
