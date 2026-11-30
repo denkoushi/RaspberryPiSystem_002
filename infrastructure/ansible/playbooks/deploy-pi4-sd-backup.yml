@@ -26,6 +26,9 @@
       - raspi4-assembly-02
     pi4_sd_backup_service_name: raspi-pi4-sd-backup.service
     pi4_sd_backup_timer_name: raspi-pi4-sd-backup.timer
+    pi4_sd_backup_alert_service_name: raspi-pi4-sd-backup-alert.service
+    # The API imports the alert files this script writes.
+    pi4_sd_backup_alert_script: /opt/RaspberryPiSystem_002/scripts/generate-alert.sh
 
   pre_tasks:
     - name: Refuse any host other than the Business Pi5
@@ -89,6 +92,7 @@
         mode: '0644'
       loop:
         - __init__.py
+        - alert.py
         - plan.py
         - runner.py
 
@@ -115,6 +119,7 @@
       loop:
         - { src: raspi-pi4-sd-backup.env.j2, dest: "{{ pi4_sd_backup_env_file }}" }
         - { src: raspi-pi4-sd-backup.service.j2, dest: "/etc/systemd/system/{{ pi4_sd_backup_service_name }}" }
+        - { src: raspi-pi4-sd-backup-alert.service.j2, dest: "/etc/systemd/system/{{ pi4_sd_backup_alert_service_name }}" }
         - { src: raspi-pi4-sd-backup.timer.j2, dest: "/etc/systemd/system/{{ pi4_sd_backup_timer_name }}" }
 
     - name: Keep the timer disabled unless explicitly enabled
