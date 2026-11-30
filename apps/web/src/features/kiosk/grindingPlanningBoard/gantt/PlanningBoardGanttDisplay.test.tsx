@@ -1511,3 +1511,29 @@ describe('two-machine forward dragging', () => {
     }
   });
 });
+
+it('hides the toolbar and the resource head only while the two-machine shelf can bring them back', () => {
+  localStorage.clear();
+  const values = props('forward');
+  const board = (extra: Partial<PlanningBoardGanttProps>) => <main><PlanningBoardGanttDisplay {...values} {...extra} /></main>;
+  const { rerender, unmount } = render(board({ colorBySeiban: true }));
+  const hidden = () => screen.getByRole('main').hasAttribute('data-top-hidden');
+  const head = () => screen.getByTestId('planning-single-resource-head').parentElement!;
+  fireEvent.click(screen.getByRole('button', { name: '上の段を隠す' }));
+  expect(hidden()).toBe(true);
+  expect(head()).toHaveClass('hidden');
+  fireEvent.click(screen.getByRole('button', { name: /製番の棚を(畳む|開く)/ }));
+  expect(screen.getByRole('button', { name: '上の段を隠す' })).toHaveAttribute('aria-pressed', 'true');
+  rerender(board({ colorBySeiban: false }));
+  expect(hidden()).toBe(false);
+  expect(head()).not.toHaveClass('hidden');
+  rerender(board({ colorBySeiban: true, singleResourceCd: '021' }));
+  expect(hidden()).toBe(false);
+  expect(screen.queryByRole('button', { name: '上の段を隠す' })).not.toBeInTheDocument();
+  unmount();
+  render(board({ colorBySeiban: true }));
+  expect(hidden()).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '上の段を隠す' }));
+  expect(hidden()).toBe(false);
+  localStorage.clear();
+});

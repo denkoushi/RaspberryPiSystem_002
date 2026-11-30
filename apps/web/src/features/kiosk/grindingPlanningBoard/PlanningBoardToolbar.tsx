@@ -133,6 +133,8 @@ export type PlanningBoardToolbarProps = {
   scopeDisabled?: boolean;
   registeredCount: number;
   feedback?: ReactNode;
+  /** A routine notice goes away together with the hidden toolbar; failures stay over the Gantt. */
+  noticeRoutine?: boolean;
   notice?: ReactNode;
   onOpenDrawer: () => void;
   onCategoryChange: (category: GrindingPlanningBoardCategory) => void;
@@ -176,6 +178,7 @@ export function PlanningBoardToolbar({
   scopeDisabled = false,
   registeredCount,
   feedback,
+  noticeRoutine = false,
   notice,
   onOpenDrawer,
   onCategoryChange,
@@ -252,7 +255,7 @@ export function PlanningBoardToolbar({
   usePlanningBoardToolbarWheel(toolbar);
   return (
     <div className="relative">
-    <div ref={toolbar} data-planning-board-toolbar className="[&_button[aria-disabled=true]]:opacity-55 flex h-[66px] min-w-0 flex-nowrap items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-lg border border-slate-800 bg-slate-925 px-2 py-1.5">
+    <div ref={toolbar} data-planning-board-toolbar className="[&_button[aria-disabled=true]]:opacity-55 flex group-data-[top-hidden]/board:hidden h-[66px] min-w-0 flex-nowrap items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-lg border border-slate-800 bg-slate-925 px-2 py-1.5">
       <button
         type="button"
         onClick={onOpenDrawer}
@@ -460,7 +463,7 @@ export function PlanningBoardToolbar({
         </svg>
       </button>
     </div>
-    {notice ? <div data-planning-board-notice className="pointer-events-none absolute inset-x-0 top-full z-40 mt-1 h-11"><div className="pointer-events-auto h-full shadow-lg shadow-black/50">{notice}</div></div> : null}
+    {notice ? <div data-planning-board-notice className={clsx('pointer-events-none absolute inset-x-0 top-full z-40 mt-1 h-11', noticeRoutine && 'group-data-[top-hidden]/board:hidden')}><div className="pointer-events-auto h-full shadow-lg shadow-black/50">{notice}</div></div> : null}
     </div>
   );
 }
