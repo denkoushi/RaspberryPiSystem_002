@@ -7,7 +7,7 @@ import { buildMaxProductNoWinnerCondition } from './row-resolver/index.js';
 
 type EffectiveDueDateRow = {
   fseiban: string;
-  minDueDate: Date | null;
+  minDueDate: Date;
 };
 
 type SeibanProcessingDueDateRow = {
@@ -15,9 +15,10 @@ type SeibanProcessingDueDateRow = {
   dueDate: Date;
 };
 
+/** 納期の入った行から読む(全行の winner 判定を避ける)。納期の無い製番は Map に含めない。 */
 export async function listEarliestEffectiveDueDateBySeiban(
   fseibans?: string[]
-): Promise<Map<string, Date | null>> {
+): Promise<Map<string, Date>> {
   const targets = normalizeFseibanList(fseibans ?? [], Number.POSITIVE_INFINITY);
   const targetFilter =
     targets.length > 0
@@ -29,9 +30,10 @@ export async function listEarliestEffectiveDueDateBySeiban(
       ("CsvDashboardRow"."rowData"->>'FSEIBAN') AS "fseiban",
       MIN("n"."dueDate") AS "minDueDate"
     FROM "CsvDashboardRow"
-    LEFT JOIN "ProductionScheduleRowNote" AS "n"
+    INNER JOIN "ProductionScheduleRowNote" AS "n"
       ON "n"."csvDashboardRowId" = "CsvDashboardRow"."id"
       AND "n"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+      AND "n"."dueDate" IS NOT NULL
     WHERE "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
       AND ${buildMaxProductNoWinnerCondition('CsvDashboardRow')}
       AND NULLIF(TRIM("CsvDashboardRow"."rowData"->>'FSEIBAN'), '') IS NOT NULL
