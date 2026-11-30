@@ -3767,6 +3767,7 @@ model AssemblyProcedureDocumentFeedback {
   createdAt       DateTime                  @default(now())
   document        AssemblyProcedureDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
   ratings         AssemblyProcedureDocumentFeedbackRating[]
+  learningCases   AssemblyProcedureDocumentFeedbackCase[]
 
   @@unique([documentId, sourceUpdatedAt], map: "AssemblyProcedureDocumentFeedback_document_source_key")
   @@index([revisionRootId, sourceUpdatedAt, revisionNumber], map: "AssemblyProcedureDocumentFeedback_root_source_idx")
@@ -3783,6 +3784,48 @@ model AssemblyProcedureDocumentFeedbackRating {
   feedback   AssemblyProcedureDocumentFeedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
 
   @@id([feedbackId, section, itemIndex])
+  @@index([updatedAt], map: "AssemblyFeedbackRating_updated_at_idx")
+}
+
+model AssemblyProcedureDocumentFeedbackProposal {
+  id                  String   @id @default(uuid())
+  status              String
+  additions           Json
+  promptVersion       String
+  ratingCount         Int
+  ratedThrough        DateTime
+  improveMissCount    Int
+  improveMissBefore   Int
+  improveMissAfter    Int
+  improveUsefulCount  Int
+  improveUsefulBefore Int
+  improveUsefulAfter  Int
+  holdoutMissCount    Int
+  holdoutMissBefore   Int
+  holdoutMissAfter    Int
+  holdoutUsefulCount  Int
+  holdoutUsefulBefore Int
+  holdoutUsefulAfter  Int
+  createdAt           DateTime @default(now())
+  decidedAt           DateTime?
+  cases               AssemblyProcedureDocumentFeedbackCase[]
+
+  @@index([ratedThrough], map: "AssemblyFeedbackProposal_rated_through_idx")
+  @@index([status, decidedAt], map: "AssemblyFeedbackProposal_status_decided_idx")
+}
+
+model AssemblyProcedureDocumentFeedbackCase {
+  proposalId String
+  feedbackId String
+  split      String
+  before     Json
+  after      Json
+  judgement  Json
+  proposal   AssemblyProcedureDocumentFeedbackProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade, map: "AssemblyFeedbackCase_proposal_fkey")
+  feedback   AssemblyProcedureDocumentFeedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade, map: "AssemblyFeedbackCase_feedback_fkey")
+
+  @@id([proposalId, feedbackId], map: "AssemblyFeedbackCase_pkey")
+  @@index([feedbackId], map: "AssemblyFeedbackCase_feedback_idx")
 }
 
 /// 行がある系列は、夜に AI が読む対象から外す。行が無ければ読む。
