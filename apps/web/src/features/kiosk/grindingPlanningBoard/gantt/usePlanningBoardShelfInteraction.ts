@@ -39,7 +39,7 @@ export function shelfSelectionPreview(selection: ShelfSelection, lanes: readonly
     drop: drop(candidates.filter(lane => lane.resource === bar.resource)) ?? drop(candidates.filter(lane => lane.resource !== bar.resource)) };
 }
 
-export type ShelfDropResolver = (x: number, y: number, source: GanttBar, allowed: ReadonlySet<string>, moving: ReadonlySet<string>) => ForwardDragPreview['drop'];
+export type ShelfDropResolver = (x: number, y: number, source: GanttBar, allowed: ReadonlySet<string>, moving: ReadonlySet<string>, entryMode?: 'all' | 'only') => ForwardDragPreview['drop'];
 export type SeibanShelfHandle = {
   placeAt: (x: number, y: number) => boolean;
 };
@@ -61,11 +61,11 @@ export function usePlanningBoardShelfInteraction(shared: SharedShelfInteraction 
   const actions = useMemo(() => ({ move: rowActions.onResourceMove, reorder: rowActions.onResourceReorder, canMove: rowActions.canMoveResource }), [rowActions]);
   const geometry = useRef({ lanes, start, dayWidth });
   useLayoutEffect(() => { geometry.current = { lanes, start, dayWidth }; });
-  const getDrop = useCallback<ShelfDropResolver>((x, y, source, allowed, moving) => {
+  const getDrop = useCallback<ShelfDropResolver>((x, y, source, allowed, moving, entryMode) => {
     const current = geometry.current;
     const drop = findForwardDrop(x, y, source, allowed, forwardDropBoard(viewport.current), current.lanes.current,
-      current.start, current.dayWidth, moving);
-    return drop?.bar?.item.kind === 'test' ? null : drop;
+      current.start, current.dayWidth, moving, entryMode);
+    return !entryMode && drop?.bar?.item.kind === 'test' ? null : drop;
   }, [viewport]);
   useLayoutEffect(() => {
     if (!shared || !resource) return;

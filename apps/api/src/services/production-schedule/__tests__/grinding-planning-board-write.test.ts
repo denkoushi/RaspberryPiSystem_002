@@ -34,7 +34,7 @@ const detail = { updatedAt: null, rowNotes: [], orderSupplements: [], production
 const savedOverride = (extra: Partial<Override> = {}): Override => ({
   id: 'override', csvDashboardId: 'dashboard', siteKey: 'site', itemKey, overrideResourceCd: null,
   overrideDueDate: new Date('2026-11-02'), overrideDueDateSetAt: null, dueDateCleared: false, alternateRank: null,
-  orderPinned: false, specialDueKind: null, specialDueExpiresAt: null, version: 1, createdAt: new Date(0), updatedAt: new Date(0), ...extra
+  orderPinned: false, entered: false, specialDueKind: null, specialDueExpiresAt: null, version: 1, createdAt: new Date(0), updatedAt: new Date(0), ...extra
 });
 
 describe('planning due input timestamps', () => {
@@ -44,7 +44,8 @@ describe('planning due input timestamps', () => {
   it.each([
     { name: 'new due', current: undefined, date: '2026-11-02', writes: true },
     { name: 'same inactive stored due', current: savedOverride(), date: '2026-11-02', writes: true },
-    { name: 'same effective Excel due', current: savedOverride({ alternateRank: 5 }), date: '2026-11-13', writes: false }
+    { name: 'same effective Excel due', current: savedOverride({ alternateRank: 5 }), date: '2026-11-13', writes: false },
+    { name: 'legacy due request keeps the entered flag and rank', current: savedOverride({ alternateRank: 5, entered: true }), date: '2026-11-02', writes: true }
   ])('$name', async ({ current, date, writes }) => {
     const overrides = new Map(current ? [[itemKey, current]] : []);
     mocks.source.readWinnerRowsByIds.mockResolvedValue([row]);
@@ -71,6 +72,10 @@ describe('planning due input timestamps', () => {
     }
     expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).toHaveBeenCalledOnce();
     const write = mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert.mock.calls[0][0];
+    if (current?.entered) {
+      expect(write.update).toMatchObject({ entered: true, alternateRank: 5 });
+      expect(result.items[0]).toMatchObject({ entered: true, alternateRank: 5 });
+    }
     for (const data of [write.create, write.update]) {
       expect(data.overrideDueDateSetAt).toEqual(new Date());
       expect(data.overrideDueDate).toEqual(new Date('2026-11-02'));

@@ -1,3 +1,4 @@
+import { planningBoardRankBand } from '@raspi-system/shared-types';
 import { act, renderHook } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +7,7 @@ import { productionFixture } from './__perf__/fixture';
 import { planningBoardLaneOrder, planningBoardOrderMetrics } from './gantt/planningBoardAutoOrder';
 import { buildForwardPlanningBoardGanttLayout } from './gantt/planningBoardGanttLayout';
 import { applyOptimisticOverride } from './planningBoardPageModel';
-import { resolveGrindingPlanningBoardResource, resolvePlanningBoardOrderBand, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 import { usePlanningBoardPageGantt } from './usePlanningBoardPageGantt';
 import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 
@@ -199,8 +200,8 @@ describe('unit order preview and writes', () => {
     const initial = planningBoardLaneOrder({ ...input, allocation: 'alternate', seibanOrder: input.seibans });
     const byId = new Map<string, GrindingPlanningBoardBar>([...input.items, ...input.testBars].map(item => [item.itemId, item]));
     const expectBands = (ids: readonly string[], resource: string) => {
-      const bands = ids.map(id => resolvePlanningBoardOrderBand(byId.get(id)!));
-      const specialBands = initial[resource]!.map(id => resolvePlanningBoardOrderBand(byId.get(id)!)).filter(band => band !== null);
+      const bands = ids.map(id => planningBoardRankBand(byId.get(id)!));
+      const specialBands = initial[resource]!.map(id => planningBoardRankBand(byId.get(id)!)).filter(band => band !== null);
       expect(bands).toEqual([...specialBands, ...Array(ids.length - specialBands.length).fill(null)]);
       for (const test of input.testBars.filter(item => item.resourceCd === resource)) {
         expect(ids.indexOf(test.itemId)).toBe(initial[resource]!.indexOf(test.itemId));

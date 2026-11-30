@@ -1,9 +1,10 @@
+import { planningBoardRankBand, planningBoardTestBarBand } from '@raspi-system/shared-types';
 import { useEffect, useRef, useState } from 'react';
 
 import { createKioskGrindingPlanningBoardTestBar, mutateKioskGrindingPlanningBoardTestBar } from '../../../api/domains/production-schedule/grinding-planning-board';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
-import { comparePlanningBoardBarOrder, resolveGrindingPlanningBoardResource, resolvePlanningBoardOrderBand, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { sortMixedPlanningBoardLane, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 
 
 import type { ResourceOrderHistory } from './planningBoardPageModel';
@@ -23,6 +24,7 @@ export type PlanningBoardTestBarControls = {
   remove: (item: GrindingPlanningBoardTestBar) => void;
   complete: (item: GrindingPlanningBoardTestBar, intent: 'complete' | 'incomplete') => void;
   accept: (result: PlanningBoardWriteResult) => void;
+  previewRanks?: (ranks: ReadonlyMap<string, number>) => () => void;
   undo: (entry: ResourceOrderHistory, done: () => void) => boolean;
   reorder?: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after') => void;
   disabled: boolean;
@@ -74,15 +76,23 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
   };
   return { bars, selectedId, selectedBar: bars.find((item) => item.itemId === selectedId) ?? null,
     nextSequence, disabled,
+    previewRanks: ranks => {
+      const id = ++pendingId.current;
+      setPending(writes => [...writes, { id, siteKey: data?.siteKey ?? '', apply: bars =>
+        bars.map(bar => ranks.has(bar.itemId) ? { ...bar, alternateRank: ranks.get(bar.itemId)! } : bar) }]);
+      return () => clearPending(id);
+    },
     select: (item, selected) => { if (!isPendingPlanningTestBar(item)) setSelectedId(item.kind === 'test' && selected ? item.itemId : null); }, accept,
     create: async (resourceCd, minutes, after, partName = null) => {
       if (disabled || after?.kind !== 'test' && after?.standardHoursMissing || (after && isPendingPlanningTestBar(after))) return false;
       const id = ++pendingId.current;
       const normal = sortGrindingPlanningBoardItems(items.filter((item) => !item.standardHoursMissing && !item.isCompleted && resolveGrindingPlanningBoardResource(item, 'alternate') === resourceCd), data?.seibanOrder ?? [], 'resource', 'alternate');
       const lane: GrindingPlanningBoardBar[] = [...normal, ...bars.filter((bar) => !bar.isCompleted && !bar.deletedAt && bar.resourceCd === resourceCd)];
-      if (lane.some((bar) => bar.kind === 'test')) lane.sort(comparePlanningBoardBarOrder);
-      const unbanded = lane.filter((bar) => resolvePlanningBoardOrderBand(bar) == null);
-      const at = after && resolvePlanningBoardOrderBand(after) == null ? unbanded.findIndex((bar) => bar.itemId === after.itemId) + 1 : 0;
+      sortMixedPlanningBoardLane(lane);
+      const { enteredFirst, testBand } = planningBoardTestBarBand(lane);
+      const unbanded = lane.filter(bar => planningBoardRankBand(bar, enteredFirst) === testBand);
+      const at = !after ? 0 : planningBoardRankBand(after, enteredFirst) === testBand
+        ? unbanded.findIndex(bar => bar.itemId === after.itemId) + 1 : enteredFirst ? unbanded.length : 0;
       const temporary: GrindingPlanningBoardTestBar = { kind: 'test', itemId: `test:pending:${id}`, itemRevision: `test:pending:${id}`, version: 0,
         sequence: nextSequence, partName, name: partName || `テスト${nextSequence}`, resourceCd, minutes, alternateRank: at + 1, isCompleted: false, completedAt: null, deletedAt: null };
       unbanded.splice(at, 0, temporary);
@@ -105,8 +115,9 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
     remove: (item) => {
       const normal = sortGrindingPlanningBoardItems(items.filter((candidate) => !candidate.standardHoursMissing && !candidate.isCompleted && resolveGrindingPlanningBoardResource(candidate, 'alternate') === item.resourceCd), data?.seibanOrder ?? [], 'resource', 'alternate');
       const lane: GrindingPlanningBoardBar[] = [...normal, ...bars.filter((bar) => !bar.isCompleted && !bar.deletedAt && bar.resourceCd === item.resourceCd)];
-      lane.sort(comparePlanningBoardBarOrder);
-      const unbanded = lane.filter((bar) => resolvePlanningBoardOrderBand(bar) == null);
+      sortMixedPlanningBoardLane(lane);
+      const { enteredFirst, testBand } = planningBoardTestBarBand(lane);
+      const unbanded = lane.filter(bar => planningBoardRankBand(bar, enteredFirst) === testBand);
       const at = unbanded.findIndex((bar) => bar.itemId === item.itemId);
       const restoreAfterItemId = at < 0 ? undefined : unbanded[at - 1]?.itemId ?? null;
       mutate(item, 'delete', (result) => { remember(result.testBar, 'restore', restoreAfterItemId); setSelectedId(null); });

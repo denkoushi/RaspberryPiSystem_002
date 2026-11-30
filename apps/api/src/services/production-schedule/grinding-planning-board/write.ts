@@ -1,7 +1,7 @@
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand } from '@raspi-system/shared-types';
 import { discoverSourceRows } from './write-source.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
-import { hasPlanningTestBars, reorderPlanningTestBarLane } from './test-bars.js';
+import { hasPlanningTestBars, readPlanningTestBars, reorderPlanningTestBarLane } from './test-bars.js';
 import { mergeScheduleSourceOrder, readScheduleSourceExcludedFseibans } from './schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, sessakuPieceKeyFromRow, sessakuPieceIdFromItemId, sessakuPieceItemIds, readSessakuPieceSets, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
@@ -78,18 +78,19 @@ function sameDate(a: Date | null | undefined, b: Date | null | undefined): boole
 
 function sameTimestamp(a: Date | null | undefined, b: Date | null | undefined): boolean { return (a?.getTime() ?? null) === (b?.getTime() ?? null); }
 
-export async function writeOverrideIfChanged(client: Prisma.TransactionClient, siteKey: string, itemId: string, current: ProductionScheduleGrindingPlanningBoardOverride | undefined, next: { overrideResourceCd: string | null; overrideDueDate: Date | null; dueDateCleared: boolean | null; alternateRank: number | null; orderPinned?: boolean; overrideDueDateSetAt?: Date | null } & PersistedSpecialDue): Promise<ProductionScheduleGrindingPlanningBoardOverride | undefined> {
+export async function writeOverrideIfChanged(client: Prisma.TransactionClient, siteKey: string, itemId: string, current: ProductionScheduleGrindingPlanningBoardOverride | undefined, next: { overrideResourceCd: string | null; overrideDueDate: Date | null; dueDateCleared: boolean | null; alternateRank: number | null; orderPinned?: boolean; entered?: boolean; overrideDueDateSetAt?: Date | null } & PersistedSpecialDue): Promise<ProductionScheduleGrindingPlanningBoardOverride | undefined> {
   assertWritablePlanningItemIds([itemId]);
   const orderPinned = next.orderPinned ?? current?.orderPinned ?? false;
+  const entered = next.entered ?? current?.entered ?? false;
   const overrideDueDateSetAt = next.overrideDueDateSetAt === undefined ? current?.overrideDueDateSetAt ?? null : next.overrideDueDateSetAt;
   const changed = !sameTimestamp(current?.overrideDueDateSetAt, overrideDueDateSetAt) || (current == null
-    ? orderPinned || next.overrideResourceCd != null || next.overrideDueDate != null || next.dueDateCleared != null || next.alternateRank != null || next.specialDueKind != null || next.specialDueExpiresAt != null
-    : (current.orderPinned ?? false) !== orderPinned || current.overrideResourceCd !== next.overrideResourceCd || !sameDate(current.overrideDueDate, next.overrideDueDate) || (current.dueDateCleared ?? null) !== next.dueDateCleared || current.alternateRank !== next.alternateRank || (current.specialDueKind ?? null) !== next.specialDueKind || !sameTimestamp(current.specialDueExpiresAt, next.specialDueExpiresAt));
+    ? entered || orderPinned || next.overrideResourceCd != null || next.overrideDueDate != null || next.dueDateCleared != null || next.alternateRank != null || next.specialDueKind != null || next.specialDueExpiresAt != null
+    : (current.entered ?? false) !== entered || (current.orderPinned ?? false) !== orderPinned || current.overrideResourceCd !== next.overrideResourceCd || !sameDate(current.overrideDueDate, next.overrideDueDate) || (current.dueDateCleared ?? null) !== next.dueDateCleared || current.alternateRank !== next.alternateRank || (current.specialDueKind ?? null) !== next.specialDueKind || !sameTimestamp(current.specialDueExpiresAt, next.specialDueExpiresAt));
   if (!changed) return current;
   return client.productionScheduleGrindingPlanningBoardOverride.upsert({
     where: { csvDashboardId_siteKey_itemKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: itemId } },
-    create: { overrideDueDateSetAt, orderPinned, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: itemId, overrideResourceCd: next.overrideResourceCd, overrideDueDate: next.overrideDueDate, dueDateCleared: next.dueDateCleared, alternateRank: next.alternateRank, specialDueKind: next.specialDueKind, specialDueExpiresAt: next.specialDueExpiresAt },
-    update: { overrideDueDateSetAt, orderPinned, overrideResourceCd: next.overrideResourceCd, overrideDueDate: next.overrideDueDate, dueDateCleared: next.dueDateCleared, alternateRank: next.alternateRank, specialDueKind: next.specialDueKind, specialDueExpiresAt: next.specialDueExpiresAt, version: { increment: 1 } }
+    create: { overrideDueDateSetAt, orderPinned, entered, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: itemId, overrideResourceCd: next.overrideResourceCd, overrideDueDate: next.overrideDueDate, dueDateCleared: next.dueDateCleared, alternateRank: next.alternateRank, specialDueKind: next.specialDueKind, specialDueExpiresAt: next.specialDueExpiresAt },
+    update: { overrideDueDateSetAt, orderPinned, entered, overrideResourceCd: next.overrideResourceCd, overrideDueDate: next.overrideDueDate, dueDateCleared: next.dueDateCleared, alternateRank: next.alternateRank, specialDueKind: next.specialDueKind, specialDueExpiresAt: next.specialDueExpiresAt, version: { increment: 1 } }
   });
 }
 
@@ -99,7 +100,7 @@ async function readSpecialDueCalendarModes(siteKey: string, requests: readonly O
   return buildWorkCalendarModeMap(settings.items);
 }
 
-async function applyOverridesInTransaction(params: { lockedCurrent?: CurrentProjection; dueSource?: 'excel' | 'scaw'; pieceKeys: readonly SessakuPieceLogicalKey[]; client: Prisma.TransactionClient; siteKey: string; sourceRevision: string; requests: readonly OverrideRequest[]; sourceRowIds: ReadonlyMap<string, string>; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; workCalendarModeByResource: ReadonlyMap<string, WorkCalendarMode> }): Promise<AppliedOverrides> {
+async function applyOverridesInTransaction(params: { entryOrder?: true; lockedCurrent?: CurrentProjection; dueSource?: 'excel' | 'scaw'; pieceKeys: readonly SessakuPieceLogicalKey[]; client: Prisma.TransactionClient; siteKey: string; sourceRevision: string; requests: readonly OverrideRequest[]; sourceRowIds: ReadonlyMap<string, string>; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; workCalendarModeByResource: ReadonlyMap<string, WorkCalendarMode> }): Promise<AppliedOverrides> {
   const rowsToLock = Array.from(new Set(params.sourceRowIds.values())).sort();
   if (!params.lockedCurrent) {
     await acquireSessakuPieceLogicalLocks(params.client, params.pieceKeys);
@@ -113,20 +114,24 @@ async function applyOverridesInTransaction(params: { lockedCurrent?: CurrentProj
   }
   const current = params.lockedCurrent ?? await resolveCurrentProjectionInTransaction({ dueSource: params.dueSource, client: params.client, siteKey: params.siteKey, sourceRowIds: rowsToLock, itemIds: params.requests.map((request) => request.itemId), policy: params.policy });
   // Non-position edits are guarded only by itemRevision/overrideVersion; rank edits also need the board revision (unchanged neighbours keep their revision).
-  const desired: Array<{ request: OverrideRequest; currentOverride: ProductionScheduleGrindingPlanningBoardOverride | undefined; next: { overrideResourceCd: string | null; overrideDueDate: Date | null; dueDateCleared: boolean | null; alternateRank: number | null; orderPinned?: boolean; overrideDueDateSetAt?: Date | null } & PersistedSpecialDue }> = [];
+  const desired: Array<{ request: OverrideRequest; currentOverride: ProductionScheduleGrindingPlanningBoardOverride | undefined; next: { overrideResourceCd: string | null; overrideDueDate: Date | null; dueDateCleared: boolean | null; alternateRank: number | null; orderPinned?: boolean; entered?: boolean; overrideDueDateSetAt?: Date | null } & PersistedSpecialDue }> = [];
   for (const request of params.requests) {
     const item = current.byItemId.get(request.itemId);
     if (!item) throw new ApiError(409, '対象アイテムが消滅しています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
     if (item.isCompleted) throw new ApiError(409, '完了済みの工程は変更できません', undefined, 'COMPLETED_ITEM');
     if (item.sourceRowId !== params.sourceRowIds.get(request.itemId)) throw new ApiError(409, 'CSVの勝者行が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
     assertItemRevision(request.itemRevision, item, request.overrideVersion);
+    if (params.entryOrder && !isCategoryResource(item.originalResourceCd, 'cutting', params.policy)) {
+      throw new ApiError(400, '切削の工程を指定してください', undefined, 'INVALID_ENTERED_ITEM');
+    }
     const currentOverride = current.overrides.get(request.itemId);
-    let nextOverrideResource = currentOverride?.overrideResourceCd ?? null;
-    let nextOverrideDueSetAt = currentOverride?.overrideDueDateSetAt ?? null, dueChanged = false;
-    let nextOverrideDue = currentOverride?.overrideDueDate ?? null;
-    let nextDueDateCleared = currentOverride?.dueDateCleared ?? null;
-    let nextSpecialDueKind = currentOverride?.specialDueKind ?? null;
-    let nextSpecialDueExpiresAt = currentOverride?.specialDueExpiresAt ?? null;
+    const placement = currentOverride ?? (params.entryOrder && item.parentItemId ? current.overrides.get(item.parentItemId) : undefined);
+    let nextOverrideResource = placement?.overrideResourceCd ?? null;
+    let nextOverrideDueSetAt = placement?.overrideDueDateSetAt ?? null, dueChanged = false;
+    let nextOverrideDue = placement?.overrideDueDate ?? null;
+    let nextDueDateCleared = placement?.dueDateCleared ?? null;
+    let nextSpecialDueKind = placement?.specialDueKind ?? null;
+    let nextSpecialDueExpiresAt = placement?.specialDueExpiresAt ?? null;
     if (request.resourceCd !== undefined) {
       if (request.resourceCd == null) nextOverrideResource = null;
       else {
@@ -138,7 +143,7 @@ async function applyOverridesInTransaction(params: { lockedCurrent?: CurrentProj
         // no-op. Preserve an existing override when it already represents the
         // effective value; explicit null remains the restore operation.
         if (candidate === item.effectiveResourceCd) {
-          nextOverrideResource = currentOverride?.overrideResourceCd ?? null;
+          nextOverrideResource = placement?.overrideResourceCd ?? null;
         } else {
           nextOverrideResource = candidate === item.originalResourceCd ? null : candidate;
         }
@@ -170,9 +175,9 @@ async function applyOverridesInTransaction(params: { lockedCurrent?: CurrentProj
       }
     }
     const resourceChanged = request.resourceCd !== undefined && (nextOverrideResource ?? item.originalResourceCd) !== item.effectiveResourceCd;
-    desired.push({ request, currentOverride, next: { overrideDueDateSetAt: nextOverrideDueSetAt, orderPinned: request.orderPinned, overrideResourceCd: nextOverrideResource, overrideDueDate: nextOverrideDue, dueDateCleared: nextDueDateCleared, alternateRank: request.alternateRank !== undefined ? request.alternateRank : resourceChanged || dueChanged ? null : currentOverride?.alternateRank ?? null, specialDueKind: nextSpecialDueKind, specialDueExpiresAt: nextSpecialDueExpiresAt } });
+    desired.push({ request, currentOverride, next: { overrideDueDateSetAt: nextOverrideDueSetAt, orderPinned: request.orderPinned ?? placement?.orderPinned, entered: request.entered, overrideResourceCd: nextOverrideResource, overrideDueDate: nextOverrideDue, dueDateCleared: nextDueDateCleared, alternateRank: request.alternateRank !== undefined ? request.alternateRank : resourceChanged || dueChanged && !item.entered ? null : placement?.alternateRank ?? null, specialDueKind: nextSpecialDueKind, specialDueExpiresAt: nextSpecialDueExpiresAt } });
   }
-  if (params.requests.some((request) => request.alternateRank !== undefined)) assertBoardRevision(params.sourceRevision, current.state);
+  if (params.requests.some((request) => request.entered !== undefined || request.alternateRank !== undefined)) assertBoardRevision(params.sourceRevision, current.state);
   const overrides = new Map(current.overrides);
   for (const update of desired) {
     const saved = await writeOverrideIfChanged(params.client, params.siteKey, update.request.itemId, update.currentOverride, update.next);
@@ -227,10 +232,15 @@ export async function updateGrindingPlanningBoardPins(params: { dueSource?: 'exc
   return updateGrindingPlanningBoardOverrides({ ...params, items: params.items.map((item) => ({ ...item, orderPinned: params.pinned })) });
 }
 
-export async function updateGrindingPlanningBoardOverrides(params: { dueSource?: 'excel' | 'scaw'; siteKey: string; sourceRevision: string; items: OverrideRequest[] }): Promise<GrindingPlanningBoardOverridesResponse> {
+export async function updateGrindingPlanningBoardOverrides(params: { entryOrder?: true; dueSource?: 'excel' | 'scaw'; siteKey: string; sourceRevision: string; items: OverrideRequest[] }): Promise<GrindingPlanningBoardOverridesResponse> {
   const itemIds = params.items.map((item) => item.itemId);
   if (new Set(itemIds).size !== itemIds.length) throw new ApiError(400, '対象アイテムが重複しています', undefined, 'DUPLICATE_ITEM');
-  const sourceRowIds = await discoverSourceRows(itemIds);
+  if (!params.entryOrder && params.items.some((request) => request.entered !== undefined || request.alternateRank !== undefined)) {
+    throw new ApiError(400, '入れた分の順番を指定してください', undefined, 'INVALID_ENTERED_ORDER');
+  }
+  const requests = params.entryOrder ? params.items.filter((request) => !request.itemId.startsWith('test:')) : params.items;
+  const testRanks = params.entryOrder ? params.items.filter((request) => request.itemId.startsWith('test:')) : [];
+  const sourceRowIds = await discoverSourceRows(requests.map((request) => request.itemId));
   await ensurePlanningBoardState(params.siteKey);
   const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
   const workCalendarModeByResource = await readSpecialDueCalendarModes(params.siteKey, params.items);
@@ -241,18 +251,38 @@ export async function updateGrindingPlanningBoardOverrides(params: { dueSource?:
     // predicate lock on the small override table turning independent items
     // into a false serialization conflict.
     const result = await prisma.$transaction(async (client) => {
-      const applied = await applyOverridesInTransaction({ dueSource: params.dueSource, pieceKeys, client, siteKey: params.siteKey, sourceRevision: params.sourceRevision, requests: params.items, sourceRowIds, policy, workCalendarModeByResource });
+      const applied = await applyOverridesInTransaction({ dueSource: params.dueSource, pieceKeys, client, siteKey: params.siteKey, sourceRevision: params.sourceRevision, entryOrder: params.entryOrder, requests, sourceRowIds, policy, workCalendarModeByResource });
+      if (params.entryOrder) assertBoardRevision(params.sourceRevision, applied.state);
+      if (testRanks.length) {
+        const tests = new Map((await readPlanningTestBars(client, params.siteKey)).testBars.map((item) => [item.itemId, item]));
+        for (const request of testRanks) {
+          const bar = tests.get(request.itemId);
+          if (!bar || bar.isCompleted || bar.itemRevision !== request.itemRevision || bar.version !== request.overrideVersion) {
+            throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
+          }
+          if (request.alternateRank == null || request.entered !== undefined || request.resourceCd !== undefined ||
+              request.due !== undefined || request.specialDue !== undefined || !isCategoryResource(bar.resourceCd, 'cutting', policy)) {
+            throw new ApiError(400, 'テスト加工の順番を指定してください', undefined, 'INVALID_TEST_BAR_RANK');
+          }
+          if (request.alternateRank !== bar.alternateRank) await client.productionScheduleGrindingPlanningBoardTestBar.update({
+            where: { id: bar.itemId.slice(5) }, data: { alternateRank: request.alternateRank, version: { increment: 1 } }
+          });
+        }
+      }
       const projectedItems = projectCurrentItems(applied.current, applied.overrides);
-      const items = params.items.map((request) => {
+      const items = requests.map((request) => {
         const item = projectedItems.get(request.itemId);
         if (!item) throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
         return item;
       });
-      return { ...applied, items };
+      const state = params.entryOrder
+        ? await client.productionScheduleGrindingPlanningBoardState.update({ where: { id: applied.state.id }, data: { version: { increment: 1 } } })
+        : applied.state;
+      return { state, items, testBars: testRanks.length ? (await readPlanningTestBars(client, params.siteKey)).testBars : undefined };
     }, { isolationLevel: pieceKeys.length ? Prisma.TransactionIsolationLevel.ReadCommitted : Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30000, maxWait: 15000 });
     return {
       sourceRevision: boardRevision(result.state),
-      items: result.items
+      items: result.items, ...(result.testBars ? { testBars: result.testBars } : {})
     };
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
@@ -376,8 +406,8 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
       if (!sourceResource || sourceResource !== targetResource) {
         throw new ApiError(409, '同じ資源CDの中でのみ並べ替えできます', undefined, 'RESOURCE_ORDER_PANE_MISMATCH');
       }
-      const sourceSpecialDueBand = source.specialDue?.expiresAt ?? null;
-      const targetSpecialDueBand = target.specialDue?.expiresAt ?? null;
+      const sourceSpecialDueBand = planningBoardRankBand(source, true);
+      const targetSpecialDueBand = planningBoardRankBand(target, true);
       if (sourceSpecialDueBand !== targetSpecialDueBand) {
         throw new ApiError(409, '特別納期の優先帯をまたいで並べ替えできません', undefined, 'SPECIAL_DUE_ORDER_BAND_MISMATCH');
       }
@@ -409,7 +439,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
       }
 
       const overrides = new Map(current.overrides);
-      const bandItems = ordered.filter((item) => (item.specialDue?.expiresAt ?? null) === sourceSpecialDueBand);
+      const bandItems = ordered.filter((item) => planningBoardRankBand(item, true) === sourceSpecialDueBand);
       for (const [index, item] of bandItems.entries()) {
         if (index + 1 > MAX_ALTERNATE_RANK) throw new ApiError(400, '資源CD内のアイテム数が上限を超えています', undefined, 'RESOURCE_ORDER_LIMIT_EXCEEDED');
         const currentOverride = current.overrides.get(item.itemId);

@@ -1,6 +1,7 @@
 import { resolveGrindingPlanningBoardDueDate } from './sortGrindingPlanningBoardItems';
 
 import type { PlanningBoardOrderMetrics } from './gantt/planningBoardAutoOrder';
+import type { EnteredOrderPatch } from './gantt/planningBoardEnteredOrder';
 import type { GanttLayout, GanttLayoutOptions } from './gantt/planningBoardGanttLayout';
 import type { UnitOrderMethod, UnitOrderResourceChange } from './gantt/planningBoardUnitOrder';
 import type { PlanningBoardAllocation } from './types';
@@ -27,6 +28,7 @@ export type OrderPreview = { options: GanttLayoutOptions; sourceRevision: string
   proposal: Record<string, string[]>; method?: UnitOrderMethod; resourceChanges?: UnitOrderResourceChange[]; before: PlanningBoardOrderMetrics; after: PlanningBoardOrderMetrics };
 
 export type ResourceOrderHistory = { testBarUndo?: { item: import('@raspi-system/shared-types').GrindingPlanningBoardTestBar; action: 'delete' | 'restore'; restoreAfterItemId?: string | null }; id: number; scope: string; orders: ResourceOrderSnapshot[];
+  enteredUndo?: EnteredOrderPatch[];
   restoreResources?: { itemId: string; resourceCd: string | null }[] };
 
 export const EMPTY_ITEMS: GrindingPlanningBoardItem[] = [];
@@ -105,7 +107,8 @@ export function applyOptimisticOverride(
     ...item,
     effectiveResourceCd: nextResource,
     effectiveDueDate: nextDue,
-    alternateRank: resourceChanged || dueChanged ? null : item.alternateRank,
+    ...(request.entered === undefined ? {} : { entered: request.entered }),
+    alternateRank: request.alternateRank !== undefined ? request.alternateRank : resourceChanged || dueChanged && !item.entered ? null : item.alternateRank,
     specialDue: request.specialDue === null ? null : item.specialDue,
     ...(request.specialDue !== undefined ? { pendingSpecialDue: request.specialDue } : {})
   };

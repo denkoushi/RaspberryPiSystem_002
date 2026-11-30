@@ -539,6 +539,7 @@ export async function getGrindingPlanningBoard(params: { scheduleSource?: Grindi
     items: pageWithMaterialArrival,
     testBars: payload.testBars ?? [],
     nextTestBarSequence: payload.nextTestBarSequence ?? 1,
+    ...(params.category === 'cutting' ? { enteredOrderSupported: true as const } : {}),
     ...(includeLoad ? {} : { loadDeferred: true }),
     load: payload.load,
     unknownRequiredMinutesCount: payload.unknownRequiredMinutesCount,

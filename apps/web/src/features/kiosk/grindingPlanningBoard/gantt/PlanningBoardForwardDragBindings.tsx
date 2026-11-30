@@ -41,7 +41,7 @@ export const PlanningBoardForwardLaneFrame = memo(function PlanningBoardForwardL
 
 /** A Gantt row that reads only its own dragged id and insertion position, so other rows stay memoized while the drop target moves. */
 export const PlanningBoardForwardRowBinding = memo(function PlanningBoardForwardRowBinding({ store, fallback, resource, folded, ...rowProps }:
-  Omit<RowProps, 'draggedItemId' | 'insertionLeft'> & {
+  Omit<RowProps, 'draggedItemId' | 'insertionLeft' | 'replacementItemId'> & {
     store: ForwardDragStore;
     fallback: ForwardDragPreview | null;
     resource: string | null | undefined;
@@ -55,7 +55,12 @@ export const PlanningBoardForwardRowBinding = memo(function PlanningBoardForward
   });
   const insertionLeft = useSyncExternalStore(store.subscribe, () => {
     const drop = effectivePreview(store, fallback)?.drop;
-    return drop && drop.resource === resource && (!folded || drop.rowKey === row.key) ? drop.left : null;
+    return drop && !drop.replace && drop.resource === resource && (!folded || drop.rowKey === row.key) ? drop.left : null;
   });
-  return <PlanningBoardForwardGanttRow {...rowProps} draggedItemId={draggedItemId} insertionLeft={insertionLeft} />;
+  const replacementItemId = useSyncExternalStore(store.subscribe, () => {
+    const drop = effectivePreview(store, fallback)?.drop;
+    const id = drop?.bar?.item.itemId;
+    return drop?.replace && id && drop.resource === resource && (!folded || drop.rowKey === row.key) ? id : null;
+  });
+  return <PlanningBoardForwardGanttRow {...rowProps} replacementItemId={replacementItemId} draggedItemId={draggedItemId} insertionLeft={insertionLeft} />;
 });

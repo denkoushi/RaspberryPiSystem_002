@@ -2274,6 +2274,7 @@ model ProductionScheduleGrindingPlanningBoardOverride {
   dueDateCleared      Boolean?
   alternateRank       Int?
   orderPinned         Boolean   @default(false)
+  entered             Boolean   @default(false)
   specialDueKind      String?   @db.VarChar(20)
   specialDueExpiresAt DateTime?
   version             Int       @default(1)

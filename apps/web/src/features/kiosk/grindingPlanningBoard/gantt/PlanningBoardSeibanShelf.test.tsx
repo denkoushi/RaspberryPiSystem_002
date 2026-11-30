@@ -61,6 +61,25 @@ it('renders model, due, counts, linked operation tiles, resources, and lateness'
   expect(screen.getByTestId('planning-shelf-tile-c')).toHaveTextContent('—');
 });
 
+it('shows an entered count and dashed remaining tiles, then places the whole part selection at once', () => {
+  const place = vi.fn().mockReturnValue(true);
+  const enteredItems = items.map((item, index) => ({ ...item, originalResourceCd: '021', entered: index === 0 }));
+  render(<PlanningBoardSeibanShelf {...props}
+    columns={buildPlanningBoardSeibanShelf(enteredItems, [], ['021', '022'], colors, 'cutting', true)}
+    entered={{ only: true, place, selectedBars: new Set(), clearBars: vi.fn(), again: vi.fn() }}
+    resources={['021', '022']} actions={{ canMove: () => true, move: vi.fn(), reorder: vi.fn() }} />);
+  expect(screen.getByRole('button', { name: 'S1' })).toHaveTextContent('1/3');
+  expect(screen.getByTestId('planning-shelf-tile-a')).toHaveStyle({ background: '#38bdf8' });
+  expect(screen.getByTestId('planning-shelf-tile-b')).toHaveClass('border-dashed');
+  fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
+  expect(screen.queryByTestId('planning-shelf-tile-a')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'フランジ P1 ×2' }));
+  expect(screen.getByText('2件')).toBeVisible();
+  expect(screen.queryByTestId('planning-shelf-place-button')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '022', exact: true }));
+  expect(place).toHaveBeenCalledExactlyOnceWith(['b', 'c'], { resource: '022', bar: null, placement: 'after', left: 0 });
+});
+
 it('selects only the first unplaced tile from a part header, then deselects it, and filters only unplaced tiles', () => {
   render(<PlanningBoardSeibanShelf {...props} />);
   fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));

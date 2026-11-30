@@ -12,7 +12,7 @@
  *   target does not have, in source order.
  * - Per-item overrides: move source overrides whose item is not overridden in
  *   the target; the target wins on conflicts (conflicting source rows stay
- *   where they are). Moved overrides lose `alternateRank` so they cannot
+ *   where they are). Unentered moved overrides lose `alternateRank` so they cannot
  *   collide with the target's manual order.
  * - Global rankings are not merged.
  * - Devices without an explicit site get the target site (`--assign-devices`).
@@ -95,7 +95,7 @@ function summarize(plan) {
     },
     overrides: {
       move: plan.movedOverrides.length,
-      moveWithAlternateRankCleared: plan.movedOverrides.filter((row) => row.alternateRank !== null).length,
+      moveWithAlternateRankCleared: plan.movedOverrides.filter((row) => !row.entered && row.alternateRank !== null).length,
       keptInSourceBecauseTargetWins: plan.conflictingOverrides.length
     },
     devicesToAssign: plan.devices.map((device) => ({ name: device.name, location: device.location }))
@@ -143,7 +143,7 @@ async function apply(plan, backupPath) {
     for (const row of plan.movedOverrides) {
       const moved = await tx.productionScheduleGrindingPlanningBoardOverride.updateMany({
         where: { id: row.id, siteKey: plan.source, version: row.version },
-        data: { siteKey: plan.target, alternateRank: null, version: { increment: 1 } }
+        data: { siteKey: plan.target, alternateRank: row.entered ? row.alternateRank : null, version: { increment: 1 } }
       });
       if (moved.count !== 1) throw new Error(`Override ${row.id} changed during the merge; re-run the dry run`);
     }

@@ -10,9 +10,10 @@ import { isUnitPiece } from './gantt/planningBoardUnitSegments';
 import { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
 import { mergeVisibleResourceOrder } from './mergeVisibleResourceOrder';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
 import { applyOptimisticOverride, EMPTY_ORDER, todayJst } from './planningBoardPageModel';
 import { planningBoardPair, planningBoardResourceMatches } from './planningBoardTwoMachine';
-import { comparePlanningBoardBarOrder, compareProcessOrder, resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { sortMixedPlanningBoardLane, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 import { isPendingPlanningTestBar, usePlanningBoardTestBars } from './usePlanningBoardTestBars';
 
 import type { GanttLayoutOptions } from './gantt/planningBoardGanttLayout';
@@ -20,7 +21,7 @@ import type { UnitOrderMethod } from './gantt/planningBoardUnitOrder';
 import type { FeedbackKind, OrderPreview, ResourceOrderHistory, ResourceOrderSnapshot } from './planningBoardPageModel';
 import type { PlanningBoardAllocation } from './types';
 import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
-import type { useUpdateKioskGrindingPlanningBoardPins, useUpdateKioskGrindingPlanningBoardResourceMove, useUpdateKioskGrindingPlanningBoardResourceOrderBulk } from '../../../api/hooks';
+import type { useUpdateKioskGrindingPlanningBoardOverrides, useUpdateKioskGrindingPlanningBoardPins, useUpdateKioskGrindingPlanningBoardResourceMove, useUpdateKioskGrindingPlanningBoardResourceOrderBulk } from '../../../api/hooks';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
@@ -48,6 +49,7 @@ type Options = {
   currentItemsRef: MutableRefObject<GrindingPlanningBoardItem[]>;
   hasPendingSeiban: ReturnType<typeof usePlanningBoardWriteQueue>['hasPendingSeiban'];
   enqueueWrite: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
+  updateOverridesAsync?: ReturnType<typeof useUpdateKioskGrindingPlanningBoardOverrides>['mutateAsync'];
   updateResourceMoveAsync: ReturnType<typeof useUpdateKioskGrindingPlanningBoardResourceMove>['mutateAsync'];
   updateResourceOrderBulkAsync: ReturnType<typeof useUpdateKioskGrindingPlanningBoardResourceOrderBulk>['mutateAsync'];
   setColorBySeiban: Dispatch<SetStateAction<boolean>>;
@@ -79,7 +81,7 @@ type Options = {
 export function usePlanningBoardPageGantt({
   focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
   data, registeredFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
-  resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync,
+  resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
   setColorBySeiban, setFocusedFseiban, setOpenFseibans, setFocusedSeiban, setScanFocusKey, setScanNotice,
   scopeReady, pinMode, canMoveResource, snapshotResourceOrder: normalSnapshotResourceOrder, notify, resourceOrderHistoryId, enqueueOverrides,
   setResourceOrderHistory, rememberResourceOrder, setPinMode, setOrderPreview, sourceRevision, rankConflict,
@@ -98,7 +100,7 @@ export function usePlanningBoardPageGantt({
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
       setResourceOrderHistory((history) => [...history, { id, scope: historyScope, orders: [], testBarUndo: { item, action, restoreAfterItemId } }].slice(-10)); }
   });
-  const baseGantt = usePlanningBoardGantt({ enabled: ganttEnabled, machineSelectionLocked: Boolean(orderPreview), items: ganttItems, testBars: tests.bars, arrivalFilterEnabled, allocation, view, category, resourceCategories: data?.resourceCategories,
+  const baseGantt = usePlanningBoardGantt({ enabled: ganttEnabled, enteredOrderSupported: data?.enteredOrderSupported, machineSelectionLocked: Boolean(orderPreview), items: ganttItems, testBars: tests.bars, arrivalFilterEnabled, allocation, view, category, resourceCategories: data?.resourceCategories,
     seibanOrder: registeredFseibans, resources: data?.resources ?? EMPTY_ORDER,
     today, now: ganttNow, preferenceScope: `${data?.siteKey ?? ''}:${category}` });
   const gantt = { ...baseGantt, testBarControls: { ...tests, reorder: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after') => {
@@ -120,16 +122,26 @@ export function usePlanningBoardPageGantt({
     const laneTests = tests.bars.filter((item) => item.resourceCd === resource && !item.isCompleted && !item.deletedAt);
     if (!laneTests.length) return normal;
     const mixed: GrindingPlanningBoardBar[] = [...normal.itemIds.flatMap((id) => byId.get(id) ? [byId.get(id)!] : []), ...laneTests];
-    mixed.sort(comparePlanningBoardBarOrder);
+    sortMixedPlanningBoardLane(mixed);
     return { resourceCd: resource, itemIds: mixed.map((item) => item.itemId) };
   };
   const orderActionsDisabled = !bulkReady || !rankMutationReady || writeBlocked || writeQueue.pending || gantt.capacityPending;
+  const enteredOrder = planningBoardEnteredOrderActions({
+    only: gantt.enteredView?.only ?? false, disabled: !updateOverridesAsync || !data?.enteredOrderSupported || !scopeReady || orderActionsDisabled || Boolean(orderPreview) ||
+      allocation !== 'alternate' || pinMode || rankConflict || orderConflict,
+    tests, currentItems: () => currentItemsRef.current, enqueue: enqueueWrite, save: request => updateOverridesAsync!(request),
+    seibanOrder: registeredFseibans, canMoveResource, hasPendingSeiban, notify,
+    remember: enteredUndo => {
+      const id = ++resourceOrderHistoryId.current;
+      setResourceOrderHistory(history => [...history, { id, scope: historyScope, orders: [], enteredUndo }].slice(-10));
+    }
+  });
   const ganttLayout = useMemo(() => {
-    if (!orderPreview) return gantt.layout;
+    if (!orderPreview || gantt.enteredView?.only) return gantt.layout;
     const { layout, options, proposal } = orderPreview;
     return layout.scale === gantt.scale && layout.options === options && layout.laneOrder === proposal
       ? layout.value : buildForwardPlanningBoardGanttLayout({ ...options, scale: gantt.scale, laneOrder: proposal });
-  }, [orderPreview, gantt.scale, gantt.layout]);
+  }, [orderPreview, gantt.scale, gantt.layout, gantt.enteredView?.only]);
   const lastResourceOrder = resourceOrderHistory.filter((entry) => entry.scope === historyScope).at(-1);
   const enqueueResourceOrder = (snapshot: ResourceOrderSnapshot, label: string, onSaved: () => void, preview?: OrderPreview, onFailed?: () => void,
     sourceItems = currentItemsRef.current) => {
@@ -232,8 +244,10 @@ export function usePlanningBoardPageGantt({
     for (const [resourceCd, members] of itemsByResource) {
       const visible = sortGrindingPlanningBoardItems(members, registeredFseibans, 'resource', allocation);
       const sorted = [...visible].sort((a, b) => {
+        const leftEntered = a.entered, rightEntered = b.entered;
+        if (leftEntered || rightEntered) return Number(Boolean(rightEntered)) - Number(Boolean(leftEntered));
         if (a.specialDue || b.specialDue) return a.specialDue ? b.specialDue ? 0 : -1 : 1;
-        return (resolveGrindingPlanningBoardDueDate(a, allocation) ?? '9999-12-31').localeCompare(resolveGrindingPlanningBoardDueDate(b, allocation) ?? '9999-12-31') ||
+        return resolveGrindingPlanningBoardSortDueDate(a, allocation).localeCompare(resolveGrindingPlanningBoardSortDueDate(b, allocation)) ||
           compareProcessOrder(a.processOrder, b.processOrder) || a.itemId.localeCompare(b.itemId);
       });
       if (sorted.every((item, index) => item.itemId === visible[index]!.itemId)) continue;
@@ -301,7 +315,7 @@ export function usePlanningBoardPageGantt({
     if (preview.resourceChanges?.length) {
       const changes = preview.resourceChanges;
       const originals = changes.map(change => currentItemsRef.current.find(item => item.itemId === change.itemId));
-      if (originals.some((item, index) => !item || item.isCompleted || item.orderPinned || item.specialDue ||
+      if (originals.some((item, index) => !item || item.isCompleted || item.orderPinned || item.entered || item.specialDue ||
         !canMoveResource(item, changes[index]!.resourceCd) || hasPendingSeiban(item.fseiban, true))) {
         setOrderPreview(null);
         notify('対象の工程が変わったため並べ替えできません。表示を確認してください。', 'error'); return;
@@ -367,6 +381,10 @@ export function usePlanningBoardPageGantt({
   const undoResourceOrder = () => {
     if (!gate.attempt()) return;
     if (gantt.mode !== 'forward' || allocation !== 'alternate' || orderActionsDisabled || !lastResourceOrder) return;
+    if (lastResourceOrder.enteredUndo) {
+      enteredOrder.undo(lastResourceOrder.enteredUndo, () => setResourceOrderHistory(history => history.filter(entry => entry.id !== lastResourceOrder.id)));
+      return;
+    }
     if (lastResourceOrder.testBarUndo) { tests.undo(lastResourceOrder, () => setResourceOrderHistory((history) => history.filter((entry) => entry.id !== lastResourceOrder.id))); return; }
     let restoredItems = currentItemsRef.current;
     if (lastResourceOrder.restoreResources?.length) {
@@ -393,7 +411,7 @@ export function usePlanningBoardPageGantt({
         (resolveGrindingPlanningBoardResource(item, allocation) ?? '未設定') === snapshot.resourceCd), registeredFseibans, 'resource', allocation);
       const laneTests = tests.bars.filter((item) => item.resourceCd === snapshot.resourceCd && !item.isCompleted && !item.deletedAt);
       const mixedOrder: GrindingPlanningBoardBar[] = [...currentOrder, ...laneTests];
-      if (laneTests.length) mixedOrder.sort(comparePlanningBoardBarOrder);
+      if (laneTests.length) sortMixedPlanningBoardLane(mixedOrder);
       const visibleIds = new Set(mixedOrder.filter((item) => item.kind === 'test' || isVisibleByArrival(item, arrivalFilterEnabled)).map((item) => item.itemId));
       const itemIds = arrivalFilterEnabled
         ? mergeVisibleResourceOrder(mixedOrder.map((item) => item.itemId), snapshot.itemIds.filter((itemId) => visibleIds.has(itemId))) : snapshot.itemIds;
@@ -402,7 +420,8 @@ export function usePlanningBoardPageGantt({
     }
   };
   return {
-    focusItems, gantt, orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
+    focusItems, gantt: { ...gantt, enteredOrder: gantt.enteredView && { ...gantt.enteredView, commit: enteredOrder.commit } },
+    orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
     moveResourceInGantt, sortResourceOrdersByDue, proposeResourceOrder: () => proposeResourceOrder(), applyResourceOrder, togglePin, undoResourceOrder,
     changeOrderMethod: (method: UnitOrderMethod) => proposeResourceOrder(method, orderPreview)
   };

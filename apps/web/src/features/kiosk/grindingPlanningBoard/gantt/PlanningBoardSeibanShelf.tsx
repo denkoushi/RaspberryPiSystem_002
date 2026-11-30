@@ -34,6 +34,13 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
   getDrop?: ShelfDropResolver;
   resources?: readonly string[];
   actions?: ShelfPlacementActions;
+  entered?: {
+    only: boolean;
+    place: (ids: readonly string[], drop: NonNullable<ForwardDragPreview['drop']>) => boolean;
+    selectedBars: ReadonlySet<string>;
+    clearBars: () => void;
+    again: () => void;
+  };
   disabled?: boolean;
   writePending?: boolean;
   onSelectionPreview?: (selection: ShelfSelection | null) => void;
@@ -50,8 +57,10 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
 };
 
 export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(function PlanningBoardSeibanShelf({
-  category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, disabled = false, writePending = false, onDragPreview, onSelectionPreview, selectionDrop = null, onPlaced
+  category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, disabled = false, writePending = false, onDragPreview, onSelectionPreview, selectionDrop = null, onPlaced
 }, ref) {
+  const enteredOnly = entered?.only ?? false;
+  const entryMode = entered && (enteredOnly ? 'only' : 'all');
   const { open, changeOpen } = usePersistedPlanningBoardShelf();
   const [remaining, setRemaining] = useState(false);
   const [searchMode, setSearchMode] = useState<(typeof SEARCH_MODES)[number]>('製番');
@@ -70,14 +79,18 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     return [tile.item.itemId, bar] as const;
   })))), [columns, category, canRecordArrival, canRecordFirstProcessArrival]);
   const signature = (bar: GanttBar) => JSON.stringify([bar.item.itemRevision, bar.item.version]);
+  useEffect(() => {
+    if (enteredOnly && entered?.selectedBars.size) setSelected(current => current.size ? new Set() : current);
+  }, [enteredOnly, entered?.selectedBars]);
   const activeSelected = useMemo(() => new Set([...selected].filter(id => bars.has(id))), [selected, bars]);
+  const highlightedSelection = enteredOnly && entered?.selectedBars.size ? entered.selectedBars : activeSelected;
   const previousSelection = useRef<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
   // eslint-disable-next-line react-hooks/exhaustive-deps -- reuse only equal per-column selection sets from the last commit.
   const selectedBySeiban = useMemo(() => {
     const next = new Map<string, ReadonlySet<string>>();
-    for (const id of activeSelected) {
-      const item = bars.get(id)!.item;
-      if (item.kind === 'test') continue;
+    for (const id of highlightedSelection) {
+      const item = bars.get(id)?.item;
+      if (!item || item.kind === 'test') continue;
       const seiban = item.fseiban;
       const ids = next.get(seiban) as Set<string> | undefined;
       if (ids) ids.add(id); else next.set(seiban, new Set([id]));
@@ -87,7 +100,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       if (previous?.size === ids.size && [...ids].every(id => previous.has(id))) next.set(seiban, previous);
     }
     return next;
-  }, [activeSelected, bars]);
+  }, [highlightedSelection, bars]);
   useLayoutEffect(() => { previousSelection.current = selectedBySeiban; }, [selectedBySeiban]);
   const highlightedBar = highlightedItemId ? bars.get(highlightedItemId) : undefined;
   const highlightedSeiban = highlightedBar && highlightedBar.item.kind !== 'test' ? highlightedBar.item.fseiban : null;
@@ -176,6 +189,10 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     const moving = new Set(ids);
     const ordered = [...bars.keys()].filter(id => moving.has(id));
     if (!ordered.length) return false;
+    if (entered?.place(ordered, drop)) {
+      setSelected(new Set());
+      return true;
+    }
     // Inserting repeatedly after one anchor requires reverse dispatch to retain shelf order.
     if (drop.bar && drop.placement === 'after') ordered.reverse();
     const batch: Placement = { ids: ordered, resource: drop.resource, targetId: drop.bar?.item.itemId ?? null, placement: drop.placement };
@@ -205,18 +222,18 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     return bar && !bar.arrivalPending && !bar.item.isCompleted && bar.item.kind !== 'test' && (bar.resource === resource || actions?.canMove(bar.item, resource));
   }))), [resources, bars, actions]);
   const selectionPreview = useMemo(() => {
-    if (!open || disabled || frozen || writePending || !activeSelected.size) return null;
+    if (enteredOnly || !open || disabled || frozen || writePending || !activeSelected.size) return null;
     const ids = [...activeSelected];
     const bar = bars.get(ids[0]!)!;
     return { bar, allowed: allowedFor(ids), moving: activeSelected };
-  }, [open, disabled, frozen, writePending, activeSelected, bars, allowedFor]);
+  }, [enteredOnly, open, disabled, frozen, writePending, activeSelected, bars, allowedFor]);
   useLayoutEffect(() => { onSelectionPreview?.(selectionPreview); }, [onSelectionPreview, selectionPreview]);
   useLayoutEffect(() => () => onSelectionPreview?.(null), [onSelectionPreview]);
   useImperativeHandle(interactionRef, () => ({ placeAt: (x, y) => {
     if (!open || !activeSelected.size || !getDrop || disabled || writePending || pending.current) return false;
     const ids = [...activeSelected];
     const source = bars.get(ids[0]!);
-    return source ? place(ids, getDrop(x, y, source, allowedFor(ids), new Set(ids))) : false;
+    return source ? place(ids, getDrop(x, y, source, allowedFor(ids), new Set(ids), entryMode)) : false;
   } }));
   const lastSelectedSeiban = useMemo(() => [...visibleColumns].reverse().find(column => selectedBySeiban.has(column.seiban))?.seiban ?? null, [visibleColumns, selectedBySeiban]);
   const canPlaceSelected = Boolean(open && actions && selectionDrop && !disabled && !frozen && !writePending && !savingArrival && activeSelected.size > 0 && [...activeSelected].some(id => {
@@ -243,12 +260,12 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     if (drag.current?.ids.some(id => !bars.has(id))) { suppressClick.current = true; clearDrag(); }
   }, [bars, clearDrag]);
   useEffect(() => gate.subscribeReadOnly(clearDrag), [gate, clearDrag]);
-  const startDrag = (event: PointerEvent<HTMLButtonElement>, id: string) => {
+  const startDrag = (event: PointerEvent<HTMLButtonElement>, id: string, single = false) => {
     suppressClick.current = false;
     if (event.button !== 0 || disabled || frozen || writePending || pending.current || !getDrop || !onDragPreview) return;
     const source = bars.get(id);
     if (!source || source.item.isCompleted) return;
-    const ids = activeSelected.has(id) ? [...bars.keys()].filter(id => activeSelected.has(id)) : [id];
+    const ids = !single && activeSelected.has(id) ? [...bars.keys()].filter(id => activeSelected.has(id)) : [id];
     drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, source, ids,
       allowed: allowedFor(ids), moving: new Set(ids), active: false, element: event.currentTarget };
     event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -262,23 +279,34 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     suppressClick.current = true;
     event.preventDefault();
     onDragPreview({ source: 'shelf', bar: current.source, x: event.clientX, y: event.clientY, allowed: current.allowed,
-      drop: getDrop(event.clientX, event.clientY, current.source, current.allowed, current.moving) });
+      drop: getDrop(event.clientX, event.clientY, current.source, current.allowed, current.moving, entryMode) });
   };
   const endDrag = (event: PointerEvent<HTMLButtonElement>) => {
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId) return;
     if (current.active) invalidateForwardDropCache();
-    const drop = current.active ? getDrop?.(event.clientX, event.clientY, current.source, current.allowed, current.moving) : null;
+    const drop = current.active ? getDrop?.(event.clientX, event.clientY, current.source, current.allowed, current.moving, entryMode) : null;
     clearDrag();
     if (current.active) place(current.ids, drop ?? null);
   };
-  const toggle = (ids: readonly string[]) => { if (ids.length) selectOnly(ids[0]!); };
+  const toggle = (ids: readonly string[]) => {
+    if (suppressClick.current) { suppressClick.current = false; return; }
+    if (!ids.length) return;
+    if (!enteredOnly) { selectOnly(ids[0]!); return; }
+    if (entered?.selectedBars.size) entered.clearBars();
+    setSelected(current => {
+      const next = new Set(current);
+      const clear = ids.every(id => current.has(id));
+      for (const id of ids) { if (clear) next.delete(id); else next.add(id); }
+      return next;
+    });
+  };
   const selectOnly = (id: string) => setSelected(current => current.size === 1 && current.has(id) ? new Set() : new Set([id]));
   // Column event props keep their identity while reading the current placement/drag state.
   const handlers = { startDrag, moveDrag, endDrag, clearDrag, toggle,
     placeSelected: () => { if (selectionDrop) place([...activeSelected], selectionDrop); },
     cancelDrag: () => { suppressClick.current = true; clearDrag(); },
-    clickTile: (id: string) => { if (suppressClick.current) { suppressClick.current = false; return; } selectOnly(id); },
+    clickTile: (id: string) => toggle([id]),
     onFocus: (seiban: string, focused: boolean) => {
       revealSeiban(seiban);
       if (focused) onFocusedSeibanChange(null); else onFocusSeiban(seiban);
@@ -296,6 +324,9 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     placeSelected: () => latestHandlers.current.placeSelected(),
     onFocus: (seiban: string, focused: boolean) => latestHandlers.current.onFocus(seiban, focused)
   }), []);
+  const barCount = enteredOnly ? entered!.selectedBars.size : 0;
+  const selectionCount = barCount || activeSelected.size;
+  const unavailable = disabled || frozen || writePending;
   return <div ref={ref} data-testid="planning-seiban-shelf" className="shrink-0 border-t-2 border-slate-600 bg-slate-900">
     {!open ? <div className="flex items-start">
       <button type="button" aria-label="製番の棚を開く" onClick={() => changeOpen(true)} className="m-1 grid h-11 w-9 shrink-0 place-items-center rounded border border-slate-600 text-slate-200"><Chevron direction="up" /></button>
@@ -308,9 +339,14 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
           <button type="button" aria-label="製番の棚を左へ送る" disabled={!shelfWindow.canScrollLeft} onClick={() => scrollPage(-1)} className={SCROLL_BUTTON_CLASS}><Chevron direction="left" /></button>
           <button type="button" aria-label="製番の棚を右へ送る" disabled={!shelfWindow.canScrollRight} onClick={() => scrollPage(1)} className={SCROLL_BUTTON_CLASS}><Chevron direction="right" /></button>
         </div>
-        {activeSelected.size > 0 && <span className="inline-flex h-[30px] shrink-0 items-center gap-2 rounded-full bg-white pl-3 pr-1 text-[15px] font-extrabold text-slate-950">{activeSelected.size}件
-          <button type="button" aria-label="選択を外す" onClick={() => { cancelPlacement(); setSelected(new Set()); }} className="h-6 w-6 rounded-full bg-slate-950 text-white">✕</button>
+        {selectionCount > 0 && <span className="inline-flex h-[30px] shrink-0 items-center gap-2 rounded-full bg-white pl-3 pr-1 text-[15px] font-extrabold text-slate-950">{selectionCount}件
+          <button type="button" aria-label="選択を外す" onClick={() => { cancelPlacement(); setSelected(new Set()); if (barCount) entered!.clearBars(); }} className="h-6 w-6 rounded-full bg-slate-950 text-white">✕</button>
         </span>}
+        {barCount > 0 && <button type="button" disabled={unavailable} onClick={entered!.again}
+          className="h-[30px] shrink-0 rounded border border-emerald-300 bg-emerald-400 px-3 text-sm font-bold text-emerald-950 disabled:opacity-40">もう1回</button>}
+        {enteredOnly && !barCount && activeSelected.size > 0 && resources?.map(resource => <button key={resource} type="button"
+          className={SCROLL_BUTTON_CLASS} disabled={unavailable || !allowedFor([...activeSelected]).has(resource)}
+          onClick={() => place([...activeSelected], { resource, bar: null, placement: 'after', left: 0 })}>{resource}</button>)}
         <div className="flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">
           {SEARCH_MODES.map(mode => <button key={mode} type="button" aria-pressed={searchMode === mode} onClick={() => setSearchMode(mode)}
             className={clsx('px-3 text-sm font-bold', searchMode === mode ? 'bg-slate-200 text-slate-950' : 'text-slate-400')}>{mode}</button>)}
@@ -329,7 +365,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       <div ref={shelfViewport} role="group" aria-label="製番の棚" data-shelf-focus={focusedSeiban !== null ? '' : undefined} className="[&[data-shelf-focus]_[data-shelf-unfocused]]:opacity-[.35] flex h-[min(420px,39dvh)] min-h-0 gap-2 overflow-x-auto overflow-y-hidden p-2">
         {windowStart > 0 && <div aria-hidden="true" className="shrink-0" style={{ width: windowStart * SHELF_COLUMN_STRIDE - 8 }} />}
         {visibleColumns.slice(windowStart, shelfWindow.end).map(column => <PlanningBoardSeibanShelfColumn key={column.seiban}
-          column={column} remaining={remaining} focused={focusedSeiban === column.seiban}
+          column={column} enteredOnly={enteredOnly} remaining={remaining} focused={focusedSeiban === column.seiban}
           highlightedItemId={highlightedSeiban === column.seiban ? highlightedItemId : null}
           selected={selectedBySeiban.get(column.seiban) ?? EMPTY_SELECTED} showPlaceButton={canPlaceSelected && lastSelectedSeiban === column.seiban} {...columnActions} />)}
         {shelfWindow.end < visibleColumns.length && <div aria-hidden="true" className="shrink-0" style={{ width: (visibleColumns.length - shelfWindow.end) * SHELF_COLUMN_STRIDE - 8 }} />}

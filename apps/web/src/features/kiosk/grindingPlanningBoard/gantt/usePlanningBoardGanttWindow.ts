@@ -46,3 +46,39 @@ export function usePlanningBoardGanttWindow(viewport: RefObject<HTMLDivElement |
   }, []);
   return { window, onScroll, measure };
 }
+
+/** Keep folded row geometry for drag and links while mounting contents near the vertical viewport. */
+export function usePlanningBoardFoldedRowWindow(viewport: RefObject<HTMLDivElement | null>, enabled: boolean) {
+  const active = enabled && typeof IntersectionObserver !== 'undefined';
+  const elements = useRef(new Map<string, HTMLDivElement>());
+  const observer = useRef<IntersectionObserver | null>(null);
+  const [nearby, setNearby] = useState<ReadonlySet<string> | null>(null);
+  const registerRow = useCallback((key: string, element: HTMLDivElement | null) => {
+    const previous = elements.current.get(key);
+    if (previous) observer.current?.unobserve(previous);
+    if (element) {
+      elements.current.set(key, element);
+      observer.current?.observe(element);
+    } else elements.current.delete(key);
+  }, []);
+  useLayoutEffect(() => {
+    setNearby(null);
+    if (!active || !viewport.current) return;
+    const intersection = new IntersectionObserver(entries => {
+      setNearby(current => {
+        const next = new Set([...current ?? []].filter(key => elements.current.has(key)));
+        for (const entry of entries) {
+          const key = (entry.target as HTMLElement).dataset.ganttWindowRow;
+          if (!key || elements.current.get(key) !== entry.target) continue;
+          if (entry.isIntersecting) next.add(key);
+          else next.delete(key);
+        }
+        return next.size === current?.size && [...next].every(key => current.has(key)) ? current : next;
+      });
+    }, { root: viewport.current, rootMargin: '320px 0px' });
+    observer.current = intersection;
+    elements.current.forEach(element => intersection.observe(element));
+    return () => { intersection.disconnect(); observer.current = null; };
+  }, [active, viewport]);
+  return { elements, registerRow, active, nearby };
+}

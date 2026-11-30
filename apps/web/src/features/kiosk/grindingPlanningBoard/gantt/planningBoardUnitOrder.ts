@@ -1,4 +1,4 @@
-import { resolveGrindingPlanningBoardDueDate } from '../sortGrindingPlanningBoardItems';
+import { resolveGrindingPlanningBoardSortDueDate } from '../sortGrindingPlanningBoardItems';
 
 import { planningBoardLaneOrder } from './planningBoardAutoOrder';
 import { ganttRequiredMinutes, isUnitPiece, planningBoardUnitSetupMinutes, unitSetupMinutesByResource } from './planningBoardUnitSegments';
@@ -23,8 +23,8 @@ export function planningBoardUnitOrder(options: GanttLayoutOptions, resources: r
   const lanes = resources.map(resource => (current[resource] ?? []).map(id => byId.get(id)!));
   const rank = new Map(lanes.flat().map((item, index) => [item.itemId, index]));
   const origin = new Map(lanes.flatMap((lane, index) => lane.map(item => [item.itemId, resources[index]!] as const)));
-  const movable = (item: GrindingPlanningBoardBar): item is GrindingPlanningBoardItem => isUnitPiece(item) && !item.orderPinned && !item.specialDue && constraints.visibleItemIds.has(item.itemId);
-  const due = (item: GrindingPlanningBoardItem) => resolveGrindingPlanningBoardDueDate(item, options.allocation) ?? '9999-12-31';
+  const movable = (item: GrindingPlanningBoardBar): item is GrindingPlanningBoardItem => isUnitPiece(item) && !item.orderPinned && !item.entered && !item.specialDue && constraints.visibleItemIds.has(item.itemId);
+  const due = (item: GrindingPlanningBoardItem) => resolveGrindingPlanningBoardSortDueDate(item, options.allocation);
   const compare = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => due(a).localeCompare(due(b)) || rank.get(a.itemId)! - rank.get(b.itemId)!;
   const groups = (items: GrindingPlanningBoardItem[]) => {
     const parts = new Map<string, GrindingPlanningBoardItem[]>();

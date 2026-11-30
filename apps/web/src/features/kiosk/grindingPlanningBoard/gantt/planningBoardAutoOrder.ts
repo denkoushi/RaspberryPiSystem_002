@@ -1,6 +1,6 @@
 import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
 
-import { comparePlanningBoardBarOrder, resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../sortGrindingPlanningBoardItems';
+import { sortMixedPlanningBoardLane, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../sortGrindingPlanningBoardItems';
 
 import { NO_PREDECESSORS, forwardPlanningBoardPredecessors, jstDay, nextWorkingStart, placeForward } from './planningBoardGanttLayout';
 
@@ -27,11 +27,11 @@ export function planningBoardLaneOrder(options: Pick<GanttLayoutOptions, 'items'
   }
   const byId = new Map<string, GrindingPlanningBoardBar>([...options.items, ...options.testBars ?? []].map((item) => [item.itemId, item]));
   for (const [resource, lane] of Object.entries(lanes)) {
-    if (lane.some((id) => byId.get(id)?.kind === 'test')) lane.sort((a, b) => comparePlanningBoardBarOrder(byId.get(a)!, byId.get(b)!));
+    if (lane.some((id) => byId.get(id)?.kind === 'test')) lanes[resource] = sortMixedPlanningBoardLane(lane.map(id => byId.get(id)!)).map(item => item.itemId);
     const explicit = options.laneOrder?.[resource];
     if (explicit) {
       const ranks = new Map(explicit.map((id, index) => [id, index]));
-      lane.sort((a, b) => (ranks.get(a) ?? Infinity) - (ranks.get(b) ?? Infinity));
+      lanes[resource]!.sort((a, b) => (ranks.get(a) ?? Infinity) - (ranks.get(b) ?? Infinity));
     }
   }
   return lanes;
@@ -42,7 +42,7 @@ export function planningBoardAutoOrder(options: GanttLayoutOptions, pinnedItemId
   const normal = sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted), options.seibanOrder, 'resource', options.allocation);
   const tests = (options.testBars ?? []).filter((item) => !item.isCompleted && !item.deletedAt);
   const sorted: GrindingPlanningBoardBar[] = [...normal, ...tests];
-  pinnedItemIds = new Set([...pinnedItemIds, ...tests.map((item) => item.itemId)]);
+  pinnedItemIds = new Set([...pinnedItemIds, ...normal.filter(item => item.entered).map(item => item.itemId), ...tests.map((item) => item.itemId)]);
   const { predecessors } = forwardPlanningBoardPredecessors(normal);
   const items = new Map(sorted.map((item) => [item.itemId, item]));
   const current = planningBoardLaneOrder(options);
@@ -51,7 +51,7 @@ export function planningBoardAutoOrder(options: GanttLayoutOptions, pinnedItemId
   const ends = new Map<string, number>();
   const cursors = new Map<string, number>();
   const now = jstDay(options.now ?? new Date());
-  const due = (item: GrindingPlanningBoardBar) => resolveGrindingPlanningBoardDueDate(item, options.allocation) ?? '9999-12-31';
+  const due = (item: GrindingPlanningBoardBar) => resolveGrindingPlanningBoardSortDueDate(item, options.allocation);
   while (ends.size < sorted.length) {
     let best: { item: GrindingPlanningBoardBar; resource: string; start: number; hours: number; pausesForBreaks: boolean } | undefined;
     for (const [resource, lane] of Object.entries(current)) {

@@ -109,6 +109,53 @@ it.each(['forward', 'backward'] as const)('renders each resource only in its own
   expect(lower.queryByTestId('planning-gantt-bar-item-0000')).not.toBeInTheDocument();
 });
 
+it('filters the 2-machine cutting chart only after switching and keeps the selection on remount', () => {
+  localStorage.setItem('kiosk.planning-board.single-resource:entered-test', JSON.stringify({ schemaVersion: 1, resourceCd: '021+022' }));
+  const values = props('forward');
+  const fixture = productionFixture(3, 1);
+  const items = fixture.items.map((item, index) => ({ ...item, kind: 'piece' as const, originalResourceCd: '021',
+    effectiveResourceCd: '021', requiredMinutes: 60, specialDue: null, entered: index === 0 }));
+  const commit = vi.fn().mockReturnValue(true);
+  const complete = vi.fn();
+  function Board() {
+    const gantt = usePlanningBoardGantt({ ...fixture.options, items, resources: ['021', '022'],
+      category: 'cutting', enabled: true, preferenceScope: 'entered-test', enteredOrderSupported: true });
+    return <PlanningBoardGanttDisplay {...values} category="cutting" layout={gantt.layout}
+      singleResourceCd={gantt.singleResourceCd} enteredOrder={gantt.enteredView && { ...gantt.enteredView, commit }}
+      minutes={{ resourceMinutesItems: items }} onCompleteToggle={complete} />;
+  }
+  const rendered = render(<Board />);
+  expect(screen.getByRole('button', { name: '全部' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByTestId('planning-gantt-bar-item-0001')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '入れた分' }));
+  expect(screen.queryByTestId('planning-gantt-bar-item-0001')).not.toBeInTheDocument();
+  const bar = screen.getByTestId('planning-gantt-bar-item-0000');
+  expect(bar).toBeInTheDocument();
+  fireEvent.click(bar);
+  fireEvent.click(screen.getByRole('button', { name: 'もう1回' }));
+  expect(commit).toHaveBeenCalledWith({ kind: 'again', ids: ['item-0000'] }, expect.any(Function));
+  fireEvent.click(screen.getByRole('button', { name: '完了にする' }));
+  expect(complete).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'item-0000' }), 'complete');
+  rendered.unmount();
+  render(<Board />);
+  expect(screen.getByRole('button', { name: '入れた分' })).toHaveAttribute('aria-pressed', 'true');
+  localStorage.removeItem('kiosk-planning-board-entered-view');
+  localStorage.removeItem('kiosk.planning-board.single-resource:entered-test');
+});
+
+it('renders one completion button when the first entered piece spans two working windows', () => {
+  const fixture = productionFixture(1, 1);
+  const item = { ...fixture.items[0]!, kind: 'piece' as const, originalResourceCd: '021',
+    effectiveResourceCd: '021', requiredMinutes: 120, specialDue: null, entered: true };
+  const layout = buildPlanningBoardGanttLayout({ ...fixture.options, items: [item], resources: ['021', '022'],
+    category: 'cutting', now: new Date('2026-11-05T14:20:00+09:00') });
+  render(<PlanningBoardGanttDisplay {...props('forward')} scale={1} layout={layout} category="cutting"
+    minutes={{ resourceMinutesItems: [item] }} onCompleteToggle={vi.fn()}
+    enteredOrder={{ only: true, change: vi.fn(), commit: vi.fn() }} />);
+  expect(screen.getAllByTestId('planning-gantt-bar-item-0000').length).toBeGreaterThan(1);
+  expect(screen.getAllByRole('button', { name: '完了にする' })).toHaveLength(1);
+});
+
 it('keeps every Gantt scroll pane opaque so Chromium can scroll it on the compositor', () => {
   const { container } = render(<PlanningBoardGanttDisplay {...props('forward')} />);
   const panes = container.querySelectorAll<HTMLElement>('[data-gantt-viewport]');

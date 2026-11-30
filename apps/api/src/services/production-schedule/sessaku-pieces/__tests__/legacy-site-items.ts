@@ -46,7 +46,7 @@ export async function legacyReplaceSiteItems(tx: Prisma.TransactionClient, key: 
       const existing = before.overrides.get(item.itemId);
       before.overrides.set(item.itemId, {
         id: existing?.id ?? id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: item.itemId,
-        ...data, version: (existing?.version ?? 0) + 1, createdAt: existing?.createdAt ?? updatedAt, updatedAt
+        ...data, entered: false, version: (existing?.version ?? 0) + 1, createdAt: existing?.createdAt ?? updatedAt, updatedAt
       });
     }
   }
