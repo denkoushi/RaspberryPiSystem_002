@@ -61,7 +61,7 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
                   onPointerCancel={cancelDrag} onLostPointerCapture={clearDrag}
                   onContextMenu={event => event.preventDefault()}
                   onClick={() => clickTile(tile.item.itemId)}
-                  className={clsx('relative grid h-9 shrink-0 touch-none select-none place-items-center rounded-[5px] font-mono text-xs font-extrabold',
+                  className={clsx('relative grid h-[18px] shrink-0 touch-none select-none place-items-center rounded-[5px] font-mono text-xs font-extrabold',
                     connected.length > 1 ? 'w-[30px]' : 'w-11', visible.length > 1 && 'first:rounded-r-none last:rounded-l-none [&:not(:first-child):not(:last-child)]:rounded-none',
                     !tile.placed && 'border-2 border-dashed', tile.placed && tile.item.waitingForPair && 'opacity-[.45]',
                     selected.has(tile.item.itemId) && 'z-[1] ring-[3px] ring-white',
@@ -70,7 +70,7 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
                     borderColor: color, color: tile.late ? tile.placed ? '#fff' : '#fb7185' : tile.placed ? '#020617' : color }}>{tile.resource ?? '—'}</button>;
               })}
             </div>{placeAfter && visible.includes(placeAfter) && <button type="button" data-testid="planning-shelf-place-button" aria-label="選んだ片を矢印の先へ置く"
-              onClick={placeSelected} className="grid h-9 w-7 shrink-0 place-items-center rounded-[5px] border border-slate-500 bg-slate-700 text-white">
+              onClick={placeSelected} className="grid h-[18px] w-7 shrink-0 place-items-center rounded-[5px] border border-slate-500 bg-slate-700 text-white">
               <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 13 C3 8 6 5 12 4" /><path d="M8 2.5 L12.5 4 L10.5 8.5" /></svg>
             </button>}</Fragment>)}
           </div>
