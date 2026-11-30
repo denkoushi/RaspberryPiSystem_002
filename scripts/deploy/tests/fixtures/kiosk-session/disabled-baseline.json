@@ -534,6 +534,6 @@
     "roles/kiosk/tasks/package-integrity.yml": "9286b6270f8e5a16d241d30684a7b223f4d8d7c4a5edeac8f69ac9298263c157",
     "roles/release_kiosk/templates/status-agent.service.j2": "5de12f521bf6ae544869cb690c4c0c9adaa2406b5c0a641f7158953e0630b50b",
     "templates/security-review-kiosk-fetch.service.j2": "26f36410c4cf07994b85586de60ffdbc20fc34f9f12d37725c71fd805c403495",
-    "playbooks/power-control.yml": "2769cfe196c0af7da200c75383d9d3f719b38dd63c3a4b62e8891f085116e624"
+    "playbooks/power-control.yml": "9a5fb5a07fb463cbac2ff56c704b79834ab451a142e8634b863e0cf0065a837a"
   }
 }

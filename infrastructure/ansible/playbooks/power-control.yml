@@ -16,7 +16,7 @@
         power_requested_key_sha256: >-
           {{ power_request.clientKeySha256
              if power_request.clientKeySha256 is defined
-             else (power_request.clientKey | default('') | string | hash('sha256')) }}
+             else ((power_request.clientKey if power_request.clientKey is string else '') | hash('sha256')) }}
       no_log: true
 
     - name: Validate power request

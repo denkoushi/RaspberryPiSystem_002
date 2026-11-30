@@ -240,8 +240,8 @@ GLOBAL_RANK_JSON="$(curl_tls -s "${BASE_URL}/api/kiosk/production-schedule/due-m
 check_contains "global-rank targetLocation/rankingScope" "${GLOBAL_RANK_JSON}" '"targetLocation"'
 check_contains "global-rank targetLocation/rankingScope(actor/ranking)" "${GLOBAL_RANK_JSON}" '"actorLocation".*"rankingScope"'
 
-GLOBAL_RANK_MAC_JSON="$(curl_tls -s "${BASE_URL}/api/kiosk/production-schedule/due-management/global-rank?targetLocation=%E7%AC%AC2%E5%B7%A5%E5%A0%B4&rankingScope=globalShared" -H "x-client-key: ${CLIENT_KEY_PI4}" 2>&1 || true)"
-check_contains "Mac targetLocation指定" "${GLOBAL_RANK_MAC_JSON}" '"targetLocation":"第2工場"'
+GLOBAL_RANK_OTHER_CODE="$(curl_tls -s -o /dev/null -w "%{http_code}" "${BASE_URL}/api/kiosk/production-schedule/due-management/global-rank?targetLocation=%E7%AC%AC2%E5%B7%A5%E5%A0%B4&rankingScope=globalShared" -H "x-client-key: ${CLIENT_KEY_PI4}" 2>&1 || true)"
+check_http_code "global-rank 他ロケーション指定の拒否" "${GLOBAL_RANK_OTHER_CODE}" "403"
 
 ACTUAL_STATS_JSON="$(curl_tls -s "${BASE_URL}/api/kiosk/production-schedule/due-management/actual-hours/stats" -H "x-client-key: ${CLIENT_KEY_PI4}" 2>&1 || true)"
 check_contains "actual-hours/stats fields" "${ACTUAL_STATS_JSON}" '"totalRawRows".*"totalCanonicalRows".*"totalFeatureKeys".*"topFeatures"'
