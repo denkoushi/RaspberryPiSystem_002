@@ -71,6 +71,10 @@ if name == 'launchctl' and sys.argv[1] == 'print':
     sys.exit(0 if (home / 'loaded').exists() else 1)
 if name == 'launchctl' and sys.argv[1] == 'bootstrap': (home / 'loaded').touch()
 if name == 'launchctl' and sys.argv[1] == 'bootout': (home / 'loaded').unlink()
+if name == 'ssh' and 'docker exec' in sys.argv[-1]:
+    (home / 'sql').write_text(sys.stdin.read())
+    print(os.environ.get('LOG_GAP', ''))
+    sys.exit(int(os.environ.get('GAP_EXIT', '0')))
 if name == 'ssh': sys.exit(int(os.environ.get('SSH_EXIT', '0')))
 ''')
 
@@ -86,6 +90,9 @@ if name == 'ssh': sys.exit(int(os.environ.get('SSH_EXIT', '0')))
         (self.home / 'responses.json').write_text(json.dumps(responses))
         subprocess.run(['bash', str(SCRIPTS / 'pi5-watchdog.sh')], env=self.env, check=True, capture_output=True, timeout=10)
         self.assertEqual(json.loads((self.home / 'responses.json').read_text()), [])
+
+    def recovery_records(self):
+        return [call for call in self.calls('ssh') if 'generate-alert.sh' in call[-1]]
 
     def calls(self, name):
         path = self.home / (name + '.jsonl')
@@ -158,7 +165,7 @@ sys.exit(int(os.environ['TS_PING_EXIT']))
         self.run_watchdog(self.response(code=7), self.response(code=7), self.response())
         self.assertEqual(json.loads(self.state.read_text())['status'], 'ok')
         self.assertEqual(len(self.calls('osascript')), 1)
-        self.assertEqual(len(self.calls('ssh')), 1)
+        self.assertEqual(len(self.recovery_records()), 1)
 
     def test_offline_or_missing_peer_is_down_without_ping(self):
         for options in ({'online': False}, {'peers': False}):
@@ -345,19 +352,38 @@ sys.exit(int(os.environ['TS_PING_EXIT']))
         self.assertEqual(len(notifications), 2)
         self.assertIn('1時間1分', notifications[0][-1])
         self.assertIn('フローティングChatに残せませんでした', notifications[1][-1])
-        ssh = self.calls('ssh')
+        ssh = self.recovery_records()
         self.assertEqual(len(ssh), 1)
         self.assertEqual(ssh[0][:5], ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', 'raspi5-tailscale'])
         self.assertIn('WEBHOOK_URL= /opt/RaspberryPiSystem_002/scripts/generate-alert.sh pi5-watchdog-recovered', ssh[0][-1])
         self.assertIn('1時間1分', ssh[0][-1])
         self.assertEqual(json.loads(self.state.read_text())['status'], 'ok')
 
+    def test_recovery_is_not_recorded_when_terminals_kept_reporting(self):
+        self.env['LOG_GAP'] = '180'
+        self.down(age=2239)
+        self.run_watchdog(self.response())
+        self.assertEqual(self.recovery_records(), [])
+        self.assertIn('止まっていませんでした', json.dumps(self.calls('osascript'), ensure_ascii=False))
+        self.assertTrue((self.home / 'watch.log').read_text().endswith(' recovered_kept_running\n'))
+        self.assertEqual(json.loads(self.state.read_text())['status'], 'ok')
+        self.assertRegex((self.home / 'sql').read_text(), r"interval '25(39|4\d) seconds'")
+
+    def test_recovery_is_recorded_on_gap_or_when_unverifiable(self):
+        for env in ({'LOG_GAP': '181'}, {'LOG_GAP': '-1'}, {'LOG_GAP': ''}, {'LOG_GAP': '0', 'GAP_EXIT': '255'}):
+            with self.subTest(env=env):
+                self.env.update({'GAP_EXIT': '0', **env})
+                before = len(self.recovery_records())
+                self.down()
+                self.run_watchdog(self.response())
+                self.assertEqual(len(self.recovery_records()), before + 1)
+
     def test_successful_recovery_and_log_rotation(self):
         self.down()
         (self.home / 'watch.log').write_text('x' * (1024 * 1024))
         self.run_watchdog(self.response())
         self.assertEqual(len(self.calls('osascript')), 1)
-        self.assertEqual(len(self.calls('ssh')), 1)
+        self.assertEqual(len(self.recovery_records()), 1)
         self.assertEqual((self.home / 'watch.log.1').stat().st_size, 1024 * 1024)
         self.assertIn('chat_recorded', (self.home / 'watch.log').read_text())
 
