@@ -1,3 +1,4 @@
+import { laneHasEnteredPiece } from '@raspi-system/shared-types';
 import { useEffect, useRef, useState } from 'react';
 
 import { createKioskGrindingPlanningBoardTestBar, mutateKioskGrindingPlanningBoardTestBar } from '../../../api/domains/production-schedule/grinding-planning-board';
@@ -88,7 +89,7 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
       const normal = sortGrindingPlanningBoardItems(items.filter((item) => !item.standardHoursMissing && !item.isCompleted && resolveGrindingPlanningBoardResource(item, 'alternate') === resourceCd), data?.seibanOrder ?? [], 'resource', 'alternate');
       const lane: GrindingPlanningBoardBar[] = [...normal, ...bars.filter((bar) => !bar.isCompleted && !bar.deletedAt && bar.resourceCd === resourceCd)];
       sortMixedPlanningBoardLane(lane);
-      const enteredFirst = normal.some(item => item.entered);
+      const enteredFirst = laneHasEnteredPiece(normal);
       const testBand = enteredFirst ? '' : null;
       const unbanded = lane.filter(bar => resolvePlanningBoardOrderBand(bar, enteredFirst) === testBand);
       const at = !after ? 0 : resolvePlanningBoardOrderBand(after, enteredFirst) === testBand
@@ -116,7 +117,7 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
       const normal = sortGrindingPlanningBoardItems(items.filter((candidate) => !candidate.standardHoursMissing && !candidate.isCompleted && resolveGrindingPlanningBoardResource(candidate, 'alternate') === item.resourceCd), data?.seibanOrder ?? [], 'resource', 'alternate');
       const lane: GrindingPlanningBoardBar[] = [...normal, ...bars.filter((bar) => !bar.isCompleted && !bar.deletedAt && bar.resourceCd === item.resourceCd)];
       sortMixedPlanningBoardLane(lane);
-      const enteredFirst = normal.some(item => item.entered);
+      const enteredFirst = laneHasEnteredPiece(normal);
       const testBand = enteredFirst ? '' : null;
       const unbanded = lane.filter(bar => resolvePlanningBoardOrderBand(bar, enteredFirst) === testBand);
       const at = unbanded.findIndex((bar) => bar.itemId === item.itemId);

@@ -1,4 +1,4 @@
-import { isEnteredPlanningBoardBar, planningBoardRankBand } from '@raspi-system/shared-types';
+import { isEnteredPlanningBoardBar, laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
 
 import { resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
@@ -83,7 +83,7 @@ export function planEnteredOrder(
     const at = targetIndex < 0 ? visible.length : targetIndex + Number(placement === 'after');
     const next = byId.get(visible[at] ?? ''), previous = byId.get(visible[at - 1] ?? '');
     // Test bars join the entered band only while the lane has an entered piece.
-    const laneEntered = lane.some(item => item.kind !== 'test' && item.entered);
+    const laneEntered = laneHasEnteredPiece(lane);
     const nextEntered = Boolean(next && isEnteredPlanningBoardBar(next) && (laneEntered || next.kind !== 'test'));
     const previousRemaining = Boolean(previous && !isEnteredPlanningBoardBar(previous));
 

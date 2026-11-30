@@ -1,6 +1,6 @@
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardItemReference, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -67,13 +67,18 @@ export async function hasPlanningTestBars(siteKey: string, resourceCd: string | 
 export const planningBarResource = (item: GrindingPlanningBoardBar) => item.kind === 'test' ? item.resourceCd : item.effectiveResourceCd ?? item.originalResourceCd;
 
 export const planningBarBand = planningBoardRankBand;
+/** テスト加工が入る並びの帯と、その帯の始まる位置。 */
+function testBarBand(lane: readonly GrindingPlanningBoardBar[]) {
+  const enteredFirst = laneHasEnteredPiece(lane);
+  return { enteredFirst, testBand: enteredFirst ? '' : null, unbandedStart: enteredFirst ? 0 : lane.filter((item) => planningBarBand(item) != null).length };
+}
 
 /** Test bars share ranks with normal items in the band without a special due date. */
 export function mixedPlanningLane(items: readonly GrindingPlanningBoardItem[], tests: readonly GrindingPlanningBoardTestBar[], order: readonly string[], resource: string | null) {
   const normal = sortGrindingPlanningBoardProjectionItems(items.filter((item) => !item.isCompleted && planningBarResource(item) === resource), order, 'resource', 'alternate');
   const laneTests = tests.filter((item) => !item.isCompleted && !item.deletedAt && item.resourceCd === resource);
   const mixed: GrindingPlanningBoardBar[] = [...normal, ...laneTests];
-  const enteredFirst = normal.some(item => item.entered);
+  const enteredFirst = laneHasEnteredPiece(normal);
   if (laneTests.length) mixed.sort((a, b) => {
     const left = planningBarBand(a, enteredFirst), right = planningBarBand(b, enteredFirst);
     const band = left === right ? 0 : left == null ? 1 : right == null ? -1 : left.localeCompare(right);
@@ -159,7 +164,7 @@ function assertReference(reference: GrindingPlanningBoardItemReference, item: Gr
 async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[]) {
   await lockPlanningSourceRows(tx, [...new Set(lane.flatMap((item) => item.kind === 'test' ? [] : [item.sourceRowId]))].sort());
   const ranks = new Map<string | null, number>();
-  const enteredFirst = lane.some(item => item.kind !== 'test' && item.entered);
+  const enteredFirst = laneHasEnteredPiece(lane);
   for (const item of lane) {
     const band = planningBarBand(item, enteredFirst);
     const rank = (ranks.get(band) ?? 0) + 1;
@@ -199,9 +204,7 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
     const current = await readLane(resourceCd, params.afterItem ? [params.afterItem.itemId] : []);
     if (!resourceCd || !current.masterResourceCds.has(resourceCd) || !isCategoryResource(resourceCd, 'all', current.policy)) throw new ApiError(400, '資源CDが不正です', undefined, 'INVALID_RESOURCE_CD');
     const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars, stateOrder(current.state), resourceCd);
-    const enteredFirst = lane.some(item => item.kind !== 'test' && item.entered);
-    const testBand = enteredFirst ? '' : null;
-    const unbandedStart = enteredFirst ? 0 : lane.filter((item) => planningBarBand(item) != null).length;
+    const { enteredFirst, testBand, unbandedStart } = testBarBand(lane);
     let at = unbandedStart;
     if (params.afterItem) {
       const candidate = current.byItemId.get(params.afterItem.itemId) ?? tests.testBars.find((item) => item.itemId === params.afterItem!.itemId);
@@ -229,9 +232,7 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
     // Use the current predecessor position for restore, otherwise keep the tombstone rank.
     if ((params.action === 'restore' && !row.completedAt) || params.action === 'incomplete') {
       const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars.filter((item) => item.itemId !== `test:${row.id}`), stateOrder(current.state), row.resourceCd);
-      const enteredFirst = lane.some(item => item.kind !== 'test' && item.entered);
-      const testBand = enteredFirst ? '' : null;
-      const unbandedStart = enteredFirst ? 0 : lane.filter((item) => planningBarBand(item) != null).length;
+      const { enteredFirst, testBand, unbandedStart } = testBarBand(lane);
       const testBandLength = lane.filter(item => planningBarBand(item, enteredFirst) === testBand).length;
       let at = unbandedStart + Math.min(row.alternateRank - 1, testBandLength);
       if (params.action === 'restore' && params.restoreAfterItemId !== undefined) {
@@ -261,7 +262,7 @@ export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardR
     if (members.some((item) => planningBarResource(item) !== resource || (item.kind !== 'test' && excluded.has(item.fseiban)))) throw new ApiError(409, '同じ資源CDの中でのみ並べ替えできます', undefined, 'RESOURCE_ORDER_PANE_MISMATCH');
     const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars, stateOrder(current.state), resource);
     const visible = lane.filter((item) => item.kind === 'test' || !excluded.has(item.fseiban));
-    const enteredFirst = lane.some(item => item.kind !== 'test' && item.entered);
+    const enteredFirst = laneHasEnteredPiece(lane);
     const band = (item: GrindingPlanningBoardBar) => planningBarBand(item, enteredFirst);
     let order: string[];
     if ('items' in params) order = mergeScheduleSourceOrder(lane.map((item) => item.itemId), params.items.map((item) => item.itemId));

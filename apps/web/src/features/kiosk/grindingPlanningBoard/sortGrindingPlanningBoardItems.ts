@@ -1,4 +1,4 @@
-import { isEnteredPlanningBoardBar, planningBoardRankBand } from '@raspi-system/shared-types';
+import { laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
 
 import type { PlanningBoardAllocation } from './types';
 import type { GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
@@ -70,7 +70,7 @@ export function comparePlanningBoardBarOrder(left: GrindingPlanningBoardBar, rig
 }
 
 export function sortMixedPlanningBoardLane(lane: GrindingPlanningBoardBar[]) {
-  const enteredFirst = lane.some(item => item.kind !== 'test' && isEnteredPlanningBoardBar(item));
+  const enteredFirst = laneHasEnteredPiece(lane);
   return lane.sort((left, right) => comparePlanningBoardBarOrder(left, right, enteredFirst));
 }
 
