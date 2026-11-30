@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   candidates: vi.fn(), findDocument: vi.fn(), employees: vi.fn(), save: vi.fn(),
   text: vi.fn(), vision: vi.fn(), read: vi.fn(), ensureReady: vi.fn(), release: vi.fn(),
   warn: vi.fn(), schedule: vi.fn(), stop: vi.fn(),
-  findSeries: vi.fn(), findFeedback: vi.fn(), findOptOut: vi.fn(), upsertRating: vi.fn(), deleteRating: vi.fn(), createOptOut: vi.fn(), deleteOptOut: vi.fn(),
+  adopted: vi.fn(), findSeries: vi.fn(), findFeedback: vi.fn(), findOptOut: vi.fn(), upsertRating: vi.fn(), deleteRating: vi.fn(), createOptOut: vi.fn(), deleteOptOut: vi.fn(),
 }));
 
 vi.mock('../../config/env.js', () => ({ env: mocks.env }));
@@ -26,14 +26,15 @@ vi.mock('../../lib/prisma.js', () => ({
     employee: { findMany: mocks.employees },
     assemblyProcedureDocument: { findUnique: mocks.findSeries },
     assemblyProcedureDocumentFeedback: { createMany: mocks.save, findFirst: mocks.findFeedback },
+    assemblyProcedureDocumentFeedbackProposal: { findMany: mocks.adopted },
     assemblyProcedureDocumentFeedbackRating: { upsert: mocks.upsertRating, deleteMany: mocks.deleteRating },
     assemblyProcedureDocumentFeedbackOptOut: { findUnique: mocks.findOptOut, createMany: mocks.createOptOut, deleteMany: mocks.deleteOptOut },
   },
 }));
 vi.mock('../assembly-procedure-assets/index.js', () => ({ getAssemblyProcedureAssetStorage: () => ({ read: mocks.read }) }));
 vi.mock('../inference/inference-runtime.js', () => ({
+  buildInferenceRuntime: () => ({ createTextCompletionPort: () => ({ complete: mocks.text }) }),
   getInferenceRuntime: () => ({
-    createTextCompletionPort: () => ({ complete: mocks.text }),
     createVisionCompletionPort: () => ({ complete: mocks.vision }),
   }),
 }));
@@ -64,6 +65,7 @@ beforeEach(() => {
     { displayName: '山田 太郎', lastName: '山田', firstName: '太郎' },
     { displayName: '鈴木 花子', lastName: '鈴木', firstName: '花子' },
   ]);
+  mocks.adopted.mockResolvedValue([]);
   mocks.save.mockResolvedValue({ count: 1 });
   mocks.text.mockResolvedValue({ rawText: '{"questions":["加工原点の確認は？"]}' });
 });
@@ -128,7 +130,7 @@ describe('夜間の要領書への感想', () => {
         questions: ['作業者Aが担当？', '作業者Bが記録？', '3', '4', '5', '6'],
         missing: [], unclear: ['作業者Bの欄'], ideas: ['作業者Aの手順'],
         modelInput: expect.stringMatching(/^文書名: 作業者Aの加工要領\n\n=== 文書の文字\(ページごと\)\n1ページ目[\s\S]*3ページ目の写真 1\n・作業者Bのメモと作業者Aの印/),
-        promptVersion: expect.stringMatching(/^[0-9a-f]{12}$/),
+        promptVersion: '4ec8977c7ffb',
       },
       skipDuplicates: true,
     });
@@ -155,6 +157,16 @@ describe('夜間の要領書への感想', () => {
     await expect(run()).resolves.toEqual({ selected: 2, saved: 1 });
     expect(mocks.save).toHaveBeenCalledOnce();
     expect(mocks.release).toHaveBeenCalledTimes(2);
+  });
+
+  it('採用済みの文を決定順に専門知識へ足し、その版を保存する', async () => {
+    mocks.adopted.mockResolvedValue([{ additions: ['採用した知識その1。'] }, { additions: ['採用した知識その2。'] }]);
+    await run();
+    expect(mocks.adopted).toHaveBeenCalledWith({
+      where: { status: 'ADOPTED' }, orderBy: [{ decidedAt: 'asc' }, { id: 'asc' }], select: { additions: true },
+    });
+    expect(mocks.text.mock.calls[0]![0].messages[1].content).toContain('採用した知識その1。\n採用した知識その2。\n\n=== 文書の文字');
+    expect(mocks.save.mock.calls[0]![0].data.promptVersion).not.toBe('4ec8977c7ffb');
   });
 
   it('候補が無ければ従業員やAIにアクセスしない', async () => {

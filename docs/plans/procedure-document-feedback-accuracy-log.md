@@ -34,3 +34,7 @@
 
 - 評価のボタンと、`modelInput`・`promptVersion` の保存を追加した。AI への指示文と専門知識は変えていない。
 - これより前に作られた感想(11/28 朝の1件)は `modelInput` と `promptVersion` が空で、比べる例には使えない。評価は付けられる。
+
+### 2026-11-30 評価から専門知識の追加案を比べる処理を追加
+
+夜間処理は追加案と前後の件数を `AssemblyProcedureDocumentFeedbackProposal` に、文書別の感想と判定を `AssemblyProcedureDocumentFeedbackCase` に保存する。両側を合わせて外れが減り、役に立った感想が減らず、確認用でも外れが増えず役に立った感想が減らなければ `PROPOSED` とする。人が採用し `ADOPTED` になった文を、決定順に次回の感想生成へ足す。実際の GLM での比較と採用画面は未実施。[学習の実装計画](procedure-feedback-learning-loop-execplan.md)
