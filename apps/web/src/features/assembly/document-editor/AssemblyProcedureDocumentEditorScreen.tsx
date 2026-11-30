@@ -197,6 +197,15 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
   const pagePosition = pages.findIndex(page => page.pageIndex === selectedPage?.pageIndex);
   const canShowTwoPage = !narrowEditor && !cleanView && pages.length > 1 && pagePosition >= 0;
   const twoPage = canShowTwoPage && twoPageEnabled;
+  const feedbackWithSpread = twoPage && feedbackOpen;
+  const partsPaneVisible = partsPaneOpen && !feedbackWithSpread;
+  const togglePartsPaneVisible = useCallback(() => {
+    if (feedbackWithSpread) {
+      setOpenFeedbackId(null);
+      if (partsPaneOpen) return;
+    }
+    togglePartsPane();
+  }, [feedbackWithSpread, partsPaneOpen, togglePartsPane]);
   const [spread, setSpread] = useState({ documentId, start: 0 });
   const keepSpread = twoPage && spread.documentId === documentId && spread.start < pages.length - 1 &&
     (pagePosition === spread.start || pagePosition === spread.start + 1);
@@ -297,7 +306,7 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
   }
 
   return (
-    <main className={`relative grid min-h-0 flex-1 ${twoPage ? '[--details-width:200px]' : '[--details-width:min(400px,26vw)]'} max-[1099px]:[--details-width:0px] ${partsPaneOpen ? 'grid-cols-[120px_280px_minmax(0,1fr)_var(--details-width)_64px]' : 'grid-cols-[120px_0_minmax(0,1fr)_var(--details-width)_64px]'} overflow-hidden bg-[#0a0d10] text-[#eef3f6]`} data-testid="assembly-document-editor-layout">
+    <main className={`relative grid min-h-0 flex-1 ${feedbackWithSpread ? '[--details-width:min(318px,26vw)]' : twoPage ? '[--details-width:200px]' : '[--details-width:min(400px,26vw)]'} max-[1099px]:[--details-width:0px] ${partsPaneVisible ? 'grid-cols-[120px_280px_minmax(0,1fr)_var(--details-width)_64px]' : 'grid-cols-[120px_0_minmax(0,1fr)_var(--details-width)_64px]'} overflow-hidden bg-[#0a0d10] text-[#eef3f6]`} data-testid="assembly-document-editor-layout">
       {preloader}
       {controller.document?.status === 'draft' && (!controller.editLeaseMine || controller.editLeaseUnavailable) ? (
         <div className="absolute bottom-16 left-[136px] z-50 flex max-w-[calc(100%-216px-var(--details-width))] flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/30 bg-[#161c22] px-3 py-2" role="status">
@@ -347,7 +356,7 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
           locked={controller.layoutSuggestions.locked}
           disabled={cleanView || controller.readOnly || controller.busy || controller.conflict}
         />
-        {partsPaneOpen ? <AssemblyProcedureDocumentEditorPartsPane
+        {partsPaneVisible ? <AssemblyProcedureDocumentEditorPartsPane
           materials={<DocumentEditorMaterials revision={materialRevision + (controller.materialRevision ?? 0)} disabled={cleanView || controller.readOnly || controller.busy || controller.conflict || !controller.editLeaseMine || controller.layoutSuggestions.locked} drag={materialDrag} />}
           elements={controller.elements}
           pageIndex={selectedPage.pageIndex}
@@ -363,8 +372,8 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
           busy={controller.busy}
           locked={cleanView || controller.layoutSuggestions.locked}
         /> : null}
-        <button type="button" disabled={controller.layoutSuggestions.locked} aria-label={partsPaneOpen ? '部品を閉じる' : '部品を開く'} onClick={togglePartsPane} className={`absolute top-1/2 z-50 grid h-[72px] w-[22px] -translate-y-1/2 place-items-center rounded-r-lg border border-l-0 border-[#344252] bg-[#161c22] text-[#9fadb9] ${partsPaneOpen ? 'left-[400px]' : 'left-[120px]'}`}>
-          <span aria-hidden="true">{partsPaneOpen ? '<' : '>'}</span>
+        <button type="button" disabled={controller.layoutSuggestions.locked} aria-label={partsPaneVisible ? '部品を閉じる' : '部品を開く'} onClick={togglePartsPaneVisible} className={`absolute top-1/2 z-50 grid h-[72px] w-[22px] -translate-y-1/2 place-items-center rounded-r-lg border border-l-0 border-[#344252] bg-[#161c22] text-[#9fadb9] ${partsPaneVisible ? 'left-[400px]' : 'left-[120px]'}`}>
+          <span aria-hidden="true">{partsPaneVisible ? '<' : '>'}</span>
         </button>
         <section className="relative col-start-3 min-h-0 min-w-0 overflow-hidden p-2" aria-label="手順書キャンバス"
           onPointerDownCapture={event => {
@@ -445,8 +454,8 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
             </div>
           ) : null}
         </section>
-        <aside className={`col-start-4 flex min-h-0 min-w-0 flex-col border-l border-[#27313b] bg-[#161c22] [container:assembly-details/inline-size] max-[1099px]:absolute max-[1099px]:col-auto max-[1099px]:right-20 max-[1099px]:top-4 max-[1099px]:bottom-4 max-[1099px]:z-50 max-[1099px]:w-[340px] max-[1099px]:rounded-[14px] max-[1099px]:border max-[1099px]:bg-[#161c22f5] ${partsPaneOpen ? 'max-[1099px]:max-w-[calc(100%-480px)]' : 'max-[1099px]:max-w-[calc(100%-200px)]'} ${feedbackOpen || (!cleanView && controller.selectedElement) ? '' : 'max-[1099px]:hidden'}`} data-testid="assembly-document-editor-details">
-          {feedbackOpen && feedback ? <AssemblyProcedureDocumentFeedbackPanel feedback={feedback} ratingDisabled={feedbackRatingPending}
+        <aside className={`col-start-4 flex min-h-0 min-w-0 flex-col border-l border-[#27313b] bg-[#161c22] [container:assembly-details/inline-size] max-[1099px]:absolute max-[1099px]:col-auto max-[1099px]:right-20 max-[1099px]:top-4 max-[1099px]:bottom-4 max-[1099px]:z-50 max-[1099px]:w-[340px] max-[1099px]:rounded-[14px] max-[1099px]:border max-[1099px]:bg-[#161c22f5] ${partsPaneVisible ? 'max-[1099px]:max-w-[calc(100%-480px)]' : 'max-[1099px]:max-w-[calc(100%-200px)]'} ${feedbackOpen || (!cleanView && controller.selectedElement) ? '' : 'max-[1099px]:hidden'}`} data-testid="assembly-document-editor-details">
+          {feedbackOpen && feedback ? <AssemblyProcedureDocumentFeedbackPanel feedback={feedback} visiblePages={twoPage ? [spreadStart + 1, spreadStart + 2] : [pagePosition + 1]} pageCount={pages.length} ratingDisabled={feedbackRatingPending}
             onRate={(section, itemIndex, verdict) => mutateFeedbackRating({ feedbackId: feedback.id, section, itemIndex, verdict })} /> : null}
           <div hidden={feedbackOpen} className={`${feedbackOpen ? 'hidden' : 'flex'} shrink-0 flex-col items-start gap-2 border-b border-[#27313b] px-[14px] py-[10px] text-[17px] text-[#9fadb9]`}>
             <b className="w-full whitespace-normal break-words text-[#eef3f6]">{context ? [context.processName.startsWith('共通') ? '' : context.modelCode, context.processName, controller.document?.name ?? '要領書'].filter(Boolean).join(' › ') : controller.document?.name ?? '手順書'}</b>

@@ -1252,6 +1252,78 @@ describe('要領書を読んだ感想', () => {
     expect(feedbackRatingMutate).toHaveBeenLastCalledWith({ feedbackId: 'feedback-1', section: 'missing', itemIndex: 1, verdict: null });
   });
 
+  const pagedFeedback = { data: { nightlyTarget: true, feedback: {
+    id: 'feedback-1', ratings: [{ section: 'questions', itemIndex: 3, verdict: 'miss' }],
+    revisionNumber: 1, createdAt: '2026-11-27T00:00:00Z',
+    questions: ['1ページ目の質問', '全体の質問', '9ページ目の質問', '3ページ目の質問'],
+    missing: ['2ページ目の不足'], unclear: ['3ページ目の不明'], ideas: [],
+  } } };
+  const threePages = [0, 1, 2].map(pageIndex => ({ pageIndex, imageRelativePath: `/pages/${pageIndex}.png`, overlays: [] }));
+  const onPage = (selectedPageIndex: number) => makeController({
+    pages: threePages, document: { ...editorDocument, pages: threePages }, selectedPageIndex, selectedPage: threePages[selectedPageIndex],
+  });
+  const withPage = (selectedPageIndex: number) => <AssemblyProcedureDocumentEditorProvider value={onPage(selectedPageIndex)}>
+    <AssemblyProcedureDocumentEditorScreen onNavigateToDocument={vi.fn()} />
+  </AssemblyProcedureDocumentEditorProvider>;
+  const feedbackPanel = () => screen.getByRole('region', { name: '読んだ感想' });
+  const shownItems = () => within(feedbackPanel()).getAllByRole('listitem').map(item => item.textContent);
+  const openFeedback = () => fireEvent.click(screen.getByRole('button', { name: '読んだ感想' }));
+
+  it('1ページ表示では開いているページと全体の感想だけを出し、評価は元の番号に付ける', () => {
+    localStorage.setItem('assembly-document-editor-two-page', 'off');
+    feedbackQuery.mockReturnValue(pagedFeedback);
+    const { rerender } = render(withPage(0));
+    openFeedback();
+    expect(shownItems()).toEqual(['1ページ目の質問', '全体の質問', '9ページ目の質問']);
+    expect(within(feedbackPanel()).getAllByRole('heading').map(heading => heading.textContent)).toEqual(['素朴な質問']);
+    expect(screen.getByRole('button', { name: '部品を閉じる' })).toBeVisible();
+
+    feedbackPanel().scrollTop = 50;
+    rerender(withPage(2));
+    expect(feedbackPanel().scrollTop).toBe(0);
+    expect(shownItems()).toEqual(['全体の質問', '9ページ目の質問', '3ページ目の質問', '3ページ目の不明']);
+    const item = within(feedbackPanel()).getAllByRole('listitem')[2];
+    expect(within(item).getByRole('button', { name: '外れ' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(item).getByRole('button', { name: '役に立った' }));
+    expect(feedbackRatingMutate).toHaveBeenLastCalledWith({ feedbackId: 'feedback-1', section: 'questions', itemIndex: 3, verdict: 'useful' });
+  });
+
+  it('見開きでは見えている2ページの感想を出し、組が同じ間はスクロールを保つ', () => {
+    feedbackQuery.mockReturnValue(pagedFeedback);
+    const { rerender } = render(withPage(0));
+    openFeedback();
+    const first = ['1ページ目の質問', '全体の質問', '9ページ目の質問', '2ページ目の不足'];
+    expect(shownItems()).toEqual(first);
+    feedbackPanel().scrollTop = 50;
+    rerender(withPage(1));
+    expect(shownItems()).toEqual(first);
+    expect(feedbackPanel().scrollTop).toBe(50);
+    rerender(withPage(2));
+    expect(shownItems()).toEqual(['全体の質問', '9ページ目の質問', '3ページ目の質問', '2ページ目の不足', '3ページ目の不明']);
+    expect(feedbackPanel().scrollTop).toBe(0);
+  });
+
+  it.each(['open', 'closed'])('見開きの感想の間だけ部品をたたみ、保存した開閉(%s)に戻す', stored => {
+    const key = 'assembly-document-editor-parts-pane';
+    localStorage.setItem(key, stored);
+    feedbackQuery.mockReturnValue(pagedFeedback);
+    render(withPage(0));
+    const layout = screen.getByTestId('assembly-document-editor-layout');
+    const before = layout.className;
+    openFeedback();
+    expect(screen.getByRole('button', { name: '部品を開く' })).toBeVisible();
+    expect(layout).toHaveClass('[--details-width:min(318px,26vw)]');
+    expect(localStorage.getItem(key)).toBe(stored);
+    openFeedback();
+    expect(layout.className).toBe(before);
+
+    openFeedback();
+    fireEvent.click(screen.getByRole('button', { name: '部品を開く' }));
+    expect(screen.queryByRole('region', { name: '読んだ感想' })).toBeNull();
+    expect(screen.getByRole('button', { name: '部品を閉じる' })).toBeVisible();
+    expect(localStorage.getItem(key)).toBe('open');
+  });
+
   it('夜に読むボタンを押すと、今と逆の値で切り替える', () => {
     feedbackQuery.mockReturnValue({ data: { nightlyTarget: false, feedback: null } });
     renderScreen(makeController());
