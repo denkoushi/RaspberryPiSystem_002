@@ -1,3 +1,4 @@
+import clsx from 'clsx';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { pageZoom } from '../pageZoom';
@@ -7,6 +8,7 @@ import { planningBoardPair, planningBoardResourceMatches } from '../planningBoar
 import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
 import { compareProcessOrder } from '../sortGrindingPlanningBoardItems';
 import { usePersistedPlanningBoardPieceLinks } from '../usePersistedPlanningBoardPieceLinks';
+import { usePersistedPlanningBoardTopHidden } from '../usePersistedPlanningBoardTopHidden';
 
 import { planningBoardHasPieceLinks } from './PlanningBoardChainLinks';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
@@ -193,15 +195,23 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
     if (toolbar) observer?.observe(toolbar);
     return () => { window.removeEventListener('resize', measure); observer?.disconnect(); };
   }, [container]);
+  // The button lives on the shelf, so nothing is hidden while the shelf is absent.
+  const topHidden = usePersistedPlanningBoardTopHidden().topHidden && Boolean(seibanColors);
+  useLayoutEffect(() => {
+    const board = container?.closest('main');
+    if (!topHidden || !board) return;
+    board.setAttribute('data-top-hidden', 'true');
+    return () => board.removeAttribute('data-top-hidden');
+  }, [container, topHidden]);
   const nextSelection = (resource: string) => {
     const next = [...resources];
     if (resource === resources[1 - picker!.index]) next.reverse();
     else next[picker!.index] = resource;
     return next.join('+');
   };
-  return <TwoMachineChainContext.Provider value={chainContext}><div ref={setContainer} data-testid="planning-two-machine" className="relative mt-2 flex min-h-0 flex-col overflow-hidden rounded-lg border border-slate-700" style={{ height }}>
+  return <TwoMachineChainContext.Provider value={chainContext}><div ref={setContainer} data-testid="planning-two-machine" className={clsx('relative flex min-h-0 flex-col overflow-hidden rounded-lg border border-slate-700', !topHidden && 'mt-2')} style={{ height }}>
     <div ref={setValueSheetContainer} className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={setHeadContainer} className="shrink-0" />
+      <div ref={setHeadContainer} className={clsx('shrink-0', topHidden && 'hidden')} />
       <div className="grid min-h-0 flex-1 grid-rows-2">
       <PlanningBoardEnteredDragContext.Provider value={entry.drag}>
       {resources.map((resource, index) => <section key={resource} aria-label={resource}
@@ -240,7 +250,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
       }} />}
     {pieceLinks && <PlanningBoardPieceLinks panes={piecePanes} container={container} />}
     <PlanningBoardTwoMachineChainLinks container={container} panes={panes} bars={chainBars} view={effectiveView} />
-    {seibanColors && <PlanningBoardSeibanShelf interactionRef={shelfHandle}
+    {seibanColors && <PlanningBoardSeibanShelf topToggle interactionRef={shelfHandle}
       entered={props.enteredOrder ? { only: enteredOnly, place: entry.place, selectedBars: entry.selectedIds, clearBars: entry.clear, again: entry.again } : undefined} writePending={props.resourceOrderPending} onDragPreview={setDragPreview} onSelectionPreview={setShelfSelection} selectionDrop={selectionPreview?.drop ?? null} onPlaced={revealPlaced} getDrop={getShelfDrop} resources={resources} actions={shelfActions}
       category={props.category} onArrivalChange={props.onArrivalChange} onFirstProcessArrivalChange={props.onFirstProcessArrivalChange}
       disabled={props.layout.mode !== 'forward' || props.disabled || props.dragDisabled || props.pieceDisabled || props.pinMode} columns={shelfColumns} highlightedItemId={[...props.selectedItemIds].at(-1) ?? null} seibanColors={seibanColors} focusedSeiban={focusedSeiban}

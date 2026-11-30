@@ -5,6 +5,7 @@ import { ASCENDING_DIGIT_KEYS, KioskDigitTenkey } from '../../KioskDigitTenkey';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { PLANNING_BOARD_KEY_CLASS } from '../planningBoardKeyClass';
 import { comparePlanningBoardBarOrder } from '../sortGrindingPlanningBoardItems';
+import { usePersistedPlanningBoardTopHidden } from '../usePersistedPlanningBoardTopHidden';
 
 import { invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { canReorderForwardBars } from './planningBoardForwardQueue';
@@ -28,10 +29,24 @@ const CHEVRON_PATHS = { up: 'm6 15 6-6 6 6', down: 'm6 9 6 6 6-6', left: 'm15 6-
 const Chevron = ({ direction }: { direction: keyof typeof CHEVRON_PATHS }) => <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor"
   strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={CHEVRON_PATHS[direction]} /></svg>;
 
+
+function TopToggle({ className }: { className: string }) {
+  const { topHidden, changeTopHidden } = usePersistedPlanningBoardTopHidden();
+  return <button type="button" aria-label="上の段を隠す" aria-pressed={topHidden} onClick={() => changeTopHidden(!topHidden)}
+    className={clsx('grid w-9 shrink-0 place-items-center rounded border border-slate-600 text-slate-200', className)}>
+    <svg width="20" height="18" viewBox="0 0 20 18" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <rect x="1" y="1" width="18" height="16" rx="2" /><path d="M1 6h18" strokeDasharray={topHidden ? '2 2' : undefined} />
+      <path d={topHidden ? 'M7 10l3 3 3-3' : 'M7 13l3-3 3 3'} />
+    </svg>
+  </button>;
+}
+
 type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onFirstProcessArrivalChange'> & {
   columns: readonly SeibanShelfColumn[];
   interactionRef?: RefObject<SeibanShelfHandle | null>;
   getDrop?: ShelfDropResolver;
+  /** Two-machine only: offers hiding the toolbar and the resource head above the Gantt. */
+  topToggle?: boolean;
   resources?: readonly string[];
   actions?: ShelfPlacementActions;
   entered?: {
@@ -57,7 +72,7 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
 };
 
 export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(function PlanningBoardSeibanShelf({
-  category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, disabled = false, writePending = false, onDragPreview, onSelectionPreview, selectionDrop = null, onPlaced
+  category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, topToggle = false, disabled = false, writePending = false, onDragPreview, onSelectionPreview, selectionDrop = null, onPlaced
 }, ref) {
   const enteredOnly = entered?.only ?? false;
   // Entered-order saves queue behind each other, so the next piece can be picked up while one is being saved.
@@ -333,11 +348,13 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   return <div ref={ref} data-testid="planning-seiban-shelf" className="shrink-0 border-t-2 border-slate-600 bg-slate-900">
     {!open ? <div className="flex items-start">
       <button type="button" aria-label="製番の棚を開く" onClick={() => changeOpen(true)} className="m-1 grid h-11 w-9 shrink-0 place-items-center rounded border border-slate-600 text-slate-200"><Chevron direction="up" /></button>
+      {topToggle && <TopToggle className="my-1 mr-1 h-11" />}
       <div className="min-w-0 flex-1"><PlanningBoardSeibanLegend seibanColors={seibanColors} focusedSeiban={focusedSeiban}
         onFocusedSeibanChange={onFocusedSeibanChange} onFocusSeiban={onFocusSeiban} /></div>
     </div> : <>
       <div className="flex h-10 items-center gap-2.5 overflow-x-auto border-b border-slate-700 px-2.5 [scrollbar-width:none]">
         <button type="button" aria-label="製番の棚を畳む" onClick={() => changeOpen(false)} className="grid h-[30px] w-9 shrink-0 place-items-center rounded border border-slate-600 text-slate-200"><Chevron direction="down" /></button>
+        {topToggle && <TopToggle className="h-[30px]" />}
         <div className="flex shrink-0 gap-1">
           <button type="button" aria-label="製番の棚を左へ送る" disabled={!shelfWindow.canScrollLeft} onClick={() => scrollPage(-1)} className={SCROLL_BUTTON_CLASS}><Chevron direction="left" /></button>
           <button type="button" aria-label="製番の棚を右へ送る" disabled={!shelfWindow.canScrollRight} onClick={() => scrollPage(1)} className={SCROLL_BUTTON_CLASS}><Chevron direction="right" /></button>
