@@ -14,8 +14,8 @@ import { findSupplementMachineNamesForMissing } from './seiban-machine-name-supp
 import { isMissingSeibanMachineName } from './seiban-machine-name-state.js';
 import { buildProductionScheduleEffectiveCompletedSql } from './production-schedule-effective-completion.sql.js';
 import {
+  buildCompletedIdsOrPresentCondition,
   buildCompletedOrPresentCondition,
-  buildScheduleRowPresenceCondition,
   readScheduleRowPresence,
 } from './schedule-row-presence.service.js';
 import {
@@ -120,16 +120,7 @@ export async function listDueManagementSummaries(locationKey: string): Promise<D
         ("CsvDashboardRow"."rowData"->>'FSIGENSHOYORYO') AS "requiredMinutes",
         ("CsvDashboardRow"."rowData"->>'FSIGENCD') AS "resourceCd",
         ("CsvDashboardRow"."rowData"->>'FPROGRESS') AS "progress",
-        (
-          "CsvDashboardRow"."id" IN (
-            SELECT "csvDashboardRowId"
-            FROM "ProductionScheduleProgress" AS "p"
-            FULL JOIN "ProductionScheduleExternalCompletion" AS "ext" USING ("csvDashboardRowId", "csvDashboardId")
-            WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-              AND ${buildProductionScheduleEffectiveCompletedSql()}
-          )
-          OR ${buildScheduleRowPresenceCondition(cutoff)}
-        ) AS "isVisible"
+        ${buildCompletedIdsOrPresentCondition(cutoff)} AS "isVisible"
       FROM "CsvDashboardRow"
       WHERE "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
         AND ${buildMaxProductNoWinnerCondition('CsvDashboardRow')}
