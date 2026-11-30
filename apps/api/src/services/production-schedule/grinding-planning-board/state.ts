@@ -8,7 +8,7 @@ import { prisma } from '../../../lib/prisma.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { createInMemoryLeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { readGrindingPlanningBoardSnapshotGenerationToken } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
-import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID, PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
 import { type DbClient, type PlanningSnapshotGenerationDetails, type PlanningSnapshotPayload, type PlanningState, type ReusablePlanningPayload, uniqueFseibans } from './shared.js';
 
 const PLANNING_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
@@ -112,7 +112,9 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       SELECT md5(COALESCE(string_agg(
         jsonb_build_array("itemKey", "overrideResourceCd")::text, ',' ORDER BY "itemKey" COLLATE "C"
       ), '')) AS "fingerprint",
-      (SELECT jsonb_build_array(COUNT(*), MAX("updatedAt"))::text
+      (SELECT jsonb_build_array(COUNT(*), MAX("updatedAt"), (
+          SELECT MAX("completedAt") FROM "CsvDashboardIngestRun"
+          WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID}))::text
         FROM "ProductionScheduleMissingStandardHoursProcess"
         WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "missingStandardHoursGeneration"
       FROM "ProductionScheduleGrindingPlanningBoardOverride"

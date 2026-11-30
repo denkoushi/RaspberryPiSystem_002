@@ -23,7 +23,7 @@ vi.mock('../leaderboard/leaderboard-shell-snapshot-generation.js', () => ({
   readGrindingPlanningBoardSnapshotGenerationToken: mocks.readGrindingPlanningBoardSnapshotGenerationToken
 }));
 vi.mock('../sessaku-pieces/piece-key.js', () => ({ readSessakuPieceGeneration: vi.fn() }));
-import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
 import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-key.js';
 import { readPlanningLoadGenerationToken, readPlanningSnapshotGenerationDetails } from '../grinding-planning-board/state.js';
 
@@ -128,7 +128,7 @@ describe('load generation token', () => {
     expect(query.sql).toContain('ORDER BY "itemKey" COLLATE "C"');
     expect(query.sql).toContain('"csvDashboardId" = ? AND "siteKey" = ?');
     for (const prefix of ['row:', 'piece:', 'pieceops:']) expect(query.sql).toContain(`"itemKey" LIKE '${prefix}%'`);
-    expect(query.values).toEqual([PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_DASHBOARD_ID, 'site-a']);
+    expect(query.values).toEqual([PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID, PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_DASHBOARD_ID, 'site-a']);
     expect(query.sql).not.toMatch(/IS NOT NULL|alternateRank|pinned|overrideDueDate/);
     mocks.prisma.$queryRaw.mockResolvedValue([{ fingerprint: 'override-resources-2' }]);
     const after = await readPlanningSnapshotGenerationDetails('site-a');

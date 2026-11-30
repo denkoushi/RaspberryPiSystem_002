@@ -2,7 +2,8 @@ import { BOARD_DUE_JOINS_SQL, BOARD_MANUAL_UPDATED_AT_SQL } from './d-schedule-m
 import { ApiError } from '../../lib/errors.js';
 import { Prisma } from '@prisma/client';
 import { FKOJUNST_MAIL_LIST_VISIBLE_STATUS_CODES } from './completion/fkojunst-mail-status-completion.policy.js';
-import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from './constants.js';
+import { toSupplementNormalizedRow } from './order-supplement-sync.pipeline.js';
 import { buildMaxProductNoWinnerCondition } from './row-resolver/max-product-no-sql.js';
 import type { FkojunstMailNormalizedRow } from './fkojunst-mail-row.types.js';
 import { compareProcessOrder } from './process-order.js';
@@ -79,17 +80,32 @@ export type MissingStandardHoursBoardRow = {
   dueDate: Date | null; excelDueDate: Date | null; excelChangedAt: Date | null; manualUpdatedAt: Date | null;
 };
 
-/** One evidence read, including donor due inputs; never joins item overrides, completion, ranks or splits. */
+/**
+ * One evidence read, including donor due inputs; never joins item overrides, completion, ranks or splits.
+ * 個数と納期は、借り先の行ではなく、その工順自身の「部品納期個数」の行から読む。
+ * FSEIBAN・FHINCD の空条件は「部品納期個数」には無い列で、csv_dashboard_row_winner_lookup_global_idx を使うために書く。
+ */
 export async function readMissingStandardHoursBoardRows(client: Pick<Prisma.TransactionClient, '$queryRaw'>): Promise<MissingStandardHoursBoardRow[]> {
-  return client.$queryRaw<MissingStandardHoursBoardRow[]>(Prisma.sql`
+  type QueryRow = Omit<MissingStandardHoursBoardRow, 'plannedQuantity' | 'plannedEndDate'>
+    & { supplementRowId: string | null; supplementRowData: Prisma.JsonValue };
+  const rows = await client.$queryRaw<QueryRow[]>(Prisma.sql`
     SELECT m."fsezono", m."fkojun", m."fkoteicd", m."sourceUpdatedAt", "CsvDashboardRow"."rowData",
-      s."plannedQuantity", s."plannedEndDate", "n"."dueDate",
+      s."id" AS "supplementRowId", s."rowData" AS "supplementRowData", "n"."dueDate",
       "excel_due"."partsCompleteDate" AS "excelDueDate", "excel_due"."excelChangedAt" AS "excelChangedAt",
       ${BOARD_MANUAL_UPDATED_AT_SQL} AS "manualUpdatedAt"
     FROM "ProductionScheduleMissingStandardHoursProcess" m
     JOIN "CsvDashboardRow" ON "CsvDashboardRow"."id" = m."csvDashboardRowId" AND "CsvDashboardRow"."csvDashboardId" = m."csvDashboardId"
-    LEFT JOIN "ProductionScheduleOrderSupplement" s ON s."csvDashboardRowId" = "CsvDashboardRow"."id"
-      AND s."csvDashboardId" = m."csvDashboardId" AND s."productNo" = m."fsezono"
+    LEFT JOIN LATERAL (
+      SELECT q."id", q."rowData"
+      FROM "CsvDashboardRow" AS q
+      WHERE q."csvDashboardId" = ${PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID}
+        AND COALESCE(q."rowData"->>'FSEIBAN', '') = '' AND COALESCE(q."rowData"->>'FHINCD', '') = ''
+        AND COALESCE(q."rowData"->>'FSIGENCD', '') = m."fkoteicd"
+        AND COALESCE(q."rowData"->>'FKOJUN', '') = m."fkojun"
+        AND q."rowData"->>'ProductNo' = m."fsezono"
+      ORDER BY q."createdAt" DESC, q."id" DESC
+      LIMIT 1
+    ) AS s ON TRUE
     LEFT JOIN LATERAL (
       SELECT "note"."dueDate", "note"."processingType"
       FROM "ProductionScheduleRowNote" AS "note"
@@ -101,4 +117,9 @@ export async function readMissingStandardHoursBoardRows(client: Pick<Prisma.Tran
     WHERE m."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
     ORDER BY m."fsezono", m."fkojun", m."fkoteicd"
   `);
+  return rows.map(({ supplementRowId, supplementRowData, ...row }) => {
+    const own = supplementRowId
+      ? toSupplementNormalizedRow(supplementRowId, supplementRowData as Record<string, unknown>) : null;
+    return { ...row, plannedQuantity: own?.plannedQuantity ?? null, plannedEndDate: own?.plannedEndDate ?? null };
+  });
 }
