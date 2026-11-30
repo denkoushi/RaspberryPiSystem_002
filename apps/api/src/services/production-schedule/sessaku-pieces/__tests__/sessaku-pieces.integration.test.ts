@@ -22,6 +22,7 @@ import { buildOrderSupplementKey, buildReplacementCreateInputs, runOrderSuppleme
 import { replaceAllWinnerExternalCompletionStatesFromMailSync } from '../../external-completion/fkojunst-external-completion-sync.repository.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../../fkojunst-status-mail-critical-lock.js';
 import { getGrindingPlanningBoardDueScope, updateGrindingPlanningBoardDueScope } from '../../grinding-planning-board-due-scope.service.js';
+import { createPlanningTestBar } from '../../grinding-planning-board/test-bars.js';
 import { readPlanningSnapshotGenerationToken } from '../../grinding-planning-board/state.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,7 +31,7 @@ import { prisma } from '../../../../lib/prisma.js';
 import { ApiError } from '../../../../lib/errors.js';
 import { createPrismaClient } from '../../../../lib/prisma-client.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID as dashboardId } from '../../constants.js';
-import { getGrindingPlanningBoard, updateGrindingPlanningBoardOverrides, updateGrindingPlanningBoardArrival, updateGrindingPlanningBoardRank, updateGrindingPlanningBoardResourceOrder } from '../../grinding-planning-board.service.js';
+import { getGrindingPlanningBoard, updateGrindingPlanningBoardOverrides, updateGrindingPlanningBoardArrival, updateGrindingPlanningBoardRank, updateGrindingPlanningBoardResourceOrder, updateGrindingPlanningBoardResourceOrderBulk } from '../../grinding-planning-board.service.js';
 import { createInMemoryLeaderboardShellSnapshotStore } from '../../leaderboard/leaderboard-shell-snapshot.store.js';
 import { restoreGrindingLaterPieceSets } from '../piece-grinding-restore.js';
 import { splitSessakuPieces, mergeSessakuPieces, setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces.service.js';
@@ -124,6 +125,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     await prisma.productionScheduleSessakuPieceHistory.deleteMany({ where: { csvDashboardId: dashboardId, fseiban: seiban } });
     await prisma.productionScheduleGrindingPlanningBoardArrival.deleteMany({ where: { siteKey: { in: [site, other] } } });
     await prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.deleteMany({ where: { siteKey: { in: [site, other] } } });
+    await prisma.productionScheduleGrindingPlanningBoardTestBar.deleteMany({ where: { siteKey: { in: [site, other] } } });
     await prisma.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: { siteKey: { in: [site, other] } } });
     await prisma.productionScheduleGrindingPlanningBoardState.deleteMany({ where: { siteKey: { in: [site, other] } } });
     await prisma.csvDashboardRow.deleteMany({ where: { csvDashboardId: dashboardId, dataHash: { startsWith: site } } });
@@ -1707,6 +1709,88 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       expect(await readSessakuPieceSet(prisma, key())).toEqual(stable);
     }
   });
+  it.each(['order', 'bulk order', 'due date', 'special due', 'bulk order without a parent override', 'due scope', 'same due scope', 'sibling split', 'test bar'] as const)(
+    'saves a quantity-added piece with its current placement: %s',
+    async (operation) => {
+      const hasParentOverride = operation !== 'bulk order without a parent override';
+      const parentDue = '2026-12-20';
+      const dueSetAt = new Date('2026-11-30T00:00:00Z');
+      const expiresAt = new Date('2099-01-01T00:00:00Z');
+      const parentId = (await parent()).itemId;
+      await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: {
+        csvDashboardId: dashboardId, siteKey: site, itemKey: parentId, overrideResourceCd: '021',
+        overrideDueDate: new Date(parentDue), overrideDueDateSetAt: dueSetAt, dueDateCleared: false,
+        orderPinned: true, entered: operation === 'special due', alternateRank: 17,
+        specialDueKind: 'overnight', specialDueExpiresAt: expiresAt
+      } });
+
+      expect(await autoSplitSessakuUnits({ siteKey: site }, correctnessSplitLimits)).toMatchObject({ splitCount: 1 });
+      await quantity(6);
+      if (!hasParentOverride) await prisma.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: { siteKey: site } });
+      if (operation === 'test bar') await prisma.productionScheduleResourceMaster.create({ data: {
+        resourceCd: '021', resourceName: `${site}-same-model`, resourceClassCd: '', resourceGroupCd: '' } });
+      if (operation === 'sibling split') await updateGrindingPlanningBoardResourcePartMinutes({ siteKey: site,
+        resourceCd: '021', fhincd: 'PART-A', perUnitMinutes: 30, setupMinutes: 10,
+        ops: [{ opNo: 1, setupMinutes: 10, minutes: 10 }, { opNo: 2, setupMinutes: 0, minutes: 20 }] });
+      const before = await board();
+      const pieces = before.items.filter((item) => item.kind === 'piece' && item.sourceRowId === rowId);
+      expect(pieces).toHaveLength(6);
+      const added = pieces.find((item) => item.piecePosition === 6)!;
+      const target = pieces.find((item) => item.piecePosition === 1)!;
+      const resource = hasParentOverride ? '021' : '1';
+      const initialDue = hasParentOverride ? parentDue : null;
+      expect(added).toMatchObject({ version: 0, effectiveResourceCd: resource, effectiveDueDate: initialDue });
+      const reference = (item: GrindingPlanningBoardItem) => ({
+        itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version
+      });
+      const request = { siteKey: site, sourceRevision: before.sourceRevision };
+      const newDue = '2026-12-25';
+      if (operation === 'order') {
+        await updateGrindingPlanningBoardResourceOrder({ ...request, ...reference(added),
+          targetItemId: target.itemId, targetItemRevision: target.itemRevision, targetOverrideVersion: target.version,
+          placement: 'before'
+        });
+      } else if (operation === 'due scope' || operation === 'same due scope') {
+        const snapshot = await getGrindingPlanningBoardDueScope({ siteKey: site, deviceScopeKey: site, fseiban: seiban });
+        await updateGrindingPlanningBoardDueScope({ siteKey: site, fseiban: seiban, request: {
+          sourceGenerationToken: snapshot.sourceGenerationToken, scopeRevision: snapshot.scopeRevision,
+          scope: { kind: 'seiban' }, dueDate: operation === 'due scope' ? newDue : parentDue
+        } });
+      } else if (operation === 'sibling split') {
+        await pieceOperations.splitSessakuPieceOps({ siteKey: site, itemId: target.itemId, itemRevision: target.itemRevision,
+          expectedPieceSetVersion: target.pieceSetVersion!, fromOpNo: 2 });
+      } else if (operation === 'test bar') {
+        await createPlanningTestBar({ ...request, resourceCd: resource, minutes: 30, afterItem: reference(target) });
+      } else if (operation === 'due date' || operation === 'special due') {
+        await updateGrindingPlanningBoardOverrides({ ...request, items: [{
+          ...reference(added), ...(operation === 'due date' ? { due: { kind: 'date', date: newDue } } : { specialDue: 'today' })
+        }] });
+      } else {
+        await updateGrindingPlanningBoardResourceOrderBulk({ ...request, resourceCd: resource,
+          items: [added, ...pieces.filter((item) => item !== added)].map(reference)
+        });
+      }
+
+      const saved = (await board()).items.find((item) => item.itemId === added.itemId);
+      if (['due scope', 'same due scope', 'sibling split', 'test bar'].includes(operation)) {
+        expect(saved).toMatchObject({
+          effectiveResourceCd: resource, effectiveDueDate: operation === 'due scope' ? newDue : parentDue,
+          orderPinned: true, entered: false, specialDue: { kind: 'overnight', expiresAt: expiresAt.toISOString() }
+        });
+        return;
+      }
+      expect(saved).toMatchObject({
+        version: 1, effectiveResourceCd: resource, effectiveDueDate: operation === 'due date' ? newDue : initialDue,
+        orderPinned: hasParentOverride, entered: false,
+        alternateRank: operation === 'due date' ? null : operation === 'special due' ? 17 : 1,
+        specialDue: operation === 'special due' ? { kind: 'today' }
+          : hasParentOverride ? { kind: 'overnight', expiresAt: expiresAt.toISOString() } : null
+      });
+      const persisted = (await readOverrides(prisma, site, [added.itemId])).get(added.itemId);
+      expect(persisted?.dueDateCleared).toBe(hasParentOverride ? false : null);
+      if (operation !== 'due date') expect(persisted?.overrideDueDateSetAt).toEqual(hasParentOverride ? dueSetAt : null);
+    }
+  );
   it('uses the disabled parent resource for growth after all existing pieces move to an enabled resource', async () => {
     await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: { csvDashboardId: dashboardId,
       siteKey: site, itemKey: (await parent()).itemId, overrideResourceCd: '021' } });

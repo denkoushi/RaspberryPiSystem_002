@@ -1,3 +1,4 @@
+import { resolvePieceOverrideBase } from '../grinding-planning-board/piece-override-base.js';
 import { deletePieceArrivalsOf, deletePiecesWithRecords } from './piece-board-records.js';
 import { mutateSessakuPieceOperationConfiguration } from './piece-op-configuration.js';
 import { mutateSessakuPieceOps, rememberPieceHistory, assertNoOperationCompletions } from './piece-op-splits.js';
@@ -95,9 +96,7 @@ async function readLaneScope(tx: Prisma.TransactionClient, sites: string[], key:
   for (const site of sites) {
     const overrides = new Map(selectedOverrides.filter((o) => o.siteKey === site).map((o) => [o.itemKey, o]));
     for (const target of targets) for (const itemId of target.removed) {
-      // An existing piece override (even with a null resource) replaces parent inheritance.
-      const override = overrides.get(itemId) ?? overrides.get(sessakuPieceParentItemId(target.key));
-      resources.add(normalize(override?.overrideResourceCd ?? target.key.fsigencd));
+      resources.add(normalize(resolvePieceOverrideBase(overrides, itemId, sessakuPieceParentItemId(target.key))?.overrideResourceCd ?? target.key.fsigencd));
     }
   }
   // Discover inbound rows/pieces without loading every site's full override records.
