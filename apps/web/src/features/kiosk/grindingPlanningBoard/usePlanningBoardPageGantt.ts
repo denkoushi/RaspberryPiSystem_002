@@ -1,5 +1,5 @@
 import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT as RESOURCE_ORDER_ITEM_LIMIT } from '@raspi-system/shared-types';
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 
 import { isVisibleByArrival } from '../isVisibleByArrival';
 
@@ -22,7 +22,7 @@ import type { FeedbackKind, OrderPreview, ResourceOrderHistory, ResourceOrderSna
 import type { PlanningBoardAllocation } from './types';
 import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { useUpdateKioskGrindingPlanningBoardOverrides, useUpdateKioskGrindingPlanningBoardPins, useUpdateKioskGrindingPlanningBoardResourceMove, useUpdateKioskGrindingPlanningBoardResourceOrderBulk } from '../../../api/hooks';
-import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardTestBar, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
 type Options = {
@@ -125,9 +125,12 @@ export function usePlanningBoardPageGantt({
     sortMixedPlanningBoardLane(mixed);
     return { resourceCd: resource, itemIds: mixed.map((item) => item.itemId) };
   };
-  const orderActionsDisabled = !bulkReady || !rankMutationReady || writeBlocked || writeQueue.pending || gantt.capacityPending;
+  const orderActionsBlocked = !bulkReady || !rankMutationReady || writeBlocked || gantt.capacityPending;
+  const orderActionsDisabled = orderActionsBlocked || writeQueue.pending;
+  const enteredOnly = gantt.enteredView?.only ?? false;
+  const savedTests = useRef(new Map<string, GrindingPlanningBoardTestBar>()).current;
   const enteredOrder = planningBoardEnteredOrderActions({
-    only: gantt.enteredView?.only ?? false, disabled: !updateOverridesAsync || !data?.enteredOrderSupported || !scopeReady || orderActionsDisabled || Boolean(orderPreview) ||
+    only: enteredOnly, savedTests, writing: writeQueue.pending, disabled: !updateOverridesAsync || !data?.enteredOrderSupported || !scopeReady || orderActionsBlocked || writeQueue.pending && !(enteredOnly && writeQueue.pendingQuietOnly) || Boolean(orderPreview) ||
       allocation !== 'alternate' || pinMode || rankConflict || orderConflict,
     tests, currentItems: () => currentItemsRef.current, enqueue: enqueueWrite, save: request => updateOverridesAsync!(request),
     seibanOrder: registeredFseibans, canMoveResource, hasPendingSeiban, notify,

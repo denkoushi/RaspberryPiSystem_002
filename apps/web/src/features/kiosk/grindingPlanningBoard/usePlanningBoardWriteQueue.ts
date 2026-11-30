@@ -23,6 +23,8 @@ export type PlanningBoardWrite = {
   label: string;
   successLabel?: string;
   affectsLoad?: boolean;
+  /** Direct manipulation already shows its result: no saving/saved notice. Failures are still reported. */
+  quiet?: boolean;
   itemIds: readonly string[];
   seibans: readonly string[];
   wholeSeiban?: boolean;
@@ -54,7 +56,8 @@ function overlap(a: PlanningBoardWrite, b: PlanningBoardWrite): boolean {
 function savedFields(base: GrindingPlanningBoardItem, saved: GrindingPlanningBoardItem): GrindingPlanningBoardItem {
   return { ...base, itemRevision: saved.itemRevision, version: saved.version,
     alternateRank: saved.alternateRank, effectiveResourceCd: saved.effectiveResourceCd,
-    effectiveDueDate: saved.effectiveDueDate, specialDue: saved.specialDue, orderPinned: saved.orderPinned };
+    effectiveDueDate: saved.effectiveDueDate, specialDue: saved.specialDue, orderPinned: saved.orderPinned,
+    ...(saved.entered === undefined ? {} : { entered: saved.entered }) };
 }
 
 /** A single board writer keeps accepted display intents above acknowledged server state. */
@@ -152,15 +155,15 @@ export function usePlanningBoardWriteQueue(options: Options) {
     changed();
     if (current.running) return true;
     current.running = true;
-    latest.current.onStart(write.label);
+    if (!write.quiet) latest.current.onStart(write.label);
     const run = async () => {
       let failed = false;
       let affectsLoad = false;
-      let lastLabel = write.label;
+      let lastLabel = write.quiet ? null : write.label;
       try {
         while (mounted.current && current === state.current && current.writes.length > 0) {
           const next = current.writes[0];
-          lastLabel = next.successLabel ?? next.label;
+          if (!next.quiet) lastLabel = next.successLabel ?? next.label;
           affectsLoad ||= next.affectsLoad !== false;
           const requestRevision = current.sourceRevision;
           const requestItems = latest.current.items;
@@ -237,7 +240,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
         }
         if (!mounted.current || current !== state.current || generation !== gate.generation()) return;
         if (!failed) {
-          latest.current.onSuccess(lastLabel);
+          if (lastLabel !== null) latest.current.onSuccess(lastLabel);
           // One reconciliation per drained batch, rather than one refetch per click.
           void Promise.resolve().then(() => { if (current === state.current && generation === gate.generation()) return latest.current.refresh(affectsLoad, current.sourceRevision); }).catch(() => {
             // Keep confirmed writes visible until polling or explicit refresh reconciles them.
@@ -261,6 +264,6 @@ export function usePlanningBoardWriteQueue(options: Options) {
   }, [changed]);
   const hasPendingSeiban = useCallback((fseiban: string, wholeOnly = false) => state.current.awaitingItems.has(fseiban) || state.current.writes.some((write) =>
     (!wholeOnly || write.wholeSeiban) && write.seibans.includes(fseiban)), []);
-  return { ...display, enqueue, pending: state.current.running || state.current.recovering,
+  return { ...display, enqueue, pendingQuietOnly: state.current.writes.every(write => write.quiet), pending: state.current.running || state.current.recovering,
     blocked: state.current.blocked || state.current.recovering, hasPendingSeiban, acceptRefreshedState };
 }

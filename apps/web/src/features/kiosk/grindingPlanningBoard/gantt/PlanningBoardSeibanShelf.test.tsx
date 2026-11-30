@@ -468,3 +468,19 @@ it('reveals a pressed overscan header and adjusts the window on resize and filte
   expect(screen.getByTestId('planning-shelf-tile-item-11')).toBeInTheDocument();
   expect(screen.queryByTestId('planning-shelf-tile-item-0')).not.toBeInTheDocument();
 });
+
+it('places the next piece while the previous one is being saved only when showing entered pieces', () => {
+  const place = vi.fn().mockReturnValue(true);
+  const members = items.map(item => ({ ...item, originalResourceCd: '021', entered: false }));
+  const draw = (only: boolean) => <PlanningBoardSeibanShelf {...props} writePending
+    columns={buildPlanningBoardSeibanShelf(members, [], ['021'], colors, 'cutting', true)}
+    entered={{ only, place, selectedBars: new Set(), clearBars: vi.fn(), again: vi.fn() }}
+    resources={['021']} actions={{ canMove: () => true, move: vi.fn(), reorder: vi.fn() }} />;
+  const { rerender } = render(draw(true));
+  fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));
+  fireEvent.click(screen.getByRole('button', { name: '021', exact: true }));
+  expect(place).toHaveBeenCalledOnce();
+  rerender(draw(false));
+  for (const button of screen.queryAllByRole('button', { name: '021', exact: true })) fireEvent.click(button);
+  expect(place).toHaveBeenCalledOnce();
+});
