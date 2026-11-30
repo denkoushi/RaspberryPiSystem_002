@@ -1,5 +1,7 @@
 import { useCallback, useState } from 'react';
 
+export const isPersistedBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
+
 /** A per-terminal choice saved as `{ schemaVersion: 1, [field]: value }`. `accepts` and `field` must be stable. */
 export function usePersistedPlanningBoardChoice<T>(storageKey: string, field: string, fallback: T, accepts: (value: unknown) => value is T) {
   const [choice, setChoice] = useState<T>(() => {

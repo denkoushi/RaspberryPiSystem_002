@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { PlacementLocationBadge } from '../../../../components/kiosk/PlacementLocationBadge';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
@@ -8,6 +8,7 @@ import { formatPlanningBoardItemMinutes } from '../planningBoardLoad';
 
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
 import { CHIP_LINE_HEIGHT, CHIP_STRIP_FIT, layoutChipStrips, planningBoardBadgeWidth } from './planningBoardChipStrips';
+import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
 import { allowedForwardDropResources, beginForwardDropCache, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar } from './planningBoardForwardDrop';
 import { forwardItemDetails } from './planningBoardForwardQueue';
 import { FOLDED_BAR_TOP, FOLDED_ROW_BASE_HEIGHT, NORMAL_BAR_TOP, NORMAL_ROW_BASE_HEIGHT, operationSplitGap } from './planningBoardGanttGeometry';
@@ -22,7 +23,7 @@ import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
 
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
-import type { EnteredGanttDrag, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
+import type { EnteredGanttHead } from './planningBoardGanttViewTypes';
 import type { ForwardDragLane, SingleResourceWindow } from './planningBoardSingleResourceWindows';
 import type { GanttWindow } from './usePlanningBoardGanttWindow';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceOrderPlacement } from '@raspi-system/shared-types';
@@ -34,10 +35,7 @@ type Drop = { rowKey?: string; resource: string; bar: GanttBar | null; placement
 export type ForwardDragPreview = { rowKey?: string; source?: 'queue' | 'shelf' | 'shelf-selection'; bar: GanttBar; x: number; y: number; allowed: ReadonlySet<string>; drop: Drop | null };
 type Drag = { bar: GanttBar; x: number; y: number; tapCancelled: boolean; longPressed: boolean; selected: boolean; pointerId: number; element: HTMLButtonElement; moved: boolean; ids?: ReadonlySet<string>; allowed?: ReadonlySet<string> };
 type Props = {
-  entryDrag?: EnteredGanttDrag;
-  headItemId?: string;
-  completeHead?: PlanningBoardGanttProps['onCompleteToggle'];
-  headCompletionPending?: boolean;
+  enteredHead?: EnteredGanttHead;
   nearViewport?: boolean;
   fillRowHeight?: number;
   foldedWindow?: SingleResourceWindow;
@@ -85,10 +83,11 @@ type Props = {
 
 export const GANTT_FILL_MAX_TEXT_SCALE = 1.4;
 
-export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ entryDrag, headItemId, completeHead, headCompletionPending, nearViewport = true, fillRowHeight, foldedWindow, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, sendOutButton, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, onShowQueue, onLeaveQueue, onCloseQueue,
+export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ enteredHead, nearViewport = true, fillRowHeight, foldedWindow, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, sendOutButton, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
   lanes, draggedItemId, insertionLeft, replacementItemId, onDragPreview, focusedPartKey, chainPositions, onFocusChain }: Props) {
   const { gate, frozen } = usePlanningBoardOffline();
+  const entryDrag = useContext(PlanningBoardEnteredDragContext);
   const rowRef = useCallback((element: HTMLDivElement | null) => registerRow?.(row.key, element), [registerRow, row.key]);
   const [heldItemId, setHeldItemId] = useState<string | null>(null);
   const currentDay = today ?? Math.floor(now);
@@ -389,8 +388,8 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 ? <span className={clsx("block break-all px-1", bar.opSegments && "relative")}>{(!split || opIndex === 0 && index === 0 && !bar.opSplitContinuation) && <b className="line-clamp-2">{normal?.fhinmei || normal?.fhincd}</b>}
                   {!split && <small style={{ fontSize: 11 * textScale }} className="line-clamp-3 text-[11px] font-normal">{index > 0 ? '続き' : scale <= 2 ? forwardItemDetails(bar.item) : formatPlanningBoardItemMinutes(bar.item)}</small>}
                 </span> : null}
-            </button>{headItemId === bar.item.itemId && completeHead && index === 0 && opIndex === 0 && !bar.opSplitContinuation &&
-              <PlanningBoardCompletionButton item={bar.item} onToggle={completeHead} disabled={disabled || headCompletionPending}
+            </button>{enteredHead?.itemId === bar.item.itemId && index === 0 && opIndex === 0 && !bar.opSplitContinuation &&
+              <PlanningBoardCompletionButton item={bar.item} onToggle={enteredHead.complete} disabled={disabled || enteredHead.pending}
                 className="absolute z-10 bg-emerald-950" style={{ top: (foldedWindow ? FOLDED_BAR_TOP : NORMAL_BAR_TOP) * verticalScale + 4,
                   left: Math.min((segment.start - start) * dayWidth + Math.max(2, segmentWidth - 32), width - 30) }} />}{split && <span aria-hidden="true" data-gantt-unit-underline data-seiban-unfocused={focusedSeiban === null ? 'underline' : undefined} className={clsx('pointer-events-none absolute h-[3px] rounded', focusedSeiban !== null && focusedSeiban !== normal?.fseiban ? 'opacity-20' : focusedPartKey !== null && !inChain ? 'opacity-30' : undefined)}
               style={{ top: (foldedWindow ? 95 : NORMAL_BAR_TOP + 73) * verticalScale, left: (segment.start - start) * dayWidth, width: segmentWidth, background: operationSplitColor(color, 0) }} />}</div>;

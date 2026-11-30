@@ -1,6 +1,6 @@
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand, planningBoardTestBarBand } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardItemReference, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -65,12 +65,6 @@ export async function hasPlanningTestBars(siteKey: string, resourceCd: string | 
   } })) > 0;
 }
 export const planningBarResource = (item: GrindingPlanningBoardBar) => item.kind === 'test' ? item.resourceCd : item.effectiveResourceCd ?? item.originalResourceCd;
-
-/** テスト加工が入る並びの帯と、その帯の始まる位置。 */
-function testBarBand(lane: readonly GrindingPlanningBoardBar[]) {
-  const enteredFirst = laneHasEnteredPiece(lane);
-  return { enteredFirst, testBand: enteredFirst ? '' : null, unbandedStart: enteredFirst ? 0 : lane.filter((item) => planningBoardRankBand(item) != null).length };
-}
 
 /** Test bars share ranks with normal items in the band without a special due date. */
 export function mixedPlanningLane(items: readonly GrindingPlanningBoardItem[], tests: readonly GrindingPlanningBoardTestBar[], order: readonly string[], resource: string | null) {
@@ -203,7 +197,7 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
     const current = await readLane(resourceCd, params.afterItem ? [params.afterItem.itemId] : []);
     if (!resourceCd || !current.masterResourceCds.has(resourceCd) || !isCategoryResource(resourceCd, 'all', current.policy)) throw new ApiError(400, '資源CDが不正です', undefined, 'INVALID_RESOURCE_CD');
     const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars, stateOrder(current.state), resourceCd);
-    const { enteredFirst, testBand, unbandedStart } = testBarBand(lane);
+    const { enteredFirst, testBand, unbandedStart } = planningBoardTestBarBand(lane);
     let at = unbandedStart;
     if (params.afterItem) {
       const candidate = current.byItemId.get(params.afterItem.itemId) ?? tests.testBars.find((item) => item.itemId === params.afterItem!.itemId);
@@ -231,7 +225,7 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
     // Use the current predecessor position for restore, otherwise keep the tombstone rank.
     if ((params.action === 'restore' && !row.completedAt) || params.action === 'incomplete') {
       const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars.filter((item) => item.itemId !== `test:${row.id}`), stateOrder(current.state), row.resourceCd);
-      const { enteredFirst, testBand, unbandedStart } = testBarBand(lane);
+      const { enteredFirst, testBand, unbandedStart } = planningBoardTestBarBand(lane);
       const testBandLength = lane.filter(item => planningBoardRankBand(item, enteredFirst) === testBand).length;
       let at = unbandedStart + Math.min(row.alternateRank - 1, testBandLength);
       if (params.action === 'restore' && params.restoreAfterItemId !== undefined) {

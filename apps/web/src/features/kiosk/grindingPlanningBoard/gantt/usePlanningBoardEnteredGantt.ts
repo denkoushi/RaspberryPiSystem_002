@@ -2,9 +2,11 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { GanttBar } from './planningBoardGanttLayout';
-import type { EnteredGanttDrag, PlanningBoardEnteredOrder } from './planningBoardGanttViewTypes';
+import type { EnteredGanttDrag, EnteredGanttHead, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
 
-export function usePlanningBoardEnteredGantt(mode: PlanningBoardEnteredOrder | undefined,
+type Props = Pick<PlanningBoardGanttProps, 'enteredOrder' | 'onCompleteToggle' | 'completionPendingItemIds' | 'pieceDisabled' | 'testBarControls'>;
+
+export function usePlanningBoardEnteredGantt({ enteredOrder: mode, onCompleteToggle, completionPendingItemIds, pieceDisabled, testBarControls }: Props,
   panes: readonly (readonly GanttBar[])[], container: HTMLElement | null, reveal: (ids: string[]) => void) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const available = Boolean(mode);
@@ -42,7 +44,14 @@ export function usePlanningBoardEnteredGantt(mode: PlanningBoardEnteredOrder | u
       return false;
     }
   } : undefined, [available, only, place]);
+  const testBarDisabled = testBarControls?.disabled;
+  const heads = useMemo(() => lanes.map((bars): EnteredGanttHead | undefined => {
+    const item = bars[0]?.item;
+    if (!item || !onCompleteToggle) return undefined;
+    const pending = pieceDisabled || (item.kind === 'test' ? testBarDisabled : completionPendingItemIds?.has(item.itemId));
+    return { itemId: item.itemId, complete: onCompleteToggle, pending: Boolean(pending) };
+  }), [lanes, onCompleteToggle, pieceDisabled, testBarDisabled, completionPendingItemIds]);
   return { selectedIds, clear, toggle, place, drag,
-    heads: lanes.map(bars => bars[0]?.item.itemId),
+    heads,
     again: () => mode?.commit({ kind: 'again', ids: [...selectedIds] }, reveal) };
 }

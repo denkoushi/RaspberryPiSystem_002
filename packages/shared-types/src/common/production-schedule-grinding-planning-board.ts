@@ -178,6 +178,12 @@ export const isEnteredPlanningBoardBar = (item: GrindingPlanningBoardBar): boole
 export const laneHasEnteredPiece = (lane: readonly GrindingPlanningBoardBar[]): boolean =>
   lane.some((item) => item.kind !== 'test' && isEnteredPlanningBoardBar(item));
 
+/** テスト加工が入る並びの帯と、その帯の始まる位置。 */
+export function planningBoardTestBarBand(lane: readonly GrindingPlanningBoardBar[]) {
+  const enteredFirst = laneHasEnteredPiece(lane);
+  return { enteredFirst, testBand: enteredFirst ? '' : null, unbandedStart: enteredFirst ? 0 : lane.filter((item) => planningBoardRankBand(item) != null).length };
+}
+
 /** Empty string is the rank band ahead of ISO special-due expiries and the unbanded tail. */
 export const planningBoardRankBand = (item: GrindingPlanningBoardBar, enteredFirst = false): string | null =>
   enteredFirst && isEnteredPlanningBoardBar(item) ? '' : item.kind === 'test' ? null : item.specialDue?.expiresAt ?? null;
