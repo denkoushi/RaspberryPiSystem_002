@@ -13,7 +13,7 @@ import { compareProcessOrder } from './process-order.js';
 import { isGrindingPlanningBoardDueOverrideActive, resolveBoardDueDate, type BoardDueSource } from './d-schedule-minutes/resolve-board-due-date.js';
 export { isGrindingPlanningBoardDueOverrideActive };
 import { createHash } from 'node:crypto';
-import { planningBoardRankBand } from '@raspi-system/shared-types';
+import { compareNullableIsoDate, planningBoardRankBand } from '@raspi-system/shared-types';
 
 import type {
   GrindingPlanningBoardCategory,
@@ -198,7 +198,8 @@ export function sortGrindingPlanningBoardProjectionItems(
     }
     if (view === 'resource' && allocation === 'alternate') {
       const leftBand = planningBoardRankBand(left, true), rightBand = planningBoardRankBand(right, true);
-      if (leftBand !== rightBand) return leftBand == null ? 1 : rightBand == null ? -1 : leftBand.localeCompare(rightBand);
+      const band = compareNullableIsoDate(leftBand, rightBand);
+      if (band !== 0) return band;
       const rank = compareNullableRank(left.alternateRank, right.alternateRank);
       if (rank !== 0) return rank;
     }

@@ -1,7 +1,7 @@
-import { mixedPlanningLane, planningBarBand, readPlanningTestBars } from '../grinding-planning-board/test-bars.js';
+import { mixedPlanningLane, readPlanningTestBars } from '../grinding-planning-board/test-bars.js';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride as Override } from '@prisma/client';
-import { laneHasEnteredPiece, type GrindingPlanningBoardBar, type GrindingPlanningBoardTestBar, type GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import { laneHasEnteredPiece, planningBoardRankBand, type GrindingPlanningBoardBar, type GrindingPlanningBoardTestBar, type GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { sessakuPieceIdFromItemId, sessakuPieceParentItemId, type SessakuPieceLogicalKey } from './piece-key.js';
 import type { PieceAuditContext } from './piece-audit.js';
@@ -72,7 +72,7 @@ export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: Sessa
     const enteredFirst = laneHasEnteredPiece(lane);
     const completedMerge = merged?.kind !== 'test' && merged?.isCompleted && merged.effectiveResourceCd === resource ? merged : undefined;
     for (const item of completedMerge ? [...lane, completedMerge] : lane) {
-      const band = (resource && resourcesWithTests.has(resource)) || enteredFirst ? planningBarBand(item, enteredFirst) : null;
+      const band = (resource && resourcesWithTests.has(resource)) || enteredFirst ? planningBoardRankBand(item, enteredFirst) : null;
       const rank = (ranks.get(band) ?? 0) + 1;
       ranks.set(band, rank);
       if (item.kind === 'test') {

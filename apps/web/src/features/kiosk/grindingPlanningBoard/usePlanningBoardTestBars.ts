@@ -1,10 +1,10 @@
-import { laneHasEnteredPiece } from '@raspi-system/shared-types';
+import { laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
 import { useEffect, useRef, useState } from 'react';
 
 import { createKioskGrindingPlanningBoardTestBar, mutateKioskGrindingPlanningBoardTestBar } from '../../../api/domains/production-schedule/grinding-planning-board';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
-import { sortMixedPlanningBoardLane, resolveGrindingPlanningBoardResource, resolvePlanningBoardOrderBand, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { sortMixedPlanningBoardLane, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 
 
 import type { ResourceOrderHistory } from './planningBoardPageModel';
@@ -91,8 +91,8 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
       sortMixedPlanningBoardLane(lane);
       const enteredFirst = laneHasEnteredPiece(normal);
       const testBand = enteredFirst ? '' : null;
-      const unbanded = lane.filter(bar => resolvePlanningBoardOrderBand(bar, enteredFirst) === testBand);
-      const at = !after ? 0 : resolvePlanningBoardOrderBand(after, enteredFirst) === testBand
+      const unbanded = lane.filter(bar => planningBoardRankBand(bar, enteredFirst) === testBand);
+      const at = !after ? 0 : planningBoardRankBand(after, enteredFirst) === testBand
         ? unbanded.findIndex(bar => bar.itemId === after.itemId) + 1 : enteredFirst ? unbanded.length : 0;
       const temporary: GrindingPlanningBoardTestBar = { kind: 'test', itemId: `test:pending:${id}`, itemRevision: `test:pending:${id}`, version: 0,
         sequence: nextSequence, partName, name: partName || `テスト${nextSequence}`, resourceCd, minutes, alternateRank: at + 1, isCompleted: false, completedAt: null, deletedAt: null };
@@ -119,7 +119,7 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
       sortMixedPlanningBoardLane(lane);
       const enteredFirst = laneHasEnteredPiece(normal);
       const testBand = enteredFirst ? '' : null;
-      const unbanded = lane.filter(bar => resolvePlanningBoardOrderBand(bar, enteredFirst) === testBand);
+      const unbanded = lane.filter(bar => planningBoardRankBand(bar, enteredFirst) === testBand);
       const at = unbanded.findIndex((bar) => bar.itemId === item.itemId);
       const restoreAfterItemId = at < 0 ? undefined : unbanded[at - 1]?.itemId ?? null;
       mutate(item, 'delete', (result) => { remember(result.testBar, 'restore', restoreAfterItemId); setSelectedId(null); });

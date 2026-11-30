@@ -182,6 +182,10 @@ export const laneHasEnteredPiece = (lane: readonly GrindingPlanningBoardBar[]): 
 export const planningBoardRankBand = (item: GrindingPlanningBoardBar, enteredFirst = false): string | null =>
   enteredFirst && isEnteredPlanningBoardBar(item) ? '' : item.kind === 'test' ? null : item.specialDue?.expiresAt ?? null;
 
+/** Null sorts last; the empty entered band sorts first. */
+export const compareNullableIsoDate = (left: string | null, right: string | null): number =>
+  left === right ? 0 : left == null ? 1 : right == null ? -1 : left.localeCompare(right);
+
 export interface GrindingPlanningBoardLoad {
   resourceCd: string;
   originalItemCount: number;

@@ -1,4 +1,4 @@
-import { laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
+import { compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
 
 import type { PlanningBoardAllocation } from './types';
 import type { GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
@@ -14,12 +14,6 @@ export function sortPlanningBoardResources(
 }
 
 const UNKNOWN_ORDER = Number.MAX_SAFE_INTEGER;
-
-function compareNullableIsoDate(left: string | null, right: string | null): number {
-  if (left == null && right != null) return 1;
-  if (left != null && right == null) return -1;
-  return (left ?? '').localeCompare(right ?? '');
-}
 
 function compareText(left: string, right: string): number {
   return left.localeCompare(right, 'ja');
@@ -61,8 +55,6 @@ export function resolveGrindingPlanningBoardRank(
 ): number | null {
   return allocation === 'alternate' ? item.alternateRank : item.originalRank;
 }
-
-export const resolvePlanningBoardOrderBand = planningBoardRankBand;
 
 export function comparePlanningBoardBarOrder(left: GrindingPlanningBoardBar, right: GrindingPlanningBoardBar, enteredFirst = false): number {
   return compareNullableIsoDate(planningBoardRankBand(left, enteredFirst), planningBoardRankBand(right, enteredFirst)) ||
