@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionFixture } from '../__perf__/fixture';
 import { PlanningBoardFocusView } from '../PlanningBoardFocusView';
@@ -36,6 +36,8 @@ beforeEach(() => {
     addEventListener: (_: string, listener: () => void) => { mediaListener = listener; }, removeEventListener: vi.fn() }));
 });
 afterEach(() => { printMatches = false; mediaListener = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+// react-virtual resets its scrolling state on a timer that unmount does not cancel; let it fire while jsdom still exists.
+afterAll(() => new Promise((resolve) => { setTimeout(resolve, 300); }));
 const rowCount = () => document.querySelectorAll('[data-planning-board-item-id]').length;
 const draw = (extra = {}) => <div data-resource-scroll><PlanningBoardItemTable {...base} virtualize {...extra} /></div>;
 
