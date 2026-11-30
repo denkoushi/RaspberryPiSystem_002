@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
+import { buildProductionScheduleEffectiveCompletedSql } from './production-schedule-effective-completion.sql.js';
 
 export const PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT = 4;
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
@@ -40,4 +41,9 @@ export function buildScheduleRowPresenceCondition(cutoff: Date | null): Prisma.S
     SELECT 1 FROM "ProductionScheduleRowSeen" s
     WHERE s."dataHash" = "CsvDashboardRow"."dataHash" AND s."lastSeenAt" >= ${cutoff}
   )`;
+}
+
+/** 完了した行は残し、未完了の行は生産日程に今もあるものだけにする。利用側で "p" と "ext" を LEFT JOIN する。 */
+export function buildCompletedOrPresentCondition(cutoff: Date | null): Prisma.Sql {
+  return Prisma.sql`(${buildProductionScheduleEffectiveCompletedSql()} OR ${buildScheduleRowPresenceCondition(cutoff)})`;
 }
