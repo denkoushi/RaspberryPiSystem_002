@@ -201,4 +201,27 @@ describe('planning board background writes', () => {
     await act(async () => h.requests[0].resolve({ order: ['b', 'a'], sourceRevision: 'board-1' }));
     expect(h.result.current.order).toEqual(['c', 'a']);
   });
+
+  it('keeps the saved entered value until the refreshed board arrives', async () => {
+    const test = setup();
+    test.change('a', 1);
+    const response = test.saved('a', 1, 1);
+    response.items![0] = { ...response.items![0]!, entered: true };
+    await act(async () => { test.requests[0].resolve(response); });
+    expect(test.result.current.items[0]?.entered).toBe(true);
+  });
+
+  it('shows no saving or saved notice for quiet writes, but still reports failures', async () => {
+    const onStart = vi.fn(); const onSuccess = vi.fn(); const onError = vi.fn();
+    const refresh = async () => ({ isError: false });
+    const { result } = renderHook(() => usePlanningBoardWriteQueue({ scope: 's', items, order: ['a', 'b'], sourceRevision: 'board-0', refresh, onStart, onSuccess, onError }));
+    const write = (save: () => Promise<PlanningBoardWriteResult>) => act(async () => {
+      result.current.enqueue({ label: '入れた分', itemIds: ['a'], seibans: ['a'], order: true, quiet: true, apply: (display) => display, save });
+    });
+    await write(async () => ({ sourceRevision: 'board-1' }));
+    expect(onStart).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+    await write(async () => { throw new Error('conflict'); });
+    expect(onError).toHaveBeenCalledOnce();
+  });
 });

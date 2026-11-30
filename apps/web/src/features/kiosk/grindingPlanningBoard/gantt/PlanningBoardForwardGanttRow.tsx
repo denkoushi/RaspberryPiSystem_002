@@ -83,6 +83,8 @@ type Props = {
 
 export const GANTT_FILL_MAX_TEXT_SCALE = 1.4;
 
+const EDGE_SCROLL_DELAY_MS = 500;
+
 export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ enteredHead, nearViewport = true, fillRowHeight, foldedWindow, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, sendOutButton, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
   lanes, draggedItemId, insertionLeft, replacementItemId, onDragPreview, focusedPartKey, chainPositions, onFocusChain }: Props) {
@@ -161,6 +163,8 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   useEffect(() => {
     if (!foldedWindow || !heldItemId) return;
     let frame: number;
+    let direction = 0;
+    let edgeSince = 0;
     const scroll = () => {
       const pending = drag.current;
       if (!pending) return;
@@ -168,8 +172,12 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
       if (pending.moved && pending.allowed && viewport) {
         const bounds = viewport.getBoundingClientRect();
         const { x, y } = dragPointer.current;
-        // In the two-machine view, pointing at the other pane must not scroll the pane the bar came from.
-        const delta = y > bounds.bottom - 40 ? 12 : y < bounds.top + 40 ? -12 : 0;
+        // Only a pointer resting at the edge inside this pane scrolls it: passing over the edge on the way to
+        // the other pane or the seiban shelf, or pointing outside, must leave the pane still.
+        const inside = y >= bounds.top && y < bounds.bottom;
+        const atEdge = !inside ? 0 : y > bounds.bottom - 40 ? 12 : y < bounds.top + 40 ? -12 : 0;
+        if (atEdge !== direction) { direction = atEdge; edgeSince = performance.now(); }
+        const delta = atEdge && performance.now() - edgeSince >= EDGE_SCROLL_DELAY_MS ? atEdge : 0;
         const overOtherPane = delta !== 0 && (document.elementsFromPoint?.(x, y) ?? [])
           .some((element) => { const hit = element.closest('[data-gantt-viewport]'); return hit !== null && hit !== viewport; });
         if (delta && !overOtherPane && bounds.height > 0) {
