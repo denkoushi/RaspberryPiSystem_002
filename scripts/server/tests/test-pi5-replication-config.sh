@@ -37,7 +37,8 @@ import json, sys
 base, overlay = [json.load(open(p)) for p in sys.argv[1:]]
 db = overlay['services']['db']
 assert not base['services']['db'].get('ports')
-MEM = ['-c', 'shared_buffers=1GB', '-c', 'work_mem=16MB', '-c', 'log_temp_files=10MB']
+MEM = ['-c', 'shared_buffers=1GB', '-c', 'work_mem=16MB', '-c', 'log_temp_files=10MB',
+       '-c', 'shared_preload_libraries=pg_stat_statements', '-c', 'pg_stat_statements.track_utility=off']
 assert base['services']['db']['command'] == ['postgres'] + MEM
 print('PASS: base remains internal only with memory settings')
 assert db['entrypoint'] == ['/usr/local/bin/db-start-guard.sh']
