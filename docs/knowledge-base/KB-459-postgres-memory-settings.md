@@ -86,3 +86,10 @@ docker compose -f infrastructure/docker/docker-compose.server.yml -f /tmp/db-def
 - 確かめる: `SHOW shared_preload_libraries`、`SELECT count(*) FROM pg_stat_statements`、API の health。1週間後に `total_exec_time` の上位だけを見る。
 - 戻すときは、拡張を `DROP EXTENSION` し、この2つの値を外して `db` を作り直す。
 - DB を別のデータ領域へ移すと、`postgres` データベースの拡張は引き継がれない。要るなら作り直す。
+
+### 本番の反映の記録(2026-11-30)
+
+- 22:10:43 JST に `db` だけを作り直した(checkout は `f673863b0`、コマンド全体で約8秒)。複製の印は無く、`command` 以外の設定、イメージ、データの置き場所は変わっていない。
+- 拡張は `postgres` に作り、`borrow_return` には入れていない。記録は始まっている(22:11 で 180 種類・1,778 回)。API が DB へつながらないエラーは 22:10:44〜22:10:46 JST の11行だけ。health は 200。
+- 作り直す直前の `temp_files` は 80,088 回・272,874,692,562 バイト。
+- 1週間後の確認は 2026-12-07 22:15 JST の予定に入れた。
