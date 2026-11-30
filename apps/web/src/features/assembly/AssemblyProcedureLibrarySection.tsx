@@ -137,14 +137,14 @@ export function AssemblyProcedureLibrarySection({
     }
   };
 
-  const handleDelete = async (accessPassword: string) => {
+  const handleDelete = async () => {
     if (isPreview || !deleteTarget) return;
     const document = deleteTarget;
     setDeleteError(null);
     setBusyDocumentId(document.id);
     setActionError(null);
     try {
-      await deleteAssemblyProcedureDocument(document.id, accessPassword);
+      await deleteAssemblyProcedureDocument(document.id, '');
       setDeleteTarget(null);
       onChanged?.(`手順書を削除しました: ${document.name}`);
       reload();
@@ -346,7 +346,8 @@ export function AssemblyProcedureLibrarySection({
         busyLabel="削除中…"
         busy={busyDocumentId != null}
         error={deleteError}
-        onConfirm={(password) => void handleDelete(password)}
+        requirePassword={false}
+        onConfirm={() => void handleDelete()}
         onCancel={() => setDeleteTarget(null)}
       /> : null}
       <AssemblyProcedureRenameModal

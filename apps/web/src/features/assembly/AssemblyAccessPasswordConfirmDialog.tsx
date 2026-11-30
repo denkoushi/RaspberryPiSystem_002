@@ -11,12 +11,13 @@ type Props = {
   busyLabel: string;
   busy: boolean;
   error: string | null;
+  requirePassword?: boolean;
   onConfirm: (accessPassword: string) => void;
   onCancel: () => void;
 };
 
 export function AssemblyAccessPasswordConfirmDialog({
-  title, note, summaryRows, confirmLabel, busyLabel, busy, error, onConfirm, onCancel
+  title, note, summaryRows, confirmLabel, busyLabel, busy, error, requirePassword = true, onConfirm, onCancel
 }: Props) {
   const [accessPassword, setAccessPassword] = useState('');
   return (
@@ -40,16 +41,18 @@ export function AssemblyAccessPasswordConfirmDialog({
             </Fragment>
           ))}
         </dl>
-        <label className="grid gap-1 text-sm font-semibold text-white/75">
-          管理パスワード
-          <Input
-            type="password"
-            value={accessPassword}
-            onChange={(event) => setAccessPassword(event.target.value)}
-            autoComplete="off"
-            disabled={busy}
-          />
-        </label>
+        {requirePassword ? (
+          <label className="grid gap-1 text-sm font-semibold text-white/75">
+            管理パスワード
+            <Input
+              type="password"
+              value={accessPassword}
+              onChange={(event) => setAccessPassword(event.target.value)}
+              autoComplete="off"
+              disabled={busy}
+            />
+          </label>
+        ) : null}
         {error ? (
           <p className="rounded border border-rose-300/30 bg-rose-500/10 px-3 py-2 text-sm font-semibold text-rose-100" role="alert">
             {error}
@@ -60,7 +63,7 @@ export function AssemblyAccessPasswordConfirmDialog({
           <Button
             type="button"
             variant="danger"
-            disabled={busy || accessPassword.length === 0}
+            disabled={busy || (requirePassword && accessPassword.length === 0)}
             onClick={() => onConfirm(accessPassword)}
           >
             {busy ? busyLabel : confirmLabel}
