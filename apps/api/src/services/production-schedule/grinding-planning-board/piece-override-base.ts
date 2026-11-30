@@ -1,11 +1,10 @@
-import type { ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
-
 /**
  * The placement a piece shows: its own override, or its parent's while it has none.
+ * An own override replaces the whole inheritance, even with a null resource.
  * `entered` is never inherited, so writers must keep taking it from the piece's own row.
  */
-export function resolvePieceOverrideBase(
-  overrides: ReadonlyMap<string, ProductionScheduleGrindingPlanningBoardOverride>, itemId: string, parentItemId?: string | null
-): ProductionScheduleGrindingPlanningBoardOverride | undefined {
-  return overrides.get(itemId) ?? (itemId.startsWith('piece:') && parentItemId ? overrides.get(parentItemId) : undefined);
+export function resolvePieceOverrideBase<T>(
+  overrides: ReadonlyMap<string, T>, itemId: string, parentItemId?: string | null
+): T | undefined {
+  return overrides.get(itemId) ?? (/^piece(ops)?:/.test(itemId) && parentItemId ? overrides.get(parentItemId) : undefined);
 }

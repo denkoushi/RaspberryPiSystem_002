@@ -116,7 +116,7 @@ async function withBoard<T>(siteKey: string, sourceRevision: string, dueSource: 
             const original = key.fsigencd.trim();
             const placements = isCategoryResource(original, 'all', policy) ? itemIds.map((id) => {
               // A piece's own override replaces the whole inherited override, even with a null resource.
-              const override = overrides.get(id) ?? overrides.get(parentId);
+              const override = resolvePieceOverrideBase(overrides, id, parentId);
               return { id, resource: normalizeGrindingPlanningBoardResourceCd(override?.overrideResourceCd ?? original) };
             }) : [];
             return { row, key, placements };

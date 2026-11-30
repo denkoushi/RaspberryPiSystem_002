@@ -126,7 +126,7 @@ async function applyOverridesInTransaction(params: { entryOrder?: true; lockedCu
       throw new ApiError(400, '切削の工程を指定してください', undefined, 'INVALID_ENTERED_ITEM');
     }
     const currentOverride = current.overrides.get(request.itemId);
-    const placement = resolvePieceOverrideBase(current.overrides, request.itemId, item.parentItemId) ?? (params.entryOrder && item.parentItemId ? current.overrides.get(item.parentItemId) : undefined);
+    const placement = resolvePieceOverrideBase(current.overrides, request.itemId, item.parentItemId);
     let nextOverrideResource = placement?.overrideResourceCd ?? null;
     let nextOverrideDueSetAt = placement?.overrideDueDateSetAt ?? null, dueChanged = false;
     let nextOverrideDue = placement?.overrideDueDate ?? null;

@@ -1,3 +1,4 @@
+import { resolvePieceOverrideBase } from '../grinding-planning-board/piece-override-base.js';
 import { deletePieceBoardRecords } from './piece-board-records.js';
 import { readSameModelResourceGroups, sameModelResourceCds, representativeResourceCd } from '../same-model-resource-resolver.js';
 import { randomUUID } from 'node:crypto';
@@ -131,7 +132,7 @@ export async function mutateSessakuPieceOperationConfiguration(input: Request, d
               return (index === 0 || !boundary ? headId : `pieceops:${target.id}:${boundary.fromOpNo}`) === oldId;
             });
             const original = state.pieces.find((bar) => bar.itemId === oldId);
-            const inherited = state.overrides.get(oldId) ?? state.overrides.get(sessakuPieceParentItemId(c.key));
+            const inherited = resolvePieceOverrideBase(state.overrides, oldId, sessakuPieceParentItemId(c.key));
             const boundary = boundaries[oldIds.indexOf(oldId) - 1]?.fromOpNo;
             const mergeInto = !replacements.length && boundary != null
               ? newIds.filter((_, index) => opNos[index]! < boundary).at(-1) ?? headId

@@ -386,12 +386,12 @@ async function readWriteTargets(params: { client: Prisma.TransactionClient; site
 async function writeTargetOverride(client: Prisma.TransactionClient, siteKey: string, target: TargetWrite, overrides: ReadonlyMap<string, ProductionScheduleGrindingPlanningBoardOverride>): Promise<void> {
   const current = overrides.get(target.itemKey);
   const placement = resolvePieceOverrideBase(overrides, target.itemKey, target.parentKey);
-  const nextDueDate = target.nextDueDate === undefined ? current?.overrideDueDate ?? null : target.nextDueDate;
-  const nextDueDateCleared = target.dueDateCleared === undefined ? current?.dueDateCleared ?? null : target.dueDateCleared;
+  const nextDueDate = target.nextDueDate === undefined ? placement?.overrideDueDate ?? null : target.nextDueDate;
+  const nextDueDateCleared = target.dueDateCleared === undefined ? placement?.dueDateCleared ?? null : target.dueDateCleared;
   const overrideDueDateSetAt = target.dueSetAt;
-  const changed = (!target.dueOverrideActive && overrideDueDateSetAt != null) || (target.nextDueDate !== undefined && (current == null ? nextDueDate != null : current.overrideDueDate?.getTime() !== nextDueDate?.getTime())) || (current?.dueDateCleared ?? null) !== nextDueDateCleared;
+  const changed = (!target.dueOverrideActive && overrideDueDateSetAt != null) || (target.nextDueDate !== undefined && (placement?.overrideDueDate?.getTime() !== nextDueDate?.getTime())) || (placement?.dueDateCleared ?? null) !== nextDueDateCleared;
   const nextRank = target.resetRank && !current?.entered ? null : placement?.alternateRank ?? null;
-  if (!changed && nextRank === (current?.alternateRank ?? null)) return;
+  if (!changed && nextRank === (placement?.alternateRank ?? null)) return;
   await client.productionScheduleGrindingPlanningBoardOverride.upsert({
     where: { csvDashboardId_siteKey_itemKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: target.itemKey } },
     create: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: target.itemKey, overrideDueDateSetAt, overrideDueDate: nextDueDate, dueDateCleared: nextDueDateCleared, overrideResourceCd: placement?.overrideResourceCd ?? null, alternateRank: nextRank, specialDueKind: placement?.specialDueKind ?? null, specialDueExpiresAt: placement?.specialDueExpiresAt ?? null, orderPinned: placement?.orderPinned },

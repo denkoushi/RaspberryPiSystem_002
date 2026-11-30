@@ -48,7 +48,7 @@ export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: Sessa
   }
   const first = sorted.find((item) => removed.includes(item.itemId));
   if (!first || first.kind === 'test') return;
-  const inherited = before.overrides.get(first.itemId) ?? before.overrides.get(sessakuPieceParentItemId(key));
+  const inherited = resolvePieceOverrideBase(before.overrides, first.itemId, sessakuPieceParentItemId(key));
   // Every replacement takes this site's first selected item's placement and override.
   const entered = selected.some(item => before.overrides.get(item.itemId)?.entered ?? item.entered);
   const replacementItems = replacements.map(id => ({
@@ -81,7 +81,7 @@ export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: Sessa
         continue;
       }
       const isReplacement = replacements.includes(item.itemId);
-      const own = isReplacement ? inherited : resolvePieceOverrideBase(before.overrides, item.itemId, item.parentItemId) ?? (item === completedMerge ? before.overrides.get(sessakuPieceParentItemId(key)) : undefined);
+      const own = isReplacement ? inherited : resolvePieceOverrideBase(before.overrides, item.itemId, item.parentItemId);
       const data = {
         overrideResourceCd: own?.overrideResourceCd ?? null, overrideDueDate: own?.overrideDueDate ?? null, overrideDueDateSetAt: own?.overrideDueDateSetAt ?? null,
         dueDateCleared: own?.dueDateCleared ?? null, orderPinned: own?.orderPinned ?? false,
