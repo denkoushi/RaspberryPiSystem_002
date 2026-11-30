@@ -21,14 +21,14 @@ function fontSizeIndexOf(size: number) {
 }
 
 function ThumbIcon({ down }: { down?: boolean }) {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" className={`h-5 w-5 fill-current ${down ? 'rotate-180' : ''}`}>
+  return <svg aria-hidden="true" viewBox="0 0 24 24" className={`h-full w-full fill-current ${down ? 'rotate-180' : ''}`}>
     <path d="M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z" />
   </svg>;
 }
 
 const ratingButtons = [
-  ['useful', '役に立った', 'bg-[#2e9e5b] text-white', false],
-  ['miss', '外れ', 'bg-[#d64545] text-white', true],
+  ['useful', '役に立った', 'text-[#4fd08a]', false],
+  ['miss', '外れ', 'text-[#ff7b7b]', true],
 ] as const;
 
 export function AssemblyProcedureDocumentFeedbackPanel({ feedback, onRate, ratingDisabled }: {
@@ -56,16 +56,14 @@ export function AssemblyProcedureDocumentFeedbackPanel({ feedback, onRate, ratin
           {feedback[key].map((item, index) => {
             const current = feedback.ratings.find(rating => rating.section === key && rating.itemIndex === index)?.verdict;
             return <li key={index}>
-              <div className="flex items-start gap-2">
-                <span className="min-w-0 flex-1">{item}</span>
-                <div className="flex shrink-0 gap-1">
-                  {ratingButtons.map(([verdict, label, activeClass, down]) => <button key={verdict} type="button" aria-label={label} aria-pressed={current === verdict}
-                    disabled={ratingDisabled} onClick={() => onRate(key, index, current === verdict ? null : verdict)}
-                    className={`flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[#27313b] disabled:opacity-50 ${current === verdict ? activeClass : 'text-[#9fadb9]'}`}>
-                    <ThumbIcon down={down} />
-                  </button>)}
-                </div>
-              </div>
+              {item}
+              <span className="ml-[0.4em] whitespace-nowrap">
+                {ratingButtons.map(([verdict, label, activeClass, down]) => <button key={verdict} type="button" aria-label={label} aria-pressed={current === verdict}
+                  disabled={ratingDisabled} onClick={() => onRate(key, index, current === verdict ? null : verdict)}
+                  className={`relative inline-block h-[1em] w-[1em] align-[-0.15em] after:absolute after:-inset-[0.25em] after:content-[''] disabled:opacity-50 ${down ? 'ml-[0.5em]' : ''} ${current === verdict ? activeClass : 'text-[#9fadb9]'}`}>
+                  <ThumbIcon down={down} />
+                </button>)}
+              </span>
             </li>;
           })}
         </ul>
