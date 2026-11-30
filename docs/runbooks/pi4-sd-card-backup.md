@@ -2,7 +2,7 @@
 title: Pi4 SD-card backup and card replacement Runbook
 tags: [operations, backup, restore, SD card, Google Drive, restic, Raspberry Pi 4, kiosk]
 audience: [operators, recovery operators]
-last-verified: 2026-09-30
+last-verified: 2026-11-30
 related: [../decisions/ADR-20260930-pi4-sd-card-backup.md, ../plans/pi4-sd-card-backup-execplan.md, ./google-drive-disaster-recovery.md, ../guides/status-agent.md]
 category: runbooks
 update-frequency: medium
@@ -21,7 +21,7 @@ This is not part of the standard fleet deploy. Run it on the Pi5 from a clean ch
     cd /opt/RaspberryPiSystem_002/infrastructure/ansible
     ansible-playbook playbooks/deploy-pi4-sd-backup.yml --limit raspberrypi5
 
-This installs `/opt/raspi-pi4-sd-backup`, creates the local repository directory `/var/lib/raspi-pi4-sd-backup`, writes `/etc/raspi-pi4-sd-backup/targets.json` from the `kiosk` inventory group minus `pi4_sd_backup_excluded_hosts` (raspi4-assembly-02 is on a mobile router at about 15 KB/s and timed out on 2026-10-27), and installs a service and timer. The timer stays disabled. Run the playbook again after adding or removing a kiosk in the inventory.
+This installs `/opt/raspi-pi4-sd-backup`, creates the local repository directory `/var/lib/raspi-pi4-sd-backup`, writes `/etc/raspi-pi4-sd-backup/targets.json` from the `kiosk` inventory group minus `pi4_sd_backup_excluded_hosts` (raspi4-assembly-02 is on a mobile router at about 15 KB/s and timed out on 2026-10-27), and installs the backup service, its failure-alert service, and a timer. The timer is disabled unless `-e pi4_sd_backup_timer_enabled=true` is passed; pass it on every update once the timer is in use. Run the playbook again after adding or removing a kiosk in the inventory.
 
 ## First backup and enabling the weekly timer
 
@@ -31,6 +31,8 @@ Start one backup by hand and follow it. The local backup takes a few hours. The 
     journalctl -u raspi-pi4-sd-backup.service -f
 
 Each kiosk logs `host_start`, three `part_done` lines (table, boot, root), and `host_done`. Then come `retention`, `offsite_done` (or `offsite_failed`), and `backup_finished` with any failed hosts. A failed host keeps no partial snapshot, and a failed off-site copy leaves the local backup intact.
+
+A failed run starts `raspi-pi4-sd-backup-alert.service` (`OnFailure=`), which posts a `storage-backup-pi4-sd-failed` alert to the floating chat naming the hosts that were not backed up, or saying the run stopped partway. A run skipped by a missing credential file (`ConditionPathExists`) is not a failure and sends no alert.
 
 Every backup runs `restic unlock` locally before backing up hosts and off-site after repository initialization, before copying; only locks restic considers stale are removed, and unlock failures are logged without stopping the backup.
 Local retention failures log `retention_failed` and still allow the off-site copy and `backup_finished` (with `retention_ok: false`), while the run exits nonzero. Failure events include the last stderr line, capped at 300 characters, when available.

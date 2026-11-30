@@ -2,6 +2,7 @@
 Description=Weekly encrypted Pi4 SD-card backup to the Pi5 and Google Drive
 Wants=network-online.target
 After=network-online.target
+OnFailure={{ pi4_sd_backup_alert_service_name }}
 ConditionPathExists={{ pi4_sd_backup_rclone_config }}
 ConditionPathExists={{ pi4_sd_backup_password_file }}
 

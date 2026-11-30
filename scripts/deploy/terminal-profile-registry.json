@@ -61,6 +61,7 @@
     {"match": "exact", "path": "infrastructure/ansible/playbooks/deploy-pi4-sd-backup.yml", "component": "pi5-control"},
     {"match": "exact", "path": "infrastructure/ansible/templates/raspi-pi4-sd-backup.env.j2", "component": "pi5-control"},
     {"match": "exact", "path": "infrastructure/ansible/templates/raspi-pi4-sd-backup.service.j2", "component": "pi5-control"},
+    {"match": "exact", "path": "infrastructure/ansible/templates/raspi-pi4-sd-backup-alert.service.j2", "component": "pi5-control"},
     {"match": "exact", "path": "infrastructure/ansible/templates/raspi-pi4-sd-backup.timer.j2", "component": "pi5-control"},
     {"match": "prefix", "path": "infrastructure/ansible/roles/server/", "component": "server-app"},
     {"match": "exact", "path": "infrastructure/ansible/playbooks/manage-app-configs.yml", "component": "server-app"},

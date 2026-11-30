@@ -117,6 +117,13 @@ describe('alert notice bridges', () => {
     await deliverFileAlertNotice('pi5-watchdog-recovered', now, now);
     expect(mocks.deliver).toHaveBeenCalledWith(expect.objectContaining({ body: '業務用Pi5が戻りました。' }), now);
   });
+  it('shows which terminals the Pi4 SD backup missed', async () => {
+    const message = '端末のSDカードのバックアップが失敗しました(取れなかった端末: raspi4-kensaku-02)';
+    await deliverFileAlertNotice('storage-backup-pi4-sd-failed', now, now, message);
+    expect(mocks.deliver).toHaveBeenCalledExactlyOnceWith({
+      key: 'file:storage-backup-pi4-sd-failed', title: '端末のバックアップ', body: message, state: 'open', repeatMs: 1
+    }, now);
+  });
   it('checks the previous file occurrence at event time before storage', async () => {
     await expireFileAlertNotice('rkhunter-warning', now);
     expect(mocks.expire).toHaveBeenCalledWith(now, 'rkhunter-warning');

@@ -1,0 +1,16 @@
+[Unit]
+Description=Queue Pi4 SD-card backup failure alert
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=WEBHOOK_URL=
+Environment=PYTHONPATH={{ pi4_sd_backup_install_root }}
+Environment=PI4_SD_BACKUP_ALERT_SCRIPT={{ pi4_sd_backup_alert_script }}
+ExecStart=/usr/bin/python3 -m pi4_sd_backup.alert
+TimeoutStartSec=60s
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal

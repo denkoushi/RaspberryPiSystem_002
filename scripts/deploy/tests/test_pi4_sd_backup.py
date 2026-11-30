@@ -14,7 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from pi4_sd_backup import plan, runner  # noqa: E402
+from pi4_sd_backup import alert, plan, runner  # noqa: E402
 
 # Captured read-only from raspi4-kensaku-02 on 2026-09-30.
 SFDISK_DUMP = """label: dos
@@ -356,6 +356,41 @@ class BackupRunTest(unittest.TestCase):
     def test_unknown_host_is_refused(self) -> None:
         with self.assertRaises(plan.PlanError):
             self.run_backup(FakeRestic([]), ["raspi4-z"])
+
+
+class FailureAlertTest(unittest.TestCase):
+    def send(self, *lines: str, env: dict[str, str] | None = None) -> list[str]:
+        calls: list[list[str]] = []
+
+        def fake_run(args, **_kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, "\n".join(lines), "")
+
+        settings = {"MONITOR_INVOCATION_ID": "abc", "PI4_SD_BACKUP_ALERT_SCRIPT": "/alert.sh"}
+        self.assertEqual(alert.main(settings if env is None else env, fake_run), 0)
+        self.assertEqual(calls[-1][:3], ["/bin/bash", "/alert.sh", "storage-backup-pi4-sd-failed"])
+        return calls[-1]
+
+    def test_names_every_problem_of_the_finished_run(self) -> None:
+        finished = {"event": "backup_finished", "failed_hosts": ["a", "b"], "offsite_ok": False, "retention_ok": False}
+        self.assertEqual(
+            self.send("Starting", json.dumps(finished))[3],
+            "端末のSDカードのバックアップが失敗しました"
+            "(取れなかった端末: a、b。Google Driveへの写しに失敗。古いバックアップの整理に失敗)",
+        )
+
+    def test_unfinished_run_still_alerts(self) -> None:
+        stopped = "端末のSDカードのバックアップが途中で止まりました"
+        self.assertEqual(self.send('{"event": "host_start"}')[3], stopped)
+        self.assertEqual(self.send(env={"PI4_SD_BACKUP_ALERT_SCRIPT": "/alert.sh"})[3], stopped)
+
+    def test_failed_backup_unit_starts_the_alert_unit(self) -> None:
+        ansible = ROOT / "infrastructure/ansible"
+        unit = (ansible / "templates/raspi-pi4-sd-backup.service.j2").read_text(encoding="utf-8")
+        playbook = (ansible / "playbooks/deploy-pi4-sd-backup.yml").read_text(encoding="utf-8")
+        self.assertIn("OnFailure={{ pi4_sd_backup_alert_service_name }}", unit.split("[Service]")[0])
+        self.assertIn("src: raspi-pi4-sd-backup-alert.service.j2", playbook)
+        self.assertIn("- alert.py", playbook)
 
 
 if __name__ == "__main__":

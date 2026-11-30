@@ -250,6 +250,7 @@ class ClassifyChangesTests(unittest.TestCase):
             "infrastructure/ansible/playbooks/deploy-pi4-sd-backup.yml",
             "infrastructure/ansible/templates/raspi-pi4-sd-backup.env.j2",
             "infrastructure/ansible/templates/raspi-pi4-sd-backup.service.j2",
+            "infrastructure/ansible/templates/raspi-pi4-sd-backup-alert.service.j2",
             "infrastructure/ansible/templates/raspi-pi4-sd-backup.timer.j2",
         )
 

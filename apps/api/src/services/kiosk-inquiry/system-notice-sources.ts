@@ -84,7 +84,10 @@ export async function deliverFileAlertNotice(type: string | undefined, timestamp
     const text = type === 'pi5-watchdog-recovered'
       // Event time dedupes re-ingestion, while each later recovery can append immediately.
       ? { title: '業務用Pi5の復旧', body: message?.trim().slice(0, 500) || '業務用Pi5が戻りました。', repeatMs: 1 }
-      : fileAlertText.get(type) ?? { title: 'システムの確認', body: 'システムの確認が必要です。' };
+      : type === 'storage-backup-pi4-sd-failed'
+        // The message names the terminals that were not backed up; each weekly failure appends its own.
+        ? { title: '端末のバックアップ', body: message?.trim().slice(0, 500) || '端末のSDカードのバックアップが失敗しました。', repeatMs: 1 }
+        : fileAlertText.get(type) ?? { title: 'システムの確認', body: 'システムの確認が必要です。' };
     await deliverSystemNotice({ key: `${FILE_NOTICE_PREFIX}${type}`, state: 'open', ...text }, timestamp);
   } catch (err) {
     logger.warn({ err, type }, '[SystemNotice] File alert notice failed');
