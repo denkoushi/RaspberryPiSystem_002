@@ -10,13 +10,22 @@
         power_request: "{{ lookup('file', power_request_file) | from_json }}"
       no_log: true
 
+    # A request queued by an API release before clientKeySha256 carries clientKey.
+    - name: Resolve requested credential digest
+      ansible.builtin.set_fact:
+        power_requested_key_sha256: >-
+          {{ power_request.clientKeySha256
+             if power_request.clientKeySha256 is defined
+             else ((power_request.clientKey if power_request.clientKey is string else '') | hash('sha256')) }}
+      no_log: true
+
     - name: Validate power request
       ansible.builtin.assert:
         that:
           - power_action in ['reboot', 'poweroff']
           - power_request.action == power_action
-          - power_request.clientKey is string
-          - power_request.clientKey | length > 0
+          - power_requested_key_sha256 is match('^[0-9a-f]{64}$')
+          - power_requested_key_sha256 != ('' | hash('sha256'))
       no_log: true
 
     - name: Initialize matching hosts
@@ -28,8 +37,8 @@
         power_matching_hosts: "{{ power_matching_hosts + [item] }}"
       loop: "{{ groups['clients'] | default([]) }}"
       when: >-
-        (hostvars[item].status_agent_client_key | default('') == power_request.clientKey)
-        or (hostvars[item].nfc_agent_client_secret | default('') == power_request.clientKey)
+        (hostvars[item].status_agent_client_key | default('') | string | hash('sha256') == power_requested_key_sha256)
+        or (hostvars[item].nfc_agent_client_secret | default('') | string | hash('sha256') == power_requested_key_sha256)
       no_log: true
 
     - name: Require exactly one matching host

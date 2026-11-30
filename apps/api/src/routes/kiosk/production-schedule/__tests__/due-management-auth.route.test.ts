@@ -51,7 +51,10 @@ vi.mock('../../../../services/production-schedule/actual-hours/actual-hours-impo
 vi.mock('../../../../services/production-schedule/production-actual-hours-aggregate.service.js', () => ({
   ProductionActualHoursAggregateService: class { getStats = vi.fn(); }
 }));
-vi.mock('../../shared.js', () => ({ shouldRequireTargetLocationForActor: (actor: { canProxyOtherDevices: boolean }) => actor.canProxyOtherDevices }));
+vi.mock('../../shared.js', () => ({
+  canProxyTargetLocation: (actor: { canProxyOtherDevices: boolean }) => actor.canProxyOtherDevices,
+  shouldRequireTargetLocationForActor: (actor: { canProxyOtherDevices: boolean }) => actor.canProxyOtherDevices
+}));
 
 import { authenticate, signDueManagementToken } from '../../../../lib/auth.js';
 import { ApiError } from '../../../../lib/errors.js';
@@ -174,6 +177,43 @@ describe('due-management authorization', () => {
     const userResponse = await app.inject({ url: '/user', headers: { authorization: `Bearer ${userToken}` } });
     expect(userResponse.statusCode).toBe(200);
     expect(userResponse.json()).toEqual({ id: 'user', username: 'test', role: 'ADMIN', sessionId: 'session-user' });
+  });
+
+  it.each([
+    ['GET', '/global-rank'], ['PUT', '/global-rank'], ['GET', '/global-rank/proposal'],
+    ['PUT', '/global-rank/auto-generate'], ['GET', '/global-rank/learning-report'], ['GET', '/global-rank/explanation/A']
+  ] as const)('%s %s rejects another location unless the device may act for others', async (method, path) => {
+    const send = (targetLocation: string) => app.inject({
+      method,
+      url: method === 'GET' ? `${base}${path}?targetLocation=${targetLocation}` : base + path,
+      ...(method === 'PUT' ? { payload: { orderedFseibans: ['A'], targetLocation } } : {}),
+      headers: { 'x-client-key': 'device', 'x-due-management-token': signDueManagementToken('device') }
+    });
+    const rejected = await send('other-location');
+    expect(rejected.statusCode).toBe(403);
+    expect(rejected.json().code).toBe('TARGET_LOCATION_FORBIDDEN');
+    expect(mocks.rank).not.toHaveBeenCalled();
+    expect(mocks.auto).not.toHaveBeenCalled();
+    expect((await send('actor-location')).statusCode).toBe(200);
+  });
+
+  it('records the device id, not the client key, as the rank actor', async () => {
+    await app.close();
+    app = Fastify();
+    await registerProductionScheduleDueManagementGlobalRankRoute(app, {
+      requireClientDevice: async () => ({ clientKey: 'secret-key', clientDevice: { id: 'actor-device', name: 'terminal' } }),
+      resolveLocationScopeContext: () => ({ deviceScopeKey: 'actor-location', siteKey: 'site', canProxyOtherDevices: false }) as ReturnType<KioskRouteDeps['resolveLocationScopeContext']>,
+      resolveTargetLocation: ({ actorLocation }) => actorLocation,
+      leaderboardShellSnapshotStore: {} as KioskRouteDeps['leaderboardShellSnapshotStore']
+    });
+    const headers = { 'x-client-key': 'secret-key', 'x-due-management-token': signDueManagementToken('actor-device') };
+    expect((await app.inject({ method: 'PUT', url: base + '/global-rank', payload: { orderedFseibans: ['A'] }, headers })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'PUT', url: base + '/global-rank/auto-generate', payload: {}, headers })).statusCode).toBe(200);
+    for (const mock of [mocks.rank, mocks.auto, mocks.learning]) {
+      expect(mock).toHaveBeenCalled();
+      expect(JSON.stringify(mock.mock.calls)).not.toContain('secret-key');
+    }
+    expect(mocks.auto).toHaveBeenCalledWith(expect.objectContaining({ actorClientDeviceId: 'actor-device' }));
   });
 
   it('binds proxy operations to the actor device independently of the target location', async () => {
