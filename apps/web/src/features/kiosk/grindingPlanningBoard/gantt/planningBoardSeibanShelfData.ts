@@ -1,7 +1,7 @@
 import { extractInspectionDrawingAsciiDigits, isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
 
 import { normalizeFullMachineName, normalizeMachineName } from '../../productionSchedule/machineName';
-import { compareProcessOrder, resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
+import { compareProcessOrder, resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
 import { planningBoardPartKey } from './planningBoardGanttLayout';
 
@@ -46,7 +46,7 @@ export function buildPlanningBoardSeibanShelf(
   const unique = [...new Map(items.map(item => [item.itemId, item])).values()];
   // Entering a piece changes its rank and resource; the pane must not shuffle under the pointer.
   if (enteredOnly) {
-    const due = new Map(unique.map(item => [item.itemId, resolveGrindingPlanningBoardDueDate(item, 'alternate') ?? '9999-12-31']));
+    const due = new Map(unique.map(item => [item.itemId, resolveGrindingPlanningBoardSortDueDate(item, 'alternate')]));
     unique.sort((a, b) => due.get(a.itemId)!.localeCompare(due.get(b.itemId)!) || (a.productNo ?? '').localeCompare(b.productNo ?? ''));
   }
   for (const item of unique) {

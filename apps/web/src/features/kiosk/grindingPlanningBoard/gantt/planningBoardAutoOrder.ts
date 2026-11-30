@@ -1,6 +1,6 @@
 import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
 
-import { sortMixedPlanningBoardLane, resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../sortGrindingPlanningBoardItems';
+import { sortMixedPlanningBoardLane, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../sortGrindingPlanningBoardItems';
 
 import { NO_PREDECESSORS, forwardPlanningBoardPredecessors, jstDay, nextWorkingStart, placeForward } from './planningBoardGanttLayout';
 
@@ -51,7 +51,7 @@ export function planningBoardAutoOrder(options: GanttLayoutOptions, pinnedItemId
   const ends = new Map<string, number>();
   const cursors = new Map<string, number>();
   const now = jstDay(options.now ?? new Date());
-  const due = (item: GrindingPlanningBoardBar) => resolveGrindingPlanningBoardDueDate(item, options.allocation) ?? '9999-12-31';
+  const due = (item: GrindingPlanningBoardBar) => resolveGrindingPlanningBoardSortDueDate(item, options.allocation);
   while (ends.size < sorted.length) {
     let best: { item: GrindingPlanningBoardBar; resource: string; start: number; hours: number; pausesForBreaks: boolean } | undefined;
     for (const [resource, lane] of Object.entries(current)) {

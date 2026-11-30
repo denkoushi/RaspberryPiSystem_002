@@ -50,6 +50,11 @@ export function resolveGrindingPlanningBoardDueDate(
   return allocation === 'alternate' ? (item.effectiveDueDate ?? item.originalDueDate) : item.originalDueDate;
 }
 
+/** For ordering: an item without a due date sorts after every dated item. */
+export function resolveGrindingPlanningBoardSortDueDate(item: GrindingPlanningBoardBar, allocation: PlanningBoardAllocation): string {
+  return resolveGrindingPlanningBoardDueDate(item, allocation) ?? '9999-12-31';
+}
+
 export function resolveGrindingPlanningBoardRank(
   item: GrindingPlanningBoardItem,
   allocation: PlanningBoardAllocation

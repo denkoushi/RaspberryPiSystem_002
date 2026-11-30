@@ -13,7 +13,7 @@ import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
 import { applyOptimisticOverride, EMPTY_ORDER, todayJst } from './planningBoardPageModel';
 import { planningBoardPair, planningBoardResourceMatches } from './planningBoardTwoMachine';
-import { sortMixedPlanningBoardLane, compareProcessOrder, resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { sortMixedPlanningBoardLane, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 import { isPendingPlanningTestBar, usePlanningBoardTestBars } from './usePlanningBoardTestBars';
 
 import type { GanttLayoutOptions } from './gantt/planningBoardGanttLayout';
@@ -247,7 +247,7 @@ export function usePlanningBoardPageGantt({
         const leftEntered = a.entered, rightEntered = b.entered;
         if (leftEntered || rightEntered) return Number(Boolean(rightEntered)) - Number(Boolean(leftEntered));
         if (a.specialDue || b.specialDue) return a.specialDue ? b.specialDue ? 0 : -1 : 1;
-        return (resolveGrindingPlanningBoardDueDate(a, allocation) ?? '9999-12-31').localeCompare(resolveGrindingPlanningBoardDueDate(b, allocation) ?? '9999-12-31') ||
+        return resolveGrindingPlanningBoardSortDueDate(a, allocation).localeCompare(resolveGrindingPlanningBoardSortDueDate(b, allocation)) ||
           compareProcessOrder(a.processOrder, b.processOrder) || a.itemId.localeCompare(b.itemId);
       });
       if (sorted.every((item, index) => item.itemId === visible[index]!.itemId)) continue;

@@ -1,6 +1,6 @@
 import { isEnteredPlanningBoardBar, planningBoardRankBand } from '@raspi-system/shared-types';
 
-import { resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
+import { resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest } from '@raspi-system/shared-types';
 
@@ -52,7 +52,7 @@ export function planEnteredOrder(
       if (item.kind !== 'test' && item.entered) patch(item.itemId, { entered: false, alternateRank: null });
     }
   } else if (action.kind === 'again') {
-    const due = (item: GrindingPlanningBoardItem) => resolveGrindingPlanningBoardDueDate(item, 'alternate') ?? '9999-12-31';
+    const due = (item: GrindingPlanningBoardItem) => resolveGrindingPlanningBoardSortDueDate(item, 'alternate');
     const available = items.filter((item): item is GrindingPlanningBoardItem => item.kind !== 'test' && !item.entered &&
       !item.isCompleted && !item.standardHoursMissing).sort((a, b) => due(a).localeCompare(due(b)) ||
       a.fseiban.localeCompare(b.fseiban) || (a.piecePosition ?? 0) - (b.piecePosition ?? 0) || a.itemId.localeCompare(b.itemId));
