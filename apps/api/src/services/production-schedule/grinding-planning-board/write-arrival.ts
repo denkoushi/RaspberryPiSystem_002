@@ -108,8 +108,15 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
           where: { csvDashboardId_siteKey_itemKey: parentKey }, select: { state: true, recordedAt: true }
         });
         if (parent) {
-          const data = siblingPieceKeys(current.byItemId.values(), item).map((itemKey) => ({ ...key, itemKey, ...parent }));
-          if (data.length) await arrivals.createMany({ data, skipDuplicates: true });
+          const siblings = siblingPieceKeys(current.byItemId.values(), item);
+          const data = siblings.map((itemKey) => ({ ...key, itemKey, ...parent }));
+          if (data.length) {
+            await arrivals.createMany({ data, skipDuplicates: true });
+            // The board shows the newer of the parent's and the piece's own record, so an older own record must not resurface.
+            await arrivals.updateMany({
+              where: { ...key, itemKey: { in: siblings }, recordedAt: { lt: parent.recordedAt } }, data: parent
+            });
+          }
           await arrivals.deleteMany({ where: parentKey });
         }
       }
