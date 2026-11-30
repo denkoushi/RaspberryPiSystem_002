@@ -9,7 +9,7 @@ export function feedbackSplit(revisionRootId: string): Split {
 
 export function selectFeedbackCases<T extends { id: string; revisionRootId: string; latest: Date }>(candidates: T[], limit: number) {
   if (limit < 2) return [];
-  const sorted = [...candidates].sort((a, b) => b.latest.getTime() - a.latest.getTime() || a.id.localeCompare(b.id));
+  const sorted = [...candidates].sort((a, b) => a.latest.getTime() - b.latest.getTime() || a.id.localeCompare(b.id));
   const selected = sorted.slice(0, limit);
   if (!selected.length) return [];
   const firstSplit = feedbackSplit(selected[0]!.revisionRootId);
@@ -17,6 +17,13 @@ export function selectFeedbackCases<T extends { id: string; revisionRootId: stri
   if (!other) return [];
   if (!selected.includes(other)) selected[selected.length - 1] = other;
   return selected;
+}
+
+/** 選ばれなかった候補の評価を次回に残す位置。最古が同時刻で並ぶときは、止まらないよう最古まで進める。 */
+export function feedbackRatedThrough<T extends { latest: Date }>(candidates: T[], selected: T[]) {
+  const limit = Math.min(...candidates.filter(row => !selected.includes(row)).map(row => row.latest.getTime()));
+  const times = selected.map(row => row.latest.getTime());
+  return new Date(Math.max(Math.min(...times), ...times.filter(time => time < limit)));
 }
 
 export function parseAdditions(raw: string, knowledge: string, redact: (text: string) => string) {

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { feedbackSplit, isBetterFeedback, parseAdditions, parseMatchedItems, scoreFeedbackCases, selectFeedbackCases } from './procedure-document-feedback-learning.js';
+import { feedbackRatedThrough, feedbackSplit, isBetterFeedback, parseAdditions, parseMatchedItems, scoreFeedbackCases, selectFeedbackCases } from './procedure-document-feedback-learning.js';
 import { buildProcedureDocumentFeedbackPrompt, parseFeedback, PROMPT_VERSION } from './procedure-document-feedback.prompt.js';
 
 const modelInput = '文書名: テスト要領書\n\n=== 文書の文字(ページごと)\n1ページ目\n組み立てる\n\n=== 貼ってある写真を読んだ結果\n写真の説明\n\n=== 文書の文字を含む例';
@@ -26,7 +26,7 @@ describe('感想学習の組み立てと比較', () => {
     expect(buildProcedureDocumentFeedbackPrompt('保存形式外')).toBeNull();
   });
 
-  it('上限内で最新を優先し、同じ改訂系列を同じ側にまとめる', () => {
+  it('上限内で古い順に選び、同じ改訂系列を同じ側にまとめる', () => {
     const rows = [
       { id: 'old', revisionRootId: 'root-c', latest: new Date(1) },
       { id: 'new-1', revisionRootId: 'root-a', latest: new Date(3) },
@@ -34,8 +34,24 @@ describe('感想学習の組み立てと比較', () => {
     ];
     expect(feedbackSplit('root-a')).toBe('improve');
     expect(feedbackSplit('root-c')).toBe('holdout');
-    expect(selectFeedbackCases(rows, 2).map(row => row.id)).toEqual(['new-1', 'old']);
+    expect(selectFeedbackCases(rows, 2).map(row => row.id)).toEqual(['old', 'new-2']);
     expect(selectFeedbackCases(rows.slice(1), 2)).toEqual([]);
+  });
+
+  it('選ばれなかった候補の評価を飛ばさず、読んだ位置は必ず進む', () => {
+    fc.assert(fc.property(fc.array(fc.tuple(fc.uuid(), fc.integer({ min: 1, max: 1_000 }))), fc.integer({ min: 2, max: 10 }), (extra, limit) => {
+      const rows = [['root-a', 1], ['root-c', 2], ...extra].map(([root, time], i) => ({
+        id: String(i), revisionRootId: String(root), latest: new Date(Number(time)),
+      }));
+      const selected = selectFeedbackCases(rows, limit);
+      const through = feedbackRatedThrough(rows, selected);
+      const oldest = Math.min(...rows.map(row => row.latest.getTime()));
+      expect(through.getTime()).toBeGreaterThanOrEqual(oldest);
+      for (const row of rows.filter(row => !selected.includes(row) && row.latest.getTime() > oldest)) {
+        expect(row.latest.getTime()).toBeGreaterThan(through.getTime());
+      }
+      if (selected.length === rows.length) expect(through.getTime()).toBe(Math.max(...rows.map(row => row.latest.getTime())));
+    }));
   });
 
   it('候補の入力順に関係なく、両側を含む同じ選択を返す', () => {

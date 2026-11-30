@@ -11,8 +11,8 @@ const scheduler = new CronBatchJob({
   onDone: ({ ratingCount, selected, compared, saved }) => {
     logger.info({ ratingCount, selected, compared, saved }, 'procedure_document_feedback_learning_completed');
   },
-  onError: (_, signal) => {
-    if (!signal.aborted || signal.reason?.name === 'TimeoutError') logger.warn('procedure_document_feedback_learning_failed');
+  onError: (error, signal) => {
+    if (!signal.aborted || signal.reason?.name === 'TimeoutError') logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'procedure_document_feedback_learning_failed');
   },
 });
 
