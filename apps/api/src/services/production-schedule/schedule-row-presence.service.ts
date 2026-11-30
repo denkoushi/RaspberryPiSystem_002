@@ -47,3 +47,20 @@ export function buildScheduleRowPresenceCondition(cutoff: Date | null): Prisma.S
 export function buildCompletedOrPresentCondition(cutoff: Date | null): Prisma.Sql {
   return Prisma.sql`(${buildProductionScheduleEffectiveCompletedSql()} OR ${buildScheduleRowPresenceCondition(cutoff)})`;
 }
+
+/**
+ * buildCompletedOrPresentCondition と同じ判定。"p" と "ext" の LEFT JOIN は不要で、完了行の ID を先に集めて突き合わせる。
+ * 全行を読む集計用(行ごとの結合を避ける)。製番などで絞った読み取りは buildCompletedOrPresentCondition を使う。
+ */
+export function buildCompletedIdsOrPresentCondition(cutoff: Date | null): Prisma.Sql {
+  return Prisma.sql`(
+    "CsvDashboardRow"."id" IN (
+      SELECT "csvDashboardRowId"
+      FROM "ProductionScheduleProgress" AS "p"
+      FULL JOIN "ProductionScheduleExternalCompletion" AS "ext" USING ("csvDashboardRowId", "csvDashboardId")
+      WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+        AND ${buildProductionScheduleEffectiveCompletedSql()}
+    )
+    OR ${buildScheduleRowPresenceCondition(cutoff)}
+  )`;
+}

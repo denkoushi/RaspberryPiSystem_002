@@ -1,5 +1,3 @@
-import { Prisma } from '@prisma/client';
-
 import { prisma } from '../../lib/prisma.js';
 import { loadActualHoursReadContext } from './actual-hours/actual-hours-read-context.service.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
@@ -15,7 +13,11 @@ import { buildMaxProductNoWinnerCondition } from './row-resolver/index.js';
 import { findSupplementMachineNamesForMissing } from './seiban-machine-name-supplement-backfill.js';
 import { isMissingSeibanMachineName } from './seiban-machine-name-state.js';
 import { buildProductionScheduleEffectiveCompletedSql } from './production-schedule-effective-completion.sql.js';
-import { buildCompletedOrPresentCondition, readScheduleRowPresence } from './schedule-row-presence.service.js';
+import {
+  buildCompletedIdsOrPresentCondition,
+  buildCompletedOrPresentCondition,
+  readScheduleRowPresence,
+} from './schedule-row-presence.service.js';
 import {
   createPartSupplementAggregate,
   finalizePartSupplementAggregate,
@@ -28,6 +30,7 @@ type SeibanSummaryRaw = {
   processCount: bigint;
   totalRequiredMinutes: number | null;
   machineName: string | null;
+  actualHoursTargets: Array<[fhincd: string | null, resourceCd: string | null]> | null;
 };
 
 type SeibanRowRaw = {
@@ -106,8 +109,8 @@ const parseRequiredMinutes = (raw: string): number => {
 
 export async function listDueManagementSummaries(locationKey: string): Promise<DueManagementSummaryItem[]> {
   const { cutoff } = await readScheduleRowPresence();
-  // 機種名は届かなくなった MH/SH 行からも取り、件数と時間だけを絞る
-  const visible = buildCompletedOrPresentCondition(cutoff);
+  // 機種名は届かなくなった MH/SH 行からも取り、件数と時間だけを絞る。行の判定が重いので、
+  // 実績の照合に使う行もここで一緒に取り、完了は行ごとに引かず先に集めた番号と突き合わせる
   const summaryRows = await prisma.$queryRaw<SeibanSummaryRaw[]>`
     WITH "scheduleRow" AS MATERIALIZED (
       SELECT
@@ -115,14 +118,10 @@ export async function listDueManagementSummaries(locationKey: string): Promise<D
         ("CsvDashboardRow"."rowData"->>'FHINCD') AS "fhincd",
         ("CsvDashboardRow"."rowData"->>'FHINMEI') AS "fhinmei",
         ("CsvDashboardRow"."rowData"->>'FSIGENSHOYORYO') AS "requiredMinutes",
-        ${visible} AS "isVisible"
+        ("CsvDashboardRow"."rowData"->>'FSIGENCD') AS "resourceCd",
+        ("CsvDashboardRow"."rowData"->>'FPROGRESS') AS "progress",
+        ${buildCompletedIdsOrPresentCondition(cutoff)} AS "isVisible"
       FROM "CsvDashboardRow"
-      LEFT JOIN "ProductionScheduleProgress" AS "p"
-        ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
-        AND "p"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-      LEFT JOIN "ProductionScheduleExternalCompletion" AS "ext"
-        ON "ext"."csvDashboardRowId" = "CsvDashboardRow"."id"
-        AND "ext"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
       WHERE "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
         AND ${buildMaxProductNoWinnerCondition('CsvDashboardRow')}
         AND NULLIF(TRIM("CsvDashboardRow"."rowData"->>'FSEIBAN'), '') IS NOT NULL
@@ -139,7 +138,10 @@ export async function listDueManagementSummaries(locationKey: string): Promise<D
       ) FILTER (WHERE "isVisible")::double precision AS "totalRequiredMinutes",
       MIN("fhinmei") FILTER (
         WHERE (UPPER("fhincd") LIKE 'MH%' OR UPPER("fhincd") LIKE 'SH%') AND "fhinmei" <> ''
-      ) AS "machineName"
+      ) AS "machineName",
+      JSON_AGG(JSON_BUILD_ARRAY("fhincd", "resourceCd")) FILTER (
+        WHERE "isVisible" AND COALESCE("progress", '') <> '完了'
+      ) AS "actualHoursTargets"
     FROM "scheduleRow"
     GROUP BY "fseiban"
     HAVING COUNT(*) FILTER (WHERE "isVisible") > 0
@@ -163,27 +165,9 @@ export async function listDueManagementSummaries(locationKey: string): Promise<D
 
   const actualSignalMap = new Map<string, { estimatedMinutes: number; coverageRatio: number }>();
   if (summaryRows.length > 0) {
-    const fseibanList = Prisma.join(summaryRows.map((row) => Prisma.sql`${row.fseiban}`));
-    const rows = await prisma.$queryRaw<
-      Array<{ fseiban: string; fhincd: string | null; resourceCd: string | null }>
-    >(Prisma.sql`
-      SELECT
-        "rowData"->>'FSEIBAN' AS "fseiban",
-        "rowData"->>'FHINCD' AS "fhincd",
-        "rowData"->>'FSIGENCD' AS "resourceCd"
-      FROM "CsvDashboardRow"
-      LEFT JOIN "ProductionScheduleProgress" AS "p"
-        ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
-        AND "p"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-      LEFT JOIN "ProductionScheduleExternalCompletion" AS "ext"
-        ON "ext"."csvDashboardRowId" = "CsvDashboardRow"."id"
-        AND "ext"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-      WHERE "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-        AND ${buildMaxProductNoWinnerCondition('CsvDashboardRow')}
-        AND "rowData"->>'FSEIBAN' IN (${fseibanList})
-        AND COALESCE("rowData"->>'FPROGRESS', '') <> '完了'
-        AND ${visible}
-    `);
+    const rows = summaryRows.flatMap((row) =>
+      (row.actualHoursTargets ?? []).map(([fhincd, resourceCd]) => ({ fseiban: row.fseiban, fhincd, resourceCd }))
+    );
     const actualHoursReadContext = await loadActualHoursReadContext({
       locationKey,
       resourceCds: rows.map((row) => row.resourceCd?.trim() ?? '').filter((resourceCd) => resourceCd.length > 0)
