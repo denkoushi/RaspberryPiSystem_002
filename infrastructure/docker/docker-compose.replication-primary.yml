@@ -12,6 +12,10 @@ services:
       - -c
       - log_temp_files=10MB
       - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track_utility=off
+      - -c
       - wal_level=replica
       - -c
       - max_wal_senders=4

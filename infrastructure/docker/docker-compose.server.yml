@@ -44,6 +44,10 @@ services:
       - work_mem=16MB
       - -c
       - log_temp_files=10MB
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track_utility=off
     # セキュリティ強化: ポートマッピングを削除（Docker内部ネットワークでのみアクセス可能）
     # APIコンテナからは `db:5432` でアクセス可能
     # ローカル開発時のみポートを公開

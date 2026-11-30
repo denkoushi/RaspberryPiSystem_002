@@ -2,7 +2,7 @@
 title: "KB-459: Pi5 の Postgres が入れたときのメモリ設定のままで、並べ替えがディスクにあふれていた"
 tags: [PostgreSQL, Pi5, 性能, 設定]
 audience: [開発者, 運用者]
-last-verified: 2026-11-28
+last-verified: 2026-11-30
 related: [KB-452, KB-458]
 category: knowledge-base
 ---
@@ -71,3 +71,18 @@ docker compose -f infrastructure/docker/docker-compose.server.yml -f /tmp/db-def
 - 作り直した後: `shared_buffers=1GB`、`work_mem=16MB`、`log_temp_files=10MB`。API の health は 200。止まっていた約13秒の間だけ、API に DB へつながらないエラーが出た。空きメモリは約 4.8GB。
 - 翌日の同じ時刻に、1日あたりのあふれを前と比べる。
 
+## 追記(2026-11-30): 遅い問い合わせの記録 `pg_stat_statements`
+
+全件読みの多い表が統計で見つかったが、どの問い合わせかが分からない。索引を勘で足さず、問い合わせごとの時間を1週間ためてから判断する。
+
+- `db` の `command` に `shared_preload_libraries=pg_stat_statements` と `pg_stat_statements.track_utility=off` を足した(複製用の compose も同じ)。`track_utility=off` は、`CREATE ROLE ... PASSWORD` などの文を記録に残さないため。値は `$1` に置き換わって残る。
+- 拡張は `borrow_return` ではなく `postgres` データベースに作る。共有メモリの統計は全 DB 分が見える。`borrow_return` に作ると、アプリのバックアップに `DROP/CREATE EXTENSION` が入り、superuser でない `raspi_migrator` の復元が止まりうる。手元の pg18 で、別 DB の問い合わせが見えること、パスワードの文が残らないこと、対象 DB の `pg_dump` に拡張が入らないことを確かめた。
+- 本番に効かせるには、上の手順で業務外に `db` だけを作り直し、次を1回実行する。
+
+  ```bash
+  docker compose -f infrastructure/docker/docker-compose.server.yml exec -T db psql -U postgres -d postgres -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+  ```
+
+- 確かめる: `SHOW shared_preload_libraries`、`SELECT count(*) FROM pg_stat_statements`、API の health。1週間後に `total_exec_time` の上位だけを見る。
+- 戻すときは、拡張を `DROP EXTENSION` し、この2つの値を外して `db` を作り直す。
+- DB を別のデータ領域へ移すと、`postgres` データベースの拡張は引き継がれない。要るなら作り直す。
