@@ -32,7 +32,7 @@ Start one backup by hand and follow it. The local backup takes a few hours. The 
 
 Each kiosk logs `host_start`, three `part_done` lines (table, boot, root), and `host_done`. Then come `retention`, `offsite_done` (or `offsite_failed`), and `backup_finished` with any failed hosts. A failed host keeps no partial snapshot, and a failed off-site copy leaves the local backup intact.
 
-A failed run starts `raspi-pi4-sd-backup-alert.service` (`OnFailure=`), which posts a `storage-backup-pi4-sd-failed` alert to the floating chat naming the hosts that were not backed up, or saying the run stopped partway. A run skipped by a missing credential file (`ConditionPathExists`) is not a failure and sends no alert.
+A failed run starts `raspi-pi4-sd-backup-alert.service` (`OnFailure=`), which posts a `storage-backup-pi4-sd-failed` alert to the floating chat naming the hosts that were not backed up, or saying the run stopped partway. A run skipped by a missing credential file (`ConditionPathExists`) is not a failure and sends no alert. この通知は、最後の失敗から14日間は一覧に残る（ほかのファイル由来の通知は48時間）。
 
 Every backup runs `restic unlock` locally before backing up hosts and off-site after repository initialization, before copying; only locks restic considers stale are removed, and unlock failures are logged without stopping the backup.
 Local retention failures log `retention_failed` and still allow the off-site copy and `backup_finished` (with `retention_ok: false`), while the run exits nonzero. Failure events include the last stderr line, capped at 300 characters, when available.

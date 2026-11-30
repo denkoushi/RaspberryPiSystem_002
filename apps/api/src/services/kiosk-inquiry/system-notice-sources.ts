@@ -4,7 +4,7 @@ import { prisma } from '../../lib/prisma.js';
 import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-heartbeat-alert-policy.js';
 import { isKioskNetworkError, type ClientTelemetryLogEntry } from '../clients/client-telemetry-alert-policy.js';
 
-import { deliverSystemNotice, resolveInactiveFileNotices, FILE_NOTICE_EXPIRY_MS, FILE_NOTICE_PREFIX } from './system-notice.service.js';
+import { deliverSystemNotice, resolveInactiveFileNotices, fileNoticeExpiryMs, FILE_NOTICE_PREFIX } from './system-notice.service.js';
 
 const storageNoticeText: Record<string, { subject: string; body: string }> = {
   root_filesystem_read_only: { subject: 'SDカード', body: 'SDカードに書き込めなくなっています。' },
@@ -79,7 +79,7 @@ const fileAlertText = new Map([
 ]);
 
 export async function deliverFileAlertNotice(type: string | undefined, timestamp: Date, now = new Date(), message?: string): Promise<void> {
-  if (!type?.trim() || now.getTime() - timestamp.getTime() >= FILE_NOTICE_EXPIRY_MS) return;
+  if (!type?.trim() || now.getTime() - timestamp.getTime() >= fileNoticeExpiryMs(type)) return;
   try {
     const text = type === 'pi5-watchdog-recovered'
       // Event time dedupes re-ingestion, while each later recovery can append immediately.

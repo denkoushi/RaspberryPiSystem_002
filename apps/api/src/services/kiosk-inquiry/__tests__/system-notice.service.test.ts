@@ -77,6 +77,13 @@ describe('system notice delivery', () => {
     expect(db.kioskInquiryThread.updateMany).toHaveBeenCalledTimes(recent ? 0 : 1);
     if (!recent) expect(db.kioskInquiryThread.updateMany.mock.calls[0][0].data).toEqual({ noticeResolvedAt: now });
   });
+  it('keeps the weekly Pi4 SD backup failure visible for 14 days', async () => {
+    db.kioskInquiryThread.findMany.mockResolvedValue([{ id: 'thread', noticeKey: 'file:storage-backup-pi4-sd-failed' }]);
+    db.alert.findFirst.mockResolvedValue({ id: 'alert' });
+    await resolveInactiveFileNotices(now);
+    expect(db.alert.findFirst).toHaveBeenCalledWith({ where: { type: 'storage-backup-pi4-sd-failed',
+      timestamp: { gt: new Date('2026-09-29T00:00:00Z') } }, select: { id: true } });
+  });
 });
 
 describe('quiet kiosk UI error notices', () => {

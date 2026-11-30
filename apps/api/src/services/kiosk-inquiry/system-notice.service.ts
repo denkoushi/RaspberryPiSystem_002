@@ -6,6 +6,9 @@ import { KIOSK_ALERT_COOLDOWN_MS } from '../clients/client-telemetry-alert-polic
 
 export const SYSTEM_NOTICE_REPEAT_MS = 24 * 60 * 60 * 1000;
 export const FILE_NOTICE_EXPIRY_MS = 48 * 60 * 60 * 1000;
+// The backup runs weekly, so its failure must stay visible through a long holiday.
+const fileNoticeExpiryMsByType = new Map([['storage-backup-pi4-sd-failed', 14 * 24 * 60 * 60 * 1000]]);
+export const fileNoticeExpiryMs = (type: string) => fileNoticeExpiryMsByType.get(type) ?? FILE_NOTICE_EXPIRY_MS;
 export const KIOSK_NOTICE_QUIET_MS = KIOSK_ALERT_COOLDOWN_MS;
 export const FILE_NOTICE_PREFIX = 'file:';
 export type SystemNotice = { key: string; title: string; body: string; state: 'open' | 'recovered'; repeatMs?: number; once?: boolean };
@@ -51,17 +54,18 @@ export async function deliverSystemNotice(notice: SystemNotice, now = new Date()
 }
 
 export async function resolveInactiveFileNotices(now = new Date(), type?: string): Promise<void> {
-  const cutoff = new Date(now.getTime() - FILE_NOTICE_EXPIRY_MS);
   const threads = await prisma.kioskInquiryThread.findMany({
     where: { kind: 'SYSTEM_NOTICE', noticeKey: type ? `${FILE_NOTICE_PREFIX}${type}` : { startsWith: FILE_NOTICE_PREFIX }, noticeResolvedAt: null },
     select: { id: true, noticeKey: true }
   });
   for (const thread of threads) {
     const key = thread.noticeKey!;
+    const fileType = key.slice(FILE_NOTICE_PREFIX.length);
+    const cutoff = new Date(now.getTime() - fileNoticeExpiryMs(fileType));
     await prisma.$transaction(async (tx) => {
       await lockNotice(tx, key);
       const recent = await tx.alert.findFirst({
-        where: { type: key.slice(FILE_NOTICE_PREFIX.length), timestamp: { gt: cutoff } }, select: { id: true }
+        where: { type: fileType, timestamp: { gt: cutoff } }, select: { id: true }
       });
       if (!recent) {
         // Silence is not an observed recovery: no message and no change to unread or list ordering.

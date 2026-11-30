@@ -30,6 +30,8 @@ def failure_message(journal: str) -> str:
         problems.append("Google Driveへの写しに失敗")
     if finished.get("retention_ok") is False:
         problems.append("古いバックアップの整理に失敗")
+    if not problems:
+        return "端末のSDカードのバックアップが失敗しました"
     return "端末のSDカードのバックアップが失敗しました(" + "。".join(problems) + ")"
 
 
