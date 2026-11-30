@@ -15,7 +15,7 @@ const text: AssemblyProcedureOverlayElement = { id: 'text', kind: 'TEXT', pageIn
 const existing = [text, { ...text, id: 'other' }];
 const added = { ...text, id: 'added', text: 'ワークを固定する' };
 const proposal = { elements: [...existing, added], addedElementIds: ['added'], changes: ['写真を読んで 1 行足した'] };
-const input = () => ({ documentId: 'document', pageIndex: 0, elements: existing, accessPassword: '1234', holderToken: 'holder', disabled: false, onStart: vi.fn(), onApply: vi.fn(), onEditLeaseError: vi.fn() });
+const input = () => ({ documentId: 'document', pageIndex: 0, elements: existing, holderToken: 'holder', disabled: false, onStart: vi.fn(), onApply: vi.fn(), onEditLeaseError: vi.fn() });
 const overflow = {
   shrink: { elements: [{ ...text, bbox: { ...text.bbox, yRatio: 0.2 } }, existing[1], added], changes: ['写真を縮めた'], scalePercent: 88 },
   split: { elements: [text], nextPageElements: [existing[1], added].map(element => ({ ...element, pageIndex: 1 })), changes: ['2ページに分けた'], firstMovedPhotoNumber: 3 }

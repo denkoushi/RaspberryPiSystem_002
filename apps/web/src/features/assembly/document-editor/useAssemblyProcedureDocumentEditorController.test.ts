@@ -120,7 +120,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     await act(async () => { await hook.result.current.rotateSelectedImage('right', 0.5); });
 
     expect(apiMocks.rotateImage).toHaveBeenCalledExactlyOnceWith({
-      id: document.id, assetId: photo.assetId, accessPassword: '', direction: 'right', holderToken: 'session-token'
+      id: document.id, assetId: photo.assetId, direction: 'right', holderToken: 'session-token'
     });
     expect(hook.result.current.document?.assets).toMatchObject({ [rotated.assetId]: rotated });
     expect(hook.result.current.elements[0]).toMatchObject({ assetId: rotated.assetId, bbox: { widthRatio: 0.75, heightRatio: 0.25 } });
@@ -236,7 +236,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     expect(result.current.canTogglePhotoSharpen).toBe(true);
     await act(async () => result.current.togglePhotoSharpen());
     expect(apiMocks.sharpenPhoto).toHaveBeenCalledExactlyOnceWith({
-      id: document.id, assetId: 'original', accessPassword: '', holderToken: 'session-token'
+      id: document.id, assetId: 'original', holderToken: 'session-token'
     });
     const sharpenedPhoto = { ...photo, assetId: 'sharpened' };
     expect(result.current.elements.slice(0, 2)).toEqual([sharpenedPhoto, second]);
@@ -379,7 +379,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     apiMocks.importPages.mockResolvedValue(next);
     await act(async () => expect(await hook.result.current.importPages('other-document', [2, 0], 0)).toBe(true));
     expect(apiMocks.importPages).toHaveBeenCalledWith({
-      id: document.id, expectedEditVersion: 0, accessPassword: '', holderToken: 'session-token',
+      id: document.id, expectedEditVersion: 0, holderToken: 'session-token',
       sourceDocumentId: 'other-document', sourcePageIndexes: [2, 0], afterPageIndex: 0
     });
     expect(hook.result.current.selectedPageIndex).toBe(1);
@@ -479,7 +479,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     await act(async () => hook.result.current.movePage(0, 2));
 
     expect(apiMocks.movePage).toHaveBeenCalledWith({
-      id: document.id, pageIndex: 0, toPageIndex: 2, accessPassword: '', expectedEditVersion: 0, holderToken: 'session-token'
+      id: document.id, pageIndex: 0, toPageIndex: 2, expectedEditVersion: 0, holderToken: 'session-token'
     });
     expect(hook.result.current.selectedPageIndex).toBe(expectedSelection);
     expect(hook.result.current.selectedOverlayId).toBeNull();
@@ -534,7 +534,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     const next = { ...document, editVersion: 1, assets: {}, pages: document.pages.filter(page => page.pageIndex !== pageIndex).map((page, index) => ({ ...page, pageIndex: index })) };
     apiMocks.deletePage.mockResolvedValue(next);
     await act(async () => { await hook.result.current.deletePage(pageIndex); });
-    expect(apiMocks.deletePage).toHaveBeenCalledWith({ id: document.id, pageIndex, accessPassword: '', holderToken: 'session-token', expectedEditVersion: 0 });
+    expect(apiMocks.deletePage).toHaveBeenCalledWith({ id: document.id, pageIndex, holderToken: 'session-token', expectedEditVersion: 0 });
     expect(hook.result.current.document?.editVersion).toBe(1);
     expect(hook.result.current.document?.assets?.draft).toBeDefined();
     expect(hook.result.current.selectedPageIndex).toBe(Math.min(pageIndex, 1));
@@ -738,7 +738,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     const proposal = [...standard.map(element => element.kind === 'TEXT' ? { ...element, text: '書き直した文章' } : element), added];
     apiMocks.suggestLayout.mockResolvedValue({ elements: proposal, addedElementIds: ['added'], changes: ['写真を読んで 1 行足した'] });
     await act(async () => hook.result.current.layoutSuggestions.start());
-    expect(apiMocks.suggestLayout).toHaveBeenCalledWith(expect.objectContaining({ pageIndex: 0, elements: [draftText, image], accessPassword: '', holderToken: 'session-token', signal: expect.any(AbortSignal) }));
+    expect(apiMocks.suggestLayout).toHaveBeenCalledWith(expect.objectContaining({ pageIndex: 0, elements: [draftText, image], holderToken: 'session-token', signal: expect.any(AbortSignal) }));
     expect(hook.result.current.elements).toEqual(initial);
     expect(hook.result.current.layoutSuggestions.previewElements).toEqual(proposal.map(element => element.id === 'added' ? { ...element, mask: { enabled: true, color: '#fff2c6' } } : element));
     expect(hook.result.current.readOnly).toBe(true);
@@ -832,7 +832,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     ] });
     await act(async () => hook.result.current.layoutSuggestions.start());
     await act(async () => hook.result.current.layoutSuggestions.apply());
-    expect(apiMocks.addBlankPage).toHaveBeenCalledExactlyOnceWith({ id: document.id, holderToken: 'session-token', accessPassword: '', expectedEditVersion: 0, afterPageIndex: 0 });
+    expect(apiMocks.addBlankPage).toHaveBeenCalledExactlyOnceWith({ id: document.id, holderToken: 'session-token', expectedEditVersion: 0, afterPageIndex: 0 });
     expect(hook.result.current.selectedPageIndex).toBe(0);
     expect(hook.result.current.selectedPageElements).toEqual(split.elements);
     expect(hook.result.current.elements.filter(element => element.pageIndex === 1)).toEqual(split.nextPageElements);
@@ -1003,7 +1003,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     const doc = makeDocument(); apiMocks.getDocument.mockResolvedValue(doc); apiMocks.createRevision.mockResolvedValue(doc);
     const { result } = renderHook(() => useAssemblyProcedureDocumentEditorController({ documentId: doc.id }));
     await waitFor(() => expect(result.current.accessGranted).toBe(true));
-    expect(apiMocks.createRevision).toHaveBeenCalledWith(doc.id, '');
+    expect(apiMocks.createRevision).toHaveBeenCalledWith(doc.id);
   });
   it('stays out of the editor and shows the failure when the revision cannot be created', async () => {
     apiMocks.getDocument.mockResolvedValue(makeDocument()); apiMocks.createRevision.mockRejectedValue(new Error('認証失敗'));
@@ -1147,7 +1147,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     const draft = hook.result.current.elements;
     apiMocks.addBlankPage.mockResolvedValue({ ...document, assets: {}, editVersion: 1, pages: [...document.pages, { pageIndex: 3, imageRelativePath: '/pages/blank.png', overlays: [] }] });
     await act(async () => { await hook.result.current.addBlankPage(); });
-    expect(apiMocks.addBlankPage).toHaveBeenCalledWith({ id: document.id, holderToken: 'session-token', accessPassword: '', expectedEditVersion: 0 });
+    expect(apiMocks.addBlankPage).toHaveBeenCalledWith({ id: document.id, holderToken: 'session-token', expectedEditVersion: 0 });
     expect(hook.result.current.selectedPageIndex).toBe(3);
     expect(hook.result.current.elements).toEqual(draft);
     expect(hook.result.current.document?.editVersion).toBe(1);
@@ -1229,7 +1229,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     const element = { id: 'placed-overlay', kind: 'IMAGE', assetId: 'asset', pageIndex: 0, zIndex: 0, bbox: range, objectFit: 'contain' };
     apiMocks.placeMaterial.mockResolvedValue({ element, asset: { assetId: 'asset', relativeUrl: '/asset.png' } });
     await act(async () => { await hook.result.current.placeMaterial({ id: 'material' }); });
-    expect(apiMocks.placeMaterial).toHaveBeenCalledWith({ holderToken: 'session-token', id: 'source-draft', materialId: 'material', pageIndex: 0, accessPassword: '' });
+    expect(apiMocks.placeMaterial).toHaveBeenCalledWith({ holderToken: 'session-token', id: 'source-draft', materialId: 'material', pageIndex: 0 });
     expect(hook.result.current.selectedOverlayId).toBe('placed-overlay');
     expect(hook.result.current.elements[1]).toMatchObject({ ...element, zIndex: 1 });
     expect(hook.result.current.document?.assets?.asset).toMatchObject({ assetId: 'asset' });
@@ -1269,7 +1269,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     act(() => hook.result.current.redo());
     expect(hook.result.current.elements).toEqual([{ ...moved, assetId: 'fresh' }]);
     expect(hook.result.current.document?.assets?.fresh).toEqual(asset);
-    expect(apiMocks.placeMaterial).toHaveBeenLastCalledWith({ holderToken: 'session-token', id: 'source-draft', materialId: 'photo', pageIndex: 0, accessPassword: '' });
+    expect(apiMocks.placeMaterial).toHaveBeenLastCalledWith({ holderToken: 'session-token', id: 'source-draft', materialId: 'photo', pageIndex: 0 });
     act(() => hook.result.current.undo());
     act(() => hook.result.current.undo());
     apiMocks.placeMaterial.mockResolvedValueOnce({ element: { ...image, assetId: 'fresh-again' } });
@@ -1735,7 +1735,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
 
     await act(async () => { await hook.result.current.replaceSelectedImageMaterial({ id: 'material-photo', kind: 'PHOTO', employeeTagUid: 'replacement-tag' }); });
 
-    expect(apiMocks.placeMaterial).toHaveBeenCalledWith({ holderToken: 'session-token', id: 'source-draft', materialId: 'material-photo', pageIndex: 0, accessPassword: '', employeeTagUid: 'replacement-tag' });
+    expect(apiMocks.placeMaterial).toHaveBeenCalledWith({ holderToken: 'session-token', id: 'source-draft', materialId: 'material-photo', pageIndex: 0, employeeTagUid: 'replacement-tag' });
     expect(apiMocks.placeMaterial).toHaveBeenLastCalledWith(expect.objectContaining({ employeeTagUid: 'replacement-tag' }));
     expect(hook.result.current.elements).toEqual([{ ...image, assetId: asset.assetId }, other]);
     expect(hook.result.current.selectedElement?.bbox).toEqual(range);
@@ -2069,7 +2069,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     const hook = renderEditor(source);
     await authenticate(hook.result);
 
-    expect(apiMocks.createRevision).toHaveBeenCalledWith('source-draft', '');
+    expect(apiMocks.createRevision).toHaveBeenCalledWith('source-draft');
     expect(hook.result.current.document?.id).toBe('source-draft');
 
     apiMocks.findTextCandidates.mockResolvedValueOnce([{
@@ -2140,7 +2140,6 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     expect(apiMocks.findTextCandidates).toHaveBeenCalledTimes(2);
     expect(apiMocks.findTextCandidates).toHaveBeenLastCalledWith({
       id: 'source-draft',
-      accessPassword: '',
       pageIndex: 0,
       bbox: editedBBox
     });
@@ -2192,12 +2191,12 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     const overlays = [edited, high].map(({ assetId, bbox, zIndex, objectFit, opacity }) => ({ assetId, bbox, zIndex, objectFit, opacity }));
     act(() => hook.result.current.handleRangeSelected(range));
     await act(async () => hook.result.current.createOverlay('TEXT'));
-    expect(apiMocks.findTextCandidates).toHaveBeenLastCalledWith({ id: 'source-draft', accessPassword: '', pageIndex: 0, bbox: range, overlays });
+    expect(apiMocks.findTextCandidates).toHaveBeenLastCalledWith({ id: 'source-draft', pageIndex: 0, bbox: range, overlays });
     act(() => hook.result.current.cancelTextCandidates());
     apiMocks.createImageRegion.mockResolvedValue({ assetId: 'cropped', relativeUrl: '/crop.jpg', contentType: 'image/jpeg' });
     act(() => hook.result.current.handleRangeSelected(range));
     await act(async () => hook.result.current.createOverlay('IMAGE'));
-    expect(apiMocks.createImageRegion).toHaveBeenLastCalledWith({ holderToken: 'session-token', id: 'source-draft', accessPassword: '', pageIndex: 0, bbox: range, overlays });
+    expect(apiMocks.createImageRegion).toHaveBeenLastCalledWith({ holderToken: 'session-token', id: 'source-draft', pageIndex: 0, bbox: range, overlays });
     expect(apiMocks.saveOverlays).not.toHaveBeenCalled();
   });
 
@@ -2224,7 +2223,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     fireEvent.click(choices[1]);
     await waitFor(() => expect(hook.result.current.elements).toHaveLength(3));
     expect(apiMocks.createTextRewriteRegion).toHaveBeenCalledWith({
-      holderToken: 'session-token', id: 'source-draft', accessPassword: '', pageIndex: 0, bbox: range,
+      holderToken: 'session-token', id: 'source-draft', pageIndex: 0, bbox: range,
       overlays: [{ assetId: image.assetId, zIndex: image.zIndex, bbox: image.bbox, objectFit: 'cover' }]
     });
     expect(hook.result.current.elements[1]).toMatchObject({ kind: 'IMAGE', bbox: patchBBox, objectFit: 'fill', assetId: asset.assetId, zIndex: 8 });
@@ -2293,14 +2292,14 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     await act(async () => {
       await hook.result.current.createOverlay('IMAGE');
     });
-    expect(apiMocks.createImageRegion).toHaveBeenCalledWith({ holderToken: 'session-token', id: 'source-draft', accessPassword: '', pageIndex: 0, bbox: range });
+    expect(apiMocks.createImageRegion).toHaveBeenCalledWith({ holderToken: 'session-token', id: 'source-draft', pageIndex: 0, bbox: range });
     expect(hook.result.current.selectedElement).toMatchObject({ kind: 'IMAGE', assetId: 'roi-png', mask: { enabled: true, color: '#ffffff' } });
 
     const file = new File(['image'], 'manual.webp', { type: 'image/webp' });
     await act(async () => {
       await hook.result.current.uploadImage(file);
     });
-    expect(apiMocks.uploadImage).toHaveBeenCalledWith({ holderToken: 'session-token', id: 'source-draft', accessPassword: '', file });
+    expect(apiMocks.uploadImage).toHaveBeenCalledWith({ holderToken: 'session-token', id: 'source-draft', file });
     expect(hook.result.current.selectedElement).toMatchObject({ kind: 'IMAGE', assetId: 'upload-webp' });
     expect(hook.result.current.document?.assets?.['upload-webp']).toMatchObject({ contentType: 'image/webp' });
   });

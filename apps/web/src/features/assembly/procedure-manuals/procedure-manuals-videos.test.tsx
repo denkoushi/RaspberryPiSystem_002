@@ -138,7 +138,7 @@ describe('procedure-manuals videos', () => {
     fireEvent.click(await screen.findByRole('button', { name: '戻す' })); await waitFor(() => expect(mocks.restore).toHaveBeenCalledWith('ready'));
   });
   it('opens playback from the linking shelf with controls/inline/muted and releases the Object URL on close', async () => {
-    const rendered = render(<ProcedureVideoShelfDialog onClose={vi.fn()} link={{ documentId: 'doc', pageIndex: 0, accessPassword: 'pw' }} />);
+    const rendered = render(<ProcedureVideoShelfDialog onClose={vi.fn()} link={{ documentId: 'doc', pageIndex: 0 }} />);
     fireEvent.click(await screen.findByRole('button', { name: '再生' }));
     const video = await waitFor(() => { const element = screen.getByLabelText('締付動画', { selector: 'video' }) as HTMLVideoElement; expect(element).toHaveAttribute('src', 'blob:video'); return element; });
     expect(video).toHaveAttribute('controls'); expect(video).toHaveAttribute('playsinline'); expect(video.muted).toBe(true); expect(video).toHaveAttribute('preload', 'metadata');
@@ -148,13 +148,13 @@ describe('procedure-manuals videos', () => {
   });
   it('loads page links, selects videos, reorders them and saves only the current page with the edit password', async () => {
     mocks.page.mockResolvedValue([pending]);
-    const close = vi.fn(); render(<ProcedureVideoShelfDialog onClose={close} link={{ documentId: 'doc', pageIndex: 2, accessPassword: 'password', holderToken: 'session-token' }} />);
+    const close = vi.fn(); render(<ProcedureVideoShelfDialog onClose={close} link={{ documentId: 'doc', pageIndex: 2, holderToken: 'session-token' }} />);
     await waitFor(() => expect(screen.getByRole('button', { name: '紐づけを保存' })).toBeEnabled());
     const card = (await screen.findByText('締付動画')).closest('article')!;
     fireEvent.click(within(card).getByRole('button', { name: '選ぶ' }));
     fireEvent.click(screen.getByRole('button', { name: '締付動画を上へ' }));
     fireEvent.click(screen.getByRole('button', { name: '紐づけを保存' }));
-    await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith('doc', 2, [{ videoId: 'ready', sceneId: null }, { videoId: 'pending', sceneId: null }], 'password', 'session-token'));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith('doc', 2, [{ videoId: 'ready', sceneId: null }, { videoId: 'pending', sceneId: null }], 'session-token'));
     expect(close).toHaveBeenCalledOnce(); expect(mocks.page).toHaveBeenCalledWith('doc', 2);
   });
   it('shows READY thumbnails beneath the viewer for the current page and opens playback on tap', async () => {
@@ -286,7 +286,7 @@ describe('procedure-manuals videos', () => {
   it('selects the whole video and two scenes as distinct ordered items and saves items', async () => {
     const secondScene = { ...scene, id: 'scene2', title: '確認', startSeconds: 8, endSeconds: 12 };
     mocks.list.mockResolvedValue([{ ...ready, linkCount: 1, sceneCount: 2 }]); mocks.scenes.mockResolvedValue([scene, secondScene]);
-    render(<ProcedureVideoShelfDialog onClose={vi.fn()} link={{ documentId: 'doc', pageIndex: 0, accessPassword: 'pw' }} />);
+    render(<ProcedureVideoShelfDialog onClose={vi.fn()} link={{ documentId: 'doc', pageIndex: 0 }} />);
     const card = (await screen.findByText('締付動画')).closest('article')!;
     expect(within(card).getByRole('button', { name: '場面 2' })).toBeEnabled();
     fireEvent.click(await screen.findByRole('button', { name: '仮締めを選ぶ' }));
@@ -294,7 +294,7 @@ describe('procedure-manuals videos', () => {
     fireEvent.click(screen.getByRole('button', { name: '確認を選ぶ' }));
     fireEvent.click(screen.getByRole('button', { name: '確認を上へ' }));
     fireEvent.click(screen.getByRole('button', { name: '紐づけを保存' }));
-    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith('doc', 0, [{ videoId: 'ready', sceneId: 'scene' }, { videoId: 'ready', sceneId: 'scene2' }, { videoId: 'ready', sceneId: null }], 'pw', undefined));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith('doc', 0, [{ videoId: 'ready', sceneId: 'scene' }, { videoId: 'ready', sceneId: 'scene2' }, { videoId: 'ready', sceneId: null }], undefined));
   });
   it('opens scene range playback from distinct strip links, clamps/loops, filters captions and uses custom controls', async () => {
     mocks.comments.mockResolvedValue([{ atSeconds: 1, text: '範囲外の前' }, { atSeconds: 3, text: '範囲内' }, { atSeconds: 8, text: '範囲外の後' }]);

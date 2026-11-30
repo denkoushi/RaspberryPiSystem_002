@@ -40,8 +40,6 @@ function makeSession(
   return {
     document: documentFixture,
     elements: [],
-    passwordInput: '2520',
-    setPasswordInput: vi.fn(),
     busy: false,
     isDirty: true,
     readOnly: false,
@@ -74,7 +72,6 @@ describe('useAssemblyProcedureDocumentRevisionCommands', () => {
     });
     expect(apiMocks.saveOverlays).toHaveBeenCalledWith({
       id: 'document-1',
-      accessPassword: '2520',
       expectedEditVersion: 2,
       elements: []
     });

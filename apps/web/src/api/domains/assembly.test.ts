@@ -34,14 +34,14 @@ describe('assembly region API overlays', () => {
   it('forwards current overlays to image and text region requests', async () => {
     const { createAssemblyProcedureImageRegion, findAssemblyProcedureTextCandidates } = await import('./assembly');
     apiPost.mockResolvedValue({ data: { asset: { assetId: 'crop' }, candidates: [] } } as never);
-    const input = { id: 'draft', accessPassword: '1234', pageIndex: 0, bbox, overlays };
+    const input = { id: 'draft', pageIndex: 0, bbox, overlays };
     await createAssemblyProcedureImageRegion({ ...input, holderToken: 'session' });
     expect(apiPost).toHaveBeenLastCalledWith('/assembly/procedure-documents/draft/regions/image', {
-      accessPassword: '1234', pageIndex: 0, bbox, overlays
+      pageIndex: 0, bbox, overlays
     }, expect.objectContaining({ headers: expect.objectContaining({ 'x-procedure-edit-token': 'session' }) }));
     await findAssemblyProcedureTextCandidates(input);
     expect(apiPost).toHaveBeenLastCalledWith('/assembly/procedure-documents/draft/regions/text', {
-      accessPassword: '1234', pageIndex: 0, bbox, overlays
+      pageIndex: 0, bbox, overlays
     });
   });
 });

@@ -246,9 +246,9 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
   });
   const closeInspector = useCallback(() => setSelectedOverlayId(null), [setSelectedOverlayId]);
   const readPhotoText = useMemo(() => documentId ? (image: AssemblyProcedureImageOverlayElement) => findAssemblyProcedureTextCandidates({
-    id: documentId, accessPassword: controller.passwordInput, pageIndex: image.pageIndex, bbox: image.bbox, photoOnly: true,
+    id: documentId, pageIndex: image.pageIndex, bbox: image.bbox, photoOnly: true,
     overlays: [{ assetId: image.assetId, bbox: image.bbox, zIndex: image.zIndex, objectFit: image.objectFit }]
-  }) : undefined, [documentId, controller.passwordInput]);
+  }) : undefined, [documentId]);
   const replaceImage = useCallback(() => { setMaterialShelfMode('replace'); setMaterialShelfOpen(true); }, []);
   const rotateImage = useCallback((direction: 'left' | 'right') => {
     const layer = overlayLayerRef.current;
@@ -343,7 +343,7 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
         onClose={() => setDeletePageIndex(null)}
         onDelete={() => { setDeletePageIndex(null); void controller.deletePage(deletePageIndex); }}
       /> : null}
-      {videoLinkOpen && controller.document ? <ProcedureVideoShelfDialog key={`${controller.document.id}:${selectedPage.pageIndex}`} link={{ documentId: controller.document.id, pageIndex: selectedPage.pageIndex, accessPassword: controller.passwordInput, holderToken: controller.editLeaseToken }} onError={controller.onEditLeaseError} onClose={() => setVideoLinkOpen(false)} /> : null}
+      {videoLinkOpen && controller.document ? <ProcedureVideoShelfDialog key={`${controller.document.id}:${selectedPage.pageIndex}`} link={{ documentId: controller.document.id, pageIndex: selectedPage.pageIndex, holderToken: controller.editLeaseToken }} onError={controller.onEditLeaseError} onClose={() => setVideoLinkOpen(false)} /> : null}
         <AssemblyProcedureDocumentEditorPageList
           pages={pages}
           assets={controller.document?.assets}

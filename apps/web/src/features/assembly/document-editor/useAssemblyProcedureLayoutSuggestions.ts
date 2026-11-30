@@ -15,7 +15,6 @@ export function useAssemblyProcedureLayoutSuggestions(input: {
   documentId: string | null;
   pageIndex: number;
   elements: AssemblyProcedureOverlayElement[];
-  accessPassword: string;
   holderToken: string | null;
   disabled: boolean;
   onStart: () => void;
@@ -55,7 +54,7 @@ export function useAssemblyProcedureLayoutSuggestions(input: {
     input.onStart();
     setState({ status: 'pending', seconds: 0 });
     try {
-      const response = await suggestAssemblyProcedureLayout({ id: input.documentId, pageIndex: input.pageIndex, elements: input.elements, accessPassword: input.accessPassword, holderToken: input.holderToken, signal: controller.signal });
+      const response = await suggestAssemblyProcedureLayout({ id: input.documentId, pageIndex: input.pageIndex, elements: input.elements, holderToken: input.holderToken, signal: controller.signal });
       if (request.current !== controller || controller.signal.aborted) return;
       setState({ status: 'preview', suggestion: response, before: false,
         ...(response.overflow ? { selectedOption: response.overflow.shrink ? 'shrink' : 'split' } : {}) });

@@ -24,7 +24,6 @@ type Session = {
   materials: ReturnType<typeof useDocumentEditorMaterialPlacements>;
   recovery: ReturnType<typeof useAssemblyDocumentEditorRecovery>;
   holderToken: string | null;
-  passwordInput: string;
   readOnly: boolean;
   busyRef: RefObject<boolean>;
   conflict: boolean;
@@ -61,13 +60,13 @@ export function useDocumentEditorPageCommands(session: Session) {
   const addBlankPage = useCallback(async () => {
     const currentSession = latest.current;
     const {
-      document, readOnly, busyRef, conflict, holderToken, passwordInput, setBusy, setDocument,
+      document, readOnly, busyRef, conflict, holderToken, setBusy, setDocument,
       setSelectedPage, setMessage, isDirty, recovery
     } = currentSession;
     if (!document || readOnly || busyRef.current || conflict) return;
     setBusy(true);
     try {
-      const next = await addBlankAssemblyProcedurePage({ id: document.id, holderToken, accessPassword: passwordInput, expectedEditVersion: document.editVersion ?? 0 });
+      const next = await addBlankAssemblyProcedurePage({ id: document.id, holderToken, expectedEditVersion: document.editVersion ?? 0 });
       // Keep the unsaved overlay reducer and its baseline; only update pages/version.
       setDocument((current) => ({ ...next, assets: { ...next.assets, ...current?.assets } }));
       setSelectedPage(Math.max(...next.pages.map((page) => page.pageIndex)));
@@ -83,14 +82,14 @@ export function useDocumentEditorPageCommands(session: Session) {
   const importPages = useCallback(async (sourceDocumentId: string, sourcePageIndexes: number[], afterPageIndex: number) => {
     const currentSession = latest.current;
     const {
-      document, readOnly, busyRef, conflict, holderToken, passwordInput, setBusy, setMessage, draftElements,
+      document, readOnly, busyRef, conflict, holderToken, setBusy, setMessage, draftElements,
       inlineDraft, dispatch, setInlineDraft, setBaselineSnapshot, setDocument, setSelectedPageIndex, clearPageSelection, recovery
     } = currentSession;
     if (!document || readOnly || busyRef.current || conflict || sourcePageIndexes.length === 0) return false;
     setBusy(true); setMessage(null);
     try {
       const next = await importAssemblyProcedurePages({
-        id: document.id, holderToken, accessPassword: passwordInput,
+        id: document.id, holderToken,
         expectedEditVersion: document.editVersion ?? 0, sourceDocumentId, sourcePageIndexes, afterPageIndex
       });
       const firstPageIndex = afterPageIndex + 1, pageCount = sourcePageIndexes.length;
@@ -121,13 +120,13 @@ export function useDocumentEditorPageCommands(session: Session) {
   const deletePage = useCallback(async (pageIndex: number) => {
     const currentSession = latest.current;
     const {
-      document, readOnly, busyRef, conflict, holderToken, passwordInput, setBusy, inlineDraft, history, materials,
+      document, readOnly, busyRef, conflict, holderToken, setBusy, inlineDraft, history, materials,
       setInlineDraft, dispatch, setBaselineSnapshot, setDocument, setSelectedPageIndex, clearPageSelection, recovery, setMessage
     } = currentSession;
     if (!document || readOnly || busyRef.current || conflict) return;
     setBusy(true);
     try {
-      const next = await deleteAssemblyProcedurePage({ id: document.id, pageIndex, holderToken, accessPassword: passwordInput, expectedEditVersion: document.editVersion ?? 0 });
+      const next = await deleteAssemblyProcedurePage({ id: document.id, pageIndex, holderToken, expectedEditVersion: document.editVersion ?? 0 });
       const elements = history.present;
       const currentElements = inlineDraft ? elements.map(element => element.id === inlineDraft.id ? inlineDraft : element) : elements;
       const nextElements = removeOverlayPage(currentElements, pageIndex);
@@ -153,7 +152,7 @@ export function useDocumentEditorPageCommands(session: Session) {
   const movePage = useCallback(async (from: number, to: number) => {
     const currentSession = latest.current;
     const {
-      document, readOnly, busyRef, conflict, holderToken, passwordInput, setBusy, setMessage, draftElements, baselineSnapshot,
+      document, readOnly, busyRef, conflict, holderToken, setBusy, setMessage, draftElements, baselineSnapshot,
       materials, inlineDraft, dispatch, setInlineDraft, setBaselineSnapshot, setDocument, setSelectedPageIndex, clearPageSelection, recovery
     } = currentSession;
     if (!document || readOnly || busyRef.current || conflict || from === to) return;
@@ -161,7 +160,7 @@ export function useDocumentEditorPageCommands(session: Session) {
     try {
       const next = await moveAssemblyProcedurePage({
         id: document.id, pageIndex: from, toPageIndex: to, holderToken,
-        accessPassword: passwordInput, expectedEditVersion: document.editVersion ?? 0
+        expectedEditVersion: document.editVersion ?? 0
       });
       const nextElements = moveOverlayPage(draftElements, from, to);
       const nextBaseline = baselineSnapshot === null ? null

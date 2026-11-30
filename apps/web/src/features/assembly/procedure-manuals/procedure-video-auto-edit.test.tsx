@@ -208,7 +208,7 @@ describe('procedure video AI desk', () => {
     expect(mocks.list).toHaveBeenCalledTimes(2); expect(mocks.get).toHaveBeenCalledOnce(); expect(screen.getByLabelText('場面1の名前')).toHaveValue('変更を保持');
   });
   it('retains the linking list and never requests AI proposals', async () => {
-    render(<ProcedureVideoShelfDialog onClose={vi.fn()} link={{ documentId: 'doc', pageIndex: 0, accessPassword: 'pw' }} />);
+    render(<ProcedureVideoShelfDialog onClose={vi.fn()} link={{ documentId: 'doc', pageIndex: 0 }} />);
     const card = (await screen.findByText('組立動画')).closest('article')!;
     expect(within(card).getByRole('button', { name: '選ぶ' })).toBeInTheDocument(); expect(within(card).getByRole('button', { name: '再生' })).toBeInTheDocument();
     expect(screen.queryByRole('complementary', { name: 'AI案' })).not.toBeInTheDocument(); expect(mocks.get).not.toHaveBeenCalled();

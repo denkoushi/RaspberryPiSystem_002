@@ -42,7 +42,6 @@ type TextCandidateRange = {
 export type AssemblyProcedureDocumentOverlayCommandSession = {
   document: AssemblyProcedureDocumentDto | null;
   elements: AssemblyProcedureOverlayElement[];
-  passwordInput: string;
   busy: boolean;
   pendingRange: AssemblyProcedureOverlayBBox | null;
   readOnly: boolean;
@@ -113,7 +112,6 @@ export function useAssemblyProcedureDocumentOverlayCommands(
     const {
       busy,
       document,
-      passwordInput,
       pendingRange,
       readOnly,
       selectedPage,
@@ -140,7 +138,6 @@ export function useAssemblyProcedureDocumentOverlayCommands(
       if (kind === 'TEXT') {
         const candidates = await findAssemblyProcedureTextCandidates({
           id: document.id,
-          accessPassword: passwordInput,
           pageIndex: selectedPage.pageIndex,
           bbox: range,
           ...regionOverlays(session.elements, selectedPage.pageIndex, range)
@@ -161,7 +158,6 @@ export function useAssemblyProcedureDocumentOverlayCommands(
         const rewritten = await createAssemblyProcedureTextRewriteRegion({
           ...(session.holderToken ? { holderToken: session.holderToken } : {}),
           id: document.id,
-          accessPassword: passwordInput,
           pageIndex,
           bbox: range,
           ...regionOverlays(session.elements, pageIndex, band, OVERLAY_REGION_MAX_IMAGES)
@@ -198,7 +194,6 @@ export function useAssemblyProcedureDocumentOverlayCommands(
         const asset = await createAssemblyProcedureImageRegion({
           ...(session.holderToken ? { holderToken: session.holderToken } : {}),
           id: document.id,
-          accessPassword: passwordInput,
           pageIndex: selectedPage.pageIndex,
           bbox: range,
           ...regionOverlays(session.elements, selectedPage.pageIndex, range)
@@ -273,7 +268,6 @@ export function useAssemblyProcedureDocumentOverlayCommands(
     const {
       busy,
       document,
-      passwordInput,
       readOnly,
       selectedElement,
       selectedPage,
@@ -299,7 +293,6 @@ export function useAssemblyProcedureDocumentOverlayCommands(
     try {
       const candidates = await findAssemblyProcedureTextCandidates({
         id: document.id,
-        accessPassword: passwordInput,
         pageIndex,
         bbox,
         ...regionOverlays(session.elements, pageIndex, bbox)
@@ -323,7 +316,6 @@ export function useAssemblyProcedureDocumentOverlayCommands(
     const {
       busy,
       document,
-      passwordInput,
       readOnly,
       selectedElement,
       setBusy,
@@ -338,7 +330,6 @@ export function useAssemblyProcedureDocumentOverlayCommands(
       const asset = await uploadAssemblyProcedureOverlayImage({
           ...(session.holderToken ? { holderToken: session.holderToken } : {}),
         id: document.id,
-        accessPassword: passwordInput,
         file
       });
       setDocument((current) => current ? {
@@ -366,7 +357,7 @@ export function useAssemblyProcedureDocumentOverlayCommands(
     session.setBusy(true);
     try {
       await session.beforeMaterialPlacement?.(material.id);
-      const { element, asset } = await placeProcedureMaterial({ ...(session.holderToken ? { holderToken: session.holderToken } : {}), id: session.document.id, materialId: material.id, employeeTagUid: material.employeeTagUid, pageIndex, accessPassword: session.passwordInput });
+      const { element, asset } = await placeProcedureMaterial({ ...(session.holderToken ? { holderToken: session.holderToken } : {}), id: session.document.id, materialId: material.id, employeeTagUid: material.employeeTagUid, pageIndex });
       if (asset) session.setDocument((current) => current ? { ...current, assets: { ...current.assets, [asset.assetId]: asset } } : current);
       const zIndex = Math.max(element.zIndex, ...materialElementsRef.current.filter((item) => item.pageIndex === element.pageIndex).map((item) => item.zIndex + 1));
       const placed = { ...element, zIndex, bbox: options?.bbox ? centerMaterialBBox(element.bbox, options.bbox) : element.bbox };
@@ -392,8 +383,7 @@ export function useAssemblyProcedureDocumentOverlayCommands(
         ...(session.holderToken ? { holderToken: session.holderToken } : {}),
         id: document.id,
         materialId: material.id, employeeTagUid: material.employeeTagUid,
-        pageIndex: selectedElement.pageIndex,
-        accessPassword: session.passwordInput
+        pageIndex: selectedElement.pageIndex
       });
       if (!asset) {
         session.cancelMaterialPlacement?.(material.id, element);
