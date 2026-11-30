@@ -31,7 +31,7 @@ import { prisma } from '../../../../lib/prisma.js';
 import { ApiError } from '../../../../lib/errors.js';
 import { createPrismaClient } from '../../../../lib/prisma-client.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID as dashboardId } from '../../constants.js';
-import { getGrindingPlanningBoard, updateGrindingPlanningBoardOverrides, updateGrindingPlanningBoardArrival, updateGrindingPlanningBoardRank, updateGrindingPlanningBoardResourceOrder, updateGrindingPlanningBoardResourceOrderBulk } from '../../grinding-planning-board.service.js';
+import { getGrindingPlanningBoard, updateGrindingPlanningBoardOverrides, updateGrindingPlanningBoardArrival, updateGrindingPlanningBoardFirstProcessArrival, updateGrindingPlanningBoardRank, updateGrindingPlanningBoardResourceOrder, updateGrindingPlanningBoardResourceOrderBulk } from '../../grinding-planning-board.service.js';
 import { createInMemoryLeaderboardShellSnapshotStore } from '../../leaderboard/leaderboard-shell-snapshot.store.js';
 import { restoreGrindingLaterPieceSets } from '../piece-grinding-restore.js';
 import { splitSessakuPieces, mergeSessakuPieces, setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces.service.js';
@@ -2796,6 +2796,27 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     for (const records of [await arrivals.findMany({ where: scope }), await firstArrivals.findMany({ where: scope })]) {
       expect(records.map((record) => record.itemKey).sort()).toEqual(itemKeys.slice(0, 2).sort());
     }
+  });
+
+  it.each([
+    { name: 'older', own: '2026-11-05', shown: 'arrived' },
+    { name: 'newer', own: '2026-11-07', shown: 'excluded' }
+  ])('cancelling one piece first-process arrival keeps what the sibling showed ($name own record)', async ({ own, shown }) => {
+    const { parentItemId, pieces: [sibling, target] } = await split();
+    const records = prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival;
+    const scope = { csvDashboardId: dashboardId, siteKey: site };
+    await records.createMany({ data: [
+      { ...scope, itemKey: sibling.itemId, state: 'excluded', recordedAt: new Date(own) },
+      { ...scope, itemKey: parentItemId, state: 'arrived', recordedAt: new Date('2026-11-06') }
+    ] });
+    const find = async (itemId: string) => (await board()).items.find((item) => item.itemId === itemId)!;
+    expect((await find(sibling.itemId)).firstProcessState).toBe(shown);
+    const item = await find(target.itemId);
+    await updateGrindingPlanningBoardFirstProcessArrival({ siteKey: site, itemId: item.itemId,
+      itemRevision: item.itemRevision, overrideVersion: item.version, state: null });
+    expect((await find(sibling.itemId)).firstProcessState).toBe(shown);
+    expect((await find(target.itemId)).firstProcessState).not.toBe('arrived');
+    expect(await records.findUnique({ where: { csvDashboardId_siteKey_itemKey: { ...scope, itemKey: parentItemId } } })).toBeNull();
   });
 
   it('resplits and partially merges only unfinished pieces', async () => {
