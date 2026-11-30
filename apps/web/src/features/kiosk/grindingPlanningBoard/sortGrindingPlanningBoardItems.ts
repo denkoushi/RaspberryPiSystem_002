@@ -1,3 +1,5 @@
+import { isEnteredPlanningBoardBar, planningBoardRankBand } from '@raspi-system/shared-types';
+
 import type { PlanningBoardAllocation } from './types';
 import type { GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 
@@ -55,13 +57,16 @@ export function resolveGrindingPlanningBoardRank(
   return allocation === 'alternate' ? item.alternateRank : item.originalRank;
 }
 
-export function resolvePlanningBoardOrderBand(item: GrindingPlanningBoardBar): string | null {
-  return item.kind === 'test' ? null : item.specialDue?.expiresAt ?? null;
+export const resolvePlanningBoardOrderBand = planningBoardRankBand;
+
+export function comparePlanningBoardBarOrder(left: GrindingPlanningBoardBar, right: GrindingPlanningBoardBar, enteredFirst = false): number {
+  return compareNullableIsoDate(planningBoardRankBand(left, enteredFirst), planningBoardRankBand(right, enteredFirst)) ||
+    (left.alternateRank ?? Infinity) - (right.alternateRank ?? Infinity);
 }
 
-export function comparePlanningBoardBarOrder(left: GrindingPlanningBoardBar, right: GrindingPlanningBoardBar): number {
-  return compareNullableIsoDate(resolvePlanningBoardOrderBand(left), resolvePlanningBoardOrderBand(right)) ||
-    (left.alternateRank ?? Infinity) - (right.alternateRank ?? Infinity);
+export function sortMixedPlanningBoardLane(lane: GrindingPlanningBoardBar[]) {
+  const enteredFirst = lane.some(item => item.kind !== 'test' && isEnteredPlanningBoardBar(item));
+  return lane.sort((left, right) => comparePlanningBoardBarOrder(left, right, enteredFirst));
 }
 
 export function compareGrindingPlanningBoardItems(
@@ -72,12 +77,8 @@ export function compareGrindingPlanningBoardItems(
   view: GrindingPlanningBoardView = 'seiban'
 ): number {
   if (view === 'resource' && allocation === 'alternate') {
-    if (left.specialDue == null && right.specialDue != null) return 1;
-    if (left.specialDue != null && right.specialDue == null) return -1;
-    if (left.specialDue != null && right.specialDue != null) {
-      const expiryComparison = left.specialDue.expiresAt.localeCompare(right.specialDue.expiresAt);
-      if (expiryComparison !== 0) return expiryComparison;
-    }
+    const band = compareNullableIsoDate(planningBoardRankBand(left, true), planningBoardRankBand(right, true));
+    if (band !== 0) return band;
     const leftRank = resolveGrindingPlanningBoardRank(left, allocation) ?? UNKNOWN_ORDER;
     const rightRank = resolveGrindingPlanningBoardRank(right, allocation) ?? UNKNOWN_ORDER;
     if (leftRank !== rightRank) return leftRank - rightRank;

@@ -335,6 +335,37 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       .toEqual(saved.pieces.map((item) => item.itemId).sort());
   });
 
+  it('saves entered ranks atomically, exposes them to the other terminal, and keeps them in legacy due writes', async () => {
+    const before = await board();
+    const parent = itemFor(before);
+    const split = await request('POST', '/pieces/split', { parentItemId: parent.itemId,
+      itemRevision: parent.itemRevision, expectedPieceSetVersion: parent.pieceSetVersion ?? 0, quantities: [2, 3] });
+    expect(split.statusCode, split.body).toBe(200);
+    const snapshot = await board('excel', true);
+    const [first, second] = snapshot.items.filter(item => item.pieceId);
+    expect(snapshot.enteredOrderSupported).toBe(true);
+    expect(first).toMatchObject({ entered: false });
+    const ref = (item: GrindingPlanningBoardItem) => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version });
+    const payload = { sourceRevision: snapshot.sourceRevision, entryOrder: true, items: [
+      { ...ref(second), entered: true, alternateRank: 1 }, { ...ref(first), entered: true, alternateRank: 2 }
+    ] };
+    const stale = await request('PUT', '/overrides', { ...payload, items: [payload.items[0], { ...payload.items[1], overrideVersion: first.version + 1 }] });
+    expect(stale.statusCode, stale.body).toBe(409);
+    expect((await board('excel', true, 'B')).items.find(item => item.itemId === second.itemId)?.entered).toBe(false);
+    const save = await request('PUT', '/overrides', payload);
+    expect(save.statusCode, save.body).toBe(200);
+    const shared = await board('excel', true, 'B');
+    const entered = shared.items.filter(item => item.entered);
+    expect(entered.map(item => item.itemId)).toEqual([second.itemId, first.itemId]);
+    const legacy = await request('PUT', '/overrides', { sourceRevision: shared.sourceRevision, items: [
+      { ...ref(entered[0]), due: { kind: 'date', date: '2026-12-18' } }
+    ] }, 'B');
+    expect(legacy.statusCode, legacy.body).toBe(200);
+    expect(legacy.json<GrindingPlanningBoardOverridesResponse>().items[0]).toMatchObject({
+      entered: true, alternateRank: 1, effectiveDueDate: '2026-12-18'
+    });
+  });
+
   it('b: concurrent split and same-lane sibling save retain both results or return 409 (9b3f18df)', async () => {
     const before = await board();
     const parent = itemFor(before);

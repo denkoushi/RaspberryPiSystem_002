@@ -136,7 +136,7 @@ function currentDropCache(board: Element, laneList: readonly ForwardDragLane[]):
 
 export function findForwardDrop(clientX: number, clientY: number, source: GanttBar,
   allowed: ReadonlySet<string> | undefined, board: Element | null | undefined,
-  lanes: readonly ForwardDragLane[], start: number, dayWidth: number, moving?: ReadonlySet<string>
+  lanes: readonly ForwardDragLane[], start: number, dayWidth: number, moving?: ReadonlySet<string>, entryMode?: 'all' | 'only'
 ): ForwardDragPreview['drop'] {
   const cached = board ? currentDropCache(board, lanes) : null;
   let targetResource: string | undefined;
@@ -165,16 +165,22 @@ export function findForwardDrop(clientX: number, clientY: number, source: GanttB
   if (!targetResource || !allowed?.has(targetResource) || source.item.kind === 'test' && targetResource !== source.resource) return null;
   const targetLane = lanes.find((candidate) => candidate.resource === targetResource && (!candidate.rowKey || candidate.rowKey === rowKey));
   if (!targetLane || trackLeft === null) return null;
-  return forwardDropInLane((clientX - trackLeft) / pageZoom(), source, targetLane, lanes, start, dayWidth, moving);
+  return forwardDropInLane((clientX - trackLeft) / pageZoom(), source, targetLane, lanes, start, dayWidth, moving, entryMode);
 }
 
 export function forwardDropInLane(x: number, source: GanttBar, targetLane: ForwardDragLane,
-  lanes: readonly ForwardDragLane[], start: number, dayWidth: number, moving?: ReadonlySet<string>
+  lanes: readonly ForwardDragLane[], start: number, dayWidth: number, moving?: ReadonlySet<string>, entryMode?: 'all' | 'only'
 ): ForwardDragPreview['drop'] {
   const { resource: targetResource, rowKey } = targetLane;
   start = targetLane.start ?? start;
   const centre = (bar: GanttBar) => (bar.start! - start) * dayWidth +
     (bar.unknown && !rowKey ? 70 : Math.max(2, ((bar.segments?.[0]?.end ?? bar.end!) - bar.start!) * dayWidth - 2)) / 2;
+  const canTarget = (bar: GanttBar) => {
+    if (canReorderForwardBars(source, bar)) return true;
+    if (!entryMode) return false;
+    if (source.item.kind === 'test') return entryMode === 'only' || targetResource === source.resource;
+    return entryMode === 'only' || Boolean(source.item.entered) || bar.item.kind === 'test' || Boolean(bar.item.entered);
+  };
   const others = targetLane.bars.filter((bar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId)).sort((a, b) => centre(a) - centre(b));
   if (!others.length) {
     if (rowKey) {
@@ -182,13 +188,23 @@ export function forwardDropInLane(x: number, source: GanttBar, targetLane: Forwa
       const next = lanes.slice(index + 1).filter((candidate) => candidate.resource === targetResource).flatMap((candidate) => candidate.bars).find((bar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId));
       const previous = lanes.slice(0, index).filter((candidate) => candidate.resource === targetResource).flatMap((candidate) => candidate.bars).filter((bar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId)).at(-1);
       const bar = next ?? previous;
-      if (bar && canReorderForwardBars(source, bar)) return { rowKey, resource: targetResource, bar, placement: next ? 'before' : 'after', left: 0 };
+      if (bar && canTarget(bar)) return { rowKey, resource: targetResource, bar, placement: next ? 'before' : 'after', left: 0 };
     }
-    return targetResource === source.resource ? null : { rowKey, resource: targetResource, bar: null, placement: 'after', left: 0 };
+    return targetResource === source.resource && (entryMode !== 'only' || source.item.kind !== 'test' && source.item.entered) ? null : { rowKey, resource: targetResource, bar: null, placement: 'after', left: 0 };
+  }
+  if (entryMode === 'only' && (moving?.size ?? 1) === 1 && source.item.kind !== 'test') {
+    const replacement = others.find(bar => {
+      if (bar.item.kind === 'test' || !bar.item.entered) return false;
+      const left = (bar.start! - start) * dayWidth;
+      const fraction = (x - left) / (2 * (centre(bar) - left));
+      return fraction > 0.3 && fraction < 0.7;
+    });
+    if (replacement) return { rowKey, resource: targetResource, bar: replacement, placement: 'before',
+      left: (replacement.start! - start) * dayWidth, replace: true };
   }
   const target = others.find((bar) => x < centre(bar));
   const bar = target ?? others[others.length - 1]!;
-  if (targetResource !== source.resource && bar.item.kind === 'test') return null;
-  if (targetResource === source.resource && !canReorderForwardBars(source, bar)) return null;
+  if (!entryMode && targetResource !== source.resource && bar.item.kind === 'test') return null;
+  if (targetResource === source.resource && !canTarget(bar)) return null;
   return { rowKey, resource: targetResource, bar, placement: target ? 'before' : 'after', left: Math.max(0, ((target ? bar.start! : bar.end!) - start) * dayWidth) };
 }

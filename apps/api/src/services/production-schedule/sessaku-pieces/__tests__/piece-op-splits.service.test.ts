@@ -74,7 +74,7 @@ const split = (fromOpNo: number, itemId = headId()) => splitSessakuPieceOps({ ..
 const merge = (fromOpNo: number) => mergeSessakuPieceOps(request(barId(fromOpNo)));
 const override = (itemKey: string, data: Partial<Override> = {}): Override => ({
   id: randomUUID(), csvDashboardId: 'dashboard', siteKey: 'site', itemKey, overrideResourceCd: '021', overrideDueDate: null, overrideDueDateSetAt: null,
-  dueDateCleared: null, orderPinned: false, specialDueKind: null, specialDueExpiresAt: null, alternateRank: 1, version: 1, createdAt: now, updatedAt: now, ...data
+  dueDateCleared: null, orderPinned: false, entered: false, specialDueKind: null, specialDueExpiresAt: null, alternateRank: 1, version: 1, createdAt: now, updatedAt: now, ...data
 });
 function syncCompletionRecords() { set.pieces[0].opCompletions = [...completed].map((opNo) => ({ opNo })); }
 
@@ -82,12 +82,12 @@ function syncCompletionRecords() { set.pieces[0].opCompletions = [...completed].
 // implements that statement's stored rows so the next real projection reads its result.
 function persistLaneSql(sql: Prisma.Sql) {
   if (sql.sql?.includes('INSERT INTO "ProductionScheduleGrindingPlanningBoardOverride"')) {
-    const [dashboard, updatedAt, ids, sites, keys, resources, dues, dueSetAts, cleared, pinned, kinds, expires, ranks] = sql.values as unknown as [
-      string, Date, string[], string[], string[], Array<string | null>, Array<string | null>, Array<string | null>, Array<boolean | null>, boolean[], Array<string | null>, Array<string | null>, number[]
+    const [dashboard, updatedAt, ids, sites, keys, resources, dues, dueSetAts, cleared, pinned, entered, kinds, expires, ranks] = sql.values as unknown as [
+      string, Date, string[], string[], string[], Array<string | null>, Array<string | null>, Array<string | null>, Array<boolean | null>, boolean[], boolean[], Array<string | null>, Array<string | null>, number[]
     ];
     keys.forEach((itemKey, index) => overrides.set(itemKey, override(itemKey, {
       id: ids[index], csvDashboardId: dashboard, siteKey: sites[index], overrideResourceCd: resources[index],
-      overrideDueDate: dues[index] ? new Date(dues[index]!) : null, overrideDueDateSetAt: dueSetAts[index] ? new Date(dueSetAts[index]!) : null, dueDateCleared: cleared[index], orderPinned: pinned[index],
+      overrideDueDate: dues[index] ? new Date(dues[index]!) : null, overrideDueDateSetAt: dueSetAts[index] ? new Date(dueSetAts[index]!) : null, dueDateCleared: cleared[index], orderPinned: pinned[index], entered: entered[index],
       specialDueKind: kinds[index], specialDueExpiresAt: expires[index] ? new Date(expires[index]!) : null,
       alternateRank: ranks[index], version: (overrides.get(itemKey)?.version ?? 0) + 1, updatedAt
     })));
@@ -652,6 +652,16 @@ describe('piece operation boundary mutations', () => {
     expect(response.pieces[0].unitRequiredMinutes).toBe(100);
     expect(overrides.has(barId(3))).toBe(false);
     expect(overrides.get(headId())).toEqual(headBefore);
+  });
+
+  it('inherits the entered flag on split and keeps it when merging an entered tail into the head', async () => {
+    overrides.set(headId(), override(headId(), { entered: true }));
+    const response = await split(3);
+    expect(response.pieces.map(item => item.entered)).toEqual([true, true]);
+    overrides.set(headId(), { ...overrides.get(headId())!, entered: false });
+    const merged = await merge(3);
+    expect(merged.pieces[0]).toMatchObject({ itemId: headId(), entered: true });
+    expect(overrides.get(headId())?.entered).toBe(true);
   });
 
   it('keeps both bar durations on a different machine with unit splitting disabled', async () => {

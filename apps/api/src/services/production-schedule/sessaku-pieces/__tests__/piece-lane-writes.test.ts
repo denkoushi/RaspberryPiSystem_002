@@ -10,7 +10,7 @@ const key = { fseiban: 'lot', fhincd: 'part', fsigencd: '10', fkojun: '100', pro
 const parent = sessakuPieceParentItemId(key);
 const override = (itemKey: string, alternateRank: number, extra: Partial<Override> = {}): Override => ({
   id: itemKey, csvDashboardId: 'production-schedule', siteKey: 'site', itemKey, alternateRank,
-  overrideResourceCd: null, overrideDueDate: null, overrideDueDateSetAt: null, dueDateCleared: null, orderPinned: false,
+  overrideResourceCd: null, overrideDueDate: null, overrideDueDateSetAt: null, dueDateCleared: null, orderPinned: false, entered: false,
   specialDueKind: null, specialDueExpiresAt: null, version: 7, createdAt: new Date(0), updatedAt: new Date(0), ...extra
 });
 const item = (itemId: string, resource: string | null = '10', isCompleted = false) =>
@@ -73,7 +73,7 @@ describe('deferred lane writes', () => {
     expect(writer.$executeRaw).toHaveBeenCalledTimes(2); // one upsert, one delete
     const upsert = writer.$executeRaw.mock.calls[0][0] as Prisma.Sql;
     expect(upsert.sql).toContain('FROM unnest(');
-    expect(upsert.values.length).toBe(13);
+    expect(upsert.values.length).toBe(14);
     expect(upsert.values[2]).not.toContain('piece:a');
     expect(upsert.values[2]).not.toContain('completed');
   });

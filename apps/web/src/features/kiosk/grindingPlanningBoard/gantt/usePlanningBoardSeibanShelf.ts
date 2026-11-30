@@ -21,7 +21,7 @@ export function planningBoardSeibansWithVisibleBars(bars: readonly GanttBar[], r
 }
 
 export function usePlanningBoardSeibanShelf(layout: GanttLayout, items: readonly GrindingPlanningBoardItem[] | undefined,
-  resources: readonly string[], seibanOrder: readonly string[], visibleSeibans: ReadonlySet<string>, enabled = true, category?: 'grinding' | 'cutting' | 'all', includeAllSeibans = false) {
+  resources: readonly string[], seibanOrder: readonly string[], visibleSeibans: ReadonlySet<string>, enabled = true, category?: 'grinding' | 'cutting' | 'all', includeAllSeibans = false, enteredOnly = false) {
   return useMemo(() => {
     if (!enabled) return EMPTY_COLUMNS;
     const bars = [...layout.groups.flatMap(group => group.rows.flatMap(row => row.bars)), ...(layout.forwardQueue ?? [])];
@@ -30,8 +30,8 @@ export function usePlanningBoardSeibanShelf(layout: GanttLayout, items: readonly
     const rank = (seiban: string) => { const index = seibanOrder.indexOf(seiban); return index < 0 ? seibanOrder.length : index; };
     seibans.sort((a, b) => rank(a) - rank(b));
     const colors = new Map(seibans.map(seiban => [seiban, planningBoardSeibanColor(seiban, seibanOrder)]));
-    return buildPlanningBoardSeibanShelf(members, bars, resources, colors, category);
-  }, [layout, items, resources, seibanOrder, visibleSeibans, enabled, category, includeAllSeibans]);
+    return buildPlanningBoardSeibanShelf(members, bars, resources, colors, category, enteredOnly);
+  }, [layout, items, resources, seibanOrder, visibleSeibans, enabled, category, includeAllSeibans, enteredOnly]);
 }
 
 export function usePlanningBoardSeibanColors(visibleSeibans: ReadonlySet<string>, colorBySeiban: boolean, seibanOrder: readonly string[]) {

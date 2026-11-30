@@ -9,6 +9,7 @@ import type { PointerEvent } from 'react';
 
 type Props = {
   column: SeibanShelfColumn;
+  enteredOnly?: boolean;
   remaining: boolean;
   focused: boolean;
   highlightedItemId: string | null;
@@ -18,7 +19,7 @@ type Props = {
   onFocus: (seiban: string, focused: boolean) => void;
   toggle: (ids: readonly string[]) => void;
   clickTile: (id: string) => void;
-  startDrag: (event: PointerEvent<HTMLButtonElement>, id: string) => void;
+  startDrag: (event: PointerEvent<HTMLButtonElement>, id: string, single?: boolean) => void;
   moveDrag: (event: PointerEvent<HTMLButtonElement>) => void;
   endDrag: (event: PointerEvent<HTMLButtonElement>) => void;
   clearDrag: () => void;
@@ -26,7 +27,7 @@ type Props = {
 };
 
 export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanShelfColumn({
-  column, remaining, focused, highlightedItemId, selected, showPlaceButton, placeSelected, onFocus, toggle, clickTile, startDrag, moveDrag, endDrag, clearDrag, cancelDrag
+  column, enteredOnly, remaining, focused, highlightedItemId, selected, showPlaceButton, placeSelected, onFocus, toggle, clickTile, startDrag, moveDrag, endDrag, clearDrag, cancelDrag
 }: Props) {
   return <div data-shelf-unfocused={!focused ? '' : undefined}
     className="flex w-56 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
@@ -41,10 +42,15 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
       {column.parts.map(part => {
         const units = part.units.map(connected => ({ connected, visible: remaining ? connected.filter(tile => !tile.placed) : connected })).filter(unit => unit.visible.length);
         if (!units.length) return null;
+        const unplaced = part.units.flat().filter(tile => !tile.placed).map(tile => tile.item.itemId);
+        const first = enteredOnly ? unplaced[0] : undefined;
         const placeAfter = showPlaceButton ? units.flatMap(unit => unit.visible).filter(tile => selected.has(tile.item.itemId)).at(-1) : undefined;
         return <div key={part.key} className="flex flex-col gap-[3px]">
-          <button type="button" onClick={() => toggle(part.units.flat().filter(tile => !tile.placed).map(tile => tile.item.itemId))}
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-1.5 py-0.5 text-left text-slate-200">
+          <button type="button" onClick={() => toggle(unplaced)}
+            onPointerDown={first ? event => startDrag(event, first, true) : undefined}
+            onPointerMove={first ? moveDrag : undefined} onPointerUp={first ? endDrag : undefined}
+            onPointerCancel={first ? cancelDrag : undefined} onLostPointerCapture={first ? clearDrag : undefined}
+            className={clsx('grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-1.5 py-0.5 text-left text-slate-200', first && 'cursor-grab touch-none select-none')}>
             <b className="min-w-0 text-sm leading-tight [overflow-wrap:anywhere]">{part.name}</b>
             <span className="col-span-2 row-start-2 font-mono text-xs text-slate-400">{part.code}</span>
             <span className="col-start-2 row-start-1 font-mono text-xs font-bold text-slate-400">×{part.quantity ?? '—'}</span>

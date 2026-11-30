@@ -3,7 +3,7 @@ import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-sys
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import {
-  comparePlanningBoardBarOrder,
+  sortMixedPlanningBoardLane,
   compareProcessOrder,
   sortPlanningBoardResources,
   resolveGrindingPlanningBoardDueDate,
@@ -341,7 +341,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
   }
   for (const [resource, queue] of allLanes) {
     if (queue.some((item) => item.kind === 'test')) {
-      if (allocation === 'alternate') queue.sort(comparePlanningBoardBarOrder);
+      if (allocation === 'alternate') sortMixedPlanningBoardLane(queue);
       else {
         const originalOrder: GrindingPlanningBoardBar[] = queue.filter((item) => item.kind !== 'test');
         for (const test of queue.filter((item): item is GrindingPlanningBoardTestBar => item.kind === 'test').sort((a, b) => a.alternateRank - b.alternateRank))

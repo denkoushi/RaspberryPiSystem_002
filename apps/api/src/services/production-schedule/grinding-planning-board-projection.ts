@@ -13,6 +13,7 @@ import { compareProcessOrder } from './process-order.js';
 import { isGrindingPlanningBoardDueOverrideActive, resolveBoardDueDate, type BoardDueSource } from './d-schedule-minutes/resolve-board-due-date.js';
 export { isGrindingPlanningBoardDueOverrideActive };
 import { createHash } from 'node:crypto';
+import { planningBoardRankBand } from '@raspi-system/shared-types';
 
 import type {
   GrindingPlanningBoardCategory,
@@ -196,14 +197,8 @@ export function sortGrindingPlanningBoardProjectionItems(
       if (resource !== 0) return resource;
     }
     if (view === 'resource' && allocation === 'alternate') {
-      const leftSpecialDue = left.specialDue;
-      const rightSpecialDue = right.specialDue;
-      if (leftSpecialDue == null && rightSpecialDue != null) return 1;
-      if (leftSpecialDue != null && rightSpecialDue == null) return -1;
-      if (leftSpecialDue != null && rightSpecialDue != null) {
-        const expiry = leftSpecialDue.expiresAt.localeCompare(rightSpecialDue.expiresAt);
-        if (expiry !== 0) return expiry;
-      }
+      const leftBand = planningBoardRankBand(left, true), rightBand = planningBoardRankBand(right, true);
+      if (leftBand !== rightBand) return leftBand == null ? 1 : rightBand == null ? -1 : leftBand.localeCompare(rightBand);
       const rank = compareNullableRank(left.alternateRank, right.alternateRank);
       if (rank !== 0) return rank;
     }
@@ -407,6 +402,7 @@ function buildItems(
       effectiveDueDate,
       alternateRank: override?.alternateRank ?? null,
       orderPinned: override?.orderPinned ?? false,
+      entered: override?.entered ?? false,
       specialDueKind: override?.specialDueKind ?? null,
       specialDueExpiresAt: override?.specialDueExpiresAt?.toISOString() ?? null,
       originalRank
@@ -431,6 +427,7 @@ function buildItems(
       originalRank,
       alternateRank: override?.alternateRank ?? null,
       orderPinned: override?.orderPinned ?? false,
+      entered: override?.entered ?? false,
       specialDue: specialDueForOverride(override),
       plannedQuantity: displayFields.plannedQuantity ?? null,
       ...resolvedMinutes,
@@ -497,7 +494,8 @@ function expandSessakuPieces(params: GrindingPlanningBoardProjectionInput, paren
         completionSource: external ? 'import' : piece.isCompleted ? 'manual' : null,
         effectiveResourceCd: normalizeGrindingPlanningBoardResourceCd(override?.overrideResourceCd ?? parent.originalResourceCd),
         effectiveDueDate, alternateRank: override?.alternateRank ?? null,
-        orderPinned: override?.orderPinned ?? false, specialDue: specialDueForOverride(override),
+        orderPinned: override?.orderPinned ?? false,
+        entered: own?.entered ?? false, specialDue: specialDueForOverride(override),
         version: own?.version ?? 0, ...resolvedMinutes, ...unitFields,
         itemRevision: params.placementOnly ? '' : createItemRevision({ parentRevision: parent.itemRevision, pieceId: piece.id, position: piece.position,
           pieceSetVersion: set.version, quantity: piece.quantity, manualIsCompleted: piece.isCompleted,
@@ -534,7 +532,7 @@ function expandSessakuPieces(params: GrindingPlanningBoardProjectionInput, paren
           isCompleted: isCompleted || (rangeOps.length > 0 && rangeOps.every((op) => completedOpNos.includes(op.opNo))),
           effectiveResourceCd: normalizeGrindingPlanningBoardResourceCd(rangeOverride?.overrideResourceCd ?? parent.originalResourceCd),
           effectiveDueDate: rangeEffectiveDueDate,
-          alternateRank: rangeOverride?.alternateRank ?? null, orderPinned: rangeOverride?.orderPinned ?? false,
+          alternateRank: rangeOverride?.alternateRank ?? null, orderPinned: rangeOverride?.orderPinned ?? false, entered: rangeOwn?.entered ?? false,
           specialDue: specialDueForOverride(rangeOverride), version: rangeOwn?.version ?? 0,
           itemRevision: params.placementOnly ? '' : createItemRevision({ baseRevision: base.itemRevision, opRange, splits,
             rangeOwn, inherited, rangeOps, completedOpNos, effectiveDueDate: rangeEffectiveDueDate })

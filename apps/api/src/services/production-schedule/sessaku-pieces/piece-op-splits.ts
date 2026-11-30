@@ -47,17 +47,18 @@ export async function writePieceOpSplit(tx: Prisma.TransactionClient, c: PieceOp
     }
     const oldIds = sessakuPieceItemIds(piece);
     const removed = [params.itemId];
-    const before = await beforeProjections(tx, c.sites, c.key, removed, c.later, params.audit, params.dueSource);
+    const index = merge ? splits.findIndex((split) => split.fromOpNo === boundary) : -1;
+    if (merge && index < 0) conflict();
+    const mergeInto = oldIds[index];
+    const before = await beforeProjections(tx, c.sites, c.key, mergeInto ? [...removed, mergeInto] : removed, c.later, params.audit, params.dueSource);
     if (merge) {
-      const index = splits.findIndex((split) => split.fromOpNo === boundary);
-      if (index < 0) conflict();
       if (index === 0 && splits[1]) await tx.productionScheduleSessakuPieceOpSplit.update({
         where: { pieceId_fromOpNo: { pieceId, fromOpNo: splits[1].fromOpNo } },
         data: { leadingSourceResourceCd: splits[0].leadingSourceResourceCd ?? splits[0].sourceResourceCd }
       });
       await tx.productionScheduleSessakuPieceOpSplit.delete({ where: { pieceId_fromOpNo: { pieceId, fromOpNo: boundary } } });
       // Removal alone leaves the previous interval's own placement untouched.
-      for (const site of c.sites) await replaceSiteItems(tx, c.key, before.get(site)!, site, removed, [], params.audit);
+      for (const site of c.sites) await replaceSiteItems(tx, c.key, before.get(site)!, site, removed, [], params.audit, mergeInto);
       await deletePieceBoardRecords(tx, {
         csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, itemKey: params.itemId
       });
@@ -84,7 +85,7 @@ export async function writePieceOpSplit(tx: Prisma.TransactionClient, c: PieceOp
           state.overrides.set(addedId, { id: randomUUID(), csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
             siteKey: site, itemKey: addedId, overrideResourceCd: original.effectiveResourceCd,
             overrideDueDate: inherited?.overrideDueDate ?? null, overrideDueDateSetAt: inherited?.overrideDueDateSetAt ?? null, dueDateCleared: inherited?.dueDateCleared ?? null,
-            orderPinned: inherited?.orderPinned ?? false, specialDueKind: inherited?.specialDueKind ?? null,
+            orderPinned: inherited?.orderPinned ?? false, entered: original.entered ?? false, specialDueKind: inherited?.specialDueKind ?? null,
             specialDueExpiresAt: inherited?.specialDueExpiresAt ?? null,
             alternateRank: original.alternateRank == null ? null : original.alternateRank + 1,
             version: 1, createdAt: now, updatedAt: now });

@@ -1,13 +1,15 @@
+import { isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useKioskGrindingPlanningBoardResourceMinutes, useUpdateKioskGrindingPlanningBoardResourceMinutesSource, useKioskGrindingPlanningBoardResourceCapacity, useUpdateKioskGrindingPlanningBoardResourceCapacity } from '../../../../api/hooks';
 import { useFrozenValue, usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { useOfflineResourceMinutes, useOfflineResourceCapacity } from '../offline/planningBoardOfflineQueries';
-import { planningBoardResourceMatches } from '../planningBoardTwoMachine';
+import { PLANNING_BOARD_TWO_MACHINE, planningBoardPair, planningBoardResourceMatches } from '../planningBoardTwoMachine';
 import { resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 import { usePlanningBoardQueryData } from '../usePlanningBoardQueryData';
 
 import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
+import { usePersistedPlanningBoardEnteredView } from './usePersistedPlanningBoardEnteredView';
 import { usePersistedPlanningBoardGanttMode } from './usePersistedPlanningBoardGanttMode';
 import { usePlanningBoardGanttScale } from './usePersistedPlanningBoardGanttScale';
 import { usePersistedPlanningBoardSingleResource } from './usePersistedPlanningBoardSingleResource';
@@ -23,6 +25,7 @@ const EMPTY_ITEMS: GanttLayoutOptions['items'] = [];
 export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' | 'dailyHoursByResource' | 'runsThroughBreaks'> & {
   enabled: boolean;
   machineSelectionLocked?: boolean;
+  enteredOrderSupported?: boolean;
   preferenceScope: string;
 }) {
   const { gate, enabled: offlineEnabled, refreshRead } = usePlanningBoardOffline();
@@ -82,12 +85,20 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
   }, [enabled, singleResourceCd, changeSingleResource, valueSheetResource, paneResources, machineSelectionLocked]);
+  const enteredPreference = usePersistedPlanningBoardEnteredView();
+  const pair = useMemo(() => planningBoardPair(singleResourceCd, resourceOrder), [singleResourceCd, resourceOrder]);
+  const enteredPair = pair !== null && [...pair].sort().join('+') === PLANNING_BOARD_TWO_MACHINE;
+  const enteredView = category === 'cutting' && enteredPair && options.enteredOrderSupported ? enteredPreference : undefined;
+  const only = enteredView?.only;
+  const layoutItems = useMemo(() => only ? items.filter(item => !item.isCompleted && isEnteredPlanningBoardBar(item) &&
+    pair!.includes(resolveGrindingPlanningBoardResource(item, allocation) ?? '')) : items, [only, items, pair, allocation]);
+  const layoutTests = useMemo(() => only ? options.testBars?.filter(test => pair!.includes(test.resourceCd)) : options.testBars, [only, options.testBars, pair]);
   const effectiveMode = singleResourceCd ? 'forward' : mode;
   const effectiveView = singleResourceCd ? 'resource' : view;
   const layout = useMemo(() => buildPlanningBoardGanttLayout({
-    testBars: enabled ? options.testBars : undefined,
-    items: enabled ? items : EMPTY_ITEMS, allocation, view: effectiveView, seibanOrder, resources: resourceOrder, resourceMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, mode: effectiveMode, now, category, resourceCategories, laneOrder, arrivalFilterEnabled
-  }), [options.testBars, enabled, items, allocation, effectiveView, seibanOrder, resourceOrder, resourceMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, laneOrder, arrivalFilterEnabled]);
+    testBars: enabled ? layoutTests : undefined,
+    items: enabled ? layoutItems : EMPTY_ITEMS, allocation, view: effectiveView, seibanOrder, resources: resourceOrder, resourceMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, mode: effectiveMode, now, category, resourceCategories, laneOrder, arrivalFilterEnabled: only ? false : arrivalFilterEnabled
+  }), [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, resourceMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, laneOrder, arrivalFilterEnabled, only]);
   const viewRef = useRef<PlanningBoardGanttHandle>(null);
   const scrollToNextOverlap = useCallback(() => viewRef.current?.scrollToNextOverlap(), []);
   const scrollToNextLate = useCallback(() => viewRef.current?.scrollToNextLate(), []);
@@ -115,7 +126,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
     else void gate.run(() => mutateAsync({ resourceCd, unitSplitEnabled })).finally(() =>
       Promise.all(['board', 'load', 'resource-capacity'].map(refreshRead))).catch(() => undefined);
   }, [mutate, mutateAsync]);
-  return { openTestBarDialog: () => viewRef.current?.openTestBarDialog?.(), testBarControls: undefined as PlanningBoardTestBarControls | undefined,
+  return { enteredView, openTestBarDialog: () => viewRef.current?.openTestBarDialog?.(), testBarControls: undefined as PlanningBoardTestBarControls | undefined,
     mode: effectiveMode, changeMode: (next: 'forward' | 'backward') => { if (next === 'backward') changeSingleResource(null); changeMode(next); },
     resourceMinutesItems: items, resourceMinutes: minutes.data, minutesPending: writeStatus.minutesPending, minutesError: writeStatus.minutesError,
     changeMinutesSource: (sources: Parameters<typeof sourceMutation.mutate>[0][]) => {

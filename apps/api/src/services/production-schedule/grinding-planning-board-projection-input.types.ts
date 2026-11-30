@@ -47,6 +47,7 @@ export type GrindingPlanningBoardProjectionOverride = {
   overrideDueDateSetAt?: Date | null;
   dueDateCleared?: boolean | null;
   orderPinned?: boolean;
+  entered?: boolean;
   alternateRank: number | null;
   specialDueKind?: string | null;
   specialDueExpiresAt?: Date | null;

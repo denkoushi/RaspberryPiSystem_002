@@ -71,7 +71,7 @@ export function usePlanningBoardDragPreview() {
       // Pointer coordinates belong to the ghost; rows only need a changed insertion target.
       const sameDrop = previous?.drop?.resource === next.drop?.resource && previous?.drop?.rowKey === next.drop?.rowKey
         && previous?.drop?.bar?.item.itemId === next.drop?.bar?.item.itemId
-        && previous?.drop?.placement === next.drop?.placement && previous?.drop?.left === next.drop?.left;
+        && previous?.drop?.replace === next.drop?.replace && previous?.drop?.placement === next.drop?.placement && previous?.drop?.left === next.drop?.left;
       const sameDrag = previous?.bar === next.bar && previous.source === next.source && previous.rowKey === next.rowKey;
       if (sameDrag && sameDrop) return;
       // Subscribed rows and lanes pick up the new drop target; React state changes only when the dragged bar itself does.

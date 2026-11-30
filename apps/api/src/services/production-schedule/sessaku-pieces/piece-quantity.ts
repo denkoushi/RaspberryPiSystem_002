@@ -1,7 +1,7 @@
 import { deletePieceBoardRecords } from './piece-board-records.js';
 import { defaultUnitSplitEnabled } from './unit-split-policy.js';
 import { stateOrder } from '../grinding-planning-board/state.js';
-import { sessakuPieceParentItemId } from './piece-key.js';
+import { sessakuPieceIdFromItemId, sessakuPieceParentItemId } from './piece-key.js';
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import type { SessakuPieceQuantityWarning } from '@raspi-system/shared-types';
@@ -9,7 +9,7 @@ import { sessakuPieceItemIds, acquireSessakuPieceBoardStateLocks, findSessakuPie
 import { reconcileSessakuPieceProgress } from './piece-completion.js';
 
 export type QuantityPiece = { id: string; position: number; quantity: number; isCompleted: boolean };
-export function planSessakuPieceQuantities(pieces: readonly QuantityPiece[], nextTotal: number | null, externalCompleted: boolean, nextPosition: number, protectedIds: ReadonlySet<string> = new Set(), unitSplitEnabled = false, createId: () => string = randomUUID): {
+export function planSessakuPieceQuantities(pieces: readonly QuantityPiece[], nextTotal: number | null, externalCompleted: boolean, nextPosition: number, protectedIds: ReadonlySet<string> = new Set(), unitSplitEnabled = false, createId: () => string = randomUUID, enteredPieceIds?: ReadonlySet<string>): {
   pieces: QuantityPiece[]; quantityWarning: SessakuPieceQuantityWarning | null; nextPosition: number;
 } {
   const sorted = [...pieces].sort((a, b) => a.position - b.position).map((p) => ({ ...p }));
@@ -39,6 +39,8 @@ export function planSessakuPieceQuantities(pieces: readonly QuantityPiece[], nex
       } else sorted.push({ id: createId(), position: nextPosition++, quantity: delta, isCompleted: false });
     }
   } else {
+    // Keep manually queued work when the reduced plan still has room for it.
+    if (enteredPieceIds?.size) unfinished.sort((a, b) => Number(enteredPieceIds.has(a.id)) - Number(enteredPieceIds.has(b.id)));
     for (const piece of unfinished) {
       const reduction = Math.min(piece.quantity, -delta);
       piece.quantity -= reduction;
@@ -211,7 +213,16 @@ export async function reconcileSessakuPieceQuantities(tx: Prisma.TransactionClie
   });
   const unitSplitEnabled = nextTotal != null && nextTotal > set.pieces.reduce((sum, piece) => sum + piece.quantity, 0)
     && set.pieces.every((piece) => piece.quantity === 1) && await readUnitSplitEnabled(tx, set);
-  const plan = planSessakuPieceQuantities(set.pieces, nextTotal, source.external, set.nextPosition, protectedIds, unitSplitEnabled);
+  const shrinking = nextTotal != null && nextTotal < set.pieces.reduce((sum, piece) => sum + piece.quantity, 0);
+  const entered = shrinking ? await tx.productionScheduleGrindingPlanningBoardOverride.findMany({
+    where: { csvDashboardId: set.csvDashboardId, entered: true, itemKey: { in: set.pieces.flatMap(sessakuPieceItemIds) } },
+    select: { itemKey: true }
+  }) : [];
+  const enteredPieceIds = new Set(entered.flatMap(row => {
+    const id = sessakuPieceIdFromItemId(row.itemKey);
+    return id ? [id] : [];
+  }));
+  const plan = planSessakuPieceQuantities(set.pieces, nextTotal, source.external, set.nextPosition, protectedIds, unitSplitEnabled, undefined, enteredPieceIds);
   const removed = set.pieces.filter((piece) => !plan.pieces.some((next) => next.id === piece.id)).map((piece) => piece.id);
   // Never discard completed evidence in a later process to satisfy a reduced cutting plan.
   const laterDetails = await Promise.all(later.map((process) => readQuantitySource(tx, process)));

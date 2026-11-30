@@ -45,6 +45,14 @@ describe('buildPlanningBoardSeibanShelf', () => {
   it('shows the machine name in half-width upper case', () => {
     expect(buildPlanningBoardSeibanShelf([item('a', { machineName: 'ｍｘ－５２０' })], [], ['021'], colors)[0]!.model).toBe('MX-520');
   });
+  it('keeps the part order fixed on the entered view when pieces are entered', () => {
+    const a = item('a', { fhincd: 'P1', productNo: '1' });
+    const b = item('b', { fhincd: 'P2', productNo: '2' });
+    const order = (items: GrindingPlanningBoardItem[]) => buildPlanningBoardSeibanShelf(
+      items, [], ['021', '022'], colors, 'cutting', true
+    )[0]!.parts.map(part => part.units.flat().map(tile => tile.item.itemId).join());
+    expect(order([{ ...b, entered: true }, a])).toEqual(order([a, b]));
+  });
   it('keeps unassigned product numbers separate and handles missing quantities and empty input', () => {
     const unknownColors = new Map([['********', 'bg-slate-400']]);
     const items = ['1', '2'].map(productNo => item(productNo, { fseiban: '********', productNo, plannedQuantity: null, parentPlannedQuantity: null }));

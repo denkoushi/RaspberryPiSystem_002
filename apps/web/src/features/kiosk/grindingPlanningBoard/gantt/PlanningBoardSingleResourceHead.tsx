@@ -6,11 +6,13 @@ import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext'
 
 import { PlanningBoardUnitSplitButton } from './PlanningBoardUnitSplitButton';
 
+import type { PlanningBoardEnteredOrder } from './planningBoardGanttViewTypes';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourceDailyHours } from '@raspi-system/shared-types';
 import type { ReactNode } from 'react';
 
-export function PlanningBoardSingleResourceHead({ sendOutButton, onTestBarAdd, testBarDisabled, testMinutes = 0, machineModeButtonRef, machineSelectionLabel, machineSelectionLocked = false, resourceCd, resourceCds: incomingResourceCds, names, hours, pausesForBreaks, averageSeconds, disabled, pickerOpen, onOpenPicker, onCapacityChange, onBreaksChange, unitSplitEnabledByResource, onUnitSplitChange, unitSplitAvailable = false, items = [], minutes, onSourceChange, sheetOpen = false, onToggleSheet, minutesPending = false, machineMode = 1, twoMachineDisabled = false, onMachineModeChange }: {
+export function PlanningBoardSingleResourceHead({ sendOutButton, enteredOrder, onTestBarAdd, testBarDisabled, testMinutes = 0, machineModeButtonRef, machineSelectionLabel, machineSelectionLocked = false, resourceCd, resourceCds: incomingResourceCds, names, hours, pausesForBreaks, averageSeconds, disabled, pickerOpen, onOpenPicker, onCapacityChange, onBreaksChange, unitSplitEnabledByResource, onUnitSplitChange, unitSplitAvailable = false, items = [], minutes, onSourceChange, sheetOpen = false, onToggleSheet, minutesPending = false, machineMode = 1, twoMachineDisabled = false, onMachineModeChange }: {
   sendOutButton?: ReactNode;
+  enteredOrder?: Pick<PlanningBoardEnteredOrder, 'only' | 'change'>;
   onTestBarAdd?: () => void;
   testMinutes?: number;
   unitSplitEnabledByResource?: Readonly<Record<string, boolean>>;
@@ -63,6 +65,13 @@ export function PlanningBoardSingleResourceHead({ sendOutButton, onTestBarAdd, t
       {([1, 2] as const).map((mode) => <button key={mode} ref={mode === machineMode ? machineModeButtonRef : undefined} type="button" className={clsx('shrink-0 px-3.5 text-[15px] font-extrabold disabled:opacity-40', machineMode === mode ? 'bg-slate-100 text-slate-950' : 'text-slate-400')}
         aria-pressed={machineMode === mode} disabled={machineSelectionLocked || (mode === 2 && twoMachineDisabled)} onClick={() => { if (!machineSelectionLocked) onMachineModeChange?.(mode); }}>{mode}台</button>)}
     </div>
+    {pair && enteredOrder && <div className="flex h-8 shrink-0 overflow-hidden rounded-md border border-slate-700" role="group" aria-label="ガントの表示対象">
+      {[false, true].map(only => <button key={String(only)} type="button" aria-pressed={enteredOrder.only === only}
+        disabled={machineSelectionLocked} onClick={() => enteredOrder.change(only)}
+        className={clsx('w-[76px] text-[15px] font-extrabold disabled:opacity-40', enteredOrder.only === only ? 'bg-slate-100 text-slate-950' : 'text-slate-400')}>
+        {only ? '入れた分' : '全部'}
+      </button>)}
+    </div>}
     <div className="flex gap-1" role="group" aria-label={`${resourceCd}の1日の稼働時間`}>
       {GRINDING_PLANNING_BOARD_RESOURCE_DAILY_HOURS.map((value) => <button key={value} type="button" className={buttonClass(hours === value)}
         aria-disabled={frozen || undefined} aria-pressed={hours === value} disabled={disabled} onClick={() => pair ? onCapacityChange(capacityTargets, value, !pausesForBreaks) : onCapacityChange(resourceCd, value)}>{value}H</button>)}

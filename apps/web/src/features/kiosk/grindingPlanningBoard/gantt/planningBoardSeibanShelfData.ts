@@ -1,4 +1,4 @@
-import { extractInspectionDrawingAsciiDigits } from '@raspi-system/shared-types';
+import { extractInspectionDrawingAsciiDigits, isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
 
 import { normalizeFullMachineName, normalizeMachineName } from '../../productionSchedule/machineName';
 import { compareProcessOrder, resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
@@ -38,12 +38,18 @@ export type SeibanShelfColumn = {
 export function buildPlanningBoardSeibanShelf(
   items: readonly GrindingPlanningBoardItem[], bars: readonly GanttBar[],
   resources: readonly string[], colors: ReadonlyMap<string, string>,
-  category?: 'grinding' | 'cutting' | 'all'
+  category?: 'grinding' | 'cutting' | 'all', enteredOnly = false
 ): SeibanShelfColumn[] {
   const pendingIds = new Set(bars.filter(bar => bar.arrivalPending).map(bar => bar.item.itemId));
   const lateIds = new Set(bars.filter(bar => bar.tone === 'late').map(bar => bar.item.itemId));
   const bySeiban = new Map<string, Map<string, GrindingPlanningBoardItem[]>>();
-  for (const item of new Map(items.map(item => [item.itemId, item])).values()) {
+  const unique = [...new Map(items.map(item => [item.itemId, item])).values()];
+  // Entering a piece changes its rank and resource; the pane must not shuffle under the pointer.
+  if (enteredOnly) {
+    const due = new Map(unique.map(item => [item.itemId, resolveGrindingPlanningBoardDueDate(item, 'alternate') ?? '9999-12-31']));
+    unique.sort((a, b) => due.get(a.itemId)!.localeCompare(due.get(b.itemId)!) || (a.productNo ?? '').localeCompare(b.productNo ?? ''));
+  }
+  for (const item of unique) {
     if (!colors.has(item.fseiban)) continue;
     let parts = bySeiban.get(item.fseiban);
     if (!parts) { parts = new Map(); bySeiban.set(item.fseiban, parts); }
@@ -74,7 +80,7 @@ export function buildPlanningBoardSeibanShelf(
         }
         const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
         const placedOnMachine = resource !== null && resources.includes(resource);
-        const tile = { item, resource, placed: category === 'grinding' ? item.arrived !== false : placedOnMachine,
+        const tile = { item, resource, placed: enteredOnly ? isEnteredPlanningBoardBar(item) : category === 'grinding' ? item.arrived !== false : placedOnMachine,
           late: lateIds.has(item.itemId), arrivalPending: pendingIds.has(item.itemId) };
         placed += Number(tile.placed); total++;
         late ||= tile.late;

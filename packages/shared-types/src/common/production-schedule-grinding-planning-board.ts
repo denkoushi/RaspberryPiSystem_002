@@ -128,6 +128,7 @@ export interface GrindingPlanningBoardItem {
   alternateRank: number | null;
   specialDue?: GrindingPlanningBoardSpecialDue | null;
   orderPinned?: boolean;
+  entered?: boolean;
   plannedQuantity: number | null;
   requiredMinutes: number | null;
   requiredMinutesKnown: boolean;
@@ -171,6 +172,13 @@ export interface GrindingPlanningBoardTestBar {
 }
 export type GrindingPlanningBoardBar = GrindingPlanningBoardItem | GrindingPlanningBoardTestBar;
 
+export const isEnteredPlanningBoardBar = (item: GrindingPlanningBoardBar): boolean =>
+  item.kind === 'test' || item.entered === true;
+
+/** Empty string is the rank band ahead of ISO special-due expiries and the unbanded tail. */
+export const planningBoardRankBand = (item: GrindingPlanningBoardBar, enteredFirst = false): string | null =>
+  enteredFirst && isEnteredPlanningBoardBar(item) ? '' : item.kind === 'test' ? null : item.specialDue?.expiresAt ?? null;
+
 export interface GrindingPlanningBoardLoad {
   resourceCd: string;
   originalItemCount: number;
@@ -206,6 +214,7 @@ export interface GrindingPlanningBoardResponse {
   items: GrindingPlanningBoardItem[];
   testBars?: GrindingPlanningBoardTestBar[];
   nextTestBarSequence?: number;
+  enteredOrderSupported?: true;
   load: GrindingPlanningBoardLoad[];
   unknownRequiredMinutesCount: number;
   loadDeferred?: boolean;

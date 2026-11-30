@@ -28,7 +28,7 @@ export function copyBatchProjections<T extends LaneReplacementState>(states: Map
   }]));
 }
 
-export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: SessakuPieceLogicalKey, before: LaneReplacementState, siteKey: string, removed: string[], replacements: string[], audit?: PieceAuditContext) {
+export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: SessakuPieceLogicalKey, before: LaneReplacementState, siteKey: string, removed: string[], replacements: string[], audit?: PieceAuditContext, mergeInto?: string) {
   const started = performance.now();
   if (audit?.timing) audit.timing.replaceSiteItemsCount += 1;
   const selected = before.pieces.filter((item) => removed.includes(item.itemId));
@@ -49,21 +49,30 @@ export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: Sessa
   if (!first || first.kind === 'test') return;
   const inherited = before.overrides.get(first.itemId) ?? before.overrides.get(sessakuPieceParentItemId(key));
   // Every replacement takes this site's first selected item's placement and override.
-  const replacementItems = replacements.map((id) => ({ ...first, itemId: id }));
+  const entered = selected.some(item => before.overrides.get(item.itemId)?.entered ?? item.entered);
+  const replacementItems = replacements.map(id => ({
+    ...first, itemId: id,
+    ...(entered || first.entered !== undefined ? { entered } : {}),
+    ...(entered ? { kind: sessakuPieceIdFromItemId(id) ? 'piece' as const : 'row' as const } : {})
+  }));
   const next: GrindingPlanningBoardBar[] = [];
   for (const item of sorted) {
     if (item.itemId === first.itemId) next.push(...replacementItems);
-    if (!removed.includes(item.itemId)) next.push(item);
+    if (!removed.includes(item.itemId)) next.push(entered && item.kind !== 'test' && item.itemId === mergeInto ? { ...item, entered } : item);
   }
   const resources = new Set(selected.map((item) => item.effectiveResourceCd));
+  const merged = entered && mergeInto ? next.find(item => item.kind !== 'test' && item.itemId === mergeInto) : undefined;
+  if (merged?.kind !== 'test' && merged) resources.add(merged.effectiveResourceCd);
 
   const updatedAt = new Date();
   for (const resource of resources) {
     before.laneWrites.laneVisits.set(resource, (before.laneWrites.laneVisits.get(resource) ?? 0) + 1);
     const lane = next.filter((item) => (item.kind === 'test' ? item.resourceCd : item.effectiveResourceCd) === resource && !item.isCompleted);
     const ranks = new Map<string | null, number>();
-    for (const item of lane) {
-      const band = resource && resourcesWithTests.has(resource) ? planningBarBand(item) : null;
+    const enteredFirst = lane.some(item => item.kind !== 'test' && item.entered);
+    const completedMerge = merged?.kind !== 'test' && merged?.isCompleted && merged.effectiveResourceCd === resource ? merged : undefined;
+    for (const item of completedMerge ? [...lane, completedMerge] : lane) {
+      const band = (resource && resourcesWithTests.has(resource)) || enteredFirst ? planningBarBand(item, enteredFirst) : null;
       const rank = (ranks.get(band) ?? 0) + 1;
       ranks.set(band, rank);
       if (item.kind === 'test') {
@@ -71,12 +80,13 @@ export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: Sessa
         continue;
       }
       const isReplacement = replacements.includes(item.itemId);
-      const own = isReplacement ? inherited : before.overrides.get(item.itemId);
+      const own = isReplacement ? inherited : before.overrides.get(item.itemId) ?? (item === completedMerge ? before.overrides.get(sessakuPieceParentItemId(key)) : undefined);
       const data = {
         overrideResourceCd: own?.overrideResourceCd ?? null, overrideDueDate: own?.overrideDueDate ?? null, overrideDueDateSetAt: own?.overrideDueDateSetAt ?? null,
         dueDateCleared: own?.dueDateCleared ?? null, orderPinned: own?.orderPinned ?? false,
+        entered: isReplacement || item.itemId === mergeInto ? item.entered ?? false : own?.entered ?? false,
         specialDueKind: own?.specialDueKind ?? null, specialDueExpiresAt: own?.specialDueExpiresAt ?? null,
-        alternateRank: rank
+        alternateRank: item === completedMerge ? own?.alternateRank ?? item.alternateRank : rank
       };
       const existing = before.overrides.get(item.itemId);
       const id = existing?.id ?? randomUUID();
@@ -104,7 +114,7 @@ const samePlacement = (a: Override, b: Override) =>
   a.alternateRank === b.alternateRank && a.overrideResourceCd === b.overrideResourceCd
   && a.overrideDueDateSetAt?.getTime() === b.overrideDueDateSetAt?.getTime()
   && a.overrideDueDate?.getTime() === b.overrideDueDate?.getTime() && a.dueDateCleared === b.dueDateCleared
-  && a.orderPinned === b.orderPinned && a.specialDueKind === b.specialDueKind
+  && Boolean(a.entered) === Boolean(b.entered) && a.orderPinned === b.orderPinned && a.specialDueKind === b.specialDueKind
   && a.specialDueExpiresAt?.getTime() === b.specialDueExpiresAt?.getTime();
 
 /** Flush after every process has replaced its items, under the existing board locks. */
@@ -146,20 +156,20 @@ export async function flushSiteItems(tx: Prisma.TransactionClient, states: Map<s
     await tx.$executeRaw(Prisma.sql`
       INSERT INTO "ProductionScheduleGrindingPlanningBoardOverride"
         ("id", "csvDashboardId", "siteKey", "itemKey", "overrideResourceCd", "overrideDueDate", "overrideDueDateSetAt", "dueDateCleared",
-         "orderPinned", "specialDueKind", "specialDueExpiresAt", "alternateRank", "updatedAt")
+         "orderPinned", "entered", "specialDueKind", "specialDueExpiresAt", "alternateRank", "updatedAt")
       SELECT k.id, ${PRODUCTION_SCHEDULE_DASHBOARD_ID}, k.site, k.item, k.resource, k.due::date, k.dueSetAt::timestamp, k.cleared,
-        k.pinned, k.kind, k.expires::timestamp, k.rank, ${updatedAt}::timestamp
+        k.pinned, k.entered, k.kind, k.expires::timestamp, k.rank, ${updatedAt}::timestamp
       FROM unnest(${changed.map((r) => r.id)}::text[], ${changed.map((r) => r.siteKey)}::text[],
         ${changed.map((r) => r.itemKey)}::text[], ${changed.map((r) => r.overrideResourceCd)}::text[],
         ${changed.map((r) => r.overrideDueDate?.toISOString() ?? null)}::text[], ${changed.map((r) => r.overrideDueDateSetAt?.toISOString() ?? null)}::text[], ${changed.map((r) => r.dueDateCleared)}::boolean[],
-        ${changed.map((r) => r.orderPinned)}::boolean[], ${changed.map((r) => r.specialDueKind)}::text[],
+        ${changed.map((r) => r.orderPinned)}::boolean[], ${changed.map((r) => r.entered)}::boolean[], ${changed.map((r) => r.specialDueKind)}::text[],
         ${changed.map((r) => r.specialDueExpiresAt?.toISOString() ?? null)}::text[], ${changed.map((r) => r.alternateRank)}::integer[])
-        AS k(id, site, item, resource, due, dueSetAt, cleared, pinned, kind, expires, rank)
+        AS k(id, site, item, resource, due, dueSetAt, cleared, pinned, entered, kind, expires, rank)
       WHERE true
       ON CONFLICT ("csvDashboardId", "siteKey", "itemKey") DO UPDATE SET
         "overrideResourceCd" = EXCLUDED."overrideResourceCd", "overrideDueDate" = EXCLUDED."overrideDueDate",
         "overrideDueDateSetAt" = EXCLUDED."overrideDueDateSetAt",
-        "dueDateCleared" = EXCLUDED."dueDateCleared", "orderPinned" = EXCLUDED."orderPinned",
+        "dueDateCleared" = EXCLUDED."dueDateCleared", "orderPinned" = EXCLUDED."orderPinned", "entered" = EXCLUDED."entered",
         "specialDueKind" = EXCLUDED."specialDueKind", "specialDueExpiresAt" = EXCLUDED."specialDueExpiresAt",
         "alternateRank" = EXCLUDED."alternateRank", "updatedAt" = EXCLUDED."updatedAt",
         "version" = "ProductionScheduleGrindingPlanningBoardOverride"."version" + 1

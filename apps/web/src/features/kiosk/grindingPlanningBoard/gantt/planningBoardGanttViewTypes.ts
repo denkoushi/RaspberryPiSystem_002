@@ -1,6 +1,7 @@
 import type { PlanningBoardAllocation } from '../types';
 import type { PlanningBoardTestBarControls } from '../usePlanningBoardTestBars';
-import type { ForwardMove, ForwardReorder } from './PlanningBoardForwardGanttRow';
+import type { EnteredOrderAction } from './planningBoardEnteredOrder';
+import type { ForwardMove, ForwardReorder , ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttRowProps } from './PlanningBoardGanttRow';
 import type { GrindingPlanningBoardBar , GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourceMinutesSourceRequest, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours } from '@raspi-system/shared-types';
@@ -25,8 +26,21 @@ export type PlanningBoardGanttMinutes = {
   onMinutesSourceChange?: (payload: GrindingPlanningBoardResourceMinutesSourceRequest[]) => void;
 };
 
+export type PlanningBoardEnteredOrder = {
+  only: boolean;
+  change: (only: boolean) => void;
+  commit: (action: EnteredOrderAction, reveal?: (ids: string[]) => void) => boolean;
+};
+
+export type EnteredGanttDrag = {
+  only: boolean;
+  idsFor: (itemId: string) => ReadonlySet<string> | undefined;
+  finish: (itemId: string, ids: ReadonlySet<string> | undefined, drop: ForwardDragPreview['drop'], x: number, y: number) => boolean;
+};
+
 export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completionPendingItemIds' | 'pieceDisabled' | 'disabled' | 'dragDisabled' | 'onDueDrop' | 'selectedItemIds' | 'resourceView'> & {
   capacity: PlanningBoardGanttCapacity;
+  enteredOrder?: PlanningBoardEnteredOrder;
   resourceMove?: PlanningBoardGanttResourceMove;
   testBarControls?: PlanningBoardTestBarControls;
   testBarCreationEnabled?: boolean;

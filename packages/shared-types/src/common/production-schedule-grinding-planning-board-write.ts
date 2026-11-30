@@ -56,6 +56,7 @@ export interface GrindingPlanningBoardTestBarMutationResponse {
 
 export interface GrindingPlanningBoardOverridesResponse {
   sourceRevision: string;
+  testBars?: GrindingPlanningBoardTestBar[];
   items: GrindingPlanningBoardItem[];
 }
 
@@ -65,10 +66,13 @@ export interface GrindingPlanningBoardOverrideItemRequest {
   overrideVersion?: number;
   resourceCd?: string | null;
   due?: GrindingPlanningBoardDueRequest;
+  entered?: boolean;
+  alternateRank?: number | null;
   specialDue?: GrindingPlanningBoardSpecialDueKind | null;
 }
 
 export interface GrindingPlanningBoardOverridesRequest {
+  entryOrder?: true;
   dueSource?: 'excel' | 'scaw';
   sourceRevision: string;
   items: GrindingPlanningBoardOverrideItemRequest[];

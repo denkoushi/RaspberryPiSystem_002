@@ -24,6 +24,12 @@ describe('sessaku piece quantity reconciliation', () => {
     expect(planSessakuPieceQuantities(pieces(false), 1, false, 3).pieces).toEqual([{ id: 'a', position: 1, quantity: 1, isCompleted: false }]);
     expect(planSessakuPieceQuantities(pieces(false), 0, false, 3).pieces).toEqual([]);
   });
+  it('uses an unentered piece before removing a queued piece when a CSV plan shrinks', () => {
+    const original = pieces(false);
+    const shrunk = planSessakuPieceQuantities(original, 3, false, 3, undefined, false, undefined, new Set(['b']));
+    expect(shrunk.pieces).toEqual([original[1]]);
+    expect(shrunk.quantityWarning).toBeNull();
+  });
   it('adds a fresh unfinished tail after all pieces were completed', () => {
     const source = pieces().map((p) => ({ ...p, isCompleted: true }));
     const result = planSessakuPieceQuantities(source, 7, false, 3);

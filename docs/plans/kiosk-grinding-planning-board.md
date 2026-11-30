@@ -238,3 +238,16 @@ unfinished item retain the seiban. Removal and check pruning use the same order
 persistence helper and version increment, with one fresh transaction retry on a
 serialization conflict. Reads never remove registrations. Manual completion changes
 are collected at the next successful production-schedule CSV ingest.
+
+## 2台のガントの「全部」「入れた分」(2026-11-30)
+
+目的: 切削の 021・022 を上下に並べたガントで、現場のホワイトボードのカードと同じように、人が決めた片だけを並べ替え・差し替えできるようにする。
+
+- 切り替え: 切削の「2台」にだけ「全部」「入れた分」を出す。端末ごとに記憶し、既定は「全部」。「全部」の時間の置き方と操作は変えない。
+- 保存: `ProductionScheduleGrindingPlanningBoardOverride.entered`(migration `20261130100000_add_planning_board_entered`、既定 false)。全端末で共有し、順番は1つで、入れた片を先頭にそろえる(`planningBoardRankBand`)。テスト加工は常に入れた扱い。
+- API: 応答の `enteredOrderSupported` は切削だけ true。`PUT …/overrides` は `entryOrder: true` のときだけ item の `entered`・`alternateRank`・`resourceCd` を受ける。1操作1要求・同一トランザクションで、盤の revision を必ず確かめて version を1つ進める。
+- 「入れた分」の配置は入れた片とテスト加工だけで決め、入っていない前の工順は待たない。
+- 操作: ドラッグで間に入れる、真ん中(30〜70%)で差し替え、製番のペインへ動かして外す、クリックで選び「021」「022」でまとめて最後に入れる、「もう1回」。どれも「↶ 戻す」1回で戻る。
+- 入れた片は納期を変えても順位を残し、資源CDを変えると移った先の入れた分の最後に付く。拠点統合では入れた片だけ順位を残す。
+- 個数1・51以上・不明で自動分割されない行も、行のまま入れられる。
+- 見送った案: 部品ごとの色・枠・記号、探させる方式、テスト加工のカードをペインへ足す案。

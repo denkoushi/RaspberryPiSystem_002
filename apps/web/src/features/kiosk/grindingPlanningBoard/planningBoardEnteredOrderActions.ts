@@ -1,0 +1,100 @@
+import { planningBoardLaneOrder } from './gantt/planningBoardAutoOrder';
+import { planEnteredOrder } from './gantt/planningBoardEnteredOrder';
+import { applyOptimisticOverride } from './planningBoardPageModel';
+import { resolveGrindingPlanningBoardResource } from './sortGrindingPlanningBoardItems';
+
+import type { EnteredOrderAction, EnteredOrderPatch } from './gantt/planningBoardEnteredOrder';
+import type { PlanningBoardTestBarControls } from './usePlanningBoardTestBars';
+import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
+import type {
+  GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardOverridesRequest,
+  GrindingPlanningBoardOverridesResponse
+} from '@raspi-system/shared-types';
+
+export function planningBoardEnteredOrderActions({ only, disabled, tests, currentItems, enqueue, save, seibanOrder,
+  canMoveResource, hasPendingSeiban, remember, notify }: {
+  only: boolean;
+  disabled: boolean;
+  tests: PlanningBoardTestBarControls;
+  currentItems: () => GrindingPlanningBoardItem[];
+  enqueue: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
+  save: (request: GrindingPlanningBoardOverridesRequest) => Promise<GrindingPlanningBoardOverridesResponse>;
+  seibanOrder: readonly string[];
+  canMoveResource: (item: GrindingPlanningBoardItem, resource: string) => boolean;
+  hasPendingSeiban: ReturnType<typeof usePlanningBoardWriteQueue>['hasPendingSeiban'];
+  remember: (previous: EnteredOrderPatch[]) => void;
+  notify: (text: string, kind: 'error') => void;
+}) {
+  const enqueuePatches = (patches: readonly EnteredOrderPatch[], onSaved: (previous: EnteredOrderPatch[]) => void, label: string) => {
+    if (!patches.length || disabled) return false;
+    const byId = new Map([...currentItems(), ...tests.bars].map(item => [item.itemId, item]));
+    const byPatch = new Map(patches.map(patch => [patch.itemId, patch]));
+    const members = patches.flatMap(patch => byId.has(patch.itemId) ? [byId.get(patch.itemId)!] : []);
+    const invalid = members.some(item => {
+      if (item.isCompleted) return true;
+      if (item.kind === 'test') return Boolean(item.deletedAt || item.itemId.startsWith('test:pending:'));
+      const resource = byPatch.get(item.itemId)?.resourceCd;
+      return item.standardHoursMissing || hasPendingSeiban(item.fseiban, true) ||
+        (resource !== undefined && !canMoveResource(item, resource ?? item.originalResourceCd ?? ''));
+    });
+    if (patches.length > 2000 || members.length !== patches.length || invalid) {
+      notify('対象の片を更新できません。表示を確認してください。', 'error');
+      return false;
+    }
+    const previous = members.map((item): EnteredOrderPatch => {
+      const patch = byPatch.get(item.itemId)!;
+      return { itemId: item.itemId, alternateRank: item.alternateRank,
+        ...(item.kind !== 'test' && patch.entered !== undefined ? { entered: item.entered ?? false } : {}),
+        ...(item.kind !== 'test' && patch.resourceCd !== undefined ? { resourceCd: item.effectiveResourceCd } : {}) };
+    });
+    const testRanks = new Map(members.flatMap(item => {
+      const rank = byPatch.get(item.itemId)?.alternateRank;
+      return item.kind === 'test' && rank != null ? [[item.itemId, rank] as const] : [];
+    }));
+    let clearPreview: (() => void) | undefined;
+    const queued = enqueue({
+      label, itemIds: [...byPatch.keys()], seibans: [...new Set(members.flatMap(item => item.kind === 'test' ? [] : [item.fseiban]))],
+      order: true, affectsLoad: patches.some(patch => patch.resourceCd !== undefined),
+      apply: display => ({ ...display, items: display.items.map(item => {
+        const patch = byPatch.get(item.itemId);
+        return patch ? applyOptimisticOverride(item, { ...patch, itemRevision: item.itemRevision }) : item;
+      }) }),
+      save: ({ item, sourceRevision }) => save({
+        entryOrder: true, sourceRevision, items: members.map(original => {
+          const current = original.kind === 'test' ? original : item(original);
+          return { ...byPatch.get(current.itemId)!, itemRevision: current.itemRevision, overrideVersion: current.version } satisfies GrindingPlanningBoardOverrideItemRequest;
+        })
+      }),
+      onSaved: result => { clearPreview?.(); tests.accept(result); onSaved(previous); },
+      onFailed: () => clearPreview?.(), onDiscarded: () => clearPreview?.()
+    });
+    if (queued && testRanks.size) clearPreview = tests.previewRanks?.(testRanks);
+    return queued;
+  };
+  return {
+    commit: (action: EnteredOrderAction, reveal?: (ids: string[]) => void) => {
+      if (disabled && only) return true;
+      const items = currentItems().filter(item => !item.standardHoursMissing && !item.isCompleted);
+      const testBars = tests.bars.filter(bar => !bar.isCompleted && !bar.deletedAt);
+      const order = planningBoardLaneOrder({ items, testBars, seibanOrder, allocation: 'alternate' });
+      const patches = planEnteredOrder([...items, ...testBars], order, action, only);
+      if (patches === null) return false;
+      enqueuePatches(patches, previous => {
+        remember(previous);
+        if (!reveal) return;
+        if (action.kind === 'drop' && action.drop.targetId === null) reveal(action.ids.slice(-1));
+        if (action.kind === 'again') {
+          const byId = new Map(items.map(item => [item.itemId, item]));
+          const tails = new Map<string | null, string>();
+          for (const patch of patches) {
+            const item = byId.get(patch.itemId);
+            if (patch.entered && item) tails.set(patch.resourceCd ?? resolveGrindingPlanningBoardResource(item, 'alternate'), patch.itemId);
+          }
+          reveal([...tails.values()]);
+        }
+      }, '入れた分');
+      return true;
+    },
+    undo: (patches: readonly EnteredOrderPatch[], onSaved: () => void) => enqueuePatches(patches, onSaved, '順番を戻す')
+  };
+}
