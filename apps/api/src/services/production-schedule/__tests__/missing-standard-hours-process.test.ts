@@ -6,6 +6,7 @@ import { runFkojunstMailReplacementTransaction, runFkojunstMailClearTransaction,
 import type { FkojunstMailNormalizedRow } from '../fkojunst-mail-row.types.js';
 import { projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
 import { addMissingStandardHoursLoad, buildGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
+import { PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
 
 const mail = (extra: Partial<FkojunstMailNormalizedRow> = {}): FkojunstMailNormalizedRow => ({
   sourceRowId: 'mail', fsezono: '0004091808', fkojun: '710', fkoteicd: '587', statusCode: 'R',
@@ -105,11 +106,23 @@ describe('missing standard hours selection', () => {
     const query = client.$queryRaw.mock.calls[0][0] as Prisma.Sql;
     expect(query.sql).toContain('m."csvDashboardId" = ?');
     expect(query.sql).toContain('"CsvDashboardRow"."id" = m."csvDashboardRowId"');
-    expect(query.sql).not.toMatch(/Override|Progress|Piece|OrderAssignment/);
+    expect(query.sql).not.toMatch(/Override|Progress|Piece|OrderAssignment|OrderSupplement/);
     expect(query.sql).toContain('"ProductionScheduleRowNote"');
     expect(query.sql).toContain('ORDER BY "note"."updatedAt" DESC');
     expect(query.sql).toContain('"ProductionScheduleDScheduleMinutes"');
     expect(query.sql).toContain('AS "manualUpdatedAt"');
+    expect(query.values).toContain(PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID);
+  });
+
+  it.each([
+    ['its own quantity row', 'q1', { ProductNo: '0004092464', FKOJUN: '710', FSIGENCD: '587', plannedQuantity: '5', plannedEndDate: '2026-12-04T00:00:00' }, 5, new Date('2026-12-04')],
+    ['no quantity row yet', null, null, null, null],
+    ['a blank quantity', 'q1', { ProductNo: '0004092464', FKOJUN: '710', FSIGENCD: '587', plannedQuantity: '', plannedEndDate: '' }, null, null],
+  ])('takes quantity and end date from %s', async (_name, supplementRowId, supplementRowData, plannedQuantity, plannedEndDate) => {
+    const { plannedQuantity: _q, plannedEndDate: _e, ...base } = boardRow();
+    const client = { $queryRaw: vi.fn().mockResolvedValue([{ ...base, supplementRowId, supplementRowData }]) };
+    expect(await readMissingStandardHoursBoardRows(client as unknown as Pick<Prisma.TransactionClient, '$queryRaw'>))
+      .toEqual([{ ...base, plannedQuantity, plannedEndDate }]);
   });
 });
 
