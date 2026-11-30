@@ -79,16 +79,7 @@
 - `apps/api/src/app.ts` に `trustProxy` が無い件: Caddy の1段だけを信頼し、API 宛ての全 Caddy で X-Forwarded-For を上書き（PR #2543）。
 - `GET /backup/config` が秘密値を平文で返す件: 伏字で返し、PUT では伏字・未指定の値を既存値で補う。省略された設定欄は前の設定をまるごと残し、`${VAR}` 参照は保存時に保つ（`fix/backup-config-redact` の PR）。
 
-判断待ち（業務への影響をユーザーに確認中）:
-
-| 場所 | 影響 | 直し方の案 |
-| --- | --- | --- |
-| `routes/kiosk/production-schedule/due-management-global-rank.ts` | 代理権限のない端末でも任意の `targetLocation` の全体ランクを読み書きできる | 他ルートと同じく `canProxyTargetLocation` でない場合は actorLocation 以外を 403（意図確認が必要） |
-| `routes/assembly/procedure-documents.ts` ほか | 手順書の割当解除・下書き削除・改名などがキオスク端末キーだけで実行でき、PIN は UI でのみ確認 | どの操作を PIN 必須にするか決め、サーバー側で `requireAccessPassword` か短期トークンを要求 |
-| 監査メタデータの `actorClientKey`（global rank、order split、学習イベント） | 端末キーが DB の監査 JSON に平文で残る | 今後は端末IDかハッシュを保存。既存行の整理は移行が必要 |
-| `power-control.yml` の `clientKey` 照合 | キュー本文に端末キーが残る | playbook を `clientDeviceId` で対象解決するよう変更後、本文から削除 |
-
-検証で意見が割れたもの（参考、未修正）: MFA バックアップコードの非原子的消費（`services/auth/auth.service.ts`）、`/kiosk/support` の本文 `clientId` 信頼、WebRTC の `?clientKey=` が Caddy アクセスログに残る件、nfc/barcode agent の CORS `*` と Origin 未検査、`ADMIN_ALLOW_NETS` が `/admin*` の直接読込しか止めない件、署名配信の SSH host key 検証無効、DGX embedding イメージの Pillow 12.3.0。
+未対応の項目はこの公開リポジトリには書かない（KB-416 と同じ方針）。直したものから、ここへ対応済みとして追記する。
 
 ## Admin Session Follow-up (2026-11-08)
 
