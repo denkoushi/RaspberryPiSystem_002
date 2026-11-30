@@ -2,6 +2,7 @@ import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBan
 import { discoverSourceRows } from './write-source.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
 import { hasPlanningTestBars, readPlanningTestBars, reorderPlanningTestBarLane } from './test-bars.js';
+import { resolvePieceOverrideBase } from './piece-override-base.js';
 import { mergeScheduleSourceOrder, readScheduleSourceExcludedFseibans } from './schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, sessakuPieceKeyFromRow, sessakuPieceIdFromItemId, sessakuPieceItemIds, readSessakuPieceSets, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
@@ -125,7 +126,7 @@ async function applyOverridesInTransaction(params: { entryOrder?: true; lockedCu
       throw new ApiError(400, '切削の工程を指定してください', undefined, 'INVALID_ENTERED_ITEM');
     }
     const currentOverride = current.overrides.get(request.itemId);
-    const placement = currentOverride ?? (params.entryOrder && item.parentItemId ? current.overrides.get(item.parentItemId) : undefined);
+    const placement = resolvePieceOverrideBase(current.overrides, request.itemId, item.parentItemId) ?? (params.entryOrder && item.parentItemId ? current.overrides.get(item.parentItemId) : undefined);
     let nextOverrideResource = placement?.overrideResourceCd ?? null;
     let nextOverrideDueSetAt = placement?.overrideDueDateSetAt ?? null, dueChanged = false;
     let nextOverrideDue = placement?.overrideDueDate ?? null;
@@ -443,10 +444,12 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
       for (const [index, item] of bandItems.entries()) {
         if (index + 1 > MAX_ALTERNATE_RANK) throw new ApiError(400, '資源CD内のアイテム数が上限を超えています', undefined, 'RESOURCE_ORDER_LIMIT_EXCEEDED');
         const currentOverride = current.overrides.get(item.itemId);
+        const placement = resolvePieceOverrideBase(current.overrides, item.itemId, item.parentItemId);
         const saved = await writeOverrideIfChanged(client, params.siteKey, item.itemId, currentOverride, {
-          overrideResourceCd: currentOverride?.overrideResourceCd ?? null, overrideDueDate: currentOverride?.overrideDueDate ?? null,
-          dueDateCleared: currentOverride?.dueDateCleared ?? null, alternateRank: index + 1,
-          specialDueKind: currentOverride?.specialDueKind ?? null, specialDueExpiresAt: currentOverride?.specialDueExpiresAt ?? null
+          overrideResourceCd: placement?.overrideResourceCd ?? null, overrideDueDate: placement?.overrideDueDate ?? null,
+          dueDateCleared: placement?.dueDateCleared ?? null, alternateRank: index + 1,
+          specialDueKind: placement?.specialDueKind ?? null, specialDueExpiresAt: placement?.specialDueExpiresAt ?? null,
+          overrideDueDateSetAt: placement?.overrideDueDateSetAt, orderPinned: placement?.orderPinned
         });
         if (saved) overrides.set(item.itemId, saved);
       }
@@ -545,10 +548,12 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
       const overrides = new Map(current.overrides);
       for (const [index, itemId] of rankedItemIds.entries()) {
         const previous = current.overrides.get(itemId);
+        const placement = resolvePieceOverrideBase(current.overrides, itemId, current.byItemId.get(itemId)?.parentItemId);
         const saved = await writeOverrideIfChanged(client, params.siteKey, itemId, previous, {
-          overrideResourceCd: previous?.overrideResourceCd ?? null, overrideDueDate: previous?.overrideDueDate ?? null,
-          dueDateCleared: previous?.dueDateCleared ?? null, alternateRank: index + 1,
-          specialDueKind: previous?.specialDueKind ?? null, specialDueExpiresAt: previous?.specialDueExpiresAt ?? null
+          overrideResourceCd: placement?.overrideResourceCd ?? null, overrideDueDate: placement?.overrideDueDate ?? null,
+          dueDateCleared: placement?.dueDateCleared ?? null, alternateRank: index + 1,
+          specialDueKind: placement?.specialDueKind ?? null, specialDueExpiresAt: placement?.specialDueExpiresAt ?? null,
+          overrideDueDateSetAt: placement?.overrideDueDateSetAt, orderPinned: placement?.orderPinned
         });
         if (saved) overrides.set(itemId, saved);
       }

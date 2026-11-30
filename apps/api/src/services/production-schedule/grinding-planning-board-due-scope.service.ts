@@ -20,6 +20,7 @@ import { readLeaderboardShellSnapshotGenerationToken } from './leaderboard/leade
 import { resolveBoardDueDate } from './d-schedule-minutes/resolve-board-due-date.js';
 import { buildGrindingPlanningBoardRowItemId, isGrindingPlanningBoardDueOverrideActive } from './grinding-planning-board-projection.js';
 import { ensurePlanningBoardState, lockState } from './grinding-planning-board/state.js';
+import { resolvePieceOverrideBase } from './grinding-planning-board/piece-override-base.js';
 import { acquireProductionScheduleParentRowLockInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
 
 type DbClient = Prisma.TransactionClient | typeof prisma;
@@ -307,7 +308,7 @@ export async function getGrindingPlanningBoardDueScope(params: { siteKey: string
 }
 
 // dueSetAt is null when the request clears the due: clearing returns the card to the Excel date.
-type TargetWrite = { itemKey: string; nextDueDate?: Date | null; dueDateCleared?: boolean | null; resetRank: boolean; dueOverrideActive: boolean; dueSetAt: Date | null };
+type TargetWrite = { itemKey: string; parentKey: string; nextDueDate?: Date | null; dueDateCleared?: boolean | null; resetRank: boolean; dueOverrideActive: boolean; dueSetAt: Date | null };
 
 async function readWriteTargets(params: { client: Prisma.TransactionClient; siteKey: string; fseiban: string; scope: GrindingPlanningBoardDueScope; dueDate: Date | null; scopesAfter: readonly ScopeRow[]; originalProcessing: ReadonlyMap<string, Date>; originalSeibanDue: Date | null }): Promise<TargetWrite[]> {
   const rows = await readTargetRows(params.client, params.fseiban);
@@ -362,10 +363,10 @@ async function readWriteTargets(params: { client: Prisma.TransactionClient; site
     const parentKey = buildGrindingPlanningBoardRowItemId(asRowData(row.rowData));
     const keys = [parentKey, ...(pieceSets.get(encodeSessakuPieceKey(sessakuPieceKeyFromRow(row.rowData)))?.pieces ?? []).flatMap(sessakuPieceItemIds)];
     for (const key of keys) {
-    const current = overrideMap.get(key);
+    const placement = resolvePieceOverrideBase(overrideMap, key, parentKey);
     const baseText = resolveBoardDueDate({ source: 'excel', itemOverride: null, manualDueDate: dateText(noteMap.get(row.id)?.dueDate), manualUpdatedAt: noteMap.get(row.id)?.updatedAt ?? null, excelDueDate: dateText(excelDue?.partsCompleteDate), excelChangedAt: excelDue?.excelChangedAt ?? null, scawPlannedEndDate: dateText(supplementMap.get(row.id)?.plannedEndDate) });
     const base = baseText ? dateValue(baseText) : null;
-    const active = activeDueOverride(current, excelDue);
+    const active = activeDueOverride(placement, excelDue);
     const before = active?.dueDateCleared === true
       ? supplementMap.get(row.id)?.plannedEndDate ?? null
       : active?.overrideDueDate ?? base;
@@ -373,7 +374,7 @@ async function readWriteTargets(params: { client: Prisma.TransactionClient; site
       ? supplementMap.get(row.id)?.plannedEndDate ?? null
       : nextParentDate ?? base;
     const changed = before?.getTime() !== after?.getTime();
-    writes.push({ dueSetAt, dueOverrideActive: active !== undefined, itemKey: key, nextDueDate: processingClearFallsBackToCsv ? null : nextParentDate, dueDateCleared: processingClearFallsBackToCsv ? true : params.scope.kind === 'processing' || params.scope.kind === 'seiban' ? false : current?.dueDateCleared ?? null, resetRank: changed });
+    writes.push({ dueSetAt, dueOverrideActive: active !== undefined, itemKey: key, parentKey, nextDueDate: processingClearFallsBackToCsv ? null : nextParentDate, dueDateCleared: processingClearFallsBackToCsv ? true : params.scope.kind === 'processing' || params.scope.kind === 'seiban' ? false : placement?.dueDateCleared ?? null, resetRank: changed });
     }
   }
   if (params.scope.kind === 'processing' && !matchedProcessing) {
@@ -382,16 +383,18 @@ async function readWriteTargets(params: { client: Prisma.TransactionClient; site
   return writes;
 }
 
-async function writeTargetOverride(client: Prisma.TransactionClient, siteKey: string, target: TargetWrite, current: ProductionScheduleGrindingPlanningBoardOverride | undefined): Promise<void> {
+async function writeTargetOverride(client: Prisma.TransactionClient, siteKey: string, target: TargetWrite, overrides: ReadonlyMap<string, ProductionScheduleGrindingPlanningBoardOverride>): Promise<void> {
+  const current = overrides.get(target.itemKey);
+  const placement = resolvePieceOverrideBase(overrides, target.itemKey, target.parentKey);
   const nextDueDate = target.nextDueDate === undefined ? current?.overrideDueDate ?? null : target.nextDueDate;
   const nextDueDateCleared = target.dueDateCleared === undefined ? current?.dueDateCleared ?? null : target.dueDateCleared;
   const overrideDueDateSetAt = target.dueSetAt;
   const changed = (!target.dueOverrideActive && overrideDueDateSetAt != null) || (target.nextDueDate !== undefined && (current == null ? nextDueDate != null : current.overrideDueDate?.getTime() !== nextDueDate?.getTime())) || (current?.dueDateCleared ?? null) !== nextDueDateCleared;
-  const nextRank = target.resetRank && !current?.entered ? null : current?.alternateRank ?? null;
+  const nextRank = target.resetRank && !current?.entered ? null : placement?.alternateRank ?? null;
   if (!changed && nextRank === (current?.alternateRank ?? null)) return;
   await client.productionScheduleGrindingPlanningBoardOverride.upsert({
     where: { csvDashboardId_siteKey_itemKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: target.itemKey } },
-    create: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: target.itemKey, overrideDueDateSetAt, overrideDueDate: nextDueDate, dueDateCleared: nextDueDateCleared, overrideResourceCd: current?.overrideResourceCd ?? null, alternateRank: nextRank, specialDueKind: current?.specialDueKind ?? null, specialDueExpiresAt: current?.specialDueExpiresAt ?? null },
+    create: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: target.itemKey, overrideDueDateSetAt, overrideDueDate: nextDueDate, dueDateCleared: nextDueDateCleared, overrideResourceCd: placement?.overrideResourceCd ?? null, alternateRank: nextRank, specialDueKind: placement?.specialDueKind ?? null, specialDueExpiresAt: placement?.specialDueExpiresAt ?? null, orderPinned: placement?.orderPinned },
     update: { overrideDueDateSetAt, overrideDueDate: nextDueDate, dueDateCleared: nextDueDateCleared, alternateRank: nextRank, specialDueKind: current?.specialDueKind ?? null, specialDueExpiresAt: current?.specialDueExpiresAt ?? null, version: { increment: 1 } }
   });
 }
@@ -437,7 +440,7 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
       if (scope.kind === 'seiban' && dueDate == null) {
         await client.productionScheduleGrindingPlanningBoardDueScope.deleteMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, fseiban, scopeKind: 'processing' } });
       }
-      for (const target of targets) await writeTargetOverride(client, params.siteKey, target, currentMap.get(target.itemKey));
+      for (const target of targets) await writeTargetOverride(client, params.siteKey, target, currentMap);
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30000, maxWait: 15000 });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_DUE_SCOPE');

@@ -13,6 +13,7 @@ import { STRING_TRIM_CHARACTERS, assertItemRevision, isCategoryResource, resourc
 import { lockPlanningSourceRows } from './source-row-lock.js';
 import { readLaneCandidateKeys, readMasterResourceCds, readOverrides, readWinnerProgressRows, readWinnerRowsByFseibans } from './source.js';
 import { assertBoardRevision, boardRevision, ensurePlanningBoardState, lockState, stateOrder } from './state.js';
+import { resolvePieceOverrideBase } from './piece-override-base.js';
 import { projectCurrentItems, resolveCurrentProjectionInTransaction, writeOverrideIfChanged } from './write.js';
 
 export function projectPlanningTestBar(row: ProductionScheduleGrindingPlanningBoardTestBar): GrindingPlanningBoardTestBar {
@@ -166,10 +167,12 @@ async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: 
       if (item.alternateRank !== rank) await tx.productionScheduleGrindingPlanningBoardTestBar.update({ where: { id: item.itemId.slice(5) }, data: { alternateRank: rank, version: { increment: 1 } } });
     } else {
       const previous = current.overrides.get(item.itemId);
+      const placement = resolvePieceOverrideBase(current.overrides, item.itemId, item.parentItemId);
       const saved = await writeOverrideIfChanged(tx, siteKey, item.itemId, previous, {
-        overrideResourceCd: previous?.overrideResourceCd ?? null, overrideDueDate: previous?.overrideDueDate ?? null,
-        dueDateCleared: previous?.dueDateCleared ?? null, alternateRank: rank,
-        specialDueKind: previous?.specialDueKind ?? null, specialDueExpiresAt: previous?.specialDueExpiresAt ?? null
+        overrideResourceCd: placement?.overrideResourceCd ?? null, overrideDueDate: placement?.overrideDueDate ?? null,
+        dueDateCleared: placement?.dueDateCleared ?? null, alternateRank: rank,
+        specialDueKind: placement?.specialDueKind ?? null, specialDueExpiresAt: placement?.specialDueExpiresAt ?? null,
+        overrideDueDateSetAt: placement?.overrideDueDateSetAt, orderPinned: placement?.orderPinned
       });
       if (saved) current.overrides.set(item.itemId, saved);
     }
