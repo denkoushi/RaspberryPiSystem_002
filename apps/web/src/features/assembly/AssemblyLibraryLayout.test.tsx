@@ -136,7 +136,7 @@ describe('assembly dense library', () => {
     expect(within(unusedRow).getByRole('button', { name: '削除' })).toBeEnabled();
     fireEvent.click(within(unusedRow).getByRole('button', { name: '削除' }));
     expect(screen.getByRole('dialog', { name: '手順書を削除' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '削除する' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '削除する' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
     fireEvent.click(within(usedRow).getByRole('button', { name: '公開取消' }));
     expect(screen.getByRole('dialog', { name: '手順書の公開を取り消す' })).toBeInTheDocument();
@@ -164,7 +164,7 @@ describe('assembly dense library', () => {
     expect(onChanged).toHaveBeenCalledWith(`手順書「${document.name}」を下書きに戻しました。`);
   });
 
-  it('confirms deletion with the password, shows errors in the dialog and reloads on success', async () => {
+  it('confirms deletion without a password, shows errors in the dialog and reloads on success', async () => {
     const unusedDocument = { ...document, totalTemplateCount: 0, activeTemplateCount: 0 };
     listDocuments.mockResolvedValue([unusedDocument]);
     deleteDocument.mockRejectedValueOnce({}).mockResolvedValueOnce(undefined);
@@ -176,7 +176,7 @@ describe('assembly dense library', () => {
     expect(within(dialog).getByText('v2')).toBeInTheDocument();
     expect(within(dialog).getByText('この手順書を削除します。元に戻せません。')).toBeInTheDocument();
     expect(deleteDocument).not.toHaveBeenCalled();
-    fireEvent.change(within(dialog).getByLabelText('管理パスワード'), { target: { value: '2520' } });
+    expect(within(dialog).queryByLabelText('管理パスワード')).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: '削除する' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('手順書の削除に失敗しました。');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -184,7 +184,7 @@ describe('assembly dense library', () => {
     const listCalls = listDocuments.mock.calls.length;
     fireEvent.click(within(dialog).getByRole('button', { name: '削除する' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(deleteDocument).toHaveBeenLastCalledWith(document.id, '2520');
+    expect(deleteDocument).toHaveBeenLastCalledWith(document.id, '');
     expect(onChanged).toHaveBeenCalledWith(`手順書を削除しました: ${document.name}`);
     await waitFor(() => expect(listDocuments.mock.calls.length).toBeGreaterThan(listCalls));
   });
