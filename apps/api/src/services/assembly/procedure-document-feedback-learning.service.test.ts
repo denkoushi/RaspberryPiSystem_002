@@ -112,7 +112,7 @@ describe('夜間の感想学習', () => {
     mocks.complete.mockResolvedValueOnce(reply({ additions: [addition] }));
     compare(improveBefore!, improveAfter!);
     compare(holdoutBefore!, holdoutAfter!);
-    await expect(run()).resolves.toEqual({ ratingCount: 4, selected: 2, compared: 2, saved: 1 });
+    await expect(run({ signal: new AbortController().signal })).resolves.toEqual({ ratingCount: 4, selected: 2, compared: 2, saved: 1 });
     const data = mocks.save.mock.calls[0]![0].data;
     expect(data).toMatchObject({
       status, additions: [addition], promptVersion: feedbackPromptVersion([knowledge]),

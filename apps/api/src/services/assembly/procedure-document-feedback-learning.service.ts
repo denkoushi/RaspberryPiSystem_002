@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { env } from '../../config/env.js';
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { prisma } from '../../lib/prisma.js';
 import type { TextChatMessage } from '../inference/ports/text-completion.port.js';
 import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
@@ -118,14 +119,12 @@ export async function runProcedureDocumentFeedbackLearning(options: Options = {}
   try {
     const text = createFeedbackTextCompletionPort();
     const complete = async (messages: TextChatMessage[], maxTokens: number) => {
-      const timeout = AbortSignal.timeout(INFERENCE_TIMEOUT_MS);
-      const callSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-      callSignal.throwIfAborted();
+      signal?.throwIfAborted();
       const response = await text.complete({
         useCase: 'business_hermes', messages, maxTokens, jsonOutput: true, temperature: 0, enableThinking: false,
-        signal: callSignal, timeoutMs: INFERENCE_TIMEOUT_MS,
+        signal, timeoutMs: INFERENCE_TIMEOUT_MS,
       });
-      callSignal.throwIfAborted();
+      signal?.throwIfAborted();
       return response.rawText;
     };
     const improveDocuments = documents.filter(row => row.split === 'improve');
@@ -173,7 +172,7 @@ export async function runProcedureDocumentFeedbackLearning(options: Options = {}
 
   const { improve, holdout } = score;
   await runAssemblyTransaction(async tx => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('procedure-document-feedback-learning', 0))`;
+    await lockByTextKey(tx, 'procedure-document-feedback-learning');
     const current = await tx.assemblyProcedureDocumentFeedbackProposal.findFirst(latestRun);
     if (current?.id !== previous?.id || await tx.assemblyProcedureDocumentFeedbackProposal.findFirst(pendingRun)) return;
     const surviving = await tx.$queryRaw<{ id: string }[]>`

@@ -32,15 +32,14 @@ CREATE TABLE "AssemblyProcedureDocumentFeedbackCase" (
     "after" JSONB NOT NULL,
     "judgement" JSONB NOT NULL,
     CONSTRAINT "AssemblyFeedbackCase_pkey" PRIMARY KEY ("proposalId", "feedbackId"),
-    CONSTRAINT "AssemblyFeedbackCase_split_check" CHECK ("split" IN ('improve', 'holdout'))
+    CONSTRAINT "AssemblyFeedbackCase_split_check" CHECK ("split" IN ('improve', 'holdout')),
+    CONSTRAINT "AssemblyFeedbackCase_proposal_fkey" FOREIGN KEY ("proposalId")
+        REFERENCES "AssemblyProcedureDocumentFeedbackProposal"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "AssemblyFeedbackCase_feedback_fkey" FOREIGN KEY ("feedbackId")
+        REFERENCES "AssemblyProcedureDocumentFeedback"("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 
 CREATE INDEX "AssemblyFeedbackProposal_rated_through_idx" ON "AssemblyProcedureDocumentFeedbackProposal"("ratedThrough");
 CREATE INDEX "AssemblyFeedbackProposal_status_decided_idx" ON "AssemblyProcedureDocumentFeedbackProposal"("status", "decidedAt");
 CREATE INDEX "AssemblyFeedbackCase_feedback_idx" ON "AssemblyProcedureDocumentFeedbackCase"("feedbackId");
 CREATE INDEX "AssemblyFeedbackRating_updated_at_idx" ON "AssemblyProcedureDocumentFeedbackRating"("updatedAt");
-
-ALTER TABLE "AssemblyProcedureDocumentFeedbackCase" ADD CONSTRAINT "AssemblyFeedbackCase_proposal_fkey"
-    FOREIGN KEY ("proposalId") REFERENCES "AssemblyProcedureDocumentFeedbackProposal"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE "AssemblyProcedureDocumentFeedbackCase" ADD CONSTRAINT "AssemblyFeedbackCase_feedback_fkey"
-    FOREIGN KEY ("feedbackId") REFERENCES "AssemblyProcedureDocumentFeedback"("id") ON DELETE CASCADE ON UPDATE CASCADE;
