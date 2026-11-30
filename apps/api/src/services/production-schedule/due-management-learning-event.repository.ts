@@ -91,7 +91,7 @@ implements RankingProposalRepository, DecisionEventRepository, OutcomeMetricsRep
     };
     selectedFseibans: string[];
     writePolicy: Record<string, unknown> | null;
-    actorClientKey: string | null;
+    actorClientDeviceId: string | null;
   }): Promise<void> {
     await prisma.dueManagementProposalEvent.create({
       data: {
@@ -105,7 +105,7 @@ implements RankingProposalRepository, DecisionEventRepository, OutcomeMetricsRep
           params.writePolicy === null
             ? Prisma.JsonNull
             : (params.writePolicy as Prisma.InputJsonValue),
-        actorClientKey: params.actorClientKey,
+        actorClientKey: params.actorClientDeviceId,
         payload: { items: params.proposal.items } as Prisma.InputJsonValue
       }
     });

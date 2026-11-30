@@ -119,7 +119,7 @@ export async function listDueManagementGlobalRank(params: {
 export async function replaceDueManagementGlobalRank(params: {
   locationKey: string;
   targetLocation?: string;
-  actorClientKey?: string | null;
+  actorClientDeviceId?: string | null;
   scope?: RankingScope;
   temporaryTtlMinutes?: number;
   orderedFseibans: string[];
@@ -143,12 +143,12 @@ export async function replaceDueManagementGlobalRank(params: {
           csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
           targetLocation,
           orderedFseibans,
-          actorClientKey: params.actorClientKey ?? null,
+          actorClientKey: params.actorClientDeviceId ?? null,
           expiresAt
         },
         update: {
           orderedFseibans,
-          actorClientKey: params.actorClientKey ?? null,
+          actorClientKey: params.actorClientDeviceId ?? null,
           expiresAt
         }
       });

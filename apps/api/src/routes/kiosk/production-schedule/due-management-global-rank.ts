@@ -29,17 +29,27 @@ import {
   productionScheduleDueManagementLearningReportQuerySchema,
   type KioskRouteDeps
 } from './shared.js';
-import { shouldRequireTargetLocationForActor } from '../shared.js';
+import { canProxyTargetLocation, shouldRequireTargetLocationForActor } from '../shared.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../../lib/terminal-route-rate-limit.js';
 
-const requireTargetLocationIfNeeded = (params: {
+const assertTargetLocationAllowed = (params: {
   actor: { canProxyOtherDevices: boolean };
+  actorLocation: string;
   requestedTargetLocation?: string;
 }): void => {
+  const requested = params.requestedTargetLocation?.trim();
+  if (requested && requested !== params.actorLocation && !canProxyTargetLocation(params.actor)) {
+    throw new ApiError(
+      403,
+      'この端末では他ロケーションの全体順位を操作できません',
+      undefined,
+      'TARGET_LOCATION_FORBIDDEN'
+    );
+  }
   if (!shouldRequireTargetLocationForActor(params.actor)) {
     return;
   }
-  if (params.requestedTargetLocation && params.requestedTargetLocation.trim().length > 0) {
+  if (requested) {
     return;
   }
   throw new ApiError(
@@ -60,7 +70,7 @@ export async function registerProductionScheduleDueManagementGlobalRankRoute(
     const actorDueManagementScope = toDueManagementScopeFromContext(locationScopeContext);
     const actorLocation = actorDueManagementScope.deviceScopeKey;
     const query = productionScheduleDueManagementGlobalRankQuerySchema.parse(request.query);
-    requireTargetLocationIfNeeded({ actor: locationScopeContext, requestedTargetLocation: query.targetLocation });
+    assertTargetLocationAllowed({ actor: locationScopeContext, actorLocation, requestedTargetLocation: query.targetLocation });
     const targetLocation = deps.resolveTargetLocation({
       requestedTargetLocation: query.targetLocation,
       actorLocation
@@ -91,13 +101,13 @@ export async function registerProductionScheduleDueManagementGlobalRankRoute(
   });
 
   app.put('/kiosk/production-schedule/due-management/global-rank', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
-    const { clientDevice, clientKey } = await deps.requireClientDevice(request.headers['x-client-key']);
+    const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     await requireDueManagementToken(request.headers['x-due-management-token'], clientDevice.id);
     const locationScopeContext = deps.resolveLocationScopeContext(clientDevice);
     const actorDueManagementScope = toDueManagementScopeFromContext(locationScopeContext);
     const actorLocation = actorDueManagementScope.deviceScopeKey;
     const body = productionScheduleDueManagementGlobalRankBodySchema.parse(request.body);
-    requireTargetLocationIfNeeded({ actor: locationScopeContext, requestedTargetLocation: body.targetLocation });
+    assertTargetLocationAllowed({ actor: locationScopeContext, actorLocation, requestedTargetLocation: body.targetLocation });
     const targetLocation = deps.resolveTargetLocation({
       requestedTargetLocation: body.targetLocation,
       actorLocation
@@ -124,13 +134,13 @@ export async function registerProductionScheduleDueManagementGlobalRankRoute(
       proposal,
       selectedFseibans,
       writePolicy: null,
-      actorClientKey: clientKey
+      actorClientDeviceId: clientDevice.id ?? null
     });
     const orderedFseibans = await replaceDueManagementGlobalRank({
       locationKey: scopePolicy.rankLocationKey,
       targetLocation: scopePolicy.targetLocation,
       scope: scopePolicy.scope,
-      actorClientKey: clientKey,
+      actorClientDeviceId: clientDevice.id,
       orderedFseibans: body.orderedFseibans,
       sourceType: 'manual'
     });
@@ -145,7 +155,7 @@ export async function registerProductionScheduleDueManagementGlobalRankRoute(
       metadata: {
         from: 'global_rank_manual_put',
         reasonCode: body.reasonCode ?? null,
-        actorClientKey: clientKey,
+        actorClientDeviceId: clientDevice.id,
         actorLocation,
         targetLocation: scopePolicy.targetLocation,
         scope: scopePolicy.scope
@@ -169,7 +179,7 @@ export async function registerProductionScheduleDueManagementGlobalRankRoute(
       const actorDueManagementScope = toDueManagementScopeFromContext(locationScopeContext);
       const actorLocation = actorDueManagementScope.deviceScopeKey;
       const query = productionScheduleDueManagementGlobalRankQuerySchema.parse(request.query);
-      requireTargetLocationIfNeeded({ actor: locationScopeContext, requestedTargetLocation: query.targetLocation });
+      assertTargetLocationAllowed({ actor: locationScopeContext, actorLocation, requestedTargetLocation: query.targetLocation });
       const targetLocation = deps.resolveTargetLocation({
         requestedTargetLocation: query.targetLocation,
         actorLocation
@@ -191,13 +201,13 @@ export async function registerProductionScheduleDueManagementGlobalRankRoute(
     '/kiosk/production-schedule/due-management/global-rank/auto-generate',
     { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } },
     async (request) => {
-      const { clientDevice, clientKey } = await deps.requireClientDevice(request.headers['x-client-key']);
+      const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
       await requireDueManagementToken(request.headers['x-due-management-token'], clientDevice.id);
       const locationScopeContext = deps.resolveLocationScopeContext(clientDevice);
       const actorDueManagementScope = toDueManagementScopeFromContext(locationScopeContext);
       const actorLocation = actorDueManagementScope.deviceScopeKey;
       const writePolicy = productionScheduleDueManagementGlobalRankAutoGenerateBodySchema.parse(request.body);
-      requireTargetLocationIfNeeded({ actor: locationScopeContext, requestedTargetLocation: writePolicy?.targetLocation });
+      assertTargetLocationAllowed({ actor: locationScopeContext, actorLocation, requestedTargetLocation: writePolicy?.targetLocation });
       const targetLocation = deps.resolveTargetLocation({
         requestedTargetLocation: writePolicy?.targetLocation,
         actorLocation
@@ -207,7 +217,7 @@ export async function registerProductionScheduleDueManagementGlobalRankRoute(
         targetLocationScope: toDueManagementScopeFromContext({ deviceScopeKey: targetLocation }),
         scope: writePolicy?.rankingScope,
         writePolicy,
-        actorClientKey: clientKey
+        actorClientDeviceId: clientDevice.id
       });
       return result;
     }
@@ -222,7 +232,7 @@ export async function registerProductionScheduleDueManagementGlobalRankRoute(
       const actorDueManagementScope = toDueManagementScopeFromContext(locationScopeContext);
       const actorLocation = actorDueManagementScope.deviceScopeKey;
       const query = productionScheduleDueManagementLearningReportQuerySchema.parse(request.query);
-      requireTargetLocationIfNeeded({ actor: locationScopeContext, requestedTargetLocation: query.targetLocation });
+      assertTargetLocationAllowed({ actor: locationScopeContext, actorLocation, requestedTargetLocation: query.targetLocation });
       const targetLocation = deps.resolveTargetLocation({
         requestedTargetLocation: query.targetLocation,
         actorLocation
@@ -250,7 +260,7 @@ export async function registerProductionScheduleDueManagementGlobalRankRoute(
       const actorDueManagementScope = toDueManagementScopeFromContext(locationScopeContext);
       const actorLocation = actorDueManagementScope.deviceScopeKey;
       const query = productionScheduleDueManagementGlobalRankQuerySchema.parse(request.query);
-      requireTargetLocationIfNeeded({ actor: locationScopeContext, requestedTargetLocation: query.targetLocation });
+      assertTargetLocationAllowed({ actor: locationScopeContext, actorLocation, requestedTargetLocation: query.targetLocation });
       const targetLocation = deps.resolveTargetLocation({
         requestedTargetLocation: query.targetLocation,
         actorLocation
