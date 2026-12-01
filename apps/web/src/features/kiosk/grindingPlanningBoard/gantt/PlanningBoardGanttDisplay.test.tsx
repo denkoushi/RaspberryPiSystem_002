@@ -9,7 +9,7 @@ import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy
 
 import { invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
-import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
+import { buildPlanningBoardGanttLayout, nextWorkingStart } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { buildSingleResourceWindows } from './planningBoardSingleResourceWindows';
 import { usePersistedPlanningBoardSingleResource } from './usePersistedPlanningBoardSingleResource';
@@ -146,7 +146,7 @@ it('filters the 2-machine cutting chart only after switching and keeps the selec
 it('renders one completion button when the first entered piece spans two working windows', () => {
   const fixture = productionFixture(1, 1);
   const item = { ...fixture.items[0]!, kind: 'piece' as const, originalResourceCd: '021',
-    effectiveResourceCd: '021', requiredMinutes: 120, specialDue: null, entered: true };
+    effectiveResourceCd: '021', requiredMinutes: 480, specialDue: null, entered: true };
   const layout = buildPlanningBoardGanttLayout({ ...fixture.options, items: [item], resources: ['021', '022'],
     category: 'cutting', now: new Date('2026-11-05T14:20:00+09:00') });
   render(<PlanningBoardGanttDisplay {...props('forward')} scale={1} layout={layout} category="cutting"
@@ -281,7 +281,7 @@ it.each(['scrollToNextOverlap', 'scrollToNextLate'] as const)('moves one pane pe
 
 function elapsedRowProps(scale = 1) {
   const values = props('forward');
-  const windows = buildSingleResourceWindows(values.layout.today, values.layout.end, scale, 8);
+  const windows = buildSingleResourceWindows(nextWorkingStart(values.layout.now ?? values.layout.today, 8, true), values.layout.end, scale, 8);
   const groups = values.layout.groups.map(group => {
     const row = group.rows[0]!;
     const template = row.bars[0]!;
@@ -327,7 +327,7 @@ it.each([
   Object.defineProperty(upper.getByLabelText('ガントの日付と工程'), 'scrollTo', { value: upperScroll, configurable: true });
   Object.defineProperty(lower.getByLabelText('ガントの日付と工程'), 'scrollTo', { value: lowerScroll, configurable: true });
   expect(lower.queryByTestId('planning-gantt-bar-hidden-022') !== null).toBe(!elapsed);
-  fireEvent.click(upper.getByTestId('planning-gantt-bar-visible-021'));
+  fireEvent.click(upper.getAllByTestId('planning-gantt-bar-visible-021')[0]!);
   const strip = within(screen.getByRole('region', { name: '工程のつながり' }));
   fireEvent.click(strip.getByRole('button', { name: /工順.*022/ }));
   expect(onSingleResourceChange).not.toHaveBeenCalled();
@@ -341,24 +341,23 @@ it.each([
   }
 });
 
-it.each([1, 2])('removes elapsed rows in both panes while retaining the row containing now (scale %s)', scale => {
+it.each([1, 2])('counts rows from the origin in both panes and drops only the bars wholly before it (scale %s)', scale => {
   const { values, windows } = elapsedRowProps(scale);
   const draw = (now: number) => <PlanningBoardGanttDisplay {...values} layout={{ ...values.layout, now }} />;
-  const { rerender } = render(draw(windows[0]!.end - 1 / 86400));
+  const { rerender } = render(draw(values.layout.now!));
   const rows = (resource: string) => [...screen.getByRole('region', { name: resource })
     .querySelectorAll<HTMLElement>('[data-gantt-window-row]')].map(row => row.dataset.ganttWindowRow);
-  const before = ['021', '022'].map(rows);
-  for (const keys of before) expect(keys[0]).toContain(`:single:${windows[0]!.key}`);
+  for (const resource of ['021', '022']) {
+    expect(rows(resource)[0]).toContain(':single:0');
+    expect(screen.getByTestId(`planning-gantt-bar-hidden-${resource}`)).toBeInTheDocument();
+  }
 
   rerender(draw(windows[0]!.end));
-  for (const [index, resource] of ['021', '022'].entries()) {
-    expect(rows(resource)).toEqual(before[index]!.slice(1));
+  for (const resource of ['021', '022']) {
+    expect(rows(resource)[0]).toContain(':single:0');
     expect(screen.queryByTestId(`planning-gantt-bar-hidden-${resource}`)).not.toBeInTheDocument();
     expect(screen.getByTestId(`planning-gantt-bar-visible-${resource}`)).toBeInTheDocument();
   }
-
-  rerender(draw(windows[1]!.end - 1 / 86400));
-  for (const resource of ['021', '022']) expect(rows(resource)[0]).toContain(`:single:${windows[1]!.key}`);
   expect(values.layout.lateCount).toBe(4);
 });
 
@@ -587,7 +586,8 @@ it.each([
   const before = new Set(upperPauses ? ['022'] : ['021']);
   const initialCapacity = { ...values.capacity, dailyHoursByResource: { '021': 24, '022': 10 } as const, runsThroughBreaks: before };
   const { rerender } = render(<PlanningBoardGanttDisplay {...values} scale={1} capacity={initialCapacity} />);
-  const labels = (resource: string) => within(screen.getByRole('region', { name: resource })).getAllByText(/^\d+(:\d+)?[–-]\d+(:\d+)?時$/).map(node => node.textContent);
+  const labels = (resource: string) => [...screen.getByRole('region', { name: resource }).querySelectorAll<HTMLElement>('[data-gantt-window-row]')].flatMap(row =>
+    [...row.querySelectorAll<HTMLElement>('[data-testid="planning-single-date"], [data-testid="planning-single-day-tick"], [data-testid="planning-gantt-break"], span.border-l')].map(node => `${node.dataset.testid ?? 'hour'}:${node.style.left}:${node.textContent}`));
   expect(labels('022')).not.toEqual(labels('021'));
   fireEvent.click(screen.getByRole('button', { name: `${hours}H`, exact: true }));
   const [targets, written, runsThrough] = vi.mocked(values.onCapacityChange).mock.calls.at(-1)!;
@@ -1165,7 +1165,7 @@ describe('two-machine chain links', () => {
     act(() => vi.advanceTimersByTime(20));
     expect(link()).not.toBe(initial);
     const clips = screen.getByTestId('planning-gantt-cross-pane-links').querySelectorAll('clipPath rect');
-    expect(clips[0]).toHaveAttribute('width', '880');
+    expect(clips[0]).toHaveAttribute('width', '1000');
     expect(clips[1]).toHaveAttribute('height', '260');
   });
 
@@ -1178,8 +1178,8 @@ describe('two-machine chain links', () => {
     expect(clips).toHaveLength(3);
     expect(clips[2]).toHaveAttribute('y', '260');
     expect(clips[2]).toHaveAttribute('height', '4');
-    expect(clips[2]).toHaveAttribute('x', '120');
-    expect(clips[2]).toHaveAttribute('width', '880');
+    expect(clips[2]).toHaveAttribute('x', '0');
+    expect(clips[2]).toHaveAttribute('width', '1000');
   });
 
   it('uses process dashes and a circle across panes after the last interval of a piece', () => {

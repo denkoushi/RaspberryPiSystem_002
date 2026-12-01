@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildForwardPlanningBoardGanttLayout, dateToDay, workingPeriods } from './planningBoardGanttLayout';
+import { buildForwardPlanningBoardGanttLayout, dateToDay, nextWorkingStart, workingPeriods } from './planningBoardGanttLayout';
 import { buildSingleResourceWindows, foldSingleResourceRow, foldSingleResourceRows, singleResourceWindowTime } from './planningBoardSingleResourceWindows';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -8,28 +8,31 @@ import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 const day = dateToDay('2026-11-09');
 const workingMinutes = (periods: { start: number; end: number }[]) => periods.reduce((sum, period) => sum + (period.end - period.start) * 1440, 0);
 describe('single resource windows', () => {
-  it.each([8, 10, 24])('chunks %iH working periods into at most 360 minutes and skips nights', (hours) => {
-    const windows = buildSingleResourceWindows(day, day + 3, 1, hours);
-    const firstDay = windows.filter((window) => window.day === day);
-    expect(firstDay).toHaveLength(hours === 24 ? 4 : 2);
-    expect(workingMinutes(firstDay[0]!.periods)).toBeCloseTo(360);
-    expect(workingMinutes(firstDay.flatMap((window) => window.periods))).toBeCloseTo(hours * 60);
-    expect(new Set(windows.map((window) => window.key)).size).toBe(windows.length);
-    for (const window of windows) {
-      expect(workingMinutes(window.periods)).toBeLessThanOrEqual(360.00001);
-      expect(singleResourceWindowTime(window, window.end) - window.start).toBeCloseTo(workingMinutes(window.periods) / 1440);
-      for (const period of window.periods) expect(workingPeriods(hours).some((working) =>
-        period.start >= window.day + working.start - 1e-9 && period.end <= window.day + working.end + 1e-9)).toBe(true);
-    }
-    const tomorrow = windows.find((window) => window.day === day + 1)!;
-    expect(tomorrow.start).toBeCloseTo(day + 1 + (hours === 24 ? 0 : 8 / 24));
+  it.each([8, 10, 24])('chunks %iH working time into 360-minute rows from the origin, carrying across day changes', (hours) => {
+    const origin = nextWorkingStart(day + 0.4, hours, true);
+    const windows = buildSingleResourceWindows(origin, origin + 3, 1, hours);
+    expect(windows[0]!.start).toBe(origin);
+    expect(windows.length).toBeGreaterThanOrEqual(Math.ceil(hours * 3 / 6));
+    expect(windows[windows.length - 1]!.end).toBeGreaterThanOrEqual(origin + 3);
+    expect(windows.map((window) => window.key)).toEqual(windows.map((_, index) => `${index}`));
+    windows.forEach((window, index) => {
+      expect(workingMinutes(window.periods)).toBeCloseTo(360);
+      expect(window.day).toBe(Math.floor(window.start + 1e-9));
+      expect(singleResourceWindowTime(window, window.end) - window.start).toBeCloseTo(360 / 1440);
+      for (const period of window.periods) expect(workingPeriods(hours).some((working) => {
+        const periodDay = Math.floor(period.start + 1e-9);
+        return period.start >= periodDay + working.start - 1e-9 && period.end <= periodDay + working.end + 1e-9;
+      })).toBe(true);
+      if (index > 0) expect(nextWorkingStart(windows[index - 1]!.end, hours, true)).toBeCloseTo(window.start);
+    });
   });
   it('honors running through breaks while retaining the capacity shift end', () => {
-    const withBreaks = buildSingleResourceWindows(day, day + 3, 1, 8, true);
-    const throughBreaks = buildSingleResourceWindows(day, day + 3, 1, 8, false);
+    const withBreaks = buildSingleResourceWindows(day + 8 / 24, day + 3, 1, 8, true);
+    const throughBreaks = buildSingleResourceWindows(day + 8 / 24, day + 3, 1, 8, false);
     expect(withBreaks[0]!.end).toBeCloseTo(day + (14 * 60 + 50) / 1440);
     expect(throughBreaks[0]!.end).toBeCloseTo(day + 14 / 24);
-    expect(workingMinutes(throughBreaks.filter((window) => window.day === day).flatMap((window) => window.periods))).toBeCloseTo(540);
+    const onDay = throughBreaks.flatMap((window) => window.periods).filter((period) => Math.floor(period.start + 1e-9) === day);
+    expect(workingMinutes(onDay)).toBeCloseTo(540);
   });
   it.each([2, 4, 7, 14, 28, 56])('builds %i calendar-day windows including nights and weekends', (scale) => {
     const windows = buildSingleResourceWindows(day, day + 10, scale, 8);
