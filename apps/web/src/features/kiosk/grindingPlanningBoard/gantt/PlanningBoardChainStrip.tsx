@@ -27,6 +27,7 @@ type Props = {
   bars: Pick<GanttBar, 'item' | 'resource'>[];
   resourceNameMap: Record<string, string[]>;
   currentItemId: string | null;
+  nonconformityResourceCd?: string;
   onStep: (bar: Pick<GanttBar, 'item' | 'resource'>) => void;
   onClose: () => void;
   chainView?: PlanningBoardChainView;
@@ -41,7 +42,7 @@ function nonconformityPanelStyle(button: HTMLButtonElement, count: number): CSSP
     ...(bar && bar.left < 600 ? { right: 8 } : { left: 8 }) };
 }
 
-export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, resourceNameMap, currentItemId, onStep, onClose, chainView, onChainViewToggle, onCompleteToggle, completionPendingItemIds, disabled, pieceDisabled }: Props) {
+export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, resourceNameMap, currentItemId, nonconformityResourceCd = bars[0]!.resource, onStep, onClose, chainView, onChainViewToggle, onCompleteToggle, completionPendingItemIds, disabled, pieceDisabled }: Props) {
   const part = bars[0]!.item;
   const nonconformities = useContext(PlanningBoardNonconformitiesContext);
   const processPositions = new Map<string, number>();
@@ -56,7 +57,7 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, re
       <strong className="text-base">{part.fhinmei || part.fhincd}</strong>
       <div className="text-sm text-white">{part.fseiban} · {part.fhincd} · {processCount}工程</div>
     </div>
-    <SelfInspectionNonconformityPanel key={part.itemId} variant="strip" items={planningBoardNonconformities(nonconformities, part.fhincd, (bars.find((b) => b.item.itemId === currentItemId) ?? bars[0]!).resource)} panelStyle={nonconformityPanelStyle} />
+    <SelfInspectionNonconformityPanel key={part.itemId} variant="strip" items={planningBoardNonconformities(nonconformities, part.fhincd, nonconformityResourceCd)} panelStyle={nonconformityPanelStyle} />
     {bars.map((bar, index) => <Fragment key={bar.item.itemId}>
       {index > 0 && (bars[index - 1]!.item.parentItemId ?? bars[index - 1]!.item.itemId) !== (bar.item.parentItemId ?? bar.item.itemId) && <span aria-hidden="true" className="text-slate-400">→</span>}
       <button type="button" aria-current={currentItemId === bar.item.itemId ? 'step' : undefined}

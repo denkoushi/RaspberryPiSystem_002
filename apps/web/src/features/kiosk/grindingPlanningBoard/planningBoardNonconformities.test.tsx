@@ -27,17 +27,17 @@ describe('planningBoardNonconformities', () => {
   });
 });
 
-it('chain strip content follows the resource of the current bar', () => {
+it('chain strip content follows the given resource', () => {
   const item = (itemId: string) => ({ itemId, fseiban: 'S1', fhincd: 'PART', fhinmei: 'fixture', processOrder: itemId, isCompleted: false }) as unknown as GrindingPlanningBoardItem;
   const bars = [{ item: item('a'), resource: '021' }, { item: item('b'), resource: '305' }];
-  const strip = (currentItemId: string) => <QueryClientProvider client={new QueryClient()}><PlanningBoardNonconformitiesContext.Provider value={map}>
-    <PlanningBoardChainStrip bottom={0} selectedItemIds={new Set()} bars={bars} resourceNameMap={{}} currentItemId={currentItemId} onStep={vi.fn()} onClose={vi.fn()} />
+  const strip = (resourceCd: string) => <QueryClientProvider client={new QueryClient()}><PlanningBoardNonconformitiesContext.Provider value={map}>
+    <PlanningBoardChainStrip bottom={0} selectedItemIds={new Set()} bars={bars} resourceNameMap={{}} currentItemId={null} nonconformityResourceCd={resourceCd} onStep={vi.fn()} onClose={vi.fn()} />
   </PlanningBoardNonconformitiesContext.Provider></QueryClientProvider>;
-  const { unmount } = render(strip('a'));
+  const { unmount } = render(strip('021'));
   fireEvent.click(screen.getByRole('button', { name: '不適合情報（3件）' }));
   expect(screen.getByRole('region', { name: '不適合情報' })).not.toHaveTextContent('fixture-g');
   unmount();
-  render(strip('b'));
+  render(strip('305'));
   fireEvent.click(screen.getByRole('button', { name: '不適合情報（3件）' }));
   expect(screen.getByRole('region', { name: '不適合情報' })).not.toHaveTextContent('fixture-c');
 });
