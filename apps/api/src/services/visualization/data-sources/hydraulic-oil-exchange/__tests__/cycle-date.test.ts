@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { exchangeDates, formatCyclePill, jstDate, normalizeCycle, parseCycle } from '../cycle-date.js';
+import { jstDate } from '../../../../../lib/jst-date.js';
+import { exchangeDates, formatCyclePill, normalizeCycle, parseCycle } from '../cycle-date.js';
 
 const today = new Date('2026-10-28T00:00:00+09:00');
 describe('hydraulic oil cycle and JST calendar dates', () => {

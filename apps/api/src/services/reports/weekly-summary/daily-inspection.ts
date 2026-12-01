@@ -1,4 +1,4 @@
-import { toJstDate } from '../../../lib/jst-date.js';
+import { DAY_MS, jstDate } from '../../../lib/jst-date.js';
 import { resolveJstDayRange } from '../../visualization/data-sources/_shared/data-source-utils.js';
 import {
   classifyInspectionResult,
@@ -46,19 +46,15 @@ export type InstrumentLoanSummary = {
   cells: Record<string, InstrumentCellState>;
 };
 
-export const DAY_MS = 86_400_000;
-
 /** 送る日の前日までの count 日(昇順、JST)。 */
 export function resolveWeeklySummaryDays(sendDateYmd: string, count = 30): string[] {
   const { start } = resolveJstDayRange(sendDateYmd);
   const days: string[] = [];
   for (let i = count; i >= 1; i -= 1) {
-    days.push(toJstDate(new Date(start.getTime() - i * DAY_MS)).toISOString().slice(0, 10));
+    days.push(jstDate(new Date(start.getTime() - i * DAY_MS)));
   }
   return days;
 }
-
-const dayOf = (at: Date): string => toJstDate(at).toISOString().slice(0, 10);
 
 function readString(rowData: unknown, key: string): string {
   if (!rowData || typeof rowData !== 'object' || Array.isArray(rowData)) return '';
@@ -82,7 +78,7 @@ export function aggregateMachineInspections(
     const at = extractInspectionAt(row.rowData);
     const no = extractEquipmentNumber(row.rowData);
     if (!at || !no || !known.has(no)) continue;
-    const day = dayOf(at);
+    const day = jstDate(at);
     if (!daySet.has(day)) continue;
     const item = extractInspectionItem(row.rowData) ?? '';
     const result = extractInspectionResult(row.rowData);
@@ -163,7 +159,7 @@ export function aggregateRiggingInspections(
       if (loc !== '' && (e.location === null || loc > e.location)) e.location = loc;
       extra.set(key, e);
     }
-    const day = dayOf(at);
+    const day = jstDate(at);
     if (!daySet.has(day)) continue;
     const state = classifyInspectionResult(readString(row.rowData, 'result').trim() || null);
     if (!state) continue;
@@ -207,7 +203,7 @@ export function aggregateInstrumentLoans(rows: InspectionRow[], days: string[]):
     if (!at) continue;
     const key = readString(row.rowData, 'managementNumber').trim();
     if (!key) continue;
-    const day = dayOf(at);
+    const day = jstDate(at);
     if (!daySet.has(day)) continue;
     const name = readString(row.rowData, 'name').normalize('NFKC');
     const prevName = names.get(key);

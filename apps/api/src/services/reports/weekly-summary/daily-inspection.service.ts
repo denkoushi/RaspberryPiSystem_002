@@ -1,3 +1,4 @@
+import { DAY_MS } from '../../../lib/jst-date.js';
 import { prisma } from '../../../lib/prisma.js';
 import { MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID } from '../../measuring-instruments/constants.js';
 import { RIGGING_SLINGS_INSPECTION_POWERAPPS_DASHBOARD_ID } from '../../rigging/constants.js';
@@ -6,7 +7,6 @@ import {
   aggregateInstrumentLoans,
   aggregateMachineInspections,
   aggregateRiggingInspections,
-  DAY_MS,
   resolveWeeklySummaryDays,
   type InstrumentLoanSummary,
   type MachineInspectionSummary,
