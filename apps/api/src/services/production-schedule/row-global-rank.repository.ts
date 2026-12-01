@@ -1,6 +1,5 @@
 import { Prisma } from '@prisma/client';
 
-import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { buildMaxProductNoWinnerCondition } from './row-resolver/index.js';
 
@@ -24,8 +23,11 @@ export type GlobalRowRankPartPriority = {
   priorityRank: number;
 };
 
-export async function listGlobalSeibanRankSeeds(locationKey: string): Promise<GlobalSeibanRankSeed[]> {
-  return prisma.productionScheduleGlobalRank.findMany({
+export async function listGlobalSeibanRankSeeds(
+  locationKey: string,
+  tx: Prisma.TransactionClient
+): Promise<GlobalSeibanRankSeed[]> {
+  return tx.productionScheduleGlobalRank.findMany({
     where: {
       csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
       location: locationKey
@@ -41,13 +43,13 @@ export async function listGlobalSeibanRankSeeds(locationKey: string): Promise<Gl
 export async function listGlobalRowRankTargets(params: {
   locationKey: string;
   targetFseibans: string[];
-}): Promise<GlobalRowRankTargetRow[]> {
+}, tx: Prisma.TransactionClient): Promise<GlobalRowRankTargetRow[]> {
   const targetFseibans = Array.from(new Set(params.targetFseibans.map((value) => value.trim()).filter(Boolean)));
   if (targetFseibans.length === 0) {
     return [];
   }
 
-  return prisma.$queryRaw<GlobalRowRankTargetRow[]>`
+  return tx.$queryRaw<GlobalRowRankTargetRow[]>`
     SELECT
       "CsvDashboardRow"."id" AS "csvDashboardRowId",
       ("CsvDashboardRow"."rowData"->>'FSEIBAN') AS "fseiban",
@@ -71,13 +73,13 @@ export async function listGlobalRowRankTargets(params: {
 export async function listGlobalRowRankPartPriorities(params: {
   locationKey: string;
   targetFseibans: string[];
-}): Promise<GlobalRowRankPartPriority[]> {
+}, tx: Prisma.TransactionClient): Promise<GlobalRowRankPartPriority[]> {
   const targetFseibans = Array.from(new Set(params.targetFseibans.map((value) => value.trim()).filter(Boolean)));
   if (targetFseibans.length === 0) {
     return [];
   }
 
-  return prisma.productionSchedulePartPriority.findMany({
+  return tx.productionSchedulePartPriority.findMany({
     where: {
       csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
       location: params.locationKey,
@@ -99,28 +101,26 @@ export async function replaceGlobalRowRanks(params: {
     fseiban: string;
     globalRank: number;
   }>;
-}): Promise<void> {
-  await prisma.$transaction(async (tx) => {
-    await tx.productionScheduleGlobalRowRank.deleteMany({
-      where: {
-        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-        location: params.locationKey
-      }
-    });
-
-    if (params.rankedRows.length === 0) {
-      return;
+}, tx: Prisma.TransactionClient): Promise<void> {
+  await tx.productionScheduleGlobalRowRank.deleteMany({
+    where: {
+      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+      location: params.locationKey
     }
+  });
 
-    await tx.productionScheduleGlobalRowRank.createMany({
-      data: params.rankedRows.map((row) => ({
-        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-        location: params.locationKey,
-        csvDashboardRowId: row.csvDashboardRowId,
-        fseiban: row.fseiban,
-        globalRank: row.globalRank,
-        sourceType: params.sourceType
-      }))
-    });
+  if (params.rankedRows.length === 0) {
+    return;
+  }
+
+  await tx.productionScheduleGlobalRowRank.createMany({
+    data: params.rankedRows.map((row) => ({
+      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+      location: params.locationKey,
+      csvDashboardRowId: row.csvDashboardRowId,
+      fseiban: row.fseiban,
+      globalRank: row.globalRank,
+      sourceType: params.sourceType
+    }))
   });
 }
