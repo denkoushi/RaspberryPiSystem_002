@@ -53,11 +53,12 @@ export function planningBoardEnteredOrderActions({ only, disabled, writing, test
       const patch = byPatch.get(item.itemId)!;
       return { itemId: item.itemId, alternateRank: item.alternateRank,
         ...(item.kind !== 'test' && patch.entered !== undefined ? { entered: item.entered ?? false } : {}),
-        ...(item.kind !== 'test' && patch.resourceCd !== undefined ? { resourceCd: item.effectiveResourceCd } : {}) };
+        ...(patch.resourceCd !== undefined ? { resourceCd: item.kind === 'test' ? item.resourceCd : item.effectiveResourceCd } : {}) };
     });
     const testRanks = new Map(members.flatMap(item => {
       const rank = byPatch.get(item.itemId)?.alternateRank;
-      return item.kind === 'test' && rank != null ? [[item.itemId, rank] as const] : [];
+      const resourceCd = byPatch.get(item.itemId)?.resourceCd;
+      return item.kind === 'test' && rank != null ? [[item.itemId, { alternateRank: rank, ...(resourceCd ? { resourceCd } : {}) }] as const] : [];
     }));
     let clearPreview: (() => void) | undefined;
     const queued = enqueue({
