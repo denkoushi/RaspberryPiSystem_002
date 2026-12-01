@@ -47,10 +47,11 @@ function placeCompletedParts(
     return index < 0 ? resources.length : index;
   };
   const compare = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => lane(a) - lane(b) || comparePlanningBoardDueThenProduct(a, b);
-  const head = (members: readonly GrindingPlanningBoardItem[]) => members.reduce((first, item) => compare(item, first) < 0 ? item : first);
+  const head = (members: readonly GrindingPlanningBoardItem[]) =>
+    (isOnlyAdded(members, added) ? members : members.filter(item => !added.has(item.itemId))).reduce((first, item) => compare(item, first) < 0 ? item : first);
   for (const part of all.filter(([, members]) => isOnlyAdded(members, added))) {
     const first = head(part[1]);
-    const index = ordered.findIndex(([, members]) => compare(head(members.filter(item => !added.has(item.itemId))), first) > 0);
+    const index = ordered.findIndex(([, members]) => compare(head(members), first) > 0);
     ordered.splice(index < 0 ? ordered.length : index, 0, part);
   }
   return ordered;
