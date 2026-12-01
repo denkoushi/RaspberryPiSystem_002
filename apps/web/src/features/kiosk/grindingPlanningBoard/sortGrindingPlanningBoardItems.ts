@@ -51,6 +51,17 @@ export function resolveGrindingPlanningBoardSortDueDate(item: GrindingPlanningBo
   return resolveGrindingPlanningBoardDueDate(item, allocation) ?? '9999-12-31';
 }
 
+/** Position of the item's machine among the shown ones, -1 when it is on none of them. */
+export function planningBoardMachineIndex(item: GrindingPlanningBoardBar, resources: readonly string[]): number {
+  const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
+  return resource === null ? -1 : resources.indexOf(resource);
+}
+
+export function comparePlanningBoardDueThenProduct(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
+  return resolveGrindingPlanningBoardSortDueDate(left, 'alternate').localeCompare(resolveGrindingPlanningBoardSortDueDate(right, 'alternate')) ||
+    (left.productNo ?? '').localeCompare(right.productNo ?? '');
+}
+
 export function resolveGrindingPlanningBoardRank(
   item: GrindingPlanningBoardItem,
   allocation: PlanningBoardAllocation

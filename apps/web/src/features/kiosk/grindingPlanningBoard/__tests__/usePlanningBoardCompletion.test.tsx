@@ -64,6 +64,13 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     expect(h.result.current.completionOverlay.get('ordinary')?.snapshotId).toBe('latest');
   });
 
+  it('returns completed rows that the status filter drops', () => {
+    const rows = [item('open'), item('done', { isCompleted: true, completionSource: 'manual' })];
+    const h = setup(rows);
+    expect(h.result.current.displayItems.map(row => row.itemId)).toEqual(['open']);
+    expect(h.result.current.hiddenCompletedItems.map(row => row.itemId)).toEqual(['done']);
+  });
+
   it('blocks piece completion from any surface until bulkReady while keeping ordinary completion available', async () => {
     const rows = [...initialPieces(), item('ordinary')];
     const h = setup(rows);
@@ -232,7 +239,9 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     const h = setup();
     await act(async () => { await h.result.current.toggleCompletion(piece('a'), 'complete'); });
     expect(h.refetch).toHaveBeenCalledTimes(1);
-    expect(h.invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: [...productionScheduleQueryKeys.grindingPlanningBoardAll, 'chain-completed'] });
+    expect(h.invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
+      ['kiosk-grinding-planning-board-shelf-completed'], [...productionScheduleQueryKeys.grindingPlanningBoardAll, 'chain-completed']
+    ]);
   });
 });
 

@@ -7,12 +7,12 @@ import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSc
 import { reportSessakuPieceError } from '../errorTelemetry';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
-import { planningBoardChainCompletedKey } from './usePlanningBoardChainItems';
+import { planningBoardChainCompletedKey, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
 
 import type { CompletionOverlay, FeedbackKind } from './planningBoardPageModel';
 import type { PlanningBoardStatus } from './types';
 import type { KioskGrindingPlanningBoardProgressiveResult } from '../../../api/hooks/production-schedule/grinding-planning-board';
-import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem, SessakuPieceCompletionRequest, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, SessakuPieceCompletionRequest, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 import type { RefObject } from 'react';
 
 type Options = {
@@ -158,6 +158,12 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
         const overlay = current.get(item.itemId);
         return overlay ? new Map(current).set(item.itemId, { ...overlay, item: savedItem, saved: true }) : current;
       });
+      if (intent === 'complete' && (item.kind === 'piece' ? savedItem.isCompleted : opNo == null)) {
+        const completed = { ...savedItem, isCompleted: true, completionSource: 'manual' as const };
+        queryClient.setQueriesData<GrindingPlanningBoardResponse>({ queryKey: planningBoardShelfCompletedKey }, (old) => old
+          ? { ...old, items: [...old.items.filter((candidate) => candidate.itemId !== completed.itemId), completed] } : old);
+      }
+      void queryClient.invalidateQueries({ queryKey: planningBoardShelfCompletedKey });
       if (item.kind === 'piece' || enabled) {
         void queryClient.invalidateQueries({ queryKey: planningBoardChainCompletedKey });
         await refetch({ loadAlreadyInvalidated: true }).catch(() => undefined);
@@ -196,7 +202,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
     setCompletionOverlay((current) => new Map([...current].filter(([, overlay]) =>
       overlay.item.itemId !== parentItemId && (overlay.item.kind !== 'piece' || overlay.item.parentItemId !== parentItemId))));
   }, []);
-  const { displayItems, pieces } = useMemo(() => {
+  const { displayItems, hiddenCompletedItems, pieces } = useMemo(() => {
     const items = [...queuedItems];
     const itemIds = new Set(items.map((item) => item.itemId));
     // Keep the row available for instant undo even after the filtered GET omits it.
@@ -205,6 +211,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
         (category === 'all' || overlay.category === category)) items.push(overlay.item);
     }
     let pieces: GrindingPlanningBoardItem[] | undefined;
+    const hiddenCompletedItems: GrindingPlanningBoardItem[] = [];
     const displayItems = items.map(applyArrival).map((item) => {
       if (item.kind === 'piece') (pieces ??= []).push(item);
       const overlay = completionOverlay.get(item.itemId);
@@ -213,8 +220,12 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
       if (savedPiece && (item.pieceSetVersion ?? 0) >= (overlay.item.pieceSetVersion ?? 0)) return item;
       if (item.completionSource === 'import' && !(savedPiece && (item.pieceSetVersion ?? 0) < (overlay.item.pieceSetVersion ?? 0))) return item;
       return { ...item, ...(item.kind === 'piece' && overlay.item.ops?.length ? { completedOpNos: overlay.item.completedOpNos } : {}), ...(savedPiece ? { itemRevision: overlay.item.itemRevision, pieceSetVersion: overlay.item.pieceSetVersion } : {}), isCompleted: overlay.isCompleted, completionSource: overlay.completionSource };
-    }).filter((item) => boardQuery.isPlaceholderData || status === 'all' || (status === 'incomplete' && item.quantityWarning) || item.isCompleted === (status === 'complete'));
-    return { displayItems, pieces };
+    }).filter((item) => {
+      const keep = boardQuery.isPlaceholderData || status === 'all' || (status === 'incomplete' && item.quantityWarning) || item.isCompleted === (status === 'complete');
+      if (!keep && item.isCompleted) hiddenCompletedItems.push(item);
+      return keep;
+    });
+    return { displayItems, hiddenCompletedItems, pieces };
   }, [queuedItems, completionOverlay, applyArrival, data?.siteKey, category, status, boardQuery.isPlaceholderData]);
   const disabledCompletionItemIds = useMemo(() => {
     let disabledIds: Set<string> | undefined;
@@ -227,5 +238,5 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
     }
     return disabledIds ?? completionPendingItemIds;
   }, [pieces, writePending, piecePending, piecePendingParentRef, bulkReady, completionPendingParentIds, completionPendingItemIds]);
-  return { displayItems, completionOverlay, completionPendingRef, completionPendingParentIds, completionPendingItemIds: disabledCompletionItemIds, toggleCompletion, clearPieceCompletion };
+  return { displayItems, hiddenCompletedItems, completionOverlay, completionPendingRef, completionPendingParentIds, completionPendingItemIds: disabledCompletionItemIds, toggleCompletion, clearPieceCompletion };
 }
