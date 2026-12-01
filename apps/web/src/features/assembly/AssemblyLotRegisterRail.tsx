@@ -1,3 +1,4 @@
+import { ASSEMBLY_LOT_MAX_QUANTITY } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -166,7 +167,7 @@ export function AssemblyLotRegisterRail({
                   <span className="min-w-11 text-center font-mono text-xl font-semibold tabular-nums" aria-label="台数">
                     {expectedLotQuantity}
                   </span>
-                  <button type="button" className={STEP} aria-label="台数を増やす" disabled={busy || (expectedLotQuantity ?? 500) >= 500} onClick={() => onAdjustLotQty(1)}>
+                  <button type="button" className={STEP} aria-label="台数を増やす" disabled={busy || (expectedLotQuantity ?? ASSEMBLY_LOT_MAX_QUANTITY) >= ASSEMBLY_LOT_MAX_QUANTITY} onClick={() => onAdjustLotQty(1)}>
                     ＋
                   </button>
                 </div>
