@@ -1,3 +1,4 @@
+import { resolvePieceOverrideBase } from '../grinding-planning-board/piece-override-base.js';
 import { readSameModelResourceGroups, representativeResourceCd } from '../same-model-resource-resolver.js';
 import { reconcileSessakuPieceQuantities } from './piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './piece-completion.js';
@@ -166,7 +167,7 @@ export async function reconcileOperationDefinitionPieces(tx: Prisma.TransactionC
     return set.pieces.flatMap((piece) => {
       const effective = (siteKey: string) => {
         const overrides = overridesBySite.get(siteKey);
-        const override = overrides?.get(`piece:${piece.id}`) ?? overrides?.get(parentId);
+        const override = overrides && resolvePieceOverrideBase(overrides, `piece:${piece.id}`, parentId);
         return (override?.overrideResourceCd ?? set.fsigencd).trim();
       };
       if (piece.opSplits?.length) {

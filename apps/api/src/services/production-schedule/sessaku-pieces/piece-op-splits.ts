@@ -1,3 +1,4 @@
+import { resolvePieceOverrideBase } from '../grinding-planning-board/piece-override-base.js';
 import { deletePieceBoardRecords } from './piece-board-records.js';
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
@@ -76,7 +77,7 @@ export async function writePieceOpSplit(tx: Prisma.TransactionClient, c: PieceOp
       for (const site of c.sites) {
         const state = before.get(site)!;
         const original = state.pieces.find((candidate) => candidate.itemId === params.itemId)!;
-        const inherited = state.overrides.get(params.itemId) ?? state.overrides.get(sessakuPieceParentItemId(c.key));
+        const inherited = resolvePieceOverrideBase(state.overrides, params.itemId, sessakuPieceParentItemId(c.key));
         const addedId = `pieceops:${pieceId}:${boundary}`;
         await replaceSiteItems(tx, c.key, state, site, removed, [params.itemId, addedId], params.audit);
         // Completed bars are outside the unfinished lane writer, but inherit placement too.
