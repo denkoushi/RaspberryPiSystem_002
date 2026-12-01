@@ -18,6 +18,9 @@ import { reconcileStaleProductionScheduleOrderAssignments } from '../../services
 import * as productionScheduleQueryService from '../../services/production-schedule/production-schedule-query.service.js';
 import { todayJstYmd } from '../../services/production-schedule/grinding-planning-board-seiban-candidates.service.js';
 import { configureTestDueManagementAccessPassword } from '../../test/due-management-access-password.js';
+import { lockByTextKey } from '../../lib/advisory-lock.js';
+import { dueManagementLearningEventRepository } from '../../services/production-schedule/due-management-learning-event.repository.js';
+import { replaceDueManagementGlobalRank } from '../../services/production-schedule/due-management-global-rank.service.js';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:postgres@localhost:5432/borrow_return';
 process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-1234567890';
@@ -3718,6 +3721,103 @@ describe('Kiosk Production Schedule API', () => {
       { location: '第2工場', fseiban: 'NO-ROW' },
       { location: '第2工場', fseiban: 'A' }
     ]);
+  });
+
+  describe('global rank save is atomic and serialized', () => {
+    const SAVE_URL = '/api/kiosk/production-schedule/due-management/daily-plan';
+    const readRank = async () =>
+      (
+        await prisma.productionScheduleGlobalRank.findMany({
+          where: { csvDashboardId: DASHBOARD_ID, location: 'Test' },
+          orderBy: { priorityOrder: 'asc' },
+          select: { fseiban: true }
+        })
+      ).map((row) => row.fseiban);
+
+    it('keeps the seiban rank unchanged when the row rank rebuild fails', async () => {
+      await prisma.productionScheduleGlobalRank.create({
+        data: { csvDashboardId: DASHBOARD_ID, location: 'Test', fseiban: 'B', priorityOrder: 1, sourceType: 'manual' }
+      });
+      await prisma.$executeRawUnsafe(`
+        CREATE OR REPLACE FUNCTION fail_row_rank_insert() RETURNS trigger AS $$
+        BEGIN RAISE EXCEPTION 'row rank insert blocked'; END; $$ LANGUAGE plpgsql`);
+      await prisma.$executeRawUnsafe(
+        `CREATE TRIGGER fail_row_rank_insert BEFORE INSERT ON "ProductionScheduleGlobalRowRank" FOR EACH ROW EXECUTE FUNCTION fail_row_rank_insert()`
+      );
+      try {
+        const res = await app.inject({
+          method: 'PUT',
+          url: SAVE_URL,
+          headers: { 'x-client-key': CLIENT_KEY, 'x-due-management-token': dueManagementToken },
+          payload: { orderedFseibans: ['A'] }
+        });
+        expect(res.statusCode).not.toBe(200);
+        expect(await readRank()).toEqual(['B']);
+      } finally {
+        await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS fail_row_rank_insert ON "ProductionScheduleGlobalRowRank"`);
+        await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS fail_row_rank_insert()`);
+      }
+    });
+
+    it('keeps both seibans when two daily plans are saved to the same location at once', async () => {
+      const save = (fseiban: string) =>
+        app.inject({
+          method: 'PUT',
+          url: SAVE_URL,
+          headers: { 'x-client-key': CLIENT_KEY, 'x-due-management-token': dueManagementToken },
+          payload: { orderedFseibans: [fseiban] }
+        });
+      let settled = 0;
+      let pending: Array<Promise<{ statusCode: number }>> = [];
+      let settledWhileLocked = -1;
+      await prisma.$transaction(async (tx) => {
+        await lockByTextKey(tx, 'due-management-global-rank:Test');
+        pending = ['A', 'B'].map((fseiban) => save(fseiban).then((res) => { settled += 1; return res; }));
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        settledWhileLocked = settled;
+      });
+      const results = await Promise.all(pending);
+      expect(settledWhileLocked).toBe(0);
+      expect(results.map((res) => res.statusCode)).toEqual([200, 200]);
+      expect((await readRank()).sort()).toEqual(['A', 'B']);
+    });
+
+    it('does not overwrite a rank saved while auto-generate is running', async () => {
+      await prisma.productionScheduleSeibanDueDate.createMany({
+        data: ['A', 'B'].map((fseiban) => ({ csvDashboardId: DASHBOARD_ID, fseiban, dueDate: new Date('2026-03-10T00:00:00.000Z') }))
+      });
+      await prisma.productionScheduleGlobalRank.create({
+        data: { csvDashboardId: DASHBOARD_ID, location: 'Test', fseiban: 'A', priorityOrder: 1, sourceType: 'manual' }
+      });
+      const original = dueManagementLearningEventRepository.saveProposalEvent.bind(dueManagementLearningEventRepository);
+      const spy = vi
+        .spyOn(dueManagementLearningEventRepository, 'saveProposalEvent')
+        .mockImplementationOnce(async (input) => {
+          await replaceDueManagementGlobalRank({ locationKey: 'Test', orderedFseibans: ['C', 'A'], sourceType: 'manual' });
+          return original(input);
+        });
+      try {
+        const res = await app.inject({
+          method: 'PUT',
+          url: '/api/kiosk/production-schedule/due-management/global-rank/auto-generate',
+          headers: { 'x-client-key': CLIENT_KEY, 'x-due-management-token': dueManagementToken },
+          payload: { minCandidateCount: 1, maxReorderDeltaRatio: 1 }
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({
+          applied: false,
+          orderedFseibans: ['C', 'A'],
+          previousOrderedFseibans: ['C', 'A'],
+          guard: { rejected: true, reason: 'global_rank_changed_during_generation' }
+        });
+        expect(await readRank()).toEqual(['C', 'A']);
+        const rowRanks = await prisma.productionScheduleGlobalRowRank.findMany({ where: { csvDashboardId: DASHBOARD_ID, location: 'Test' } });
+        expect(rowRanks.length).toBeGreaterThan(0);
+        expect(new Set(rowRanks.map((row) => row.fseiban))).toEqual(new Set(['A']));
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 
   it('isolates due-management daily plan by location', async () => {

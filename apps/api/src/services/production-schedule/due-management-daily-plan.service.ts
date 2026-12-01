@@ -3,7 +3,7 @@ import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { buildDueManagementDailyPlanSeed } from './due-management-carryover.service.js';
 import { dueManagementLearningEventRepository } from './due-management-learning-event.repository.js';
-import { listDueManagementGlobalRank, mergeDueManagementGlobalRank } from './due-management-global-rank.service.js';
+import { mergeDueManagementGlobalRank } from './due-management-global-rank.service.js';
 import { resolveRankingScopePolicy } from './due-management-ranking-scope-policy.service.js';
 import { normalizeFseibanList } from './fseiban-list.js';
 
@@ -137,12 +137,7 @@ export async function replaceDueManagementDailyPlan(params: {
     targetLocation: locationKey,
     requestedScope: 'globalShared'
   });
-  const previousOrderedFseibans = await listDueManagementGlobalRank({
-    locationKey: scopePolicy.rankLocationKey,
-    targetLocation: locationKey,
-    scope: scopePolicy.scope
-  });
-  const mergedGlobalRank = await mergeDueManagementGlobalRank({
+  const { orderedFseibans: mergedGlobalRank, previousOrderedFseibans } = await mergeDueManagementGlobalRank({
     locationKey: scopePolicy.rankLocationKey,
     targetLocation: locationKey,
     scope: scopePolicy.scope,

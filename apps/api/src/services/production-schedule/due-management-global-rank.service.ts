@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { normalizeFseibanList } from './fseiban-list.js';
@@ -17,37 +18,63 @@ const fallbackTemporaryOverrides = new Map<
 const isMissingTemporaryOverrideTableError = (error: unknown): boolean =>
   error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2021';
 
+/** 自動生成の途中で、同じ保存先の順位が別の保存で変わったときのエラー。 */
+export class GlobalRankChangedDuringGenerationError extends Error {
+  constructor(readonly currentOrderedFseibans: string[]) {
+    super('global_rank_changed_during_generation');
+  }
+}
+
+async function readGlobalRankRows(client: Prisma.TransactionClient, locationKey: string): Promise<string[]> {
+  // 以前の共有の行は、どの拠点の順位でもないので返さない。
+  if (locationKey.trim() === GLOBAL_SHARED_LOCATION_KEY) {
+    return [];
+  }
+  const rows = await client.productionScheduleGlobalRank.findMany({
+    where: {
+      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+      location: locationKey
+    },
+    orderBy: [{ priorityOrder: 'asc' }, { fseiban: 'asc' }],
+    select: { fseiban: true }
+  });
+  return rows.map((row) => row.fseiban);
+}
+
+/** 保存先をロックし、ロック内で読んだ順位から新しい順位を決めて、製番順位と行順位を1つの取引で置き換える。 */
 async function replaceGlobalRankInternal(params: {
   locationKey: string;
-  orderedFseibans: string[];
+  resolveOrderedFseibans: (current: string[]) => string[];
   sourceType?: 'auto' | 'manual';
-}): Promise<string[]> {
-  const orderedFseibans = normalizeFseibanList(params.orderedFseibans);
+}): Promise<{ orderedFseibans: string[]; previousOrderedFseibans: string[] }> {
   const sourceType = params.sourceType ?? 'manual';
-  await prisma.$transaction(async (tx) => {
-    await tx.productionScheduleGlobalRank.deleteMany({
-      where: {
-        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-        location: params.locationKey
-      }
-    });
-    if (orderedFseibans.length > 0) {
-      await tx.productionScheduleGlobalRank.createMany({
-        data: orderedFseibans.map((fseiban, index) => ({
+  return prisma.$transaction(
+    async (tx) => {
+      await lockByTextKey(tx, `due-management-global-rank:${params.locationKey}`);
+      const previousOrderedFseibans = await readGlobalRankRows(tx, params.locationKey);
+      const orderedFseibans = normalizeFseibanList(params.resolveOrderedFseibans(previousOrderedFseibans));
+      await tx.productionScheduleGlobalRank.deleteMany({
+        where: {
           csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-          location: params.locationKey,
-          fseiban,
-          priorityOrder: index + 1,
-          sourceType
-        }))
+          location: params.locationKey
+        }
       });
-    }
-  });
-  await regenerateProductionScheduleGlobalRowRank({
-    locationKey: params.locationKey,
-    sourceType
-  });
-  return orderedFseibans;
+      if (orderedFseibans.length > 0) {
+        await tx.productionScheduleGlobalRank.createMany({
+          data: orderedFseibans.map((fseiban, index) => ({
+            csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+            location: params.locationKey,
+            fseiban,
+            priorityOrder: index + 1,
+            sourceType
+          }))
+        });
+      }
+      await regenerateProductionScheduleGlobalRowRank({ locationKey: params.locationKey, sourceType }, tx);
+      return { orderedFseibans, previousOrderedFseibans };
+    },
+    { timeout: 60_000, maxWait: 10_000 }
+  );
 }
 
 export async function listDueManagementGlobalRank(params: {
@@ -90,19 +117,7 @@ export async function listDueManagementGlobalRank(params: {
     }
   }
 
-  // 以前の共有の行は、どの拠点の順位でもないので返さない。
-  if (params.locationKey.trim() === GLOBAL_SHARED_LOCATION_KEY) {
-    return [];
-  }
-  const rows = await prisma.productionScheduleGlobalRank.findMany({
-    where: {
-      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-      location: params.locationKey
-    },
-    orderBy: [{ priorityOrder: 'asc' }, { fseiban: 'asc' }],
-    select: { fseiban: true }
-  });
-  return rows.map((row) => row.fseiban);
+  return readGlobalRankRows(prisma, params.locationKey);
 }
 
 export async function replaceDueManagementGlobalRank(params: {
@@ -113,6 +128,8 @@ export async function replaceDueManagementGlobalRank(params: {
   temporaryTtlMinutes?: number;
   orderedFseibans: string[];
   sourceType?: 'auto' | 'manual';
+  /** 指定すると、ロック内の現在の順位が順番まで同じときだけ書く。 */
+  expectedPreviousOrderedFseibans?: string[];
 }): Promise<string[]> {
   const scope = params.scope ?? 'globalShared';
   if (scope === 'localTemporary') {
@@ -156,11 +173,18 @@ export async function replaceDueManagementGlobalRank(params: {
     scope === 'locationScoped'
       ? params.locationKey
       : params.locationKey;
-  return replaceGlobalRankInternal({
+  const expected = params.expectedPreviousOrderedFseibans;
+  const result = await replaceGlobalRankInternal({
     locationKey: writeLocation,
-    orderedFseibans: params.orderedFseibans,
+    resolveOrderedFseibans: (current) => {
+      if (expected && (expected.length !== current.length || expected.some((value, index) => value !== current[index]))) {
+        throw new GlobalRankChangedDuringGenerationError(current);
+      }
+      return params.orderedFseibans;
+    },
     sourceType: params.sourceType
   });
+  return result.orderedFseibans;
 }
 
 export async function mergeDueManagementGlobalRank(params: {
@@ -168,20 +192,17 @@ export async function mergeDueManagementGlobalRank(params: {
   targetLocation?: string;
   scope?: RankingScope;
   prioritizedFseibans: string[];
-}): Promise<string[]> {
+}): Promise<{ orderedFseibans: string[]; previousOrderedFseibans: string[] }> {
   const prioritized = normalizeFseibanList(params.prioritizedFseibans);
-  const existing = await listDueManagementGlobalRank({
-    locationKey: params.locationKey,
-    targetLocation: params.targetLocation,
-    scope: params.scope
-  });
-  const merged = [...prioritized, ...existing.filter((fseiban) => !prioritized.includes(fseiban))];
   return replaceGlobalRankInternal({
     locationKey:
       (params.scope ?? 'globalShared') === 'locationScoped'
         ? params.locationKey
         : params.locationKey,
-    orderedFseibans: merged,
+    resolveOrderedFseibans: (existing) => [
+      ...prioritized,
+      ...existing.filter((fseiban) => !prioritized.includes(fseiban))
+    ],
     sourceType: 'manual'
   });
 }

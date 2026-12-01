@@ -43,7 +43,7 @@ describe('due management daily plan / carryover', () => {
     vi.useFakeTimers();
     mocks.findUnique.mockReset().mockResolvedValue(null);
     mocks.listGlobalRank.mockReset().mockResolvedValue([]);
-    mocks.mergeGlobalRank.mockReset().mockResolvedValue([]);
+    mocks.mergeGlobalRank.mockReset().mockResolvedValue({ orderedFseibans: [], previousOrderedFseibans: [] });
     mocks.saveDecisionEvent.mockReset().mockResolvedValue(undefined);
     mocks.tx.productionScheduleDailyPlan.upsert.mockReset();
     mocks.tx.productionScheduleDailyPlanItem.deleteMany.mockReset();
@@ -167,8 +167,7 @@ describe('due management daily plan / carryover', () => {
         confirmedAt: null,
         updatedAt: new Date('2026-11-04T15:30:00.000Z')
       });
-      mocks.listGlobalRank.mockResolvedValue(['OLD']);
-      mocks.mergeGlobalRank.mockResolvedValue(['B', 'A', 'OLD']);
+      mocks.mergeGlobalRank.mockResolvedValue({ orderedFseibans: ['B', 'A', 'OLD'], previousOrderedFseibans: ['OLD'] });
 
       const plan = await replaceDueManagementDailyPlan({ locationKey: 'loc', orderedFseibans: [' B ', 'A', 'B', ''] });
 
@@ -184,11 +183,6 @@ describe('due management daily plan / carryover', () => {
         ]
       });
 
-      expect(mocks.listGlobalRank).toHaveBeenCalledWith({
-        locationKey: 'site-of-loc',
-        targetLocation: 'loc',
-        scope: 'globalShared'
-      });
       expect(mocks.mergeGlobalRank).toHaveBeenCalledWith({
         locationKey: 'site-of-loc',
         targetLocation: 'loc',
