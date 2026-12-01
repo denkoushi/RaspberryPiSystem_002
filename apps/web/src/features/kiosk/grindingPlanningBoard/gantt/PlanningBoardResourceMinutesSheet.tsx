@@ -118,8 +118,12 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
   const pending = useRef<Value | null>(null);
   const queue = useMemo(() => queueFor(key), [key]);
   const syncFailure = useRef<() => void>(() => undefined);
-  syncFailure.current = () => setPlanningBoardMinutesFailure(key,
-    queue.failed && !queue.saving && !queue.listeners.size && (drafts.has(key) || !queue.shown) ? { siteKey: siteKey ?? '', resourceCd, fhincd } : null);
+  syncFailure.current = () => {
+    const unsaved = drafts.get(key);
+    // A shared row saves under its group's first machine; name the machine the part is on.
+    setPlanningBoardMinutesFailure(key, { siteKey: siteKey ?? '', resourceCd: items[0]?.effectiveResourceCd ?? items[0]?.originalResourceCd ?? resourceCd, fhincd },
+      queue.failed && !queue.saving && !queue.listeners.size && (!queue.shown || Boolean(unsaved && (unsaved.resetRow || complete(unsaved)))));
+  };
   const wasFrozen = useRef(frozen);
   useEffect(() => {
     if (wasFrozen.current && !frozen) {

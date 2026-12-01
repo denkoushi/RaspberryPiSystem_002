@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { usePlanningBoardMinutesFailures } from './planningBoardMinutesFailures';
+import { setPlanningBoardMinutesFailure, usePlanningBoardMinutesFailures } from './planningBoardMinutesFailures';
 import { PlanningBoardResourceMinutesSheet } from './PlanningBoardResourceMinutesSheet';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -66,4 +66,36 @@ it('stops reporting a conflict once the reopened row has shown it', async () => 
   expect(screen.getByText('保存できませんでした。')).toBeInTheDocument();
   view.rerender(<Board part="CONFLICT" open={false} />);
   expect(shown()).toBe('');
+});
+
+it('does not report an unfinished edit made after the conflict was shown', async () => {
+  save.mockRejectedValue(conflict());
+  const view = render(<Board part="LATER" />);
+  edit('LATER');
+  view.rerender(<Board part="LATER" open={false} />);
+  await settle();
+  view.rerender(<Board part="LATER" />);
+  fireEvent.change(screen.getByRole('spinbutton', { name: /^LATER 段取/ }), { target: { value: '5' } });
+  view.rerender(<Board part="LATER" open={false} />);
+  expect(shown()).toBe('');
+});
+
+it('lets a regrouped row take over', () => {
+  const { resourceCd, ...row } = { siteKey: 'REGROUP', resourceCd: '306', fhincd: 'P' };
+  setPlanningBoardMinutesFailure('305', { ...row, resourceCd }, true);
+  render(<Failures siteKey="REGROUP" />);
+  expect(shown()).toBe('306 P');
+  act(() => setPlanningBoardMinutesFailure('306', { ...row, resourceCd }, false));
+  expect(shown()).toBe('');
+});
+
+it('reports a shared row under its own machine, not the group representative', async () => {
+  save.mockRejectedValue(new Error('network'));
+  const items = [{ itemId: 'G', fhincd: 'G', fhinmei: 'G', quantity: 4, originalResourceCd: '306', originalRequiredMinutes: 60 } as GrindingPlanningBoardItem];
+  const view = (open: boolean) => <><Failures siteKey="GROUP" />{open && <PlanningBoardResourceMinutesSheet resourceCd="305" siteKey="GROUP" items={items} values={[]} disabled={false} />}</>;
+  const { rerender } = render(view(true));
+  edit('G');
+  rerender(view(false));
+  await settle();
+  expect(shown()).toBe('306 G');
 });

@@ -5,10 +5,12 @@ type MinutesFailure = { siteKey: string; resourceCd: string; fhincd: string };
 let failures: ReadonlyMap<string, MinutesFailure> = new Map();
 const listeners = new Set<() => void>();
 
-export function setPlanningBoardMinutesFailure(key: string, failure: MinutesFailure | null) {
-  if (failures.has(key) === Boolean(failure)) return;
-  const next = new Map(failures);
-  if (failure) next.set(key, failure); else next.delete(key);
+export function setPlanningBoardMinutesFailure(key: string, row: MinutesFailure, failed: boolean) {
+  // Regrouping machines changes a row's key, so the same part on the same machine replaces the old entry.
+  const next = new Map([...failures].filter(([other, { siteKey, resourceCd, fhincd }]) => other !== key &&
+    !(siteKey === row.siteKey && resourceCd === row.resourceCd && fhincd === row.fhincd)));
+  if (!failed && next.size === failures.size) return;
+  if (failed) next.set(key, row);
   failures = next;
   listeners.forEach((listener) => listener());
 }

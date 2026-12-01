@@ -1371,14 +1371,17 @@ describe('forward PlanningBoardGanttView', () => {
     rerender(draw(new Set()));
     expect(screen.getAllByRole('button', { name: /の数量/ }).every((button) => !button.hasAttribute('disabled'))).toBe(true);
   });
-  it('names the part whose minutes failed to save after the sheet closed, only while it is on the board', () => {
-    setPlanningBoardMinutesFailure('failed', { siteKey: 'site', resourceCd: '305', fhincd: 'LOST' });
-    const minutes = (fhincd: string) => ({ resourceMinutes: { siteKey: 'site', ownSourceResourceCds: [], values: [] }, resourceMinutesItems: [item({ fhincd })] });
+  it('names the part whose minutes failed to save after the sheet closed, only while it is on that machine', () => {
+    const lost = { siteKey: 'site', resourceCd: '305', fhincd: 'LOST' };
+    setPlanningBoardMinutesFailure('failed', lost, true);
+    const minutes = (fhincd: string, effectiveResourceCd = '305') => ({ resourceMinutes: { siteKey: 'site', ownSourceResourceCds: [], values: [] }, resourceMinutesItems: [item({ fhincd, effectiveResourceCd })] });
     const { rerender } = render(<PlanningBoardGanttView {...props([item()])} minutes={minutes('LOST')} />);
     expect(screen.getByRole('alert')).toHaveTextContent('305 LOST の所要時間を保存できませんでした。');
+    rerender(<PlanningBoardGanttView {...props([item()])} minutes={minutes('LOST', '306')} />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     rerender(<PlanningBoardGanttView {...props([item()])} minutes={minutes('OTHER')} />);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    act(() => setPlanningBoardMinutesFailure('failed', null));
+    act(() => setPlanningBoardMinutesFailure('failed', lost, false));
   });
   it.each(['pending', 'error'] as const)('offers both clear actions while minutes are %s', async (state) => {
     const entry = item({ itemId: 'piece:a', kind: 'piece', pieceId: 'a', parentItemId: 'parent', plannedQuantity: 1,
