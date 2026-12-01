@@ -158,7 +158,12 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
     const page = await browser.newPage();
     await page.setContent(buildWeeklySummaryHtml(data));
     const text = (await page.evaluate('document.body.innerText')) as string;
+    const shrunk = await page.evaluate("document.querySelectorAll('.irow [style*=font-size]').length");
+    await page.evaluate("document.querySelectorAll('.irow .il,.apx tbody td:first-child').forEach(e=>{e.style.fontSize='16pt';e.style.overflow='visible'})");
+    const overlaps = await page.evaluate('weeklyOverlaps(document).length');
     await page.close();
     expect(text).toContain('100 以下');
+    expect(shrunk).toBeGreaterThan(0);
+    expect(overlaps).toBeGreaterThan(0);
   }, 120_000);
 });
