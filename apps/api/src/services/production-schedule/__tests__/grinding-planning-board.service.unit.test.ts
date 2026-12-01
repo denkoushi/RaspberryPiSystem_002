@@ -1848,22 +1848,18 @@ describe('bulk grinding resource order service', () => {
     }
   });
 
-  it('moves the latest parent arrival to siblings without an own date when cancelling a piece', async () => {
+  it('moves the latest parent arrival to every sibling when cancelling a piece', async () => {
     const { parent, target, payload, scope } = splitItems();
     const arrivalDate = new Date('2026-11-06');
     const arrivals = mocks.prisma.productionScheduleGrindingPlanningBoardArrival;
     arrivals.findFirst.mockResolvedValueOnce({ arrivalDate });
-    arrivals.findMany.mockResolvedValueOnce([{ itemKey: 'piece:c' }]);
     expect(await updateGrindingPlanningBoardArrival({ ...payload, recorded: false }))
       .toEqual({ itemId: target.itemId, manualArrivalDate: null });
     expect(arrivals.findFirst).toHaveBeenCalledWith({
       where: { ...scope, itemKey: parent.itemId }, orderBy: { arrivalDate: 'desc' }, select: { arrivalDate: true }
     });
-    expect(arrivals.findMany).toHaveBeenCalledWith({
-      where: { ...scope, itemKey: { in: ['piece:a', 'piece:b', 'piece:c'] } }, select: { itemKey: true }, distinct: ['itemKey']
-    });
     expect(arrivals.createMany).toHaveBeenCalledExactlyOnceWith({
-      data: ['piece:a', 'piece:b'].map((itemKey) => ({ ...scope, itemKey, arrivalDate })), skipDuplicates: true
+      data: ['piece:a', 'piece:b', 'piece:c'].map((itemKey) => ({ ...scope, itemKey, arrivalDate })), skipDuplicates: true
     });
     expect(arrivals.deleteMany.mock.calls).toEqual([[{ where: { ...scope, itemKey: target.itemId } }], [{ where: { ...scope, itemKey: parent.itemId } }]]);
   });
