@@ -685,11 +685,11 @@ describe('automatic unit split', () => {
     mocks.items = [item()];
     mocks.rows.mockImplementation(async () => { now.mockReturnValue(8500); return []; });
     await autoSplitSessakuUnits({ siteKey: 'statement-timeout' });
-    expect(mocks.timeout.mock.calls.map(([, value]) => value)).toEqual(['9000ms', '9000ms', '9000ms', '9000ms', '500ms', '500ms', '500ms', '500ms']);
+    expect(mocks.timeout.mock.calls.map(([, value]) => value)).toEqual(['9000ms', '9000ms', '9000ms', '9000ms', '9000ms', '500ms', '500ms', '500ms', '500ms']);
     expect(mocks.rows.mock.calls[0][0]).toEqual(expect.objectContaining({ $queryRaw: expect.any(Function) }));
     expect(mocks.rows.mock.calls[0][0].$queryRaw).not.toBe(mocks.query);
     for (const [index, read] of [mocks.rows, mocks.sets, mocks.details, mocks.overrides, mocks.ranks].entries()) {
-      expect(read.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.timeout.mock.invocationCallOrder[index + 3]);
+      expect(read.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.timeout.mock.invocationCallOrder[index + 4]);
     }
   });
   it('warns and retains a retry after a candidate statement timeout, then splits the tail', async () => {
