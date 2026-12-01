@@ -100,6 +100,8 @@ export interface GrindingPlanningBoardRankResponse {
   itemRevision: string;
   overrideVersion: number;
   alternateRank: number | null;
+  /** Later bars of the same piece, whose revisions the save also changed. */
+  laterItems?: GrindingPlanningBoardItem[];
 }
 
 export type GrindingPlanningBoardResourceOrderPlacement = 'before' | 'after';

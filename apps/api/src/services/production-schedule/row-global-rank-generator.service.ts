@@ -1,3 +1,5 @@
+import type { Prisma } from '@prisma/client';
+
 import {
   listGlobalRowRankPartPriorities,
   listGlobalRowRankTargets,
@@ -21,35 +23,33 @@ const compareStrings = (left: string, right: string): number => left.localeCompa
 export async function regenerateProductionScheduleGlobalRowRank(params: {
   locationKey: string;
   sourceType?: 'auto' | 'manual';
-}): Promise<{
+}, tx: Prisma.TransactionClient): Promise<{
   generatedCount: number;
   rankedFseibanCount: number;
 }> {
   const sourceType = params.sourceType ?? 'manual';
-  const seibanRanks = await listGlobalSeibanRankSeeds(params.locationKey);
+  const seibanRanks = await listGlobalSeibanRankSeeds(params.locationKey, tx);
   const rankedFseibans = seibanRanks.map((row) => row.fseiban);
   if (rankedFseibans.length === 0) {
     await replaceGlobalRowRanks({
       locationKey: params.locationKey,
       sourceType,
       rankedRows: []
-    });
+    }, tx);
     return {
       generatedCount: 0,
       rankedFseibanCount: 0
     };
   }
 
-  const [targets, partPriorities] = await Promise.all([
-    listGlobalRowRankTargets({
-      locationKey: params.locationKey,
-      targetFseibans: rankedFseibans
-    }),
-    listGlobalRowRankPartPriorities({
-      locationKey: params.locationKey,
-      targetFseibans: rankedFseibans
-    })
-  ]);
+  const targets = await listGlobalRowRankTargets({
+    locationKey: params.locationKey,
+    targetFseibans: rankedFseibans
+  }, tx);
+  const partPriorities = await listGlobalRowRankPartPriorities({
+    locationKey: params.locationKey,
+    targetFseibans: rankedFseibans
+  }, tx);
 
   const seibanPriorityMap = new Map(seibanRanks.map((row) => [row.fseiban, row.priorityOrder]));
   const partPriorityMap = new Map(partPriorities.map((row) => [`${row.fseiban}::${row.fhincd}`, row.priorityRank]));
@@ -86,7 +86,7 @@ export async function regenerateProductionScheduleGlobalRowRank(params: {
     locationKey: params.locationKey,
     sourceType,
     rankedRows
-  });
+  }, tx);
 
   return {
     generatedCount: rankedRows.length,
