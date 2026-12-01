@@ -133,3 +133,24 @@ it('disables group actions while saving', () => {
   expect(screen.getByLabelText('021を組から外す')).toBeDisabled();
   expect(screen.getByRole('button', { name: '組を解く' })).toBeDisabled();
 });
+
+it('keeps space for the selected part and remove buttons before selection and lists every machine name once', () => {
+  const base = productionFixture(1, 1).items[0]!;
+  const items = ['ＤＦＬ７１６１', 'DFL7161', 'L300KP', null].map((machineName, index) => ({ ...base, itemId: `m-${index}`, fhincd: 'PART', fhinmei: '部品名', machineName, effectiveResourceCd: '021' }));
+  items.push({ ...base, itemId: 'other', fhincd: 'NO-MODEL', fhinmei: '別の部品', machineName: null, effectiveResourceCd: '021' });
+  const { container } = render(<PlanningBoardResourceMinutesSheet resourceCd="021" items={items} disabled={false}
+    values={[{ resourceCd: '021', fhincd: 'PART', perUnitMinutes: null, setupMinutes: null, ops: [1, 2].map((opNo) => ({ opNo, minutes: 5, setupMinutes: 1 })) }]} />);
+  const band = container.querySelector('[data-planning-board-value-selected]')!;
+  expect(band).toBeEmptyDOMElement();
+  const spaces = () => container.querySelectorAll('[data-remove-space]');
+  expect(spaces()).toHaveLength(2);
+  fireEvent.click(screen.getByText('PART').closest('tr')!);
+  expect(container.querySelector('[data-planning-board-value-selected]')).toBe(band);
+  expect(band).toHaveTextContent('PART部品名');
+  expect([...band.querySelectorAll('span')].map((name) => name.textContent)).toEqual(['DFL7161', 'L300KP']);
+  expect(spaces()).toHaveLength(0);
+  expect(screen.getAllByLabelText(/^PART \d工程を外す$/)).toHaveLength(2);
+  fireEvent.click(screen.getByText('NO-MODEL').closest('tr')!);
+  expect(band).toHaveTextContent('NO-MODEL別の部品');
+  expect(band.querySelectorAll('span')).toHaveLength(0);
+});

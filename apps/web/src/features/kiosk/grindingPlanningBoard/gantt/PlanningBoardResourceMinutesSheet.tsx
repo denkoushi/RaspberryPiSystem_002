@@ -2,6 +2,7 @@ import { isAxiosError } from 'axios';
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useKioskSameModelResourceGroups, useReplaceKioskSameModelResourceGroups, useUpdateKioskGrindingPlanningBoardResourcePartMinutes } from '../../../../api/hooks/production-schedule';
+import { normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoardItemResource';
 import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
@@ -393,7 +394,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
         max={op ? 100000 - (unitOf(value) ?? 0) + (op.minutes ?? 0) : 100000}
         positive={Boolean(op)} invalid={error || Boolean(op && (op.minutes === null || op.minutes <= 0))} draft={!op && value.setupMinutes !== null && value.perUnitMinutes === null}
         onChange={(minutes, invalid, cancelSave) => changeUnit(minutes, op?.opNo, invalid, cancelSave)} />
-        {selected && op && <button type="button" aria-label={`${fhincd} ${no}工程を外す`} disabled={disabled} className="h-11 w-10 shrink-0 rounded-lg border-2 border-slate-700 text-xl text-slate-400" onClick={() => remove(op)}>×</button>}</div></td></Fragment>;
+        {op && (selected ? <button type="button" aria-label={`${fhincd} ${no}工程を外す`} disabled={disabled} className="h-11 w-10 shrink-0 rounded-lg border-2 border-slate-700 text-xl text-slate-400" onClick={() => remove(op)}>×</button> : <div data-remove-space className="w-10 shrink-0" />)}</div></td></Fragment>;
     })}
     <td className={`${cell} sticky right-0 z-10 min-w-[240px] ${bg}`}><div className="flex gap-2">
       {hasOps && <button type="button" disabled={disabled || value.ops.length >= 20} className="h-11 w-[104px] rounded-lg border-2 border-dashed border-slate-700 text-slate-400 disabled:opacity-35" onClick={add}>＋工程</button>}
@@ -451,7 +452,8 @@ export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap
     } finally { saving.current = false; setIsSaving(false); }
   };
   const button = 'h-11 rounded-lg border-2 border-slate-700 px-3 text-base font-normal text-slate-400 disabled:opacity-35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300';
-  return <div data-planning-board-value-sheet role="region" aria-label="品番の値" className="absolute inset-x-0 bottom-0 z-[60] flex flex-col border-t-[3px] border-amber-400 bg-slate-900 shadow-2xl" style={{ height: `min(${PLANNING_BOARD_SHEET_RATIO * 100}%, ${PLANNING_BOARD_SHEET_MAX_HEIGHT}px)` }}>
+  return <div data-planning-board-value-sheet role="region" aria-label="品番の値" className="pointer-events-none absolute inset-x-0 bottom-0 z-[60] flex flex-col px-4 pb-4" style={{ height: `min(${PLANNING_BOARD_SHEET_RATIO * 100}%, ${PLANNING_BOARD_SHEET_MAX_HEIGHT}px)` }}>
+    <div className="pointer-events-auto flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border-[3px] border-amber-400 bg-slate-800 shadow-[0_0_48px_20px_rgba(0,0,0,0.9)]">
     <div className="min-h-0 overflow-auto">{[...tables].map(([representative, members]) => {
       const group = groups.find((group) => group.resourceCds.includes(representative));
       const others = groups.filter((entry) => entry !== group);
@@ -488,6 +490,7 @@ export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap
         <ResourceMinutesTable {...props} disabled={props.disabled || isSaving || mutation.isPending || !!pending} shared={!!group} resourceCd={representative} resourceCds={members} items={visible.length === 1 ? props.items : props.items.filter(item => isPlanningBoardItemOn(item, members))} />
       </div>;
     })}</div>
+    </div>
   </div>;
 }
 
@@ -518,9 +521,13 @@ function ResourceMinutesTable({ resourceCd, siteKey, shared, resourceCds, items,
   const hasOps = (resourceCds ?? [resourceCd]).some((cd) => isPlanningBoardUnitSplitEnabled(cd, unitSplitEnabledByResource)) || used.size > 0;
   const columnKey = used.size ? [...used].sort((a, b) => a - b).join(',') : '1';
   const columns = useMemo(() => columnKey.split(',').map(Number), [columnKey]);
+  const machineNames = [...new Set((groups.get(selected ?? '') ?? []).map((item) => normalizeMachineName(item.machineName)))].filter(Boolean);
   const header = 'sticky top-0 z-20 border-b border-slate-700 bg-slate-950 px-2 py-2 text-[15px] font-normal text-slate-400';
   return <>
-    {selected && <div className="px-4 py-2 break-words text-[17px]"><b className="mr-2 font-mono">{selected}</b>{groups.get(selected)?.[0]?.fhinmei}</div>}
+    <div data-planning-board-value-selected className="sticky top-0 z-40 flex h-14 items-center gap-8 bg-slate-800 px-4 text-[17px] leading-6">{selected && <>
+      <div className="shrink-0"><b className="mr-2 font-mono">{selected}</b>{groups.get(selected)?.[0]?.fhinmei}</div>
+      <div className="flex min-w-0 flex-wrap gap-x-6 font-mono">{machineNames.map((name) => <span key={name}>{name}</span>)}</div>
+    </>}</div>
     <div className="min-h-0 overflow-auto"><table className="w-max text-left"><thead><tr>
       <th className={`${header} sticky left-0 z-30`}>品番</th><th className={`${header} text-right`}>個数</th><th className={`${header} whitespace-nowrap text-right`}>元の1台</th><th className={`${header} min-w-[150px] text-right`}>合計</th>
       {columns.map((no) => <th key={no} colSpan={2} className={header}>{hasOps && <b className="mb-1 block border-b border-slate-700 pb-1 text-base text-sky-300">{no}工程</b>}<div className="grid grid-cols-[184px_220px]"><span>段取り</span><span>1台</span></div></th>)}
