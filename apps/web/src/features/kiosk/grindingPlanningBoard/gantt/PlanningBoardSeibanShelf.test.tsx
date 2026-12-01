@@ -503,7 +503,9 @@ it('selects a completed tile to undo it, without counting it or joining the part
   fireEvent.click(screen.getByRole('button', { name: '未完了に戻す' }));
   expect(onToggle).toHaveBeenCalledWith(done);
   fireEvent.click(screen.getByTestId('planning-shelf-tile-imp'));
-  expect(screen.getByRole('button', { name: '取込で完了' })).toBeDisabled();
+  expect(screen.getByTestId('planning-shelf-tile-imp')).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('button', { name: '取込で完了' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '未完了に戻す' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'すべて' }).nextElementSibling!);
   expect(screen.queryByTestId('planning-shelf-tile-done')).toBeNull();
   fireEvent.click(screen.getByText('フランジ'));
