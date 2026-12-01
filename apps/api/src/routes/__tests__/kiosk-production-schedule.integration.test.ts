@@ -3556,6 +3556,41 @@ describe('Kiosk Production Schedule API', () => {
     expect(overrides).toEqual([{ targetLocation: '第2工場 - 計画端末', orderedFseibans: autoBody.orderedFseibans }]);
   });
 
+  it('auto-generate keeps the selected location rank when reorder exceeds the limit', async () => {
+    await prisma.clientDevice.updateMany({ where: { apiKey: CLIENT_KEY }, data: { canProxyOtherDevices: true } });
+    for (const [index, fseiban] of ['NO-ROW', 'A'].entries()) {
+      await prisma.productionScheduleSeibanDueDate.create({
+        data: { csvDashboardId: DASHBOARD_ID, fseiban, dueDate: new Date('2026-03-10T00:00:00.000Z') }
+      });
+      await prisma.productionScheduleGlobalRank.create({
+        data: {
+          csvDashboardId: DASHBOARD_ID,
+          location: '第2工場',
+          fseiban,
+          priorityOrder: index + 1,
+          sourceType: 'manual'
+        }
+      });
+    }
+    const autoRes = await app.inject({
+      method: 'PUT',
+      url: '/api/kiosk/production-schedule/due-management/global-rank/auto-generate',
+      headers: { 'x-client-key': CLIENT_KEY, 'x-due-management-token': dueManagementToken },
+      payload: { maxReorderDeltaRatio: 0.95, targetLocation: '第2工場 - 計画端末', rankingScope: 'globalShared' }
+    });
+    expect(autoRes.statusCode).toBe(200);
+    expect(autoRes.json()).toMatchObject({ applied: false, previousOrderedFseibans: ['NO-ROW', 'A'] });
+    const ranks = await prisma.productionScheduleGlobalRank.findMany({
+      where: { csvDashboardId: DASHBOARD_ID },
+      orderBy: { priorityOrder: 'asc' },
+      select: { location: true, fseiban: true }
+    });
+    expect(ranks).toEqual([
+      { location: '第2工場', fseiban: 'NO-ROW' },
+      { location: '第2工場', fseiban: 'A' }
+    ]);
+  });
+
   it('isolates due-management daily plan by location', async () => {
     const saveTest = await app.inject({
       method: 'PUT',
