@@ -1,10 +1,11 @@
 import clsx from 'clsx';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { KioskResourceProcessChips } from '../../../../components/kiosk/resourceProgress/KioskResourceProcessChips';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { pageZoom } from '../pageZoom';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
+import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 import { PlanningBoardPiecePopover } from '../PlanningBoardPiecePopover';
 import { usePlanningBoardProcessChips } from '../planningBoardProcessChips';
 
@@ -12,6 +13,7 @@ import { ganttBarGeometry, unknownPlanningBarWidth } from './planningBoardGanttG
 import { isNormalGanttBar , dateToDay, dayLabel, shiftedDueDate } from './planningBoardGanttLayout';
 import { PlanningBoardGanttSendOutStars } from './PlanningBoardGanttSendOutStars';
 import { PlanningBoardLateStar, usePlanningBoardLateStars } from './planningBoardLateStars';
+import { PlanningBoardNonconformityMark } from './PlanningBoardNonconformityMark';
 import { PIECE_NOTCH_MIN_WIDTH, pieceNotchClipPath } from './planningBoardPieceNotch';
 import { operationSplitColor } from './planningBoardSeibanColor';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
@@ -191,6 +193,7 @@ export const PlanningBoardGanttRow = memo(function PlanningBoardGanttRow({
   });
   const visibleIds = new Set(visibleBars.map((bar) => bar.item.itemId));
   const chipsByPart = usePlanningBoardProcessChips();
+  const nonconformities = useContext(PlanningBoardNonconformitiesContext);
   const lateStars = usePlanningBoardLateStars(row.bars, dateToDay(today));
   // One chip strip per part, under that part's last bar on this row.
   const lastBarByPart = new Map<string, GanttBar>();
@@ -218,6 +221,12 @@ export const PlanningBoardGanttRow = memo(function PlanningBoardGanttRow({
             selected={selectedItemIds.has(bar.item.itemId)} sibling={resourceView && selectedParts.has(bar.partKey)}
             dimmed={resourceView && selectedParts.size > 0 && !selectedParts.has(bar.partKey)} {...interaction} />
         ))}
+        {visibleBars.map((bar) => {
+          if (planningBoardNonconformities(nonconformities, bar.item.fhincd, bar.resource).length === 0) return null;
+          const rect = ganttBarGeometry(bar, start, dayWidth, false)!;
+          return <PlanningBoardNonconformityMark key={`nc:${bar.item.itemId}`} itemId={bar.item.itemId} dimmed={interaction.focusedSeiban != null && interaction.focusedSeiban !== bar.item.fseiban}
+            style={{ top: 1, left: rect.left + rect.width - (bar.unknown ? unknownPlanningBarWidth(bar.item) : Math.max(5, (bar.end! - bar.start!) * dayWidth)) }} />;
+        })}
         {visibleBars.filter((bar) => lateStars.has(bar.item.itemId)).map((bar) => (
           <PlanningBoardLateStar key={`late:${bar.item.itemId}`} left={(bar.end! - start) * dayWidth - (bar.unknown ? unknownPlanningBarWidth(bar.item) : Math.max(5, (bar.end! - bar.start!) * dayWidth))} top={26} />
         ))}

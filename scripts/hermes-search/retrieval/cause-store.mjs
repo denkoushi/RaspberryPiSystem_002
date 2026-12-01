@@ -17,13 +17,13 @@ async function readOptional(filePath) {
   }
 }
 
-export async function readCauseStore(filePath) {
+export async function readCauseStore(filePath, { schema = CAUSE_STORE_SCHEMA, ids = CAUSE_CATEGORY_IDS } = {}) {
   const byHash = new Map();
   for (const line of (await readOptional(filePath)).split('\n')) {
     try {
       const row = JSON.parse(line);
-      if (row?.schema !== CAUSE_STORE_SCHEMA || !isHash(row.textSha256)
-        || !CAUSE_CATEGORY_IDS.includes(row.categoryId) || !isHash(row.promptSha256)
+      if (row?.schema !== schema || !isHash(row.textSha256)
+        || !ids.includes(row.categoryId) || !isHash(row.promptSha256)
         || typeof row.classifiedAt !== 'string') continue;
       byHash.set(row.textSha256, row);
     } catch { /* A malformed line must not hide the rest of the cache. */ }

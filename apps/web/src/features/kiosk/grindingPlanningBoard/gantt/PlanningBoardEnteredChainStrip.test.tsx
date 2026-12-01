@@ -24,6 +24,7 @@ let update: (change: (items: GrindingPlanningBoardItem[]) => GrindingPlanningBoa
 
 let setPin: (on: boolean) => void;
 let setTest: (on: boolean) => void;
+let lanes = ['021', '022'];
 let marks: ReadonlyMap<string, readonly never[]> = new Map();
 
 function Board() {
@@ -33,9 +34,9 @@ function Board() {
   update = setItems;
   setPin = setPinState;
   setTest = setTestState;
-  const gantt = usePlanningBoardGantt({ ...fixture.options, items, resources: ['021', '022'], category: 'cutting',
+  const gantt = usePlanningBoardGantt({ ...fixture.options, items, resources: lanes, category: 'cutting',
     enabled: true, preferenceScope: 'entered-chain', enteredOrderSupported: true });
-  return <PlanningBoardNonconformitiesContext.Provider value={marks}><PlanningBoardGanttDisplay category="cutting" layout={gantt.layout} resourceLanes={['021', '022']}
+  return <PlanningBoardNonconformitiesContext.Provider value={marks}><PlanningBoardGanttDisplay category="cutting" layout={gantt.layout} resourceLanes={lanes}
     singleResourceCd={gantt.singleResourceCd} scale={14} resourceView resourceNameMap={{}} disabled={false} dragDisabled={false}
     capacity={{ dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() }}
     selectedItemIds={new Set()} onToggleItem={vi.fn()} onDueDrop={vi.fn()} focusedSeiban={null} onFocusedSeibanChange={vi.fn()}
@@ -50,7 +51,7 @@ beforeEach(() => {
   localStorage.setItem('kiosk-planning-board-entered-view', JSON.stringify({ schemaVersion: 1, only: true }));
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
 });
-afterEach(() => { localStorage.clear(); marks = new Map(); });
+afterEach(() => { localStorage.clear(); marks = new Map(); lanes = ['021', '022']; });
 
 it('shows the strip only while exactly one bar is selected', () => {
   expect(strip()).not.toBeInTheDocument();
@@ -131,6 +132,28 @@ it('marks only bars of a matching part and opens the content from the strip', ()
   fireEvent.click(bar(0));
   fireEvent.click(screen.getByRole('button', { name: '不適合情報（1件）' }));
   expect(screen.getByRole('region', { name: '不適合情報' })).toHaveTextContent('寸法不良');
+});
+
+it('marks the bars while all the machines are shown from today', () => {
+  cleanup();
+  localStorage.removeItem('kiosk.planning-board.single-resource:entered-chain');
+  marks = new Map([['PART', [nonconformity]]]) as never;
+  render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
+  expect(screen.getAllByTestId('planning-gantt-nonconformity-item-0')[0]!.style.filter).toContain('drop-shadow');
+  expect(screen.queryByTestId('planning-gantt-nonconformity-item-2')).not.toBeInTheDocument();
+});
+
+it.each([[0, '切削の傷', '研削の焼け'], [1, '研削の焼け', '切削の傷']])('opens the content of the process of pressed bar %i', (index, shown, hidden) => {
+  cleanup();
+  localStorage.removeItem('kiosk.planning-board.single-resource:entered-chain');
+  lanes = ['021', '305'];
+  marks = new Map([['PART', [{ ...nonconformity, process: 'cutting', nonconformityContent: '切削の傷' }, { ...nonconformity, id: 'nc-2', process: 'grinding', nonconformityContent: '研削の焼け' }]]]) as never;
+  render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
+  act(() => update(items => items.map(item => item.itemId === 'item-1' ? { ...item, originalResourceCd: '305', effectiveResourceCd: '305' } : item)));
+  fireEvent.click(bar(index));
+  fireEvent.click(screen.getByRole('button', { name: '不適合情報（1件）' }));
+  expect(screen.getByRole('region', { name: '不適合情報' })).toHaveTextContent(shown);
+  expect(screen.getByRole('region', { name: '不適合情報' })).not.toHaveTextContent(hidden);
 });
 
 it('shows no mark and no strip button without a matching nonconformity', () => {

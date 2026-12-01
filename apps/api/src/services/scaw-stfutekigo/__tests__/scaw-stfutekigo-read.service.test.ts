@@ -8,6 +8,10 @@ vi.mock('../../../lib/prisma.js', () => ({
   prisma: { scawStfutekigoCurrent: { findMany: vi.fn() } }
 }));
 
+vi.mock('../nonconformity-process.js', () => ({
+  resolveNonconformityProcesses: vi.fn(async () => new Map([['case-1', 'grinding']]))
+}));
+
 const findMany = vi.mocked(prisma.scawStfutekigoCurrent.findMany);
 
 describe('ScawStFutekigoReadService', () => {
@@ -73,6 +77,7 @@ describe('ScawStFutekigoReadService', () => {
     await new ScawStFutekigoReadService().readCurrentMachineShop();
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
+        select: expect.objectContaining({ manufacturingOrderNo: true }),
         where: {
           originDepartmentCode: '110507051',
           partNumber: { not: null },
@@ -80,6 +85,16 @@ describe('ScawStFutekigoReadService', () => {
         }
       })
     );
+  });
+
+  it('adds the resolved process to each machine-shop row and defaults to unknown', async () => {
+    findMany.mockResolvedValue([
+      { id: 'case-1', nonconformityNo: 'F-1', partNumber: 'P-1', manufacturingOrderNo: 'O1', discoveredOn: null },
+      { id: 'case-2', nonconformityNo: 'F-2', partNumber: 'P-2', manufacturingOrderNo: null, discoveredOn: null }
+    ] as never);
+    const items = await new ScawStFutekigoReadService().readCurrentMachineShop();
+    expect(items.map((item) => [item.id, item.process])).toEqual([['case-1', 'grinding'], ['case-2', 'unknown']]);
+    expect(items[0]).not.toHaveProperty('manufacturingOrderNo');
   });
 
   it('does not query for a blank part number', async () => {

@@ -1,5 +1,6 @@
 import { prisma } from '../../lib/prisma.js';
 import { normalizeWorkInstructionPartNumber } from '../work-instructions/domain/normalization.js';
+import { resolveNonconformityProcesses, type NonconformityProcess } from './nonconformity-process.js';
 
 export type ScawStFutekigoReadItem = {
   id: string;
@@ -17,7 +18,10 @@ export type ScawStFutekigoReadItem = {
 /** 起因部署コード: 三島工場製造部機械課 */
 export const MACHINE_SHOP_DEPARTMENT_CODE = '110507051';
 
-export type ScawStFutekigoMachineShopItem = ScawStFutekigoReadItem & { partNumber: string };
+export type ScawStFutekigoMachineShopItem = ScawStFutekigoReadItem & {
+  partNumber: string;
+  process: NonconformityProcess;
+};
 
 export type ScawStFutekigoCurrentRepository = {
   readCurrentByPartNumber(partNumber: string): Promise<ReadonlyArray<ScawStFutekigoReadItem>>;
@@ -107,11 +111,15 @@ export class PrismaScawStFutekigoCurrentRepository implements ScawStFutekigoCurr
         partNumber: { not: null },
         isPresentInLatestSnapshot: true
       },
-      select: CURRENT_SELECT,
+      select: { ...CURRENT_SELECT, manufacturingOrderNo: true },
       orderBy: [...CURRENT_ORDER_BY]
     });
-    return rows.flatMap((row) =>
-      row.partNumber ? [{ ...toReadItem(row), partNumber: row.partNumber }] : []
+    const withPart = rows.filter((row) => row.partNumber);
+    const processes = await resolveNonconformityProcesses(withPart);
+    return withPart.flatMap((row) =>
+      row.partNumber
+        ? [{ ...toReadItem(row), partNumber: row.partNumber, process: processes.get(row.id) ?? 'unknown' }]
+        : []
     );
   }
 }
