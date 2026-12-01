@@ -46,12 +46,14 @@ export type InstrumentLoanSummary = {
   cells: Record<string, InstrumentCellState>;
 };
 
+export const DAY_MS = 86_400_000;
+
 /** 送る日の前日までの count 日(昇順、JST)。 */
 export function resolveWeeklySummaryDays(sendDateYmd: string, count = 30): string[] {
   const { start } = resolveJstDayRange(sendDateYmd);
   const days: string[] = [];
   for (let i = count; i >= 1; i -= 1) {
-    days.push(toJstDate(new Date(start.getTime() - i * 86_400_000)).toISOString().slice(0, 10));
+    days.push(toJstDate(new Date(start.getTime() - i * DAY_MS)).toISOString().slice(0, 10));
   }
   return days;
 }

@@ -6,6 +6,7 @@ import { CsvDashboardIngestor } from './csv-dashboard-ingestor.js';
 import { CsvDashboardStorage } from '../../lib/csv-dashboard-storage.js';
 import { CsvDashboardSourceService } from './csv-dashboard-source.service.js';
 import { NoMatchingMessageError } from '../backup/storage/gmail-storage.provider.js';
+import { MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID } from '../measuring-instruments/constants.js';
 import { MeasuringInstrumentLoanEventService } from '../measuring-instruments/measuring-instrument-loan-event.service.js';
 import { PrismaCsvImportSubjectPatternProvider } from '../imports/csv-import-subject-pattern.provider.js';
 import { GmailUnifiedMailboxFetcher } from '../backup/gmail-unified-mailbox-fetcher.js';
@@ -67,7 +68,6 @@ export class CsvDashboardImportService {
   private errorDispositionPolicy = new CsvErrorDispositionPolicy();
   private postIngestService = new CsvDashboardPostIngestService();
 
-  private static readonly MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
   private static readonly INGEST_AUDIT_PREFIX = '[ingest-audit]';
 
   private static canFetchUnifiedMailbox(
@@ -415,7 +415,7 @@ export class CsvDashboardImportService {
             totalSkipped += result.rowsSkipped;
 
             // 計測機器持出返却のイベント投影
-            if (dashboardId === CsvDashboardImportService.MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID) {
+            if (dashboardId === MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID) {
               await this.measuringInstrumentLoanEventService.projectEventsFromCsv({
                 dashboardId,
                 csvContent,

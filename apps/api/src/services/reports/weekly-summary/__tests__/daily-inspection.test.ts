@@ -34,6 +34,10 @@ describe('resolveWeeklySummaryDays', () => {
 });
 
 describe('aggregateMachineInspections', () => {
+  it('treats an unknown result as abnormal, same as the app screens', () => {
+    const r = aggregateMachineInspections([machine('A')], [mrow('1', 'A', '2026-11-30T01:00:00Z', 'x', '要確認')], D);
+    expect(r[0]!.cells).toEqual({ '2026-11-30': 'abnormal' });
+  });
   it('splits days at JST midnight', () => {
     const r = aggregateMachineInspections(
       [machine('A')],

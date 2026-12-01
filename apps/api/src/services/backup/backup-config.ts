@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID } from '../measuring-instruments/constants.js';
+
 /**
  * CSVインポートタイプ
  */
@@ -294,7 +296,7 @@ export const defaultBackupConfig: BackupConfig = {
       name: 'MeasuringInstrumentLoans (csvDashboards)',
       provider: 'gmail',
       targets: [
-        { type: 'csvDashboards', source: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' }
+        { type: 'csvDashboards', source: MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID }
       ],
       schedule: '0 * * * *',
       enabled: false,

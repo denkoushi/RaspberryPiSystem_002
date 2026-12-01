@@ -6,14 +6,13 @@ import {
   aggregateInstrumentLoans,
   aggregateMachineInspections,
   aggregateRiggingInspections,
+  DAY_MS,
   resolveWeeklySummaryDays,
   type InstrumentLoanSummary,
   type MachineInspectionSummary,
   type RiggingInspectionSummary,
 } from './daily-inspection.js';
 import { MACHINE_DAILY_INSPECTION_DASHBOARD_ID } from './weekly-summary.config.js';
-
-const DAY_MS = 86_400_000;
 
 export type DailyInspections = {
   days: string[];
@@ -29,13 +28,13 @@ export async function loadDailyInspections(
 ): Promise<DailyInspections> {
   const days = resolveWeeklySummaryDays(sendDateYmd);
   const first = resolveJstDayRange(days[0]!).start;
-  const lastEnd = resolveJstDayRange(days[days.length - 1]!).end;
   const from = new Date(first.getTime() - 3 * DAY_MS);
   const riggingFrom = new Date(resolveJstDayRange(days[days.length - 1]!).start.getTime() - 92 * DAY_MS);
   const createdAt = options?.createdBefore ? { createdAt: { lt: options.createdBefore } } : {};
+  // 終わりでは絞らない。日付の列を読めない行の occurredAt は取り込み時刻になる。日の判定は集計側で行う。
   const readRows = (csvDashboardId: string, gte: Date) =>
     prisma.csvDashboardRow.findMany({
-      where: { csvDashboardId, occurredAt: { gte, lt: lastEnd }, ...createdAt },
+      where: { csvDashboardId, occurredAt: { gte }, ...createdAt },
       select: { id: true, rowData: true },
     });
   const [machineRows, riggingRows, instrumentRows, machines, gears] = await Promise.all([
