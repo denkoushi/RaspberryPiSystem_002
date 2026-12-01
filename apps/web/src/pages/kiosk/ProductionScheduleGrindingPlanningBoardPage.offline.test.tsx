@@ -13,6 +13,8 @@ import { PlanningBoardPage, ProductionScheduleGrindingPlanningBoardPage } from '
 
 import type { AxiosResponse } from 'axios';
 
+vi.mock('../../api/hooks/self-inspection-nonconformities', () => ({ useMachineShopNonconformities: () => ({ data: undefined }) }));
+
 const board = () => ({
   siteKey: 'site-1', category: 'grinding', view: 'resource', sourceRevision: 'revision-1', boardVersion: 1,
   registeredFseibans: ['26-1041'], uncheckedFseibans: [], seibanOrder: ['26-1041'], resources: ['305'],

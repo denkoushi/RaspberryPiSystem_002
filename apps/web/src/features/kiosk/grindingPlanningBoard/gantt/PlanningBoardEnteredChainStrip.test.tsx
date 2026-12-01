@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { productionFixture } from '../__perf__/fixture';
+import { PlanningBoardNonconformitiesContext } from '../planningBoardNonconformities';
 
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
 import { usePlanningBoardGantt } from './usePlanningBoardGantt';
@@ -23,6 +24,7 @@ let update: (change: (items: GrindingPlanningBoardItem[]) => GrindingPlanningBoa
 
 let setPin: (on: boolean) => void;
 let setTest: (on: boolean) => void;
+let marks: ReadonlyMap<string, readonly never[]> = new Map();
 
 function Board() {
   const [items, setItems] = useState(initial);
@@ -33,12 +35,12 @@ function Board() {
   setTest = setTestState;
   const gantt = usePlanningBoardGantt({ ...fixture.options, items, resources: ['021', '022'], category: 'cutting',
     enabled: true, preferenceScope: 'entered-chain', enteredOrderSupported: true });
-  return <PlanningBoardGanttDisplay category="cutting" layout={gantt.layout} resourceLanes={['021', '022']}
+  return <PlanningBoardNonconformitiesContext.Provider value={marks}><PlanningBoardGanttDisplay category="cutting" layout={gantt.layout} resourceLanes={['021', '022']}
     singleResourceCd={gantt.singleResourceCd} scale={14} resourceView resourceNameMap={{}} disabled={false} dragDisabled={false}
     capacity={{ dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() }}
     selectedItemIds={new Set()} onToggleItem={vi.fn()} onDueDrop={vi.fn()} focusedSeiban={null} onFocusedSeibanChange={vi.fn()}
     enteredOrder={gantt.enteredView && { ...gantt.enteredView, commit: vi.fn() }} minutes={{ resourceMinutesItems: items }} pinMode={pin}
-    testBarControls={{ bars: [], selectedBar: test ? testBar : null, selectedId: test ? testBar.itemId : null, select: vi.fn(), disabled: false, nextSequence: 1 } as never} />;
+    testBarControls={{ bars: [], selectedBar: test ? testBar : null, selectedId: test ? testBar.itemId : null, select: vi.fn(), disabled: false, nextSequence: 1 } as never} /></PlanningBoardNonconformitiesContext.Provider>;
 }
 const bar = (id: number) => screen.getAllByTestId(`planning-gantt-bar-item-${id}`)[0]!;
 const strip = () => screen.queryByTestId('planning-gantt-chain-strip');
@@ -48,7 +50,7 @@ beforeEach(() => {
   localStorage.setItem('kiosk-planning-board-entered-view', JSON.stringify({ schemaVersion: 1, only: true }));
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
 });
-afterEach(() => localStorage.clear());
+afterEach(() => { localStorage.clear(); marks = new Map(); });
 
 it('shows the strip only while exactly one bar is selected', () => {
   expect(strip()).not.toBeInTheDocument();
@@ -115,4 +117,24 @@ it.each([['pin mode', () => setPin], ['a test bar selection', () => setTest]] as
   act(() => setter()(true));
   act(() => setter()(false));
   expect(strip()).not.toBeInTheDocument();
+});
+
+const nonconformity = { id: 'nc-1', discoveredOn: '2026-09-02', originDepartmentName: '三島工場製造部機械課', remarks: null, nonconformityContent: '寸法不良', dispositionContent: null, correctiveContent1: null, correctiveContent2: null, partName: null, machineName: null };
+
+it('marks only bars of a matching part and opens the content from the strip', () => {
+  cleanup();
+  marks = new Map([['PART', [nonconformity]]]) as never;
+  render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
+  expect(screen.getAllByTestId('planning-gantt-nonconformity-item-0').length).toBeGreaterThan(0);
+  expect(screen.getAllByTestId('planning-gantt-nonconformity-item-1').length).toBeGreaterThan(0);
+  expect(screen.queryByTestId('planning-gantt-nonconformity-item-2')).not.toBeInTheDocument();
+  fireEvent.click(bar(0));
+  fireEvent.click(screen.getByRole('button', { name: '不適合情報（1件）' }));
+  expect(screen.getByRole('region', { name: '不適合情報' })).toHaveTextContent('寸法不良');
+});
+
+it('shows no mark and no strip button without a matching nonconformity', () => {
+  expect(screen.queryByTestId('planning-gantt-nonconformity-item-0')).not.toBeInTheDocument();
+  fireEvent.click(bar(0));
+  expect(screen.queryByRole('button', { name: /不適合情報/ })).not.toBeInTheDocument();
 });

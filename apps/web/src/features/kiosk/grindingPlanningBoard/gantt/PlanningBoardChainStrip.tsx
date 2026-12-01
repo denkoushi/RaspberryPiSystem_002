@@ -1,8 +1,11 @@
 import clsx from 'clsx';
-import { Fragment } from 'react';
+import { Fragment, useContext } from 'react';
 
+import { SelfInspectionNonconformityPanel } from '../../../work-instructions/SelfInspectionNonconformityPanel';
 import { normalizeMachineName } from '../../productionSchedule/machineName';
+import { pageZoom } from '../pageZoom';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
+import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 import { PlanningBoardPiecePopover } from '../PlanningBoardPiecePopover';
 
 import { ganttResourceLabel } from './ganttResourceLabel';
@@ -11,7 +14,7 @@ import { planningBoardProcessGroupKey } from './planningBoardChainStripBars';
 import type { NormalGanttBar as GanttBar } from './planningBoardGanttLayout';
 import type { PlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
-import type { Ref } from 'react';
+import type { CSSProperties, Ref } from 'react';
 
 type Props = {
   ref?: Ref<HTMLDivElement>;
@@ -29,8 +32,18 @@ type Props = {
   chainView?: PlanningBoardChainView;
   onChainViewToggle?: () => void;
 };
+function nonconformityPanelStyle(button: HTMLButtonElement, count: number): CSSProperties {
+  const zoom = pageZoom();
+  const strip = button.closest('[role=region]')!.getBoundingClientRect();
+  const bar = [...document.querySelectorAll('[data-testid^=planning-gantt-bar-][aria-pressed=true]')].map((element) => element.getBoundingClientRect()).find((rect) => rect.right > 0 && rect.left < innerWidth);
+  return { width: `min(calc(${100 / zoom}vw - 16px), ${count > 1 ? 96 : 48}rem)`, maxWidth: 'none',
+    ...(strip.top < innerHeight / 2 ? { top: strip.bottom / zoom + 8, maxHeight: (innerHeight - strip.bottom) / zoom - 16 } : { bottom: (innerHeight - strip.top) / zoom + 8, maxHeight: strip.top / zoom - 16 }),
+    ...(bar && bar.left < 600 ? { right: 8 } : { left: 8 }) };
+}
+
 export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, resourceNameMap, currentItemId, onStep, onClose, chainView, onChainViewToggle, onCompleteToggle, completionPendingItemIds, disabled, pieceDisabled }: Props) {
   const part = bars[0]!.item;
+  const nonconformities = useContext(PlanningBoardNonconformitiesContext);
   const processPositions = new Map<string, number>();
   const positions = bars.map(({ item }) => {
     const key = planningBoardProcessGroupKey(item);
@@ -43,6 +56,7 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, re
       <strong className="text-base">{part.fhinmei || part.fhincd}</strong>
       <div className="text-sm text-white">{part.fseiban} · {part.fhincd} · {processCount}工程</div>
     </div>
+    <SelfInspectionNonconformityPanel key={part.itemId} variant="strip" items={planningBoardNonconformities(nonconformities, part.fhincd)} panelStyle={nonconformityPanelStyle} />
     {bars.map((bar, index) => <Fragment key={bar.item.itemId}>
       {index > 0 && (bars[index - 1]!.item.parentItemId ?? bars[index - 1]!.item.itemId) !== (bar.item.parentItemId ?? bar.item.itemId) && <span aria-hidden="true" className="text-slate-400">→</span>}
       <button type="button" aria-current={currentItemId === bar.item.itemId ? 'step' : undefined}

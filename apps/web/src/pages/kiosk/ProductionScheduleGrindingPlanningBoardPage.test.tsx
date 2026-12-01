@@ -100,6 +100,8 @@ vi.mock('../../api/domains/production-schedule/grinding-planning-board', async (
 
 vi.mock('../../api/hooks/production-schedule/d-schedule-minutes', () => ({ useKioskDScheduleMinutes: () => mocks.minutes() }));
 
+vi.mock('../../api/hooks/self-inspection-nonconformities', () => ({ useMachineShopNonconformities: () => ({ data: undefined }) }));
+
 vi.mock('../../api/hooks', () => ({
   useKioskSessakuPieceMutations: vi.fn(() => ({
     opSplit: useMutation({ mutationFn: (args: unknown) => mocks.opSplit(args) }),

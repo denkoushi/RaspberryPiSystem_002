@@ -44,3 +44,14 @@ export async function getSelfInspectionNonconformities(
   );
   return data.items;
 }
+
+export type MachineShopNonconformity = SelfInspectionNonconformity & { partNumber: string };
+
+/** Active nonconformities whose origin department is the Mishima machine shop. */
+export async function getMachineShopNonconformities(signal?: AbortSignal): Promise<MachineShopNonconformity[]> {
+  const { data } = await api.get<{ items: MachineShopNonconformity[] }>(
+    '/kiosk/self-inspection/nonconformities/machine-shop',
+    { signal }
+  );
+  return data.items;
+}

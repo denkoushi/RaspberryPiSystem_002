@@ -50,6 +50,7 @@ describe('ScawStFutekigoReadService', () => {
       select: {
         id: true,
         nonconformityNo: true,
+        partNumber: true,
         discoveredOn: true,
         originDepartmentName: true,
         remarks: true,
@@ -65,6 +66,20 @@ describe('ScawStFutekigoReadService', () => {
         { nonconformityNo: 'desc' }
       ]
     });
+  });
+
+  it('reads machine-shop rows by origin department code', async () => {
+    findMany.mockResolvedValue([]);
+    await new ScawStFutekigoReadService().readCurrentMachineShop();
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          originDepartmentCode: '110507051',
+          partNumber: { not: null },
+          isPresentInLatestSnapshot: true
+        }
+      })
+    );
   });
 
   it('does not query for a blank part number', async () => {

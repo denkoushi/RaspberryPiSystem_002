@@ -13,7 +13,7 @@ const querySchema = z.object({
   partNumber: z.string().trim().min(1).max(200)
 });
 
-type ReadService = Pick<ScawStFutekigoReadService, 'readCurrentByPartNumber'>;
+type ReadService = Pick<ScawStFutekigoReadService, 'readCurrentByPartNumber' | 'readCurrentMachineShop'>;
 
 export type SelfInspectionNonconformityRouteOptions = {
   read?: ReadService;
@@ -55,6 +55,14 @@ export async function registerSelfInspectionNonconformityRoutes(
       if (!partNumber) return { count: 0, items: [] };
       const items = await read.readCurrentByPartNumber(partNumber);
       return { count: items.length, items: items.map(toDto) };
+    }
+  );
+  app.get(
+    '/kiosk/self-inspection/nonconformities/machine-shop',
+    { preHandler: [canRead], config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } },
+    async () => {
+      const items = await read.readCurrentMachineShop();
+      return { items: items.map((item) => ({ partNumber: item.partNumber, ...toDto(item) })) };
     }
   );
 }

@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type CSSProperties } from 'react';
 
 import { collapseNonconformitiesForDisplay } from './selfInspectionNonconformityDisplay';
 
@@ -10,7 +10,9 @@ export type SelfInspectionNonconformityPanelProps = {
   errorMessage?: string;
   onRetry?: () => void;
   /** `rail` renders a compact icon button for the manual page rail; its panel opens to the rail's left. */
-  variant?: 'header' | 'rail';
+  variant?: 'header' | 'rail' | 'strip';
+  /** `strip` only: computes the fixed panel position from the button when it opens. */
+  panelStyle?: (button: HTMLButtonElement, count: number) => CSSProperties;
 };
 
 const fields: ReadonlyArray<{
@@ -44,9 +46,11 @@ export function SelfInspectionNonconformityPanel({
   isLoading = false,
   errorMessage,
   onRetry,
-  variant = 'header'
+  variant = 'header',
+  panelStyle
 }: SelfInspectionNonconformityPanelProps) {
   const [expanded, setExpanded] = useState(false);
+  const [stripStyle, setStripStyle] = useState<CSSProperties>();
   const panelId = useId();
   const displayItems = useMemo(() => collapseNonconformitiesForDisplay(items), [items]);
   const countLabel = displayItems.length > 0 ? `（${displayItems.length}件）` : '';
@@ -56,7 +60,7 @@ export function SelfInspectionNonconformityPanel({
   if (displayItems.length === 0 && !isLoading && !errorMessage) return null;
 
   return (
-    <div className="relative shrink-0">
+    <div className={variant === 'strip' ? 'sticky right-0 z-30 order-last ml-auto shrink-0 rounded-md bg-slate-950' : 'relative shrink-0'}>
       {variant === 'rail' ? (
         <button
           type="button"
@@ -76,7 +80,10 @@ export function SelfInspectionNonconformityPanel({
           className="min-h-11 shrink-0 rounded-md border border-amber-300/50 bg-amber-300/10 px-3 text-sm font-bold text-amber-100 hover:bg-amber-300/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
           aria-expanded={expanded}
           aria-controls={panelId}
-          onClick={() => setExpanded((current) => !current)}
+          onClick={(event) => {
+            if (variant === 'strip' && !expanded) setStripStyle(panelStyle?.(event.currentTarget, displayItems.length));
+            setExpanded((current) => !current);
+          }}
         >
           不適合情報{countLabel}
         </button>
@@ -85,9 +92,10 @@ export function SelfInspectionNonconformityPanel({
       {expanded ? (
         <aside
           id={panelId}
-          className={`${variant === 'rail' ? 'fixed right-[4.75rem] top-2 max-h-[calc(100dvh-1rem)]' : 'absolute right-0 top-[calc(100%+0.5rem)] max-h-[calc(100dvh-7rem)]'} z-20 flex w-[min(90vw,34rem)] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-lg border border-amber-300/50 bg-slate-950/95 text-white shadow-2xl`}
+          className={`${variant === 'strip' ? 'fixed' : variant === 'rail' ? 'fixed right-[4.75rem] top-2 max-h-[calc(100dvh-1rem)]' : 'absolute right-0 top-[calc(100%+0.5rem)] max-h-[calc(100dvh-7rem)]'} z-20 flex w-[min(90vw,34rem)] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-lg border border-amber-300/50 bg-slate-950/95 text-white shadow-2xl`}
           role="region"
           aria-label="不適合情報"
+          style={variant === 'strip' ? stripStyle : undefined}
         >
           <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-white/15 bg-slate-900 px-3 py-2">
             <h3 className="min-w-0 truncate text-sm font-bold text-amber-100">
@@ -126,7 +134,12 @@ export function SelfInspectionNonconformityPanel({
                 この部品の不適合情報はありません
               </p>
             ) : (
-              <div className="space-y-3" role="list" aria-label="不適合情報一覧">
+              <div
+                className={variant === 'strip' ? 'grid gap-3' : 'space-y-3'}
+                style={variant === 'strip' ? { gridTemplateColumns: `repeat(${Math.min(2, displayItems.length)}, minmax(0, 1fr))` } : undefined}
+                role="list"
+                aria-label="不適合情報一覧"
+              >
                 {displayItems.map((item, index) => (
                   <article
                     key={item.id}

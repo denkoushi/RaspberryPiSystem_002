@@ -5,6 +5,7 @@ import { PlacementLocationBadge } from '../../../../components/kiosk/PlacementLo
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
 import { formatPlanningBoardItemMinutes } from '../planningBoardLoad';
+import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
 import { CHIP_LINE_HEIGHT, CHIP_STRIP_FIT, layoutChipStrips, planningBoardBadgeWidth } from './planningBoardChipStrips';
@@ -94,6 +95,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
   const { gate, frozen } = usePlanningBoardOffline();
   const entryDrag = useContext(PlanningBoardEnteredDragContext);
+  const nonconformities = useContext(PlanningBoardNonconformitiesContext);
   const rowRef = useCallback((element: HTMLDivElement | null) => registerRow?.(row.key, element), [registerRow, row.key]);
   const [heldItemId, setHeldItemId] = useState<string | null>(null);
   const currentDay = today ?? Math.floor(now);
@@ -380,6 +382,10 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                   left: Math.min((segment.start - start) * dayWidth + Math.max(2, segmentWidth - 32), width - 30) }} />}{split && <span aria-hidden="true" data-gantt-unit-underline data-seiban-unfocused={focusedSeiban === null ? 'underline' : undefined} className={clsx('pointer-events-none absolute h-[3px] rounded', focusedSeiban !== null && focusedSeiban !== normal?.fseiban ? 'opacity-20' : focusedPartKey !== null && !inChain ? 'opacity-30' : undefined)}
               style={{ top: (foldedWindow ? 95 : NORMAL_BAR_TOP + 73) * verticalScale, left: (segment.start - start) * dayWidth, width: segmentWidth, background: operationSplitColor(color, 0) }} />}</div>;
           })}
+          {foldedWindow && segments[0] && normal && !bar.opSplitContinuation && opIndex === 0 && planningBoardNonconformities(nonconformities, normal.fhincd).length > 0 && <span data-testid={`planning-gantt-nonconformity-${bar.item.itemId}`} data-seiban-unfocused={focusedSeiban === null ? 'mark' : undefined}
+            className={clsx('pointer-events-none absolute z-[9] h-4 w-4 text-amber-300', focusedSeiban !== null && focusedSeiban !== normal.fseiban && 'opacity-20')}
+            style={{ left: (segments[0].start - start) * dayWidth, top: FOLDED_BAR_TOP * verticalScale - 17 }}>
+            <svg aria-hidden="true" className="block h-full w-full" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.6}><path d="M12 3l10 18H2L12 3z" /><path d="M12 10v5M12 18h.01" /></svg></span>}
           {segments[0] && lateStars.has(bar.item.itemId) && <PlanningBoardLateStar left={(segments[0].start - start) * dayWidth} top={(foldedWindow ? 91 : NORMAL_BAR_TOP + 69) * verticalScale - 16} />}
           {selected && bar.due && <span data-testid={`planning-gantt-due-${bar.item.itemId}`} title={`納期 ${bar.due}`} className="pointer-events-none absolute bottom-0 -translate-x-1/2 text-xs leading-none text-rose-400"
             style={{ left: Math.max(0, ((foldedWindow?.working && dateToDay(bar.due) + 1 <= foldedWindow.end ? singleResourceWindowTime(foldedWindow, dateToDay(bar.due) + 1) : dateToDay(bar.due) + 1) - start) * dayWidth) }}>▲</span>}
