@@ -377,6 +377,39 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       expect(after.find((item) => item.itemId === leadingId)).toEqual(leading);
       await expect(updateGrindingPlanningBoardOverrides(request)).rejects.toMatchObject({ statusCode: 409 });
     });
+    it.each((['overrides', 'bulk order', 'order', 'rank'] as const).flatMap((kind) => [[kind, false], [kind, true]] as const))(
+      'returns the later bar saved by its leading bar so it can be saved next without reloading: %s (stored: %s)', async (kind, stored) => {
+      const result = await units();
+      await configure(result.pieces[0].itemId, [10, 20]);
+      const leadingId = result.pieces[0].itemId;
+      const laterId = `pieceops:${result.pieces[0].pieceId}:2`;
+      const keys = { siteKey: site, itemKey: { in: [leadingId, laterId] } };
+      if (stored) await prisma.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: keys, data: { alternateRank: 5 } });
+      else await prisma.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: keys });
+      const snapshot = await board();
+      const get = (itemId: string) => snapshot.items.find((item) => item.itemId === itemId)!;
+      const reference = (item: GrindingPlanningBoardItem) => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version });
+      const leading = get(leadingId);
+      const neighbour = snapshot.items.find((item) => item.kind === 'piece' && item.pieceId !== leading.pieceId && item.effectiveResourceCd === leading.effectiveResourceCd)!;
+      const request = { siteKey: site, sourceRevision: snapshot.sourceRevision };
+      let items: GrindingPlanningBoardItem[];
+      if (kind === 'rank') items = (await updateGrindingPlanningBoardRank({ ...request, ...reference(leading), alternateRank: 9 })).laterItems!;
+      else if (kind === 'overrides') items = (await updateGrindingPlanningBoardOverrides({ ...request, entryOrder: true, items: [{ ...reference(leading), entered: true, alternateRank: 9 }] })).items;
+      else if (kind === 'bulk order') items = (await updateGrindingPlanningBoardResourceOrderBulk({ ...request,
+        resourceCd: leading.effectiveResourceCd!, items: [neighbour, leading].map(reference) })).items;
+      else items = (await updateGrindingPlanningBoardResourceOrder({ ...request, ...reference(leading),
+        targetItemId: neighbour.itemId, targetItemRevision: neighbour.itemRevision, targetOverrideVersion: neighbour.version, placement: 'after' })).items;
+      expect(items.filter((item) => item.itemId === laterId)).toHaveLength(1);
+      const later = items.find((item) => item.itemId === laterId)!;
+      expect(later.itemRevision).not.toBe(get(laterId).itemRevision);
+      const fresh = (await board()).items.find((item) => item.itemId === laterId)!;
+      const placement = ({ itemRevision, version, alternateRank, effectiveResourceCd, effectiveDueDate, specialDue, orderPinned, entered }: GrindingPlanningBoardItem) =>
+        ({ itemRevision, version, alternateRank, effectiveResourceCd, effectiveDueDate, specialDue, orderPinned, entered });
+      expect(placement(later)).toEqual(placement(fresh));
+      const saved = await updateGrindingPlanningBoardOverrides({ siteKey: site, sourceRevision: (await board()).sourceRevision, entryOrder: true,
+        items: [{ ...reference(later), entered: true, alternateRank: 11 }] });
+      expect(saved.items[0]).toMatchObject({ itemId: laterId, alternateRank: 11 });
+    });
     it('rejects a later bar alone after its leading bar was changed from another screen', async () => {
       const result = await units();
       await configure(result.pieces[0].itemId, [10, 20]);
