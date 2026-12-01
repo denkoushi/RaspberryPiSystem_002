@@ -6,7 +6,7 @@ import { acquireFkojunstStatusMailCriticalTransactionLock } from './fkojunst-sta
 import { normalizeProductionScheduleResourceCd } from './policies/resource-category-policy.service.js';
 
 // 機械でない資源。同じ工順に機械の行と並んで届くのが普通なので、付け替えの証拠にも、隠す対象にもしない。
-const NON_MACHINE_RESOURCE_CDS = ['10', 'MSZ', 'KUMITATE1', 'KUMITATE2'];
+export const NON_MACHINE_RESOURCE_CDS = ['10', 'MSZ', 'KUMITATE1', 'KUMITATE2'];
 
 /** 取り込み完了と同じトランザクションで、今回届いた工順の機械の資源だけを照合する。 */
 export async function refreshDroppedProductionScheduleResources(
