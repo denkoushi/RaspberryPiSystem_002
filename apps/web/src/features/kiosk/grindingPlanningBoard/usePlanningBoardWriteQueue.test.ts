@@ -211,6 +211,16 @@ describe('planning board background writes', () => {
     expect(test.result.current.items[0]?.entered).toBe(true);
   });
 
+  it('refreshes once more when a write saved after an earlier one failed', async () => {
+    const h = setup();
+    h.change('a', 1); h.change('b', 4);
+    await act(async () => h.requests[0].reject(new Error('network')));
+    const calls = h.refresh.mock.calls.length;
+    await act(async () => h.requests[1].resolve(h.saved('b', 4, 1)));
+    expect(h.refresh.mock.calls.length).toBe(calls + 1);
+    h.unmount();
+  });
+
   it('shows no saving or saved notice for quiet writes, but still reports failures', async () => {
     const onStart = vi.fn(); const onSuccess = vi.fn(); const onError = vi.fn();
     const refresh = async () => ({ isError: false });
