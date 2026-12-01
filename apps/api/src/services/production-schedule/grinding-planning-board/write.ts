@@ -44,10 +44,12 @@ export async function resolveCurrentProjectionInTransaction(params: { dueSource?
   const details = await readRowDetails(params.client, rows.map((row) => row.id));
   const ranks = await readRanks(params.client, rows.map((row) => row.id), params.siteKey);
   const parentItemIds = rows.map((row) => buildGrindingPlanningBoardRowItemId(asRowData(row.rowData)));
+  // A later bar's revision also covers its piece's own override, even when only the later bar is requested.
+  const pieceItemIds = params.itemIds.flatMap((id) => { const pieceId = sessakuPieceIdFromItemId(id); return pieceId ? [`piece:${pieceId}`] : []; });
   const overrides = params.preloaded?.overrides ?? await readOverrides(
     params.client,
     params.siteKey,
-    params.includeAllOverrides ? undefined : [...new Set([...params.itemIds, ...parentItemIds])]
+    params.includeAllOverrides ? undefined : [...new Set([...params.itemIds, ...pieceItemIds, ...parentItemIds])]
   );
   const masterResourceCds = await readMasterResourceCds(params.client);
   const progressScope = params.preloaded?.progressScope ?? [];

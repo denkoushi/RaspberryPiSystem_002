@@ -347,6 +347,48 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           orderPinned: true, alternateRank: index + 1 }))) });
       return { pieceId: set.pieces[0].id, ids };
     }
+    it.each(['order', 'arrival'] as const)('accepts a later bar alone while its leading bar has an override: %s', async (kind) => {
+      const result = await units();
+      await configure(result.pieces[0].itemId, [10, 20]);
+      const leadingId = result.pieces[0].itemId;
+      const laterId = `pieceops:${result.pieces[0].pieceId}:2`;
+      await prisma.productionScheduleGrindingPlanningBoardOverride.updateMany({
+        where: { siteKey: site, itemKey: { in: [leadingId, laterId] } }, data: { entered: true }
+      });
+      const snapshot = await board();
+      const leading = snapshot.items.find((item) => item.itemId === leadingId)!;
+      const later = snapshot.items.find((item) => item.itemId === laterId)!;
+      expect([leading.entered, later.entered]).toEqual([true, true]);
+      expect(leading.version).toBeGreaterThan(0);
+      if (kind === 'arrival') {
+        const saved = await updateGrindingPlanningBoardArrival({ siteKey: site, itemId: laterId,
+          itemRevision: later.itemRevision, overrideVersion: later.version, recorded: true });
+        expect(saved).toMatchObject({ itemId: laterId, manualArrivalDate: expect.any(String) });
+        return;
+      }
+      const request = { siteKey: site, sourceRevision: snapshot.sourceRevision, entryOrder: true as const,
+        items: [{ itemId: laterId, itemRevision: later.itemRevision, overrideVersion: later.version,
+          entered: true, alternateRank: 7 }] };
+      const saved = await updateGrindingPlanningBoardOverrides(request);
+      expect(saved.items.map((item) => item.itemId)).toEqual([laterId]);
+      const after = (await board()).items;
+      expect(after.find((item) => item.itemId === laterId)).toMatchObject({ entered: true, alternateRank: 7,
+        itemRevision: saved.items[0].itemRevision });
+      expect(after.find((item) => item.itemId === leadingId)).toEqual(leading);
+      await expect(updateGrindingPlanningBoardOverrides(request)).rejects.toMatchObject({ statusCode: 409 });
+    });
+    it('rejects a later bar alone after its leading bar was changed from another screen', async () => {
+      const result = await units();
+      await configure(result.pieces[0].itemId, [10, 20]);
+      const snapshot = await board();
+      const later = snapshot.items.find((item) => item.itemId === `pieceops:${result.pieces[0].pieceId}:2`)!;
+      await prisma.productionScheduleGrindingPlanningBoardOverride.updateMany({
+        where: { siteKey: site, itemKey: result.pieces[0].itemId }, data: { orderPinned: true, version: { increment: 1 } }
+      });
+      await expect(updateGrindingPlanningBoardOverrides({ siteKey: site, sourceRevision: snapshot.sourceRevision, entryOrder: true,
+        items: [{ itemId: later.itemId, itemRevision: later.itemRevision, overrideVersion: later.version,
+          entered: true, alternateRank: 7 }] })).rejects.toMatchObject({ statusCode: 409 });
+    });
     it('rejects configuration from a later bar moved to another machine without persisting any writes', async () => {
       const result = await units();
       await configure(result.pieces[0].itemId, [10, 20]);
