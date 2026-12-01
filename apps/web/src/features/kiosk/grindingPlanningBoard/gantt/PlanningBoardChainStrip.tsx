@@ -3,6 +3,7 @@ import { Fragment, useContext } from 'react';
 
 import { SelfInspectionNonconformityPanel } from '../../../work-instructions/SelfInspectionNonconformityPanel';
 import { normalizeMachineName } from '../../productionSchedule/machineName';
+import { pageZoom } from '../pageZoom';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
 import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 import { PlanningBoardPiecePopover } from '../PlanningBoardPiecePopover';
@@ -32,10 +33,11 @@ type Props = {
   onChainViewToggle?: () => void;
 };
 function nonconformityPanelStyle(button: HTMLButtonElement, count: number): CSSProperties {
+  const zoom = pageZoom();
   const strip = button.closest('[role=region]')!.getBoundingClientRect();
   const bar = [...document.querySelectorAll('[data-testid^=planning-gantt-bar-][aria-pressed=true]')].map((element) => element.getBoundingClientRect()).find((rect) => rect.right > 0 && rect.left < innerWidth);
-  return { width: `min(calc(100vw - 16px), ${count > 1 ? 96 : 48}rem)`, maxWidth: 'none',
-    ...(strip.top < innerHeight / 2 ? { top: strip.bottom + 8, maxHeight: innerHeight - strip.bottom - 16 } : { bottom: innerHeight - strip.top + 8, maxHeight: strip.top - 16 }),
+  return { width: `min(calc(${100 / zoom}vw - 16px), ${count > 1 ? 96 : 48}rem)`, maxWidth: 'none',
+    ...(strip.top < innerHeight / 2 ? { top: strip.bottom / zoom + 8, maxHeight: (innerHeight - strip.bottom) / zoom - 16 } : { bottom: (innerHeight - strip.top) / zoom + 8, maxHeight: strip.top / zoom - 16 }),
     ...(bar && bar.left < 600 ? { right: 8 } : { left: 8 }) };
 }
 
