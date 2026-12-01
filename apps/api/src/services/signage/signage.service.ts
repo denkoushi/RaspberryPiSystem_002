@@ -47,6 +47,7 @@ import type {
 import { isSignageCanvasLayout } from './signage-layout.types.js';
 import { CsvDashboardService } from '../csv-dashboard/index.js';
 import { MeasuringInstrumentLoanEventService } from '../measuring-instruments/measuring-instrument-loan-event.service.js';
+import { MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID } from '../measuring-instruments/constants.js';
 
 export interface SignageScheduleInput {
   name: string;
@@ -146,7 +147,6 @@ export class SignageService {
 
   private readonly csvDashboardService = new CsvDashboardService();
   private readonly measuringInstrumentLoanEventService = new MeasuringInstrumentLoanEventService();
-  private static readonly MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
 
   private toPrismaLayoutConfig(
     layoutConfig: SignageLayoutConfigJson | undefined
@@ -559,7 +559,7 @@ export class SignageService {
       return null;
     }
 
-    if (csvDashboardId === SignageService.MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID) {
+    if (csvDashboardId === MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID) {
       // 計測機器持出返却（MeasuringInstrumentLoans）は「今日」の持出状況のみを表示する（0件なら空）
       const rows = await this.measuringInstrumentLoanEventService.getTodayBorrowedRowsJst();
       const templateConfig = dashboard.templateConfig as { rowsPerPage?: number; cardsPerPage?: number };
