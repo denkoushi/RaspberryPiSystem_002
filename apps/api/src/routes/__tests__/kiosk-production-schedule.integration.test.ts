@@ -3501,7 +3501,7 @@ describe('Kiosk Production Schedule API', () => {
       method: 'PUT',
       url: '/api/kiosk/production-schedule/due-management/global-rank/auto-generate',
       headers: { 'x-client-key': CLIENT_KEY, 'x-due-management-token': dueManagementToken },
-      payload: { minCandidateCount: 1, maxReorderDeltaRatio: 1, targetLocation, rankingScope }
+      payload: { minCandidateCount: 1, maxReorderDeltaRatio: 0.95, targetLocation, rankingScope }
     });
     expect(autoRes.statusCode).toBe(200);
     expect(autoRes.json()).toMatchObject({ applied: true, previousOrderedFseibans: [], orderedFseibans: ['A'] });
@@ -3546,7 +3546,14 @@ describe('Kiosk Production Schedule API', () => {
       payload: { maxReorderDeltaRatio: 1, targetLocation: '第2工場 - 計画端末', rankingScope: 'localTemporary' }
     });
     expect(autoRes.statusCode).toBe(200);
-    expect((autoRes.json() as { previousOrderedFseibans: string[] }).previousOrderedFseibans).toEqual(['A']);
+    const autoBody = autoRes.json() as { applied: boolean; orderedFseibans: string[]; previousOrderedFseibans: string[] };
+    expect(autoBody.applied).toBe(true);
+    expect(autoBody.previousOrderedFseibans).toEqual(['A']);
+    const overrides = await prisma.productionScheduleGlobalRankTemporaryOverride.findMany({
+      where: { csvDashboardId: DASHBOARD_ID },
+      select: { targetLocation: true, orderedFseibans: true }
+    });
+    expect(overrides).toEqual([{ targetLocation: '第2工場 - 計画端末', orderedFseibans: autoBody.orderedFseibans }]);
   });
 
   it('isolates due-management daily plan by location', async () => {
