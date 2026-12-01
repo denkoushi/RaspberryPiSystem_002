@@ -1,3 +1,4 @@
+import { ASSEMBLY_LOT_MAX_QUANTITY } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -36,7 +37,6 @@ import type { AssemblyLotSummaryDto, AssemblySeibanCandidateDto, AssemblyWorkSes
 
 const DEFAULT_TORQUE_WRENCH_ID = 'CEM20N3X10D-BTLA';
 const MANUAL_LOT_QTY_MAX_DIGITS = 6;
-const MAX_LOT_QTY = 500;
 
 function normalizeIdentifier(value: string): string {
   return toHalfWidthAscii(value).toUpperCase().replace(/[^A-Z0-9._/-]/g, '').slice(0, 120);
@@ -50,7 +50,7 @@ function parsePositiveIntegerLotQty(value: string): number | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
   const parsed = Number.parseInt(trimmed, 10);
-  return Number.isInteger(parsed) && parsed > 0 && parsed <= MAX_LOT_QTY ? parsed : null;
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= ASSEMBLY_LOT_MAX_QUANTITY ? parsed : null;
 }
 
 export function KioskAssemblyHomePage() {
@@ -286,7 +286,7 @@ export function KioskAssemblyHomePage() {
 
   const adjustLotQty = (delta: -1 | 1) => {
     if (autoLotQty == null) return;
-    setAdjustedLotQty((current) => Math.min(MAX_LOT_QTY, Math.max(1, (current ?? autoLotQty) + delta)));
+    setAdjustedLotQty((current) => Math.min(ASSEMBLY_LOT_MAX_QUANTITY, Math.max(1, (current ?? autoLotQty) + delta)));
     setMessage(null);
   };
 
