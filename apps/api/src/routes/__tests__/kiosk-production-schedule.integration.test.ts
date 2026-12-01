@@ -3738,13 +3738,18 @@ describe('Kiosk Production Schedule API', () => {
       await prisma.productionScheduleGlobalRank.create({
         data: { csvDashboardId: DASHBOARD_ID, location: 'Test', fseiban: 'B', priorityOrder: 1, sourceType: 'manual' }
       });
-      await prisma.$executeRawUnsafe(`
-        CREATE OR REPLACE FUNCTION fail_row_rank_insert() RETURNS trigger AS $$
-        BEGIN RAISE EXCEPTION 'row rank insert blocked'; END; $$ LANGUAGE plpgsql`);
-      await prisma.$executeRawUnsafe(
-        `CREATE TRIGGER fail_row_rank_insert BEFORE INSERT ON "ProductionScheduleGlobalRowRank" FOR EACH ROW EXECUTE FUNCTION fail_row_rank_insert()`
-      );
+      const row = await prisma.csvDashboardRow.findFirstOrThrow({ where: { csvDashboardId: DASHBOARD_ID }, select: { id: true } });
+      await prisma.productionScheduleGlobalRowRank.create({
+        data: { csvDashboardId: DASHBOARD_ID, location: 'Test', csvDashboardRowId: row.id, fseiban: 'B', globalRank: 1, sourceType: 'manual' }
+      });
       try {
+        await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS fail_row_rank_insert ON "ProductionScheduleGlobalRowRank"`);
+        await prisma.$executeRawUnsafe(`
+          CREATE OR REPLACE FUNCTION fail_row_rank_insert() RETURNS trigger AS $$
+          BEGIN RAISE EXCEPTION 'row rank insert blocked'; END; $$ LANGUAGE plpgsql`);
+        await prisma.$executeRawUnsafe(
+          `CREATE TRIGGER fail_row_rank_insert BEFORE INSERT ON "ProductionScheduleGlobalRowRank" FOR EACH ROW EXECUTE FUNCTION fail_row_rank_insert()`
+        );
         const res = await app.inject({
           method: 'PUT',
           url: SAVE_URL,
@@ -3753,6 +3758,9 @@ describe('Kiosk Production Schedule API', () => {
         });
         expect(res.statusCode).not.toBe(200);
         expect(await readRank()).toEqual(['B']);
+        const rowRanks = await prisma.productionScheduleGlobalRowRank.findMany({ where: { csvDashboardId: DASHBOARD_ID, location: 'Test' } });
+        expect(rowRanks.map((rowRank) => rowRank.csvDashboardRowId)).toEqual([row.id]);
+        expect(await prisma.productionScheduleDailyPlanItem.count({ where: { fseiban: 'A' } })).toBe(0);
       } finally {
         await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS fail_row_rank_insert ON "ProductionScheduleGlobalRowRank"`);
         await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS fail_row_rank_insert()`);

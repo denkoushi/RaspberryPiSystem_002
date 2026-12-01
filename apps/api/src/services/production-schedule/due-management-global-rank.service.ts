@@ -46,13 +46,17 @@ async function replaceGlobalRankInternal(params: {
   locationKey: string;
   resolveOrderedFseibans: (current: string[]) => string[];
   sourceType?: 'auto' | 'manual';
+  saveTogether?: (tx: Prisma.TransactionClient) => Promise<void>;
 }): Promise<{ orderedFseibans: string[]; previousOrderedFseibans: string[] }> {
   const sourceType = params.sourceType ?? 'manual';
   return prisma.$transaction(
     async (tx) => {
+      // 待ちが DB 接続を持ち続けないよう、順番待ちに上限を置く。
+      await tx.$queryRaw`SELECT set_config('lock_timeout', '10s', true)`;
       await lockByTextKey(tx, `due-management-global-rank:${params.locationKey}`);
       const previousOrderedFseibans = await readGlobalRankRows(tx, params.locationKey);
       const orderedFseibans = normalizeFseibanList(params.resolveOrderedFseibans(previousOrderedFseibans));
+      await params.saveTogether?.(tx);
       await tx.productionScheduleGlobalRank.deleteMany({
         where: {
           csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
@@ -192,6 +196,8 @@ export async function mergeDueManagementGlobalRank(params: {
   targetLocation?: string;
   scope?: RankingScope;
   prioritizedFseibans: string[];
+  /** 順位と同じロック・同じ取引で書く処理。順位の保存が失敗したら一緒に取り消される。 */
+  saveTogether?: (tx: Prisma.TransactionClient) => Promise<void>;
 }): Promise<{ orderedFseibans: string[]; previousOrderedFseibans: string[] }> {
   const prioritized = normalizeFseibanList(params.prioritizedFseibans);
   return replaceGlobalRankInternal({
@@ -203,6 +209,7 @@ export async function mergeDueManagementGlobalRank(params: {
       ...prioritized,
       ...existing.filter((fseiban) => !prioritized.includes(fseiban))
     ],
-    sourceType: 'manual'
+    sourceType: 'manual',
+    saveTogether: params.saveTogether
   });
 }
