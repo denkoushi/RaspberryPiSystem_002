@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import * as candidateQueries from '../auto-unit-split-candidates.js';
 import { autoUnitSplitCandidateSql } from '../auto-unit-split-candidates.js';
 import { sessakuPieceSqlState } from '../piece-db-error.js';
+import * as capacities from '../../grinding-planning-board-resource-capacity.service.js';
 import { getGrindingPlanningBoardResourceCapacity } from '../../grinding-planning-board-resource-capacity.service.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd } from '../../policies/resource-category-policy.service.js';
 import { autoUnitSplitCandidates, autoSplitSessakuUnits, AUTO_UNIT_SPLIT_BUDGET_MS, AUTO_UNIT_SPLIT_MAX_LOTS } from '../auto-unit-split.service.js';
@@ -1606,6 +1607,24 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         await observer.end();
       }
     });
+  it('does not auto-split an order unregistered before the board lock, and splits it once registered again', async () => {
+    await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: { csvDashboardId: dashboardId,
+      siteKey: site, itemKey: (await parent()).itemId, overrideResourceCd: '021' } });
+    const register = (seibanOrder: string[]) => reader.productionScheduleGrindingPlanningBoardState.updateMany({
+      where: { siteKey: site }, data: { seibanOrder, version: { increment: 1 } } });
+    const original = capacities.getGrindingPlanningBoardResourceCapacity;
+    const spy = vi.spyOn(capacities, 'getGrindingPlanningBoardResourceCapacity').mockImplementationOnce(async (...args) => {
+      await register([]);
+      return original(...args);
+    });
+    try {
+      expect((await autoSplitSessakuUnits({ siteKey: site }, correctnessSplitLimits)).splitCount).toBe(0);
+      expect(spy).toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+    expect(await prisma.productionScheduleSessakuPieceSet.count({ where: { fseiban: seiban } })).toBe(0);
+    await register([seiban]);
+    expect((await autoSplitSessakuUnits({ siteKey: site }, correctnessSplitLimits)).splitCount).toBe(1);
+  });
   it('auto-splits once across two concurrent terminals, propagates later pieces and retains the manual merge marker', async () => {
     await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: { csvDashboardId: dashboardId,
       siteKey: site, itemKey: (await parent()).itemId, overrideResourceCd: '021' } });

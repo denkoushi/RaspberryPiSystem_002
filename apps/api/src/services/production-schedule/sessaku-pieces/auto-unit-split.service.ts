@@ -206,6 +206,14 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: { siteK
       lastLockedCandidate = selected.at(-1);
       return selected.map((row) => row.parentId);
     }, async (parentIds) => {
+      // Orders may be unregistered before the board lock; they must not be split or cached as rejected.
+      await setPreprocessingStatementTimeout(runner, runnerDeadline);
+      const lockedState = await runner.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({
+        where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey } }
+      });
+      assertRunnerDeadline(runnerDeadline);
+      const lockedOrder = stateOrder(lockedState);
+      if (!lockedOrder.length) return finishWindow();
       while (true) {
         const pageDeadline = excludedParentIds.size ? Math.min(deadline, runnerDeadline) : runnerDeadline;
         if (result.splitCount > 0 && performance.now() >= deadline) return { ...result, hasMore: true };
@@ -215,7 +223,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: { siteK
         let page;
         try {
           page = await (async () => {
-            const candidateSql = autoUnitSplitCandidateSql(params.siteKey, order, policy, [...excludedParentIds], cachedRejections, { parentIds });
+            const candidateSql = autoUnitSplitCandidateSql(params.siteKey, lockedOrder, policy, [...excludedParentIds], cachedRejections, { parentIds });
             if (!await setPreprocessingStatementTimeout(runner, pageDeadline, preserveCompletedLots)) return;
             let candidateRows: Array<{ id: string; fseiban: string; parentId: string; inputVersion: string }>;
             const candidateStarted = performance.now();
@@ -252,7 +260,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: { siteK
             const ranks = await readRanks(runner, rows.map((row) => row.id), params.siteKey);
             if (result.splitCount > 0 && performance.now() >= pageDeadline) return;
             assertRunnerDeadline(pageDeadline);
-            const items = projectGrindingPlanningBoard({ rows, details, pieceSets, includePieces: true, overrides, ranks, seibanOrder: stateOrder(state), category: 'all' }).items;
+            const items = projectGrindingPlanningBoard({ rows, details, pieceSets, includePieces: true, overrides, ranks, seibanOrder: lockedOrder, category: 'all' }).items;
             if (result.splitCount > 0 && performance.now() >= pageDeadline) return;
             assertRunnerDeadline(pageDeadline);
             const structuralCandidates = autoUnitSplitCandidates(items, capacity, (resourceCd) => isProductionScheduleCuttingResourceCd(resourceCd, policy));
