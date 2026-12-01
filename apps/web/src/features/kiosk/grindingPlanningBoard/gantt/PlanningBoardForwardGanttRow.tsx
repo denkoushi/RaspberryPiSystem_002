@@ -274,7 +274,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
       {ticks?.ticks.map((tick, index) => tick.kind === 'break'
         ? <span key={index} data-testid="planning-gantt-break" className="pointer-events-none absolute inset-y-0 border-l-2 border-dashed border-slate-500" style={{ left: tick.x }} />
         : <span key={index} data-testid={tick.kind === 'hour' ? undefined : 'planning-single-day-tick'} style={{ left: tick.x }}
-          className={clsx('pointer-events-none absolute inset-y-0', tick.kind === 'hour' ? 'border-l border-slate-700/60' : tick.kind === 'day' ? 'border-l-2 border-slate-400' : 'border-l border-slate-600')}>
+          className={clsx('pointer-events-none absolute inset-y-0', tick.kind === 'hour' ? 'border-l border-transparent' : tick.kind === 'day' ? 'border-l-2 border-slate-400' : 'border-l border-slate-600')}>
           {tick.label && <span className="absolute top-0.5 whitespace-nowrap text-xs font-bold text-slate-400" style={{ left: tick.labelLeft ?? 4 }}>{tick.label}</span>}
         </span>)}
       {ticks?.dates.map((date) => <span key={`date:${date.x}`} data-testid="planning-single-date" className="pointer-events-none absolute top-0.5 whitespace-nowrap text-xs font-bold text-slate-400" style={{ left: date.x }}>{date.label}</span>)}
