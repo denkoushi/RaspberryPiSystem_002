@@ -2,44 +2,19 @@
  * 減らせる検査の統計計算。Prisma に依存しない純粋関数だけを置く。
  */
 
-/** Cpk が極端に大きい（ばらつきゼロ）場合の表示上限。 */
-export const REDUCTION_CPK_CAP = 9.99;
+import { mean, type ToleranceLimits } from '@raspi-system/shared-types';
+
 /** ずれの判定に使う直近の個数と、判定に必要な最小個数。 */
 export const REDUCTION_DRIFT_RECENT_COUNT = 10;
 export const REDUCTION_DRIFT_MIN_COUNT = 20;
 /** 直近平均と過去平均の差が公差幅のこの割合以上なら「ずれていく傾向」。 */
 export const REDUCTION_DRIFT_TOLERANCE_RATIO = 0.125;
 
-export function mean(values: readonly number[]): number | null {
-  if (values.length === 0) return null;
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
-}
-
 export function median(values: readonly number[]): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!;
-}
-
-export function sampleStandardDeviation(values: readonly number[]): number | null {
-  const m = mean(values);
-  if (m == null || values.length < 2) return null;
-  const variance = values.reduce((sum, value) => sum + (value - m) ** 2, 0) / (values.length - 1);
-  return Math.sqrt(variance);
-}
-
-export type ToleranceLimits = { lower: number; upper: number };
-
-export function computeCpk(values: readonly number[], limits: ToleranceLimits): number | null {
-  const m = mean(values);
-  const sd = sampleStandardDeviation(values);
-  if (m == null || sd == null) return null;
-  const nearest = Math.min(limits.upper - m, m - limits.lower);
-  if (sd === 0) {
-    return nearest >= 0 ? REDUCTION_CPK_CAP : 0;
-  }
-  return Math.min(nearest / (3 * sd), REDUCTION_CPK_CAP);
 }
 
 export function isOutOfTolerance(value: number, limits: ToleranceLimits): boolean {
