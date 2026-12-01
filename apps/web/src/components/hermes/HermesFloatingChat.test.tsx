@@ -1430,10 +1430,12 @@ describe('HermesFloatingChat', () => {
     await waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
 
     mocks.clientKey = 'client-key-next';
-    act(() => window.dispatchEvent(new Event('storage')));
+    await act(async () => { window.dispatchEvent(new Event('storage')); });
     await waitFor(() => expect(screen.getByText('ご相談をどうぞ。')).toBeInTheDocument());
 
-    resolveOldRequest?.({
+    fireEvent.change(screen.getByRole('textbox', { name: 'Hermesへの質問' }), { target: { value: '新端末での質問' } });
+    const listCalls = mocks.listConsultations.mock.calls.length;
+    await act(async () => resolveOldRequest?.({
       status: 'ready',
       message: '旧端末の遅延回答',
       evidence: [],
@@ -1441,10 +1443,12 @@ describe('HermesFloatingChat', () => {
       shootingTarget: null,
       needsClarification: false,
       clarificationMessage: null
-    });
+    }));
     await waitFor(() => expect(screen.queryByText('旧端末の遅延回答')).not.toBeInTheDocument());
 
-    fireEvent.change(screen.getByRole('textbox', { name: 'Hermesへの質問' }), { target: { value: '新端末での質問' } });
+    expect(screen.getByRole('textbox', { name: 'Hermesへの質問' })).toHaveValue('新端末での質問');
+    expect(mocks.listConsultations).toHaveBeenCalledTimes(listCalls);
+
     fireEvent.click(screen.getByRole('button', { name: '送信' }));
     await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
     expect(mocks.send.mock.calls[1][0].messages).toEqual([
