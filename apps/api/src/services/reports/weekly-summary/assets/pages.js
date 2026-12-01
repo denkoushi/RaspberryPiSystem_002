@@ -294,9 +294,12 @@ for(const s of root.querySelectorAll('section.cov')){const foot=s.querySelector(
   for(let i=0;i<20&&t.getBoundingClientRect().bottom>foot.getBoundingClientRect().top-4;i++)s.querySelectorAll('tr.nm .vn').forEach(e=>shrink(e,.9))}
 /* 詳細の行と数値データの表で、隣の文字と重なったら、重ならなくなるまで小さくする */
 const lines=e=>{const g=document.createRange();g.selectNodeContents(e);return [...g.getClientRects()]};
-const hits=(a,b)=>lines(a).some(x=>lines(b).some(y=>Math.min(x.right,y.right)-Math.max(x.left,y.left)>1&&Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top)>5));
-window.weeklyOverlaps=s=>[...[...s.querySelectorAll('.apx tbody td+td')].map(b=>[b.previousElementSibling,b]).filter(([a,b])=>hits(a,b)),
+const hits=(a,b,w=1)=>lines(a).some(x=>lines(b).some(y=>Math.min(x.right,y.right)-Math.max(x.left,y.left)>w&&Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top)>5));
+window.weeklyOverlaps=s=>[...[...s.querySelectorAll('.apx tbody td+td')].map(b=>[b.previousElementSibling,b]).filter(([a,b])=>hits(a,b,-6)),
   ...[...s.querySelectorAll('.irow')].flatMap(r=>{
   const t=[...r.firstElementChild.querySelectorAll('.il,.it,.ic,.is,.id')];
   return t.flatMap((a,i)=>t.slice(i+1).filter(b=>!a.contains(b)&&!b.contains(a)&&hits(a,b)).map(b=>[a,b]))})];
+/* 詳細の行の高さに収まらない統計は、行からはみ出さなくなるまで小さくする */
+window.weeklyClipped=s=>[...s.querySelectorAll('.irow')].filter(r=>{const b=r.getBoundingClientRect().bottom;return [...r.firstElementChild.querySelectorAll('.ilh,.it,.is,.id')].some(e=>lines(e).some(x=>x.bottom>b-1))});
+for(let i=0;i<12;i++){const o=window.weeklyClipped(root);if(!o.length)break;o.forEach(r=>r.querySelectorAll('.ilh,.is,.id').forEach(e=>shrink(e,.95)))}
 for(let i=0;i<24;i++){const o=new Set(window.weeklyOverlaps(root).flat());if(!o.size)break;o.forEach(e=>shrink(e,.95))}

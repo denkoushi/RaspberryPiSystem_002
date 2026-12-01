@@ -100,7 +100,7 @@ h1{font-size:18pt;margin:0}
 section.d:has(.irow.tight) .ihead{grid-template-columns:84mm 1fr}section.d:has(.irow.xt) .ihead{grid-template-columns:102mm 1fr}
 .irow>div:first-child{position:relative}
 .xt .ilh{justify-content:flex-start;padding-right:17mm;gap:8px}.xt .ic{position:absolute;right:0;top:0}
-.irow.xt .it{position:absolute;right:17mm;top:3px}.irow.xt .id{font-size:7.5pt;top:20px}.irow.xt .is{margin-top:2px}
+.irow.xt .it{position:absolute;right:17mm;top:3px}.irow.xt .id{font-size:7.5pt;top:auto;bottom:0}.irow.xt .is{margin-top:2px}
 .xt.one .id{top:18px}
 .irow:not(.tight) .id,.one:not(.tight) .is{white-space:normal}
 .irow svg text{paint-order:stroke;stroke:#fff;stroke-width:2.5px}

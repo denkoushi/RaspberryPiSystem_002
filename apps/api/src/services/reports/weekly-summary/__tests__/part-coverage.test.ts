@@ -220,4 +220,13 @@ describe('buildPartCoverage selection and layout', () => {
     });
     expect(machine.columns.map((column) => column.resourceCd)).toEqual(['100', '300', '200', '050']);
   });
+
+  it('同じ品番の部品名の表記が違っても、列を二重に出さず、最も多い名前で出す', () => {
+    const machine = withDone({
+      scheduleRows: ['X軸ベース', 'x軸ベース', 'ｘ軸ベース'].map((partName) => scheduleRow({ partName })),
+      drawings: [drawing()],
+    });
+    const columns = machine.columns.filter((column) => column.partCode === 'P1');
+    expect(columns.map((column) => column.partName)).toEqual(['x軸ベース']);
+  });
 });

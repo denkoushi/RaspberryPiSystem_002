@@ -166,4 +166,16 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
     expect(shrunk).toBeGreaterThan(0);
     expect(overlaps).toBeGreaterThan(0);
   }, 120_000);
+
+  it('(g) 測定箇所が20個あって統計が2行でも、行の下で文字が切れない', async () => {
+    const data = makePageData({ ...NORMAL, itemsPerPart: 20 });
+    const page = await (await browserPool.getSharedChromium()).newPage();
+    await page.setContent(buildWeeklySummaryHtml(data));
+    const clipped = await page.evaluate('weeklyClipped(document).length');
+    await page.evaluate("document.querySelectorAll('.irow .is').forEach(e=>{e.style.fontSize='9pt'})");
+    const broken = await page.evaluate('weeklyClipped(document).length');
+    await page.close();
+    expect(clipped).toBe(0);
+    expect(broken).toBeGreaterThan(0);
+  }, 120_000);
 });
