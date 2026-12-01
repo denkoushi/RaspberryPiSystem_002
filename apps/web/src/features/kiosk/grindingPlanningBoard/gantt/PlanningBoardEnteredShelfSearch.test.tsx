@@ -103,17 +103,17 @@ it('finds them by 機種名 and shows both operations of a piece split over two 
   expect(tile('up')).not.toBeInTheDocument();
 });
 
-it.each([['021', 'up'], ['022', 'down']])('drops a found piece of another resource on %s as an entered one', (resource, anchor) => {
+it.each([['021', 'up', 'only', '777'], ['022', 'down', 'only', '777'], ['022', 'down', 'op2', '888']])('drops a found piece of another resource on %s as an entered one (%s, %s)', (resource, anchor, id, digits) => {
   const saved = setup();
-  type('777');
-  const source = tile('only')!;
+  type(digits);
+  const source = tile(id)!;
   const lane = within(screen.getByRole('region', { name: resource })).getByTestId(`planning-gantt-bar-${anchor}`).closest('[data-gantt-lane]')!;
   hit = [lane.querySelector('[data-gantt-track]')!, lane];
   fireEvent.pointerDown(source, { button: 0, clientX: 100, clientY: 400 });
   fireEvent.pointerMove(source, { clientX: 10000, clientY: 10 });
   fireEvent.pointerUp(source, { button: 0, clientX: 10000, clientY: 10 });
   expect(saved).toHaveBeenCalledTimes(1);
-  expect(saved.mock.calls[0]![0]).toMatchObject({ entryOrder: true, items: [{ itemId: 'only', entered: true, resourceCd: resource, alternateRank: 2 }] });
+  expect(saved.mock.calls[0]![0]).toMatchObject({ entryOrder: true, items: [{ itemId: id, entered: true, resourceCd: resource, alternateRank: 2 }] });
 });
 
 it('keeps the pane of 全部 as it was', () => {
