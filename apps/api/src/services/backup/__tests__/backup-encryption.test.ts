@@ -76,7 +76,7 @@ describe('backup encryption', () => {
       const encrypted = await fs.readFile(destination);
 
       expect(encrypted.length).toBe(plain.length + BACKUP_ENCRYPTION_OVERHEAD_BYTES);
-      expect(decryptBackupIfEncrypted(key, encrypted)).toEqual(plain);
+      expect(decryptBackupIfEncrypted(key, encrypted).equals(plain)).toBe(true);
     });
 
     it('encrypts before handing a file to the inner provider and removes the temporary copy', async () => {
