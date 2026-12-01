@@ -21,6 +21,10 @@ describe('planningBoardNonconformities', () => {
     expect(ids('021')).toEqual(['c', 'u', 'n']);
   });
 
+  it.each(['未設定', '10', 'MSZ'])('keeps everything for %s, which is neither grinding nor cutting', (resourceCd) => {
+    expect(ids(resourceCd)).toEqual(['g', 'c', 'u', 'n']);
+  });
+
   it('is empty for an unknown part or when only the opposite process exists', () => {
     expect(planningBoardNonconformities(map, 'other', '021')).toEqual([]);
     expect(planningBoardNonconformities(new Map([['PART', [nc('g', 'grinding')]]]), 'part', '021')).toEqual([]);
