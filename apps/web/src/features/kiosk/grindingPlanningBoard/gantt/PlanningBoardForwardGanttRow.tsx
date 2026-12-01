@@ -384,7 +384,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
               style={{ top: (foldedWindow ? 95 : NORMAL_BAR_TOP + 73) * verticalScale, left: (segment.start - start) * dayWidth, width: segmentWidth, background: operationSplitColor(color, 0) }} />}</div>;
           })}
           {segments[0] && normal && !bar.opSplitContinuation && opIndex === 0 && planningBoardNonconformities(nonconformities, normal.fhincd, bar.resource).length > 0
-            && <PlanningBoardNonconformityMark itemId={bar.item.itemId} unfocusedMark={focusedSeiban === null} dimmed={focusedSeiban !== null && focusedSeiban !== normal.fseiban}
+            && <PlanningBoardNonconformityMark itemId={bar.item.itemId} partNumber={normal.fhincd} resourceCd={bar.resource} unfocusedMark={focusedSeiban === null} dimmed={focusedSeiban !== null && focusedSeiban !== normal.fseiban}
               style={{ left: (segments[0].start - start) * dayWidth, top: foldedWindow ? FOLDED_BAR_TOP * verticalScale - 17 : 0,
                 filter: foldedWindow ? undefined : 'drop-shadow(0 0 1px #020617) drop-shadow(0 0 1px #020617)' }} />}
           {segments[0] && lateStars.has(bar.item.itemId) && <PlanningBoardLateStar left={(segments[0].start - start) * dayWidth} top={(foldedWindow ? 91 : NORMAL_BAR_TOP + 69) * verticalScale - 16} />}

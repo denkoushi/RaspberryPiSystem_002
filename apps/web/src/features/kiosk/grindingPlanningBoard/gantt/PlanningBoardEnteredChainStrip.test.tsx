@@ -161,3 +161,106 @@ it('shows no mark and no strip button without a matching nonconformity', () => {
   fireEvent.click(bar(0));
   expect(screen.queryByRole('button', { name: /不適合情報/ })).not.toBeInTheDocument();
 });
+
+// jsdom has no PointerEvent, and without one fireEvent drops the button and the position.
+class TestPointerEvent extends MouseEvent {
+  readonly pointerId: number;
+  readonly isPrimary: boolean;
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, init);
+    this.pointerId = init.pointerId ?? 0;
+    this.isPrimary = init.isPrimary ?? false;
+  }
+}
+
+const release = (element: Element) => fireEvent.pointerUp(element, { pointerId: 1, button: 0, isPrimary: true, clientX: 8, clientY: 8 });
+const hold = (element: Element, ms = 500) => {
+  fireEvent.pointerDown(element, { pointerId: 1, button: 0, isPrimary: true, clientX: 8, clientY: 8 });
+  act(() => { vi.advanceTimersByTime(ms); });
+};
+const openWindow = () => screen.queryByRole('region', { name: '不適合情報' });
+
+it.each(['one machine pair', 'from today'])('opens the window by holding the mark without selecting the bar (%s)', (view) => {
+  cleanup();
+  if (view === 'from today') localStorage.removeItem('kiosk.planning-board.single-resource:entered-chain');
+  marks = new Map([['PART', [nonconformity]]]) as never;
+  render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
+  vi.useFakeTimers();
+  vi.stubGlobal('PointerEvent', TestPointerEvent);
+  try {
+    hold(bar(0));
+    expect(openWindow()).toHaveTextContent('寸法不良');
+    expect(openWindow()!.parentElement).toBe(document.body);
+    release(bar(0));
+    fireEvent.click(bar(0));
+    expect(openWindow()).toBeInTheDocument();
+    expect(bar(0)).toHaveAttribute('aria-pressed', 'false');
+    expect(strip()).not.toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(300); });
+    fireEvent.click(screen.getByRole('button', { name: '不適合情報を閉じる' }));
+    expect(openWindow()).not.toBeInTheDocument();
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
+it('keeps a short press, a drag and a press on another part as they were', () => {
+  cleanup();
+  marks = new Map([['PART', [nonconformity]]]) as never;
+  render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
+  vi.useFakeTimers();
+  vi.stubGlobal('PointerEvent', TestPointerEvent);
+  try {
+    hold(bar(0), 499);
+    release(bar(0));
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(openWindow()).not.toBeInTheDocument();
+    fireEvent.click(bar(0));
+    expect(strip()).toBeInTheDocument();
+
+    hold(bar(0), 100);
+    fireEvent.pointerMove(bar(0), { pointerId: 1, clientX: 16, clientY: 8 });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(openWindow()).not.toBeInTheDocument();
+    release(bar(0));
+
+    hold(bar(2));
+    expect(openWindow()).not.toBeInTheDocument();
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
+it('keeps the selection when the mark is held on the blank chart', () => {
+  cleanup();
+  marks = new Map([['PART', [nonconformity]]]) as never;
+  render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
+  fireEvent.click(bar(0));
+  expect(strip()).toBeInTheDocument();
+  vi.useFakeTimers();
+  vi.stubGlobal('PointerEvent', TestPointerEvent);
+  try {
+    const track = bar(0).closest('[data-gantt-track]')!;
+    hold(track);
+    release(track);
+    expect(openWindow()).toBeInTheDocument();
+    expect(strip()).toBeInTheDocument();
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
+it('opens from a disabled bar and follows the process of the held bar', () => {
+  cleanup();
+  localStorage.removeItem('kiosk.planning-board.single-resource:entered-chain');
+  lanes = ['021', '305'];
+  marks = new Map([['PART', [{ ...nonconformity, process: 'cutting', nonconformityContent: '切削の傷' }, { ...nonconformity, id: 'nc-2', process: 'grinding', nonconformityContent: '研削の焼け' }]]]) as never;
+  render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
+  act(() => update(items => items.map(item => item.itemId === 'item-1' ? { ...item, originalResourceCd: '305', effectiveResourceCd: '305', standardHoursMissing: true } : item)));
+  expect(bar(1)).toBeDisabled();
+  vi.useFakeTimers();
+  vi.stubGlobal('PointerEvent', TestPointerEvent);
+  try {
+    hold(bar(1));
+    expect(openWindow()).toHaveTextContent('研削の焼け');
+    expect(openWindow()).not.toHaveTextContent('切削の傷');
+    release(bar(1));
+    hold(bar(0));
+    expect(openWindow()).toHaveTextContent('切削の傷');
+    expect(openWindow()).not.toHaveTextContent('研削の焼け');
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+});

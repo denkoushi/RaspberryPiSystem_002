@@ -118,9 +118,10 @@ const PlanningBoardGanttBar = memo(function PlanningBoardGanttBar({
       className={clsx("absolute top-1.5 min-h-11 min-w-11 touch-pan-y select-none rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-300", bar.item.quantityWarning && "outline outline-2 -outline-offset-2 outline-red-500")}
       style={{ left: (bar.end! - start) * dayWidth - Math.max(44, width), width: Math.max(44, width), zIndex: selected ? 4 : 2 }}
       onPointerDown={(event) => {
+        // Also for a completed bar: it never starts a drag but can be told that its press was cancelled.
+        if (!pending.current) suppressClick.current = false;
         if (event.button !== 0 || event.isPrimary === false || pending.current || bar.item.isCompleted || bar.item.standardHoursMissing) return;
         onHeldItem(bar.item.itemId);
-        suppressClick.current = false;
         pending.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false, delta: 0, frame: null, element: event.currentTarget };
         event.currentTarget.setPointerCapture?.(event.pointerId);
       }}
@@ -224,7 +225,7 @@ export const PlanningBoardGanttRow = memo(function PlanningBoardGanttRow({
         {visibleBars.map((bar) => {
           if (planningBoardNonconformities(nonconformities, bar.item.fhincd, bar.resource).length === 0) return null;
           const rect = ganttBarGeometry(bar, start, dayWidth, false)!;
-          return <PlanningBoardNonconformityMark key={`nc:${bar.item.itemId}`} itemId={bar.item.itemId} dimmed={interaction.focusedSeiban != null && interaction.focusedSeiban !== bar.item.fseiban}
+          return <PlanningBoardNonconformityMark key={`nc:${bar.item.itemId}`} itemId={bar.item.itemId} partNumber={bar.item.fhincd} resourceCd={bar.resource} dimmed={interaction.focusedSeiban != null && interaction.focusedSeiban !== bar.item.fseiban}
             style={{ top: 1, left: rect.left + rect.width - (bar.unknown ? unknownPlanningBarWidth(bar.item) : Math.max(5, (bar.end! - bar.start!) * dayWidth)) }} />;
         })}
         {visibleBars.filter((bar) => lateStars.has(bar.item.itemId)).map((bar) => (
