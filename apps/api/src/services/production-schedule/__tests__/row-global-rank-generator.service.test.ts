@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { regenerateProductionScheduleGlobalRowRank } from '../row-global-rank-generator.service.js';
@@ -14,6 +15,8 @@ vi.mock('../row-global-rank.repository.js', () => ({
   listGlobalRowRankPartPriorities: vi.fn(),
   replaceGlobalRowRanks: vi.fn(),
 }));
+
+const tx = {} as Prisma.TransactionClient;
 
 describe('row-global-rank-generator.service', () => {
   beforeEach(() => {
@@ -38,7 +41,7 @@ describe('row-global-rank-generator.service', () => {
     const result = await regenerateProductionScheduleGlobalRowRank({
       locationKey: 'kiosk-1',
       sourceType: 'manual',
-    });
+    }, tx);
 
     expect(result).toEqual({
       generatedCount: 3,
@@ -52,7 +55,7 @@ describe('row-global-rank-generator.service', () => {
         { csvDashboardRowId: 'row-a-x', fseiban: 'A', globalRank: 2 },
         { csvDashboardRowId: 'row-b-1', fseiban: 'B', globalRank: 3 },
       ],
-    });
+    }, tx);
   });
 
   it('製番順位が空ならスナップショットを空で保存する', async () => {
@@ -61,7 +64,7 @@ describe('row-global-rank-generator.service', () => {
     const result = await regenerateProductionScheduleGlobalRowRank({
       locationKey: 'kiosk-1',
       sourceType: 'auto',
-    });
+    }, tx);
 
     expect(result).toEqual({
       generatedCount: 0,
@@ -71,6 +74,6 @@ describe('row-global-rank-generator.service', () => {
       locationKey: 'kiosk-1',
       sourceType: 'auto',
       rankedRows: [],
-    });
+    }, tx);
   });
 });

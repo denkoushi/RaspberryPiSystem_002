@@ -43,7 +43,12 @@ describe('due management daily plan / carryover', () => {
     vi.useFakeTimers();
     mocks.findUnique.mockReset().mockResolvedValue(null);
     mocks.listGlobalRank.mockReset().mockResolvedValue([]);
-    mocks.mergeGlobalRank.mockReset().mockResolvedValue([]);
+    mocks.mergeGlobalRank
+      .mockReset()
+      .mockImplementation(async (params: { saveTogether: (tx: unknown) => Promise<void> }) => {
+        await params.saveTogether(mocks.tx);
+        return { orderedFseibans: [], previousOrderedFseibans: [] };
+      });
     mocks.saveDecisionEvent.mockReset().mockResolvedValue(undefined);
     mocks.tx.productionScheduleDailyPlan.upsert.mockReset();
     mocks.tx.productionScheduleDailyPlanItem.deleteMany.mockReset();
@@ -167,8 +172,10 @@ describe('due management daily plan / carryover', () => {
         confirmedAt: null,
         updatedAt: new Date('2026-11-04T15:30:00.000Z')
       });
-      mocks.listGlobalRank.mockResolvedValue(['OLD']);
-      mocks.mergeGlobalRank.mockResolvedValue(['B', 'A', 'OLD']);
+      mocks.mergeGlobalRank.mockImplementation(async (params: { saveTogether: (tx: unknown) => Promise<void> }) => {
+        await params.saveTogether(mocks.tx);
+        return { orderedFseibans: ['B', 'A', 'OLD'], previousOrderedFseibans: ['OLD'] };
+      });
 
       const plan = await replaceDueManagementDailyPlan({ locationKey: 'loc', orderedFseibans: [' B ', 'A', 'B', ''] });
 
@@ -184,16 +191,12 @@ describe('due management daily plan / carryover', () => {
         ]
       });
 
-      expect(mocks.listGlobalRank).toHaveBeenCalledWith({
-        locationKey: 'site-of-loc',
-        targetLocation: 'loc',
-        scope: 'globalShared'
-      });
       expect(mocks.mergeGlobalRank).toHaveBeenCalledWith({
         locationKey: 'site-of-loc',
         targetLocation: 'loc',
         scope: 'globalShared',
-        prioritizedFseibans: ['B', 'A']
+        prioritizedFseibans: ['B', 'A'],
+        saveTogether: expect.any(Function)
       });
       expect(mocks.saveDecisionEvent).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -229,11 +232,10 @@ describe('due management daily plan / carryover', () => {
       expect(plan.items).toEqual([]);
     });
 
-    it('does not touch global rank when the transaction fails', async () => {
+    it('does not record a decision when the transaction fails', async () => {
       vi.setSystemTime(new Date('2026-11-04T03:00:00.000Z'));
       mocks.tx.productionScheduleDailyPlan.upsert.mockRejectedValue(new Error('db down'));
       await expect(replaceDueManagementDailyPlan({ locationKey: 'loc', orderedFseibans: ['A'] })).rejects.toThrow('db down');
-      expect(mocks.mergeGlobalRank).not.toHaveBeenCalled();
       expect(mocks.saveDecisionEvent).not.toHaveBeenCalled();
     });
   });

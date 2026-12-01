@@ -50,7 +50,7 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
         if (!units.length) return null;
         const unplaced = part.units.flat().filter(tile => !tile.placed && !tile.item.isCompleted).map(tile => tile.item.itemId);
         const first = enteredOnly ? unplaced[0] : undefined;
-        const completedAfter = units.flatMap(unit => unit.visible).find(tile => tile.item.isCompleted && selected.has(tile.item.itemId));
+        const completedAfter = units.flatMap(unit => unit.visible).find(tile => tile.item.isCompleted && tile.item.completionSource !== 'import' && selected.has(tile.item.itemId));
         const placeAfter = showPlaceButton ? units.flatMap(unit => unit.visible).filter(tile => selected.has(tile.item.itemId)).at(-1) : undefined;
         return <div key={part.key} className="flex flex-col gap-[3px]">
           <button type="button" onClick={() => toggle(unplaced)}
