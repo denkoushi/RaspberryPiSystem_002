@@ -29,6 +29,7 @@ import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeome
 import { isNormalGanttBar , WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
 import { sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
+import { PlanningBoardNonconformityLongPress } from './PlanningBoardNonconformityLongPress';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { PlanningBoardResourceMinutesSheet } from './PlanningBoardResourceMinutesSheet';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
@@ -587,8 +588,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
                 pausesForBreaks={group.resource ? !runsThroughBreaks?.has(group.resource) : row.bars.some((bar) => !runsThroughBreaks?.has(bar.resource))}
                 hours={group.resource ? dailyHoursByResource[group.resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS : Math.max(...row.bars.map((bar) => dailyHoursByResource[bar.resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS), GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS)}
                 selectedItemIds={rowSelections.get(row.key) ?? EMPTY_SELECTION} disabled={interaction.disabled} dragDisabled={interaction.dragDisabled}
-                pinMode={interaction.pinMode} resourceView={interaction.resourceView} {...rowActions}
-                enteredHead={row.key === headRowKey ? enteredHead : undefined}
+                pinMode={interaction.pinMode} resourceView={interaction.resourceView} {...rowActions} enteredHead={row.key === headRowKey ? enteredHead : undefined}
                 lanes={availableDragLanes} onDragPreview={setDragPreview}
                 focusedPartKey={sharedChain ? focusedPartKey : showChain ? focusedPartKey : null} chainPositions={chainPositions} onFocusChain={focusChain}
                 label={folded ? undefined : group.resource ? resourceLabels.get(group.resource)?.node : undefined} />;
@@ -600,12 +600,12 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
             </div>
           </PlanningBoardForwardLaneFrame>)}
           {forward && !singleGroup && <PlanningBoardForwardLaterQueue viewport={viewport} lanes={dragLanes} start={layout.start} dayWidth={dayWidth}
-            labelWidth={labelWidth} viewportWidth={viewportWidth}
-            onOpen={(bar, anchor) => queuePopover.current?.show(bar, anchor, true)} />}
+            labelWidth={labelWidth} viewportWidth={viewportWidth} onOpen={(bar, anchor) => queuePopover.current?.show(bar, anchor, true)} />}
           {pieceLinks && !sharedChain && <PlanningBoardPieceLinks panes={localPiecePanes} />}
           {(sharedChain ? linkBars.length > 0 : showChain) && <PlanningBoardChainLinks view={effectiveChainView} barLocations={barLocations} bars={linkBars} content={content} rowElements={rowElements} barRows={barRows} labelWidth={labelWidth} layout={layout} dayWidth={dayWidth} viewportWidth={viewportWidth} viewportHeight={viewportHeight} rowGeometryKey={rowGeometryKey} />}
         </div>
       </div>
+      <PlanningBoardNonconformityLongPress viewport={viewport} />
       {showChain && (valueSheetContainer ? createPortal(chainStripView, valueSheetContainer) : chainStripView)}
       {!sharedSeibanLegend && seibanColors && (showShelf
         ? <PlanningBoardSeibanShelf topToggle={category === 'grinding'} ref={legend} interactionRef={localShelf} writePending={resourceOrderPending} onDragPreview={setDragPreview} onSelectionPreview={setShelfSelection} selectionDrop={selectedPreview?.drop ?? null} onPlaced={revealPlaced} getDrop={getShelfDrop} resources={shelfResources} actions={shelfActions} category={category}
