@@ -122,14 +122,16 @@ it.each([['pin mode', () => setPin], ['a test bar selection', () => setTest]] as
 
 const nonconformity = { id: 'nc-1', discoveredOn: '2026-09-02', originDepartmentName: '三島工場製造部機械課', remarks: null, nonconformityContent: '寸法不良', dispositionContent: null, correctiveContent1: null, correctiveContent2: null, partName: null, machineName: null };
 
-it('marks only bars of a matching part and opens the content from the strip', () => {
+it('marks only the first open bar of a matching part and opens the content from the strip', () => {
   cleanup();
   marks = new Map([['PART', [nonconformity]]]) as never;
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
-  expect(screen.getAllByTestId('planning-gantt-nonconformity-item-0').length).toBeGreaterThan(0);
-  expect(screen.getAllByTestId('planning-gantt-nonconformity-item-1').length).toBeGreaterThan(0);
-  expect(screen.queryByTestId('planning-gantt-nonconformity-item-2')).not.toBeInTheDocument();
-  fireEvent.click(bar(0));
+  const marked = () => screen.queryAllByTestId(/^planning-gantt-nonconformity-item-/).map(mark => mark.dataset.nonconformityMark);
+  expect(marked()).toEqual(['item-0']);
+  act(() => update(items => items.map(item => item.itemId === 'item-0' ? { ...item, isCompleted: true } : item)));
+  expect(marked()).toEqual(['item-1']);
+  act(() => update(items => items.map(item => item.itemId === 'item-0' ? { ...item, isCompleted: false } : item)));
+  fireEvent.click(bar(1));
   fireEvent.click(screen.getByRole('button', { name: '不適合情報（1件）' }));
   expect(screen.getByRole('region', { name: '不適合情報' })).toHaveTextContent('寸法不良');
 });

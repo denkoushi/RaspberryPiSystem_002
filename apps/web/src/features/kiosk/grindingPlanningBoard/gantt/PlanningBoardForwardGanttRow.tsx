@@ -5,7 +5,6 @@ import { PlacementLocationBadge } from '../../../../components/kiosk/PlacementLo
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
 import { formatPlanningBoardItemMinutes } from '../planningBoardLoad';
-import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
 import { CHIP_LINE_HEIGHT, CHIP_STRIP_FIT, layoutChipStrips, planningBoardBadgeWidth } from './planningBoardChipStrips';
@@ -18,6 +17,7 @@ import { GANTT_FORWARD_LABEL_WIDTH } from './PlanningBoardGanttRow';
 import { PlanningBoardGanttSendOutStars } from './PlanningBoardGanttSendOutStars';
 import { PlanningBoardLateStar, usePlanningBoardLateStars } from './planningBoardLateStars';
 import { PlanningBoardNonconformityMark } from './PlanningBoardNonconformityMark';
+import { planningBoardNonconformityMarkKey, PlanningBoardNonconformityMarksContext } from './planningBoardNonconformityMarks';
 import { PIECE_NOTCH_MIN_WIDTH, pieceNotchClipPath } from './planningBoardPieceNotch';
 import { PlanningBoardPinIcon } from './PlanningBoardPinIcon';
 import { operationSplitColor } from './planningBoardSeibanColor';
@@ -96,7 +96,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
   const { gate, frozen } = usePlanningBoardOffline();
   const entryDrag = useContext(PlanningBoardEnteredDragContext);
-  const nonconformities = useContext(PlanningBoardNonconformitiesContext);
+  const nonconformityMarks = useContext(PlanningBoardNonconformityMarksContext);
   const rowRef = useCallback((element: HTMLDivElement | null) => registerRow?.(row.key, element), [registerRow, row.key]);
   const [heldItemId, setHeldItemId] = useState<string | null>(null);
   const currentDay = today ?? Math.floor(now);
@@ -383,7 +383,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                   left: Math.min((segment.start - start) * dayWidth + Math.max(2, segmentWidth - 32), width - 30) }} />}{split && <span aria-hidden="true" data-gantt-unit-underline data-seiban-unfocused={focusedSeiban === null ? 'underline' : undefined} className={clsx('pointer-events-none absolute h-[3px] rounded', focusedSeiban !== null && focusedSeiban !== normal?.fseiban ? 'opacity-20' : focusedPartKey !== null && !inChain ? 'opacity-30' : undefined)}
               style={{ top: (foldedWindow ? 95 : NORMAL_BAR_TOP + 73) * verticalScale, left: (segment.start - start) * dayWidth, width: segmentWidth, background: operationSplitColor(color, 0) }} />}</div>;
           })}
-          {segments[0] && normal && !bar.opSplitContinuation && opIndex === 0 && planningBoardNonconformities(nonconformities, normal.fhincd, bar.resource).length > 0
+          {segments[0] && normal && nonconformityMarks.has(planningBoardNonconformityMarkKey(row.key, normal.itemId))
             && <PlanningBoardNonconformityMark itemId={bar.item.itemId} partNumber={normal.fhincd} resourceCd={bar.resource} unfocusedMark={focusedSeiban === null} dimmed={focusedSeiban !== null && focusedSeiban !== normal.fseiban}
               style={{ left: (segments[0].start - start) * dayWidth, top: foldedWindow ? FOLDED_BAR_TOP * verticalScale - 17 : 0,
                 filter: foldedWindow ? undefined : 'drop-shadow(0 0 1px #020617) drop-shadow(0 0 1px #020617)' }} />}
