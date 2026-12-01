@@ -1,10 +1,14 @@
 import clsx from 'clsx';
 import { Fragment, memo } from 'react';
 
+import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
+
 import { dayLabel, dateToDay } from './planningBoardGanttLayout';
+import { GANTT_IMPORT_HATCH } from './PlanningBoardGanttRow';
 import { operationSplitColor } from './planningBoardSeibanColor';
 
 import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
+import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { PointerEvent } from 'react';
 
 type Props = {
@@ -19,6 +23,8 @@ type Props = {
   onFocus: (seiban: string, focused: boolean) => void;
   toggle: (ids: readonly string[]) => void;
   clickTile: (id: string) => void;
+  onToggleCompletion: (item: GrindingPlanningBoardItem) => void;
+  completionDisabled: boolean;
   startDrag: (event: PointerEvent<HTMLButtonElement>, id: string, single?: boolean) => void;
   moveDrag: (event: PointerEvent<HTMLButtonElement>) => void;
   endDrag: (event: PointerEvent<HTMLButtonElement>) => void;
@@ -27,7 +33,7 @@ type Props = {
 };
 
 export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanShelfColumn({
-  column, enteredOnly, remaining, focused, highlightedItemId, selected, showPlaceButton, placeSelected, onFocus, toggle, clickTile, startDrag, moveDrag, endDrag, clearDrag, cancelDrag
+  column, enteredOnly, remaining, focused, highlightedItemId, selected, showPlaceButton, placeSelected, onFocus, toggle, clickTile, onToggleCompletion, completionDisabled, startDrag, moveDrag, endDrag, clearDrag, cancelDrag
 }: Props) {
   return <div data-shelf-unfocused={!focused ? '' : undefined}
     className="flex w-56 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
@@ -40,10 +46,11 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
     </button>
     <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1.5 pb-2 pt-1">
       {column.parts.map(part => {
-        const units = part.units.map(connected => ({ connected, visible: remaining ? connected.filter(tile => !tile.placed) : connected })).filter(unit => unit.visible.length);
+        const units = part.units.map(connected => ({ connected, visible: remaining ? connected.filter(tile => !tile.placed && !tile.item.isCompleted) : connected })).filter(unit => unit.visible.length);
         if (!units.length) return null;
-        const unplaced = part.units.flat().filter(tile => !tile.placed).map(tile => tile.item.itemId);
+        const unplaced = part.units.flat().filter(tile => !tile.placed && !tile.item.isCompleted).map(tile => tile.item.itemId);
         const first = enteredOnly ? unplaced[0] : undefined;
+        const completedAfter = units.flatMap(unit => unit.visible).find(tile => tile.item.isCompleted && selected.has(tile.item.itemId));
         const placeAfter = showPlaceButton ? units.flatMap(unit => unit.visible).filter(tile => selected.has(tile.item.itemId)).at(-1) : undefined;
         return <div key={part.key} className="flex flex-col gap-[3px]">
           <button type="button" onClick={() => toggle(unplaced)}
@@ -60,6 +67,7 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
               {visible.map(tile => {
                 const index = connected.indexOf(tile);
                 const color = operationSplitColor(column.color, index);
+                const done = tile.item.isCompleted;
                 return <button key={tile.item.itemId} type="button" data-testid={`planning-shelf-tile-${tile.item.itemId}`}
                   aria-label={`${part.name || part.code} ${tile.item.itemId} ${tile.resource ?? '—'}`} aria-pressed={selected.has(tile.item.itemId)}
                   data-highlighted={highlightedItemId === tile.item.itemId ? '' : undefined}
@@ -69,13 +77,15 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
                   onClick={() => clickTile(tile.item.itemId)}
                   className={clsx('relative grid h-[18px] shrink-0 touch-none select-none place-items-center rounded-[5px] font-mono text-xs font-extrabold',
                     connected.length > 1 ? 'w-[30px]' : 'w-11', visible.length > 1 && 'first:rounded-r-none last:rounded-l-none [&:not(:first-child):not(:last-child)]:rounded-none',
-                    !tile.placed && 'border-2 border-dashed', tile.placed && tile.item.waitingForPair && 'opacity-[.45]',
+                    !tile.placed && !done && 'border-2 border-dashed', tile.placed && !done && tile.item.waitingForPair && 'opacity-[.45]',
                     selected.has(tile.item.itemId) && 'z-[1] ring-[3px] ring-white',
                     highlightedItemId === tile.item.itemId && 'after:pointer-events-none after:absolute after:-inset-[5px] after:rounded-[7px] after:border-2 after:border-white')}
-                  style={{ background: tile.placed ? tile.late ? '#fb7185' : color : 'transparent',
+                  style={done ? { background: tile.item.completionSource === 'import' ? GANTT_IMPORT_HATCH : '#475569', color: '#cbd5e1' } : { background: tile.placed ? tile.late ? '#fb7185' : color : 'transparent',
                     borderColor: color, color: tile.late ? tile.placed ? '#fff' : '#fb7185' : tile.placed ? '#020617' : color }}>{tile.resource ?? '—'}</button>;
               })}
-            </div>{placeAfter && visible.includes(placeAfter) && <button type="button" data-testid="planning-shelf-place-button" aria-label="選んだ片を矢印の先へ置く"
+            </div>{completedAfter && visible.includes(completedAfter) &&
+              <PlanningBoardCompletionButton item={completedAfter.item} onToggle={onToggleCompletion} disabled={completionDisabled} className="-my-[5px]" />}
+            {placeAfter && visible.includes(placeAfter) && <button type="button" data-testid="planning-shelf-place-button" aria-label="選んだ片を矢印の先へ置く"
               onClick={placeSelected} className="grid h-[18px] w-7 shrink-0 place-items-center rounded-[5px] border border-slate-500 bg-slate-700 text-white">
               <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 13 C3 8 6 5 12 4" /><path d="M8 2.5 L12.5 4 L10.5 8.5" /></svg>
             </button>}</Fragment>)}

@@ -34,11 +34,34 @@ export type SeibanShelfColumn = {
   parts: SeibanShelfPart[];
 };
 
+const isOnlyAdded = (members: readonly GrindingPlanningBoardItem[], added: ReadonlySet<string>) => members.every(item => added.has(item.itemId));
+
+/** A part whose every item is completed keeps its place among the open ones; the open parts are never reordered. */
+function placeCompletedParts(
+  parts: ReadonlyMap<string, GrindingPlanningBoardItem[]>, added: ReadonlySet<string>, resources: readonly string[]
+): [string, GrindingPlanningBoardItem[]][] {
+  const all = [...parts];
+  const ordered = all.filter(([, members]) => !isOnlyAdded(members, added));
+  const lane = (item: GrindingPlanningBoardItem) => {
+    const index = resources.indexOf(resolveGrindingPlanningBoardResource(item, 'alternate') ?? '');
+    return index < 0 ? resources.length : index;
+  };
+  const compare = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => lane(a) - lane(b)
+    || resolveGrindingPlanningBoardSortDueDate(a, 'alternate').localeCompare(resolveGrindingPlanningBoardSortDueDate(b, 'alternate'))
+    || (a.productNo ?? '').localeCompare(b.productNo ?? '');
+  for (const part of all.filter(([, members]) => isOnlyAdded(members, added))) {
+    const index = ordered.findIndex(([, members]) => compare(members[0]!, part[1][0]!) > 0);
+    ordered.splice(index < 0 ? ordered.length : index, 0, part);
+  }
+  return ordered;
+}
+
 /** Keeps the projection's item identities: operation ranges share a physical piece, never a new saved state. */
 export function buildPlanningBoardSeibanShelf(
   items: readonly GrindingPlanningBoardItem[], bars: readonly GanttBar[],
   resources: readonly string[], colors: ReadonlyMap<string, string>,
-  category?: 'grinding' | 'cutting' | 'all', enteredOnly = false
+  category?: 'grinding' | 'cutting' | 'all', enteredOnly = false,
+  completedItems: readonly GrindingPlanningBoardItem[] = []
 ): SeibanShelfColumn[] {
   const pendingIds = new Set(bars.filter(bar => bar.arrivalPending).map(bar => bar.item.itemId));
   const lateIds = new Set(bars.filter(bar => bar.tone === 'late').map(bar => bar.item.itemId));
@@ -49,6 +72,9 @@ export function buildPlanningBoardSeibanShelf(
     const due = new Map(unique.map(item => [item.itemId, resolveGrindingPlanningBoardSortDueDate(item, 'alternate')]));
     unique.sort((a, b) => due.get(a.itemId)!.localeCompare(due.get(b.itemId)!) || (a.productNo ?? '').localeCompare(b.productNo ?? ''));
   }
+  const memberIds = new Set(unique.map(item => item.itemId));
+  const extra = new Set<string>();
+  for (const item of completedItems) if (!memberIds.has(item.itemId)) { memberIds.add(item.itemId); extra.add(item.itemId); unique.push(item); }
   for (const item of unique) {
     if (!colors.has(item.fseiban)) continue;
     let parts = bySeiban.get(item.fseiban);
@@ -66,15 +92,16 @@ export function buildPlanningBoardSeibanShelf(
     let placed = 0;
     let total = 0;
     let late = false;
-    const shelfParts = [...parts].map(([key, members]): SeibanShelfPart => {
+    const shelfParts = placeCompletedParts(parts, extra, enteredOnly ? [] : resources).map(([key, members]): SeibanShelfPart => {
       members.sort((a, b) => (a.piecePosition ?? Infinity) - (b.piecePosition ?? Infinity)
         || compareProcessOrder(a.processOrder, b.processOrder)
         || (a.opRange?.fromOpNo ?? 0) - (b.opRange?.fromOpNo ?? 0));
       const units = new Map<string, SeibanShelfTile[]>();
       for (const item of members) {
+        const added = extra.has(item.itemId);
         const itemDue = resolveGrindingPlanningBoardDueDate(item, 'alternate');
-        if (itemDue && (!due || itemDue < due)) due = itemDue;
-        if (!model) {
+        if (!added && itemDue && (!due || itemDue < due)) due = itemDue;
+        if (!added && !model) {
           model = normalizeMachineName(item.machineName);
           modelDigits = extractInspectionDrawingAsciiDigits(normalizeFullMachineName(item.machineName));
         }
@@ -82,13 +109,13 @@ export function buildPlanningBoardSeibanShelf(
         const placedOnMachine = resource !== null && resources.includes(resource);
         const tile = { item, resource, placed: enteredOnly ? isEnteredPlanningBoardBar(item) : category === 'grinding' ? item.arrived !== false : placedOnMachine,
           late: lateIds.has(item.itemId), arrivalPending: pendingIds.has(item.itemId) };
-        placed += Number(tile.placed); total++;
-        late ||= tile.late;
+        if (!added) { placed += Number(tile.placed); total++; late ||= tile.late; }
         const unitKey = item.kind === 'piece' && item.opRange && item.pieceId ? item.pieceId : item.itemId;
         const unit = units.get(unitKey) ?? [];
         unit.push(tile); units.set(unitKey, unit);
       }
-      const quantities = members.map(item => item.parentPlannedQuantity ?? item.plannedQuantity).filter((value): value is number => value != null);
+      const counted = members.filter(item => !extra.has(item.itemId));
+      const quantities = (counted.length ? counted : members).map(item => item.parentPlannedQuantity ?? item.plannedQuantity).filter((value): value is number => value != null);
       return { key, name: members[0]!.fhinmei ?? '', code: members[0]!.fhincd,
         quantity: quantities.length ? Math.max(...quantities) : null, units: [...units.values()] };
     });

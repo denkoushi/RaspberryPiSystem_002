@@ -2,12 +2,15 @@ import { act, fireEvent, render, renderHook, screen, within } from '@testing-lib
 import { createRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
+
 import { PlanningBoardSeibanShelf } from './PlanningBoardSeibanShelf';
 import { buildPlanningBoardSeibanShelf } from './planningBoardSeibanShelfData';
 import { SEIBAN_SHELF_STORAGE_KEY, usePersistedPlanningBoardShelf } from './usePersistedPlanningBoardShelf';
+import { usePlanningBoardSeibanShelf } from './usePlanningBoardSeibanShelf';
 import { SHELF_COLUMN_STRIDE } from './usePlanningBoardShelfWindow';
 
-import type { GanttBar } from './planningBoardGanttLayout';
+import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
 import type { SeibanShelfHandle } from './usePlanningBoardShelfInteraction';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { ComponentProps } from 'react';
@@ -483,4 +486,39 @@ it('places the next piece while the previous one is being saved only when showin
   rerender(draw(false));
   for (const button of screen.queryAllByRole('button', { name: '021', exact: true })) fireEvent.click(button);
   expect(place).toHaveBeenCalledOnce();
+});
+
+it('selects a completed tile to undo it, without counting it or joining the part selection', () => {
+  const done = { ...items[2]!, itemId: 'done', isCompleted: true, completionSource: 'manual' } as GrindingPlanningBoardItem;
+  const imported = { ...done, itemId: 'imp', completionSource: 'import' } as GrindingPlanningBoardItem;
+  const completedColumns = buildPlanningBoardSeibanShelf(items, [], ['021'], colors, undefined, false, [done, imported]);
+  const onToggle = vi.fn(); const refresh = vi.fn();
+  const value = { items: [done, imported], onToggle, pendingIds: new Set<string>(), disabled: false, refresh };
+  render(<PlanningBoardShelfCompletionContext.Provider value={value}><PlanningBoardSeibanShelf {...props} columns={completedColumns} /></PlanningBoardShelfCompletionContext.Provider>);
+  expect(screen.queryByRole('button', { name: '未完了に戻す' })).toBeNull();
+  fireEvent.click(screen.getByTestId('planning-shelf-tile-done'));
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('planning-shelf-tile-done')).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByText('1件')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '未完了に戻す' }));
+  expect(onToggle).toHaveBeenCalledWith(done);
+  fireEvent.click(screen.getByTestId('planning-shelf-tile-imp'));
+  expect(screen.getByRole('button', { name: '取込で完了' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'すべて' }).nextElementSibling!);
+  expect(screen.queryByTestId('planning-shelf-tile-done')).toBeNull();
+  fireEvent.click(screen.getByText('フランジ'));
+  expect(screen.queryByText('1件')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '取込で完了' })).toBeNull();
+});
+
+it('keeps the column after the last bar on the shown machine is completed by hand', () => {
+  const onMachine = (completionSource: string) => ({ ...items[2]!, itemId: 'done', isCompleted: true, completionSource, originalResourceCd: '021', effectiveResourceCd: '021' }) as GrindingPlanningBoardItem;
+  const layout = { groups: [], forwardQueue: [] } as unknown as GanttLayout;
+  const columnsFor = (item: GrindingPlanningBoardItem, resource = '021') => renderHook(
+    () => usePlanningBoardSeibanShelf(layout, items, [resource], [], new Set(), true),
+    { wrapper: ({ children }) => <PlanningBoardShelfCompletionContext.Provider value={{ items: [item], onToggle: vi.fn(), pendingIds: new Set(), disabled: false, refresh: vi.fn() }}>{children}</PlanningBoardShelfCompletionContext.Provider> }
+  ).result.current.map(column => column.seiban);
+  expect(columnsFor(onMachine('manual'))).toEqual([items[2]!.fseiban]);
+  expect(columnsFor(onMachine('import'))).toEqual([]);
+  expect(columnsFor(onMachine('manual'), '588')).toEqual([]);
 });

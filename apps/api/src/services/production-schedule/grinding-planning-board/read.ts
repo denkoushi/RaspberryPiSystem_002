@@ -217,7 +217,8 @@ export async function warmGrindingPlanningBoardPayload(params: PlanningPayloadRe
 
 async function rewarmPlanningPayloads(siteKey: string, store: LeaderboardShellSnapshotStore): Promise<void> {
   const entries = [...(reusablePlanningPayloads.get(store)?.entries() ?? [])]
-    .filter(([, entry]) => entry.siteKey === siteKey && entry.expiresAtMs > Date.now())
+    // Completed-list payloads must not push the board payloads out of the rewarm slots.
+    .filter(([, entry]) => entry.siteKey === siteKey && entry.expiresAtMs > Date.now() && entry.request.completionFilter !== 'complete')
     .sort((a, b) => b[1].lastUsedAtMs - a[1].lastUsedAtMs)
     .slice(0, MAX_PLANNING_REWARM_ENTRIES);
   for (const [previousFingerprint, entry] of entries) {

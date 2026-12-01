@@ -1,11 +1,12 @@
 import clsx from 'clsx';
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { ASCENDING_DIGIT_KEYS, KioskDigitTenkey } from '../../KioskDigitTenkey';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { PLANNING_BOARD_KEY_CLASS } from '../planningBoardKeyClass';
 import { comparePlanningBoardBarOrder } from '../sortGrindingPlanningBoardItems';
 import { usePersistedPlanningBoardTopHidden } from '../usePersistedPlanningBoardTopHidden';
+import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
 import { invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { canReorderForwardBars } from './planningBoardForwardQueue';
@@ -19,6 +20,7 @@ import type { GanttBar } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
 import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
 import type { ShelfDropResolver, SeibanShelfHandle, ShelfPlacementActions, ShelfSelection } from './usePlanningBoardShelfInteraction';
+import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { PointerEvent, RefObject } from 'react';
 
 const EMPTY_SELECTED: ReadonlySet<string> = new Set();
@@ -91,6 +93,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const [searchMode, setSearchMode] = useState<(typeof SEARCH_MODES)[number]>('製番');
   const [searchValue, setSearchValue] = useState('');
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [completedSelected, setCompletedSelected] = useState<string | null>(null);
+  const completion = useContext(PlanningBoardShelfCompletionContext);
   const [savingArrival, setSavingArrival] = useState(false);
   const canRecordArrival = category === 'grinding' && Boolean(onArrivalChange);
   const canRecordFirstProcessArrival = category === 'grinding' && Boolean(onFirstProcessArrivalChange);
@@ -105,10 +109,12 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   })))), [columns, category, canRecordArrival, canRecordFirstProcessArrival]);
   const signature = (bar: GanttBar) => JSON.stringify([bar.item.itemRevision, bar.item.version]);
   useEffect(() => {
-    if (enteredOnly && entered?.selectedBars.size) setSelected(current => current.size ? new Set() : current);
+    if (enteredOnly && entered?.selectedBars.size) { setSelected(current => current.size ? new Set() : current); setCompletedSelected(null); }
   }, [enteredOnly, entered?.selectedBars]);
-  const activeSelected = useMemo(() => new Set([...selected].filter(id => bars.has(id))), [selected, bars]);
-  const highlightedSelection = enteredOnly && entered?.selectedBars.size ? entered.selectedBars : activeSelected;
+  const activeSelected = useMemo(() => new Set([...selected].filter(id => bars.has(id) && !bars.get(id)!.item.isCompleted)), [selected, bars]);
+  const completedId = completedSelected && bars.get(completedSelected)?.item.isCompleted ? completedSelected : null;
+  const activeOrEntered = enteredOnly && entered?.selectedBars.size ? entered.selectedBars : activeSelected;
+  const highlightedSelection = useMemo(() => completedId ? new Set([...activeOrEntered, completedId]) : activeOrEntered, [activeOrEntered, completedId]);
   const previousSelection = useRef<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
   // eslint-disable-next-line react-hooks/exhaustive-deps -- reuse only equal per-column selection sets from the last commit.
   const selectedBySeiban = useMemo(() => {
@@ -318,6 +324,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const toggle = (ids: readonly string[]) => {
     if (suppressClick.current) { suppressClick.current = false; return; }
     if (!ids.length) return;
+    setCompletedSelected(null);
     if (!enteredOnly) { selectOnly(ids[0]!); return; }
     if (entered?.selectedBars.size) entered.clearBars();
     setSelected(current => {
@@ -332,7 +339,16 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const handlers = { startDrag, moveDrag, endDrag, clearDrag, toggle,
     placeSelected: () => { if (selectionDrop) place([...activeSelected], selectionDrop); },
     cancelDrag: () => { suppressClick.current = true; clearDrag(); },
-    clickTile: (id: string) => toggle([id]),
+    clickTile: (id: string) => {
+      if (!bars.get(id)?.item.isCompleted) { toggle([id]); return; }
+      if (suppressClick.current) { suppressClick.current = false; return; }
+      const next = completedSelected === id ? null : id;
+      setCompletedSelected(next);
+      setSelected(current => current.size ? new Set() : current);
+      if (entered?.selectedBars.size) entered.clearBars();
+      if (next) completion.refresh();
+    },
+    onToggleCompletion: completion.onToggle,
     onFocus: (seiban: string, focused: boolean) => {
       revealSeiban(seiban);
       if (focused) onFocusedSeibanChange(null); else onFocusSeiban(seiban);
@@ -347,6 +363,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     cancelDrag: () => latestHandlers.current.cancelDrag(),
     toggle: (ids: readonly string[]) => latestHandlers.current.toggle(ids),
     clickTile: (id: string) => latestHandlers.current.clickTile(id),
+    onToggleCompletion: (item: GrindingPlanningBoardItem) => latestHandlers.current.onToggleCompletion(item),
     placeSelected: () => latestHandlers.current.placeSelected(),
     onFocus: (seiban: string, focused: boolean) => latestHandlers.current.onFocus(seiban, focused)
   }), []);
@@ -368,7 +385,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
           <button type="button" aria-label="製番の棚を右へ送る" disabled={!shelfWindow.canScrollRight} onClick={() => scrollPage(1)} className={SCROLL_BUTTON_CLASS}><Chevron direction="right" /></button>
         </div>
         {selectionCount > 0 && <span className="inline-flex h-[30px] shrink-0 items-center gap-2 rounded-full bg-white pl-3 pr-1 text-[15px] font-extrabold text-slate-950">{selectionCount}件
-          <button type="button" aria-label="選択を外す" onClick={() => { cancelPlacement(); setSelected(new Set()); if (barCount) entered!.clearBars(); }} className="h-6 w-6 rounded-full bg-slate-950 text-white">✕</button>
+          <button type="button" aria-label="選択を外す" onClick={() => { cancelPlacement(); setSelected(new Set()); setCompletedSelected(null); if (barCount) entered!.clearBars(); }} className="h-6 w-6 rounded-full bg-slate-950 text-white">✕</button>
         </span>}
         {barCount > 0 && <button type="button" disabled={unavailable} onClick={entered!.again}
           className="h-[30px] shrink-0 rounded border border-emerald-300 bg-emerald-400 px-3 text-sm font-bold text-emerald-950 disabled:opacity-40">もう1回</button>}
@@ -395,7 +412,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
         {visibleColumns.slice(windowStart, shelfWindow.end).map(column => <PlanningBoardSeibanShelfColumn key={column.seiban}
           column={column} enteredOnly={enteredOnly} remaining={remaining} focused={focusedSeiban === column.seiban}
           highlightedItemId={highlightedSeiban === column.seiban ? highlightedItemId : null}
-          selected={selectedBySeiban.get(column.seiban) ?? EMPTY_SELECTED} showPlaceButton={canPlaceSelected && lastSelectedSeiban === column.seiban} {...columnActions} />)}
+          selected={selectedBySeiban.get(column.seiban) ?? EMPTY_SELECTED}
+          completionDisabled={completedId !== null && selectedBySeiban.get(column.seiban)?.has(completedId) === true && (completion.disabled || completion.pendingIds.has(completedId))} showPlaceButton={canPlaceSelected && lastSelectedSeiban === column.seiban} {...columnActions} />)}
         {shelfWindow.end < visibleColumns.length && <div aria-hidden="true" className="shrink-0" style={{ width: (visibleColumns.length - shelfWindow.end) * SHELF_COLUMN_STRIDE - 8 }} />}
       </div>
     </>}

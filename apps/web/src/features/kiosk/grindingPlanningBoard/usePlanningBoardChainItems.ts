@@ -9,13 +9,18 @@ import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 export const planningBoardChainCompletedKey = [...productionScheduleQueryKeys.grindingPlanningBoardAll, 'chain-completed'] as const;
 
+// Outside grindingPlanningBoardAll: saving an order or due date must not reload the whole completed list.
+export const planningBoardShelfCompletedKey = ['kiosk-grinding-planning-board-shelf-completed'] as const;
+
+export function planningBoardCompletedQueryParams(params: KioskGrindingPlanningBoardQuery, fseibans: string[]): KioskGrindingPlanningBoardQuery {
+  return { scheduleSource: params.scheduleSource, category: params.category, view: 'resource', dueSource: params.dueSource,
+    fseibans, completionFilter: 'complete', includePieces: true };
+}
+
 export function usePlanningBoardChainItems(params: KioskGrindingPlanningBoardQuery, fseiban: string | null,
   items: readonly GrindingPlanningBoardItem[] | undefined) {
   const enabled = fseiban !== null && params.completionFilter === 'incomplete';
-  const queryParams: KioskGrindingPlanningBoardQuery = {
-    scheduleSource: params.scheduleSource, category: params.category, view: 'resource', dueSource: params.dueSource,
-    fseibans: fseiban === null ? [] : [fseiban], completionFilter: 'complete', includePieces: true
-  };
+  const queryParams = planningBoardCompletedQueryParams(params, fseiban === null ? [] : [fseiban]);
   const query = useQuery({
     queryKey: [...planningBoardChainCompletedKey, queryParams],
     queryFn: () => getKioskGrindingPlanningBoardSnapshot(queryParams),
