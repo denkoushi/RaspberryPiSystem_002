@@ -40,7 +40,7 @@ const mocks = vi.hoisted(() => {
       create: vi.fn(),
       update: vi.fn()
     },
-    productionScheduleGrindingPlanningBoardFirstProcessArrival: { findMany: vi.fn(), findUnique: vi.fn(), createMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
+    productionScheduleGrindingPlanningBoardFirstProcessArrival: { findMany: vi.fn(), findUnique: vi.fn(), createMany: vi.fn(), updateMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
     productionScheduleGrindingPlanningBoardArrival: { findMany: vi.fn(), findFirst: vi.fn(), createMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
     productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) },
     productionScheduleGrindingPlanningBoardPair: { findMany: vi.fn().mockResolvedValue([]) },
@@ -1856,6 +1856,9 @@ describe('bulk grinding resource order service', () => {
     });
     expect(arrivals.createMany).toHaveBeenCalledExactlyOnceWith({
       data: ['piece:a', 'piece:b', 'piece:c'].map((itemKey) => ({ ...scope, itemKey, ...state })), skipDuplicates: true
+    });
+    expect(arrivals.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { ...scope, itemKey: { in: ['piece:a', 'piece:b', 'piece:c'] }, recordedAt: { lt: state.recordedAt } }, data: state
     });
     expect(arrivals.deleteMany.mock.calls).toEqual([[{ where: { ...scope, itemKey: target.itemId } }], [{ where: { ...scope, itemKey: parent.itemId } }]]);
   });

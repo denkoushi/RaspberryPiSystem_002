@@ -1,3 +1,4 @@
+import { resolvePieceOverrideBase } from './grinding-planning-board/piece-override-base.js';
 import { deleteEmptyRowNote } from './empty-row-note.js';
 import { isValidDueDateText } from './due-date-writeback.service.js';
 import { runSessakuPieceOperation, type PieceAuditContext } from './sessaku-pieces/piece-audit.js';
@@ -192,7 +193,7 @@ export async function driveProductionScheduleRowCompletion(params: {
           beforeJson: await parentPieceAuditSnapshot(tx, set) };
         const overrides = await readOverrides(tx, siteKey, [parentId, ...set.pieces.map((piece) => `piece:${piece.id}`)]);
         const operationChanged = await syncWholePiecesOperationCompletions(tx, siteKey, set.pieces.map((piece) => {
-          const override = overrides.get(`piece:${piece.id}`) ?? overrides.get(parentId);
+          const override = resolvePieceOverrideBase(overrides, `piece:${piece.id}`, parentId);
           return { id: piece.id, isCompleted: piece.isCompleted, opSplits: piece.opSplits, effectiveResourceCd: (override?.overrideResourceCd ?? key.fsigencd).trim(), fhincd: key.fhincd };
         }), nextIsCompleted);
         const changed = set.pieces.some((piece) => piece.isCompleted !== nextIsCompleted);

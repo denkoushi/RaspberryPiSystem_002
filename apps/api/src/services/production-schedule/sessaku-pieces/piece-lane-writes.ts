@@ -1,4 +1,5 @@
 import { mixedPlanningLane, readPlanningTestBars } from '../grinding-planning-board/test-bars.js';
+import { resolvePieceOverrideBase } from '../grinding-planning-board/piece-override-base.js';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride as Override } from '@prisma/client';
 import { laneHasEnteredPiece, planningBoardRankBand, type GrindingPlanningBoardBar, type GrindingPlanningBoardTestBar, type GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -47,7 +48,7 @@ export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: Sessa
   }
   const first = sorted.find((item) => removed.includes(item.itemId));
   if (!first || first.kind === 'test') return;
-  const inherited = before.overrides.get(first.itemId) ?? before.overrides.get(sessakuPieceParentItemId(key));
+  const inherited = resolvePieceOverrideBase(before.overrides, first.itemId, sessakuPieceParentItemId(key));
   // Every replacement takes this site's first selected item's placement and override.
   const entered = selected.some(item => before.overrides.get(item.itemId)?.entered ?? item.entered);
   const replacementItems = replacements.map(id => ({
@@ -80,11 +81,11 @@ export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: Sessa
         continue;
       }
       const isReplacement = replacements.includes(item.itemId);
-      const own = isReplacement ? inherited : before.overrides.get(item.itemId) ?? (item === completedMerge ? before.overrides.get(sessakuPieceParentItemId(key)) : undefined);
+      const own = isReplacement ? inherited : resolvePieceOverrideBase(before.overrides, item.itemId, item.parentItemId);
       const data = {
         overrideResourceCd: own?.overrideResourceCd ?? null, overrideDueDate: own?.overrideDueDate ?? null, overrideDueDateSetAt: own?.overrideDueDateSetAt ?? null,
         dueDateCleared: own?.dueDateCleared ?? null, orderPinned: own?.orderPinned ?? false,
-        entered: isReplacement || item.itemId === mergeInto ? item.entered ?? false : own?.entered ?? false,
+        entered: isReplacement || item.itemId === mergeInto ? item.entered ?? false : before.overrides.get(item.itemId)?.entered ?? false,
         specialDueKind: own?.specialDueKind ?? null, specialDueExpiresAt: own?.specialDueExpiresAt ?? null,
         alternateRank: item === completedMerge ? own?.alternateRank ?? item.alternateRank : rank
       };

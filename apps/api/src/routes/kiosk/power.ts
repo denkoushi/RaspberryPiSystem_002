@@ -1,3 +1,5 @@
+import { createHash } from 'crypto';
+
 import type { FastifyInstance } from 'fastify';
 import { promises as fs } from 'fs';
 import path from 'path';
@@ -53,7 +55,7 @@ export async function registerKioskPowerRoute(
       JSON.stringify(
         {
           action: body.action,
-          clientKey,
+          clientKeySha256: createHash('sha256').update(clientKey, 'utf8').digest('hex'),
           clientDeviceId: clientDevice.id,
           requestId: request.id,
           requestedAt

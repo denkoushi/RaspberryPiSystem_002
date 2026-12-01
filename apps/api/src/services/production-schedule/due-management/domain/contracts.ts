@@ -124,7 +124,7 @@ export interface RankingProposalRepository {
     proposal: RankingProposal;
     selectedFseibans: string[];
     writePolicy: Record<string, unknown> | null;
-    actorClientKey: string | null;
+    actorClientDeviceId: string | null;
   }): Promise<void>;
 }
 

@@ -32,7 +32,15 @@ const Chevron = ({ direction }: { direction: keyof typeof CHEVRON_PATHS }) => <s
 
 function TopToggle({ className }: { className: string }) {
   const { topHidden, changeTopHidden } = usePersistedPlanningBoardTopHidden();
-  return <button type="button" aria-label="上の段を隠す" aria-pressed={topHidden} onClick={() => changeTopHidden(!topHidden)}
+  const button = useRef<HTMLButtonElement>(null);
+  // Set by the button itself, so nothing stays hidden while there is no button to bring it back.
+  useLayoutEffect(() => {
+    const board = button.current?.closest('main');
+    if (!topHidden || !board) return;
+    board.setAttribute('data-top-hidden', 'true');
+    return () => board.removeAttribute('data-top-hidden');
+  }, [topHidden]);
+  return <button ref={button} type="button" aria-label="上の段を隠す" aria-pressed={topHidden} onClick={() => changeTopHidden(!topHidden)}
     className={clsx('grid w-9 shrink-0 place-items-center rounded border border-slate-600 text-slate-200', className)}>
     <svg width="20" height="18" viewBox="0 0 20 18" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
       <rect x="1" y="1" width="18" height="16" rx="2" /><path d="M1 6h18" strokeDasharray={topHidden ? '2 2' : undefined} />

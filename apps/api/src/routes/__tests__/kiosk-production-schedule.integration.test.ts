@@ -146,12 +146,12 @@ describe('Kiosk Production Schedule API', () => {
     await prisma.site.upsert({ where: { key: 'Other' }, update: {}, create: { key: 'Other', displayName: 'Other' } });
     const clientDevice = await prisma.clientDevice.upsert({
       where: { apiKey: CLIENT_KEY },
-      update: { name: 'Test Client', location: 'Test', defaultMode: 'TAG', siteKey: 'Test' },
+      update: { name: 'Test Client', location: 'Test', defaultMode: 'TAG', siteKey: 'Test', canProxyOtherDevices: false },
       create: { apiKey: CLIENT_KEY, name: 'Test Client', location: 'Test', defaultMode: 'TAG', siteKey: 'Test' }
     });
     const clientDevice2 = await prisma.clientDevice.upsert({
       where: { apiKey: CLIENT_KEY_2 },
-      update: { name: 'Test Client 2', location: 'Other', defaultMode: 'TAG', siteKey: 'Other' },
+      update: { name: 'Test Client 2', location: 'Other', defaultMode: 'TAG', siteKey: 'Other', canProxyOtherDevices: false },
       create: { apiKey: CLIENT_KEY_2, name: 'Test Client 2', location: 'Other', defaultMode: 'TAG', siteKey: 'Other' }
     });
     dueManagementToken = signDueManagementToken(clientDevice.id);
@@ -3210,6 +3210,7 @@ describe('Kiosk Production Schedule API', () => {
   });
 
   it('shares global rank across clients when targetLocation is specified', async () => {
+    await prisma.clientDevice.updateMany({ where: { apiKey: { in: [CLIENT_KEY, CLIENT_KEY_2] } }, data: { canProxyOtherDevices: true } });
     const putRank = await app.inject({
       method: 'PUT',
       url: '/api/kiosk/production-schedule/due-management/global-rank',
@@ -3232,6 +3233,7 @@ describe('Kiosk Production Schedule API', () => {
   });
 
   it('applies localTemporary override with explicit scope', async () => {
+    await prisma.clientDevice.updateMany({ where: { apiKey: { in: [CLIENT_KEY, CLIENT_KEY_2] } }, data: { canProxyOtherDevices: true } });
     await app.inject({
       method: 'PUT',
       url: '/api/kiosk/production-schedule/due-management/global-rank',

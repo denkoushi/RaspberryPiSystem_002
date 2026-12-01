@@ -1518,15 +1518,13 @@ it('hides the toolbar and the resource head only while the two-machine shelf can
   const board = (extra: Partial<PlanningBoardGanttProps>) => <main><PlanningBoardGanttDisplay {...values} {...extra} /></main>;
   const { rerender, unmount } = render(board({ colorBySeiban: true }));
   const hidden = () => screen.getByRole('main').hasAttribute('data-top-hidden');
-  const head = () => screen.getByTestId('planning-single-resource-head').parentElement!;
   fireEvent.click(screen.getByRole('button', { name: '上の段を隠す' }));
   expect(hidden()).toBe(true);
-  expect(head()).toHaveClass('hidden');
+  expect(screen.getByTestId('planning-single-resource-head').parentElement).toHaveClass('group-data-[top-hidden]/board:hidden');
   fireEvent.click(screen.getByRole('button', { name: /製番の棚を(畳む|開く)/ }));
   expect(screen.getByRole('button', { name: '上の段を隠す' })).toHaveAttribute('aria-pressed', 'true');
   rerender(board({ colorBySeiban: false }));
   expect(hidden()).toBe(false);
-  expect(head()).not.toHaveClass('hidden');
   rerender(board({ colorBySeiban: true, singleResourceCd: '021' }));
   expect(hidden()).toBe(false);
   expect(screen.queryByRole('button', { name: '上の段を隠す' })).not.toBeInTheDocument();
@@ -1535,5 +1533,21 @@ it('hides the toolbar and the resource head only while the two-machine shelf can
   expect(hidden()).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: '上の段を隠す' }));
   expect(hidden()).toBe(false);
+  localStorage.clear();
+});
+
+it.each([undefined, '021'])('hides the top on the grinding board but not on the cutting board (machine=%s)', (singleResourceCd) => {
+  localStorage.setItem('kiosk-planning-board-top-hidden', JSON.stringify({ schemaVersion: 1, enabled: true }));
+  const values = props('forward');
+  const board = (category: 'grinding' | 'cutting') => <main><PlanningBoardGanttDisplay {...values} singleResourceCd={singleResourceCd} category={category} colorBySeiban /></main>;
+  const { rerender } = render(board('grinding'));
+  expect(screen.getByRole('main')).toHaveAttribute('data-top-hidden');
+  if (singleResourceCd) expect(screen.getByTestId('planning-single-resource-head').parentElement).toHaveClass('group-data-[top-hidden]/board:hidden');
+  rerender(board('cutting'));
+  expect(screen.getByRole('main')).not.toHaveAttribute('data-top-hidden');
+  expect(screen.queryByRole('button', { name: '上の段を隠す' })).not.toBeInTheDocument();
+  rerender(board('grinding'));
+  fireEvent.click(screen.getByRole('button', { name: '上の段を隠す' }));
+  expect(screen.getByRole('main')).not.toHaveAttribute('data-top-hidden');
   localStorage.clear();
 });
