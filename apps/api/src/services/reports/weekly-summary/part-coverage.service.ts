@@ -8,7 +8,7 @@ import {
 } from '../../production-schedule/constants.js';
 import { readScheduleRowPresence } from '../../production-schedule/schedule-row-presence.service.js';
 import { resolveJstDayRange } from '../../visualization/data-sources/_shared/data-source-utils.js';
-import { buildPartCoverage, type CoverageScheduleRow, type PartCoverage } from './part-coverage.js';
+import { buildPartCoverage, dropCompletionSince, type CoverageScheduleRow, type PartCoverage } from './part-coverage.js';
 import { WEEKLY_SUMMARY_EXTRA_SERIALS, WEEKLY_SUMMARY_MACHINES, WEEKLY_SUMMARY_SERIAL_SINCE } from './weekly-summary.config.js';
 
 type ScheduleRowRecord = Omit<CoverageScheduleRow, 'events'> & {
@@ -66,7 +66,7 @@ export async function loadPartCoverage(sendDateYmd: string): Promise<PartCoverag
     }),
     prisma.selfInspectionSession.findMany({
       where: { invalidatedAt: null, fseiban: { in: fseibans }, createdAt: { lt: until } },
-      select: { fseiban: true, fhincd: true, scheduleResourceCd: true, resourceCd: true, completedAt: true, _count: { select: { entries: true } } },
+      select: { fseiban: true, fhincd: true, scheduleResourceCd: true, resourceCd: true, completedAt: true, _count: { select: { entries: { where: { createdAt: { lt: until } } } } } },
     }),
   ]);
 

@@ -142,6 +142,17 @@ describe('buildPartCoverage selection and layout', () => {
     expect(machine.rows[0]!.cells).toEqual(['done']);
   });
 
+  it('keeps an inspection on the replaced resource when it belongs to another part', () => {
+    const machine = coverage({
+      scheduleRows: [
+        scheduleRow({ isResourceSwapCompleted: true, isExternallyCompleted: true, events: [finishedEvent('202', '2026-10-01T09:00:00')] }),
+        scheduleRow({ partCode: 'P2', resourceCd: '300' }),
+      ],
+      inspections: [inspection({ partCode: 'P2', completedAt: at('2026-10-02T09:00:00') })],
+    });
+    expect(cellOf(machine, 'P2', '101')).toBe('done');
+  });
+
   it('keeps only serials first imported on or after serialSince, counting superseded rows', () => {
     const done = { isCompleted: true, events: [finishedEvent('101', '2026-11-20T10:00:00')] };
     const machine = coverage({

@@ -152,7 +152,12 @@ export function buildPartCoverage(input: PartCoverageInput): PartCoverage {
     pushTo(rowsByCell, keyOf(row.fseiban, row.partCode, worked), row);
     if (worked !== row.resourceCd) replacedResource.set(keyOf(row.fseiban, row.partCode, worked), row.resourceCd);
   }
-  const replacedResources = new Set(replacedResource.values());
+  const replacedCells = new Set(
+    [...replacedResource].map(([cellKey, resourceCd]) => {
+      const [fseiban, partCode] = cellKey.split('\u0000') as [string, string, string];
+      return keyOf(fseiban, partCode, resourceCd);
+    }),
+  );
 
   const drawingsByPart = new Map<string, CoverageDrawing[]>();
   for (const drawing of input.drawings) pushTo(drawingsByPart, keyOf(drawing.partCode, drawing.resourceCd), drawing);
@@ -237,7 +242,7 @@ export function buildPartCoverage(input: PartCoverageInput): PartCoverage {
           inspection.partCode === partCode &&
           inTarget.has(inspection.fseiban) &&
           !fkojunsByResource.has(inspection.resourceCd) &&
-          !replacedResources.has(inspection.resourceCd)
+          !replacedCells.has(keyOf(inspection.fseiban, inspection.partCode, inspection.resourceCd))
         ) {
           fkojunsByResource.set(inspection.resourceCd, [INSPECTION_ONLY_FKOJUN]);
         }
