@@ -68,6 +68,7 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
   };
   disabled?: boolean;
   writePending?: boolean;
+  onSearchingChange?: (searching: boolean) => void;
   onSelectionPreview?: (selection: ShelfSelection | null) => void;
   /** The insertion target the selection arrow currently points at. */
   selectionDrop?: ForwardDragPreview['drop'];
@@ -82,7 +83,7 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
 };
 
 export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(function PlanningBoardSeibanShelf({
-  category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, topToggle = false, disabled = false, writePending = false, onDragPreview, onSelectionPreview, selectionDrop = null, onPlaced
+  category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, topToggle = false, disabled = false, writePending = false, onDragPreview, onSearchingChange, onSelectionPreview, selectionDrop = null, onPlaced
 }, ref) {
   const enteredOnly = entered?.only ?? false;
   // Entered-order saves queue behind each other, so the next piece can be picked up while one is being saved.
@@ -92,6 +93,9 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const [remaining, setRemaining] = useState(false);
   const [searchMode, setSearchMode] = useState<(typeof SEARCH_MODES)[number]>('製番');
   const [searchValue, setSearchValue] = useState('');
+  const searching = Boolean(searchValue);
+  useLayoutEffect(() => { onSearchingChange?.(searching); }, [onSearchingChange, searching]);
+  useLayoutEffect(() => () => onSearchingChange?.(false), [onSearchingChange]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [completedSelected, setCompletedSelected] = useState<string | null>(null);
   const completion = useContext(PlanningBoardShelfCompletionContext);
@@ -111,6 +115,10 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   useEffect(() => {
     if (enteredOnly && entered?.selectedBars.size) { setSelected(current => current.size ? new Set() : current); setCompletedSelected(null); }
   }, [enteredOnly, entered?.selectedBars]);
+  // A piece found by searching leaves the pane with the search; it must not stay selected unseen.
+  useEffect(() => {
+    if (enteredOnly && !searching) setSelected(current => [...current].every(id => bars.has(id)) ? current : new Set([...current].filter(id => bars.has(id))));
+  }, [enteredOnly, searching, bars]);
   const activeSelected = useMemo(() => new Set([...selected].filter(id => bars.has(id) && !bars.get(id)!.item.isCompleted)), [selected, bars]);
   const completedId = completedSelected && bars.get(completedSelected)?.item.isCompleted ? completedSelected : null;
   const activeOrEntered = enteredOnly && entered?.selectedBars.size ? entered.selectedBars : activeSelected;
