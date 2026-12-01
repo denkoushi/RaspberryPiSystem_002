@@ -40,6 +40,9 @@ describe('buildPlanningBoardSeibanShelf', () => {
     expect(names([open('a', '1'), open('b', '3'), open('c', '1', { originalResourceCd: '022' })])).toEqual(['a', 'done', 'b', 'c']);
     expect(names([open('b', '3'), open('a', '1')], true)).toEqual(['a', 'done', 'b']);
     expect(names([open('a', '1')])).toEqual(['a', 'done']);
+    const early = open('early', '1', { fhincd: 'done', isCompleted: true });
+    const parts = buildPlanningBoardSeibanShelf([open('b', '2')], [], ['021'], colors, undefined, false, [open('done', '3', { isCompleted: true }), early])[0]!.parts;
+    expect(parts.map(part => part.code)).toEqual(['done', 'b']);
   });
   it('joins operation ranges by physical piece within a part, in operation order', () => {
     const first = item('first', { pieceId: 'u1', piecePosition: 1, opRange: { fromOpNo: 1, toOpNo: 2 } });

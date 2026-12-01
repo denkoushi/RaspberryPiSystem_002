@@ -1,7 +1,7 @@
 import { extractInspectionDrawingAsciiDigits, isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
 
 import { normalizeFullMachineName, normalizeMachineName } from '../../productionSchedule/machineName';
-import { compareProcessOrder, resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
+import { comparePlanningBoardDueThenProduct, compareProcessOrder, planningBoardMachineIndex, resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
 import { planningBoardPartKey } from './planningBoardGanttLayout';
 
@@ -43,14 +43,14 @@ function placeCompletedParts(
   const all = [...parts];
   const ordered = all.filter(([, members]) => !isOnlyAdded(members, added));
   const lane = (item: GrindingPlanningBoardItem) => {
-    const index = resources.indexOf(resolveGrindingPlanningBoardResource(item, 'alternate') ?? '');
+    const index = planningBoardMachineIndex(item, resources);
     return index < 0 ? resources.length : index;
   };
-  const compare = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => lane(a) - lane(b)
-    || resolveGrindingPlanningBoardSortDueDate(a, 'alternate').localeCompare(resolveGrindingPlanningBoardSortDueDate(b, 'alternate'))
-    || (a.productNo ?? '').localeCompare(b.productNo ?? '');
+  const compare = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => lane(a) - lane(b) || comparePlanningBoardDueThenProduct(a, b);
+  const head = (members: readonly GrindingPlanningBoardItem[]) => members.reduce((first, item) => compare(item, first) < 0 ? item : first);
   for (const part of all.filter(([, members]) => isOnlyAdded(members, added))) {
-    const index = ordered.findIndex(([, members]) => compare(members[0]!, part[1][0]!) > 0);
+    const first = head(part[1]);
+    const index = ordered.findIndex(([, members]) => compare(head(members.filter(item => !added.has(item.itemId))), first) > 0);
     ordered.splice(index < 0 ? ordered.length : index, 0, part);
   }
   return ordered;
@@ -68,10 +68,7 @@ export function buildPlanningBoardSeibanShelf(
   const bySeiban = new Map<string, Map<string, GrindingPlanningBoardItem[]>>();
   const unique = [...new Map(items.map(item => [item.itemId, item])).values()];
   // Entering a piece changes its rank and resource; the pane must not shuffle under the pointer.
-  if (enteredOnly) {
-    const due = new Map(unique.map(item => [item.itemId, resolveGrindingPlanningBoardSortDueDate(item, 'alternate')]));
-    unique.sort((a, b) => due.get(a.itemId)!.localeCompare(due.get(b.itemId)!) || (a.productNo ?? '').localeCompare(b.productNo ?? ''));
-  }
+  if (enteredOnly) unique.sort(comparePlanningBoardDueThenProduct);
   const memberIds = new Set(unique.map(item => item.itemId));
   const extra = new Set<string>();
   for (const item of completedItems) if (!memberIds.has(item.itemId)) { memberIds.add(item.itemId); extra.add(item.itemId); unique.push(item); }
@@ -106,7 +103,7 @@ export function buildPlanningBoardSeibanShelf(
           modelDigits = extractInspectionDrawingAsciiDigits(normalizeFullMachineName(item.machineName));
         }
         const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
-        const placedOnMachine = resource !== null && resources.includes(resource);
+        const placedOnMachine = planningBoardMachineIndex(item, resources) >= 0;
         const tile = { item, resource, placed: enteredOnly ? isEnteredPlanningBoardBar(item) : category === 'grinding' ? item.arrived !== false : placedOnMachine,
           late: lateIds.has(item.itemId), arrivalPending: pendingIds.has(item.itemId) };
         if (!added) { placed += Number(tile.placed); total++; late ||= tile.late; }

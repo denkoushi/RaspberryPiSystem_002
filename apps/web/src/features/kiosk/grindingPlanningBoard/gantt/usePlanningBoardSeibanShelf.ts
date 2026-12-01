@@ -1,7 +1,7 @@
 import { useContext, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { planningBoardResourceMatches } from '../planningBoardTwoMachine';
-import { resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
+import { planningBoardMachineIndex } from '../sortGrindingPlanningBoardItems';
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
 import { isNormalGanttBar } from './planningBoardGanttLayout';
@@ -30,7 +30,7 @@ export function usePlanningBoardSeibanShelf(layout: GanttLayout, items: readonly
     const bars = [...layout.groups.flatMap(group => group.rows.flatMap(row => row.bars)), ...(layout.forwardQueue ?? [])];
     const members = items ?? bars.filter(isNormalGanttBar).map(bar => bar.item);
     // Completing the last bar on the shown machine must not take away the column that can undo it.
-    const onMachines = (item: GrindingPlanningBoardItem) => resources.includes(resolveGrindingPlanningBoardResource(item, 'alternate') ?? '');
+    const onMachines = (item: GrindingPlanningBoardItem) => planningBoardMachineIndex(item, resources) >= 0;
     const undoable = new Set(completedAll.filter(item => item.completionSource !== 'import' && onMachines(item)).map(item => item.fseiban));
     const seibans = [...new Set(members.filter(item => includeAllSeibans || visibleSeibans.has(item.fseiban) || undoable.has(item.fseiban)).map(item => item.fseiban))];
     const rank = (seiban: string) => { const index = seibanOrder.indexOf(seiban); return index < 0 ? seibanOrder.length : index; };
