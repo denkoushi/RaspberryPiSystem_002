@@ -4,6 +4,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { normalizeFseibanList } from './fseiban-list.js';
 import { regenerateProductionScheduleGlobalRowRank } from './row-global-rank-generator.service.js';
 import {
+  GLOBAL_SHARED_LOCATION_KEY,
   LOCAL_TEMPORARY_OVERRIDE_TTL_MINUTES,
   type RankingScope
 } from './due-management-ranking-scope-policy.service.js';
@@ -89,14 +90,14 @@ export async function listDueManagementGlobalRank(params: {
     }
   }
 
-  const readLocation =
-    scope === 'locationScoped'
-      ? params.locationKey
-      : params.locationKey;
+  // 以前の共有の行は、どの拠点の順位でもないので返さない。
+  if (params.locationKey.trim() === GLOBAL_SHARED_LOCATION_KEY) {
+    return [];
+  }
   const rows = await prisma.productionScheduleGlobalRank.findMany({
     where: {
       csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-      location: readLocation
+      location: params.locationKey
     },
     orderBy: [{ priorityOrder: 'asc' }, { fseiban: 'asc' }],
     select: { fseiban: true }

@@ -3319,6 +3319,22 @@ describe('Kiosk Production Schedule API', () => {
       expect((found.json() as { orderedFseibans: string[] }).orderedFseibans).toEqual(['X', 'Y']);
     });
 
+    it.each(['', '&rankingScope=locationScoped', '&rankingScope=localTemporary'])(
+      'returns an empty global rank when the target itself is the shared key (%s)',
+      async (scopeQuery) => {
+        await createTerminal();
+        await prisma.clientDevice.update({ where: { apiKey: TERMINAL_KEY }, data: { canProxyOtherDevices: true } });
+        await seedRank(SHARED_KEY, ['S1']);
+        const res = await app.inject({
+          method: 'GET',
+          url: `/api/kiosk/production-schedule/due-management/global-rank?targetLocation=${SHARED_KEY}${scopeQuery}`,
+          headers
+        });
+        expect(res.statusCode).toBe(200);
+        expect((res.json() as { orderedFseibans: string[] }).orderedFseibans).toEqual([]);
+      }
+    );
+
     it('shows row globalRank only from the site key row in the list', async () => {
       await createTerminal();
       const rows = await prisma.csvDashboardRow.findMany({ where: { csvDashboardId: DASHBOARD_ID }, select: { id: true, rowData: true } });

@@ -1,6 +1,6 @@
 import { resolveSiteKeyForScopeKey } from '../../lib/site-directory.js';
 
-// 実績基準時間の保存先(actual-hours-location-scope)が使う。全体順位の読み書きには使わない。
+// 実績基準時間の保存先(actual-hours-location-scope)が使う。全体順位では、この値を返さないための判定にだけ使う。
 export const GLOBAL_SHARED_LOCATION_KEY = 'shared-global-rank';
 export const LOCAL_TEMPORARY_OVERRIDE_TTL_MINUTES = 8 * 60;
 
