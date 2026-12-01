@@ -234,7 +234,7 @@ export function PlanningBoardPage() {
     data: response, boardQuery, category, queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending: writeQueue.pending, piecePending, piecePendingRef, piecePendingParentRef, currentItemsRef,
     completePiece: pieceMutations.completion.mutateAsync, completePieceOp: pieceMutations.opCompletion?.mutateAsync, notify, onCompleted, onIncomplete
   });
-  const displayItems = useFrozenValue(liveDisplayItems); const shelfCompletion = usePlanningBoardShelfCompletion({ scheduleSource, category, view, completionFilter: status, dueSource }, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || piecePending || completionPendingParentIds.size > 0 || writeQueue.pending);
+  const displayItems = useFrozenValue(liveDisplayItems); const shelfCompletion = usePlanningBoardShelfCompletion({ scheduleSource, category, view, completionFilter: status, dueSource }, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || piecePending || completionPendingParentIds.size > 0 || writeQueue.pending, bulkReady);
   const arrivalItems = useMemo(() => displayItems.filter((item) => isVisibleByArrival(item, arrivalFilterEnabled)), [displayItems, arrivalFilterEnabled]); const ganttItems = useMemo(() => displayItems.filter((item) => view === 'seiban' && focusedFseiban ? item.fseiban === focusedFseiban : activeFseibans.has(item.fseiban)), [displayItems, view, focusedFseiban, activeFseibans]);
 
   const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(displayItems), [displayItems]);

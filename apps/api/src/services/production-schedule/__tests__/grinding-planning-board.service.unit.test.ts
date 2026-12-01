@@ -1266,6 +1266,29 @@ describe('grinding planning board service orchestration', () => {
       } finally { vi.useRealTimers(); }
     });
 
+    it('rewarms three board payloads and the last used single-seiban completed list', async () => {
+      vi.useFakeTimers();
+      try {
+        const snapshotStore = createStore();
+        const params = { ...request, snapshotStore, includeLoad: false };
+        for (const filter of [{ view: 'resource' as const }, { category: 'all' as const }, { completionFilter: 'incomplete' as const }]) await getGrindingPlanningBoard({ ...params, ...filter });
+        vi.advanceTimersByTime(10);
+        await getGrindingPlanningBoard({ ...params, completionFilter: 'complete', fseibans: ['seiban-b'] });
+        vi.advanceTimersByTime(10);
+        await getGrindingPlanningBoard({ ...params, completionFilter: 'complete', fseibans: ['seiban-a'] });
+        await getGrindingPlanningBoard({ ...params, completionFilter: 'complete', view: 'resource', fseibans: ['seiban-a', 'seiban-b'] });
+        changeGeneration();
+        const pending = scheduleGrindingPlanningBoardRewarm(params);
+        await vi.advanceTimersByTimeAsync(200);
+        await pending;
+        const token = await readPlanningSnapshotGenerationToken(params.siteKey);
+        const entries = [...reusablePlanningPayloads.get(snapshotStore)!.values()];
+        const rewarmed = entries.filter((entry) => entry.generationToken === token);
+        expect(rewarmed.filter((entry) => entry.request.completionFilter === 'complete').map((entry) => entry.request.requestedFseibans)).toEqual([['seiban-a']]);
+        expect(rewarmed.filter((entry) => entry.request.completionFilter !== 'complete')).toHaveLength(3);
+      } finally { vi.useRealTimers(); }
+    });
+
     it('swallows background errors and allows a later rewarm to retry', async () => {
       const params = { ...request, snapshotStore: createStore() };
       await getGrindingPlanningBoard(params);

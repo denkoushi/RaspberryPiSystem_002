@@ -215,12 +215,17 @@ export async function warmGrindingPlanningBoardPayload(params: PlanningPayloadRe
   if (!await findReusablePlanningPayload(context)) await getOrBuildPlanningPayload(context);
 }
 
+const isCompletedList = (entry: ReusablePlanningPayload) => entry.request.completionFilter === 'complete';
+
 async function rewarmPlanningPayloads(siteKey: string, store: LeaderboardShellSnapshotStore): Promise<void> {
-  const entries = [...(reusablePlanningPayloads.get(store)?.entries() ?? [])]
-    // Completed-list payloads must not push the board payloads out of the rewarm slots.
-    .filter(([, entry]) => entry.siteKey === siteKey && entry.expiresAtMs > Date.now() && entry.request.completionFilter !== 'complete')
-    .sort((a, b) => b[1].lastUsedAtMs - a[1].lastUsedAtMs)
-    .slice(0, MAX_PLANNING_REWARM_ENTRIES);
+  const candidates = [...(reusablePlanningPayloads.get(store)?.entries() ?? [])]
+    .filter(([, entry]) => entry.siteKey === siteKey && entry.expiresAtMs > Date.now())
+    .sort((a, b) => b[1].lastUsedAtMs - a[1].lastUsedAtMs);
+  // The startup warmup alone fills the board slots, so the last used single-seiban completed list gets its own.
+  const entries = [
+    ...candidates.filter(([, entry]) => !isCompletedList(entry)).slice(0, MAX_PLANNING_REWARM_ENTRIES),
+    ...candidates.filter(([, entry]) => isCompletedList(entry) && entry.request.requestedFseibans?.length === 1).slice(0, 1)
+  ];
   for (const [previousFingerprint, entry] of entries) {
     try {
       const { requestedFseibans, ...request } = entry.request;
