@@ -1,5 +1,6 @@
+import { hasPlanningBoardMinutesRow } from '../planningBoardItemResource';
+
 import { usePlanningBoardMinutesFailures } from './planningBoardMinutesFailures';
-import { hasPlanningBoardMinutesRow } from './planningBoardMinutesItems';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 

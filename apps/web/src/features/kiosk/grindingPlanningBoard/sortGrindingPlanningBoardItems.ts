@@ -1,5 +1,7 @@
 import { compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
 
+import { planningBoardItemResource } from './planningBoardItemResource';
+
 import type { PlanningBoardAllocation } from './types';
 import type { GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 
@@ -33,7 +35,7 @@ export function resolveGrindingPlanningBoardResource(
   allocation: PlanningBoardAllocation
 ): string | null {
   if (item.kind === 'test') return item.resourceCd;
-  return allocation === 'alternate' ? (item.effectiveResourceCd ?? item.originalResourceCd) : item.originalResourceCd;
+  return allocation === 'alternate' ? planningBoardItemResource(item) : item.originalResourceCd;
 }
 
 export function resolveGrindingPlanningBoardDueDate(
