@@ -15,6 +15,7 @@ import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
 import { buildPlanningBoardGanttLayout, planningBoardPartKey, workingPeriods } from './planningBoardGanttLayout';
 import { GANTT_IMPORT_HATCH } from './PlanningBoardGanttRow';
 import { PlanningBoardGanttView as ControlledPlanningBoardGanttView } from './PlanningBoardGanttView';
+import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
 import { pieceNotchClipPath } from './planningBoardPieceNotch';
 import { buildSingleResourceWindows } from './planningBoardSingleResourceWindows';
 import { CHAIN_VIEW_STORAGE_KEY } from './usePersistedPlanningBoardChainView';
@@ -1369,6 +1370,15 @@ describe('forward PlanningBoardGanttView', () => {
     }
     rerender(draw(new Set()));
     expect(screen.getAllByRole('button', { name: /の数量/ }).every((button) => !button.hasAttribute('disabled'))).toBe(true);
+  });
+  it('names the part whose minutes failed to save after the sheet closed, only while it is on the board', () => {
+    setPlanningBoardMinutesFailure('failed', { siteKey: 'site', resourceCd: '305', fhincd: 'LOST' });
+    const minutes = (fhincd: string) => ({ resourceMinutes: { siteKey: 'site', ownSourceResourceCds: [], values: [] }, resourceMinutesItems: [item({ fhincd })] });
+    const { rerender } = render(<PlanningBoardGanttView {...props([item()])} minutes={minutes('LOST')} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('305 LOST の所要時間を保存できませんでした。');
+    rerender(<PlanningBoardGanttView {...props([item()])} minutes={minutes('OTHER')} />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    act(() => setPlanningBoardMinutesFailure('failed', null));
   });
   it.each(['pending', 'error'] as const)('offers both clear actions while minutes are %s', async (state) => {
     const entry = item({ itemId: 'piece:a', kind: 'piece', pieceId: 'a', parentItemId: 'parent', plannedQuantity: 1,

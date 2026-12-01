@@ -5,6 +5,7 @@ import { useKioskSameModelResourceGroups, useReplaceKioskSameModelResourceGroups
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
 
+import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
 import { PLANNING_BOARD_SHEET_MAX_HEIGHT, PLANNING_BOARD_SHEET_RATIO } from './planningBoardSheetGeometry';
 
 import type { KioskSameModelResourceGroupsRequest, ProductionScheduleSameModelMinutesConflictDetails, GrindingPlanningBoardItem, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourcePartMinutesRequest } from '@raspi-system/shared-types';
@@ -20,6 +21,7 @@ type SaveQueue = {
   uncertain?: GrindingPlanningBoardResourcePartMinutesRequest;
   saving: boolean;
   failed: boolean;
+  shown?: boolean;
   queued: (() => void) | null;
   listeners: Set<(next: Value, failed: boolean, discard: boolean) => void>;
 };
@@ -115,6 +117,9 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<Value | null>(null);
   const queue = useMemo(() => queueFor(key), [key]);
+  const syncFailure = useRef<() => void>(() => undefined);
+  syncFailure.current = () => setPlanningBoardMinutesFailure(key,
+    queue.failed && !queue.saving && !queue.listeners.size && (drafts.has(key) || !queue.shown) ? { siteKey: siteKey ?? '', resourceCd, fhincd } : null);
   const wasFrozen = useRef(frozen);
   useEffect(() => {
     if (wasFrozen.current && !frozen) {
@@ -133,6 +138,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
     if (drafts.get(key) !== next || next.awaitingRead?.pending || next.saveBlocked || (!next.resetRow && !complete(next))) return;
     if (queue.saving) { queue.queued = () => save.current(next); return; }
     queue.saving = true;
+    syncFailure.current();
     const payload: GrindingPlanningBoardResourcePartMinutesRequest = {
       resourceCd, fhincd, perUnitMinutes: unitOf(next), setupMinutes: setupOf(next), expectedOpIds: next.baseOpIds, expectedMinutes: next.baseMinutes,
       ...(next.ops.length || next.clearOps || unitOf(next) === null ? { ops: next.ops.map((op) => ({ opNo: op.opNo, setupMinutes: op.setupMinutes, minutes: op.minutes! })) } : {})
@@ -226,6 +232,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
       if (!discard && (status === undefined || status >= 500)) queue.uncertain = attempted;
       else if (queue.uncertain === attempted) delete queue.uncertain;
       queue.failed = true;
+      queue.shown = false;
       queue.listeners.forEach((notify) => notify(next, true, discard));
     }).finally(() => {
       queue.saving = false;
@@ -233,6 +240,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
       queue.queued = null;
       if (generation === gate.generation() && gate.canWrite()) nextQueued?.();
       releaseQueue(key, queue);
+      syncFailure.current();
     });
   };
   useEffect(() => {
@@ -247,6 +255,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
       }
     };
     queue.listeners.add(notify);
+    syncFailure.current();
     const restored = drafts.get(key);
     if (restored && !restored.saveBlocked && (complete(restored) || restored.resetRow) && !queue.saving) save.current(restored);
     return () => {
@@ -261,7 +270,9 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
         drafts.set(key, restored);
         if (complete(restored) || restored.resetRow) save.current(restored);
       } else if (pending.current) save.current(pending.current);
+      queue.shown = true;
       releaseQueue(key, queue);
+      syncFailure.current();
     };
   }, [key, fhincd, queue]);
   useEffect(() => {
