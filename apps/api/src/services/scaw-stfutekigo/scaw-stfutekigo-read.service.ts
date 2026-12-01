@@ -14,13 +14,20 @@ export type ScawStFutekigoReadItem = {
   machineName: string | null;
 };
 
+/** 起因部署コード: 三島工場製造部機械課 */
+export const MACHINE_SHOP_DEPARTMENT_CODE = '110507051';
+
+export type ScawStFutekigoMachineShopItem = ScawStFutekigoReadItem & { partNumber: string };
+
 export type ScawStFutekigoCurrentRepository = {
   readCurrentByPartNumber(partNumber: string): Promise<ReadonlyArray<ScawStFutekigoReadItem>>;
+  readCurrentMachineShop(): Promise<ReadonlyArray<ScawStFutekigoMachineShopItem>>;
 };
 
 type ScawStFutekigoCurrentDbRow = {
   id: string;
   nonconformityNo: string;
+  partNumber?: string | null;
   discoveredOn: Date | string | null;
   originDepartmentName: string | null;
   remarks: string | null;
@@ -54,6 +61,26 @@ function toReadItem(row: ScawStFutekigoCurrentDbRow): ScawStFutekigoReadItem {
   };
 }
 
+const CURRENT_SELECT = {
+  id: true,
+  nonconformityNo: true,
+  partNumber: true,
+  discoveredOn: true,
+  originDepartmentName: true,
+  remarks: true,
+  nonconformityContent: true,
+  dispositionContent: true,
+  correctiveContent1: true,
+  correctiveContent2: true,
+  partName: true,
+  machineName: true
+} as const;
+
+const CURRENT_ORDER_BY = [
+  { discoveredOn: { sort: 'desc', nulls: 'last' } },
+  { nonconformityNo: 'desc' }
+] as const;
+
 /**
  * Reads only the active rows from the persisted current projection.  The
  * production schedule is intentionally absent from this query: enrichment is
@@ -67,25 +94,25 @@ export class PrismaScawStFutekigoCurrentRepository implements ScawStFutekigoCurr
         partNumber,
         isPresentInLatestSnapshot: true
       },
-      select: {
-        id: true,
-        nonconformityNo: true,
-        discoveredOn: true,
-        originDepartmentName: true,
-        remarks: true,
-        nonconformityContent: true,
-        dispositionContent: true,
-        correctiveContent1: true,
-        correctiveContent2: true,
-        partName: true,
-        machineName: true
-      },
-      orderBy: [
-        { discoveredOn: { sort: 'desc', nulls: 'last' } },
-        { nonconformityNo: 'desc' }
-      ]
+      select: CURRENT_SELECT,
+      orderBy: [...CURRENT_ORDER_BY]
     });
     return rows.map(toReadItem);
+  }
+
+  async readCurrentMachineShop(): Promise<ReadonlyArray<ScawStFutekigoMachineShopItem>> {
+    const rows = await prisma.scawStfutekigoCurrent.findMany({
+      where: {
+        originDepartmentCode: MACHINE_SHOP_DEPARTMENT_CODE,
+        partNumber: { not: null },
+        isPresentInLatestSnapshot: true
+      },
+      select: CURRENT_SELECT,
+      orderBy: [...CURRENT_ORDER_BY]
+    });
+    return rows.flatMap((row) =>
+      row.partNumber ? [{ ...toReadItem(row), partNumber: row.partNumber }] : []
+    );
   }
 }
 
@@ -100,5 +127,9 @@ export class ScawStFutekigoReadService {
     const normalized = normalizeWorkInstructionPartNumber(partNumber);
     if (!normalized) return Promise.resolve([]);
     return this.repository.readCurrentByPartNumber(normalized);
+  }
+
+  readCurrentMachineShop(): Promise<ReadonlyArray<ScawStFutekigoMachineShopItem>> {
+    return this.repository.readCurrentMachineShop();
   }
 }

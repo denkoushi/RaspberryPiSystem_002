@@ -35,6 +35,7 @@ export const selfInspectionQueryKeys = {
     ['self-inspection-record-approval-session', sessionId] as const,
   nonconformities: (normalizedPartNumber: string) =>
     ['self-inspection', 'nonconformities', normalizedPartNumber] as const,
+  machineShopNonconformities: ['self-inspection', 'nonconformities', 'machine-shop'] as const,
   reductionInsightsAll: ['self-inspection-reduction', 'insights'] as const,
   reductionInsights: (periodDays: SelfInspectionReductionPeriodDays) =>
     ['self-inspection-reduction', 'insights', periodDays] as const,

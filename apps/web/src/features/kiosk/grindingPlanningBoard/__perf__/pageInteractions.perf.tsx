@@ -79,6 +79,7 @@ vi.mock('../../../../api/hooks/production-schedule/d-schedule-minutes', async ()
     network.stores.minutes.listeners.add(listener); return () => { network.stores.minutes.listeners.delete(listener); };
   }, () => network.stores.minutes.data) }) };
 });
+vi.mock('../../../../api/hooks/self-inspection-nonconformities', () => ({ useMachineShopNonconformities: () => ({ data: undefined }) }));
 vi.mock('../../../../api/hooks/machine-signal', async () => {
   const { useSyncExternalStore } = await import('react');
   return { useMachineSignalResourceUptime: () => ({ data: useSyncExternalStore(listener => {

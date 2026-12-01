@@ -84,6 +84,7 @@ export const useKioskGrindingPlanningBoardLoad = () => useStore('load');
 export const useKioskGrindingPlanningBoardSeibanCandidates = () => useStore('candidates');
 export const useKioskGrindingPlanningBoardDueDetail = () => useStore('detail');
 export const useKioskDScheduleMinutes = () => useStore('minutes');
+export const useMachineShopNonconformities = () => ({ data: undefined });
 export const useMachineSignalResourceUptime = () => useStore('uptime');
 export const useSetKioskProductionScheduleRowCompletion = mutation;
 export const useUpdateKioskGrindingPlanningBoardResourceCapacity = mutation;

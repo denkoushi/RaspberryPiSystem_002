@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { normalizeWorkInstructionPartNumber } from '../../lib/workInstructionRules';
-import { getSelfInspectionNonconformities } from '../client';
+import { getMachineShopNonconformities, getSelfInspectionNonconformities } from '../client';
 import { selfInspectionQueryKeys } from '../queryKeys/selfInspection';
 
 export function useSelfInspectionNonconformities(
@@ -17,6 +17,19 @@ export function useSelfInspectionNonconformities(
     enabled,
     staleTime: 0,
     refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    retry: 1
+  });
+}
+
+const TEN_MINUTES_MS = 10 * 60 * 1000;
+
+export function useMachineShopNonconformities() {
+  return useQuery({
+    queryKey: selfInspectionQueryKeys.machineShopNonconformities,
+    queryFn: ({ signal }) => getMachineShopNonconformities(signal),
+    refetchInterval: TEN_MINUTES_MS,
+    staleTime: TEN_MINUTES_MS,
     refetchOnWindowFocus: false,
     retry: 1
   });
