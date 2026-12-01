@@ -6,6 +6,7 @@ import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext'
 import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
 
 import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
+import { planningBoardItemResource } from './planningBoardMinutesItems';
 import { PLANNING_BOARD_SHEET_MAX_HEIGHT, PLANNING_BOARD_SHEET_RATIO } from './planningBoardSheetGeometry';
 
 import type { KioskSameModelResourceGroupsRequest, ProductionScheduleSameModelMinutesConflictDetails, GrindingPlanningBoardItem, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourcePartMinutesRequest } from '@raspi-system/shared-types';
@@ -121,7 +122,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
   syncFailure.current = () => {
     const unsaved = drafts.get(key);
     // A shared row saves under its group's first machine; name the machine the part is on.
-    setPlanningBoardMinutesFailure(key, { siteKey: siteKey ?? '', resourceCd: items[0]?.effectiveResourceCd ?? items[0]?.originalResourceCd ?? resourceCd, fhincd },
+    setPlanningBoardMinutesFailure(key, { siteKey: siteKey ?? '', resourceCd: (items[0] && planningBoardItemResource(items[0])) ?? resourceCd, fhincd },
       queue.failed && !queue.saving && !queue.listeners.size && (!queue.shown || Boolean(unsaved && (unsaved.resetRow || complete(unsaved)))));
   };
   const wasFrozen = useRef(frozen);
@@ -322,7 +323,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
     timer.current = setTimeout(() => { pending.current = null; save.current(next); }, 400);
   };
   const quantity = items.reduce((sum, item) => sum + (item.quantity ?? item.plannedQuantity ?? 0), 0);
-  const count = new Set(items.map((item) => shared ? JSON.stringify([item.effectiveResourceCd ?? item.originalResourceCd, item.parentItemId ?? item.itemId]) : item.parentItemId ?? item.itemId)).size;
+  const count = new Set(items.map((item) => shared ? JSON.stringify([planningBoardItemResource(item), item.parentItemId ?? item.itemId]) : item.parentItemId ?? item.itemId)).size;
   const original = items.some((item) => item.originalRequiredMinutes !== null) ? items.reduce((sum, item) => sum + (item.originalRequiredMinutes ?? 0), 0) : null;
   const base = original !== null && quantity > 0 ? Math.min(100000, Math.max(0.5, half((original - setupOf(value) * count) / quantity))) : null;
   const unit = unitOf(value) ?? base;
@@ -484,7 +485,7 @@ export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap
           <div className="flex flex-wrap gap-2"><button type="button" className={`${button} border-amber-400 bg-amber-400 font-bold text-slate-900`} disabled={blocked || conflict.details.fhincds.some((fhincd) => !conflict.choices[fhincd])} onClick={() => void saveGroups(representative, { ...conflict.body, resolutions: conflict.choices })}>組にする</button>
             <button type="button" className={button} disabled={blocked} onClick={() => setPending(null)}>やめる</button></div>
         </div>}
-        <ResourceMinutesTable {...props} disabled={props.disabled || isSaving || mutation.isPending || !!pending} shared={!!group} resourceCd={representative} resourceCds={members} items={visible.length === 1 ? props.items : props.items.filter(item => members.includes(item.effectiveResourceCd ?? item.originalResourceCd ?? ''))} />
+        <ResourceMinutesTable {...props} disabled={props.disabled || isSaving || mutation.isPending || !!pending} shared={!!group} resourceCd={representative} resourceCds={members} items={visible.length === 1 ? props.items : props.items.filter(item => members.includes(planningBoardItemResource(item) ?? ''))} />
       </div>;
     })}</div>
   </div>;

@@ -28,6 +28,7 @@ import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeome
 import { isNormalGanttBar , dayLabel, dayToDate, jstDay, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, GANTT_SINGLE_RESOURCE_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
 import { sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
+import { hasPlanningBoardMinutesRow } from './planningBoardMinutesItems';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { PlanningBoardResourceMinutesSheet } from './PlanningBoardResourceMinutesSheet';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
@@ -195,8 +196,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const singleMode = Boolean(singleGroup);
   const singleItems = useMemo(() => {
     const items = resourceMinutesItems ?? resourceGroup?.rows.flatMap((row) => row.bars.filter(isNormalGanttBar).map((bar) => bar.item)) ?? [];
-    return [...new Map(items.filter((item) => !item.standardHoursMissing && (minutesResourceCds ? minutesResourceCds.includes(item.effectiveResourceCd ?? item.originalResourceCd ?? '') : (item.effectiveResourceCd ?? item.originalResourceCd) === singleResourceCd))
-      .map((item) => [item.itemId, item])).values()];
+    return [...new Map(items.filter((item) => hasPlanningBoardMinutesRow(item, minutesResourceCds ?? (singleResourceCd ? [singleResourceCd] : []))).map((item) => [item.itemId, item])).values()];
   }, [resourceMinutesItems, resourceGroup, singleResourceCd, minutesResourceCds]);
   const singleHours = dailyHoursByResource[singleResourceCd ?? ''] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS;
   const singlePauses = !runsThroughBreaks?.has(singleResourceCd ?? '');

@@ -1375,13 +1375,16 @@ describe('forward PlanningBoardGanttView', () => {
     const lost = { siteKey: 'site', resourceCd: '305', fhincd: 'LOST' };
     setPlanningBoardMinutesFailure('failed', lost, true);
     const minutes = (fhincd: string, effectiveResourceCd = '305') => ({ resourceMinutes: { siteKey: 'site', ownSourceResourceCds: [], values: [] }, resourceMinutesItems: [item({ fhincd, effectiveResourceCd })] });
-    const { rerender } = render(<PlanningBoardGanttView {...props([item()])} minutes={minutes('LOST')} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('305 LOST の所要時間を保存できませんでした。');
-    rerender(<PlanningBoardGanttView {...props([item()])} minutes={minutes('LOST', '306')} />);
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    rerender(<PlanningBoardGanttView {...props([item()])} minutes={minutes('OTHER')} />);
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    act(() => setPlanningBoardMinutesFailure('failed', lost, false));
+    try {
+      const { rerender } = render(<PlanningBoardGanttView {...props([item()])} minutes={minutes('LOST')} />);
+      expect(screen.getByRole('alert')).toHaveTextContent('305 LOST の所要時間を保存できませんでした。');
+      rerender(<PlanningBoardGanttView {...props([item()])} minutes={minutes('LOST', '306')} />);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      rerender(<PlanningBoardGanttView {...props([item()])} minutes={minutes('OTHER')} />);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    } finally {
+      act(() => setPlanningBoardMinutesFailure('failed', lost, false));
+    }
   });
   it.each(['pending', 'error'] as const)('offers both clear actions while minutes are %s', async (state) => {
     const entry = item({ itemId: 'piece:a', kind: 'piece', pieceId: 'a', parentItemId: 'parent', plannedQuantity: 1,
