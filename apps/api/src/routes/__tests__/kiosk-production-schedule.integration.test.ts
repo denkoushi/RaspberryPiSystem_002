@@ -75,6 +75,7 @@ describe('Kiosk Production Schedule API', () => {
     await prisma.dueManagementProposalEvent.deleteMany({ where: { csvDashboardId: DASHBOARD_ID } });
     await prisma.productionScheduleGlobalRowRank.deleteMany({ where: { csvDashboardId: DASHBOARD_ID } });
     await prisma.productionScheduleGlobalRank.deleteMany({ where: { csvDashboardId: DASHBOARD_ID } });
+    await prisma.productionScheduleGlobalRankTemporaryOverride.deleteMany({ where: { csvDashboardId: DASHBOARD_ID } });
     await prisma.productionScheduleDailyPlanItem.deleteMany({ where: { plan: { csvDashboardId: DASHBOARD_ID } } });
     await prisma.productionScheduleDailyPlan.deleteMany({ where: { csvDashboardId: DASHBOARD_ID } });
     await prisma.productionScheduleTriageSelection.deleteMany({ where: { csvDashboardId: DASHBOARD_ID } });
@@ -114,6 +115,7 @@ describe('Kiosk Production Schedule API', () => {
     await prisma.dueManagementProposalEvent.deleteMany({ where: { csvDashboardId: DASHBOARD_ID } });
     await prisma.productionScheduleGlobalRowRank.deleteMany({ where: { csvDashboardId: DASHBOARD_ID } });
     await prisma.productionScheduleGlobalRank.deleteMany({ where: { csvDashboardId: DASHBOARD_ID } });
+    await prisma.productionScheduleGlobalRankTemporaryOverride.deleteMany({ where: { csvDashboardId: DASHBOARD_ID } });
     await prisma.productionScheduleDailyPlanItem.deleteMany({ where: { plan: { csvDashboardId: DASHBOARD_ID } } });
     await prisma.productionScheduleDailyPlan.deleteMany({ where: { csvDashboardId: DASHBOARD_ID } });
     await prisma.productionScheduleTriageSelection.deleteMany({ where: { csvDashboardId: DASHBOARD_ID } });
