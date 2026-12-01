@@ -121,10 +121,12 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   }, [partKey, chainBars, chainOwner]);
   const { selected: enteredSelected, selectedIds: enteredSelectedIds } = entry;
   const enteredChainBar = useRef<GanttBar | null>(null);
+  const enteredChainOpen = useRef(false);
   useEffect(() => {
     if (!enteredOnly) return;
-    // A test bar or pin mode takes the strip over; reopen it for the selected bar when that ends.
-    if (selectedTestResource || props.pinMode) { enteredChainBar.current = null; return; }
+    // A test bar or pin mode takes the strip over; an open one reopens for the selected bar when that ends.
+    if (selectedTestResource || props.pinMode) { if (enteredChainOpen.current) enteredChainBar.current = null; return; }
+    enteredChainOpen.current = partKey !== null;
     const id = enteredSelectedIds.size === 1 ? [...enteredSelectedIds][0] : undefined;
     const previous = enteredChainBar.current;
     const bar = id && paneBars.flat().find(candidate => candidate.item.itemId === id);

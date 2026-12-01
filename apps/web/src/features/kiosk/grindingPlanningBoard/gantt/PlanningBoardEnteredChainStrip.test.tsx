@@ -108,3 +108,11 @@ it.each([['pin mode', () => setPin], ['a test bar selection', () => setTest]] as
   act(() => setter()(false));
   expect(strip()).toHaveTextContent('100');
 });
+
+it.each([['pin mode', () => setPin], ['a test bar selection', () => setTest]] as const)('keeps a closed strip closed after %s ends', (_, setter) => {
+  fireEvent.click(bar(0));
+  fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }));
+  act(() => setter()(true));
+  act(() => setter()(false));
+  expect(strip()).not.toBeInTheDocument();
+});
