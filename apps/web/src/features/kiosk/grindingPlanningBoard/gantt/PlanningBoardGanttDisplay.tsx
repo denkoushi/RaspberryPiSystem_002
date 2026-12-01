@@ -123,13 +123,16 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const enteredChainBar = useRef<GanttBar | null>(null);
   useEffect(() => {
     if (!enteredOnly) return;
+    // A test bar or pin mode takes the strip over; reopen it for the selected bar when that ends.
+    if (selectedTestResource || props.pinMode) { enteredChainBar.current = null; return; }
     const id = enteredSelectedIds.size === 1 ? [...enteredSelectedIds][0] : undefined;
     const previous = enteredChainBar.current;
     const bar = id && paneBars.flat().find(candidate => candidate.item.itemId === id);
     if (bar) {
       enteredChainBar.current = bar;
-      // Reopen only on a new selection, so layout updates keep a closed strip closed.
-      if (previous?.item.itemId !== id) focus(bar.partKey, bar.resource);
+      // Reopen on a new selection or when an open strip loses its machine; a closed strip stays closed on layout updates.
+      const ownerLost = partKey === bar.partKey && !chainBars.some(candidate => candidate.resource === chainOwner);
+      if (previous?.item.itemId !== id || ownerLost) focus(bar.partKey, bar.resource);
     } else if (previous) {
       const previousId = previous.item.itemId;
       const onShelf = !paneBars.flat().some(candidate => candidate.item.itemId === previousId)
@@ -139,7 +142,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
       enteredChainBar.current = null;
       setPartKey(null);
     }
-  }, [enteredOnly, enteredSelected, enteredSelectedIds, paneBars, resourceMinutesItems, focus]);
+  }, [enteredOnly, enteredSelected, enteredSelectedIds, paneBars, resourceMinutesItems, focus, selectedTestResource, props.pinMode, partKey, chainBars, chainOwner]);
   usePlanningBoardChainPartChange(chainBars[0]?.item.fseiban ?? null, props.onChainPartChange);
   const hasPieces = useMemo(() => planningBoardHasPieceLinks(chainBars), [chainBars]);
   const effectiveView = hasPieces ? chainView : 'process';

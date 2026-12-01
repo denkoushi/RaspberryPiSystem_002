@@ -51,7 +51,8 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, onCompleteTog
     const pending = pieceDisabled || (item.kind === 'test' ? testBarDisabled : completionPendingItemIds?.has(item.itemId));
     return { itemId: item.itemId, complete: onCompleteToggle, pending: Boolean(pending) };
   }), [lanes, onCompleteToggle, pieceDisabled, testBarDisabled, completionPendingItemIds]);
-  return { selected, selectedIds, clear, toggle, place, drag,
+  return { selectedIds, clear, toggle, place, drag,
     heads,
-    again: () => mode?.commit({ kind: 'again', ids: [...selectedIds] }, reveal) };
+    again: () => mode?.commit({ kind: 'again', ids: [...selectedIds] }, reveal),
+    selected };
 }

@@ -18,18 +18,27 @@ const initial: GrindingPlanningBoardItem[] = [0, 1, 2].map(index => ({ ...fixtur
   fseiban: 'BA1S1000', fhincd: index === 2 ? 'OTHER' : 'PART', processOrder: String((index + 1) * 100),
   originalResourceCd: '021', effectiveResourceCd: '021', resourceOrder: index + 1, alternateRank: index + 1,
   requiredMinutes: 60, specialDue: null, orderPinned: false, entered: true, isCompleted: false }));
+const testBar = { ...initial[0]!, itemId: 'test-1', kind: 'test' as const, resourceCd: '021' };
 let update: (change: (items: GrindingPlanningBoardItem[]) => GrindingPlanningBoardItem[]) => void;
+
+let setPin: (on: boolean) => void;
+let setTest: (on: boolean) => void;
 
 function Board() {
   const [items, setItems] = useState(initial);
+  const [pin, setPinState] = useState(false);
+  const [test, setTestState] = useState(false);
   update = setItems;
+  setPin = setPinState;
+  setTest = setTestState;
   const gantt = usePlanningBoardGantt({ ...fixture.options, items, resources: ['021', '022'], category: 'cutting',
     enabled: true, preferenceScope: 'entered-chain', enteredOrderSupported: true });
   return <PlanningBoardGanttDisplay category="cutting" layout={gantt.layout} resourceLanes={['021', '022']}
     singleResourceCd={gantt.singleResourceCd} scale={14} resourceView resourceNameMap={{}} disabled={false} dragDisabled={false}
     capacity={{ dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() }}
     selectedItemIds={new Set()} onToggleItem={vi.fn()} onDueDrop={vi.fn()} focusedSeiban={null} onFocusedSeibanChange={vi.fn()}
-    enteredOrder={gantt.enteredView && { ...gantt.enteredView, commit: vi.fn() }} minutes={{ resourceMinutesItems: items }} />;
+    enteredOrder={gantt.enteredView && { ...gantt.enteredView, commit: vi.fn() }} minutes={{ resourceMinutesItems: items }} pinMode={pin}
+    testBarControls={{ bars: [], selectedBar: test ? testBar : null, selectedId: test ? testBar.itemId : null, select: vi.fn(), disabled: false, nextSequence: 1 } as never} />;
 }
 const bar = (id: number) => screen.getAllByTestId(`planning-gantt-bar-item-${id}`)[0]!;
 const strip = () => screen.queryByTestId('planning-gantt-chain-strip');
@@ -76,4 +85,26 @@ it.each<[string, (items: GrindingPlanningBoardItem[]) => GrindingPlanningBoardIt
   act(() => update(change));
   await screen.findAllByTestId('planning-gantt-bar-item-1');
   expect(Boolean(strip())).toBe(shown);
+});
+
+it('follows the selected bar to the other machine', async () => {
+  fireEvent.click(bar(2));
+  act(() => update(items => items.map(item => item.itemId === 'item-2' ? { ...item, effectiveResourceCd: '022' } : item)));
+  await screen.findAllByTestId('planning-gantt-bar-item-2');
+  expect(strip()).toHaveTextContent('300');
+});
+
+it('keeps a closed strip closed when the selected bar moves to the other machine', async () => {
+  fireEvent.click(bar(2));
+  fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }));
+  act(() => update(items => items.map(item => item.itemId === 'item-2' ? { ...item, effectiveResourceCd: '022' } : item)));
+  await screen.findAllByTestId('planning-gantt-bar-item-2');
+  expect(strip()).not.toBeInTheDocument();
+});
+
+it.each([['pin mode', () => setPin], ['a test bar selection', () => setTest]] as const)('reopens for the selected bar after %s ends', (_, setter) => {
+  fireEvent.click(bar(0));
+  act(() => setter()(true));
+  act(() => setter()(false));
+  expect(strip()).toHaveTextContent('100');
 });
