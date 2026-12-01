@@ -14,7 +14,7 @@ export function forwardDropBoard(element: Element | null) {
 export function allowedForwardDropResources(bar: GanttBar, lanes: readonly ForwardDragLane[],
   canMove?: (item: GrindingPlanningBoardItem, resource: string) => boolean) {
   return new Set(lanes.filter((lane) => lane.resource === bar.resource ||
-    (bar.item.kind !== 'test' && canMove?.(bar.item, lane.resource))).map((lane) => lane.resource));
+    canMove?.(bar.item as GrindingPlanningBoardItem, lane.resource)).map((lane) => lane.resource));
 }
 
 export function placeForwardBar(bar: GanttBar, drop: NonNullable<ForwardDragPreview['drop']>,
@@ -162,7 +162,7 @@ export function findForwardDrop(clientX: number, clientY: number, source: GanttB
     rowKey = lane?.dataset.ganttWindowRow;
     trackLeft = lane?.querySelector<HTMLElement>('[data-gantt-track]')?.getBoundingClientRect().left ?? null;
   }
-  if (!targetResource || !allowed?.has(targetResource) || source.item.kind === 'test' && targetResource !== source.resource) return null;
+  if (!targetResource || !allowed?.has(targetResource) || !entryMode && source.item.kind === 'test' && targetResource !== source.resource) return null;
   const targetLane = lanes.find((candidate) => candidate.resource === targetResource && (!candidate.rowKey || candidate.rowKey === rowKey));
   if (!targetLane || trackLeft === null) return null;
   return forwardDropInLane((clientX - trackLeft) / pageZoom(), source, targetLane, lanes, start, dayWidth, moving, entryMode);
@@ -178,7 +178,7 @@ export function forwardDropInLane(x: number, source: GanttBar, targetLane: Forwa
   const canTarget = (bar: GanttBar) => {
     if (canReorderForwardBars(source, bar)) return true;
     if (!entryMode) return false;
-    if (source.item.kind === 'test') return entryMode === 'only' || targetResource === source.resource;
+    if (source.item.kind === 'test') return true;
     return entryMode === 'only' || Boolean(source.item.entered) || bar.item.kind === 'test' || Boolean(bar.item.entered);
   };
   const others = targetLane.bars.filter((bar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId)).sort((a, b) => centre(a) - centre(b));

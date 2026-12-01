@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { beginForwardDropCache, endForwardDropCache, findForwardDrop, forwardDropBoard, invalidateForwardDropCache } from './planningBoardForwardDrop';
+import { allowedForwardDropResources, beginForwardDropCache, endForwardDropCache, findForwardDrop, forwardDropBoard, forwardDropInLane, invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 
 import type { GanttBar } from './planningBoardGanttLayout';
@@ -172,5 +172,12 @@ describe('forward drop hit-test cache', () => {
     expect(drop(60, 10)?.resource).toBe('306');
     owner.unmount();
     expect(drop(60, 10)?.resource).toBe('307');
+  });
+
+  it.each([['only' as const, '306'], [undefined, null]])('lets a test bar drop into another machine only with an entry mode (%s)', (mode, expected) => {
+    const test = { item: { itemId: 't', kind: 'test' }, resource: '305', start: 0, end: 1 } as unknown as GanttBar;
+    expect(findForwardDrop(60, 10, test, allowed, forwardDropBoard(viewport), lanes, 0, 100, undefined, mode)?.resource ?? null).toBe(expected);
+    expect(forwardDropInLane(60, test, lanes[0]!, lanes, 0, 100, undefined, mode)?.resource ?? null).toBe('306');
+    expect(allowedForwardDropResources(test, lanes, () => Boolean(mode))).toEqual(new Set(mode ? ['306', '307'] : []));
   });
 });

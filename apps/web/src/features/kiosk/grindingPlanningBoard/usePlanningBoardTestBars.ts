@@ -24,7 +24,7 @@ export type PlanningBoardTestBarControls = {
   remove: (item: GrindingPlanningBoardTestBar) => void;
   complete: (item: GrindingPlanningBoardTestBar, intent: 'complete' | 'incomplete') => void;
   accept: (result: PlanningBoardWriteResult) => void;
-  previewRanks?: (ranks: ReadonlyMap<string, number>) => () => void;
+  previewRanks?: (ranks: ReadonlyMap<string, { alternateRank: number; resourceCd?: string }>) => () => void;
   undo: (entry: ResourceOrderHistory, done: () => void) => boolean;
   reorder?: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after') => void;
   disabled: boolean;
@@ -79,7 +79,7 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
     previewRanks: ranks => {
       const id = ++pendingId.current;
       setPending(writes => [...writes, { id, siteKey: data?.siteKey ?? '', apply: bars =>
-        bars.map(bar => ranks.has(bar.itemId) ? { ...bar, alternateRank: ranks.get(bar.itemId)! } : bar) }]);
+        bars.map(bar => ranks.has(bar.itemId) ? { ...bar, ...ranks.get(bar.itemId)! } : bar) }]);
       return () => clearPending(id);
     },
     select: (item, selected) => { if (!isPendingPlanningTestBar(item)) setSelectedId(item.kind === 'test' && selected ? item.itemId : null); }, accept,

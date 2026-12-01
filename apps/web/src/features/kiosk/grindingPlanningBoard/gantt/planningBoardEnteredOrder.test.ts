@@ -175,3 +175,27 @@ it('keeps an ordinary drop before a test bar ordinary while the lane has no ente
   expect(planEnteredOrder(items, laneOrder(items), { kind: 'drop', ids: ['b'],
     drop: { resource: '021', targetId: testBar.itemId, placement: 'before' } }, false)).toBeNull();
 });
+
+describe('moving a test bar to the other machine', () => {
+  const items = [piece('a', 1, { entered: true }), piece('b', 1, { entered: true, effectiveResourceCd: '022' }), { ...testBar, alternateRank: 2 }];
+  const drop = { resource: '022', targetId: 'b', placement: 'before' as const };
+  it.each([true, false])('patches the resource and rank (only=%s)', only => {
+    expect(planEnteredOrder(items, laneOrder(items), { kind: 'drop', ids: ['test:t'], drop }, only)).toEqual(expect.arrayContaining([
+      { itemId: 'test:t', resourceCd: '022', alternateRank: 1 }, { itemId: 'b', alternateRank: 2 }]));
+  });
+  it('previews the resource and remembers the old one for undo', () => {
+    const writes: PlanningBoardWrite[] = [];
+    const remember = vi.fn();
+    const previewRanks = vi.fn(() => vi.fn());
+    const actions = planningBoardEnteredOrderActions({
+      only: true, disabled: false, tests: { bars: [testBar], accept: vi.fn(), previewRanks } as never,
+      currentItems: () => items.filter(item => item.kind !== 'test'), savedTests: new Map(), writing: false,
+      save: vi.fn(), enqueue: write => { writes.push(write); return true; }, seibanOrder: ['S1'],
+      canMoveResource: () => true, hasPendingSeiban: () => false, remember, notify: vi.fn()
+    });
+    actions.commit({ kind: 'drop', ids: ['test:t'], drop });
+    expect(previewRanks).toHaveBeenCalledWith(new Map([['test:t', { alternateRank: 1, resourceCd: '022' }]]));
+    writes[0]!.onSaved?.({ sourceRevision: 'x', items: [] } as never);
+    expect(remember).toHaveBeenCalledWith(expect.arrayContaining([{ itemId: 'test:t', alternateRank: 2, resourceCd: '021' }]));
+  });
+});

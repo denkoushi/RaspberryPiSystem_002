@@ -253,12 +253,14 @@ export async function updateGrindingPlanningBoardOverrides(params: { entryOrder?
           if (!bar || bar.isCompleted || bar.itemRevision !== request.itemRevision || bar.version !== request.overrideVersion) {
             throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
           }
-          if (request.alternateRank == null || request.entered !== undefined || request.resourceCd !== undefined ||
-              request.due !== undefined || request.specialDue !== undefined || !isCategoryResource(bar.resourceCd, 'cutting', policy)) {
+          const resourceCd = request.resourceCd === undefined ? bar.resourceCd : normalizeProductionScheduleResourceCd(request.resourceCd ?? '');
+          if (request.alternateRank == null || request.entered !== undefined || request.due !== undefined || request.specialDue !== undefined ||
+              !isCategoryResource(bar.resourceCd, 'cutting', policy) ||
+              request.resourceCd !== undefined && (!resourceCd || !applied.current.masterResourceCds.has(resourceCd) || !isCategoryResource(resourceCd, 'cutting', policy))) {
             throw new ApiError(400, 'テスト加工の順番を指定してください', undefined, 'INVALID_TEST_BAR_RANK');
           }
-          if (request.alternateRank !== bar.alternateRank) await client.productionScheduleGrindingPlanningBoardTestBar.update({
-            where: { id: bar.itemId.slice(5) }, data: { alternateRank: request.alternateRank, version: { increment: 1 } }
+          if (request.alternateRank !== bar.alternateRank || resourceCd !== bar.resourceCd) await client.productionScheduleGrindingPlanningBoardTestBar.update({
+            where: { id: bar.itemId.slice(5) }, data: { alternateRank: request.alternateRank, resourceCd, version: { increment: 1 } }
           });
         }
       }

@@ -40,7 +40,7 @@ export function planEnteredOrder(
     if (item.kind !== 'test' && isEnteredPlanningBoardBar(item) !== value) patch(item.itemId, { entered: value });
   };
   const move = (item: GrindingPlanningBoardBar, resource: string) => {
-    if (item.kind !== 'test' && resourceOf(item) !== resource) patch(item.itemId, { resourceCd: resource });
+    if (resourceOf(item) !== resource) patch(item.itemId, { resourceCd: resource });
   };
   const rank = (lane: readonly GrindingPlanningBoardBar[]) => {
     lane.forEach((item, index) => { if (item.alternateRank !== index + 1 || patches.get(item.itemId)?.resourceCd !== undefined) patch(item.itemId, { alternateRank: index + 1 }); });
@@ -76,7 +76,6 @@ export function planEnteredOrder(
       ? Object.values(order).flatMap(lane => lane.filter(id => ids.has(id)).map(id => byId.get(id)!)) : moving;
     const target = targetId ? byId.get(targetId) : undefined;
     if (!members.length || targetId && (!target || ids.has(targetId))) return [];
-    if (members.some(item => item.kind === 'test' && resourceOf(item) !== resource)) return only ? [] : null;
     const lane = laneFor(resource);
     const visible = (visibleIds ?? lane.map(item => item.itemId)).filter(id => !ids.has(id));
     const targetIndex = targetId ? visible.indexOf(targetId) : -1;
