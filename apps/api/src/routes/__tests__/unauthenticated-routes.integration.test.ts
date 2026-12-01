@@ -32,7 +32,8 @@ const OPEN_ROUTES: Record<string, string> = {
   'POST /api/auth/login': 'ログインの入口',
   'POST /api/auth/refresh': 'リフレッシュトークンを確認する',
   'POST /api/internal/business-hermes/mcp': '専用の鍵を確認する。未設定なら 503',
-  'GET /api/assembly/procedure-documents/meeting-live': 'WebSocket 専用。接続時に鍵を確認する'
+  'GET /api/assembly/procedure-documents/meeting-live': 'WebSocket 専用。接続時に鍵を確認する',
+  'GET /api/webrtc/signaling': 'WebSocket 専用。接続時に鍵を確認する'
 };
 
 const lease = { sessionId: randomUUID(), confirmationId: randomUUID(), requestId: 'r' };
@@ -86,6 +87,9 @@ function listRoutes(app: FastifyInstance): string[] {
 let app: FastifyInstance;
 
 beforeAll(async () => {
+  // 設定で無効なままだと、登録されないルートや、権限を見る前に 403 になるルートを調べられない。
+  vi.stubEnv('WEBRTC_ENABLED', 'true');
+  vi.stubEnv('HERMES_KNOWLEDGE_ENABLED', 'true');
   vi.stubGlobal('fetch', async () => {
     throw new Error('fetch is disabled in this test');
   });
@@ -96,6 +100,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await app?.close();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 it('ログインも端末キーもない要求には、一覧の窓口だけが応答する', async () => {
