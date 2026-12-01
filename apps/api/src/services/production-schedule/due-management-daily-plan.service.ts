@@ -1,9 +1,11 @@
+import type { Prisma } from '@prisma/client';
+
 import { toJstDate } from '../../lib/jst-date.js';
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { buildDueManagementDailyPlanSeed } from './due-management-carryover.service.js';
 import { dueManagementLearningEventRepository } from './due-management-learning-event.repository.js';
-import { listDueManagementGlobalRank, mergeDueManagementGlobalRank } from './due-management-global-rank.service.js';
+import { mergeDueManagementGlobalRank } from './due-management-global-rank.service.js';
 import { resolveRankingScopePolicy } from './due-management-ranking-scope-policy.service.js';
 import { normalizeFseibanList } from './fseiban-list.js';
 
@@ -86,7 +88,7 @@ export async function replaceDueManagementDailyPlan(params: {
   const orderedFseibans = normalizeFseibanList(params.orderedFseibans);
   const planDate = getTodayPlanDate();
 
-  const result = await prisma.$transaction(async (tx) => {
+  const savePlan = async (tx: Prisma.TransactionClient) => {
     const plan = await tx.productionScheduleDailyPlan.upsert({
       where: {
         csvDashboardId_location_planDate: {
@@ -130,24 +132,25 @@ export async function replaceDueManagementDailyPlan(params: {
     }
 
     return plan;
-  });
+  };
 
   const scopePolicy = resolveRankingScopePolicy({
     actorLocation: locationKey,
     targetLocation: locationKey,
     requestedScope: 'globalShared'
   });
-  const previousOrderedFseibans = await listDueManagementGlobalRank({
-    locationKey: scopePolicy.rankLocationKey,
-    targetLocation: locationKey,
-    scope: scopePolicy.scope
-  });
-  const mergedGlobalRank = await mergeDueManagementGlobalRank({
+  const saved: { plan?: Awaited<ReturnType<typeof savePlan>> } = {};
+  const { orderedFseibans: mergedGlobalRank, previousOrderedFseibans } = await mergeDueManagementGlobalRank({
     locationKey: scopePolicy.rankLocationKey,
     targetLocation: locationKey,
     scope: scopePolicy.scope,
-    prioritizedFseibans: orderedFseibans
+    prioritizedFseibans: orderedFseibans,
+    saveTogether: async (tx) => {
+      saved.plan = await savePlan(tx);
+    }
   });
+  const result = saved.plan;
+  if (!result) throw new Error('daily plan was not saved');
   await dueManagementLearningEventRepository.saveDecisionEvent({
     locationKey: scopePolicy.targetLocation,
     sourceType: 'manual',

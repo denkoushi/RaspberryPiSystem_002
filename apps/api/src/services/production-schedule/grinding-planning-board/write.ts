@@ -44,10 +44,13 @@ export async function resolveCurrentProjectionInTransaction(params: { dueSource?
   const details = await readRowDetails(params.client, rows.map((row) => row.id));
   const ranks = await readRanks(params.client, rows.map((row) => row.id), params.siteKey);
   const parentItemIds = rows.map((row) => buildGrindingPlanningBoardRowItemId(asRowData(row.rowData)));
+  // A later bar's revision also covers its piece's own override, and saving a leading bar changes the later bars' revisions.
+  const requestedPieceIds = new Set(params.itemIds.map(sessakuPieceIdFromItemId));
+  const pieceItemIds = [...pieceSets.values()].flatMap((set) => set.pieces.filter((piece) => requestedPieceIds.has(piece.id)).flatMap(sessakuPieceItemIds));
   const overrides = params.preloaded?.overrides ?? await readOverrides(
     params.client,
     params.siteKey,
-    params.includeAllOverrides ? undefined : [...new Set([...params.itemIds, ...parentItemIds])]
+    params.includeAllOverrides ? undefined : [...new Set([...params.itemIds, ...pieceItemIds, ...parentItemIds])]
   );
   const masterResourceCds = await readMasterResourceCds(params.client);
   const progressScope = params.preloaded?.progressScope ?? [];
@@ -187,6 +190,17 @@ async function applyOverridesInTransaction(params: { entryOrder?: true; lockedCu
   return { state: current.state, current, overrides };
 }
 
+/** The saved bars plus the later bars of each saved leading bar, whose revisions the save also changed. */
+function savedItemsWithLaterBars(projected: ReadonlyMap<string, GrindingPlanningBoardItem>, savedItemIds: readonly string[]): GrindingPlanningBoardItem[] {
+  const requested = new Set(savedItemIds);
+  const later = [...projected.values()].filter((item) => item.pieceId && !requested.has(item.itemId) && requested.has(`piece:${item.pieceId}`));
+  return [...savedItemIds.map((itemId) => {
+    const item = projected.get(itemId);
+    if (!item) throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
+    return item;
+  }), ...later];
+}
+
 export function projectCurrentItems(current: CurrentProjection, overrides: ReadonlyMap<string, ProductionScheduleGrindingPlanningBoardOverride>): Map<string, GrindingPlanningBoardItem> {
   const common = {
     dueSource: current.dueSource, resourceMinutes: current.resourceMinutes,
@@ -205,28 +219,6 @@ export function projectCurrentItems(current: CurrentProjection, overrides: Reado
     for (const item of projectGrindingPlanningBoard({ ...common, category }).allItems) byItemId.set(item.itemId, item);
   }
   return byItemId;
-}
-
-function projectCurrentItem(current: CurrentProjection, overrides: ReadonlyMap<string, ProductionScheduleGrindingPlanningBoardOverride>, itemId: string): GrindingPlanningBoardItem {
-  const common = {
-    dueSource: current.dueSource, resourceMinutes: current.resourceMinutes,
-    rows: current.rows,
-    pieceSets: current.pieceSets,
-    includePieces: true,
-    details: current.details,
-    ranks: current.ranks,
-    overrides,
-    progressRows: current.progressRows,
-    seibanOrder: stateOrder(current.state),
-    isResourceInCategory: (resourceCd: string, category: GrindingPlanningBoardCategory) => isCategoryResource(resourceCd, category, current.policy)
-  };
-  const byItemId = new Map<string, GrindingPlanningBoardItem>();
-  for (const category of ['grinding', 'cutting'] as const) {
-    for (const item of projectGrindingPlanningBoard({ ...common, category }).allItems) byItemId.set(item.itemId, item);
-  }
-  const item = byItemId.get(itemId);
-  if (!item) throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
-  return item;
 }
 
 export async function updateGrindingPlanningBoardPins(params: { dueSource?: 'excel' | 'scaw'; siteKey: string; sourceRevision: string; items: Pick<OverrideRequest, 'itemId' | 'itemRevision' | 'overrideVersion'>[]; pinned: boolean }): Promise<GrindingPlanningBoardOverridesResponse> {
@@ -271,11 +263,7 @@ export async function updateGrindingPlanningBoardOverrides(params: { entryOrder?
         }
       }
       const projectedItems = projectCurrentItems(applied.current, applied.overrides);
-      const items = requests.map((request) => {
-        const item = projectedItems.get(request.itemId);
-        if (!item) throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
-        return item;
-      });
+      const items = savedItemsWithLaterBars(projectedItems, requests.map((request) => request.itemId));
       const state = params.entryOrder
         ? await client.productionScheduleGrindingPlanningBoardState.update({ where: { id: applied.state.id }, data: { version: { increment: 1 } } })
         : applied.state;
@@ -300,13 +288,14 @@ export async function updateGrindingPlanningBoardRank(params: { dueSource?: 'exc
   const pieceKeys = await readLivePieceKeys(prisma, [...sourceRowIds.values()]);
   try {
     const result = await prisma.$transaction((client) => applyOverridesInTransaction({ dueSource: params.dueSource, pieceKeys, client, siteKey: params.siteKey, sourceRevision: params.sourceRevision, requests: [{ itemId: params.itemId, itemRevision: params.itemRevision, overrideVersion: params.overrideVersion, alternateRank: params.alternateRank }], sourceRowIds, policy, workCalendarModeByResource }), { isolationLevel: pieceKeys.length ? Prisma.TransactionIsolationLevel.ReadCommitted : Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30000, maxWait: 15000 });
-    const item = projectCurrentItem(result.current, result.overrides, params.itemId);
+    const [item, ...laterItems] = savedItemsWithLaterBars(projectCurrentItems(result.current, result.overrides), [params.itemId]);
     return {
       sourceRevision: boardRevision(result.state),
       itemId: item.itemId,
       itemRevision: item.itemRevision,
       overrideVersion: item.version,
-      alternateRank: item.alternateRank
+      alternateRank: item.alternateRank,
+      ...(laterItems.length ? { laterItems } : {})
     };
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
@@ -454,12 +443,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
         if (saved) overrides.set(item.itemId, saved);
       }
       const projectedItems = projectCurrentItems(current, overrides);
-      const items = ordered.map((item) => {
-        const projected = projectedItems.get(item.itemId);
-        if (!projected) throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
-        return projected;
-      });
-      return { state: lockedState, items: items.filter((item) => !excluded.has(item.fseiban)) };
+      return { state: lockedState, items: savedItemsWithLaterBars(projectedItems, ordered.filter((item) => !excluded.has(item.fseiban)).map((item) => item.itemId)) };
     }, { isolationLevel: pieceKeys.length ? Prisma.TransactionIsolationLevel.ReadCommitted : Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30000, maxWait: 15000 });
     // Release the board locks before entering the mixed-lane transaction.
     if (result === null) return reorderPlanningTestBarLane(params);
@@ -558,7 +542,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
         if (saved) overrides.set(itemId, saved);
       }
       const projected = projectCurrentItems(current, overrides);
-      return { sourceRevision: boardRevision(state), items: itemIds.map((itemId) => projected.get(itemId)!) };
+      return { sourceRevision: boardRevision(state), items: savedItemsWithLaterBars(projected, itemIds) };
     }, { isolationLevel: pieceKeys.length ? Prisma.TransactionIsolationLevel.ReadCommitted : Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30000, maxWait: 15000 });
     return result;
   } catch (error) {
