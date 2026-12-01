@@ -119,6 +119,27 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   useEffect(() => {
     if (partKey && !chainBars.some(bar => bar.resource === chainOwner)) { setPartKey(null); setChainOwner(null); }
   }, [partKey, chainBars, chainOwner]);
+  const { selected: enteredSelected, selectedIds: enteredSelectedIds } = entry;
+  const enteredChainBar = useRef<GanttBar | null>(null);
+  useEffect(() => {
+    if (!enteredOnly) return;
+    const id = enteredSelectedIds.size === 1 ? [...enteredSelectedIds][0] : undefined;
+    const previous = enteredChainBar.current;
+    const bar = id && paneBars.flat().find(candidate => candidate.item.itemId === id);
+    if (bar) {
+      enteredChainBar.current = bar;
+      // Reopen only on a new selection, so layout updates keep a closed strip closed.
+      if (previous?.item.itemId !== id) focus(bar.partKey, bar.resource);
+    } else if (previous) {
+      const previousId = previous.item.itemId;
+      const onShelf = !paneBars.flat().some(candidate => candidate.item.itemId === previousId)
+        && resourceMinutesItems.some(item => item.itemId === previousId && !item.isCompleted);
+      // Completing, splitting or merging the bar from the strip ends its selection but not the strip.
+      if (enteredSelectedIds.size === 0 && enteredSelected.has(previousId) && !onShelf) return;
+      enteredChainBar.current = null;
+      setPartKey(null);
+    }
+  }, [enteredOnly, enteredSelected, enteredSelectedIds, paneBars, resourceMinutesItems, focus]);
   usePlanningBoardChainPartChange(chainBars[0]?.item.fseiban ?? null, props.onChainPartChange);
   const hasPieces = useMemo(() => planningBoardHasPieceLinks(chainBars), [chainBars]);
   const effectiveView = hasPieces ? chainView : 'process';
