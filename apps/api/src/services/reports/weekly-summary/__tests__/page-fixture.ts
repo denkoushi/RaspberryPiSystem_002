@@ -39,7 +39,7 @@ const cells = (n: number, days: number, set: string[]) =>
 export function makePageData(s: FixtureSize, texts: { name?: string } = {}): WeeklySummaryPageData {
   const name = texts.name ?? '試験部品';
   return assembleWeeklySummaryPageData({
-    self: { periodDays: 90, parts: Array.from({ length: s.parts }, (_, p) => makePart(p, s, name)) },
+    self: { periodDays: 90, cpkThreshold: 1.67, parts: Array.from({ length: s.parts }, (_, p) => makePart(p, s, name)) },
     coverage: {
       machines: Array.from({ length: s.machines }, (_, m) => ({
         m: `試験機種${m}`,

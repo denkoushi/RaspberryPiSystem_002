@@ -1,4 +1,4 @@
-const PD=JSON.parse(document.getElementById('page-data').textContent);
+const PD=window.weeklyPageData;
 const D=PD.self,COV=PD.coverage,I=PD.daily,RES=PD.resourceNames,T=PD.thresholds,LAY=PD.layout,LB=PD.labels,TH=T.cpk;
 const parts=D.parts,root=document.getElementById('root');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -11,7 +11,7 @@ const total=p=>p.items.reduce((a,i)=>a+i.pts.length,0);
 const low=p=>enough(p)&&p.worstCpk<T.almost?[...p.items].filter(i=>i.cpk!=null).sort((a,b)=>a.cpk-b.cpk)[0]:null;
 const cause=it=>diag(it)[0].split('・寸法')[0].replace(/\(.*/,'');
 const nm=l=>/[!-~①-⑳㉑-㉟]$/.test(l)?l+' ':l;
-const why1=it=>{const c=cause(it);return c==='公差の登録を確認'?`${nm(it.label)}の公差の登録を確認`:c==='中心がずれている'?`${nm(it.label)}の中心がずれている`:c.startsWith('平均が')?`${nm(it.label)}の${c.slice(0,5)}を超え${c.includes('・')?'、ばらつきも大きい':'ている'}`:c.endsWith('寄っている')?`${nm(it.label)}が${c}`:c.includes('・')?`${nm(it.label)}が${c.slice(0,2)}寄りで、ばらつきも大きい`:`${nm(it.label)}の${c}`.replace('のばらつきが','のばらつきが')};
+const why1=it=>{const c=cause(it);return c==='公差の登録を確認'?`${nm(it.label)}の公差の登録を確認`:c==='中心がずれている'?`${nm(it.label)}の中心がずれている`:c.startsWith('平均が')?`${nm(it.label)}の${c.slice(0,5)}を超え${c.includes('・')?'、ばらつきも大きい':'ている'}`:c.endsWith('寄っている')?`${nm(it.label)}が${c}`:c.includes('・')?`${nm(it.label)}が${c.slice(0,2)}寄りで、ばらつきも大きい`:`${nm(it.label)}の${c}`};
 const regs=p=>p.items.filter(i=>i.far);
 const low2=p=>{const l=low(p);return l&&l.far?[...p.items].filter(i=>i.cpk!=null&&i.cpk<T.almost&&i.pts.length>=T.few&&!i.far).sort((a,b)=>a.cpk-b.cpk)[0]:null};
 const regTxt=p=>regs(p).length?`${nm(regs(p).map(i=>i.label).join('・'))}の公差の登録を確認`:'';

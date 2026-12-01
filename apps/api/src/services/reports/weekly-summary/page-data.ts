@@ -1,7 +1,7 @@
 import {
   mean,
+  sampleStandardDeviation,
   SELF_INSPECTION_REDUCTION_CPK_ALMOST_FROM,
-  SELF_INSPECTION_REDUCTION_CPK_THRESHOLDS,
   SELF_INSPECTION_REDUCTION_MAX_GAP_RATIO,
   type SelfInspectionReductionChecks,
   type SelfInspectionReductionVerdict,
@@ -76,16 +76,15 @@ export type WeeklySummaryPageData = {
 };
 /** 並べ替え・統計・ページ分けの前の形(見本の JSON から作るときもこの形)。 */
 export type RawPageData = Omit<WeeklySummaryPageData, 'self' | 'layout' | 'thresholds'> & {
-  self: { periodDays: number; parts: (PartBase & { items: RawItem[] })[] };
+  self: { periodDays: number; cpkThreshold: number; parts: (PartBase & { items: RawItem[] })[] };
 };
 
-const sumSquares = (v: number[], m: number) => v.reduce((a, x) => a + (x - m) ** 2, 0);
 function withStats(item: RawItem): PageItem {
   const v = item.pts.map((p) => p.v);
   const n = v.length;
   const m = mean(v);
   const width = item.hi - item.lo;
-  const sd = n > 1 ? (v.every((x) => x === v[0]) ? 0 : Math.sqrt(sumSquares(v, m ?? 0) / (n - 1))) : null;
+  const sd = n > 1 && v.every((x) => x === v[0]) ? 0 : sampleStandardDeviation(v);
   const limits = { lower: item.lo, upper: item.hi };
   const recent = mean(v.slice(-REDUCTION_DRIFT_RECENT_COUNT));
   const earlier = mean(v.slice(0, -REDUCTION_DRIFT_RECENT_COUNT));
@@ -137,7 +136,7 @@ export function assembleWeeklySummaryPageData(raw: RawPageData): WeeklySummaryPa
     ...raw,
     self: { periodDays: raw.self.periodDays, parts },
     thresholds: {
-      cpk: SELF_INSPECTION_REDUCTION_CPK_THRESHOLDS[1],
+      cpk: raw.self.cpkThreshold,
       almost: SELF_INSPECTION_REDUCTION_CPK_ALMOST_FROM,
       gap: SELF_INSPECTION_REDUCTION_MAX_GAP_RATIO,
       drift: REDUCTION_DRIFT_TOLERANCE_RATIO,
@@ -203,11 +202,12 @@ export function buildWeeklySummaryPageData(
   return assembleWeeklySummaryPageData({
     self: {
       periodDays: self.periodDays,
+      cpkThreshold: self.policy.cpkThreshold,
       parts: self.parts.map(({ insight, items, lots, ...p }) => ({
         fhincd: insight.key.fhincd, name: insight.fhinmei, resourceCd: insight.key.resourceCd,
         process: insight.key.processGroup === 'grinding' ? '研削' : '切削',
         machine: p.machineName ?? '', level: p.levelLabel, target: p.targetLabel,
-        sampleCount: insight.metrics.sampleCount, streak: insight.metrics.consecutivePassLots,
+        sampleCount: insight.metrics.sampleCount, streak: p.streak,
         oot: insight.metrics.outOfToleranceCount, nonconf: insight.metrics.nonconformityCount,
         worstCpk: insight.metrics.worstCpk, worstItem: p.worstItemName, verdict: p.verdict, checks: p.checks,
         prevWorstCpk: insight.previousPeriod?.worstCpk ?? null,

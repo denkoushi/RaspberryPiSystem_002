@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildLabels, buildWeeklySummaryPageData, formatPeriod } from '../page-data.js';
+import { assembleWeeklySummaryPageData, buildLabels, buildWeeklySummaryPageData, formatPeriod } from '../page-data.js';
 import { makePageData, NORMAL } from './page-fixture.js';
 
 describe('formatPeriod / buildLabels', () => {
@@ -27,7 +27,8 @@ describe('assembleWeeklySummaryPageData', () => {
       }
     }
   });
-  it('判定のしきい値を共通の定数から入れる', () => {
+  it('判定のしきい値を入れる(Cpk は設定の値)', () => {
+    expect(assembleWeeklySummaryPageData({ ...data, self: { ...data.self, cpkThreshold: 1.33 } } as never).thresholds.cpk).toBe(1.33);
     expect(data.thresholds.cpk).toBe(1.67);
     expect(data.thresholds.few).toBe(10);
   });
@@ -46,7 +47,7 @@ describe('buildWeeklySummaryPageData', () => {
   it('列の状態コードと区分を表示用の短い記号にする', () => {
     const data = buildWeeklySummaryPageData(
       {
-        self: { periodDays: 90, parts: [], policy: { minimumSampleCount: 10, requiredConsecutiveLots: 5 } } as never,
+        self: { periodDays: 90, parts: [], policy: { cpkThreshold: 1.67, minimumSampleCount: 10, requiredConsecutiveLots: 5 } } as never,
         coverage: {
           machines: [{
             machineName: '試験機種',
