@@ -173,7 +173,6 @@ overrides:
   dompurify@3.4.11: 3.4.17
   zod: 4.6.6
   effect: 3.22.1
-  cross-spawn@^7: ^7.1.2
 
 patchedDependencies:
   '@a2ui/web_core@0.11.0': cf6dee989f902d69003e97845a022bf5d82abf907abe7bdc011ad232aef294fe
