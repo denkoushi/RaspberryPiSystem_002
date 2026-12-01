@@ -224,6 +224,12 @@ it('keeps a short press, a drag and a press on another part as they were', () =>
 
     hold(bar(2));
     expect(openWindow()).not.toBeInTheDocument();
+    release(bar(2));
+
+    // The mark itself opens the window even where another bar covers it.
+    fireEvent.pointerDown(bar(2), { pointerId: 1, button: 0, isPrimary: true, clientX: 0, clientY: 0 });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(openWindow()).toBeInTheDocument();
   } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
 });
 

@@ -20,11 +20,13 @@ function findMark(root: HTMLElement, event: PointerEvent): HTMLElement | null {
   if (!(event.target instanceof Element) || !root.contains(event.target)) return null;
   const button = event.target.closest('button, a, input, select, textarea, [role="button"], .sticky');
   const barId = button?.getAttribute('data-testid');
-  const reach = (button ? REACH_ON_BAR : REACH_ON_BLANK) * pageZoom();
+  if (button && !barId?.startsWith('planning-gantt-bar-')) return null;
   let best: HTMLElement | null = null;
   let bestDistance = Infinity;
   for (const mark of root.querySelectorAll<HTMLElement>('[data-nonconformity-mark]')) {
-    if (button && barId !== `planning-gantt-bar-${mark.dataset.nonconformityMark}`) continue;
+    const ownBar = barId === `planning-gantt-bar-${mark.dataset.nonconformityMark}`;
+    // Another bar's press area may cover the mark: only the mark itself counts there.
+    const reach = (button ? ownBar ? REACH_ON_BAR : 0 : REACH_ON_BLANK) * pageZoom();
     const rect = mark.getBoundingClientRect();
     if (event.clientX < rect.left - reach || event.clientX > rect.right + reach || event.clientY < rect.top - reach || event.clientY > rect.bottom + reach) continue;
     const distance = Math.hypot(event.clientX - (rect.left + rect.right) / 2, event.clientY - (rect.top + rect.bottom) / 2);
