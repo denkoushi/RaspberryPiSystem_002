@@ -5,7 +5,6 @@ import { KioskResourceProcessChips } from '../../../../components/kiosk/resource
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { pageZoom } from '../pageZoom';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
-import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 import { PlanningBoardPiecePopover } from '../PlanningBoardPiecePopover';
 import { usePlanningBoardProcessChips } from '../planningBoardProcessChips';
 
@@ -14,6 +13,7 @@ import { isNormalGanttBar , dateToDay, dayLabel, shiftedDueDate } from './planni
 import { PlanningBoardGanttSendOutStars } from './PlanningBoardGanttSendOutStars';
 import { PlanningBoardLateStar, usePlanningBoardLateStars } from './planningBoardLateStars';
 import { PlanningBoardNonconformityMark } from './PlanningBoardNonconformityMark';
+import { planningBoardNonconformityMarkKey, PlanningBoardNonconformityMarksContext } from './planningBoardNonconformityMarks';
 import { PIECE_NOTCH_MIN_WIDTH, pieceNotchClipPath } from './planningBoardPieceNotch';
 import { operationSplitColor } from './planningBoardSeibanColor';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
@@ -194,7 +194,7 @@ export const PlanningBoardGanttRow = memo(function PlanningBoardGanttRow({
   });
   const visibleIds = new Set(visibleBars.map((bar) => bar.item.itemId));
   const chipsByPart = usePlanningBoardProcessChips();
-  const nonconformities = useContext(PlanningBoardNonconformitiesContext);
+  const nonconformityMarks = useContext(PlanningBoardNonconformityMarksContext);
   const lateStars = usePlanningBoardLateStars(row.bars, dateToDay(today));
   // One chip strip per part, under that part's last bar on this row.
   const lastBarByPart = new Map<string, GanttBar>();
@@ -223,7 +223,7 @@ export const PlanningBoardGanttRow = memo(function PlanningBoardGanttRow({
             dimmed={resourceView && selectedParts.size > 0 && !selectedParts.has(bar.partKey)} {...interaction} />
         ))}
         {visibleBars.map((bar) => {
-          if (planningBoardNonconformities(nonconformities, bar.item.fhincd, bar.resource).length === 0) return null;
+          if (!nonconformityMarks.has(planningBoardNonconformityMarkKey(row.key, bar.item.itemId))) return null;
           const rect = ganttBarGeometry(bar, start, dayWidth, false)!;
           return <PlanningBoardNonconformityMark key={`nc:${bar.item.itemId}`} itemId={bar.item.itemId} partNumber={bar.item.fhincd} resourceCd={bar.resource} dimmed={interaction.focusedSeiban != null && interaction.focusedSeiban !== bar.item.fseiban}
             style={{ top: 1, left: rect.left + rect.width - (bar.unknown ? unknownPlanningBarWidth(bar.item) : Math.max(5, (bar.end! - bar.start!) * dayWidth)) }} />;
