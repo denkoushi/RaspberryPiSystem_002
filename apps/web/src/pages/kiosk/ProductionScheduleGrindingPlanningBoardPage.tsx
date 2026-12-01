@@ -45,6 +45,7 @@ import { usePlanningBoardPageGantt } from '../../features/kiosk/grindingPlanning
 import { usePlanningBoardPageItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageItems';
 import { usePlanningBoardQueryData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
 import { usePlanningBoardScheduleSource } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardScheduleSource';
+import { PlanningBoardShelfCompletionContext, usePlanningBoardShelfCompletion } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardShelfCompletion';
 import { usePlanningBoardWriteQueue } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardWriteQueue';
 import { isVisibleByArrival } from '../../features/kiosk/isVisibleByArrival';
 import { DScheduleMinutesProvider } from '../../features/kiosk/productionSchedule/DScheduleMinutesContext';
@@ -229,16 +230,12 @@ export function PlanningBoardPage() {
     setCompletionNotice({ item, opNo });
   }, [setCompletionNotice]);
   const onIncomplete = useCallback(() => setCompletionNotice(null), [setCompletionNotice]);
-  const { displayItems: liveDisplayItems, completionPendingRef, completionPendingParentIds, completionPendingItemIds, toggleCompletion, clearPieceCompletion } = usePlanningBoardCompletion({
+  const { displayItems: liveDisplayItems, hiddenCompletedItems, completionPendingRef, completionPendingParentIds, completionPendingItemIds, toggleCompletion, clearPieceCompletion } = usePlanningBoardCompletion({
     data: response, boardQuery, category, queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending: writeQueue.pending, piecePending, piecePendingRef, piecePendingParentRef, currentItemsRef,
     completePiece: pieceMutations.completion.mutateAsync, completePieceOp: pieceMutations.opCompletion?.mutateAsync, notify, onCompleted, onIncomplete
   });
-
-  const displayItems = useFrozenValue(liveDisplayItems);
-
-  const arrivalItems = useMemo(() => displayItems.filter((item) => isVisibleByArrival(item, arrivalFilterEnabled)), [displayItems, arrivalFilterEnabled]);
-
-  const ganttItems = useMemo(() => displayItems.filter((item) => view === 'seiban' && focusedFseiban ? item.fseiban === focusedFseiban : activeFseibans.has(item.fseiban)), [displayItems, view, focusedFseiban, activeFseibans]);
+  const displayItems = useFrozenValue(liveDisplayItems); const shelfCompletion = usePlanningBoardShelfCompletion({ scheduleSource, category, view, completionFilter: status, dueSource }, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || piecePending || completionPendingParentIds.size > 0 || writeQueue.pending);
+  const arrivalItems = useMemo(() => displayItems.filter((item) => isVisibleByArrival(item, arrivalFilterEnabled)), [displayItems, arrivalFilterEnabled]); const ganttItems = useMemo(() => displayItems.filter((item) => view === 'seiban' && focusedFseiban ? item.fseiban === focusedFseiban : activeFseibans.has(item.fseiban)), [displayItems, view, focusedFseiban, activeFseibans]);
 
   const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(displayItems), [displayItems]);
   const chipsQuery = usePlanningBoardPageChips(chipParts, scheduleSource);
@@ -670,7 +667,7 @@ export function PlanningBoardPage() {
   return (
     <MinutesProvider dueSource={dueSource}><PlanningBoardProcessChipsContext.Provider value={chipsByPart}>
     <PlanningBoardPlacementContext.Provider value={placementByPart}>
-    <PlanningBoardUnitOpMutationContext.Provider value={unitOpMutation}><PlanningBoardPiecesContext.Provider value={pieceActions}>
+    <PlanningBoardUnitOpMutationContext.Provider value={unitOpMutation}><PlanningBoardPiecesContext.Provider value={pieceActions}><PlanningBoardShelfCompletionContext.Provider value={shelfCompletion}>
     <main className="group/board relative min-h-0 w-full shrink-0 overflow-hidden bg-slate-950 px-2 py-2 text-white sm:px-3">
       <PlanningBoardToolbar arrivalFilterEnabled={arrivalFilterEnabled} onToggleArrivalFilter={toggleArrivalFilter} scawEnabled={scawEnabled} onToggleScawMode={() => { if (!offline.frozen || gate.attempt()) toggleScawMode(); }}
         largeScreen={largeScreen} onToggleLargeScreen={() => changeLargeScreen(!largeScreen)}
@@ -807,7 +804,7 @@ export function PlanningBoardPage() {
         offsetDays={offsetDays} setOffsetDays={(value) => { if (gate.attempt()) setOffsetDays(value); }} applyEditor={applyEditor}
       />
     </main>
-    </PlanningBoardPiecesContext.Provider></PlanningBoardUnitOpMutationContext.Provider></PlanningBoardPlacementContext.Provider>
+    </PlanningBoardShelfCompletionContext.Provider></PlanningBoardPiecesContext.Provider></PlanningBoardUnitOpMutationContext.Provider></PlanningBoardPlacementContext.Provider>
     </PlanningBoardProcessChipsContext.Provider></MinutesProvider>
   );
 }

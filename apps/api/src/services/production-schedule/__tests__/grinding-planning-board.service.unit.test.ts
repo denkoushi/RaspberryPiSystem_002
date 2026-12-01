@@ -1232,7 +1232,7 @@ describe('grinding planning board service orchestration', () => {
         const snapshotStore = createStore();
         const params = { ...request, snapshotStore, includeLoad: false };
         const filters = [
-          { ...params, completionFilter: 'complete' as const },
+          { ...params, completionFilter: 'all' as const, fseibans: ['seiban-a'] },
           { ...params, completionFilter: 'incomplete' as const },
           { ...params, view: 'resource' as const },
           { ...params, category: 'all' as const }
@@ -1246,6 +1246,7 @@ describe('grinding planning board service orchestration', () => {
         await getGrindingPlanningBoard(filters[0]!);
         expect(oldest.lastUsedAtMs).toBe(Date.now());
         expect(oldest.expiresAtMs).toBe(expiresAtMs);
+        await getGrindingPlanningBoard({ ...params, completionFilter: 'complete' });
         await getGrindingPlanningBoard({ ...params, siteKey: 'site-b' });
         const otherStore = createStore();
         await getGrindingPlanningBoard({ ...params, snapshotStore: otherStore });
@@ -1259,6 +1260,7 @@ describe('grinding planning board service orchestration', () => {
         const entries = [...reusablePlanningPayloads.get(snapshotStore)!.values()];
         expect(entries.filter((entry) => entry.generationToken === token)).toHaveLength(3);
         expect(entries.find((entry) => entry.request.completionFilter === 'incomplete')!.generationToken).not.toBe(token);
+        expect(entries.find((entry) => entry.request.completionFilter === 'complete')!.generationToken).not.toBe(token);
         expect(entries.find((entry) => entry.siteKey === 'site-b')!.generationToken).not.toBe(token);
         expect([...reusablePlanningPayloads.get(otherStore)!.values()][0]!.generationToken).not.toBe(token);
       } finally { vi.useRealTimers(); }
