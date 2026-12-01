@@ -29,7 +29,7 @@ describe('PlanningBoardGanttRow', () => {
       item: { itemId, fseiban: itemId, fhincd, isCompleted } as GanttBar['item'],
       partKey: itemId, resource, due: '2026-11-12', start: start + offset, end: start + offset + 1, unknown: false, tone: 'planned', overlaps: [], flagged: false
     });
-    const row: GanttRow = { key: 'r', label: 'r', detail: 'd', bars: [bar('cut', '021'), bar('later', '305', 3), bar('grind', '305', 1, false, ' part '), bar('done', '305', 0, true), bar('other-machine', '581', 4), bar('other-part', '305', 5, false, 'OTHER')], flagged: false, connectors: [] };
+    const row: GanttRow = { key: 'r', label: 'r', detail: 'd', bars: [bar('cut', '021'), { ...bar('zero', '305'), segments: [] }, bar('later', '305', 3), bar('grind', '305', 1, false, ' part '), bar('done', '305', 0, true), bar('other-machine', '581', 4), bar('other-part', '305', 5, false, 'OTHER')], flagged: false, connectors: [] };
     const nc = (process: 'grinding' | 'cutting') => ({ id: process, process, discoveredOn: null, originDepartmentName: null, remarks: null,
       nonconformityContent: null, dispositionContent: null, correctiveContent1: null, correctiveContent2: null, partName: null, machineName: null });
     render(<PlanningBoardNonconformitiesContext.Provider value={new Map([['PART', [nc('grinding')]], ['OTHER', [nc('grinding')]]])}><PlanningBoardNonconformityMarksProvider groups={[{ key: 'g', label: 'g', resource: null, rows: [row, { ...row, key: 'r2', bars: [bar('grind', '305', 6)] }] }]}>

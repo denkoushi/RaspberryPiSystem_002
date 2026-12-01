@@ -21,6 +21,7 @@ export function PlanningBoardNonconformityMarksProvider({ groups, children }: { 
     const first = new Map<string, { key: string; start: number }>();
     for (const { rows } of groups) for (const row of rows) for (const bar of row.bars) {
       if (!isNormalGanttBar(bar) || bar.item.isCompleted) continue;
+      if (bar.segments?.length === 0 && !bar.unknown) continue; // A bar of 0 minutes is not drawn.
       const start = bar.segments?.[0]?.start ?? bar.start ?? bar.end;
       if (start == null || planningBoardNonconformities(nonconformities, bar.item.fhincd, bar.resource).length === 0) continue;
       const part = `${bar.resource}\n${normalizeWorkInstructionPartNumber(bar.item.fhincd)}`;
