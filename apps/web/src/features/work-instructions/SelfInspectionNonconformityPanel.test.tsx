@@ -19,6 +19,19 @@ const item: SelfInspectionNonconformity = {
 };
 
 describe('SelfInspectionNonconformityPanel', () => {
+  it('shows the process row only for items that carry a process', () => {
+    render(<SelfInspectionNonconformityPanel items={[{ ...item, process: 'unknown' }]} />);
+    fireEvent.click(screen.getByRole('button', { name: '不適合情報（1件）' }));
+    expect(screen.getByText('工程')).toBeInTheDocument();
+    expect(screen.getByText('読み取れない')).toBeInTheDocument();
+  });
+
+  it('omits the process row when the item has no process', () => {
+    render(<SelfInspectionNonconformityPanel items={[item]} />);
+    fireEvent.click(screen.getByRole('button', { name: '不適合情報（1件）' }));
+    expect(screen.queryByText('工程')).not.toBeInTheDocument();
+  });
+
   it('is collapsed by default and exposes each field after expansion', () => {
     render(<SelfInspectionNonconformityPanel items={[item]} />);
 

@@ -16,7 +16,7 @@ export type SelfInspectionNonconformityPanelProps = {
 };
 
 const fields: ReadonlyArray<{
-  key: keyof Omit<SelfInspectionNonconformity, 'id'>;
+  key: keyof Omit<SelfInspectionNonconformity, 'id' | 'process'>;
   label: string;
   emptyValue?: string;
 }> = [
@@ -30,6 +30,8 @@ const fields: ReadonlyArray<{
   { key: 'partName', label: '部品名', emptyValue: '未登録' },
   { key: 'machineName', label: '機種名', emptyValue: '未登録' }
 ];
+
+const processLabels = { grinding: '研削', cutting: '切削', unknown: '読み取れない' } as const;
 
 function displayValue(value: string | null | undefined, emptyValue = '—'): string {
   const trimmed = value?.trim() ?? '';
@@ -148,6 +150,12 @@ export function SelfInspectionNonconformityPanel({
                     aria-label={`不適合情報 ${index + 1}`}
                   >
                     <dl className="grid grid-cols-[minmax(7.5rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm leading-5">
+                      {item.process ? (
+                        <div className="contents">
+                          <dt className="font-semibold text-white/60">工程</dt>
+                          <dd className="min-w-0 font-semibold text-white">{processLabels[item.process]}</dd>
+                        </div>
+                      ) : null}
                       {fields.map(({ key, label, emptyValue }) => (
                         <div key={key} className="contents">
                           <dt className="font-semibold text-white/60">{label}</dt>

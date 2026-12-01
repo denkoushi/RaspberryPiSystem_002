@@ -133,6 +133,15 @@ it('marks only bars of a matching part and opens the content from the strip', ()
   expect(screen.getByRole('region', { name: '不適合情報' })).toHaveTextContent('寸法不良');
 });
 
+it('marks the bars while all the machines are shown from today', () => {
+  cleanup();
+  localStorage.removeItem('kiosk.planning-board.single-resource:entered-chain');
+  marks = new Map([['PART', [nonconformity]]]) as never;
+  render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
+  expect(screen.getAllByTestId('planning-gantt-nonconformity-item-0')[0]!.style.filter).toContain('drop-shadow');
+  expect(screen.queryByTestId('planning-gantt-nonconformity-item-2')).not.toBeInTheDocument();
+});
+
 it('shows no mark and no strip button without a matching nonconformity', () => {
   expect(screen.queryByTestId('planning-gantt-nonconformity-item-0')).not.toBeInTheDocument();
   fireEvent.click(bar(0));

@@ -30,20 +30,25 @@ export function conditionSha256(text) {
   return hash(normalizeConditionText(text));
 }
 
-export function buildCauseQuestions(texts) {
-  if (!Array.isArray(texts) || texts.length > 10) throw new RangeError('cause batches contain at most 10 texts');
+// Shared by every classification axis (cause, process): the definition supplies the prompt and the ids.
+export function buildClassificationQuestions(texts, { version, instructionsTemplate, criteria }) {
+  if (!Array.isArray(texts) || texts.length > 10) throw new RangeError('classification batches contain at most 10 texts');
   return {
     state: { records: texts.map((text, index) => ({ no: index + 1, condition: normalizeConditionText(text).slice(0, 400) })) },
     questions: Object.fromEntries(texts.map((_, index) => [`r${index + 1}`, {
       type: 'choice', instructions: instructionsTemplate.replace('{no}', String(index + 1)), criteria,
     }])),
-    promptSha256: hash(JSON.stringify({ version: CAUSE_PROMPT_VERSION, instructionsTemplate, criteria })),
+    promptSha256: hash(JSON.stringify({ version, instructionsTemplate, criteria })),
   };
 }
 
-export function parseCauseAnswers(answers, count) {
+export function parseClassificationAnswers(answers, count, ids) {
   return Array.from({ length: count }, (_, index) => {
     const choice = answers?.[`r${index + 1}`]?.choice;
-    return { categoryId: CAUSE_CATEGORY_IDS.includes(choice) ? choice : null };
+    return { categoryId: ids.includes(choice) ? choice : null };
   });
 }
+
+const CAUSE_DEFINITION = { version: CAUSE_PROMPT_VERSION, instructionsTemplate, criteria };
+export const buildCauseQuestions = texts => buildClassificationQuestions(texts, CAUSE_DEFINITION);
+export const parseCauseAnswers = (answers, count) => parseClassificationAnswers(answers, count, CAUSE_CATEGORY_IDS);

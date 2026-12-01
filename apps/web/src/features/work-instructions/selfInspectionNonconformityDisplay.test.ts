@@ -58,6 +58,13 @@ describe('collapseNonconformitiesForDisplay', () => {
     expect(collapseNonconformitiesForDisplay([first, second])).toEqual([first, second]);
   });
 
+  it('keeps a separate item when the process differs', () => {
+    const first = makeItem({ process: 'grinding' });
+    const second = makeItem({ id: 'case-2', process: 'cutting' });
+
+    expect(collapseNonconformitiesForDisplay([first, second])).toEqual([first, second]);
+  });
+
   it('does not mutate the source array', () => {
     const items = [makeItem(), makeItem({ id: 'case-2' })];
 

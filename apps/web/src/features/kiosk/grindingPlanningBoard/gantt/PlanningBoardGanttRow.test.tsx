@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { DScheduleMinutesContext } from '../../productionSchedule/DScheduleMinutesContext';
+import { PlanningBoardNonconformitiesContext } from '../planningBoardNonconformities';
 
 import { dateToDay } from './planningBoardGanttLayout';
 import { PlanningBoardGanttRow } from './PlanningBoardGanttRow';
@@ -9,6 +10,24 @@ import { PlanningBoardGanttRow } from './PlanningBoardGanttRow';
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
 
 describe('PlanningBoardGanttRow', () => {
+  it('draws a click-through nonconformity mark on bars whose process is not the opposite one', () => {
+    const start = dateToDay('2026-11-04');
+    const bar = (itemId: string, resource: string): GanttBar => ({
+      item: { itemId, fseiban: 'S1', fhincd: 'PART', isCompleted: false } as GanttBar['item'],
+      partKey: itemId, resource, due: '2026-11-12', start, end: start + 1, unknown: false, tone: 'planned', overlaps: [], flagged: false
+    });
+    const row: GanttRow = { key: 'r', label: 'r', detail: 'd', bars: [bar('cut', '021'), bar('grind', '305')], flagged: false, connectors: [] };
+    const nc = (process: 'grinding' | 'cutting') => ({ id: process, process, discoveredOn: null, originDepartmentName: null, remarks: null,
+      nonconformityContent: null, dispositionContent: null, correctiveContent1: null, correctiveContent2: null, partName: null, machineName: null });
+    render(<PlanningBoardNonconformitiesContext.Provider value={new Map([['PART', [nc('grinding')]]])}>
+      <PlanningBoardGanttRow row={row} start={start} dayWidth={20} width={400} today="2026-11-09"
+        selectedItemIds={new Set()} selectedParts={new Set()} resourceView
+        disabled={false} dragDisabled={false} onToggleItem={vi.fn()} onDueDrop={vi.fn()} />
+    </PlanningBoardNonconformitiesContext.Provider>);
+    expect(screen.queryByTestId('planning-gantt-nonconformity-cut')).not.toBeInTheDocument();
+    expect(screen.getByTestId('planning-gantt-nonconformity-grind')).toHaveClass('pointer-events-none');
+  });
+
   it.each([0, 8])('keeps the original row height with %i late LSLH bars', (count) => {
     const start = dateToDay('2026-11-04');
     const seibans = Array.from({ length: count }, (_, index) => `A000000${index}`);

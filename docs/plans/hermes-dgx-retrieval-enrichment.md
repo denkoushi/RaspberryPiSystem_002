@@ -76,3 +76,5 @@ The separate JEV cause runner and its cadence are described in [the accuracy log
 | `HERMES_RETRIEVAL_CAUSE_STATUS` | `/app/storage/hermes-search/runtime/retrieval-cause-status.json` |
 
 Failures are stored beside the JSONL as `retrieval-cause-failures.json`. Store, status, failures and runner logs contain hashes/counts and category metadata only, never record text. Reading the classification store is independent of the enable flag.
+
+The same runner also classifies the process (grinding, cutting or unknown) of machine-shop nonconformity text only (origin department code `110507051`), stored as `retrieval-process.jsonl` with `retrieval-process-status.json` and `retrieval-process-failures.json` in the same directory as the cause files. The API decides the process from the routing of the manufacturing order first, then from the stored classification, and otherwise returns `unknown`.

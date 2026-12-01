@@ -116,6 +116,7 @@ describe('self-inspection nonconformity machine-shop route', () => {
       {
         id: 'case-1',
         partNumber: 'PART-1',
+        process: 'cutting',
         discoveredOn: '2026-09-02',
         originDepartmentName: '三島工場製造部機械課',
         remarks: null,
@@ -139,6 +140,7 @@ describe('self-inspection nonconformity machine-shop route', () => {
       expect(response.json()).toEqual({
         items: [{
           partNumber: 'PART-1',
+          process: 'cutting',
           id: 'case-1',
           discoveredOn: '2026-09-02',
           originDepartmentName: '三島工場製造部機械課',

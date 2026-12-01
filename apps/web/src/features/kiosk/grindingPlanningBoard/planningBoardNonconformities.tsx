@@ -1,3 +1,4 @@
+import { isProductionScheduleGrindingResourceCd } from '@raspi-system/shared-types';
 import { createContext, useMemo, type ReactNode } from 'react';
 
 import { useMachineShopNonconformities } from '../../../api/hooks/self-inspection-nonconformities';
@@ -27,7 +28,12 @@ export function PlanningBoardNonconformitiesProvider({ children }: { children: R
   return <PlanningBoardNonconformitiesContext.Provider value={value}>{children}</PlanningBoardNonconformitiesContext.Provider>;
 }
 
-export function planningBoardNonconformities(map: NonconformitiesByPart, fhincd: string): readonly SelfInspectionNonconformity[] {
+/** 棒の資源の工程とは反対の工程と判別された不適合だけを除く。読み取れない・判別なしは残す。 */
+export function planningBoardNonconformities(map: NonconformitiesByPart, fhincd: string, resourceCd: string): readonly SelfInspectionNonconformity[] {
   if (map.size === 0) return NONE;
-  return map.get(normalizeWorkInstructionPartNumber(fhincd)) ?? NONE;
+  const all = map.get(normalizeWorkInstructionPartNumber(fhincd));
+  if (!all) return NONE;
+  const opposite = isProductionScheduleGrindingResourceCd(resourceCd) ? 'cutting' : 'grinding';
+  const shown = all.filter((item) => item.process !== opposite);
+  return shown.length === all.length ? all : shown.length > 0 ? shown : NONE;
 }

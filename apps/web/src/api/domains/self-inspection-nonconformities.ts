@@ -17,6 +17,8 @@ export type SelfInspectionNonconformity = {
   correctiveContent2: string | null;
   partName: string | null;
   machineName: string | null;
+  /** 機械課の不適合だけに付く。研削か切削かの判別。 */
+  process?: 'grinding' | 'cutting' | 'unknown';
 };
 
 export type SelfInspectionNonconformityResponse = {

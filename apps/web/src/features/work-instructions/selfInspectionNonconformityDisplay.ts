@@ -1,7 +1,7 @@
 import type { SelfInspectionNonconformity } from '../../api/domains/self-inspection-nonconformities';
 
 const contentFields: ReadonlyArray<
-  Exclude<keyof SelfInspectionNonconformity, 'id'>
+  Exclude<keyof SelfInspectionNonconformity, 'id' | 'process'>
 > = [
   'discoveredOn',
   'originDepartmentName',
@@ -19,7 +19,7 @@ function normalizeDisplayedText(value: string | null): string {
 }
 
 function displayContentKey(item: SelfInspectionNonconformity): string {
-  return JSON.stringify(contentFields.map((field) => normalizeDisplayedText(item[field])));
+  return JSON.stringify([...contentFields.map((field) => normalizeDisplayedText(item[field])), item.process ?? null]);
 }
 
 /**

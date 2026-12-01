@@ -62,7 +62,7 @@ export async function registerSelfInspectionNonconformityRoutes(
     { preHandler: [canRead], config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } },
     async () => {
       const items = await read.readCurrentMachineShop();
-      return { items: items.map((item) => ({ partNumber: item.partNumber, ...toDto(item) })) };
+      return { items: items.map((item) => ({ partNumber: item.partNumber, process: item.process, ...toDto(item) })) };
     }
   );
 }
