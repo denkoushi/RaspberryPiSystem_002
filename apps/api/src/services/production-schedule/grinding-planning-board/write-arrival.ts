@@ -55,12 +55,8 @@ export async function updateGrindingPlanningBoardArrival(params: GrindingPlannin
         const parent = await arrivals.findFirst({ where: parentKey, orderBy: { arrivalDate: 'desc' }, select: { arrivalDate: true } });
         if (parent) {
           const siblings = siblingPieceKeys(current.byItemId.values(), item);
-          const existing = siblings.length ? await arrivals.findMany({
-            where: { ...key, itemKey: { in: siblings } }, select: { itemKey: true }, distinct: ['itemKey']
-          }) : [];
-          const recorded = new Set(existing.map((arrival) => arrival.itemKey));
-          const data = siblings.filter((itemKey) => !recorded.has(itemKey))
-            .map((itemKey) => ({ ...key, itemKey, arrivalDate: parent.arrivalDate }));
+          // The board shows the latest of the parent's and the piece's own dates, so an older own date must not resurface.
+          const data = siblings.map((itemKey) => ({ ...key, itemKey, arrivalDate: parent.arrivalDate }));
           if (data.length) await arrivals.createMany({ data, skipDuplicates: true });
           await arrivals.deleteMany({ where: parentKey });
         }

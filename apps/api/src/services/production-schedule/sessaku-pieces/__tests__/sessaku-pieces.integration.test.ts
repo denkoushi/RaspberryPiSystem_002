@@ -2819,6 +2819,27 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     expect(await records.findUnique({ where: { csvDashboardId_siteKey_itemKey: { ...scope, itemKey: parentItemId } } })).toBeNull();
   });
 
+  it.each([
+    { name: 'older', own: '2026-11-05', shown: '2026-11-06' },
+    { name: 'newer', own: '2026-11-07', shown: '2026-11-07' }
+  ])('cancelling one piece arrival keeps the date the sibling showed ($name own record)', async ({ own, shown }) => {
+    const { parentItemId, pieces: [sibling, target] } = await split();
+    const records = prisma.productionScheduleGrindingPlanningBoardArrival;
+    const scope = { csvDashboardId: dashboardId, siteKey: site };
+    await records.createMany({ data: [
+      { ...scope, itemKey: sibling.itemId, arrivalDate: new Date(own) },
+      { ...scope, itemKey: parentItemId, arrivalDate: new Date('2026-11-06') }
+    ] });
+    const find = async (itemId: string) => (await board()).items.find((item) => item.itemId === itemId)!;
+    expect((await find(sibling.itemId)).manualArrivalDate).toBe(shown);
+    const item = await find(target.itemId);
+    await updateGrindingPlanningBoardArrival({ siteKey: site, itemId: item.itemId,
+      itemRevision: item.itemRevision, overrideVersion: item.version, recorded: false });
+    expect((await find(sibling.itemId)).manualArrivalDate).toBe(shown);
+    expect((await find(target.itemId)).manualArrivalDate).toBeNull();
+    expect(await records.count({ where: { ...scope, itemKey: parentItemId } })).toBe(0);
+  });
+
   it('resplits and partially merges only unfinished pieces', async () => {
     let r = await split(); r = await complete(r.pieces[0]);
     await expect(splitSessakuPieces({ siteKey: site, parentItemId: r.parentItemId, targetPieceId: r.pieces[0].pieceId, itemRevision: r.pieces[0].itemRevision, expectedPieceSetVersion: r.pieceSetVersion, quantities: [1, 1] })).rejects.toMatchObject({ code: 'COMPLETED_PIECE' });
