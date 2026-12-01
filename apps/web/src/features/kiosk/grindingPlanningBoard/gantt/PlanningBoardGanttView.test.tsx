@@ -12,7 +12,7 @@ import { PlanningBoardChainLinks } from './PlanningBoardChainLinks';
 import { PlanningBoardChainStrip } from './PlanningBoardChainStrip';
 import { GANTT_FILL_MAX_TEXT_SCALE } from './PlanningBoardForwardGanttRow';
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
-import { buildPlanningBoardGanttLayout, planningBoardPartKey, workingPeriods } from './planningBoardGanttLayout';
+import { buildPlanningBoardGanttLayout, nextWorkingStart, planningBoardPartKey, workingPeriods } from './planningBoardGanttLayout';
 import { GANTT_IMPORT_HATCH } from './PlanningBoardGanttRow';
 import { PlanningBoardGanttView as ControlledPlanningBoardGanttView } from './PlanningBoardGanttView';
 import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
@@ -1142,11 +1142,13 @@ describe('forward PlanningBoardGanttView', () => {
     const rows = document.querySelectorAll<HTMLElement>('[data-gantt-window-row]');
     expect(rows.length).toBeGreaterThanOrEqual(3);
     expect(new Set([...rows].map((row) => row.dataset.ganttWindowRow)).size).toBe(rows.length);
-    for (const row of rows) expect(row.querySelector('[data-gantt-track]')).toHaveStyle({ width: '1000px' });
+    for (const row of rows) expect(row.querySelector('[data-gantt-track]')).toHaveStyle({ width: '1120px' });
+    expect(document.querySelector('[data-gantt-lane-label]')).toBeNull();
     if (scale >= 2) expect(screen.getAllByTestId('planning-single-day-tick').length).toBeGreaterThan(0);
     else {
-      expect(rows[1]!.querySelector('[data-gantt-decoration="offHourBands"]')).toBeInTheDocument();
-      expect(within(rows[1]!).getAllByText('20時')).toHaveLength(1);
+      expect(within(rows[0]!).getAllByTestId('planning-single-date')[0]).toHaveTextContent(/^\d+\/\d+\(.\)$/);
+      expect(rows[0]!.querySelector('[data-gantt-decoration="offHourBands"]')).toBeNull();
+      expect(within(rows[1]!).getAllByText(/^\d+(:\d+)?時$/).length).toBeGreaterThan(0);
     }
     const head = screen.getByTestId('planning-single-resource-head');
     expect(head).toHaveClass('h-10');
@@ -1165,46 +1167,46 @@ describe('forward PlanningBoardGanttView', () => {
     rerender(<PlanningBoardGanttView {...values} layout={later} scale={2} singleResourceCd="305" />);
     expect(viewport.scrollTop).toBe(0);
   });
-  it.each([8, 10, 24] as const)('hides an entire elapsed row at %iH, retaining the current and future rows', (hours) => {
+  it.each([8, 10, 24] as const)('keeps every row counted from the origin at %iH, with keys that do not change as now passes the first row', (hours) => {
     const values = forwardProps();
-    const windows = buildSingleResourceWindows(values.layout.today, values.layout.end, 1, hours);
     const capacity = { ...values.capacity, dailyHoursByResource: { '305': hours } };
+    const origin = nextWorkingStart(values.layout.now!, hours, true);
+    const windows = buildSingleResourceWindows(origin, values.layout.end, 1, hours);
     const { rerender } = render(<PlanningBoardGanttView {...values} scale={1} singleResourceCd="305"
       capacity={capacity} layout={{ ...values.layout, now: windows[0]!.end - 1 / 86400 }} />);
     const rowKeys = () => [...document.querySelectorAll<HTMLElement>('[data-gantt-window-row]')].map((row) => row.dataset.ganttWindowRow);
-    const before = rowKeys();
-    expect(before[0]).toContain(`:single:${windows[0]!.key}`);
+    expect(rowKeys()[0]).toContain(':single:0');
+    expect(rowKeys().slice(0, 3)).toEqual(['0', '1', '2'].map((key) => `305:single:${key}`));
     rerender(<PlanningBoardGanttView {...values} scale={1} singleResourceCd="305"
-      capacity={{ ...values.capacity, dailyHoursByResource: { '305': hours } }} layout={{ ...values.layout, now: windows[0]!.end }} />);
-    expect(rowKeys()).toEqual(before.slice(1));
-    expect(rowKeys()[0]).toContain(`:single:${windows[1]!.key}`);
+      capacity={capacity} layout={{ ...values.layout, now: windows[0]!.end }} />);
+    expect(rowKeys()[0]).toContain(':single:0');
+    expect(rowKeys().slice(0, 3)).toEqual(['0', '1', '2'].map((key) => `305:single:${key}`));
   });
-  it('removes a row on the next existing clock update without remounting the view', () => {
+  it('keeps the same first row element on the next clock update inside the row', () => {
     vi.useFakeTimers();
     const values = forwardProps();
-    const boundary = buildSingleResourceWindows(values.layout.today, values.layout.end, 1, 8)[0]!.end;
-    vi.setSystemTime(new Date((boundary - 9 / 24) * 86400000 - 15000));
+    const origin = nextWorkingStart(values.layout.now!, 8, true);
+    vi.setSystemTime(new Date((origin + 60 / 1440 - 9 / 24) * 86400000 - 15000));
     const draw = () => <PlanningBoardGanttView {...values} scale={1} singleResourceCd="305"
       layout={{ ...values.layout, now: (Date.now() + 9 * 3600000) / 86400000 }} />;
     const { rerender } = render(draw());
     const first = document.querySelector('[data-gantt-window-row]')!;
     act(() => vi.advanceTimersByTime(30000));
-    // The page supplies layout.now from its existing 30-second clock.
     rerender(draw());
-    expect(first).not.toBeInTheDocument();
-    expect(document.querySelector('[data-gantt-window-row]')).toBeInTheDocument();
+    expect(first).toBeInTheDocument();
+    expect(document.querySelector('[data-gantt-window-row]')).toBe(first);
   });
-  it('filters past calendar windows even when the display begins on an earlier day', () => {
+  it('starts the first calendar row at the origin, never at an earlier display day', () => {
     const values = forwardProps();
     const { container } = render(<PlanningBoardGanttView {...values} scale={2} singleResourceCd="305"
       layout={{ ...values.layout, today: values.layout.today - 4, now: values.layout.today + 0.5 }} />);
     const rows = container.querySelectorAll<HTMLElement>('[data-gantt-window-row]');
-    expect(rows[0]!.dataset.ganttWindowRow).toContain(`:single:${values.layout.today}:2`);
+    expect(rows[0]!.dataset.ganttWindowRow).toContain(':single:0');
   });
   it('skips late bars in hidden rows and jumps to the first remaining segment, then safely does nothing if all rows elapsed', () => {
     const values = forwardProps([item({ requiredMinutes: 60, originalDueDate: '2026-10-13', alternateRank: 1 }),
       item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 600, originalDueDate: '2026-10-13', alternateRank: 2 })]);
-    const windows = buildSingleResourceWindows(values.layout.today, values.layout.end, 1, 8);
+    const windows = buildSingleResourceWindows(nextWorkingStart(values.layout.now!, 8, true), values.layout.end, 1, 8);
     const ref = { current: null as import('./PlanningBoardGanttView').PlanningBoardGanttHandle | null };
     const draw = (now: number) => <PlanningBoardGanttView {...values} ref={ref} scale={1} singleResourceCd="305"
       layout={{ ...values.layout, now }} />;

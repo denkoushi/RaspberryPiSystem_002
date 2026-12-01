@@ -158,6 +158,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     if (!write.quiet) latest.current.onStart(write.label);
     const run = async () => {
       let failed = false;
+      let needsRefresh = false;
       let affectsLoad = false;
       let lastLabel = write.quiet ? null : write.label;
       try {
@@ -199,11 +200,13 @@ export function usePlanningBoardWriteQueue(options: Options) {
                 sourceRevision: current.sourceRevision, stale };
             }
             current.writes.shift();
+            needsRefresh = true;
             next.onSaved?.(result);
             changed();
           } catch (error) {
             if (!mounted.current || current !== state.current || generation !== gate.generation()) return;
             failed = true;
+            needsRefresh = false;
             const cancelled = [next];
             current.writes = current.writes.slice(1).filter((candidate) => {
               if (!cancelled.some((prior) => overlap(prior, candidate))) return true;
@@ -239,8 +242,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
           }
         }
         if (!mounted.current || current !== state.current || generation !== gate.generation()) return;
-        if (!failed) {
-          if (lastLabel !== null) latest.current.onSuccess(lastLabel);
+        if (!failed && lastLabel !== null) latest.current.onSuccess(lastLabel);
+        if (needsRefresh) {
           // One reconciliation per drained batch, rather than one refetch per click.
           void Promise.resolve().then(() => { if (current === state.current && generation === gate.generation()) return latest.current.refresh(affectsLoad, current.sourceRevision); }).catch(() => {
             // Keep confirmed writes visible until polling or explicit refresh reconciles them.

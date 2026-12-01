@@ -12,18 +12,20 @@ import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragConte
 import { allowedForwardDropResources, beginForwardDropCache, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar } from './planningBoardForwardDrop';
 import { forwardItemDetails } from './planningBoardForwardQueue';
 import { FOLDED_BAR_TOP, FOLDED_ROW_BASE_HEIGHT, NORMAL_BAR_TOP, NORMAL_ROW_BASE_HEIGHT, operationSplitGap } from './planningBoardGanttGeometry';
-import { dayLabel, dateToDay, workingPeriods } from './planningBoardGanttLayout';
-import { GANTT_FORWARD_LABEL_WIDTH, GANTT_SINGLE_RESOURCE_LABEL_WIDTH } from './PlanningBoardGanttRow';
+import { dateToDay, workingPeriods } from './planningBoardGanttLayout';
+import { GANTT_FORWARD_LABEL_WIDTH } from './PlanningBoardGanttRow';
 import { PlanningBoardGanttSendOutStars } from './PlanningBoardGanttSendOutStars';
 import { PlanningBoardLateStar, usePlanningBoardLateStars } from './planningBoardLateStars';
 import { PIECE_NOTCH_MIN_WIDTH, pieceNotchClipPath } from './planningBoardPieceNotch';
 import { PlanningBoardPinIcon } from './PlanningBoardPinIcon';
 import { operationSplitColor } from './planningBoardSeibanColor';
+import { singleResourceWindowTime } from './planningBoardSingleResourceWindows';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
 
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
 import type { EnteredGanttHead } from './planningBoardGanttViewTypes';
+import type { SingleRowTicks } from './planningBoardSingleResourceTicks';
 import type { ForwardDragLane, SingleResourceWindow } from './planningBoardSingleResourceWindows';
 import type { GanttWindow } from './usePlanningBoardGanttWindow';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceOrderPlacement } from '@raspi-system/shared-types';
@@ -34,11 +36,13 @@ export type ForwardMove = (item: GrindingPlanningBoardItem, resource: string, ta
 type Drop = { rowKey?: string; resource: string; bar: GanttBar | null; placement: GrindingPlanningBoardResourceOrderPlacement; left: number; replace?: boolean };
 export type ForwardDragPreview = { rowKey?: string; source?: 'queue' | 'shelf' | 'shelf-selection'; bar: GanttBar; x: number; y: number; allowed: ReadonlySet<string>; drop: Drop | null };
 type Drag = { bar: GanttBar; x: number; y: number; tapCancelled: boolean; longPressed: boolean; selected: boolean; pointerId: number; element: HTMLButtonElement; moved: boolean; ids?: ReadonlySet<string>; allowed?: ReadonlySet<string> };
+/** 1台・2台の折り返した行だけが持つ表示。 */
+type FoldedRowDisplay = { window: SingleResourceWindow; ticks: SingleRowTicks; sendOutButton?: ReactNode };
 type Props = {
   enteredHead?: EnteredGanttHead;
   nearViewport?: boolean;
   fillRowHeight?: number;
-  foldedWindow?: SingleResourceWindow;
+  foldedRowDisplay?: FoldedRowDisplay;
   row: GanttRow;
   window?: GanttWindow;
   registerRow?: (key: string, element: HTMLDivElement | null) => void;
@@ -48,7 +52,6 @@ type Props = {
   focusedSeiban?: string | null;
   sendOutFocusId?: string | null;
   label?: ReactNode;
-  sendOutButton?: ReactNode;
   start: number;
   end: number;
   today?: number;
@@ -85,9 +88,10 @@ export const GANTT_FILL_MAX_TEXT_SCALE = 1.4;
 
 const EDGE_SCROLL_DELAY_MS = 500;
 
-export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ enteredHead, nearViewport = true, fillRowHeight, foldedWindow, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, sendOutButton, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, onShowQueue, onLeaveQueue, onCloseQueue,
+export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ enteredHead, nearViewport = true, fillRowHeight, foldedRowDisplay, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
   lanes, draggedItemId, insertionLeft, replacementItemId, onDragPreview, focusedPartKey, chainPositions, onFocusChain }: Props) {
+  const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
   const { gate, frozen } = usePlanningBoardOffline();
   const entryDrag = useContext(PlanningBoardEnteredDragContext);
   const rowRef = useCallback((element: HTMLDivElement | null) => registerRow?.(row.key, element), [registerRow, row.key]);
@@ -112,16 +116,22 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
     return [{ start: 0, end: periods[0]!.start }, { start: periods[periods.length - 1]!.end, end: 1 }];
   }, [hours]);
   // Repeat each gap from its original left edge. Each hatch tile restarts at the same phase as the old daily span.
-  const calendarBands = useMemo(() => hours < 24 && <>
-    {offHours.map((gap, index) => <span key={index} data-gantt-decoration="offHourBands" className="pointer-events-none absolute inset-y-0"
-      style={{ left: gap.start * dayWidth, width: width - gap.start * dayWidth,
-        backgroundImage: `repeating-linear-gradient(to right, rgb(2 6 23 / 0.55) 0 ${(gap.end - gap.start) * dayWidth}px, transparent ${(gap.end - gap.start) * dayWidth}px ${dayWidth}px)` }} />)}
-    {breaks.map((gap, index) => <span key={`break-${index}`} data-testid="planning-gantt-break" className="pointer-events-none absolute inset-y-0 opacity-80"
-      style={{ left: gap.start * dayWidth, width: width - gap.start * dayWidth,
-        background: 'repeating-linear-gradient(135deg, rgb(51 65 85) 0 4px, transparent 4px 8px)',
-        backgroundSize: `${dayWidth}px 100%`,
-        maskImage: `repeating-linear-gradient(to right, black 0 ${(gap.end - gap.start) * dayWidth}px, transparent ${(gap.end - gap.start) * dayWidth}px ${dayWidth}px)` }} />)}
-  </>, [hours, width, offHours, breaks, dayWidth]);
+  // A row that starts partway through a day shifts the whole set left by that part, so the bands keep the day's phase.
+  const bandShift = (start - Math.floor(start + 1e-9)) * dayWidth;
+  const calendarBands = useMemo(() => {
+    if (hours >= 24) return false;
+    const bands = <>
+      {offHours.map((gap, index) => <span key={index} data-gantt-decoration="offHourBands" className="pointer-events-none absolute inset-y-0"
+        style={{ left: gap.start * dayWidth, width: width + bandShift - gap.start * dayWidth,
+          backgroundImage: `repeating-linear-gradient(to right, rgb(2 6 23 / 0.55) 0 ${(gap.end - gap.start) * dayWidth}px, transparent ${(gap.end - gap.start) * dayWidth}px ${dayWidth}px)` }} />)}
+      {breaks.map((gap, index) => <span key={`break-${index}`} data-testid="planning-gantt-break" className="pointer-events-none absolute inset-y-0 opacity-80"
+        style={{ left: gap.start * dayWidth, width: width + bandShift - gap.start * dayWidth,
+          background: 'repeating-linear-gradient(135deg, rgb(51 65 85) 0 4px, transparent 4px 8px)',
+          backgroundSize: `${dayWidth}px 100%`,
+          maskImage: `repeating-linear-gradient(to right, black 0 ${(gap.end - gap.start) * dayWidth}px, transparent ${(gap.end - gap.start) * dayWidth}px ${dayWidth}px)` }} />)}
+    </>;
+    return bandShift > 0 ? <div className="pointer-events-none absolute inset-y-0" style={{ left: -bandShift, width: width + bandShift }}>{bands}</div> : bands;
+  }, [hours, width, offHours, breaks, dayWidth, bandShift]);
   const clear = () => {
     cancelLongPress();
     const pending = drag.current;
@@ -242,23 +252,6 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
       && (segment.end - start) * dayWidth >= window.left);
   }) : [], [showContents, row.bars, window, heldItemId, draggedItemId, selectedItemIds, start, dayWidth]);
   const visibleIds = new Set(visibleBars.map((bar) => bar.item.itemId));
-  const day = foldedWindow?.day ?? Math.floor(start);
-  const weekday = new Date(day * 86_400_000).getUTCDay();
-  const timeLabel = (value: number) => {
-    const minute = Math.round((value - Math.floor(value + 1e-9)) * 1440);
-    return minute === 0 && value > start ? '24' : minute % 60 ? `${Math.floor(minute / 60)}:${String(minute % 60).padStart(2, '0')}` : `${minute / 60}`;
-  };
-  const workingHour = (offset: number) => {
-    let remaining = offset / 24;
-    for (const period of foldedWindow?.periods ?? []) {
-      if (remaining < period.end - period.start - 1e-9) return timeLabel(period.start + remaining);
-      remaining -= period.end - period.start;
-    }
-    return timeLabel((foldedWindow?.end ?? start) + remaining);
-  };
-  const shiftPeriods = workingPeriods(hours, pausesForBreaks);
-  const firstOfDay = !foldedWindow?.working || Math.abs(start - day - shiftPeriods[0]!.start) < 1e-9;
-  const workingWidth = foldedWindow?.periods.reduce((sum, period) => sum + period.end - period.start, 0) ?? 0;
   const rowBaseHeight = foldedWindow ? FOLDED_ROW_BASE_HEIGHT : NORMAL_ROW_BASE_HEIGHT;
   const originalHeight = rowBaseHeight + chipLayout.lines * CHIP_LINE_HEIGHT;
   const rowHeight = Math.max(originalHeight, fillRowHeight ?? 0);
@@ -270,36 +263,21 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   })), { ...CHIP_STRIP_FIT, maxLines: chipLayout.lines }), [chipLayout, verticalScale]);
   return <div ref={rowRef} data-gantt-vertical-scale={verticalScale} data-gantt-window-row={foldedWindow ? row.key : undefined}
     data-gantt-lane={foldedWindow ? '' : undefined} data-resource-code={foldedWindow ? row.label : undefined} className="flex border-b border-slate-600" style={{ minHeight: rowHeight }} data-testid={`planning-forward-lane-${row.key}`}>
-    {showContents && <><div data-gantt-lane-label className={clsx('sticky left-0 z-20 flex shrink-0 flex-col border-r border-slate-700 px-2 py-0.5 text-xs', foldedWindow && [0, 6].includes(weekday) ? 'bg-slate-800' : 'bg-slate-900', foldedWindow ? 'justify-start gap-1.5 pt-2' : 'justify-evenly')} style={{ width: foldedWindow ? GANTT_SINGLE_RESOURCE_LABEL_WIDTH : GANTT_FORWARD_LABEL_WIDTH, fontSize: 12 * textScale, lineHeight: `${16 * textScale}px` }}>
-      {foldedWindow ? <>
-        {firstOfDay && <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-          <b className={clsx('font-mono text-xl', day === currentDay && 'rounded bg-emerald-400 px-1 text-slate-950')}>{dayLabel(day)}</b>
-          <span className="text-sm font-bold text-slate-400">{['日', '月', '火', '水', '木', '金', '土'][weekday]}</span>
-        </div>}
-        <div className="flex items-center justify-between gap-1">
-          <span className="whitespace-nowrap font-mono text-sm font-bold text-slate-400">{foldedWindow.working ? `${timeLabel(foldedWindow.start)}–${timeLabel(foldedWindow.end)}時` : `–${dayLabel(foldedWindow.end - 1)}`}</span>
-          {sendOutButton}
-        </div>
-      </> : label ?? <><strong className="truncate">{row.label}</strong><span className="truncate text-slate-400">{row.detail}</span></>}
-    </div>
+    {showContents && <>{!foldedWindow && <div data-gantt-lane-label className="sticky left-0 z-20 flex shrink-0 flex-col border-r border-slate-700 px-2 py-0.5 text-xs bg-slate-900 justify-evenly" style={{ width: GANTT_FORWARD_LABEL_WIDTH, fontSize: 12 * textScale, lineHeight: `${16 * textScale}px` }}>
+      {label ?? <><strong className="truncate">{row.label}</strong><span className="truncate text-slate-400">{row.detail}</span></>}
+    </div>}
     <div ref={track} data-gantt-track className="relative shrink-0 overflow-hidden" style={{ width }}>
-      <PlanningBoardGanttSendOutStars bars={row.bars} window={window} start={start} dayWidth={dayWidth} />
+      <PlanningBoardGanttSendOutStars bars={row.bars} window={window} start={start} dayWidth={dayWidth} foldedWindow={foldedWindow} />
       {(!foldedWindow || !foldedWindow.working) && calendarBands}
-      {foldedWindow?.working && workingWidth < 6 / 24 - 1e-9 && <span data-gantt-decoration="offHourBands"
-        className="pointer-events-none absolute inset-y-0 bg-slate-950/55" style={{ left: workingWidth * dayWidth, width: Math.max(0, width - workingWidth * dayWidth) }} />}
-      {foldedWindow?.working && foldedWindow.periods.slice(1).map((period, index) => <span key={`break:${index}`} data-testid="planning-gantt-break"
-        className="pointer-events-none absolute inset-y-0 border-l-2 border-dashed border-slate-500" style={{ left: foldedWindow.periods.slice(0, index + 1).reduce((sum, part) => sum + part.end - part.start, 0) * dayWidth }} />)}
-      {foldedWindow && (foldedWindow.working ? Array.from({ length: 7 }, (_, hour) => <span key={hour}
-        className="pointer-events-none absolute inset-y-0 border-l border-slate-700/60" style={{ left: hour / 24 * dayWidth }}>
-        {hour < 6 && <span className="absolute left-1 top-0.5 whitespace-nowrap text-xs font-bold text-slate-400">{workingHour(hour)}時</span>}
-      </span>) : Array.from({ length: Math.round(foldedWindow.end - foldedWindow.start) + 1 }, (_, index) => {
-        const tickDay = foldedWindow.start + index;
-        const weekend = [0, 6].includes(new Date(tickDay * 86_400_000).getUTCDay());
-        return <span key={index} data-testid="planning-single-day-tick" className={clsx('pointer-events-none absolute inset-y-0 border-l border-slate-600', weekend && 'bg-slate-800/60')}
-          style={{ left: index * dayWidth, width: index < foldedWindow.end - foldedWindow.start ? dayWidth : 0 }}>
-          {index < foldedWindow.end - foldedWindow.start && (scale <= 7 || index % 7 === 0) && <span className="absolute left-1 top-0.5 whitespace-nowrap text-xs font-bold text-slate-400">{dayLabel(tickDay)}({['日', '月', '火', '水', '木', '金', '土'][new Date(tickDay * 86_400_000).getUTCDay()]})</span>}
-        </span>;
-      }))}
+      {foldedWindow && sendOutButton && <div className="absolute right-0.5 top-0.5 z-[4]">{sendOutButton}</div>}
+      {ticks?.weekends.map((band, index) => <span key={`weekend:${index}`} className="pointer-events-none absolute inset-y-0 bg-slate-800/60" style={band} />)}
+      {ticks?.ticks.map((tick, index) => tick.kind === 'break'
+        ? <span key={index} data-testid="planning-gantt-break" className="pointer-events-none absolute inset-y-0 border-l-2 border-dashed border-slate-500" style={{ left: tick.x }} />
+        : <span key={index} data-testid={tick.kind === 'hour' ? undefined : 'planning-single-day-tick'} style={{ left: tick.x }}
+          className={clsx('pointer-events-none absolute inset-y-0', tick.kind === 'hour' ? 'border-l border-slate-700/60' : tick.kind === 'day' ? 'border-l-2 border-slate-400' : 'border-l border-slate-600')}>
+          {tick.label && <span className="absolute top-0.5 whitespace-nowrap text-xs font-bold text-slate-400" style={{ left: tick.labelLeft ?? 4 }}>{tick.label}</span>}
+        </span>)}
+      {ticks?.dates.map((date) => <span key={`date:${date.x}`} data-testid="planning-single-date" className="pointer-events-none absolute top-0.5 whitespace-nowrap text-xs font-bold text-slate-400" style={{ left: date.x }}>{date.label}</span>)}
       {Number.isFinite(now) && <span data-testid="planning-gantt-now" className="pointer-events-none absolute inset-y-0 z-[3] border-l-2 border-yellow-400" style={{ left: (now - start) * dayWidth }} />}
       {row.connectors.map((link, i) => <span key={i} className="pointer-events-none absolute border-t-2 border-dotted border-amber-400" style={{ top: (foldedWindow ? 36 : NORMAL_BAR_TOP + 33) * verticalScale, left: (link.start - start) * dayWidth, width: (link.end - link.start) * dayWidth }} />)}
       {scaledChips.strips.filter(({ bar }) => visibleIds.has(bar.item.itemId)).map(({ bar, left, line, done, shown, hidden, placement, badgeWidth }) => <div key={`chips:${bar.item.itemId}`} data-testid={`planning-gantt-chips-${bar.item.itemId}`}
@@ -404,7 +382,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
           })}
           {segments[0] && lateStars.has(bar.item.itemId) && <PlanningBoardLateStar left={(segments[0].start - start) * dayWidth} top={(foldedWindow ? 91 : NORMAL_BAR_TOP + 69) * verticalScale - 16} />}
           {selected && bar.due && <span data-testid={`planning-gantt-due-${bar.item.itemId}`} title={`納期 ${bar.due}`} className="pointer-events-none absolute bottom-0 -translate-x-1/2 text-xs leading-none text-rose-400"
-            style={{ left: Math.max(0, (dateToDay(bar.due) + 1 - start) * dayWidth) }}>▲</span>}
+            style={{ left: Math.max(0, ((foldedWindow?.working && dateToDay(bar.due) + 1 <= foldedWindow.end ? singleResourceWindowTime(foldedWindow, dateToDay(bar.due) + 1) : dateToDay(bar.due) + 1) - start) * dayWidth) }}>▲</span>}
         </div>;
       })}
       {insertionLeft !== null && <span data-testid="planning-gantt-insertion" className="pointer-events-none absolute inset-y-2 z-10 w-1 bg-emerald-300" style={{ left: insertionLeft }} />}

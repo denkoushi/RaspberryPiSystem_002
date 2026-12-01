@@ -25,4 +25,15 @@ describe('PlanningBoardGanttSendOutStars', () => {
     const stars = screen.getAllByTestId('planning-gantt-send-out-star');
     expect(stars.map((star) => star.style.left)).toEqual(['120px', '160px']);
   });
+  it('keeps each star inside a calendar row that starts in the middle of a day', () => {
+    const day = dateToDay('2026-11-10');
+    const rows = new Map([['A0000001', { fseiban: 'A0000001', outsourceMarks: [], memo: null, surfaceSendOutDates: ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12'].map((date) => ({ date, note: null })) }]]);
+    const start = day + 0.75;
+    const window = { key: '0', day, start, end: start + 2, periods: [{ start, end: start + 2 }], working: false };
+    render(<DScheduleMinutesContext.Provider value={{ dueSource: 'scaw', rows }}>
+      <PlanningBoardGanttSendOutStars bars={[bar('A0000001')]} start={start} dayWidth={100} foldedWindow={window} />
+    </DScheduleMinutesContext.Provider>);
+    expect(screen.getAllByTestId('planning-gantt-send-out-star').map((star) => [star.style.left, star.style.width]))
+      .toEqual([['0px', '25px'], ['25px', '100px'], ['125px', '75px']]);
+  });
 });

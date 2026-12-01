@@ -524,3 +524,52 @@ it('keeps the column after the last bar on the shown machine is completed by han
   expect(columnsFor(onMachine('import'))).toEqual([]);
   expect(columnsFor(onMachine('manual'), '588')).toEqual([]);
 });
+
+it('underlines the seiban in the title only while one of its shown tiles has the white frame', () => {
+  const title = (seiban: string) => within(screen.getByRole('button', { name: seiban })).getByText(seiban);
+  const { rerender } = render(<PlanningBoardSeibanShelf {...searchProps} />);
+  const expectUnderlined = (...expected: string[]) =>
+    expect(['S1', 'S21', 'S30'].filter(seiban => title(seiban).classList.contains('underline'))).toEqual(expected);
+  expectUnderlined();
+  // Tapping a bar: the frame and the underline move together, then go away.
+  rerender(<PlanningBoardSeibanShelf {...searchProps} highlightedItemId="a" />);
+  expectUnderlined('S1');
+  rerender(<PlanningBoardSeibanShelf {...searchProps} highlightedItemId="d" />);
+  expectUnderlined('S21');
+  fireEvent.click(screen.getByRole('button', { name: '機種名' }));
+  expectUnderlined('S21');
+  // 残り hides the placed tile, so nothing in S1 has the frame any more.
+  rerender(<PlanningBoardSeibanShelf {...searchProps} highlightedItemId="a" />);
+  expect(title('S1')).toHaveClass('underline');
+  fireEvent.click(screen.getByRole('button', { name: '残り' }));
+  expect(screen.queryByTestId('planning-shelf-tile-a')).toBeNull();
+  expect(title('S1')).not.toHaveClass('underline');
+  fireEvent.click(screen.getByRole('button', { name: 'すべて' }));
+  expectUnderlined('S1');
+  rerender(<PlanningBoardSeibanShelf {...searchProps} highlightedItemId={null} />);
+  expectUnderlined();
+});
+
+it('underlines the seiban of a tile pressed in the pane or selected as an entered bar, in two-operation, hatched and entered views', () => {
+  const only = { only: true, place: vi.fn(), selectedBars: new Set<string>(), clearBars: vi.fn(), again: vi.fn() };
+  const enteredColumns = buildPlanningBoardSeibanShelf(items.map(item => ({ ...item, entered: true })), [], ['021'], colors, 'cutting', true,
+    [{ ...items[2]!, itemId: 'done', isCompleted: true, completionSource: 'import' } as GrindingPlanningBoardItem]);
+  const bars = { columns: enteredColumns, entered: only, resources: ['021'],
+    actions: { canMove: () => true, move: vi.fn(), reorder: vi.fn() } };
+  const title = () => within(screen.getByRole('button', { name: 'S1' })).getByText('S1');
+  const { rerender } = render(<PlanningBoardSeibanShelf {...props} {...bars} />);
+  expect(title()).not.toHaveClass('underline');
+  for (const id of ['b', 'done']) {
+    rerender(<PlanningBoardSeibanShelf {...props} {...bars} entered={{ ...only, selectedBars: new Set([id]) }} />);
+    expect(screen.getByTestId(`planning-shelf-tile-${id}`)).toHaveClass('ring-white');
+    expect(title()).toHaveClass('underline');
+  }
+  rerender(<PlanningBoardSeibanShelf {...props} {...bars} />);
+  expect(title()).not.toHaveClass('underline');
+  rerender(<PlanningBoardSeibanShelf {...props} {...bars} columns={columns} entered={undefined} />);
+  fireEvent.click(screen.getByTestId('planning-shelf-tile-b'));
+  expect(title().classList.contains('underline')).toBe(screen.getByTestId('planning-shelf-tile-b').classList.contains('ring-white'));
+  expect(title()).toHaveClass('underline');
+  fireEvent.click(screen.getByTestId('planning-shelf-tile-b'));
+  expect(title()).not.toHaveClass('underline');
+});
