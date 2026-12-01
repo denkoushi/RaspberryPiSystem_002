@@ -595,7 +595,7 @@ export function PlanningBoardPage() {
         const result = await updateRankAsync({ sourceRevision: context.sourceRevision, itemId: current.itemId,
           itemRevision: current.itemRevision, overrideVersion: current.version, alternateRank: rank });
         return { sourceRevision: result.sourceRevision, items: [{ ...current, alternateRank: result.alternateRank,
-          itemRevision: result.itemRevision, version: result.overrideVersion }] };
+          itemRevision: result.itemRevision, version: result.overrideVersion }, ...(result.laterItems ?? [])] };
       }
     });
   }, [allocation, data, enqueueWrite, rankMutationReady, updateRankAsync, writeBlocked, hasPendingSeiban, gate]);
