@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import * as candidateQueries from '../auto-unit-split-candidates.js';
 import { autoUnitSplitCandidateSql } from '../auto-unit-split-candidates.js';
 import { sessakuPieceSqlState } from '../piece-db-error.js';
+import * as capacities from '../../grinding-planning-board-resource-capacity.service.js';
 import { getGrindingPlanningBoardResourceCapacity } from '../../grinding-planning-board-resource-capacity.service.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd } from '../../policies/resource-category-policy.service.js';
 import { autoUnitSplitCandidates, autoSplitSessakuUnits, AUTO_UNIT_SPLIT_BUDGET_MS, AUTO_UNIT_SPLIT_MAX_LOTS } from '../auto-unit-split.service.js';
@@ -1681,6 +1682,24 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         await observer.end();
       }
     });
+  it('does not auto-split an order unregistered before the board lock, and splits it once registered again', async () => {
+    await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: { csvDashboardId: dashboardId,
+      siteKey: site, itemKey: (await parent()).itemId, overrideResourceCd: '021' } });
+    const register = (seibanOrder: string[]) => reader.productionScheduleGrindingPlanningBoardState.updateMany({
+      where: { siteKey: site }, data: { seibanOrder, version: { increment: 1 } } });
+    const original = capacities.getGrindingPlanningBoardResourceCapacity;
+    const spy = vi.spyOn(capacities, 'getGrindingPlanningBoardResourceCapacity').mockImplementationOnce(async (...args) => {
+      await register([]);
+      return original(...args);
+    });
+    try {
+      expect((await autoSplitSessakuUnits({ siteKey: site }, correctnessSplitLimits)).splitCount).toBe(0);
+      expect(spy).toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+    expect(await prisma.productionScheduleSessakuPieceSet.count({ where: { fseiban: seiban } })).toBe(0);
+    await register([seiban]);
+    expect((await autoSplitSessakuUnits({ siteKey: site }, correctnessSplitLimits)).splitCount).toBe(1);
+  });
   it('auto-splits once across two concurrent terminals, propagates later pieces and retains the manual merge marker', async () => {
     await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: { csvDashboardId: dashboardId,
       siteKey: site, itemKey: (await parent()).itemId, overrideResourceCd: '021' } });
@@ -2892,6 +2911,32 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     expect((await find(sibling.itemId)).firstProcessState).toBe(shown);
     expect((await find(target.itemId)).firstProcessState).not.toBe('arrived');
     expect(await records.findUnique({ where: { csvDashboardId_siteKey_itemKey: { ...scope, itemKey: parentItemId } } })).toBeNull();
+  });
+
+  it.each(['unchanged resource', 'original resource', 'clear special due'])('saving a piece against its inherited placement: %s', async (operation) => {
+    const { parentItemId } = await split();
+    const master = { resourceCd: '1', resourceName: `${site}-same-model`, resourceClassCd: '', resourceGroupCd: '' };
+    await prisma.productionScheduleResourceMaster.createMany({ data: [master, { ...master, resourceCd: '021' }] });
+    const special = operation === 'clear special due';
+    // A piece without its own row shows the parent's placement.
+    await prisma.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: { siteKey: site } });
+    await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: { csvDashboardId: dashboardId, siteKey: site,
+      itemKey: parentItemId, overrideResourceCd: special ? null : '021',
+      ...(special ? { specialDueKind: 'overnight', specialDueExpiresAt: new Date('2099-01-01T00:00:00Z') } : {}) } });
+    const before = await board();
+    const item = before.items.find((candidate) => candidate.parentItemId === parentItemId && candidate.piecePosition === 1)!;
+    expect(item).toMatchObject({ version: 0, effectiveResourceCd: special ? '1' : '021' });
+    await updateGrindingPlanningBoardOverrides({ siteKey: site, sourceRevision: before.sourceRevision, items: [{
+      itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version,
+      ...(special ? { specialDue: null } : { resourceCd: operation === 'original resource' ? '1' : '021' })
+    }] });
+    const saved = (await board()).items.find((candidate) => candidate.itemId === item.itemId)!;
+    if (operation === 'unchanged resource') {
+      expect((await readOverrides(prisma, site, [item.itemId])).size).toBe(0);
+      expect(saved).toMatchObject({ version: 0, effectiveResourceCd: '021' });
+    } else {
+      expect(saved).toMatchObject({ version: 1, effectiveResourceCd: '1', specialDue: null });
+    }
   });
 
   it('resplits and partially merges only unfinished pieces', async () => {

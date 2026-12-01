@@ -132,6 +132,32 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, TwoMachineProps>(fu
   useEffect(() => {
     if (partKey && !chainBars.some(bar => bar.resource === chainOwner)) { setPartKey(null); setChainOwner(null); }
   }, [partKey, chainBars, chainOwner]);
+  const { selected: enteredSelected, selectedIds: enteredSelectedIds } = entry;
+  const enteredChainBar = useRef<GanttBar | null>(null);
+  const enteredChainOpen = useRef(false);
+  useEffect(() => {
+    if (!enteredOnly) return;
+    // A test bar or pin mode takes the strip over; an open one reopens for the selected bar when that ends.
+    if (selectedTestResource || props.pinMode) { if (enteredChainOpen.current) enteredChainBar.current = null; return; }
+    enteredChainOpen.current = partKey !== null;
+    const id = enteredSelectedIds.size === 1 ? [...enteredSelectedIds][0] : undefined;
+    const previous = enteredChainBar.current;
+    const bar = id && paneBars.flat().find(candidate => candidate.item.itemId === id);
+    if (bar) {
+      enteredChainBar.current = bar;
+      // Reopen on a new selection or when an open strip loses its machine; a closed strip stays closed on layout updates.
+      const ownerLost = partKey === bar.partKey && !chainBars.some(candidate => candidate.resource === chainOwner);
+      if (previous?.item.itemId !== id || ownerLost) focus(bar.partKey, bar.resource);
+    } else if (previous) {
+      const previousId = previous.item.itemId;
+      const onShelf = !paneBars.flat().some(candidate => candidate.item.itemId === previousId)
+        && resourceMinutesItems.some(item => item.itemId === previousId && !item.isCompleted);
+      // Completing, splitting or merging the bar from the strip ends its selection but not the strip.
+      if (enteredSelectedIds.size === 0 && enteredSelected.has(previousId) && !onShelf) return;
+      enteredChainBar.current = null;
+      setPartKey(null);
+    }
+  }, [enteredOnly, enteredSelected, enteredSelectedIds, paneBars, resourceMinutesItems, focus, selectedTestResource, props.pinMode, partKey, chainBars, chainOwner]);
   usePlanningBoardChainPartChange(chainBars[0]?.item.fseiban ?? null, props.onChainPartChange);
   const hasPieces = useMemo(() => planningBoardHasPieceLinks(chainBars), [chainBars]);
   const effectiveView = hasPieces ? chainView : 'process';
@@ -146,7 +172,11 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, TwoMachineProps>(fu
     seibans.sort((a, b) => rank(a) - rank(b));
     return new Map(seibans.map(seiban => [seiban, planningBoardSeibanColor(seiban, seibanOrder)] as const));
   }, [props.colorBySeiban, props.seibanOrder, visibleSeibans, enteredOnly, shelfMembers]);
-  const shelfColumns = usePlanningBoardSeibanShelf(props.layout, shelfMembers, resources, props.seibanOrder ?? EMPTY_SEIBAN_ORDER, visibleSeibans, enteredOnly || Boolean(props.colorBySeiban), props.category, enteredOnly, enteredOnly);
+  const [shelfSearching, setShelfSearching] = useState(false);
+  // Searching finds pieces assigned to any resource, so they can be dropped on the shown machines.
+  const shelfItems = useMemo(() => enteredOnly && shelfSearching ? resourceMinutesItems.filter(item => !item.isCompleted) : shelfMembers,
+    [enteredOnly, shelfSearching, resourceMinutesItems, shelfMembers]);
+  const shelfColumns = usePlanningBoardSeibanShelf(props.layout, shelfItems, resources, props.seibanOrder ?? EMPTY_SEIBAN_ORDER, visibleSeibans, enteredOnly || Boolean(props.colorBySeiban), props.category, enteredOnly, enteredOnly);
   const { focusedSeiban, onFocusedSeibanChange } = props;
   useEffect(() => {
     if (focusedSeiban !== null && !seibanColors?.has(focusedSeiban) && !shelfColumns.some(column => column.seiban === focusedSeiban)) onFocusedSeibanChange(null);
@@ -255,7 +285,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, TwoMachineProps>(fu
       }} />}
     {pieceLinks && <PlanningBoardPieceLinks panes={piecePanes} container={container} />}
     <PlanningBoardTwoMachineChainLinks container={container} panes={panes} bars={chainBars} view={effectiveView} />
-    {seibanColors && <PlanningBoardSeibanShelf topToggle interactionRef={shelfHandle}
+    {seibanColors && <PlanningBoardSeibanShelf topToggle onSearchingChange={setShelfSearching} interactionRef={shelfHandle}
       entered={props.enteredOrder ? { only: enteredOnly, place: entry.place, selectedBars: entry.selectedIds, clearBars: entry.clear, again: entry.again } : undefined} writePending={props.resourceOrderPending} onDragPreview={setDragPreview} onSelectionPreview={setShelfSelection} selectionDrop={selectionPreview?.drop ?? null} onPlaced={revealPlaced} getDrop={getShelfDrop} resources={resources} actions={shelfActions}
       category={props.category} onArrivalChange={props.onArrivalChange} onFirstProcessArrivalChange={props.onFirstProcessArrivalChange}
       disabled={props.layout.mode !== 'forward' || props.disabled || props.dragDisabled || props.pieceDisabled || props.pinMode} columns={shelfColumns} highlightedItemId={[...props.selectedItemIds].at(-1) ?? null} seibanColors={seibanColors} focusedSeiban={focusedSeiban}

@@ -3,6 +3,8 @@ import { planningBoardRankBand } from '@raspi-system/shared-types';
 import { normalizeMachineName } from '../../productionSchedule/machineName';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 
+import { WEEKDAYS } from './planningBoardGanttLayout';
+
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
 
@@ -25,7 +27,6 @@ export function forwardItemDetails(item: GrindingPlanningBoardBar): string {
     .filter((part) => part != null && part.trim() !== '').join(' · ');
 }
 
-const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 const pad2 = (value: number) => String(value).padStart(2, '0');
 // Bar days are JST wall-clock days; a bar split by breaks starts at its first segment.
 export function forwardStartLabel(bar: GanttBar): string | null {

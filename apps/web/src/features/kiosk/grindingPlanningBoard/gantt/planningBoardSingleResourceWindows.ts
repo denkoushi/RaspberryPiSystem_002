@@ -13,39 +13,39 @@ export type SingleResourceWindow = {
   working: boolean;
 };
 
-/** One-day rows have 360 working minutes; calendar rows keep nights and weekends. */
-export function buildSingleResourceWindows(today: number, end: number, scale: number, hours: number, pausesForBreaks = true): SingleResourceWindow[] {
+/** One-day rows have 360 working minutes, counted from `origin` (a working moment) without cutting at day changes; calendar rows keep nights and weekends. */
+export function buildSingleResourceWindows(origin: number, end: number, scale: number, hours: number, pausesForBreaks = true): SingleResourceWindow[] {
   const windows: SingleResourceWindow[] = [];
+  const push = (index: number, start: number, windowEnd: number, periods: Period[], working: boolean) =>
+    windows.push({ key: `${index}`, day: Math.floor(start + EPSILON), start, end: windowEnd, periods, working });
   if (scale > 1) {
-    const count = Math.max(3, Math.ceil((end - today) / scale));
+    const count = Math.max(3, Math.ceil((end - origin) / scale));
     for (let index = 0; index < count; index++) {
-      const start = today + index * scale;
-      windows.push({ key: `${start}:${scale}`, day: start, start, end: start + scale, periods: [{ start, end: start + scale }], working: false });
+      const start = origin + index * scale;
+      push(index, start, start + scale, [{ start, end: start + scale }], false);
     }
     return windows;
   }
-  for (let day = today; day < Math.max(today + 3, end); day++) {
-    let periods: Period[] = [];
-    let remaining = 360 / 1440;
-    const flush = () => {
-      const start = periods[0]!.start;
-      const end = periods[periods.length - 1]!.end;
-      windows.push({ key: `${day}:${windows.length}`, day, start, end, periods, working: true });
-      periods = [];
-      remaining = 360 / 1440;
-    };
+  const minRows = Math.ceil(hours * 3 / 6);
+  let periods: Period[] = [];
+  let remaining = 360 / 1440;
+  for (let day = Math.floor(origin + EPSILON); day < origin + 3660; day++) {
     for (const period of workingPeriods(hours, pausesForBreaks)) {
-      let cursor = day + period.start;
-      const end = day + period.end;
-      while (cursor < end - EPSILON) {
-        const take = Math.min(remaining, end - cursor);
+      let cursor = Math.max(origin, day + period.start);
+      const periodEnd = day + period.end;
+      while (cursor < periodEnd - EPSILON) {
+        const take = Math.min(remaining, periodEnd - cursor);
         periods.push({ start: cursor, end: cursor + take });
         cursor += take;
         remaining -= take;
-        if (remaining < EPSILON) flush();
+        if (remaining < EPSILON) {
+          push(windows.length, periods[0]!.start, periods[periods.length - 1]!.end, periods, true);
+          periods = [];
+          remaining = 360 / 1440;
+          if (windows.length >= minRows && windows[windows.length - 1]!.end >= end) return windows;
+        }
       }
     }
-    if (periods.length) flush();
   }
   return windows;
 }

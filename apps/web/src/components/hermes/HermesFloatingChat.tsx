@@ -824,9 +824,13 @@ export function HermesFloatingChat() {
           ...(options?.scanValue ? { scanValue: options.scanValue } : {})
         }, controller.signal)
         : await sendBusinessHermesChat({ scope: 'both', messages: history }, controller.signal);
+      // A superseded request must not reset the conversation that replaced it.
+      if (controller.signal.aborted || requestId !== requestIdRef.current) return;
       const identityChanged = identityRef.current !== requestIdentity || getResolvedClientKey() !== clientKey;
-      if (identityChanged) resetConversation({ clearConsultations: true });
-      if (controller.signal.aborted || requestId !== requestIdRef.current || identityChanged) return;
+      if (identityChanged) {
+        resetConversation({ clearConsultations: true });
+        return;
+      }
       const consultationResponse: BusinessHermesConsultationChatResponse | null = 'consultationId' in response
         ? response as BusinessHermesConsultationChatResponse
         : null;

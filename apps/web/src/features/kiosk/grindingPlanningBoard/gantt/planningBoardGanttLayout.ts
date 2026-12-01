@@ -29,6 +29,10 @@ export const dayLabel = (day: number): string => {
   return `${date.getUTCMonth() + 1}/${date.getUTCDate()}`;
 };
 
+export const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
+export const weekdayOf = (day: number): number => new Date(day * DAY_MS).getUTCDay();
+export const isWeekend = (day: number): boolean => [0, 6].includes(weekdayOf(day));
+
 // Same identity as the projection: every manufacturing order (productNo) is its own part.
 export function planningBoardPartKey(item: GrindingPlanningBoardBar): string {
   if (item.kind === 'test') return item.itemId;
