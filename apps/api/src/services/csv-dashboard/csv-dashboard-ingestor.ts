@@ -319,6 +319,8 @@ export class CsvDashboardIngestor {
           } else {
             // 大量更新に備えて分割（トランザクションでまとめて実行）
             const chunkSize = 100;
+            // Board saves lock source rows by ascending id; updating in CSV order could deadlock with them.
+            updates.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
             for (let i = 0; i < updates.length; i += chunkSize) {
               const chunk = updates.slice(i, i + chunkSize);
               if (hasSessakuPieces) {

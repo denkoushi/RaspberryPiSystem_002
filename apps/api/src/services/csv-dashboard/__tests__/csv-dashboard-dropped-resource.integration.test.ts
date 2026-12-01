@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import pg from 'pg';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { prisma } from '../../../lib/prisma.js';
@@ -75,6 +76,32 @@ describe('生産日程 CSV の旧資源の非表示 (PostgreSQL)', () => {
     await prisma.csvDashboard.deleteMany({ where: { id: D } });
     await prisma.$disconnect();
   });
+
+  it('行IDの昇順に行をロックする保存と重なっても、取り込みが止まり合わない', async () => {
+    const rows = ['26M', '10'].map((resource) => ({ resource, order: productNo }));
+    await rawIngest(...rows.map(({ resource }) => csvRow(resource)));
+    const saved = await Promise.all(rows.map(async (row) => ({ ...row, id: (await scheduleRow(row.resource)).id })));
+    saved.sort((a, b) => (a.id < b.id ? -1 : 1));
+    const changed = saved.map(({ resource }) => [productNo, 'BA1S6345', 'MD004240000', '200', resource,
+      new Date(Date.now() + 86_400_000).toISOString()].join(','));
+    const board = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    const observer = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await Promise.all([board.connect(), observer.connect()]);
+    try {
+      const pid = (await board.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+      const lock = 'SELECT "id" FROM "CsvDashboardRow" WHERE "id" = $1 FOR UPDATE';
+      await board.query('BEGIN');
+      await board.query(lock, [saved[0].id]);
+      const ingesting = Promise.allSettled([rawIngest(changed[1], changed[0])]);
+      await vi.waitFor(async () => expect((await observer.query(
+        'SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [pid])).rowCount).toBe(1), { timeout: 10_000 });
+      await expect(board.query(lock, [saved[1].id])).resolves.toMatchObject({ rowCount: 1 });
+      await board.query('COMMIT');
+      expect(await ingesting).toMatchObject([{ status: 'fulfilled' }]);
+    } finally {
+      await Promise.all([board.end(), observer.end()]);
+    }
+  }, 30_000);
 
   it('過去の旧資源を隠し、今回届いた資源と旧行の手動データを保持する', async () => {
     await ingest(csvRow('26M'), csvRow('10'));
