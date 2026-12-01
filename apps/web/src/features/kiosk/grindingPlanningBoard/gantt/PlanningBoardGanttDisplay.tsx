@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { pageZoom } from '../pageZoom';
+import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoardItemResource';
 import { PlanningBoardSingleResourcePicker } from '../PlanningBoardSingleResourcePicker';
 import { PlanningBoardTestBarDialog } from '../PlanningBoardTestBarDialog';
 import { planningBoardPair, planningBoardResourceMatches } from '../planningBoardTwoMachine';
@@ -110,7 +111,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const [enteredRevealIds, setEnteredRevealIds] = useState<string[]>([]);
   const entry = usePlanningBoardEnteredGantt(props, paneBars, container, setEnteredRevealIds);
   const shelfMembers = useMemo(() => enteredOnly ? resourceMinutesItems.filter(item => !item.isCompleted &&
-    resources.includes(item.effectiveResourceCd ?? item.originalResourceCd ?? '')) : resourceMinutesItems, [enteredOnly, resourceMinutesItems, resources]);
+    isPlanningBoardItemOn(item, resources)) : resourceMinutesItems, [enteredOnly, resourceMinutesItems, resources]);
   const chainBars = useMemo(() => props.layout.mode === 'forward' && partKey && !props.pinMode && !selectedTestResource
     ? paneBars.flat().filter(isNormalGanttBar).filter(bar => bar.partKey === partKey)
       .sort((a, b) => compareProcessOrder(a.item.processOrder, b.item.processOrder) || (a.item.piecePosition ?? Infinity) - (b.item.piecePosition ?? Infinity) || a.item.itemId.localeCompare(b.item.itemId)) : [],
@@ -312,7 +313,7 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
     if (!props.testBarCreationEnabled || props.layout.mode !== 'forward' || !shown.length || !props.testBarControls || props.testBarControls.disabled) return;
     const selected = props.testBarControls.selectedBar ?? testAnchor.current ?? props.layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars))
       .find((bar) => props.selectedItemIds.has(bar.item.itemId))?.item;
-    const resource = selected?.kind === 'test' ? selected.resourceCd : selected?.effectiveResourceCd ?? selected?.originalResourceCd;
+    const resource = selected?.kind === 'test' ? selected.resourceCd : selected && planningBoardItemResource(selected);
     setTestDialog({ resources: shown, after: selected?.isCompleted ? undefined : selected, initial: resource && shown.includes(resource) ? resource : shown[0]! });
   };
   const viewRef = useRef<PlanningBoardGanttHandle>(null);
@@ -327,6 +328,6 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
     ? <TwoMachineGantt {...shared} key={shared.enteredOrder?.only ? 'entered' : 'all'} onSingleResourceChange={changeSelection} ref={viewRef} onSelectedBarResource={(resource) => { lastSelected.current = resource; }} />
     : <PlanningBoardGanttView {...shared} ref={viewRef} />}
     {testDialog && props.testBarControls && <PlanningBoardTestBarDialog sequence={props.testBarControls.nextSequence} resources={testDialog.resources} initialResource={testDialog.initial}
-      onClose={() => setTestDialog(null)} onInsert={(resource, minutes, partName) => props.testBarControls!.create(resource, minutes, testDialog.after && (testDialog.after.kind === 'test' ? testDialog.after.resourceCd : testDialog.after.effectiveResourceCd ?? testDialog.after.originalResourceCd) === resource ? testDialog.after : undefined, partName)} />}
+      onClose={() => setTestDialog(null)} onInsert={(resource, minutes, partName) => props.testBarControls!.create(resource, minutes, testDialog.after && (testDialog.after.kind === 'test' ? testDialog.after.resourceCd : planningBoardItemResource(testDialog.after)) === resource ? testDialog.after : undefined, partName)} />}
   </>;
 });
