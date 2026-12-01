@@ -3,8 +3,10 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import { useKioskSameModelResourceGroups, useReplaceKioskSameModelResourceGroups, useUpdateKioskGrindingPlanningBoardResourcePartMinutes } from '../../../../api/hooks/production-schedule';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
+import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoardItemResource';
 import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
 
+import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
 import { PLANNING_BOARD_SHEET_MAX_HEIGHT, PLANNING_BOARD_SHEET_RATIO } from './planningBoardSheetGeometry';
 
 import type { KioskSameModelResourceGroupsRequest, ProductionScheduleSameModelMinutesConflictDetails, GrindingPlanningBoardItem, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourcePartMinutesRequest } from '@raspi-system/shared-types';
@@ -20,6 +22,7 @@ type SaveQueue = {
   uncertain?: GrindingPlanningBoardResourcePartMinutesRequest;
   saving: boolean;
   failed: boolean;
+  shown?: boolean;
   queued: (() => void) | null;
   listeners: Set<(next: Value, failed: boolean, discard: boolean) => void>;
 };
@@ -115,6 +118,13 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<Value | null>(null);
   const queue = useMemo(() => queueFor(key), [key]);
+  const syncFailure = useRef<() => void>(() => undefined);
+  syncFailure.current = () => {
+    const unsaved = drafts.get(key);
+    // A shared row saves under its group's first machine; name the machine the part is on.
+    setPlanningBoardMinutesFailure(key, { siteKey: siteKey ?? '', resourceCd: (items[0] && planningBoardItemResource(items[0])) ?? resourceCd, fhincd },
+      queue.failed && !queue.saving && !queue.listeners.size && (!queue.shown || Boolean(unsaved && (unsaved.resetRow || complete(unsaved)))));
+  };
   const wasFrozen = useRef(frozen);
   useEffect(() => {
     if (wasFrozen.current && !frozen) {
@@ -133,6 +143,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
     if (drafts.get(key) !== next || next.awaitingRead?.pending || next.saveBlocked || (!next.resetRow && !complete(next))) return;
     if (queue.saving) { queue.queued = () => save.current(next); return; }
     queue.saving = true;
+    syncFailure.current();
     const payload: GrindingPlanningBoardResourcePartMinutesRequest = {
       resourceCd, fhincd, perUnitMinutes: unitOf(next), setupMinutes: setupOf(next), expectedOpIds: next.baseOpIds, expectedMinutes: next.baseMinutes,
       ...(next.ops.length || next.clearOps || unitOf(next) === null ? { ops: next.ops.map((op) => ({ opNo: op.opNo, setupMinutes: op.setupMinutes, minutes: op.minutes! })) } : {})
@@ -226,6 +237,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
       if (!discard && (status === undefined || status >= 500)) queue.uncertain = attempted;
       else if (queue.uncertain === attempted) delete queue.uncertain;
       queue.failed = true;
+      queue.shown = false;
       queue.listeners.forEach((notify) => notify(next, true, discard));
     }).finally(() => {
       queue.saving = false;
@@ -233,6 +245,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
       queue.queued = null;
       if (generation === gate.generation() && gate.canWrite()) nextQueued?.();
       releaseQueue(key, queue);
+      syncFailure.current();
     });
   };
   useEffect(() => {
@@ -247,6 +260,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
       }
     };
     queue.listeners.add(notify);
+    syncFailure.current();
     const restored = drafts.get(key);
     if (restored && !restored.saveBlocked && (complete(restored) || restored.resetRow) && !queue.saving) save.current(restored);
     return () => {
@@ -261,7 +275,9 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
         drafts.set(key, restored);
         if (complete(restored) || restored.resetRow) save.current(restored);
       } else if (pending.current) save.current(pending.current);
+      queue.shown = true;
       releaseQueue(key, queue);
+      syncFailure.current();
     };
   }, [key, fhincd, queue]);
   useEffect(() => {
@@ -307,7 +323,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
     timer.current = setTimeout(() => { pending.current = null; save.current(next); }, 400);
   };
   const quantity = items.reduce((sum, item) => sum + (item.quantity ?? item.plannedQuantity ?? 0), 0);
-  const count = new Set(items.map((item) => shared ? JSON.stringify([item.effectiveResourceCd ?? item.originalResourceCd, item.parentItemId ?? item.itemId]) : item.parentItemId ?? item.itemId)).size;
+  const count = new Set(items.map((item) => shared ? JSON.stringify([planningBoardItemResource(item), item.parentItemId ?? item.itemId]) : item.parentItemId ?? item.itemId)).size;
   const original = items.some((item) => item.originalRequiredMinutes !== null) ? items.reduce((sum, item) => sum + (item.originalRequiredMinutes ?? 0), 0) : null;
   const base = original !== null && quantity > 0 ? Math.min(100000, Math.max(0.5, half((original - setupOf(value) * count) / quantity))) : null;
   const unit = unitOf(value) ?? base;
@@ -469,7 +485,7 @@ export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap
           <div className="flex flex-wrap gap-2"><button type="button" className={`${button} border-amber-400 bg-amber-400 font-bold text-slate-900`} disabled={blocked || conflict.details.fhincds.some((fhincd) => !conflict.choices[fhincd])} onClick={() => void saveGroups(representative, { ...conflict.body, resolutions: conflict.choices })}>組にする</button>
             <button type="button" className={button} disabled={blocked} onClick={() => setPending(null)}>やめる</button></div>
         </div>}
-        <ResourceMinutesTable {...props} disabled={props.disabled || isSaving || mutation.isPending || !!pending} shared={!!group} resourceCd={representative} resourceCds={members} items={visible.length === 1 ? props.items : props.items.filter(item => members.includes(item.effectiveResourceCd ?? item.originalResourceCd ?? ''))} />
+        <ResourceMinutesTable {...props} disabled={props.disabled || isSaving || mutation.isPending || !!pending} shared={!!group} resourceCd={representative} resourceCds={members} items={visible.length === 1 ? props.items : props.items.filter(item => isPlanningBoardItemOn(item, members))} />
       </div>;
     })}</div>
   </div>;

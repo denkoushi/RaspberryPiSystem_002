@@ -8,6 +8,7 @@ import { normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { useOfflineUptime } from '../offline/planningBoardOfflineQueries';
 import { pageZoom } from '../pageZoom';
+import { hasPlanningBoardMinutesRow } from '../planningBoardItemResource';
 import { PlanningBoardPiecesContext } from '../PlanningBoardPiecePopover';
 import { usePlanningBoardPlacementByPart, usePlanningBoardProcessChips } from '../planningBoardProcessChips';
 import { PlanningBoardTestBarStrip } from '../PlanningBoardTestBarStrip';
@@ -23,6 +24,7 @@ import { PlanningBoardForwardLaneFrame, PlanningBoardForwardRowBinding } from '.
 import { type ForwardMove, type ForwardReorder } from './PlanningBoardForwardGanttRow';
 import { PlanningBoardForwardLaterQueue } from './PlanningBoardForwardLaterQueue';
 import { PlanningBoardForwardQueuePopover, type ForwardQueueHandle } from './PlanningBoardForwardQueuePopover';
+import { PlanningBoardGanttAlerts } from './PlanningBoardGanttAlerts';
 import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeometry';
 import { isNormalGanttBar , dayLabel, dayToDate, jstDay, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, GANTT_SINGLE_RESOURCE_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
@@ -194,8 +196,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const singleMode = Boolean(singleGroup);
   const singleItems = useMemo(() => {
     const items = resourceMinutesItems ?? resourceGroup?.rows.flatMap((row) => row.bars.filter(isNormalGanttBar).map((bar) => bar.item)) ?? [];
-    return [...new Map(items.filter((item) => !item.standardHoursMissing && (minutesResourceCds ? minutesResourceCds.includes(item.effectiveResourceCd ?? item.originalResourceCd ?? '') : (item.effectiveResourceCd ?? item.originalResourceCd) === singleResourceCd))
-      .map((item) => [item.itemId, item])).values()];
+    return [...new Map(items.filter((item) => hasPlanningBoardMinutesRow(item, minutesResourceCds ?? (singleResourceCd ? [singleResourceCd] : []))).map((item) => [item.itemId, item])).values()];
   }, [resourceMinutesItems, resourceGroup, singleResourceCd, minutesResourceCds]);
   const singleHours = dailyHoursByResource[singleResourceCd ?? ''] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS;
   const singlePauses = !runsThroughBreaks?.has(singleResourceCd ?? '');
@@ -523,8 +524,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     <PlanningBoardUnitOpContext.Provider value={unitOpContext}>
     <PlanningBoardPiecesContext.Provider value={pieceActions}>
     <section data-seiban-focus={focusedSeiban != null ? '' : undefined} aria-label="製番ボード ガント" data-testid="planning-board-gantt" className={clsx('relative overflow-hidden rounded-lg border border-slate-800 bg-slate-900 [&[data-seiban-focus]_[data-seiban-unfocused]]:opacity-20 [&[data-seiban-focus]_[data-seiban-unfocused=bar]]:saturate-[.3]', fitPane ? 'flex h-full min-h-0 flex-col' : 'mt-2 group-data-[top-hidden]/board:mt-0')}>
-      {minutesError && <p role="alert" className="absolute right-0 top-10 z-[70] bg-slate-950 px-2 py-1 text-xs text-rose-200">所要時間を保存・取得できませんでした。</p>}
-      {capacityError && <p role="alert" className="absolute right-0 top-0 z-40 px-2 py-1 text-xs text-rose-200">稼働時間を保存できませんでした。</p>}
+      <PlanningBoardGanttAlerts minutesError={minutesError} capacityError={capacityError} siteKey={resourceMinutes?.siteKey} items={resourceMinutesItems} />
       {resourceHead && (resourceHeadContainer === null ? null : resourceHeadContainer ? createPortal(resourceHead, resourceHeadContainer) : <div className="group-data-[top-hidden]/board:hidden">{resourceHead}</div>)}
       {/* An opaque background lets Chromium scroll this pane on the compositor at DPR 1; a transparent one repaints the whole pane per scroll step (0.40 s vs 0.07 s on the 4K Pi 4). */}
       <div ref={viewport} data-gantt-viewport onScroll={() => { queuePopover.current?.closeUnlessPinned(); updateWindow(); }} className={clsx('relative overflow-auto bg-slate-900', fitPane ? 'min-h-0 flex-1 overscroll-contain' : 'min-h-48')}

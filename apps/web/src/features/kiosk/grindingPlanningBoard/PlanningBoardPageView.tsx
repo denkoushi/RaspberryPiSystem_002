@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { PlanningBoardGanttDisplay } from './gantt/PlanningBoardGanttDisplay';
 import { PlanningBoardFocusView } from './PlanningBoardFocusView';
+import { planningBoardItemResource } from './planningBoardItemResource';
 import { PlanningBoardResourceView } from './PlanningBoardResourceView';
 import { PlanningBoardSeibanPane } from './PlanningBoardSeibanPane';
 
@@ -126,7 +127,7 @@ export function PlanningBoardPageView({
           onClearSelection={clearSelection}
           onToggleItem={(item, selected) => { gantt.testBarControls?.select(item, selected); if (item.kind !== 'test') toggleItem(item, selected); }}
           onCompleteToggle={(item, intent) => { if (item.kind === 'test') gantt.testBarControls?.complete(item, intent); else void toggleCompletion(item, intent); }} completionPendingItemIds={completionPendingItemIds} onDueDrop={moveDueByDrag}
-          resourceMove={{ onResourceReorder: (item, target, placement) => { if (item.kind === 'test' || target.kind === 'test' || gantt.testBarControls?.bars.some((bar) => !bar.isCompleted && bar.resourceCd === (item.effectiveResourceCd ?? item.originalResourceCd))) gantt.testBarControls?.reorder?.(item, target, placement); else reorderResourceByDrag(item, target, placement); },
+          resourceMove={{ onResourceReorder: (item, target, placement) => { if (item.kind === 'test' || target.kind === 'test' || gantt.testBarControls?.bars.some((bar) => !bar.isCompleted && bar.resourceCd === planningBoardItemResource(item))) gantt.testBarControls?.reorder?.(item, target, placement); else reorderResourceByDrag(item, target, placement); },
             onResourceMove: moveResourceInGantt, canMoveResource: (item, resource) => data.resources.includes(resource) && canMoveResource(item, resource) }}
           resourceOrderPending={writeQueue.pending}
           pieceDisabled={allocation === 'original' || writeBlocked || Boolean(specialDueMode)}
