@@ -2913,6 +2913,32 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     expect(await records.findUnique({ where: { csvDashboardId_siteKey_itemKey: { ...scope, itemKey: parentItemId } } })).toBeNull();
   });
 
+  it.each(['unchanged resource', 'original resource', 'clear special due'])('saving a piece against its inherited placement: %s', async (operation) => {
+    const { parentItemId } = await split();
+    const master = { resourceCd: '1', resourceName: `${site}-same-model`, resourceClassCd: '', resourceGroupCd: '' };
+    await prisma.productionScheduleResourceMaster.createMany({ data: [master, { ...master, resourceCd: '021' }] });
+    const special = operation === 'clear special due';
+    // A piece without its own row shows the parent's placement.
+    await prisma.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: { siteKey: site } });
+    await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: { csvDashboardId: dashboardId, siteKey: site,
+      itemKey: parentItemId, overrideResourceCd: special ? null : '021',
+      ...(special ? { specialDueKind: 'overnight', specialDueExpiresAt: new Date('2099-01-01T00:00:00Z') } : {}) } });
+    const before = await board();
+    const item = before.items.find((candidate) => candidate.parentItemId === parentItemId && candidate.piecePosition === 1)!;
+    expect(item).toMatchObject({ version: 0, effectiveResourceCd: special ? '1' : '021' });
+    await updateGrindingPlanningBoardOverrides({ siteKey: site, sourceRevision: before.sourceRevision, items: [{
+      itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version,
+      ...(special ? { specialDue: null } : { resourceCd: operation === 'original resource' ? '1' : '021' })
+    }] });
+    const saved = (await board()).items.find((candidate) => candidate.itemId === item.itemId)!;
+    if (operation === 'unchanged resource') {
+      expect((await readOverrides(prisma, site, [item.itemId])).size).toBe(0);
+      expect(saved).toMatchObject({ version: 0, effectiveResourceCd: '021' });
+    } else {
+      expect(saved).toMatchObject({ version: 1, effectiveResourceCd: '1', specialDue: null });
+    }
+  });
+
   it('resplits and partially merges only unfinished pieces', async () => {
     let r = await split(); r = await complete(r.pieces[0]);
     await expect(splitSessakuPieces({ siteKey: site, parentItemId: r.parentItemId, targetPieceId: r.pieces[0].pieceId, itemRevision: r.pieces[0].itemRevision, expectedPieceSetVersion: r.pieceSetVersion, quantities: [1, 1] })).rejects.toMatchObject({ code: 'COMPLETED_PIECE' });
