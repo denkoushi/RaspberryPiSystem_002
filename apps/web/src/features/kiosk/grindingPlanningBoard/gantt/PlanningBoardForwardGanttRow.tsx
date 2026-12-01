@@ -266,7 +266,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
       {label ?? <><strong className="truncate">{row.label}</strong><span className="truncate text-slate-400">{row.detail}</span></>}
     </div>}
     <div ref={track} data-gantt-track className="relative shrink-0 overflow-hidden" style={{ width }}>
-      <PlanningBoardGanttSendOutStars bars={row.bars} window={window} start={start} dayWidth={dayWidth} foldedWindow={foldedWindow?.working ? foldedWindow : undefined} />
+      <PlanningBoardGanttSendOutStars bars={row.bars} window={window} start={start} dayWidth={dayWidth} foldedWindow={foldedWindow} />
       {(!foldedWindow || !foldedWindow.working) && calendarBands}
       {foldedWindow && sendOutButton && <div className="absolute right-0.5 top-0.5 z-[4]">{sendOutButton}</div>}
       {ticks?.weekends.map((band, index) => <span key={`weekend:${index}`} className="pointer-events-none absolute inset-y-0 bg-slate-800/60" style={band} />)}

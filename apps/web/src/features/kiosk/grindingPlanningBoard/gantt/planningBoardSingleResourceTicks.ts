@@ -1,9 +1,8 @@
-import { dayLabel, workingPeriods } from './planningBoardGanttLayout';
+import { WEEKDAYS, dayLabel, isWeekend, weekdayOf, workingPeriods } from './planningBoardGanttLayout';
 
 import type { SingleResourceWindow } from './planningBoardSingleResourceWindows';
 
 const EPSILON = 1e-9;
-const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 /** Drawn width of the date label and of a time label (a label of more than four characters is wider). */
 const DATE_SPAN = 64;
 const LEFT_DATE_X = 5;
@@ -16,9 +15,7 @@ export type SingleWeekend = { left: number; width: number };
 export type SingleRowTicks = { ticks: SingleTick[]; dates: SingleDate[]; weekends: SingleWeekend[] };
 
 const dayOf = (time: number) => Math.floor(time + EPSILON);
-const weekdayOf = (day: number) => new Date(day * 86_400_000).getUTCDay();
 const dateText = (day: number) => `${dayLabel(day)}(${WEEKDAYS[weekdayOf(day)]})`;
-const isWeekend = (day: number) => [0, 6].includes(weekdayOf(day));
 const timeText = (time: number) => {
   const minute = Math.round((time - dayOf(time)) * 1440);
   return `${minute % 60 ? `${Math.floor(minute / 60)}:${String(minute % 60).padStart(2, '0')}` : minute / 60}時`;
@@ -39,7 +36,8 @@ function calendarRow(window: SingleResourceWindow, first: boolean, dayWidth: num
     const label = (scale <= 7 || (day - firstDay) % 7 === 0) && x < width - 70 - reserve ? dateText(day) : undefined;
     ticks.push({ x, kind: 'calendar', label });
   }
-  const dates = first && !(ticks[0] && ticks[0].x < 74) ? [{ x: 6, label: dateText(firstDay) }] : [];
+  // Beyond seven days only every seventh day line is labelled, so each row names its first day.
+  const dates = (first || scale > 7) && !ticks.some((tick) => tick.label && tick.x < 74) ? [{ x: 6, label: dateText(firstDay) }] : [];
   return { ticks, dates, weekends };
 }
 

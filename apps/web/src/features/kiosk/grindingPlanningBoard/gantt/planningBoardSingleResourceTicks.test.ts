@@ -42,4 +42,15 @@ describe('single resource ticks', () => {
     expect(rows[0]!.ticks.every((tick) => tick.kind === 'calendar')).toBe(true);
     expect(rows[1]!.dates).toEqual([]);
   });
+  it.each([14, 28, 56])('scale %i: every row names its first day at the left edge', (scale) => {
+    for (const at of [9 / 24, 16 / 24]) {
+      const origin = day + at;
+      const windows = buildSingleResourceWindows(origin, origin + scale * 2, scale, 8);
+      const rows = buildSingleResourceTicks(windows, 8, true, 1900 / scale, 1900, 0, scale);
+      for (const row of rows) {
+        expect(row.dates).toHaveLength(1);
+        expect(row.ticks.filter((tick) => tick.label).every((tick) => tick.x >= 74)).toBe(true);
+      }
+    }
+  });
 });

@@ -26,7 +26,7 @@ import { PlanningBoardForwardLaterQueue } from './PlanningBoardForwardLaterQueue
 import { PlanningBoardForwardQueuePopover, type ForwardQueueHandle } from './PlanningBoardForwardQueuePopover';
 import { PlanningBoardGanttAlerts } from './PlanningBoardGanttAlerts';
 import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeometry';
-import { isNormalGanttBar , dayLabel, dayToDate, jstDay, nextWorkingStart, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
+import { isNormalGanttBar , WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
 import { sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
@@ -58,7 +58,6 @@ export type { PlanningBoardGanttHandle } from './planningBoardGanttViewTypes';
 const EMPTY_SEIBAN_ORDER: readonly string[] = [];
 const EMPTY_CHAIN: NormalGanttBar[] = [];
 const EMPTY_SELECTION: ReadonlySet<string> = new Set<string>();
-const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 const GANTT_BOTTOM_GAP = 10;
 // With a 2- or 4-day span a day is wide enough to show where the hours fall.
 const HOUR_TICKS = [8, 17, 20];
@@ -397,8 +396,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   };
   const days = useMemo(() => Array.from({ length: layout.end - layout.start }, (_, i) => {
     const day = layout.start + i;
-    const weekday = new Date(day * 86_400_000).getUTCDay();
-    return { day, weekday, weekend: weekday === 0 || weekday === 6 };
+    return { day, weekday: weekdayOf(day), weekend: isWeekend(day) };
   }), [layout.end, layout.start]);
   const visibleDays = useMemo(() => days.filter(({ day }) => !ganttWindow ||
     (day - layout.start) * dayWidth <= ganttWindow.right && (day + 1 - layout.start) * dayWidth >= ganttWindow.left),
