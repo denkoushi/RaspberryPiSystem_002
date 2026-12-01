@@ -53,5 +53,6 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, onCompleteTog
   }), [lanes, onCompleteToggle, pieceDisabled, testBarDisabled, completionPendingItemIds]);
   return { selectedIds, clear, toggle, place, drag,
     heads,
-    again: () => mode?.commit({ kind: 'again', ids: [...selectedIds] }, reveal) };
+    again: () => mode?.commit({ kind: 'again', ids: [...selectedIds] }, reveal),
+    selected };
 }

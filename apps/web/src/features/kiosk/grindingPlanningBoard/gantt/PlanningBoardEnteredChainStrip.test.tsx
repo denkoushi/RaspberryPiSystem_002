@@ -1,0 +1,118 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { productionFixture } from '../__perf__/fixture';
+
+import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
+import { usePlanningBoardGantt } from './usePlanningBoardGantt';
+
+import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+
+vi.mock('../../../../api/hooks/production-schedule/grinding-planning-board-test-bar-parts', () => ({ usePlanningBoardTestBarPartCandidates: () => ({ data: { parts: [] } }) }));
+vi.mock('../../../../api/hooks/machine-signal', () => ({ useMachineSignalResourceUptime: () => ({ data: undefined }) }));
+
+const fixture = productionFixture(1, 3);
+const initial: GrindingPlanningBoardItem[] = [0, 1, 2].map(index => ({ ...fixture.items[0]!, itemId: `item-${index}`, kind: 'piece' as const,
+  fseiban: 'BA1S1000', fhincd: index === 2 ? 'OTHER' : 'PART', processOrder: String((index + 1) * 100),
+  originalResourceCd: '021', effectiveResourceCd: '021', resourceOrder: index + 1, alternateRank: index + 1,
+  requiredMinutes: 60, specialDue: null, orderPinned: false, entered: true, isCompleted: false }));
+const testBar = { ...initial[0]!, itemId: 'test-1', kind: 'test' as const, resourceCd: '021' };
+let update: (change: (items: GrindingPlanningBoardItem[]) => GrindingPlanningBoardItem[]) => void;
+
+let setPin: (on: boolean) => void;
+let setTest: (on: boolean) => void;
+
+function Board() {
+  const [items, setItems] = useState(initial);
+  const [pin, setPinState] = useState(false);
+  const [test, setTestState] = useState(false);
+  update = setItems;
+  setPin = setPinState;
+  setTest = setTestState;
+  const gantt = usePlanningBoardGantt({ ...fixture.options, items, resources: ['021', '022'], category: 'cutting',
+    enabled: true, preferenceScope: 'entered-chain', enteredOrderSupported: true });
+  return <PlanningBoardGanttDisplay category="cutting" layout={gantt.layout} resourceLanes={['021', '022']}
+    singleResourceCd={gantt.singleResourceCd} scale={14} resourceView resourceNameMap={{}} disabled={false} dragDisabled={false}
+    capacity={{ dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() }}
+    selectedItemIds={new Set()} onToggleItem={vi.fn()} onDueDrop={vi.fn()} focusedSeiban={null} onFocusedSeibanChange={vi.fn()}
+    enteredOrder={gantt.enteredView && { ...gantt.enteredView, commit: vi.fn() }} minutes={{ resourceMinutesItems: items }} pinMode={pin}
+    testBarControls={{ bars: [], selectedBar: test ? testBar : null, selectedId: test ? testBar.itemId : null, select: vi.fn(), disabled: false, nextSequence: 1 } as never} />;
+}
+const bar = (id: number) => screen.getAllByTestId(`planning-gantt-bar-item-${id}`)[0]!;
+const strip = () => screen.queryByTestId('planning-gantt-chain-strip');
+
+beforeEach(() => {
+  localStorage.setItem('kiosk.planning-board.single-resource:entered-chain', JSON.stringify({ schemaVersion: 1, resourceCd: '021+022' }));
+  localStorage.setItem('kiosk-planning-board-entered-view', JSON.stringify({ schemaVersion: 1, only: true }));
+  render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
+});
+afterEach(() => localStorage.clear());
+
+it('shows the strip only while exactly one bar is selected', () => {
+  expect(strip()).not.toBeInTheDocument();
+  fireEvent.click(bar(0));
+  expect(strip()).toHaveTextContent('100');
+  expect(strip()).toHaveTextContent('200');
+  expect(strip()).not.toHaveTextContent('300');
+  fireEvent.click(bar(2));
+  expect(strip()).not.toBeInTheDocument();
+  fireEvent.click(bar(0));
+  expect(strip()).toHaveTextContent('300');
+  fireEvent.click(screen.getByRole('button', { name: '選択を外す' }));
+  expect(strip()).not.toBeInTheDocument();
+});
+
+it('closes only the strip and keeps it closed when the layout updates', () => {
+  fireEvent.click(bar(0));
+  fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }));
+  act(() => update(items => items.map(item => ({ ...item, requiredMinutes: 90 }))));
+  expect(strip()).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '選択を外す' })).toBeInTheDocument();
+  fireEvent.click(bar(0));
+  expect(screen.queryByRole('button', { name: '選択を外す' })).not.toBeInTheDocument();
+  fireEvent.click(bar(0));
+  expect(strip()).toBeInTheDocument();
+});
+
+it.each<[string, (items: GrindingPlanningBoardItem[]) => GrindingPlanningBoardItem[], boolean]>([
+  ['completed', items => items.map(item => item.itemId === 'item-0' ? { ...item, isCompleted: true } : item), true],
+  ['split into new bars', items => items.map(item => item.itemId === 'item-0' ? { ...item, itemId: 'item-9' } : item), true],
+  ['returned to the shelf', items => items.map(item => item.itemId === 'item-0' ? { ...item, entered: false, alternateRank: null } : item), false]
+])('handles the selected bar being %s', async (_, change, shown) => {
+  fireEvent.click(bar(0));
+  act(() => update(change));
+  await screen.findAllByTestId('planning-gantt-bar-item-1');
+  expect(Boolean(strip())).toBe(shown);
+});
+
+it('follows the selected bar to the other machine', async () => {
+  fireEvent.click(bar(2));
+  act(() => update(items => items.map(item => item.itemId === 'item-2' ? { ...item, effectiveResourceCd: '022' } : item)));
+  await screen.findAllByTestId('planning-gantt-bar-item-2');
+  expect(strip()).toHaveTextContent('300');
+});
+
+it('keeps a closed strip closed when the selected bar moves to the other machine', async () => {
+  fireEvent.click(bar(2));
+  fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }));
+  act(() => update(items => items.map(item => item.itemId === 'item-2' ? { ...item, effectiveResourceCd: '022' } : item)));
+  await screen.findAllByTestId('planning-gantt-bar-item-2');
+  expect(strip()).not.toBeInTheDocument();
+});
+
+it.each([['pin mode', () => setPin], ['a test bar selection', () => setTest]] as const)('reopens for the selected bar after %s ends', (_, setter) => {
+  fireEvent.click(bar(0));
+  act(() => setter()(true));
+  act(() => setter()(false));
+  expect(strip()).toHaveTextContent('100');
+});
+
+it.each([['pin mode', () => setPin], ['a test bar selection', () => setTest]] as const)('keeps a closed strip closed after %s ends', (_, setter) => {
+  fireEvent.click(bar(0));
+  fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }));
+  act(() => setter()(true));
+  act(() => setter()(false));
+  expect(strip()).not.toBeInTheDocument();
+});

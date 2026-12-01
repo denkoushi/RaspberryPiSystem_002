@@ -134,7 +134,7 @@ it('filters the 2-machine cutting chart only after switching and keeps the selec
   fireEvent.click(bar);
   fireEvent.click(screen.getByRole('button', { name: 'もう1回' }));
   expect(commit).toHaveBeenCalledWith({ kind: 'again', ids: ['item-0000'] }, expect.any(Function));
-  fireEvent.click(screen.getByRole('button', { name: '完了にする' }));
+  fireEvent.click(screen.getAllByRole('button', { name: '完了にする' })[0]!);
   expect(complete).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'item-0000' }), 'complete');
   rendered.unmount();
   render(<Board />);
