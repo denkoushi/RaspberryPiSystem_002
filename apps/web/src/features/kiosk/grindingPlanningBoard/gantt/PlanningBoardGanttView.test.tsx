@@ -1149,6 +1149,9 @@ describe('forward PlanningBoardGanttView', () => {
       expect(within(rows[0]!).getAllByTestId('planning-single-date')[0]).toHaveTextContent(/^\d+\/\d+\(.\)$/);
       expect(rows[0]!.querySelector('[data-gantt-decoration="offHourBands"]')).toBeNull();
       expect(within(rows[1]!).getAllByText(/^\d+(:\d+)?時$/).length).toBeGreaterThan(0);
+      const hours = [...rows].flatMap((row) => [...row.querySelectorAll('span.border-l')]).filter((node) => !node.hasAttribute('data-testid'));
+      expect(hours.length).toBeGreaterThan(0);
+      for (const hour of hours) expect(hour).toHaveClass('border-transparent');
     }
     const head = screen.getByTestId('planning-single-resource-head');
     expect(head).toHaveClass('h-10');
