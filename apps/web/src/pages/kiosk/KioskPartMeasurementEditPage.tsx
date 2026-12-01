@@ -90,9 +90,6 @@ export function KioskPartMeasurementEditPage() {
       setSheet(s);
       setSession(sess);
       syncCellsFromSheet(s);
-      if (s.status === 'FINALIZED' || s.status === 'CANCELLED' || s.status === 'INVALIDATED') {
-        /* 閲覧モード */
-      }
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } };
       setMessage(err.response?.data?.message ?? '読み込みに失敗しました。');
