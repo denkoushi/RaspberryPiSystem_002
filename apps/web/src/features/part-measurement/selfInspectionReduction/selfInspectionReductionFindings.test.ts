@@ -143,6 +143,17 @@ describe('buildReductionFindings', () => {
     expect(twoSigns.focus.text).toBe('刃具・補正を確認。検査はまだ減らさない');
   });
 
+  it('小さいほどよい公差では、0 に近いほうを Cpk の低下とみなさない', () => {
+    const better = {
+      ...item([...Array.from({ length: 10 }, (_, i) => 0.05 + (i % 2) * 0.002), ...Array.from({ length: 10 }, (_, i) => 0.03 + (i % 2) * 0.004)]),
+      nominal: 0.1,
+      lower: 0,
+      upper: 0.1
+    };
+    const result = findings([part('A', { worstCpk: 1.7, drift: true }, { items: [better], worstItemKey: better.key })]);
+    expect(result.overall.text).not.toContain('低下');
+  });
+
   it('does not flag a part with fewer than 20 values', () => {
     const result = findings([part('A-FEW', { sampleCount: 19, drift: true, measurementGapRatio: 0.2 })]);
     expect(result.overall.kind).not.toBe('suspicious');

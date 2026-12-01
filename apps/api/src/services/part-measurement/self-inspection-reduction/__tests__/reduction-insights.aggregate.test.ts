@@ -1,3 +1,4 @@
+import { computeCpk, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY, judgeSelfInspectionReduction } from '@raspi-system/shared-types';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -7,25 +8,15 @@ import {
   type ReductionSessionRow
 } from '../reduction-insights.aggregate.js';
 import {
-  REDUCTION_CPK_CAP,
-  computeCpk,
   countTrailingPasses,
   detectDrift,
   measurementGapRatio,
   stableTemplateItemKey
 } from '../reduction-stats.js';
 
-const limits = { lower: 9.9, upper: 10.1 };
+const limits = { nominal: 10, lower: 9.9, upper: 10.1 };
 
 describe('reduction stats', () => {
-  it('computes Cpk from the nearest limit', () => {
-    const cpk = computeCpk([10.0, 10.02, 9.98, 10.01, 9.99], limits)!;
-    expect(cpk).toBeGreaterThan(1.67);
-    expect(computeCpk([10.08, 10.09, 10.1, 10.07], limits)!).toBeLessThan(1);
-    expect(computeCpk([10], limits)).toBeNull();
-    expect(computeCpk([10, 10, 10], limits)).toBe(REDUCTION_CPK_CAP);
-  });
-
   it('detects drift only with enough values and a clear shift', () => {
     const stable = Array.from({ length: 30 }, (_, i) => 10 + (i % 2 ? 0.005 : -0.005));
     expect(detectDrift(stable, limits)).toBe(false);
@@ -132,6 +123,34 @@ describe('buildReductionPartInsight', () => {
       sessions: [session(0, [10.0]), session(1, [10.0, 10.01], item('item-v2', { lower: 9.95, upper: 10.05 }))]
     });
     expect(insight.items[0]).toMatchObject({ lower: 9.95, upper: 10.05, valueCount: 2 });
+  });
+
+  it('1回の検査に同じ名前で違う番号の箇所があれば、その名前は番号ごとに分ける', () => {
+    const first = item('p1', { displayMarker: '7' });
+    const second = item('p2', { displayMarker: '8' });
+    const both = session(0, [10.0, 10.01], first);
+    both.operatorValues.push(...session(0, [10.05, 10.06], second).operatorValues);
+    const insight = buildReductionPartInsight({ ...base, sessions: [both, session(1, [10.02], first)] });
+    expect(insight.items.map(({ marker, valueCount, point }) => ({ marker, valueCount, point }))).toEqual([
+      { marker: '7', valueCount: 3, point: '外径' },
+      { marker: '8', valueCount: 2, point: '外径' }
+    ]);
+    expect(insight.worstItemKey).toBe(insight.items[1]!.key);
+  });
+
+  it('版で番号が変わっただけの箇所は分けない', () => {
+    const insight = buildReductionPartInsight({
+      ...base,
+      sessions: [session(0, [10.0]), session(1, [10.01], item('item-v2', { displayMarker: '2' }))]
+    });
+    expect(insight.items).toHaveLength(1);
+    expect(insight.items[0]!.valueCount).toBe(2);
+  });
+
+  it('すべて同じ値の箇所だけのときは、合格にせず判定を保留する', () => {
+    const { metrics } = buildReductionPartInsight({ ...base, sessions: [session(0, Array<number>(40).fill(10))] });
+    expect(metrics.worstCpk).toBeNull();
+    expect(judgeSelfInspectionReduction(metrics, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY).checks.cpk).toBe('hold');
   });
 
   it('summarizes the previous period only when its sessions are given', () => {

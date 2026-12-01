@@ -1,4 +1,5 @@
 import {
+  computeCpk,
   lighterSelfInspectionLevel,
   selfInspectionReductionLevelLabel,
   type SelfInspectionReductionPolicy
@@ -72,16 +73,6 @@ function median(values: readonly number[]): number | null {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!;
-}
-
-/** API の reduction-stats.ts と同じ式。前半・後半を比べるために画面側でも計算する。 */
-function cpkOf(values: readonly number[], lower: number, upper: number): number | null {
-  if (values.length < 2) return null;
-  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
-  const sd = Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (values.length - 1));
-  const nearest = Math.min(upper - mean, mean - lower);
-  if (sd === 0) return nearest >= 0 ? 9.99 : 0;
-  return Math.min(nearest / (3 * sd), 9.99);
 }
 
 /** 減らすのを止めている条件。データ不足のせいで保留になっているだけの Cpk は数えない。 */
@@ -293,8 +284,8 @@ function suspiciousCandidates(
     if (item && item.values.length >= FINDING_SUSPICIOUS_MIN_VALUES) {
       const values = item.values.map((point) => point.value);
       const half = Math.floor(values.length / 2);
-      const from = cpkOf(values.slice(0, half), item.lower, item.upper);
-      const to = cpkOf(values.slice(half), item.lower, item.upper);
+      const from = computeCpk(values.slice(0, half), item);
+      const to = computeCpk(values.slice(half), item);
       if (from != null && to != null) cpkPair = { from, to };
     } else if (
       previousPeriod?.worstCpk != null &&

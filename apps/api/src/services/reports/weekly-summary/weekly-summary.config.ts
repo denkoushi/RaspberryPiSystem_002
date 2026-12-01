@@ -31,3 +31,20 @@ export const RIGGING_LOCATION_ORDER: readonly string[] = [
   '森精機',
   '塗装場',
 ];
+
+/** 部品の加工・検査の状況表に出す機種(生産日程の製番→機種名と全角のまま完全一致)。表の並び順。 */
+export const WEEKLY_SUMMARY_MACHINES: readonly string[] = [
+  'ＤＦＬ７１６１ＸＹ（高精度２）－３５０３９９８',
+  'ＤＡＤ３３５１ＸＹＺ－３７２４３４３',
+  'ＤＡＤ３３５０ＸＹＺＧ－３０００６５４',
+];
+
+/** 部品の状況表の対象にする製番の下限(初回取込日、JST)。それより前の製番は図面も検査も今の運用と違う。 */
+export const WEEKLY_SUMMARY_SERIAL_SINCE = '2026-04-22';
+
+/** 下限より前の取込でも出す製番。見本で63製番のままと決めた分。 */
+export const WEEKLY_SUMMARY_EXTRA_SERIALS: readonly string[] = [
+  'BA1S7301', 'BA1S7321', 'BA1S7322', 'BA1S7345', 'BA1S7346',
+  'BA1S8306', 'BA1S8307', 'BA1S8308', 'BA1S8309',
+  'BA1S8320', 'BA1S8321', 'BA1S8322', 'BA1S8323',
+];

@@ -1,6 +1,7 @@
 import type { Prisma, SelfInspectionMode } from '@prisma/client';
 import type { SelfInspectionReductionLevel } from '@raspi-system/shared-types';
 
+import { DAY_MS } from '../../../lib/jst-date.js';
 import { prisma } from '../../../lib/prisma.js';
 import { resolveTemplateFixedCount, serializeSelfInspectionMode } from '../self-inspection-config.js';
 
@@ -53,6 +54,7 @@ const templateLevelSelect = {
   selfInspectionSampleSize: true
 } as const;
 
+/** 完了時刻の古い順。 */
 async function loadSessions(
   since: Date,
   key?: ReductionPartKeyFilter,
@@ -233,10 +235,10 @@ async function loadLatestDecisions(fhincds: string[]): Promise<Map<string, Reduc
   return map;
 }
 
-async function loadNonconformityCounts(fhincds: string[], since: Date): Promise<Map<string, number>> {
+async function loadNonconformityCounts(fhincds: string[], since: Date, until?: Date): Promise<Map<string, number>> {
   const rows = await prisma.scawStfutekigoCurrent.groupBy({
     by: ['partNumber'],
-    where: { partNumber: { in: fhincds }, discoveredOn: { gte: since } },
+    where: { partNumber: { in: fhincds }, discoveredOn: until ? { gte: since, lt: until } : { gte: since } },
     _count: { _all: true }
   });
   return new Map(rows.map((row) => [row.partNumber ?? '', row._count._all]));
@@ -261,46 +263,65 @@ function groupSessionsByKey(sessions: readonly ReductionSessionRow[]): Map<strin
   return map;
 }
 
+/** 品番×工程×資源ごとの完了ロットと指標。since から periodDays 前までを、ひとつ前の期間として比べる。 */
+export async function loadReductionParts(input: {
+  since: Date;
+  /** この時刻より前に完了したものだけを読む。 */
+  until?: Date;
+  periodDays: number;
+  key?: ReductionPartKeyFilter;
+}): Promise<Array<{ sessions: ReductionSessionRow[]; insight: ReductionPartInsightDto }>> {
+  const { since, until, periodDays, key } = input;
+  const sessions = await loadSessions(since, key, until);
+  const fhincds = [...new Set(sessions.map((session) => session.fhincd))];
+
+  // 前の期間は画面の所見（全体の傾向）と週次サマリーだけが使う。承認前の再判定（key 指定）では読まない。
+  const previousSince = new Date(since.getTime() - periodDays * DAY_MS);
+  const [templates, changePoints, decisions, nonconformities, previousSessions] = await Promise.all([
+    loadActiveTemplates(fhincds),
+    loadChangePoints(fhincds),
+    loadLatestDecisions(fhincds),
+    loadNonconformityCounts(fhincds, since, until),
+    key || sessions.length === 0 ? Promise.resolve([]) : loadSessions(previousSince, undefined, since)
+  ]);
+  const previousSessionsByKey = groupSessionsByKey(previousSessions);
+
+  return [...groupSessionsByKey(sessions).entries()]
+    .map(([partKey, partSessions]) => ({
+      sessions: partSessions,
+      insight: buildReductionPartInsight({
+        sessions: partSessions,
+        previousSessions: previousSessionsByKey.get(partKey),
+        activeTemplate: templates.get(partKey) ?? null,
+        changePoints: changePoints.get(partKey) ?? [],
+        latestDecision: decisions.get(partKey) ?? null,
+        nonconformityCount: nonconformities.get(partSessions[0]!.fhincd) ?? 0,
+        periodDays
+      })
+    }))
+    .sort(
+      ({ insight: a }, { insight: b }) =>
+        a.key.fhincd.localeCompare(b.key.fhincd, 'ja') ||
+        a.key.processGroup.localeCompare(b.key.processGroup) ||
+        a.key.resourceCd.localeCompare(b.key.resourceCd, 'ja')
+    );
+}
+
 export async function getSelfInspectionReductionInsights(input: {
   periodDays: number;
   now?: Date;
   key?: ReductionPartKeyFilter;
 }): Promise<SelfInspectionReductionInsightsDto> {
   const now = input.now ?? new Date();
-  const since = new Date(now.getTime() - input.periodDays * 24 * 60 * 60 * 1000);
-  const sessions = await loadSessions(since, input.key);
-  const sessionsByKey = groupSessionsByKey(sessions);
-  const fhincds = [...new Set(sessions.map((session) => session.fhincd))];
-
-  // 前の期間は画面の所見（全体の傾向）だけが使う。承認前の再判定（key 指定）では読まない。
-  const previousSince = new Date(since.getTime() - input.periodDays * 24 * 60 * 60 * 1000);
-  const [templates, changePoints, decisions, nonconformities, secondsPerPiece, previousSessions] = await Promise.all([
-    loadActiveTemplates(fhincds),
-    loadChangePoints(fhincds),
-    loadLatestDecisions(fhincds),
-    loadNonconformityCounts(fhincds, since),
-    input.key ? Promise.resolve(null) : loadSecondsPerPiece(since),
-    input.key || sessions.length === 0 ? Promise.resolve([]) : loadSessions(previousSince, undefined, since)
+  const since = new Date(now.getTime() - input.periodDays * DAY_MS);
+  const [parts, secondsPerPiece] = await Promise.all([
+    loadReductionParts({ since, periodDays: input.periodDays, key: input.key }),
+    input.key ? Promise.resolve(null) : loadSecondsPerPiece(since)
   ]);
-  const previousSessionsByKey = groupSessionsByKey(previousSessions);
-
-  const parts = [...sessionsByKey.entries()].map(([key, partSessions]) =>
-    buildReductionPartInsight({
-      sessions: partSessions,
-      previousSessions: previousSessionsByKey.get(key),
-      activeTemplate: templates.get(key) ?? null,
-      changePoints: changePoints.get(key) ?? [],
-      latestDecision: decisions.get(key) ?? null,
-      nonconformityCount: nonconformities.get(partSessions[0]!.fhincd) ?? 0,
-      periodDays: input.periodDays
-    })
-  );
-  parts.sort(
-    (a, b) =>
-      a.key.fhincd.localeCompare(b.key.fhincd, 'ja') ||
-      a.key.processGroup.localeCompare(b.key.processGroup) ||
-      a.key.resourceCd.localeCompare(b.key.resourceCd, 'ja')
-  );
-
-  return { periodDays: input.periodDays, generatedAt: now.toISOString(), secondsPerPiece, parts };
+  return {
+    periodDays: input.periodDays,
+    generatedAt: now.toISOString(),
+    secondsPerPiece,
+    parts: parts.map((part) => part.insight)
+  };
 }
