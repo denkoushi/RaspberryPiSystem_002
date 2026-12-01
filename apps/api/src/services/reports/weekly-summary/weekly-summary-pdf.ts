@@ -35,7 +35,8 @@ const CHECK_SCRIPT = `(() => {
       const top = foot.getBoundingClientRect().top;
       if ([...s.children].some((c) => c !== foot && c.getBoundingClientRect().height > 0 && c.getBoundingClientRect().bottom > top + 0.5)) problems.push([n, 'footer']);
     }
-    if ([...s.querySelectorAll('.n0,.n1,.toc a>*,.abr>*')].some((e) => e.scrollWidth > e.clientWidth + 1)) problems.push([n, 'width']);
+    if ([...s.querySelectorAll('.n0,.n1,.toc a>*,.abr>*,.il,.fv,.name small,.m2')].some((e) => e.scrollWidth > e.clientWidth + 1)) problems.push([n, 'width']);
+    if (window.weeklyOverlaps(s).length) problems.push([n, 'overlap']);
   });
   return { sections: sections.length, problems };
 })()`;
@@ -57,7 +58,7 @@ export async function renderWeeklySummaryPdf(browser: Browser, pageData: WeeklyS
       if (errors.length) throw new Error(`週次サマリー: ページのスクリプトでエラー(${errors[0]})`);
       const { sections, problems } = (await page.evaluate(CHECK_SCRIPT)) as { sections: number; problems: [number, string][] };
       if (problems.length) {
-        const label = { height: '高さがあふれた', footer: 'フッターと重なった', width: '文字が横にはみ出した' } as Record<string, string>;
+        const label = { height: '高さがあふれた', footer: 'フッターと重なった', width: '文字が横にはみ出した', overlap: '文字が重なった' } as Record<string, string>;
         throw new Error(`週次サマリー: ${problems.slice(0, 5).map(([n, kind]) => `${n}ページ目で${label[kind] ?? kind}`).join('、')}`);
       }
       const pdf = Buffer.from(

@@ -148,4 +148,17 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
     expect(count(text, 'Cpk を計算できない')).toBe(2);
     expect(text).not.toContain('null');
   }, 120_000);
+
+  it('(f) 上限が10の倍数でも「以下」の数字が変わらず、長い測定箇所名や長い所見があっても重ならない', async () => {
+    const data = makePageData({ ...NORMAL, itemsPerPart: 20 });
+    for (const part of data.self.parts) for (const it of part.items) Object.assign(it, { label: `とても長い測定箇所の名前${it.label}`, drift: true, cpk: 0.4, off: 0.9, dp: 0 });
+    Object.assign(data.self.parts[0]!.items[0]!, { oneSided: true, lo: 0, hi: 100 });
+    const browser = await browserPool.getSharedChromium();
+    await renderWeeklySummaryPdf(browser, data);
+    const page = await browser.newPage();
+    await page.setContent(buildWeeklySummaryHtml(data));
+    const text = (await page.evaluate('document.body.innerText')) as string;
+    await page.close();
+    expect(text).toContain('100 以下');
+  }, 120_000);
 });

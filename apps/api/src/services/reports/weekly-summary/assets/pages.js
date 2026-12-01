@@ -38,7 +38,7 @@ const freq=p=>p.verdict==='reduce'?['減らすべき','var(--ok)']:p.verdict==='
 function num(v,dp){return v==null?'—':(+v).toFixed(dp)}
 function tolTxt(it){
   const dp=it.dp??3;
-  if(it.oneSided)return `${num(it.hi,dp).replace(/0+$/,'').replace(/\.$/,'')} 以下`;
+  if(it.oneSided)return `${it.hi==null?'—':String(+(+it.hi).toFixed(dp))} 以下`;
   const f=v=>String(+(+v).toFixed(dp));
   return `${f(it.lo)} 〜 ${f(it.hi)}`;
 }
@@ -62,6 +62,7 @@ function scale(it,H,padT,padB){
   const outN=v.filter(x=>x<lim0||x>lim1).length;
   if(outN>Math.max(3,v.length*.2)){lim0=-Infinity;lim1=Infinity}
   for(const x of v){if(x<y0&&x>=lim0)y0=x-w*.06;if(x>y1&&x<=lim1)y1=x+w*.06}
+  if(!(y1>y0)){y0-=1;y1+=1}
   const Y=x=>padT+(1-(Math.max(y0,Math.min(x,y1))-y0)/(y1-y0))*(H-padT-padB);
   return {y0,y1,Y,off:x=>x<y0?-1:x>y1?1:0};
 }
@@ -125,8 +126,10 @@ function conclusion(p,gapItem){
   if(p.checks.gap==='ng'&&gapItem)rest.push(`${nm(gapItem.label)}の作業者と検査員の差 ${pct(gapItem.gap)}`);
   if(p.checks.sample==='hold')rest.push(`測定数が1⁠か⁠所 ${p.sampleCount}個(${p.minSample}個必要)`);
   if(p.checks.streak==='hold')rest.push(`続けて合格が ${p.streak}ロット(${p.needStreak}ロット必要)`);
-  if(inc)return `増やすべき理由は ${main.join('、')}。${rest.length?`ほかに ${rest.join('、')}。`:''}`;
+  if(!main.length&&!rest.length)return full(p)?'すでに全数なので増やせない。':'';
+  if(inc&&main.length)return `増やすべき理由は ${main.join('、')}。${rest.length?`ほかに ${rest.join('、')}。`:''}`;
   const all=[...main,...rest].join('、');
+  if(inc)return `増やすべき理由は ${all}。`;
   if(p.level==='1件')return `現在の1件が最も少ない頻度。満たしていない条件は ${all}。`;
   return `${full(p)?'すでに全数なので増やせない。':''}${p.checks.cpk==='ok'?'Cpk は届いています。残りは':'減らせない理由は'} ${all}。`;
 }
@@ -286,6 +289,14 @@ root.innerHTML=cover.join('')+pages.map((pg,i)=>fillFoot(fillPP(pg.html,j=>first
 
 /* 枠に収まらない長い文字だけ、収まるまで小さくする */
 const shrink=(e,r)=>[e,...e.querySelectorAll('*')].map(x=>[x,parseFloat(getComputedStyle(x).fontSize)*r]).forEach(([x,v])=>{x.style.fontSize=`${v}px`});
-for(const e of root.querySelectorAll('.n0,.n1,.toc a>*,.abr>*'))for(let i=0;i<20&&e.scrollWidth>e.clientWidth+1;i++)shrink(e,Math.min(.95,e.clientWidth/e.scrollWidth));
+for(const e of root.querySelectorAll('.n0,.n1,.toc a>*,.abr>*,.il,.fv,.name small,.m2'))for(let i=0;i<20&&e.scrollWidth>e.clientWidth+1;i++)shrink(e,Math.min(.95,e.clientWidth/e.scrollWidth));
 for(const s of root.querySelectorAll('section.cov')){const foot=s.querySelector('.foot'),t=s.querySelector('table');
   for(let i=0;i<20&&t.getBoundingClientRect().bottom>foot.getBoundingClientRect().top-4;i++)s.querySelectorAll('tr.nm .vn').forEach(e=>shrink(e,.9))}
+/* 詳細の行と数値データの表で、隣の文字と重なったら、重ならなくなるまで小さくする */
+const lines=e=>{const g=document.createRange();g.selectNodeContents(e);return [...g.getClientRects()]};
+const hits=(a,b)=>lines(a).some(x=>lines(b).some(y=>Math.min(x.right,y.right)-Math.max(x.left,y.left)>1&&Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top)>5));
+window.weeklyOverlaps=s=>[...[...s.querySelectorAll('.apx tbody td+td')].map(b=>[b.previousElementSibling,b]).filter(([a,b])=>hits(a,b)),
+  ...[...s.querySelectorAll('.irow')].flatMap(r=>{
+  const t=[...r.firstElementChild.querySelectorAll('.il,.it,.ic,.is,.id')];
+  return t.flatMap((a,i)=>t.slice(i+1).filter(b=>!a.contains(b)&&!b.contains(a)&&hits(a,b)).map(b=>[a,b]))})];
+for(let i=0;i<24;i++){const o=new Set(window.weeklyOverlaps(root).flat());if(!o.size)break;o.forEach(e=>shrink(e,.95))}
