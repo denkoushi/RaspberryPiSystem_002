@@ -90,29 +90,18 @@ export async function listDueManagementGlobalRank(params: {
     }
   }
 
-  const readLocation =
-    scope === 'locationScoped'
-      ? params.locationKey
-      : params.locationKey;
+  // 以前の共有の行は、どの拠点の順位でもないので返さない。
+  if (params.locationKey.trim() === GLOBAL_SHARED_LOCATION_KEY) {
+    return [];
+  }
   const rows = await prisma.productionScheduleGlobalRank.findMany({
     where: {
       csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-      location: readLocation
+      location: params.locationKey
     },
     orderBy: [{ priorityOrder: 'asc' }, { fseiban: 'asc' }],
     select: { fseiban: true }
   });
-  if (rows.length === 0 && scope === 'globalShared' && readLocation !== GLOBAL_SHARED_LOCATION_KEY) {
-    const legacyRows = await prisma.productionScheduleGlobalRank.findMany({
-      where: {
-        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-        location: GLOBAL_SHARED_LOCATION_KEY
-      },
-      orderBy: [{ priorityOrder: 'asc' }, { fseiban: 'asc' }],
-      select: { fseiban: true }
-    });
-    return legacyRows.map((row) => row.fseiban);
-  }
   return rows.map((row) => row.fseiban);
 }
 

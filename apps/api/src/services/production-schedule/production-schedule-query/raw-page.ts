@@ -10,7 +10,7 @@ import {
   buildFkojunstProductionScheduleListVisibilityWhereSql,
 } from '../policies/fkojunst-production-schedule-list-visibility.policy.js';
 import { buildProductionScheduleEffectiveCompletedSql } from '../production-schedule-effective-completion.sql.js';
-import { GLOBAL_SHARED_LOCATION_KEY } from '../due-management-ranking-scope-policy.service.js';
+import { buildLeaderboardGlobalRankScalarSql } from '../leaderboard/leaderboard-global-rank-scalar.sql.js';
 import type { ProductionScheduleRow } from './types.js';
 
 export async function fetchProductionScheduleDashboardRowsRawPage(params: {
@@ -21,7 +21,11 @@ export async function fetchProductionScheduleDashboardRowsRawPage(params: {
   offset: number;
   limit: number;
 }): Promise<ProductionScheduleRow[]> {
-  const { baseWhere, queryWhere, locationKey, siteScopedGlobalRankLocation, offset, limit } = params;
+  const { baseWhere, queryWhere, locationKey, offset, limit } = params;
+  const globalRankSql = buildLeaderboardGlobalRankScalarSql({
+    siteScopedGlobalRankLocation: params.siteScopedGlobalRankLocation,
+    locationKey
+  });
   const safeOffset = Math.max(0, Math.floor(offset));
   const safeLimit = Math.max(1, Math.floor(limit));
 
@@ -55,19 +59,7 @@ export async function fetchProductionScheduleDashboardRowsRawPage(params: {
           "updatedAt" DESC
         LIMIT 1
       ) AS "processingOrder",
-      (
-        SELECT "globalRank"
-        FROM "ProductionScheduleGlobalRowRank"
-        WHERE "csvDashboardRowId" = "CsvDashboardRow"."id"
-          AND "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-          AND "location" IN (${siteScopedGlobalRankLocation}, ${GLOBAL_SHARED_LOCATION_KEY}, ${locationKey})
-        ORDER BY CASE
-          WHEN "location" = ${siteScopedGlobalRankLocation} THEN 0
-          WHEN "location" = ${GLOBAL_SHARED_LOCATION_KEY} THEN 1
-          ELSE 2
-        END ASC
-        LIMIT 1
-      ) AS "globalRank",
+      ${globalRankSql} AS "globalRank",
       NULLIF(TRIM("n"."note"), '') AS "note",
       COALESCE("pp"."processingType", "n"."processingType") AS "processingType",
       "n"."dueDate" AS "dueDate",

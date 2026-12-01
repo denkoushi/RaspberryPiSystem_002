@@ -17,9 +17,10 @@ Supersedes: [ADR-20260319-manual-order-device-scope-v2](./ADR-20260319-manual-or
   - Mac の `targetDeviceScopeKey` は引き続き必須だが、保存先は対象端末の `siteKey` とする。
   - キオスクは `targetDeviceScopeKey` 禁止を維持し、自工場 `siteKey` を保存先にする。
 - 全体ランキングの `globalShared` 保存キーを `siteKey` に変更する。
-  - `shared-global-rank` は互換読み取りのフォールバックとしてのみ扱う。
+  - 当初は `shared-global-rank` を互換読み取りのフォールバックとして扱った。2026-12-01 に廃止した（下記）。
 - 互換移行は API 境界に閉じ込める。
-  - 読み取り: `siteKey` 正本優先、旧 `deviceScopeKey` / `shared-global-rank` をフォールバック参照。
+  - 読み取り: 手動順番は `siteKey` 正本優先、旧 `deviceScopeKey` をフォールバック参照。全体順位は `siteKey` だけを読む。
+  - 2026-12-01 変更: 全体順位は `siteKey` だけを読む。`shared-global-rank` と端末キーへのフォールバックは廃止し、自拠点の順位が無ければ順位なしとする。手動順番の旧 `deviceScopeKey` 互換はそのまま。
   - 書き込み: canonical（`siteKey`）へ保存し、旧形式の意味は新契約に持ち込まない。
 
 ## Alternatives
@@ -35,7 +36,7 @@ Supersedes: [ADR-20260319-manual-order-device-scope-v2](./ADR-20260319-manual-or
   - 工場内の複数端末で手動順番・全体ランキングの結果が一致する。
   - UI は保存キー詳細を意識せず、境界で互換吸収できる。
 - 注意点:
-  - 移行期間は legacy データ（`deviceScopeKey` / `shared-global-rank`）のフォールバック読み取りが必要。
+  - 手動順番は移行期間、legacy データ（`deviceScopeKey`）のフォールバック読み取りが必要。全体順位は 2026-12-01 から `siteKey` のみ。
   - 旧データが混在する間は表示値の由来が複数経路になり得るため、運用確認を継続する。
 
 ## References

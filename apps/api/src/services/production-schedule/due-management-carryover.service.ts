@@ -2,6 +2,7 @@ import { toJstDate } from '../../lib/jst-date.js';
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { listDueManagementGlobalRank } from './due-management-global-rank.service.js';
+import { resolveRankingScopePolicy } from './due-management-ranking-scope-policy.service.js';
 import { normalizeFseibanList } from './fseiban-list.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -39,10 +40,15 @@ export async function buildDueManagementDailyPlanSeed(params: {
   });
 
   const previousOrdered = yesterdayPlan?.items.map((item) => item.fseiban) ?? [];
-  const globalOrdered = await listDueManagementGlobalRank({
-    locationKey: params.locationKey,
+  const scopePolicy = resolveRankingScopePolicy({
+    actorLocation: params.locationKey,
     targetLocation: params.locationKey,
-    scope: 'globalShared'
+    requestedScope: 'globalShared'
+  });
+  const globalOrdered = await listDueManagementGlobalRank({
+    locationKey: scopePolicy.rankLocationKey,
+    targetLocation: params.locationKey,
+    scope: scopePolicy.scope
   });
   const base = normalizeFseibanList([
     ...previousOrdered,

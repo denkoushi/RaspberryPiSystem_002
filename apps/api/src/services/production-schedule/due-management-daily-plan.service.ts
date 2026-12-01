@@ -138,12 +138,12 @@ export async function replaceDueManagementDailyPlan(params: {
     requestedScope: 'globalShared'
   });
   const previousOrderedFseibans = await listDueManagementGlobalRank({
-    locationKey,
+    locationKey: scopePolicy.rankLocationKey,
     targetLocation: locationKey,
     scope: scopePolicy.scope
   });
   const mergedGlobalRank = await mergeDueManagementGlobalRank({
-    locationKey,
+    locationKey: scopePolicy.rankLocationKey,
     targetLocation: locationKey,
     scope: scopePolicy.scope,
     prioritizedFseibans: orderedFseibans

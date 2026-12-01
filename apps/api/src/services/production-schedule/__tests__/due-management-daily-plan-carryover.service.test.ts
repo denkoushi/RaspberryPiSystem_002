@@ -86,7 +86,7 @@ describe('due management daily plan / carryover', () => {
         csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
         location: 'loc'
       });
-      expect(mocks.listGlobalRank).toHaveBeenCalledWith({ locationKey: 'loc', targetLocation: 'loc', scope: 'globalShared' });
+      expect(mocks.listGlobalRank).toHaveBeenCalledWith({ locationKey: 'site-of-loc', targetLocation: 'loc', scope: 'globalShared' });
       // base order: yesterday(Y1,S2,Y2) + global(G1,S1) + selected(S3)
       expect(result.orderedFseibans).toEqual(['S2', 'S1', 'S3', 'Y1', 'Y2', 'G1']);
       expect(result.items).toEqual([
@@ -184,8 +184,13 @@ describe('due management daily plan / carryover', () => {
         ]
       });
 
+      expect(mocks.listGlobalRank).toHaveBeenCalledWith({
+        locationKey: 'site-of-loc',
+        targetLocation: 'loc',
+        scope: 'globalShared'
+      });
       expect(mocks.mergeGlobalRank).toHaveBeenCalledWith({
-        locationKey: 'loc',
+        locationKey: 'site-of-loc',
         targetLocation: 'loc',
         scope: 'globalShared',
         prioritizedFseibans: ['B', 'A']

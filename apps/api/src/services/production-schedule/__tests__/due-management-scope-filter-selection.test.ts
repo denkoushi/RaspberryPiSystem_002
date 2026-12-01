@@ -83,10 +83,10 @@ describe('resolveRankingScopePolicy', () => {
     });
   });
 
-  it('stores localTemporary ranks under the legacy shared key', () => {
+  it('stores localTemporary ranks under the site key of the target', () => {
     expect(
       resolveRankingScopePolicy({ requestedScope: 'localTemporary', actorLocation: 'a', targetLocation: 't' }).rankLocationKey
-    ).toBe(GLOBAL_SHARED_LOCATION_KEY);
+    ).toBe('site:t');
     expect(GLOBAL_SHARED_LOCATION_KEY).toBe('shared-global-rank');
   });
 

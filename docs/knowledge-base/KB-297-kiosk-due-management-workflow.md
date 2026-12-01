@@ -402,6 +402,7 @@ DB 統合テスト2ファイル・242件は専用 `TEST_DATABASE_URL` が未設�
     - `globalShared` の保存先を `shared-global-rank` 固定から **`siteKey` 保存**へ変更。
     - 参照時は `siteKey` を優先し、空の場合のみ `shared-global-rank` をフォールバック参照（互換）。
     - 生産スケジュール一覧の `globalRank` 参照優先順も `siteKey -> shared-global-rank -> locationKey` へ更新。
+    - 2026-12-01 変更: 全体順位は `siteKey` の行だけを読む（`shared-global-rank` と端末キーは読まない）。自拠点の順位が無ければ順位なし。上の2行の互換参照は廃止。
     - 自動生成（`PUT .../global-rank/auto-generate`）も、選択した対象のキーで読み書きする（2026-12-01）。`globalShared` は `siteKey`、`locationScoped` は選択した場所。`localTemporary` は一時上書きへ保存し、上書きが無いときは選択した拠点の順位を前回の順位として使う。並べ替え量の上限は、前回の順位がある場合だけ適用する。
   - overview:
     - `manual-order-overview` は `siteKey` 正本行を各端末割当（resource assignments）へ再配分して表示できるよう調整。
