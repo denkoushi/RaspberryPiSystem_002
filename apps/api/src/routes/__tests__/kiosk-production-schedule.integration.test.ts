@@ -3549,6 +3549,16 @@ describe('Kiosk Production Schedule API', () => {
     const autoBody = autoRes.json() as { applied: boolean; orderedFseibans: string[]; previousOrderedFseibans: string[] };
     expect(autoBody.applied).toBe(true);
     expect(autoBody.previousOrderedFseibans).toEqual(['A']);
+    expect(autoRes.json()).toMatchObject({
+      proposal: {
+        items: expect.arrayContaining([
+          expect.objectContaining({
+            fseiban: 'A',
+            breakdown: expect.objectContaining({ tieBreaker: expect.objectContaining({ existingRankOrder: 0 }) })
+          })
+        ])
+      }
+    });
     const overrides = await prisma.productionScheduleGlobalRankTemporaryOverride.findMany({
       where: { csvDashboardId: DASHBOARD_ID },
       select: { targetLocation: true, orderedFseibans: true }
