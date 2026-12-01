@@ -52,8 +52,8 @@ describe('globalRank reads only the site key row', () => {
       offset: 0,
       limit: 10
     });
-    const [strings, ...values] = mocks.queryRaw.mock.calls[0] as [string[], ...unknown[]];
-    const text = squash(strings.join('?'));
+    const { sql, values } = Prisma.sql(...(mocks.queryRaw.mock.calls[0] as Parameters<typeof Prisma.sql>));
+    const text = squash(sql);
     const rankPart = text.slice(text.indexOf('FROM "ProductionScheduleGlobalRowRank"'), text.indexOf('AS "globalRank"'));
     expect(rankPart).not.toMatch(/ORDER BY|IN \(/);
     expect(values).toContain('site-a');
