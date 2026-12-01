@@ -21,15 +21,18 @@ export function isOutOfTolerance(value: number, limits: ToleranceLimits): boolea
   return value < limits.lower || value > limits.upper;
 }
 
+/** 時系列順の値の、直近の平均と過去の平均の差。個数が足りなければ null。 */
+export function driftDifference(valuesInTimeOrder: readonly number[]): number | null {
+  if (valuesInTimeOrder.length < REDUCTION_DRIFT_MIN_COUNT) return null;
+  const recentMean = mean(valuesInTimeOrder.slice(-REDUCTION_DRIFT_RECENT_COUNT));
+  const earlierMean = mean(valuesInTimeOrder.slice(0, -REDUCTION_DRIFT_RECENT_COUNT));
+  return recentMean == null || earlierMean == null ? null : Math.abs(recentMean - earlierMean);
+}
+
 /** 時系列順の値について、直近の平均が過去の平均から公差幅の一定割合以上離れたか。 */
 export function detectDrift(valuesInTimeOrder: readonly number[], limits: ToleranceLimits): boolean {
-  if (valuesInTimeOrder.length < REDUCTION_DRIFT_MIN_COUNT) return false;
-  const recent = valuesInTimeOrder.slice(-REDUCTION_DRIFT_RECENT_COUNT);
-  const earlier = valuesInTimeOrder.slice(0, -REDUCTION_DRIFT_RECENT_COUNT);
-  const recentMean = mean(recent);
-  const earlierMean = mean(earlier);
-  if (recentMean == null || earlierMean == null) return false;
-  return Math.abs(recentMean - earlierMean) >= (limits.upper - limits.lower) * REDUCTION_DRIFT_TOLERANCE_RATIO;
+  const difference = driftDifference(valuesInTimeOrder);
+  return difference != null && difference >= (limits.upper - limits.lower) * REDUCTION_DRIFT_TOLERANCE_RATIO;
 }
 
 /** 古い順のロット合否から、最新側で連続した合格ロット数を数える。 */

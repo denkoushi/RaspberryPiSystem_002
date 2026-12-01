@@ -17,7 +17,10 @@ import { closeSharedChromium, getSharedChromium } from '../services/signage/loan
 
 function readOption(name: string): string | undefined {
   const index = process.argv.indexOf(`--${name}`);
-  return index >= 0 ? process.argv[index + 1] : undefined;
+  if (index < 0) return undefined;
+  const value = process.argv[index + 1];
+  if (!value || value.startsWith('--')) throw new Error(`--${name} の値が必要です`);
+  return value;
 }
 
 async function main() {

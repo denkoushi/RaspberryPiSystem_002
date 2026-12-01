@@ -8,9 +8,8 @@ import {
 } from '@raspi-system/shared-types';
 
 import {
+  driftDifference,
   isOutOfTolerance,
-  REDUCTION_DRIFT_MIN_COUNT,
-  REDUCTION_DRIFT_RECENT_COUNT,
   REDUCTION_DRIFT_TOLERANCE_RATIO,
 } from '../../part-measurement/self-inspection-reduction/reduction-stats.js';
 import { DAY_MS } from '../../../lib/jst-date.js';
@@ -86,14 +85,12 @@ function withStats(item: RawItem): PageItem {
   const width = item.hi - item.lo;
   const sd = n > 1 && v.every((x) => x === v[0]) ? 0 : sampleStandardDeviation(v);
   const limits = { lower: item.lo, upper: item.hi };
-  const recent = mean(v.slice(-REDUCTION_DRIFT_RECENT_COUNT));
-  const earlier = mean(v.slice(0, -REDUCTION_DRIFT_RECENT_COUNT));
-  const canShift = n >= REDUCTION_DRIFT_MIN_COUNT && recent != null && earlier != null && width > 0;
+  const drift = driftDifference(v);
   return {
     ...item, n, mean: m, sd,
     oot: v.filter((x) => isOutOfTolerance(x, limits)).length,
     cp: !item.oneSided && sd != null && sd > 0 ? width / (6 * sd) : null,
-    shift: canShift ? Math.abs(recent - earlier) / width : null,
+    shift: drift != null && width > 0 ? drift / width : null,
     min: n ? v.reduce((a, b) => Math.min(a, b)) : null,
     max: n ? v.reduce((a, b) => Math.max(a, b)) : null,
     far: v.filter((x) => x < item.lo - width * FAR_WIDTHS || x > item.hi + width * FAR_WIDTHS).length,

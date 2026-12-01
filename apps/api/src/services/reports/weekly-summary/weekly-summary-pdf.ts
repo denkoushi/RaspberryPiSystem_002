@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import type { Browser } from 'playwright';
 
+import { escapedJson } from '../../../lib/escaped-json.js';
 import type { WeeklySummaryPageData } from './page-data.js';
 
 const assetDir = join(dirname(fileURLToPath(import.meta.url)), 'assets');
@@ -13,14 +14,11 @@ function readAssets() {
   return assets;
 }
 
-/** JSON を script 要素に入れても閉じタグや開きタグにならないよう、`<` を \u003c にする。 */
-const embedJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
-
 /** 画面と PDF で同じ見た目になる HTML。データは JSON で渡し、pages.js がページを組む。 */
 export function buildWeeklySummaryHtml(pageData: WeeklySummaryPageData): string {
   const { css, js } = readAssets();
   if (/<\/script/i.test(js)) throw new Error('weekly-summary: pages.js に閉じタグが含まれている');
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>週次サマリー</title><style>${css}</style></head><body><div id="root"></div><script>window.weeklyPageData=JSON.parse(${embedJson(JSON.stringify(pageData))})</script><script>${js}</script></body></html>`;
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>週次サマリー</title><style>${css}</style></head><body><div id="root"></div><script>window.weeklyPageData=JSON.parse(${escapedJson(JSON.stringify(pageData))})</script><script>${js}</script></body></html>`;
 }
 
 /** 各ページを調べ、あふれたページ番号と種類だけを返す(データの中身は含めない)。 */
