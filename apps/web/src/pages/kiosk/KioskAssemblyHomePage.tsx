@@ -1,3 +1,4 @@
+import { ASSEMBLY_LOT_MAX_QUANTITY } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -41,10 +42,6 @@ function normalizeIdentifier(value: string): string {
   return toHalfWidthAscii(value).toUpperCase().replace(/[^A-Z0-9._/-]/g, '').slice(0, 120);
 }
 
-function normalizeSerialIdentifier(value: string): string {
-  return normalizeIdentifier(value);
-}
-
 function normalizeManualLotQtyDraft(value: string): string {
   return toHalfWidthAscii(value).replace(/\D/g, '').slice(0, MANUAL_LOT_QTY_MAX_DIGITS);
 }
@@ -53,7 +50,7 @@ function parsePositiveIntegerLotQty(value: string): number | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
   const parsed = Number.parseInt(trimmed, 10);
-  return Number.isInteger(parsed) && parsed > 0 && parsed <= 500 ? parsed : null;
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= ASSEMBLY_LOT_MAX_QUANTITY ? parsed : null;
 }
 
 export function KioskAssemblyHomePage() {
@@ -85,7 +82,7 @@ export function KioskAssemblyHomePage() {
   const [message, setMessage] = useState<string | null>(null);
 
   const normalizedFseiban = useMemo(() => normalizeIdentifier(fseibanInput), [fseibanInput]);
-  const normalizedSerialDraft = useMemo(() => normalizeSerialIdentifier(serialDraft), [serialDraft]);
+  const normalizedSerialDraft = useMemo(() => normalizeIdentifier(serialDraft), [serialDraft]);
   const selectedProductNoKey = selectedCandidate ? normalizeAssemblyUpperIdentifier(selectedCandidate.fseiban) : null;
   const selectedLotQty = selectedProductNoKey ? (lotQtyByProductNo[selectedProductNoKey] ?? null) : null;
   const boardRows = useMemo(
@@ -97,7 +94,7 @@ export function KioskAssemblyHomePage() {
     [completedSessions]
   );
   const autoLotQty =
-    selectedLotQty != null && Number.isFinite(selectedLotQty) && Number.isInteger(selectedLotQty) && selectedLotQty > 0
+    selectedLotQty != null && Number.isInteger(selectedLotQty) && selectedLotQty > 0
       ? selectedLotQty
       : null;
   const manualLotQty = autoLotQty == null ? parsePositiveIntegerLotQty(manualLotQtyDraft) : null;
@@ -253,7 +250,7 @@ export function KioskAssemblyHomePage() {
   };
 
   const appendSerial = (key: string) => {
-    setSerialDraft((current) => normalizeSerialIdentifier(`${current}${key}`));
+    setSerialDraft((current) => normalizeIdentifier(`${current}${key}`));
   };
 
   const changeFseibanInput = (value: string) => {
@@ -261,7 +258,7 @@ export function KioskAssemblyHomePage() {
   };
 
   const changeSerialDraft = (value: string) => {
-    setSerialDraft(normalizeSerialIdentifier(value));
+    setSerialDraft(normalizeIdentifier(value));
   };
 
   const backspaceFseiban = () => {
@@ -289,7 +286,7 @@ export function KioskAssemblyHomePage() {
 
   const adjustLotQty = (delta: -1 | 1) => {
     if (autoLotQty == null) return;
-    setAdjustedLotQty((current) => Math.min(500, Math.max(1, (current ?? autoLotQty) + delta)));
+    setAdjustedLotQty((current) => Math.min(ASSEMBLY_LOT_MAX_QUANTITY, Math.max(1, (current ?? autoLotQty) + delta)));
     setMessage(null);
   };
 
