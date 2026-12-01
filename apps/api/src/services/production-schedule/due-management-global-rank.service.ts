@@ -4,7 +4,6 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { normalizeFseibanList } from './fseiban-list.js';
 import { regenerateProductionScheduleGlobalRowRank } from './row-global-rank-generator.service.js';
 import {
-  GLOBAL_SHARED_LOCATION_KEY,
   LOCAL_TEMPORARY_OVERRIDE_TTL_MINUTES,
   type RankingScope
 } from './due-management-ranking-scope-policy.service.js';
@@ -102,17 +101,6 @@ export async function listDueManagementGlobalRank(params: {
     orderBy: [{ priorityOrder: 'asc' }, { fseiban: 'asc' }],
     select: { fseiban: true }
   });
-  if (rows.length === 0 && scope === 'globalShared' && readLocation !== GLOBAL_SHARED_LOCATION_KEY) {
-    const legacyRows = await prisma.productionScheduleGlobalRank.findMany({
-      where: {
-        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-        location: GLOBAL_SHARED_LOCATION_KEY
-      },
-      orderBy: [{ priorityOrder: 'asc' }, { fseiban: 'asc' }],
-      select: { fseiban: true }
-    });
-    return legacyRows.map((row) => row.fseiban);
-  }
   return rows.map((row) => row.fseiban);
 }
 

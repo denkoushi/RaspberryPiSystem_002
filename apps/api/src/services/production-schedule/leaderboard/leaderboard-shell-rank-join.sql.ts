@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
-import { GLOBAL_SHARED_LOCATION_KEY } from '../due-management-ranking-scope-policy.service.js';
+import { resolveSiteKeyForScopeKey } from '../../../lib/site-directory.js';
 
 /** JOIN 後の資源内順位列（LATERAL `ord_pick`） */
 export const LEADERBOARD_SHELL_PROCESSING_ORDER_EXPR = Prisma.sql`"ord_pick"."orderNumber"`;
@@ -24,7 +24,8 @@ export function buildLeaderboardShellRankJoinContext(params: {
   locationKey: string;
   siteScopedGlobalRankLocation: string;
 }): LeaderboardShellRankJoinContext {
-  const { locationKey, siteScopedGlobalRankLocation } = params;
+  const { locationKey } = params;
+  const rankSiteKey = resolveSiteKeyForScopeKey(params.siteScopedGlobalRankLocation);
   const orderAssignmentJoin = Prisma.sql`
     LEFT JOIN LATERAL (
       SELECT "ord_lat"."orderNumber"
@@ -47,16 +48,7 @@ export function buildLeaderboardShellRankJoinContext(params: {
       FROM "ProductionScheduleGlobalRowRank" AS "gr_lat"
       WHERE "gr_lat"."csvDashboardRowId" = "CsvDashboardRow"."id"
         AND "gr_lat"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-        AND "gr_lat"."location" IN (
-          ${siteScopedGlobalRankLocation},
-          ${GLOBAL_SHARED_LOCATION_KEY},
-          ${locationKey}
-        )
-      ORDER BY CASE
-        WHEN "gr_lat"."location" = ${siteScopedGlobalRankLocation} THEN 0
-        WHEN "gr_lat"."location" = ${GLOBAL_SHARED_LOCATION_KEY} THEN 1
-        ELSE 2
-      END ASC
+        AND "gr_lat"."location" = ${rankSiteKey}
       LIMIT 1
     ) AS "gr_pick" ON TRUE
   `;

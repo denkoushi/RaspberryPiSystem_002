@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { Prisma } from '@prisma/client';
 import { buildServer } from '../../app.js';
 import { prisma } from '../../lib/prisma.js';
+import { invalidateSiteDirectory } from '../../lib/site-directory.js';
 import { signDueManagementToken } from '../../lib/auth.js';
 import {
   PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID,
@@ -3276,6 +3277,108 @@ describe('Kiosk Production Schedule API', () => {
     expect((sharedGet.json() as { orderedFseibans: string[] }).orderedFseibans).toEqual(['A', 'B']);
   });
 
+  describe('global rank is read from and written to the site key only', () => {
+    // 端末キー(location)が拠点キー(siteKey)と異なる端末。
+    const TERMINAL_KEY = 'client-terminal-site-key-test';
+    const TERMINAL_LOCATION = 'Terminal-T';
+    const SHARED_KEY = 'shared-global-rank';
+    const headers = { 'x-client-key': TERMINAL_KEY };
+
+    const createTerminal = async () => {
+      const device = await prisma.clientDevice.upsert({
+        where: { apiKey: TERMINAL_KEY },
+        update: { name: 'Terminal Site Client', location: TERMINAL_LOCATION, defaultMode: 'TAG', siteKey: 'Test', canProxyOtherDevices: false },
+        create: { apiKey: TERMINAL_KEY, name: 'Terminal Site Client', location: TERMINAL_LOCATION, defaultMode: 'TAG', siteKey: 'Test' }
+      });
+      invalidateSiteDirectory();
+      return { id: device.id, token: signDueManagementToken(device.id) };
+    };
+    const seedRank = (location: string, fseibans: string[]) =>
+      prisma.productionScheduleGlobalRank.createMany({
+        data: fseibans.map((fseiban, index) => ({
+          csvDashboardId: DASHBOARD_ID,
+          location,
+          fseiban,
+          priorityOrder: index + 1,
+          sourceType: 'manual'
+        }))
+      });
+
+    it('returns an empty global rank when only shared / terminal-key rows exist, and the site rows when present', async () => {
+      await createTerminal();
+      await seedRank(SHARED_KEY, ['S1']);
+      await seedRank(TERMINAL_LOCATION, ['T1']);
+      const url = '/api/kiosk/production-schedule/due-management/global-rank';
+
+      const empty = await app.inject({ method: 'GET', url, headers });
+      expect(empty.statusCode).toBe(200);
+      expect((empty.json() as { orderedFseibans: string[] }).orderedFseibans).toEqual([]);
+
+      await seedRank('Test', ['X', 'Y']);
+      const found = await app.inject({ method: 'GET', url, headers });
+      expect((found.json() as { orderedFseibans: string[] }).orderedFseibans).toEqual(['X', 'Y']);
+    });
+
+    it('shows row globalRank only from the site key row in the list', async () => {
+      await createTerminal();
+      const rows = await prisma.csvDashboardRow.findMany({ where: { csvDashboardId: DASHBOARD_ID }, select: { id: true, rowData: true } });
+      const idOf = (productNo: string) => rows.find((row) => (row.rowData as { ProductNo?: string }).ProductNo === productNo)!.id;
+      const rank = (location: string, productNo: string, globalRank: number) => ({
+        csvDashboardId: DASHBOARD_ID,
+        location,
+        csvDashboardRowId: idOf(productNo),
+        fseiban: 'A',
+        globalRank,
+        sourceType: 'manual'
+      });
+      await prisma.productionScheduleGlobalRowRank.createMany({
+        data: [rank(SHARED_KEY, '0000', 5), rank(TERMINAL_LOCATION, '0001', 6), rank('Test', '0002', 7)]
+      });
+
+      const res = await app.inject({ method: 'GET', url: '/api/kiosk/production-schedule', headers });
+      expect(res.statusCode).toBe(200);
+      const body = res.json() as { rows: Array<{ rowData: { ProductNo?: string }; globalRank?: number | null }> };
+      const rankOf = (productNo: string) => body.rows.find((r) => r.rowData.ProductNo === productNo)?.globalRank ?? null;
+      expect(rankOf('0000')).toBeNull();
+      expect(rankOf('0001')).toBeNull();
+      expect(rankOf('0002')).toBe(7);
+    });
+
+    it('saves the daily plan rank under the site key, not the terminal key', async () => {
+      const terminal = await createTerminal();
+      const res = await app.inject({
+        method: 'PUT',
+        url: '/api/kiosk/production-schedule/due-management/daily-plan',
+        headers: { ...headers, 'x-due-management-token': terminal.token },
+        payload: { orderedFseibans: ['B', 'A'] }
+      });
+      expect(res.statusCode).toBe(200);
+      const saved = await prisma.productionScheduleGlobalRank.findMany({
+        where: { csvDashboardId: DASHBOARD_ID },
+        orderBy: { priorityOrder: 'asc' },
+        select: { location: true, fseiban: true }
+      });
+      expect(saved).toEqual([
+        { location: 'Test', fseiban: 'B' },
+        { location: 'Test', fseiban: 'A' }
+      ]);
+    });
+
+    it('seeds the daily plan carryover from the site key rank only', async () => {
+      await createTerminal();
+      await seedRank(SHARED_KEY, ['S1']);
+      await seedRank(TERMINAL_LOCATION, ['T1']);
+      await seedRank('Test', ['R1']);
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/kiosk/production-schedule/due-management/daily-plan',
+        headers
+      });
+      expect(res.statusCode).toBe(200);
+      expect((res.json() as { orderedFseibans: string[] }).orderedFseibans).toEqual(['R1']);
+    });
+  });
+
   it('builds global-rank proposal and returns explanation', async () => {
     await prisma.productionScheduleSeibanDueDate.createMany({
       data: [
@@ -3433,14 +3536,14 @@ describe('Kiosk Production Schedule API', () => {
       data: [
         {
           csvDashboardId: DASHBOARD_ID,
-          location: 'shared-global-rank',
+          location: 'Test',
           fseiban: 'C',
           priorityOrder: 1,
           sourceType: 'manual'
         },
         {
           csvDashboardId: DASHBOARD_ID,
-          location: 'shared-global-rank',
+          location: 'Test',
           fseiban: 'A',
           priorityOrder: 2,
           sourceType: 'manual'

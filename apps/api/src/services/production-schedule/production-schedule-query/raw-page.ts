@@ -10,7 +10,7 @@ import {
   buildFkojunstProductionScheduleListVisibilityWhereSql,
 } from '../policies/fkojunst-production-schedule-list-visibility.policy.js';
 import { buildProductionScheduleEffectiveCompletedSql } from '../production-schedule-effective-completion.sql.js';
-import { GLOBAL_SHARED_LOCATION_KEY } from '../due-management-ranking-scope-policy.service.js';
+import { resolveSiteKeyForScopeKey } from '../../../lib/site-directory.js';
 import type { ProductionScheduleRow } from './types.js';
 
 export async function fetchProductionScheduleDashboardRowsRawPage(params: {
@@ -21,7 +21,8 @@ export async function fetchProductionScheduleDashboardRowsRawPage(params: {
   offset: number;
   limit: number;
 }): Promise<ProductionScheduleRow[]> {
-  const { baseWhere, queryWhere, locationKey, siteScopedGlobalRankLocation, offset, limit } = params;
+  const { baseWhere, queryWhere, locationKey, offset, limit } = params;
+  const rankSiteKey = resolveSiteKeyForScopeKey(params.siteScopedGlobalRankLocation);
   const safeOffset = Math.max(0, Math.floor(offset));
   const safeLimit = Math.max(1, Math.floor(limit));
 
@@ -60,12 +61,7 @@ export async function fetchProductionScheduleDashboardRowsRawPage(params: {
         FROM "ProductionScheduleGlobalRowRank"
         WHERE "csvDashboardRowId" = "CsvDashboardRow"."id"
           AND "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-          AND "location" IN (${siteScopedGlobalRankLocation}, ${GLOBAL_SHARED_LOCATION_KEY}, ${locationKey})
-        ORDER BY CASE
-          WHEN "location" = ${siteScopedGlobalRankLocation} THEN 0
-          WHEN "location" = ${GLOBAL_SHARED_LOCATION_KEY} THEN 1
-          ELSE 2
-        END ASC
+          AND "location" = ${rankSiteKey}
         LIMIT 1
       ) AS "globalRank",
       NULLIF(TRIM("n"."note"), '') AS "note",
