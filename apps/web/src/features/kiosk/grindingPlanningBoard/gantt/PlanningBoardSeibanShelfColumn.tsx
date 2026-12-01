@@ -7,7 +7,7 @@ import { dayLabel, dateToDay } from './planningBoardGanttLayout';
 import { GANTT_IMPORT_HATCH } from './PlanningBoardGanttRow';
 import { operationSplitColor } from './planningBoardSeibanColor';
 
-import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
+import type { SeibanShelfColumn, SeibanShelfTile } from './planningBoardSeibanShelfData';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { PointerEvent } from 'react';
 
@@ -35,18 +35,21 @@ type Props = {
 export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanShelfColumn({
   column, enteredOnly, remaining, focused, highlightedItemId, selected, showPlaceButton, placeSelected, onFocus, toggle, clickTile, onToggleCompletion, completionDisabled, startDrag, moveDrag, endDrag, clearDrag, cancelDrag
 }: Props) {
+  const isVisible = (tile: SeibanShelfTile) => !remaining || (!tile.placed && !tile.item.isCompleted);
+  const hasFrame = column.parts.some(part => part.units.some(unit => unit.some(tile => isVisible(tile)
+    && (selected.has(tile.item.itemId) || highlightedItemId === tile.item.itemId))));
   return <div data-shelf-unfocused={!focused ? '' : undefined}
     className="flex w-56 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
     <button type="button" aria-label={column.seiban} aria-pressed={focused}
       onClick={() => onFocus(column.seiban, focused)}
       className={clsx('grid shrink-0 grid-cols-[1fr_auto] gap-x-1.5 rounded-t-[7px] px-2 py-1.5 text-left text-slate-950', column.color,
         focused && 'ring-inset ring-2 ring-white')}>
-      <b className="font-mono text-lg font-extrabold">{column.seiban}</b><span className="self-center font-mono text-sm font-extrabold">{column.placed}/{column.total}</span>
+      <b className={clsx('font-mono text-lg font-extrabold', hasFrame && 'underline decoration-2 underline-offset-2')}>{column.seiban}</b><span className="self-center font-mono text-sm font-extrabold">{column.placed}/{column.total}</span>
       <span className="truncate text-xs font-bold">{column.model}</span><span className={clsx('text-right font-mono text-xs font-bold', column.late && 'rounded bg-rose-400 px-1 text-white')}>{column.due ? dayLabel(dateToDay(column.due)) : ''}</span>
     </button>
     <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1.5 pb-2 pt-1">
       {column.parts.map(part => {
-        const units = part.units.map(connected => ({ connected, visible: remaining ? connected.filter(tile => !tile.placed && !tile.item.isCompleted) : connected })).filter(unit => unit.visible.length);
+        const units = part.units.map(connected => ({ connected, visible: connected.filter(isVisible) })).filter(unit => unit.visible.length);
         if (!units.length) return null;
         const unplaced = part.units.flat().filter(tile => !tile.placed && !tile.item.isCompleted).map(tile => tile.item.itemId);
         const first = enteredOnly ? unplaced[0] : undefined;
