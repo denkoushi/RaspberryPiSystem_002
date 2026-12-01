@@ -1,0 +1,151 @@
+import type { Browser } from 'playwright';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+
+import * as browserPool from '../../../signage/loan-grid/playwright/playwright-browser-pool.js';
+import { buildWeeklySummaryHtml, renderWeeklySummaryPdf } from '../weekly-summary-pdf.js';
+import { EMPTY, makePageData, NORMAL, type FixtureSize } from './page-fixture.js';
+
+const pdfWithPages = (n: number) => Buffer.from(Array.from({ length: n }, () => '<< /Type /Page /Parent 1 0 R >>').join('\n'), 'latin1');
+
+function mockBrowser(evaluateResults: unknown[], pdf: Buffer) {
+  const evaluate = vi.fn();
+  for (const r of evaluateResults) evaluate.mockResolvedValueOnce(r);
+  const page = { setDefaultTimeout: vi.fn(), on: vi.fn(), setContent: vi.fn(), evaluate, pdf: vi.fn().mockResolvedValue(pdf), close: vi.fn().mockResolvedValue(undefined) };
+  const context = { routeWebSocket: vi.fn(), route: vi.fn(), newPage: vi.fn(async () => page), close: vi.fn().mockResolvedValue(undefined) };
+  const browser = { newContext: vi.fn(async () => context) } as unknown as Browser;
+  return { browser, context, page };
+}
+
+describe('renderWeeklySummaryPdf (mock)', () => {
+  const data = makePageData(NORMAL);
+
+  it('外への通信を全部止め、ページ数が合う PDF を返し、最後に閉じる', async () => {
+    const { browser, context, page } = mockBrowser([true, { sections: 3, problems: [] }], pdfWithPages(3));
+    const pdf = await renderWeeklySummaryPdf(browser, data);
+    expect(pdf.length).toBeGreaterThan(0);
+    expect(browser.newContext).toHaveBeenCalledWith(expect.objectContaining({ serviceWorkers: 'block' }));
+    const abort = vi.fn();
+    await context.route.mock.calls[0]![1]({ abort });
+    expect(abort).toHaveBeenCalledOnce();
+    expect(context.route.mock.calls[0]![0]).toBe('**/*');
+    const close = vi.fn();
+    context.routeWebSocket.mock.calls[0]![1]({ close });
+    expect(close).toHaveBeenCalledOnce();
+    expect(page.pdf).toHaveBeenCalledWith(expect.objectContaining({ tagged: false, outline: false, format: 'A4' }));
+    expect(page.close).toHaveBeenCalledOnce();
+    expect(context.close).toHaveBeenCalledOnce();
+  });
+
+  it('あふれたページは、ページ番号と種類だけをエラーにして、閉じる', async () => {
+    const { browser, context, page } = mockBrowser([true, { sections: 3, problems: [[2, 'height'], [3, 'width']] }], pdfWithPages(3));
+    await expect(renderWeeklySummaryPdf(browser, data)).rejects.toThrow('2ページ目で高さがあふれた、3ページ目で文字が横にはみ出した');
+    expect(page.pdf).not.toHaveBeenCalled();
+    expect(page.close).toHaveBeenCalledOnce();
+    expect(context.close).toHaveBeenCalledOnce();
+  });
+
+  it('PDF のページ数がセクション数と違えばエラーにして、閉じる', async () => {
+    const { browser, context } = mockBrowser([true, { sections: 3, problems: [] }], pdfWithPages(4));
+    await expect(renderWeeklySummaryPdf(browser, data)).rejects.toThrow('4ページ');
+    expect(context.close).toHaveBeenCalledOnce();
+  });
+
+  it('描画の途中で失敗しても閉じる', async () => {
+    const { browser, context, page } = mockBrowser([], pdfWithPages(1));
+    page.setContent.mockRejectedValueOnce(new Error('boom'));
+    await expect(renderWeeklySummaryPdf(browser, data)).rejects.toThrow('boom');
+    expect(page.close).toHaveBeenCalledOnce();
+    expect(context.close).toHaveBeenCalledOnce();
+  });
+});
+
+describe('buildWeeklySummaryHtml', () => {
+  it('データは JSON の script 要素に入り、< は文字コードで書かれる', () => {
+    const html = buildWeeklySummaryHtml(makePageData(NORMAL, { name: '</script><script>alert(1)</script>' }));
+    expect(html.match(/<script/g)).toHaveLength(2);
+    expect(html).toContain('\\u003c/script');
+  });
+});
+
+const BROWSER = process.env.WEEKLY_SUMMARY_PDF_BROWSER_TEST === '1';
+const LARGE: FixtureSize = {
+  parts: 40, itemsPerPart: 60, points: 60, machines: 1, serials: 120, columns: 100, daily: 30, dailyMachines: 130, abnormal: 60, riggings: 200, instruments: 200,
+};
+
+async function renderReal(size: FixtureSize, name?: string) {
+  const data = makePageData(size, { name });
+  const browser = await browserPool.getSharedChromium();
+  const pdf = await renderWeeklySummaryPdf(browser, data);
+  const context = await browser.newContext({ viewport: { width: 900, height: 1200 }, serviceWorkers: 'block' });
+  try {
+    const page = await context.newPage();
+    await page.route('**/*', (r) => r.abort());
+    await page.setContent(buildWeeklySummaryHtml(data), { waitUntil: 'load' });
+    const text = (await page.evaluate('document.body.innerText')) as string;
+    const sections = (await page.evaluate('document.querySelectorAll("section.page").length')) as number;
+    const fired = (await page.evaluate('typeof window._f !== "undefined"')) as boolean;
+    const counts = (await page.evaluate(
+      '({ detail: document.querySelectorAll(".irow").length, numeric: document.querySelectorAll(".apx tbody tr:not(.g)").length, serial: document.querySelectorAll(".cov td.s").length, cell: document.querySelectorAll(".cov td.c").length, abnormal: document.querySelectorAll(".abr").length })',
+    )) as Record<string, number>;
+    return { data, pdf, text, sections, fired, counts };
+  } finally {
+    await context.close();
+  }
+}
+const pageCount = (pdf: Buffer) => pdf.toString('latin1').match(/\/Type\s*\/Page(?![\w])/g)?.length ?? 0;
+const count = (text: string, token: string) => text.split(token).length - 1;
+
+describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
+  afterAll(browserPool.closeSharedChromium);
+
+  it('(a) 普通の件数: ページ数が一致し、PDF に動くものが無い', async () => {
+    const { pdf, sections } = await renderReal(NORMAL);
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pageCount(pdf)).toBe(sections);
+    // 圧縮された中身を除いて調べる
+    const text = pdf.toString('latin1').replace(/stream[\s\S]*?endstream/g, 'stream endstream');
+    expect(text).not.toMatch(/\/JavaScript|\/JS\b|\/EmbeddedFile|\/AcroForm|\/URI/);
+  }, 120_000);
+
+  it('(b) 多い件数: 例外なく、全部の行が出て、ページ数が一致する', async () => {
+    const { data, pdf, text, sections, counts } = await renderReal(LARGE);
+    expect(pageCount(pdf)).toBe(sections);
+    expect(data.layout.details.length).toBeGreaterThan(40);
+    // 表の列を分けたときは、製番がその分だけ出る
+    const first = data.layout.coverage.filter((c) => c.rows.start === 0).length;
+    expect(first).toBeGreaterThan(1);
+    for (let i = 0; i < 120; i++) expect(count(text, `SN0-${String(i).padStart(4, '0')}`)).toBe(first);
+    expect(counts).toEqual({ detail: 40 * 60, numeric: 40 * 60, serial: 120 * first, cell: 120 * 100, abnormal: 60 * 2 });
+    for (let i = 0; i < 130; i++) expect(count(text, `設備${String(i).padStart(4, '0')}`)).toBeGreaterThanOrEqual(i < 60 ? 2 : 1);
+    for (let i = 0; i < 200; i++) expect(count(text, `治具${String(i).padStart(4, '0')}`)).toBe(1);
+    for (let i = 0; i < 200; i++) expect(count(text, `計器${String(i).padStart(4, '0')}`)).toBe(1);
+  }, 600_000);
+
+  it('(c) 全部空でも1冊の PDF になる', async () => {
+    const { pdf, sections } = await renderReal(EMPTY);
+    expect(sections).toBeGreaterThan(0);
+    expect(pageCount(pdf)).toBe(sections);
+  }, 120_000);
+
+  it('(d) script を閉じる文字列や記号が入っても、実行されず、そのまま出る', async () => {
+    for (const hostile of ['</script><script>window._f=1</script>', '&<>"\'&amp;'.repeat(6), 'とても長い試験部品の名前'.repeat(4)]) {
+      const { text, fired, pdf, sections } = await renderReal(NORMAL, hostile);
+      expect(fired).toBe(false);
+      expect(text.replace(/\s/g, '')).toContain(hostile.replace(/\s/g, ''));
+      expect(pageCount(pdf)).toBe(sections);
+    }
+  }, 120_000);
+
+  it('(e) Cpk を計算できない品目は、値を作らずにそう書く', async () => {
+    const data = makePageData(NORMAL);
+    const part = data.self.parts.find((x) => x.verdict === 'keep' || x.verdict === 'almost')!;
+    Object.assign(part, { worstItem: null, worstCpk: null, checks: { ...part.checks, sample: 'ok', cpk: 'hold' } });
+    const browser = await browserPool.getSharedChromium();
+    const page = await browser.newPage();
+    await page.setContent(buildWeeklySummaryHtml(data));
+    const text = (await page.evaluate('document.body.innerText')) as string;
+    await page.close();
+    expect(count(text, 'Cpk を計算できない')).toBe(2);
+    expect(text).not.toContain('null');
+  }, 120_000);
+});

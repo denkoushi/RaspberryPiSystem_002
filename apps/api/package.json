@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/main.ts",
-    "build": "tsc -p tsconfig.build.json && mkdir -p dist/services/visualization/renderers/pallet-board && cp -R src/services/visualization/renderers/pallet-board/assets dist/services/visualization/renderers/pallet-board/ && cp -R src/services/assembly/procedure-dictation-gold dist/services/assembly/",
+    "build": "tsc -p tsconfig.build.json && mkdir -p dist/services/visualization/renderers/pallet-board && cp -R src/services/visualization/renderers/pallet-board/assets dist/services/visualization/renderers/pallet-board/ && cp -R src/services/assembly/procedure-dictation-gold dist/services/assembly/ && mkdir -p dist/services/reports/weekly-summary && cp -R src/services/reports/weekly-summary/assets dist/services/reports/weekly-summary/",
     "start": "node dist/main.js",
     "lint": "eslint .",
     "test": "vitest run",
