@@ -2115,3 +2115,4 @@ APIの概要と詳細。
 - [コード健全化 第2期](plans/code-health-phase2-execplan.md) — 画面の鍵の集約の続き、ファイル配信のエラー応答の共通化、大きいファイルのテストと分割、ESLint 9 への更新を段階ごとに進める計画と進捗。
 - 配膳スマホの日程・製番からの照合: [ExecPlan](./plans/mobile-placement-schedule-execplan.md)
 - [Pi4 kiosk screen session account](plans/kiosk-unprivileged-session-execplan.md) — Optional screen account, disabled mechanism delivery, trial, physical verification, and gradual rollout.
+- [週次サマリーの PDF を毎週メールで送る](plans/20261201-weekly-summary-pdf-mail.md)

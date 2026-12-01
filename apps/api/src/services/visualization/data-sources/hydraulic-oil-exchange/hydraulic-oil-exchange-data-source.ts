@@ -3,7 +3,8 @@ import { normalizeMachineNameForSignage } from '../../../signage/kiosk-progress-
 import type { TableVisualizationData } from '../../visualization.types.js';
 import type { DataSource } from '../data-source.interface.js';
 import { clampPositiveInt } from '../_shared/data-source-utils.js';
-import { exchangeDates, jstDate, normalizeCycle, type ExchangeState } from './cycle-date.js';
+import { jstDate } from '../../../../lib/jst-date.js';
+import { exchangeDates, normalizeCycle, type ExchangeState } from './cycle-date.js';
 import { isRobodrill } from './is-robodrill.js';
 
 const COLUMNS = ['equipmentManagementNumber', 'machineName', 'subText', 'cycle', 'lastDate', 'nextDate', 'remainingDays', 'state', 'source'];

@@ -53,7 +53,7 @@ function resolveTokyoDayRange(date?: string): { date: string; start: Date; end: 
   return { date: resolvedDate, start, end };
 }
 
-function extractEquipmentNumber(rowData: unknown): string | null {
+export function extractEquipmentNumber(rowData: unknown): string | null {
   if (!rowData || typeof rowData !== 'object' || Array.isArray(rowData)) {
     return null;
   }
@@ -69,7 +69,7 @@ function extractEquipmentNumber(rowData: unknown): string | null {
   return null;
 }
 
-function extractInspectionResult(rowData: unknown): string | null {
+export function extractInspectionResult(rowData: unknown): string | null {
   if (!rowData || typeof rowData !== 'object' || Array.isArray(rowData)) {
     return null;
   }
@@ -85,7 +85,7 @@ function extractInspectionResult(rowData: unknown): string | null {
   return null;
 }
 
-function extractInspectionItem(rowData: unknown): string | null {
+export function extractInspectionItem(rowData: unknown): string | null {
   if (!rowData || typeof rowData !== 'object' || Array.isArray(rowData)) {
     return null;
   }
@@ -101,7 +101,7 @@ function extractInspectionItem(rowData: unknown): string | null {
   return null;
 }
 
-function parseDateValue(value: unknown): Date | null {
+export function parseDateValue(value: unknown): Date | null {
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
     return value;
   }
@@ -197,7 +197,7 @@ function parseDateValue(value: unknown): Date | null {
   return null;
 }
 
-function extractInspectionAt(rowData: unknown): Date | null {
+export function extractInspectionAt(rowData: unknown): Date | null {
   if (!rowData || typeof rowData !== 'object' || Array.isArray(rowData)) {
     return null;
   }
@@ -213,7 +213,7 @@ function extractInspectionAt(rowData: unknown): Date | null {
   return null;
 }
 
-function classifyInspectionResult(result: string | null): 'normal' | 'abnormal' | null {
+export function classifyInspectionResult(result: string | null): 'normal' | 'abnormal' | null {
   if (!result) {
     return null;
   }

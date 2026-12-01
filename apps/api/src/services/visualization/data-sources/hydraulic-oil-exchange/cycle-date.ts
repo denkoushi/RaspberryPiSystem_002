@@ -1,4 +1,5 @@
-const DAY_MS = 86_400_000;
+import { DAY_MS, jstDate } from '../../../../lib/jst-date.js';
+
 export type ExchangeState = 'overdue' | 'soon' | 'ok' | 'unknown' | 'none';
 
 export function normalizeCycle(value: string | null | undefined): string {
@@ -23,10 +24,6 @@ export function parseCycle(value: string | null | undefined): { amount: number; 
 export function formatCyclePill(value: string | null | undefined): string {
   const parsed = parseCycle(value);
   return parsed ? `${parsed.amount === 1 ? '' : parsed.amount}${parsed.unit}` : normalizeCycle(value);
-}
-
-export function jstDate(date: Date): string {
-  return new Date(date.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
 }
 
 export function exchangeDates(last: Date, cycle: string | null, today: Date) {
