@@ -208,7 +208,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   // The first row keeps room on its right for the send-out button, when that button is drawn inside the row.
   const sendOutInRow = Boolean(singleGroup?.resource && (sharedDrag || !showResourceHead || hideResourceHead || resourceHeadContainer === null) && sendOut.button(singleGroup.resource));
   const foldedTicks = useMemo(() => buildSingleResourceTicks(foldedWindows, singleHours, singlePauses, dayWidth, Math.max(1, viewportWidth - labelWidth), sendOutInRow ? 62 : 0, scale), [foldedWindows, singleHours, singlePauses, dayWidth, viewportWidth, labelWidth, sendOutInRow, scale]);
-  const foldedRows = useMemo(() => new Map(singleGroup?.rows.flatMap((row) => foldSingleResourceRows(row, foldedWindows, dayWidth).map((folded, index) => [folded.key, { row: folded, window: foldedWindows[index]!, ticks: foldedTicks[index]! }] as const)) ?? []), [singleGroup, foldedWindows, foldedTicks, dayWidth]);
+  const foldedRows = useMemo(() => new Map(singleGroup?.rows.flatMap((row) => foldSingleResourceRows(row, foldedWindows, dayWidth).map((folded, index) => [folded.key, { row: folded, display: { window: foldedWindows[index]!, ticks: foldedTicks[index]! } }] as const)) ?? []), [singleGroup, foldedWindows, foldedTicks, dayWidth]);
   // The scheduler still sees every resource. Only these render rows are folded/filtered.
   const renderedGroups = useMemo(() => singleGroup ? [{ ...singleGroup, rows: [...foldedRows.values()].map(({ row }) => row) }] : layout.groups,
     [singleGroup, foldedRows, layout.groups]);
@@ -224,7 +224,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const barLocations = useMemo<GanttBarLocations>(() => {
     const result = new Map<string, { first: GanttBarLocation; last: GanttBarLocation }>();
     for (const group of renderedGroups) for (const row of group.rows) for (const bar of row.bars) {
-      const location = { rowKey: row.key, bar, start: foldedRows.get(row.key)?.window.start ?? layout.start };
+      const location = { rowKey: row.key, bar, start: foldedRows.get(row.key)?.display.window.start ?? layout.start };
       const previous = result.get(bar.item.itemId);
       result.set(bar.item.itemId, { first: previous?.first ?? location, last: location });
     }
@@ -252,7 +252,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const { frozen } = usePlanningBoardOffline();
   const dragLanes = useMemo(() => renderedGroups.flatMap((group) => group.resource
     ? singleGroup ? group.rows.map((row) => ({ resource: group.resource!, bars: row.bars.filter((bar) => bar.item.kind === 'test' || !bar.item.standardHoursMissing), rowKey: row.key,
-      start: foldedRows.get(row.key)!.window.start, end: foldedRows.get(row.key)!.window.end }))
+      start: foldedRows.get(row.key)!.display.window.start, end: foldedRows.get(row.key)!.display.window.end }))
       : [{ resource: group.resource, bars: group.rows.flatMap((row) => row.bars).filter((bar) => bar.item.kind === 'test' || !bar.item.standardHoursMissing) }] : []), [renderedGroups, singleGroup, foldedRows]);
   const { dragPreview: activeDrag, dragStore, dragPointer, subscribePreview, setDragPreview, dragLanes: availableDragLanes, ownsDragPreview } = usePlanningBoardSharedDrag(sharedDrag, singleResourceCd, dragLanes);
   const [selectedPreview, setShelfSelection] = useShelfSelectionPreview(dragLanes, layout.start, dayWidth);
@@ -577,9 +577,9 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
             <div className="relative">
             {forward ? group.rows.map((row, rowIndex) => {
               const folded = foldedRows.get(row.key);
-              const rowStart = folded?.window.start ?? layout.start;
-              const rowEnd = folded?.window.end ?? layout.end;
-              return <PlanningBoardForwardRowBinding store={dragStore} fallback={selectionFallback} resource={group.resource} folded={Boolean(folded)} nearViewport={!foldedWindowActive || (nearbyFoldedRows?.has(row.key) ?? rowIndex < 6)} fillRowHeight={fillRowHeight} foldedWindow={folded?.window} ticks={folded?.ticks} window={ganttWindow} registerRow={registerRow} seibanColors={seibanColors} focusedSeiban={row.bars.some((bar) => bar.item.kind !== 'test' && bar.item.fseiban === focusedSeiban) ? focusedSeiban : null} sendOutFocusId={row.bars.some((bar) => bar.item.itemId === sendOut.focusId) ? sendOut.focusId : null} key={row.key} row={row} chipsByPart={chipsByPart} placementByPart={placementByPart} start={rowStart} end={rowEnd} today={layout.today} now={folded ? layout.now! >= folded.window.start && layout.now! < folded.window.end ? singleResourceWindowTime(folded.window, layout.now!) : NaN : layout.now!} width={width} dayWidth={dayWidth} scale={scale}
+              const rowStart = folded?.display.window.start ?? layout.start;
+              const rowEnd = folded?.display.window.end ?? layout.end;
+              return <PlanningBoardForwardRowBinding store={dragStore} fallback={selectionFallback} resource={group.resource} folded={Boolean(folded)} nearViewport={!foldedWindowActive || (nearbyFoldedRows?.has(row.key) ?? rowIndex < 6)} fillRowHeight={fillRowHeight} foldedRowDisplay={folded && rowIndex === 0 && sendOutInRow ? { ...folded.display, sendOutButton: sendOut.button(group.resource!) } : folded?.display} window={ganttWindow} registerRow={registerRow} seibanColors={seibanColors} focusedSeiban={row.bars.some((bar) => bar.item.kind !== 'test' && bar.item.fseiban === focusedSeiban) ? focusedSeiban : null} sendOutFocusId={row.bars.some((bar) => bar.item.itemId === sendOut.focusId) ? sendOut.focusId : null} key={row.key} row={row} chipsByPart={chipsByPart} placementByPart={placementByPart} start={rowStart} end={rowEnd} today={layout.today} now={folded ? layout.now! >= folded.display.window.start && layout.now! < folded.display.window.end ? singleResourceWindowTime(folded.display.window, layout.now!) : NaN : layout.now!} width={width} dayWidth={dayWidth} scale={scale}
                 onShowQueue={showQueue} onLeaveQueue={leaveQueue} onCloseQueue={closeQueue}
                 pausesForBreaks={group.resource ? !runsThroughBreaks?.has(group.resource) : row.bars.some((bar) => !runsThroughBreaks?.has(bar.resource))}
                 hours={group.resource ? dailyHoursByResource[group.resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS : Math.max(...row.bars.map((bar) => dailyHoursByResource[bar.resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS), GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS)}
@@ -588,7 +588,6 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
                 enteredHead={row.key === headRowKey ? enteredHead : undefined}
                 lanes={availableDragLanes} onDragPreview={setDragPreview}
                 focusedPartKey={sharedChain ? focusedPartKey : showChain ? focusedPartKey : null} chainPositions={chainPositions} onFocusChain={focusChain}
-                sendOutButton={folded && rowIndex === 0 && sendOutInRow ? sendOut.button(group.resource!) : null}
                 label={folded ? undefined : group.resource ? resourceLabels.get(group.resource)?.node : undefined} />;
             }) : group.rows.map((row) => <PlanningBoardGanttRow window={ganttWindow} registerRow={registerRow} seibanColors={seibanColors} focusedSeiban={focusedSeiban} sendOutFocusId={row.bars.some((bar) => bar.item.itemId === sendOut.focusId) ? sendOut.focusId : null} key={row.key} row={row} start={layout.start} width={width} dayWidth={dayWidth}
               showPieceQuantity={layout.mode !== 'forward'} completionTargetId={completionTargetId} onCompletionTarget={toggleCompletionTarget} onCompleteToggle={onCompleteToggle} completionPendingItemIds={completionPendingItemIds}
