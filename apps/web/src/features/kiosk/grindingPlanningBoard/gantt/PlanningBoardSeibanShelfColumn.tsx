@@ -7,7 +7,7 @@ import { dayLabel, dateToDay } from './planningBoardGanttLayout';
 import { GANTT_IMPORT_HATCH } from './PlanningBoardGanttRow';
 import { operationSplitColor } from './planningBoardSeibanColor';
 
-import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
+import type { SeibanShelfColumn, SeibanShelfTile } from './planningBoardSeibanShelfData';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { PointerEvent } from 'react';
 
@@ -35,20 +35,29 @@ type Props = {
 export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanShelfColumn({
   column, enteredOnly, remaining, focused, highlightedItemId, selected, showPlaceButton, placeSelected, onFocus, toggle, clickTile, onToggleCompletion, completionDisabled, startDrag, moveDrag, endDrag, clearDrag, cancelDrag
 }: Props) {
+  const isUnplaced = (tile: SeibanShelfTile) => !tile.placed && !tile.item.isCompleted;
+  const isVisible = (tile: SeibanShelfTile) => !remaining || isUnplaced(tile);
+  const frameOf = ({ item: { itemId } }: SeibanShelfTile) => ({
+    selected: selected.has(itemId), highlighted: highlightedItemId === itemId
+  });
+  const hasFrame = column.parts.some(part => part.units.some(unit => unit.some(tile => {
+    const frame = frameOf(tile);
+    return isVisible(tile) && (frame.selected || frame.highlighted);
+  })));
   return <div data-shelf-unfocused={!focused ? '' : undefined}
     className="flex w-56 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
     <button type="button" aria-label={column.seiban} aria-pressed={focused}
       onClick={() => onFocus(column.seiban, focused)}
       className={clsx('grid shrink-0 grid-cols-[1fr_auto] gap-x-1.5 rounded-t-[7px] px-2 py-1.5 text-left text-slate-950', column.color,
         focused && 'ring-inset ring-2 ring-white')}>
-      <b className="font-mono text-lg font-extrabold">{column.seiban}</b><span className="self-center font-mono text-sm font-extrabold">{column.placed}/{column.total}</span>
+      <b className={clsx('font-mono text-lg font-extrabold', hasFrame && 'underline decoration-2 underline-offset-2')}>{column.seiban}</b><span className="self-center font-mono text-sm font-extrabold">{column.placed}/{column.total}</span>
       <span className="truncate text-xs font-bold">{column.model}</span><span className={clsx('text-right font-mono text-xs font-bold', column.late && 'rounded bg-rose-400 px-1 text-white')}>{column.due ? dayLabel(dateToDay(column.due)) : ''}</span>
     </button>
     <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1.5 pb-2 pt-1">
       {column.parts.map(part => {
-        const units = part.units.map(connected => ({ connected, visible: remaining ? connected.filter(tile => !tile.placed && !tile.item.isCompleted) : connected })).filter(unit => unit.visible.length);
+        const units = part.units.map(connected => ({ connected, visible: connected.filter(isVisible) })).filter(unit => unit.visible.length);
         if (!units.length) return null;
-        const unplaced = part.units.flat().filter(tile => !tile.placed && !tile.item.isCompleted).map(tile => tile.item.itemId);
+        const unplaced = part.units.flat().filter(isUnplaced).map(tile => tile.item.itemId);
         const first = enteredOnly ? unplaced[0] : undefined;
         const completedAfter = units.flatMap(unit => unit.visible).find(tile => tile.item.isCompleted && tile.item.completionSource !== 'import' && selected.has(tile.item.itemId));
         const placeAfter = showPlaceButton ? units.flatMap(unit => unit.visible).filter(tile => selected.has(tile.item.itemId)).at(-1) : undefined;
@@ -66,11 +75,12 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
             {units.map(({ visible, connected }) => <Fragment key={connected[0]!.item.itemId}><div className="flex gap-px">
               {visible.map(tile => {
                 const index = connected.indexOf(tile);
+                const frame = frameOf(tile);
                 const color = operationSplitColor(column.color, index);
                 const done = tile.item.isCompleted;
                 return <button key={tile.item.itemId} type="button" data-testid={`planning-shelf-tile-${tile.item.itemId}`}
-                  aria-label={`${part.name || part.code} ${tile.item.itemId} ${tile.resource ?? '—'}`} aria-pressed={selected.has(tile.item.itemId)}
-                  data-highlighted={highlightedItemId === tile.item.itemId ? '' : undefined}
+                  aria-label={`${part.name || part.code} ${tile.item.itemId} ${tile.resource ?? '—'}`} aria-pressed={frame.selected}
+                  data-highlighted={frame.highlighted ? '' : undefined}
                   onPointerDown={event => startDrag(event, tile.item.itemId)} onPointerMove={moveDrag} onPointerUp={endDrag}
                   onPointerCancel={cancelDrag} onLostPointerCapture={clearDrag}
                   onContextMenu={event => event.preventDefault()}
@@ -78,8 +88,8 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
                   className={clsx('relative grid h-[18px] shrink-0 touch-none select-none place-items-center rounded-[5px] font-mono text-xs font-extrabold',
                     connected.length > 1 ? 'w-[30px]' : 'w-11', visible.length > 1 && 'first:rounded-r-none last:rounded-l-none [&:not(:first-child):not(:last-child)]:rounded-none',
                     !tile.placed && !done && 'border-2 border-dashed', tile.placed && !done && tile.item.waitingForPair && 'opacity-[.45]',
-                    selected.has(tile.item.itemId) && 'z-[1] ring-[3px] ring-white',
-                    highlightedItemId === tile.item.itemId && 'after:pointer-events-none after:absolute after:-inset-[5px] after:rounded-[7px] after:border-2 after:border-white')}
+                    frame.selected && 'z-[1] ring-[3px] ring-white',
+                    frame.highlighted && 'after:pointer-events-none after:absolute after:-inset-[5px] after:rounded-[7px] after:border-2 after:border-white')}
                   style={done ? { background: tile.item.completionSource === 'import' ? GANTT_IMPORT_HATCH : '#475569', color: '#cbd5e1' } : { background: tile.placed ? tile.late ? '#fb7185' : color : 'transparent',
                     borderColor: color, color: tile.late ? tile.placed ? '#fff' : '#fb7185' : tile.placed ? '#020617' : color }}>{tile.resource ?? '—'}</button>;
               })}
