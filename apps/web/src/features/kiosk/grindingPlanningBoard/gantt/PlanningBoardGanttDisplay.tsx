@@ -9,8 +9,9 @@ import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy
 import { usePersistedPlanningBoardPieceLinks } from '../usePersistedPlanningBoardPieceLinks';
 
 import { planningBoardHasPieceLinks } from './PlanningBoardChainLinks';
+import { PlanningBoardDayGoalProvider } from './PlanningBoardDayGoalMark';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
-import { comparePlanningBoardChainOrder, isNormalGanttBar, planningBoardVisibleBars } from './planningBoardGanttLayout';
+import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardVisibleBars } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { planningBoardSeibanColor } from './planningBoardSeibanColor';
@@ -382,9 +383,14 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
   }));
   const shared = { ...props, testBarInsertionMarkers, onTestBarAdd: insertionAvailable ? toggleInsertion : legacyAvailable ? openLegacyDialog : undefined,
     onTestBarAnchorChange: legacyAvailable ? onTestBarAnchorChange : props.onTestBarAnchorChange, machineModeButtonRef, machineMode: pair ? 2 as const : 1 as const, machineSelectionLabel: pair ? `${pair[0]}+${pair[1]}` : undefined, twoMachineDisabled: !pair && !canPair, onMachineModeChange };
-  return <> {pair
+  const gantt = pair
     ? <TwoMachineGantt {...shared} key={shared.enteredOrder?.only ? 'entered' : 'all'} onSingleResourceChange={changeSelection} ref={viewRef} onSelectedBarResource={(resource) => { lastSelected.current = resource; }} />
-    : <PlanningBoardGanttView {...shared} ref={viewRef} />}
+    : <PlanningBoardGanttView {...shared} ref={viewRef} />;
+  return <>
+    {props.category === 'grinding' || props.category === 'cutting'
+      ? <PlanningBoardDayGoalProvider key={props.category} category={props.category} today={props.layout.today}
+        now={props.layout.now ?? jstDay(new Date())}>{gantt}</PlanningBoardDayGoalProvider>
+      : gantt}
     {testDialog && (testDialog.legacyResources ? legacyAvailable : insertionAvailable && insertion?.active) && props.testBarControls && <PlanningBoardTestBarDialog sequence={props.testBarControls.nextSequence} resource={testDialog.resource} legacyResources={testDialog.legacyResources}
       onClose={closeTestDialog} onInsert={(resource, minutes, partName) => {
         const { after, legacyResources } = testDialog;

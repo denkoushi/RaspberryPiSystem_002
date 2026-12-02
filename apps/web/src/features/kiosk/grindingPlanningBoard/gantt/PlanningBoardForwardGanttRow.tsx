@@ -263,8 +263,8 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   const scaledChips = useMemo(() => verticalScale === 1 ? chipLayout : layoutChipStrips(chipLayout.strips.map((strip) => ({
     ...strip, left: strip.left / verticalScale
   })), { ...CHIP_STRIP_FIT, maxLines: chipLayout.lines }), [chipLayout, verticalScale]);
-  return <div ref={rowRef} data-gantt-vertical-scale={verticalScale} data-gantt-window-row={foldedWindow ? row.key : undefined}
-    data-gantt-lane={foldedWindow ? '' : undefined} data-resource-code={foldedWindow ? row.label : undefined} className="flex border-b border-slate-600" style={{ minHeight: rowHeight }} data-testid={`planning-forward-lane-${row.key}`}>
+  return <div ref={rowRef} data-planning-day-goal-row={row.key} data-gantt-vertical-scale={verticalScale} data-gantt-window-row={foldedWindow ? row.key : undefined}
+    data-gantt-lane={foldedWindow ? '' : undefined} data-resource-code={foldedWindow ? row.label : undefined} className="relative flex border-b border-slate-600" style={{ minHeight: rowHeight }} data-testid={`planning-forward-lane-${row.key}`}>
     {showContents && <>{!foldedWindow && <div data-gantt-lane-label className="sticky left-0 z-20 flex shrink-0 flex-col border-r border-slate-700 px-2 py-0.5 text-xs bg-slate-900 justify-evenly" style={{ width: GANTT_FORWARD_LABEL_WIDTH, fontSize: 12 * textScale, lineHeight: `${16 * textScale}px` }}>
       {label ?? <><strong className="truncate">{row.label}</strong><span className="truncate text-slate-400">{row.detail}</span></>}
     </div>}
