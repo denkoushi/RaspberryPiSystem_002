@@ -313,10 +313,11 @@ export async function deleteKioskGrindingPlanningBoardPair(id: string) {
 export async function createKioskGrindingPlanningBoardTestBar(body: GrindingPlanningBoardTestBarCreateRequest) {
   return (await api.post<GrindingPlanningBoardTestBarMutationResponse>('/kiosk/production-schedule/grinding-planning-board/test-bars', body)).data;
 }
-export async function mutateKioskGrindingPlanningBoardTestBar(id: string, action: 'delete' | 'restore' | 'complete' | 'incomplete', body: GrindingPlanningBoardTestBarMutationRequest) {
+export async function mutateKioskGrindingPlanningBoardTestBar(id: string, action: 'delete' | 'restore' | 'complete' | 'incomplete' | 'minutes', body: GrindingPlanningBoardTestBarMutationRequest) {
   const path = `/kiosk/production-schedule/grinding-planning-board/test-bars/${id.replace(/^test:/, '')}`;
   if (action === 'delete') return (await api.delete<GrindingPlanningBoardTestBarMutationResponse>(path, { data: body })).data;
   if (action === 'restore') return (await api.post<GrindingPlanningBoardTestBarMutationResponse>(`${path}/restore`, body)).data;
+  if (action === 'minutes') return (await api.put<GrindingPlanningBoardTestBarMutationResponse>(`${path}/minutes`, body)).data;
   return (await api.put<GrindingPlanningBoardTestBarMutationResponse>(`${path}/completion`, { ...body, intent: action })).data;
 }
 

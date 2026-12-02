@@ -1,3 +1,4 @@
+import { isValidTestBarMinutes, stepTestBarMinutes, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
 import { useRef, useState } from 'react';
 
 import { usePlanningBoardTestBarPartCandidates } from '../../../api/hooks/production-schedule/grinding-planning-board-test-bar-parts';
@@ -19,8 +20,8 @@ export function PlanningBoardTestBarDialog({ sequence, resources, initialResourc
   const [failed, setFailed] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const value = Number(minutes);
-  const valid = Number.isInteger(value) && value >= 5 && value <= 1440;
-  const step = (delta: number) => setMinutes(String(Math.max(5, Math.min(1440, (valid ? value : 30) + delta))));
+  const valid = isValidTestBarMinutes(value);
+  const step = (delta: number) => setMinutes(String(stepTestBarMinutes(valid ? value : 30, delta)));
   return <Dialog isOpen ariaLabel="テスト加工" title={partName || `テスト${sequence}`} onClose={onClose} initialFocusRef={input}
     size="full" overlayZIndex={90} overlayClassName="!items-center" className="!my-0 !max-w-[960px] overflow-y-auto !border-slate-600 !bg-slate-950 !text-slate-100">
     <form onSubmit={(event) => { event.preventDefault(); if (!valid || pending) return;
@@ -47,10 +48,10 @@ export function PlanningBoardTestBarDialog({ sequence, resources, initialResourc
         <div className="flex items-center gap-1.5">
           <label htmlFor="planning-test-minutes" className="mr-1 text-sm text-slate-400">時間(分)</label>
           <div className="flex gap-1.5">
-            <button type="button" aria-label="時間を5分減らす" className="h-11 w-11 rounded border border-slate-600 text-xl" disabled={pending || value <= 5} onClick={() => step(-5)}>−</button>
-            <input ref={input} id="planning-test-minutes" type="number" min={5} max={1440} step={5} value={minutes} disabled={pending}
+            <button type="button" aria-label="時間を5分減らす" className="h-11 w-11 rounded border border-slate-600 text-xl" disabled={pending || value <= TEST_BAR_MINUTES.min} onClick={() => step(-TEST_BAR_MINUTES.step)}>−</button>
+            <input ref={input} id="planning-test-minutes" type="number" min={TEST_BAR_MINUTES.min} max={TEST_BAR_MINUTES.max} step={TEST_BAR_MINUTES.step} value={minutes} disabled={pending}
               onChange={(event) => setMinutes(event.target.value)} className="h-11 w-[90px] min-w-0 rounded border border-slate-600 bg-slate-900 text-center font-mono text-lg" />
-            <button type="button" aria-label="時間を5分増やす" className="h-11 w-11 rounded border border-slate-600 text-xl" disabled={pending || value >= 1440} onClick={() => step(5)}>＋</button>
+            <button type="button" aria-label="時間を5分増やす" className="h-11 w-11 rounded border border-slate-600 text-xl" disabled={pending || value >= TEST_BAR_MINUTES.max} onClick={() => step(TEST_BAR_MINUTES.step)}>＋</button>
           </div>
         </div>
         <div className="flex min-w-[260px] flex-1 gap-2"><button type="submit" disabled={!valid || pending} className="h-12 flex-1 rounded-lg bg-violet-300 font-bold text-indigo-950 disabled:opacity-40">差し込む</button>

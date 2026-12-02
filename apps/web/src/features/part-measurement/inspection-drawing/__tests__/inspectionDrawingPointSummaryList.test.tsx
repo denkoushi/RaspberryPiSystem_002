@@ -115,7 +115,7 @@ describe('InspectionDrawingPointSummaryList', () => {
       />
     );
 
-    const valueRow = container.querySelector('.min-w-0.flex-1.break-all');
+    const valueRow = container.querySelector('.min-w-0.whitespace-nowrap');
     expect(valueRow).toBeTruthy();
     expect(valueRow?.textContent).toContain('12345678901234567890');
     expect(screen.getByText('NG')).toBeInTheDocument();
@@ -208,6 +208,34 @@ describe('InspectionDrawingPointSummaryList', () => {
     fireEvent.click(screen.getByRole('button', { name: /測定点 No\.1/ }));
     expect(onCapture).toHaveBeenCalled();
     expect(onSelect).toHaveBeenCalledWith('p1');
+  });
+
+  it('shows operator value line only when operatorValues is provided', () => {
+    const points = [makePoint({ id: 'p1', markerNo: 1 })];
+    const { rerender } = render(
+      <InspectionDrawingPointSummaryList
+        points={points}
+        selectedPointId={null}
+        onSelectPoint={() => undefined}
+        showMeasurementStatus
+        operatorValues={{ p1: 'PASS' }}
+        variant="sidebar"
+      />
+    );
+    const line = screen.getByTestId('measurement-point-summary-operator-value');
+    expect(line).toHaveTextContent('作業者');
+    expect(line).toHaveTextContent('OK');
+
+    rerender(
+      <InspectionDrawingPointSummaryList
+        points={points}
+        selectedPointId={null}
+        onSelectPoint={() => undefined}
+        showMeasurementStatus
+        variant="sidebar"
+      />
+    );
+    expect(screen.queryByText('作業者')).not.toBeInTheDocument();
   });
 
   it('shows empty message when there are no points', () => {
