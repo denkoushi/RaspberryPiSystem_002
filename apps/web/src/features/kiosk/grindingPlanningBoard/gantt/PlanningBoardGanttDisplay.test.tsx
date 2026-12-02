@@ -1038,7 +1038,7 @@ describe('two-machine chain links', () => {
 
   const controls = (): NonNullable<PlanningBoardGanttProps['testBarControls']> => ({
     bars: [], nextSequence: 1, selectedId: null, selectedBar: null, disabled: false,
-    select: vi.fn(), create: vi.fn(async () => true), remove: vi.fn(), complete: vi.fn(), accept: vi.fn(), undo: vi.fn()
+    select: vi.fn(), create: vi.fn(async () => true), remove: vi.fn(), complete: vi.fn(), rename: vi.fn(), accept: vi.fn(), undo: vi.fn()
   });
   const expectCleared = () => {
     expect(screen.queryByRole('region', { name: '工程のつながり' })).toBeNull();
@@ -1088,7 +1088,7 @@ describe('two-machine chain links', () => {
 
   it.each([0, 1])('keeps the insertion anchor when transferring the same part (owner %s)', async owner => {
     const testControls = controls();
-    render(<PlanningBoardGanttDisplay {...pieces()} testBarCreationEnabled testBarControls={testControls} />);
+    render(<PlanningBoardGanttDisplay {...pieces()} category="cutting" testBarCreationEnabled testBarControls={testControls} />);
     fireEvent.click(bar(owner));
     fireEvent.click(bar(1 - owner));
     expect(screen.getByRole('region', { name: '工程のつながり' })).toBeInTheDocument();

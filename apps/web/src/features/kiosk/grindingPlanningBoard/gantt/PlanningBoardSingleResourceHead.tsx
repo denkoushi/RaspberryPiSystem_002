@@ -10,7 +10,7 @@ import type { PlanningBoardEnteredOrder } from './planningBoardGanttViewTypes';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourceDailyHours } from '@raspi-system/shared-types';
 import type { ReactNode } from 'react';
 
-export function PlanningBoardSingleResourceHead({ sendOutButton, enteredOrder, onTestBarAdd, testBarDisabled, testMinutes = 0, machineModeButtonRef, machineSelectionLabel, machineSelectionLocked = false, resourceCd, resourceCds: incomingResourceCds, names, hours, pausesForBreaks, averageSeconds, disabled, pickerOpen, onOpenPicker, onCapacityChange, onBreaksChange, unitSplitEnabledByResource, onUnitSplitChange, unitSplitAvailable = false, items = [], minutes, onSourceChange, sheetOpen = false, onToggleSheet, minutesPending = false, machineMode = 1, twoMachineDisabled = false, onMachineModeChange }: {
+export function PlanningBoardSingleResourceHead({ sendOutButton, enteredOrder, onTestBarAdd, testBarSelecting, testBarDisabled, testMinutes = 0, machineModeButtonRef, machineSelectionLabel, machineSelectionLocked = false, resourceCd, resourceCds: incomingResourceCds, names, hours, pausesForBreaks, averageSeconds, disabled, pickerOpen, onOpenPicker, onCapacityChange, onBreaksChange, unitSplitEnabledByResource, onUnitSplitChange, unitSplitAvailable = false, items = [], minutes, onSourceChange, sheetOpen = false, onToggleSheet, minutesPending = false, machineMode = 1, twoMachineDisabled = false, onMachineModeChange }: {
   sendOutButton?: ReactNode;
   enteredOrder?: Pick<PlanningBoardEnteredOrder, 'only' | 'change'>;
   onTestBarAdd?: () => void;
@@ -37,6 +37,7 @@ export function PlanningBoardSingleResourceHead({ sendOutButton, enteredOrder, o
   pausesForBreaks: boolean;
   averageSeconds: number | undefined;
   disabled: boolean;
+  testBarSelecting?: boolean;
   testBarDisabled?: boolean;
   pickerOpen: boolean;
   onOpenPicker?: (anchor: HTMLElement) => void;
@@ -55,7 +56,7 @@ export function PlanningBoardSingleResourceHead({ sendOutButton, enteredOrder, o
   const capacityTargets = pair ? [...new Set([resourceCd, ...resourceCds])] : resourceCd;
   const buttonClass = (pressed: boolean) => clsx('h-8 w-[52px] shrink-0 rounded-md border text-[15px] font-bold disabled:opacity-40 aria-disabled:opacity-40',
     pressed ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 bg-slate-900 text-slate-200');
-  return <div data-testid="planning-single-resource-head" className="flex h-10 shrink-0 items-center gap-2 overflow-x-auto border-b border-slate-700 bg-slate-950 px-2 [scrollbar-width:none]">
+  return <div data-testid="planning-single-resource-head" className={`flex ${onTestBarAdd && testBarSelecting !== undefined ? 'h-12' : 'h-10'} shrink-0 items-center gap-2 overflow-x-auto border-b border-slate-700 bg-slate-950 px-2 [scrollbar-width:none]`}>
     <button type="button" aria-label="1台の資源CDを選ぶ" aria-expanded={pickerOpen && !machineSelectionLocked} disabled={machineSelectionLocked} onClick={(event) => { if (!machineSelectionLocked) onOpenPicker?.(event.currentTarget); }}
       className="flex h-8 shrink-0 items-baseline gap-2 whitespace-nowrap rounded-md border border-slate-600 px-2">
       <b className="font-mono text-[17px]">{machineSelectionLabel ?? resourceCd}</b><span className="text-sm font-bold text-slate-300">{machineMode === 2 ? '2台' : names?.join(' / ')}</span><span className="text-[11px] text-slate-400">▼</span>
@@ -91,8 +92,8 @@ export function PlanningBoardSingleResourceHead({ sendOutButton, enteredOrder, o
         onClick={() => onSourceChange?.(source)}>{source === 'original' ? '元の値' : '独自の値'} <span className="font-mono">{(totals[source] / 60).toFixed(1)}h</span></button>)}
     </div>
     <button type="button" aria-expanded={sheetOpen} onClick={onToggleSheet} className="h-8 shrink-0 whitespace-nowrap rounded-md border border-amber-500 px-3 text-sm font-bold text-amber-300">品番の値 {valueCount} {sheetOpen ? '▼' : '▲'}</button>
-    {onTestBarAdd && <button type="button" aria-label="棒を差し込む" disabled={disabled || frozen || testBarDisabled} onClick={onTestBarAdd}
-      className="h-8 w-11 shrink-0 rounded-lg border pb-0.5 text-[22px] font-extrabold leading-none disabled:opacity-40"
-      style={{ borderColor: '#a78bfa', background: 'rgba(167,139,250,.15)', color: '#c4b5fd' }}>＋</button>}
+    {onTestBarAdd && <button type="button" aria-label="棒を差し込む" aria-pressed={testBarSelecting} disabled={disabled || frozen || testBarDisabled} onClick={onTestBarAdd}
+      className={`${testBarSelecting === undefined ? 'h-8' : 'h-11'} w-11 shrink-0 rounded-lg border pb-0.5 text-[22px] font-extrabold leading-none disabled:opacity-40`}
+      style={{ borderColor: '#a78bfa', background: testBarSelecting ? '#c4b5fd' : 'rgba(167,139,250,.15)', color: testBarSelecting ? '#1e1b4b' : '#c4b5fd' }}>＋</button>}
   </div>;
 }
