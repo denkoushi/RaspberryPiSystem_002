@@ -178,7 +178,7 @@ describe('atomic resource move with real item projection', () => {
     expect(atomic.items[1]).toMatchObject({ orderPinned: true, specialDue: moved.specialDue, effectiveDueDate: moved.effectiveDueDate });
     expect(mocks.tx.$transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'ReadCommitted', timeout: 30000, maxWait: 15000 });
     expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.deleteMany).toHaveBeenCalledWith({
-      where: { OR: [{ sourceRowId: moved.sourceRowId, itemKey: moved.itemId }] }
+      where: { OR: [{ sourceRowId: moved.sourceRowId, itemKey: moved.itemId, resourceCd: moved.effectiveResourceCd }] }
     });
     const pieces = await import('../sessaku-pieces/piece-key.js');
     const state = await import('../grinding-planning-board/state.js');
@@ -213,7 +213,7 @@ describe('atomic resource move with real item projection', () => {
       expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.deleteMany).not.toHaveBeenCalled();
       await save({ entered: false });
       expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.deleteMany).toHaveBeenCalledExactlyOnceWith({
-        where: { OR: [key] }
+        where: { OR: [{ ...key, resourceCd: '305' }] }
       });
     } finally {
       mocks.cutting.mockReturnValue(false);

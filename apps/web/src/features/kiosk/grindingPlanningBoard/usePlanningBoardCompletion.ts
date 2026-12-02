@@ -96,6 +96,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
       saved = true;
       setMountOverlay((previous) => new Map(previous).set(item.itemId, { ...optimistic, savedAt: latestDataRef.current?.snapshotId ?? data.snapshotId }));
       await refetch({ loadUnaffectedRevision: data.sourceRevision }).catch(() => undefined);
+      void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll, refetchType: 'none' });
     } catch (error) {
       if (generation !== gate.generation()) return;
       notify('取り付け状態を保存できませんでした。時間をおいて再試行してください。', 'error');
@@ -111,7 +112,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
         return next;
       });
     }
-  }, [category, currentItemsRef, gate, interactionLocked, mountOverlay, notify, piecePendingRef, refetch, saveMount]);
+  }, [category, currentItemsRef, gate, interactionLocked, mountOverlay, notify, piecePendingRef, queryClient, refetch, saveMount]);
   useEffect(() => {
     if (!data || boardQuery.isPlaceholderData) return;
     setCompletionOverlay((current) => {

@@ -1,9 +1,9 @@
 import type { Prisma } from '@prisma/client';
 import type { CurrentProjection, OverrideRequest } from './shared.js';
 
-/** Clears mounts invalidated by this request, then saves the requested mounts (one row per board item). */
+/** Clears mounts on the machine this site moved away from (other sites may mount the same item elsewhere), then saves the requested mounts (one row per board item). */
 export async function writePlanningBoardMounts(client: Prisma.TransactionClient, current: CurrentProjection,
-  requests: readonly OverrideRequest[], cleared: ReadonlyArray<{ sourceRowId: string; itemKey: string }>): Promise<void> {
+  requests: readonly OverrideRequest[], cleared: ReadonlyArray<{ sourceRowId: string; itemKey: string; resourceCd: string }>): Promise<void> {
   if (cleared.length) await client.productionScheduleGrindingPlanningBoardMount.deleteMany({ where: { OR: [...cleared] } });
   for (const request of requests) {
     const resourceCd = request.mountedResourceCd;

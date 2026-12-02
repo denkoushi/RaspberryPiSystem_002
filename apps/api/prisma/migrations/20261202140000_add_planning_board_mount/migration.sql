@@ -14,8 +14,6 @@ CREATE INDEX "PSPlanningMount_piece_idx" ON "ProductionScheduleGrindingPlanningB
 -- Both kiosk completion and CSV completion writes clear the mount in the same transaction.
 CREATE FUNCTION "clear_planning_board_mount_for_row_completion"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  -- Board writes lock the source row before reading completion.
-  PERFORM 1 FROM "CsvDashboardRow" WHERE "id" = NEW."csvDashboardRowId" FOR NO KEY UPDATE;
   DELETE FROM "ProductionScheduleGrindingPlanningBoardMount" WHERE "sourceRowId" = NEW."csvDashboardRowId";
   RETURN NEW;
 END;
