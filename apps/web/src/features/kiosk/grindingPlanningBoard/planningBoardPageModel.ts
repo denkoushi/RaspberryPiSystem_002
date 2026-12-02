@@ -19,6 +19,7 @@ export type CompletionOverlay = {
   category: GrindingPlanningBoardCategory;
   snapshotId: string;
   saved?: boolean;
+  clearMount?: boolean;
   staleSnapshotId?: string;
 };
 
@@ -106,6 +107,7 @@ export function applyOptimisticOverride(
   return {
     ...item,
     effectiveResourceCd: nextResource,
+    ...(resourceChanged || request.entered === false ? { mountedResourceCd: null } : {}),
     effectiveDueDate: nextDue,
     ...(request.entered === undefined ? {} : { entered: request.entered }),
     alternateRank: request.alternateRank !== undefined ? request.alternateRank : resourceChanged || dueChanged && !item.entered ? null : item.alternateRank,

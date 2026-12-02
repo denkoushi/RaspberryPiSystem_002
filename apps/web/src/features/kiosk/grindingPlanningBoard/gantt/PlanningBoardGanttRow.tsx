@@ -12,6 +12,7 @@ import { ganttBarGeometry, unknownPlanningBarWidth } from './planningBoardGanttG
 import { isNormalGanttBar , dateToDay, dayLabel, shiftedDueDate } from './planningBoardGanttLayout';
 import { PlanningBoardGanttSendOutStars } from './PlanningBoardGanttSendOutStars';
 import { PlanningBoardLateStar, usePlanningBoardLateStars } from './planningBoardLateStars';
+import { PlanningBoardMountMark } from './PlanningBoardMountMark';
 import { PlanningBoardNonconformityMark } from './PlanningBoardNonconformityMark';
 import { planningBoardNonconformityMarkKey, PlanningBoardNonconformityMarksContext } from './planningBoardNonconformityMarks';
 import { PIECE_NOTCH_MIN_WIDTH, pieceNotchClipPath } from './planningBoardPieceNotch';
@@ -228,6 +229,7 @@ export const PlanningBoardGanttRow = memo(function PlanningBoardGanttRow({
           return <PlanningBoardNonconformityMark key={`nc:${bar.item.itemId}`} itemId={bar.item.itemId} partNumber={bar.item.fhincd} resourceCd={bar.resource} dimmed={interaction.focusedSeiban != null && interaction.focusedSeiban !== bar.item.fseiban}
             style={{ top: 1, left: rect.left + rect.width - (bar.unknown ? unknownPlanningBarWidth(bar.item) : Math.max(5, (bar.end! - bar.start!) * dayWidth)) }} />;
         })}
+        {visibleBars.map((bar) => <PlanningBoardMountMark key={bar.item.itemId} bar={bar} start={start} dayWidth={dayWidth} />)}
         {visibleBars.filter((bar) => lateStars.has(bar.item.itemId)).map((bar) => (
           <PlanningBoardLateStar key={`late:${bar.item.itemId}`} left={(bar.end! - start) * dayWidth - (bar.unknown ? unknownPlanningBarWidth(bar.item) : Math.max(5, (bar.end! - bar.start!) * dayWidth))} top={26} />
         ))}

@@ -40,8 +40,13 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
     category: params.category,
     fseibans: stateOrder(params.state)
   });
-  const [policy, overrides] = await Promise.all([getResourceCategoryPolicy({ siteKey: params.siteKey }), readOverrides(params.client, params.siteKey)]);
   const rows = source.rows;
+  const [policy, overrides, mounts] = await Promise.all([
+    getResourceCategoryPolicy({ siteKey: params.siteKey }), readOverrides(params.client, params.siteKey),
+    params.category === 'cutting' && rows.length ? params.client.productionScheduleGrindingPlanningBoardMount.findMany({
+      select: { itemKey: true, sourceRowId: true, resourceCd: true }
+    }) : []
+  ]);
   const details = source.details;
   const displayRowIds = rows.filter((row) => {
     if (!params.selectedFseibans) return true;
@@ -51,6 +56,13 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
   const resourceCapacity = params.includePieces ? await getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey }, params.client) : undefined;
   const input: GrindingPlanningBoardProjectionInput = { missingStandardHoursRows: params.missingStandardHoursRows, resourceCapacity, resourceMinutes: params.resourceMinutes, pieceSets: source.pieceSets, includePieces: params.includePieces, dueSource: params.dueSource, rows, details, ranks, overrides, progressRows: source.progressRows, category: params.category, view: params.view, seibanOrder: stateOrder(params.state), selectedFseibans: params.selectedFseibans, machineNameBySeiban: params.machineNames, isResourceInCategory: (resourceCd, category) => isCategoryResource(resourceCd, category, policy) };
   const projection = projectGrindingPlanningBoard(input);
+  if (mounts.length) {
+    const mountsByItem = new Map(mounts.map((mount) => [`${mount.sourceRowId}:${mount.itemKey}`, mount.resourceCd]));
+    for (const item of projection.items) {
+      const resource = mountsByItem.get(`${item.sourceRowId}:${item.itemId}`);
+      if (resource && !item.isCompleted && resource === item.effectiveResourceCd) item.mountedResourceCd = resource;
+    }
+  }
   // Even a row-only response needs the counterpart's piece arrivals.
   const splitRows = !params.includePieces && params.category !== 'cutting' && source.pieceSets?.size
     ? rows.filter((row) => source.pieceSets?.get(buildGrindingPlanningBoardLogicalKey(row.rowData))?.pieces.length)
