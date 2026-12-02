@@ -205,7 +205,7 @@ export const PlanningBoardGanttRow = memo(function PlanningBoardGanttRow({
     if (!last || bar.end > last.end!) lastBarByPart.set(bar.partKey, bar);
   }
   return (
-    <div ref={rowRef} data-gantt-flagged={row.flagged || undefined} className="flex border-b border-slate-800/70"
+    <div ref={rowRef} data-planning-day-goal-row={row.key} data-gantt-flagged={row.flagged || undefined} className="relative flex border-b border-slate-800/70"
       style={{ minHeight: GANTT_ROW_HEIGHT, contain: 'layout style', contentVisibility: 'auto', containIntrinsicSize: `auto ${GANTT_ROW_HEIGHT}px` }}>
       <div className={clsx('sticky left-0 z-20 flex shrink-0 items-center gap-1 border-r border-slate-700 bg-slate-900 px-2 text-xs', row.flagged && 'border-l-2 border-l-rose-400')}
         style={{ width: GANTT_LABEL_WIDTH }}>

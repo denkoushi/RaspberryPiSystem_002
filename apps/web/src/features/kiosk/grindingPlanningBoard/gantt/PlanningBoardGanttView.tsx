@@ -19,6 +19,7 @@ import { usePlanningBoardPaneOrder } from '../usePlanningBoardPaneOrder';
 import { PlanningBoardChainLinks, planningBoardHasPieceLinks } from './PlanningBoardChainLinks';
 import { PlanningBoardChainStrip } from './PlanningBoardChainStrip';
 import { compareChainStripBars, planningBoardChainStripBars, planningBoardProcessGroupKey } from './planningBoardChainStripBars';
+import { usePlanningBoardDayGoalPane } from './PlanningBoardDayGoalMark';
 import { PlanningBoardDragArrow } from './PlanningBoardDragArrow';
 import { PlanningBoardForwardLaneFrame, PlanningBoardForwardRowBinding } from './PlanningBoardForwardDragBindings';
 import { type ForwardMove, type ForwardReorder } from './PlanningBoardForwardGanttRow';
@@ -211,7 +212,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   // The first row keeps room on its right for the send-out button, when that button is drawn inside the row.
   const sendOutInRow = Boolean(singleGroup?.resource && (sharedDrag || !showResourceHead || hideResourceHead || resourceHeadContainer === null) && sendOut.button(singleGroup.resource));
   const foldedTicks = useMemo(() => buildSingleResourceTicks(foldedWindows, singleHours, singlePauses, dayWidth, Math.max(1, viewportWidth - labelWidth), sendOutInRow ? 62 : 0, scale), [foldedWindows, singleHours, singlePauses, dayWidth, viewportWidth, labelWidth, sendOutInRow, scale]);
-  const foldedRows = useMemo(() => new Map(singleGroup?.rows.flatMap((row) => foldSingleResourceRows(row, foldedWindows, dayWidth).map((folded, index) => [folded.key, { row: folded, display: { window: foldedWindows[index]!, ticks: foldedTicks[index]! } }] as const)) ?? []), [singleGroup, foldedWindows, foldedTicks, dayWidth]);
+  const foldedRows = useMemo(() => new Map(singleGroup?.rows.flatMap((row) => foldSingleResourceRows(row, foldedWindows, dayWidth).map((folded, index) => [folded.key, { row: folded, source: row, display: { window: foldedWindows[index]!, ticks: foldedTicks[index]! } }] as const)) ?? []), [singleGroup, foldedWindows, foldedTicks, dayWidth]);
   // The scheduler still sees every resource. Only these render rows are folded/filtered.
   const renderedGroups = useMemo(() => singleGroup ? [{ ...singleGroup, rows: [...foldedRows.values()].map(({ row }) => row) }] : layout.groups,
     [singleGroup, foldedRows, layout.groups]);
@@ -346,9 +347,8 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   }, []);
   const leaveQueue = useCallback(() => queuePopover.current?.hideSoon(), []);
   const closeQueue = useCallback(() => queuePopover.current?.closeUnlessPinned(), []);
-  const flaggedIndex = useRef(-1);
-  const previousSingleKey = useRef<string | null>(null); const previousAxis = useRef<{ start: number; dayWidth: number; scale: number; forward: boolean; homeKey: number; step: number; today: number } | null>(null);
-  const width = singleGroup ? Math.max(1, viewportWidth - labelWidth) : (layout.end - layout.start) * dayWidth; const insertionSlots = testBarInsertionMarkers ? planningBoardTestBarInsertionSlots({ groups: renderedGroups, singleGroup, resources: testBarInsertionMarkers.resources, barLocations, insertionLane: testBarControls?.insertionLane, dayWidth, nowLeft: ((layout.now ?? layout.start) - layout.start) * dayWidth }) : null;
+  const flaggedIndex = useRef(-1); const previousSingleKey = useRef<string | null>(null); const previousAxis = useRef<{ start: number; dayWidth: number; scale: number; forward: boolean; homeKey: number; step: number; today: number } | null>(null);
+  const width = singleGroup ? Math.max(1, viewportWidth - labelWidth) : (layout.end - layout.start) * dayWidth; const insertionSlots = testBarInsertionMarkers ? planningBoardTestBarInsertionSlots({ groups: renderedGroups, singleGroup, resources: testBarInsertionMarkers.resources, barLocations, insertionLane: testBarControls?.insertionLane, dayWidth, nowLeft: ((layout.now ?? layout.start) - layout.start) * dayWidth }) : null; usePlanningBoardDayGoalPane({ groups: renderedGroups, foldedRows, elements: rowElements, viewport, dayWidth, labelWidth, width, start: layout.start, forward }, rowGeometryKey);
   const { window: ganttWindow, onScroll: updateWindow, measure: measureWindow } = usePlanningBoardGanttWindow(viewport, labelWidth, `${scale}:${dayWidth}:${width}`);
   const showHours = dayWidth >= HOUR_TICK_MIN_DAY_WIDTH;
   const hourTicks = scale === 1 ? EVERY_HOUR : HOUR_TICKS;

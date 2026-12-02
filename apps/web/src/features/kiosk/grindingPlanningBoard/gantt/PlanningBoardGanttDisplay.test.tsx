@@ -1563,3 +1563,58 @@ it.each([undefined, '021'])('hides the top on the grinding board but not on the 
   expect(screen.getByRole('main')).not.toHaveAttribute('data-top-hidden');
   localStorage.clear();
 });
+
+it('holds one day goal for 500ms, moves it to the other machine and saves on release', () => {
+  class Pointer extends MouseEvent { readonly pointerId = 1; }
+  const grindingKey = 'kiosk.planning-board.day-goal:grinding';
+  const cuttingKey = 'kiosk.planning-board.day-goal:cutting';
+  vi.stubGlobal('PointerEvent', Pointer);
+  vi.useFakeTimers();
+  const hitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
+  localStorage.setItem(grindingKey, 'invalid');
+  localStorage.removeItem(cuttingKey);
+  try {
+    const values = props('forward', true);
+    const { layout } = values;
+    layout.now = layout.today + 8 / 24;
+    const { rerender } = render(<PlanningBoardGanttDisplay {...values} category="grinding" />);
+    const upper = within(screen.getByRole('region', { name: '021' }));
+    const lower = within(screen.getByRole('region', { name: '022' }));
+    const mark = upper.getByRole('button', { name: '今日の分の終わり' });
+    expect(lower.queryByRole('button', { name: '今日の分の終わり' })).toBeNull();
+    expect(JSON.parse(localStorage.getItem(grindingKey)!)).toEqual({
+      schemaVersion: 1, rowKey: '021', anchor: { itemId: 'item-0000', offsetMinutes: 540 }, time: layout.today + 17 / 24
+    });
+
+    const target = lower.getByTestId('planning-forward-lane-022:single:0');
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 1120, 100));
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] });
+    fireEvent.pointerDown(mark, { button: 0, clientX: 30, clientY: 30 });
+    act(() => vi.advanceTimersByTime(499));
+    expect(screen.queryByText('9時間0分')).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByText('9時間0分')).toBeInTheDocument();
+    fireEvent.pointerMove(window, { clientX: 20, clientY: 140 });
+    expect(lower.getByText('6時間0分')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '今日の分の終わり' })).toHaveLength(1);
+    fireEvent.pointerUp(window);
+    expect(lower.queryByText('6時間0分')).toBeNull();
+    expect(lower.getByRole('button', { name: '今日の分の終わり' })).toBeInTheDocument();
+    const saved = { schemaVersion: 1, rowKey: '022', anchor: null, time: layout.today + 14 / 24 };
+    expect(JSON.parse(localStorage.getItem(grindingKey)!)).toEqual(saved);
+    expect(values.onToggleItem).not.toHaveBeenCalled();
+
+    rerender(<PlanningBoardGanttDisplay {...values} category="cutting" />);
+    expect(JSON.parse(localStorage.getItem(cuttingKey)!)).toMatchObject({ rowKey: '021', time: layout.today + 17 / 24 });
+    rerender(<PlanningBoardGanttDisplay {...values} layout={{ ...layout, today: layout.today + 1 }} category="grinding" />);
+    expect(JSON.parse(localStorage.getItem(grindingKey)!)).toEqual(saved);
+    expect(within(screen.getByRole('region', { name: '022' })).getByRole('button', { name: '今日の分の終わり' })).toBeInTheDocument();
+  } finally {
+    if (hitTest) Object.defineProperty(document, 'elementsFromPoint', hitTest);
+    else Reflect.deleteProperty(document, 'elementsFromPoint');
+    localStorage.removeItem(grindingKey);
+    localStorage.removeItem(cuttingKey);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
