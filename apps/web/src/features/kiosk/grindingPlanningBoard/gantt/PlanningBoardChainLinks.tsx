@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState } from 'react';
 
 import { pageZoom } from '../pageZoom';
+import { comparePlanningBoardItemPosition } from '../sortGrindingPlanningBoardItems';
 
 import { planningBoardProcessGroupKey } from './planningBoardChainStripBars';
 import { ganttBarGeometry } from './planningBoardGanttGeometry';
@@ -92,7 +93,7 @@ export function planningBoardChainPairs(bars: GanttBar[], view: PlanningBoardCha
       else pieceGroups.set(bar.item.parentItemId, [bar]);
     }
     return [...pieceGroups.values()].flatMap(group => {
-      group.sort((a, b) => (a.item.piecePosition ?? Infinity) - (b.item.piecePosition ?? Infinity) || (a.item.opRange?.fromOpNo ?? 0) - (b.item.opRange?.fromOpNo ?? 0));
+      group.sort((a, b) => comparePlanningBoardItemPosition(a.item, b.item));
       return group.slice(1).map((bar, index): [GanttBar, GanttBar] => [group[index]!, bar]);
     });
   }
