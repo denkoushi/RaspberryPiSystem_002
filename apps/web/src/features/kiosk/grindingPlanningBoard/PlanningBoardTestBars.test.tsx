@@ -56,7 +56,7 @@ const slots = () => screen.getAllByRole('button', { name: 'ここに差し込む
 function TestGantt({ toolbar = false, ...props }: ComponentProps<typeof PlanningBoardGanttDisplay> & { toolbar?: boolean }) {
   const [active, setActive] = useState(false);
   return <>
-    {toolbar && <PlanningBoardToolbar category="grinding" view="resource" status="incomplete" allocation="alternate" selectedCount={0} registeredCount={0}
+    {toolbar && <PlanningBoardToolbar category={props.category ?? 'grinding'} view="resource" status="incomplete" allocation="alternate" selectedCount={0} registeredCount={0}
       onOpenDrawer={vi.fn()} onCategoryChange={vi.fn()} onViewChange={vi.fn()} onStatusChange={vi.fn()} onAllocationChange={vi.fn()} onOpenDueEditor={vi.fn()}
       ganttEnabled onToggleGantt={vi.fn()} onSingleResourceChange={vi.fn()}
       onTestBarAdd={Object.assign(() => setActive(!active), { pressed: active })} />}
@@ -97,6 +97,17 @@ describe('テスト加工の画面', () => {
     expect(screen.queryByRole('region', { name: '工程のつながり' })).not.toBeInTheDocument();
     fireEvent.click(plus());
     expect(plus()).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('button', { name: 'ここに差し込む' })).not.toBeInTheDocument();
+  });
+  it('shows the cutting toolbar ＋ and uses it to toggle markers', () => {
+    render(<TestGantt {...ganttProps('forward', null)} category="cutting" toolbar />);
+    const button = plus();
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    expect(slots().length).toBeGreaterThan(0);
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-pressed', 'false');
     expect(screen.queryByRole('button', { name: 'ここに差し込む' })).not.toBeInTheDocument();
   });
   it('places the purple ＋ at the right end of the single-resource heading with its aria name', () => {
@@ -240,7 +251,7 @@ describe('テスト加工の画面', () => {
     render(<PlanningBoardTestBarStrip item={testBar({ minutes: 5 })} bottom={0} onComplete={vi.fn()} onChangeMinutes={vi.fn()} onRemove={vi.fn()} onClose={vi.fn()} />);
     expect(screen.getByRole('button', { name: '5分短く' })).toBeDisabled();
   });
-  it('renames from the strip using the existing versioned mutation', async () => {
+  it.each(['grinding', 'cutting'] as const)('renames from the %s strip using the existing versioned mutation', async (category) => {
     const made = testBar();
     const renamed = { ...made, partName: 'モータブラケット', name: 'モータブラケット', version: 2 };
     api.mutate.mockResolvedValue({ sourceRevision: 'r2', testBar: renamed, testBars: [renamed], items: [] });
@@ -248,7 +259,7 @@ describe('テスト加工の画面', () => {
     const data = { siteKey: 'site', sourceRevision: 'r1', testBars: [made] } as unknown as GrindingPlanningBoardResponse;
     function Harness() {
       const controls = usePlanningBoardTestBars({ data, enqueue, remember: vi.fn(), disabled: false });
-      return <TestGantt {...ganttProps()} testBarControls={{ ...controls, selectedBar: controls.bars[0] ?? null }} />;
+      return <TestGantt {...ganttProps()} category={category} testBarControls={{ ...controls, selectedBar: controls.bars[0] ?? null }} />;
     }
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: '名前を書き換える' }));

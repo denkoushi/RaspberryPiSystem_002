@@ -111,7 +111,8 @@ export function PlanningBoardPageView({
   const laneResources = ganttLayout.groups.some((group) => group.resource)
     ? ganttLayout.groups.flatMap((group) => group.resource ? [group.resource] : []) : gantt.singleResourceLanes;
   const testBarResources = laneResources.filter((resource) => resource !== '未設定'
-    && (category === 'grinding' || data?.resourceCategories?.[resource] === 'grinding' || isProductionScheduleGrindingResourceCd(resource)));
+    && (category === 'cutting' ? data?.resources.includes(resource)
+      : category === 'grinding' || data?.resourceCategories?.[resource] === 'grinding' || isProductionScheduleGrindingResourceCd(resource)));
   const content = (
     <>
       {data && ganttEnabled ? (

@@ -37,7 +37,6 @@ type Props = PlanningBoardGanttProps & {
   valueSheetResource?: string | null;
   testBarResources?: readonly string[];
   testBarInsertion?: { active: boolean; setActive: (active: boolean) => void };
-  onEnteredAnchorChange?: (item: GrindingPlanningBoardBar | null) => void;
 };
 
 const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function TwoMachineGantt(props, ref) {
@@ -123,10 +122,6 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const enteredOnly = Boolean(props.enteredOrder?.only);
   const [enteredRevealIds, setEnteredRevealIds] = useState<string[]>([]);
   const entry = usePlanningBoardEnteredGantt(props, paneBars, container, setEnteredRevealIds);
-  const { onEnteredAnchorChange } = props;
-  const enteredAnchor = enteredOnly ? entry.anchor : null;
-  useLayoutEffect(() => { onEnteredAnchorChange?.(enteredAnchor); }, [onEnteredAnchorChange, enteredAnchor]);
-  useLayoutEffect(() => () => onEnteredAnchorChange?.(null), [onEnteredAnchorChange]);
   const shelfMembers = useMemo(() => enteredOnly ? resourceMinutesItems.filter(item => !item.isCompleted &&
     isPlanningBoardItemOn(item, resources)) : resourceMinutesItems, [enteredOnly, resourceMinutesItems, resources]);
   const chainBars = useMemo(() => props.layout.mode === 'forward' && partKey && !props.pinMode && !selectedTestResource
@@ -355,11 +350,9 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
   const [testDialog, setTestDialog] = useState<{ resource: string; after?: GrindingPlanningBoardBar; legacyResources?: string[] } | null>(null);
   const insertion = props.testBarInsertion;
   const testAnchor = useRef<GrindingPlanningBoardBar | null>(null);
-  const enteredAnchor = useRef<GrindingPlanningBoardBar | null>(null);
   const onTestBarAnchorChange = useCallback((item: GrindingPlanningBoardBar | null) => { testAnchor.current = item; }, []);
-  const onEnteredAnchorChange = useCallback((item: GrindingPlanningBoardBar | null) => { enteredAnchor.current = item; }, []);
   const eligibleResources = (props.testBarResources ?? []).filter((resource) => pair ? pair.includes(resource) : !top || resource === top);
-  const insertionAvailable = props.category === 'grinding' && props.testBarCreationEnabled && props.layout.mode === 'forward'
+  const insertionAvailable = (props.category === 'grinding' || props.category === 'cutting') && props.testBarCreationEnabled && props.layout.mode === 'forward'
     && Boolean(insertion && props.testBarControls && eligibleResources.length);
   const selecting = Boolean(insertionAvailable && insertion?.active && !props.testBarControls?.disabled && !props.pieceDisabled && !props.disabled);
   useEffect(() => { if (!insertion?.active) setTestDialog(null); }, [insertion?.active]);
@@ -368,13 +361,12 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
     if (insertion?.active) closeTestDialog();
     else insertion?.setActive(true);
   };
-  // Preserve the entered/selection anchor in the existing cutting workflow.
-  const legacyAvailable = props.category !== 'grinding' && props.testBarCreationEnabled && props.layout.mode === 'forward'
+  const legacyAvailable = props.category === 'all' && props.testBarCreationEnabled && props.layout.mode === 'forward'
     && Boolean(top && props.testBarControls);
   const openLegacyDialog = () => {
     const shown = pair ?? [top!];
-    const selected = props.testBarControls?.selectedBar ?? (props.enteredOrder?.only && pair ? enteredAnchor.current : testAnchor.current ??
-      planningBoardVisibleBars(props.layout).find((bar) => props.selectedItemIds.has(bar.item.itemId))?.item);
+    const selected = props.testBarControls?.selectedBar ?? testAnchor.current ??
+      planningBoardVisibleBars(props.layout).find((bar) => props.selectedItemIds.has(bar.item.itemId))?.item;
     const resource = selected?.kind === 'test' ? selected.resourceCd : selected && planningBoardItemResource(selected);
     setTestDialog({ legacyResources: shown, after: selected?.isCompleted ? undefined : selected ?? undefined,
       resource: resource && shown.includes(resource) ? resource : shown[0]! });
@@ -392,7 +384,7 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
   const shared = { ...props, testBarInsertionMarkers, onTestBarAdd: insertionAvailable ? toggleInsertion : legacyAvailable ? openLegacyDialog : undefined,
     onTestBarAnchorChange: legacyAvailable ? onTestBarAnchorChange : props.onTestBarAnchorChange, machineModeButtonRef, machineMode: pair ? 2 as const : 1 as const, machineSelectionLabel: pair ? `${pair[0]}+${pair[1]}` : undefined, twoMachineDisabled: !pair && !canPair, onMachineModeChange };
   return <> {pair
-    ? <TwoMachineGantt {...shared} onEnteredAnchorChange={legacyAvailable ? onEnteredAnchorChange : undefined} key={shared.enteredOrder?.only ? 'entered' : 'all'} onSingleResourceChange={changeSelection} ref={viewRef} onSelectedBarResource={(resource) => { lastSelected.current = resource; }} />
+    ? <TwoMachineGantt {...shared} key={shared.enteredOrder?.only ? 'entered' : 'all'} onSingleResourceChange={changeSelection} ref={viewRef} onSelectedBarResource={(resource) => { lastSelected.current = resource; }} />
     : <PlanningBoardGanttView {...shared} ref={viewRef} />}
     {testDialog && (testDialog.legacyResources ? legacyAvailable : insertionAvailable && insertion?.active) && props.testBarControls && <PlanningBoardTestBarDialog sequence={props.testBarControls.nextSequence} resource={testDialog.resource} legacyResources={testDialog.legacyResources}
       onClose={closeTestDialog} onInsert={(resource, minutes, partName) => {
