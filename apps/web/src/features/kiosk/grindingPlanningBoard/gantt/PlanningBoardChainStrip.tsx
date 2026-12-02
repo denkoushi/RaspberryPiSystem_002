@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { Fragment, useContext } from 'react';
+import { Fragment, useContext, useEffect, useState } from 'react';
 
 import { SelfInspectionNonconformityPanel } from '../../../work-instructions/SelfInspectionNonconformityPanel';
 import { normalizeMachineName } from '../../productionSchedule/machineName';
@@ -11,6 +11,7 @@ import { PlanningBoardPiecePopover } from '../PlanningBoardPiecePopover';
 
 import { ganttResourceLabel } from './ganttResourceLabel';
 import { planningBoardProcessGroupKey } from './planningBoardChainStripBars';
+import { PlanningBoardPalletKeypad } from './PlanningBoardPalletKeypad';
 
 import type { NormalGanttBar as GanttBar } from './planningBoardGanttLayout';
 import type { PlanningBoardChainView } from './usePersistedPlanningBoardChainView';
@@ -22,7 +23,7 @@ type Props = {
   bottom: number;
   selectedItemIds: ReadonlySet<string>;
   onCompleteToggle?: (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete') => void;
-  mount?: { toggle: (item: GrindingPlanningBoardItem, resourceCd: string) => void; disabled: boolean };
+  mount?: { toggle: (item: GrindingPlanningBoardItem, resourceCd: string) => void; setPallet: (item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) => void; disabled: boolean };
   completionPendingItemIds?: ReadonlySet<string>;
   disabled?: boolean;
   pieceDisabled?: boolean;
@@ -46,6 +47,9 @@ function nonconformityPanelStyle(button: HTMLButtonElement, count: number): CSSP
 
 export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, resourceNameMap, currentItemId, nonconformityResourceCd = bars[0]!.resource, onStep, onClose, chainView, onChainViewToggle, onCompleteToggle, mount, completionPendingItemIds, disabled, pieceDisabled }: Props) {
   const part = bars[0]!.item;
+  const [palletFor, setPalletFor] = useState<string | null>(null);
+  useEffect(() => setPalletFor(null), [part.itemId, currentItemId]);
+  const palletBar = mount && palletFor ? bars.find((bar) => bar.item.itemId === palletFor && !bar.item.isCompleted && bar.item.mountedResourceCd === bar.resource) : undefined;
   const { frozen } = usePlanningBoardOffline();
   const nonconformities = useContext(PlanningBoardNonconformitiesContext);
   const processPositions = new Map<string, number>();
@@ -55,7 +59,8 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, re
     return processPositions.get(key)!;
   });
   const processCount = processPositions.size;
-  return <div ref={ref} style={{ bottom }} data-testid="planning-gantt-chain-strip" role="region" aria-label="工程のつながり" className="absolute inset-x-0 z-50 flex items-center gap-3 overflow-x-auto border-t border-slate-700 bg-slate-950 p-2 text-xs text-slate-100">
+  return <div ref={ref} style={{ bottom }} data-testid="planning-gantt-chain-strip" role="region" aria-label="工程のつながり" className="absolute inset-x-0 z-50 border-t border-slate-700">
+    <div className="flex items-center gap-3 overflow-x-auto bg-slate-950 p-2 text-xs text-slate-100">
     <div className="shrink-0">
       <strong className="text-base">{part.fhinmei || part.fhincd}</strong>
       <div className="text-sm text-white">{part.fseiban} · {part.fhincd} · {processCount}工程</div>
@@ -79,10 +84,17 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, re
       {mount && !bar.item.isCompleted && <button type="button" aria-label="取り付け"
         aria-pressed={bar.item.mountedResourceCd === bar.resource} aria-disabled={frozen || undefined}
         disabled={disabled || mount.disabled || completionPendingItemIds?.has(bar.item.itemId) || bar.resource !== bar.item.effectiveResourceCd}
-        className="grid h-9 w-9 shrink-0 place-items-center rounded-sm border-2 border-slate-300 font-bold text-white aria-pressed:bg-white aria-pressed:text-slate-950 disabled:opacity-60"
-        onClick={() => mount.toggle(bar.item, bar.resource)}>段</button>}
+        className="grid h-9 min-w-9 shrink-0 place-items-center rounded-sm border-2 border-slate-300 px-1 font-bold tabular-nums text-white aria-pressed:bg-white aria-pressed:text-slate-950 disabled:opacity-60"
+        onClick={() => {
+          const mounted = bar.item.mountedResourceCd === bar.resource;
+          mount.toggle(bar.item, bar.resource);
+          setPalletFor(mounted ? null : bar.item.itemId);
+        }}>{bar.item.mountedResourceCd === bar.resource && bar.item.mountedPalletNo != null ? bar.item.mountedPalletNo : '段'}</button>}
     </Fragment>)}
     {onChainViewToggle && <button type="button" aria-label={`線の表示を切り替える(今は${chainView === 'pieces' ? '分割' : '工順'})`} className="min-h-11 shrink-0 rounded border border-slate-700 px-3 text-xs" onClick={onChainViewToggle}>{chainView === 'pieces' ? '分割' : '工順'}</button>}
     <button type="button" aria-label="工程のつながりを閉じる" className="min-h-11 shrink-0 rounded border border-slate-700 px-3 text-xs" onClick={onClose}>× 閉じる</button>
+    </div>
+    {mount && palletBar && <PlanningBoardPalletKeypad key={palletBar.item.itemId} disabled={disabled || mount.disabled || completionPendingItemIds?.has(palletBar.item.itemId)}
+      onSubmit={(palletNo) => { mount.setPallet(palletBar.item, palletBar.resource, palletNo); setPalletFor(null); }} onClose={() => setPalletFor(null)} />}
   </div>;
 }

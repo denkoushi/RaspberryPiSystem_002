@@ -195,7 +195,7 @@ describe('atomic resource move with real item projection', () => {
   it('saves a mount beside the existing placement, and entering then removing the item deletes the mount', async () => {
     mocks.cutting.mockReturnValue(true);
     try {
-      const save = (patch: { mountedResourceCd: string } | { entered: boolean }) => {
+      const save = (patch: { mountedResourceCd: string | null; mountedPalletNo?: number } | { entered: boolean }) => {
         const current = project().find((item) => item.itemId === itemKey)!;
         return updateGrindingPlanningBoardOverrides({ siteKey: 'site', sourceRevision: 'board',
           ...('entered' in patch ? { entryOrder: true as const } : {}), items: [{ ...ref(current), ...patch }] });
@@ -204,10 +204,16 @@ describe('atomic resource move with real item projection', () => {
       await expect(save({ mountedResourceCd: '305' })).resolves.toMatchObject({ items: [{ mountedResourceCd: '305' }] });
       const key = { sourceRowId: 'row', itemKey };
       expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.upsert).toHaveBeenCalledExactlyOnceWith({
-        where: { sourceRowId_itemKey: key }, create: { ...key, pieceId: null, resourceCd: '305', opNos: [] },
-        update: { pieceId: null, resourceCd: '305', opNos: [] }
+        where: { sourceRowId_itemKey: key }, create: { ...key, pieceId: null, resourceCd: '305', palletNo: null, opNos: [] },
+        update: { pieceId: null, resourceCd: '305', palletNo: null, opNos: [] }
       });
       expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
+      await expect(save({ mountedResourceCd: '305', mountedPalletNo: 12 })).resolves.toMatchObject({ items: [{ mountedResourceCd: '305', mountedPalletNo: 12 }] });
+      expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.upsert).toHaveBeenLastCalledWith({
+        where: { sourceRowId_itemKey: key }, create: { ...key, pieceId: null, resourceCd: '305', palletNo: 12, opNos: [] },
+        update: { pieceId: null, resourceCd: '305', palletNo: 12, opNos: [] }
+      });
+      await expect(save({ mountedResourceCd: null, mountedPalletNo: 12 })).rejects.toMatchObject({ code: 'INVALID_MOUNT_PALLET' });
       mocks.tx.productionScheduleGrindingPlanningBoardState.update.mockResolvedValue({ id: 'board', seibanOrder: ['S', 'H'] });
       await save({ entered: true });
       expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.deleteMany).not.toHaveBeenCalled();

@@ -50,7 +50,7 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   onClearChain?: () => void;
   onToggleItem: (item: GrindingPlanningBoardBar, selected: boolean) => void;
   onCompleteToggle?: (item: GrindingPlanningBoardBar, intent: 'complete' | 'incomplete') => void;
-  mount?: { toggle: (item: GrindingPlanningBoardItem, resourceCd: string) => void; disabled: boolean };
+  mount?: { toggle: (item: GrindingPlanningBoardItem, resourceCd: string) => void; setPallet: (item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) => void; disabled: boolean };
   onChainPartChange?: (fseiban: string | null) => void;
   chainItems?: readonly GrindingPlanningBoardItem[];
   chainAllocation?: PlanningBoardAllocation;

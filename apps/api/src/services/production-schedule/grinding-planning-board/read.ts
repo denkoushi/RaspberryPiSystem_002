@@ -44,7 +44,7 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
   const [policy, overrides, mounts] = await Promise.all([
     getResourceCategoryPolicy({ siteKey: params.siteKey }), readOverrides(params.client, params.siteKey),
     params.category === 'cutting' && rows.length ? params.client.productionScheduleGrindingPlanningBoardMount.findMany({
-      select: { itemKey: true, sourceRowId: true, resourceCd: true }
+      select: { itemKey: true, sourceRowId: true, resourceCd: true, palletNo: true }
     }) : []
   ]);
   const details = source.details;
@@ -57,10 +57,13 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
   const input: GrindingPlanningBoardProjectionInput = { missingStandardHoursRows: params.missingStandardHoursRows, resourceCapacity, resourceMinutes: params.resourceMinutes, pieceSets: source.pieceSets, includePieces: params.includePieces, dueSource: params.dueSource, rows, details, ranks, overrides, progressRows: source.progressRows, category: params.category, view: params.view, seibanOrder: stateOrder(params.state), selectedFseibans: params.selectedFseibans, machineNameBySeiban: params.machineNames, isResourceInCategory: (resourceCd, category) => isCategoryResource(resourceCd, category, policy) };
   const projection = projectGrindingPlanningBoard(input);
   if (mounts.length) {
-    const mountsByItem = new Map(mounts.map((mount) => [`${mount.sourceRowId}:${mount.itemKey}`, mount.resourceCd]));
+    const mountsByItem = new Map(mounts.map((mount) => [`${mount.sourceRowId}:${mount.itemKey}`, mount]));
     for (const item of projection.items) {
-      const resource = mountsByItem.get(`${item.sourceRowId}:${item.itemId}`);
-      if (resource && !item.isCompleted && resource === item.effectiveResourceCd) item.mountedResourceCd = resource;
+      const mount = mountsByItem.get(`${item.sourceRowId}:${item.itemId}`);
+      if (mount && !item.isCompleted && mount.resourceCd === item.effectiveResourceCd) {
+        item.mountedResourceCd = mount.resourceCd;
+        if (mount.palletNo != null) item.mountedPalletNo = mount.palletNo;
+      }
     }
   }
   // Even a row-only response needs the counterpart's piece arrivals.

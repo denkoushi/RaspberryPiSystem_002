@@ -216,7 +216,7 @@ export type PersistedSpecialDue = {
   specialDueExpiresAt: Date | null;
 };
 
-export type OverrideRequest = { orderPinned?: boolean; entered?: boolean; itemId: string; itemRevision: string; overrideVersion?: number; resourceCd?: string | null; mountedResourceCd?: string | null; due?: GrindingPlanningBoardDueRequest; specialDue?: GrindingPlanningBoardSpecialDueKind | null; alternateRank?: number | null };
+export type OverrideRequest = { orderPinned?: boolean; entered?: boolean; itemId: string; itemRevision: string; overrideVersion?: number; resourceCd?: string | null; mountedResourceCd?: string | null; mountedPalletNo?: number | null; due?: GrindingPlanningBoardDueRequest; specialDue?: GrindingPlanningBoardSpecialDueKind | null; alternateRank?: number | null };
 
 export type AppliedOverrides = {
   state: PlanningState;

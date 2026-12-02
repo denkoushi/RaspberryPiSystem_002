@@ -91,6 +91,7 @@ export type MaterialArrivalBasis = 'material' | 'part';
 
 export interface GrindingPlanningBoardItem {
   mountedResourceCd?: string | null;
+  mountedPalletNo?: number | null;
   /** Read-only status-mail process absent from the schedule CSV. */
   standardHoursMissing?: boolean;
   itemId: string;

@@ -273,6 +273,25 @@ describe('usePlanningBoardCompletion without pieces', () => {
     expect(h.options.notify).toHaveBeenCalledWith(expect.stringContaining('取り付け'), 'error');
   });
 
+  it('saves a pallet number only for an item mounted on that machine, and shows it optimistically', async () => {
+    const unmounted = item('mount');
+    const entry = { ...unmounted, mountedResourceCd: '305' };
+    const h = setup([unmounted]);
+    const saveMount = vi.fn().mockResolvedValue(undefined);
+    h.rerender({ ...h.options, saveMount });
+    await act(async () => { await h.result.current.setMountPallet(unmounted, '305', 12); });
+    expect(saveMount).not.toHaveBeenCalled();
+    h.options.currentItemsRef.current = [entry];
+    h.rerender({ ...h.options, saveMount, queuedItems: [entry], data: board([entry], 'mounted') });
+    let write!: Promise<void>;
+    act(() => { write = h.result.current.setMountPallet(entry, '305', 12); });
+    expect(h.result.current.displayItems[0]).toMatchObject({ mountedResourceCd: '305', mountedPalletNo: 12 });
+    expect(saveMount).toHaveBeenCalledExactlyOnceWith({ sourceRevision: 'board-revision', items: [{
+      itemId: entry.itemId, itemRevision: entry.itemRevision, overrideVersion: entry.version, mountedResourceCd: '305', mountedPalletNo: 12
+    }] });
+    await act(async () => { await write; });
+  });
+
   it('keeps a mount cleared when undoing a row completion before the GET catches up', async () => {
     const entry = item('mount', { mountedResourceCd: '305' });
     const h = setup([entry]);

@@ -296,7 +296,7 @@ describe('PlanningBoardGanttView', () => {
       const layout = buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource',
         seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
       return <PlanningBoardGanttView {...props(items)} layout={layout} category={category} chainItems={items}
-        onCompleteToggle={vi.fn()} mount={{ toggle: (_, resource) => setMount((current) => current === resource ? null : resource), disabled: false }} />;
+        onCompleteToggle={vi.fn()} mount={{ toggle: (_, resource) => setMount((current) => current === resource ? null : resource), setPallet: vi.fn(), disabled: false }} />;
     }
     const view = render(<Board category="cutting" />);
     fireEvent.click(screen.getByTestId('planning-gantt-bar-a'));
@@ -331,6 +331,16 @@ describe('PlanningBoardGanttView', () => {
     const mark = screen.getByTestId('planning-gantt-mount-a');
     expect(mark.style.top).toBe('10px');
     expect(parseFloat(mark.style.left)).toBeCloseTo(parseFloat(bar.style.left) + parseFloat(bar.style.width) - 16);
+  });
+
+  it('enlarges the backward mount to carry the pallet number on the same right edge', () => {
+    render(<PlanningBoardGanttView {...props([item({ mountedResourceCd: '305', mountedPalletNo: 12 })])} category="cutting" />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    const mark = screen.getByTestId('planning-gantt-mount-a');
+    expect(mark).toHaveTextContent('12');
+    expect(mark).toHaveClass('h-6', 'min-w-6', 'font-extrabold');
+    expect(mark.style.top).toBe('6px');
+    expect(parseFloat(mark.style.left)).toBeCloseTo(parseFloat(bar.style.left) + parseFloat(bar.style.width));
   });
 
   it.each([false, true])('toggles backward completion without selecting or dragging completed bars (completed=%s)', (completed) => {

@@ -10,7 +10,12 @@ export function PlanningBoardMountMark({ bar, start, dayWidth, forward = false, 
   if (!rect) return null;
   // The backward bar's coloured span starts 12px below its button.
   const top = forward ? (folded ? rect.top - 8 : 0) : rect.top + 12 - 8;
-  return <span aria-hidden="true" data-testid={`planning-gantt-mount-${bar.item.itemId}`}
+  const palletNo = bar.item.mountedPalletNo;
+  if (palletNo == null) return <span aria-hidden="true" data-testid={`planning-gantt-mount-${bar.item.itemId}`}
     className="pointer-events-none absolute z-[9] h-4 w-4 border-2 border-[#0f172a] bg-white"
     style={{ left: rect.left + rect.width - 16, top }} />;
+  // Same right edge and centre line as the plain square, enlarged to carry the number.
+  return <span aria-hidden="true" data-testid={`planning-gantt-mount-${bar.item.itemId}`}
+    className="pointer-events-none absolute z-[9] grid h-6 min-w-6 -translate-x-full place-items-center border-2 border-[#0f172a] bg-white px-0.5 text-[15px] font-extrabold leading-none tabular-nums text-[#0f172a]"
+    style={{ left: rect.left + rect.width, top: top - 4 }}>{palletNo}</span>;
 }
