@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { INSPECTION_DRAWING_PLACE_POINTER_MOVE_THRESHOLD_PX } from '../../part-measurement/inspection-drawing/inspectionDrawingCanvasPointer';
 
+import { ghostOffset } from './gantt/usePlanningBoardSharedDrag';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { pageZoom } from './pageZoom';
 
@@ -130,7 +131,7 @@ export function usePlanningBoardPaneOrder(
     const drag = pending.current;
     if (!drag?.ghost) return;
     drag.frame = null;
-    drag.ghost.style.transform = `translate3d(${drag.x / pageZoom() + 12}px, ${drag.y / pageZoom() + 12}px, 0)`;
+    drag.ghost.style.transform = `translate3d(${ghostOffset(drag.x)}px, ${ghostOffset(drag.y)}px, 0)`;
     if (drag.scrollParent) {
       const bounds = drag.scrollParent.getBoundingClientRect();
       const step = drag.y < bounds.top + 40 ? -12 : drag.y > bounds.bottom - 40 ? 12 : 0;

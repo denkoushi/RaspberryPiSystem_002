@@ -84,7 +84,7 @@ export function usePlanningBoardDragPreview() {
 }
 
 /** The ghost sits 12px right of and below the pointer, in page (unzoomed) pixels. */
-function ghostOffset(v: number) {
+export function ghostOffset(v: number) {
   return v / pageZoom() + 12;
 }
 
