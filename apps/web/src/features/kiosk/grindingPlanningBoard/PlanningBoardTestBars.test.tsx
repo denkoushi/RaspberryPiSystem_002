@@ -201,6 +201,7 @@ describe('テスト加工の画面', () => {
     cleanup();
     render(<PlanningBoardTestBarDialog sequence={5} resource="300" onInsert={vi.fn(async () => true)} onClose={vi.fn()} />);
     expect(within(screen.getByRole('group', { name: '部品候補' })).getByRole('button', { name: /ﾌﾟﾚｰﾄA-1/ })).toHaveTextContent('★');
+    expect(screen.getByText('3件')).toBeInTheDocument();
   });
   it('uses the marker machine in the two-machine view, including an empty lane', async () => {
     const create = vi.fn(async () => true);

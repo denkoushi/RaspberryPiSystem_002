@@ -25,10 +25,11 @@ function TestBarPartCandidates({ parts, value, onSelect, disabled, loading, defa
   parts: GrindingPlanningBoardTestBarPartCandidatesResponse['parts']; value: string; onSelect: (value: string) => void;
   disabled: boolean; loading: boolean; defaultName?: string;
 }) {
+  const rows = uniqueByLabel(defaultName ? [{ partName: '', machineStock: false }, ...parts] : parts);
   return <div className="mt-3 min-w-0 overflow-hidden rounded-[10px] border border-slate-600" aria-busy={loading}>
-    <div className="bg-slate-800 px-3 py-2 text-right text-sm tabular-nums text-slate-400">{parts.length}件</div>
+    <div className="bg-slate-800 px-3 py-2 text-right text-sm tabular-nums text-slate-400">{rows.length - (defaultName ? 1 : 0)}件</div>
     <div role="group" aria-label="部品候補" className="max-h-[352px] overflow-y-auto">
-      {uniqueByLabel(defaultName ? [{ partName: '', machineStock: false }, ...parts] : parts).map((part) => <button key={part.label} type="button" aria-pressed={value === part.label}
+      {rows.map((part) => <button key={part.label} type="button" aria-pressed={value === part.label}
         disabled={disabled || loading} onClick={() => onSelect(part.label)}
         className={`flex min-h-12 w-full items-center justify-between gap-2 border-t border-slate-600 px-3 py-1.5 text-left disabled:opacity-40 ${value === part.label ? 'bg-violet-400/20 font-bold text-violet-100' : ''}`}>
         <span className="min-w-0 break-words">{part.label || defaultName}</span>{part.machineStock && <span aria-hidden="true" className="text-xs font-bold text-amber-400">★</span>}
