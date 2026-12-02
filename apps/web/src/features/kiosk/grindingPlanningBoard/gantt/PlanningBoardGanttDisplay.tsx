@@ -253,7 +253,6 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, TwoMachineProps>(fu
         <button type="button" aria-label={`${resource}の機械を選ぶ`} aria-expanded={picker?.index === index} disabled={props.machineSelectionLocked} onClick={(event) => { const anchor = event.currentTarget; if (!props.machineSelectionLocked) setPicker(current => current?.index === index ? null : { anchor, index }); }} className="flex w-9 shrink-0 items-center gap-1.5 justify-center border-r border-slate-700 bg-[#0a1122] font-mono text-[22px] font-black tracking-[.1em] text-sky-300 [writing-mode:vertical-rl]">{resource}<span className="text-xs text-slate-400">▼</span></button>
         <div className="min-h-0 min-w-0 flex-1">
           <PlanningBoardGanttView {...props} onChainPartChange={undefined}
-            enteredHead={enteredOnly ? entry.heads[index] : undefined}
             colorBySeiban={enteredOnly || props.colorBySeiban}
             selectedItemIds={enteredOnly ? entry.highlightedIds : props.selectedItemIds}
             {...(resourceMove ? { resourceMove } : {})}

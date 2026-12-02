@@ -2,11 +2,11 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { GanttBar } from './planningBoardGanttLayout';
-import type { EnteredGanttDrag, EnteredGanttHead, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
+import type { EnteredGanttDrag, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
 
-type Props = Pick<PlanningBoardGanttProps, 'enteredOrder' | 'onCompleteToggle' | 'completionPendingItemIds' | 'pieceDisabled' | 'testBarControls'>;
+type Props = Pick<PlanningBoardGanttProps, 'enteredOrder' | 'testBarControls'>;
 
-export function usePlanningBoardEnteredGantt({ enteredOrder: mode, onCompleteToggle, completionPendingItemIds, pieceDisabled, testBarControls }: Props,
+export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarControls }: Props,
   panes: readonly (readonly GanttBar[])[], container: HTMLElement | null, reveal: (ids: string[]) => void) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const available = Boolean(mode);
@@ -48,15 +48,7 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, onCompleteTog
       return false;
     }
   } : undefined, [available, only, place]);
-  const testBarDisabled = testBarControls?.disabled;
-  const heads = useMemo(() => lanes.map((bars): EnteredGanttHead | undefined => {
-    const item = bars[0]?.item;
-    if (!item || !onCompleteToggle) return undefined;
-    const pending = pieceDisabled || (item.kind === 'test' ? testBarDisabled : completionPendingItemIds?.has(item.itemId));
-    return { itemId: item.itemId, complete: onCompleteToggle, pending: Boolean(pending) };
-  }), [lanes, onCompleteToggle, pieceDisabled, testBarDisabled, completionPendingItemIds]);
   return { selectedIds, highlightedIds, anchor, clear, toggle, place, drag,
-    heads,
     again: () => mode?.commit({ kind: 'again', ids: [...selectedIds] }, reveal),
     selected };
 }

@@ -39,12 +39,6 @@ export type EnteredGanttDrag = {
 };
 
 /** The first bar of a pane, completed directly from its row. */
-export type EnteredGanttHead = {
-  itemId: string;
-  complete: NonNullable<PlanningBoardGanttProps['onCompleteToggle']>;
-  pending: boolean;
-};
-
 export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completionPendingItemIds' | 'pieceDisabled' | 'disabled' | 'dragDisabled' | 'onDueDrop' | 'selectedItemIds' | 'resourceView'> & {
   capacity: PlanningBoardGanttCapacity;
   enteredOrder?: PlanningBoardEnteredOrder;
