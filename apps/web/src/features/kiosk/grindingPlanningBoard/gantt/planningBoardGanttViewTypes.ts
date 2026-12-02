@@ -45,6 +45,10 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   testBarControls?: PlanningBoardTestBarControls;
   testBarCreationEnabled?: boolean;
   onTestBarAdd?: () => void;
+  testBarInsertionMarkers?: {
+    resources: readonly string[];
+    choose: (resource: string, after?: GrindingPlanningBoardBar) => void;
+  };
   onTestBarAnchorChange?: (item: GrindingPlanningBoardBar | null) => void;
   onClearSelection?: () => void;
   onClearChain?: () => void;
@@ -104,8 +108,7 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   /** Device-local lane order key, shared with the resource list panes. */
   preferenceScope?: string;
 };
-export type PlanningBoardGanttHandle = { openTestBarDialog?: () => void; scrollToNextOverlap: () => void; scrollToNextLate: () => void; scrollToItem: (itemId: string) => boolean };
-
+export type PlanningBoardGanttHandle = { scrollToNextOverlap: () => void; scrollToNextLate: () => void; scrollToItem: (itemId: string) => boolean };
 /** Mount (取り付け) actions made by usePlanningBoardCompletion and used by the chain strip. */
 export type PlanningBoardMountActions = {
   toggle: (item: GrindingPlanningBoardItem, resourceCd: string) => void;

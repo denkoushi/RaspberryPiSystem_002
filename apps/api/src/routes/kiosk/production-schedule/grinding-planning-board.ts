@@ -10,7 +10,7 @@ import { getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardRes
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardProcessChipsRequest, GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
 
 import { buildLeaderboardPartFooterChipLookupKey } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
@@ -382,7 +382,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = z.object({ sourceRevision: sourceRevisionSchema, dueSource: grindingPlanningBoardDueSourceSchema,
       resourceCd: z.string().trim().min(1).max(20), minutes: testBarMinutesSchema,
-      partName: z.string().trim().refine((value) => [...value].length <= 200).nullable().optional(),
+      partName: z.string().trim().refine((value) => isValidTestBarPartName(value, true)).nullable().optional(),
       afterItem: z.object({ itemId: z.string().min(1).max(2000), itemRevision: z.string().min(1).max(200), overrideVersion: z.number().int().min(0).optional() }).optional()
     }).parse(request.body);
     const result = await createPlanningTestBar({ siteKey: scope.siteKey, ...body });
@@ -393,7 +393,8 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     { method: 'DELETE', suffix: '', action: 'delete' },
     { method: 'POST', suffix: '/restore', action: 'restore' },
     { method: 'PUT', suffix: '/completion', action: 'completion' },
-    { method: 'PUT', suffix: '/minutes', action: 'minutes' }
+    { method: 'PUT', suffix: '/minutes', action: 'minutes' },
+    { method: 'PUT', suffix: '/name', action: 'rename' }
   ] as const) {
     app.route({ method: operation.method, url: `/kiosk/production-schedule/grinding-planning-board/test-bars/:id${operation.suffix}`,
       config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT }, handler: async (request) => {
@@ -401,9 +402,15 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         const scope = deps.resolveLocationScopeContext(clientDevice);
         const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
         const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, expectedVersion: z.number().int().min(1),
+          partName: (operation.action === 'rename' ? z.unknown() : z.undefined()).optional(),
           intent: z.enum(['complete', 'incomplete']).optional(), minutes: operation.action === 'minutes' ? testBarMinutesSchema : z.undefined().optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
         const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(body.intent) : operation.action;
-        const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...body, action });
+        const { partName, ...mutation } = body;
+        if (action === 'rename' && (typeof partName !== 'string' || !isValidTestBarPartName(partName))) {
+          throw new ApiError(400, '部品名は1〜200文字で指定してください', undefined, 'INVALID_TEST_BAR_PART_NAME');
+        }
+        const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...mutation, action,
+          ...(typeof partName === 'string' ? { partName: partName.trim() } : {}) });
         void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
         return result;
       }

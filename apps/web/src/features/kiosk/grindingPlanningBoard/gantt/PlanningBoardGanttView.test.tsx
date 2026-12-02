@@ -967,7 +967,7 @@ describe('forward PlanningBoardGanttView', () => {
       return <PlanningBoardGanttView {...forwardProps()} singleResourceCd="305" onTestBarAnchorChange={anchor}
         testBarControls={{ bars: [test], nextSequence: 2, selectedId: selected ? test.itemId : null, selectedBar: selected ? test : null,
           select: (item, checked) => { select(item, checked); setSelected(checked); }, disabled: false,
-          create: vi.fn(), remove: vi.fn(), complete: vi.fn(), accept: vi.fn(), undo: vi.fn() }} />;
+          create: vi.fn(), remove: vi.fn(), complete: vi.fn(), rename: vi.fn(), accept: vi.fn(), undo: vi.fn() }} />;
     }
     render(<Board />);
     expect(screen.getByRole('button', { name: '消す' })).toBeInTheDocument();

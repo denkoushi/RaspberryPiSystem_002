@@ -286,6 +286,17 @@ describe('test bar part names', () => {
       .rejects.toMatchObject({ statusCode: 400, code: 'INVALID_TEST_BAR_PART_NAME' });
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
+  it('renames an existing bar, increments its version and rejects stale writes', async () => {
+    const { testBar } = await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 });
+    const mutation = { ...request, action: 'rename' as const, id: rows[0]!.id, expectedVersion: testBar.version };
+    const result = await mutatePlanningTestBar({ ...mutation, partName: ' 試作名 ' });
+    expect(rows[0]).toMatchObject({ partName: '試作名', version: 2, minutes: 30, alternateRank: testBar.alternateRank });
+    expect(result.testBar).toMatchObject({ name: '試作名', partName: '試作名', version: 2 });
+    expect(result.testBar.itemRevision).not.toBe(testBar.itemRevision);
+    await expect(mutatePlanningTestBar({ ...mutation, partName: '上書き' })).rejects.toMatchObject({ statusCode: 409, code: 'STALE_TEST_BAR' });
+    expect(rows[0]!.partName).toBe('試作名');
+  });
+
   it('queries all distinct nonempty names with indexed machine stock first in one query', async () => {
     const parts = [{ partName: 'B', machineStock: true }, { partName: 'A', machineStock: false }];
     mocks.queryRaw.mockResolvedValue(parts);
