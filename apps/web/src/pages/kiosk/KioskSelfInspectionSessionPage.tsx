@@ -258,7 +258,9 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
   latestSessionRef.current = session;
   const requiredEntryCount = session ? resolveSelfInspectionRequiredEntryCount(session) : 0;
   const inspectorSlotStates = isInspectorMode ? session?.inspectorSlotStates : undefined;
-  const focusedOperatorValues = isInspectorMode ? session?.focusedOperatorValues : undefined;
+  // 個体切替の直後は前の個体の応答が仮表示されるため、作業者の値は出さない。
+  const focusedOperatorValues =
+    isInspectorMode && !isSessionPlaceholderData ? session?.focusedOperatorValues : undefined;
   const operatorValuesByPointId = useMemo(
     () =>
       isInspectorMode
