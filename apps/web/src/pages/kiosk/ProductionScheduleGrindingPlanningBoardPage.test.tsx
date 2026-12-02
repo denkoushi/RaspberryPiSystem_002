@@ -1034,7 +1034,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       await waitFor(() => expect(screen.queryByRole('dialog', { name: '数量' })).not.toBeInTheDocument());
       expect(screen.queryByText('保存できませんでした。時間をおいて再試行してください。')).not.toBeInTheDocument();
       expect(mocks.pieceSplit).toHaveBeenCalledTimes(1);
-      expect(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: /の数量/ })).toBeEnabled();
+      await waitFor(() => expect(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: /の数量/ })).toBeEnabled());
       const other = screen.getByRole('button', { name: '資源CD', exact: true }); other.focus();
       data = { ...data, snapshotId: 'recovered-after-failure', items: splitBoard().items };
       page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
