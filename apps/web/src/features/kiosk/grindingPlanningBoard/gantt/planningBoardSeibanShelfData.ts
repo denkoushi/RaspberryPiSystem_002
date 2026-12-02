@@ -1,7 +1,7 @@
 import { extractInspectionDrawingAsciiDigits, isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
 
 import { normalizeFullMachineName, normalizeMachineName } from '../../productionSchedule/machineName';
-import { comparePlanningBoardDueThenProduct, compareProcessOrder, planningBoardMachineIndex, resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
+import { comparePlanningBoardDueThenProduct, comparePlanningBoardOpStart, comparePlanningBoardPieceSlot, compareProcessOrder, planningBoardMachineIndex, resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
 import { planningBoardPartKey } from './planningBoardGanttLayout';
 
@@ -91,9 +91,9 @@ export function buildPlanningBoardSeibanShelf(
     let total = 0;
     let late = false;
     const shelfParts = placeCompletedParts(parts, extra, enteredOnly ? [] : resources).map(([key, members]): SeibanShelfPart => {
-      members.sort((a, b) => (a.piecePosition ?? Infinity) - (b.piecePosition ?? Infinity)
+      members.sort((a, b) => comparePlanningBoardPieceSlot(a, b)
         || compareProcessOrder(a.processOrder, b.processOrder)
-        || (a.opRange?.fromOpNo ?? 0) - (b.opRange?.fromOpNo ?? 0));
+        || comparePlanningBoardOpStart(a, b));
       const units = new Map<string, SeibanShelfTile[]>();
       for (const item of members) {
         const added = extra.has(item.itemId);

@@ -54,6 +54,21 @@ const baseParams = (overrides: Partial<Parameters<typeof projectGrindingPlanning
 });
 
 describe('grinding-planning-board-projection', () => {
+  it.each([null, 7])('keeps the parent slot and sorts pieces and operation ranges at rank %s', (alternateRank) => {
+    const [base] = projectGrindingPlanningBoard(baseParams()).items;
+    const bar = { ...base, alternateRank };
+    const piece = { ...bar, kind: 'piece' as const, parentItemId: 'row-m' };
+    const earlier = { ...bar, itemId: 'row-a' }, later = { ...bar, itemId: 'row-z' };
+    const first = { ...piece, itemId: 'piece:z', piecePosition: 1, opRange: { fromOpNo: 1, toOpNo: 1 } };
+    const middle = { ...first, itemId: 'pieceops:z:2', opRange: { fromOpNo: 2, toOpNo: 9 } };
+    const last = { ...first, itemId: 'pieceops:z:10', opRange: { fromOpNo: 10, toOpNo: 10 } };
+    const second = { ...piece, itemId: 'piece:a', piecePosition: 2 };
+    for (const view of ['seiban', 'resource'] as const) {
+      expect(sortGrindingPlanningBoardProjectionItems([second, last, later, middle, first, earlier], ['S-001'], view)
+        .map((item) => item.itemId)).toEqual([earlier, first, middle, last, second, later].map((item) => item.itemId));
+    }
+  });
+
   it('projects operation ranges, frozen sources, independent overrides and completion', () => {
     const key = sessakuPieceKeyFromRow(sourceRow().rowData);
     const now = new Date('2026-11-11');

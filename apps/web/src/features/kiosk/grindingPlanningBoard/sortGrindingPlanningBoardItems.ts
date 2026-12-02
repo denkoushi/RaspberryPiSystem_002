@@ -21,6 +21,22 @@ function compareText(left: string, right: string): number {
   return left.localeCompare(right, 'ja');
 }
 
+type PiecePositionFields = Pick<GrindingPlanningBoardItem, 'piecePosition' | 'opRange'>;
+
+export const comparePlanningBoardPieceSlot = (left: PiecePositionFields, right: PiecePositionFields): number =>
+  (left.piecePosition ?? UNKNOWN_ORDER) - (right.piecePosition ?? UNKNOWN_ORDER);
+
+export const comparePlanningBoardOpStart = (left: PiecePositionFields, right: PiecePositionFields): number =>
+  (left.opRange?.fromOpNo ?? 0) - (right.opRange?.fromOpNo ?? 0);
+
+export function comparePlanningBoardItemPosition(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
+  const leftParent = left.kind === 'piece' ? left.parentItemId : undefined;
+  const rightParent = right.kind === 'piece' ? right.parentItemId : undefined;
+  return compareText(leftParent ?? left.itemId, rightParent ?? right.itemId) ||
+    (leftParent && leftParent === rightParent ? comparePlanningBoardPieceSlot(left, right) || comparePlanningBoardOpStart(left, right) : 0) ||
+    compareText(left.itemId, right.itemId);
+}
+
 export function compareProcessOrder(left: string, right: string): number {
   const leftNumber = Number(left);
   const rightNumber = Number(right);
@@ -119,9 +135,7 @@ export function compareGrindingPlanningBoardItems(
     compareText(left.productNo, right.productNo) ||
     compareProcessOrder(left.processOrder, right.processOrder) ||
     compareText(left.fhincd, right.fhincd) ||
-    (left.kind === 'piece' && right.kind === 'piece' && left.parentItemId != null && left.parentItemId === right.parentItemId
-      ? (left.piecePosition ?? UNKNOWN_ORDER) - (right.piecePosition ?? UNKNOWN_ORDER) : 0) ||
-    compareText(left.itemId, right.itemId)
+    comparePlanningBoardItemPosition(left, right)
   );
 }
 

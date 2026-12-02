@@ -141,14 +141,14 @@ export async function mutateSessakuPieceOperationConfiguration(input: Request, d
               : undefined;
             await replaceSiteItems(tx, c.key, state, site, [oldId], replacements, params.audit, mergeInto);
             // Like operation split, completed intervals inherit placement outside the unfinished lane writer.
-            for (const [index, id] of replacements.entries()) if (original && !state.overrides.has(id)) {
+            for (const id of replacements) if (original && !state.overrides.has(id)) {
               const now = new Date();
               state.overrides.set(id, { id: randomUUID(), csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
                 siteKey: site, itemKey: id, overrideResourceCd: original.effectiveResourceCd,
                 overrideDueDate: inherited?.overrideDueDate ?? null, overrideDueDateSetAt: inherited?.overrideDueDateSetAt ?? null, dueDateCleared: inherited?.dueDateCleared ?? null,
                 orderPinned: inherited?.orderPinned ?? false, entered: original.entered ?? false, specialDueKind: inherited?.specialDueKind ?? null,
                 specialDueExpiresAt: inherited?.specialDueExpiresAt ?? null,
-                alternateRank: original.alternateRank == null ? null : original.alternateRank + index,
+                alternateRank: original.alternateRank ?? null,
                 version: 1, createdAt: now, updatedAt: now });
               state.laneWrites.pending.add(id);
             }

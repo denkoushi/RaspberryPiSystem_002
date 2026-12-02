@@ -19,6 +19,24 @@ const layout = (items: GrindingPlanningBoardItem[], options: Partial<GanttLayout
 const bars = (value: ReturnType<typeof layout>) => value.groups.flatMap((group) => group.rows.flatMap((row) => row.bars));
 
 describe('planningBoardGanttLayout', () => {
+  it('keeps equal-rank siblings and operation ranges in order next to a test bar', () => {
+    const piece = { kind: 'piece' as const, parentItemId: 'row-a', alternateRank: 1, requiredMinutes: 30 };
+    const first = item({ ...piece, itemId: 'piece:z', pieceId: 'z', piecePosition: 1, opRange: { fromOpNo: 1, toOpNo: 1 } });
+    const middle = { ...first, itemId: 'pieceops:z:2', opRange: { fromOpNo: 2, toOpNo: 9 } };
+    const last = { ...first, itemId: 'pieceops:z:10', opRange: { fromOpNo: 10, toOpNo: 10 } };
+    const second = item({ ...piece, itemId: 'piece:a', pieceId: 'a', piecePosition: 2 });
+    const after = item({ itemId: 'row-z', alternateRank: 3, fhincd: 'P2', requiredMinutes: 30 });
+    const test: GrindingPlanningBoardTestBar = { kind: 'test', itemId: 'test:t', itemRevision: 't1', version: 1,
+      sequence: 1, name: 'テスト1', resourceCd: '305', minutes: 30, alternateRank: 2, isCompleted: false, completedAt: null, deletedAt: null };
+    const items = [second, last, after, middle, first];
+    expect(bars(layout(items)).map((bar) => bar.item.itemId)).toEqual([first, middle, last, second, after].map((bar) => bar.itemId));
+    for (const allocation of ['alternate', 'original'] as const) {
+      const result = layout(items, { allocation, mode: 'forward', view: 'resource', testBars: [test], now: new Date('2026-10-14T08:00:00+09:00') });
+      expect(bars(result).sort((a, b) => a.start! - b.start!).map((bar) => bar.item.itemId))
+        .toEqual([first, middle, last, second, test, after].map((bar) => bar.itemId));
+    }
+  });
+
   it('retains ordinary process dependencies without allocating piece groups', () => {
     const values = [item(), item({ itemId: 'b', processOrder: '20' }), item({ itemId: 'c', processOrder: '30' })];
     const { predecessors, processCounts } = forwardPlanningBoardPredecessors(values);

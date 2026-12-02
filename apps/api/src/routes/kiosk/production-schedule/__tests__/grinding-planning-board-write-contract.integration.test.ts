@@ -492,10 +492,11 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       expect(after.items.filter((item) => item.pieceId).map((item) => item.itemId).sort())
         .toEqual(pieces.map((piece) => piece.itemId).sort());
       expect(itemFor(after, rowIds[1]).orderPinned).toBe(save!.statusCode === 200);
-      const persisted = await prisma.productionScheduleGrindingPlanningBoardOverride.findUniqueOrThrow({
+      // The split no longer writes sibling rows, so a rejected save leaves no row at all.
+      const persisted = await prisma.productionScheduleGrindingPlanningBoardOverride.findUnique({
         where: { csvDashboardId_siteKey_itemKey: { csvDashboardId: dashboardId, siteKey: site, itemKey: sibling.itemId } }
       });
-      expect(persisted.orderPinned).toBe(save!.statusCode === 200);
+      expect(persisted?.orderPinned ?? false).toBe(save!.statusCode === 200);
       // Without the shared state lock, the successful save is overwritten by the paused split.
       expect(blocked).toBe(true);
     } finally {

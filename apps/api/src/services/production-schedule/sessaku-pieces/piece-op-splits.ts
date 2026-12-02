@@ -88,7 +88,7 @@ export async function writePieceOpSplit(tx: Prisma.TransactionClient, c: PieceOp
             overrideDueDate: inherited?.overrideDueDate ?? null, overrideDueDateSetAt: inherited?.overrideDueDateSetAt ?? null, dueDateCleared: inherited?.dueDateCleared ?? null,
             orderPinned: inherited?.orderPinned ?? false, entered: original.entered ?? false, specialDueKind: inherited?.specialDueKind ?? null,
             specialDueExpiresAt: inherited?.specialDueExpiresAt ?? null,
-            alternateRank: original.alternateRank == null ? null : original.alternateRank + 1,
+            alternateRank: original.alternateRank ?? null,
             version: 1, createdAt: now, updatedAt: now });
           state.laneWrites.pending.add(addedId);
         }

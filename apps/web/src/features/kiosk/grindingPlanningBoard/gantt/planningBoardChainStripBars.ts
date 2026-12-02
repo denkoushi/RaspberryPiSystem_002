@@ -1,6 +1,6 @@
-import { compareProcessOrder, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
+import { resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
-import { planningBoardPartKey, type NormalGanttBar } from './planningBoardGanttLayout';
+import { comparePlanningBoardChainOrder, planningBoardPartKey, type NormalGanttBar } from './planningBoardGanttLayout';
 
 import type { PlanningBoardAllocation } from '../types';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -13,7 +13,7 @@ export function planningBoardProcessGroupKey(item: Pick<GrindingPlanningBoardIte
 }
 
 export function compareChainStripBars(a: ChainStripBar, b: ChainStripBar): number {
-  return compareProcessOrder(a.item.processOrder, b.item.processOrder) || (a.item.piecePosition ?? Infinity) - (b.item.piecePosition ?? Infinity) || a.item.itemId.localeCompare(b.item.itemId);
+  return comparePlanningBoardChainOrder(a.item, b.item);
 }
 
 /** 帯「工程のつながり」用。ガントの棒に、同じ部品の完了項目(ガントには出ない)を混ぜて並べる。 */

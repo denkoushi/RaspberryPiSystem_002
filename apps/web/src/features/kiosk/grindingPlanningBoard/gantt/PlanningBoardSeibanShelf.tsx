@@ -4,7 +4,7 @@ import { forwardRef, memo, useCallback, useContext, useEffect, useImperativeHand
 import { ASCENDING_DIGIT_KEYS, KioskDigitTenkey } from '../../KioskDigitTenkey';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { PLANNING_BOARD_KEY_CLASS } from '../planningBoardKeyClass';
-import { comparePlanningBoardBarOrder } from '../sortGrindingPlanningBoardItems';
+import { comparePlanningBoardBarOrder, comparePlanningBoardItemPosition } from '../sortGrindingPlanningBoardItems';
 import { usePersistedPlanningBoardTopHidden } from '../usePersistedPlanningBoardTopHidden';
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
@@ -168,7 +168,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   // after the write controls unlock; this preserves the write queue's acknowledgement and failure paths.
   const atDestination = (bar: GanttBar, batch: Placement) => {
     if (bar.resource !== batch.resource) return false;
-    const order = [...bars.values()].filter(value => value.resource === batch.resource && !value.item.isCompleted).sort((a, b) => comparePlanningBoardBarOrder(a.item, b.item));
+    const order = [...bars.values()].filter(value => value.resource === batch.resource && !value.item.isCompleted).sort((a, b) => comparePlanningBoardBarOrder(a.item, b.item) ||
+      (a.item.kind !== 'test' && b.item.kind !== 'test' ? comparePlanningBoardItemPosition(a.item, b.item) : 0));
     const index = order.findIndex(value => value.item.itemId === bar.item.itemId);
     const targetIndex = batch.targetId ? order.findIndex(value => value.item.itemId === batch.targetId) : -1;
     return batch.targetId ? targetIndex >= 0 && index === targetIndex + (batch.placement === 'after' ? 1 : -1) : index === order.length - 1;

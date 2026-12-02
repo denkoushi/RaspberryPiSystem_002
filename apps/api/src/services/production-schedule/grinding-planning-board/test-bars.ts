@@ -237,8 +237,9 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
     if ((params.action === 'restore' && !row.completedAt) || params.action === 'incomplete') {
       const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars.filter((item) => item.itemId !== `test:${row.id}`), stateOrder(current.state), row.resourceCd);
       const { enteredFirst, testBand, unbandedStart } = planningBoardTestBarBand(lane);
-      const testBandLength = lane.filter(item => planningBoardRankBand(item, enteredFirst) === testBand).length;
-      let at = unbandedStart + Math.min(row.alternateRank - 1, testBandLength);
+      // Split pieces share their lot's rank, so place by rank rather than by bar count.
+      let at = unbandedStart + lane.filter(item => planningBoardRankBand(item, enteredFirst) === testBand
+        && item.alternateRank != null && item.alternateRank < row.alternateRank).length;
       if (params.action === 'restore' && params.restoreAfterItemId !== undefined) {
         if (params.restoreAfterItemId === null) at = unbandedStart;
         else {
