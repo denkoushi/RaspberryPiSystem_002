@@ -629,7 +629,7 @@ export async function setSessakuPieceOpCompletion(params: SessakuPieceCompletion
 }
 
 type PieceOpParams = { siteKey: string; audit?: PieceAuditContext };
-const pieceOpDeps = { operate, assertCuttingPieceSet, assertRevision, conflict, beforeProjections, saveSiteVersions };
+export const pieceOpDeps = { operate, assertCuttingPieceSet, assertRevision, conflict, beforeProjections, saveSiteVersions };
 export const splitSessakuPieceOps = (params: SessakuPieceOpSplitRequest & PieceOpParams): Promise<SessakuPiecesMutationResponse> => mutateSessakuPieceOps(params, false, pieceOpDeps);
 export const mergeSessakuPieceOps = (params: SessakuPieceOpMergeRequest & PieceOpParams): Promise<SessakuPiecesMutationResponse> => mutateSessakuPieceOps(params, true, pieceOpDeps);
 export const configureSessakuPieceOps = (params: SessakuPieceOpsConfigureRequest & PieceOpParams): Promise<SessakuPiecesMutationResponse> => mutateSessakuPieceOperationConfiguration(params, pieceOpDeps);
