@@ -10,7 +10,7 @@ export async function writePlanningBoardMounts(client: Prisma.TransactionClient,
     if (resourceCd == null) continue;
     const item = current.byItemId.get(request.itemId)!;
     const key = { sourceRowId: item.sourceRowId, itemKey: item.itemId };
-    const values = { pieceId: item.pieceId ?? null, resourceCd, opNos: item.opRange ? (item.ops ?? []).map((op) => op.opNo) : [] };
+    const values = { pieceId: item.pieceId ?? null, resourceCd, palletNo: request.mountedPalletNo ?? null, opNos: item.opRange ? (item.ops ?? []).map((op) => op.opNo) : [] };
     await client.productionScheduleGrindingPlanningBoardMount.upsert({
       where: { sourceRowId_itemKey: key }, create: { ...key, ...values }, update: values
     });

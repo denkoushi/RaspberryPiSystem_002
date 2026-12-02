@@ -188,6 +188,7 @@ async function applyOverridesInTransaction(params: { entryOrder?: true; lockedCu
           request.mountedResourceCd !== null && (resourceChanged || request.entered === false || request.mountedResourceCd !== item.effectiveResourceCd))) {
       throw new ApiError(400, '取り付ける切削の加工機を指定してください', undefined, 'INVALID_MOUNT_RESOURCE');
     }
+    if (request.mountedPalletNo != null && typeof request.mountedResourceCd !== 'string') throw new ApiError(400, 'パレット番号は取り付けと一緒に指定してください', undefined, 'INVALID_MOUNT_PALLET');
     if (item.effectiveResourceCd && (resourceChanged || request.entered === false || request.mountedResourceCd === null)) {
       clearedMounts.push({ sourceRowId: item.sourceRowId, itemKey: item.itemId, resourceCd: item.effectiveResourceCd });
     }
@@ -279,9 +280,9 @@ export async function updateGrindingPlanningBoardOverrides(params: { entryOrder?
       }
       const projectedItems = projectCurrentItems(applied.current, applied.overrides);
       const mountRequests = new Map(requests.filter((request) => request.mountedResourceCd !== undefined)
-        .map((request) => [request.itemId, request.mountedResourceCd]));
+        .map((request) => [request.itemId, request]));
       const items = savedItemsWithLaterBars(projectedItems, requests.map((request) => request.itemId)).map((item) =>
-        mountRequests.has(item.itemId) ? { ...item, mountedResourceCd: mountRequests.get(item.itemId) } : item);
+        mountRequests.has(item.itemId) ? { ...item, mountedResourceCd: mountRequests.get(item.itemId)!.mountedResourceCd, mountedPalletNo: mountRequests.get(item.itemId)!.mountedPalletNo ?? null } : item);
       const state = params.entryOrder
         ? await client.productionScheduleGrindingPlanningBoardState.update({ where: { id: applied.state.id }, data: { version: { increment: 1 } } })
         : applied.state;

@@ -369,6 +369,15 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     });
   });
 
+  it('saves a pallet number with the mount and reads it back', async () => {
+    const snapshot = await board();
+    const { itemId, itemRevision, version: overrideVersion } = itemFor(snapshot);
+    const result = await request('PUT', '/overrides', { sourceRevision: snapshot.sourceRevision,
+      items: [{ itemId, itemRevision, overrideVersion, mountedResourceCd: '1', mountedPalletNo: 12 }] });
+    expect(result.statusCode, result.body).toBe(200);
+    expect(itemFor(await board('excel', false, 'B'))).toMatchObject({ mountedResourceCd: '1', mountedPalletNo: 12 });
+  });
+
   it.each(['toggle', 'completion', 'move', 'entered removal', 'assignment loss'] as const)(
     'shares a mount between terminals and clears it on %s', async (action) => {
       const update = async (patch: object, entryOrder = false) => {

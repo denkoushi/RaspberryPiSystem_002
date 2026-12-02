@@ -113,7 +113,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
         jsonb_build_array("itemKey", "overrideResourceCd")::text, ',' ORDER BY "itemKey" COLLATE "C"
       ), '')) AS "fingerprint",
       (SELECT md5(COALESCE(string_agg(
-          jsonb_build_array("itemKey", "sourceRowId", "resourceCd")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
+          jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
         ), '')) FROM "ProductionScheduleGrindingPlanningBoardMount") AS "mountFingerprint",
       (SELECT jsonb_build_array(COUNT(*), MAX("updatedAt"), (
           SELECT MAX("completedAt") FROM "CsvDashboardIngestRun"

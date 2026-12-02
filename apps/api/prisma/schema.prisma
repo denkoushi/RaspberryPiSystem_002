@@ -2295,6 +2295,7 @@ model ProductionScheduleGrindingPlanningBoardMount {
   pieceId     String?
   resourceCd  String   @db.VarChar(20)
   opNos       Int[]    @default([])
+  palletNo    Int?
 
   sourceRow CsvDashboardRow                @relation(fields: [sourceRowId], references: [id], onDelete: Cascade, map: "PSPlanningMount_row_fk")
   piece     ProductionScheduleSessakuPiece? @relation(fields: [pieceId], references: [id], onDelete: Cascade, map: "PSPlanningMount_piece_fk")

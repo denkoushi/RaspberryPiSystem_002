@@ -80,6 +80,7 @@ export interface GrindingPlanningBoardOverridesResponse {
 
 export interface GrindingPlanningBoardOverrideItemRequest {
   mountedResourceCd?: string | null;
+  mountedPalletNo?: number | null;
   itemId: string;
   itemRevision: string;
   overrideVersion?: number;
