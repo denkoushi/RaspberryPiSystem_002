@@ -1086,9 +1086,9 @@ describe('two-machine chain links', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it.each([0, 1])('keeps the insertion anchor when transferring the same part (owner %s)', async owner => {
+  it.each([0, 1])('keeps the all-category insertion anchor when transferring the same part (owner %s)', async owner => {
     const testControls = controls();
-    render(<PlanningBoardGanttDisplay {...pieces()} category="cutting" testBarCreationEnabled testBarControls={testControls} />);
+    render(<PlanningBoardGanttDisplay {...pieces()} category="all" testBarCreationEnabled testBarControls={testControls} />);
     fireEvent.click(bar(owner));
     fireEvent.click(bar(1 - owner));
     expect(screen.getByRole('region', { name: '工程のつながり' })).toBeInTheDocument();
