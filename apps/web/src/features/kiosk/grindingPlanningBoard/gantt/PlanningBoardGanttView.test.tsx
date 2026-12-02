@@ -287,6 +287,52 @@ describe('PlanningBoardGanttView', () => {
     expect(values.onToggleItem).not.toHaveBeenCalled();
   });
 
+  it('toggles the cutting chain mount and marks only the last segment at its right edge', () => {
+    const target = item({ effectiveResourceCd: '305', requiredMinutes: 900 });
+    const done = item({ itemId: 'b', processOrder: '20', isCompleted: true });
+    function Board({ category }: { category: 'cutting' | 'grinding' }) {
+      const [mountedResourceCd, setMount] = useState<string | null>(null);
+      const items = [{ ...target, mountedResourceCd }, done];
+      const layout = buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource',
+        seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+      return <PlanningBoardGanttView {...props(items)} layout={layout} category={category} chainItems={items}
+        onCompleteToggle={vi.fn()} mount={{ toggle: (_, resource) => setMount((current) => current === resource ? null : resource), disabled: false }} />;
+    }
+    const view = render(<Board category="cutting" />);
+    fireEvent.click(screen.getByTestId('planning-gantt-bar-a'));
+    const strip = within(screen.getByRole('region', { name: '工程のつながり' }));
+    expect(strip.getByRole('button', { name: '未完了に戻す' })).toBeInTheDocument();
+    const button = strip.getByRole('button', { name: '取り付け' });
+    expect(button).toHaveTextContent(/^段$/);
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('planning-gantt-mount-a')).toBeNull();
+
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    const segments = screen.getAllByTestId(/^planning-gantt-bar-a(?:-segment-\d+)?$/);
+    expect(segments.length).toBeGreaterThan(1);
+    const last = segments.at(-1)!;
+    const mark = screen.getByTestId('planning-gantt-mount-a');
+    expect(mark).toHaveClass('pointer-events-none', 'h-4', 'w-4', 'border-2', 'border-[#0f172a]', 'bg-white');
+    expect(parseFloat(mark.style.left)).toBeCloseTo(parseFloat(last.style.left) + parseFloat(last.style.width) - 16);
+    expect(mark.style.top).toBe('0px');
+
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('planning-gantt-mount-a')).toBeNull();
+    view.rerender(<Board category="grinding" />);
+    expect(strip.getByRole('button', { name: '完了にする' })).toBeInTheDocument();
+    expect(strip.queryByRole('button', { name: '取り付け' })).toBeNull();
+  });
+
+  it('places the mount halfway over the backward bar at its right edge', () => {
+    render(<PlanningBoardGanttView {...props([item({ mountedResourceCd: '305' })])} category="cutting" />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    const mark = screen.getByTestId('planning-gantt-mount-a');
+    expect(mark.style.top).toBe('10px');
+    expect(parseFloat(mark.style.left)).toBeCloseTo(parseFloat(bar.style.left) + parseFloat(bar.style.width) - 16);
+  });
+
   it.each([false, true])('toggles backward completion without selecting or dragging completed bars (completed=%s)', (completed) => {
     const target = item({ isCompleted: completed });
     const values = props([target]);

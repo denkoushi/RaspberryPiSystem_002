@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => {
     productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) },
     productionScheduleGrindingPlanningBoardPair: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleGrindingPlanningBoardOverride: { findMany: vi.fn(), aggregate: vi.fn(), upsert: vi.fn() },
+    productionScheduleGrindingPlanningBoardMount: { findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn() },
     productionScheduleOrderAssignment: { findMany: vi.fn() },
     productionScheduleResourceMaster: { findMany: vi.fn(), aggregate: vi.fn() },
     productionScheduleSeibanMachineNameSupplement: { aggregate: vi.fn() }

@@ -35,6 +35,7 @@ const describeDatabase = hasDedicatedDatabase ? describe : describe.skip;
 let prisma: PrismaClient;
 let registerBoard: typeof import('../grinding-planning-board.js').registerProductionScheduleGrindingPlanningBoardRoute;
 let registerPieces: typeof import('../sessaku-pieces.js').registerSessakuPiecesRoutes;
+let registerCompletion: typeof import('../complete.js').registerProductionScheduleCompleteRoute;
 let registerErrorHandler: typeof import('../../../../plugins/error-handler.js').registerErrorHandler;
 let createStore: typeof import('../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js').createInMemoryLeaderboardShellSnapshotStore;
 let rewarm: typeof import('../../../../services/production-schedule/grinding-planning-board.service.js').scheduleGrindingPlanningBoardRewarm;
@@ -43,6 +44,7 @@ if (hasDedicatedDatabase) {
   ({ prisma } = await import('../../../../lib/prisma.js'));
   ({ registerProductionScheduleGrindingPlanningBoardRoute: registerBoard } = await import('../grinding-planning-board.js'));
   ({ registerSessakuPiecesRoutes: registerPieces } = await import('../sessaku-pieces.js'));
+  ({ registerProductionScheduleCompleteRoute: registerCompletion } = await import('../complete.js'));
   ({ registerErrorHandler } = await import('../../../../plugins/error-handler.js'));
   ({ createInMemoryLeaderboardShellSnapshotStore: createStore } = await import('../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js'));
   ({ scheduleGrindingPlanningBoardRewarm: rewarm } = await import('../../../../services/production-schedule/grinding-planning-board.service.js'));
@@ -130,7 +132,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     deps = {
       requireClientDevice: async (raw) => ({ clientKey: String(raw), clientDevice: {
         id: `write-contract-${raw}`, apiKey: String(raw), name: `terminal-${raw}`,
-        location: `${site} - terminal-${raw}`, siteKey: site, statusClientId: null
+        location: `${site} - terminal-${raw}`, siteKey: raw === 'C' ? `${site}-other` : site, statusClientId: null
       } }),
       resolveLocationScopeContext,
       resolveTargetLocation: ({ actorLocation }) => actorLocation,
@@ -140,6 +142,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     registerErrorHandler(app);
     await registerBoard(app, deps);
     await registerPieces(app, deps);
+    await registerCompletion(app, deps);
   });
 
   afterEach(async () => {
@@ -165,7 +168,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
         () => prisma.productionScheduleGrindingPlanningBoardArrival.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: { siteKey: site } }),
-        () => prisma.productionScheduleGrindingPlanningBoardState.deleteMany({ where: { siteKey: site } }),
+        () => prisma.productionScheduleGrindingPlanningBoardState.deleteMany({ where: { siteKey: { in: [site, `${site}-other`] } } }),
         () => prisma.productionScheduleResourceMaster.deleteMany({ where: { resourceName: site } }),
         () => prisma.productionScheduleDScheduleMinutes.deleteMany({ where: { csvDashboardId: dashboardId, fseiban: seiban } }),
         () => prisma.productionScheduleDScheduleMinutesImportRun.deleteMany({ where: { gmailMessageId: site } }),
@@ -365,6 +368,56 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       entered: true, alternateRank: 1, effectiveDueDate: '2026-12-18'
     });
   });
+
+  it.each(['toggle', 'completion', 'move', 'entered removal', 'assignment loss'] as const)(
+    'shares a mount between terminals and clears it on %s', async (action) => {
+      const update = async (patch: object, entryOrder = false) => {
+        const snapshot = await board();
+        const { itemId, itemRevision, version: overrideVersion } = itemFor(snapshot);
+        const result = await request('PUT', '/overrides', { sourceRevision: snapshot.sourceRevision,
+          ...(entryOrder ? { entryOrder: true } : {}), items: [{ itemId, itemRevision, overrideVersion, ...patch }] });
+        expect(result.statusCode, result.body).toBe(200);
+      };
+      if (action === 'entered removal') await update({ entered: true, alternateRank: 1 }, true);
+      await update({ mountedResourceCd: '1' });
+      const mounted = itemFor(await board('excel', false, 'B'));
+      expect(mounted.mountedResourceCd).toBe('1');
+      if (action === 'toggle') {
+        await prisma.productionScheduleGrindingPlanningBoardState.create({ data: {
+          csvDashboardId: dashboardId, siteKey: `${site}-other`, seibanOrder: [seiban]
+        } });
+        expect(itemFor(await board('excel', false, 'C')).mountedResourceCd).toBe('1');
+      }
+
+      if (action === 'completion') {
+        for (const intent of ['complete', 'incomplete']) {
+          const result = await app!.inject({ method: 'PUT', url: `/kiosk/production-schedule/${mounted.sourceRowId}/completion`,
+            headers: { 'x-client-key': 'B' }, payload: { intent } });
+          expect(result.statusCode, result.body).toBe(200);
+        }
+      } else if (action === 'move') {
+        await prisma.productionScheduleResourceMaster.create({ data: {
+          resourceCd: '2', resourceName: site, resourceClassCd: 'M02', resourceGroupCd: 'IT'
+        } });
+        await update({ resourceCd: '2' });
+        expect(itemFor(await board()).effectiveResourceCd).toBe('2');
+        await update({ resourceCd: null });
+      } else if (action === 'entered removal') {
+        await update({ entered: false, alternateRank: null }, true);
+        await update({ entered: true, alternateRank: 1 }, true);
+      } else if (action === 'assignment loss') {
+        const source = await prisma.csvDashboardRow.findUniqueOrThrow({ where: { id: mounted.sourceRowId } });
+        const rowData = source.rowData as Record<string, string>;
+        await prisma.csvDashboardRow.update({ where: { id: source.id }, data: { rowData: { ...rowData, FSIGENCD: '' } } });
+        await prisma.csvDashboardRow.update({ where: { id: source.id }, data: { rowData } });
+      } else {
+        await update({ mountedResourceCd: null });
+      }
+
+      expect(await prisma.productionScheduleGrindingPlanningBoardMount.count({ where: { sourceRowId: mounted.sourceRowId } })).toBe(0);
+      expect(itemFor(await board('excel', false, 'B')).mountedResourceCd).toBeUndefined();
+    }
+  );
 
   it('b: concurrent split and same-lane sibling save retain both results or return 409 (9b3f18df)', async () => {
     const before = await board();

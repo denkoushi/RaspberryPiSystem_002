@@ -74,6 +74,7 @@ export type GanttBar = {
   opSplitIndex?: number;
   opSplitLast?: boolean;
   opSplitContinuation?: boolean;
+  continuesInNextWindow?: boolean;
   waitFrom?: number;
   predecessorEnd?: number;
   lateDays?: number;

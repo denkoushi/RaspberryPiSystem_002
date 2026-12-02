@@ -71,6 +71,7 @@ export interface GrindingPlanningBoardOverridesResponse {
 }
 
 export interface GrindingPlanningBoardOverrideItemRequest {
+  mountedResourceCd?: string | null;
   itemId: string;
   itemRevision: string;
   overrideVersion?: number;

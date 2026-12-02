@@ -1712,6 +1712,7 @@ model CsvDashboardRow {
   orderSplits                          ProductionScheduleOrderSplit[]
   rowNotes                             ProductionScheduleRowNote[]
   productionScheduleProgress           ProductionScheduleProgress?
+  planningBoardMounts                  ProductionScheduleGrindingPlanningBoardMount[]
   productionScheduleExternalCompletion ProductionScheduleExternalCompletion?
   globalRowRanks                       ProductionScheduleGlobalRowRank[]
   orderSupplements                     ProductionScheduleOrderSupplement[]
@@ -2286,6 +2287,20 @@ model ProductionScheduleGrindingPlanningBoardOverride {
   @@unique([csvDashboardId, siteKey, itemKey], map: "PSGrindingPlanningOverride_dashboard_site_item_key")
   @@index([csvDashboardId, siteKey], map: "PSGrindingPlanningOverride_dashboard_site_idx")
   @@index([csvDashboardId, siteKey, overrideResourceCd], map: "PSGrindingPlanningOverride_resource_idx")
+}
+
+model ProductionScheduleGrindingPlanningBoardMount {
+  itemKey     String   @db.VarChar(1000)
+  sourceRowId String
+  pieceId     String?
+  resourceCd  String   @db.VarChar(20)
+  opNos       Int[]    @default([])
+
+  sourceRow CsvDashboardRow                @relation(fields: [sourceRowId], references: [id], onDelete: Cascade, map: "PSPlanningMount_row_fk")
+  piece     ProductionScheduleSessakuPiece? @relation(fields: [pieceId], references: [id], onDelete: Cascade, map: "PSPlanningMount_piece_fk")
+
+  @@id([sourceRowId, itemKey], map: "PSPlanningMount_pkey")
+  @@index([pieceId], map: "PSPlanningMount_piece_idx")
 }
 
 /// 研削planning boardの製番/表面処理別納期。元CSV・既存順位ボードの納期は変更しない。
@@ -6859,6 +6874,7 @@ model ProductionScheduleSessakuPiece {
   sourcePieceId String?
   sourcePiece ProductionScheduleSessakuPiece? @relation("LaterProcessPieces", fields: [sourcePieceId], references: [id], onDelete: NoAction, map: "PSSPiece_source_fk")
   opCompletions ProductionScheduleSessakuPieceOpCompletion[]
+  planningBoardMounts ProductionScheduleGrindingPlanningBoardMount[]
   opSplits ProductionScheduleSessakuPieceOpSplit[]
   laterProcessPieces ProductionScheduleSessakuPiece[] @relation("LaterProcessPieces")
   @@index([sourcePieceId], map: "PSSPiece_source_idx")

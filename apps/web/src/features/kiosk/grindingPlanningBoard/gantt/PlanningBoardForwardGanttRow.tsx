@@ -15,6 +15,7 @@ import { dateToDay, workingPeriods } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH } from './PlanningBoardGanttRow';
 import { PlanningBoardGanttSendOutStars } from './PlanningBoardGanttSendOutStars';
 import { PlanningBoardLateStar, usePlanningBoardLateStars } from './planningBoardLateStars';
+import { PlanningBoardMountMark } from './PlanningBoardMountMark';
 import { PlanningBoardNonconformityMark } from './PlanningBoardNonconformityMark';
 import { planningBoardNonconformityMarkKey, PlanningBoardNonconformityMarksContext } from './planningBoardNonconformityMarks';
 import { PIECE_NOTCH_MIN_WIDTH, pieceNotchClipPath } from './planningBoardPieceNotch';
@@ -381,6 +382,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
             && <PlanningBoardNonconformityMark itemId={bar.item.itemId} partNumber={normal.fhincd} resourceCd={bar.resource} unfocusedMark={focusedSeiban === null} dimmed={focusedSeiban !== null && focusedSeiban !== normal.fseiban}
               style={{ left: (segments[0].start - start) * dayWidth, top: foldedWindow ? FOLDED_BAR_TOP * verticalScale - 17 : 0,
                 filter: foldedWindow ? undefined : 'drop-shadow(0 0 1px #020617) drop-shadow(0 0 1px #020617)' }} />}
+          <PlanningBoardMountMark bar={bar} start={start} dayWidth={dayWidth} forward folded={Boolean(foldedWindow)} verticalScale={verticalScale} />
           {segments[0] && lateStars.has(bar.item.itemId) && <PlanningBoardLateStar left={(segments[0].start - start) * dayWidth} top={(foldedWindow ? 91 : NORMAL_BAR_TOP + 69) * verticalScale - 16} />}
           {selected && bar.due && <span data-testid={`planning-gantt-due-${bar.item.itemId}`} title={`納期 ${bar.due}`} className="pointer-events-none absolute bottom-0 -translate-x-1/2 text-xs leading-none text-rose-400"
             style={{ left: Math.max(0, ((foldedWindow?.working && dateToDay(bar.due) + 1 <= foldedWindow.end ? singleResourceWindowTime(foldedWindow, dateToDay(bar.due) + 1) : dateToDay(bar.due) + 1) - start) * dayWidth) }}>▲</span>}

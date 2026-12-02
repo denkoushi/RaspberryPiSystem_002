@@ -95,6 +95,7 @@ const overridesBodySchema = z.object({
     itemRevision: z.string().min(1).max(200),
     overrideVersion: z.number().int().min(0).optional(),
     resourceCd: z.string().max(20).nullable().optional(),
+    mountedResourceCd: z.string().trim().min(1).max(20).nullable().optional(),
     due: dueSchema.optional(),
     specialDue: specialDueSchema.nullable().optional(),
     entered: z.boolean().optional(),

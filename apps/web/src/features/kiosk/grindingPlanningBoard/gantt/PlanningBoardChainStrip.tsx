@@ -3,6 +3,7 @@ import { Fragment, useContext } from 'react';
 
 import { SelfInspectionNonconformityPanel } from '../../../work-instructions/SelfInspectionNonconformityPanel';
 import { normalizeMachineName } from '../../productionSchedule/machineName';
+import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { pageZoom } from '../pageZoom';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
 import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
@@ -21,6 +22,7 @@ type Props = {
   bottom: number;
   selectedItemIds: ReadonlySet<string>;
   onCompleteToggle?: (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete') => void;
+  mount?: { toggle: (item: GrindingPlanningBoardItem, resourceCd: string) => void; disabled: boolean };
   completionPendingItemIds?: ReadonlySet<string>;
   disabled?: boolean;
   pieceDisabled?: boolean;
@@ -42,8 +44,9 @@ function nonconformityPanelStyle(button: HTMLButtonElement, count: number): CSSP
     ...(bar && bar.left < 600 ? { right: 8 } : { left: 8 }) };
 }
 
-export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, resourceNameMap, currentItemId, nonconformityResourceCd = bars[0]!.resource, onStep, onClose, chainView, onChainViewToggle, onCompleteToggle, completionPendingItemIds, disabled, pieceDisabled }: Props) {
+export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, resourceNameMap, currentItemId, nonconformityResourceCd = bars[0]!.resource, onStep, onClose, chainView, onChainViewToggle, onCompleteToggle, mount, completionPendingItemIds, disabled, pieceDisabled }: Props) {
   const part = bars[0]!.item;
+  const { frozen } = usePlanningBoardOffline();
   const nonconformities = useContext(PlanningBoardNonconformitiesContext);
   const processPositions = new Map<string, number>();
   const positions = bars.map(({ item }) => {
@@ -73,6 +76,11 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, re
       {!bar.item.isCompleted && <PlanningBoardPiecePopover item={bar.item} variant="gantt" selected={selectedItemIds.has(bar.item.itemId)} disabled={pieceDisabled || disabled || completionPendingItemIds?.has(bar.item.itemId)} />}
       {onCompleteToggle && <PlanningBoardCompletionButton item={bar.item} onToggle={onCompleteToggle}
         disabled={disabled || completionPendingItemIds?.has(bar.item.itemId)} />}
+      {mount && !bar.item.isCompleted && <button type="button" aria-label="取り付け"
+        aria-pressed={bar.item.mountedResourceCd === bar.resource} aria-disabled={frozen || undefined}
+        disabled={disabled || mount.disabled || completionPendingItemIds?.has(bar.item.itemId) || bar.resource !== bar.item.effectiveResourceCd}
+        className="grid h-9 w-9 shrink-0 place-items-center rounded-sm border-2 border-slate-300 font-bold text-white aria-pressed:bg-white aria-pressed:text-slate-950 disabled:opacity-60"
+        onClick={() => mount.toggle(bar.item, bar.resource)}>段</button>}
     </Fragment>)}
     {onChainViewToggle && <button type="button" aria-label={`線の表示を切り替える(今は${chainView === 'pieces' ? '分割' : '工順'})`} className="min-h-11 shrink-0 rounded border border-slate-700 px-3 text-xs" onClick={onChainViewToggle}>{chainView === 'pieces' ? '分割' : '工順'}</button>}
     <button type="button" aria-label="工程のつながりを閉じる" className="min-h-11 shrink-0 rounded border border-slate-700 px-3 text-xs" onClick={onClose}>× 閉じる</button>

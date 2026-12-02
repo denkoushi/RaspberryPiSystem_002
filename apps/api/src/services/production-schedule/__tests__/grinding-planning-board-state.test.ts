@@ -135,6 +135,14 @@ describe('load generation token', () => {
     expect(JSON.parse(after.loadGenerationToken).overrideResourceFingerprint).toBe('override-resources-2');
   });
 
+  it('invalidates board snapshots when shared mounts change without changing the load generation', async () => {
+    const before = await readPlanningSnapshotGenerationDetails('site-a');
+    mocks.prisma.$queryRaw.mockResolvedValue([{ fingerprint: 'override-resources-1', mountFingerprint: 'changed' }]);
+    const after = await readPlanningSnapshotGenerationDetails('site-a');
+    expect(after.generationToken).not.toBe(before.generationToken);
+    expect(after.loadGenerationToken).toBe(before.loadGenerationToken);
+  });
+
   it.each(['boardVersion', 'boardUpdatedAt', 'resource', 'machineName', 'capacity'])('excludes %s while retaining it in the full token', async (input) => {
     const before = await readPlanningSnapshotGenerationDetails('site-a');
     if (input === 'boardVersion' || input === 'boardUpdatedAt') {

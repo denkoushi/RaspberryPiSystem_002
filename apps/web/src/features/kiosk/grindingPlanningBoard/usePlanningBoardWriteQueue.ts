@@ -57,6 +57,8 @@ function savedFields(base: GrindingPlanningBoardItem, saved: GrindingPlanningBoa
   return { ...base, itemRevision: saved.itemRevision, version: saved.version,
     alternateRank: saved.alternateRank, effectiveResourceCd: saved.effectiveResourceCd,
     effectiveDueDate: saved.effectiveDueDate, specialDue: saved.specialDue, orderPinned: saved.orderPinned,
+    ...(base.mountedResourceCd && (base.mountedResourceCd !== saved.effectiveResourceCd || saved.entered === false && base.entered)
+      ? { mountedResourceCd: null } : {}),
     ...(saved.entered === undefined ? {} : { entered: saved.entered }) };
 }
 
