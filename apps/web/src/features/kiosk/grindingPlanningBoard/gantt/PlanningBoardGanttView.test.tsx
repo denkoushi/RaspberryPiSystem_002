@@ -296,7 +296,7 @@ describe('PlanningBoardGanttView', () => {
       const layout = buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource',
         seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
       return <PlanningBoardGanttView {...props(items)} layout={layout} category={category} chainItems={items}
-        onCompleteToggle={vi.fn()} onMountToggle={(_, resource) => setMount((current) => current === resource ? null : resource)} />;
+        onCompleteToggle={vi.fn()} mount={{ toggle: (_, resource) => setMount((current) => current === resource ? null : resource), disabled: false }} />;
     }
     const view = render(<Board category="cutting" />);
     fireEvent.click(screen.getByTestId('planning-gantt-bar-a'));
