@@ -17,8 +17,6 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarContro
     bar.item.kind !== 'test' && selected.has(bar.item.itemId) ? [bar.item.itemId] : []))), [lanes, selected]);
   const testSelectedId = testBarControls?.selectedId;
   const highlightedIds = useMemo(() => testSelectedId ? new Set([...selectedIds, testSelectedId]) : selectedIds, [selectedIds, testSelectedId]);
-  const anchorId = [...selected].reverse().find(id => selectedIds.has(id));
-  const anchor = useMemo(() => anchorId ? lanes.flat().find(bar => bar.item.itemId === anchorId)?.item ?? null : null, [anchorId, lanes]);
   const clear = useCallback(() => setSelected(new Set()), []);
   const toggle = useCallback((id: string) => setSelected(current => {
     const next = new Set(current);
@@ -48,7 +46,7 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarContro
       return false;
     }
   } : undefined, [available, only, place]);
-  return { selectedIds, highlightedIds, anchor, clear, toggle, place, drag,
+  return { selectedIds, highlightedIds, clear, toggle, place, drag,
     again: () => mode?.commit({ kind: 'again', ids: [...selectedIds] }, reveal),
     selected };
 }

@@ -26,14 +26,17 @@ it.each(['cutting', 'grinding', 'all'] as const)('allows only nonexcluded cuttin
   for (const resource of ['021', '022', '023']) expect(display.unitSplitAvailable?.(resource)).toBe(category === 'cutting');
 });
 
-it('passes only visible grinding lanes in board order to test insertion', () => {
+it.each([
+  { category: 'all', resources: ['021', '305', '307'], expected: ['307', '305'] },
+  { category: 'cutting', resources: ['021'], expected: ['021'] }
+] as const)('passes eligible lanes in board order to test insertion in $category', ({ category, resources, expected }) => {
   const props = {
-    data: { siteKey: 'test', resources: ['021', '305', '307'], resourceCategories: { '307': 'grinding' } },
-    ganttEnabled: true, category: 'all', resourcesQuery: {},
-    gantt: { singleResourceLanes: ['021', '305', '307'] },
+    data: { siteKey: 'test', resources, resourceCategories: { '307': 'grinding' } },
+    ganttEnabled: true, category, resourcesQuery: {},
+    gantt: { singleResourceLanes: resources },
     ganttLayout: { groups: [{ resource: '307' }, { resource: '021' }, { resource: '305' }, { resource: '未設定' }] },
     writeQueue: { pending: false }
   } as unknown as ComponentProps<typeof PlanningBoardPageView>;
   render(<PlanningBoardPageView {...props} />);
-  expect(mocks.display.mock.lastCall![0]).toEqual(expect.objectContaining({ testBarResources: ['307', '305'] }));
+  expect(mocks.display.mock.lastCall![0]).toEqual(expect.objectContaining({ testBarResources: expected }));
 });

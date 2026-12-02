@@ -1086,9 +1086,9 @@ describe('two-machine chain links', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it.each([0, 1])('keeps the insertion anchor when transferring the same part (owner %s)', async owner => {
+  it.each([0, 1])('keeps the all-category insertion anchor when transferring the same part (owner %s)', async owner => {
     const testControls = controls();
-    render(<PlanningBoardGanttDisplay {...pieces()} category="cutting" testBarCreationEnabled testBarControls={testControls} />);
+    render(<PlanningBoardGanttDisplay {...pieces()} category="all" testBarCreationEnabled testBarControls={testControls} />);
     fireEvent.click(bar(owner));
     fireEvent.click(bar(1 - owner));
     expect(screen.getByRole('region', { name: '工程のつながり' })).toBeInTheDocument();
@@ -1581,6 +1581,7 @@ it('holds one day goal for 500ms, moves it to the other machine and saves on rel
     const upper = within(screen.getByRole('region', { name: '021' }));
     const lower = within(screen.getByRole('region', { name: '022' }));
     const mark = upper.getByRole('button', { name: '今日の分の終わり' });
+    expect(within(mark).getByText('17:00ここまで')).toHaveClass('animate-day-goal-beacon');
     expect(lower.queryByRole('button', { name: '今日の分の終わり' })).toBeNull();
     expect(JSON.parse(localStorage.getItem(grindingKey)!)).toEqual({
       schemaVersion: 1, rowKey: '021', anchor: { itemId: 'item-0000', offsetMinutes: 540 }, time: layout.today + 17 / 24
@@ -1594,12 +1595,13 @@ it('holds one day goal for 500ms, moves it to the other machine and saves on rel
     expect(screen.queryByText('9時間0分')).toBeNull();
     act(() => vi.advanceTimersByTime(1));
     expect(screen.getByText('9時間0分')).toBeInTheDocument();
+    expect(screen.queryByText('17:00ここまで')).toBeNull();
     fireEvent.pointerMove(window, { clientX: 20, clientY: 140 });
     expect(lower.getByText('6時間0分')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: '今日の分の終わり' })).toHaveLength(1);
     fireEvent.pointerUp(window);
     expect(lower.queryByText('6時間0分')).toBeNull();
-    expect(lower.getByRole('button', { name: '今日の分の終わり' })).toBeInTheDocument();
+    expect(lower.getByText('14:00ここまで')).toBeInTheDocument();
     const saved = { schemaVersion: 1, rowKey: '022', anchor: null, time: layout.today + 14 / 24 };
     expect(JSON.parse(localStorage.getItem(grindingKey)!)).toEqual(saved);
     expect(values.onToggleItem).not.toHaveBeenCalled();

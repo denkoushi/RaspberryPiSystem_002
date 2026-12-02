@@ -47,6 +47,11 @@ export function dayGoalDuration(time: number, now: number): string {
   return `${Math.floor(minutes / 60)}時間${minutes % 60}分`;
 }
 
+export function dayGoalClock(time: number): string {
+  const minutes = Math.round((((time % 1) + 1) % 1) * MINUTES_PER_DAY) % MINUTES_PER_DAY;
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
 export function dayGoalAxisTime(time: number, window?: SingleResourceWindow) {
   return window ? singleResourceWindowTime(window, time) : time;
 }

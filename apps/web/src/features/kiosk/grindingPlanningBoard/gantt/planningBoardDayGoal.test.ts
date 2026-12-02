@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { attachDayGoal, dayGoalAxisTime, dayGoalClockTime, dayGoalDuration, initialDayGoal, resolveDayGoal } from './planningBoardDayGoal';
+import { attachDayGoal, dayGoalAxisTime, dayGoalClock, dayGoalClockTime, dayGoalDuration, initialDayGoal, resolveDayGoal } from './planningBoardDayGoal';
 import { jstDay, type GanttBar, type GanttRow } from './planningBoardGanttLayout';
 
 const today = Math.floor(jstDay(new Date('2026-12-01T16:00:00Z')));
@@ -49,5 +49,10 @@ describe('planning board day goal', () => {
 
   it.each([[390, '6時間30分'], [389.99, '6時間29分'], [-1, '0時間0分']])('formats %s elapsed minutes', (elapsed, label) => {
     expect(dayGoalDuration(at(480 + elapsed), at(480))).toBe(label);
+  });
+
+  it('names the clock time of the mark', () => {
+    expect(dayGoalClock(at(1020))).toBe('17:00');
+    expect(dayGoalClock(at(1440 + 365.9))).toBe('06:06');
   });
 });

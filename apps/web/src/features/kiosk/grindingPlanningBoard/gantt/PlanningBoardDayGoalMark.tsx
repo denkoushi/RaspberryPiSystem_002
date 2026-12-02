@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { pageZoom } from '../pageZoom';
 
-import { attachDayGoal, dayGoalAxisTime, dayGoalClockTime, dayGoalDuration, initialDayGoal, resolveDayGoal, type DayGoal } from './planningBoardDayGoal';
+import { attachDayGoal, dayGoalAxisTime, dayGoalClock, dayGoalClockTime, dayGoalDuration, initialDayGoal, resolveDayGoal, type DayGoal } from './planningBoardDayGoal';
 import { FOLDED_BAR_TOP, NORMAL_BAR_TOP } from './planningBoardGanttGeometry';
 
 import type { GanttRow } from './planningBoardGanttLayout';
@@ -100,8 +100,10 @@ export function PlanningBoardDayGoalProvider({ category, today, now, children }:
   const sources = useMemo(() => [...new Set(rows.map(({ row }) => row.source))], [rows]);
   const resolved = useMemo(() => resolveDayGoal(goal, sources), [goal, sources]);
   const resting = useMemo(() => {
-    const matches = rows.filter(({ row }) => row.source.key === resolved.rowKey);
-    const candidates = matches.length ? matches : rows.filter(({ row }) => row.source === rows[0]?.row.source);
+    // A mark that belongs to a machine not on screen stays hidden instead of borrowing another row.
+    const candidates = resolved.rowKey === null
+      ? rows.filter(({ row }) => row.source === rows[0]?.row.source)
+      : rows.filter(({ row }) => row.source.key === resolved.rowKey);
     return candidates.find(({ row }) => !row.window || resolved.time <= row.window.end) ?? candidates.at(-1);
   }, [rows, resolved]);
 
@@ -116,8 +118,13 @@ export function PlanningBoardDayGoalProvider({ category, today, now, children }:
       const first = attachDayGoal(resting.row.source, goal.time);
       setSaved(first);
       saveGoal(storageKey, first);
+    } else if (saved?.anchor && Math.abs(resolved.time - saved.time) * 1440 >= 1) {
+      // Remember where the bar carried the mark, so it stays put if that bar later disappears.
+      const followed = { ...saved, time: resolved.time, rowKey: resolved.rowKey };
+      setSaved(followed);
+      saveGoal(storageKey, followed);
     }
-  }, [saved, resting, goal, storageKey]);
+  }, [saved, resting, goal, storageKey, resolved]);
 
   const begin = (event: ReactPointerEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -169,12 +176,13 @@ export function PlanningBoardDayGoalProvider({ category, today, now, children }:
   const element = shown?.pane.elements.current.get(shown.row.key);
   return <RegisterPane.Provider value={register}>{children}
     {shown && element && createPortal(<PlanningBoardDayGoalMark target={shown} verticalScale={Number(element.dataset.ganttVerticalScale ?? 1)}
+      labelAbove={shown.pane.rows[0]?.key !== shown.row.key}
       duration={preview && dayGoalDuration(shown.time, now)} onPointerDown={begin} />, element)}
   </RegisterPane.Provider>;
 }
 
-function PlanningBoardDayGoalMark({ target: { pane, row, time }, verticalScale, duration, onPointerDown }: {
-  target: Destination; verticalScale: number; duration: string | null;
+function PlanningBoardDayGoalMark({ target: { pane, row, time }, verticalScale, labelAbove, duration, onPointerDown }: {
+  target: Destination; verticalScale: number; labelAbove: boolean; duration: string | null;
   onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
 }) {
   const axisTime = dayGoalAxisTime(time, row.window);
@@ -184,6 +192,7 @@ function PlanningBoardDayGoalMark({ target: { pane, row, time }, verticalScale, 
   const top = pane.forward ? (row.window ? FOLDED_BAR_TOP : NORMAL_BAR_TOP) * verticalScale : 18;
   const hitTop = Math.max(0, top - 40);
   const triangleTop = Math.max(0, top - 14) - hitTop;
+  const tagSide = x > pane.width - 160 ? 'right-[34px]' : 'left-[34px]';
   return <button type="button" aria-label="今日の分の終わり" onPointerDown={onPointerDown}
     onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}
     onClick={(event) => event.stopPropagation()}
@@ -193,6 +202,11 @@ function PlanningBoardDayGoalMark({ target: { pane, row, time }, verticalScale, 
       className={`pointer-events-none absolute left-[11px] text-red-500 drop-shadow-[0_0_1px_#020617] ${duration ? 'scale-150' : ''}`}>
       <path fill="currentColor" d="M0 0h18L9 14z" />
     </svg>
-    {duration && <span style={{ top: triangleTop }} className="pointer-events-none absolute left-[34px] whitespace-nowrap rounded bg-red-500 px-2 py-1 text-lg font-extrabold leading-tight tabular-nums text-white">{duration}</span>}
+    {duration
+      ? <span style={{ top: triangleTop }} className={`pointer-events-none absolute ${tagSide} whitespace-nowrap rounded bg-red-500 px-2 py-1 text-lg font-extrabold leading-tight tabular-nums text-white`}>{duration}</span>
+      // The first row has the sticky time axis above it, so its beacon sits beside the mark instead.
+      : <span data-day-goal-beacon style={labelAbove ? { bottom: 42 - triangleTop } : { top: triangleTop }}
+        className={`pointer-events-none absolute ${labelAbove ? 'left-1/2 -translate-x-1/2' : tagSide} animate-day-goal-beacon whitespace-nowrap rounded bg-slate-950/80 px-1.5 text-base font-extrabold leading-tight text-red-400 [text-shadow:0_0_6px_#ef4444]`}>
+        {dayGoalClock(time)}ここまで</span>}
   </button>;
 }
