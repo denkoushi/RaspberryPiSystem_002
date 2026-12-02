@@ -4,7 +4,7 @@ import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, us
 import { createPortal } from 'react-dom';
 
 import { useMachineSignalResourceUptime } from '../../../../api/hooks/machine-signal';
-import { normalizeMachineName } from '../../productionSchedule/machineName';
+import { normalizeFullMachineName, normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { useOfflineUptime } from '../offline/planningBoardOfflineQueries';
 import { pageZoom } from '../pageZoom';
@@ -621,7 +621,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
       {activeDrag && ownsDragPreview && createPortal(<div data-testid="planning-gantt-drag-ghost"
         className="pointer-events-none fixed left-0 top-0 z-[110] rounded shadow-2xl border-2 border-amber-400 bg-slate-950 px-2 py-1 text-[13px] text-slate-100"
         style={{ transform: ghostTransform(dragPointer.current.x, dragPointer.current.y), maxWidth: ghostMaxWidth(dragPointer.current.x), willChange: 'transform' }}>
-        <strong className="font-mono">{activeDrag.bar.resource}</strong> {activeDrag.bar.item.kind === 'test' ? activeDrag.bar.item.name : activeDrag.bar.item.fhinmei || activeDrag.bar.item.fhincd}
+        <strong className="font-mono">{activeDrag.bar.resource}</strong> {activeDrag.bar.item.kind === 'test' ? normalizeFullMachineName(activeDrag.bar.item.name) : activeDrag.bar.item.fhinmei || activeDrag.bar.item.fhincd}
       </div>, document.body)}
     </section>
     </PlanningBoardNonconformityMarksProvider></PlanningBoardPiecesContext.Provider></PlanningBoardUnitOpContext.Provider>

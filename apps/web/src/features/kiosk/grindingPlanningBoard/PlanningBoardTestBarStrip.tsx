@@ -1,6 +1,8 @@
 import { stepTestBarMinutes, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
 import { useState } from 'react';
 
+import { normalizeFullMachineName } from '../productionSchedule/machineName';
+
 import { PlanningBoardCompletionButton } from './PlanningBoardCompletionButton';
 import { PlanningBoardTestBarRenameDialog } from './PlanningBoardTestBarDialog';
 
@@ -15,7 +17,7 @@ export function PlanningBoardTestBarStrip({ item, bottom, onComplete, onChangeMi
   onRemove: (item: GrindingPlanningBoardTestBar) => void; onClose: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
-  const label = <><strong className="block break-words text-base">{item.name}</strong><span className="block text-sm">{item.resourceCd}</span></>;
+  const label = <><strong className="block break-words text-base">{normalizeFullMachineName(item.name)}</strong><span className="block text-sm">{item.resourceCd}</span></>;
   return <div ref={ref} role="region" aria-label="テスト加工" style={{ bottom }} className="absolute inset-x-0 z-50 flex items-center gap-3 overflow-x-auto border-t border-slate-700 bg-slate-950 p-2 text-slate-100">
     {onRename ? <button type="button" aria-label="名前を書き換える" disabled={disabled} onClick={() => setRenaming(true)}
       className="min-h-11 max-w-[50%] shrink-0 text-left underline decoration-violet-300 underline-offset-4 disabled:opacity-50">{label}</button>
