@@ -369,7 +369,7 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
     else insertion?.setActive(true);
   };
   // Preserve the entered/selection anchor in the existing cutting workflow.
-  const legacyAvailable = props.category === 'cutting' && props.testBarCreationEnabled && props.layout.mode === 'forward'
+  const legacyAvailable = props.category !== 'grinding' && props.testBarCreationEnabled && props.layout.mode === 'forward'
     && Boolean(top && props.testBarControls);
   const openLegacyDialog = () => {
     const shown = pair ?? [top!];
@@ -394,7 +394,7 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
   return <> {pair
     ? <TwoMachineGantt {...shared} onEnteredAnchorChange={legacyAvailable ? onEnteredAnchorChange : undefined} key={shared.enteredOrder?.only ? 'entered' : 'all'} onSingleResourceChange={changeSelection} ref={viewRef} onSelectedBarResource={(resource) => { lastSelected.current = resource; }} />
     : <PlanningBoardGanttView {...shared} ref={viewRef} />}
-    {testDialog && (selecting || (testDialog.legacyResources && legacyAvailable)) && props.testBarControls && <PlanningBoardTestBarDialog sequence={props.testBarControls.nextSequence} resource={testDialog.resource} legacyResources={testDialog.legacyResources}
+    {testDialog && (testDialog.legacyResources ? legacyAvailable : insertionAvailable && insertion?.active) && props.testBarControls && <PlanningBoardTestBarDialog sequence={props.testBarControls.nextSequence} resource={testDialog.resource} legacyResources={testDialog.legacyResources}
       onClose={closeTestDialog} onInsert={(resource, minutes, partName) => {
         const { after, legacyResources } = testDialog;
         const afterResource = after?.kind === 'test' ? after.resourceCd : after && planningBoardItemResource(after);
