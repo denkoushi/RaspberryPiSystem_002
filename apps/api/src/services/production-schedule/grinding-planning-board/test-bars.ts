@@ -215,15 +215,16 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
     return mutationResponse(tx, params.siteKey, current, row.id);
   });
 }
-export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBarMutationRequest & { siteKey: string; id: string; action: 'delete' | 'restore' | 'complete' | 'incomplete' }): Promise<GrindingPlanningBoardTestBarMutationResponse> {
+export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBarMutationRequest & { siteKey: string; id: string; action: 'delete' | 'restore' | 'complete' | 'incomplete' | 'minutes' }): Promise<GrindingPlanningBoardTestBarMutationResponse> {
   assertWritablePlanningItemIds([params.id, params.restoreAfterItemId]);
+  if (params.action === 'minutes' && (!Number.isInteger(params.minutes) || params.minutes! < 5 || params.minutes! > 1440)) throw new ApiError(400, '時間は5〜1440分の整数で指定してください', undefined, 'INVALID_TEST_BAR_MINUTES');
   return withBoard(params.siteKey, params.sourceRevision, params.dueSource, async (tx, tests, readLane) => {
     const row = await tx.productionScheduleGrindingPlanningBoardTestBar.findFirst({ where: { id: params.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey } });
     if (!row) throw new ApiError(404, 'テスト加工がありません', undefined, 'TEST_BAR_NOT_FOUND');
     if (row.version !== params.expectedVersion || (params.action !== 'restore' && row.deletedAt)) throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
     const current = await readLane(row.resourceCd);
     await tx.productionScheduleGrindingPlanningBoardTestBar.update({ where: { id: row.id }, data: {
-      ...(params.action === 'delete' ? { deletedAt: new Date() } : params.action === 'restore' ? { deletedAt: null } : { completedAt: params.action === 'complete' ? new Date() : null }), version: { increment: 1 }
+      ...(params.action === 'delete' ? { deletedAt: new Date() } : params.action === 'restore' ? { deletedAt: null } : params.action === 'minutes' ? { minutes: params.minutes } : { completedAt: params.action === 'complete' ? new Date() : null }), version: { increment: 1 }
     } });
     // Use the current predecessor position for restore, otherwise keep the tombstone rank.
     if ((params.action === 'restore' && !row.completedAt) || params.action === 'incomplete') {

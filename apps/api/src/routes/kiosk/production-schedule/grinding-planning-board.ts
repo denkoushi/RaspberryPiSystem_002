@@ -389,7 +389,8 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
   for (const operation of [
     { method: 'DELETE', suffix: '', action: 'delete' },
     { method: 'POST', suffix: '/restore', action: 'restore' },
-    { method: 'PUT', suffix: '/completion', action: 'completion' }
+    { method: 'PUT', suffix: '/completion', action: 'completion' },
+    { method: 'PUT', suffix: '/minutes', action: 'minutes' }
   ] as const) {
     app.route({ method: operation.method, url: `/kiosk/production-schedule/grinding-planning-board/test-bars/:id${operation.suffix}`,
       config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT }, handler: async (request) => {
@@ -397,7 +398,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         const scope = deps.resolveLocationScopeContext(clientDevice);
         const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
         const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, expectedVersion: z.number().int().min(1),
-          intent: z.enum(['complete', 'incomplete']).optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
+          intent: z.enum(['complete', 'incomplete']).optional(), minutes: operation.action === 'minutes' ? z.number().int().min(5).max(1440) : z.undefined(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
         const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(body.intent) : operation.action;
         const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...body, action });
         void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });

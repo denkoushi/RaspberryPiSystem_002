@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -42,7 +42,7 @@ const fixture = () => {
 };
 const controls = (overrides: Partial<PlanningBoardTestBarControls> = {}): PlanningBoardTestBarControls => ({
   bars: [testBar()], nextSequence: 5, selectedId: null, selectedBar: null, disabled: false,
-  select: vi.fn(), create: vi.fn(async () => true), remove: vi.fn(), complete: vi.fn(), accept: vi.fn(), undo: vi.fn(), ...overrides
+  select: vi.fn(), create: vi.fn(async () => true), remove: vi.fn(), complete: vi.fn(), changeMinutes: vi.fn(), accept: vi.fn(), undo: vi.fn(), ...overrides
 });
 function ganttProps(mode: 'forward' | 'backward' = 'forward', singleResourceCd: string | null = '300') {
   const f = fixture();
@@ -247,13 +247,32 @@ describe('テスト加工の画面', () => {
   });
   it('shows manual completion, delete and close in the selected test strip', () => {
     const complete = vi.fn(), remove = vi.fn(), close = vi.fn();
-    const { rerender } = render(<PlanningBoardTestBarStrip item={testBar()} bottom={0} onComplete={complete} onRemove={remove} onClose={close} />);
-    expect(screen.getByText('300 · 30分')).toBeInTheDocument();
+    const { rerender } = render(<PlanningBoardTestBarStrip item={testBar()} bottom={0} onComplete={complete} onChangeMinutes={vi.fn()} onRemove={remove} onClose={close} />);
+    expect(screen.getByText('300')).toBeInTheDocument(); expect(screen.getByText('30分')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '完了にする' })); expect(complete).toHaveBeenCalledWith(testBar(), 'complete');
-    rerender(<PlanningBoardTestBarStrip item={testBar({ isCompleted: true })} bottom={0} onComplete={complete} onRemove={remove} onClose={close} />);
+    rerender(<PlanningBoardTestBarStrip item={testBar({ isCompleted: true })} bottom={0} onComplete={complete} onChangeMinutes={vi.fn()} onRemove={remove} onClose={close} />);
     fireEvent.click(screen.getByRole('button', { name: '未完了に戻す' })); expect(complete).toHaveBeenLastCalledWith(testBar({ isCompleted: true }), 'incomplete');
     fireEvent.click(screen.getByRole('button', { name: '消す' })); expect(remove).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '× 閉じる' })); expect(close).toHaveBeenCalled();
+  });
+  it('changes the minutes in steps of five and disables − at 5', async () => {
+    const made = testBar(); api.mutate.mockResolvedValue({ sourceRevision: 'r2', testBar: { ...made, minutes: 35, version: 2 }, testBars: [{ ...made, minutes: 35, version: 2 }], items: [] });
+    const enqueue = (write: PlanningBoardWrite) => { void write.save({ sourceRevision: 'r1', item: (item) => item }).then(write.onSaved); return true; };
+    const data = { siteKey: 'site', sourceRevision: 'r1', testBars: [made], nextTestBarSequence: 5 } as unknown as GrindingPlanningBoardResponse;
+    const Harness = () => {
+      const testControls = usePlanningBoardTestBars({ data, enqueue, remember: vi.fn(), disabled: false });
+      return testControls.selectedBar
+        ? <PlanningBoardTestBarStrip item={testControls.selectedBar} bottom={0} onComplete={vi.fn()} onChangeMinutes={testControls.changeMinutes} onRemove={vi.fn()} onClose={vi.fn()} />
+        : <button type="button" onClick={() => testControls.select(made, true)}>選ぶ</button>;
+    };
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: '選ぶ' }));
+    fireEvent.click(screen.getByRole('button', { name: '5分長く' }));
+    expect(await screen.findByText('35分')).toBeInTheDocument();
+    expect(api.mutate).toHaveBeenCalledWith(made.itemId, 'minutes', expect.objectContaining({ minutes: 35, expectedVersion: 1 }));
+    cleanup();
+    render(<PlanningBoardTestBarStrip item={testBar({ minutes: 5 })} bottom={0} onComplete={vi.fn()} onChangeMinutes={vi.fn()} onRemove={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: '5分短く' })).toBeDisabled();
   });
   it('keeps a completed selection available for the second ✓ press after its bar disappears', () => {
     render(<PlanningBoardGanttDisplay {...ganttProps()} testBarControls={controls({ bars: [testBar({ isCompleted: true })], selectedBar: testBar({ isCompleted: true }), selectedId: testBar().itemId })} />);

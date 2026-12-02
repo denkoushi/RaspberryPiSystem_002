@@ -216,6 +216,19 @@ it('takes no row locks when a test bar is deleted without rewriting a lane', asy
 });
 
 
+describe('test bar minutes', () => {
+  it('updates the minutes and version, and rejects stale or deleted rows', async () => {
+    await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 });
+    const target = rows[0]!;
+    await mutatePlanningTestBar({ ...request, id: target.id, expectedVersion: target.version, action: 'minutes', minutes: 45 });
+    expect(rows[0]).toMatchObject({ minutes: 45, version: 2 });
+    await expect(mutatePlanningTestBar({ ...request, id: target.id, expectedVersion: 1, action: 'minutes', minutes: 50 })).rejects.toMatchObject({ statusCode: 409 });
+    rows[0]!.deletedAt = new Date();
+    await expect(mutatePlanningTestBar({ ...request, id: target.id, expectedVersion: 2, action: 'minutes', minutes: 50 })).rejects.toMatchObject({ statusCode: 409 });
+    expect(rows[0]!.minutes).toBe(45);
+  });
+});
+
 describe('test bar restore predecessor', () => {
   it.each(['normal', 'head', 'test', 'deleted', 'completed', 'resource', 'band', 'omitted', 'incomplete'] as const)(
     'restores using %s while preserving the special due band', async (scenario) => {

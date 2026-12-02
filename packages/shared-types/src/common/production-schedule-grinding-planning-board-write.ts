@@ -42,6 +42,7 @@ export interface GrindingPlanningBoardTestBarCreateRequest {
 }
 export interface GrindingPlanningBoardTestBarMutationRequest {
   restoreAfterItemId?: string | null;
+  minutes?: number;
   dueSource?: 'excel' | 'scaw';
   sourceRevision: string;
   expectedVersion: number;
