@@ -38,7 +38,6 @@ export type EnteredGanttDrag = {
   finish: (itemId: string, ids: ReadonlySet<string> | undefined, drop: ForwardDragPreview['drop'], x: number, y: number) => boolean;
 };
 
-/** The first bar of a pane, completed directly from its row. */
 export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completionPendingItemIds' | 'pieceDisabled' | 'disabled' | 'dragDisabled' | 'onDueDrop' | 'selectedItemIds' | 'resourceView'> & {
   capacity: PlanningBoardGanttCapacity;
   enteredOrder?: PlanningBoardEnteredOrder;
