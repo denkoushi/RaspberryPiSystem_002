@@ -1,5 +1,3 @@
-import { minuteToTimeText } from '../../../machine-signal/machineSignalAdminModel';
-
 import { singleResourceWindowTime, type SingleResourceWindow } from './planningBoardSingleResourceWindows';
 
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
@@ -47,10 +45,6 @@ export function dayGoalDuration(time: number, now: number): string {
   // The fractional-day axis can put an exact minute fractionally below its boundary.
   const minutes = Math.max(0, Math.floor(Math.round((time - now) * 86_400_000) / 60_000));
   return `${Math.floor(minutes / 60)}時間${minutes % 60}分`;
-}
-
-export function dayGoalClock(time: number): string {
-  return minuteToTimeText(Math.round((((time % 1) + 1) % 1) * MINUTES_PER_DAY) % MINUTES_PER_DAY);
 }
 
 export function dayGoalAxisTime(time: number, window?: SingleResourceWindow) {
