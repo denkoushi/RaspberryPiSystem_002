@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { websocketOptions } from '../../lib/websocket-options.js';
 import type { LiveMessage, LiveSession } from '../../services/assembly/procedure-meeting-live/live-session.js';
 import { registerProcedureMeetingLiveRoutes, type LiveUpstream } from '../assembly/procedure-meeting-live.js';
+import { normalizeInjectWsVersionHeader } from '../../test/inject-ws-version-header.js';
 
 vi.mock('../../config/env.js', () => ({ env: { PROCEDURE_SPEECH_TO_TEXT_ENABLED: true } }));
 vi.mock('../../services/clients/client-device-auth.service.js', () => ({
@@ -41,11 +42,7 @@ beforeEach(async () => {
   upstreamStatus = 404;
   sttOk = true;
   app = Fastify();
-  // injectWS uses a numeric version header, while Node provides an HTTP string.
-  app.server.prependListener('upgrade', (request) => {
-    const version = request.headers['sec-websocket-version'];
-    if (typeof version === 'number') request.headers['sec-websocket-version'] = String(version);
-  });
+  normalizeInjectWsVersionHeader(app);
   await app.register(websocket, websocketOptions);
   registerProcedureMeetingLiveRoutes(app, { allowWriteKiosk: async () => {} }, {
     fetchImpl: (async () => ({ status: upstreamStatus })) as unknown as typeof fetch,
