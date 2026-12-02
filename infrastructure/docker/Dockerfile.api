@@ -153,6 +153,7 @@ WORKDIR /app
 # Prisma 7 は全データベース用のクエリコンパイラ(wasm)を同梱する。PostgreSQL 以外と
 # source map は使わないため、install と同じ層で消して API イメージの圧縮サイズ予算に収める。
 # pnpm 12 が書く取得メタデータのキャッシュ(約450MB)と npm のキャッシュも同じ層で消す。
+# frozen install は workspace の固定版で行い、同じ層で実行用 pnpm を tar 8 同梱版に入れ替える。
 RUN --mount=type=cache,id=raspi-pnpm-store,target=/pnpm/store,sharing=locked \
   npm install -g "$(node -p "require('./package.json').packageManager")" \
   && npm_config_fetch_retries=5 \
@@ -166,7 +167,11 @@ RUN --mount=type=cache,id=raspi-pnpm-store,target=/pnpm/store,sharing=locked \
     \( -path '*/node_modules/@prisma/client/runtime/*' -o -path '*/node_modules/prisma/build/*' \) \
     \( -name '*mysql*' -o -name '*cockroachdb*' -o -name '*sqlserver*' -o -name '*sqlite*' -o -name '*.map' \) \
     -type f -delete \
+  && npm install -g pnpm@12.25.1 \
   && rm -rf /root/.cache/pnpm /root/.npm
+
+# コンテナ内の Prisma / Playwright 実行時に workspace の固定版へ戻さない。
+ENV pnpm_config_pm_on_fail=ignore
 
 # Chromium for Playwright (signage playwright_html, kiosk document HTML→PDF; bundled browser).
 # prod install 後に実行（playwright パッケージが node_modules に入った後）。
