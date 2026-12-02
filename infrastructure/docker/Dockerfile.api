@@ -153,6 +153,8 @@ WORKDIR /app
 # Prisma 7 は全データベース用のクエリコンパイラ(wasm)を同梱する。PostgreSQL 以外と
 # source map は使わないため、install と同じ層で消して API イメージの圧縮サイズ予算に収める。
 # pnpm 12 が書く取得メタデータのキャッシュ(約450MB)と npm のキャッシュも同じ層で消す。
+# frozen install は workspace の固定版で行う。同じ層で tar 8 同梱版に入れ替え、
+# イメージ内のマニフェストだけを実行用 pnpm の版に合わせる。
 RUN --mount=type=cache,id=raspi-pnpm-store,target=/pnpm/store,sharing=locked \
   npm install -g "$(node -p "require('./package.json').packageManager")" \
   && npm_config_fetch_retries=5 \
@@ -166,7 +168,13 @@ RUN --mount=type=cache,id=raspi-pnpm-store,target=/pnpm/store,sharing=locked \
     \( -path '*/node_modules/@prisma/client/runtime/*' -o -path '*/node_modules/prisma/build/*' \) \
     \( -name '*mysql*' -o -name '*cockroachdb*' -o -name '*sqlserver*' -o -name '*sqlite*' -o -name '*.map' \) \
     -type f -delete \
+  && runtime_pnpm_version=12.25.1 \
+  && npm install -g "pnpm@${runtime_pnpm_version}" \
+  && npm pkg set "engines.pnpm=${runtime_pnpm_version}" \
   && rm -rf /root/.cache/pnpm /root/.npm
+
+# packageManager と lockfile の固定版への切り替えを実行用イメージ内で無効にする。
+ENV pnpm_config_pm_on_fail=ignore
 
 # Chromium for Playwright (signage playwright_html, kiosk document HTML→PDF; bundled browser).
 # prod install 後に実行（playwright パッケージが node_modules に入った後）。

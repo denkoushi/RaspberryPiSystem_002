@@ -22,6 +22,7 @@ overrides:
   dompurify@3.4.11: 3.4.17
   zod: 4.6.6
   effect: 3.22.1
+  ws@^8: ^8.23.0
 
 patchedDependencies:
   '@a2ui/web_core@0.11.0': patches/@a2ui__web_core@0.11.0.patch
