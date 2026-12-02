@@ -12,6 +12,15 @@ import type { GrindingPlanningBoardTestBarPartCandidatesResponse } from '@raspi-
 const nameInputClass = 'h-12 w-full min-w-0 rounded-lg border border-violet-400 bg-slate-800 px-3';
 const dialogClass = '!my-0 !max-w-[960px] overflow-y-auto !border-slate-600 !bg-slate-950 !text-slate-100';
 
+type PartCandidate = GrindingPlanningBoardTestBarPartCandidatesResponse['parts'][number];
+// Full-width and half-width spellings of the same name collapse into one half-width row.
+const uniqueByLabel = (parts: readonly PartCandidate[]) => [...parts.reduce((byLabel, part) => {
+  const label = normalizeFullMachineName(part.partName);
+  const seen = byLabel.get(label);
+  byLabel.set(label, { ...part, label, machineStock: Boolean(seen?.machineStock || part.machineStock) });
+  return byLabel;
+}, new Map<string, PartCandidate & { label: string }>()).values()];
+
 function TestBarPartCandidates({ parts, value, onSelect, disabled, loading, defaultName }: {
   parts: GrindingPlanningBoardTestBarPartCandidatesResponse['parts']; value: string; onSelect: (value: string) => void;
   disabled: boolean; loading: boolean; defaultName?: string;
@@ -19,7 +28,7 @@ function TestBarPartCandidates({ parts, value, onSelect, disabled, loading, defa
   return <div className="mt-3 min-w-0 overflow-hidden rounded-[10px] border border-slate-600" aria-busy={loading}>
     <div className="bg-slate-800 px-3 py-2 text-right text-sm tabular-nums text-slate-400">{parts.length}件</div>
     <div role="group" aria-label="部品候補" className="max-h-[352px] overflow-y-auto">
-      {(defaultName ? [{ partName: '', machineStock: false }, ...parts] : parts).map((part) => ({ ...part, label: normalizeFullMachineName(part.partName) })).map((part) => <button key={part.partName} type="button" aria-pressed={value === part.label}
+      {uniqueByLabel(defaultName ? [{ partName: '', machineStock: false }, ...parts] : parts).map((part) => <button key={part.label} type="button" aria-pressed={value === part.label}
         disabled={disabled || loading} onClick={() => onSelect(part.label)}
         className={`flex min-h-12 w-full items-center justify-between gap-2 border-t border-slate-600 px-3 py-1.5 text-left disabled:opacity-40 ${value === part.label ? 'bg-violet-400/20 font-bold text-violet-100' : ''}`}>
         <span className="min-w-0 break-words">{part.label || defaultName}</span>{part.machineStock && <span aria-hidden="true" className="text-xs font-bold text-amber-400">★</span>}

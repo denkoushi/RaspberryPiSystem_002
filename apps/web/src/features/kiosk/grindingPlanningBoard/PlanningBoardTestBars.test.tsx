@@ -24,7 +24,7 @@ const api = vi.hoisted(() => ({ create: vi.fn(), mutate: vi.fn(), candidatesLoad
 vi.mock('../../../api/domains/production-schedule/grinding-planning-board', () => ({ createKioskGrindingPlanningBoardTestBar: api.create, mutateKioskGrindingPlanningBoardTestBar: api.mutate }));
 vi.mock('../../../api/hooks/production-schedule/grinding-planning-board-test-bar-parts', () => ({
   usePlanningBoardTestBarPartCandidates: (resource: string) => ({ isLoading: api.candidatesLoading, data: { parts: resource === '300'
-    ? [{ partName: 'モータブラケット', machineStock: true }, { partName: 'ﾌﾟﾚｰﾄＡ-１', machineStock: false }, { partName: 'シャフト', machineStock: false }]
+    ? [{ partName: 'モータブラケット', machineStock: true }, { partName: 'ﾌﾟﾚｰﾄＡ-１', machineStock: false }, { partName: 'シャフト', machineStock: false }, { partName: 'ﾌﾟﾚｰﾄA-1', machineStock: true }]
     : [{ partName: '軸受', machineStock: true }] } })
 }));
 vi.mock('../../../api/hooks/machine-signal', () => ({ useMachineSignalResourceUptime: () => ({ data: undefined }) }));
@@ -200,7 +200,7 @@ describe('テスト加工の画面', () => {
     expect(screen.queryByText('ＤＡＤ３２４０')).not.toBeInTheDocument();
     cleanup();
     render(<PlanningBoardTestBarDialog sequence={5} resource="300" onInsert={vi.fn(async () => true)} onClose={vi.fn()} />);
-    expect(within(screen.getByRole('group', { name: '部品候補' })).getByRole('button', { name: 'ﾌﾟﾚｰﾄA-1' })).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: '部品候補' })).getByRole('button', { name: /ﾌﾟﾚｰﾄA-1/ })).toHaveTextContent('★');
   });
   it('uses the marker machine in the two-machine view, including an empty lane', async () => {
     const create = vi.fn(async () => true);
