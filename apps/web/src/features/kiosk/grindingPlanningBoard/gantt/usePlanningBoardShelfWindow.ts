@@ -13,7 +13,7 @@ export function usePlanningBoardShelfWindow(columns: readonly SeibanShelfColumn[
   const viewport = useRef<HTMLDivElement>(null);
   const latestColumns = useRef(columns);
   useLayoutEffect(() => { latestColumns.current = columns; }, [columns]);
-  const [window, setWindow] = useState({ start: 0, end: 0, canScrollLeft: false, canScrollRight: false });
+  const [range, setRange] = useState({ start: 0, end: 0, canScrollLeft: false, canScrollRight: false });
   const measure = useCallback(() => {
     const columns = latestColumns.current;
     const element = viewport.current;
@@ -26,7 +26,7 @@ export function usePlanningBoardShelfWindow(columns: readonly SeibanShelfColumn[
     const end = Math.min(columns.length, Math.ceil((left + width) / SHELF_COLUMN_STRIDE) + OVERSCAN);
     const canScrollLeft = element.scrollLeft > 0.5;
     const canScrollRight = element.scrollWidth - element.clientWidth - element.scrollLeft > 0.5;
-    setWindow(current => current.start === start && current.end === end &&
+    setRange(current => current.start === start && current.end === end &&
       current.canScrollLeft === canScrollLeft && current.canScrollRight === canScrollRight
       ? current : { start, end, canScrollLeft, canScrollRight });
   }, []);
@@ -46,12 +46,12 @@ export function usePlanningBoardShelfWindow(columns: readonly SeibanShelfColumn[
     };
     measure();
     element.addEventListener('scroll', schedule, { passive: true });
-    globalThis.window.addEventListener('resize', schedule);
+    window.addEventListener('resize', schedule);
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
     observer?.observe(element);
     return () => {
       element.removeEventListener('scroll', schedule);
-      globalThis.window.removeEventListener('resize', schedule);
+      window.removeEventListener('resize', schedule);
       observer?.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
     };
@@ -70,5 +70,5 @@ export function usePlanningBoardShelfWindow(columns: readonly SeibanShelfColumn[
   // Reveal only when focus/selection changes or the strip reopens.
   useLayoutEffect(() => { if (open) reveal(focusedSeiban); }, [open, focusedSeiban, reveal]);
   useLayoutEffect(() => { if (open) reveal(highlightedSeiban); }, [open, highlightedItemId, highlightedSeiban, reveal]);
-  return { viewport, window, reveal, scrollPage };
+  return { viewport, range, reveal, scrollPage };
 }
