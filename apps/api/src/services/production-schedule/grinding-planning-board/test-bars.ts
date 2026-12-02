@@ -1,6 +1,6 @@
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand, planningBoardTestBarBand } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand, planningBoardTestBarBand, isValidTestBarMinutes, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardItemReference, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -190,11 +190,14 @@ async function mutationResponse(tx: Prisma.TransactionClient, siteKey: string, c
   const row = await tx.productionScheduleGrindingPlanningBoardTestBar.findUniqueOrThrow({ where: { id } });
   return { sourceRevision: boardRevision(state), testBar: projectPlanningTestBar(row), ...await readPlanningTestBars(tx, siteKey), items: projectLaneItems(current, row.resourceCd) };
 }
+function assertTestBarMinutes(minutes: unknown): void {
+  if (!isValidTestBarMinutes(minutes)) throw new ApiError(400, `時間は${TEST_BAR_MINUTES.min}〜${TEST_BAR_MINUTES.max}分の整数で指定してください`, undefined, 'INVALID_TEST_BAR_MINUTES');
+}
 export async function createPlanningTestBar(params: GrindingPlanningBoardTestBarCreateRequest & { siteKey: string }): Promise<GrindingPlanningBoardTestBarMutationResponse> {
   const partName = params.partName?.trim() || null;
   if (partName && [...partName].length > 200) throw new ApiError(400, '部品名は200文字以内で指定してください', undefined, 'INVALID_TEST_BAR_PART_NAME');
   assertWritablePlanningItemIds([params.afterItem?.itemId]);
-  if (!Number.isInteger(params.minutes) || params.minutes < 5 || params.minutes > 1440) throw new ApiError(400, '時間は5〜1440分の整数で指定してください', undefined, 'INVALID_TEST_BAR_MINUTES');
+  assertTestBarMinutes(params.minutes);
   return withBoard(params.siteKey, params.sourceRevision, params.dueSource, async (tx, tests, readLane) => {
     const resourceCd = normalizeProductionScheduleResourceCd(params.resourceCd);
     const current = await readLane(resourceCd, params.afterItem ? [params.afterItem.itemId] : []);
@@ -217,7 +220,7 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
 }
 export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBarMutationRequest & { siteKey: string; id: string; action: 'delete' | 'restore' | 'complete' | 'incomplete' | 'minutes' }): Promise<GrindingPlanningBoardTestBarMutationResponse> {
   assertWritablePlanningItemIds([params.id, params.restoreAfterItemId]);
-  if (params.action === 'minutes' && (!Number.isInteger(params.minutes) || params.minutes! < 5 || params.minutes! > 1440)) throw new ApiError(400, '時間は5〜1440分の整数で指定してください', undefined, 'INVALID_TEST_BAR_MINUTES');
+  if (params.action === 'minutes') assertTestBarMinutes(params.minutes);
   return withBoard(params.siteKey, params.sourceRevision, params.dueSource, async (tx, tests, readLane) => {
     const row = await tx.productionScheduleGrindingPlanningBoardTestBar.findFirst({ where: { id: params.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey } });
     if (!row) throw new ApiError(404, 'テスト加工がありません', undefined, 'TEST_BAR_NOT_FOUND');

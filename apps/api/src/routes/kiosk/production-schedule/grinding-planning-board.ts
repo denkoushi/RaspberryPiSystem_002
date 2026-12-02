@@ -10,7 +10,7 @@ import { getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardRes
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardProcessChipsRequest, GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
 
 import { buildLeaderboardPartFooterChipLookupKey } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
@@ -68,6 +68,7 @@ const querySchema = z.object({
 });
 
 const sourceRevisionSchema = z.string().min(1).max(256);
+const testBarMinutesSchema = z.number().int().min(TEST_BAR_MINUTES.min).max(TEST_BAR_MINUTES.max);
 
 const processChipsBodySchema: z.ZodType<GrindingPlanningBoardProcessChipsRequest> = z.object({
   parts: z.array(z.object({
@@ -378,7 +379,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = z.object({ sourceRevision: sourceRevisionSchema, dueSource: grindingPlanningBoardDueSourceSchema,
-      resourceCd: z.string().trim().min(1).max(20), minutes: z.number().int().min(5).max(1440),
+      resourceCd: z.string().trim().min(1).max(20), minutes: testBarMinutesSchema,
       partName: z.string().trim().refine((value) => [...value].length <= 200).nullable().optional(),
       afterItem: z.object({ itemId: z.string().min(1).max(2000), itemRevision: z.string().min(1).max(200), overrideVersion: z.number().int().min(0).optional() }).optional()
     }).parse(request.body);
@@ -398,7 +399,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         const scope = deps.resolveLocationScopeContext(clientDevice);
         const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
         const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, expectedVersion: z.number().int().min(1),
-          intent: z.enum(['complete', 'incomplete']).optional(), minutes: operation.action === 'minutes' ? z.number().int().min(5).max(1440) : z.undefined(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
+          intent: z.enum(['complete', 'incomplete']).optional(), minutes: operation.action === 'minutes' ? testBarMinutesSchema : z.undefined(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
         const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(body.intent) : operation.action;
         const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...body, action });
         void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
