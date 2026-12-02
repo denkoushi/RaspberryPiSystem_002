@@ -43,6 +43,7 @@ type Props = {
   nearViewport?: boolean;
   fillRowHeight?: number;
   foldedRowDisplay?: FoldedRowDisplay;
+  insertionMarkers?: ReactNode;
   row: GanttRow;
   window?: GanttWindow;
   registerRow?: (key: string, element: HTMLDivElement | null) => void;
@@ -88,7 +89,7 @@ export const GANTT_FILL_MAX_TEXT_SCALE = 1.4;
 
 const EDGE_SCROLL_DELAY_MS = 500;
 
-export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, fillRowHeight, foldedRowDisplay, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, onShowQueue, onLeaveQueue, onCloseQueue,
+export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, fillRowHeight, foldedRowDisplay, insertionMarkers, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
   lanes, draggedItemId, insertionLeft, replacementItemId, onDragPreview, focusedPartKey, chainPositions, onFocusChain }: Props) {
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
@@ -268,6 +269,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
       {label ?? <><strong className="truncate">{row.label}</strong><span className="truncate text-slate-400">{row.detail}</span></>}
     </div>}
     <div ref={track} data-gantt-track className="relative shrink-0 overflow-hidden" style={{ width }}>
+      {insertionMarkers}
       <PlanningBoardGanttSendOutStars bars={row.bars} window={window} start={start} dayWidth={dayWidth} foldedWindow={foldedWindow} />
       {(!foldedWindow || !foldedWindow.working) && calendarBands}
       {foldedWindow && sendOutButton && <div className="absolute right-0.5 top-0.5 z-[4]">{sendOutButton}</div>}

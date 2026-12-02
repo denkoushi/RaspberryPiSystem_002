@@ -93,7 +93,7 @@ function createApp(requireClientDevice: (rawClientKey: unknown) => Promise<unkno
       : typeof (error as { statusCode?: unknown }).statusCode === 'number'
       ? (error as { statusCode: number }).statusCode
       : 500;
-    void reply.code(statusCode).send({ error: error.message });
+    void reply.code(statusCode).send({ error: error.message, code: (error as { code?: string }).code });
   });
   const clientDevice = { id: 'device-1', apiKey: 'key-1', name: 'terminal-1', location: 'site-a', statusClientId: null };
   const scope = {
@@ -926,6 +926,23 @@ describe('test bar parts route', () => {
       expect(response.statusCode).toBe(invalid ? 400 : 200);
       if (invalid) expect(mocks.createTestBar).not.toHaveBeenCalled();
       else expect(mocks.createTestBar).toHaveBeenCalledWith(expect.objectContaining({ siteKey: 'site-a', ...(partName === undefined ? {} : { partName: typeof partName === 'string' ? partName.trim() : partName }) }));
+    } finally { await app.close(); }
+  });
+  it.each(['', '  ', '名'.repeat(201), undefined, ' 試作名 ', '𠮷'.repeat(200)])('validates and forwards rename partName %s', async (partName) => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const id = '22a2ef84-772f-4822-b4e3-bc1c930a9c83';
+    mocks.mutateTestBar.mockResolvedValue({ testBar: { partName: partName?.trim(), version: 3 } });
+    try {
+      const response = await app.inject({ method: 'PUT', url: `${base}/${id}/name`, payload: { sourceRevision: 'r', expectedVersion: 2, partName } });
+      if (!partName?.trim() || partName.length === 201) {
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toMatchObject({ code: 'INVALID_TEST_BAR_PART_NAME' });
+        expect(mocks.mutateTestBar).not.toHaveBeenCalled();
+      } else {
+        expect(response.statusCode).toBe(200);
+        expect(mocks.mutateTestBar).toHaveBeenCalledWith(expect.objectContaining({ siteKey: 'site-a', id, action: 'rename', expectedVersion: 2, partName: partName.trim() }));
+        expect(response.json()).toMatchObject({ testBar: { partName: partName.trim(), version: 3 } });
+      }
     } finally { await app.close(); }
   });
 });

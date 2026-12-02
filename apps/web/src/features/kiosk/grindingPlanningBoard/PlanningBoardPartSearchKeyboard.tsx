@@ -9,8 +9,8 @@ const ABC_KEYS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-'];
 const comparable = (value: string) => [...katakanaToHiragana(value.normalize('NFKC'))]
   .map((char) => normalizePartSearchQuery(char)).join('').toUpperCase();
 
-export function usePlanningBoardPartSearch<Part extends { partName: string; partCode?: string }>(parts: readonly Part[] | undefined) {
-  const [query, setQuery] = useState('');
+export function usePlanningBoardPartSearch<Part extends { partName: string; partCode?: string }>(parts: readonly Part[] | undefined, initialQuery = '') {
+  const [query, setQuery] = useState(initialQuery);
   const [mode, setMode] = useState<'kana' | 'abc'>('kana');
   const indexed = useMemo(() => (parts ?? []).map((part) => ({
     part, terms: [comparable(part.partName), comparable(part.partCode ?? '')]
