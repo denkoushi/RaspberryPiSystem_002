@@ -134,11 +134,11 @@ export const inspectionDrawingCreateWorkspaceClassName =
 
 /** 測定点一覧（右ペイン縦リスト · 1列） */
 export const inspectionDrawingPointSummaryListSidebarClassName =
-  'flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto [scrollbar-gutter:stable]';
+  'flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-0.5 scroll-py-0.5 [scrollbar-gutter:stable]';
 
 /** 測定点一覧（自主検査セッション右ペイン · 2列） */
 export const inspectionDrawingPointSummaryListSidebarTwoColumnClassName =
-  'grid min-h-0 flex-1 grid-cols-2 gap-1 overflow-y-auto [scrollbar-gutter:stable]';
+  'grid min-h-0 flex-1 grid-cols-2 gap-1 overflow-y-auto p-0.5 scroll-py-0.5 [scrollbar-gutter:stable]';
 
 export const inspectionDrawingPointSummaryListSidebarCardClassName =
   'flex w-full flex-col gap-0.5 rounded-lg border border-white/15 bg-slate-900/60 px-2 py-1 text-left text-xs leading-snug text-white transition hover:border-white/35 disabled:opacity-50';
