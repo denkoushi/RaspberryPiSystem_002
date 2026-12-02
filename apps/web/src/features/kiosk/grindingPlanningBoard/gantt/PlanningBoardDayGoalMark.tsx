@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { pageZoom } from '../pageZoom';
 
-import { attachDayGoal, dayGoalAxisTime, dayGoalClock, dayGoalClockTime, dayGoalDuration, initialDayGoal, resolveDayGoal, type DayGoal } from './planningBoardDayGoal';
+import { attachDayGoal, dayGoalAxisTime, dayGoalClock, dayGoalClockTime, dayGoalDuration, initialDayGoal, MINUTES_PER_DAY, resolveDayGoal, type DayGoal } from './planningBoardDayGoal';
 import { FOLDED_BAR_TOP, NORMAL_BAR_TOP } from './planningBoardGanttGeometry';
 
 import type { GanttRow } from './planningBoardGanttLayout';
@@ -118,7 +118,7 @@ export function PlanningBoardDayGoalProvider({ category, today, now, children }:
       const first = attachDayGoal(resting.row.source, goal.time);
       setSaved(first);
       saveGoal(storageKey, first);
-    } else if (saved?.anchor && Math.abs(resolved.time - saved.time) * 1440 >= 1) {
+    } else if (saved?.anchor && Math.abs(resolved.time - saved.time) * MINUTES_PER_DAY >= 1) {
       // Remember where the bar carried the mark, so it stays put if that bar later disappears.
       const followed = { ...saved, time: resolved.time, rowKey: resolved.rowKey };
       setSaved(followed);

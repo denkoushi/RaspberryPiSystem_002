@@ -1,8 +1,10 @@
+import { minuteToTimeText } from '../../../machine-signal/machineSignalAdminModel';
+
 import { singleResourceWindowTime, type SingleResourceWindow } from './planningBoardSingleResourceWindows';
 
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
 
-const MINUTES_PER_DAY = 1440;
+export const MINUTES_PER_DAY = 1440;
 
 export type DayGoal = {
   time: number;
@@ -48,8 +50,7 @@ export function dayGoalDuration(time: number, now: number): string {
 }
 
 export function dayGoalClock(time: number): string {
-  const minutes = Math.round((((time % 1) + 1) % 1) * MINUTES_PER_DAY) % MINUTES_PER_DAY;
-  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  return minuteToTimeText(Math.round((((time % 1) + 1) % 1) * MINUTES_PER_DAY) % MINUTES_PER_DAY);
 }
 
 export function dayGoalAxisTime(time: number, window?: SingleResourceWindow) {
