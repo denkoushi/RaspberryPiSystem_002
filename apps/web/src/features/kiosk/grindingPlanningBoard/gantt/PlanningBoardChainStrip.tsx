@@ -14,6 +14,7 @@ import { planningBoardProcessGroupKey } from './planningBoardChainStripBars';
 import { PlanningBoardPalletKeypad } from './PlanningBoardPalletKeypad';
 
 import type { NormalGanttBar as GanttBar } from './planningBoardGanttLayout';
+import type { PlanningBoardMount } from './planningBoardGanttViewTypes';
 import type { PlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { CSSProperties, Ref } from 'react';
@@ -23,7 +24,7 @@ type Props = {
   bottom: number;
   selectedItemIds: ReadonlySet<string>;
   onCompleteToggle?: (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete') => void;
-  mount?: { toggle: (item: GrindingPlanningBoardItem, resourceCd: string) => void; setPallet: (item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) => void; disabled: boolean };
+  mount?: PlanningBoardMount;
   completionPendingItemIds?: ReadonlySet<string>;
   disabled?: boolean;
   pieceDisabled?: boolean;

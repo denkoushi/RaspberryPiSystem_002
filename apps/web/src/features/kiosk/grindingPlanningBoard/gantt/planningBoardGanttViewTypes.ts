@@ -50,7 +50,7 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   onClearChain?: () => void;
   onToggleItem: (item: GrindingPlanningBoardBar, selected: boolean) => void;
   onCompleteToggle?: (item: GrindingPlanningBoardBar, intent: 'complete' | 'incomplete') => void;
-  mount?: { toggle: (item: GrindingPlanningBoardItem, resourceCd: string) => void; setPallet: (item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) => void; disabled: boolean };
+  mount?: PlanningBoardMount;
   onChainPartChange?: (fseiban: string | null) => void;
   chainItems?: readonly GrindingPlanningBoardItem[];
   chainAllocation?: PlanningBoardAllocation;
@@ -105,3 +105,10 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   preferenceScope?: string;
 };
 export type PlanningBoardGanttHandle = { openTestBarDialog?: () => void; scrollToNextOverlap: () => void; scrollToNextLate: () => void; scrollToItem: (itemId: string) => boolean };
+
+/** Mount (取り付け) actions made by usePlanningBoardCompletion and used by the chain strip. */
+export type PlanningBoardMountActions = {
+  toggle: (item: GrindingPlanningBoardItem, resourceCd: string) => void;
+  setPallet: (item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) => void;
+};
+export type PlanningBoardMount = PlanningBoardMountActions & { disabled: boolean };

@@ -9,6 +9,7 @@ import { reportSessakuPieceError } from '../errorTelemetry';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardChainCompletedKey, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
 
+import type { PlanningBoardMountActions } from './gantt/planningBoardGanttViewTypes';
 import type { CompletionOverlay, FeedbackKind } from './planningBoardPageModel';
 import type { PlanningBoardStatus } from './types';
 import type { KioskGrindingPlanningBoardProgressiveResult } from '../../../api/hooks/production-schedule/grinding-planning-board';
@@ -120,6 +121,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
     saveMountState(item, resourceCd, (mounted) => ({ mountedResourceCd: mounted === resourceCd ? null : resourceCd })), [saveMountState]);
   const setMountPallet = useCallback((item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) =>
     saveMountState(item, resourceCd, (mounted) => mounted === resourceCd ? { mountedResourceCd: resourceCd, palletNo } : null), [saveMountState]);
+  const mountActions = useMemo<PlanningBoardMountActions>(() => ({ toggle: toggleMount, setPallet: setMountPallet }), [toggleMount, setMountPallet]);
   useEffect(() => {
     if (!data || boardQuery.isPlaceholderData) return;
     setCompletionOverlay((current) => {
@@ -309,5 +311,5 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
     }
     return disabledIds ?? completionPendingItemIds;
   }, [pieces, writePending, piecePending, piecePendingParentRef, bulkReady, completionPendingParentIds, completionPendingItemIds, mountPendingIds]);
-  return { displayItems, hiddenCompletedItems, completionOverlay, completionPendingRef, completionPendingParentIds, completionPendingItemIds: disabledCompletionItemIds, toggleCompletion, toggleMount, setMountPallet, clearPieceCompletion };
+  return { displayItems, hiddenCompletedItems, completionOverlay, completionPendingRef, completionPendingParentIds, completionPendingItemIds: disabledCompletionItemIds, toggleCompletion, mountActions, clearPieceCompletion };
 }

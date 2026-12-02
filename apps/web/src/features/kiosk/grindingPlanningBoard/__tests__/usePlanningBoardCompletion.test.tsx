@@ -256,7 +256,7 @@ describe('usePlanningBoardCompletion without pieces', () => {
       .mockImplementationOnce(() => new Promise<void>((_, fail) => { reject = fail; }));
     h.rerender({ ...h.options, saveMount });
     let write!: Promise<void>;
-    act(() => { write = h.result.current.toggleMount(entry, '305'); });
+    act(() => { write = h.result.current.mountActions.toggle(entry, '305'); });
     expect(h.result.current.displayItems[0]?.mountedResourceCd).toBe('305');
     expect(h.result.current.completionPendingItemIds.has(entry.itemId)).toBe(true);
     expect(saveMount).toHaveBeenCalledExactlyOnceWith({ sourceRevision: 'board-revision', items: [{
@@ -266,7 +266,7 @@ describe('usePlanningBoardCompletion without pieces', () => {
     const mounted = { ...entry, mountedResourceCd: '305' };
     h.options.currentItemsRef.current = [mounted];
     h.rerender({ ...h.options, saveMount, queuedItems: [mounted], data: board([mounted], 'mounted') });
-    act(() => { write = h.result.current.toggleMount(mounted, '305'); });
+    act(() => { write = h.result.current.mountActions.toggle(mounted, '305'); });
     expect(h.result.current.displayItems[0]?.mountedResourceCd).toBeNull();
     await act(async () => { reject(new Error('save failed')); await write; });
     expect(h.result.current.displayItems[0]?.mountedResourceCd).toBe('305');
@@ -279,12 +279,12 @@ describe('usePlanningBoardCompletion without pieces', () => {
     const h = setup([unmounted]);
     const saveMount = vi.fn().mockResolvedValue(undefined);
     h.rerender({ ...h.options, saveMount });
-    await act(async () => { await h.result.current.setMountPallet(unmounted, '305', 12); });
+    await act(async () => { await h.result.current.mountActions.setPallet(unmounted, '305', 12); });
     expect(saveMount).not.toHaveBeenCalled();
     h.options.currentItemsRef.current = [entry];
     h.rerender({ ...h.options, saveMount, queuedItems: [entry], data: board([entry], 'mounted') });
     let write!: Promise<void>;
-    act(() => { write = h.result.current.setMountPallet(entry, '305', 12); });
+    act(() => { write = h.result.current.mountActions.setPallet(entry, '305', 12); });
     expect(h.result.current.displayItems[0]).toMatchObject({ mountedResourceCd: '305', mountedPalletNo: 12 });
     expect(saveMount).toHaveBeenCalledExactlyOnceWith({ sourceRevision: 'board-revision', items: [{
       itemId: entry.itemId, itemRevision: entry.itemRevision, overrideVersion: entry.version, mountedResourceCd: '305', mountedPalletNo: 12
