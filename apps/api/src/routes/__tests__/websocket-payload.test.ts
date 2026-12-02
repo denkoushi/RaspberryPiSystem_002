@@ -10,6 +10,11 @@ describe('websocket payload boundary', () => {
   it('relays a normal signaling payload and closes an oversized message', async () => {
     const app = Fastify();
     apps.push(app);
+    // injectWS uses a numeric version header, while Node provides an HTTP string.
+    app.server.prependListener('upgrade', (request) => {
+      const version = request.headers['sec-websocket-version'];
+      if (typeof version === 'number') request.headers['sec-websocket-version'] = String(version);
+    });
     await app.register(websocket, websocketOptions);
     app.get('/socket', { websocket: true }, socket => {
       socket.on('error', () => {});

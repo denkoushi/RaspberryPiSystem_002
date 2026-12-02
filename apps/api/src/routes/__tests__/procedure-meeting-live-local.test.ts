@@ -41,6 +41,11 @@ beforeEach(async () => {
   upstreamStatus = 404;
   sttOk = true;
   app = Fastify();
+  // injectWS uses a numeric version header, while Node provides an HTTP string.
+  app.server.prependListener('upgrade', (request) => {
+    const version = request.headers['sec-websocket-version'];
+    if (typeof version === 'number') request.headers['sec-websocket-version'] = String(version);
+  });
   await app.register(websocket, websocketOptions);
   registerProcedureMeetingLiveRoutes(app, { allowWriteKiosk: async () => {} }, {
     fetchImpl: (async () => ({ status: upstreamStatus })) as unknown as typeof fetch,
