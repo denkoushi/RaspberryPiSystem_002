@@ -40,8 +40,18 @@ export interface GrindingPlanningBoardTestBarCreateRequest {
   minutes: number;
   afterItem?: GrindingPlanningBoardItemReference;
 }
+/** テスト加工の時間(分)の範囲と刻み。画面と API で共通に使う。 */
+export const TEST_BAR_MINUTES = { min: 5, max: 1440, step: 5 } as const;
+export function isValidTestBarMinutes(minutes: unknown): minutes is number {
+  return Number.isInteger(minutes) && (minutes as number) >= TEST_BAR_MINUTES.min && (minutes as number) <= TEST_BAR_MINUTES.max;
+}
+export function stepTestBarMinutes(minutes: number, delta: number): number {
+  return Math.max(TEST_BAR_MINUTES.min, Math.min(TEST_BAR_MINUTES.max, minutes + delta));
+}
 export interface GrindingPlanningBoardTestBarMutationRequest {
   restoreAfterItemId?: string | null;
+  /** PUT /minutes のときだけ必須。他の動作では送らない。 */
+  minutes?: number;
   dueSource?: 'excel' | 'scaw';
   sourceRevision: string;
   expectedVersion: number;

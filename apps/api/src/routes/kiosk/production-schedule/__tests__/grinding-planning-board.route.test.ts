@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 
 const mocks = vi.hoisted(() => ({
-  createTestBar: vi.fn(),
+  createTestBar: vi.fn(), mutateTestBar: vi.fn(),
   partCandidates: vi.fn(),
   getGroups: vi.fn(),
   replaceGroups: vi.fn(),
@@ -32,7 +32,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../../services/production-schedule/grinding-planning-board/test-bars.js', () => ({
-  createPlanningTestBar: mocks.createTestBar, getPlanningTestBarPartCandidates: mocks.partCandidates, mutatePlanningTestBar: vi.fn()
+  createPlanningTestBar: mocks.createTestBar, getPlanningTestBarPartCandidates: mocks.partCandidates, mutatePlanningTestBar: mocks.mutateTestBar
 }));
 
 vi.mock('../../../../services/production-schedule/same-model-resource-groups.service.js', async (importOriginal) => ({
@@ -903,6 +903,18 @@ describe('test bar parts route', () => {
     try {
       expect((await app.inject({ method: 'GET', url: `${base}/part-candidates?resourceCd=761` })).statusCode).toBe(401);
       expect(mocks.partCandidates).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+  it.each([5, 1440, 4, 1441])('validates and forwards the test bar minutes %s', async (minutes) => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    mocks.mutateTestBar.mockResolvedValue({ testBars: [] });
+    const id = '22a2ef84-772f-4822-b4e3-bc1c930a9c83';
+    try {
+      const response = await app.inject({ method: 'PUT', url: `${base}/${id}/minutes`, payload: { sourceRevision: 'r', expectedVersion: 2, minutes } });
+      const valid = minutes === 5 || minutes === 1440;
+      expect(response.statusCode).toBe(valid ? 200 : 400);
+      if (valid) expect(mocks.mutateTestBar).toHaveBeenCalledWith(expect.objectContaining({ siteKey: 'site-a', id, action: 'minutes', minutes, expectedVersion: 2 }));
+      else expect(mocks.mutateTestBar).not.toHaveBeenCalled();
     } finally { await app.close(); }
   });
   it.each([undefined, null, '', ' モータブラケット ', '名'.repeat(200), '名'.repeat(201), 123])('validates and forwards create partName %s', async (partName) => {
