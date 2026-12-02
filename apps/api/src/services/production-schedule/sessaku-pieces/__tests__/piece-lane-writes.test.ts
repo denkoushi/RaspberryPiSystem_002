@@ -3,18 +3,19 @@ import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride as Overrid
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { createLaneWrites, flushSiteItems, replaceSiteItems, type LaneReplacementState } from '../piece-lane-writes.js';
 import { sessakuPieceParentItemId } from '../piece-key.js';
-import { legacyReplaceSiteItems } from './legacy-site-items.js';
+import { mixedPlanningLane } from '../../grinding-planning-board/test-bars.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../constants.js';
 
 const key = { fseiban: 'lot', fhincd: 'part', fsigencd: '10', fkojun: '100', productNo: '' };
 const parent = sessakuPieceParentItemId(key);
-const override = (itemKey: string, alternateRank: number, extra: Partial<Override> = {}): Override => ({
+const override = (itemKey: string, alternateRank: number | null, extra: Partial<Override> = {}): Override => ({
   id: itemKey, csvDashboardId: 'production-schedule', siteKey: 'site', itemKey, alternateRank,
   overrideResourceCd: null, overrideDueDate: null, overrideDueDateSetAt: null, dueDateCleared: null, orderPinned: false, entered: false,
   specialDueKind: null, specialDueExpiresAt: null, version: 7, createdAt: new Date(0), updatedAt: new Date(0), ...extra
 });
 const item = (itemId: string, resource: string | null = '10', isCompleted = false) =>
-  ({ itemId, effectiveResourceCd: resource, isCompleted } as GrindingPlanningBoardItem);
+  ({ itemId, kind: 'row', effectiveResourceCd: resource, originalResourceCd: resource, isCompleted,
+    fseiban: 'lot', productNo: '', processOrder: '100', fhincd: 'part', alternateRank: null, effectiveDueDate: null } as GrindingPlanningBoardItem);
 const state = (pieces: GrindingPlanningBoardItem[], rows: Override[]): LaneReplacementState => {
   const overrides = new Map(rows.map((row) => [row.itemKey, row]));
   return { pieces, overrides, stateVersionIncrements: 0, laneWrites: createLaneWrites(overrides) };
@@ -24,108 +25,90 @@ const transaction = () => ({ $executeRaw: vi.fn().mockResolvedValue(1),
   productionScheduleGrindingPlanningBoardOverride: { deleteMany: vi.fn() } });
 
 describe('deferred lane writes', () => {
-  it('reranks replacements together with unfinished test bars and flushes their ranks', async () => {
+  it('keeps a test bar between the same lots without writing its rank', async () => {
     const next = state([{ ...item(parent), alternateRank: 1 }, { ...item('after'), alternateRank: 3 }], [override(parent, 1), override('after', 3)]);
     const tx = transaction();
-    tx.productionScheduleGrindingPlanningBoardTestBar.findMany.mockResolvedValue([{
-      id: 'test-id', sequence: 1, resourceCd: '10', minutes: 30, alternateRank: 2,
-      version: 1, completedAt: null, deletedAt: null
-    }]);
+    next.testBars = [{ kind: 'test', itemId: 'test:test-id', itemRevision: 'test:test-id:1', name: 'Test',
+      sequence: 1, resourceCd: '10', minutes: 30, alternateRank: 2, version: 1, isCompleted: false, completedAt: null, deletedAt: null }];
     await replaceSiteItems(tx as unknown as Prisma.TransactionClient, key, next, 'site', [parent], ['piece:a', 'piece:b']);
-    expect(next.overrides.get('piece:a')?.alternateRank).toBe(1);
-    expect(next.overrides.get('piece:b')?.alternateRank).toBe(2);
-    expect(next.testBarRanks?.get('test:test-id')).toBe(3);
-    expect(next.overrides.get('after')?.alternateRank).toBe(4);
+    expect(mixedPlanningLane(next.pieces, next.testBars, [], '10').map((bar) => bar.itemId))
+      .toEqual(['piece:a', 'piece:b', 'test:test-id', 'after']);
     await flushSiteItems(tx as unknown as Prisma.TransactionClient, new Map([['site', next]]));
-    expect(tx.productionScheduleGrindingPlanningBoardTestBar.updateMany).toHaveBeenCalledWith({
-      where: { id: 'test-id', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site', deletedAt: null },
-      data: { alternateRank: 3, version: { increment: 1 } }
-    });
-    expect(next.testBars?.[0]).toMatchObject({ alternateRank: 3, version: 2, itemRevision: 'test:test-id:2' });
+    expect(tx.productionScheduleGrindingPlanningBoardTestBar.updateMany).not.toHaveBeenCalled();
+    expect(next.testBars[0]).toMatchObject({ alternateRank: 2, version: 1, itemRevision: 'test:test-id:1' });
   });
 
-  it('matches legacy intermediate parent ranks and all override columns, incrementing repeated versions only once', async () => {
+  it('snapshots the original override across replacements in the same batch', async () => {
     const rows = [override(parent, 1, { overrideResourceCd: '10', overrideDueDate: new Date('2026-11-10'),
       dueDateCleared: false, orderPinned: true, specialDueKind: 'special', specialDueExpiresAt: new Date('2026-11-11T12:34:56.789Z') }),
     override('later-parent', 2), override('neighbour', 3), override('completed', 99), override('unaffected', 1)];
     const pieces = [item(parent), item('later-parent'), item('neighbour'), item('completed', '10', true), item('unaffected', 'other')];
-    const next = state(pieces, rows), legacy = state(pieces, rows);
+    const next = state(pieces, rows);
     const tx = transaction();
     for (const [removed, replacements] of [[parent, ['piece:a', 'piece:b']], ['later-parent', ['piece:c', 'piece:d']], ['piece:a', ['piece:e', 'piece:f']]] as const) {
       await replaceSiteItems(tx as unknown as Prisma.TransactionClient, key, next, 'site', [removed], [...replacements]);
-      await legacyReplaceSiteItems(tx as unknown as Prisma.TransactionClient, key, legacy, 'site', [removed], [...replacements]);
     }
-    for (const [id, actual] of next.overrides) {
-      const expected = legacy.overrides.get(id)!;
-      const { id: _id, version: _version, createdAt: _created, updatedAt: _updated, ...columns } = actual;
-      const { id: _oldId, version: _oldVersion, createdAt: _oldCreated, updatedAt: _oldUpdated, ...oldColumns } = expected;
-      expect(columns).toEqual(oldColumns);
-      const original = next.laneWrites.original.get(id);
-      expect(actual.version).toBe(actual === original ? original.version : next.laneWrites.pending.has(id) ? (original?.version ?? 0) + 1 : expected.version);
-    }
-    expect([...next.overrides.keys()].sort()).toEqual([...legacy.overrides.keys()].sort());
-    expect(next.overrides.get('later-parent')?.alternateRank).toBe(3);
-    expect(next.overrides.get('piece:e')).toMatchObject({ orderPinned: true, dueDateCleared: false, specialDueKind: 'special' });
+    expect(next.overrides.get('later-parent')).toBe(rows[1]);
+    expect(next.overrides.get('neighbour')).toBe(rows[2]);
     expect(next.overrides.get('completed')).toBe(rows[3]);
-    expect(next.stateVersionIncrements).toBe(legacy.stateVersionIncrements);
+    expect(next.overrides.get('piece:e')).toMatchObject({ alternateRank: 1, orderPinned: true, dueDateCleared: false, specialDueKind: 'special', version: 1 });
+    expect(next.stateVersionIncrements).toBe(3);
     const writer = transaction();
     await flushSiteItems(writer as unknown as Prisma.TransactionClient, new Map([['site', next]]));
-    expect(writer.$executeRaw).toHaveBeenCalledTimes(2); // one upsert, one delete
+    expect(writer.$executeRaw).toHaveBeenCalledTimes(1);
     const upsert = writer.$executeRaw.mock.calls[0][0] as Prisma.Sql;
     expect(upsert.sql).toContain('FROM unnest(');
     expect(upsert.values.length).toBe(14);
-    expect(upsert.values[2]).not.toContain('piece:a');
-    expect(upsert.values[2]).not.toContain('completed');
+    expect(upsert.values[4]).toHaveLength(5);
+    expect(upsert.values[4]).toEqual(expect.arrayContaining(['piece:b', 'piece:c', 'piece:d', 'piece:e', 'piece:f']));
   });
-  it('preserves unchanged versions and timestamps and inserts missing overrides, including a null lane', async () => {
-    const rows = [override('before', 1), override(parent, 2), override('completed', 9)];
-    const next = state([item('before', null), item(parent, null), item('missing', null), item('completed', null, true)], rows);
+  it.each([null, 2])('writes only replacements in a lane with source rank %s', async (rank) => {
+    const rows = [override('before', rank === null ? null : 1), override(parent, rank), override('completed', 3),
+      override('after', rank === null ? null : 8), override('unaffected', 11)];
+    const next = state([item('before', null), item(parent, null), item('completed', null, true), item('after', null),
+      item('missing', null), item('unaffected', 'other')], rows);
     const tx = transaction();
     await replaceSiteItems(tx as unknown as Prisma.TransactionClient, key, next, 'site', [parent], ['piece:a', 'piece:b']);
     expect(tx.$executeRaw).not.toHaveBeenCalled();
     await flushSiteItems(tx as unknown as Prisma.TransactionClient, new Map([['site', next]]));
     expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
     const upsert = tx.$executeRaw.mock.calls[0][0] as Prisma.Sql;
-    expect(upsert.values[4]).toEqual(['piece:a', 'piece:b', 'missing']);
-    expect(next.overrides.get('before')).toBe(rows[0]);
-    expect(next.overrides.get('before')?.version).toBe(7);
-    expect(next.overrides.get('before')?.updatedAt).toEqual(new Date(0));
+    expect(upsert.values[4]).toEqual(['piece:a', 'piece:b']);
+    expect(upsert.values[13]).toEqual([rank, rank]);
+    expect(next.overrides.has('missing')).toBe(false);
+    for (const row of rows) expect(next.overrides.get(row.itemKey)).toBe(row);
   });
-  it('restores the original version and timestamp when a later replacement restores the batch-start rank', async () => {
+
+  it('keeps existing versions and emits no SQL when a split is reversed within a batch', async () => {
     const rows = [override(parent, 1), override('after', 2)];
     const next = state([item(parent), item('after')], rows);
     const tx = transaction();
     await replaceSiteItems(tx as unknown as Prisma.TransactionClient, key, next, 'site', [parent], ['piece:a', 'piece:b']);
-    expect(next.overrides.get('after')).toMatchObject({ alternateRank: 3, version: 8 });
     await replaceSiteItems(tx as unknown as Prisma.TransactionClient, key, next, 'site', ['piece:a', 'piece:b'], [parent]);
-    expect(next.overrides.get('after')).toBe(rows[1]);
     await flushSiteItems(tx as unknown as Prisma.TransactionClient, new Map([['site', next]]));
-    expect(next.overrides.get('after')).toMatchObject({ alternateRank: 2, version: 7, updatedAt: new Date(0) });
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(1); // deleted temporary pieces only
-    expect((tx.$executeRaw.mock.calls[0][0] as Prisma.Sql).sql).toContain('DELETE FROM');
+    expect(next.overrides.get(parent)).toBe(rows[0]);
+    expect(next.overrides.get('after')).toBe(rows[1]);
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('does not update a test bar whose final rank is unchanged (temporary move=%s)', async (move) => {
-    const next = state([{ ...item(parent), alternateRank: 1 }], [override(parent, 1)]);
+  it.each([false, true])('copies entered on mergeInto and preserves its placement (completed=%s)', async (completed) => {
+    const head = { ...item('piece:op', '10', completed), kind: 'piece' as const, parentItemId: parent, alternateRank: 9 };
+    const tail = { ...item('pieceops:op:20'), entered: true };
+    const rows = [override(head.itemId, 9, { orderPinned: true }), override(tail.itemId, 4, { entered: true }), override('after', 15)];
+    const next = state([head, tail, item('after')], rows);
     const tx = transaction();
-    tx.productionScheduleGrindingPlanningBoardTestBar.findMany.mockResolvedValue([{
-      id: 'test-id', sequence: 1, resourceCd: '10', minutes: 30, alternateRank: move ? 2 : 1,
-      version: 7, completedAt: null, deletedAt: null
-    }]);
-    if (!move) next.overrides.set(parent, { ...next.overrides.get(parent)!, alternateRank: 2 });
-    await replaceSiteItems(tx as unknown as Prisma.TransactionClient, key, next, 'site', [parent], ['piece:a', 'piece:b']);
-    if (move) {
-      expect(next.testBarRanks?.get('test:test-id')).toBe(3);
-      await replaceSiteItems(tx as unknown as Prisma.TransactionClient, key, next, 'site', ['piece:a', 'piece:b'], [parent]);
-    }
+    await replaceSiteItems(tx as unknown as Prisma.TransactionClient, key, next, 'site', [tail.itemId], [], undefined, head.itemId);
+    expect(next.overrides.get(head.itemId)).toMatchObject({ alternateRank: 9, orderPinned: true, entered: true, version: 8 });
+    expect(next.overrides.get('after')).toBe(rows[2]);
     await flushSiteItems(tx as unknown as Prisma.TransactionClient, new Map([['site', next]]));
-    expect(tx.productionScheduleGrindingPlanningBoardTestBar.updateMany).not.toHaveBeenCalled();
-    expect(next.testBars?.[0]).toMatchObject({ version: 7, itemRevision: 'test:test-id:7', alternateRank: move ? 2 : 1 });
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+    expect((tx.$executeRaw.mock.calls[0][0] as Prisma.Sql).values[4]).toEqual([head.itemId]);
+    expect((tx.$executeRaw.mock.calls[1][0] as Prisma.Sql).values[1]).toEqual([tail.itemId]);
   });
 });
 
 describe('production lane write cardinality', () => {
-  it.each(['head', 'tail'] as const)('retains intermediate parents and touches each row once for %s placement', async (placement) => {
+  it.each(['head', 'tail'] as const)('writes only the 35 replacements for %s placement', async (placement) => {
     const resources = ['021', '10', '587', '10', 'MSZ', '584', '10'];
     const targets = resources.map((resource, i) => item(`parent:${i}`, resource));
     const fillers = ([['10', 2700], ['MSZ', 1360], ['587', 170], ['584', 100], ['021', 75], ['586', 89], ['26M', 82]] as const)
@@ -137,26 +120,19 @@ describe('production lane write cardinality', () => {
       ranks.set(piece.effectiveResourceCd, rank);
       return override(piece.itemId, rank);
     });
-    const next = state(pieces, rows), legacy = state(pieces, rows);
+    const next = state(pieces, rows);
     const tx = transaction();
     for (const [i, target] of targets.entries()) {
       const replacements = Array.from({ length: 5 }, (_, position) => `piece:${i}:${position}`);
       await replaceSiteItems(tx as unknown as Prisma.TransactionClient, key, next, 'site', [target.itemId], replacements);
-      await legacyReplaceSiteItems(tx as unknown as Prisma.TransactionClient, key, legacy, 'site', [target.itemId], replacements);
     }
-    expect(next.laneWrites.pending.size * 4).toBe(17768);
-    for (const [id, actual] of next.overrides) {
-      const expected = legacy.overrides.get(id)!;
-      expect(actual.alternateRank).toBe(expected.alternateRank);
-      const original = next.laneWrites.original.get(id);
-      expect(actual.version).toBe(actual === original ? original.version : next.laneWrites.pending.has(id) ? (original?.version ?? 0) + 1 : expected.version);
-    }
-    expect(next.pieces).toEqual(legacy.pieces);
+    expect(next.laneWrites.pending.size).toBe(35);
+    for (const row of rows) expect(next.overrides.get(row.itemKey)).toBe(row);
     const writer = transaction();
     await flushSiteItems(writer as unknown as Prisma.TransactionClient, new Map([['site', next]]));
     expect(writer.$executeRaw).toHaveBeenCalledTimes(1);
     const upsert = writer.$executeRaw.mock.calls.at(-1)![0] as Prisma.Sql;
-    expect((upsert.values[4] as string[]).length * 4).toBe(placement === 'head' ? 17768 : 148);
+    expect(upsert.values[4]).toHaveLength(35);
   });
 });
 
@@ -168,6 +144,7 @@ it('inherits due input timestamps and flushes a timestamp-only change', async ()
   await replaceSiteItems(tx as unknown as Prisma.TransactionClient, key, next, 'site', [parent], ['piece:a', 'piece:b']);
   expect(next.overrides.get('piece:a')?.overrideDueDateSetAt).toEqual(timestamp);
   expect(next.overrides.get('piece:b')?.overrideDueDateSetAt).toEqual(timestamp);
+  next.laneWrites.pending.add('neighbour');
   next.overrides.set('neighbour', { ...next.overrides.get('neighbour')!, overrideDueDateSetAt: timestamp });
   await flushSiteItems(tx as unknown as Prisma.TransactionClient, new Map([['site', next]]));
   const sql = tx.$executeRaw.mock.calls[0][0] as Prisma.Sql;

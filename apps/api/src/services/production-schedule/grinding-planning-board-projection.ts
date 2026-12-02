@@ -177,9 +177,13 @@ function compareResourceProcessOrder(a: string, b: string): number {
   return a.localeCompare(b, 'ja');
 }
 
-function comparePiecePosition(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
-  return left.parentItemId != null && left.parentItemId === right.parentItemId
-    ? (left.piecePosition ?? 0) - (right.piecePosition ?? 0) : 0;
+function compareItemPosition(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem, locale?: string): number {
+  const leftParent = left.kind === 'piece' ? left.parentItemId : undefined;
+  const rightParent = right.kind === 'piece' ? right.parentItemId : undefined;
+  return (leftParent ?? left.itemId).localeCompare(rightParent ?? right.itemId, locale) ||
+    (leftParent && leftParent === rightParent ? (left.piecePosition ?? 0) - (right.piecePosition ?? 0) ||
+      (left.opRange?.fromOpNo ?? 0) - (right.opRange?.fromOpNo ?? 0) : 0) ||
+    left.itemId.localeCompare(right.itemId, locale);
 }
 
 export function sortGrindingPlanningBoardProjectionItems(
@@ -222,12 +226,12 @@ export function sortGrindingPlanningBoardProjectionItems(
         compareText(left.productNo, right.productNo) ||
         compareResourceProcessOrder(left.processOrder, right.processOrder) ||
         compareText(left.fhincd, right.fhincd) ||
-        comparePiecePosition(left, right) || compareText(left.itemId, right.itemId)
+        compareItemPosition(left, right, 'ja')
       );
     }
     const process = compareProcessOrder(left.processOrder, right.processOrder);
     if (process !== 0) return process;
-    return comparePiecePosition(left, right) || left.itemId.localeCompare(right.itemId);
+    return compareItemPosition(left, right);
   });
 }
 

@@ -642,9 +642,10 @@ describe('piece operation boundary mutations', () => {
     const original = override(headId(), { overrideDueDateSetAt: new Date('2026-11-13T01:02:03.456Z'), overrideDueDate: new Date('2026-12-01'), orderPinned: true, dueDateCleared: false,
       specialDueKind: 'today', specialDueExpiresAt: new Date('2026-12-01T15:00:00Z'), alternateRank: 1 });
     overrides.set(headId(), original);
-    await split(3);
+    const splitResponse = await split(3);
+    expect(splitResponse.pieces.map((item) => item.itemId)).toEqual([headId(), barId(3)]);
     expect(overrides.get(barId(3))).toMatchObject({ overrideResourceCd: '021', overrideDueDate: original.overrideDueDate, overrideDueDateSetAt: original.overrideDueDateSetAt,
-      orderPinned: true, dueDateCleared: false, specialDueKind: 'today', specialDueExpiresAt: original.specialDueExpiresAt, alternateRank: 2 });
+      orderPinned: true, dueDateCleared: false, specialDueKind: 'today', specialDueExpiresAt: original.specialDueExpiresAt, alternateRank: original.alternateRank });
     const headBefore = overrides.get(headId());
     const response = await merge(3);
     expect(response.pieces.map((item) => item.itemId)).toEqual([headId()]);

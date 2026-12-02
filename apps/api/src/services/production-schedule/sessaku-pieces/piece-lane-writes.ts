@@ -1,8 +1,7 @@
-import { mixedPlanningLane, readPlanningTestBars } from '../grinding-planning-board/test-bars.js';
 import { resolvePieceOverrideBase } from '../grinding-planning-board/piece-override-base.js';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride as Override } from '@prisma/client';
-import { laneHasEnteredPiece, planningBoardRankBand, type GrindingPlanningBoardBar, type GrindingPlanningBoardTestBar, type GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { sessakuPieceIdFromItemId, sessakuPieceParentItemId, type SessakuPieceLogicalKey } from './piece-key.js';
 import type { PieceAuditContext } from './piece-audit.js';
@@ -32,81 +31,58 @@ export function copyBatchProjections<T extends LaneReplacementState>(states: Map
 export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: SessakuPieceLogicalKey, before: LaneReplacementState, siteKey: string, removed: string[], replacements: string[], audit?: PieceAuditContext, mergeInto?: string) {
   const started = performance.now();
   if (audit?.timing) audit.timing.replaceSiteItemsCount += 1;
-  const selected = before.pieces.filter((item) => removed.includes(item.itemId));
-  before.testBars ??= (await readPlanningTestBars(_tx, siteKey)).testBars;
-  before.testBarRanks ??= new Map();
-  const resourcesWithTests = new Set(before.testBars.filter((item) => !item.isCompleted).map((item) => item.resourceCd));
-  const sorted: GrindingPlanningBoardBar[] = [];
-  if (!resourcesWithTests.size) sorted.push(...before.pieces);
-  else for (const resource of new Set(before.pieces.map((item) => item.effectiveResourceCd))) {
-    if (resource && resourcesWithTests.has(resource)) sorted.push(...mixedPlanningLane(
-      before.pieces.map((item) => ({ ...item, alternateRank: before.overrides.get(item.itemId)?.alternateRank ?? item.alternateRank })),
-      before.testBars.map((item) => ({ ...item, alternateRank: before.testBarRanks?.get(item.itemId) ?? item.alternateRank })),
-      before.seibanOrder ?? [], resource),
-      ...before.pieces.filter((item) => item.effectiveResourceCd === resource && item.isCompleted));
-    else sorted.push(...before.pieces.filter((item) => item.effectiveResourceCd === resource));
-  }
-  const first = sorted.find((item) => removed.includes(item.itemId));
-  if (!first || first.kind === 'test') return;
-  const inherited = resolvePieceOverrideBase(before.overrides, first.itemId, sessakuPieceParentItemId(key));
-  // Every replacement takes this site's first selected item's placement and override.
-  const entered = selected.some(item => before.overrides.get(item.itemId)?.entered ?? item.entered);
-  const replacementItems = replacements.map(id => ({
-    ...first, itemId: id,
-    ...(entered || first.entered !== undefined ? { entered } : {}),
-    ...(entered ? { kind: sessakuPieceIdFromItemId(id) ? 'piece' as const : 'row' as const } : {})
+  const removedIds = new Set(removed), replacementIds = new Set(replacements);
+  // The resource projection already orders production bars. Interleaving test bars
+  // leaves their relative order intact, so test bars need no placement reads or writes.
+  const selected = before.pieces.filter((item) => removedIds.has(item.itemId));
+  const first = selected[0];
+  if (!first) return;
+  const parentId = sessakuPieceParentItemId(key);
+  const inherited = resolvePieceOverrideBase(before.overrides, first.itemId, parentId);
+  const entered = selected.some((item) => before.overrides.get(item.itemId)?.entered ?? item.entered);
+  const rank = inherited ? inherited.alternateRank : first.alternateRank ?? null;
+  const replacementItems: GrindingPlanningBoardItem[] = replacements.map((itemId) => ({
+    ...first, itemId, entered, alternateRank: rank,
+    kind: sessakuPieceIdFromItemId(itemId) ? 'piece' : 'row'
   }));
-  const next: GrindingPlanningBoardBar[] = [];
-  for (const item of sorted) {
-    if (item.itemId === first.itemId) next.push(...replacementItems);
-    if (!removed.includes(item.itemId)) next.push(entered && item.kind !== 'test' && item.itemId === mergeInto ? { ...item, entered } : item);
-  }
-  const resources = new Set(selected.map((item) => item.effectiveResourceCd));
-  const merged = entered && mergeInto ? next.find(item => item.kind !== 'test' && item.itemId === mergeInto) : undefined;
-  if (merged?.kind !== 'test' && merged) resources.add(merged.effectiveResourceCd);
+  const mergeTarget = entered && mergeInto ? before.pieces.find((item) => item.itemId === mergeInto) : undefined;
+  const merged = mergeTarget && !mergeTarget.entered ? { ...mergeTarget, entered: true } : undefined;
 
-  const updatedAt = new Date();
+  const resources = new Set(selected.map((item) => item.effectiveResourceCd));
+  if (mergeTarget) resources.add(mergeTarget.effectiveResourceCd);
   for (const resource of resources) {
     before.laneWrites.laneVisits.set(resource, (before.laneWrites.laneVisits.get(resource) ?? 0) + 1);
-    const lane = next.filter((item) => (item.kind === 'test' ? item.resourceCd : item.effectiveResourceCd) === resource && !item.isCompleted);
-    const ranks = new Map<string | null, number>();
-    const enteredFirst = laneHasEnteredPiece(lane);
-    const completedMerge = merged?.kind !== 'test' && merged?.isCompleted && merged.effectiveResourceCd === resource ? merged : undefined;
-    for (const item of completedMerge ? [...lane, completedMerge] : lane) {
-      const band = (resource && resourcesWithTests.has(resource)) || enteredFirst ? planningBoardRankBand(item, enteredFirst) : null;
-      const rank = (ranks.get(band) ?? 0) + 1;
-      ranks.set(band, rank);
-      if (item.kind === 'test') {
-        before.testBarRanks.set(item.itemId, rank);
-        continue;
-      }
-      const isReplacement = replacements.includes(item.itemId);
-      const own = isReplacement ? inherited : resolvePieceOverrideBase(before.overrides, item.itemId, item.parentItemId);
-      const data = {
-        overrideResourceCd: own?.overrideResourceCd ?? null, overrideDueDate: own?.overrideDueDate ?? null, overrideDueDateSetAt: own?.overrideDueDateSetAt ?? null,
-        dueDateCleared: own?.dueDateCleared ?? null, orderPinned: own?.orderPinned ?? false,
-        entered: isReplacement || item.itemId === mergeInto ? item.entered ?? false : before.overrides.get(item.itemId)?.entered ?? false,
-        specialDueKind: own?.specialDueKind ?? null, specialDueExpiresAt: own?.specialDueExpiresAt ?? null,
-        alternateRank: item === completedMerge ? own?.alternateRank ?? item.alternateRank : rank
-      };
-      const existing = before.overrides.get(item.itemId);
-      const id = existing?.id ?? randomUUID();
-      before.laneWrites.pending.add(item.itemId);
-      const row: Override = {
-        id: existing?.id ?? id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: item.itemId,
-        ...data, version: (before.laneWrites.original.get(item.itemId)?.version ?? 0) + 1, createdAt: existing?.createdAt ?? updatedAt, updatedAt
-      };
-      const original = before.laneWrites.original.get(item.itemId);
-      // Compare with the batch start, including placements temporarily changed by earlier lots.
-      before.overrides.set(item.itemId, original && samePlacement(original, row) ? original : row);
-    }
   }
-  for (const id of removed.filter((id) => sessakuPieceIdFromItemId(id) !== null && !replacements.includes(id))) {
-    before.laneWrites.removed.add(id);
+
+  const updatedAt = new Date();
+  // Snapshot the first bar's placement for its replacements. The display uses piece
+  // and operation positions to break ties, including when the inherited rank is null.
+  for (const item of [...(first.isCompleted ? [] : replacementItems), ...(merged ? [merged] : [])]) {
+    const isReplacement = replacementIds.has(item.itemId);
+    const own = isReplacement ? inherited : resolvePieceOverrideBase(before.overrides, item.itemId, item.parentItemId);
+    const existing = before.overrides.get(item.itemId);
+    const original = before.laneWrites.original.get(item.itemId);
+    const row: Override = {
+      id: existing?.id ?? original?.id ?? randomUUID(), csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+      siteKey, itemKey: item.itemId, entered: item.entered ?? false,
+      overrideResourceCd: own?.overrideResourceCd ?? null, overrideDueDate: own?.overrideDueDate ?? null,
+      overrideDueDateSetAt: own?.overrideDueDateSetAt ?? null, dueDateCleared: own?.dueDateCleared ?? null,
+      orderPinned: own?.orderPinned ?? false, specialDueKind: own?.specialDueKind ?? null,
+      specialDueExpiresAt: own?.specialDueExpiresAt ?? null,
+      alternateRank: own ? own.alternateRank : item.alternateRank ?? null,
+      version: (original?.version ?? 0) + 1, createdAt: existing?.createdAt ?? original?.createdAt ?? updatedAt, updatedAt
+    };
+    before.laneWrites.pending.add(item.itemId);
+    before.overrides.set(item.itemId, original && samePlacement(original, row) ? original : row);
+  }
+  for (const id of removedIds) {
+    if (!sessakuPieceIdFromItemId(id) || replacementIds.has(id)) continue;
+    if (before.laneWrites.original.has(id)) before.laneWrites.removed.add(id);
     before.laneWrites.pending.delete(id);
+    before.overrides.delete(id);
   }
-  before.pieces = next.filter((item): item is GrindingPlanningBoardItem => item.kind !== 'test');
-  for (const id of removed.filter((id) => sessakuPieceIdFromItemId(id) !== null && !replacements.includes(id))) before.overrides.delete(id);
+  before.pieces = before.pieces.flatMap((item) => item === first ? replacementItems
+    : removedIds.has(item.itemId) ? [] : item === mergeTarget && merged ? [merged] : [item]);
   before.stateVersionIncrements += 1;
   if (audit?.timing) audit.timing.rerankMs += performance.now() - started;
 }
@@ -123,17 +99,6 @@ export async function flushSiteItems(tx: Prisma.TransactionClient, states: Map<s
   const changed: Override[] = [];
   const removedSites: string[] = [], removedKeys: string[] = [];
   for (const [siteKey, state] of states) {
-    for (const [itemId, alternateRank] of state.testBarRanks ?? []) {
-      const original = state.testBars?.find((item) => item.itemId === itemId);
-      if (!original || original.alternateRank === alternateRank) continue;
-      await tx.productionScheduleGrindingPlanningBoardTestBar.updateMany({
-        where: { id: itemId.slice(5), csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, deletedAt: null },
-        data: { alternateRank, version: { increment: 1 } }
-      });
-      original.alternateRank = alternateRank;
-      original.version += 1;
-      original.itemRevision = `${itemId}:${original.version}`;
-    }
     for (const visits of state.laneWrites.laneVisits.values()) if (audit?.timing) {
       audit.timing.laneWriteCount += 1;
       audit.timing.repeatedLaneCount += visits - 1;

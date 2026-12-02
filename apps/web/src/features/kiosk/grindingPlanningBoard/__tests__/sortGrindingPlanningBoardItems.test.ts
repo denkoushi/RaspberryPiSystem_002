@@ -36,6 +36,19 @@ const item = (overrides: Partial<GrindingPlanningBoardItem>): GrindingPlanningBo
 });
 
 describe('sortGrindingPlanningBoardItems', () => {
+  it.each([null, 7])('keeps the parent slot and sorts pieces and operation ranges at rank %s', (alternateRank) => {
+    const piece = { kind: 'piece' as const, parentItemId: 'row-m', alternateRank };
+    const earlier = item({ itemId: 'row-a', alternateRank }), later = item({ itemId: 'row-z', alternateRank });
+    const first = item({ ...piece, itemId: 'piece:z', piecePosition: 1, opRange: { fromOpNo: 1, toOpNo: 1 } });
+    const middle = { ...first, itemId: 'pieceops:z:2', opRange: { fromOpNo: 2, toOpNo: 9 } };
+    const last = { ...first, itemId: 'pieceops:z:10', opRange: { fromOpNo: 10, toOpNo: 10 } };
+    const second = item({ ...piece, itemId: 'piece:a', piecePosition: 2 });
+    for (const view of ['seiban', 'resource'] as const) {
+      expect(sortGrindingPlanningBoardItems([second, last, later, middle, first, earlier], ['26-1041'], view, 'alternate')
+        .map((bar) => bar.itemId)).toEqual([earlier, first, middle, last, second, later].map((bar) => bar.itemId));
+    }
+  });
+
   it.each(['seiban', 'resource'] as const)('orders sibling pieces by position before UUID in %s view while preserving row ties and saved ranks', (view) => {
     const pieces = [item({ itemId: 'piece:a', kind: 'piece', parentItemId: 'parent', piecePosition: 2 }),
       item({ itemId: 'piece:z', kind: 'piece', parentItemId: 'parent', piecePosition: 1 })];

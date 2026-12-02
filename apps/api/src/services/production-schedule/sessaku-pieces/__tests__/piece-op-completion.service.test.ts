@@ -136,7 +136,7 @@ describe('piece operation completion transaction', () => {
     expect(statements.filter((sql) => sql === 'ROLLBACK TO SAVEPOINT auto_unit_split_lot')).toHaveLength(1);
     expect(statements.filter((sql) => sql === 'RELEASE SAVEPOINT auto_unit_split_lot')).toHaveLength(3);
   });
-  it('restores pending test ranks and item placements after a lot fails following an earlier successful split', async () => {
+  it('restores pending item placements and leaves test ranks untouched when a later lot fails', async () => {
     vi.stubEnv('SESSAKU_PIECES_CREATE_ENABLED', 'true');
     mocks.readSet.mockResolvedValue(null); mocks.sets.mockResolvedValue(new Map());
     detail.orderSupplements[0].plannedQuantity = 2;
@@ -151,30 +151,32 @@ describe('piece operation completion transaction', () => {
     const replace = vi.spyOn(laneWrites, 'replaceSiteItems');
     const flush = vi.spyOn(laneWrites, 'flushSiteItems');
     const tx = mocks.tx as unknown as Prisma.TransactionClient;
-    await runAutoUnitSplitBatch(tx, async () => [parent], async () => {
+    const successful = await runAutoUnitSplitBatch(tx, async () => [parent], async () => {
       await runAutoUnitSplitLot(() => splitSessakuPieces({ siteKey: 'site', parentItemId: parent,
         expectedPieceSetVersion: 0, itemRevision: 'auto', quantities: [1, 1], autoUnitSplit: true }));
       const state = replace.mock.calls[0][2];
-      expect(state.testBarRanks?.get('test:test')).toBe(3);
       expect(state.seibanOrder).toEqual(['S']);
       const originalReferences = [...state.pieces];
       const originalPieces = state.pieces.map((item) => ({ ...item }));
-      const originalTests = state.testBars!.map((item) => ({ ...item }));
+      const pending = [...state.laneWrites.pending];
+      expect(pending).toHaveLength(2);
+      expect(pending.map((id) => state.overrides.get(id)?.alternateRank)).toEqual([1, 1]);
       await expect(runAutoUnitSplitLot(async () => {
         await laneWrites.replaceSiteItems(tx, key, state, 'site', [state.pieces[0].itemId], ['piece:failed1', 'piece:failed2']);
-        expect(state.testBarRanks?.get('test:test')).toBe(4);
-        throw new Error('failed after reranking');
-      })).rejects.toThrow('failed after reranking');
-      // Neither ordinary item objects nor test objects are rewritten by replacement.
+        expect([...state.laneWrites.pending]).toEqual([originalPieces[1].itemId, 'piece:failed1', 'piece:failed2']);
+        throw new Error('failed after replacing placements');
+      })).rejects.toThrow('failed after replacing placements');
       expect(originalReferences).toEqual(originalPieces);
-      expect(state.testBars).toEqual(originalTests);
+      return { originalPieces, pending };
     });
     const restored = flush.mock.calls[0][1].get('site')!;
-    expect(restored.testBarRanks?.get('test:test')).toBe(3);
-    expect(restored.pieces.some((item) => item.itemId.startsWith('piece:failed'))).toBe(false);
-    expect(mocks.tx.productionScheduleGrindingPlanningBoardTestBar.updateMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({ id: 'test', siteKey: 'site' }), data: { alternateRank: 3, version: { increment: 1 } }
-    });
+    expect(restored.pieces).toEqual(successful.originalPieces);
+    expect([...restored.laneWrites.pending]).toEqual(successful.pending);
+    expect([...restored.overrides.keys()]).toEqual([parent, ...successful.pending]);
+    const inserts = mocks.tx.$executeRaw.mock.calls.map(([sql]) => sql)
+      .filter((sql) => sql.sql?.includes('INSERT INTO "ProductionScheduleGrindingPlanningBoardOverride"'));
+    expect(inserts.map((sql) => sql.values[4])).toEqual([successful.pending]);
+    expect(mocks.tx.productionScheduleGrindingPlanningBoardTestBar.updateMany).not.toHaveBeenCalled();
   });
   it.each([0, 30])('drains a rejected lot before SAVEPOINT rollback across a %ims waiter check interval', async (probeMs) => {
     vi.stubEnv('SESSAKU_PIECES_CREATE_ENABLED', 'true');

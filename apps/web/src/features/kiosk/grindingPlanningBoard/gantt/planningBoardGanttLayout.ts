@@ -4,6 +4,7 @@ import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import {
   sortMixedPlanningBoardLane,
+  comparePlanningBoardItemPosition,
   compareProcessOrder,
   sortPlanningBoardResources,
   resolveGrindingPlanningBoardDueDate,
@@ -37,6 +38,13 @@ export const isWeekend = (day: number): boolean => [0, 6].includes(weekdayOf(day
 export function planningBoardPartKey(item: GrindingPlanningBoardBar): string {
   if (item.kind === 'test') return item.itemId;
   return [item.fseiban.trim(), item.fhincd.trim(), item.productNo.trim()].join('\0');
+}
+
+function comparePlanningBoardChainOrder(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
+  // Process dependencies follow piece positions even when the bars have no parent ID.
+  return compareProcessOrder(left.processOrder, right.processOrder) ||
+    (left.piecePosition ?? Infinity) - (right.piecePosition ?? Infinity) ||
+    comparePlanningBoardItemPosition(left, right);
 }
 
 function requiredMinutesUnknown(item: GrindingPlanningBoardBar): boolean {
@@ -185,7 +193,7 @@ export function buildPlanningBoardGanttLayout(options: GanttLayoutOptions): Gant
   let overlapCount = 0;
   const connectors = new Map<string, { start: number; end: number }[]>();
   for (const [key, chain] of parts) {
-    chain.sort((a, b) => compareProcessOrder(a.item.processOrder, b.item.processOrder) || (a.item.piecePosition ?? Infinity) - (b.item.piecePosition ?? Infinity) || a.item.itemId.localeCompare(b.item.itemId));
+    chain.sort((a, b) => comparePlanningBoardChainOrder(a.item, b.item));
     const links: { start: number; end: number }[] = [];
     const processes = processCounts?.has(key) ? planningBoardProcessGroups(chain, (bar) => bar.item) : undefined;
     if (processes) {
@@ -312,7 +320,7 @@ export function forwardPlanningBoardPredecessors(items: readonly GrindingPlannin
   }
   const predecessors = new Map<string, string[]>();
   for (const [key, chain] of parts) {
-    chain.sort((a, b) => compareProcessOrder(a.processOrder, b.processOrder) || (a.piecePosition ?? Infinity) - (b.piecePosition ?? Infinity) || a.itemId.localeCompare(b.itemId));
+    chain.sort(comparePlanningBoardChainOrder);
     const processes = processCounts?.has(key) ? planningBoardProcessGroups(chain, (item) => item) : undefined;
     if (processes) {
       (processCounts ??= new Map()).set(key, processes.length);
@@ -348,10 +356,20 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     if (queue.some((item) => item.kind === 'test')) {
       if (allocation === 'alternate') sortMixedPlanningBoardLane(queue);
       else {
-        const originalOrder: GrindingPlanningBoardBar[] = queue.filter((item) => item.kind !== 'test');
+        // Original allocation places tests by slot. Siblings sharing a placement
+        // still occupy the original lot's slot for test insertion.
+        const slots: GrindingPlanningBoardBar[][] = [];
+        for (const item of queue) {
+          if (item.kind === 'test') continue;
+          const lastSlot = slots.at(-1);
+          const first = lastSlot?.[0];
+          if (lastSlot && item.kind === 'piece' && item.parentItemId && first?.kind === 'piece' &&
+            first.parentItemId === item.parentItemId && first.alternateRank === item.alternateRank) lastSlot.push(item);
+          else slots.push([item]);
+        }
         for (const test of queue.filter((item): item is GrindingPlanningBoardTestBar => item.kind === 'test').sort((a, b) => a.alternateRank - b.alternateRank))
-          originalOrder.splice(Math.min(test.alternateRank - 1, originalOrder.length), 0, test);
-        queue.splice(0, queue.length, ...originalOrder);
+          slots.splice(Math.min(test.alternateRank - 1, slots.length), 0, [test]);
+        queue.splice(0, queue.length, ...slots.flat());
       }
     }
     const order = options.laneOrder?.[resource];
