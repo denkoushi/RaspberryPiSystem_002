@@ -181,7 +181,7 @@ function compareItemPosition(left: GrindingPlanningBoardItem, right: GrindingPla
   const leftParent = left.kind === 'piece' ? left.parentItemId : undefined;
   const rightParent = right.kind === 'piece' ? right.parentItemId : undefined;
   return (leftParent ?? left.itemId).localeCompare(rightParent ?? right.itemId, locale) ||
-    (leftParent && leftParent === rightParent ? (left.piecePosition ?? 0) - (right.piecePosition ?? 0) ||
+    (leftParent && leftParent === rightParent ? (left.piecePosition ?? Number.MAX_SAFE_INTEGER) - (right.piecePosition ?? Number.MAX_SAFE_INTEGER) ||
       (left.opRange?.fromOpNo ?? 0) - (right.opRange?.fromOpNo ?? 0) : 0) ||
     left.itemId.localeCompare(right.itemId, locale);
 }

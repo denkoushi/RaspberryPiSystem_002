@@ -39,14 +39,23 @@ export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: Sessa
   if (!first) return;
   const parentId = sessakuPieceParentItemId(key);
   const inherited = resolvePieceOverrideBase(before.overrides, first.itemId, parentId);
-  const entered = selected.some((item) => before.overrides.get(item.itemId)?.entered ?? item.entered);
-  const rank = inherited ? inherited.alternateRank : first.alternateRank ?? null;
+  const isEntered = (item: GrindingPlanningBoardItem) => before.overrides.get(item.itemId)?.entered ?? item.entered ?? false;
+  const entered = selected.some(isEntered);
+  const enteredItem = selected.find(isEntered);
+  const rankOf = (item: GrindingPlanningBoardItem) => {
+    const own = item === first ? inherited : resolvePieceOverrideBase(before.overrides, item.itemId, parentId);
+    return own ? own.alternateRank : item.alternateRank ?? null;
+  };
+  // An entered bar keeps an entered-band rank from the same lane; otherwise it goes to the band end.
+  const enteredRank = (resource: string | null) => enteredItem?.effectiveResourceCd === resource ? rankOf(enteredItem) : null;
+  const rank = entered && !isEntered(first) ? enteredRank(first.effectiveResourceCd) : rankOf(first);
   const replacementItems: GrindingPlanningBoardItem[] = replacements.map((itemId) => ({
     ...first, itemId, entered, alternateRank: rank,
     kind: sessakuPieceIdFromItemId(itemId) ? 'piece' : 'row'
   }));
   const mergeTarget = entered && mergeInto ? before.pieces.find((item) => item.itemId === mergeInto) : undefined;
-  const merged = mergeTarget && !mergeTarget.entered ? { ...mergeTarget, entered: true } : undefined;
+  const merged = mergeTarget && !mergeTarget.entered
+    ? { ...mergeTarget, entered: true, alternateRank: enteredRank(mergeTarget.effectiveResourceCd) } : undefined;
 
   const resources = new Set(selected.map((item) => item.effectiveResourceCd));
   if (mergeTarget) resources.add(mergeTarget.effectiveResourceCd);
@@ -69,7 +78,7 @@ export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: Sessa
       overrideDueDateSetAt: own?.overrideDueDateSetAt ?? null, dueDateCleared: own?.dueDateCleared ?? null,
       orderPinned: own?.orderPinned ?? false, specialDueKind: own?.specialDueKind ?? null,
       specialDueExpiresAt: own?.specialDueExpiresAt ?? null,
-      alternateRank: own ? own.alternateRank : item.alternateRank ?? null,
+      alternateRank: item.alternateRank ?? null,
       version: (original?.version ?? 0) + 1, createdAt: existing?.createdAt ?? original?.createdAt ?? updatedAt, updatedAt
     };
     before.laneWrites.pending.add(item.itemId);

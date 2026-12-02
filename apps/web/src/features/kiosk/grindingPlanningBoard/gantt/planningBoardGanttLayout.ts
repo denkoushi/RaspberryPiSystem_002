@@ -40,7 +40,7 @@ export function planningBoardPartKey(item: GrindingPlanningBoardBar): string {
   return [item.fseiban.trim(), item.fhincd.trim(), item.productNo.trim()].join('\0');
 }
 
-function comparePlanningBoardChainOrder(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
+export function comparePlanningBoardChainOrder(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
   // Process dependencies follow piece positions even when the bars have no parent ID.
   return compareProcessOrder(left.processOrder, right.processOrder) ||
     (left.piecePosition ?? Infinity) - (right.piecePosition ?? Infinity) ||

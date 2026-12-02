@@ -575,7 +575,7 @@ describe('piece operation boundary mutations', () => {
     expect(response.pieces.find((bar) => bar.itemId === barId(2))).toMatchObject({
       isCompleted: true, effectiveResourceCd: '021', effectiveDueDate: '2026-12-05', orderPinned: true
     });
-    expect(overrides.get(barId(2))).toMatchObject({ overrideResourceCd: '021', overrideDueDate: due, orderPinned: true, alternateRank: 6 });
+    expect(overrides.get(barId(2))).toMatchObject({ overrideResourceCd: '021', overrideDueDate: due, orderPinned: true, alternateRank: 5 });
     expect(response.pieces.find((bar) => bar.itemId === barId(3))).toMatchObject({ isCompleted: false });
   });
 
@@ -683,9 +683,9 @@ describe('piece operation boundary mutations', () => {
     expect(response.pieces).toHaveLength(2);
     expect(response.pieces.every((item) => item.isCompleted)).toBe(true);
     expect(overrides.get(barId(3))).toMatchObject({ overrideResourceCd: original.overrideResourceCd,
-      overrideDueDate: original.overrideDueDate, orderPinned: true, alternateRank: 8 });
+      overrideDueDate: original.overrideDueDate, orderPinned: true, alternateRank: 7 });
     expect(response.pieces.find((item) => item.itemId === barId(3))).toMatchObject({
-      effectiveResourceCd: '021', effectiveDueDate: '2026-12-05', orderPinned: true, alternateRank: 8
+      effectiveResourceCd: '021', effectiveDueDate: '2026-12-05', orderPinned: true, alternateRank: 7
     });
   });
 

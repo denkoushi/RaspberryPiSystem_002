@@ -91,14 +91,14 @@ describe('deferred lane writes', () => {
     expect(tx.$executeRaw).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('copies entered on mergeInto and preserves its placement (completed=%s)', async (completed) => {
+  it.each([false, true])('copies entered and the entered rank on mergeInto (completed=%s)', async (completed) => {
     const head = { ...item('piece:op', '10', completed), kind: 'piece' as const, parentItemId: parent, alternateRank: 9 };
     const tail = { ...item('pieceops:op:20'), entered: true };
     const rows = [override(head.itemId, 9, { orderPinned: true }), override(tail.itemId, 4, { entered: true }), override('after', 15)];
     const next = state([head, tail, item('after')], rows);
     const tx = transaction();
     await replaceSiteItems(tx as unknown as Prisma.TransactionClient, key, next, 'site', [tail.itemId], [], undefined, head.itemId);
-    expect(next.overrides.get(head.itemId)).toMatchObject({ alternateRank: 9, orderPinned: true, entered: true, version: 8 });
+    expect(next.overrides.get(head.itemId)).toMatchObject({ alternateRank: 4, orderPinned: true, entered: true, version: 8 });
     expect(next.overrides.get('after')).toBe(rows[2]);
     await flushSiteItems(tx as unknown as Prisma.TransactionClient, new Map([['site', next]]));
     expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
