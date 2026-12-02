@@ -405,9 +405,9 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
 type SheetProps = {
   resourceCd: string; items: GrindingPlanningBoardItem[]; values: GrindingPlanningBoardResourceMinutesResponse['values']; disabled: boolean; unitSplitEnabledByResource?: Readonly<Record<string, boolean>>;
   shared?: boolean; siteKey?: string; sameModelResourceGroups?: GrindingPlanningBoardResourceMinutesResponse['sameModelResourceGroups'];
-  resourceCds?: readonly string[]; resourceNameMap?: Record<string, string[]>;
+  resourceCds?: readonly string[]; resourceNameMap?: Record<string, string[]>; onClose?: () => void;
 };
-export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap, sameModelResourceGroups = [], ...props }: SheetProps) {
+export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap, sameModelResourceGroups = [], onClose, ...props }: SheetProps) {
   const offline = usePlanningBoardOffline();
   const query = useKioskSameModelResourceGroups(!offline.frozen);
   const mutation = useReplaceKioskSameModelResourceGroups();
@@ -453,8 +453,9 @@ export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap
   };
   const button = 'h-11 rounded-lg border-2 border-slate-700 px-3 text-base font-normal text-slate-400 disabled:opacity-35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300';
   return <div data-planning-board-value-sheet role="region" aria-label="品番の値" className="pointer-events-none absolute inset-x-0 bottom-0 z-[60] flex flex-col px-4 pb-4" style={{ height: `min(${PLANNING_BOARD_SHEET_RATIO * 100}%, ${PLANNING_BOARD_SHEET_MAX_HEIGHT}px)` }}>
-    <div className="pointer-events-auto flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border-[3px] border-amber-400 bg-slate-800 shadow-[0_0_48px_20px_rgba(0,0,0,0.9)]">
-    <div className="min-h-0 overflow-auto">{[...tables].map(([representative, members]) => {
+    <div className="pointer-events-auto relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border-[3px] border-amber-400 bg-slate-800 shadow-[0_0_48px_20px_rgba(0,0,0,0.9)]">
+    {onClose && <button type="button" aria-label="閉じる" onClick={onClose} className="absolute right-2 top-2 z-50 flex h-11 w-11 items-center justify-center rounded-full border-2 border-slate-500 bg-slate-900 text-2xl leading-none text-white">×</button>}
+    <div className={`min-h-0 overflow-auto${onClose ? ' pr-14' : ''}`}>{[...tables].map(([representative, members]) => {
       const group = groups.find((group) => group.resourceCds.includes(representative));
       const others = groups.filter((entry) => entry !== group);
       const conflict = pending?.heading === representative ? pending : null;

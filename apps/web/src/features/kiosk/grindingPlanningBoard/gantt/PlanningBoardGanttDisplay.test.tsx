@@ -899,6 +899,18 @@ it.each([[[]], [['021']], [['022']], [['021', '022']]])('reflects both machines 
   expect(onSource.mock.calls).toEqual(originalChanges.length ? [[originalChanges]] : []);
 });
 
+it('closes the two-machine value sheet from its corner button', () => {
+  const values = props('forward');
+  function Board() {
+    const [resource, setResource] = useState<string | null>('021');
+    return <PlanningBoardGanttDisplay {...values} valueSheetResource={resource}
+      onToggleValueSheet={(next) => setResource(current => current === next ? null : next ?? null)} />;
+  }
+  render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
+  fireEvent.click(within(screen.getByRole('region', { name: '品番の値' })).getByRole('button', { name: '閉じる' }));
+  expect(screen.queryByRole('region', { name: '品番の値' })).toBeNull();
+});
+
 it('totals both machines and groups their parts in pane order, excluding other resources', () => {
   const values = props('forward');
   const base = values.layout.groups[0]!.rows[0]!.bars[0]!.item;
