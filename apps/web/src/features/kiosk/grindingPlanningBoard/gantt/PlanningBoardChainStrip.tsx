@@ -50,6 +50,9 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, re
   const [palletFor, setPalletFor] = useState<string | null>(null);
   useEffect(() => setPalletFor(null), [part.itemId, currentItemId]);
   const palletBar = mount && palletFor ? bars.find((bar) => bar.item.itemId === palletFor && !bar.item.isCompleted && bar.item.mountedResourceCd === bar.resource) : undefined;
+  const palletPending = palletFor !== null && Boolean(completionPendingItemIds?.has(palletFor));
+  // A failed or refused mount leaves no mounted bar; forget it so a later mount from another kiosk does not open the pad.
+  useEffect(() => { if (palletFor && !palletBar && !palletPending) setPalletFor(null); }, [palletFor, palletBar, palletPending]);
   const { frozen } = usePlanningBoardOffline();
   const nonconformities = useContext(PlanningBoardNonconformitiesContext);
   const processPositions = new Map<string, number>();

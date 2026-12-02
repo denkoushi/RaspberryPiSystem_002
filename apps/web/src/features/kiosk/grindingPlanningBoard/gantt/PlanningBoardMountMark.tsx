@@ -17,5 +17,5 @@ export function PlanningBoardMountMark({ bar, start, dayWidth, forward = false, 
   // Same right edge and centre line as the plain square, enlarged to carry the number.
   return <span aria-hidden="true" data-testid={`planning-gantt-mount-${bar.item.itemId}`}
     className="pointer-events-none absolute z-[9] grid h-6 min-w-6 -translate-x-full place-items-center border-2 border-[#0f172a] bg-white px-0.5 text-[15px] font-extrabold leading-none tabular-nums text-[#0f172a]"
-    style={{ left: rect.left + rect.width, top: top - 4 }}>{palletNo}</span>;
+    style={{ left: rect.left + rect.width, top: Math.max(0, top - 4) }}>{palletNo}</span>;
 }

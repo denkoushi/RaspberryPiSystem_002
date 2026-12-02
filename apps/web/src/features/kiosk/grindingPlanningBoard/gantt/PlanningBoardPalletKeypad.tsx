@@ -3,9 +3,10 @@ import { useEffect, useRef, useState } from 'react';
 
 const IDLE_MS = 5000;
 const DIGITS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
-const KEY = 'h-[52px] rounded border border-slate-700 bg-slate-800 text-[22px] font-bold tabular-nums text-slate-100 disabled:opacity-30';
+const KEY = 'h-[52px] rounded border font-bold tabular-nums disabled:opacity-30';
+const DIGIT_KEY = `${KEY} border-slate-700 bg-slate-800 text-[22px] text-slate-100`;
 
-/** Numeric pad for the pallet number (1-99). It closes itself after 5 seconds without a digit or back press. */
+/** Numeric pad for the pallet number (1-99). It closes itself after 5 seconds without a digit or back press; the count waits while saving. */
 export function PlanningBoardPalletKeypad({ disabled = false, onSubmit, onClose }: {
   disabled?: boolean; onSubmit: (palletNo: number) => void; onClose: () => void;
 }) {
@@ -13,9 +14,10 @@ export function PlanningBoardPalletKeypad({ disabled = false, onSubmit, onClose 
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
+    if (disabled) return undefined;
     const timer = setTimeout(() => closeRef.current(), IDLE_MS);
     return () => clearTimeout(timer);
-  }, [entry]);
+  }, [entry, disabled]);
   const value = entry === '' ? 0 : Number(entry);
   const canAppend = (digit: number) => entry.length < 2 && value * 10 + digit >= 1;
   return <div role="dialog" aria-label="パレット番号"
@@ -24,9 +26,9 @@ export function PlanningBoardPalletKeypad({ disabled = false, onSubmit, onClose 
       <span data-testid="planning-pallet-entry">{entry}</span>
       <button type="button" aria-label="閉じる" className="h-10 w-10 text-[22px] text-slate-600" onClick={onClose}>✕</button>
     </div>
-    {DIGITS.map((digit) => <button key={digit} type="button" className={KEY} disabled={!canAppend(digit)} onClick={() => setEntry(entry + digit)}>{digit}</button>)}
-    <button type="button" aria-label="1文字消す" className={KEY} disabled={entry === ''} onClick={() => setEntry(entry.slice(0, -1))}>←</button>
-    <button type="button" className={KEY} disabled={!canAppend(0)} onClick={() => setEntry(`${entry}0`)}>0</button>
+    {DIGITS.map((digit) => <button key={digit} type="button" className={DIGIT_KEY} disabled={!canAppend(digit)} onClick={() => setEntry(entry + digit)}>{digit}</button>)}
+    <button type="button" aria-label="1文字消す" className={DIGIT_KEY} disabled={entry === ''} onClick={() => setEntry(entry.slice(0, -1))}>←</button>
+    <button type="button" className={DIGIT_KEY} disabled={!canAppend(0)} onClick={() => setEntry(`${entry}0`)}>0</button>
     <button type="button" className={clsx(KEY, 'border-white bg-white text-[17px] text-slate-950')} disabled={disabled || value < 1} onClick={() => onSubmit(value)}>決定</button>
   </div>;
 }

@@ -214,7 +214,7 @@ describe('テスト加工の画面', () => {
     const named = testBar({ partName: 'モータブラケット', name: 'モータブラケット' });
     const f = fixture();
     const layout = buildPlanningBoardGanttLayout({ ...f.options, testBars: [named], mode: 'forward' });
-    render(<PlanningBoardGanttDisplay {...ganttProps()} category="cutting" mount={{ toggle: vi.fn(), disabled: false }} layout={layout} testBarControls={controls({ bars: [named], selectedBar: named, selectedId: named.itemId })} />);
+    render(<PlanningBoardGanttDisplay {...ganttProps()} category="cutting" mount={{ toggle: vi.fn(), setPallet: vi.fn(), disabled: false }} layout={layout} testBarControls={controls({ bars: [named], selectedBar: named, selectedId: named.itemId })} />);
     const bar = screen.getAllByTestId(`planning-gantt-bar-${named.itemId}`)[0]!;
     expect(bar).toHaveStyle({ backgroundColor: '#c4b5fd' });
     expect(bar).toHaveAttribute('aria-label', expect.stringContaining('モータブラケット'));

@@ -57,6 +57,18 @@ describe('PlanningBoardPalletKeypad', () => {
     press('3');
     expect(screen.getByRole('button', { name: '決定' })).toBeDisabled();
   });
+
+  it('keeps waiting while saving and starts the 5-second count again once saved', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(<PlanningBoardPalletKeypad disabled onSubmit={vi.fn()} onClose={onClose} />);
+    press('3');
+    act(() => { vi.advanceTimersByTime(8000); });
+    expect(onClose).not.toHaveBeenCalled();
+    rerender(<PlanningBoardPalletKeypad onSubmit={vi.fn()} onClose={onClose} />);
+    expect(entry()).toHaveTextContent('3');
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });
 
 describe('PlanningBoardChainStrip mount pallet', () => {
