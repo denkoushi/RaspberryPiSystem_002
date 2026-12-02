@@ -138,7 +138,7 @@ export async function beforeProjections(tx: Prisma.TransactionClient, sites: str
         const next = await projection(tx, site, key, true, source, audit, {
           state: batch.states!.find((state) => state.siteKey === site)!, overrides: previous.overrides, ranks: batch.ranks!.get(site)!
         }, dueSource);
-        batch.before.set(site, { ...next, testBars: previous.testBars, testBarRanks: previous.testBarRanks, laneWrites: previous.laneWrites, stateVersionIncrements: previous.stateVersionIncrements });
+        batch.before.set(site, { ...next, testBars: previous.testBars, laneWrites: previous.laneWrites, stateVersionIncrements: previous.stateVersionIncrements });
       }
     }
     return batch.before;

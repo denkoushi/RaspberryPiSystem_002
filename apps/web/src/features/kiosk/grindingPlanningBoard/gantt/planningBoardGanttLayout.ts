@@ -5,6 +5,7 @@ import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import {
   sortMixedPlanningBoardLane,
   comparePlanningBoardItemPosition,
+  comparePlanningBoardPieceSlot,
   compareProcessOrder,
   sortPlanningBoardResources,
   resolveGrindingPlanningBoardDueDate,
@@ -43,7 +44,7 @@ export function planningBoardPartKey(item: GrindingPlanningBoardBar): string {
 export function comparePlanningBoardChainOrder(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
   // Process dependencies follow piece positions even when the bars have no parent ID.
   return compareProcessOrder(left.processOrder, right.processOrder) ||
-    (left.piecePosition ?? Infinity) - (right.piecePosition ?? Infinity) ||
+    comparePlanningBoardPieceSlot(left, right) ||
     comparePlanningBoardItemPosition(left, right);
 }
 

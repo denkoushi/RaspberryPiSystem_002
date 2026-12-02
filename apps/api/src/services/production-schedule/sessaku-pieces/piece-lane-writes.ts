@@ -15,13 +15,12 @@ export type LaneReplacementState = {
   laneWrites: ReturnType<typeof createLaneWrites>;
   seibanOrder?: readonly string[];
   testBars?: GrindingPlanningBoardTestBar[];
-  testBarRanks?: Map<string, number>;
 };
 
 export function copyBatchProjections<T extends LaneReplacementState>(states: Map<string, T>): Map<string, T> {
   return new Map([...states].map(([site, state]) => [site, {
     ...state, pieces: state.pieces.map((item) => ({ ...item })), testBars: state.testBars?.map((item) => ({ ...item })),
-    testBarRanks: state.testBarRanks && new Map(state.testBarRanks), overrides: new Map(state.overrides), laneWrites: {
+    overrides: new Map(state.overrides), laneWrites: {
       original: state.laneWrites.original, pending: new Set(state.laneWrites.pending),
       removed: new Set(state.laneWrites.removed), laneVisits: new Map(state.laneWrites.laneVisits)
     }
