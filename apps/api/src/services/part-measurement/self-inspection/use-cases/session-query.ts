@@ -30,6 +30,7 @@ import {
   serializeInspectorEntryMeta,
   serializeLotEntry,
   serializeLotEntryMeta,
+  serializeLotEntryValueCore,
   serializeRecordApproval,
   serializeSessionSummary
 } from '../serialization.js';
@@ -352,11 +353,7 @@ export async function getInspectorMeasurementSessionDetail(
       : null;
   const focusedOperatorValues =
     focusedOperatorEntry && isConfirmed(focusedOperatorEntry.persistenceStatus)
-      ? focusedOperatorEntry.values.map((value) => ({
-          templateItemId: value.templateItemId,
-          value: value.value != null ? String(value.value) : null,
-          judgementResult: value.judgementResult ?? null
-        }))
+      ? focusedOperatorEntry.values.map(serializeLotEntryValueCore)
       : [];
 
   const focusedEntryRow =

@@ -3577,6 +3577,16 @@ describe('part-measurement templates API', () => {
     expect(inspectorDetailWithoutEntryIndexRes.statusCode).toBe(200);
     expect(inspectorDetailWithoutEntryIndexRes.json().session.focusedOperatorValues).toEqual([]);
 
+    await prisma.selfInspectionLotEntry.update({ where: { id: secondEntryId }, data: { persistenceStatus: 'DRAFT' } });
+    const inspectorDetailDraftOperatorRes = await app.inject({
+      method: 'GET',
+      url: `/api/part-measurement/self-inspection/sessions/${sessionId}/inspector-measurements?entryIndex=1`,
+      headers: { 'x-client-key': kioskClient.apiKey }
+    });
+    await prisma.selfInspectionLotEntry.update({ where: { id: secondEntryId }, data: { persistenceStatus: 'CONFIRMED' } });
+    expect(inspectorDetailDraftOperatorRes.statusCode).toBe(200);
+    expect(inspectorDetailDraftOperatorRes.json().session.focusedOperatorValues).toEqual([]);
+
     const inspectorEntry1Res = await app.inject({
       method: 'POST',
       url: `/api/part-measurement/self-inspection/sessions/${sessionId}/inspector-entries`,
