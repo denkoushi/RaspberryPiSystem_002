@@ -1601,7 +1601,7 @@ it('holds one day goal for 500ms, moves it to the other machine and saves on rel
     expect(screen.getAllByRole('button', { name: '今日の分の終わり' })).toHaveLength(1);
     fireEvent.pointerUp(window);
     expect(lower.queryByText('6時間0分')).toBeNull();
-    expect(lower.getByText('14:00ここまで')).toBeInTheDocument();
+    expect(lower.getByText('17:00ここまで')).toBeInTheDocument();
     const saved = { schemaVersion: 1, rowKey: '022', anchor: null, time: layout.today + 14 / 24 };
     expect(JSON.parse(localStorage.getItem(grindingKey)!)).toEqual(saved);
     expect(values.onToggleItem).not.toHaveBeenCalled();

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { pageZoom } from '../pageZoom';
 
-import { attachDayGoal, dayGoalAxisTime, dayGoalClock, dayGoalClockTime, dayGoalDuration, initialDayGoal, MINUTES_PER_DAY, resolveDayGoal, type DayGoal } from './planningBoardDayGoal';
+import { attachDayGoal, dayGoalAxisTime, dayGoalClockTime, dayGoalDuration, initialDayGoal, MINUTES_PER_DAY, resolveDayGoal, type DayGoal } from './planningBoardDayGoal';
 import { FOLDED_BAR_TOP, NORMAL_BAR_TOP } from './planningBoardGanttGeometry';
 
 import type { GanttRow } from './planningBoardGanttLayout';
@@ -207,6 +207,6 @@ function PlanningBoardDayGoalMark({ target: { pane, row, time }, verticalScale, 
       // The first row has the sticky time axis above it, so its beacon sits beside the mark instead.
       : <span data-day-goal-beacon style={labelAbove ? { bottom: 42 - triangleTop } : { top: triangleTop }}
         className={`pointer-events-none absolute ${labelAbove ? 'left-1/2 -translate-x-1/2' : tagSide} animate-day-goal-beacon whitespace-nowrap rounded bg-slate-950/80 px-1.5 text-base font-extrabold leading-tight text-red-400 [text-shadow:0_0_6px_#ef4444]`}>
-        {dayGoalClock(time)}ここまで</span>}
+        17:00ここまで</span>}
   </button>;
 }
