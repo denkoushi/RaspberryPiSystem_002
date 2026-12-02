@@ -3564,6 +3564,18 @@ describe('part-measurement templates API', () => {
     expect(inspectorDetailAfterFirstRes.json().session.focusedEntry?.entryIndex).toBe(0);
     expect(inspectorDetailAfterFirstRes.json().session.operatorEntries).toHaveLength(2);
     expect(inspectorDetailAfterFirstRes.json().session.inspectorMeasurementState).toBe('in_progress');
+    const focusedOperatorValues = inspectorDetailAfterFirstRes.json().session.focusedOperatorValues;
+    expect(focusedOperatorValues).toHaveLength(1);
+    expect(focusedOperatorValues[0].templateItemId).toBe(templateItemId);
+    expect(focusedOperatorValues[0].value).not.toBeNull();
+
+    const inspectorDetailWithoutEntryIndexRes = await app.inject({
+      method: 'GET',
+      url: `/api/part-measurement/self-inspection/sessions/${sessionId}/inspector-measurements`,
+      headers: { 'x-client-key': kioskClient.apiKey }
+    });
+    expect(inspectorDetailWithoutEntryIndexRes.statusCode).toBe(200);
+    expect(inspectorDetailWithoutEntryIndexRes.json().session.focusedOperatorValues).toEqual([]);
 
     const inspectorEntry1Res = await app.inject({
       method: 'POST',

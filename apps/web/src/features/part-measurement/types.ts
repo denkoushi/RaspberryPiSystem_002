@@ -635,6 +635,12 @@ export type SelfInspectionSessionDetailDto = SelfInspectionSessionSummaryDto & {
   inspectorSlotStates?: SelfInspectionInspectorSlotStateDto[];
   /** `entryIndex` クエリ指定時のみ、当該入力件の測定値 */
   focusedEntry?: SelfInspectionLotEntryDto | null;
+  /** 検査員画面のみ。`entryIndex` 指定かつ作業者確定済みのときの作業者の測定値 */
+  focusedOperatorValues?: Array<{
+    templateItemId: string;
+    value: string | null;
+    judgementResult: 'PASS' | 'FAIL' | null;
+  }>;
 };
 
 export type SelfInspectionInspectorSlotStateDto = {

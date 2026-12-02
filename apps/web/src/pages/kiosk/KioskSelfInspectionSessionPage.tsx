@@ -258,6 +258,16 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
   latestSessionRef.current = session;
   const requiredEntryCount = session ? resolveSelfInspectionRequiredEntryCount(session) : 0;
   const inspectorSlotStates = isInspectorMode ? session?.inspectorSlotStates : undefined;
+  const focusedOperatorValues = isInspectorMode ? session?.focusedOperatorValues : undefined;
+  const operatorValuesByPointId = useMemo(
+    () =>
+      isInspectorMode
+        ? Object.fromEntries(
+            (focusedOperatorValues ?? []).map((v) => [v.templateItemId, v.judgementResult ?? v.value ?? ''])
+          )
+        : undefined,
+    [isInspectorMode, focusedOperatorValues]
+  );
   const selectedInspectorSlotState = isInspectorMode
     ? inspectorSlotStateForEntry(inspectorSlotStates, selectedEntryIndex)
     : null;
@@ -1478,6 +1488,7 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
               selectedPointId={selectedPoint?.id ?? null}
               disabled={isSessionInputLocked}
               showMeasurementStatus
+              operatorValues={operatorValuesByPointId}
               measurementStatusOverrides={measurementStatusOverrides}
               layout="twoColumn"
               onSelectPointerDownCapture={consumeNextBlurGuideAdvance}

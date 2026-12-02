@@ -340,6 +340,25 @@ export async function getInspectorMeasurementSessionDetail(
   }
   assertSelfInspectionSessionActive(session);
 
+  const focusedOperatorEntry =
+    entryIndex != null
+      ? await prisma.selfInspectionLotEntry.findUnique({
+          where: { sessionId_entryIndex: { sessionId, entryIndex } },
+          select: {
+            persistenceStatus: true,
+            values: { select: { templateItemId: true, value: true, judgementResult: true } }
+          }
+        })
+      : null;
+  const focusedOperatorValues =
+    focusedOperatorEntry && isConfirmed(focusedOperatorEntry.persistenceStatus)
+      ? focusedOperatorEntry.values.map((value) => ({
+          templateItemId: value.templateItemId,
+          value: value.value != null ? String(value.value) : null,
+          judgementResult: value.judgementResult ?? null
+        }))
+      : [];
+
   const focusedEntryRow =
     entryIndex != null
       ? await prisma.selfInspectionInspectorEntry.findUnique({
@@ -423,6 +442,7 @@ export async function getInspectorMeasurementSessionDetail(
     template: session.template,
     entries: session.inspectorEntries.map((entry) => serializeInspectorEntryMeta(entry)),
     operatorEntries: session.entries.map((entry) => serializeLotEntryMeta(entry)),
-    focusedEntry: focusedEntryRow ? serializeInspectorEntry(focusedEntryRow) : null
+    focusedEntry: focusedEntryRow ? serializeInspectorEntry(focusedEntryRow) : null,
+    focusedOperatorValues
   };
 }
