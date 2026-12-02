@@ -143,7 +143,7 @@ it('filters the 2-machine cutting chart only after switching and keeps the selec
   localStorage.removeItem('kiosk.planning-board.single-resource:entered-test');
 });
 
-it('renders one completion button when the first entered piece spans two working windows', () => {
+it('does not put a completion button on the first entered piece', () => {
   const fixture = productionFixture(1, 1);
   const item = { ...fixture.items[0]!, kind: 'piece' as const, originalResourceCd: '021',
     effectiveResourceCd: '021', requiredMinutes: 480, specialDue: null, entered: true };
@@ -153,7 +153,7 @@ it('renders one completion button when the first entered piece spans two working
     minutes={{ resourceMinutesItems: [item] }} onCompleteToggle={vi.fn()}
     enteredOrder={{ only: true, change: vi.fn(), commit: vi.fn() }} />);
   expect(screen.getAllByTestId('planning-gantt-bar-item-0000').length).toBeGreaterThan(1);
-  expect(screen.getAllByRole('button', { name: '完了にする' })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: '完了にする' })).not.toBeInTheDocument();
 });
 
 it('keeps every Gantt scroll pane opaque so Chromium can scroll it on the compositor', () => {

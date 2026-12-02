@@ -3,7 +3,6 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } f
 
 import { PlacementLocationBadge } from '../../../../components/kiosk/PlacementLocationBadge';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
-import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
 import { formatPlanningBoardItemMinutes } from '../planningBoardLoad';
 
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
@@ -26,7 +25,6 @@ import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
 
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
-import type { EnteredGanttHead } from './planningBoardGanttViewTypes';
 import type { SingleRowTicks } from './planningBoardSingleResourceTicks';
 import type { ForwardDragLane, SingleResourceWindow } from './planningBoardSingleResourceWindows';
 import type { GanttWindow } from './usePlanningBoardGanttWindow';
@@ -41,7 +39,6 @@ type Drag = { bar: GanttBar; x: number; y: number; tapCancelled: boolean; longPr
 /** 1台・2台の折り返した行だけが持つ表示。 */
 type FoldedRowDisplay = { window: SingleResourceWindow; ticks: SingleRowTicks; sendOutButton?: ReactNode };
 type Props = {
-  enteredHead?: EnteredGanttHead;
   nearViewport?: boolean;
   fillRowHeight?: number;
   foldedRowDisplay?: FoldedRowDisplay;
@@ -90,7 +87,7 @@ export const GANTT_FILL_MAX_TEXT_SCALE = 1.4;
 
 const EDGE_SCROLL_DELAY_MS = 500;
 
-export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ enteredHead, nearViewport = true, fillRowHeight, foldedRowDisplay, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, onShowQueue, onLeaveQueue, onCloseQueue,
+export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, fillRowHeight, foldedRowDisplay, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
   lanes, draggedItemId, insertionLeft, replacementItemId, onDragPreview, focusedPartKey, chainPositions, onFocusChain }: Props) {
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
@@ -377,10 +374,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 ? <span className={clsx("block break-all px-1", bar.opSegments && "relative")}>{(!split || opIndex === 0 && index === 0 && !bar.opSplitContinuation) && <b className="line-clamp-2">{normal?.fhinmei || normal?.fhincd}</b>}
                   {!split && <small style={{ fontSize: 11 * textScale }} className="line-clamp-3 text-[11px] font-normal">{index > 0 ? '続き' : scale <= 2 ? forwardItemDetails(bar.item) : formatPlanningBoardItemMinutes(bar.item)}</small>}
                 </span> : null}
-            </button>{enteredHead?.itemId === bar.item.itemId && index === 0 && opIndex === 0 && !bar.opSplitContinuation &&
-              <PlanningBoardCompletionButton item={bar.item} onToggle={enteredHead.complete} disabled={disabled || enteredHead.pending}
-                className="absolute z-10 bg-emerald-950" style={{ top: (foldedWindow ? FOLDED_BAR_TOP : NORMAL_BAR_TOP) * verticalScale + 4,
-                  left: Math.min((segment.start - start) * dayWidth + Math.max(2, segmentWidth - 32), width - 30) }} />}{split && <span aria-hidden="true" data-gantt-unit-underline data-seiban-unfocused={focusedSeiban === null ? 'underline' : undefined} className={clsx('pointer-events-none absolute h-[3px] rounded', focusedSeiban !== null && focusedSeiban !== normal?.fseiban ? 'opacity-20' : focusedPartKey !== null && !inChain ? 'opacity-30' : undefined)}
+            </button>{split && <span aria-hidden="true" data-gantt-unit-underline data-seiban-unfocused={focusedSeiban === null ? 'underline' : undefined} className={clsx('pointer-events-none absolute h-[3px] rounded', focusedSeiban !== null && focusedSeiban !== normal?.fseiban ? 'opacity-20' : focusedPartKey !== null && !inChain ? 'opacity-30' : undefined)}
               style={{ top: (foldedWindow ? 95 : NORMAL_BAR_TOP + 73) * verticalScale, left: (segment.start - start) * dayWidth, width: segmentWidth, background: operationSplitColor(color, 0) }} />}</div>;
           })}
           {segments[0] && normal && nonconformityMarks.has(planningBoardNonconformityMarkKey(row.key, normal.itemId))
