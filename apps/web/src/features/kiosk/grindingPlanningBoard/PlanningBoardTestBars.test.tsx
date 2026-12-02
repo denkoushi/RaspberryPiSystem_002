@@ -188,6 +188,20 @@ describe('テスト加工の画面', () => {
     expect(screen.getAllByText('モータブラケット').length).toBeGreaterThan(1);
     expect(screen.queryByRole('button', { name: '取り付け' })).not.toBeInTheDocument();
   });
+  it('shows a full-width machine name in half-width on the bar, strip and candidates', () => {
+    const named = testBar({ partName: 'ＤＡＤ３２４０', name: 'ＤＡＤ３２４０' });
+    const f = fixture();
+    const layout = buildPlanningBoardGanttLayout({ ...f.options, testBars: [named], mode: 'forward' });
+    render(<TestGantt {...ganttProps()} layout={layout} testBarControls={controls({ bars: [named], selectedBar: named, selectedId: named.itemId })} />);
+    const bar = screen.getAllByTestId(`planning-gantt-bar-${named.itemId}`)[0]!;
+    expect(bar).toHaveAttribute('aria-label', expect.stringContaining('DAD3240'));
+    expect(within(bar).getByText('DAD3240')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'テスト加工' })).getByText('DAD3240')).toBeInTheDocument();
+    expect(screen.queryByText('ＤＡＤ３２４０')).not.toBeInTheDocument();
+    cleanup();
+    render(<PlanningBoardTestBarDialog sequence={5} resource="300" onInsert={vi.fn(async () => true)} onClose={vi.fn()} />);
+    expect(within(screen.getByRole('group', { name: '部品候補' })).getByRole('button', { name: 'ﾌﾟﾚｰﾄA-1' })).toBeInTheDocument();
+  });
   it('uses the marker machine in the two-machine view, including an empty lane', async () => {
     const create = vi.fn(async () => true);
     render(<TestGantt {...ganttProps('forward', '300+301')} testBarControls={controls({ create })} />);

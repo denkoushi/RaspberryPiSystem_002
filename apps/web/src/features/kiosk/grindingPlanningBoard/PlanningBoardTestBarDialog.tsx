@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { usePlanningBoardTestBarPartCandidates } from '../../../api/hooks/production-schedule/grinding-planning-board-test-bar-parts';
 import { Dialog } from '../../../components/ui/Dialog';
+import { normalizeFullMachineName } from '../productionSchedule/machineName';
 
 import { PlanningBoardPartSearchKeyboard, usePlanningBoardPartSearch } from './PlanningBoardPartSearchKeyboard';
 
@@ -18,10 +19,10 @@ function TestBarPartCandidates({ parts, value, onSelect, disabled, loading, defa
   return <div className="mt-3 min-w-0 overflow-hidden rounded-[10px] border border-slate-600" aria-busy={loading}>
     <div className="bg-slate-800 px-3 py-2 text-right text-sm tabular-nums text-slate-400">{parts.length}件</div>
     <div role="group" aria-label="部品候補" className="max-h-[352px] overflow-y-auto">
-      {(defaultName ? [{ partName: '', machineStock: false }, ...parts] : parts).map((part) => <button key={part.partName} type="button" aria-pressed={value === part.partName}
-        disabled={disabled || loading} onClick={() => onSelect(part.partName)}
-        className={`flex min-h-12 w-full items-center justify-between gap-2 border-t border-slate-600 px-3 py-1.5 text-left disabled:opacity-40 ${value === part.partName ? 'bg-violet-400/20 font-bold text-violet-100' : ''}`}>
-        <span className="min-w-0 break-words">{part.partName || defaultName}</span>{part.machineStock && <span aria-hidden="true" className="text-xs font-bold text-amber-400">★</span>}
+      {(defaultName ? [{ partName: '', machineStock: false }, ...parts] : parts).map((part) => ({ ...part, label: normalizeFullMachineName(part.partName) })).map((part) => <button key={part.partName} type="button" aria-pressed={value === part.label}
+        disabled={disabled || loading} onClick={() => onSelect(part.label)}
+        className={`flex min-h-12 w-full items-center justify-between gap-2 border-t border-slate-600 px-3 py-1.5 text-left disabled:opacity-40 ${value === part.label ? 'bg-violet-400/20 font-bold text-violet-100' : ''}`}>
+        <span className="min-w-0 break-words">{part.label || defaultName}</span>{part.machineStock && <span aria-hidden="true" className="text-xs font-bold text-amber-400">★</span>}
       </button>)}
     </div>
   </div>;
@@ -44,7 +45,7 @@ export function PlanningBoardTestBarDialog({ sequence, resource: initialResource
   const value = Number(minutes);
   const valid = isValidTestBarMinutes(value) && isValidTestBarPartName(partName, true);
   const step = (delta: number) => setMinutes(String(stepTestBarMinutes(isValidTestBarMinutes(value) ? value : 30, delta)));
-  return <Dialog isOpen ariaLabel="テスト加工" title={partName || `テスト${sequence}`} onClose={onClose} initialFocusRef={input}
+  return <Dialog isOpen ariaLabel="テスト加工" title={normalizeFullMachineName(partName) || `テスト${sequence}`} onClose={onClose} initialFocusRef={input}
     size="full" overlayZIndex={90} overlayClassName="!items-center" className={dialogClass}>
     <form onSubmit={(event) => { event.preventDefault(); if (!valid || pending) return;
       setPending(true); setFailed(false); void onInsert(resource, value, partName || null).then((saved) => { if (saved) onClose(); else { setPending(false); setFailed(true); } });
@@ -83,12 +84,12 @@ export function PlanningBoardTestBarRenameDialog({ name, resource, onRename, onC
 }) {
   const input = useRef<HTMLInputElement>(null);
   const { data, isLoading } = usePlanningBoardTestBarPartCandidates(resource);
-  const { hits, query, setQuery } = usePlanningBoardPartSearch(data?.parts, name);
+  const { hits, query, setQuery } = usePlanningBoardPartSearch(data?.parts, normalizeFullMachineName(name));
   const partName = query.trim();
   const valid = isValidTestBarPartName(partName);
   useEffect(() => { input.current?.select(); }, []);
 
-  return <Dialog isOpen ariaLabel="名前を書き換える" title={name} onClose={onClose} initialFocusRef={input}
+  return <Dialog isOpen ariaLabel="名前を書き換える" title={normalizeFullMachineName(name)} onClose={onClose} initialFocusRef={input}
     size="full" overlayZIndex={90} overlayClassName="!items-center" className={dialogClass}>
     <form onSubmit={(event) => { event.preventDefault(); if (valid && onRename(partName)) onClose(); }}>
       <div className="flex gap-2">
