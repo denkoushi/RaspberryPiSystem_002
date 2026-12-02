@@ -83,14 +83,19 @@ export function usePlanningBoardDragPreview() {
   return [preview, setPreview, pointer, subscribe, store] as const;
 }
 
+/** The ghost sits 12px right of and below the pointer, in page (unzoomed) pixels. */
+function ghostOffset(v: number) {
+  return v / pageZoom() + 12;
+}
+
 /** Fixed-position boxes shrink to fit the room right of `left`; with a transform the same limit is set explicitly. */
 export function ghostMaxWidth(x: number) {
-  return `calc(100% - ${x / pageZoom() + 12}px)`;
+  return `calc(100% - ${ghostOffset(x)}px)`;
 }
 
 /** The ghost follows the pointer by transform so moving it never invalidates layout. */
 export function ghostTransform(x: number, y: number) {
-  return `translate3d(${x / pageZoom() + 12}px, ${y / pageZoom() + 12}px, 0) scale(1.05)`;
+  return `translate3d(${ghostOffset(x)}px, ${ghostOffset(y)}px, 0) scale(1.05)`;
 }
 
 /** Drag state shared by the two panes of the two-machine view so a bar can move between them. */
