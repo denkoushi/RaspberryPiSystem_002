@@ -88,6 +88,27 @@ describe('chain completed items', () => {
     await act(async () => { answer({ data: { items: [], nextCursor: null } }); });
   });
 
+  it('keeps waiting for a retry when the shelf answer arrives after a failed request', async () => {
+    const completed = { ...productionFixture(1, 1).items[0]!, fseiban: '26-1001', isCompleted: true };
+    const get = vi.spyOn(api, 'get').mockRejectedValue(new Error('offline'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const params = { ...boardParams, completionFilter: 'incomplete' } as const;
+    const hook = renderHook(({ tick }: { tick: number }) => (void tick, usePlanningBoardChainItems(params, '26-1001', [])), {
+      initialProps: { tick: 0 }, wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    });
+    const chainKey = [...planningBoardChainCompletedKey, planningBoardCompletedQueryParams(params, ['26-1001'])];
+    await waitFor(() => expect(client.getQueryState(chainKey)?.status).toBe('error'));
+    act(() => {
+      client.setQueryData([...planningBoardShelfCompletedKey, JSON.stringify(planningBoardCompletedQueryParams(params, [])), ['26-1001']],
+        { items: [completed], nextCursor: null });
+    });
+    hook.rerender({ tick: 1 });
+    expect(hook.result.current).toEqual([]);
+    expect(client.getQueryState(chainKey)?.status).toBe('error');
+    expect(get).toHaveBeenCalledTimes(1);
+    hook.unmount(); client.clear();
+  });
+
   it('does not fetch with all status even when the chain opens', () => {
     const { get } = setup('all');
     fireEvent.click(screen.getByTestId('planning-gantt-bar-pending'));

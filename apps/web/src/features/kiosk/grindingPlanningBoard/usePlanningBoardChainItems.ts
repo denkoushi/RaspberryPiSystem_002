@@ -37,12 +37,14 @@ export function usePlanningBoardChainItems(params: KioskGrindingPlanningBoardQue
   const client = useQueryClient();
   const enabled = fseiban !== null && params.completionFilter === 'incomplete';
   const queryParams = planningBoardCompletedQueryParams(params, fseiban === null ? [] : [fseiban]);
+  const chainKey = [...planningBoardChainCompletedKey, queryParams];
   const query = useQuery({
-    queryKey: [...planningBoardChainCompletedKey, queryParams],
+    queryKey: chainKey,
     queryFn: () => getKioskGrindingPlanningBoardSnapshot(queryParams),
     enabled,
     // Show what the shelf already loaded at once; the request still runs, so the strip stays as fresh as before.
-    initialData: () => shelfCompletedFor(client, params, fseiban)?.data,
+    // After a failed request, keep waiting for a retry instead of settling on the shelf's copy.
+    initialData: () => client.getQueryState(chainKey)?.status === 'error' ? undefined : shelfCompletedFor(client, params, fseiban)?.data,
     initialDataUpdatedAt: () => shelfCompletedFor(client, params, fseiban)?.updatedAt
   });
   // The refetch keeps an unchanged list as the same array, so the strip is not drawn twice.
