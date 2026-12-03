@@ -47,6 +47,7 @@ import { usePlanningBoardPageItems } from '../../features/kiosk/grindingPlanning
 import { usePlanningBoardQueryData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
 import { usePlanningBoardScheduleSource } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardScheduleSource';
 import { PlanningBoardShelfCompletionContext, usePlanningBoardShelfCompletion } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardShelfCompletion';
+import { usePlanningBoardSplitRefresh } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardSplitRefresh';
 import { usePlanningBoardWriteQueue } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardWriteQueue';
 import { isVisibleByArrival } from '../../features/kiosk/isVisibleByArrival';
 import { DScheduleMinutesProvider } from '../../features/kiosk/productionSchedule/DScheduleMinutesContext';
@@ -131,9 +132,9 @@ export function PlanningBoardPage() {
   const dueSource: 'excel' | 'scaw' = scawEnabled ? 'scaw' : 'excel';
   const queryClient = useQueryClient();
   const pieceMutations = useKioskSessakuPieceMutations(dueSource); const [pieceMutationResult, setPieceMutationResult] = useState<SessakuPiecesMutationResponse | null>(null);
-  const [piecePhase, setPiecePhase] = useState<'idle' | 'saving' | 'refreshing'>('idle'); const piecePending = piecePhase !== 'idle'; const piecePendingRef = useRef(false); const piecePendingParentRef = useRef<string | null>(null);
+  const [piecePhase, setPiecePhase] = useState<'idle' | 'saving' | 'refreshing'>('idle'); const piecePending = piecePhase !== 'idle'; const piecePendingRef = useRef(false); const piecePendingParentRef = useRef<string | null>(null); const boardRefreshPaused = editorOpen || Boolean(orderPreview) || piecePending;
   const { boardQuery, loadQuery, candidateQuery, resourcesQuery, dueDetailQuery } = usePlanningBoardPageQueries({ scheduleSource, category, view, completionFilter: status, dueSource, includePieces: true },
-    { refetchIntervalMs: editorOpen || orderPreview || piecePending ? false : undefined, drawerOpen, showCompletedCandidates, dueDetailFseiban });
+    { refetchIntervalMs: boardRefreshPaused ? false : undefined, drawerOpen, showCompletedCandidates, dueDetailFseiban });
   const { mutateAsync: updatePinsAsync } = useUpdateKioskGrindingPlanningBoardPins({ invalidateOnSuccess: false, dueSource });
   const { mutateAsync: updateOverridesAsync } = useUpdateKioskGrindingPlanningBoardOverrides({ invalidateOnSuccess: false, dueSource });
   const updateDueScope = useUpdateKioskGrindingPlanningBoardDueScope({ invalidateOnSuccess: false });
@@ -190,7 +191,7 @@ export function PlanningBoardPage() {
   const scopeReady = boardQuery.scopeReady; const bulkReady = scopeReady && boardQuery.isComplete;
   const interactionLocked = !scopeReady || Boolean(orderPreview);
   const sourceRevision = data?.sourceRevision ?? '';
-  const rankScopeKey = `${data?.siteKey ?? ''}\0${category}\0${scheduleSource}\0${status}`;
+  const rankScopeKey = `${data?.siteKey ?? ''}\0${category}\0${scheduleSource}\0${status}`; const scheduleSplitRefresh = usePlanningBoardSplitRefresh(`${rankScopeKey}:${dueSource}:${view}:${allocation}`, boardRefreshPaused || offline.frozen, boardQuery.refetch);
   const rankMutationReady = Boolean(
     data && data.category === category && data.view === view &&
     boardQuery.hasStableData &&
@@ -601,19 +602,18 @@ export function PlanningBoardPage() {
     });
   }, [allocation, data, enqueueWrite, rankMutationReady, updateRankAsync, writeBlocked, hasPendingSeiban, gate]);
 
-  const persistChecks = (uncheckedFseibans: string[]) => {
+  const persistChecks = (nextUncheckedFseibans: string[]) => {
     if (!gate.attempt()) return; if (!data || interactionLocked || writeBlocked) return;
     enqueueWrite({ affectsLoad: false, label: '製番チェック', itemIds: [], seibans: [], order: true,
-      apply: (display) => ({ ...display, uncheckedFseibans }),
-      save: (context) => updateChecks.mutateAsync({ sourceRevision: context.sourceRevision, uncheckedFseibans }),
-      onFailed: (error) => setOrderConflict(isAxiosError(error) && error.response?.status === 409)
+      apply: (display) => ({ ...display, uncheckedFseibans: nextUncheckedFseibans }), save: (context) => updateChecks.mutateAsync({ sourceRevision: context.sourceRevision, uncheckedFseibans: nextUncheckedFseibans }),
+      onSaved: uncheckedFseibans.some((value) => !nextUncheckedFseibans.includes(value)) ? scheduleSplitRefresh : undefined, onFailed: (error) => setOrderConflict(isAxiosError(error) && error.response?.status === 409)
     });
   };
 
   const { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban } = createPlanningBoardSeibanActions({
     gate, data, scopeReady, writeBlocked, allocation, setOrderRegistrationError, enqueueWrite: (write) => enqueueWrite({ ...write, affectsLoad: false }),
     registeredFseibans, updateOrder, setOrderConflict, notify, boardQuery, setRankConflict,
-    acceptRefreshedState, setOpenFseibans
+    acceptRefreshedState, setOpenFseibans, scheduleSplitRefresh
   });
 
   const {

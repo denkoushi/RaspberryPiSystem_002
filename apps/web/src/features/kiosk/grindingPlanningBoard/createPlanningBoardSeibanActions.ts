@@ -24,12 +24,13 @@ type Options = {
   setRankConflict: Dispatch<SetStateAction<boolean>>;
   acceptRefreshedState: () => void;
   setOpenFseibans: Dispatch<SetStateAction<ReadonlySet<string>>>;
+  scheduleSplitRefresh: () => void;
 };
 
 export function createPlanningBoardSeibanActions({
   data, scopeReady, writeBlocked, allocation, setOrderRegistrationError, enqueueWrite,
   registeredFseibans, updateOrder, setOrderConflict, notify, boardQuery, setRankConflict,
-  acceptRefreshedState, setOpenFseibans, gate
+  acceptRefreshedState, setOpenFseibans, gate, scheduleSplitRefresh
 }: Options) {
   const persistOrder = (nextOrder: string[], onAccepted?: () => void, onRejected?: () => void): Promise<boolean> => {
     if (gate && !gate.attempt()) return Promise.resolve(false);
@@ -67,11 +68,13 @@ export function createPlanningBoardSeibanActions({
   const addSeibans = async (fseibans: readonly string[]): Promise<boolean> => {
     const additions = [...new Set(fseibans.map((value) => value.trim()).filter(Boolean))].filter((value) => !registeredFseibans.includes(value));
     if (!additions.length) return true;
-    return persistOrder([...additions, ...registeredFseibans], () => {
+    const saved = await persistOrder([...additions, ...registeredFseibans], () => {
       setOpenFseibans((current) => new Set([...additions, ...current]));
     }, () => {
       setOpenFseibans((current) => new Set([...current].filter((value) => !additions.includes(value))));
     });
+    if (saved) scheduleSplitRefresh();
+    return saved;
   };
   const addSeiban = async (fseiban: string): Promise<boolean> => {
     if (!fseiban.trim()) return false;

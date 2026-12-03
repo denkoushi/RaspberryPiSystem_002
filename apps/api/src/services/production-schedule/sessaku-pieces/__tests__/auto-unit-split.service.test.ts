@@ -25,9 +25,11 @@ vi.mock('../sessaku-pieces.service.js', () => ({ splitSessakuPieces: mocks.split
   runAutoUnitSplitLot: async (work: () => Promise<unknown>) => work() }));
 vi.mock('../piece-audit.js', async () => ({ runSessakuPieceOperation: mocks.audit,
   pieceTimingStage: new (await import('node:async_hooks')).AsyncLocalStorage() }));
+vi.mock('../piece-grinding-restore.js', () => ({ restoreGrindingLaterPieceSets: vi.fn() }));
 import { autoSplitSessakuUnits as runProductionAutoSplit, autoUnitSplitCandidates, AUTO_UNIT_SPLIT_MAX_LOTS, AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS,
   AUTO_UNIT_SPLIT_BUDGET_MS as PRODUCTION_BUDGET_MS, AUTO_UNIT_SPLIT_FIRST_LOT_GRACE_MS, AUTO_UNIT_SPLIT_RUNNER_MARGIN_MS,
   AUTO_UNIT_SPLIT_RUNNER_TIMEOUT_MS as PRODUCTION_RUNNER_TIMEOUT_MS } from '../auto-unit-split.service.js';
+import { createSessakuAutoUnitSplitScheduler, splitSessakuUnitsForSeibans } from '../auto-unit-split.scheduler.js';
 import { Prisma } from '@prisma/client';
 import { sessakuPieceConflict, sessakuPieceParentItemId } from '../piece-key.js';
 import { ApiError } from '../../../../lib/errors.js';
@@ -85,6 +87,53 @@ describe('automatic unit split', () => {
     expect(PRODUCTION_BUDGET_MS).toBe(20000);
     expect(PRODUCTION_RUNNER_TIMEOUT_MS).toBeGreaterThan(PRODUCTION_BUDGET_MS + AUTO_UNIT_SPLIT_RUNNER_MARGIN_MS);
     expect(await runProductionAutoSplit({ siteKey: 'pi5-budget' })).toMatchObject({ splitCount: 1 });
+  });
+  it.each([
+    ['AUTO_UNIT_SPLIT_BUDGET', 'AUTO_UNIT_SPLIT_BUDGET'],
+    ['AUTO_UNIT_SPLIT_YIELD', 'human_write']
+  ])('retries the same targeted lot in the priority round after %s', async (code, reason) => {
+    mocks.items = [item()];
+    mocks.query.mockImplementation(async sql => sqlExcludedParents(sql).has('row:one')
+      ? [] : [{ id: 'source', fseiban: 'S', parentId: 'row:one' }]);
+    mocks.split.mockRejectedValueOnce(new ApiError(409, 'yield', undefined, code)).mockResolvedValue({ pieceSetVersion: 1 });
+    const params = { siteKey: `save-retry-${code}`, fseibans: ['S'] };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const scheduler = createSessakuAutoUnitSplitScheduler();
+    scheduler.start();
+    try {
+      expect(await splitSessakuUnitsForSeibans(params)).toEqual({ splitCount: 0, hasMore: true });
+      expect(mocks.warn.mock.calls.some(([entry]) => entry.event === 'sessaku_piece.auto_unit_split_deferred')).toBe(false);
+      expect(mocks.callLog).toHaveBeenLastCalledWith(expect.objectContaining({ yieldReason: reason }), expect.any(String));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mocks.callLog).toHaveBeenLastCalledWith(expect.objectContaining({ processedLotCount: 1 }), expect.any(String));
+      expect(mocks.split.mock.calls.map(([lot]) => lot.parentItemId)).toEqual(['row:one', 'row:one']);
+    } finally {
+      await scheduler.stop();
+      vi.useRealTimers();
+    }
+  });
+  it('commits one lot per save transaction within the shared eight-second budget', async () => {
+    mocks.items = [item(), item({ itemId: 'row:two', sourceRowId: 'two', fhincd: 'TWO' }),
+      item({ itemId: 'row:three', sourceRowId: 'three', fhincd: 'THREE' })];
+    mocks.query.mockImplementation(async () => mocks.items.map(row => ({ id: row.sourceRowId, fseiban: 'S', parentId: row.itemId })));
+    const transaction = mocks.transaction.getMockImplementation()!;
+    const lotsPerTransaction: string[][] = [];
+    mocks.transaction.mockImplementation(async (work, options) => {
+      const firstCall = mocks.split.mock.calls.length;
+      const result = await transaction(work, options);
+      const splitCalls = mocks.split.mock.calls.slice(firstCall);
+      lotsPerTransaction.push(splitCalls.map(([lot]) => lot.parentItemId));
+      mocks.items = mocks.items.filter(row => !splitCalls.some(([lot]) => lot.parentItemId === row.itemId));
+      vi.mocked(performance.now).mockReturnValue(performance.now() + 3900);
+      return result;
+    });
+    mocks.split.mockResolvedValue({ pieceSetVersion: 1 });
+    expect(await splitSessakuUnitsForSeibans({ siteKey: 'save-transactions', fseibans: ['S'] })).toEqual({ splitCount: 2, hasMore: true });
+    expect(lotsPerTransaction).toEqual([['row:one'], ['row:two']]);
+    expect(mocks.transaction.mock.calls.map(([, options]) => options)).toEqual([
+      { timeout: 7200, maxWait: 800 }, { timeout: 3690, maxWait: 410 }
+    ]);
+    expect(performance.now()).toBe(7800);
   });
   it.each(['AUTO_UNIT_SPLIT_YIELD', 'AUTO_UNIT_SPLIT_BUDGET', 'SPLIT_FAILED', 'P2028'])(
     'defers a %s head, progresses the tail and retries after expiry', async (code) => {

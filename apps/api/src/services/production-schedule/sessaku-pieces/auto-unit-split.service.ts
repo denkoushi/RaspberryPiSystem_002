@@ -116,7 +116,7 @@ export async function autoSplitSessakuUnits(params: AutoUnitSplitParams,
       for (const [key, value] of previousRejected) rejectedInputs.set(key, value);
     }
     const deferredParentId = metrics.currentParentItemId ?? metrics.completedParentItemIds?.at(-1);
-    if (deferredParentId) {
+    if (params.fseibans === undefined && deferredParentId) {
       deferLot(params.siteKey, deferredParentId, isAutoUnitSplitYield(error) ? 'human_write' : metrics.errorCode);
     }
     metrics.yieldReason = isAutoUnitSplitYield(error) ? 'human_write' : sessakuPieceSqlState(error)
@@ -400,7 +400,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
             let reloadable = code === 'P2034' || code?.startsWith('STALE_')
               || ['SOURCE_ITEM_MISSING', 'PIECE_REFERENCED', 'AUTO_UNIT_SPLIT_BUDGET'].includes(code ?? '');
             if (code === 'AUTO_UNIT_SPLIT_BUDGET') {
-              deferLot(params.siteKey, parentItemId, code);
+              if (!targets) deferLot(params.siteKey, parentItemId, code);
               staleInputs.delete(rejectionKey);
             } else if (code?.startsWith('STALE_')) {
               if (inputVersion) {
@@ -412,7 +412,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
               } else staleInputs.delete(rejectionKey);
             } else staleInputs.delete(rejectionKey);
             // A slow transient conflict must not reclaim the head on every round either.
-            if (reloadable && code !== 'AUTO_UNIT_SPLIT_BUDGET' && performance.now() >= deadline) {
+            if (!targets && reloadable && code !== 'AUTO_UNIT_SPLIT_BUDGET' && performance.now() >= deadline) {
               deferLot(params.siteKey, parentItemId, code ?? 'error');
             }
             if (!reloadable) rememberRejection(parentItemId);

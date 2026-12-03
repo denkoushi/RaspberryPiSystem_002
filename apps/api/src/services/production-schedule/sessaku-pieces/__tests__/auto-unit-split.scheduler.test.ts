@@ -146,16 +146,38 @@ describe('sessaku background splitting', () => {
     mocks.split.mockImplementationOnce(async ({ onYield }) => {
       onYield('runner_busy');
       return { splitCount: 0, hasMore: true };
-    }).mockResolvedValueOnce({ splitCount: 2, hasMore: true });
+    }).mockResolvedValueOnce({ splitCount: 1, hasMore: true }).mockImplementationOnce(async ({ onYield }) => {
+      onYield('human_write');
+      return { splitCount: 0, hasMore: true };
+    });
     scheduler.start();
     const result = splitSessakuUnitsForSeibans({ siteKey: 'site-a', fseibans: ['T'] });
     await vi.advanceTimersByTimeAsync(199);
     expect(mocks.split).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
-    await expect(result).resolves.toEqual({ splitCount: 2, hasMore: true });
-    expect(mocks.split.mock.calls[1][1]).toMatchObject({ maxLots: 20, totalBudgetMs: 7800 });
+    await expect(result).resolves.toEqual({ splitCount: 1, hasMore: true });
+    expect(mocks.split.mock.calls[1][1]).toMatchObject({ maxLots: 1, totalBudgetMs: 7800 });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(mocks.split.mock.calls[2][0]).toMatchObject({ fseibans: ['T'] });
+    expect(mocks.split.mock.calls[3][0]).toMatchObject({ fseibans: ['T'] });
+  });
+  it('keeps priority and retries a busy priority runner with zero-progress backoff', async () => {
+    const busy = async ({ onYield }: { onYield: (reason: string) => void }) => {
+      onYield('runner_busy');
+      return { splitCount: 0, skippedCount: 0, hasMore: true };
+    };
+    mocks.split.mockImplementationOnce(busy).mockImplementationOnce(busy);
+    scheduler.start();
+    prioritizeSessakuAutoUnitSplit('site-a', ['T']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.split).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(mocks.split).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.split).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(mocks.split).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.split.mock.calls.map(([params]) => params.fseibans)).toEqual([['T'], ['T'], ['T']]);
   });
   it('stops retrying a busy save runner within the total budget', async () => {
     mocks.split.mockImplementation(async ({ onYield }) => {

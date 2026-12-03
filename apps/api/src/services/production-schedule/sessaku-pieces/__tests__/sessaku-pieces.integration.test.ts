@@ -703,17 +703,17 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
   it('splits only selected seibans, leaves held and source-linked pieces intact, and is idempotent', async () => {
     await productionLot('TARGET', 5);
     const untargeted = `${seiban}-other`;
-    const createLot = async (fseiban: string, fhincd: string) => {
-      const data = { ...rowData, FSEIBAN: fseiban, FHINCD: fhincd };
+    const createLot = async (fseiban: string, fhincd: string, productNo: string) => {
+      const data = { ...rowData, FSEIBAN: fseiban, FHINCD: fhincd, ProductNo: productNo };
       const row = await prisma.csvDashboardRow.create({ data: { csvDashboardId: dashboardId, rowData: data,
         occurredAt: new Date(), dataHash: `${site}-${fhincd}` } });
       await prisma.productionScheduleOrderSupplement.create({ data: { csvDashboardId: dashboardId, csvDashboardRowId: row.id,
-        sourceCsvDashboardId: site, productNo: '123', resourceCd: '021', processOrder: '200', plannedQuantity: 5 } });
+        sourceCsvDashboardId: site, productNo, resourceCd: '021', processOrder: '200', plannedQuantity: 5 } });
       return sessakuPieceKeyFromRow(data);
     };
-    const otherKey = await createLot(untargeted, 'UNTARGETED');
-    const heldKey = await createLot(seiban, 'HELD');
-    const linkedKey = await createLot(seiban, 'LINKED');
+    const otherKey = await createLot(untargeted, 'UNTARGETED', '9001');
+    const heldKey = await createLot(seiban, 'HELD', '9002');
+    const linkedKey = await createLot(seiban, 'LINKED', '9003');
     await prisma.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey: site }, data: { seibanOrder: [untargeted, seiban] } });
     const held = await prisma.productionScheduleSessakuPieceSet.create({ data: { ...heldKey, csvDashboardId: dashboardId,
       plannedQuantity: 5, autoUnitSplitHeldAt: new Date(), pieces: { create: { position: 1, quantity: 5 } } }, include: { pieces: true } });

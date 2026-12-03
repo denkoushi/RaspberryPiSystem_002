@@ -19,7 +19,6 @@ const MAX_PACING_DELAY_MS = 300000;
 // yield can only be caused by that lot, so the per-lot deferral always blames the right lot.
 const BACKGROUND_LIMITS = { maxLots: 1, budgetMs: AUTO_UNIT_SPLIT_BUDGET_MS };
 const SAVE_SPLIT_BUDGET_MS = 8000;
-const SAVE_SPLIT_MAX_LOTS = 20;
 const RUNNER_RETRY_MS = 200;
 let activeWake: (() => void) | undefined;
 let activePrioritize: ((siteKey: string, fseibans: readonly string[]) => void) | undefined;
@@ -41,25 +40,27 @@ export async function splitSessakuUnitsForSeibans(
   }
   const deadline = performance.now() + SAVE_SPLIT_BUDGET_MS;
   let remainingMs = SAVE_SPLIT_BUDGET_MS;
+  let splitCount = 0;
   try {
     while (remainingMs > RUNNER_RETRY_MS) {
       let yieldReason: string | undefined;
       const result = await autoSplitSessakuUnits({ ...params, onYield: (reason) => { yieldReason = reason; } },
-        { maxLots: SAVE_SPLIT_MAX_LOTS, budgetMs: remainingMs, totalBudgetMs: remainingMs });
-      if (yieldReason !== 'runner_busy') {
-        const hasMore = result.hasMore || yieldReason !== undefined;
-        if (hasMore) prioritizeSessakuAutoUnitSplit(params.siteKey, params.fseibans);
-        return { splitCount: result.splitCount, hasMore };
+        { ...BACKGROUND_LIMITS, budgetMs: remainingMs, totalBudgetMs: remainingMs });
+      splitCount += result.splitCount;
+      if (yieldReason === 'runner_busy') {
+        if (deadline - performance.now() <= RUNNER_RETRY_MS) break;
+        await new Promise<void>((resolve) => setTimeout(resolve, RUNNER_RETRY_MS));
+      } else {
+        if (yieldReason === undefined && !result.hasMore) return { splitCount, hasMore: false };
+        if (yieldReason !== undefined || result.splitCount === 0) break;
       }
-      if (deadline - performance.now() <= RUNNER_RETRY_MS) break;
-      await new Promise<void>((resolve) => setTimeout(resolve, RUNNER_RETRY_MS));
       remainingMs = Math.floor(deadline - performance.now());
     }
   } catch (err) {
     logger.warn({ event: 'sessaku_piece.auto_unit_split_save_error', siteKey: params.siteKey, err }, 'Automatic unit split after board save failed');
   }
   prioritizeSessakuAutoUnitSplit(params.siteKey, params.fseibans);
-  return { splitCount: 0, hasMore: true };
+  return { splitCount, hasMore: true };
 }
 
 export function createSessakuAutoUnitSplitScheduler() {
@@ -156,7 +157,8 @@ export function createSessakuAutoUnitSplitScheduler() {
           hasMore ||= result.hasMore;
           splitCount += result.splitCount;
           const runnerBusy = yieldReason === 'runner_busy';
-          delayed ||= yieldReason !== null && !['human_write', 'AUTO_UNIT_SPLIT_BUDGET', 'disabled'].includes(yieldReason);
+          delayed ||= yieldReason !== null && !(priorityRound && runnerBusy)
+            && !['human_write', 'AUTO_UNIT_SPLIT_BUDGET', 'disabled'].includes(yieldReason);
           logger.info({ event: 'sessaku_piece.auto_unit_split_background', siteKey, ...result, yieldReason },
             'Automatic unit split background round');
           // Another process owns the global runner lock, so do not probe more sites now.
