@@ -1062,7 +1062,7 @@ describe('forward PlanningBoardGanttView', () => {
   });
 
   it('treats control+click as a right press on macOS', () => {
-    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
     const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
     const next = item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2 });
     const values = forwardProps([head, next]);

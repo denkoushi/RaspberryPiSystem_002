@@ -1,6 +1,7 @@
 import { PLANNING_BOARD_HEAD_SHIFT_STEP_MINUTES, earliestPlanningBoardCountingStart } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { isMacEnvironment } from '../../../../lib/client-key/resolver';
 import { pageZoom } from '../pageZoom';
 
 import { DAY_MS, jstDayToMs } from './planningBoardGanttLayout';
@@ -50,7 +51,7 @@ export function usePlanningBoardHeadShiftPreview(sourceLayout: GanttLayout) {
 
 /** Right button, or control+click, which macOS treats as a right click. */
 export function isSecondaryPress(event: PointerEvent<Element>) {
-  return event.button === 2 || (event.button === 0 && event.ctrlKey && /Mac/i.test(navigator.platform));
+  return event.button === 2 || (event.button === 0 && event.ctrlKey && isMacEnvironment(navigator.userAgent));
 }
 
 type DragOptions = {
