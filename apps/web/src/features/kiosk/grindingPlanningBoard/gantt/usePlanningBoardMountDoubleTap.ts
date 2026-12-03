@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { planningBoardItemCategory } from '../planningBoardPageModel';
+
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { PlanningBoardMount } from './planningBoardGanttViewTypes';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
@@ -19,7 +21,7 @@ type Params = {
 
 /** In 切削 every bar can carry a mark; in 両方 only the bars of cutting items (the server accepts no others). */
 export function planningBoardCanMount(category: string | undefined, resourceCategories: GrindingPlanningBoardResponse['resourceCategories'] | undefined, item: GrindingPlanningBoardBar) {
-  return category === 'cutting' || (category === 'all' && item.kind !== 'test' && resourceCategories?.[item.originalResourceCd ?? ''] === 'cutting');
+  return category === 'cutting' || (category === 'all' && item.kind !== 'test' && planningBoardItemCategory(resourceCategories, item) === 'cutting');
 }
 
 export type PlanningBoardBarTap = { bar: GanttBar; x: number; y: number; time: number; undo?: () => void };

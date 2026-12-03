@@ -8,6 +8,7 @@ import { reportSessakuPieceError } from '../errorTelemetry';
 
 import { planningBoardCanMount } from './gantt/usePlanningBoardMountDoubleTap';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { planningBoardItemCategory } from './planningBoardPageModel';
 import { planningBoardChainCompletedKey, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
 
 import type { PlanningBoardMountActions } from './gantt/planningBoardGanttViewTypes';
@@ -197,7 +198,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
       isCompleted: optimisticCompleted, completionSource: optimisticCompleted ? 'manual' : null,
       clearMount: optimisticCompleted || currentItem.isCompleted || previousOverlay?.clearMount,
       item: { ...currentItem, ...(currentItem.ops?.length ? { completedOpNos } : {}) }, siteKey: data.siteKey,
-      category: data.resourceCategories?.[item.originalResourceCd ?? ''] ?? category,
+      category: planningBoardItemCategory(data.resourceCategories, item) ?? category,
       snapshotId: data.snapshotId
     }));
     try {
@@ -216,7 +217,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
             next.set(piece.itemId, {
               item: piece, isCompleted: piece.isCompleted, completionSource: piece.completionSource,
               clearMount: piece.isCompleted || (piece.itemId === currentItem.itemId && (currentItem.isCompleted || previousOverlay?.clearMount)),
-              siteKey: data.siteKey, category: data.resourceCategories?.[piece.originalResourceCd ?? ''] ?? category,
+              siteKey: data.siteKey, category: planningBoardItemCategory(data.resourceCategories, piece) ?? category,
               snapshotId: data.snapshotId, saved: true
             });
           }
