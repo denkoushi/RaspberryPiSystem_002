@@ -66,10 +66,17 @@ it('dismisses every blink at once and keeps watching the mounted items', () => {
   const { result, rerender } = trackMounts([mount('row:a'), mount('row:b'), mount('row:c')]);
   rerender({ display: [mount('row:c')], hidden: [finished('row:a'), finished('row:b')] });
   expect(result.current.beacons?.ids).toEqual(new Set(['row:a', 'row:b']));
+  expect(result.current.beacons?.promoted).toEqual(['row:b', 'row:a']);
   act(() => result.current.beacons?.dismissAll());
   expect(result.current.beacons?.ids.size).toBe(0);
+  expect(result.current.beacons?.promoted).toEqual(['row:b', 'row:a']);
+  expect(JSON.parse(localStorage.getItem('kiosk.planning-board.shelf-promoted:cutting') ?? '[]')).toEqual(['row:b', 'row:a']);
   rerender({ display: [], hidden: [finished('row:a'), finished('row:b'), finished('row:c')] });
   expect(result.current.beacons?.ids).toEqual(new Set(['row:c']));
+  expect(result.current.beacons?.promoted).toEqual(['row:c', 'row:b', 'row:a']);
+  rerender({ display: [mount('row:a')], hidden: [finished('row:b'), finished('row:c')] });
+  rerender({ display: [], hidden: [finished('row:a'), finished('row:b'), finished('row:c')] });
+  expect(result.current.beacons?.promoted).toEqual(['row:a', 'row:c', 'row:b']);
 });
 
 it('forgets an unmounted item and stops blinking after completion is undone', () => {

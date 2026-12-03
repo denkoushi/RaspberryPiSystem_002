@@ -15,7 +15,7 @@ export type PlanningBoardShelfCompletion = {
   pendingIds: ReadonlySet<string>;
   disabled: boolean;
   refresh: () => void;
-  beacons?: { ids: ReadonlySet<string>; dismiss: (id: string) => void; dismissAll: () => void };
+  beacons?: { ids: ReadonlySet<string>; promoted?: readonly string[]; dismiss: (id: string) => void; dismissAll: () => void };
 };
 
 // The API rejects a longer list; past it, ask for every seiban instead.
@@ -61,6 +61,24 @@ function observeMounts(history: MountHistory, displayed: readonly GrindingPlanni
   return changed ? new Map([...next].slice(-MOUNT_HISTORY_LIMIT)) : history;
 }
 
+function readPromoted(key: string): string[] {
+  try {
+    const saved: unknown = JSON.parse(window.localStorage.getItem(key) ?? 'null');
+    if (Array.isArray(saved)) return saved.filter((id): id is string => typeof id === 'string').slice(0, MOUNT_HISTORY_LIMIT);
+  } catch { /* Device storage is optional. */ }
+  return [];
+}
+
+/** Items that ever blinked, newest blink first: the shelf keeps them forward after the blink is dismissed. */
+function promoteBlinking(promoted: readonly string[], previous: MountHistory, history: MountHistory): readonly string[] {
+  const known = new Set(promoted);
+  const fresh = [...history].filter(([id, entry]) => entry.blinking && (!known.has(id) || !previous.get(id)?.blinking))
+    .map(([id]) => id).reverse();
+  if (!fresh.length) return promoted;
+  const moved = new Set(fresh);
+  return [...fresh, ...promoted.filter(id => !moved.has(id))].slice(0, MOUNT_HISTORY_LIMIT);
+}
+
 export const PlanningBoardShelfCompletionContext = createContext<PlanningBoardShelfCompletion>({
   items: NO_ITEMS, onToggle: () => undefined, pendingIds: NO_IDS, disabled: true, refresh: () => undefined
 });
@@ -83,9 +101,11 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   const enabled = params.completionFilter === 'incomplete';
   const scope = JSON.stringify(planningBoardCompletedQueryParams(params, []));
   const storageKey = `kiosk.planning-board.mount-history:${params.category}`;
-  const [stored, setStored] = useState(() => ({ key: storageKey, history: readMountHistory(storageKey) }));
-  if (stored.key !== storageKey) setStored({ key: storageKey, history: readMountHistory(storageKey) });
-  const { history } = stored;
+  const promotedKey = `kiosk.planning-board.shelf-promoted:${params.category}`;
+  const load = () => ({ key: storageKey, history: readMountHistory(storageKey), promoted: readPromoted(promotedKey) as readonly string[] });
+  const [stored, setStored] = useState(load);
+  if (stored.key !== storageKey) setStored(load());
+  const { history, promoted } = stored;
   const seibans = useReadySeibans(scope, displayItems, history, displayReady && enabled);
   const queryParams = planningBoardCompletedQueryParams(params, seibans.join().length > MAX_FSEIBANS_QUERY_LENGTH ? [] : seibans);
   const query = useQuery({
@@ -113,13 +133,18 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
     if (!displayReady) return;
     setStored(current => {
       const next = observeMounts(current.history, displayItems, items);
-      return next === current.history ? current : { ...current, history: next };
+      const promotedNext = promoteBlinking(current.promoted, current.history, next);
+      return next === current.history && promotedNext === current.promoted ? current : { ...current, history: next, promoted: promotedNext };
     });
   }, [displayItems, displayReady, items, storageKey]);
   useEffect(() => {
     try { window.localStorage.setItem(storageKey, JSON.stringify([...history])); }
     catch { /* Keep tracking in memory when storage is unavailable. */ }
   }, [history, storageKey]);
+  useEffect(() => {
+    try { window.localStorage.setItem(promotedKey, JSON.stringify(promoted)); }
+    catch { /* Keep the order in memory when storage is unavailable. */ }
+  }, [promoted, promotedKey]);
   const ids = useMemo(() => new Set([...history].filter(([, entry]) => entry.blinking).map(([id]) => id)), [history]);
   const dismiss = useCallback((id: string) => {
     setStored(current => {
@@ -138,7 +163,7 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   const onToggle = useCallback((item: GrindingPlanningBoardItem) => { void toggleCompletion(item, 'incomplete'); }, [toggleCompletion]);
   const { refetch } = query;
   const refresh = useCallback(() => { if (enabled && seibans.length) void refetch(); }, [enabled, seibans, refetch]);
-  const beacons = useMemo(() => ({ ids, dismiss, dismissAll }), [ids, dismiss, dismissAll]);
+  const beacons = useMemo(() => ({ ids, promoted, dismiss, dismissAll }), [ids, promoted, dismiss, dismissAll]);
   return useMemo(() => ({ items, onToggle, pendingIds, disabled, refresh, beacons }),
     [items, onToggle, pendingIds, disabled, refresh, beacons]);
 }

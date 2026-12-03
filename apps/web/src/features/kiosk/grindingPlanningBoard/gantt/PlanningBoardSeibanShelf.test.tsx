@@ -564,7 +564,7 @@ it('keeps the column after the last bar on the shown machine is completed by han
   expect(columnsFor(onMachine('manual'), '588')).toEqual([]);
 });
 
-it('moves blinking columns and parts forward in order and restores their order on dismissal', () => {
+it('moves blinking columns and parts forward in order and keeps them there after dismissal', () => {
   const members = [
     { ...items[0]!, fseiban: 'S1' },
     { ...items[1]!, fseiban: 'S2' },
@@ -575,14 +575,19 @@ it('moves blinking columns and parts forward in order and restores their order o
     { ...members[2]!, itemId: 'done3', fhincd: 'P3', fhinmei: '部品3', isCompleted: true }
   ];
   const colors = new Map(members.map(item => [item.fseiban, 'bg-sky-400']));
-  const project = (ids: string[]) => buildPlanningBoardSeibanShelf(members, [], ['021'], colors, 'cutting', false, finished, new Set(ids));
+  const project = (ids: string[], promoted: string[] = []) => buildPlanningBoardSeibanShelf(members, [], ['021'], colors, 'cutting', false, finished, new Set(ids), promoted);
   const sorted = project(['done3', 'done2']);
   expect(sorted.map(column => column.seiban)).toEqual(['S2', 'S3', 'S1']);
   expect(sorted[0]?.parts.map(part => part.code)).toEqual(['P2', 'P1']);
   expect(sorted[1]?.parts.map(part => part.code)).toEqual(['P3', 'P1']);
-  const restored = project([]);
-  expect(restored.map(column => column.seiban)).toEqual(['S1', 'S2', 'S3']);
-  expect(restored[1]?.parts.map(part => part.code)).toEqual(['P1', 'P2']);
+  const kept = project([], ['done3', 'done2']);
+  expect(kept.map(column => column.seiban)).toEqual(['S3', 'S2', 'S1']);
+  expect(kept[0]?.parts.map(part => part.code)).toEqual(['P3', 'P1']);
+  expect(kept.every(column => !column.blinking)).toBe(true);
+  expect(project(['done2'], ['done3']).map(column => column.seiban)).toEqual(['S2', 'S3', 'S1']);
+  expect(project([]).map(column => column.seiban)).toEqual(['S1', 'S2', 'S3']);
+  const undone = buildPlanningBoardSeibanShelf([...members, { ...finished[1]!, isCompleted: false }], [], ['021'], colors, 'cutting', false, [finished[0]!], new Set(), ['done3', 'done2']);
+  expect(undone.map(column => column.seiban)).toEqual(['S2', 'S1', 'S3']);
 });
 
 it('keeps an imported completion-only column in remaining view while it blinks', () => {
