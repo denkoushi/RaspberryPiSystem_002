@@ -7,11 +7,12 @@ import { sessakuPieceKeyFromRow } from '../sessaku-pieces/piece-key.js';
 const mocks = vi.hoisted(() => ({ categoryResource: vi.fn(() => true), master: vi.fn(), transaction: vi.fn(), winnerRows: vi.fn(), executeRaw: vi.fn(), queryRaw: vi.fn(), current: vi.fn(), save: vi.fn(), project: vi.fn(),
   details: vi.fn(), completionFlags: vi.fn(), overrides: vi.fn(), overrideRecords: vi.fn(), pieceSets: vi.fn(), pieces: vi.fn(),
   progressRows: vi.fn(),
+  partNames: { findMany: vi.fn(), upsert: vi.fn() },
   table: { groupBy: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
   state: { findUniqueOrThrow: vi.fn(), update: vi.fn() } }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   $queryRaw: mocks.queryRaw, $transaction: mocks.transaction, productionScheduleGrindingPlanningBoardState: mocks.state,
-  productionScheduleGrindingPlanningBoardTestBar: mocks.table, productionScheduleSessakuPieceSet: { findMany: async () => [] }
+  productionScheduleGrindingPlanningBoardTestBar: mocks.table, productionScheduleGrindingPlanningBoardTestBarPartName: mocks.partNames, productionScheduleSessakuPieceSet: { findMany: async () => [] }
 } }));
 vi.mock('../grinding-planning-board/state.js', () => ({
   ensurePlanningBoardState: vi.fn(), lockState: async () => ({ id: 'board', seibanOrder: ['lot'] }),
@@ -70,14 +71,14 @@ beforeEach(() => {
   items = [normal('a1', 1, band), normal('a2', 2, band), normal('n1', 1), normal('n2', 2), normal('n3', 3)];
   rows = []; overrides = new Map();
   mocks.state.findUniqueOrThrow.mockResolvedValue({}); mocks.state.update.mockResolvedValue({});
-  mocks.table.groupBy.mockResolvedValue([]);
+  mocks.table.groupBy.mockResolvedValue([]); mocks.partNames.findMany.mockResolvedValue([]); mocks.partNames.upsert.mockResolvedValue({});
   mocks.table.findMany.mockImplementation(async () => rows);
   mocks.table.findFirst.mockImplementation(async ({ where }) => { const row = rows.find((row) => row.id === where.id); return row ? { ...row } : null; });
   mocks.table.create.mockImplementation(async ({ data }) => { const row = { ...data, id: 'uuid', version: 1, completedAt: null, deletedAt: null }; rows.push(row); return row; });
   mocks.table.update.mockImplementation(async ({ where, data }) => { const row = rows.find((row) => row.id === where.id)!; Object.assign(row, { ...data, version: row.version + 1 }); return row; });
   mocks.table.findUniqueOrThrow.mockImplementation(async () => rows[0]);
   mocks.transaction.mockImplementation(async (run) => run({ $executeRaw: mocks.executeRaw, $queryRaw: mocks.queryRaw,
-    productionScheduleGrindingPlanningBoardTestBar: mocks.table, productionScheduleGrindingPlanningBoardState: mocks.state,
+    productionScheduleGrindingPlanningBoardTestBar: mocks.table, productionScheduleGrindingPlanningBoardTestBarPartName: mocks.partNames, productionScheduleGrindingPlanningBoardState: mocks.state,
     productionScheduleGrindingPlanningBoardOverride: { findMany: mocks.overrideRecords },
     productionScheduleSessakuPieceSet: { findMany: mocks.pieceSets }, productionScheduleSessakuPiece: { findMany: mocks.pieces } }));
   mocks.current.mockImplementation(async () => ({ state: { id: 'board' }, byItemId: new Map(items.map((item) => [item.itemId, { ...item, alternateRank: overrides.get(item.itemId)?.alternateRank ?? item.alternateRank }])), overrides, masterResourceCds: new Set(['761']) }));
@@ -316,22 +317,26 @@ describe('test bar part names', () => {
     expect(sql.sql).toContain('ORDER BY "machineStock" DESC, parts."partName"');
     expect(mocks.categoryResource).toHaveBeenCalledWith('761', 'all', { cuttingExcludedResourceCds: [] });
   });
-  it('groups all site history by name and returns at most 30 names in most-recent-use order', async () => {
-    const names = ['削除済みの棒の名前', '書き換えた名前', ...Array.from({ length: 28 }, (_, i) => `過去の名前${i}`)];
+  it('reads recent names from the name history by usedAt desc, up to 100', async () => {
+    const names = Array.from({ length: 100 }, (_, i) => `過去の名前${i}`);
     mocks.queryRaw.mockResolvedValue([]);
-    mocks.table.groupBy.mockResolvedValue(names.map(partName => ({ partName })));
+    mocks.partNames.findMany.mockResolvedValue(names.map(partName => ({ partName })));
     const machine = await getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: '761' });
     const site = await getPlanningTestBarPartCandidates({ siteKey: 'site' });
     expect(machine.recent).toEqual(names);
     expect(site.recent).toEqual(names);
-    const query = {
-      by: ['partName'],
-      where: { csvDashboardId: '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01', siteKey: 'site', partName: { not: null, notIn: [''] } },
-      orderBy: [{ _max: { updatedAt: 'desc' } }, { _max: { sequence: 'desc' } }],
-      take: 30
-    };
-    // The database deduplicates before ranking and limiting. Both scopes include tombstones and every machine.
-    expect(mocks.table.groupBy.mock.calls).toEqual([[query], [query]]);
+    const query = { where: { csvDashboardId: '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01', siteKey: 'site' }, select: { partName: true }, orderBy: { usedAt: 'desc' }, take: 100 };
+    expect(mocks.partNames.findMany.mock.calls).toEqual([[query], [query]]);
+    expect(mocks.table.groupBy).not.toHaveBeenCalled();
+  });
+  it('records the name on create and rename without removing the old name', async () => {
+    const { testBar } = await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30, partName: '元の名前' });
+    expect(mocks.partNames.upsert).toHaveBeenCalledTimes(1);
+    expect(mocks.partNames.upsert.mock.calls[0]![0]).toMatchObject({ where: { csvDashboardId_siteKey_partName: { siteKey: 'site', partName: '元の名前' } } });
+    await mutatePlanningTestBar({ ...request, action: 'rename', id: rows[0]!.id, expectedVersion: testBar.version, partName: '新しい名前' });
+    expect(mocks.partNames.upsert).toHaveBeenCalledTimes(2);
+    expect(mocks.partNames.upsert.mock.calls[1]![0]).toMatchObject({ where: { csvDashboardId_siteKey_partName: { siteKey: 'site', partName: '新しい名前' } } });
+    expect(mocks.partNames).not.toHaveProperty('delete');
   });
 
   it('keeps the last name-use timestamp when changing minutes or deleting a bar', async () => {

@@ -16,6 +16,13 @@ import { assertBoardRevision, boardRevision, ensurePlanningBoardState, lockState
 import { resolvePieceOverrideBase } from './piece-override-base.js';
 import { projectCurrentItems, resolveCurrentProjectionInTransaction, writeOverrideIfChanged } from './write.js';
 
+async function recordPlanningTestBarPartName(tx: Prisma.TransactionClient, siteKey: string, partName: string) {
+  const usedAt = new Date();
+  await tx.productionScheduleGrindingPlanningBoardTestBarPartName.upsert({
+    where: { csvDashboardId_siteKey_partName: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, partName } },
+    create: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, partName, usedAt }, update: { usedAt }
+  });
+}
 export function projectPlanningTestBar(row: ProductionScheduleGrindingPlanningBoardTestBar): GrindingPlanningBoardTestBar {
   return { kind: 'test', itemId: `test:${row.id}`, itemRevision: `test:${row.id}:${row.version}`, version: row.version,
     sequence: row.sequence, partName: row.partName, name: row.partName || `テスト${row.sequence}`, resourceCd: row.resourceCd, minutes: row.minutes,
@@ -51,14 +58,13 @@ export async function getPlanningTestBarPartCandidates(params: { siteKey: string
     FROM parts LEFT JOIN machine_stock USING ("partName")
     ORDER BY "machineStock" DESC, parts."partName"
     `),
-    prisma.productionScheduleGrindingPlanningBoardTestBar.groupBy({
-      by: ['partName'],
-      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, partName: { not: null, notIn: [''] } },
-      orderBy: [{ _max: { updatedAt: 'desc' } }, { _max: { sequence: 'desc' } }],
-      take: 30
+    // The screen merges full/half-width duplicates before cutting to 30, so return extra names.
+    prisma.productionScheduleGrindingPlanningBoardTestBarPartName.findMany({
+      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey },
+      select: { partName: true }, orderBy: { usedAt: 'desc' }, take: 100
     })
   ]);
-  return { parts, recent: recent.flatMap(({ partName }) => partName ? [partName] : []) };
+  return { parts, recent: recent.map(({ partName }) => partName) };
 }
 export async function readPlanningTestBars(client: DbClient, siteKey: string) {
   const rows = await client.productionScheduleGrindingPlanningBoardTestBar.findMany({
@@ -227,6 +233,7 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
     }
     const row = await tx.productionScheduleGrindingPlanningBoardTestBar.create({ data: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey,
       sequence: tests.nextTestBarSequence, partName, resourceCd, minutes: params.minutes, alternateRank: at - unbandedStart + 1 } });
+    if (partName) await recordPlanningTestBarPartName(tx, params.siteKey, partName);
     lane.splice(at, 0, projectPlanningTestBar(row));
     await saveLane(tx, params.siteKey, current, lane, tests.nameUsedAt);
     return mutationResponse(tx, params.siteKey, current, row.id);
@@ -249,6 +256,7 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
       ...(params.action === 'rename' ? {} : { updatedAt: row.updatedAt }),
       ...(params.action === 'delete' ? { deletedAt: new Date() } : params.action === 'restore' ? { deletedAt: null } : params.action === 'minutes' ? { minutes: params.minutes } : params.action === 'rename' ? { partName } : { completedAt: params.action === 'complete' ? new Date() : null }), version: { increment: 1 }
     } });
+    if (params.action === 'rename' && partName) await recordPlanningTestBarPartName(tx, params.siteKey, partName);
     // Use the current predecessor position for restore, otherwise keep the tombstone rank.
     if ((params.action === 'restore' && !row.completedAt) || params.action === 'incomplete') {
       const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars.filter((item) => item.itemId !== `test:${row.id}`), stateOrder(current.state), row.resourceCd);
