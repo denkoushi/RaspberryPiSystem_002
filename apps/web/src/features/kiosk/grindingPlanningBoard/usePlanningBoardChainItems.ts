@@ -1,11 +1,12 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
 import { getKioskGrindingPlanningBoardSnapshot } from '../../../api/domains/production-schedule/grinding-planning-board';
 import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../api/domains/production-schedule/grinding-planning-board';
-import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardItem, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
+import type { QueryClient } from '@tanstack/react-query';
 
 export const planningBoardChainCompletedKey = [...productionScheduleQueryKeys.grindingPlanningBoardAll, 'chain-completed'] as const;
 
@@ -17,20 +18,40 @@ export function planningBoardCompletedQueryParams(params: KioskGrindingPlanningB
     fseibans, completionFilter: 'complete', includePieces: true };
 }
 
+/** The shelf's newest valid answer that asked for this seiban, cut down to it. */
+function shelfCompletedFor(client: QueryClient, params: KioskGrindingPlanningBoardQuery, fseiban: string | null) {
+  if (fseiban === null) return undefined;
+  const scope = JSON.stringify(planningBoardCompletedQueryParams(params, []));
+  let newest: { data: GrindingPlanningBoardResponse; updatedAt: number } | undefined;
+  for (const [key, data] of client.getQueriesData<GrindingPlanningBoardResponse>({ queryKey: [...planningBoardShelfCompletedKey, scope] })) {
+    const seibans = key[planningBoardShelfCompletedKey.length + 1];
+    const state = client.getQueryState(key);
+    if (!data || !state || state.isInvalidated || !Array.isArray(seibans) || !seibans.includes(fseiban)) continue;
+    if (!newest || state.dataUpdatedAt > newest.updatedAt) newest = { data, updatedAt: state.dataUpdatedAt };
+  }
+  return newest && { ...newest, data: { ...newest.data, items: newest.data.items.filter(item => item.fseiban === fseiban) } };
+}
+
 export function usePlanningBoardChainItems(params: KioskGrindingPlanningBoardQuery, fseiban: string | null,
   items: readonly GrindingPlanningBoardItem[] | undefined) {
+  const client = useQueryClient();
   const enabled = fseiban !== null && params.completionFilter === 'incomplete';
   const queryParams = planningBoardCompletedQueryParams(params, fseiban === null ? [] : [fseiban]);
   const query = useQuery({
     queryKey: [...planningBoardChainCompletedKey, queryParams],
     queryFn: () => getKioskGrindingPlanningBoardSnapshot(queryParams),
-    enabled
+    enabled,
+    // Show what the shelf already loaded at once; the request still runs, so the strip stays as fresh as before.
+    initialData: () => shelfCompletedFor(client, params, fseiban)?.data,
+    initialDataUpdatedAt: () => shelfCompletedFor(client, params, fseiban)?.updatedAt
   });
+  // The refetch keeps an unchanged list as the same array, so the strip is not drawn twice.
+  const completedItems = query.data?.items;
   return useMemo(() => {
     const merged = new Map((items ?? []).map(item => [item.itemId, item]));
-    if (enabled) for (const item of query.data?.items ?? []) if (!merged.has(item.itemId)) merged.set(item.itemId, item);
+    if (enabled) for (const item of completedItems ?? []) if (!merged.has(item.itemId)) merged.set(item.itemId, item);
     return [...merged.values()];
-  }, [items, enabled, query.data]);
+  }, [items, enabled, completedItems]);
 }
 
 export function usePlanningBoardPageChainItems(params: KioskGrindingPlanningBoardQuery, items: readonly GrindingPlanningBoardItem[] | undefined) {

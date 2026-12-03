@@ -7,24 +7,25 @@ import { api } from '../../../api/client';
 import { productionFixture } from './__perf__/fixture';
 import { buildPlanningBoardGanttLayout } from './gantt/planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './gantt/PlanningBoardGanttView';
-import { planningBoardChainCompletedKey, usePlanningBoardChainItems, usePlanningBoardPageChainItems } from './usePlanningBoardChainItems';
+import { planningBoardChainCompletedKey, planningBoardCompletedQueryParams, planningBoardShelfCompletedKey, usePlanningBoardChainItems, usePlanningBoardPageChainItems } from './usePlanningBoardChainItems';
 
 import type { PlanningBoardStatus } from './types';
 
 vi.mock('../../../api/hooks/machine-signal', () => ({ useMachineSignalResourceUptime: () => ({ data: undefined }) }));
 afterEach(() => vi.restoreAllMocks());
 
-function setup(status: PlanningBoardStatus = 'incomplete', fseiban = '26-1001') {
+const boardParams = { category: 'grinding', view: 'resource', scheduleSource: 'both', dueSource: 'scaw' } as const;
+
+function setup(status: PlanningBoardStatus = 'incomplete', fseiban = '26-1001', seedShelf?: (client: QueryClient, completed: never) => void) {
   const fixture = productionFixture(1, 1);
   const pending = { ...fixture.items[0]!, itemId: 'pending', fseiban, requiredMinutes: 60, isCompleted: false };
   const completed = { ...pending, itemId: 'completed', kind: 'piece' as const, parentItemId: 'parent', isCompleted: true };
   const layout = buildPlanningBoardGanttLayout({ ...fixture.options, items: [pending], mode: 'forward' });
   const get = vi.spyOn(api, 'get').mockResolvedValue({ data: { items: [completed, pending], nextCursor: null } });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  seedShelf?.(client, completed as never);
   function Board({ status }: { status: PlanningBoardStatus }) {
-    const { chainItems, onChainPartChange } = usePlanningBoardPageChainItems({
-      category: 'grinding', view: 'resource', scheduleSource: 'both', dueSource: 'scaw', completionFilter: status
-    }, [pending]);
+    const { chainItems, onChainPartChange } = usePlanningBoardPageChainItems({ ...boardParams, completionFilter: status }, [pending]);
     const capacity = { dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() };
     return <><span data-testid="chain-count">{chainItems.length}</span><PlanningBoardGanttView layout={layout} scale={14} capacity={capacity}
       resourceNameMap={{}} onToggleItem={vi.fn()}
@@ -52,6 +53,39 @@ describe('chain completed items', () => {
     fireEvent.click(within(screen.getByTestId('planning-gantt-chain-strip')).getByRole('button', { name: '工程のつながりを閉じる' }));
     await act(async () => { await client.invalidateQueries({ queryKey: planningBoardChainCompletedKey }); });
     expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the completed pieces the shelf already loaded before the refetch answers', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const { get } = setup('incomplete', '26-1001', (client, completed: { fseiban: string }) => {
+      const scope = JSON.stringify(planningBoardCompletedQueryParams(boardParams, []));
+      const other = { ...completed, itemId: 'other-seiban', fseiban: '26-9999' };
+      client.setQueryData([...planningBoardShelfCompletedKey, scope, ['26-1001', '26-9999']], { items: [completed, other], nextCursor: null });
+    });
+    get.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    fireEvent.click(screen.getByTestId('planning-gantt-bar-pending'));
+    expect(within(screen.getByTestId('planning-gantt-chain-strip')).getAllByRole('button', { name: /工順/ })).toHaveLength(2);
+    expect(screen.getByTestId('chain-count')).toHaveTextContent('2');
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    await act(async () => { answer({ data: { items: [], nextCursor: null } }); });
+    await waitFor(() => expect(screen.getByTestId('chain-count')).toHaveTextContent('1'));
+  });
+
+  it.each([
+    ['an invalidated shelf answer', true, ['26-1001']],
+    ['a shelf answer for other seibans', false, ['26-9999']]
+  ])('waits for the request instead of using %s', async (_name, invalidate, seibans) => {
+    let answer: (value: unknown) => void = () => undefined;
+    const { get } = setup('incomplete', '26-1001', (client, completed) => {
+      const key = [...planningBoardShelfCompletedKey, JSON.stringify(planningBoardCompletedQueryParams(boardParams, [])), seibans];
+      client.setQueryData(key, { items: [completed], nextCursor: null });
+      if (invalidate) void client.invalidateQueries({ queryKey: key, refetchType: 'none' });
+    });
+    get.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    fireEvent.click(screen.getByTestId('planning-gantt-bar-pending'));
+    expect(screen.getByTestId('chain-count')).toHaveTextContent('1');
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    await act(async () => { answer({ data: { items: [], nextCursor: null } }); });
   });
 
   it('does not fetch with all status even when the chain opens', () => {
