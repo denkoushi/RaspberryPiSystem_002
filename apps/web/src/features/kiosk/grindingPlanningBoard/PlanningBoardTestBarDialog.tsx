@@ -9,7 +9,7 @@ import { PlanningBoardPartSearchKeyboard, PlanningBoardPartSearchModeButtons, us
 
 import type { GrindingPlanningBoardTestBarPartCandidatesResponse } from '@raspi-system/shared-types';
 
-const dialogClass = '!my-0 flex h-[calc(100dvh-2rem)] flex-col !border-slate-600 !bg-slate-950 !text-slate-100';
+const dialogClass = '!my-0 flex h-[calc(100dvh-2rem)] !w-[1144px] !max-w-[calc(100vw-2rem)] flex-col !border-slate-600 !bg-slate-950 !text-slate-100';
 const formClass = 'flex min-h-0 flex-1 flex-col overflow-y-auto';
 
 type Candidates = GrindingPlanningBoardTestBarPartCandidatesResponse;
@@ -106,7 +106,7 @@ export function PlanningBoardTestBarDialog({ sequence, resource: initialResource
             <button type="button" aria-label="時間を5分増やす" className="h-11 w-11 rounded border border-slate-600 text-xl" disabled={pending || value >= TEST_BAR_MINUTES.max} onClick={() => step(TEST_BAR_MINUTES.step)}>＋</button>
           </div>
         </div>
-        <div className="ml-auto flex gap-3"><button type="submit" disabled={!valid || pending} className="h-12 w-[140px] rounded-lg bg-violet-300 font-bold text-indigo-950 disabled:opacity-40">差し込む</button>
+        <div className="flex gap-3"><button type="submit" disabled={!valid || pending} className="h-12 w-[140px] rounded-lg bg-violet-300 font-bold text-indigo-950 disabled:opacity-40">差し込む</button>
           <button type="button" onClick={onClose} disabled={pending} className="h-12 w-[140px] rounded-lg border border-slate-600">やめる</button></div>
       </TestBarHeaderRow>
       {legacyResources && legacyResources.length >= 2 && <div role="group" aria-label="機械" className="mt-3 flex shrink-0 flex-wrap gap-1.5">
@@ -134,7 +134,7 @@ export function PlanningBoardTestBarRenameDialog({ name, resource, onRename, onC
     size="full" overlayZIndex={90} overlayClassName="!items-center" className={dialogClass}>
     <form className={formClass} onSubmit={(event) => { event.preventDefault(); if (valid && onRename(partName)) onClose(); }}>
       <TestBarHeaderRow name={normalizeFullMachineName(name)} picker={picker} disabled={false}>
-        <div className="ml-auto flex gap-3">
+        <div className="flex gap-3">
           <button type="submit" disabled={!valid} className="h-12 w-[140px] rounded-lg bg-violet-300 font-bold text-indigo-950 disabled:opacity-40">決める</button>
           <button type="button" onClick={onClose} className="h-12 w-[140px] rounded-lg border border-slate-600">やめる</button>
         </div>
