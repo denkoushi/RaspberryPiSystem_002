@@ -168,6 +168,14 @@ describe('テスト加工の画面', () => {
     fireEvent.click(screen.getByRole('button', { name: '差し込む' }));
     await waitFor(() => expect(insert).toHaveBeenCalledWith('300', 30, 'モータブラケット'));
   });
+  it('shows at most 30 recent names after merging full- and half-width duplicates', () => {
+    api.recent = ['ＡＢＣ', '　', 'ABC', ...Array.from({ length: 40 }, (_, i) => `N${i}`)];
+    render(<PlanningBoardTestBarDialog sequence={5} resource="300" onInsert={vi.fn()} onClose={vi.fn()} />);
+    const names = within(screen.getByRole('group', { name: '部品候補' })).getAllByRole('button').map(button => button.textContent);
+    expect(names).toEqual(['テスト5', 'ABC', ...Array.from({ length: 29 }, (_, i) => `N${i}`)]);
+    expect(screen.getByText('30件')).toBeInTheDocument();
+  });
+
   it('defaults to recent in API order and switches candidate counts and search keys with each tab', () => {
     api.recent = ['ZETA', 'ALPHA'];
     render(<PlanningBoardTestBarDialog sequence={5} resource="300" onInsert={vi.fn()} onClose={vi.fn()} />);
@@ -574,6 +582,43 @@ describe('切削の入れた分', () => {
     expect(result.current.selectedIds).toEqual(new Set([normal.itemId, test.itemId]));
     expect(result.current.drag!.idsFor(normal.itemId)).toEqual(new Set([normal.itemId]));
     expect(result.current.drag!.idsFor(test.itemId)).toBeUndefined();
+  });
+
+  it('counts a test bar selected after inserting it in the entered selection', () => {
+    const f = fixture();
+    const test = testBar();
+    const panes = [[{ item: f.items[0]!, start: 1 }, { item: test, start: 2 }]] as GanttBar[][];
+    const enteredOrder = { only: true, change: vi.fn(), commit: vi.fn() };
+    const { result, rerender } = renderHook(({ selectedId }) => usePlanningBoardEnteredGantt({
+      enteredOrder, testBarControls: controls({ selectedId, selectedBar: selectedId ? test : null })
+    }, panes, null, vi.fn()), { initialProps: { selectedId: null as string | null } });
+    rerender({ selectedId: test.itemId });
+    expect(result.current.selectedIds).toEqual(new Set([test.itemId]));
+    expect(result.current.testSelected).toBe(true);
+  });
+
+  it('counts an already selected test bar when switching to the entered-only view', () => {
+    const f = fixture();
+    const test = testBar();
+    const panes = [[{ item: f.items[0]!, start: 1 }, { item: test, start: 2 }]] as GanttBar[][];
+    const testBarControls = controls({ selectedId: test.itemId, selectedBar: test });
+    const { result, rerender } = renderHook(({ only }) => usePlanningBoardEnteredGantt({
+      enteredOrder: { only, change: vi.fn(), commit: vi.fn() }, testBarControls
+    }, panes, null, vi.fn()), { initialProps: { only: false } });
+    expect(result.current.selectedIds).toEqual(new Set());
+    rerender({ only: true });
+    expect(result.current.selectedIds).toEqual(new Set([test.itemId]));
+  });
+
+  it('counts a selected test bar when the entered-only view mounts', () => {
+    const f = fixture();
+    const test = testBar();
+    const panes = [[{ item: f.items[0]!, start: 1 }, { item: test, start: 2 }]] as GanttBar[][];
+    const { result } = renderHook(() => usePlanningBoardEnteredGantt({
+      enteredOrder: { only: true, change: vi.fn(), commit: vi.fn() },
+      testBarControls: controls({ selectedId: test.itemId, selectedBar: test })
+    }, panes, null, vi.fn()));
+    expect(result.current.selectedIds).toEqual(new Set([test.itemId]));
   });
 });
 

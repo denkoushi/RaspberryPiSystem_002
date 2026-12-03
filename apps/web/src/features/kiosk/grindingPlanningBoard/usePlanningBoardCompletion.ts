@@ -6,7 +6,9 @@ import { useSetKioskProductionScheduleRowCompletion } from '../../../api/hooks';
 import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
 import { reportSessakuPieceError } from '../errorTelemetry';
 
+import { planningBoardCanMount } from './gantt/usePlanningBoardMountDoubleTap';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { planningBoardItemCategory } from './planningBoardPageModel';
 import { planningBoardChainCompletedKey, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
 
 import type { PlanningBoardMountActions } from './gantt/planningBoardGanttViewTypes';
@@ -77,7 +79,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
     if (!gate.attempt()) return;
     const data = latestDataRef.current;
     const current = currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId);
-    if (!saveMount || !data || category !== 'cutting' || !current || current.effectiveResourceCd !== resourceCd ||
+    if (!saveMount || !data || !current || !planningBoardCanMount(category, data.resourceCategories, current) || current.effectiveResourceCd !== resourceCd ||
       current.isCompleted || current.standardHoursMissing || interactionLocked || !bulkReadyRef.current || writePendingRef.current ||
       piecePendingRef.current || completionPendingRef.current.has(item.itemId) || mountPending.current.has(item.itemId) ||
       (current.parentItemId && pendingPieceParentsRef.current.has(current.parentItemId))) return;
@@ -196,7 +198,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
       isCompleted: optimisticCompleted, completionSource: optimisticCompleted ? 'manual' : null,
       clearMount: optimisticCompleted || currentItem.isCompleted || previousOverlay?.clearMount,
       item: { ...currentItem, ...(currentItem.ops?.length ? { completedOpNos } : {}) }, siteKey: data.siteKey,
-      category: data.resourceCategories?.[item.originalResourceCd ?? ''] ?? category,
+      category: planningBoardItemCategory(data.resourceCategories, item) ?? category,
       snapshotId: data.snapshotId
     }));
     try {
@@ -215,7 +217,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
             next.set(piece.itemId, {
               item: piece, isCompleted: piece.isCompleted, completionSource: piece.completionSource,
               clearMount: piece.isCompleted || (piece.itemId === currentItem.itemId && (currentItem.isCompleted || previousOverlay?.clearMount)),
-              siteKey: data.siteKey, category: data.resourceCategories?.[piece.originalResourceCd ?? ''] ?? category,
+              siteKey: data.siteKey, category: planningBoardItemCategory(data.resourceCategories, piece) ?? category,
               snapshotId: data.snapshotId, saved: true
             });
           }

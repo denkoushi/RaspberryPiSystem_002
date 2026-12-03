@@ -21,6 +21,7 @@ import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
 
 import type { NormalGanttBar as GanttBar, GanttRow } from './planningBoardGanttLayout';
 import type { GanttWindow } from './usePlanningBoardGanttWindow';
+import type { PlanningBoardBarTap } from './usePlanningBoardMountDoubleTap';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { PointerEvent } from 'react';
 
@@ -39,6 +40,7 @@ type InteractionProps = {
   completionTargetId?: string | null;
   onCompletionTarget?: (itemId: string) => void;
   onToggleItem: (item: GrindingPlanningBoardItem, selected: boolean) => void;
+  onBarTap?: (tap: PlanningBoardBarTap) => void;
   onDueDrop: (item: GrindingPlanningBoardItem, date: string) => void;
   disabled: boolean;
   dragDisabled: boolean;
@@ -59,7 +61,7 @@ type BarProps = InteractionProps & {
 type Drag = { pointerId: number; x: number; y: number; moved: boolean; delta: number; frame: number | null; element: HTMLButtonElement };
 
 const PlanningBoardGanttBar = memo(function PlanningBoardGanttBar({
-  bar, onHeldItem, sendOutFocused, start, dayWidth, today, selected, sibling, dimmed, disabled, pieceDisabled, showPieceQuantity, dragDisabled, onToggleItem, onDueDrop, onCompleteToggle, completionPendingItemIds, completionTargetId, onCompletionTarget, seibanColors, focusedSeiban = null
+  bar, onHeldItem, sendOutFocused, start, dayWidth, today, selected, sibling, dimmed, disabled, pieceDisabled, showPieceQuantity, dragDisabled, onToggleItem, onBarTap, onDueDrop, onCompleteToggle, completionPendingItemIds, completionTargetId, onCompletionTarget, seibanColors, focusedSeiban = null
 }: BarProps) {
   const { gate, frozen } = usePlanningBoardOffline();
   const pending = useRef<Drag | null>(null);
@@ -111,6 +113,7 @@ const PlanningBoardGanttBar = memo(function PlanningBoardGanttBar({
     <button
       type="button"
       data-testid={`planning-gantt-bar-${bar.item.itemId}`}
+      data-gantt-bar-item={bar.item.itemId}
       data-drag-disabled={dragDisabled || disabled || bar.item.isCompleted || bar.item.standardHoursMissing}
       aria-label={`${bar.item.fhinmei || bar.item.fhincd} 工順${bar.item.processOrder} ${bar.resource} 納期${bar.due}`}
       aria-pressed={selected}
@@ -138,11 +141,14 @@ const PlanningBoardGanttBar = memo(function PlanningBoardGanttBar({
       }}
       onPointerCancel={() => { suppressClick.current = true; clear(); }}
       onLostPointerCapture={() => { if (pending.current) { suppressClick.current = true; clear(); } }}
-      onClick={() => {
+      onClick={(event) => {
         if (suppressClick.current) { suppressClick.current = false; return; }
         if (bar.item.standardHoursMissing) return;
+        const toggles = !bar.item.isCompleted;
         onCompletionTarget?.(bar.item.itemId);
-        if (!bar.item.isCompleted) onToggleItem(bar.item, !selected);
+        if (toggles) onToggleItem(bar.item, !selected);
+        if (onBarTap && event.detail > 0) onBarTap({ bar, x: event.clientX, y: event.clientY, time: event.timeStamp,
+          undo: () => { onCompletionTarget?.(bar.item.itemId); if (toggles) onToggleItem(bar.item, selected); } });
       }}
     >
       <span className={clsx('absolute right-0 top-3 h-6 overflow-hidden whitespace-nowrap rounded px-1 text-left font-mono text-[10px] font-bold leading-6',

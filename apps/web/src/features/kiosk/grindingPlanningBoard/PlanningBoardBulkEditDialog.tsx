@@ -5,7 +5,7 @@ import { Dialog } from '../../../components/ui/Dialog';
 
 import { formatPlanningBoardDate } from './planningBoardDateLabel';
 import { formatPlanningBoardLoadSummary, formatPlanningBoardResourceLoad } from './planningBoardLoad';
-import { addUtcDays, displayedDue, todayJst } from './planningBoardPageModel';
+import { addUtcDays, displayedDue, planningBoardItemCategory, todayJst } from './planningBoardPageModel';
 import { resolveGrindingPlanningBoardResource } from './sortGrindingPlanningBoardItems';
 
 import type { DueMode, ResourceChoice } from './planningBoardPageModel';
@@ -57,7 +57,7 @@ export function PlanningBoardBulkEditDialog({
   };
 
   const editorResources = (editorSnapshot?.resources ?? []).filter((resource) => editorItems.every((item) => canMoveResource(item, resource)));
-  const editorMixedCategories = new Set(editorItems.map((item) => data?.resourceCategories?.[item.originalResourceCd ?? '']).filter(Boolean)).size > 1;
+  const editorMixedCategories = new Set(editorItems.map((item) => planningBoardItemCategory(data?.resourceCategories, item)).filter(Boolean)).size > 1;
   const projectedLoad = (resource: string) => {
     const summary = loadQuery.data?.load.find((entry) => entry.resourceCd === resource);
     const base = allocation === 'original' ? summary?.originalRequiredMinutes : summary?.alternateRequiredMinutes;

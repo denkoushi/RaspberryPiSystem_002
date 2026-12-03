@@ -23,7 +23,7 @@ import { usePlanningBoardOfflineConfig } from '../../features/kiosk/grindingPlan
 import { PlanningBoardBulkEditDialog } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardBulkEditDialog';
 import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardDuePanels';
 import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grindingPlanningBoard/planningBoardNonconformities';
-import { EMPTY_ITEMS, EMPTY_ORDER, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
+import { EMPTY_ITEMS, EMPTY_ORDER, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import { PlanningBoardPageView } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
 import { runPieceOpMutation, withPieceOpResult } from '../../features/kiosk/grindingPlanningBoard/planningBoardPieceOps';
 import { PieceOperationBlockedError, PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBoardPieceFocus } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
@@ -384,7 +384,7 @@ export function PlanningBoardPage() {
   }, [bulkReady, category, gate]);
 
   const canMoveResource = useCallback((item: GrindingPlanningBoardItem, target: string) => {
-    const originalCategory = data?.resourceCategories?.[item.originalResourceCd ?? ''];
+    const originalCategory = planningBoardItemCategory(data?.resourceCategories, item);
     const targetCategory = data?.resourceCategories?.[target];
     return !item.standardHoursMissing && (originalCategory && targetCategory ? originalCategory === targetCategory : category !== 'all');
   }, [category, data?.resourceCategories]);

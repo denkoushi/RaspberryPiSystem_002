@@ -4,7 +4,7 @@ import type { EnteredOrderAction } from './planningBoardEnteredOrder';
 import type { ForwardMove, ForwardReorder , ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttRowProps } from './PlanningBoardGanttRow';
-import type { GrindingPlanningBoardBar , GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourceMinutesSourceRequest, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardResponse, GrindingPlanningBoardBar , GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourceMinutesSourceRequest, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours } from '@raspi-system/shared-types';
 
 export type PlanningBoardGanttCapacity = {
   runsThroughBreaks?: ReadonlySet<string>;
@@ -84,6 +84,7 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   onMachineModeChange?: (mode: 1 | 2) => void;
   fillHeightEligible?: boolean;
   category?: 'grinding' | 'cutting' | 'all';
+  resourceCategories?: GrindingPlanningBoardResponse['resourceCategories'];
   fitPane?: boolean; onNavigateBar?: (bar: GanttBar) => boolean;
   singleResourceCd?: string | null;
   singleResourcePickerOpen?: boolean;

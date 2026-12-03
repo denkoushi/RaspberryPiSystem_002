@@ -1,11 +1,11 @@
 import { isValidTestBarMinutes, isValidTestBarPartName, stepTestBarMinutes, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 import { usePlanningBoardTestBarPartCandidates } from '../../../api/hooks/production-schedule/grinding-planning-board-test-bar-parts';
 import { Dialog } from '../../../components/ui/Dialog';
 import { normalizeFullMachineName } from '../productionSchedule/machineName';
 
-import { PlanningBoardPartSearchKeyboard, usePlanningBoardPartSearch } from './PlanningBoardPartSearchKeyboard';
+import { PlanningBoardPartSearchKeyboard, PlanningBoardPartSearchModeButtons, usePlanningBoardPartSearch } from './PlanningBoardPartSearchKeyboard';
 
 import type { GrindingPlanningBoardTestBarPartCandidatesResponse } from '@raspi-system/shared-types';
 
@@ -19,7 +19,7 @@ type CandidateTab = keyof typeof candidateTabs;
 function useTestBarPartPicker(candidates: Candidates | undefined, initialQuery = '') {
   const [chosenTab, setChosenTab] = useState<CandidateTab | null>(null);
   const choices = useMemo(() => ({
-    recent: [...new Set((candidates?.recent ?? []).map(normalizeFullMachineName))].map(partName => ({ partName })),
+    recent: [...new Set((candidates?.recent ?? []).map(normalizeFullMachineName))].filter(Boolean).slice(0, 30).map(partName => ({ partName })),
     machine: (candidates?.parts ?? []).filter(part => part.machineStock),
     part: (candidates?.parts ?? []).filter(part => !part.machineStock)
   }), [candidates]);
@@ -34,6 +34,16 @@ function useTestBarPartPicker(candidates: Candidates | undefined, initialQuery =
   return { tab, hasMachines, search, changeTab };
 }
 
+function TestBarHeaderRow({ name, picker, disabled, children }: {
+  name: string; picker: ReturnType<typeof useTestBarPartPicker>; disabled: boolean; children: ReactNode;
+}) {
+  return <div className="flex shrink-0 flex-wrap items-center gap-3">
+    <h2 className="w-[348px] max-w-full truncate text-lg font-semibold">{name}</h2>
+    <PlanningBoardPartSearchModeButtons search={picker.search} disabled={disabled} />
+    {children}
+  </div>;
+}
+
 function TestBarPartPicker({ picker, disabled, loading, defaultName, input, inputLabel }: {
   picker: ReturnType<typeof useTestBarPartPicker>;
   disabled: boolean; loading: boolean; defaultName?: string; input: RefObject<HTMLInputElement | null>; inputLabel?: string;
@@ -42,9 +52,9 @@ function TestBarPartPicker({ picker, disabled, loading, defaultName, input, inpu
   const value = search.query.trim();
   const names = tab === 'recent' ? search.hits.map(part => part.partName)
     : [...new Set(search.hits.map(part => normalizeFullMachineName(part.partName)))];
-  return <div className="mt-3 grid min-h-[34rem] flex-1 grid-rows-[auto_minmax(140px,1fr)] gap-3 min-[721px]:min-h-0 min-[721px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] min-[721px]:grid-rows-1">
+  return <div className="mt-3 grid min-h-[34rem] flex-1 grid-rows-[auto_minmax(140px,1fr)] gap-3 min-[721px]:min-h-0 min-[721px]:grid-cols-[max-content_minmax(0,1fr)] min-[721px]:grid-rows-1">
     <div className="min-w-0 min-[721px]:overflow-y-auto">
-      <PlanningBoardPartSearchKeyboard search={search} disabled={disabled} tallKeys inputRef={input} inputLabel={inputLabel} />
+      <PlanningBoardPartSearchKeyboard search={search} disabled={disabled} compact inputRef={input} inputLabel={inputLabel} />
     </div>
     <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[10px] border border-slate-600" aria-busy={loading}>
       <div className="flex shrink-0 flex-wrap items-center gap-1 bg-slate-800 p-1.5">
@@ -81,18 +91,12 @@ export function PlanningBoardTestBarDialog({ sequence, resource: initialResource
   const value = Number(minutes);
   const valid = isValidTestBarMinutes(value) && isValidTestBarPartName(partName, true);
   const step = (delta: number) => setMinutes(String(stepTestBarMinutes(isValidTestBarMinutes(value) ? value : 30, delta)));
-  return <Dialog isOpen ariaLabel="テスト加工" title={normalizeFullMachineName(partName) || `テスト${sequence}`} onClose={onClose} initialFocusRef={input}
+  return <Dialog isOpen ariaLabel="テスト加工" onClose={onClose} initialFocusRef={input}
     size="full" overlayZIndex={90} overlayClassName="!items-center" className={dialogClass}>
     <form className={formClass} onSubmit={(event) => { event.preventDefault(); if (!valid || pending) return;
       setPending(true); setFailed(false); void onInsert(resource, value, partName || null).then((saved) => { if (saved) onClose(); else { setPending(false); setFailed(true); } });
     }}>
-      {legacyResources && legacyResources.length >= 2 && <div role="group" aria-label="機械" className="mt-3 flex shrink-0 flex-wrap gap-1.5">
-        {legacyResources.map((cd) => <button key={cd} type="button" aria-pressed={resource === cd} disabled={pending}
-          onClick={() => { if (resource !== cd) { setResource(cd); picker.changeTab(null); } }}
-          className={`h-11 min-w-[72px] rounded-lg border px-3 font-mono text-base font-bold ${resource === cd ? 'border-violet-300 bg-violet-300 text-indigo-950' : 'border-slate-600'}`}>{cd}</button>)}
-      </div>}
-      <TestBarPartPicker picker={picker} disabled={pending} loading={candidatesLoading} defaultName={`テスト${sequence}`} input={input} />
-      <div className="mt-3 flex shrink-0 flex-wrap items-center gap-3">
+      <TestBarHeaderRow name={normalizeFullMachineName(partName) || `テスト${sequence}`} picker={picker} disabled={pending}>
         <div className="flex items-center gap-1.5">
           <label htmlFor="planning-test-minutes" className="mr-1 text-sm text-slate-400">時間(分)</label>
           <div className="flex gap-1.5">
@@ -102,9 +106,15 @@ export function PlanningBoardTestBarDialog({ sequence, resource: initialResource
             <button type="button" aria-label="時間を5分増やす" className="h-11 w-11 rounded border border-slate-600 text-xl" disabled={pending || value >= TEST_BAR_MINUTES.max} onClick={() => step(TEST_BAR_MINUTES.step)}>＋</button>
           </div>
         </div>
-        <div className="flex min-w-[260px] flex-1 gap-2"><button type="submit" disabled={!valid || pending} className="h-12 flex-1 rounded-lg bg-violet-300 font-bold text-indigo-950 disabled:opacity-40">差し込む</button>
-          <button type="button" onClick={onClose} disabled={pending} className="h-12 flex-1 rounded-lg border border-slate-600">やめる</button></div>
-      </div>
+        <div className="ml-auto flex gap-3"><button type="submit" disabled={!valid || pending} className="h-12 w-[140px] rounded-lg bg-violet-300 font-bold text-indigo-950 disabled:opacity-40">差し込む</button>
+          <button type="button" onClick={onClose} disabled={pending} className="h-12 w-[140px] rounded-lg border border-slate-600">やめる</button></div>
+      </TestBarHeaderRow>
+      {legacyResources && legacyResources.length >= 2 && <div role="group" aria-label="機械" className="mt-3 flex shrink-0 flex-wrap gap-1.5">
+        {legacyResources.map((cd) => <button key={cd} type="button" aria-pressed={resource === cd} disabled={pending}
+          onClick={() => { if (resource !== cd) { setResource(cd); picker.changeTab(null); } }}
+          className={`h-11 min-w-[72px] rounded-lg border px-3 font-mono text-base font-bold ${resource === cd ? 'border-violet-300 bg-violet-300 text-indigo-950' : 'border-slate-600'}`}>{cd}</button>)}
+      </div>}
+      <TestBarPartPicker picker={picker} disabled={pending} loading={candidatesLoading} defaultName={`テスト${sequence}`} input={input} />
       {failed && <p role="alert" className="mt-2 text-sm text-rose-300">差し込めませんでした。</p>}
     </form>
   </Dialog>;
@@ -120,14 +130,16 @@ export function PlanningBoardTestBarRenameDialog({ name, resource, onRename, onC
   const valid = isValidTestBarPartName(partName);
   useEffect(() => { input.current?.select(); }, []);
 
-  return <Dialog isOpen ariaLabel="名前を書き換える" title={normalizeFullMachineName(name)} onClose={onClose} initialFocusRef={input}
+  return <Dialog isOpen ariaLabel="名前を書き換える" onClose={onClose} initialFocusRef={input}
     size="full" overlayZIndex={90} overlayClassName="!items-center" className={dialogClass}>
     <form className={formClass} onSubmit={(event) => { event.preventDefault(); if (valid && onRename(partName)) onClose(); }}>
+      <TestBarHeaderRow name={normalizeFullMachineName(name)} picker={picker} disabled={false}>
+        <div className="ml-auto flex gap-3">
+          <button type="submit" disabled={!valid} className="h-12 w-[140px] rounded-lg bg-violet-300 font-bold text-indigo-950 disabled:opacity-40">決める</button>
+          <button type="button" onClick={onClose} className="h-12 w-[140px] rounded-lg border border-slate-600">やめる</button>
+        </div>
+      </TestBarHeaderRow>
       <TestBarPartPicker picker={picker} disabled={false} loading={isLoading} input={input} inputLabel="名前" />
-      <div className="mt-3 flex shrink-0 gap-2">
-        <button type="submit" disabled={!valid} className="h-12 flex-1 rounded-lg bg-violet-300 font-bold text-indigo-950 disabled:opacity-40">決める</button>
-        <button type="button" onClick={onClose} className="h-12 flex-1 rounded-lg border border-slate-600">やめる</button>
-      </div>
     </form>
   </Dialog>;
 }

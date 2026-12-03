@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { GanttBar } from './planningBoardGanttLayout';
@@ -19,6 +19,15 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarContro
       dragIds: new Set(bars.filter(bar => bar.item.kind !== 'test').map(bar => bar.item.itemId)) };
   }, [lanes, selected]);
   const testSelectedId = testBarControls?.selectedId;
+  // A bar inserted from the dialog becomes the selected test bar; count it like a tapped one,
+  // also when the entered-only view opens with a test bar already selected.
+  const countedTestId = only ? testSelectedId : undefined;
+  const lastCountedTestId = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (countedTestId === lastCountedTestId.current) return;
+    lastCountedTestId.current = countedTestId;
+    if (countedTestId) setSelected(current => current.has(countedTestId) ? current : new Set([...current, countedTestId]));
+  }, [countedTestId]);
   const highlightedIds = useMemo(() => testSelectedId ? new Set([...selectedIds, testSelectedId]) : selectedIds, [selectedIds, testSelectedId]);
   const clear = useCallback(() => {
     setSelected(new Set());

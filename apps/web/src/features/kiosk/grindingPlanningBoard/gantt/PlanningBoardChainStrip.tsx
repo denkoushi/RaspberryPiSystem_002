@@ -25,6 +25,8 @@ type Props = {
   selectedItemIds: ReadonlySet<string>;
   onCompleteToggle?: (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete') => void;
   mount?: PlanningBoardMount;
+  /** Steps of items that cannot carry a mark get no 「段」 button. */
+  canMount?: (item: GrindingPlanningBoardItem) => boolean;
   completionPendingItemIds?: ReadonlySet<string>;
   disabled?: boolean;
   pieceDisabled?: boolean;
@@ -47,7 +49,7 @@ function nonconformityPanelStyle(button: HTMLButtonElement, count: number): CSSP
     ...(bar && bar.left < 600 ? { right: 8 } : { left: 8 }) };
 }
 
-export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, resourceNameMap, currentItemId, nonconformityResourceCd = bars[0]!.resource, onStep, onClose, chainView, onChainViewToggle, onCompleteToggle, mount, completionPendingItemIds, disabled, pieceDisabled, palletRequest }: Props) {
+export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, resourceNameMap, currentItemId, nonconformityResourceCd = bars[0]!.resource, onStep, onClose, chainView, onChainViewToggle, onCompleteToggle, mount, canMount, completionPendingItemIds, disabled, pieceDisabled, palletRequest }: Props) {
   const part = bars[0]!.item;
   const [palletFor, setPalletFor] = useState<string | null>(null);
   useEffect(() => setPalletFor(null), [part.itemId, currentItemId]);
@@ -87,7 +89,7 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, re
       {!bar.item.isCompleted && <PlanningBoardPiecePopover item={bar.item} variant="gantt" selected={selectedItemIds.has(bar.item.itemId)} disabled={pieceDisabled || disabled || completionPendingItemIds?.has(bar.item.itemId)} />}
       {onCompleteToggle && <PlanningBoardCompletionButton item={bar.item} onToggle={onCompleteToggle}
         disabled={disabled || completionPendingItemIds?.has(bar.item.itemId)} />}
-      {mount && !bar.item.isCompleted && <button type="button" aria-label="取り付け"
+      {mount && !bar.item.isCompleted && (!canMount || canMount(bar.item)) && <button type="button" aria-label="取り付け"
         aria-pressed={bar.item.mountedResourceCd === bar.resource} aria-disabled={frozen || undefined}
         disabled={disabled || mount.disabled || completionPendingItemIds?.has(bar.item.itemId) || bar.resource !== bar.item.effectiveResourceCd}
         className="grid h-9 min-w-9 shrink-0 place-items-center rounded-sm border-2 border-slate-300 px-1 font-bold tabular-nums text-white aria-pressed:bg-white aria-pressed:text-slate-950 disabled:opacity-60"

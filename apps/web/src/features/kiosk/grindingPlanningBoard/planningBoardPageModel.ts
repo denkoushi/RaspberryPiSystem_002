@@ -116,3 +116,7 @@ export function applyOptimisticOverride(
   };
 }
 
+/** The category (研削/切削) of the resource an item originally belongs to. */
+export function planningBoardItemCategory<C extends string>(resourceCategories: Readonly<Record<string, C>> | undefined, item: { originalResourceCd?: string | null }): C | undefined {
+  return resourceCategories?.[item.originalResourceCd ?? ''];
+}
