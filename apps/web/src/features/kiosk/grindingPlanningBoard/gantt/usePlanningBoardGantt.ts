@@ -40,8 +40,10 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const layoutMinutes = usePlanningBoardQueryData(useMemo(() => {
     if (!resourceMinutes) return undefined;
     const own = new Set(resourceMinutes.ownSourceResourceCds);
-    return { ownSourceResourceCds: resourceMinutes.ownSourceResourceCds, values: resourceMinutes.values.filter(value => own.has(value.resourceCd))
-      .map(({ resourceCd, fhincd, setupMinutes }) => ({ resourceCd, fhincd, setupMinutes, perUnitMinutes: 0 })) };
+    // Saves move the edited row to the end; sort so the comparison ignores order.
+    return { ownSourceResourceCds: [...own].sort(), values: resourceMinutes.values.filter(value => own.has(value.resourceCd))
+      .map(({ resourceCd, fhincd, setupMinutes }) => ({ resourceCd, fhincd, setupMinutes, perUnitMinutes: 0 }))
+      .sort((a, b) => a.resourceCd.localeCompare(b.resourceCd) || a.fhincd.localeCompare(b.fhincd)) };
   }, [resourceMinutes]));
   const sourceMutation = useUpdateKioskGrindingPlanningBoardResourceMinutesSource();
   const [valueSheetResource, setValueSheetResource] = useState<string | null>(null);
