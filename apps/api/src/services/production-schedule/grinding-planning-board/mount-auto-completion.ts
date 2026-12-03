@@ -1,0 +1,155 @@
+import type { Prisma, ProductionScheduleGrindingPlanningBoardMount } from '@prisma/client';
+import {
+  ganttRequiredMinutes, isEnteredPlanningBoardBar, planningBoardUnitSetupMinutes,
+  requiredMinutesUnknown, unitSetupMinutesByResource, type GrindingPlanningBoardItem
+} from '@raspi-system/shared-types';
+import { ApiError } from '../../../lib/errors.js';
+import { logger } from '../../../lib/logger.js';
+import { prisma } from '../../../lib/prisma.js';
+import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-board-resource-capacity.service.js';
+import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
+import { setProductionScheduleRowCompletionIntent } from '../production-schedule-command.service.js';
+import { runSessakuPieceOperation } from '../sessaku-pieces/piece-audit.js';
+import { setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces/sessaku-pieces.service.js';
+import { isCategoryResource, type MountCompletionGuard, type PlanningState } from './shared.js';
+import { readLaneCandidateKeys, readOverrides, readWinnerRowsByFseibans } from './source.js';
+import { lockState, readState, stateOrder } from './state.js';
+import { mixedPlanningLane, readPlanningTestBars } from './test-bars.js';
+import { resolveCurrentProjectionInTransaction } from './write.js';
+
+const MINUTE_MS = 60_000;
+const ACTOR = 'planning-board-mount-scheduler';
+type Mount = ProductionScheduleGrindingPlanningBoardMount;
+
+async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: PlanningState, resources: Iterable<string>) {
+  const overrides = await readOverrides(tx, siteKey);
+  const enteredIds = [...overrides.values()].filter((override) => override.entered).map((override) => override.itemKey);
+  const inboundKeys = await readLaneCandidateKeys(tx, siteKey, undefined, enteredIds);
+  const heads = new Map<string, { item: GrindingPlanningBoardItem; minutes: number | null }>();
+  if (!inboundKeys.length) return heads;
+  const order = stateOrder(state);
+  const [rows, { testBars }, policy, resourceCapacity] = await Promise.all([
+    readWinnerRowsByFseibans(tx, order, { resourceCds: [], inboundKeys }),
+    readPlanningTestBars(tx, siteKey),
+    getResourceCategoryPolicy({ siteKey }, tx),
+    getGrindingPlanningBoardResourceCapacity({ siteKey }, tx)
+  ]);
+  const { byItemId, resourceMinutes } = await resolveCurrentProjectionInTransaction({
+    client: tx, siteKey, sourceRowIds: [], itemIds: [], policy, resourceCapacity,
+    preloaded: { rows, state, overrides }
+  });
+  const items = [...byItemId.values()].filter((item) => isEnteredPlanningBoardBar(item) &&
+    isCategoryResource(item.originalResourceCd, 'cutting', policy));
+  const setup = unitSetupMinutesByResource(resourceMinutes);
+  for (const resource of resources) {
+    const [item] = mixedPlanningLane(items, testBars, order, resource);
+    if (!item || item.kind === 'test') continue;
+    const processing = ganttRequiredMinutes(item);
+    const minutes = processing == null || requiredMinutesUnknown(item) || item.standardHoursMissing
+      ? null : processing + planningBoardUnitSetupMinutes(item, undefined, undefined, setup.get(resource));
+    heads.set(resource, { item, minutes });
+  }
+  return heads;
+}
+
+function mountWhere(siteKey: string, mount: Mount) {
+  const { sourceRowId, itemKey, resourceCd, mountedAt, countingStartedAt } = mount;
+  return { siteKey, sourceRowId, itemKey, resourceCd, mountedAt, countingStartedAt };
+}
+
+function isMountedItem(item: GrindingPlanningBoardItem | undefined, mount: Mount): boolean {
+  return item?.itemId === mount.itemKey && item.sourceRowId === mount.sourceRowId && item.effectiveResourceCd === mount.resourceCd;
+}
+
+function elapsed(now: Date, started: Date, minutes: number | null | undefined): boolean {
+  return minutes != null && Number.isFinite(minutes) && now.getTime() - started.getTime() >= minutes * MINUTE_MS;
+}
+
+async function completeMount(siteKey: string, mount: Mount, item: GrindingPlanningBoardItem, now: Date) {
+  const verifyMount: MountCompletionGuard = async (tx, sourceRowId) => {
+    // Completion already holds the board and source-row locks. Recheck after
+    // waiting for other writes, never committing on a stale lane or mount.
+    const [state, matching] = await Promise.all([
+      readState(tx, siteKey),
+      tx.productionScheduleGrindingPlanningBoardMount.count({ where: mountWhere(siteKey, mount) })
+    ]);
+    if (sourceRowId === mount.sourceRowId && matching) {
+      const head = (await readHeads(tx, siteKey, state, [mount.resourceCd])).get(mount.resourceCd);
+      if (isMountedItem(head?.item, mount) && elapsed(now, mount.countingStartedAt!, head?.minutes)) return;
+    }
+    throw new ApiError(409, '取り付けまたは加工順が更新されています', undefined, 'STALE_PLANNING_BOARD_MOUNT');
+  };
+  if (item.kind === 'row') {
+    await setProductionScheduleRowCompletionIntent({ rowId: item.sourceRowId, locationKey: siteKey, intent: 'complete', verifyMount });
+    return;
+  }
+  const pieceId = item.pieceId!;
+  const intent = 'complete' as const;
+  const target = (current: GrindingPlanningBoardItem) => ({
+    siteKey, pieceId, itemId: current.itemId, intent,
+    expectedPieceSetVersion: current.pieceSetVersion!, itemRevision: current.itemRevision, verifyMount
+  });
+  const auditContext = (current: GrindingPlanningBoardItem, action: string) => ({
+    action, siteKey, actorDeviceName: ACTOR, pieceIds: [pieceId],
+    expectedVersion: current.pieceSetVersion, itemRevision: current.itemRevision
+  });
+  if (!item.opRange) {
+    await runSessakuPieceOperation(auditContext(item, 'complete'), (audit) => setSessakuPieceCompletion({ ...target(item), audit }));
+    return;
+  }
+  let current = item;
+  for (const { opNo } of item.ops ?? []) {
+    if (current.completedOpNos?.includes(opNo)) continue;
+    const response = await runSessakuPieceOperation(auditContext(current, 'op_complete'),
+      (audit) => setSessakuPieceOpCompletion({ ...target(current), opNo, audit }));
+    // Each operation updates the piece set version. A failure leaves the
+    // remaining operations for the next tick with a fresh projection.
+    const saved = response.pieces.find((piece) => piece.itemId === item.itemId);
+    if (!saved || saved.isCompleted) break;
+    current = saved;
+  }
+}
+
+export async function runPlanningBoardMountAutoCompletion(now?: Date): Promise<void> {
+  const mounts = await prisma.productionScheduleGrindingPlanningBoardMount.findMany({
+    where: { mountedAt: { not: null }, siteKey: { not: null } }
+  });
+  const bySite = new Map<string, Mount[]>();
+  for (const mount of mounts) {
+    if (!mount.siteKey) continue;
+    const siteMounts = bySite.get(mount.siteKey);
+    if (siteMounts) siteMounts.push(mount);
+    else bySite.set(mount.siteKey, [mount]);
+  }
+  for (const [siteKey, siteMounts] of bySite) {
+    try {
+      const due = await prisma.$transaction(async (tx) => {
+        const state = await lockState(tx, siteKey);
+        const heads = await readHeads(tx, siteKey, state, new Set(siteMounts.map(({ resourceCd }) => resourceCd)));
+        const observedAt = now ?? new Date();
+        const ready: Array<{ mount: Mount; item: GrindingPlanningBoardItem }> = [];
+        for (const mount of siteMounts) {
+          const head = heads.get(mount.resourceCd);
+          const started = mount.countingStartedAt;
+          const atHead = head != null && isMountedItem(head.item, mount);
+          if (atHead && started && elapsed(observedAt, started, head.minutes)) ready.push({ mount, item: head.item });
+          if (atHead === Boolean(started)) continue;
+          const countingStartedAt = atHead ? new Date(Math.max(mount.mountedAt!.getTime(), observedAt.getTime())) : null;
+          await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
+            where: mountWhere(siteKey, mount), data: { countingStartedAt }
+          });
+        }
+        return ready;
+      }, { timeout: 30_000 });
+      for (const { mount, item } of due) {
+        try {
+          await completeMount(siteKey, mount, item, now ?? new Date());
+        } catch (error) {
+          logger.warn({ err: error, siteKey, itemId: item.itemId }, 'Planning board mount completion failed');
+        }
+      }
+    } catch (error) {
+      logger.warn({ err: error, siteKey }, 'Planning board mount timing failed');
+    }
+  }
+}

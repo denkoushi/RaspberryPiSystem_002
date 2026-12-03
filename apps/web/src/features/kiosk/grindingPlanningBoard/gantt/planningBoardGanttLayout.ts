@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, ganttRequiredMinutes, isUnitPiece, planningBoardUnitSetupMinutes, requiredMinutesUnknown, unitSetupMinutesByResource } from '@raspi-system/shared-types';
 
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
@@ -13,7 +13,7 @@ import {
   sortGrindingPlanningBoardItems
 } from '../sortGrindingPlanningBoardItems';
 
-import { buildUnitSegments, ganttRequiredMinutes, isUnitPiece, planningBoardUnitSetupMinutes, unitSetupMinutesByResource } from './planningBoardUnitSegments';
+import { buildUnitSegments } from './planningBoardUnitSegments';
 
 import type { OpSegment } from './planningBoardUnitSegments';
 import type { PlanningBoardAllocation } from '../types';
@@ -46,11 +46,6 @@ export function comparePlanningBoardChainOrder(left: GrindingPlanningBoardItem, 
   return compareProcessOrder(left.processOrder, right.processOrder) ||
     comparePlanningBoardPieceSlot(left, right) ||
     comparePlanningBoardItemPosition(left, right);
-}
-
-function requiredMinutesUnknown(item: GrindingPlanningBoardBar): boolean {
-  if (item.kind === 'test' || isUnitPiece(item)) return false;
-  return !item.requiredMinutesKnown || (item.kind === 'piece' ? item.requiredMinutes == null : !item.requiredMinutes);
 }
 
 // Sibling pieces are one process; ordinary rows retain their individual chain positions.

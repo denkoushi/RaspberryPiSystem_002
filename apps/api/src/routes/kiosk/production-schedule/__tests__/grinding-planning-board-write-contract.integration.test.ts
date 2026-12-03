@@ -39,6 +39,7 @@ let registerCompletion: typeof import('../complete.js').registerProductionSchedu
 let registerErrorHandler: typeof import('../../../../plugins/error-handler.js').registerErrorHandler;
 let createStore: typeof import('../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js').createInMemoryLeaderboardShellSnapshotStore;
 let rewarm: typeof import('../../../../services/production-schedule/grinding-planning-board.service.js').scheduleGrindingPlanningBoardRewarm;
+let autoCompleteMounts: typeof import('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js').runPlanningBoardMountAutoCompletion;
 if (hasDedicatedDatabase) {
   process.env.DATABASE_URL = testDatabaseUrl;
   ({ prisma } = await import('../../../../lib/prisma.js'));
@@ -48,6 +49,7 @@ if (hasDedicatedDatabase) {
   ({ registerErrorHandler } = await import('../../../../plugins/error-handler.js'));
   ({ createInMemoryLeaderboardShellSnapshotStore: createStore } = await import('../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js'));
   ({ scheduleGrindingPlanningBoardRewarm: rewarm } = await import('../../../../services/production-schedule/grinding-planning-board.service.js'));
+  ({ runPlanningBoardMountAutoCompletion: autoCompleteMounts } = await import('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js'));
 }
 
 const base = '/kiosk/production-schedule/grinding-planning-board';
@@ -376,6 +378,74 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       items: [{ itemId, itemRevision, overrideVersion, mountedResourceCd: '1', mountedPalletNo: 12 }] });
     expect(result.statusCode, result.body).toBe(200);
     expect(itemFor(await board('excel', false, 'B'))).toMatchObject({ mountedResourceCd: '1', mountedPalletNo: 12 });
+  });
+
+  it.each(['row', 'piece', 'range'] as const)('automatically completes a mounted %s and keeps a manual reopen', async (kind) => {
+    let targetId: string | undefined;
+    let pieceId: string | undefined;
+    const range = kind === 'range';
+    if (range) {
+      const saved = await saveMinutes({ perUnitMinutes: 7, setupMinutes: 2, ops: [
+        { opNo: 1, minutes: 2, setupMinutes: 2 }, { opNo: 2, minutes: 2, setupMinutes: 0 },
+        { opNo: 3, minutes: 3, setupMinutes: 0 }
+      ] });
+      expect(saved.statusCode, saved.body).toBe(200);
+    }
+    if (kind !== 'row') {
+      const set = await prisma.productionScheduleSessakuPieceSet.create({ data: {
+        csvDashboardId: dashboardId, fseiban: seiban, fhincd: part, fsigencd: '1', fkojun: '1', productNo: '1',
+        plannedQuantity: 5, nextPosition: 3, pieces: { create: [
+          { position: 1, quantity: 1, ...(range ? { opSplits: { create: {
+            fromOpNo: 2, sourceResourceCd: '1', leadingSourceResourceCd: '1'
+          } } } : {}) },
+          { position: 2, quantity: 4 }
+        ] }
+      }, include: { pieces: { orderBy: { position: 'asc' } } } });
+      pieceId = set.pieces[0]!.id;
+      targetId = range ? `pieceops:${pieceId}:2` : `piece:${pieceId}`;
+    }
+    const read = () => board('excel', kind !== 'row');
+    const target = (snapshot: GrindingPlanningBoardResponse) =>
+      targetId ? snapshot.items.find((item) => item.itemId === targetId)! : itemFor(snapshot);
+    const update = async (patch: object, entryOrder = false) => {
+      const snapshot = await read();
+      const { itemId, itemRevision, version: overrideVersion } = target(snapshot);
+      const saved = await request('PUT', '/overrides', { sourceRevision: snapshot.sourceRevision, ...(entryOrder ? { entryOrder: true } : {}),
+        items: [{ itemId, itemRevision, overrideVersion, ...patch }] });
+      expect(saved.statusCode, saved.body).toBe(200);
+    };
+    await update({ entered: true, alternateRank: 1, mountedResourceCd: '1' }, true);
+    const table = prisma.productionScheduleGrindingPlanningBoardMount;
+    const key = { sourceRowId: rowIds[0]!, itemKey: target(await read()).itemId };
+    const where = { sourceRowId_itemKey: key };
+    const mounted = await table.findUniqueOrThrow({ where });
+    expect(mounted).toMatchObject({ siteKey: site, mountedAt: expect.any(Date), countingStartedAt: null });
+    const start = new Date(mounted.mountedAt!.getTime() + 1);
+    await autoCompleteMounts(start);
+    await update({ mountedResourceCd: '1', mountedPalletNo: 12 });
+    expect(await table.findUniqueOrThrow({ where })).toMatchObject({
+      palletNo: 12, mountedAt: mounted.mountedAt, countingStartedAt: start
+    });
+
+    const due = new Date(start.getTime() + 24 * 60 * 60_000);
+    await autoCompleteMounts(due);
+    expect(await table.findUnique({ where })).toBeNull();
+    const completed = target(await read());
+    // Range bars report completion from their operations, as with the per-operation check.
+    expect(completed).toMatchObject({ isCompleted: true, completionSource: range ? null : 'manual' });
+    if (range) expect((await read()).items.find((item) => item.itemId === `piece:${pieceId}`)!.isCompleted).toBe(false);
+
+    const undo = kind === 'row'
+      ? await app!.inject({ method: 'PUT', url: `/kiosk/production-schedule/${completed.sourceRowId}/completion`,
+        headers: { 'x-client-key': 'A' }, payload: { intent: 'incomplete' } })
+      : await request('PUT', `/pieces/${pieceId}${range ? '/ops/2' : ''}/completion`, {
+        itemId: completed.itemId, expectedPieceSetVersion: completed.pieceSetVersion,
+        itemRevision: completed.itemRevision, intent: 'incomplete'
+      });
+    expect(undo.statusCode, undo.body).toBe(200);
+    await autoCompleteMounts(due);
+    expect(target(await read()).isCompleted).toBe(false);
+    expect(await table.findUnique({ where })).toBeNull();
   });
 
   it.each(['toggle', 'completion', 'move', 'entered removal', 'assignment loss'] as const)(

@@ -184,6 +184,7 @@ const EXPECTED_SCHEDULER_NAMES = [
   'signage-render',
   'part-measurement-drawing-dimension-map',
   'grinding-planning-board-startup-warmup',
+  'grinding-planning-board-mount-auto-completion',
   'sessaku-auto-unit-split',
   'procedure-term-learning',
   'advisory-check',

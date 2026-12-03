@@ -2290,12 +2290,15 @@ model ProductionScheduleGrindingPlanningBoardOverride {
 }
 
 model ProductionScheduleGrindingPlanningBoardMount {
-  itemKey     String   @db.VarChar(1000)
-  sourceRowId String
-  pieceId     String?
-  resourceCd  String   @db.VarChar(20)
-  opNos       Int[]    @default([])
-  palletNo    Int?
+  itemKey           String    @db.VarChar(1000)
+  sourceRowId       String
+  pieceId           String?
+  resourceCd        String    @db.VarChar(20)
+  opNos             Int[]     @default([])
+  palletNo          Int?
+  siteKey           String?   @db.VarChar(100)
+  mountedAt         DateTime?
+  countingStartedAt DateTime?
 
   sourceRow CsvDashboardRow                @relation(fields: [sourceRowId], references: [id], onDelete: Cascade, map: "PSPlanningMount_row_fk")
   piece     ProductionScheduleSessakuPiece? @relation(fields: [pieceId], references: [id], onDelete: Cascade, map: "PSPlanningMount_piece_fk")
