@@ -11,10 +11,10 @@ export async function writePlanningBoardMounts(client: Prisma.TransactionClient,
     const item = current.byItemId.get(request.itemId)!;
     const key = { sourceRowId: item.sourceRowId, itemKey: item.itemId };
     const values = { pieceId: item.pieceId ?? null, resourceCd, palletNo: request.mountedPalletNo ?? null, opNos: item.opRange ? (item.ops ?? []).map((op) => op.opNo) : [] };
-    if (request.mountedPalletNo !== undefined) {
-      const saved = await client.productionScheduleGrindingPlanningBoardMount.updateMany({ where: { ...key, resourceCd }, data: values });
-      if (saved.count) continue;
-    }
+    // A repeated mount on the same machine keeps its timing; only a new mount restarts it.
+    const saved = await client.productionScheduleGrindingPlanningBoardMount.updateMany({ where: { ...key, resourceCd },
+      data: request.mountedPalletNo !== undefined ? values : { ...values, palletNo: null } });
+    if (saved.count) continue;
     const timing = { siteKey, mountedAt: new Date(), countingStartedAt: null };
     await client.productionScheduleGrindingPlanningBoardMount.upsert({
       where: { sourceRowId_itemKey: key }, create: { ...key, ...values, ...timing }, update: { ...values, ...timing }

@@ -201,6 +201,7 @@ describe('atomic resource move with real item projection', () => {
           ...('entered' in patch ? { entryOrder: true as const } : {}), items: [{ ...ref(current), ...patch }] });
       };
       await expect(save({ mountedResourceCd: '581' })).rejects.toMatchObject({ code: 'INVALID_MOUNT_RESOURCE' });
+      mocks.tx.productionScheduleGrindingPlanningBoardMount.updateMany.mockResolvedValueOnce({ count: 0 });
       await expect(save({ mountedResourceCd: '305' })).resolves.toMatchObject({ items: [{ mountedResourceCd: '305' }] });
       const key = { sourceRowId: 'row', itemKey };
       const timing = { siteKey: 'site', mountedAt: expect.any(Date), countingStartedAt: null };
@@ -210,7 +211,8 @@ describe('atomic resource move with real item projection', () => {
       });
       expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
       await expect(save({ mountedResourceCd: '305', mountedPalletNo: 12 })).resolves.toMatchObject({ items: [{ mountedResourceCd: '305', mountedPalletNo: 12 }] });
-      expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.updateMany).toHaveBeenCalledExactlyOnceWith({
+      expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.updateMany).toHaveBeenCalledTimes(2);
+      expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.updateMany).toHaveBeenLastCalledWith({
         where: { ...key, resourceCd: '305' }, data: { pieceId: null, resourceCd: '305', palletNo: 12, opNos: [] }
       });
       expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.upsert).toHaveBeenCalledOnce();

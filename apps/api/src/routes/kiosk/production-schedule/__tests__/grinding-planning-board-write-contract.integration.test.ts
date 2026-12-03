@@ -380,7 +380,8 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     expect(itemFor(await board('excel', false, 'B'))).toMatchObject({ mountedResourceCd: '1', mountedPalletNo: 12 });
   });
 
-  it.each(['row', 'piece', 'range'] as const)('automatically completes a mounted %s and keeps a manual reopen', async (kind) => {
+  it.each(['row', 'unentered', 'piece', 'range'] as const)('automatically completes a mounted %s and keeps a manual reopen', async (variant) => {
+    const kind = variant === 'unentered' ? 'row' : variant;
     let targetId: string | undefined;
     let pieceId: string | undefined;
     const range = kind === 'range';
@@ -414,7 +415,8 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
         items: [{ itemId, itemRevision, overrideVersion, ...patch }] });
       expect(saved.statusCode, saved.body).toBe(200);
     };
-    await update({ entered: true, alternateRank: 1, mountedResourceCd: '1' }, true);
+    if (variant === 'unentered') await update({ mountedResourceCd: '1' });
+    else await update({ entered: true, alternateRank: 1, mountedResourceCd: '1' }, true);
     const table = prisma.productionScheduleGrindingPlanningBoardMount;
     const key = { sourceRowId: rowIds[0]!, itemKey: target(await read()).itemId };
     const where = { sourceRowId_itemKey: key };
@@ -425,6 +427,11 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     await update({ mountedResourceCd: '1', mountedPalletNo: 12 });
     expect(await table.findUniqueOrThrow({ where })).toMatchObject({
       palletNo: 12, mountedAt: mounted.mountedAt, countingStartedAt: start
+    });
+    // Mounting the same machine again keeps the clock running.
+    await update({ mountedResourceCd: '1' });
+    expect(await table.findUniqueOrThrow({ where })).toMatchObject({
+      palletNo: null, mountedAt: mounted.mountedAt, countingStartedAt: start
     });
 
     const due = new Date(start.getTime() + 24 * 60 * 60_000);

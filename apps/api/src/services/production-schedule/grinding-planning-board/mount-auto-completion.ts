@@ -1,6 +1,6 @@
 import type { Prisma, ProductionScheduleGrindingPlanningBoardMount } from '@prisma/client';
 import {
-  ganttRequiredMinutes, isEnteredPlanningBoardBar, planningBoardUnitSetupMinutes,
+  ganttRequiredMinutes, planningBoardUnitSetupMinutes,
   requiredMinutesUnknown, unitSetupMinutesByResource, type GrindingPlanningBoardItem
 } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
@@ -13,7 +13,7 @@ import { runSessakuPieceOperation } from '../sessaku-pieces/piece-audit.js';
 import { setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces/sessaku-pieces.service.js';
 import { isCategoryResource, type MountCompletionGuard, type PlanningState } from './shared.js';
 import { readLaneCandidateKeys, readOverrides, readWinnerRowsByFseibans } from './source.js';
-import { lockState, readState, stateOrder } from './state.js';
+import { readState, readStateUncheckedFseibans, stateOrder } from './state.js';
 import { mixedPlanningLane, readPlanningTestBars } from './test-bars.js';
 import { resolveCurrentProjectionInTransaction } from './write.js';
 
@@ -22,14 +22,18 @@ const ACTOR = 'planning-board-mount-scheduler';
 type Mount = ProductionScheduleGrindingPlanningBoardMount;
 
 async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: PlanningState, resources: Iterable<string>) {
+  const resourceCds = [...resources];
   const overrides = await readOverrides(tx, siteKey);
-  const enteredIds = [...overrides.values()].filter((override) => override.entered).map((override) => override.itemKey);
-  const inboundKeys = await readLaneCandidateKeys(tx, siteKey, undefined, enteredIds);
+  // Every bar of the machine's lane, entered or not, in the order the gantt shows.
+  const inboundKeys = [];
+  for (const resource of resourceCds) inboundKeys.push(...await readLaneCandidateKeys(tx, siteKey, resource, []));
   const heads = new Map<string, { item: GrindingPlanningBoardItem; minutes: number | null }>();
-  if (!inboundKeys.length) return heads;
-  const order = stateOrder(state);
+  if (!resourceCds.length) return heads;
+  // Hidden seibans are not on the gantt, so they never hold a mounted bar back.
+  const hidden = new Set(await readStateUncheckedFseibans(state, tx));
+  const order = stateOrder(state).filter((fseiban) => !hidden.has(fseiban));
   const [rows, { testBars }, policy, resourceCapacity] = await Promise.all([
-    readWinnerRowsByFseibans(tx, order, { resourceCds: [], inboundKeys }),
+    readWinnerRowsByFseibans(tx, order, { resourceCds, inboundKeys }),
     readPlanningTestBars(tx, siteKey),
     getResourceCategoryPolicy({ siteKey }, tx),
     getGrindingPlanningBoardResourceCapacity({ siteKey }, tx)
@@ -38,8 +42,7 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
     client: tx, siteKey, sourceRowIds: [], itemIds: [], policy, resourceCapacity,
     preloaded: { rows, state, overrides }
   });
-  const items = [...byItemId.values()].filter((item) => isEnteredPlanningBoardBar(item) &&
-    isCategoryResource(item.originalResourceCd, 'cutting', policy));
+  const items = [...byItemId.values()].filter((item) => isCategoryResource(item.originalResourceCd, 'cutting', policy));
   const setup = unitSetupMinutesByResource(resourceMinutes);
   for (const resource of resources) {
     const [item] = mixedPlanningLane(items, testBars, order, resource);
@@ -62,7 +65,7 @@ function isMountedItem(item: GrindingPlanningBoardItem | undefined, mount: Mount
 }
 
 function elapsed(now: Date, started: Date, minutes: number | null | undefined): boolean {
-  return minutes != null && Number.isFinite(minutes) && now.getTime() - started.getTime() >= minutes * MINUTE_MS;
+  return minutes != null && Number.isFinite(minutes) && minutes > 0 && now.getTime() - started.getTime() >= minutes * MINUTE_MS;
 }
 
 async function completeMount(siteKey: string, mount: Mount, item: GrindingPlanningBoardItem, now: Date) {
@@ -124,7 +127,8 @@ export async function runPlanningBoardMountAutoCompletion(now?: Date): Promise<v
   for (const [siteKey, siteMounts] of bySite) {
     try {
       const due = await prisma.$transaction(async (tx) => {
-        const state = await lockState(tx, siteKey);
+        // Read without the board lock so kiosk writes never wait; completion rechecks under the locks.
+        const state = await readState(tx, siteKey);
         const heads = await readHeads(tx, siteKey, state, new Set(siteMounts.map(({ resourceCd }) => resourceCd)));
         const observedAt = now ?? new Date();
         const ready: Array<{ mount: Mount; item: GrindingPlanningBoardItem }> = [];
@@ -132,11 +136,14 @@ export async function runPlanningBoardMountAutoCompletion(now?: Date): Promise<v
           const head = heads.get(mount.resourceCd);
           const started = mount.countingStartedAt;
           const atHead = head != null && isMountedItem(head.item, mount);
-          if (atHead && started && elapsed(observedAt, started, head.minutes)) ready.push({ mount, item: head.item });
-          if (atHead === Boolean(started)) continue;
-          const countingStartedAt = atHead ? new Date(Math.max(mount.mountedAt!.getTime(), observedAt.getTime())) : null;
+          // Keep a range mount's operations current so the completion trigger removes it.
+          const opNos = atHead && head.item.opRange ? (head.item.ops ?? []).map(({ opNo }) => opNo) : mount.opNos;
+          const opsChanged = opNos.join() !== mount.opNos.join();
+          if (atHead && started && !opsChanged && elapsed(observedAt, started, head.minutes)) ready.push({ mount, item: head.item });
+          if (atHead === Boolean(started) && !opsChanged) continue;
+          const countingStartedAt = atHead ? started ?? new Date(Math.max(mount.mountedAt!.getTime(), observedAt.getTime())) : null;
           await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
-            where: mountWhere(siteKey, mount), data: { countingStartedAt }
+            where: mountWhere(siteKey, mount), data: { countingStartedAt, opNos }
           });
         }
         return ready;

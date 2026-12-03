@@ -17,7 +17,7 @@ vi.mock('../grinding-planning-board/source.js', () => ({
   readOverrides: async () => new Map(), readLaneCandidateKeys: async () => [{}], readWinnerRowsByFseibans: async () => []
 }));
 vi.mock('../grinding-planning-board/state.js', () => ({
-  lockState: async () => ({}), readState: async () => ({}), stateOrder: () => ['S']
+  readState: async () => ({}), readStateUncheckedFseibans: async () => [], stateOrder: () => ['S']
 }));
 vi.mock('../grinding-planning-board/test-bars.js', async (original) => ({
   ...await original<typeof import('../grinding-planning-board/test-bars.js')>(), readPlanningTestBars: mocks.testBars
