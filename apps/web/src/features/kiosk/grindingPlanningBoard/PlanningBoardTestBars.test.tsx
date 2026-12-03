@@ -169,7 +169,7 @@ describe('テスト加工の画面', () => {
     await waitFor(() => expect(insert).toHaveBeenCalledWith('300', 30, 'モータブラケット'));
   });
   it('shows at most 30 recent names after merging full- and half-width duplicates', () => {
-    api.recent = ['ＡＢＣ', 'ABC', ...Array.from({ length: 40 }, (_, i) => `N${i}`)];
+    api.recent = ['ＡＢＣ', '　', 'ABC', ...Array.from({ length: 40 }, (_, i) => `N${i}`)];
     render(<PlanningBoardTestBarDialog sequence={5} resource="300" onInsert={vi.fn()} onClose={vi.fn()} />);
     const names = within(screen.getByRole('group', { name: '部品候補' })).getAllByRole('button').map(button => button.textContent);
     expect(names).toEqual(['テスト5', 'ABC', ...Array.from({ length: 29 }, (_, i) => `N${i}`)]);
@@ -595,6 +595,30 @@ describe('切削の入れた分', () => {
     rerender({ selectedId: test.itemId });
     expect(result.current.selectedIds).toEqual(new Set([test.itemId]));
     expect(result.current.testSelected).toBe(true);
+  });
+
+  it('counts an already selected test bar when switching to the entered-only view', () => {
+    const f = fixture();
+    const test = testBar();
+    const panes = [[{ item: f.items[0]!, start: 1 }, { item: test, start: 2 }]] as GanttBar[][];
+    const testBarControls = controls({ selectedId: test.itemId, selectedBar: test });
+    const { result, rerender } = renderHook(({ only }) => usePlanningBoardEnteredGantt({
+      enteredOrder: { only, change: vi.fn(), commit: vi.fn() }, testBarControls
+    }, panes, null, vi.fn()), { initialProps: { only: false } });
+    expect(result.current.selectedIds).toEqual(new Set());
+    rerender({ only: true });
+    expect(result.current.selectedIds).toEqual(new Set([test.itemId]));
+  });
+
+  it('counts a selected test bar when the entered-only view mounts', () => {
+    const f = fixture();
+    const test = testBar();
+    const panes = [[{ item: f.items[0]!, start: 1 }, { item: test, start: 2 }]] as GanttBar[][];
+    const { result } = renderHook(() => usePlanningBoardEnteredGantt({
+      enteredOrder: { only: true, change: vi.fn(), commit: vi.fn() },
+      testBarControls: controls({ selectedId: test.itemId, selectedBar: test })
+    }, panes, null, vi.fn()));
+    expect(result.current.selectedIds).toEqual(new Set([test.itemId]));
   });
 });
 

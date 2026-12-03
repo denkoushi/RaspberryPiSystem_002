@@ -317,7 +317,7 @@ describe('test bar part names', () => {
     expect(sql.sql).toContain('ORDER BY "machineStock" DESC, parts."partName"');
     expect(mocks.categoryResource).toHaveBeenCalledWith('761', 'all', { cuttingExcludedResourceCds: [] });
   });
-  it('reads recent names from the name history by usedAt desc, up to 100', async () => {
+  it('reads recent names from the name history by usedAt desc then name, up to 100', async () => {
     const names = Array.from({ length: 100 }, (_, i) => `過去の名前${i}`);
     mocks.queryRaw.mockResolvedValue([]);
     mocks.partNames.findMany.mockResolvedValue(names.map(partName => ({ partName })));
@@ -325,7 +325,7 @@ describe('test bar part names', () => {
     const site = await getPlanningTestBarPartCandidates({ siteKey: 'site' });
     expect(machine.recent).toEqual(names);
     expect(site.recent).toEqual(names);
-    const query = { where: { csvDashboardId: '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01', siteKey: 'site' }, select: { partName: true }, orderBy: { usedAt: 'desc' }, take: 100 };
+    const query = { where: { csvDashboardId: '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01', siteKey: 'site' }, select: { partName: true }, orderBy: [{ usedAt: 'desc' }, { partName: 'asc' }], take: 100 };
     expect(mocks.partNames.findMany.mock.calls).toEqual([[query], [query]]);
     expect(mocks.table.groupBy).not.toHaveBeenCalled();
   });
@@ -336,7 +336,9 @@ describe('test bar part names', () => {
     await mutatePlanningTestBar({ ...request, action: 'rename', id: rows[0]!.id, expectedVersion: testBar.version, partName: '新しい名前' });
     expect(mocks.partNames.upsert).toHaveBeenCalledTimes(2);
     expect(mocks.partNames.upsert.mock.calls[1]![0]).toMatchObject({ where: { csvDashboardId_siteKey_partName: { siteKey: 'site', partName: '新しい名前' } } });
-    expect(mocks.partNames).not.toHaveProperty('delete');
+    // The old name's row is only touched by its own upsert, so it stays in the history.
+    expect(mocks.partNames.upsert.mock.calls[1]![0]).toMatchObject({ create: { partName: '新しい名前' }, update: { usedAt: expect.any(Date) } });
+    expect(Object.keys(mocks.partNames.upsert.mock.calls[1]![0].update)).toEqual(['usedAt']);
   });
 
   it('keeps the last name-use timestamp when changing minutes or deleting a bar', async () => {

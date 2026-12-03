@@ -61,7 +61,7 @@ export async function getPlanningTestBarPartCandidates(params: { siteKey: string
     // The screen merges full/half-width duplicates before cutting to 30, so return extra names.
     prisma.productionScheduleGrindingPlanningBoardTestBarPartName.findMany({
       where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey },
-      select: { partName: true }, orderBy: { usedAt: 'desc' }, take: 100
+      select: { partName: true }, orderBy: [{ usedAt: 'desc' }, { partName: 'asc' }], take: 100
     })
   ]);
   return { parts, recent: recent.map(({ partName }) => partName) };
@@ -252,7 +252,7 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
     if (row.version !== params.expectedVersion || (params.action !== 'restore' && row.deletedAt)) throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
     const current = await readLane(row.resourceCd);
     await tx.productionScheduleGrindingPlanningBoardTestBar.update({ where: { id: row.id }, data: {
-      // Name history uses updatedAt. Only a rename refreshes it on existing bars.
+      // Only a rename moves updatedAt; other edits keep it.
       ...(params.action === 'rename' ? {} : { updatedAt: row.updatedAt }),
       ...(params.action === 'delete' ? { deletedAt: new Date() } : params.action === 'restore' ? { deletedAt: null } : params.action === 'minutes' ? { minutes: params.minutes } : params.action === 'rename' ? { partName } : { completedAt: params.action === 'complete' ? new Date() : null }), version: { increment: 1 }
     } });
