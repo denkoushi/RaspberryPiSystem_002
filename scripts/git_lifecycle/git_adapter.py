@@ -415,6 +415,40 @@ class GitAdapter:
             raise GitAdapterError("main worktree is not available")
         self._run(["merge", "--ff-only", "refs/remotes/origin/main"], cwd=main.path)
 
+    def configured_task_root(self) -> Path | None:
+        """Return ``lifecycle.worktreeRoot`` from the repository config, if set.
+
+        The root is never created here: a missing directory (for example an
+        unmounted external disk) must stop ``start`` instead of writing into
+        the bare mount point.
+        """
+
+        result = self._run(
+            ["config", "--local", "--get", WORKTREE_ROOT_CONFIG_KEY], check=False
+        )
+        value = _decode(result.stdout).strip()
+        if result.returncode or not value:
+            return None
+        root = Path(value).expanduser()
+        if not root.is_absolute():
+            raise GitAdapterError(f"{WORKTREE_ROOT_CONFIG_KEY} must be absolute: {value}")
+        if not root.is_dir():
+            raise GitAdapterError(f"{WORKTREE_ROOT_CONFIG_KEY} does not exist: {value}")
+        return root
+
+    def task_roots(self) -> tuple[Path, ...]:
+        """Return the roots whose direct children are task worktrees.
+
+        The configured root (if any) comes first and receives new worktrees;
+        the default sibling root stays eligible for cleanup.
+        """
+
+        default = default_task_root(self.repo_root)
+        configured = self.configured_task_root()
+        if configured is None or configured.resolve() == default.resolve():
+            return (default,)
+        return (configured, default)
+
     def _check_branch(self, branch: str) -> None:
         if not branch or "\x00" in branch or branch.startswith("-"):
             raise GitAdapterError("invalid branch name")
@@ -423,14 +457,25 @@ class GitAdapter:
             raise GitAdapterError(f"invalid branch name: {branch}")
 
 
-def worktree_path_for_branch(repo_root: Path, branch: str) -> Path:
-    """Return the stable sibling worktree path used by ``start``."""
+WORKTREE_ROOT_CONFIG_KEY = "lifecycle.worktreeRoot"
+
+
+def default_task_root(repo_root: Path) -> Path:
+    """Return the sibling task root used when no root is configured."""
+
+    return Path(repo_root).absolute().parent / f"{Path(repo_root).name}-worktrees"
+
+
+def worktree_path_for_branch(
+    repo_root: Path, branch: str, task_root: Path | None = None
+) -> Path:
+    """Return the stable worktree path used by ``start``."""
 
     if not branch:
         raise ValueError("branch is required")
     slug = re.sub(r"[^A-Za-z0-9._-]+", "--", branch).strip("-")
     slug = slug or "task"
-    return Path(repo_root).absolute().parent / f"{Path(repo_root).name}-worktrees" / slug
+    return (task_root or default_task_root(repo_root)) / slug
 
 
 def _run_discovery(args: Sequence[str], *, cwd: Path) -> str:
@@ -529,5 +574,6 @@ __all__ = [
     "GitAdapterError",
     "GitWorktree",
     "MainObservation",
+    "default_task_root",
     "worktree_path_for_branch",
 ]

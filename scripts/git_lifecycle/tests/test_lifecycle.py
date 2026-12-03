@@ -104,6 +104,10 @@ class FakeSweepGitAdapter(GitAdapter):
         self.removed: list[Path] = []
         self.fetch_count = 0
         self.sync_count = 0
+        self.configured_root: Path | None = None
+
+    def configured_task_root(self) -> Path | None:
+        return self.configured_root
 
     def list_worktrees(self) -> tuple[GitWorktree, ...]:
         return tuple(self.worktrees)
@@ -302,6 +306,18 @@ class MergedCleanupTest(unittest.TestCase):
             {item["worktree"] for item in payload["skipped"]}, {str(outside), str(nested)}
         )
         self.assertTrue(all(item["reasons"] == ["outside_task_root"] for item in payload["skipped"]))
+
+    def test_finish_merged_cleans_configured_and_default_task_roots(self) -> None:
+        configured = self.root / "external" / "worktrees"
+        configured.mkdir(parents=True)
+        self.git.configured_root = configured
+        old = self.task("old")
+        new = self.task("new", path=worktree_path_for_branch(self.repo, "feat/new", configured))
+        outside = self.task("outside", path=self.root / "elsewhere" / "task")
+        code, payload = self.output("finish-merged")
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(sorted(self.git.removed), sorted([old, new]))
+        self.assertEqual([item["worktree"] for item in payload["skipped"]], [str(outside)])
 
     def test_finish_merged_process_check_failure_protects_every_candidate(self) -> None:
         self.task("one")
@@ -883,6 +899,33 @@ class LifecycleIntegrationTest(unittest.TestCase):
         self.assertEqual(payload["main_sync"], "skipped_dirty")
         self.assertTrue(self.git.is_clean(target))
         self.cleanup_task(branch)
+
+    def test_start_uses_configured_worktree_root(self) -> None:
+        configured = self.root / "external disk" / "worktrees"
+        configured.mkdir(parents=True)
+        run_git(self.repo, "config", "lifecycle.worktreeRoot", str(configured))
+        branch = "feat/configured-root"
+        code, payload = self.output(["start", "--branch", branch])
+        self.assertEqual(code, EXIT_OK)
+        target = Path(str(payload["worktree"]))
+        self.assertEqual(target, configured / "feat--configured-root")
+        self.assertEqual((target / "README.md").read_text(encoding="utf-8"), "initial\n")
+        self.assertFalse(worktree_path_for_branch(self.repo, branch).exists())
+        self.cleanup_task(branch)
+
+    def test_start_refuses_missing_configured_worktree_root(self) -> None:
+        missing = self.root / "unmounted" / "worktrees"
+        run_git(self.repo, "config", "lifecycle.worktreeRoot", str(missing))
+        stream = io.StringIO()
+        code = main(
+            ["start", "--branch", "feat/missing-root", "--repo", str(self.repo)],
+            git_adapter=self.git,
+            github_adapter=FakeGitHub(),  # type: ignore[arg-type]
+            stdout=stream,
+        )
+        self.assertNotEqual(code, EXIT_OK)
+        self.assertFalse(missing.exists())
+        self.assertIsNone(self.git.worktree_for_branch("feat/missing-root"))
 
     def test_start_does_not_persist_fetch_prune_configuration(self) -> None:
         branch = "feat/no-config-mutation"
