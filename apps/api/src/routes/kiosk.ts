@@ -17,6 +17,7 @@ import { registerKioskPalletVisualizationRoutes } from './kiosk/pallet-visualiza
 import {
   registerKioskPartMeasurementSelfInspectionRecordApprovalAuthRoute
 } from './kiosk/part-measurement-self-inspection-record-approval-auth.js';
+import { registerKioskAssemblyArrivalStatusRoute } from './kiosk/assembly-arrival-status.js';
 import { registerKioskAssemblyRecordApprovalAuthRoute } from './kiosk/assembly-record-approval-auth.js';
 import { registerKioskAssemblyTemplateAuthRoute } from './kiosk/assembly-template-auth.js';
 import { registerKioskAssemblyTraceabilityAuthRoute } from './kiosk/assembly-traceability-auth.js';
@@ -40,6 +41,7 @@ export async function registerKioskRoutes(app: FastifyInstance): Promise<void> {
   });
 
   await registerSelfInspectionNonconformityRoutes(app);
+  await registerKioskAssemblyArrivalStatusRoute(app);
 
   await registerProductionScheduleRoutes(app, {
     requireClientDevice,
