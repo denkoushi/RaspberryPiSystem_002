@@ -81,7 +81,7 @@ export async function listAssemblyArrivalStatus(locationKey: string): Promise<As
     siteScopedGlobalRankLocation: locationKey
   });
   const rows = await prisma.$queryRaw<ScheduleRow[]>`
-    SELECT BTRIM("rowData"->>'FSIGENCD') AS "resourceCd",
+    SELECT UPPER(BTRIM("rowData"->>'FSIGENCD')) AS "resourceCd",
            COALESCE(BTRIM("rowData"->>'FSEIBAN'), '') AS "fseiban",
            COALESCE("rowData"->>'FHINMEI', '') AS "machineName",
            ${processingOrderExpr} AS "orderNumber",
@@ -90,7 +90,7 @@ export async function listAssemblyArrivalStatus(locationKey: string): Promise<As
     ${buildProductionScheduleCompletionFilterJoinSql('incomplete')}
     ${orderAssignmentJoin}
     WHERE "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-      AND BTRIM("rowData"->>'FSIGENCD') IN (${Prisma.join(ASSEMBLY_RESOURCES)})
+      AND UPPER(BTRIM("rowData"->>'FSIGENCD')) IN (${Prisma.join(ASSEMBLY_RESOURCES)})
       AND ${buildMaxProductNoWinnerCondition('CsvDashboardRow')}
     ORDER BY "CsvDashboardRow"."id"
   `;

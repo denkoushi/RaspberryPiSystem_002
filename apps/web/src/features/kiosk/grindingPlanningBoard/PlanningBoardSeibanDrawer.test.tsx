@@ -78,3 +78,19 @@ describe('PlanningBoardSeibanDrawer minutes received dates', () => {
     expect(screen.getByText('日程メール取得日').parentElement?.textContent).toBe('日程メール取得日D社11/26(木) 8:42一般—');
   });
 });
+
+describe('PlanningBoardSeibanDrawer registered candidates', () => {
+  it('shows and toggles the board check for registered candidates', () => {
+    const onToggle = vi.fn();
+    const candidate = (fseiban: string) => ({ fseiban, machineName: 'DAD3351', dueDate: '2026-11-26', completedProcessCount: 0, totalProcessCount: 1, isCompleted: false });
+    render(<PlanningBoardSeibanDrawer {...props()} registeredFseibans={['BA1SC386', 'BA1SC389']} selectedFseibans={new Set(['BA1SC386'])}
+      candidates={[candidate('BA1SC386'), candidate('BA1SC389')]} onToggle={onToggle} />);
+    fireEvent.change(screen.getByRole('searchbox', { name: '製番を検索' }), { target: { value: 'BA1SC3' } });
+    expect(screen.getByLabelText('BA1SC386をボードに表示')).toBeChecked();
+    const unchecked = screen.getByLabelText('BA1SC389をボードに表示');
+    expect(unchecked).not.toBeChecked();
+    expect(unchecked).toBeEnabled();
+    fireEvent.click(unchecked);
+    expect(onToggle).toHaveBeenCalledWith('BA1SC389');
+  });
+});
