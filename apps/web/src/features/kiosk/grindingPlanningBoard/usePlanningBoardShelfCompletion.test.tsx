@@ -74,6 +74,9 @@ it('dismisses every blink at once and keeps watching the mounted items', () => {
   rerender({ display: [], hidden: [finished('row:a'), finished('row:b'), finished('row:c')] });
   expect(result.current.beacons?.ids).toEqual(new Set(['row:c']));
   expect(result.current.beacons?.promoted).toEqual(['row:c', 'row:b', 'row:a']);
+  rerender({ display: [mount('row:a')], hidden: [finished('row:b'), finished('row:c')] });
+  rerender({ display: [], hidden: [finished('row:a'), finished('row:b'), finished('row:c')] });
+  expect(result.current.beacons?.promoted).toEqual(['row:a', 'row:c', 'row:b']);
 });
 
 it('forgets an unmounted item and stops blinking after completion is undone', () => {

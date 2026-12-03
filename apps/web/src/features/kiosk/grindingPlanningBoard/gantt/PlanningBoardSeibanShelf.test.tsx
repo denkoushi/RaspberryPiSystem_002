@@ -586,6 +586,8 @@ it('moves blinking columns and parts forward in order and keeps them there after
   expect(kept.every(column => !column.blinking)).toBe(true);
   expect(project(['done2'], ['done3']).map(column => column.seiban)).toEqual(['S2', 'S3', 'S1']);
   expect(project([]).map(column => column.seiban)).toEqual(['S1', 'S2', 'S3']);
+  const undone = buildPlanningBoardSeibanShelf([...members, { ...finished[1]!, isCompleted: false }], [], ['021'], colors, 'cutting', false, [finished[0]!], new Set(), ['done3', 'done2']);
+  expect(undone.map(column => column.seiban)).toEqual(['S2', 'S1', 'S3']);
 });
 
 it('keeps an imported completion-only column in remaining view while it blinks', () => {

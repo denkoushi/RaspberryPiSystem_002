@@ -70,7 +70,7 @@ export function buildPlanningBoardSeibanShelf(
   // A part or column that once blinked stays forward after the blink is dismissed; the newest blink leads.
   const promotedRank = new Map(promotedIds.map((id, index) => [id, index]));
   const rankOf = (tiles: readonly SeibanShelfTile[]) => Math.min(Infinity,
-    ...tiles.map(tile => promotedRank.get(tile.item.itemId) ?? (tile.blinking ? -1 : Infinity)));
+    ...tiles.map(tile => !tile.item.isCompleted ? Infinity : promotedRank.get(tile.item.itemId) ?? (tile.blinking ? -1 : Infinity)));
   const partRank = (part: SeibanShelfPart) => rankOf(part.units.flat());
   const byRank = (a: readonly [unknown, number], b: readonly [unknown, number]) => a[1] === b[1] ? 0 : a[1] < b[1] ? -1 : 1;
   const pendingIds = new Set(bars.filter(bar => bar.arrivalPending).map(bar => bar.item.itemId));

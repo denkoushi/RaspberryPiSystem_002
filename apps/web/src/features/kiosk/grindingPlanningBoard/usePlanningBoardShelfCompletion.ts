@@ -69,11 +69,14 @@ function readPromoted(key: string): string[] {
   return [];
 }
 
-/** Items that ever blinked, newest first: the shelf keeps them forward after the blink is dismissed. */
-function promoteBlinking(promoted: readonly string[], history: MountHistory): readonly string[] {
+/** Items that ever blinked, newest blink first: the shelf keeps them forward after the blink is dismissed. */
+function promoteBlinking(promoted: readonly string[], previous: MountHistory, history: MountHistory): readonly string[] {
   const known = new Set(promoted);
-  const fresh = [...history].filter(([id, entry]) => entry.blinking && !known.has(id)).map(([id]) => id).reverse();
-  return fresh.length ? [...fresh, ...promoted].slice(0, MOUNT_HISTORY_LIMIT) : promoted;
+  const fresh = [...history].filter(([id, entry]) => entry.blinking && (!known.has(id) || !previous.get(id)?.blinking))
+    .map(([id]) => id).reverse();
+  if (!fresh.length) return promoted;
+  const moved = new Set(fresh);
+  return [...fresh, ...promoted.filter(id => !moved.has(id))].slice(0, MOUNT_HISTORY_LIMIT);
 }
 
 export const PlanningBoardShelfCompletionContext = createContext<PlanningBoardShelfCompletion>({
@@ -130,7 +133,7 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
     if (!displayReady) return;
     setStored(current => {
       const next = observeMounts(current.history, displayItems, items);
-      const promotedNext = promoteBlinking(current.promoted, next);
+      const promotedNext = promoteBlinking(current.promoted, current.history, next);
       return next === current.history && promotedNext === current.promoted ? current : { ...current, history: next, promoted: promotedNext };
     });
   }, [displayItems, displayReady, items, storageKey]);
