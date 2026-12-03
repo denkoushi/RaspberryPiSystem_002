@@ -6,6 +6,7 @@ import { useSetKioskProductionScheduleRowCompletion } from '../../../api/hooks';
 import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
 import { reportSessakuPieceError } from '../errorTelemetry';
 
+import { planningBoardCanMount } from './gantt/usePlanningBoardMountDoubleTap';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardChainCompletedKey, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
 
@@ -77,7 +78,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
     if (!gate.attempt()) return;
     const data = latestDataRef.current;
     const current = currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId);
-    if (!saveMount || !data || category !== 'cutting' || !current || current.effectiveResourceCd !== resourceCd ||
+    if (!saveMount || !data || !current || !planningBoardCanMount(category, data.resourceCategories, current) || current.effectiveResourceCd !== resourceCd ||
       current.isCompleted || current.standardHoursMissing || interactionLocked || !bulkReadyRef.current || writePendingRef.current ||
       piecePendingRef.current || completionPendingRef.current.has(item.itemId) || mountPending.current.has(item.itemId) ||
       (current.parentItemId && pendingPieceParentsRef.current.has(current.parentItemId))) return;

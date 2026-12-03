@@ -2,16 +2,25 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { PlanningBoardMount } from './planningBoardGanttViewTypes';
+import type { GrindingPlanningBoardBar, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 import type { RefObject } from 'react';
 
 type Params = {
   mount?: PlanningBoardMount;
   completionPendingItemIds?: ReadonlySet<string>;
   category?: string;
+  resourceCategories?: GrindingPlanningBoardResponse['resourceCategories'];
+  mode?: string;
   latest: RefObject<{ interaction: { disabled?: boolean }; currentBars: ReadonlyMap<string, GanttBar> }>;
-  focusChain: (bar: GanttBar, keepOpen?: boolean) => void;
+  /** Absent where no chain strip is shown (納期から). */
+  focusChain?: (bar: GanttBar, keepOpen?: boolean) => void;
   closed: boolean;
 };
+
+/** In 切削 every bar can carry a mark; in 両方 only the bars of cutting items (the server accepts no others). */
+export function planningBoardCanMount(category: string | undefined, resourceCategories: GrindingPlanningBoardResponse['resourceCategories'] | undefined, item: GrindingPlanningBoardBar) {
+  return category === 'cutting' || (category === 'all' && item.kind !== 'test' && resourceCategories?.[item.originalResourceCd ?? ''] === 'cutting');
+}
 
 export type PlanningBoardBarTap = { bar: GanttBar; x: number; y: number; time: number; undo?: () => void };
 
@@ -23,24 +32,27 @@ const SAVE_WAIT_MS = 5000;
 
 /** Double tapping a cutting bar toggles its 段取マーク like the chain strip's 「段」 button; a new mark asks the strip to open the pallet keypad.
  * The first tap may open the strip or resize rows under the finger, so the second tap is matched by place and time, whatever it lands on but another bar. */
-export function usePlanningBoardMountDoubleTap({ mount, completionPendingItemIds, category, latest, focusChain, closed }: Params) {
+export function usePlanningBoardMountDoubleTap({ mount, completionPendingItemIds, category, resourceCategories, mode, latest, focusChain, closed }: Params) {
   const [palletRequest, setPalletRequest] = useState<{ itemId: string; seq: number } | null>(null);
   useEffect(() => { if (closed) setPalletRequest(null); }, [closed]);
-  const current = useRef({ mount, completionPendingItemIds, category });
-  useLayoutEffect(() => { current.current = { mount, completionPendingItemIds, category }; });
+  useEffect(() => setPalletRequest(null), [mode]);
+  const current = useRef({ mount, completionPendingItemIds, category, resourceCategories });
+  /** Never reused, so a keypad host that closed an earlier request still opens for the next mark. */
+  const nextSeq = useRef(0);
+  useLayoutEffect(() => { current.current = { mount, completionPendingItemIds, category, resourceCategories }; });
   /** A tap made while the previous mark is still saving waits for the save instead of being lost. */
   const [waiting, setWaiting] = useState<{ bar: GanttBar; until: number } | null>(null);
   const mountByDoubleTap = useCallback((original: GanttBar) => {
-    const { mount, completionPendingItemIds, category } = current.current;
+    const { mount, completionPendingItemIds, category, resourceCategories } = current.current;
     const bar = latest.current!.currentBars.get(original.item.itemId) ?? original;
     const item = bar.item;
-    if (category !== 'cutting' || !mount || latest.current!.interaction.disabled || item.kind === 'test' || item.isCompleted || item.standardHoursMissing
+    if (!planningBoardCanMount(category, resourceCategories, item) || !mount || latest.current!.interaction.disabled || item.kind === 'test' || item.isCompleted || item.standardHoursMissing
       || bar.resource !== item.effectiveResourceCd) return true;
     if (mount.disabled || completionPendingItemIds?.has(item.itemId)) return false;
     const mounted = item.mountedResourceCd === bar.resource;
-    focusChain(bar, true);
+    focusChain?.(bar, true);
     mount.toggle(item, bar.resource);
-    setPalletRequest((previous) => mounted ? null : { itemId: item.itemId, seq: (previous?.seq ?? 0) + 1 });
+    setPalletRequest(mounted ? null : { itemId: item.itemId, seq: ++nextSeq.current });
     return true;
   }, [latest, focusChain]);
   const tryMount = useCallback((bar: GanttBar) => {
@@ -56,6 +68,7 @@ export function usePlanningBoardMountDoubleTap({ mount, completionPendingItemIds
   const disarm = useRef<(() => void) | null>(null);
   useEffect(() => () => disarm.current?.(), []);
   const tapBar = useCallback((first: PlanningBoardBarTap) => {
+    if (!planningBoardCanMount(current.current.category, current.current.resourceCategories, first.bar.item)) return;
     disarm.current?.();
     let down: { x: number; y: number } | null = null;
     const press = (event: PointerEvent) => { down = { x: event.clientX, y: event.clientY }; };

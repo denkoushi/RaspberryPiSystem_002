@@ -411,6 +411,60 @@ describe('PlanningBoardGanttView', () => {
       fireEvent.click(bar('a'), { detail: 1 });
       expect(toggle).not.toHaveBeenCalled();
     });
+    describe('in both categories and in 納期から', () => {
+      const categories = { '305': 'cutting', '306': 'grinding' } as const;
+      const grindingItem = item({ itemId: 'g', fhincd: 'P3', processOrder: '10', originalResourceCd: '306', effectiveResourceCd: '305', requiredMinutes: 60 });
+      function renderAll(category: 'all' | 'grinding', mode: 'forward' | 'backward' = 'forward', mountedResourceCd: string | null = null) {
+        const target = item({ effectiveResourceCd: '305', requiredMinutes: 60, mountedResourceCd });
+        const items = [target, grindingItem];
+        const toggle = vi.fn();
+        const layout = buildPlanningBoardGanttLayout({ items, mode, allocation: 'alternate', view: 'resource',
+          seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+        render(<PlanningBoardGanttView {...props(items)} layout={layout} category={category} resourceCategories={categories} chainItems={items}
+          mount={{ toggle, setPallet: vi.fn(), disabled: false }} />);
+        return { toggle };
+      }
+      it('toggles a cutting bar in both, and leaves a grinding bar alone', () => {
+        const { toggle } = renderAll('all');
+        fireEvent.click(bar('g'), { detail: 1 });
+        fireEvent.click(bar('g'), { detail: 1 });
+        expect(toggle).not.toHaveBeenCalled();
+        fireEvent.click(bar('a'), { detail: 1 });
+        fireEvent.click(bar('a'), { detail: 1 });
+        expect(toggle).toHaveBeenCalledTimes(1);
+        expect(toggle).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'a' }), '305');
+      });
+      it('shows the mount button only for cutting steps in both', () => {
+        renderAll('all');
+        fireEvent.click(bar('g'), { detail: 1 });
+        expect(screen.getByRole('region', { name: '工程のつながり' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: '取り付け' })).toBeNull();
+        fireEvent.click(bar('a'), { detail: 1 });
+        expect(screen.getByRole('button', { name: '取り付け' })).toBeInTheDocument();
+      });
+      it('does nothing in grinding even for a cutting item', () => {
+        const { toggle } = renderAll('grinding');
+        fireEvent.click(bar('a'), { detail: 1 });
+        fireEvent.click(bar('a'), { detail: 1 });
+        expect(toggle).not.toHaveBeenCalled();
+      });
+      it('toggles by double tap in 納期から and opens the keypad once the mark is on', () => {
+        const target = item({ effectiveResourceCd: '305', requiredMinutes: 60 });
+        function Board() {
+          const [mounted, setMounted] = useState<string | null>(null);
+          const items = [{ ...target, mountedResourceCd: mounted }];
+          const layout = buildPlanningBoardGanttLayout({ items, mode: 'backward', allocation: 'alternate', view: 'resource',
+            seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+          return <PlanningBoardGanttView {...props(items)} layout={layout} category="cutting" chainItems={items}
+            mount={{ toggle: (_, resource) => setMounted((current) => current === resource ? null : resource), setPallet: vi.fn(), disabled: false }} />;
+        }
+        render(<Board />);
+        fireEvent.click(bar('a'), { detail: 1 });
+        expect(screen.queryByRole('dialog', { name: 'パレット番号' })).toBeNull();
+        fireEvent.click(bar('a'), { detail: 1 });
+        expect(screen.getByRole('dialog', { name: 'パレット番号' })).toBeInTheDocument();
+      });
+    });
     it('ignores a single tap, taps on different bars and taps apart in time', () => {
       const { toggle } = renderBoard('cutting');
       fireEvent.click(bar('a'), { detail: 1 });
