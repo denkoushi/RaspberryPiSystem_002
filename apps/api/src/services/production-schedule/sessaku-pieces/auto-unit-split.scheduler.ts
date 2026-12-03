@@ -20,6 +20,8 @@ const MAX_PACING_DELAY_MS = 300000;
 const BACKGROUND_LIMITS = { maxLots: 1, budgetMs: AUTO_UNIT_SPLIT_BUDGET_MS };
 const SAVE_SPLIT_BUDGET_MS = 8000;
 const RUNNER_RETRY_MS = 200;
+// Below this a lot cannot finish inside the runner's own margins, so leave it to the background.
+const MIN_SAVE_ATTEMPT_MS = 2000;
 // A seiban that keeps failing must not hold the normal sweep and grinding restore forever;
 // once this expires the normal sweep still picks it up.
 const PRIORITY_TTL_MS = 120000;
@@ -45,13 +47,13 @@ export async function splitSessakuUnitsForSeibans(
   let remainingMs = SAVE_SPLIT_BUDGET_MS;
   let splitCount = 0;
   try {
-    while (remainingMs > RUNNER_RETRY_MS) {
+    while (remainingMs > MIN_SAVE_ATTEMPT_MS) {
       let yieldReason: string | undefined;
       const result = await autoSplitSessakuUnits({ ...params, onYield: (reason) => { yieldReason = reason; } },
         { ...BACKGROUND_LIMITS, budgetMs: remainingMs, totalBudgetMs: remainingMs });
       splitCount += result.splitCount;
       if (yieldReason === 'runner_busy') {
-        if (deadline - performance.now() <= RUNNER_RETRY_MS) break;
+        if (deadline - performance.now() <= MIN_SAVE_ATTEMPT_MS) break;
         await new Promise<void>((resolve) => setTimeout(resolve, RUNNER_RETRY_MS));
       } else {
         if (yieldReason === undefined && !result.hasMore) return { splitCount, hasMore: false };
@@ -106,7 +108,9 @@ export function createSessakuAutoUnitSplitScheduler() {
     if (stopped) return;
     // Replace the entry so a running round cannot clear a request received during its work.
     priority.set(siteKey, [...new Set([...(priority.get(siteKey) ?? []), ...fseibans])]);
-    priorityExpiresAt.set(siteKey, Date.now() + PRIORITY_TTL_MS);
+    // Later requests join the entry without extending it, so one stuck seiban cannot hold the sweep.
+    if (!priorityExpiresAt.has(siteKey)) priorityExpiresAt.set(siteKey, Date.now() + PRIORITY_TTL_MS);
+    backoffMs = 0;
     if (running) priorityWakeRequested = true;
     else schedule(ACTIVE_INTERVAL_MS);
   };

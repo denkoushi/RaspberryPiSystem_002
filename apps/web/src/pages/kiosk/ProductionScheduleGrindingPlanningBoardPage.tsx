@@ -603,10 +603,10 @@ export function PlanningBoardPage() {
   }, [allocation, data, enqueueWrite, rankMutationReady, updateRankAsync, writeBlocked, hasPendingSeiban, gate]);
 
   const persistChecks = (nextUncheckedFseibans: string[]) => {
-    if (!gate.attempt()) return; if (!data || interactionLocked || writeBlocked) return;
-    enqueueWrite({ affectsLoad: false, label: '製番チェック', itemIds: [], seibans: [], order: true,
+    if (!gate.attempt()) return; if (!data || interactionLocked || writeBlocked) return; const checked = uncheckedFseibans.filter((value) => !nextUncheckedFseibans.includes(value));
+    enqueueWrite({ affectsLoad: false, label: '製番チェック', itemIds: [], seibans: checked, order: true,
       apply: (display) => ({ ...display, uncheckedFseibans: nextUncheckedFseibans }), save: (context) => updateChecks.mutateAsync({ sourceRevision: context.sourceRevision, uncheckedFseibans: nextUncheckedFseibans }),
-      onSaved: uncheckedFseibans.some((value) => !nextUncheckedFseibans.includes(value)) ? scheduleSplitRefresh : undefined, onFailed: (error) => setOrderConflict(isAxiosError(error) && error.response?.status === 409)
+      onSaved: checked.length ? scheduleSplitRefresh : undefined, onFailed: (error) => setOrderConflict(isAxiosError(error) && error.response?.status === 409)
     });
   };
 

@@ -759,6 +759,22 @@ describe('automatic split after a seiban save', () => {
     } finally { await app.close(); }
   });
 
+  it('keeps the save revision when another terminal changed the order during the split', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const saved = { sourceRevision: 'saved', seibanOrder: ['B', 'A'], uncheckedFseibans: [] };
+    mocks.getBoardState.mockResolvedValue({ seibanOrder: ['A'] });
+    mocks.updateOrder.mockResolvedValueOnce(saved);
+    mocks.splitForSeibans.mockResolvedValueOnce({ splitCount: 1, hasMore: false });
+    mocks.readBoardState.mockResolvedValueOnce({ version: 42, seibanOrder: ['B', 'A'], uncheckedFseibans: [] })
+      .mockResolvedValueOnce({ version: 44, seibanOrder: ['A', 'B'], uncheckedFseibans: [] });
+    try {
+      const response = await app.inject({ method: 'PUT', url: `${base}/seiban-order`,
+        payload: { sourceRevision: 'current', fseibans: saved.seibanOrder } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(saved);
+    } finally { await app.close(); }
+  });
+
   it.each(['check and uncheck', 'uncheck only', 'unchanged'])('only splits new checks on %s', async (mode) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     const uncheckedFseibans = mode === 'check and uncheck' ? ['B', 'C'] : mode === 'uncheck only' ? ['A', 'B', 'C'] : ['A', 'B'];

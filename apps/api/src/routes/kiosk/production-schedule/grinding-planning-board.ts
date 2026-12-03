@@ -218,10 +218,18 @@ function parseFseibans(value: string | undefined): string[] | undefined {
 async function splitAfterSeibanSave(request: FastifyRequest, siteKey: string, actorClientDeviceId: string | undefined, fseibans: string[]) {
   if (!fseibans.length) return;
   try {
+    const readOrderAndChecks = async () => {
+      const state = await readState(prisma, siteKey);
+      return { state, key: JSON.stringify([stateOrder(state), await readStateUncheckedFseibans(state, prisma)]) };
+    };
+    const saved = await readOrderAndChecks();
     const { splitCount } = await splitSessakuUnitsForSeibans({ siteKey, fseibans,
       audit: { action: 'auto_unit_split', requestId: request.id, actorClientDeviceId } });
     if (!splitCount) return;
-    const state = await readState(prisma, siteKey);
+    const { state, key } = await readOrderAndChecks();
+    // Another terminal changed the order or checks meanwhile: keep the save's own revision so the
+    // next write gets a conflict and reloads, instead of a revision that hides that change.
+    if (key !== saved.key) return;
     return {
       sourceRevision: boardRevision(state),
       seibanOrder: stateOrder(state),
