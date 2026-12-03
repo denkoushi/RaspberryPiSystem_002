@@ -36,29 +36,40 @@ export function usePlanningBoardPartSearch<Part extends { partName: string; part
   return { query, setQuery, mode, setMode, hits, nextChars };
 }
 
-export function PlanningBoardPartSearchKeyboard({ search, disabled, largeButtons = false, tallKeys = false, inputRef, inputLabel = '部品検索' }: {
-  search: ReturnType<typeof usePlanningBoardPartSearch>; disabled: boolean; largeButtons?: boolean; tallKeys?: boolean;
+const MODES = [['kana', 'かな'], ['abc', '英数']] as const;
+
+export function PlanningBoardPartSearchModeButtons({ search, disabled }: { search: ReturnType<typeof usePlanningBoardPartSearch>; disabled: boolean }) {
+  const { mode, setMode } = search;
+  return <div className="flex gap-1">
+    {MODES.map(([nextMode, label]) => <button key={nextMode} type="button" aria-pressed={mode === nextMode} disabled={disabled} onClick={() => setMode(nextMode)}
+      className={`h-11 w-[76px] rounded-md border font-bold disabled:opacity-40 ${mode === nextMode ? 'border-slate-200 bg-slate-200 text-slate-900' : 'border-slate-600 text-slate-400'}`}>{label}</button>)}
+  </div>;
+}
+
+export function PlanningBoardPartSearchKeyboard({ search, disabled, largeButtons = false, compact = false, inputRef, inputLabel = '部品検索' }: {
+  search: ReturnType<typeof usePlanningBoardPartSearch>; disabled: boolean; largeButtons?: boolean; compact?: boolean;
   inputRef?: Ref<HTMLInputElement>; inputLabel?: string;
 }) {
   const { query, setQuery, mode, setMode, nextChars } = search;
-  return <div className="min-w-0">
-    <div className={`flex ${tallKeys ? 'h-14' : 'h-12'} items-center gap-1.5 rounded-[10px] border border-violet-400 bg-slate-800 px-1.5 pl-3`}>
+  const sideButton = compact ? 'h-11 w-11' : `${largeButtons ? 'h-11' : 'h-9'} min-w-11`;
+  return <div className={compact ? 'w-[516px] max-w-full' : 'min-w-0'}>
+    <div className={`flex ${compact ? 'h-[52px]' : 'h-12'} items-center gap-1.5 rounded-[10px] border border-violet-400 bg-slate-800 px-1.5 pl-3`}>
       <input ref={inputRef} aria-label={inputLabel} value={query} disabled={disabled} onChange={(event) => setQuery(event.target.value)}
         className="min-w-0 flex-1 bg-transparent text-xl font-bold outline-none" />
       <button type="button" aria-label="1文字消す" disabled={disabled || !query} onClick={() => setQuery([...query].slice(0, -1).join(''))}
-        className={`${tallKeys ? 'h-12' : largeButtons ? 'h-11' : 'h-9'} min-w-11 rounded-lg border border-slate-600 disabled:opacity-40`}>⌫</button>
+        className={`${sideButton} rounded-lg border border-slate-600 disabled:opacity-40`}>⌫</button>
       <button type="button" aria-label="全部消す" disabled={disabled || !query} onClick={() => setQuery('')}
-        className={`${tallKeys ? 'h-12' : largeButtons ? 'h-11' : 'h-9'} min-w-11 rounded-lg border border-slate-600 disabled:opacity-40`}>×</button>
+        className={`${sideButton} rounded-lg border border-slate-600 disabled:opacity-40`}>×</button>
     </div>
-    <div className={`mt-2 grid gap-1 ${largeButtons ? 'grid-cols-[repeat(10,minmax(44px,1fr))] overflow-x-auto' : 'grid-cols-10'}`}>
+    <div className={`mt-2 grid gap-1 ${compact ? 'grid-cols-[repeat(10,48px)]' : largeButtons ? 'grid-cols-[repeat(10,minmax(44px,1fr))] overflow-x-auto' : 'grid-cols-10'}`}>
       {(mode === 'kana' ? KANA_KEYS : ABC_KEYS).map((key, index) => key === ' '
         ? <span key={`blank-${index}`} aria-hidden="true" />
         : <button key={key} type="button" disabled={disabled || !nextChars.has(comparable(key))} onClick={() => setQuery(query + key)}
-          className={`${tallKeys ? 'h-14' : 'h-11'} rounded-md border border-slate-600 bg-slate-800 p-0 text-lg font-bold disabled:cursor-default disabled:border-slate-800 disabled:bg-transparent disabled:text-slate-600`}>{key}</button>)}
+          className={`${compact ? 'h-12' : 'h-11'} rounded-md border border-slate-600 bg-slate-800 p-0 text-lg font-bold disabled:cursor-default disabled:border-slate-800 disabled:bg-transparent disabled:text-slate-600`}>{key}</button>)}
     </div>
-    <div className="mt-1.5 flex gap-1">
-      {(['kana', 'abc'] as const).map((nextMode) => <button key={nextMode} type="button" aria-pressed={mode === nextMode} disabled={disabled} onClick={() => setMode(nextMode)}
-        className={`${tallKeys ? 'h-14' : largeButtons ? 'h-11' : 'h-10'} flex-1 rounded-md border font-bold disabled:opacity-40 ${mode === nextMode ? 'border-slate-200 bg-slate-200 text-slate-900' : 'border-slate-600 text-slate-400'}`}>{nextMode === 'kana' ? 'かな' : '英数'}</button>)}
-    </div>
+    {!compact && <div className="mt-1.5 flex gap-1">
+      {MODES.map(([nextMode, label]) => <button key={nextMode} type="button" aria-pressed={mode === nextMode} disabled={disabled} onClick={() => setMode(nextMode)}
+        className={`${largeButtons ? 'h-11' : 'h-10'} flex-1 rounded-md border font-bold disabled:opacity-40 ${mode === nextMode ? 'border-slate-200 bg-slate-200 text-slate-900' : 'border-slate-600 text-slate-400'}`}>{label}</button>)}
+    </div>}
   </div>;
 }
