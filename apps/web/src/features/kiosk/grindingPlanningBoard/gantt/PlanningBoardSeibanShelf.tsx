@@ -386,7 +386,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       <div className="min-w-0 flex-1"><PlanningBoardSeibanLegend seibanColors={seibanColors} focusedSeiban={focusedSeiban}
         onFocusedSeibanChange={onFocusedSeibanChange} onFocusSeiban={onFocusSeiban} /></div>
     </div> : <>
-      <div className="flex h-10 items-center gap-2.5 overflow-x-auto border-b border-slate-700 px-2.5 [scrollbar-width:none]">
+      <div className="flex h-[34px] items-center gap-1.5 overflow-x-auto border-b border-slate-700 px-1 [scrollbar-width:none]">
         <button type="button" aria-label="製番の棚を畳む" onClick={() => changeOpen(false)} className="grid h-[30px] w-9 shrink-0 place-items-center rounded border border-slate-600 text-slate-200"><Chevron direction="down" /></button>
         {topToggle && <TopToggle className="h-[30px]" />}
         <div className="flex shrink-0 gap-1">
@@ -416,14 +416,14 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
             className={clsx('px-3 text-sm font-bold', remaining === rest ? 'bg-slate-200 text-slate-950' : 'text-slate-400')}>{rest ? '残り' : 'すべて'}</button>)}
         </div>
       </div>
-      <div ref={shelfViewport} role="group" aria-label="製番の棚" data-shelf-focus={focusedSeiban !== null ? '' : undefined} className="[&[data-shelf-focus]_[data-shelf-unfocused]]:opacity-[.35] flex h-[min(420px,39dvh)] min-h-0 gap-2 overflow-x-auto overflow-y-hidden p-2">
-        {windowStart > 0 && <div aria-hidden="true" className="shrink-0" style={{ width: windowStart * SHELF_COLUMN_STRIDE - 8 }} />}
+      <div ref={shelfViewport} role="group" aria-label="製番の棚" data-shelf-focus={focusedSeiban !== null ? '' : undefined} className="[&[data-shelf-focus]_[data-shelf-unfocused]]:opacity-[.35] flex h-[min(420px,39dvh)] min-h-0 gap-1 overflow-x-auto overflow-y-hidden p-1">
+        {windowStart > 0 && <div aria-hidden="true" className="shrink-0" style={{ width: windowStart * SHELF_COLUMN_STRIDE - 4 }} />}
         {visibleColumns.slice(windowStart, shelfWindow.end).map(column => <PlanningBoardSeibanShelfColumn key={column.seiban}
           column={column} enteredOnly={enteredOnly} remaining={remaining} focused={focusedSeiban === column.seiban}
           highlightedItemId={highlightedSeiban === column.seiban ? highlightedItemId : null}
           selected={selectedBySeiban.get(column.seiban) ?? EMPTY_SELECTED}
           completionDisabled={completedId !== null && selectedBySeiban.get(column.seiban)?.has(completedId) === true && (completion.disabled || completion.pendingIds.has(completedId))} showPlaceButton={canPlaceSelected && lastSelectedSeiban === column.seiban} {...columnActions} />)}
-        {shelfWindow.end < visibleColumns.length && <div aria-hidden="true" className="shrink-0" style={{ width: (visibleColumns.length - shelfWindow.end) * SHELF_COLUMN_STRIDE - 8 }} />}
+        {shelfWindow.end < visibleColumns.length && <div aria-hidden="true" className="shrink-0" style={{ width: (visibleColumns.length - shelfWindow.end) * SHELF_COLUMN_STRIDE - 4 }} />}
       </div>
     </>}
   </div>;

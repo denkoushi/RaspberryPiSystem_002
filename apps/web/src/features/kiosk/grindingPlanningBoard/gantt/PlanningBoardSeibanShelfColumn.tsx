@@ -45,15 +45,15 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
     return isVisible(tile) && (frame.selected || frame.highlighted);
   })));
   return <div data-shelf-unfocused={!focused ? '' : undefined}
-    className="flex w-56 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
+    className="flex w-[228px] shrink-0 flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
     <button type="button" aria-label={column.seiban} aria-pressed={focused}
       onClick={() => onFocus(column.seiban, focused)}
-      className={clsx('grid shrink-0 grid-cols-[1fr_auto] gap-x-1.5 rounded-t-[7px] px-2 py-1.5 text-left text-slate-950', column.color,
+      className={clsx('grid shrink-0 grid-cols-[1fr_auto] gap-x-1.5 rounded-t-[7px] px-1.5 py-0.5 text-left text-slate-950', column.color,
         focused && 'ring-inset ring-2 ring-white')}>
-      <b className={clsx('font-mono text-lg font-extrabold', hasFrame && 'underline decoration-2 underline-offset-2')}>{column.seiban}</b><span className="self-center font-mono text-sm font-extrabold">{column.placed}/{column.total}</span>
+      <b className={clsx('font-mono text-lg font-extrabold leading-[22px]', hasFrame && 'underline decoration-2 underline-offset-2')}>{column.seiban}</b><span className="self-center font-mono text-sm font-extrabold">{column.placed}/{column.total}</span>
       <span className="truncate text-xs font-bold">{column.model}</span><span className={clsx('text-right font-mono text-xs font-bold', column.late && 'rounded bg-rose-400 px-1 text-white')}>{column.due ? dayLabel(dateToDay(column.due)) : ''}</span>
     </button>
-    <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1.5 pb-2 pt-1">
+    <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-1 pb-1 pt-0.5">
       {column.parts.map(part => {
         const units = part.units.map(connected => ({ connected, visible: connected.filter(isVisible) })).filter(unit => unit.visible.length);
         if (!units.length) return null;
@@ -66,7 +66,7 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
             onPointerDown={first ? event => startDrag(event, first, true) : undefined}
             onPointerMove={first ? moveDrag : undefined} onPointerUp={first ? endDrag : undefined}
             onPointerCancel={first ? cancelDrag : undefined} onLostPointerCapture={first ? clearDrag : undefined}
-            className={clsx('grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-1.5 py-0.5 text-left text-slate-200', first && 'cursor-grab touch-none select-none')}>
+            className={clsx('grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-1.5 text-left text-slate-200', first && 'cursor-grab touch-none select-none')}>
             <b className="min-w-0 text-sm leading-tight [overflow-wrap:anywhere]">{part.name}</b>
             <span className="col-span-2 row-start-2 font-mono text-xs text-slate-400">{part.code}</span>
             <span className="col-start-2 row-start-1 font-mono text-xs font-bold text-slate-400">×{part.quantity ?? '—'}</span>
