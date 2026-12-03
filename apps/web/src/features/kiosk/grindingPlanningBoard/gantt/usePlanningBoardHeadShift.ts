@@ -50,7 +50,7 @@ export function usePlanningBoardHeadShiftPreview(sourceLayout: GanttLayout) {
 }
 
 /** Right button, or control+click, which macOS treats as a right click. */
-export function isSecondaryPress(event: PointerEvent<Element>) {
+export function isSecondaryPress(event: MouseEvent<Element>) {
   return event.button === 2 || (event.button === 0 && event.ctrlKey && isMacEnvironment(navigator.userAgent));
 }
 

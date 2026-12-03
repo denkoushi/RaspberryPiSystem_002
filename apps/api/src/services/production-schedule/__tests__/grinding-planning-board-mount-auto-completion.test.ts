@@ -68,7 +68,8 @@ beforeEach(() => {
       ? mark[key as keyof Mount] instanceof Date && Number(mark[key as keyof Mount]) === +value
       : key === 'mountedAt' && value && typeof value === 'object' && 'not' in value ? mark.mountedAt != null
       : mark[key as keyof Mount] === value));
-  mocks.findMany.mockImplementation(async () => mounts.filter((mark) => mark.mountedAt && mark.siteKey).map((mark) => ({ ...mark })));
+  mocks.findMany.mockImplementation(async ({ where }) => mounts.filter((mark) =>
+    mark.mountedAt && mark.siteKey && (typeof where.siteKey !== 'string' || mark.siteKey === where.siteKey)).map((mark) => ({ ...mark })));
   mocks.findFirst.mockImplementation(async ({ where }) => matching(where) ?? null);
   mocks.count.mockImplementation(async ({ where }) => Number(Boolean(matching(where))));
   mocks.updateMany.mockImplementation(async ({ where, data }) => {
@@ -148,10 +149,9 @@ it('waits behind unmarked work and test bars, then counts and completes one moun
   expect(mounts.map((mark) => mark.countingStartedAt)).toEqual([date(3), null]);
   await tick(date(8));
   expect(first!.isCompleted).toBe(true);
-  expect(mounts[0]!.countingStartedAt).toBeNull();
-  await tick(date(9));
-  expect(mounts[0]!.countingStartedAt).toEqual(date(9));
-  await tick(date(14));
+  expect(mounts[0]).toMatchObject({ itemKey: 'second', countingStartedAt: date(8) });
+  expect(second!.isCompleted).toBe(false);
+  await tick(date(13));
   expect(second!.isCompleted).toBe(true);
   first!.isCompleted = false;
   await tick(date(60));
