@@ -291,5 +291,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except (VolumeContractError, ReplicationContractError) as exc:
-        print(f"Pi5 external volume contract failed: {exc}", file=os.sys.stderr)
+        print(f"Pi5 external volume contract failed: {exc}", file=sys.stderr)
         raise SystemExit(78)

@@ -71,8 +71,6 @@ TORQUE_BLUETOOTH_UNIQ = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$")
 TORQUE_URL = re.compile(r"^https?://[^\s{}]+$")
 TORQUE_URL_VARIABLE = re.compile(r"^\{\{\s*[A-Za-z_][A-Za-z0-9_.]*\s*\}\}$")
 OPTIONAL_HOST_CONNECT_TIMEOUT_SECONDS = 3.0
-# A host name that becomes "<name>.json" in a temporary directory: no separator, no leading dot, no "..".
-SAFE_COMPOSE_PROJECT = SAFE_COMPOSE_PROJECT_RE
 AGENT_GUARD_PREFIX = "[agent-guard] "
 # Copied Ansible output must never look like the launcher's own "[agent-guard] stop {...}" line.
 AGENT_GUARD_COPY_PREFIX = AGENT_GUARD_PREFIX + "| "
@@ -1572,7 +1570,7 @@ def parse_agent_skip(value: str) -> tuple[AgentSkip, ...]:
             raise UsageError("--allow-agent-skip agent must be one of " + ", ".join(PI4_AGENT_SERVICES))
         if not FULL_SHA.fullmatch(sha):
             raise UsageError("--allow-agent-skip version must be a full 40-hex SHA")
-        if not SAFE_COMPOSE_PROJECT.fullmatch(project):
+        if not SAFE_COMPOSE_PROJECT_RE.fullmatch(project):
             raise UsageError("--allow-agent-skip project must match [a-z0-9][a-z0-9_-]*")
         if (host, agent) in seen:
             raise UsageError("--allow-agent-skip names the same host and agent twice")
