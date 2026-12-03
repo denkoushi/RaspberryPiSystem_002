@@ -1,12 +1,10 @@
 import { planningBoardRankBand } from '@raspi-system/shared-types';
 
-import { normalizeMachineName } from '../../productionSchedule/machineName';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 
 import { WEEKDAYS } from './planningBoardGanttLayout';
 
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
-import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
 
 export function forwardQueueWindow(layout: GanttLayout, hovered: GanttBar) {
   const scheduled = layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars))
@@ -19,12 +17,6 @@ export function forwardQueueWindow(layout: GanttLayout, hovered: GanttBar) {
   const index = queue.findIndex((bar) => bar.item.itemId === hovered.item.itemId);
   if (index < 0) return [];
   return queue.map((bar, i) => ({ bar, position: i + 1 }));
-}
-
-export function forwardItemDetails(item: GrindingPlanningBoardBar): string {
-  if (item.kind === 'test') return `${item.minutes}分`;
-  return [item.fseiban, item.fhincd, item.plannedQuantity == null ? null : `${item.plannedQuantity}個`, normalizeMachineName(item.machineName)]
-    .filter((part) => part != null && part.trim() !== '').join(' · ');
 }
 
 const pad2 = (value: number) => String(value).padStart(2, '0');

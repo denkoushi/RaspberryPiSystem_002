@@ -62,7 +62,7 @@ describe('planning board required minutes display', () => {
     // A label wider than the bar is left to the queue rather than broken mid-word.
     ['row', '333.3333333333333分', false],
     ['piece', '333.3分', true]
-  ] as const)('uses the same %s label in the forward bar and queue', (kind, label, fitsBar) => {
+  ] as const)('uses the same %s label in the queue and in the forward bar when it fits', (kind, label, fitsBar) => {
     vi.useFakeTimers();
     class MousePointerEvent extends MouseEvent { readonly pointerType = 'mouse'; }
     vi.stubGlobal('PointerEvent', MousePointerEvent);

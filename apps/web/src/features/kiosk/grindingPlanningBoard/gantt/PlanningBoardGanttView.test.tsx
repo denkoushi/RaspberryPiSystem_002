@@ -2626,6 +2626,13 @@ describe('forward PlanningBoardGanttView', () => {
     expect(bar.querySelector('b')).toHaveClass('line-clamp-2');
     expect(bar.querySelector('span.whitespace-nowrap')).toHaveClass('font-normal');
   });
+  it('sizes bar text with the step saved on this terminal', () => {
+    localStorage.setItem('kiosk-planning-board-gantt-font', JSON.stringify({ schemaVersion: 1, step: 16 }));
+    try {
+      render(<PlanningBoardGanttView {...forwardProps([item()])} />);
+      expect(screen.getByTestId('planning-gantt-bar-a').style.fontSize).toBe('16px');
+    } finally { localStorage.removeItem('kiosk-planning-board-gantt-font'); }
+  });
   it('uses two lines at scale 1 and 2 and minutes at other scales, keeping process order only in the accessible label', () => {
     const values = forwardProps([item({ requiredMinutes: 480, processOrder: '987' })]);
     values.layout = buildPlanningBoardGanttLayout({ items: [item({ requiredMinutes: 480, processOrder: '987' })], mode: 'forward',
