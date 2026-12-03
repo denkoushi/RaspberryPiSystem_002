@@ -179,6 +179,18 @@ describe('sessaku background splitting', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(mocks.split.mock.calls.map(([params]) => params.fseibans)).toEqual([['T'], ['T'], ['T']]);
   });
+  it('drops a stuck priority after its expiry and returns to the normal sweep', async () => {
+    mocks.split.mockImplementation(async ({ fseibans }) => ({ splitCount: 0, skippedCount: 0, hasMore: Boolean(fseibans) }));
+    scheduler.start();
+    prioritizeSessakuAutoUnitSplit('site-a', ['T']);
+    await vi.advanceTimersByTimeAsync(110000);
+    expect(mocks.split.mock.calls.every(([params]) => params.fseibans)).toBe(true);
+    expect(mocks.restore).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(mocks.restore).toHaveBeenCalled();
+    expect(mocks.split.mock.calls.some(([params]) => params.siteKey === 'site-b' && !params.fseibans)).toBe(true);
+    expect(mocks.info).toHaveBeenCalledWith(expect.objectContaining({ event: 'sessaku_piece.auto_unit_split_priority_expired' }), expect.any(String));
+  });
   it('stops retrying a busy save runner within the total budget', async () => {
     mocks.split.mockImplementation(async ({ onYield }) => {
       onYield('runner_busy');

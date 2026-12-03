@@ -20,6 +20,9 @@ const MAX_PACING_DELAY_MS = 300000;
 const BACKGROUND_LIMITS = { maxLots: 1, budgetMs: AUTO_UNIT_SPLIT_BUDGET_MS };
 const SAVE_SPLIT_BUDGET_MS = 8000;
 const RUNNER_RETRY_MS = 200;
+// A seiban that keeps failing must not hold the normal sweep and grinding restore forever;
+// once this expires the normal sweep still picks it up.
+const PRIORITY_TTL_MS = 120000;
 let activeWake: (() => void) | undefined;
 let activePrioritize: ((siteKey: string, fseibans: readonly string[]) => void) | undefined;
 
@@ -72,6 +75,7 @@ export function createSessakuAutoUnitSplitScheduler() {
   let wakeRequested = false;
   let priorityWakeRequested = false;
   const priority = new Map<string, string[]>();
+  const priorityExpiresAt = new Map<string, number>();
   let backoffMs = 0;
   let holding = false;
   let splitEnabled = false;
@@ -102,6 +106,7 @@ export function createSessakuAutoUnitSplitScheduler() {
     if (stopped) return;
     // Replace the entry so a running round cannot clear a request received during its work.
     priority.set(siteKey, [...new Set([...(priority.get(siteKey) ?? []), ...fseibans])]);
+    priorityExpiresAt.set(siteKey, Date.now() + PRIORITY_TTL_MS);
     if (running) priorityWakeRequested = true;
     else schedule(ACTIVE_INTERVAL_MS);
   };
@@ -111,6 +116,12 @@ export function createSessakuAutoUnitSplitScheduler() {
     let splitCount = 0;
     let restoreVisited = 0;
     const roundStarted = Date.now();
+    for (const [siteKey, expiresAt] of priorityExpiresAt) {
+      if (expiresAt > roundStarted) continue;
+      priority.delete(siteKey);
+      priorityExpiresAt.delete(siteKey);
+      logger.info({ event: 'sessaku_piece.auto_unit_split_priority_expired', siteKey }, 'Automatic unit split priority expired');
+    }
     const priorityRound = priority.size > 0;
     try {
       if (!priorityRound && roundStarted >= restoreNextAt) {
@@ -153,7 +164,10 @@ export function createSessakuAutoUnitSplitScheduler() {
         let yieldReason: string | null = null;
         try {
           const result = await autoSplitSessakuUnits({ siteKey, ...(fseibans && { fseibans }), onYield: reason => { yieldReason = reason; } }, BACKGROUND_LIMITS);
-          if (fseibans && !result.hasMore && !yieldReason && priority.get(siteKey) === fseibans) priority.delete(siteKey);
+          if (fseibans && !result.hasMore && !yieldReason && priority.get(siteKey) === fseibans) {
+            priority.delete(siteKey);
+            priorityExpiresAt.delete(siteKey);
+          }
           hasMore ||= result.hasMore;
           splitCount += result.splitCount;
           const runnerBusy = yieldReason === 'runner_busy';
