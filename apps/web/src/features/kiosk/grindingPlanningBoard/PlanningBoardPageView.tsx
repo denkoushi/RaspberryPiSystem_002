@@ -101,8 +101,8 @@ export function PlanningBoardPageView({
   }, []);
   const dailyHoursByResource = orderPreview?.options.dailyHoursByResource ?? gantt.dailyHoursByResource;
   const runsThroughBreaks = orderPreview?.options.runsThroughBreaks ?? gantt.runsThroughBreaks;
-  const drawerDisabled = Boolean(orderPreview), registeredCount = registeredFseibans.length;
-  const seibanDrawer = useMemo(() => onOpenDrawer && { onOpenDrawer, registeredCount, disabled: drawerDisabled }, [onOpenDrawer, registeredCount, drawerDisabled]);
+  const drawerDisabled = Boolean(orderPreview);
+  const seibanDrawer = useMemo(() => onOpenDrawer && { onOpenDrawer, registeredCount: registeredFseibans.length, disabled: drawerDisabled }, [onOpenDrawer, registeredFseibans, drawerDisabled]);
   const capacity = useMemo<PlanningBoardGanttCapacity>(() => ({
     dailyHoursByResource,
     runsThroughBreaks,
