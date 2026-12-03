@@ -18,6 +18,7 @@ import {
   AssemblyWorkUnitInvalidationDialog,
   buildAssemblyLotWorkIds,
   createAssemblyRequestId,
+  KIOSK_ASSEMBLY_ARRIVAL_PATH,
   KIOSK_ASSEMBLY_TRAINING_PATH,
   KIOSK_ASSEMBLY_CHECK_SHEETS_PATH,
   kioskAssemblyLibraryPath,
@@ -419,7 +420,7 @@ export function KioskAssemblyHomePage() {
     <div className="flex min-h-0 flex-1 flex-col bg-[#0f1317] text-[#eef3f6]">
       <div className="flex min-h-16 shrink-0 flex-wrap items-center gap-4 border-b border-[#27313b] bg-[#161c22] px-5">
         <h1 className="text-[26px] font-black tracking-widest">組立</h1>
-        <nav className="ml-4 flex flex-wrap items-center gap-1.5" aria-label="組立メニュー">
+        <nav className="ml-4 flex flex-1 flex-wrap items-center gap-1.5" aria-label="組立メニュー">
           <Link to={kioskAssemblyManualsPath()} className={navLinkClassName}>見る</Link>
           <Link to={kioskAssemblyManualsWorkshopPath()} className={navLinkClassName}>作る・直す</Link>
           <span aria-hidden="true" className="mx-2 h-7 w-px bg-[#344252]" />
@@ -442,6 +443,7 @@ export function KioskAssemblyHomePage() {
           <Link to={KIOSK_ASSEMBLY_TRAINING_PATH} className={navLinkClassName}>
             訓練
           </Link>
+          <Link to={KIOSK_ASSEMBLY_ARRIVAL_PATH} className={`ml-auto ${navLinkClassName}`}>入荷状況</Link>
         </nav>
       </div>
 

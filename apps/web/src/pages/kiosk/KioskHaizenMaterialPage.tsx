@@ -10,17 +10,9 @@ import { formatHaizenClock } from '../../features/kiosk/haizen/haizenSearch';
 import { invButton, invButtonGhost, invPanel, invSeg, invSurface, invTitle } from '../../features/kiosk/inventory/inventoryUi';
 import { formatDueDate } from '../../features/kiosk/productionSchedule/formatDueDate';
 import { normalizeMachineName } from '../../features/kiosk/productionSchedule/machineName';
-import { useStoredToggleSet } from '../../hooks/useStoredToggleSet';
+import { storedSeibanToggleOptions, useStoredToggleSet } from '../../hooks/useStoredToggleSet';
 
 export const PICKED_SEIBANS_STORAGE_KEY = 'kiosk-haizen-material-picked-seibans';
-
-const pickedSeibanOptions = {
-  parse: (stored: unknown) => {
-    const saved = stored as { schemaVersion?: unknown; fseibans?: unknown } | null;
-    return saved?.schemaVersion === 1 && Array.isArray(saved.fseibans) ? saved.fseibans.filter((value): value is string => typeof value === 'string') : [];
-  },
-  serialize: (fseibans: readonly string[]) => ({ schemaVersion: 1, fseibans })
-};
 
 const columns = ['照合', '材料', '棚', '品名', '製番', '品番', '機種名', '製造オーダー', '分配', '納期', '置いた日時', '足取り'];
 
@@ -32,7 +24,7 @@ export function KioskHaizenMaterialPage() {
   const navigate = useNavigate();
   const { scheduleSource, changeScheduleSource } = usePlanningBoardScheduleSource('kiosk-haizen-material-schedule-source');
   const [openSeibans, setOpenSeibans] = useState(new Set<string | null>());
-  const { values: picked, toggle: togglePicked } = useStoredToggleSet(PICKED_SEIBANS_STORAGE_KEY, pickedSeibanOptions);
+  const { values: picked, toggle: togglePicked } = useStoredToggleSet(PICKED_SEIBANS_STORAGE_KEY, storedSeibanToggleOptions);
   const overview = useHaizenOverview();
   const master = useHaizenShelves();
   const unplaced = useHaizenUnplacedParts(true);

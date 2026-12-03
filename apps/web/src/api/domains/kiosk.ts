@@ -1,7 +1,7 @@
 import { resolveClientKey } from '../../lib/client-key';
 import { api } from '../http';
 
-import type { KioskInitialRouteId, KioskReorderableHeaderTabId } from '@raspi-system/shared-types';
+import type { AssemblyArrivalStatusResponse, KioskInitialRouteId, KioskReorderableHeaderTabId } from '@raspi-system/shared-types';
 
 // キオスク専用の従業員リスト取得（x-client-key認証）
 export async function getKioskEmployees(clientKey?: string) {
@@ -9,6 +9,11 @@ export async function getKioskEmployees(clientKey?: string) {
     headers: clientKey ? { 'x-client-key': clientKey } : undefined
   });
   return data.employees;
+}
+
+export async function getKioskAssemblyArrivalStatus(params: { targetDeviceScopeKey?: string }, signal?: AbortSignal) {
+  const { data } = await api.get<AssemblyArrivalStatusResponse>('/kiosk/assembly/arrival-status', { params, signal });
+  return data;
 }
 
 /** 購買照会（FKOBAINO）1行分 */

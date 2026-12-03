@@ -7,6 +7,17 @@ type StoredToggleSetOptions<T> = {
   serialize: (values: readonly T[]) => unknown;
 };
 
+/** 製番のチェックを `{ schemaVersion: 1, fseibans }` の形で保存・復元する。 */
+export const storedSeibanToggleOptions: StoredToggleSetOptions<string> = {
+  parse: (stored: unknown) => {
+    const saved = stored as { schemaVersion?: unknown; fseibans?: unknown } | null;
+    return saved?.schemaVersion === 1 && Array.isArray(saved.fseibans)
+      ? saved.fseibans.filter((value): value is string => typeof value === 'string')
+      : [];
+  },
+  serialize: (fseibans: readonly string[]) => ({ schemaVersion: 1, fseibans })
+};
+
 function readStoredSet<T>(storageKey: string, parse: StoredToggleSetOptions<T>['parse']): ReadonlySet<T> {
   try {
     return new Set(parse(JSON.parse(window.localStorage.getItem(storageKey) ?? 'null')));
