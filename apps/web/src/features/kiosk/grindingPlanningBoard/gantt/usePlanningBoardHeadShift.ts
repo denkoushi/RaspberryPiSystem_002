@@ -1,6 +1,7 @@
 import { PLANNING_BOARD_HEAD_SHIFT_STEP_MINUTES, earliestPlanningBoardCountingStart } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { isMacEnvironment } from '../../../../lib/client-key/resolver';
 import { pageZoom } from '../pageZoom';
 
 import { DAY_MS, jstDayToMs } from './planningBoardGanttLayout';
@@ -48,7 +49,15 @@ export function usePlanningBoardHeadShiftPreview(sourceLayout: GanttLayout) {
   return { layout, drag, setPreview, cancel };
 }
 
+/** Right button, or control+click, which macOS treats as a right click. */
+export function isSecondaryPress(event: PointerEvent<Element>) {
+  return event.button === 2 || (event.button === 0 && event.ctrlKey && isMacEnvironment(navigator.userAgent));
+}
+
 type DragOptions = {
+  /** The board offers head shifting at all; mounted head bars then never open the browser menu. */
+  available: boolean;
+  /** Grabbing is allowed right now (not saving, locked or offline). */
   enabled: boolean;
   /** Extra checks on press (another drag running, completion pending, offline gate). */
   canStart: (item: GrindingPlanningBoardItem) => boolean;
@@ -67,13 +76,14 @@ export function usePlanningBoardHeadShiftDrag(state: ReturnType<typeof usePlanni
   // Windows opens the context menu after the right button is released.
   const releasedAt = useRef(-Infinity);
   latest.current = options;
-  const { enabled } = options;
+  const { available, enabled } = options;
   useEffect(() => { if (!enabled) cancel(); }, [enabled, cancel]);
   const start = useCallback((event: PointerEvent<HTMLButtonElement>, bar: GanttBar) => {
-    const item = latest.current.itemOf(bar);
-    if (drag.current || !item || item.kind === 'test' || !item.countingStartedAt ||
-      bar.mountedHeadMinutes == null || !latest.current.canStart(item)) return;
+    // Pressed while grabbing is briefly unavailable: swallow the press so it is not taken as a left press.
     event.preventDefault();
+    const item = latest.current.itemOf(bar);
+    if (!latest.current.enabled || drag.current || !item || item.kind === 'test' || !item.countingStartedAt ||
+      bar.mountedHeadMinutes == null || !latest.current.canStart(item)) return;
     drag.current = { item, resource: bar.resource, x: event.clientX, pointerId: event.pointerId,
       started: Date.parse(item.countingStartedAt), minutes: bar.mountedHeadMinutes };
     latest.current.viewport.current?.setPointerCapture?.(event.pointerId);
@@ -102,7 +112,11 @@ export function usePlanningBoardHeadShiftDrag(state: ReturnType<typeof usePlanni
     },
     onPointerCancel: (event: PointerEvent<HTMLDivElement>) => { if (own(event)) cancel(); },
     onLostPointerCapture: (event: PointerEvent<HTMLDivElement>) => { if (own(event)) cancel(); },
-    onContextMenu: (event: MouseEvent<HTMLDivElement>) => { if (drag.current || event.timeStamp - releasedAt.current < 500) event.preventDefault(); }
+    // macOS opens the menu on press, so a mounted head bar blocks it even while grabbing is briefly unavailable.
+    onContextMenu: (event: MouseEvent<HTMLDivElement>) => {
+      if (drag.current || event.timeStamp - releasedAt.current < 500 ||
+        (latest.current.available && event.target instanceof Element && event.target.closest('[data-gantt-head-shift]'))) event.preventDefault();
+    }
   };
-  return { start: enabled ? start : undefined, handlers };
+  return { start: available ? start : undefined, handlers };
 }

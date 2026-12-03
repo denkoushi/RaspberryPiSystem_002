@@ -94,18 +94,26 @@ export function PlanningBoardPageView({
     && !(resourcesQuery.data?.resourceItems ?? []).some((item) => item.resourceCd === resourceCd && item.excluded);
   const writingRef = useRef(piecesWriting);
   const { enqueue } = writeQueue;
+  // The server may clamp a move; a move queued behind it then starts from the saved time and keeps its own step.
+  const savedShifts = useRef(new Map<string, { requested: string; saved: string }>());
   const shiftHead = useCallback((item: GrindingPlanningBoardItem, countingStartedAt: string) => {
-    const expectedCountingStartedAt = item.countingStartedAt;
-    if (!expectedCountingStartedAt) return;
+    const optimisticStart = item.countingStartedAt;
+    if (!optimisticStart) return;
     const { itemId, sourceRowId } = item;
     enqueue({
       quiet: true, label: '加工開始時刻', affectsLoad: false, itemIds: [itemId], seibans: [item.fseiban],
       apply: (display) => ({ ...display, items: display.items.map((entry) =>
-        entry.itemId === itemId && entry.countingStartedAt === expectedCountingStartedAt
+        entry.itemId === itemId && entry.countingStartedAt === optimisticStart
           ? { ...entry, countingStartedAt } : entry) }),
-      save: async () => ({ mountTiming: { itemId, expectedCountingStartedAt, ...await updateKioskGrindingPlanningBoardMountTiming({
-        itemId, sourceRowId, expectedCountingStartedAt, countingStartedAt
-      }) } })
+      save: async () => {
+        const previous = savedShifts.current.get(itemId);
+        const offset = previous?.requested === optimisticStart ? Date.parse(previous.saved) - Date.parse(previous.requested) : 0;
+        const expectedCountingStartedAt = offset ? previous!.saved : optimisticStart;
+        const requested = offset ? new Date(Date.parse(countingStartedAt) + offset).toISOString() : countingStartedAt;
+        const saved = await updateKioskGrindingPlanningBoardMountTiming({ itemId, sourceRowId, expectedCountingStartedAt, countingStartedAt: requested });
+        savedShifts.current.set(itemId, { requested: countingStartedAt, saved: saved.countingStartedAt });
+        return { mountTiming: { itemId, expectedCountingStartedAt, ...saved } };
+      }
     });
   }, [enqueue]);
   useLayoutEffect(() => { writingRef.current = piecesWriting; }, [piecesWriting]);
@@ -152,7 +160,8 @@ export function PlanningBoardPageView({
           onToggleItem={(item, selected) => { gantt.testBarControls?.select(item, selected); if (item.kind !== 'test') toggleItem(item, selected); }}
           onCompleteToggle={(item, intent) => { if (item.kind === 'test') gantt.testBarControls?.complete(item, intent); else void toggleCompletion(item, intent); }} completionPendingItemIds={completionPendingItemIds} onDueDrop={moveDueByDrag}
           mount={mountActions && { ...mountActions, shiftHead,
-            disabled: !bulkReady || writeBlocked || writeQueue.pending || piecesWriting || Boolean(orderPreview) }}
+            disabled: !bulkReady || writeBlocked || writeQueue.pending || piecesWriting || Boolean(orderPreview),
+            shiftDisabled: !bulkReady || writeBlocked || piecesWriting || Boolean(orderPreview) }}
           resourceMove={{ onResourceReorder: (item, target, placement) => { if (item.kind === 'test' || target.kind === 'test' || gantt.testBarControls?.bars.some((bar) => !bar.isCompleted && bar.resourceCd === planningBoardItemResource(item))) gantt.testBarControls?.reorder?.(item, target, placement); else reorderResourceByDrag(item, target, placement); },
             onResourceMove: moveResourceInGantt, canMoveResource: (item, resource) => (item as GrindingPlanningBoardBar).kind !== 'test' && data.resources.includes(resource) && canMoveResource(item, resource) }}
           resourceOrderPending={writeQueue.pending}

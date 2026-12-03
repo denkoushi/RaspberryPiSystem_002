@@ -24,6 +24,7 @@ import { PlanningBoardPinIcon } from './PlanningBoardPinIcon';
 import { operationSplitColor } from './planningBoardSeibanColor';
 import { singleResourceWindowTime } from './planningBoardSingleResourceWindows';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
+import { isSecondaryPress } from './usePlanningBoardHeadShift';
 
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
@@ -338,11 +339,11 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 zIndex: draggedItemId === bar.item.itemId ? 9 : inChain ? 8 : selected ? 4 : 2 }}
               onPointerEnter={(event) => { if (!normal?.standardHoursMissing && event.pointerType === 'mouse' && !drag.current) onShowQueue(bar, event.currentTarget); }}
               onPointerLeave={(event) => { if (event.pointerType === 'mouse') onLeaveQueue(); }}
-              onContextMenu={onHeadShiftStart && bar.mountedHeadMinutes != null ? (event) => event.preventDefault() : undefined}
+              data-gantt-head-shift={onHeadShiftStart && bar.mountedHeadMinutes != null ? '' : undefined}
               onPointerDown={(event) => {
                 onCloseQueue();
-                if (event.button === 2 && !disabled && !drag.current && bar.mountedHeadMinutes != null) {
-                  onHeadShiftStart?.(event, bar);
+                if (onHeadShiftStart && bar.mountedHeadMinutes != null && isSecondaryPress(event)) {
+                  if (!disabled && !drag.current) onHeadShiftStart(event, bar);
                   return;
                 }
                 if (disabled || normal?.standardHoursMissing || bar.item.isCompleted || event.button !== 0 || event.isPrimary === false || drag.current) return;

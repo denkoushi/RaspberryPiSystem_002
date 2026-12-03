@@ -117,4 +117,6 @@ export type PlanningBoardMountActions = {
   setPallet: (item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) => void;
   shiftHead?: (item: GrindingPlanningBoardItem, countingStartedAt: string) => void;
 };
-export type PlanningBoardMount = PlanningBoardMountActions & { disabled: boolean };
+export type PlanningBoardMount = PlanningBoardMountActions & { disabled: boolean;
+  /** Gate for shiftHead; unlike `disabled` it stays open while queued writes save, so moves can follow each other. */
+  shiftDisabled?: boolean };
