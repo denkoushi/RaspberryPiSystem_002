@@ -7,6 +7,7 @@ import { PlanningBoardTestBarDialog } from '../PlanningBoardTestBarDialog';
 import { planningBoardPair, planningBoardResourceMatches } from '../planningBoardTwoMachine';
 import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
 import { usePersistedPlanningBoardPieceLinks } from '../usePersistedPlanningBoardPieceLinks';
+import { isPendingPlanningTestBar } from '../usePlanningBoardTestBars';
 
 import { planningBoardHasPieceLinks } from './PlanningBoardChainLinks';
 import { PlanningBoardDayGoalProvider } from './PlanningBoardDayGoalMark';
@@ -258,7 +259,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
             onClearSelection={enteredOnly ? () => { entry.clear(); props.onClearSelection?.(); } : props.onClearSelection}
             onToggleItem={(item, selected) => {
               if (enteredOnly && !props.pinMode) {
-                if (item.itemId.startsWith('test:pending:')) return;
+                if (isPendingPlanningTestBar(item)) return;
                 entry.toggle(item.itemId);
                 props.testBarControls?.select(item, item.kind === 'test' && !entry.selectedIds.has(item.itemId));
               }
