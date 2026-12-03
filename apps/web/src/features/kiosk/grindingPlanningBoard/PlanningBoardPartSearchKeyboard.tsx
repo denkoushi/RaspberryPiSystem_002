@@ -38,11 +38,13 @@ export function usePlanningBoardPartSearch<Part extends { partName: string; part
 
 const MODES = [['kana', 'かな'], ['abc', '英数']] as const;
 
-export function PlanningBoardPartSearchModeButtons({ search, disabled }: { search: ReturnType<typeof usePlanningBoardPartSearch>; disabled: boolean }) {
+export function PlanningBoardPartSearchModeButtons({ search, disabled, className = 'flex gap-1', buttonSize = 'h-11 w-[76px]' }: {
+  search: ReturnType<typeof usePlanningBoardPartSearch>; disabled: boolean; className?: string; buttonSize?: string;
+}) {
   const { mode, setMode } = search;
-  return <div className="flex gap-1">
+  return <div className={className}>
     {MODES.map(([nextMode, label]) => <button key={nextMode} type="button" aria-pressed={mode === nextMode} disabled={disabled} onClick={() => setMode(nextMode)}
-      className={`h-11 w-[76px] rounded-md border font-bold disabled:opacity-40 ${mode === nextMode ? 'border-slate-200 bg-slate-200 text-slate-900' : 'border-slate-600 text-slate-400'}`}>{label}</button>)}
+      className={`${buttonSize} rounded-md border font-bold disabled:opacity-40 ${mode === nextMode ? 'border-slate-200 bg-slate-200 text-slate-900' : 'border-slate-600 text-slate-400'}`}>{label}</button>)}
   </div>;
 }
 
@@ -50,7 +52,7 @@ export function PlanningBoardPartSearchKeyboard({ search, disabled, largeButtons
   search: ReturnType<typeof usePlanningBoardPartSearch>; disabled: boolean; largeButtons?: boolean; compact?: boolean;
   inputRef?: Ref<HTMLInputElement>; inputLabel?: string;
 }) {
-  const { query, setQuery, mode, setMode, nextChars } = search;
+  const { query, setQuery, mode, nextChars } = search;
   const sideButton = compact ? 'h-11 w-11' : `${largeButtons ? 'h-11' : 'h-9'} min-w-11`;
   return <div className={compact ? 'w-[516px] max-w-full' : 'min-w-0'}>
     <div className={`flex ${compact ? 'h-[52px]' : 'h-12'} items-center gap-1.5 rounded-[10px] border border-violet-400 bg-slate-800 px-1.5 pl-3`}>
@@ -61,15 +63,12 @@ export function PlanningBoardPartSearchKeyboard({ search, disabled, largeButtons
       <button type="button" aria-label="全部消す" disabled={disabled || !query} onClick={() => setQuery('')}
         className={`${sideButton} rounded-lg border border-slate-600 disabled:opacity-40`}>×</button>
     </div>
-    <div className={`mt-2 grid gap-1 ${compact ? 'grid-cols-[repeat(10,48px)]' : largeButtons ? 'grid-cols-[repeat(10,minmax(44px,1fr))] overflow-x-auto' : 'grid-cols-10'}`}>
+    <div className={`mt-2 grid gap-1 ${compact ? 'grid-cols-[repeat(10,48px)] overflow-x-auto' : largeButtons ? 'grid-cols-[repeat(10,minmax(44px,1fr))] overflow-x-auto' : 'grid-cols-10'}`}>
       {(mode === 'kana' ? KANA_KEYS : ABC_KEYS).map((key, index) => key === ' '
         ? <span key={`blank-${index}`} aria-hidden="true" />
         : <button key={key} type="button" disabled={disabled || !nextChars.has(comparable(key))} onClick={() => setQuery(query + key)}
           className={`${compact ? 'h-12' : 'h-11'} rounded-md border border-slate-600 bg-slate-800 p-0 text-lg font-bold disabled:cursor-default disabled:border-slate-800 disabled:bg-transparent disabled:text-slate-600`}>{key}</button>)}
     </div>
-    {!compact && <div className="mt-1.5 flex gap-1">
-      {MODES.map(([nextMode, label]) => <button key={nextMode} type="button" aria-pressed={mode === nextMode} disabled={disabled} onClick={() => setMode(nextMode)}
-        className={`${largeButtons ? 'h-11' : 'h-10'} flex-1 rounded-md border font-bold disabled:opacity-40 ${mode === nextMode ? 'border-slate-200 bg-slate-200 text-slate-900' : 'border-slate-600 text-slate-400'}`}>{label}</button>)}
-    </div>}
+    {!compact && <PlanningBoardPartSearchModeButtons search={search} disabled={disabled} className="mt-1.5 flex gap-1" buttonSize={`${largeButtons ? 'h-11' : 'h-10'} flex-1`} />}
   </div>;
 }
