@@ -29,7 +29,7 @@ import { runPieceOpMutation, withPieceOpResult } from '../../features/kiosk/grin
 import { PieceOperationBlockedError, PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBoardPieceFocus } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
 import { buildPlanningBoardPlacementByPart, buildPlanningBoardProcessChipsByPart, collectPlanningBoardProcessChipParts } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChips';
-import { PlanningBoardSeibanDrawer } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawer';
+import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
@@ -55,6 +55,7 @@ import { useUnsavedChangesGuard } from '../../features/navigation/useUnsavedChan
 import { useSingleFlight } from '../../hooks/useSingleFlight';
 
 import type { OrderPreview, ResourceOrderSnapshot, ResourceOrderHistory, DueMode, ResourceChoice, FeedbackKind, DuePickerState, PendingDueScopeUpdate } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
+import type { PlanningBoardSeibanDrawerHandle } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import type { PlanningBoardAllocation, PlanningBoardStatus } from '../../features/kiosk/grindingPlanningBoard/types';
 import type { PlanningBoardDisplayItem } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardWriteQueue';
 import type {
@@ -87,10 +88,10 @@ export function PlanningBoardPage() {
   const [view, setView] = useState<'seiban' | 'resource'>('resource');
   const [status, setStatus] = useState<PlanningBoardStatus>('incomplete');
   const [allocation, setAllocation] = useState<PlanningBoardAllocation>('alternate');
-  const [drawerOpen, setDrawerOpen] = useState(false), openDrawer = useCallback(() => setDrawerOpen(true), []);
+  const drawerRef = useRef<PlanningBoardSeibanDrawerHandle>(null);
+  const openDrawer = useCallback(() => drawerRef.current?.open(), []);
   const [focusedFseiban, setFocusedFseiban] = useState<string | null>(null);
   const [openFseibans, setOpenFseibans] = useState<ReadonlySet<string>>(new Set());
-  const [showCompletedCandidates, setShowCompletedCandidates] = useState(false);
   const [selectedItemIdsByCategory, setSelectedItemIdsByCategory] = useState<Record<string, ReadonlySet<string>>>({});
   const [openInitialized, setOpenInitialized] = useState(false);
   const dueDetailIdentityRef = useRef<string | null>(null);
@@ -109,7 +110,6 @@ export function PlanningBoardPage() {
   const [editorError, setEditorError] = useState<string | null>(null);
   const [editorConflict, setEditorConflict] = useState(false);
   const [orderConflict, setOrderConflict] = useState(false);
-  const [orderRegistrationError, setOrderRegistrationError] = useState<string | null>(null);
   const [rankConflict, setRankConflict] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [feedbackKind, setFeedbackKind] = useState<FeedbackKind>('success');
@@ -133,8 +133,8 @@ export function PlanningBoardPage() {
   const queryClient = useQueryClient();
   const pieceMutations = useKioskSessakuPieceMutations(dueSource); const [pieceMutationResult, setPieceMutationResult] = useState<SessakuPiecesMutationResponse | null>(null);
   const [piecePhase, setPiecePhase] = useState<'idle' | 'saving' | 'refreshing'>('idle'); const piecePending = piecePhase !== 'idle'; const piecePendingRef = useRef(false); const piecePendingParentRef = useRef<string | null>(null); const boardRefreshPaused = editorOpen || Boolean(orderPreview) || piecePending;
-  const { boardQuery, loadQuery, candidateQuery, resourcesQuery, dueDetailQuery } = usePlanningBoardPageQueries({ scheduleSource, category, view, completionFilter: status, dueSource, includePieces: true },
-    { refetchIntervalMs: boardRefreshPaused ? false : undefined, drawerOpen, showCompletedCandidates, dueDetailFseiban });
+  const { boardQuery, loadQuery, resourcesQuery, dueDetailQuery } = usePlanningBoardPageQueries({ scheduleSource, category, view, completionFilter: status, dueSource, includePieces: true },
+    { refetchIntervalMs: boardRefreshPaused ? false : undefined, dueDetailFseiban });
   const { mutateAsync: updatePinsAsync } = useUpdateKioskGrindingPlanningBoardPins({ invalidateOnSuccess: false, dueSource });
   const { mutateAsync: updateOverridesAsync } = useUpdateKioskGrindingPlanningBoardOverrides({ invalidateOnSuccess: false, dueSource });
   const updateDueScope = useUpdateKioskGrindingPlanningBoardDueScope({ invalidateOnSuccess: false });
@@ -611,7 +611,8 @@ export function PlanningBoardPage() {
   };
 
   const { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban } = createPlanningBoardSeibanActions({
-    gate, data, scopeReady, writeBlocked, allocation, setOrderRegistrationError, enqueueWrite: (write) => enqueueWrite({ ...write, affectsLoad: false }),
+    gate, data, scopeReady, writeBlocked, allocation, setOrderRegistrationError: (error) => drawerRef.current?.setRegistrationError(error),
+    enqueueWrite: (write) => enqueueWrite({ ...write, affectsLoad: false }),
     registeredFseibans, updateOrder, setOrderConflict, notify, boardQuery, setRankConflict,
     acceptRefreshedState, setOpenFseibans, scheduleSplitRefresh
   });
@@ -747,18 +748,14 @@ export function PlanningBoardPage() {
         moveResourceByDrag={moveResourceByDrag} specialDueMode={specialDueMode} updateSpecialDue={updateSpecialDue}
         nowMs={nowMs} resourceDragDisabled={resourceDragDisabled}
       />
-      <PlanningBoardSeibanDrawer
-        isOpen={drawerOpen}
+      <PlanningBoardSeibanDrawerController
+        ref={drawerRef}
+        category={category}
         registeredFseibans={registeredFseibans}
         selectedFseibans={activeFseibans}
         dueDetailTargetFseiban={dueDetailTargetFseiban ?? [...activeFseibans][0] ?? null}
         machineNameBySeiban={machineNames}
         onOpenDueDetail={openDueDetail}
-        onClose={() => {
-          setDrawerOpen(false);
-          setOrderRegistrationError(null);
-        }}
-        registrationError={orderRegistrationError}
         onRefreshOrder={orderConflict ? () => void refreshAfterOrderConflict() : undefined}
         onRegister={allocation === 'original' || !scopeReady ? async () => false : addSeiban}
         onRegisterMany={allocation === 'original' || !scopeReady ? async () => false : addSeibans}
@@ -779,15 +776,6 @@ export function PlanningBoardPage() {
         orderReadOnly={allocation === 'original' || interactionLocked}
         orderBusy={writeBlocked || interactionLocked}
         orderStatus={interactionLocked ? (boardQuery.isError ? '一覧を読み込めませんでした。' : '一覧を読み込み中…') : null}
-        candidates={candidateQuery.data?.candidates}
-        candidatesToday={candidateQuery.data?.today}
-        candidatesRangeStart={candidateQuery.data?.rangeStart}
-        candidatesRangeEnd={candidateQuery.data?.rangeEnd}
-        candidatesLoading={candidateQuery.isLoading || candidateQuery.isFetching}
-        candidatesError={candidateQuery.isError}
-        candidateScopeKey={category}
-        showCompletedCandidates={showCompletedCandidates}
-        onShowCompletedCandidatesChange={(value) => { if (!offline.frozen || gate.attempt()) setShowCompletedCandidates(value); }}
       />
       <PlanningBoardDuePanels
         dueDetailFseiban={dueDetailFseiban} closeDueDetail={closeDueDetail} dueDetail={dueDetail}

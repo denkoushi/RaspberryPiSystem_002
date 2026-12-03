@@ -43,7 +43,7 @@ it.each([false, true])('shares the complete paged board across view switches, pr
   </QueryClientProvider>;
   const hook = renderHook(({ view }: { view: GrindingPlanningBoardView }) => {
     const { boardQuery } = usePlanningBoardPageQueries({ category: 'grinding', view, includePieces: true, completionFilter: 'incomplete' },
-      { refetchIntervalMs: false, drawerOpen: false, showCompletedCandidates: false, dueDetailFseiban: null });
+      { refetchIntervalMs: false, dueDetailFseiban: null });
     const sorted = usePlanningBoardPageItems({ displayItems: boardQuery.data?.items ?? [], registeredFseibans: ['S1'], view,
       allocation: 'alternate', data: boardQuery.data, activeFseibans: new Set(['S1']), selectedItemIdsByCategory: {}, category: 'grinding' });
     return { boardQuery, sorted, phase: usePlanningBoardOffline().snapshot.phase };
