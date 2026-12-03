@@ -5,6 +5,7 @@ import { api, getResolvedClientKey } from '../../../../api/client';
 import { isStalePlanningBoardSnapshotError } from '../../../../api/hooks/production-schedule/stalePlanningBoardSnapshotError';
 
 import { createPlanningBoardConnectivity } from './planningBoardConnectivity';
+import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
 import { createPlanningBoardWriteGate, passThroughPlanningBoardWriteGate } from './planningBoardWriteGate';
 
@@ -65,11 +66,10 @@ function EnabledProvider({ children, config }: { children: ReactNode; config: Bo
       if (identity.current !== getResolvedClientKey()) return false;
       const response = await api.get('/kiosk/production-schedule/grinding-planning-board/resource-capacity', {
         signal, timeout: config.probeTimeoutMs, params: { _probe: performance.now() },
-        headers: { 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache' }, kioskTelemetry: 'background'
+        headers: PLANNING_BOARD_NO_CACHE_HEADERS, kioskTelemetry: 'background'
       });
       if (identity.current !== getResolvedClientKey()) return false;
-      const finalUrl = response.request?.responseURL as string | undefined;
-      if (finalUrl && !new URL(finalUrl, window.location.origin).pathname.endsWith('/kiosk/production-schedule/grinding-planning-board/resource-capacity')) return false;
+      if (!isPlanningBoardFinalPath(response, '/kiosk/production-schedule/grinding-planning-board/resource-capacity')) return false;
       const data = response.data;
       return response.status >= 200 && response.status < 300 && !!data &&
         typeof data.dailyHoursByResource === 'object' && data.dailyHoursByResource !== null && !Array.isArray(data.dailyHoursByResource) &&
