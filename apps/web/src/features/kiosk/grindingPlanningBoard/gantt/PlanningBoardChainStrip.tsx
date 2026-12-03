@@ -36,6 +36,7 @@ type Props = {
   onClose: () => void;
   chainView?: PlanningBoardChainView;
   onChainViewToggle?: () => void;
+  palletRequest?: { itemId: string; seq: number } | null;
 };
 function nonconformityPanelStyle(button: HTMLButtonElement, count: number): CSSProperties {
   const zoom = pageZoom();
@@ -46,10 +47,11 @@ function nonconformityPanelStyle(button: HTMLButtonElement, count: number): CSSP
     ...(bar && bar.left < 600 ? { right: 8 } : { left: 8 }) };
 }
 
-export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, resourceNameMap, currentItemId, nonconformityResourceCd = bars[0]!.resource, onStep, onClose, chainView, onChainViewToggle, onCompleteToggle, mount, completionPendingItemIds, disabled, pieceDisabled }: Props) {
+export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, resourceNameMap, currentItemId, nonconformityResourceCd = bars[0]!.resource, onStep, onClose, chainView, onChainViewToggle, onCompleteToggle, mount, completionPendingItemIds, disabled, pieceDisabled, palletRequest }: Props) {
   const part = bars[0]!.item;
   const [palletFor, setPalletFor] = useState<string | null>(null);
   useEffect(() => setPalletFor(null), [part.itemId, currentItemId]);
+  useEffect(() => { if (palletRequest) setPalletFor(palletRequest.itemId); }, [palletRequest]);
   const palletBar = mount && palletFor ? bars.find((bar) => bar.item.itemId === palletFor && !bar.item.isCompleted && bar.item.mountedResourceCd === bar.resource) : undefined;
   const palletPending = palletFor !== null && Boolean(completionPendingItemIds?.has(palletFor));
   // A failed or refused mount leaves no mounted bar; forget it so a later mount from another kiosk does not open the pad.
