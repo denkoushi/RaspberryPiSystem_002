@@ -3,11 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { pageZoom } from '../pageZoom';
 
+import { DAY_MS, jstDayToMs } from './planningBoardGanttLayout';
+
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { MouseEvent, PointerEvent, RefObject } from 'react';
 
-const DAY_MS = 86_400_000;
 const HEAD_SHIFT_STEP_MS = PLANNING_BOARD_HEAD_SHIFT_STEP_MINUTES * 60_000;
 type HeadShift = { item: GrindingPlanningBoardItem; resource: string; x: number; pointerId: number; started: number; minutes: number };
 type Preview = { resource: string; delta: number };
@@ -83,7 +84,7 @@ export function usePlanningBoardHeadShiftDrag(state: ReturnType<typeof usePlanni
     const delta = Math.sign(motion) * Math.round(Math.abs(motion) / HEAD_SHIFT_STEP_MS) * HEAD_SHIFT_STEP_MS;
     // Moving left never makes the completion later, even when less than one step remains.
     return delta >= 0 ? current.started + delta : Math.max(current.started + delta,
-      Math.min(current.started, earliestPlanningBoardCountingStart(Math.round((nowDay - 9 / 24) * DAY_MS), current.minutes)));
+      Math.min(current.started, earliestPlanningBoardCountingStart(jstDayToMs(nowDay), current.minutes)));
   };
   const own = (event: PointerEvent<HTMLDivElement>) => drag.current?.pointerId === event.pointerId ? drag.current : null;
   const handlers = {

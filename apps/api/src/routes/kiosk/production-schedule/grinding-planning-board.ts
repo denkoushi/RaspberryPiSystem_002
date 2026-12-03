@@ -42,6 +42,7 @@ import {
 } from '../../../services/production-schedule/grinding-planning-board-resource-capacity.service.js';
 import { grindingPlanningBoardCategorySchema, type KioskRouteDeps } from './shared.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../../lib/terminal-route-rate-limit.js';
+import { offsetDateTimeSchema } from '../../../lib/offset-datetime-schema.js';
 
 const scheduleSourceSchema = z.enum(GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES).default('both');
 const pairPartNameSchema = z.string().refine((name) => Boolean(name.trim()) && !name.includes('\u0000') && [...name].length <= 200);
@@ -69,7 +70,7 @@ const querySchema = z.object({
 });
 
 const sourceRevisionSchema = z.string().min(1).max(256);
-const mountTimeSchema = z.string().datetime({ offset: true }).refine((value) => Number.isFinite(Date.parse(value)));
+const mountTimeSchema = offsetDateTimeSchema;
 const mountTimingBodySchema = z.object({
   itemId: z.string().min(1).max(1000),
   sourceRowId: z.string().min(1).max(1000),

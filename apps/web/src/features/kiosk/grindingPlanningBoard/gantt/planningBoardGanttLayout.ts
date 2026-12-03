@@ -19,7 +19,8 @@ import type { OpSegment } from './planningBoardUnitSegments';
 import type { PlanningBoardAllocation } from '../types';
 import type { GrindingPlanningBoardCategory, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
+const JST_OFFSET_MS = 9 * 3_600_000;
 export const NO_PREDECESSORS: readonly string[] = [];
 export const dateToDay = (date: string): number => {
   const [year, month, day] = date.split('-').map(Number);
@@ -246,7 +247,9 @@ export function shiftedDueDate(due: string, delta: number, today: string): strin
 }
 
 // The axis is a JST wall-clock day number, independent of the browser time zone.
-export const jstDay = (now: Date): number => (now.getTime() + 9 * 3_600_000) / DAY_MS;
+export const jstDay = (now: Date): number => (now.getTime() + JST_OFFSET_MS) / DAY_MS;
+/** Inverse of {@link jstDay}: epoch milliseconds of a JST day number. */
+export const jstDayToMs = (day: number): number => Math.round(day * DAY_MS - JST_OFFSET_MS);
 
 // 8H/10H count working time only: the shift starts at 8:00 and pauses for these breaks (minutes after midnight).
 const SHIFT_START_MINUTES = 8 * 60;
