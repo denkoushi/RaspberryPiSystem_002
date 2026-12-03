@@ -28,7 +28,7 @@ vi.mock('../policies/resource-category-policy.service.js', () => ({
 }));
 
 const testRow = { id: 'tb', csvDashboardId: 'd', siteKey: 'site', sequence: 1, partName: null, resourceCd: '021', minutes: 30, alternateRank: 1, version: 1,
-  completedAt: null, deletedAt: null };
+  completedAt: null, deletedAt: null, updatedAt: new Date('2026-11-05T00:00:00Z') };
 
 describe('test bar resource change in entered order saves', () => {
   beforeEach(() => {
@@ -49,7 +49,7 @@ describe('test bar resource change in entered order saves', () => {
   it('saves a move to another cutting resource', async () => {
     await save('022');
     expect(mocks.tx.productionScheduleGrindingPlanningBoardTestBar.update).toHaveBeenCalledWith({
-      where: { id: 'tb' }, data: { alternateRank: 1, resourceCd: '022', version: { increment: 1 } } });
+      where: { id: 'tb' }, data: { alternateRank: 1, resourceCd: '022', version: { increment: 1 }, updatedAt: testRow.updatedAt } });
   });
   it.each(['305', '099'])('rejects %s', async (resourceCd) => {
     await expect(save(resourceCd)).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_TEST_BAR_RANK' });

@@ -38,7 +38,7 @@ import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
 import { PlanningBoardSeibanShelf } from './PlanningBoardSeibanShelf';
 import { PlanningBoardSendOutButton, PlanningBoardSendOutPopup } from './PlanningBoardSendOutPopup';
 import { planningBoardSharedBottomInset, planningBoardSheetGeometry } from './planningBoardSheetGeometry';
-import { PlanningBoardShelfResourceActions, planningBoardMinutesSourceChanges } from './PlanningBoardShelfResourceActions';
+import { PlanningBoardShelfResourceActions, planningBoardMinutesSourceChanges, planningBoardValueCount } from './PlanningBoardShelfResourceActions';
 import { PlanningBoardSingleResourceHead } from './PlanningBoardSingleResourceHead';
 import { buildSingleResourceTicks } from './planningBoardSingleResourceTicks';
 import { buildSingleResourceWindows, foldSingleResourceRows, singleResourceWindowTime, type GanttBarLocation, type GanttBarLocations } from './planningBoardSingleResourceWindows';
@@ -514,7 +514,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
         disabled={resourceHeadDisabled} pickerOpen={singleResourcePickerOpen}
         onOpenPicker={onOpenSingleResourcePicker} onCapacityChange={onCapacityChange} onBreaksChange={onBreaksChange} /> : null;
   const shelfActionsContainer = shelfResourceActionsContainer ?? localActionsContainer, shelfResourceActions = renderResourceHead && shelfActionsContainer ? <PlanningBoardShelfResourceActions sheetOpen={valueSheetOpen} onToggleSheet={toggleSheet} onTestBarAdd={addTestBar} testBarSelecting={testBarSelecting} testBarDisabled={resourceHeadDisabled || frozen || Boolean(testBarDisabled)}
-    valueCount={resourceMinutes?.values.filter(value => (minutesResourceCds ?? [singleResourceCd]).includes(value.resourceCd)).length ?? 0} /> : null;
+    valueCount={planningBoardValueCount(resourceMinutes, minutesResourceCds ?? [singleResourceCd!])} /> : null;
   const chainStripView = selectedTest && testBarControls ? <PlanningBoardTestBarStrip ref={chainStrip} item={selectedTest}
         bottom={valueSheetContainer ? sharedGeometry.chainBottom : legendHeight} disabled={testBarControls.disabled || interaction.pieceDisabled || interaction.disabled}
         onComplete={testBarControls.complete} onChangeMinutes={testBarControls.changeMinutes} onRename={category === 'grinding' || category === 'cutting' ? testBarControls.rename : undefined} onRemove={testBarControls.remove} onClose={() => testBarControls.select(selectedTest, false)} /> : <PlanningBoardChainStrip selectedItemIds={interaction.selectedItemIds} ref={chainStrip} bottom={valueSheetContainer ? sharedGeometry.chainBottom : legendHeight} bars={stripChain} resourceNameMap={resourceNameMap} currentItemId={currentItemId}
