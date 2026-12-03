@@ -191,7 +191,7 @@ function usePlanningBoardArrivalRefresh(paused: boolean, board: {
       return { identity, revision: response.data.revision };
     }, () => undefined);
   }, [snapshot.phase]);
-  useEffect(() => () => startupAbort.current?.abort(), []);
+  useEffect(() => () => { startupAbort.current?.abort(); startupBaseline.current = undefined; }, []);
   useLayoutEffect(() => {
     if (paused || frozen || !online) return;
     let pending: AbortController | undefined;

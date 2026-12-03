@@ -1,4 +1,5 @@
 import { act, render, screen } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
@@ -135,4 +136,47 @@ it('reads the board again when the arrival revision moved after the startup base
   await act(async () => { for (let index = 0; index < 20; index++) await Promise.resolve(); });
   await advance(0);
   expect(boardCalls()).toBe(2);
+});
+
+it('reads the board again when the startup baseline request failed', async () => {
+  function PageQueries() {
+    usePlanningBoardPageQueries({ category: 'grinding', view: 'seiban' }, {
+      refetchIntervalMs: undefined, drawerOpen: false, showCompletedCandidates: false, dueDetailFseiban: null
+    });
+    return null;
+  }
+  let revisionCalls = 0;
+  mocks.get.mockImplementation(async (path: string) => {
+    if (path.endsWith('/arrival-revision')) { revisionCalls += 1; if (revisionCalls === 1) throw new Error('lost'); return { status: 200, headers: {}, data: { revision: 'same' } }; }
+    if (path.endsWith('/load')) return { status: 200, headers: {}, data: { load: [] } };
+    if (path.endsWith('/resources')) return { status: 200, headers: {}, data: { resources: [] } };
+    return { status: 200, headers: {}, data: { items: [], sourceRevision: 'source', siteKey: 'test', nextCursor: null, dailyHoursByResource: {}, runsThroughBreaksResources: [] } };
+  });
+  render(<PlanningBoardOfflineProvider config={{ ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true }}><PageQueries /></PlanningBoardOfflineProvider>);
+  await act(async () => { for (let index = 0; index < 20; index++) await Promise.resolve(); });
+  await advance(0);
+  expect(boardCalls()).toBe(2);
+});
+
+it('takes the startup baseline again after a StrictMode remount', async () => {
+  function PageQueries() {
+    usePlanningBoardPageQueries({ category: 'grinding', view: 'seiban' }, {
+      refetchIntervalMs: undefined, drawerOpen: false, showCompletedCandidates: false, dueDetailFseiban: null
+    });
+    return null;
+  }
+  mocks.get.mockImplementation(async (path: string, config?: { signal?: AbortSignal }) => {
+    if (path.endsWith('/arrival-revision')) {
+      await Promise.resolve();
+      if (config?.signal?.aborted) throw new Error('aborted');
+      return { status: 200, headers: {}, data: { revision: 'same' } };
+    }
+    if (path.endsWith('/load')) return { status: 200, headers: {}, data: { load: [] } };
+    if (path.endsWith('/resources')) return { status: 200, headers: {}, data: { resources: [] } };
+    return { status: 200, headers: {}, data: { items: [], sourceRevision: 'source', siteKey: 'test', nextCursor: null, dailyHoursByResource: {}, runsThroughBreaksResources: [] } };
+  });
+  render(<StrictMode><PlanningBoardOfflineProvider config={{ ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true }}><PageQueries /></PlanningBoardOfflineProvider></StrictMode>);
+  await act(async () => { for (let index = 0; index < 20; index++) await Promise.resolve(); });
+  await advance(0);
+  expect(boardCalls()).toBe(1);
 });
