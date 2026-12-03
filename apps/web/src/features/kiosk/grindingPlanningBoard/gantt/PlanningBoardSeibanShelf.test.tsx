@@ -554,7 +554,7 @@ it('keeps an imported completion-only column in remaining view while it blinks',
     return <PlanningBoardSeibanShelf {...props} columns={columns} />;
   }
   const value = { items: [done], onToggle: vi.fn(), pendingIds: new Set<string>(), disabled: false, refresh: vi.fn(),
-    beacons: { ids: new Set([done.itemId]), dismiss: vi.fn() } };
+    beacons: { ids: new Set([done.itemId]), dismiss: vi.fn(), dismissAll: vi.fn() } };
   render(<PlanningBoardShelfCompletionContext.Provider value={value}><Shelf /></PlanningBoardShelfCompletionContext.Provider>);
   fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
   expect(screen.getByRole('button', { name: 'S1' })).toBeVisible();
@@ -567,7 +567,7 @@ it('dismisses the frame on the first click and selects the completion on the sec
   function Shelf() {
     const [ids, setIds] = useState(new Set([done.itemId]));
     const value = { items: [done], onToggle: vi.fn(), pendingIds: new Set<string>(), disabled: false, refresh,
-      beacons: { ids, dismiss: () => setIds(new Set()) } };
+      beacons: { ids, dismiss: () => setIds(new Set()), dismissAll: vi.fn() } };
     const columns = buildPlanningBoardSeibanShelf([done], [], ['021'], colors, 'cutting', false, [], ids);
     return <PlanningBoardShelfCompletionContext.Provider value={value}><PlanningBoardSeibanShelf {...props} columns={columns} /></PlanningBoardShelfCompletionContext.Provider>;
   }
@@ -582,6 +582,23 @@ it('dismisses the frame on the first click and selects the completion on the sec
   fireEvent.click(tile);
   expect(tile).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('button', { name: '未完了に戻す' })).toBeVisible();
+});
+
+it('stops every blink from the shelf head and dims the button when none are left', () => {
+  const done = [{ ...items[0]!, isCompleted: true, completionSource: 'manual' }, { ...items[1]!, isCompleted: true, completionSource: 'manual' }] as const;
+  function Shelf() {
+    const [ids, setIds] = useState(new Set(done.map(item => item.itemId)));
+    const value = { items: [...done], onToggle: vi.fn(), pendingIds: new Set<string>(), disabled: false, refresh: vi.fn(),
+      beacons: { ids, dismiss: vi.fn(), dismissAll: () => setIds(new Set()) } };
+    const columns = buildPlanningBoardSeibanShelf([...done], [], ['021'], colors, 'cutting', false, [], ids);
+    return <PlanningBoardShelfCompletionContext.Provider value={value}><PlanningBoardSeibanShelf {...props} columns={columns} /></PlanningBoardShelfCompletionContext.Provider>;
+  }
+  render(<Shelf />);
+  const stop = screen.getByRole('button', { name: '点滅 2 ✕' });
+  expect(stop).toBeEnabled();
+  fireEvent.click(stop);
+  expect(screen.getByRole('button', { name: '点滅 0 ✕' })).toBeDisabled();
+  expect(screen.getByTestId('planning-shelf-tile-a')).not.toHaveClass('before:border-[#22c55e]');
 });
 
 it('shows only the JST completion time on hover when there is a timestamp', () => {

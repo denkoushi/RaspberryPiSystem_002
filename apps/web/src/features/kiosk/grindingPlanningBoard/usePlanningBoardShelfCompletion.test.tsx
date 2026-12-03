@@ -62,6 +62,16 @@ it('keeps the last mounted operation in scope through a missing response and a r
   expect(second.result.current.beacons?.ids.size).toBe(0);
 });
 
+it('dismisses every blink at once and keeps watching the mounted items', () => {
+  const { result, rerender } = trackMounts([mount('row:a'), mount('row:b'), mount('row:c')]);
+  rerender({ display: [mount('row:c')], hidden: [finished('row:a'), finished('row:b')] });
+  expect(result.current.beacons?.ids).toEqual(new Set(['row:a', 'row:b']));
+  act(() => result.current.beacons?.dismissAll());
+  expect(result.current.beacons?.ids.size).toBe(0);
+  rerender({ display: [], hidden: [finished('row:a'), finished('row:b'), finished('row:c')] });
+  expect(result.current.beacons?.ids).toEqual(new Set(['row:c']));
+});
+
 it('forgets an unmounted item and stops blinking after completion is undone', () => {
   const { result, rerender } = trackMounts([mount('row:a'), mount('piece:b')]);
   const unmounted = { ...mount('row:a'), mountedResourceCd: null };
