@@ -286,7 +286,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
         <PlanningBoardChipLine done={done} shown={shown} hidden={hidden} chipClassName="pointer-events-auto" />
       </div>)}
       {visibleBars.map((bar) => {
-        const suppressHeadMenu = Boolean(onHeadShiftStart && (bar.mountedHeadMinutes != null || bar.mountedHead && !bar.continuesInNextWindow));
+        const suppressHeadMenu = Boolean(onHeadShiftStart && (bar.mountedHeadMinutes != null || bar.mountedHead));
         const test = bar.item.kind === 'test' ? bar.item : null;
         const normal = bar.item.kind !== 'test' ? bar.item : undefined;
         const color = bar.tone !== 'completed' && normal ? seibanColors?.get(normal.fseiban) : undefined;

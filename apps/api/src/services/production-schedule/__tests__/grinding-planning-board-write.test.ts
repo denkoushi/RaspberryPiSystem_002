@@ -4,11 +4,11 @@ import { buildGrindingPlanningBoardRowItemId, projectGrindingPlanningBoard } fro
 import { updateGrindingPlanningBoardSeibanOrder, updateGrindingPlanningBoardResourceMove, updateGrindingPlanningBoardResourceOrderBulk, updateGrindingPlanningBoardOverrides, writeOverrideIfChanged } from '../grinding-planning-board/write.js';
 
 const mocks = vi.hoisted(() => ({
-  tx: { productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
+  tx: { productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { count: vi.fn().mockResolvedValue(0) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleGrindingPlanningBoardMount: { upsert: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }), deleteMany: vi.fn() } },
   cutting: vi.fn().mockReturnValue(false),
   excluded: vi.fn().mockResolvedValue([]),
-  source: { readWinnerRowsByIds: vi.fn(), readWinnerRowsByFseibans: vi.fn(), readLaneCandidateKeys: vi.fn().mockResolvedValue([]), readWinnerRowsByLogicalKeyFseibans: vi.fn(), readRowDetails: vi.fn(), readRanks: vi.fn(), readOverrides: vi.fn(), readMasterResourceCds: vi.fn() }
+  source: { readWinnerRowsByIds: vi.fn(), readWinnerRowsByFseibans: vi.fn(), readWinnerRowsByLogicalKeyFseibans: vi.fn(), readRowDetails: vi.fn(), readRanks: vi.fn(), readOverrides: vi.fn(), readMasterResourceCds: vi.fn() }
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.tx }));
 vi.mock('../grinding-planning-board/source.js', () => mocks.source);
@@ -24,7 +24,6 @@ vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
 }));
 vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: vi.fn(), acquireProductionScheduleParentRowLocksInTransaction: vi.fn() }));
 vi.mock('../grinding-planning-board-resource-minutes.service.js', () => ({ getGrindingPlanningBoardResourceMinutes: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../grinding-planning-board-resource-capacity.service.js', () => ({ getGrindingPlanningBoardResourceCapacity: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../policies/resource-category-policy.service.js', () => ({
   getResourceCategoryPolicy: vi.fn().mockResolvedValue({ cuttingExcludedResourceCds: [] }),
   normalizeProductionScheduleResourceCd: (value: string) => value, isProductionScheduleGrindingResourceCd: () => true, isProductionScheduleCuttingResourceCd: mocks.cutting
@@ -193,7 +192,7 @@ describe('atomic resource move with real item projection', () => {
     expect(calls).toEqual([...calls].sort((a, b) => a - b));
   });
 
-  it.each([true, false])('starts a new mount only at the lane head (head=%s) and preserves timing on resave', async (atHead) => {
+  it('saves a mount beside the existing placement, and entering then removing the item deletes the mount', async () => {
     mocks.cutting.mockReturnValue(true);
     try {
       const save = (patch: { mountedResourceCd: string | null; mountedPalletNo?: number } | { entered: boolean }) => {
@@ -202,19 +201,10 @@ describe('atomic resource move with real item projection', () => {
           ...('entered' in patch ? { entryOrder: true as const } : {}), items: [{ ...ref(current), ...patch }] });
       };
       await expect(save({ mountedResourceCd: '581' })).rejects.toMatchObject({ code: 'INVALID_MOUNT_RESOURCE' });
-      const previous = { ...row, id: 'previous', rowData: { ...row.rowData, FHINCD: 'EARLIER' } };
-      if (!atHead) {
-        const previousKey = buildGrindingPlanningBoardRowItemId(previous.rowData);
-        overrides.set(previousKey, savedOverride({ itemKey: previousKey, alternateRank: 1, specialDueKind: 'today', specialDueExpiresAt: new Date('2099-01-01') }));
-      }
-      mocks.source.readWinnerRowsByFseibans.mockResolvedValueOnce(atHead ? [row] : [row, previous]);
-      mocks.source.readRowDetails.mockResolvedValue(new Map([['row', detail], ['other', detail], ['previous', detail]]));
       mocks.tx.productionScheduleGrindingPlanningBoardMount.updateMany.mockResolvedValueOnce({ count: 0 });
       await expect(save({ mountedResourceCd: '305' })).resolves.toMatchObject({ items: [{ mountedResourceCd: '305' }] });
       const key = { sourceRowId: 'row', itemKey };
-      const { mountedAt } = mocks.tx.productionScheduleGrindingPlanningBoardMount.upsert.mock.calls[0][0].create;
-      expect(mountedAt).toBeInstanceOf(Date);
-      const timing = { siteKey: 'site', mountedAt, countingStartedAt: atHead ? mountedAt : null };
+      const timing = { siteKey: 'site', mountedAt: expect.any(Date), countingStartedAt: null };
       expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.upsert).toHaveBeenCalledExactlyOnceWith({
         where: { sourceRowId_itemKey: key }, create: { ...key, pieceId: null, resourceCd: '305', palletNo: null, opNos: [], ...timing },
         update: { pieceId: null, resourceCd: '305', palletNo: null, opNos: [], ...timing }
