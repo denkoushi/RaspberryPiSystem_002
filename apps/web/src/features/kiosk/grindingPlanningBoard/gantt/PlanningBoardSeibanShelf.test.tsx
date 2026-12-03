@@ -1,5 +1,5 @@
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
-import { createRef, useState } from 'react';
+import { Profiler, createRef, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
@@ -114,6 +114,45 @@ it('filters by a substring of the seiban and retains a hidden selection', () => 
   expect(screen.getByText('1件')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '↺' }));
   expect(screen.getByTestId('planning-shelf-tile-e')).toHaveAttribute('aria-pressed', 'true');
+});
+
+it.each([[false, 0], [true, 1]])('redraws the board only when the entered-only shelf starts searching (entered only: %s)', (only, boardRenders) => {
+  let renders = 0;
+  let shelfCommitsBeforeBoard = 0;
+  function Board() {
+    const [searching, setSearching] = useState(false);
+    renders += 1;
+    return <><span data-testid="board-searching">{String(searching)}</span>
+      <Profiler id="shelf" onRender={() => { if (renders === 1) shelfCommitsBeforeBoard += 1; }}>
+        <PlanningBoardSeibanShelf {...searchProps} onSearchingChange={setSearching}
+          entered={only ? { only: true, place: vi.fn(), selectedBars: new Set(), clearBars: vi.fn(), again: vi.fn() } : undefined} />
+      </Profiler></>;
+  }
+  render(<Board />);
+  shelfCommitsBeforeBoard = 0;
+  pressShelfDigits('1');
+  expect(renders - 1).toBe(boardRenders);
+  expect(screen.getByTestId('board-searching')).toHaveTextContent(String(only));
+  // The board is told from the key press, so the shelf is never drawn with the search before the board knows of it.
+  if (only) expect(shelfCommitsBeforeBoard).toBe(0);
+});
+
+it('tells the board when the entered-only view turns on or off during a search, and on unmount', () => {
+  const told: boolean[] = [];
+  const onSearchingChange = (value: boolean) => { told.push(value); };
+  const entered = (only: boolean) => ({ only, place: vi.fn(), selectedBars: new Set<string>(), clearBars: vi.fn(), again: vi.fn() });
+  const view = render(<PlanningBoardSeibanShelf {...searchProps} onSearchingChange={onSearchingChange} entered={entered(false)} />);
+  pressShelfDigits('1', '2');
+  expect(told).toEqual([]);
+  view.rerender(<PlanningBoardSeibanShelf {...searchProps} onSearchingChange={onSearchingChange} entered={entered(true)} />);
+  expect(told).toEqual([true]);
+  pressShelfDigits('3');
+  expect(told).toEqual([true]);
+  view.rerender(<PlanningBoardSeibanShelf {...searchProps} onSearchingChange={onSearchingChange} entered={entered(false)} />);
+  expect(told).toEqual([true, false]);
+  view.rerender(<PlanningBoardSeibanShelf {...searchProps} onSearchingChange={onSearchingChange} entered={entered(true)} />);
+  view.unmount();
+  expect(told).toEqual([true, false, true, false]);
 });
 
 it('matches only the digits from the normalized model name', () => {
