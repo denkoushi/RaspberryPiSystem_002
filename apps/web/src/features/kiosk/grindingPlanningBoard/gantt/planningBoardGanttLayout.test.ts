@@ -44,14 +44,17 @@ describe('planningBoardGanttLayout', () => {
     expect(after.get('c')).toEqual(before.get('c'));
   });
 
-  it('starts work after an elapsed mounted head no earlier than now', () => {
+  it('keeps an elapsed or unknown mounted head at now and starts the next work no earlier than now', () => {
     const now = new Date('2026-10-14T09:00:00+09:00');
     const countingStart = new Date('2026-10-14T08:00:00+09:00');
     const next = item({ itemId: 'b', fhincd: 'P2', alternateRank: 2, requiredMinutes: 20 });
     for (const requiredMinutes of [30, null]) {
       const head = item({ alternateRank: 1, requiredMinutes, mountedResourceCd: '305', countingStartedAt: countingStart.toISOString() });
       const scheduled = bars(layout([head, next], { mode: 'forward', view: 'resource', now }));
-      expect(scheduled.find((bar) => bar.item.itemId === 'a')?.end).toBeCloseTo(jstDay(countingStart) + (requiredMinutes ?? 0) / 1440, 8);
+      const head0 = scheduled.find((bar) => bar.item.itemId === 'a');
+      expect(head0?.start).toBe(requiredMinutes ? jstDay(countingStart) : jstDay(now));
+      expect(head0?.end).toBe(jstDay(now));
+      expect(head0?.mountedHeadMinutes).toBe(requiredMinutes ?? undefined);
       expect(scheduled.find((bar) => bar.item.itemId === 'b')?.start).toBe(jstDay(now));
     }
   });

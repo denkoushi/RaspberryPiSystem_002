@@ -115,6 +115,13 @@ it('clamps the start so processing plus setup ends exactly five minutes from now
   expect(mounts[0]?.countingStartedAt).toEqual(date(42));
 });
 
+it('never delays completion when moved earlier with less than one step left', async () => {
+  const target = bar('head', 1, { requiredMinutes: 10 });
+  items = [target];
+  mounts = [mount(target, { countingStartedAt: date(50) })];
+  expect(await shift(target, 45)).toEqual({ countingStartedAt: date(50).toISOString() });
+});
+
 it.each(['not head', 'not mounted', 'not counting', 'unknown minutes', 'other site', 'concurrent change'] as const)
   ('rejects a shift when %s', async (reason) => {
     const target = bar('head', 2, reason === 'unknown minutes' ? { requiredMinutes: null } : {});

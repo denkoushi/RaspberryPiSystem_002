@@ -79,7 +79,9 @@ export async function updatePlanningBoardMountTiming({ siteKey, itemId, sourceRo
     if (!head || !isMountedItem(head.item, mount)) throw stale();
     if (head.minutes == null) throw new ApiError(409, '標準工数が不明です', undefined, 'PLANNING_BOARD_MOUNT_MINUTES_UNKNOWN');
     const minimum = earliestPlanningBoardCountingStart((now ?? new Date()).getTime(), head.minutes);
-    const next = new Date(Math.max(minimum, Date.parse(countingStartedAt)));
+    // Moving earlier never makes the completion later, even when less than one step remains.
+    const requested = Date.parse(countingStartedAt);
+    const next = new Date(Math.max(requested, requested < mount.countingStartedAt!.getTime() ? Math.min(minimum, mount.countingStartedAt!.getTime()) : minimum));
     // The scheduler's timing pass uses the same compare-and-set, while its completion locks the board and source row.
     const saved = await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
       where: mountWhere(siteKey, mount), data: { countingStartedAt: next }

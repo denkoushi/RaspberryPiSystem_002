@@ -400,10 +400,12 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       ? planningBoardMountMinutes(item, setupByResource.get(resource)) : undefined;
     const unknown = mountedHeadMinutes === null || requiredMinutesUnknown(item);
     const setup = planningBoardUnitSetupMinutes(item, previousParts.get(resource), previousPieceIds.get(resource), setupByResource.get(resource));
+    // The physical machine runs on wall-clock time, including breaks. Until the server completes it,
+    // the head stays visible up to the next working moment instead of falling behind "now".
+    const wallClock = countingStart !== undefined && mountedHeadMinutes != null;
     let timing;
-    if (countingStart !== undefined) {
-      // The physical machine is already running on wall-clock time, including breaks.
-      const end = countingStart + (mountedHeadMinutes ?? 0) / 1440;
+    if (wallClock) {
+      const end = Math.max(countingStart + mountedHeadMinutes / 1440, cursor);
       timing = { start: countingStart, end, segments: [{ start: countingStart, end }] };
     } else {
       timing = placeForward(Math.max(cursor, ready), unknown ? 0 : ganttRequiredMinutes(item)! + setup, hours, pausesForBreaks);
@@ -417,8 +419,8 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       partKey: planningBoardPartKey(item), tone: lateDays > 0 ? 'late' : 'planned', lateDays,
       overlaps: [], flagged: false,
       ...(isUnitPiece(item) ? buildUnitSegments(item, timing.segments, setup) : {}),
-      ...(mountedHeadMinutes !== undefined ? { mountedHeadMinutes } : {}),
-      ...(countingStart === undefined && ready > cursor + 1e-10 ? { waitFrom: cursor, predecessorEnd: ready } : {}) });
+      ...(wallClock ? { mountedHeadMinutes } : {}),
+      ...(!wallClock && ready > cursor + 1e-10 ? { waitFrom: cursor, predecessorEnd: ready } : {}) });
     cursors.set(resource, Math.max(now, timing.end));
   };
   for (const [resource, [head]] of lanes) {

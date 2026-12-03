@@ -7,6 +7,8 @@ import type { GrindingPlanningBoardTestBar, GrindingPlanningBoardItem } from '@r
 export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpecialDue?: 'today' | 'overnight' | null };
 export type PlanningBoardWriteDisplay = { items: PlanningBoardDisplayItem[]; order: string[]; uncheckedFseibans: string[] };
 type MountTiming = { itemId: string; expectedCountingStartedAt: string; countingStartedAt: string };
+// Server values this saved timing replaced; a refresh still showing one of them is older than the save.
+type KeptMountTiming = { countingStartedAt: string; superseded: ReadonlySet<string> };
 export type PlanningBoardWriteResult = {
   mountTiming?: MountTiming;
   testBars?: GrindingPlanningBoardTestBar[];
@@ -70,7 +72,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
   const latest = useRef(options);
   latest.current = options;
   const createState = () => ({ scope: options.scope, writes: [] as PlanningBoardWrite[], confirmed: new Map<string, Confirmed>(),
-    mountTimings: new Map<string, MountTiming>(),
+    mountTimings: new Map<string, KeptMountTiming>(),
     confirmedOrder: null as null | { order: string[]; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
     sourceRevision: options.sourceRevision, staleRevisions: new Set<string>(),
     awaitingItems: new Map<string, { items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> }>(),
@@ -117,7 +119,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
       }
     }
     for (const [id, timing] of current.mountTimings) {
-      if (options.items.find((item) => item.itemId === id)?.countingStartedAt !== timing.expectedCountingStartedAt) {
+      const counting = options.items.find((item) => item.itemId === id)?.countingStartedAt;
+      if (!counting || !timing.superseded.has(counting)) {
         current.mountTimings.delete(id); dirty = true;
       }
     }
@@ -141,7 +144,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
         const saved = current.confirmed.get(item.itemId)?.item;
         const base = saved ? savedFields(item, saved) : item;
         const timing = current.mountTimings.get(item.itemId);
-        return timing && base.countingStartedAt === timing.expectedCountingStartedAt
+        return timing && base.countingStartedAt && timing.superseded.has(base.countingStartedAt)
           ? { ...base, countingStartedAt: timing.countingStartedAt } : base;
       }),
       order: current.confirmedOrder?.order ?? options.order,
@@ -189,11 +192,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
             if (result.mountTiming) {
               const timing = result.mountTiming;
               const previous = current.mountTimings.get(timing.itemId);
-              current.mountTimings.set(timing.itemId, {
-                ...timing,
-                expectedCountingStartedAt: previous?.countingStartedAt === timing.expectedCountingStartedAt
-                  ? previous.expectedCountingStartedAt : timing.expectedCountingStartedAt
-              });
+              current.mountTimings.set(timing.itemId, { countingStartedAt: timing.countingStartedAt,
+                superseded: new Set([...(previous?.countingStartedAt === timing.expectedCountingStartedAt ? previous.superseded : []), timing.expectedCountingStartedAt]) });
             }
             if (result.awaitItemRefresh) {
               const stale = new Map([...current.confirmed].map(([id, saved]) => [id, new Set([...saved.stale, saved.item.itemRevision])]));

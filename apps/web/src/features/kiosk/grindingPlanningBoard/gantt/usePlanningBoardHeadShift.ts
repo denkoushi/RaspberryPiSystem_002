@@ -63,6 +63,8 @@ type DragOptions = {
 export function usePlanningBoardHeadShiftDrag(state: ReturnType<typeof usePlanningBoardHeadShiftPreview>, options: DragOptions) {
   const { drag, setPreview, cancel } = state;
   const latest = useRef(options);
+  // Windows opens the context menu after the right button is released.
+  const releasedAt = useRef(-Infinity);
   latest.current = options;
   const { enabled } = options;
   useEffect(() => { if (!enabled) cancel(); }, [enabled, cancel]);
@@ -79,8 +81,9 @@ export function usePlanningBoardHeadShiftDrag(state: ReturnType<typeof usePlanni
     const { dayWidth, nowDay } = latest.current;
     const motion = (clientX - current.x) * DAY_MS / (pageZoom() * dayWidth);
     const delta = Math.sign(motion) * Math.round(Math.abs(motion) / HEAD_SHIFT_STEP_MS) * HEAD_SHIFT_STEP_MS;
-    return delta === 0 ? current.started : Math.max(current.started + delta,
-      earliestPlanningBoardCountingStart(Math.round((nowDay - 9 / 24) * DAY_MS), current.minutes));
+    // Moving left never makes the completion later, even when less than one step remains.
+    return delta >= 0 ? current.started + delta : Math.max(current.started + delta,
+      Math.min(current.started, earliestPlanningBoardCountingStart(Math.round((nowDay - 9 / 24) * DAY_MS), current.minutes)));
   };
   const own = (event: PointerEvent<HTMLDivElement>) => drag.current?.pointerId === event.pointerId ? drag.current : null;
   const handlers = {
@@ -92,12 +95,13 @@ export function usePlanningBoardHeadShiftDrag(state: ReturnType<typeof usePlanni
       const current = own(event);
       if (!current) return;
       cancel();
+      releasedAt.current = event.timeStamp;
       const next = shiftedStart(current, event.clientX);
       if (latest.current.enabled && next !== current.started) latest.current.onShift?.(current.item, new Date(next).toISOString());
     },
     onPointerCancel: (event: PointerEvent<HTMLDivElement>) => { if (own(event)) cancel(); },
     onLostPointerCapture: (event: PointerEvent<HTMLDivElement>) => { if (own(event)) cancel(); },
-    onContextMenu: (event: MouseEvent<HTMLDivElement>) => { if (drag.current) event.preventDefault(); }
+    onContextMenu: (event: MouseEvent<HTMLDivElement>) => { if (drag.current || event.timeStamp - releasedAt.current < 500) event.preventDefault(); }
   };
   return { start: enabled ? start : undefined, handlers };
 }
