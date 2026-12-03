@@ -1,4 +1,6 @@
 import type { KioskResourceProgressProcessChip } from '../../../../components/kiosk/resourceProgress/KioskResourceProcessChips';
+import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
+import type { GanttBar } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 export const CHIP_LINE_HEIGHT = 20;
@@ -84,4 +86,23 @@ export function layoutChipStrips<T extends { left: number; chips: readonly Kiosk
     lastOnLine[line] = next;
   }
   return { strips: placed, lines: lastOnLine.length };
+}
+
+// One chip strip per part under its first bar: completed chips fold into 「済N」, at most two lines, and what still does not fit becomes 「+N」.
+export function layoutForwardRowChips(bars: readonly GanttBar[], chipsByPart: PlanningBoardProcessChipsByPart,
+  placementByPart: PlanningBoardPlacementByPart, start: number, dayWidth: number) {
+  const barStart = (bar: GanttBar) => bar.unknown ? bar.start : bar.segments?.[0]?.start;
+  const placementOf = (bar: GanttBar) => placementByPart.get(bar.partKey) ?? (bar.item.kind !== 'test' ? bar.item.placement : null) ?? null;
+  const firstBars = new Map<string, GanttBar & { start: number }>();
+  for (const bar of bars) {
+    if (bar.item.kind === 'test') continue;
+    const left = barStart(bar);
+    const current = firstBars.get(bar.partKey);
+    if (left != null && (chipsByPart.get(bar.partKey)?.length || planningBoardBadgeWidth(placementOf(bar))) && (!current || left < current.start)) firstBars.set(bar.partKey, { ...bar, start: left });
+  }
+  return layoutChipStrips([...firstBars.values()].map((bar) => {
+    const chips = chipsByPart.get(bar.partKey) ?? [];
+    const placement = placementOf(bar);
+    return { bar, chips, placement, badgeWidth: planningBoardBadgeWidth(placement), left: (bar.start - start) * dayWidth };
+  }), CHIP_STRIP_FIT);
 }

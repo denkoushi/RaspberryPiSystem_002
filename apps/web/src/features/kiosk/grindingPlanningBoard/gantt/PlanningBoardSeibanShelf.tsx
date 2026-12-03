@@ -14,6 +14,7 @@ import { PlanningBoardSeibanDrawerButton, PlanningBoardSeibanDrawerContext } fro
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
 import { PlanningBoardSeibanShelfColumn } from './PlanningBoardSeibanShelfColumn';
 import { GANTT_FONT_STEPS, usePersistedPlanningBoardGanttFontStep } from './usePersistedPlanningBoardGanttFontStep';
+import { usePersistedPlanningBoardResourceChips } from './usePersistedPlanningBoardResourceChips';
 import { usePersistedPlanningBoardShelf } from './usePersistedPlanningBoardShelf';
 import { SHELF_COLUMN_STRIDE, usePlanningBoardShelfWindow } from './usePlanningBoardShelfWindow';
 
@@ -23,7 +24,7 @@ import type { PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
 import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
 import type { ShelfDropResolver, SeibanShelfHandle, ShelfPlacementActions, ShelfSelection } from './usePlanningBoardShelfInteraction';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
-import type { PointerEvent, Ref, RefObject } from 'react';
+import type { CSSProperties, PointerEvent, Ref, RefObject } from 'react';
 
 const EMPTY_SELECTED: ReadonlySet<string> = new Set();
 const SEARCH_MODES = ['製番', '機種名'] as const;
@@ -60,6 +61,7 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
   getDrop?: ShelfDropResolver;
   /** Two-machine only: offers hiding the toolbar and the resource head above the Gantt. */
   topToggle?: boolean;
+  extraChipHeight?: number;
   resources?: readonly string[];
   actions?: ShelfPlacementActions;
   entered?: {
@@ -87,9 +89,10 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
 };
 
 export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(function PlanningBoardSeibanShelf({
-  resourceActionsRef,
+  resourceActionsRef, extraChipHeight = 0,
   category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, topToggle = false, disabled = false, writePending = false, onDragPreview, onSearchingChange, onSelectionPreview, selectionDrop = null, onPlaced
 }, ref) {
+  const [showResourceChips, setShowResourceChips] = usePersistedPlanningBoardResourceChips();
   const seibanDrawer = useContext(PlanningBoardSeibanDrawerContext);
   const enteredOnly = entered?.only ?? false;
   // Entered-order saves queue behind each other, so the next piece can be picked up while one is being saved.
@@ -456,12 +459,16 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
           <button type="button" aria-label="ガントの文字を大きく" disabled={fontIndex >= GANTT_FONT_STEPS.length - 1} onClick={() => changeFontStep(GANTT_FONT_STEPS[fontIndex + 1])}
             className="h-full w-[30px] text-[20px] font-extrabold text-slate-200 disabled:opacity-40">＋</button>
         </div>
+        <button type="button" aria-pressed={showResourceChips} onClick={() => setShowResourceChips(!showResourceChips)}
+          className={clsx('h-[30px] shrink-0 rounded-md border px-3 text-sm font-bold',
+            showResourceChips ? 'border-slate-200 bg-slate-200 text-slate-950' : 'border-slate-500 text-slate-200')}>チップ</button>
         <div className="ml-auto flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">
           {[false, true].map(rest => <button key={String(rest)} type="button" aria-pressed={remaining === rest} onClick={() => setRemaining(rest)}
             className={clsx('px-3 text-sm font-bold', remaining === rest ? 'bg-slate-200 text-slate-950' : 'text-slate-400')}>{rest ? '残り' : 'すべて'}</button>)}
         </div>
       </div>
-      <div ref={shelfViewport} role="group" aria-label="製番の棚" data-shelf-focus={focusedSeiban !== null ? '' : undefined} className="[&[data-shelf-focus]_[data-shelf-unfocused]]:opacity-[.35] flex h-[min(420px,39dvh)] min-h-0 gap-1 overflow-x-auto overflow-y-hidden p-1">
+      <div ref={shelfViewport} role="group" aria-label="製番の棚"
+        style={{ '--shelf-extra-chip-height': `${extraChipHeight}px` } as CSSProperties} data-shelf-focus={focusedSeiban !== null ? '' : undefined} className="[&[data-shelf-focus]_[data-shelf-unfocused]]:opacity-[.35] flex h-[min(calc(min(420px,39dvh)_+_var(--shelf-extra-chip-height)),62dvh)] min-h-0 gap-1 overflow-x-auto overflow-y-hidden p-1">
         {windowStart > 0 && <div aria-hidden="true" className="shrink-0" style={{ width: windowStart * SHELF_COLUMN_STRIDE - 4 }} />}
         {visibleColumns.slice(windowStart, shelfWindow.end).map(column => <PlanningBoardSeibanShelfColumn key={column.seiban}
           column={column} enteredOnly={enteredOnly} remaining={remaining} focused={focusedSeiban === column.seiban}

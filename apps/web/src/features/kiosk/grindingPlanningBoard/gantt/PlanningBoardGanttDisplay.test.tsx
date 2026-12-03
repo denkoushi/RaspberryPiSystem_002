@@ -5,15 +5,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionFixture } from '../__perf__/fixture';
 import { PlanningBoardPageView } from '../PlanningBoardPageView';
+import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../planningBoardProcessChips';
 import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
 import { DAY_GOAL_STORAGE_KEY, usePersistedPlanningBoardDayGoal } from '../usePersistedPlanningBoardDayGoal';
+import { FILL_HEIGHT_STORAGE_KEY } from '../usePersistedPlanningBoardFillHeight';
 
+import { CHIP_LINE_HEIGHT } from './planningBoardChipStrips';
 import { invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
+import { FOLDED_ROW_BASE_HEIGHT, NORMAL_ROW_BASE_HEIGHT } from './planningBoardGanttGeometry';
 import { buildPlanningBoardGanttLayout, nextWorkingStart } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { buildSingleResourceWindows } from './planningBoardSingleResourceWindows';
+import { RESOURCE_CHIPS_STORAGE_KEY } from './usePersistedPlanningBoardResourceChips';
 import { SEIBAN_SHELF_STORAGE_KEY } from './usePersistedPlanningBoardShelf';
 import { usePersistedPlanningBoardSingleResource } from './usePersistedPlanningBoardSingleResource';
 import { usePlanningBoardGantt } from './usePlanningBoardGantt';
@@ -56,6 +61,90 @@ function props(mode: 'forward' | 'backward', empty = false): PlanningBoardGanttP
     disabled: false, dragDisabled: false, selectedItemIds: new Set(), resourceView: true,
     focusedSeiban: null, onFocusedSeibanChange: vi.fn() };
 }
+
+describe('resource chip preference', () => {
+  afterEach(() => {
+    localStorage.removeItem(RESOURCE_CHIPS_STORAGE_KEY);
+    localStorage.removeItem(FILL_HEIGHT_STORAGE_KEY);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([null, '021', '021+022'])('toggles lane chips and reallocates their height in view %s', singleResourceCd => {
+    const values = props('forward');
+    const bars = values.layout.groups.flatMap(group => group.rows.flatMap(row => row.bars));
+    const upper = bars.find(bar => bar.item.itemId === 'item-0000')!;
+    const lower = bars.find(bar => bar.item.itemId === 'item-0001')!;
+    const chips = new Map([[upper.partKey, [{ rowId: 'active', resourceCd: '021', isCompleted: false }]]]);
+    const placement = new Map([[lower.partKey, { shelves: [{ shelfCodeRaw: 'A', label: '棚A', placedAt: '2026-10-23T06:20:00Z' }] }]]);
+    const draw = () => render(<PlanningBoardProcessChipsContext.Provider value={chips}>
+      <PlanningBoardPlacementContext.Provider value={placement}>
+        <PlanningBoardGanttDisplay {...values} category="grinding" singleResourceCd={singleResourceCd} colorBySeiban />
+      </PlanningBoardPlacementContext.Provider>
+    </PlanningBoardProcessChipsContext.Provider>);
+    const view = draw();
+    const toggle = screen.getByRole('button', { name: 'チップ', exact: true });
+    const shelf = screen.getByRole('group', { name: '製番の棚', exact: true });
+    const row = screen.getByTestId('planning-gantt-bar-item-0000').closest<HTMLElement>('[data-planning-day-goal-row]')!;
+    const baseHeight = singleResourceCd ? FOLDED_ROW_BASE_HEIGHT : NORMAL_ROW_BASE_HEIGHT;
+    const removedHeight = singleResourceCd === '021' ? CHIP_LINE_HEIGHT : 2 * CHIP_LINE_HEIGHT;
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryAllByTestId(/^planning-gantt-chips-/)).toHaveLength(0);
+    expect(row.style.minHeight).toBe(`${baseHeight}px`);
+    expect(shelf.style.getPropertyValue('--shelf-extra-chip-height')).toBe(`${removedHeight}px`);
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('planning-gantt-chips-item-0000')).toHaveTextContent('021');
+    if (singleResourceCd !== '021') expect(screen.getByTestId('planning-gantt-chips-item-0001')).toHaveTextContent('棚A');
+    expect(row.style.minHeight).toBe(`${baseHeight + CHIP_LINE_HEIGHT}px`);
+    expect(shelf.style.getPropertyValue('--shelf-extra-chip-height')).toBe('0px');
+    expect(JSON.parse(localStorage.getItem(RESOURCE_CHIPS_STORAGE_KEY)!)).toEqual({ schemaVersion: 1, enabled: true });
+
+    view.unmount();
+    draw();
+    const restored = screen.getByRole('button', { name: 'チップ', exact: true });
+    expect(restored).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('planning-gantt-chips-item-0000')).toBeInTheDocument();
+    fireEvent.click(restored);
+    expect(screen.queryAllByTestId(/^planning-gantt-chips-/)).toHaveLength(0);
+    expect(screen.getByRole('group', { name: '製番の棚', exact: true }).style.getPropertyValue('--shelf-extra-chip-height'))
+      .toBe(`${removedHeight}px`);
+  });
+
+  it('resizes the viewport after the shelf grows by the unscaled chip height in fill mode', () => {
+    vi.stubGlobal('innerHeight', 2160);
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: () => void) {}
+      observe(element: Element) { observers.set(element, this.callback); }
+      disconnect() {}
+    });
+    localStorage.setItem(FILL_HEIGHT_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, enabled: true }));
+    localStorage.setItem(RESOURCE_CHIPS_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, enabled: true }));
+    const values = props('forward');
+    const bar = values.layout.groups[0]!.rows[0]!.bars[0]!;
+    const chips = new Map([[bar.partKey, [{ rowId: 'active', resourceCd: '021', isCompleted: false }]]]);
+    render(<PlanningBoardProcessChipsContext.Provider value={chips}>
+      <PlanningBoardGanttDisplay {...values} category="grinding" singleResourceCd={null} colorBySeiban fillHeightEligible />
+    </PlanningBoardProcessChipsContext.Provider>);
+    const viewport = screen.getByLabelText('ガントの日付と工程');
+    const shelf = screen.getByTestId('planning-seiban-shelf');
+    const shelfCards = screen.getByRole('group', { name: '製番の棚', exact: true });
+    // JSDOM does not compute offsetHeight from CSS.
+    Object.defineProperty(shelf, 'offsetHeight', { get: () => 456 + parseFloat(shelfCards.style.getPropertyValue('--shelf-extra-chip-height')) });
+    act(() => observers.get(shelf)!());
+    const height = parseFloat(viewport.style.height);
+    const lane = screen.getByTestId('planning-gantt-chips-' + bar.item.itemId).closest<HTMLElement>('[data-planning-day-goal-row]')!;
+    expect(Number(lane.dataset.ganttVerticalScale)).toBeGreaterThan(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'チップ', exact: true }));
+    // The fixture's part has one chip line on each of the two resource rows.
+    const removedHeight = 2 * CHIP_LINE_HEIGHT;
+    expect(shelfCards.style.getPropertyValue('--shelf-extra-chip-height')).toBe(`${removedHeight}px`);
+    act(() => observers.get(shelf)!());
+    expect(viewport.style.height).toBe(`${height - removedHeight}px`);
+  });
+});
 
 it.each(['021', '022'])('clears both panes from blank space in %s', resource => {
   class Pointer extends MouseEvent { readonly pointerId = 1; }

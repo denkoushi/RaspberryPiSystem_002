@@ -8,7 +8,7 @@ import { formatPlanningBoardItemMinutes } from '../planningBoardLoad';
 
 import { barTextMetrics, layoutBarText } from './planningBoardBarTextLayout';
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
-import { CHIP_LINE_HEIGHT, CHIP_STRIP_FIT, layoutChipStrips, planningBoardBadgeWidth } from './planningBoardChipStrips';
+import { CHIP_LINE_HEIGHT, CHIP_STRIP_FIT, layoutChipStrips, layoutForwardRowChips } from './planningBoardChipStrips';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
 import { allowedForwardDropResources, beginForwardDropCache, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar } from './planningBoardForwardDrop';
 import { FOLDED_BAR_TOP, FOLDED_ROW_BASE_HEIGHT, NORMAL_BAR_TOP, NORMAL_ROW_BASE_HEIGHT, operationSplitGap } from './planningBoardGanttGeometry';
@@ -46,6 +46,7 @@ type FoldedRowDisplay = { window: SingleResourceWindow; ticks: SingleRowTicks; s
 type Props = {
   nearViewport?: boolean;
   fillRowHeight?: number;
+  showResourceChips: boolean;
   foldedRowDisplay?: FoldedRowDisplay;
   insertionMarkers?: ReactNode;
   row: GanttRow;
@@ -96,7 +97,7 @@ export const GANTT_FILL_MAX_TEXT_SCALE = 1.4;
 
 const EDGE_SCROLL_DELAY_MS = 500;
 
-export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, fillRowHeight, foldedRowDisplay, insertionMarkers, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, fontStep = GANTT_FONT_DEFAULT, onShowQueue, onLeaveQueue, onCloseQueue,
+export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, fillRowHeight, showResourceChips, foldedRowDisplay, insertionMarkers, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, fontStep = GANTT_FONT_DEFAULT, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
   lanes, draggedItemId, insertionLeft, replacementItemId, onDragPreview, focusedPartKey, chainPositions, onFocusChain, onBarTap, onHeadShiftStart }: Props) {
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
@@ -235,23 +236,9 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
       onDragPreview({ rowKey: row.key, bar: pending.bar, x: event.clientX, y: event.clientY, allowed: pending.allowed, drop: findDrop(event.clientX, event.clientY, pending) });
     }
   };
-  // One chip strip per part under its first bar: completed chips fold into 「済N」, at most two lines, and what still does not fit becomes 「+N」.
-  const chipLayout = useMemo(() => {
-    const barStart = (bar: GanttBar) => bar.unknown ? bar.start : bar.segments?.[0]?.start;
-    const placementOf = (bar: GanttBar) => placementByPart.get(bar.partKey) ?? (bar.item.kind !== 'test' ? bar.item.placement : null) ?? null;
-    const firstBars = new Map<string, GanttBar & { start: number }>();
-    for (const bar of row.bars) {
-      if (bar.item.kind === 'test') continue;
-      const left = barStart(bar);
-      const current = firstBars.get(bar.partKey);
-      if (left != null && (chipsByPart.get(bar.partKey)?.length || planningBoardBadgeWidth(placementOf(bar))) && (!current || left < current.start)) firstBars.set(bar.partKey, { ...bar, start: left });
-    }
-    return layoutChipStrips([...firstBars.values()].map((bar) => {
-      const chips = chipsByPart.get(bar.partKey) ?? [];
-      const placement = placementOf(bar);
-      return { bar, chips, placement, badgeWidth: planningBoardBadgeWidth(placement), left: (bar.start - start) * dayWidth };
-    }), CHIP_STRIP_FIT);
-  }, [row.bars, chipsByPart, placementByPart, start, dayWidth]);
+  const chipLayout = useMemo(() => showResourceChips
+    ? layoutForwardRowChips(row.bars, chipsByPart, placementByPart, start, dayWidth) : null,
+  [showResourceChips, row.bars, chipsByPart, placementByPart, start, dayWidth]);
   const showContents = nearViewport || Boolean(heldItemId || draggedItemId);
   const visibleBars = useMemo(() => showContents ? row.bars.filter((bar) => {
     // A selected bar's due mark sits on its due day, which can be on screen while the bar itself is not.
@@ -262,13 +249,13 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   }) : [], [showContents, row.bars, window, heldItemId, draggedItemId, selectedItemIds, start, dayWidth]);
   const visibleIds = new Set(visibleBars.map((bar) => bar.item.itemId));
   const rowBaseHeight = foldedWindow ? FOLDED_ROW_BASE_HEIGHT : NORMAL_ROW_BASE_HEIGHT;
-  const originalHeight = rowBaseHeight + chipLayout.lines * CHIP_LINE_HEIGHT;
+  const originalHeight = rowBaseHeight + (chipLayout?.lines ?? 0) * CHIP_LINE_HEIGHT;
   const rowHeight = Math.max(originalHeight, fillRowHeight ?? 0);
   const verticalScale = fillRowHeight === undefined ? 1 : rowHeight / originalHeight;
   // Text grows less than the bar so names and part numbers still fit the fixed-width columns.
   const textScale = Math.min(verticalScale, GANTT_FILL_MAX_TEXT_SCALE);
   const barFont = barTextMetrics(fontStep * textScale);
-  const scaledChips = useMemo(() => verticalScale === 1 ? chipLayout : layoutChipStrips(chipLayout.strips.map((strip) => ({
+  const scaledChips = useMemo(() => !chipLayout || verticalScale === 1 ? chipLayout : layoutChipStrips(chipLayout.strips.map((strip) => ({
     ...strip, left: strip.left / verticalScale
   })), { ...CHIP_STRIP_FIT, maxLines: chipLayout.lines }), [chipLayout, verticalScale]);
   return <div ref={rowRef} data-planning-day-goal-row={row.key} data-gantt-vertical-scale={verticalScale} data-gantt-window-row={foldedWindow ? row.key : undefined}
@@ -291,7 +278,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
       {ticks?.dates.map((date) => <span key={`date:${date.x}`} data-testid="planning-single-date" className="pointer-events-none absolute top-0.5 whitespace-nowrap text-xs font-bold text-slate-400" style={{ left: date.x }}>{date.label}</span>)}
       {Number.isFinite(now) && <span data-testid="planning-gantt-now" className="pointer-events-none absolute inset-y-0 z-[3] border-l-2 border-yellow-400" style={{ left: (now - start) * dayWidth }} />}
       {row.connectors.map((link, i) => <span key={i} className="pointer-events-none absolute border-t-2 border-dotted border-amber-400" style={{ top: (foldedWindow ? 36 : NORMAL_BAR_TOP + 33) * verticalScale, left: (link.start - start) * dayWidth, width: (link.end - link.start) * dayWidth }} />)}
-      {scaledChips.strips.filter(({ bar }) => visibleIds.has(bar.item.itemId)).map(({ bar, left, line, done, shown, hidden, placement, badgeWidth }) => <div key={`chips:${bar.item.itemId}`} data-testid={`planning-gantt-chips-${bar.item.itemId}`}
+      {scaledChips?.strips.filter(({ bar }) => visibleIds.has(bar.item.itemId)).map(({ bar, left, line, done, shown, hidden, placement, badgeWidth }) => <div key={`chips:${bar.item.itemId}`} data-testid={`planning-gantt-chips-${bar.item.itemId}`}
         className="pointer-events-none absolute flex flex-nowrap gap-0.5" style={{ left: left * verticalScale, top: (rowBaseHeight + line * CHIP_LINE_HEIGHT) * verticalScale, transform: verticalScale === 1 ? undefined : `scale(${verticalScale})`, transformOrigin: 'top left' }}>
         {placement && <span className="inline-flex shrink-0" style={{ width: badgeWidth }}>
           <PlacementLocationBadge placement={placement} />
