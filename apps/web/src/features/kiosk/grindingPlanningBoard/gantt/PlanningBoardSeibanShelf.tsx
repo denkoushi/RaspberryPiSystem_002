@@ -425,6 +425,10 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
         <div className="ml-4 flex shrink-0 items-center gap-2.5 empty:hidden">
           {seibanDrawer && <PlanningBoardSeibanDrawerButton count={seibanDrawer.registeredCount} onClick={seibanDrawer.onOpenDrawer} disabled={seibanDrawer.disabled} className="h-[30px] pr-1" badgeClassName="leading-4" />}
           {resourceActionsRef && <div ref={resourceActionsRef} className="flex shrink-0 items-center gap-2.5 empty:hidden" />}
+          {completion.beacons && <button type="button" disabled={completion.beacons.ids.size === 0} onClick={completion.beacons.dismissAll}
+            className="h-[30px] shrink-0 whitespace-nowrap rounded-md border border-emerald-400 px-3 text-sm font-bold text-emerald-300 disabled:opacity-40">
+            点滅 {completion.beacons.ids.size} ✕
+          </button>}
         </div>
         <div className="ml-auto flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">
           {[false, true].map(rest => <button key={String(rest)} type="button" aria-pressed={remaining === rest} onClick={() => setRemaining(rest)}

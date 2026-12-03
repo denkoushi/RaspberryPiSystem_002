@@ -15,7 +15,7 @@ export type PlanningBoardShelfCompletion = {
   pendingIds: ReadonlySet<string>;
   disabled: boolean;
   refresh: () => void;
-  beacons?: { ids: ReadonlySet<string>; dismiss: (id: string) => void };
+  beacons?: { ids: ReadonlySet<string>; dismiss: (id: string) => void; dismissAll: () => void };
 };
 
 // The API rejects a longer list; past it, ask for every seiban instead.
@@ -129,10 +129,16 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
       return { ...current, history: next };
     });
   }, []);
+  const dismissAll = useCallback(() => {
+    setStored(current => {
+      const next = new Map([...current.history].filter(([, entry]) => !entry.blinking));
+      return next.size === current.history.size ? current : { ...current, history: next };
+    });
+  }, []);
   const onToggle = useCallback((item: GrindingPlanningBoardItem) => { void toggleCompletion(item, 'incomplete'); }, [toggleCompletion]);
   const { refetch } = query;
   const refresh = useCallback(() => { if (enabled && seibans.length) void refetch(); }, [enabled, seibans, refetch]);
-  const beacons = useMemo(() => ({ ids, dismiss }), [ids, dismiss]);
+  const beacons = useMemo(() => ({ ids, dismiss, dismissAll }), [ids, dismiss, dismissAll]);
   return useMemo(() => ({ items, onToggle, pendingIds, disabled, refresh, beacons }),
     [items, onToggle, pendingIds, disabled, refresh, beacons]);
 }
