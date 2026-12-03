@@ -71,7 +71,7 @@ it('loads the board initially even when periodic polling is paused', async () =>
 it('refreshes the board only on an arrival revision change and waits for the refresh to finish', async () => {
   function PageQueries({ paused = false }: { paused?: boolean }) {
     usePlanningBoardPageQueries({ category: 'grinding', view: 'seiban' }, {
-      refetchIntervalMs: paused ? false : undefined, drawerOpen: false, showCompletedCandidates: false, dueDetailFseiban: null
+      refetchIntervalMs: paused ? false : undefined, dueDetailFseiban: null
     });
     return null;
   }
@@ -121,7 +121,7 @@ it('refreshes the board only on an arrival revision change and waits for the ref
 it('reads the board again when the arrival revision moved after the startup baseline was requested', async () => {
   function PageQueries() {
     usePlanningBoardPageQueries({ category: 'grinding', view: 'seiban' }, {
-      refetchIntervalMs: undefined, drawerOpen: false, showCompletedCandidates: false, dueDetailFseiban: null
+      refetchIntervalMs: undefined, dueDetailFseiban: null
     });
     return null;
   }
@@ -141,7 +141,7 @@ it('reads the board again when the arrival revision moved after the startup base
 it('reads the board again when the startup baseline request failed', async () => {
   function PageQueries() {
     usePlanningBoardPageQueries({ category: 'grinding', view: 'seiban' }, {
-      refetchIntervalMs: undefined, drawerOpen: false, showCompletedCandidates: false, dueDetailFseiban: null
+      refetchIntervalMs: undefined, dueDetailFseiban: null
     });
     return null;
   }
@@ -161,7 +161,7 @@ it('reads the board again when the startup baseline request failed', async () =>
 it('takes the startup baseline again after a StrictMode remount', async () => {
   function PageQueries() {
     usePlanningBoardPageQueries({ category: 'grinding', view: 'seiban' }, {
-      refetchIntervalMs: undefined, drawerOpen: false, showCompletedCandidates: false, dueDetailFseiban: null
+      refetchIntervalMs: undefined, dueDetailFseiban: null
     });
     return null;
   }

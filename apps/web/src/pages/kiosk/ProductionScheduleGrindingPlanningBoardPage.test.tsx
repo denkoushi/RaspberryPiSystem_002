@@ -1588,8 +1588,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   });
 
   it.each([{ mode: 'forward', pair: false }, { mode: 'forward', pair: true }, { mode: 'backward', pair: false }] as const)(
-    'fixes page drawer state render counts with the Gantt mounted (mode=$mode, pair=$pair)', async ({ mode, pair }) => {
-      vi.useFakeTimers({ toFake: ['Date'] });
+    'keeps the page and Gantt from re-rendering when the drawer opens or closes (mode=$mode, pair=$pair)', async ({ mode, pair }) => {
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
       vi.setSystemTime(new Date('2026-11-05T08:00:00+09:00'));
       vi.spyOn(machineSignalApi, 'getMachineSignalResourceUptime').mockResolvedValue({ endDate: null, days: 30, resources: [] });
       const data = fixture();
@@ -1603,30 +1603,30 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       ganttRowRenders.forward.length = 0;
       ganttRowRenders.backward.length = 0;
       render(<ProductionScheduleGrindingPlanningBoardPage />);
-      await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+      // Flush startup query notifications and layout before taking the render baseline.
+      await act(() => vi.advanceTimersByTimeAsync(32));
       const boards = screen.getAllByTestId('planning-board-gantt');
       expect(boards).toHaveLength(pair ? 2 : 1);
       expect(ganttRowRenders[mode].length).toBeGreaterThan(0);
       ganttRowRenders.forward.length = 0;
       ganttRowRenders.backward.length = 0;
       const sortedRenders = () => ({ forward: [...ganttRowRenders.forward].sort(), backward: [...ganttRowRenders.backward].sort() });
-      const expectedRenders = { forward: [], backward: mode === 'backward' ? ['a', 'b', 'c', 'd'] : [] };
+      const expectedRenders = { forward: [], backward: [] };
       mocks.snapshot.mockClear();
       fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
       expect(screen.getByRole('button', { name: '製番登録ペインを閉じる' })).toBeInTheDocument();
-      expect(mocks.snapshot).toHaveBeenCalled(); // ページ自身のstateが変わったことも確認する。
+      expect(mocks.snapshot).not.toHaveBeenCalled();
       expect(sortedRenders()).toEqual(expectedRenders);
       ganttRowRenders.forward.length = 0;
       ganttRowRenders.backward.length = 0;
       mocks.snapshot.mockClear();
       fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを閉じる' }));
-      await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+      await act(() => vi.advanceTimersByTimeAsync(32));
       expect(screen.queryByRole('button', { name: '製番登録ペインを閉じる' })).not.toBeInTheDocument();
-      expect(mocks.snapshot).toHaveBeenCalled();
+      expect(mocks.snapshot).not.toHaveBeenCalled();
       const currentBoards = screen.getAllByTestId('planning-board-gantt');
       expect(currentBoards).toHaveLength(boards.length);
       boards.forEach((board, index) => expect(currentBoards[index]).toBe(board));
-      // 今の回数を固定：開く/閉じるそれぞれで前向き0回、後ろ向きは4行各1回。
       expect(sortedRenders()).toEqual(expectedRenders);
     }
   );

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { api, getResolvedClientKey } from '../../../../api/client';
-import { useKioskGrindingPlanningBoardProgressive, useKioskGrindingPlanningBoardLoad, useKioskProductionScheduleResources, useKioskGrindingPlanningBoardSeibanCandidates, useKioskGrindingPlanningBoardDueDetail, useKioskGrindingPlanningBoardProcessChips } from '../../../../api/hooks';
+import { useKioskGrindingPlanningBoardProgressive, useKioskGrindingPlanningBoardLoad, useKioskProductionScheduleResources, useKioskGrindingPlanningBoardDueDetail, useKioskGrindingPlanningBoardProcessChips } from '../../../../api/hooks';
 import { collectPlanningBoardProcessChipParts } from '../planningBoardProcessChipData';
 
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
@@ -235,12 +235,11 @@ function usePlanningBoardArrivalRefresh(paused: boolean, board: {
 }
 
 export function usePlanningBoardPageQueries(params: KioskGrindingPlanningBoardQuery, options: {
-  refetchIntervalMs: number | false | undefined; drawerOpen: boolean; showCompletedCandidates: boolean; dueDetailFseiban: string | null;
+  refetchIntervalMs: number | false | undefined; dueDetailFseiban: string | null;
 }) {
   const { enabled } = usePlanningBoardOffline();
   const useBoard = enabled ? useOfflineBoard : useKioskGrindingPlanningBoardProgressive;
   const useLoad = enabled ? useOfflineLoad : useKioskGrindingPlanningBoardLoad;
-  const useCandidates = enabled ? useOfflineCandidates : useKioskGrindingPlanningBoardSeibanCandidates;
   const useResources = enabled ? useOfflineResources : useKioskProductionScheduleResources;
   const useDueDetail = enabled ? useOfflineDueDetail : useKioskGrindingPlanningBoardDueDetail;
   // View only changes server ordering; the page sorts the shared items for each display.
@@ -249,10 +248,9 @@ export function usePlanningBoardPageQueries(params: KioskGrindingPlanningBoardQu
   const data = useMemo(() => query.data ? { ...query.data, view: params.view ?? 'resource' } : undefined, [query.data, params.view]);
   const boardQuery = { ...query, data };
   const loadQuery = useLoad(params.category, params.scheduleSource);
-  const candidateQuery = useCandidates({ category: params.category, completionFilter: options.showCompletedCandidates ? 'all' : 'incomplete' }, { enabled: options.drawerOpen });
   const resourcesQuery = useResources({ pauseRefetch: true });
   const dueDetailQuery = useDueDetail(options.dueDetailFseiban);
-  return { boardQuery, loadQuery, candidateQuery, resourcesQuery, dueDetailQuery };
+  return { boardQuery, loadQuery, resourcesQuery, dueDetailQuery };
 }
 export function usePlanningBoardPageChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource) {
   const { enabled } = usePlanningBoardOffline();
