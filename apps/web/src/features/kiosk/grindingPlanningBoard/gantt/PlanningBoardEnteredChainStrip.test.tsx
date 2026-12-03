@@ -153,7 +153,7 @@ it.each([[0, '切削の傷', '研削の焼け'], [1, '研削の焼け', '切削�
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
   act(() => update(items => items.map(item => item.itemId === 'item-1' ? { ...item, originalResourceCd: '305', effectiveResourceCd: '305' } : item)));
   fireEvent.click(bar(index));
-  fireEvent.click(screen.getByRole('button', { name: '不適合情報（1件）' }), { clientX: 300, clientY: 300 });
+  fireEvent.click(screen.getByRole('button', { name: '不適合情報（1件）' }));
   expect(screen.getByRole('region', { name: '不適合情報' })).toHaveTextContent(shown);
   expect(screen.getByRole('region', { name: '不適合情報' })).not.toHaveTextContent(hidden);
 });

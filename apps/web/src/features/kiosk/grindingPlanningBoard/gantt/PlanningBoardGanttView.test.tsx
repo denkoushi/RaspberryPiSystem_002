@@ -340,9 +340,9 @@ describe('PlanningBoardGanttView', () => {
     const bar = (id: string) => screen.getAllByTestId(new RegExp(`^planning-gantt-bar-${id}(?:-segment-\\d+)?$`))[0]!;
     it('toggles once and opens the pallet keypad on an unmounted bar', () => {
       const { toggle, target } = renderBoard('cutting');
-      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'), { detail: 1 });
       expect(toggle).not.toHaveBeenCalled();
-      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'), { detail: 1 });
       expect(toggle).toHaveBeenCalledTimes(1);
       expect(toggle).toHaveBeenCalledWith(expect.objectContaining({ itemId: target.itemId }), '305');
       expect(screen.getByRole('region', { name: '工程のつながり' })).toBeInTheDocument();
@@ -358,40 +358,52 @@ describe('PlanningBoardGanttView', () => {
           mount={{ toggle: (_, resource) => setMounted((current) => current === resource ? null : resource), setPallet: vi.fn(), disabled: false }} />;
       }
       render(<Board />);
-      fireEvent.click(bar('a'));
-      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'), { detail: 1 });
+      fireEvent.click(bar('a'), { detail: 1 });
       expect(screen.getByRole('dialog', { name: 'パレット番号' })).toBeInTheDocument();
     });
     it('toggles once and opens no keypad on a mounted bar', () => {
       const { toggle } = renderBoard('cutting', '305');
-      fireEvent.click(bar('a'));
-      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'), { detail: 1 });
+      fireEvent.click(bar('a'), { detail: 1 });
       expect(toggle).toHaveBeenCalledTimes(1);
       expect(screen.queryByRole('dialog', { name: 'パレット番号' })).toBeNull();
     });
     it('takes the second tap at the same place even when the opened strip lies under it', () => {
       const { toggle } = renderBoard('cutting');
-      fireEvent.click(bar('a'), { clientX: 40, clientY: 500 });
-      fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }), { clientX: 42, clientY: 502 });
+      fireEvent.click(bar('a'), { detail: 1, clientX: 40, clientY: 500 });
+      fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }), { detail: 1, clientX: 42, clientY: 502 });
       expect(toggle).toHaveBeenCalledTimes(1);
       expect(screen.getByRole('region', { name: '工程のつながり' })).toBeInTheDocument();
     });
+    it('leaves a quick tap on a neighbouring bar to that bar', () => {
+      const { toggle } = renderBoard('cutting');
+      fireEvent.click(bar('a'), { detail: 1, clientX: 40, clientY: 500 });
+      fireEvent.click(bar('c'), { detail: 1, clientX: 50, clientY: 500 });
+      expect(toggle).not.toHaveBeenCalled();
+    });
+    it('ignores clicks without a pointer such as the Enter key', () => {
+      const { toggle } = renderBoard('cutting');
+      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'));
+      expect(toggle).not.toHaveBeenCalled();
+    });
     it('does nothing in grinding', () => {
       const { toggle } = renderBoard('grinding');
-      fireEvent.click(bar('a'));
-      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'), { detail: 1 });
+      fireEvent.click(bar('a'), { detail: 1 });
       expect(toggle).not.toHaveBeenCalled();
     });
     it('ignores a single tap, taps on different bars and taps apart in time', () => {
       const { toggle } = renderBoard('cutting');
-      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'), { detail: 1 });
       expect(toggle).not.toHaveBeenCalled();
-      fireEvent.click(bar('c'), { clientX: 300, clientY: 0 });
+      fireEvent.click(bar('c'), { detail: 1, clientX: 300, clientY: 0 });
       expect(toggle).not.toHaveBeenCalled();
       vi.useFakeTimers({ toFake: ['Date'] });
-      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'), { detail: 1 });
       vi.setSystemTime(Date.now() + 500);
-      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'), { detail: 1 });
       expect(toggle).not.toHaveBeenCalled();
     });
   });
