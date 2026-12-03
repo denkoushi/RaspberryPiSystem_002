@@ -136,10 +136,48 @@ async function completeMount(siteKey: string, mount: Mount, item: GrindingPlanni
   }
 }
 
+const activeMounts = { mountedAt: { not: null }, siteKey: { not: null } } satisfies Prisma.ProductionScheduleGrindingPlanningBoardMountWhereInput;
+
+async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly Mount[]) {
+  return prisma.$transaction(async (tx) => {
+    const siteMounts = mounts ?? await tx.productionScheduleGrindingPlanningBoardMount.findMany({
+      where: { ...activeMounts, siteKey }
+    });
+    const ready: Array<{ mount: Mount; item: GrindingPlanningBoardItem }> = [];
+    if (!siteMounts.length) return ready;
+    // Read without the board lock. Completion rechecks under the locks.
+    const state = await readState(tx, siteKey);
+    const heads = await readHeads(tx, siteKey, state, new Set(siteMounts.map(({ resourceCd }) => resourceCd)));
+    const observedAt = now ?? new Date();
+    for (const mount of siteMounts) {
+      const head = heads.get(mount.resourceCd);
+      const started = mount.countingStartedAt;
+      const atHead = head != null && isMountedItem(head.item, mount);
+      // Keep a range mount's operations current so the completion trigger removes it.
+      const opNos = atHead && head.item.opRange ? (head.item.ops ?? []).map(({ opNo }) => opNo) : mount.opNos;
+      const opsChanged = opNos.join() !== mount.opNos.join();
+      if (atHead && started && !opsChanged && elapsed(observedAt, started, head.minutes)) ready.push({ mount, item: head.item });
+      if (atHead === Boolean(started) && !opsChanged) continue;
+      const countingStartedAt = atHead ? started ?? new Date(Math.max(mount.mountedAt!.getTime(), observedAt.getTime())) : null;
+      await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
+        where: mountWhere(siteKey, mount), data: { countingStartedAt, opNos }
+      });
+    }
+    return ready;
+  }, { timeout: 30_000 });
+}
+
+/** Starts counting for a mount that just became its machine's head (or stops it), without completing anything. */
+export async function alignPlanningBoardMountTiming(siteKey: string): Promise<void> {
+  try {
+    await alignMountTiming(siteKey);
+  } catch (error) {
+    logger.warn({ err: error, siteKey }, 'Planning board mount timing failed');
+  }
+}
+
 export async function runPlanningBoardMountAutoCompletion(now?: Date): Promise<void> {
-  const mounts = await prisma.productionScheduleGrindingPlanningBoardMount.findMany({
-    where: { mountedAt: { not: null }, siteKey: { not: null } }
-  });
+  const mounts = await prisma.productionScheduleGrindingPlanningBoardMount.findMany({ where: activeMounts });
   const bySite = new Map<string, Mount[]>();
   for (const mount of mounts) {
     if (!mount.siteKey) continue;
@@ -149,35 +187,17 @@ export async function runPlanningBoardMountAutoCompletion(now?: Date): Promise<v
   }
   for (const [siteKey, siteMounts] of bySite) {
     try {
-      const due = await prisma.$transaction(async (tx) => {
-        // Read without the board lock so kiosk writes never wait; completion rechecks under the locks.
-        const state = await readState(tx, siteKey);
-        const heads = await readHeads(tx, siteKey, state, new Set(siteMounts.map(({ resourceCd }) => resourceCd)));
-        const observedAt = now ?? new Date();
-        const ready: Array<{ mount: Mount; item: GrindingPlanningBoardItem }> = [];
-        for (const mount of siteMounts) {
-          const head = heads.get(mount.resourceCd);
-          const started = mount.countingStartedAt;
-          const atHead = head != null && isMountedItem(head.item, mount);
-          // Keep a range mount's operations current so the completion trigger removes it.
-          const opNos = atHead && head.item.opRange ? (head.item.ops ?? []).map(({ opNo }) => opNo) : mount.opNos;
-          const opsChanged = opNos.join() !== mount.opNos.join();
-          if (atHead && started && !opsChanged && elapsed(observedAt, started, head.minutes)) ready.push({ mount, item: head.item });
-          if (atHead === Boolean(started) && !opsChanged) continue;
-          const countingStartedAt = atHead ? started ?? new Date(Math.max(mount.mountedAt!.getTime(), observedAt.getTime())) : null;
-          await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
-            where: mountWhere(siteKey, mount), data: { countingStartedAt, opNos }
-          });
-        }
-        return ready;
-      }, { timeout: 30_000 });
+      const due = await alignMountTiming(siteKey, now, siteMounts);
+      let completed = false;
       for (const { mount, item } of due) {
         try {
           await completeMount(siteKey, mount, item, now ?? new Date());
+          completed = true;
         } catch (error) {
           logger.warn({ err: error, siteKey, itemId: item.itemId }, 'Planning board mount completion failed');
         }
       }
+      if (completed) await alignMountTiming(siteKey, now);
     } catch (error) {
       logger.warn({ err: error, siteKey }, 'Planning board mount timing failed');
     }
