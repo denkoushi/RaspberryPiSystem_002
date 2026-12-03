@@ -10,7 +10,7 @@ import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCom
 
 import { invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { canReorderForwardBars } from './planningBoardForwardQueue';
-import { PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
+import { PlanningBoardSeibanDrawerButton, PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
 import { PlanningBoardSeibanShelfColumn } from './PlanningBoardSeibanShelfColumn';
 import { usePersistedPlanningBoardShelf } from './usePersistedPlanningBoardShelf';
@@ -417,10 +417,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
         <KioskDigitTenkey value={searchValue} onChange={setSearchValue} digits={ASCENDING_DIGIT_KEYS} maxLength={100}
           showBackspace showReset resetLabel="↺" className="flex shrink-0 gap-1" keyClassName={SEARCH_KEY_CLASS} resetClassName={SEARCH_KEY_CLASS} />
         <div className="ml-4 flex shrink-0 items-center gap-2.5 empty:hidden">
-          {seibanDrawer && <button type="button" aria-label="製番登録ペインを開く" onClick={seibanDrawer.onOpenDrawer} disabled={seibanDrawer.disabled}
-            className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-full border border-slate-500 bg-slate-800 pl-3 pr-1 text-[13px] font-bold text-slate-100 hover:border-emerald-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
-            製番 <span className="min-w-6 rounded-full bg-slate-950 px-1.5 py-0.5 text-center tabular-nums leading-4 text-emerald-300">{seibanDrawer.registeredCount}</span>
-          </button>}
+          {seibanDrawer && <PlanningBoardSeibanDrawerButton count={seibanDrawer.registeredCount} onClick={seibanDrawer.onOpenDrawer} disabled={seibanDrawer.disabled} className="h-[30px] pr-1" badgeClassName="leading-4" />}
           {resourceActionsRef && <div ref={resourceActionsRef} className="flex shrink-0 items-center gap-2.5 empty:hidden" />}
         </div>
         <div className="ml-auto flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">
