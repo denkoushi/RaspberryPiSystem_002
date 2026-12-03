@@ -590,10 +590,10 @@ it('shows only the JST completion time on hover when there is a timestamp', () =
   render(<PlanningBoardSeibanShelf {...props} columns={buildPlanningBoardSeibanShelf([done, undated], [], ['021'], colors)} />);
   const tile = screen.getByTestId('planning-shelf-tile-a');
   expect(tile).not.toHaveAttribute('title');
-  fireEvent.mouseEnter(tile);
+  fireEvent.pointerOver(tile);
   expect(screen.getByRole('tooltip').textContent).toBe('2026/12/03 00:05');
-  fireEvent.mouseLeave(tile);
-  fireEvent.mouseEnter(screen.getByTestId('planning-shelf-tile-b'));
+  fireEvent.pointerOut(tile);
+  fireEvent.pointerOver(screen.getByTestId('planning-shelf-tile-b'));
   expect(screen.queryByRole('tooltip')).toBeNull();
 });
 

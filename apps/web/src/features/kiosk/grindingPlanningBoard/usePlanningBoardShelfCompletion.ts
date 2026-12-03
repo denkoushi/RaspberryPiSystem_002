@@ -132,6 +132,7 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   const onToggle = useCallback((item: GrindingPlanningBoardItem) => { void toggleCompletion(item, 'incomplete'); }, [toggleCompletion]);
   const { refetch } = query;
   const refresh = useCallback(() => { if (enabled && seibans.length) void refetch(); }, [enabled, seibans, refetch]);
-  return useMemo(() => ({ items, onToggle, pendingIds, disabled, refresh, beacons: { ids, dismiss } }),
-    [items, onToggle, pendingIds, disabled, refresh, ids, dismiss]);
+  const beacons = useMemo(() => ({ ids, dismiss }), [ids, dismiss]);
+  return useMemo(() => ({ items, onToggle, pendingIds, disabled, refresh, beacons }),
+    [items, onToggle, pendingIds, disabled, refresh, beacons]);
 }

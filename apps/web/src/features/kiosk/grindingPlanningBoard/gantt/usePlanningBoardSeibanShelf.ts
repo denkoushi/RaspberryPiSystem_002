@@ -40,7 +40,7 @@ export function usePlanningBoardSeibanShelf(layout: GanttLayout, items: readonly
     includedSeibans.sort((a, b) => rank(a) - rank(b));
     const colors = new Map(includedSeibans.map(seiban => [seiban, planningBoardSeibanColor(seiban, seibanOrder)]));
     return buildPlanningBoardSeibanShelf(members, bars, resources, colors, category, enteredOnly, completed, beacons?.ids);
-  }, [layout, items, completedAll, resources, seibanOrder, visibleSeibans, enabled, category, includeAllSeibans, enteredOnly, beacons]);
+  }, [layout, items, completedAll, resources, seibanOrder, visibleSeibans, enabled, category, includeAllSeibans, enteredOnly, beacons?.ids]);
 }
 
 export function usePlanningBoardSeibanColors(visibleSeibans: ReadonlySet<string>, colorBySeiban: boolean, seibanOrder: readonly string[]) {

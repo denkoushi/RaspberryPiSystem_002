@@ -2,6 +2,7 @@ import clsx from 'clsx';
 import { Fragment, memo, useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { pageZoom } from '../pageZoom';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
 
 import { dayLabel, dateToDay } from './planningBoardGanttLayout';
@@ -54,8 +55,10 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
     };
   }, [tip]);
   const showTip = (button: HTMLButtonElement, itemId: string) => {
+    const zoom = pageZoom();
     const rect = button.getBoundingClientRect();
-    setTip({ itemId, left: Math.max(8, Math.min(rect.left, window.innerWidth - 140)), bottom: window.innerHeight - rect.top + 4 });
+    const width = window.innerWidth / zoom;
+    setTip({ itemId, left: Math.max(8, Math.min(rect.left / zoom, width - 140)), bottom: window.innerHeight / zoom - rect.top / zoom + 4 });
   };
   const isUnplaced = (tile: SeibanShelfTile) => !tile.placed && !tile.item.isCompleted;
   const isVisible = (tile: SeibanShelfTile) => !remaining || tile.blinking || isUnplaced(tile);
@@ -107,8 +110,8 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
                   aria-label={`${part.name || part.code} ${tile.item.itemId} ${tile.resource ?? '—'}`} aria-pressed={frame.selected}
                   aria-describedby={visibleTip ? tooltipId : undefined}
                   data-highlighted={frame.highlighted ? '' : undefined}
-                  onMouseEnter={hasTime ? event => showTip(event.currentTarget, tile.item.itemId) : undefined}
-                  onMouseLeave={hasTime ? () => setTip(null) : undefined}
+                  onPointerEnter={hasTime ? event => { if (event.pointerType !== 'touch') showTip(event.currentTarget, tile.item.itemId); } : undefined}
+                  onPointerLeave={hasTime ? () => setTip(null) : undefined}
                   onFocus={hasTime ? event => { if (event.currentTarget.matches(':focus-visible')) showTip(event.currentTarget, tile.item.itemId); } : undefined}
                   onBlur={hasTime ? () => setTip(null) : undefined}
                   onPointerDown={event => startDrag(event, tile.item.itemId)} onPointerMove={moveDrag} onPointerUp={endDrag}
@@ -118,7 +121,7 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
                   className={clsx('relative grid h-[18px] shrink-0 touch-none select-none place-items-center rounded-[5px] font-mono text-xs font-extrabold',
                     connected.length > 1 ? 'w-[30px]' : 'w-11', visible.length > 1 && 'first:rounded-r-none last:rounded-l-none [&:not(:first-child):not(:last-child)]:rounded-none',
                     !tile.placed && !done && 'border-2 border-dashed', tile.placed && !done && tile.item.waitingForPair && 'opacity-[.45]',
-                    tile.blinking && 'before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] before:border-2 before:border-[#22c55e] before:shadow-[0_0_4px_#22c55e80] motion-safe:before:animate-day-goal-beacon',
+                    tile.blinking && 'before:pointer-events-none before:absolute before:-inset-[3px] before:rounded-[7px] before:border-2 before:border-[#22c55e] before:shadow-[0_0_4px_#22c55e80] motion-safe:before:animate-day-goal-beacon',
                     frame.selected && 'z-[1] ring-[3px] ring-white',
                     frame.highlighted && 'after:pointer-events-none after:absolute after:-inset-[5px] after:rounded-[7px] after:border-2 after:border-white')}
                   style={done ? { background: tile.item.completionSource === 'import' ? GANTT_IMPORT_HATCH : '#475569', color: '#cbd5e1' } : { background: tile.placed ? tile.late ? '#fb7185' : color : 'transparent',
