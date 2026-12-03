@@ -222,6 +222,15 @@ describe('PlanningBoardGanttView', () => {
     expect(screen.getByText('0.0h')).toBeInTheDocument();
   });
 
+  it('keeps resource chips visible without a seiban shelf, where the chip button is not shown', () => {
+    const target = item({ placement: { shelves: [{ shelfCodeRaw: 'A', label: '棚A', placedAt: '2026-10-24T06:20:00Z' }] } });
+    const layout = buildPlanningBoardGanttLayout({ items: [target], mode: 'forward', allocation: 'alternate', view: 'resource',
+      seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', scale: 2 });
+    render(<PlanningBoardGanttView {...props([target])} layout={layout} />);
+    expect(screen.queryByRole('button', { name: 'チップ', exact: true })).toBeNull();
+    expect(screen.getByTestId('planning-gantt-chips-a')).toHaveTextContent('棚A');
+  });
+
   it.each([false, true])('shows placement before forward process chips and falls back to material (chips=%s)', async (withChips) => {
     enableResourceChips();
     const placement = { shelves: [

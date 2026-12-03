@@ -461,7 +461,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
         </div>
         <button type="button" aria-pressed={showResourceChips} onClick={() => setShowResourceChips(!showResourceChips)}
           className={clsx('h-[30px] shrink-0 rounded-md border px-3 text-sm font-bold',
-            showResourceChips ? 'border-slate-200 bg-slate-200 text-slate-950' : 'border-slate-500 text-slate-200')}>資源CDチップ</button>
+            showResourceChips ? 'border-slate-200 bg-slate-200 text-slate-950' : 'border-slate-500 text-slate-200')}>チップ</button>
         <div className="ml-auto flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">
           {[false, true].map(rest => <button key={String(rest)} type="button" aria-pressed={remaining === rest} onClick={() => setRemaining(rest)}
             className={clsx('px-3 text-sm font-bold', remaining === rest ? 'bg-slate-200 text-slate-950' : 'text-slate-400')}>{rest ? '残り' : 'すべて'}</button>)}
