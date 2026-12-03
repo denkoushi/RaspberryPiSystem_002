@@ -7,11 +7,11 @@ import { sessakuPieceKeyFromRow } from '../sessaku-pieces/piece-key.js';
 const mocks = vi.hoisted(() => ({ categoryResource: vi.fn(() => true), master: vi.fn(), transaction: vi.fn(), winnerRows: vi.fn(), executeRaw: vi.fn(), queryRaw: vi.fn(), current: vi.fn(), save: vi.fn(), project: vi.fn(),
   details: vi.fn(), completionFlags: vi.fn(), overrides: vi.fn(), overrideRecords: vi.fn(), pieceSets: vi.fn(), pieces: vi.fn(),
   progressRows: vi.fn(),
-  table: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
+  table: { groupBy: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
   state: { findUniqueOrThrow: vi.fn(), update: vi.fn() } }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   $queryRaw: mocks.queryRaw, $transaction: mocks.transaction, productionScheduleGrindingPlanningBoardState: mocks.state,
-  productionScheduleSessakuPieceSet: { findMany: async () => [] }
+  productionScheduleGrindingPlanningBoardTestBar: mocks.table, productionScheduleSessakuPieceSet: { findMany: async () => [] }
 } }));
 vi.mock('../grinding-planning-board/state.js', () => ({
   ensurePlanningBoardState: vi.fn(), lockState: async () => ({ id: 'board', seibanOrder: ['lot'] }),
@@ -70,6 +70,7 @@ beforeEach(() => {
   items = [normal('a1', 1, band), normal('a2', 2, band), normal('n1', 1), normal('n2', 2), normal('n3', 3)];
   rows = []; overrides = new Map();
   mocks.state.findUniqueOrThrow.mockResolvedValue({}); mocks.state.update.mockResolvedValue({});
+  mocks.table.groupBy.mockResolvedValue([]);
   mocks.table.findMany.mockImplementation(async () => rows);
   mocks.table.findFirst.mockImplementation(async ({ where }) => { const row = rows.find((row) => row.id === where.id); return row ? { ...row } : null; });
   mocks.table.create.mockImplementation(async ({ data }) => { const row = { ...data, id: 'uuid', version: 1, completedAt: null, deletedAt: null }; rows.push(row); return row; });
@@ -300,7 +301,7 @@ describe('test bar part names', () => {
   it('queries all distinct nonempty names with indexed machine stock first in one query', async () => {
     const parts = [{ partName: 'B', machineStock: true }, { partName: 'A', machineStock: false }];
     mocks.queryRaw.mockResolvedValue(parts);
-    expect(await getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: '761' })).toEqual({ parts });
+    expect(await getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: '761' })).toEqual({ parts, recent: [] });
     expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
     const sql = mocks.queryRaw.mock.calls[0][0];
     expect(sql.values).toEqual([' ', '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01', ' ', '761', ' ', '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01', ' ']);
@@ -315,14 +316,44 @@ describe('test bar part names', () => {
     expect(sql.sql).toContain('ORDER BY "machineStock" DESC, parts."partName"');
     expect(mocks.categoryResource).toHaveBeenCalledWith('761', 'all', { cuttingExcludedResourceCds: [] });
   });
+  it('groups all site history by name and returns at most 30 names in most-recent-use order', async () => {
+    const names = ['削除済みの棒の名前', '書き換えた名前', ...Array.from({ length: 28 }, (_, i) => `過去の名前${i}`)];
+    mocks.queryRaw.mockResolvedValue([]);
+    mocks.table.groupBy.mockResolvedValue(names.map(partName => ({ partName })));
+    const machine = await getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: '761' });
+    const site = await getPlanningTestBarPartCandidates({ siteKey: 'site' });
+    expect(machine.recent).toEqual(names);
+    expect(site.recent).toEqual(names);
+    const query = {
+      by: ['partName'],
+      where: { csvDashboardId: '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01', siteKey: 'site', partName: { not: null, notIn: [''] } },
+      orderBy: [{ _max: { updatedAt: 'desc' } }, { _max: { sequence: 'desc' } }],
+      take: 30
+    };
+    // The database deduplicates before ranking and limiting. Both scopes include tombstones and every machine.
+    expect(mocks.table.groupBy.mock.calls).toEqual([[query], [query]]);
+  });
+
+  it('keeps the last name-use timestamp when changing minutes or deleting a bar', async () => {
+    const { testBar } = await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30, partName: '試作' });
+    const updatedAt = new Date('2026-11-05T00:00:00Z');
+    rows[0]!.updatedAt = updatedAt;
+    const id = rows[0]!.id;
+    const changed = await mutatePlanningTestBar({ ...request, id, action: 'minutes', minutes: 35, expectedVersion: testBar.version });
+    expect(mocks.table.update).toHaveBeenLastCalledWith({ where: { id }, data: expect.objectContaining({ updatedAt }) });
+    await mutatePlanningTestBar({ ...request, id, action: 'delete', expectedVersion: changed.testBar.version });
+    expect(mocks.table.update).toHaveBeenLastCalledWith({ where: { id }, data: expect.objectContaining({ updatedAt, deletedAt: expect.any(Date) }) });
+  });
+
   it('returns an empty candidate list when there are no nonempty names', async () => {
     mocks.queryRaw.mockResolvedValue([]);
-    expect(await getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: '761' })).toEqual({ parts: [] });
+    expect(await getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: '761' })).toEqual({ parts: [], recent: [] });
   });
   it.each(['unknown', 'category'])('rejects an invalid resource (%s) without querying rows', async (reason) => {
     if (reason === 'category') mocks.categoryResource.mockReturnValue(false);
     await expect(getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: reason === 'unknown' ? '999' : '761' }))
       .rejects.toMatchObject({ statusCode: 400, code: 'INVALID_RESOURCE_CD' });
     expect(mocks.queryRaw).not.toHaveBeenCalled();
+    expect(mocks.table.groupBy).not.toHaveBeenCalled();
   });
 });

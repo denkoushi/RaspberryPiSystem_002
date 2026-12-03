@@ -13,19 +13,25 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarContro
   const only = Boolean(mode?.only);
   const lanes = useMemo(() => available ? panes.map(bars => bars.filter(bar => bar.start != null && !bar.item.isCompleted)
     .sort((a, b) => a.start! - b.start!)) : [], [available, panes]);
-  const selectedIds = useMemo(() => new Set(lanes.flatMap(bars => bars.flatMap(bar =>
-    bar.item.kind !== 'test' && selected.has(bar.item.itemId) ? [bar.item.itemId] : []))), [lanes, selected]);
+  const { selectedIds, dragIds } = useMemo(() => {
+    const bars = lanes.flat().filter(bar => selected.has(bar.item.itemId));
+    return { selectedIds: new Set(bars.map(bar => bar.item.itemId)),
+      dragIds: new Set(bars.filter(bar => bar.item.kind !== 'test').map(bar => bar.item.itemId)) };
+  }, [lanes, selected]);
   const testSelectedId = testBarControls?.selectedId;
   const highlightedIds = useMemo(() => testSelectedId ? new Set([...selectedIds, testSelectedId]) : selectedIds, [selectedIds, testSelectedId]);
-  const clear = useCallback(() => setSelected(new Set()), []);
+  const clear = useCallback(() => {
+    setSelected(new Set());
+    if (testBarControls?.selectedBar) testBarControls.select(testBarControls.selectedBar, false);
+  }, [testBarControls]);
   const toggle = useCallback((id: string) => setSelected(current => {
     const next = new Set(current);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     return next;
   }), []);
-  const latest = useRef({ mode, lanes, container, selectedIds });
-  useLayoutEffect(() => { latest.current = { mode, lanes, container, selectedIds }; });
+  const latest = useRef({ mode, lanes, container, dragIds });
+  useLayoutEffect(() => { latest.current = { mode, lanes, container, dragIds }; });
   const place = useCallback((ids: readonly string[], drop: NonNullable<ForwardDragPreview['drop']>) => latest.current.mode?.commit({
     kind: 'drop', ids, drop: { resource: drop.resource, targetId: drop.bar?.item.itemId ?? null,
       placement: drop.placement, replace: drop.replace,
@@ -33,7 +39,7 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarContro
   }, reveal) ?? false, [reveal]);
   const drag = useMemo<EnteredGanttDrag | undefined>(() => available ? {
     only,
-    idsFor: id => only && latest.current.selectedIds.has(id) ? latest.current.selectedIds : undefined,
+    idsFor: id => only && latest.current.dragIds.has(id) ? latest.current.dragIds : undefined,
     finish: (id, ids, drop, x, y) => {
       const moving = ids ? [...ids] : [id];
       if (drop) return place(moving, drop);
@@ -46,7 +52,7 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarContro
       return false;
     }
   } : undefined, [available, only, place]);
-  return { selectedIds, highlightedIds, clear, toggle, place, drag,
+  return { selectedIds, testSelected: selectedIds.size > dragIds.size, highlightedIds, clear, toggle, place, drag,
     again: () => mode?.commit({ kind: 'again', ids: [...selectedIds] }, reveal),
     selected };
 }

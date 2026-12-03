@@ -31,6 +31,7 @@ export interface GrindingPlanningBoardItemReference {
 }
 export interface GrindingPlanningBoardTestBarPartCandidatesResponse {
   parts: Array<{ partName: string; machineStock: boolean }>;
+  recent: string[];
 }
 export interface GrindingPlanningBoardTestBarCreateRequest {
   partName?: string | null;

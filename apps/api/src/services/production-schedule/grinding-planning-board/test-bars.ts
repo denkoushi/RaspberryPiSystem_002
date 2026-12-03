@@ -33,7 +33,8 @@ export async function getPlanningTestBarPartCandidates(params: { siteKey: string
   const partName = resourceCd
     ? Prisma.sql`BTRIM("rowData"->>'FHINMEI', ${STRING_TRIM_CHARACTERS})`
     : Prisma.sql`"rowData"->>'FHINMEI'`;
-  const parts = await prisma.$queryRaw<GrindingPlanningBoardTestBarPartCandidatesResponse['parts']>(Prisma.sql`
+  const [parts, recent] = await Promise.all([
+    prisma.$queryRaw<GrindingPlanningBoardTestBarPartCandidatesResponse['parts']>(Prisma.sql`
     WITH machine_stock AS (
       SELECT DISTINCT BTRIM("rowData"->>'FHINMEI', ${STRING_TRIM_CHARACTERS}) AS "partName"
       FROM "CsvDashboardRow"
@@ -49,15 +50,23 @@ export async function getPlanningTestBarPartCandidates(params: { siteKey: string
     SELECT parts."partName", (machine_stock."partName" IS NOT NULL) AS "machineStock"
     FROM parts LEFT JOIN machine_stock USING ("partName")
     ORDER BY "machineStock" DESC, parts."partName"
-  `);
-  return { parts };
+    `),
+    prisma.productionScheduleGrindingPlanningBoardTestBar.groupBy({
+      by: ['partName'],
+      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, partName: { not: null, notIn: [''] } },
+      orderBy: [{ _max: { updatedAt: 'desc' } }, { _max: { sequence: 'desc' } }],
+      take: 30
+    })
+  ]);
+  return { parts, recent: recent.flatMap(({ partName }) => partName ? [partName] : []) };
 }
 export async function readPlanningTestBars(client: DbClient, siteKey: string) {
   const rows = await client.productionScheduleGrindingPlanningBoardTestBar.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey }, orderBy: { sequence: 'asc' }
   });
   return { testBars: rows.filter((row) => !row.deletedAt).map(projectPlanningTestBar),
-    nextTestBarSequence: (rows.at(-1)?.sequence ?? 0) + 1 };
+    nextTestBarSequence: (rows.at(-1)?.sequence ?? 0) + 1,
+    nameUsedAt: new Map(rows.map(row => [row.id, row.updatedAt])) };
 }
 export async function hasPlanningTestBars(siteKey: string, resourceCd: string | null, client: DbClient = prisma) {
   if (!resourceCd) return false;
@@ -155,7 +164,8 @@ function assertReference(reference: GrindingPlanningBoardItemReference, item: Gr
   if (item.isCompleted) throw new ApiError(409, '完了済みの棒は並べ替えできません', undefined, 'COMPLETED_ITEM');
   return item;
 }
-async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[]) {
+async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[],
+  nameUsedAt: ReadonlyMap<string, Date>) {
   await lockPlanningSourceRows(tx, [...new Set(lane.flatMap((item) => item.kind === 'test' ? [] : [item.sourceRowId]))].sort());
   const ranks = new Map<string | null, number>();
   const enteredFirst = laneHasEnteredPiece(lane);
@@ -164,7 +174,10 @@ async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: 
     const rank = (ranks.get(band) ?? 0) + 1;
     ranks.set(band, rank);
     if (item.kind === 'test') {
-      if (item.alternateRank !== rank) await tx.productionScheduleGrindingPlanningBoardTestBar.update({ where: { id: item.itemId.slice(5) }, data: { alternateRank: rank, version: { increment: 1 } } });
+      const id = item.itemId.slice(5);
+      if (item.alternateRank !== rank) await tx.productionScheduleGrindingPlanningBoardTestBar.update({
+        where: { id }, data: { alternateRank: rank, version: { increment: 1 }, updatedAt: nameUsedAt.get(id) }
+      });
     } else {
       const previous = current.overrides.get(item.itemId);
       const placement = resolvePieceOverrideBase(current.overrides, item.itemId, item.parentItemId);
@@ -188,7 +201,8 @@ function projectLaneItems(current: CurrentProjection, resourceCd: string | null)
 async function mutationResponse(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, id: string): Promise<GrindingPlanningBoardTestBarMutationResponse> {
   const state = await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.state.id }, data: { version: { increment: 1 } } });
   const row = await tx.productionScheduleGrindingPlanningBoardTestBar.findUniqueOrThrow({ where: { id } });
-  return { sourceRevision: boardRevision(state), testBar: projectPlanningTestBar(row), ...await readPlanningTestBars(tx, siteKey), items: projectLaneItems(current, row.resourceCd) };
+  const { testBars, nextTestBarSequence } = await readPlanningTestBars(tx, siteKey);
+  return { sourceRevision: boardRevision(state), testBar: projectPlanningTestBar(row), testBars, nextTestBarSequence, items: projectLaneItems(current, row.resourceCd) };
 }
 function assertTestBarMinutes(minutes: unknown): void {
   if (!isValidTestBarMinutes(minutes)) throw new ApiError(400, `時間は${TEST_BAR_MINUTES.min}〜${TEST_BAR_MINUTES.max}分の整数で指定してください`, undefined, 'INVALID_TEST_BAR_MINUTES');
@@ -214,7 +228,7 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
     const row = await tx.productionScheduleGrindingPlanningBoardTestBar.create({ data: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey,
       sequence: tests.nextTestBarSequence, partName, resourceCd, minutes: params.minutes, alternateRank: at - unbandedStart + 1 } });
     lane.splice(at, 0, projectPlanningTestBar(row));
-    await saveLane(tx, params.siteKey, current, lane);
+    await saveLane(tx, params.siteKey, current, lane, tests.nameUsedAt);
     return mutationResponse(tx, params.siteKey, current, row.id);
   });
 }
@@ -231,6 +245,8 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
     if (row.version !== params.expectedVersion || (params.action !== 'restore' && row.deletedAt)) throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
     const current = await readLane(row.resourceCd);
     await tx.productionScheduleGrindingPlanningBoardTestBar.update({ where: { id: row.id }, data: {
+      // Name history uses updatedAt. Only a rename refreshes it on existing bars.
+      ...(params.action === 'rename' ? {} : { updatedAt: row.updatedAt }),
       ...(params.action === 'delete' ? { deletedAt: new Date() } : params.action === 'restore' ? { deletedAt: null } : params.action === 'minutes' ? { minutes: params.minutes } : params.action === 'rename' ? { partName } : { completedAt: params.action === 'complete' ? new Date() : null }), version: { increment: 1 }
     } });
     // Use the current predecessor position for restore, otherwise keep the tombstone rank.
@@ -248,7 +264,7 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
         }
       }
       lane.splice(at, 0, { ...projectPlanningTestBar(row), deletedAt: null, isCompleted: false, completedAt: null });
-      await saveLane(tx, params.siteKey, current, lane);
+      await saveLane(tx, params.siteKey, current, lane, tests.nameUsedAt);
     }
     return mutationResponse(tx, params.siteKey, current, row.id);
   });
@@ -281,7 +297,7 @@ export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardR
       order = mergeScheduleSourceOrder(lane.map((item) => item.itemId), visible.map((item) => item.itemId));
     }
     if (order.some((id, index) => band(byId.get(id)!) !== band(lane[index]!))) throw new ApiError(409, '特別納期の優先帯をまたいで並べ替えできません', undefined, 'SPECIAL_DUE_ORDER_BAND_MISMATCH');
-    await saveLane(tx, params.siteKey, current, order.map((id) => byId.get(id)!));
+    await saveLane(tx, params.siteKey, current, order.map((id) => byId.get(id)!), tests.nameUsedAt);
     const state = await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.state.id }, data: { version: { increment: 1 } } });
     return { sourceRevision: boardRevision(state), items: projectLaneItems(current, resource), testBars: (await readPlanningTestBars(tx, params.siteKey)).testBars };
   });
