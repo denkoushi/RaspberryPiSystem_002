@@ -19,6 +19,7 @@ const DOUBLE_TAP_MS = 400;
 const DOUBLE_TAP_DISTANCE = 24;
 /** The bar rows start a drag at 8px, so a second tap that slid that far is a drag, not a tap. */
 const DRAG_START_DISTANCE = 8;
+const SAVE_WAIT_MS = 5000;
 
 /** Double tapping a cutting bar toggles its 段取マーク like the chain strip's 「段」 button; a new mark asks the strip to open the pallet keypad.
  * The first tap may open the strip or resize rows under the finger, so the second tap is matched by place and time, whatever it lands on but another bar. */
@@ -27,17 +28,31 @@ export function usePlanningBoardMountDoubleTap({ mount, completionPendingItemIds
   useEffect(() => { if (closed) setPalletRequest(null); }, [closed]);
   const current = useRef({ mount, completionPendingItemIds, category });
   useLayoutEffect(() => { current.current = { mount, completionPendingItemIds, category }; });
+  /** A tap made while the previous mark is still saving waits for the save instead of being lost. */
+  const [waiting, setWaiting] = useState<{ bar: GanttBar; until: number } | null>(null);
   const mountByDoubleTap = useCallback((original: GanttBar) => {
     const { mount, completionPendingItemIds, category } = current.current;
     const bar = latest.current!.currentBars.get(original.item.itemId) ?? original;
     const item = bar.item;
-    if (category !== 'cutting' || !mount || mount.disabled || latest.current!.interaction.disabled || item.kind === 'test' || item.isCompleted || item.standardHoursMissing
-      || bar.resource !== item.effectiveResourceCd || completionPendingItemIds?.has(item.itemId)) return;
+    if (category !== 'cutting' || !mount || latest.current!.interaction.disabled || item.kind === 'test' || item.isCompleted || item.standardHoursMissing
+      || bar.resource !== item.effectiveResourceCd) return true;
+    if (mount.disabled || completionPendingItemIds?.has(item.itemId)) return false;
     const mounted = item.mountedResourceCd === bar.resource;
     focusChain(bar, true);
     mount.toggle(item, bar.resource);
     setPalletRequest((previous) => mounted ? null : { itemId: item.itemId, seq: (previous?.seq ?? 0) + 1 });
+    return true;
   }, [latest, focusChain]);
+  const tryMount = useCallback((bar: GanttBar) => {
+    setWaiting(mountByDoubleTap(bar) ? null : { bar, until: Date.now() + SAVE_WAIT_MS });
+  }, [mountByDoubleTap]);
+  useEffect(() => {
+    if (!waiting) return undefined;
+    if (Date.now() > waiting.until) { setWaiting(null); return undefined; }
+    if (mountByDoubleTap(waiting.bar)) { setWaiting(null); return undefined; }
+    const timer = setTimeout(() => setWaiting(null), waiting.until - Date.now());
+    return () => clearTimeout(timer);
+  }, [waiting, mount, completionPendingItemIds, mountByDoubleTap]);
   const disarm = useRef<(() => void) | null>(null);
   useEffect(() => () => disarm.current?.(), []);
   const tapBar = useCallback((first: PlanningBoardBarTap) => {
@@ -52,12 +67,12 @@ export function usePlanningBoardMountDoubleTap({ mount, completionPendingItemIds
       event.preventDefault();
       event.stopPropagation();
       first.undo?.();
-      mountByDoubleTap(first.bar);
+      tryMount(first.bar);
     };
     document.addEventListener('pointerdown', press, true);
     document.addEventListener('click', second, true);
     const timer = setTimeout(() => disarm.current?.(), DOUBLE_TAP_MS * 3);
     disarm.current = () => { document.removeEventListener('pointerdown', press, true); document.removeEventListener('click', second, true); clearTimeout(timer); disarm.current = null; };
-  }, [mountByDoubleTap]);
+  }, [tryMount]);
   return { palletRequest, tapBar };
 }

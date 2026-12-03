@@ -362,6 +362,23 @@ describe('PlanningBoardGanttView', () => {
       fireEvent.click(bar('a'), { detail: 1 });
       expect(screen.getByRole('dialog', { name: 'パレット番号' })).toBeInTheDocument();
     });
+    it('waits for the previous mark to finish saving instead of dropping the double tap', () => {
+      const target = item({ effectiveResourceCd: '305', requiredMinutes: 60, mountedResourceCd: '305' });
+      const items = [target];
+      const toggle = vi.fn();
+      const layout = buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource',
+        seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+      const board = (pending: boolean) => <PlanningBoardGanttView {...props(items)} layout={layout} category="cutting" chainItems={items}
+        completionPendingItemIds={pending ? new Set([target.itemId]) : new Set()} mount={{ toggle, setPallet: vi.fn(), disabled: false }} />;
+      const { rerender } = render(board(true));
+      fireEvent.click(bar('a'), { detail: 1 });
+      fireEvent.click(bar('a'), { detail: 1 });
+      expect(toggle).not.toHaveBeenCalled();
+      rerender(board(false));
+      expect(toggle).toHaveBeenCalledTimes(1);
+      rerender(board(false));
+      expect(toggle).toHaveBeenCalledTimes(1);
+    });
     it('toggles once and opens no keypad on a mounted bar', () => {
       const { toggle } = renderBoard('cutting', '305');
       fireEvent.click(bar('a'), { detail: 1 });
