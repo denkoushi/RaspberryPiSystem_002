@@ -2,6 +2,7 @@ import { isProductionScheduleGrindingResourceCd } from '@raspi-system/shared-typ
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { PlanningBoardGanttDisplay } from './gantt/PlanningBoardGanttDisplay';
+import { PlanningBoardSeibanDrawerContext } from './gantt/planningBoardSeibanDrawer';
 import { PlanningBoardFocusView } from './PlanningBoardFocusView';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { PlanningBoardResourceView } from './PlanningBoardResourceView';
@@ -102,7 +103,7 @@ export function PlanningBoardPageView({
   const dailyHoursByResource = orderPreview?.options.dailyHoursByResource ?? gantt.dailyHoursByResource;
   const runsThroughBreaks = orderPreview?.options.runsThroughBreaks ?? gantt.runsThroughBreaks;
   const drawerDisabled = Boolean(orderPreview);
-  const seibanDrawer = useMemo(() => onOpenDrawer && { onOpenDrawer, registeredCount: registeredFseibans.length, disabled: drawerDisabled }, [onOpenDrawer, registeredFseibans, drawerDisabled]);
+  const seibanDrawer = useMemo(() => onOpenDrawer ? { onOpenDrawer, registeredCount: registeredFseibans.length, disabled: drawerDisabled } : null, [onOpenDrawer, registeredFseibans, drawerDisabled]);
   const capacity = useMemo<PlanningBoardGanttCapacity>(() => ({
     dailyHoursByResource,
     runsThroughBreaks,
@@ -121,7 +122,6 @@ export function PlanningBoardPageView({
       {data && ganttEnabled ? (
         <PlanningBoardGanttDisplay enteredOrder={gantt.enteredOrder} category={category} fillHeightEligible={category === 'grinding'} chainItems={chainItems ?? data.items} onChainPartChange={onChainPartChange} chainAllocation={allocation} testBarControls={gantt.testBarControls ? { ...gantt.testBarControls, disabled: gantt.testBarControls.disabled || writeBlocked } : undefined} testBarResources={testBarResources} testBarInsertion={gantt.testBarInsertion} testBarCreationEnabled={allocation === 'alternate'} capacityLoaded={gantt.capacityLoaded} machineSelectionLocked={Boolean(orderPreview)} resourceLanes={gantt.singleResourceLanes} unitSplitEnabledByResource={gantt.unitSplitEnabledByResource} minutes={{ resourceMinutesItems: gantt.resourceMinutesItems, resourceMinutes: gantt.resourceMinutes, minutesPending: gantt.minutesPending, minutesError: gantt.minutesError, onMinutesSourceChange: gantt.changeMinutesSource }}
           onUnitSplitChange={gantt.changeUnitSplit} unitSplitAvailable={unitSplitAvailable}
-          seibanDrawer={seibanDrawer}
           valueSheetResource={gantt.valueSheetResource} valueSheetOpen={gantt.valueSheetOpen} onToggleValueSheet={gantt.toggleValueSheet} focusedSeiban={focusedSeiban} onFocusedSeibanChange={setFocusedSeiban} colorBySeiban={colorBySeiban} seibanOrder={registeredFseibans} ref={gantt.viewRef} layout={ganttLayout} scale={gantt.scale} homeKey={gantt.homeKey}
           singleResourceCd={gantt.singleResourceCd} onSingleResourceChange={gantt.changeSingleResource} onOpenSingleResourcePicker={gantt.openSingleResourcePicker} singleResourcePickerOpen={Boolean(gantt.singleResourcePickerAnchor)}
           resourceView={Boolean(gantt.singleResourceCd) || view === 'resource'} preferenceScope={`${data.siteKey}:${category}`}
@@ -228,6 +228,6 @@ export function PlanningBoardPageView({
     [&[data-planning-board-pieces-writing=true]_[data-planning-board-piece-write=resource]]:!cursor-default"
     onClickCapture={guardWriteControl} onChangeCapture={guardWriteControl}
     onPointerDownCapture={guardWriteControl} onKeyDownCapture={guardWriteControl}>
-    {content}
+    <PlanningBoardSeibanDrawerContext.Provider value={seibanDrawer}>{content}</PlanningBoardSeibanDrawerContext.Provider>
   </div>;
 }

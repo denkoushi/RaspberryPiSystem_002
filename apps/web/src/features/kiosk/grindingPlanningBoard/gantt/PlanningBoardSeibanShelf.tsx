@@ -10,6 +10,7 @@ import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCom
 
 import { invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { canReorderForwardBars } from './planningBoardForwardQueue';
+import { PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
 import { PlanningBoardSeibanShelfColumn } from './PlanningBoardSeibanShelfColumn';
 import { usePersistedPlanningBoardShelf } from './usePersistedPlanningBoardShelf';
@@ -51,7 +52,7 @@ function TopToggle({ className }: { className: string }) {
   </button>;
 }
 
-type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onFirstProcessArrivalChange' | 'seibanDrawer'> & {
+type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onFirstProcessArrivalChange'> & {
   columns: readonly SeibanShelfColumn[];
   resourceActionsRef?: Ref<HTMLDivElement>;
   interactionRef?: RefObject<SeibanShelfHandle | null>;
@@ -84,9 +85,10 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
 };
 
 export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(function PlanningBoardSeibanShelf({
-  seibanDrawer, resourceActionsRef,
+  resourceActionsRef,
   category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, topToggle = false, disabled = false, writePending = false, onDragPreview, onSearchingChange, onSelectionPreview, selectionDrop = null, onPlaced
 }, ref) {
+  const seibanDrawer = useContext(PlanningBoardSeibanDrawerContext);
   const enteredOnly = entered?.only ?? false;
   // Entered-order saves queue behind each other, so the next piece can be picked up while one is being saved.
   const locked = writePending && !enteredOnly;

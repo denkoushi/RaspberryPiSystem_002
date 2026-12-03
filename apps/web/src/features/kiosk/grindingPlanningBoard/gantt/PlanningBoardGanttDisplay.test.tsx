@@ -11,6 +11,7 @@ import { invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
 import { buildPlanningBoardGanttLayout, nextWorkingStart } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
+import { PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { buildSingleResourceWindows } from './planningBoardSingleResourceWindows';
 import { SEIBAN_SHELF_STORAGE_KEY } from './usePersistedPlanningBoardShelf';
 import { usePersistedPlanningBoardSingleResource } from './usePersistedPlanningBoardSingleResource';
@@ -208,20 +209,21 @@ it.each(['021', '021+022'])('opens the registration drawer from the shelf in %s 
   const onOpenDrawer = vi.fn();
   const seibanDrawer = { onOpenDrawer, registeredCount: 12, disabled: false };
   const values = { ...props('forward'), singleResourceCd, colorBySeiban: true };
-  const view = render(<PlanningBoardGanttDisplay {...values} seibanDrawer={seibanDrawer} />);
+  const view = render(<PlanningBoardSeibanDrawerContext.Provider value={seibanDrawer}><PlanningBoardGanttDisplay {...values} /></PlanningBoardSeibanDrawerContext.Provider>);
   const drawer = within(screen.getByTestId('planning-seiban-shelf')).getByRole('button', { name: '製番登録ペインを開く' });
   expect(drawer).toHaveTextContent('製番 12');
   fireEvent.click(drawer);
   expect(onOpenDrawer).toHaveBeenCalledTimes(1);
-  view.rerender(<PlanningBoardGanttDisplay {...values} seibanDrawer={{ ...seibanDrawer, disabled: true }} />);
+  view.rerender(<PlanningBoardSeibanDrawerContext.Provider value={{ ...seibanDrawer, disabled: true }}><PlanningBoardGanttDisplay {...values} /></PlanningBoardSeibanDrawerContext.Provider>);
   expect(drawer).toBeDisabled();
   fireEvent.click(drawer);
   expect(onOpenDrawer).toHaveBeenCalledTimes(1);
 });
 
 it('shows only the registration button on the shelf without a resource head', () => {
-  render(<PlanningBoardGanttView {...props('forward')} singleResourceCd={null} category="grinding" colorBySeiban
-    seibanDrawer={{ onOpenDrawer: vi.fn(), registeredCount: 12, disabled: false }} onTestBarAdd={vi.fn()} />);
+  render(<PlanningBoardSeibanDrawerContext.Provider value={{ onOpenDrawer: vi.fn(), registeredCount: 12, disabled: false }}>
+    <PlanningBoardGanttView {...props('forward')} singleResourceCd={null} category="grinding" colorBySeiban onTestBarAdd={vi.fn()} />
+  </PlanningBoardSeibanDrawerContext.Provider>);
   expect(screen.queryByTestId('planning-single-resource-head')).not.toBeInTheDocument();
   const shelf = within(screen.getByTestId('planning-seiban-shelf'));
   expect(shelf.getByRole('button', { name: '製番登録ペインを開く' })).toBeInTheDocument();
