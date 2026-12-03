@@ -1459,6 +1459,55 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.checks).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['register', 'success', 1],
+    ['register', 'failure', 0],
+    ['check', 'success', 1],
+    ['check', 'failure', 0],
+    ['uncheck', 'success', 0],
+    ['check', 'unmount', 0],
+    ['check', 'scope change', 0],
+    ['register', 'editor open', 0]
+  ] as const)('refreshes after %s and %s only when the saved split is relevant', async (action, outcome, expected) => {
+    vi.useFakeTimers();
+    const data = { ...fixture(), uncheckedFseibans: action === 'check' ? ['26-1042'] : [] };
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    const save = action === 'register' ? mocks.order : mocks.checks;
+    if (outcome === 'failure') save.mockRejectedValueOnce(new Error('save failed'));
+
+    const page = renderSeibanBoard();
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = screen.getByRole('dialog', { name: '製番登録' });
+    await act(async () => {
+      if (action === 'register') {
+        const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
+        fireEvent.change(input, { target: { value: '26-1043' } });
+        fireEvent.click(within(drawer).getByRole('button', { name: '登録' }));
+      } else {
+        fireEvent.click(within(drawer).getByRole('button', { name: /^26-1042 / }));
+      }
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    if (action !== 'register') {
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ uncheckedFseibans: action === 'check' ? [] : ['26-1042'] }));
+    }
+    if (outcome === 'unmount') page.unmount();
+    if (outcome === 'scope change') fireEvent.click(screen.getByRole('button', { name: 'SCAW' }));
+    if (outcome === 'editor open') {
+      fireEvent.click(within(drawer).getByRole('button', { name: '製番登録ペインを閉じる' }));
+      fireEvent.click(screen.getAllByRole('button', { name: '資源CD 305を変更' })[0]);
+      expect(screen.getByRole('dialog', { name: '一括変更' })).toBeInTheDocument();
+    }
+
+    const refreshes = () => mocks.refetch.mock.calls.filter(([options]) => options?.cancelRefetch === false).length;
+    await act(() => vi.advanceTimersByTimeAsync(14_999));
+    expect(refreshes()).toBe(0);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(refreshes()).toBe(expected);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(refreshes()).toBe(expected);
+  });
+
   it('reads Excel by default and switches the board query to SCAW and back', () => {
     render(<ProductionScheduleGrindingPlanningBoardPage />);
     expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ dueSource: 'excel' }), expect.anything());

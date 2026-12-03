@@ -2,13 +2,16 @@ import { getSameModelResourceGroupsForSite, replaceSameModelResourceGroupsForSit
 import { ApiError } from '../../../lib/errors.js';
 import { updatePlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import { updateGrindingPlanningBoardResourceMove } from '../../../services/production-schedule/grinding-planning-board/write.js';
+import { boardRevision, getOrCreateState, readState, readStateUncheckedFseibans, stateOrder } from '../../../services/production-schedule/grinding-planning-board/state.js';
+import { splitSessakuUnitsForSeibans } from '../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js';
+import { prisma } from '../../../lib/prisma.js';
 import { createPlanningTestBar, getPlanningTestBarPartCandidates, mutatePlanningTestBar } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
 import { createPlanningPair, deletePlanningPair, getPlanningPairCandidates, getPlanningPairStatus, getPlanningPairSuggestions, readPlanningPairs } from '../../../services/production-schedule/grinding-planning-board/pairs.js';
 import { grindingPlanningBoardDueSourceSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
 import { readGrindingPlanningBoardArrivalRevision } from '../../../services/production-schedule/grinding-planning-board/read-arrival-revision.js';
 import { readScheduleSourceExcludedFseibans } from '../../../services/production-schedule/grinding-planning-board/schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardResourceMinutesSource, updateGrindingPlanningBoardResourcePartMinutes, resourceMinutesSourceSchema, resourcePartMinutesSchema } from '../../../services/production-schedule/grinding-planning-board-resource-minutes.service.js';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
@@ -210,6 +213,31 @@ const seibanParamSchema = z.object({
 function parseFseibans(value: string | undefined): string[] | undefined {
   if (!value) return undefined;
   return Array.from(new Set(value.split(',').map((item) => item.trim()).filter(Boolean)));
+}
+
+async function splitAfterSeibanSave(request: FastifyRequest, siteKey: string, actorClientDeviceId: string | undefined, fseibans: string[]) {
+  if (!fseibans.length) return;
+  try {
+    const readOrderAndChecks = async () => {
+      const state = await readState(prisma, siteKey);
+      return { state, key: JSON.stringify([stateOrder(state), await readStateUncheckedFseibans(state, prisma)]) };
+    };
+    const saved = await readOrderAndChecks();
+    const { splitCount } = await splitSessakuUnitsForSeibans({ siteKey, fseibans,
+      audit: { action: 'auto_unit_split', requestId: request.id, actorClientDeviceId } });
+    if (!splitCount) return;
+    const { state, key } = await readOrderAndChecks();
+    // Another terminal changed the order or checks meanwhile: keep the save's own revision so the
+    // next write gets a conflict and reloads, instead of a revision that hides that change.
+    if (key !== saved.key) return;
+    return {
+      sourceRevision: boardRevision(state),
+      seibanOrder: stateOrder(state),
+      uncheckedFseibans: await readStateUncheckedFseibans(state, prisma)
+    };
+  } catch (err) {
+    request.log.warn({ err, siteKey }, 'Could not complete automatic unit split response after board save');
+  }
 }
 
 export async function registerProductionScheduleGrindingPlanningBoardRoute(
@@ -510,17 +538,25 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const body = z.object({ sourceRevision: sourceRevisionSchema,
       uncheckedFseibans: z.array(z.string().trim().min(1).max(100))
     }).parse(request.body);
+    const previous = await getOrCreateState(scope.siteKey, []);
+    const previousUnchecked = await readStateUncheckedFseibans(previous, prisma);
     const result = await updateGrindingPlanningBoardSeibanChecks({ siteKey: scope.siteKey, ...body });
+    const unchecked = new Set(result.uncheckedFseibans);
+    const checked = previousUnchecked.filter((fseiban) => !unchecked.has(fseiban));
+    const latest = await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, checked);
     void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
-    return result;
+    return latest ? { sourceRevision: latest.sourceRevision, uncheckedFseibans: latest.uncheckedFseibans } : result;
   });
 
   app.put('/kiosk/production-schedule/grinding-planning-board/seiban-order', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = orderBodySchema.parse(request.body);
+    const previousOrder = new Set(stateOrder(await getOrCreateState(scope.siteKey, [])));
     const result = await updateGrindingPlanningBoardSeibanOrder({ siteKey: scope.siteKey, ...body });
+    const added = result.seibanOrder.filter((fseiban) => !previousOrder.has(fseiban));
+    const latest = await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, added);
     void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
-    return result;
+    return latest ?? result;
   });
 }
