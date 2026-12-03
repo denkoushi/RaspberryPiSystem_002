@@ -19,6 +19,7 @@ import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
 import { pieceNotchClipPath } from './planningBoardPieceNotch';
 import { buildSingleResourceWindows } from './planningBoardSingleResourceWindows';
 import { CHAIN_VIEW_STORAGE_KEY } from './usePersistedPlanningBoardChainView';
+import { RESOURCE_CHIPS_STORAGE_KEY } from './usePersistedPlanningBoardResourceChips';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
@@ -63,6 +64,12 @@ function props(items: GrindingPlanningBoardItem[] = [item()]) {
     selectedItemIds: new Set<string>(), resourceView: true
   };
 }
+function enableResourceChips() {
+  localStorage.setItem(RESOURCE_CHIPS_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, enabled: true }));
+}
+
+afterEach(() => { localStorage.removeItem(RESOURCE_CHIPS_STORAGE_KEY); });
+
 function hoverBarAndWaitForQueue(bar: HTMLElement) {
   if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   fireEvent.pointerEnter(bar, { pointerType: 'mouse' });
@@ -216,6 +223,7 @@ describe('PlanningBoardGanttView', () => {
   });
 
   it.each([false, true])('shows placement before forward process chips and falls back to material (chips=%s)', async (withChips) => {
+    enableResourceChips();
     const placement = { shelves: [
       { shelfCodeRaw: 'A', label: '棚A', placedAt: '2026-10-24T06:20:00Z' },
       { shelfCodeRaw: 'B', label: '棚B', placedAt: '2026-10-23T06:20:00Z' }
@@ -254,6 +262,7 @@ describe('PlanningBoardGanttView', () => {
   });
 
   it.each(['later', 'completed'] as const)('shows placement recorded on another process row of the same part (%s)', (variant) => {
+    enableResourceChips();
     const first = item({ itemId: 'a', productNo: '1', processOrder: '10',
       placement: { shelves: [{ shelfCodeRaw: 'B', label: '棚B', placedAt: '2026-10-23T06:20:00Z' }] } });
     const placed = item({ itemId: 'b', sourceRowId: 'b', productNo: '1', processOrder: '20', isCompleted: variant === 'completed',
@@ -3407,6 +3416,7 @@ describe('forward fill height', () => {
     expect(bar).toHaveStyle({ height: '70px', top: '11px' });
   });
   it('keeps scaled process chips below the bar inside the stretched row', () => {
+    enableResourceChips();
     vi.stubGlobal('innerHeight', 2160);
     localStorage.setItem(FILL_HEIGHT_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, enabled: true }));
     const target = item();

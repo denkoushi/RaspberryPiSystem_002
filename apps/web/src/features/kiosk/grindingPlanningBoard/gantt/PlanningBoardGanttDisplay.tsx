@@ -98,6 +98,11 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const onChainTopChange = useCallback((resource: string, top: number | null, height: number) => {
     setChainTops(current => current[resource]?.top === top && current[resource]?.height === height ? current : { ...current, [resource]: { top, height } });
   }, []);
+  const [removedChipHeights, setRemovedChipHeights] = useState<Record<string, number>>({});
+  const onRemovedChipHeightChange = useCallback((resource: string, height: number) => {
+    setRemovedChipHeights(current => (current[resource] ?? 0) === height ? current : { ...current, [resource]: height });
+  }, []);
+  const extraChipHeight = resources.reduce((sum, resource) => sum + (removedChipHeights[resource] ?? 0), 0);
   const [headContainer, setHeadContainer] = useState<HTMLDivElement | null>(null);
   const [shelfResourceActionsContainer, setShelfResourceActionsContainer] = useState<HTMLDivElement | null>(null);
   const [picker, setPicker] = useState<{ anchor: HTMLElement; index: number } | null>(null);
@@ -253,7 +258,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
         className={`flex min-h-0 overflow-hidden bg-slate-900 ${index ? 'border-t-4 border-slate-500' : ''}`}>
         <button type="button" aria-label={`${resource}の機械を選ぶ`} aria-expanded={picker?.index === index} disabled={props.machineSelectionLocked} onClick={(event) => { const anchor = event.currentTarget; if (!props.machineSelectionLocked) setPicker(current => current?.index === index ? null : { anchor, index }); }} className="flex w-9 shrink-0 items-center gap-1.5 justify-center border-r border-slate-700 bg-[#0a1122] font-mono text-[22px] font-black tracking-[.1em] text-sky-300 [writing-mode:vertical-rl]">{resource}<span className="text-xs text-slate-400">▼</span></button>
         <div className="min-h-0 min-w-0 flex-1">
-          <PlanningBoardGanttView {...props} onChainPartChange={undefined}
+          <PlanningBoardGanttView {...props} onChainPartChange={undefined} onRemovedChipHeightChange={onRemovedChipHeightChange}
             colorBySeiban={enteredOnly || props.colorBySeiban}
             selectedItemIds={enteredOnly ? entry.highlightedIds : props.selectedItemIds}
             {...(resourceMove ? { resourceMove } : {})}
@@ -279,7 +284,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
       </section>)}
       </PlanningBoardEnteredDragContext.Provider>
       </div>
-    {seibanColors && <PlanningBoardSeibanShelf topToggle resourceActionsRef={setShelfResourceActionsContainer}
+    {seibanColors && <PlanningBoardSeibanShelf topToggle extraChipHeight={extraChipHeight} resourceActionsRef={setShelfResourceActionsContainer}
       onSearchingChange={setShelfSearching} interactionRef={shelfHandle}
       entered={props.enteredOrder ? { only: enteredOnly, place: entry.place, selectedBars: entry.selectedIds, clearBars: entry.clear,
         again: entry.again, againDisabled: props.testBarControls?.disabled && entry.testSelected } : undefined} writePending={props.resourceOrderPending} onDragPreview={setDragPreview} onSelectionPreview={setShelfSelection} selectionDrop={selectionPreview?.drop ?? null} onPlaced={revealPlaced} getDrop={getShelfDrop} resources={resources} actions={shelfActions}

@@ -8,6 +8,7 @@ import { PlanningBoardProcessChipsContext } from '../planningBoardProcessChips';
 import { buildPlanningBoardGanttLayout, dayToDate } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardUnitOpContext } from './PlanningBoardUnitOpEditor';
+import { RESOURCE_CHIPS_STORAGE_KEY } from './usePersistedPlanningBoardResourceChips';
 
 import type { GanttLayout } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttHandle } from './PlanningBoardGanttView';
@@ -27,7 +28,7 @@ vi.mock('./PlanningBoardForwardGanttRow', async (importOriginal) => {
     return <><UnitOpProbe /><actual.PlanningBoardForwardGanttRow {...props} /></>;
   }) };
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'elementsFromPoint'); });
+afterEach(() => { localStorage.removeItem(RESOURCE_CHIPS_STORAGE_KEY); vi.restoreAllMocks(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'elementsFromPoint'); });
 const frame = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
 
 function setup(mode: 'forward' | 'backward' = 'forward', measured = true, configure?: (layout: GanttLayout, dayWidth: number) => void, selectedItemIds: ReadonlySet<string> = new Set()) {
@@ -71,6 +72,7 @@ it.each(['forward', 'backward'] as const)('renders every bar when clientWidth is
 });
 
 it('windows bars and chips, preserves lane height, and never rerenders rows within a chunk', async () => {
+  localStorage.setItem(RESOURCE_CHIPS_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, enabled: true }));
   const { scroll } = setup();
   await scroll(0);
   const lane = screen.getAllByTestId(/^planning-forward-lane-/)[0]!;
