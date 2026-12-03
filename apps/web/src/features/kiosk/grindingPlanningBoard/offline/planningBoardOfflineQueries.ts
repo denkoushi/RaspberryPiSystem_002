@@ -4,6 +4,7 @@ import { api, getResolvedClientKey } from '../../../../api/client';
 import { useKioskGrindingPlanningBoardProgressive, useKioskGrindingPlanningBoardLoad, useKioskProductionScheduleResources, useKioskGrindingPlanningBoardSeibanCandidates, useKioskGrindingPlanningBoardDueDetail, useKioskGrindingPlanningBoardProcessChips } from '../../../../api/hooks';
 import { collectPlanningBoardProcessChipParts } from '../planningBoardProcessChipData';
 
+import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
@@ -84,12 +85,11 @@ function useRequest() {
   return async <T,>(path: string, signal: AbortSignal, valid: (data: T) => boolean,
     params?: unknown, body?: unknown, options?: { background?: boolean }): Promise<T> => {
     const generation = gate.generation(); const identity = getResolvedClientKey();
-    const config = { signal, timeout: 15_000, params, headers: { 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache' },
+    const config = { signal, timeout: 15_000, params, headers: PLANNING_BOARD_NO_CACHE_HEADERS,
       ...(options?.background ? { kioskTelemetry: 'background' as const } : {}) };
     const response = body === undefined ? await api.get<T>(path, config) : await api.post<T>(path, body, config);
     if (signal.aborted || identity !== getResolvedClientKey() || generation !== gate.generation() || response.status < 200 || response.status >= 300 || !response.data || typeof response.data !== 'object' || !valid(response.data)) throw new Error('Invalid board response');
-    const finalUrl = response.request?.responseURL as string | undefined;
-    if (finalUrl && !new URL(finalUrl, window.location.origin).pathname.endsWith(path)) throw new Error('Redirected board response');
+    if (!isPlanningBoardFinalPath(response, path)) throw new Error('Redirected board response');
     if (!options?.background && (path.startsWith(base) || path === '/kiosk/production-schedule/resources' || path === '/kiosk/production-schedule/d-schedule-minutes')) reportRead(generation, response.headers.date);
     return response.data;
   };
@@ -176,6 +176,21 @@ function usePlanningBoardArrivalRefresh(paused: boolean, board: {
   useLayoutEffect(() => { latestBoard.current = board; }, [board]);
   const previous = useRef<{ identity: ReturnType<typeof getResolvedClientKey>; revision: string } | undefined>(undefined);
   const refreshing = useRef(false);
+  // A revision requested before the startup full refresh reads the board is a safe baseline, so the first online poll need not read the board again.
+  const startupBaseline = useRef<Promise<{ identity: ReturnType<typeof getResolvedClientKey>; revision: string } | undefined> | undefined>(undefined);
+  const startupAbort = useRef<AbortController | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (snapshot.phase !== 'bootstrapping' || startupBaseline.current) return;
+    const identity = getResolvedClientKey(); const abort = new AbortController(); startupAbort.current = abort;
+    startupBaseline.current = api.get<{ revision?: unknown }>(`${base}/arrival-revision`, {
+      signal: abort.signal, timeout: 15_000, headers: PLANNING_BOARD_NO_CACHE_HEADERS, kioskTelemetry: 'background'
+    }).then((response) => {
+      if (response.status < 200 || response.status >= 300 || typeof response.data?.revision !== 'string' || identity !== getResolvedClientKey()) return undefined;
+      if (!isPlanningBoardFinalPath(response, `${base}/arrival-revision`)) return undefined;
+      return { identity, revision: response.data.revision };
+    }, () => undefined);
+  }, [snapshot.phase]);
+  useEffect(() => () => { startupAbort.current?.abort(); startupBaseline.current = undefined; }, []);
   useLayoutEffect(() => {
     if (paused || frozen || !online) return;
     let pending: AbortController | undefined;
@@ -189,6 +204,11 @@ function usePlanningBoardArrivalRefresh(paused: boolean, board: {
       const baselineAllowed = firstPoll && (latestBoard.current.isFetching || !latestBoard.current.scopeReady);
       firstPoll = false;
       try {
+        if (!previous.current && startupBaseline.current) {
+          const startup = await startupBaseline.current;
+          if (abort.signal.aborted || !gate.canWrite()) return;
+          if (startup?.identity === identity && !previous.current) previous.current = startup;
+        }
         const data = await latestRequest.current<{ revision: string }>(`${base}/arrival-revision`, abort.signal,
           (value) => typeof value.revision === 'string', undefined, undefined, { background: true });
         if (!gate.canWrite()) return;
