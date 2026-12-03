@@ -257,7 +257,11 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
             {...(resourceMove ? { resourceMove } : {})}
             onClearSelection={enteredOnly ? () => { entry.clear(); props.onClearSelection?.(); } : props.onClearSelection}
             onToggleItem={(item, selected) => {
-              if (enteredOnly && item.kind !== 'test' && !props.pinMode) { entry.toggle(item.itemId); props.testBarControls?.select(item, false); }
+              if (enteredOnly && !props.pinMode) {
+                if (item.itemId.startsWith('test:pending:')) return;
+                entry.toggle(item.itemId);
+                props.testBarControls?.select(item, item.kind === 'test' && !entry.selectedIds.has(item.itemId));
+              }
               else props.onToggleItem(item, selected);
             }} sharedShelfInteraction={shelfInteraction} chainOwner={chainOwner} onClearChain={() => { setChainOwner(null); setPartKey(null); }} onChainFocus={setChainOwner} sharedChainTop={chainOwner ? chainTops[chainOwner]?.top : null} sharedChainHeight={chainOwner ? chainTops[chainOwner]?.height : 0} onChainTopChange={onChainTopChange} layout={resourceLayouts[index]!} fitPane singleResourceCd={resource} minutesResourceCds={resources} minutes={minutes} valueSheetContainer={valueSheetContainer} sharedSeibanLegend sharedValueSheetOpen={props.valueSheetResource === resources[0]} resourceHeadContainer={index === 0 ? headContainer : undefined} hideResourceHead={index !== 0} sharedDrag={sharedDrag}
             ref={(handle) => { if (handle) handles.current.set(resource, handle); else handles.current.delete(resource); }}
@@ -284,7 +288,8 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
     {pieceLinks && <PlanningBoardPieceLinks panes={piecePanes} container={container} />}
     <PlanningBoardTwoMachineChainLinks container={container} panes={panes} bars={chainBars} view={effectiveView} />
     {seibanColors && <PlanningBoardSeibanShelf topToggle onSearchingChange={setShelfSearching} interactionRef={shelfHandle}
-      entered={props.enteredOrder ? { only: enteredOnly, place: entry.place, selectedBars: entry.selectedIds, clearBars: entry.clear, again: entry.again } : undefined} writePending={props.resourceOrderPending} onDragPreview={setDragPreview} onSelectionPreview={setShelfSelection} selectionDrop={selectionPreview?.drop ?? null} onPlaced={revealPlaced} getDrop={getShelfDrop} resources={resources} actions={shelfActions}
+      entered={props.enteredOrder ? { only: enteredOnly, place: entry.place, selectedBars: entry.selectedIds, clearBars: entry.clear,
+        again: entry.again, againDisabled: props.testBarControls?.disabled && [...entry.selectedIds].some(id => id.startsWith('test:')) } : undefined} writePending={props.resourceOrderPending} onDragPreview={setDragPreview} onSelectionPreview={setShelfSelection} selectionDrop={selectionPreview?.drop ?? null} onPlaced={revealPlaced} getDrop={getShelfDrop} resources={resources} actions={shelfActions}
       category={props.category} onArrivalChange={props.onArrivalChange} onFirstProcessArrivalChange={props.onFirstProcessArrivalChange}
       disabled={props.layout.mode !== 'forward' || props.disabled || props.dragDisabled || props.pieceDisabled || props.pinMode} columns={shelfColumns} highlightedItemId={[...props.selectedItemIds].at(-1) ?? null} seibanColors={seibanColors} focusedSeiban={focusedSeiban}
       onFocusedSeibanChange={onFocusedSeibanChange} onFocusSeiban={focusSeiban} />}

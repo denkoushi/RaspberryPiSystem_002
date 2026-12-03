@@ -318,7 +318,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 inChain && index === 0 ? 'overflow-visible' : 'overflow-hidden',
                 seibanColors && bar.tone === 'completed' ? 'bg-slate-600 text-slate-300' : color ? `${color} text-slate-950` : bar.tone === 'late' ? 'bg-rose-400 text-slate-950' : 'bg-sky-400 text-slate-950',
                 bar.unknown && (seibanColors ? 'border border-dashed border-slate-200' : 'border border-dashed border-slate-200 bg-slate-800 text-slate-200'),
-                selected ? 'outline outline-2 outline-offset-1 outline-emerald-300' : inChain && 'outline outline-2 outline-offset-1 outline-white',
+                selected ? clsx('outline outline-2 outline-offset-1', test && entryDrag?.only ? 'outline-yellow-300' : 'outline-emerald-300') : inChain && 'outline outline-2 outline-offset-1 outline-white',
                 sendOutFocused ? 'ring-[3px] ring-white ring-offset-2 ring-offset-slate-950' : focusedSeiban !== null ? focusedSeiban === normal?.fseiban ? 'ring-[3px] ring-white ring-offset-2 ring-offset-slate-950' : 'opacity-20 saturate-[.3]' : focusedPartKey !== null && !inChain ? 'opacity-30' : undefined,
                 draggedItemId === bar.item.itemId && '[&>*]:opacity-30',
                 normal?.quantityWarning && '!outline !outline-2 !-outline-offset-2 !outline-red-500',
@@ -369,7 +369,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
               onClick={() => {
                 if (suppressClick.current) { suppressClick.current = false; return; }
                 if (normal?.standardHoursMissing) return;
-                if (pinMode) { if (normal && gate.attempt()) onTogglePin?.(normal); } else { if (foldedWindow) { onToggleItem(bar.item, !selected, bar.resource); if (!entryDrag?.only || bar.item.kind === 'test') onFocusChain(bar, true); } else onFocusChain(bar); }
+                if (pinMode) { if (normal && gate.attempt()) onTogglePin?.(normal); } else { if (foldedWindow) { onToggleItem(bar.item, !selected, bar.resource); if (!entryDrag?.only) onFocusChain(bar, true); } else onFocusChain(bar); }
               }}>
               {bar.opSegments && <PlanningBoardUnitBarSections bar={bar} start={segment.start} end={segment.end} />}
               {normal?.orderPinned && index === 0 && <PlanningBoardPinIcon className="pointer-events-none absolute bottom-1 right-1 h-4 w-4 text-amber-300" />}

@@ -261,7 +261,7 @@ export async function updateGrindingPlanningBoardOverrides(params: { entryOrder?
       const applied = await applyOverridesInTransaction({ dueSource: params.dueSource, pieceKeys, client, siteKey: params.siteKey, sourceRevision: params.sourceRevision, entryOrder: params.entryOrder, requests, sourceRowIds, policy, workCalendarModeByResource });
       if (params.entryOrder) assertBoardRevision(params.sourceRevision, applied.state);
       if (testRanks.length) {
-        const tests = new Map((await readPlanningTestBars(client, params.siteKey)).testBars.map((item) => [item.itemId, item]));
+        const { testBars, nameUsedAt } = await readPlanningTestBars(client, params.siteKey), tests = new Map(testBars.map((item) => [item.itemId, item]));
         for (const request of testRanks) {
           const bar = tests.get(request.itemId);
           if (!bar || bar.isCompleted || bar.itemRevision !== request.itemRevision || bar.version !== request.overrideVersion) {
@@ -274,7 +274,7 @@ export async function updateGrindingPlanningBoardOverrides(params: { entryOrder?
             throw new ApiError(400, 'テスト加工の順番を指定してください', undefined, 'INVALID_TEST_BAR_RANK');
           }
           if (request.alternateRank !== bar.alternateRank || resourceCd !== bar.resourceCd) await client.productionScheduleGrindingPlanningBoardTestBar.update({
-            where: { id: bar.itemId.slice(5) }, data: { alternateRank: request.alternateRank, resourceCd, version: { increment: 1 } }
+            where: { id: bar.itemId.slice(5) }, data: { alternateRank: request.alternateRank, resourceCd, version: { increment: 1 }, updatedAt: nameUsedAt.get(bar.itemId.slice(5)) }
           });
         }
       }

@@ -65,6 +65,7 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
     selectedBars: ReadonlySet<string>;
     clearBars: () => void;
     again: () => void;
+    againDisabled?: boolean;
   };
   disabled?: boolean;
   writePending?: boolean;
@@ -396,7 +397,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
         {selectionCount > 0 && <span className="inline-flex h-[30px] shrink-0 items-center gap-2 rounded-full bg-white pl-3 pr-1 text-[15px] font-extrabold text-slate-950">{selectionCount}件
           <button type="button" aria-label="選択を外す" onClick={() => { cancelPlacement(); setSelected(new Set()); setCompletedSelected(null); if (barCount) entered!.clearBars(); }} className="h-6 w-6 rounded-full bg-slate-950 text-white">✕</button>
         </span>}
-        {barCount > 0 && <button type="button" disabled={unavailable} onClick={entered!.again}
+        {barCount > 0 && <button type="button" disabled={unavailable || entered!.againDisabled} onClick={entered!.again}
           className="h-[30px] shrink-0 rounded border border-emerald-300 bg-emerald-400 px-3 text-sm font-bold text-emerald-950 disabled:opacity-40">もう1回</button>}
         {enteredOnly && !barCount && activeSelected.size > 0 && resources?.map(resource => <button key={resource} type="button"
           className={SCROLL_BUTTON_CLASS} disabled={unavailable || !allowedFor([...activeSelected]).has(resource)}
