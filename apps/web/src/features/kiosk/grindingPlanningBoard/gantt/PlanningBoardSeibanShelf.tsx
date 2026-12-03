@@ -99,8 +99,24 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const [searchMode, setSearchMode] = useState<(typeof SEARCH_MODES)[number]>('製番');
   const [searchValue, setSearchValue] = useState('');
   const searching = Boolean(searchValue);
-  useLayoutEffect(() => { onSearchingChange?.(searching); }, [onSearchingChange, searching]);
-  useLayoutEffect(() => () => onSearchingChange?.(false), [onSearchingChange]);
+  // Only the entered-only shelf draws other pieces while searching, so the board is told nothing otherwise,
+  // and told only when the answer changes: a repeated answer would still redraw the whole board.
+  const reportedSearching = useRef(false);
+  const reportSearching = useCallback((next: boolean) => {
+    if (reportedSearching.current === next) return;
+    reportedSearching.current = next;
+    onSearchingChange?.(next);
+  }, [onSearchingChange]);
+  useLayoutEffect(() => { reportSearching(enteredOnly && searching); }, [reportSearching, enteredOnly, searching]);
+  // Telling the board from the key press draws the board and the shelf once, instead of the shelf first and both again.
+  const changeSearchValue = useCallback((value: string) => {
+    setSearchValue(value);
+    reportSearching(enteredOnly && Boolean(value));
+  }, [reportSearching, enteredOnly]);
+  useLayoutEffect(() => () => {
+    if (reportedSearching.current) onSearchingChange?.(false);
+    reportedSearching.current = false;
+  }, [onSearchingChange]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [completedSelected, setCompletedSelected] = useState<string | null>(null);
   const completion = useContext(PlanningBoardShelfCompletionContext);
@@ -420,7 +436,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
           searchValue ? 'border-emerald-400 ring-1 ring-emerald-400/20' : 'border-slate-700')}>
           {searchValue ? <span className="truncate">{searchValue}</span> : <span className="text-slate-500">—</span>}
         </div>
-        <KioskDigitTenkey value={searchValue} onChange={setSearchValue} digits={ASCENDING_DIGIT_KEYS} maxLength={100}
+        <KioskDigitTenkey value={searchValue} onChange={changeSearchValue} digits={ASCENDING_DIGIT_KEYS} maxLength={100}
           showBackspace showReset resetLabel="↺" className="flex shrink-0 gap-1" keyClassName={SEARCH_KEY_CLASS} resetClassName={SEARCH_KEY_CLASS} />
         <div className="ml-4 flex shrink-0 items-center gap-2.5 empty:hidden">
           {seibanDrawer && <PlanningBoardSeibanDrawerButton count={seibanDrawer.registeredCount} onClick={seibanDrawer.onOpenDrawer} disabled={seibanDrawer.disabled} className="h-[30px] pr-1" badgeClassName="leading-4" />}
