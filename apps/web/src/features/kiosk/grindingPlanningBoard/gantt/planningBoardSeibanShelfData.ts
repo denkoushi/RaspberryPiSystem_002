@@ -65,8 +65,14 @@ export function buildPlanningBoardSeibanShelf(
   resources: readonly string[], colors: ReadonlyMap<string, string>,
   category?: 'grinding' | 'cutting' | 'all', enteredOnly = false,
   completedItems: readonly GrindingPlanningBoardItem[] = [],
-  blinkingIds?: ReadonlySet<string>
+  blinkingIds?: ReadonlySet<string>, promotedIds: readonly string[] = []
 ): SeibanShelfColumn[] {
+  // A part or column that once blinked stays forward after the blink is dismissed; the newest blink leads.
+  const promotedRank = new Map(promotedIds.map((id, index) => [id, index]));
+  const rankOf = (tiles: readonly SeibanShelfTile[]) => Math.min(Infinity,
+    ...tiles.map(tile => promotedRank.get(tile.item.itemId) ?? (tile.blinking ? -1 : Infinity)));
+  const partRank = (part: SeibanShelfPart) => rankOf(part.units.flat());
+  const byRank = (a: readonly [unknown, number], b: readonly [unknown, number]) => a[1] === b[1] ? 0 : a[1] < b[1] ? -1 : 1;
   const pendingIds = new Set(bars.filter(bar => bar.arrivalPending).map(bar => bar.item.itemId));
   const lateIds = new Set(bars.filter(bar => bar.tone === 'late').map(bar => bar.item.itemId));
   const bySeiban = new Map<string, Map<string, GrindingPlanningBoardItem[]>>();
@@ -88,7 +94,7 @@ export function buildPlanningBoardSeibanShelf(
     const part = parts.get(key) ?? [];
     part.push(item); parts.set(key, part);
   }
-  return [...colors].flatMap(([seiban, color]): SeibanShelfColumn[] => {
+  return [...colors].flatMap(([seiban, color]): [SeibanShelfColumn, number][] => {
     const parts = bySeiban.get(seiban);
     if (!parts) return [];
     let due: string | null = null;
@@ -125,9 +131,9 @@ export function buildPlanningBoardSeibanShelf(
       return { key, name: members[0]!.fhinmei ?? '', code: members[0]!.fhincd,
         quantity: quantities.length ? Math.max(...quantities) : null, units: [...units.values()] };
     });
-    const blinkingParts = shelfParts.filter(part => part.units.some(unit => unit.some(tile => tile.blinking)));
-    const blinking = blinkingParts.length > 0;
-    return [{ seiban, color, model, modelDigits, due, placed, total, late, blinking,
-      parts: blinking ? [...blinkingParts, ...shelfParts.filter(part => !blinkingParts.includes(part))] : shelfParts }];
-  }).sort((a, b) => Number(b.blinking) - Number(a.blinking));
+    const blinking = shelfParts.some(part => part.units.some(unit => unit.some(tile => tile.blinking)));
+    const ranked = shelfParts.map(part => [part, partRank(part)] as const).sort(byRank);
+    return [[{ seiban, color, model, modelDigits, due, placed, total, late, blinking, parts: ranked.map(([part]) => part) },
+      Math.min(Infinity, ...ranked.map(([, rank]) => rank))]];
+  }).sort(byRank).map(([column]) => column);
 }
