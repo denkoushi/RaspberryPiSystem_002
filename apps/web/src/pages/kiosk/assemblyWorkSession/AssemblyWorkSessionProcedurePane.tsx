@@ -1,5 +1,8 @@
 import { Button } from '../../../components/ui/Button';
-import { AssemblyProcedureSequenceViewer } from '../../../features/assembly';
+import {
+  ASSEMBLY_PROCEDURE_SEQUENCE_LOAD_ERROR,
+  AssemblyProcedureSequenceViewer
+} from '../../../features/assembly';
 
 import type {
   AssemblyCanvasBolt,
@@ -68,9 +71,9 @@ export function AssemblyWorkSessionProcedurePane({
           >
             <div className="grid gap-1">
               <p className="text-sm font-semibold text-rose-200">
-                要領書の取得に失敗しました。
+                {ASSEMBLY_PROCEDURE_SEQUENCE_LOAD_ERROR}
               </p>
-              {procedureSequenceState.error !== '要領書の取得に失敗しました。' ? (
+              {procedureSequenceState.error !== ASSEMBLY_PROCEDURE_SEQUENCE_LOAD_ERROR ? (
                 <p className="text-xs text-white/65">{procedureSequenceState.error}</p>
               ) : null}
             </div>
