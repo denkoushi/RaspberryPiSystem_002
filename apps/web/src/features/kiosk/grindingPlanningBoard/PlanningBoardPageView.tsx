@@ -152,7 +152,8 @@ export function PlanningBoardPageView({
           onToggleItem={(item, selected) => { gantt.testBarControls?.select(item, selected); if (item.kind !== 'test') toggleItem(item, selected); }}
           onCompleteToggle={(item, intent) => { if (item.kind === 'test') gantt.testBarControls?.complete(item, intent); else void toggleCompletion(item, intent); }} completionPendingItemIds={completionPendingItemIds} onDueDrop={moveDueByDrag}
           mount={mountActions && { ...mountActions, shiftHead,
-            disabled: !bulkReady || writeBlocked || writeQueue.pending || piecesWriting || Boolean(orderPreview) }}
+            disabled: !bulkReady || writeBlocked || writeQueue.pending || piecesWriting || Boolean(orderPreview),
+            shiftDisabled: !bulkReady || writeBlocked || piecesWriting || Boolean(orderPreview) }}
           resourceMove={{ onResourceReorder: (item, target, placement) => { if (item.kind === 'test' || target.kind === 'test' || gantt.testBarControls?.bars.some((bar) => !bar.isCompleted && bar.resourceCd === planningBoardItemResource(item))) gantt.testBarControls?.reorder?.(item, target, placement); else reorderResourceByDrag(item, target, placement); },
             onResourceMove: moveResourceInGantt, canMoveResource: (item, resource) => (item as GrindingPlanningBoardBar).kind !== 'test' && data.resources.includes(resource) && canMoveResource(item, resource) }}
           resourceOrderPending={writeQueue.pending}

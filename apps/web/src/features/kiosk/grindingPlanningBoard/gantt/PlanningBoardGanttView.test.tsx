@@ -1029,6 +1029,54 @@ describe('forward PlanningBoardGanttView', () => {
     expect(shiftHead).toHaveBeenCalledExactlyOnceWith(head, '2026-10-13T23:50:00.000Z');
   });
 
+  it('keeps the browser menu off a mounted head while grabbing is briefly unavailable, and only there', () => {
+    const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+    const next = item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2 });
+    const shiftHead = vi.fn();
+    render(<PlanningBoardGanttView {...forwardProps([head, next])} category="cutting" mount={{ disabled: true, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    const before = bar.style.left;
+    fireEvent.pointerDown(bar, { clientX: 100, button: 2, buttons: 2 });
+    expect(fireEvent.contextMenu(bar)).toBe(false);
+    fireEvent.pointerMove(bar, { clientX: 140, buttons: 2 });
+    fireEvent.pointerUp(bar, { clientX: 140, button: 2 });
+    expect(bar.style.left).toBe(before);
+    expect(shiftHead).not.toHaveBeenCalled();
+    expect(fireEvent.contextMenu(screen.getByTestId('planning-gantt-bar-b'))).toBe(true);
+  });
+
+  it('keeps the browser menu on every bar of the grinding board', () => {
+    const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+    render(<PlanningBoardGanttView {...forwardProps([head])} category="grinding" mount={{ disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead: vi.fn() }} />);
+    expect(fireEvent.contextMenu(screen.getByTestId('planning-gantt-bar-a'))).toBe(true);
+  });
+
+  it('lets the next move start while the previous one is still saving', () => {
+    const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+    const shiftHead = vi.fn();
+    render(<PlanningBoardGanttView {...forwardProps([head])} category="cutting" mount={{ disabled: true, shiftDisabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    fireEvent.pointerDown(bar, { clientX: 100, button: 2, buttons: 2 });
+    fireEvent.pointerUp(bar, { clientX: 103, button: 2 });
+    expect(shiftHead).toHaveBeenCalledExactlyOnceWith(head, '2026-10-13T23:55:00.000Z');
+  });
+
+  it('treats control+click as a right press on macOS', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+    const next = item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2 });
+    const values = forwardProps([head, next]);
+    const shiftHead = vi.fn();
+    render(<PlanningBoardGanttView {...values} category="cutting" mount={{ disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    fireEvent.pointerDown(bar, { clientX: 100, button: 0, buttons: 1, ctrlKey: true });
+    expect(fireEvent.contextMenu(bar, { ctrlKey: true })).toBe(false);
+    fireEvent.pointerUp(bar, { clientX: 103, button: 0 });
+    expect(shiftHead).toHaveBeenCalledExactlyOnceWith(head, '2026-10-13T23:55:00.000Z');
+    expect(values.resourceMove.onResourceReorder).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
   it('cancels a right drag and keeps the same mounted bar reorderable with the left button', () => {
     const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
     const next = item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2 });
