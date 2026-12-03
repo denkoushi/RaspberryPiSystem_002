@@ -143,7 +143,7 @@ def _start(
     *,
     merged_cleanup: bool = True,
 ) -> tuple[dict[str, Any], int]:
-    path = worktree_path_for_branch(git.repo_root, branch)
+    path = worktree_path_for_branch(git.repo_root, branch, git.task_roots()[0])
     payload = _base_payload("start", branch=branch, worktree=str(path))
     warnings: list[str] = []
     payload["target_cleanup"] = "not_applicable"
@@ -367,7 +367,7 @@ def _finish_merged(
     if audit_code != EXIT_OK:
         payload["failed"].append({"reasons": ["audit_failed"]})
     else:
-        task_root = worktree_path_for_branch(git.repo_root, "task").parent.resolve()
+        task_roots = {root.resolve() for root in git.task_roots()}
         cwd = Path.cwd().resolve()
         candidates: list[dict[str, Any]] = []
         for record in audit["records"]:
@@ -382,7 +382,10 @@ def _finish_merged(
                 reason = "main_worktree_protected"
             elif path is None:
                 group, reason = "skipped", "missing_worktree"
-            elif path.parent != task_root or Path(item["worktree"]).parent.resolve() != task_root:
+            elif (
+                path.parent not in task_roots
+                or Path(item["worktree"]).parent.resolve() != path.parent
+            ):
                 group, reason = "skipped", "outside_task_root"
             elif cwd == path or path in cwd.parents:
                 reason = "current_cwd"
