@@ -13,6 +13,7 @@ import { canReorderForwardBars } from './planningBoardForwardQueue';
 import { PlanningBoardSeibanDrawerButton, PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
 import { PlanningBoardSeibanShelfColumn } from './PlanningBoardSeibanShelfColumn';
+import { GANTT_FONT_STEPS, usePersistedPlanningBoardGanttFontStep } from './usePersistedPlanningBoardGanttFontStep';
 import { usePersistedPlanningBoardShelf } from './usePersistedPlanningBoardShelf';
 import { SHELF_COLUMN_STRIDE, usePlanningBoardShelfWindow } from './usePlanningBoardShelfWindow';
 
@@ -95,6 +96,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const locked = writePending && !enteredOnly;
   const entryMode = entered && (enteredOnly ? 'only' : 'all');
   const { open, changeOpen } = usePersistedPlanningBoardShelf();
+  const [fontStep, changeFontStep] = usePersistedPlanningBoardGanttFontStep();
+  const fontIndex = GANTT_FONT_STEPS.indexOf(fontStep as typeof GANTT_FONT_STEPS[number]);
   const [remaining, setRemaining] = useState(false);
   const [searchMode, setSearchMode] = useState<(typeof SEARCH_MODES)[number]>('製番');
   const [searchValue, setSearchValue] = useState('');
@@ -429,6 +432,13 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
             className="h-[30px] shrink-0 whitespace-nowrap rounded-md border border-emerald-400 px-3 text-sm font-bold text-emerald-300 disabled:opacity-40">
             点滅 {completion.beacons.ids.size} ✕
           </button>}
+        </div>
+        <div className="flex h-[30px] shrink-0 items-center overflow-hidden rounded-md border border-slate-500">
+          <span className="pl-[10px] text-sm font-bold text-slate-200">文字</span>
+          <button type="button" aria-label="ガントの文字を小さく" disabled={fontIndex <= 0} onClick={() => changeFontStep(GANTT_FONT_STEPS[fontIndex - 1])}
+            className="h-full w-[30px] text-[20px] font-extrabold text-slate-200 disabled:opacity-40">−</button>
+          <button type="button" aria-label="ガントの文字を大きく" disabled={fontIndex >= GANTT_FONT_STEPS.length - 1} onClick={() => changeFontStep(GANTT_FONT_STEPS[fontIndex + 1])}
+            className="h-full w-[30px] text-[20px] font-extrabold text-slate-200 disabled:opacity-40">＋</button>
         </div>
         <div className="ml-auto flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">
           {[false, true].map(rest => <button key={String(rest)} type="button" aria-pressed={remaining === rest} onClick={() => setRemaining(rest)}

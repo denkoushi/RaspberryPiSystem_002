@@ -59,22 +59,24 @@ describe('planning board required minutes display', () => {
     expect(value.requiredMinutes).toBe(100 / 3);
   });
   it.each([
-    ['row', '333.3333333333333分'],
-    ['piece', '333.3分']
-  ] as const)('uses the same %s label in the forward bar and queue', (kind, label) => {
+    // A label wider than the bar is left to the queue rather than broken mid-word.
+    ['row', '333.3333333333333分', false],
+    ['piece', '333.3分', true]
+  ] as const)('uses the same %s label in the forward bar and queue', (kind, label, fitsBar) => {
     vi.useFakeTimers();
     class MousePointerEvent extends MouseEvent { readonly pointerType = 'mouse'; }
     vi.stubGlobal('PointerEvent', MousePointerEvent);
     const value = item(kind, 333.3333333333333);
     const layout = buildPlanningBoardGanttLayout({ items: [value], mode: 'forward', allocation: 'alternate', view: 'resource',
       seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, runsThroughBreaks: new Set(['305']), today: '2026-10-14',
-      now: new Date('2026-10-14T08:00:00+09:00'), scale: 4 });
+      now: new Date('2026-10-14T08:00:00+09:00'), scale: 3 });
     const capacity = { dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn(), onBreaksChange: vi.fn() };
-    render(<PlanningBoardGanttView layout={layout} scale={4} capacity={capacity} resourceNameMap={{}}
+    render(<PlanningBoardGanttView layout={layout} scale={3} capacity={capacity} resourceNameMap={{}}
       onToggleItem={vi.fn()} onDueDrop={vi.fn()} disabled={false} dragDisabled={false}
       selectedItemIds={new Set()} resourceView focusedSeiban={null} onFocusedSeibanChange={vi.fn()} />);
     const bar = screen.getByTestId('planning-gantt-bar-a');
-    expect(bar).toHaveTextContent(label);
+    if (fitsBar) expect(bar).toHaveTextContent(label);
+    else expect(bar).not.toHaveTextContent('333.3');
     fireEvent.pointerEnter(bar);
     act(() => vi.advanceTimersByTime(2000));
     expect(screen.getByTestId('planning-forward-queue-card-a')).toHaveTextContent(label);

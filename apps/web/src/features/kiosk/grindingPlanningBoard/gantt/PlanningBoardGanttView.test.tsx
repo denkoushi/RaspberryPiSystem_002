@@ -2624,7 +2624,7 @@ describe('forward PlanningBoardGanttView', () => {
     expect(screen.getByTestId('planning-forward-lane-305')).toHaveClass('border-slate-600');
     expect(screen.getByTestId('planning-board-gantt').querySelector('.top-9.border-l')).toBeNull();
     expect(bar.querySelector('b')).toHaveClass('line-clamp-2');
-    expect(bar.querySelector('small')).toHaveClass('line-clamp-3');
+    expect(bar.querySelector('span.whitespace-nowrap')).toHaveClass('font-normal');
   });
   it('uses two lines at scale 1 and 2 and minutes at other scales, keeping process order only in the accessible label', () => {
     const values = forwardProps([item({ requiredMinutes: 480, processOrder: '987' })]);
@@ -2633,7 +2633,7 @@ describe('forward PlanningBoardGanttView', () => {
       today: '2026-10-14', now: new Date('2026-10-14T09:00:00+09:00'), scale: 2 });
     const { rerender } = render(<PlanningBoardGanttView {...values} />);
     const bar = screen.getByTestId('planning-gantt-bar-a');
-    expect(bar).toHaveTextContent('部品26-1001 · P1 · 1個 · 機種');
+    expect(bar).toHaveTextContent('部品26-1001 · P1 · 1個機種');
     expect(bar).not.toHaveTextContent('987');
     expect(bar).toHaveAccessibleName(/工順987/);
     rerender(<PlanningBoardGanttView {...values} scale={1} />);
@@ -3397,7 +3397,7 @@ describe('forward fill height', () => {
     expect(parseFloat(bar.style.top)).toBeCloseTo(11 * height / 84);
     expect(height / 84).toBeGreaterThan(GANTT_FILL_MAX_TEXT_SCALE);
     expect(parseFloat(bar.style.fontSize)).toBeCloseTo(11 * GANTT_FILL_MAX_TEXT_SCALE);
-    expect(parseFloat(bar.style.lineHeight)).toBeCloseTo(14 * GANTT_FILL_MAX_TEXT_SCALE);
+    expect(parseFloat(bar.style.lineHeight)).toBe(Math.round(11 * GANTT_FILL_MAX_TEXT_SCALE * 1.27));
     expect(parseFloat(lane.querySelector<HTMLElement>('[data-gantt-lane-label]')!.style.fontSize)).toBeCloseTo(12 * GANTT_FILL_MAX_TEXT_SCALE);
     expect(chart.container.querySelectorAll('*')).toHaveLength(count);
     act(() => { vi.stubGlobal('innerHeight', 1800); window.dispatchEvent(new Event('resize')); });
