@@ -213,22 +213,22 @@ export function PlanningBoardSeibanDrawer({
               <div className="grid grid-cols-2 gap-1 border-t border-slate-800 p-1.5">
                 {group.map((candidate) => {
                   const registered = registeredFseibans.includes(candidate.fseiban);
-                  const selected = selectedCandidates.has(candidate.fseiban);
+                  const selected = registered ? selectedFseibans.has(candidate.fseiban) : selectedCandidates.has(candidate.fseiban);
                   const overdue = candidatesToday ? isCandidateOverdue(candidate, candidatesToday) : false;
                   return (
                     <label
                       key={candidate.fseiban}
                       className={`grid min-h-11 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 rounded border px-2 ${
-                        registered ? 'border-slate-800 bg-slate-900/50 opacity-70' : selected ? 'border-emerald-400/60 bg-emerald-950/40' : 'border-slate-800 bg-slate-900'
+                        registered ? 'border-slate-800 bg-slate-900/50' : selected ? 'border-emerald-400/60 bg-emerald-950/40' : 'border-slate-800 bg-slate-900'
                       }`}
                     >
                       <input
                         type="checkbox"
                         className="h-4 w-4 shrink-0 accent-emerald-400"
-                        checked={registered || selected}
-                        disabled={registered || orderDisabled}
-                        onChange={(event) => toggleCandidate(candidate.fseiban, event.target.checked)}
-                        aria-label={`${candidate.fseiban}を登録候補に選択`}
+                        checked={selected}
+                        disabled={orderDisabled}
+                        onChange={(event) => registered ? toggleRegisteredSeiban(candidate.fseiban) : toggleCandidate(candidate.fseiban, event.target.checked)}
+                        aria-label={registered ? `${candidate.fseiban}をボードに表示` : `${candidate.fseiban}を登録候補に選択`}
                       />
                       <span className="min-w-0">
                         <span className="block truncate font-mono text-xs font-bold text-white">{candidate.fseiban}</span>
@@ -248,7 +248,7 @@ export function PlanningBoardSeibanDrawer({
         );
       })}
     </div>
-  ), [candidateGroups, candidatesToday, collapsedMachineNames, orderDisabled, registeredFseibans, selectedCandidates, toggleCandidate]);
+  ), [candidateGroups, candidatesToday, collapsedMachineNames, orderDisabled, registeredFseibans, selectedCandidates, selectedFseibans, toggleCandidate, toggleRegisteredSeiban]);
 
   const registeredSeibanList = useMemo(() => registeredFseibans.length > 0 ? (
     <ol className="mt-2 overflow-hidden rounded-md border border-slate-800" aria-label="登録製番">

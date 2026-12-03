@@ -37,6 +37,7 @@ export type ReusablePlanningPayload = {
 };
 
 export type DbClient = Prisma.TransactionClient | typeof prisma;
+export type MountCompletionGuard = (tx: Prisma.TransactionClient, sourceRowId: string) => Promise<void>;
 type RowData = Record<string, unknown>;
 export type WinnerRow = GrindingPlanningBoardProjectionRow;
 export type RowDetail = GrindingPlanningBoardProjectionRowDetail;

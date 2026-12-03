@@ -26,6 +26,7 @@ import { getWorkInstructionGmailScheduler } from '../services/work-instructions/
 import { getGmailTrashCleanupScheduler } from '../services/gmail/gmail-trash-cleanup.scheduler.js';
 import { getDueManagementTuningOrchestrator } from '../services/production-schedule/auto-tuning/tuning-orchestrator.service.js';
 import { getFkojunstMailSupersededPruneScheduler } from '../services/production-schedule/fkojunst-status-mail-superseded-prune.scheduler.js';
+import { planningBoardMountAutoCompletionScheduler } from '../services/production-schedule/grinding-planning-board-mount-auto-completion.scheduler.js';
 import { getAlertsDispatcher } from '../services/alerts/alerts-dispatcher.js';
 import { getAlertsDbDispatcher } from '../services/alerts/alerts-db-dispatcher.js';
 import { getAlertsIngestor } from '../services/alerts/alerts-ingestor.js';
@@ -190,6 +191,7 @@ export function buildPostListenSchedulerDefinitions(app: FastifyInstance): Sched
     ...definitions,
     { name: 'grinding-planning-board-startup-warmup', start: () => grindingPlanningBoardWarmup.start(),
       stop: () => grindingPlanningBoardWarmup.stop() },
+    { name: 'grinding-planning-board-mount-auto-completion', ...planningBoardMountAutoCompletionScheduler },
     { name: 'sessaku-auto-unit-split', start: () => sessakuAutoUnitSplit.start(), stop: () => sessakuAutoUnitSplit.stop() },
     { name: 'procedure-term-learning', start: () => getProcedureTermLearningScheduler().start(),
       stop: () => getProcedureTermLearningScheduler().stop() },

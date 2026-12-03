@@ -2,10 +2,10 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
 
-// w-56, gap-2 and p-2 in the shelf's horizontal flex strip.
+// w-[228px], gap-1 and p-1 in the shelf's horizontal flex strip.
 export const SHELF_COLUMN_STRIDE = 232;
-const COLUMN_WIDTH = 224;
-const PADDING = 8;
+const COLUMN_WIDTH = 228;
+const PADDING = 4;
 const OVERSCAN = 2;
 
 export function usePlanningBoardShelfWindow(columns: readonly SeibanShelfColumn[], open: boolean,
