@@ -82,7 +82,7 @@ describe('resource chip preference', () => {
       </PlanningBoardPlacementContext.Provider>
     </PlanningBoardProcessChipsContext.Provider>);
     const view = draw();
-    const toggle = screen.getByRole('button', { name: '資源CD', exact: true });
+    const toggle = screen.getByRole('button', { name: '資源CDチップ', exact: true });
     const shelf = screen.getByRole('group', { name: '製番の棚', exact: true });
     const row = screen.getByTestId('planning-gantt-bar-item-0000').closest<HTMLElement>('[data-planning-day-goal-row]')!;
     const baseHeight = singleResourceCd ? FOLDED_ROW_BASE_HEIGHT : NORMAL_ROW_BASE_HEIGHT;
@@ -102,7 +102,7 @@ describe('resource chip preference', () => {
 
     view.unmount();
     draw();
-    const restored = screen.getByRole('button', { name: '資源CD', exact: true });
+    const restored = screen.getByRole('button', { name: '資源CDチップ', exact: true });
     expect(restored).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('planning-gantt-chips-item-0000')).toBeInTheDocument();
     fireEvent.click(restored);
@@ -137,7 +137,7 @@ describe('resource chip preference', () => {
     const lane = screen.getByTestId('planning-gantt-chips-' + bar.item.itemId).closest<HTMLElement>('[data-planning-day-goal-row]')!;
     expect(Number(lane.dataset.ganttVerticalScale)).toBeGreaterThan(1);
 
-    fireEvent.click(screen.getByRole('button', { name: '資源CD', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: '資源CDチップ', exact: true }));
     // The fixture's part has one chip line on each of the two resource rows.
     const removedHeight = 2 * CHIP_LINE_HEIGHT;
     expect(shelfCards.style.getPropertyValue('--shelf-extra-chip-height')).toBe(`${removedHeight}px`);

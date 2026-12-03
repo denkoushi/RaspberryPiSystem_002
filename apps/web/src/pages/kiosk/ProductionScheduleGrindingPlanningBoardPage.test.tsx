@@ -1769,9 +1769,10 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   });
 
   it('skips layout and chip calculations for snapshot-only board/chips/minutes refetches and updates changed payloads', () => {
+    localStorage.setItem('kiosk-planning-board-resource-chips', JSON.stringify({ schemaVersion: 1, enabled: true }));
     const gantt = vi.spyOn(pageGanttHook, 'usePlanningBoardPageGantt');
     const queue = vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue');
-    const strips = vi.spyOn(chipStrips, 'layoutChipStrips');
+    const strips = vi.spyOn(chipStrips, 'layoutForwardRowChips');
     const layouts = vi.spyOn(ganttLayout, 'buildPlanningBoardGanttLayout');
     const chips = vi.spyOn(chipData, 'buildPlanningBoardProcessChipsByPart');
     let board = fixture();
