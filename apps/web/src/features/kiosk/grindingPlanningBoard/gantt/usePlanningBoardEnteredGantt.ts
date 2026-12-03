@@ -13,9 +13,11 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarContro
   const only = Boolean(mode?.only);
   const lanes = useMemo(() => available ? panes.map(bars => bars.filter(bar => bar.start != null && !bar.item.isCompleted)
     .sort((a, b) => a.start! - b.start!)) : [], [available, panes]);
-  const selectedIds = useMemo(() => new Set(lanes.flatMap(bars => bars.flatMap(bar =>
-    selected.has(bar.item.itemId) ? [bar.item.itemId] : []))), [lanes, selected]);
-  const dragIds = useMemo(() => new Set([...selectedIds].filter(id => !id.startsWith('test:'))), [selectedIds]);
+  const { selectedIds, dragIds } = useMemo(() => {
+    const bars = lanes.flat().filter(bar => selected.has(bar.item.itemId));
+    return { selectedIds: new Set(bars.map(bar => bar.item.itemId)),
+      dragIds: new Set(bars.filter(bar => bar.item.kind !== 'test').map(bar => bar.item.itemId)) };
+  }, [lanes, selected]);
   const testSelectedId = testBarControls?.selectedId;
   const highlightedIds = useMemo(() => testSelectedId ? new Set([...selectedIds, testSelectedId]) : selectedIds, [selectedIds, testSelectedId]);
   const clear = useCallback(() => {
