@@ -57,9 +57,11 @@ export function autoUnitSplitCandidates(items: readonly GrindingPlanningBoardIte
     && isFirstAutoUnitSplitProcess(item, items));
 }
 
-export async function autoSplitSessakuUnits(params: { siteKey: string; audit?: PieceAuditContext; onYield?: (reason: string) => void },
+type AutoUnitSplitParams = { siteKey: string; fseibans?: readonly string[]; audit?: PieceAuditContext; onYield?: (reason: string) => void };
+
+export async function autoSplitSessakuUnits(params: AutoUnitSplitParams,
   // Server-side overrides let the opt-in DB benchmark exercise every N through the same complete call.
-  limits = { maxLots: AUTO_UNIT_SPLIT_MAX_LOTS, budgetMs: AUTO_UNIT_SPLIT_BUDGET_MS }): Promise<SessakuPiecesAutoUnitSplitResponse> {
+  limits: { maxLots: number; budgetMs: number; totalBudgetMs?: number } = { maxLots: AUTO_UNIT_SPLIT_MAX_LOTS, budgetMs: AUTO_UNIT_SPLIT_BUDGET_MS }): Promise<SessakuPiecesAutoUnitSplitResponse> {
   const started = performance.now();
   const metrics: AutoUnitSplitMetrics = { writtenRowCount: 0, lockHeldMs: 0, yieldReason: null, completedParentItemIds: [] };
   let committed = false;
@@ -67,7 +69,10 @@ export async function autoSplitSessakuUnits(params: { siteKey: string; audit?: P
   let previousStale: typeof staleInputs | undefined;
   let previousRejected: typeof rejectedInputs | undefined;
   const deadline = performance.now() + limits.budgetMs;
-  const runnerTimeoutMs = limits.budgetMs + AUTO_UNIT_SPLIT_FIRST_LOT_GRACE_MS + 6000;
+  const maxWait = limits.totalBudgetMs === undefined ? 1000 : Math.min(1000, Math.ceil(limits.totalBudgetMs / 10));
+  const runnerTimeoutMs = limits.totalBudgetMs === undefined
+    ? limits.budgetMs + AUTO_UNIT_SPLIT_FIRST_LOT_GRACE_MS + 6000
+    : limits.totalBudgetMs - maxWait;
   // The runner owns both the exclusion lock and all successful lot writes.
   let result: SessakuPiecesAutoUnitSplitResponse = { splitCount: 0, skippedCount: 0, hasMore: true };
   try {
@@ -86,13 +91,13 @@ export async function autoSplitSessakuUnits(params: { siteKey: string; audit?: P
       // KB-452: JIT compilation ignores statement_timeout. Production row counts can push plan costs
       // past jit_above_cost, so keep this transaction (and only this one) out of JIT.
       await raw.$executeRaw`SET LOCAL jit = off`;
-      previousCursor = { value: candidateCursors.get(params.siteKey) };
+      if (params.fseibans === undefined) previousCursor = { value: candidateCursors.get(params.siteKey) };
       previousStale = new Map(staleInputs);
       previousRejected = new Map(rejectedInputs);
       result = await autoSplitLocked(runner, params, Math.min(deadline, runnerDeadline), runnerDeadline, result, limits, started, raw);
       await check(true);
       return result;
-    }, { timeout: runnerTimeoutMs, maxWait: 1000 }));
+    }, { timeout: runnerTimeoutMs, maxWait }));
     committed = true;
     for (const parentId of metrics.completedParentItemIds ?? []) deferredLots.delete(JSON.stringify([params.siteKey, parentId]));
     return saved;
@@ -160,11 +165,13 @@ async function readBoardOrder(runner: Prisma.TransactionClient, siteKey: string,
   return stateOrder(state);
 }
 
-async function autoSplitLocked(runner: Prisma.TransactionClient, params: { siteKey: string; audit?: PieceAuditContext }, deadline: number, runnerDeadline: number,
+async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUnitSplitParams, deadline: number, runnerDeadline: number,
   result: SessakuPiecesAutoUnitSplitResponse, limits: { maxLots: number; budgetMs: number }, started: number, raw: Prisma.TransactionClient): Promise<SessakuPiecesAutoUnitSplitResponse> {
   assertRunnerDeadline(runnerDeadline);
   await ensurePlanningBoardState(params.siteKey);
-  const order = await readBoardOrder(runner, params.siteKey, runnerDeadline);
+  const targets = params.fseibans === undefined ? undefined : new Set(params.fseibans);
+  const candidateOrder = (order: string[]) => targets ? order.filter((fseiban) => targets.has(fseiban)) : order;
+  const order = candidateOrder(await readBoardOrder(runner, params.siteKey, runnerDeadline));
   if (!order.length) return { splitCount: 0, skippedCount: 0, hasMore: false };
   const policy = await getResourceCategoryPolicy(params);
   assertRunnerDeadline(runnerDeadline);
@@ -186,18 +193,20 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: { siteK
   let attempted = 0;
   let retryNeeded = false;
   let hasUnlockedCandidates = false;
-  const cursor = candidateCursors.get(params.siteKey);
+  const cursor = targets ? undefined : candidateCursors.get(params.siteKey);
   const after = cursor && order.includes(cursor.fseiban) ? cursor : undefined;
   let lockedCandidates: AutoUnitSplitCursor[] = [];
   let firstRetryIndex: number | undefined;
   let lastLockedCandidate: AutoUnitSplitCursor | undefined;
   const finishWindow = () => {
-    if (firstRetryIndex !== undefined) {
-      const preceding = firstRetryIndex === 0 ? after : lockedCandidates[firstRetryIndex - 1];
-      if (preceding) candidateCursors.set(params.siteKey, preceding);
+    if (!targets) {
+      if (firstRetryIndex !== undefined) {
+        const preceding = firstRetryIndex === 0 ? after : lockedCandidates[firstRetryIndex - 1];
+        if (preceding) candidateCursors.set(params.siteKey, preceding);
+        else candidateCursors.delete(params.siteKey);
+      } else if (hasUnlockedCandidates && lastLockedCandidate) candidateCursors.set(params.siteKey, lastLockedCandidate);
       else candidateCursors.delete(params.siteKey);
-    } else if (hasUnlockedCandidates && lastLockedCandidate) candidateCursors.set(params.siteKey, lastLockedCandidate);
-    else candidateCursors.delete(params.siteKey);
+    }
     return { ...result, hasMore: retryNeeded || hasUnlockedCandidates || after !== undefined };
   };
   return runSessakuPieceOperation({ ...params.audit, action: 'auto_unit_split', siteKey: params.siteKey }, (batchAudit) =>
@@ -212,7 +221,8 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: { siteK
     }, async (parentIds) => {
       // Orders may be unregistered before the board lock; they must not be split or cached as rejected.
       const lockedOrder = await readBoardOrder(runner, params.siteKey, runnerDeadline);
-      if (!lockedOrder.length) return finishWindow();
+      const lockedCandidateOrder = candidateOrder(lockedOrder);
+      if (!lockedCandidateOrder.length) return finishWindow();
       while (true) {
         const pageDeadline = excludedParentIds.size ? Math.min(deadline, runnerDeadline) : runnerDeadline;
         if (result.splitCount > 0 && performance.now() >= deadline) return { ...result, hasMore: true };
@@ -222,7 +232,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: { siteK
         let page;
         try {
           page = await (async () => {
-            const candidateSql = autoUnitSplitCandidateSql(params.siteKey, lockedOrder, policy, [...excludedParentIds], cachedRejections, { parentIds });
+            const candidateSql = autoUnitSplitCandidateSql(params.siteKey, lockedCandidateOrder, policy, [...excludedParentIds], cachedRejections, { parentIds });
             if (!await setPreprocessingStatementTimeout(runner, pageDeadline, preserveCompletedLots)) return;
             let candidateRows: Array<{ id: string; fseiban: string; parentId: string; inputVersion: string }>;
             const candidateStarted = performance.now();

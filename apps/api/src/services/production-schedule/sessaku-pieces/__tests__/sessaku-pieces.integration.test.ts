@@ -700,6 +700,36 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     }
     return rows;
   }
+  it('splits only selected seibans, leaves held and source-linked pieces intact, and is idempotent', async () => {
+    await productionLot('TARGET', 5);
+    const untargeted = `${seiban}-other`;
+    const createLot = async (fseiban: string, fhincd: string) => {
+      const data = { ...rowData, FSEIBAN: fseiban, FHINCD: fhincd };
+      const row = await prisma.csvDashboardRow.create({ data: { csvDashboardId: dashboardId, rowData: data,
+        occurredAt: new Date(), dataHash: `${site}-${fhincd}` } });
+      await prisma.productionScheduleOrderSupplement.create({ data: { csvDashboardId: dashboardId, csvDashboardRowId: row.id,
+        sourceCsvDashboardId: site, productNo: '123', resourceCd: '021', processOrder: '200', plannedQuantity: 5 } });
+      return sessakuPieceKeyFromRow(data);
+    };
+    const otherKey = await createLot(untargeted, 'UNTARGETED');
+    const heldKey = await createLot(seiban, 'HELD');
+    const linkedKey = await createLot(seiban, 'LINKED');
+    await prisma.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey: site }, data: { seibanOrder: [untargeted, seiban] } });
+    const held = await prisma.productionScheduleSessakuPieceSet.create({ data: { ...heldKey, csvDashboardId: dashboardId,
+      plannedQuantity: 5, autoUnitSplitHeldAt: new Date(), pieces: { create: { position: 1, quantity: 5 } } }, include: { pieces: true } });
+    await prisma.productionScheduleSessakuPieceSet.create({ data: { ...linkedKey, csvDashboardId: dashboardId,
+      plannedQuantity: 5, pieces: { create: { position: 1, quantity: 5, sourcePieceId: held.pieces[0].id } } } });
+
+    const runTargeted = () => autoSplitSessakuUnits({ siteKey: site, fseibans: [seiban] }, correctnessSplitLimits);
+    expect(await runTargeted()).toMatchObject({ splitCount: 1 });
+    const first = (await readSessakuPieceSet(prisma, key()))!.pieces;
+    expect(first.map((piece) => piece.quantity)).toEqual([1, 1, 1, 1, 1]);
+    expect(await runTargeted()).toMatchObject({ splitCount: 0, hasMore: false });
+    expect((await readSessakuPieceSet(prisma, key()))!.pieces.map((piece) => piece.id)).toEqual(first.map((piece) => piece.id));
+    expect(await readSessakuPieceSet(prisma, otherKey)).toBeNull();
+    expect((await readSessakuPieceSet(prisma, heldKey))!.pieces.map((piece) => piece.quantity)).toEqual([5]);
+    expect((await readSessakuPieceSet(prisma, linkedKey))!.pieces[0]).toMatchObject({ quantity: 5, sourcePieceId: held.pieces[0].id });
+  });
   it.each([['MD004291472', 5, 'BA1S7309'], ['MD004845965', 6, 'BA1S7309'], ['MD005194700', 5, 'BA1S9306']] as const)(
     'ignores retained history and splits the first 021/200 process of %s into %i units and propagates only to later orders', async (part, total, productionSeiban) => {
       const rows = await productionLot(part, total, productionSeiban);

@@ -4,7 +4,8 @@ vi.mock('../../../../lib/prisma.js', () => ({ prisma: { $queryRaw: mocks.query }
 vi.mock('../../../../lib/logger.js', () => ({ logger: { info: mocks.info, warn: mocks.warn } }));
 vi.mock('../auto-unit-split.service.js', () => ({ AUTO_UNIT_SPLIT_BUDGET_MS: 20000, autoSplitSessakuUnits: mocks.split }));
 vi.mock('../piece-grinding-restore.js', () => ({ restoreGrindingLaterPieceSets: mocks.restore }));
-import { createSessakuAutoUnitSplitScheduler, wakeSessakuAutoUnitSplit } from '../auto-unit-split.scheduler.js';
+import { createSessakuAutoUnitSplitScheduler, prioritizeSessakuAutoUnitSplit, splitSessakuUnitsForSeibans,
+  wakeSessakuAutoUnitSplit } from '../auto-unit-split.scheduler.js';
 
 describe('sessaku background splitting', () => {
   let scheduler: ReturnType<typeof createSessakuAutoUnitSplitScheduler>;
@@ -100,6 +101,80 @@ describe('sessaku background splitting', () => {
     await vi.advanceTimersByTimeAsync(1); expect(mocks.split).toHaveBeenCalledTimes(4);
     expect(mocks.info).toHaveBeenCalledWith(expect.objectContaining({
       event: 'sessaku_piece.auto_unit_split_background_pacing', retryAfterMs: 300000 }), expect.any(String));
+  });
+  it('interrupts pacing for priority, skips pacing between priority rounds and resumes the normal sweep', async () => {
+    mocks.query.mockResolvedValue([{ siteKey: 'site-a' }]);
+    mocks.split.mockImplementationOnce(() => new Promise(resolve => {
+      setTimeout(() => resolve({ splitCount: 1, skippedCount: 0, hasMore: true }), 5000);
+    })).mockImplementationOnce(() => new Promise(resolve => {
+      setTimeout(() => resolve({ splitCount: 1, skippedCount: 0, hasMore: true }), 3000);
+    }));
+    scheduler.start();
+    await vi.advanceTimersByTimeAsync(35000);
+    prioritizeSessakuAutoUnitSplit('site-a', ['T', 'T']);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(mocks.split).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.split.mock.calls[1][0]).toMatchObject({ siteKey: 'site-a', fseibans: ['T'] });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(mocks.split).toHaveBeenCalledTimes(3);
+    expect(mocks.split.mock.calls[2][0]).toMatchObject({ siteKey: 'site-a', fseibans: ['T'] });
+    expect(mocks.query).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.split).toHaveBeenCalledTimes(4);
+    expect(mocks.split.mock.calls[3][0]).not.toHaveProperty('fseibans');
+    expect(mocks.query).toHaveBeenCalledTimes(2);
+  });
+  it('interrupts zero-progress backoff once and retains priority after human_write', async () => {
+    const more = { splitCount: 0, skippedCount: 0, hasMore: true };
+    mocks.query.mockResolvedValue([{ siteKey: 'site-a' }]);
+    mocks.split.mockResolvedValueOnce(more).mockImplementationOnce(async ({ onYield }) => {
+      onYield('human_write');
+      return more;
+    });
+    scheduler.start();
+    await vi.advanceTimersByTimeAsync(30000);
+    prioritizeSessakuAutoUnitSplit('site-a', ['T']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.split.mock.calls[1][0]).toMatchObject({ fseibans: ['T'] });
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(mocks.split).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.split.mock.calls[2][0]).toMatchObject({ fseibans: ['T'] });
+  });
+  it('retries a busy save runner after 200 ms and hands remaining work to priority', async () => {
+    mocks.split.mockImplementationOnce(async ({ onYield }) => {
+      onYield('runner_busy');
+      return { splitCount: 0, hasMore: true };
+    }).mockResolvedValueOnce({ splitCount: 2, hasMore: true });
+    scheduler.start();
+    const result = splitSessakuUnitsForSeibans({ siteKey: 'site-a', fseibans: ['T'] });
+    await vi.advanceTimersByTimeAsync(199);
+    expect(mocks.split).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toEqual({ splitCount: 2, hasMore: true });
+    expect(mocks.split.mock.calls[1][1]).toMatchObject({ maxLots: 20, totalBudgetMs: 7800 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.split.mock.calls[2][0]).toMatchObject({ fseibans: ['T'] });
+  });
+  it('stops retrying a busy save runner within the total budget', async () => {
+    mocks.split.mockImplementation(async ({ onYield }) => {
+      onYield('runner_busy');
+      return { splitCount: 0, hasMore: true };
+    });
+    const result = splitSessakuUnitsForSeibans({ siteKey: 'site-a', fseibans: ['T'] });
+    await vi.advanceTimersByTimeAsync(8000);
+    await expect(result).resolves.toEqual({ splitCount: 0, hasMore: true });
+    expect(mocks.split).toHaveBeenCalledTimes(39);
+  });
+  it('logs a save runner failure, queues the seiban and resolves successfully', async () => {
+    const error = new Error('unavailable');
+    mocks.split.mockRejectedValueOnce(error);
+    scheduler.start();
+    await expect(splitSessakuUnitsForSeibans({ siteKey: 'site-a', fseibans: ['T'] })).resolves.toEqual({ splitCount: 0, hasMore: true });
+    expect(mocks.warn).toHaveBeenCalledWith(expect.objectContaining({ err: error }), expect.any(String));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.split.mock.calls[1][0]).toMatchObject({ fseibans: ['T'] });
   });
   it('restores in paged rounds and logs the sweep when creation is disabled', async () => {
     wakeSessakuAutoUnitSplit(); await vi.advanceTimersByTimeAsync(60000);

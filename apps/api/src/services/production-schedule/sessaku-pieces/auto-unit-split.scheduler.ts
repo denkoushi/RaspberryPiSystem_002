@@ -18,11 +18,48 @@ const MAX_PACING_DELAY_MS = 300000;
 // One lot per transaction gives every lot the full budget, and a flush/commit failure or
 // yield can only be caused by that lot, so the per-lot deferral always blames the right lot.
 const BACKGROUND_LIMITS = { maxLots: 1, budgetMs: AUTO_UNIT_SPLIT_BUDGET_MS };
+const SAVE_SPLIT_BUDGET_MS = 8000;
+const SAVE_SPLIT_MAX_LOTS = 20;
+const RUNNER_RETRY_MS = 200;
 let activeWake: (() => void) | undefined;
+let activePrioritize: ((siteKey: string, fseibans: readonly string[]) => void) | undefined;
 
 /** Legacy pages can only bring forward a running leader's next round. */
 export function wakeSessakuAutoUnitSplit(): void {
   activeWake?.();
+}
+
+export function prioritizeSessakuAutoUnitSplit(siteKey: string, fseibans: readonly string[]): void {
+  if (fseibans.length) activePrioritize?.(siteKey, fseibans);
+}
+
+export async function splitSessakuUnitsForSeibans(
+  params: Pick<Parameters<typeof autoSplitSessakuUnits>[0], 'siteKey' | 'audit'> & { fseibans: readonly string[] }
+): Promise<{ splitCount: number; hasMore: boolean }> {
+  if (process.env.SESSAKU_PIECES_CREATE_ENABLED !== 'true' || !params.fseibans.length) {
+    return { splitCount: 0, hasMore: false };
+  }
+  const deadline = performance.now() + SAVE_SPLIT_BUDGET_MS;
+  let remainingMs = SAVE_SPLIT_BUDGET_MS;
+  try {
+    while (remainingMs > RUNNER_RETRY_MS) {
+      let yieldReason: string | undefined;
+      const result = await autoSplitSessakuUnits({ ...params, onYield: (reason) => { yieldReason = reason; } },
+        { maxLots: SAVE_SPLIT_MAX_LOTS, budgetMs: remainingMs, totalBudgetMs: remainingMs });
+      if (yieldReason !== 'runner_busy') {
+        const hasMore = result.hasMore || yieldReason !== undefined;
+        if (hasMore) prioritizeSessakuAutoUnitSplit(params.siteKey, params.fseibans);
+        return { splitCount: result.splitCount, hasMore };
+      }
+      if (deadline - performance.now() <= RUNNER_RETRY_MS) break;
+      await new Promise<void>((resolve) => setTimeout(resolve, RUNNER_RETRY_MS));
+      remainingMs = Math.floor(deadline - performance.now());
+    }
+  } catch (err) {
+    logger.warn({ event: 'sessaku_piece.auto_unit_split_save_error', siteKey: params.siteKey, err }, 'Automatic unit split after board save failed');
+  }
+  prioritizeSessakuAutoUnitSplit(params.siteKey, params.fseibans);
+  return { splitCount: 0, hasMore: true };
 }
 
 export function createSessakuAutoUnitSplitScheduler() {
@@ -32,6 +69,8 @@ export function createSessakuAutoUnitSplitScheduler() {
   let stopped = false;
   let started = false;
   let wakeRequested = false;
+  let priorityWakeRequested = false;
+  const priority = new Map<string, string[]>();
   let backoffMs = 0;
   let holding = false;
   let splitEnabled = false;
@@ -58,14 +97,22 @@ export function createSessakuAutoUnitSplitScheduler() {
     if (running) wakeRequested = true;
     else schedule(ACTIVE_INTERVAL_MS);
   };
+  const prioritize = (siteKey: string, fseibans: readonly string[]) => {
+    if (stopped) return;
+    // Replace the entry so a running round cannot clear a request received during its work.
+    priority.set(siteKey, [...new Set([...(priority.get(siteKey) ?? []), ...fseibans])]);
+    if (running) priorityWakeRequested = true;
+    else schedule(ACTIVE_INTERVAL_MS);
+  };
   const run = async () => {
     let hasMore = false;
     let delayed = false;
     let splitCount = 0;
     let restoreVisited = 0;
     const roundStarted = Date.now();
+    const priorityRound = priority.size > 0;
     try {
-      if (roundStarted >= restoreNextAt) {
+      if (!priorityRound && roundStarted >= restoreNextAt) {
         try {
           const result = await restoreGrindingLaterPieceSets(restoreAfter);
           restoreAfter = result.nextCursor;
@@ -87,9 +134,11 @@ export function createSessakuAutoUnitSplitScheduler() {
           logger.warn({ event: 'sessaku_piece.grinding_restore_error', err }, 'Grinding piece set discovery failed');
         }
       }
-      hasMore = restoreAfter !== undefined;
+      hasMore = !priorityRound && restoreAfter !== undefined;
       if (!splitEnabled || stopped) return;
-      const sites = await prisma.$queryRaw<Array<{ siteKey: string }>>(Prisma.sql`
+      const sites: Array<{ siteKey: string; fseibans?: string[] }> = priorityRound
+        ? [...priority].map(([siteKey, fseibans]) => ({ siteKey, fseibans }))
+        : await prisma.$queryRaw<Array<{ siteKey: string }>>(Prisma.sql`
         SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardState"
         WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
         UNION
@@ -97,12 +146,13 @@ export function createSessakuAutoUnitSplitScheduler() {
         WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
         ORDER BY "siteKey"
       `);
-      for (const { siteKey } of sites) {
+      for (const { siteKey, fseibans } of sites) {
         if (stopped) return;
         if (!siteKey.trim()) continue;
         let yieldReason: string | null = null;
         try {
-          const result = await autoSplitSessakuUnits({ siteKey, onYield: reason => { yieldReason = reason; } }, BACKGROUND_LIMITS);
+          const result = await autoSplitSessakuUnits({ siteKey, ...(fseibans && { fseibans }), onYield: reason => { yieldReason = reason; } }, BACKGROUND_LIMITS);
+          if (fseibans && !result.hasMore && !yieldReason && priority.get(siteKey) === fseibans) priority.delete(siteKey);
           hasMore ||= result.hasMore;
           splitCount += result.splitCount;
           const runnerBusy = yieldReason === 'runner_busy';
@@ -125,8 +175,12 @@ export function createSessakuAutoUnitSplitScheduler() {
       running = undefined;
       let delayMs: number;
       holding = false;
-      if (delayed) delayMs = IDLE_INTERVAL_MS;
-      else if (hasMore && splitCount + restoreVisited === 0) {
+      if (priorityRound) hasMore = priority.size > 0;
+      if (priorityWakeRequested) delayMs = ACTIVE_INTERVAL_MS;
+      else if (delayed) {
+        delayMs = IDLE_INTERVAL_MS;
+        holding = priorityRound;
+      } else if (hasMore && splitCount + restoreVisited === 0) {
         backoffMs = Math.min(backoffMs ? backoffMs * 2 : ZERO_PROGRESS_FIRST_DELAY_MS, IDLE_INTERVAL_MS);
         delayMs = backoffMs;
         holding = true;
@@ -134,8 +188,8 @@ export function createSessakuAutoUnitSplitScheduler() {
           'Automatic unit split made no progress; backing off');
       } else {
         backoffMs = 0;
-        delayMs = hasMore || wakeRequested ? ACTIVE_INTERVAL_MS : IDLE_INTERVAL_MS;
-        if (splitCount + restoreVisited > 0 && hasMore) {
+        delayMs = priorityRound || hasMore || wakeRequested ? ACTIVE_INTERVAL_MS : IDLE_INTERVAL_MS;
+        if (!priorityRound && splitCount + restoreVisited > 0 && hasMore) {
           delayMs = Math.min(Math.max(delayMs, (Date.now() - roundStarted) * PACING_FACTOR), MAX_PACING_DELAY_MS);
           holding = true;
           logger.info({ event: 'sessaku_piece.auto_unit_split_background_pacing', splitCount, restoreVisited, retryAfterMs: delayMs },
@@ -143,6 +197,7 @@ export function createSessakuAutoUnitSplitScheduler() {
         }
       }
       wakeRequested = false;
+      priorityWakeRequested = false;
       schedule(delayMs);
     }
   };
@@ -151,12 +206,16 @@ export function createSessakuAutoUnitSplitScheduler() {
       if (started || stopped) return;
       started = true;
       splitEnabled = process.env.SESSAKU_PIECES_CREATE_ENABLED === 'true';
-      if (splitEnabled) activeWake = wake;
+      if (splitEnabled) {
+        activeWake = wake;
+        activePrioritize = prioritize;
+      }
       schedule(START_DELAY_MS);
     },
     async stop() {
       stopped = true;
       if (activeWake === wake) activeWake = undefined;
+      if (activePrioritize === prioritize) activePrioritize = undefined;
       if (timer) clearTimeout(timer);
       timer = undefined;
       await running;

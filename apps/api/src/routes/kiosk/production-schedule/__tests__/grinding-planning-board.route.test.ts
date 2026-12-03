@@ -31,8 +31,26 @@ const mocks = vi.hoisted(() => ({
   updateResourceMove: vi.fn(),
   updateResourceOrderBulk: vi.fn(),
   updateChecks: vi.fn(),
-  updateOrder: vi.fn()
+  updateOrder: vi.fn(),
+  getBoardState: vi.fn(),
+  readBoardState: vi.fn(),
+  splitForSeibans: vi.fn()
 }));
+
+vi.mock('../../../../services/production-schedule/grinding-planning-board/state.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../../services/production-schedule/grinding-planning-board/state.js')>(),
+  getOrCreateState: mocks.getBoardState,
+  readState: mocks.readBoardState
+}));
+vi.mock('../../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js', () => ({
+  splitSessakuUnitsForSeibans: mocks.splitForSeibans
+}));
+
+beforeEach(() => {
+  mocks.getBoardState.mockReset().mockResolvedValue({ seibanOrder: [], uncheckedFseibans: [] });
+  mocks.readBoardState.mockReset();
+  mocks.splitForSeibans.mockReset().mockResolvedValue({ splitCount: 0, hasMore: false });
+});
 
 vi.mock('../../../../services/production-schedule/grinding-planning-board/test-bars.js', () => ({
   createPlanningTestBar: mocks.createTestBar, getPlanningTestBarPartCandidates: mocks.partCandidates, mutatePlanningTestBar: mocks.mutateTestBar
@@ -271,7 +289,9 @@ describe('grinding planning board route scope', () => {
 
   it.each(writes)('schedules rewarm after a successful $path write and preserves the response', async ({ path, write, payload }) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
-    const result = { updated: true };
+    const result = path === 'seiban-order'
+      ? { sourceRevision: 'next', seibanOrder: ['ORDER-A'], uncheckedFseibans: [] }
+      : { updated: true };
     write.mockImplementationOnce(async () => {
       expect(mocks.rewarm).not.toHaveBeenCalled();
       return result;
@@ -706,6 +726,58 @@ describe('planning board seiban checks', () => {
     try {
       expect((await app.inject({ method: 'PUT', url, payload: { sourceRevision: 'r', uncheckedFseibans: [] } })).statusCode).toBe(401);
       expect(mocks.updateChecks).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+});
+
+describe('automatic split after a seiban save', () => {
+  const base = '/kiosk/production-schedule/grinding-planning-board';
+
+  it.each(['split', 'reorder', 'split error'])('responds to a seiban order save with %s', async (mode) => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const saved = { sourceRevision: 'saved', seibanOrder: ['B', 'A'], uncheckedFseibans: ['A'] };
+    mocks.rewarm.mockClear();
+    mocks.getBoardState.mockResolvedValue({ seibanOrder: mode === 'reorder' ? ['A', 'B'] : ['A'] });
+    mocks.updateOrder.mockResolvedValueOnce(saved);
+    mocks.splitForSeibans.mockImplementationOnce(async () => {
+      expect(mocks.rewarm).not.toHaveBeenCalled();
+      if (mode === 'split error') throw new Error('split failed');
+      return { splitCount: 1, hasMore: false };
+    });
+    mocks.readBoardState.mockResolvedValue({ version: 42, seibanOrder: ['B', 'A', 'C'], uncheckedFseibans: ['A', 'C'] });
+    try {
+      const response = await app.inject({ method: 'PUT', url: `${base}/seiban-order`,
+        payload: { sourceRevision: 'current', fseibans: saved.seibanOrder } });
+      expect(response.statusCode).toBe(200);
+      if (mode === 'reorder') expect(mocks.splitForSeibans).not.toHaveBeenCalled();
+      else expect(mocks.splitForSeibans).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ siteKey: 'site-a', fseibans: ['B'] }));
+      if (mode === 'split') {
+        expect(response.json()).toEqual({ sourceRevision: expect.any(String), seibanOrder: ['B', 'A', 'C'], uncheckedFseibans: ['A', 'C'] });
+        expect(JSON.parse(response.json().sourceRevision).boardVersion).toBe(42);
+      } else expect(response.json()).toEqual(saved);
+      expect(mocks.rewarm).toHaveBeenCalledTimes(1);
+    } finally { await app.close(); }
+  });
+
+  it.each(['check and uncheck', 'uncheck only', 'unchanged'])('only splits new checks on %s', async (mode) => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const uncheckedFseibans = mode === 'check and uncheck' ? ['B', 'C'] : mode === 'uncheck only' ? ['A', 'B', 'C'] : ['A', 'B'];
+    const saved = { sourceRevision: 'saved', uncheckedFseibans };
+    mocks.getBoardState.mockResolvedValue({ seibanOrder: ['A', 'B', 'C'], uncheckedFseibans: ['A', 'B'] });
+    mocks.updateChecks.mockResolvedValueOnce(saved);
+    mocks.splitForSeibans.mockResolvedValueOnce({ splitCount: 1, hasMore: false });
+    mocks.readBoardState.mockResolvedValue({ version: 43, seibanOrder: ['A', 'B', 'C'], uncheckedFseibans });
+    try {
+      const response = await app.inject({ method: 'PUT', url: `${base}/seiban-checks`, payload: { sourceRevision: 'current', uncheckedFseibans } });
+      expect(response.statusCode).toBe(200);
+      if (mode === 'check and uncheck') {
+        expect(mocks.splitForSeibans).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ siteKey: 'site-a', fseibans: ['A'] }));
+        expect(response.json()).toEqual({ sourceRevision: expect.any(String), uncheckedFseibans });
+        expect(JSON.parse(response.json().sourceRevision).boardVersion).toBe(43);
+      } else {
+        expect(mocks.splitForSeibans).not.toHaveBeenCalled();
+        expect(response.json()).toEqual(saved);
+      }
     } finally { await app.close(); }
   });
 });

@@ -10,7 +10,9 @@ vi.mock('../../../../lib/prisma.js', () => ({ prisma: {
   productionScheduleSessakuPieceSet: { findMany: mocks.sets }
 } }));
 vi.mock('../../../../lib/logger.js', () => ({ logger: { warn: mocks.warn, info: vi.fn(), child: () => ({ info: mocks.callLog }) } }));
-vi.mock('../../grinding-planning-board/state.js', () => ({ ensurePlanningBoardState: mocks.ensureState, stateOrder: () => ['S'] }));
+vi.mock('../../grinding-planning-board/state.js', () => ({
+  ensurePlanningBoardState: mocks.ensureState, stateOrder: (state: { seibanOrder: string[] }) => state.seibanOrder
+}));
 vi.mock('../../grinding-planning-board/source.js', () => ({ readWinnerRowsByFseibans: mocks.rows, readRowDetails: mocks.details,
   readOverrides: mocks.overrides, readRanks: mocks.ranks }));
 vi.mock('../piece-key.js', async (importOriginal) => ({ ...await importOriginal<typeof import('../piece-key.js')>(), readSessakuPieceSets: mocks.sets }));
@@ -365,14 +367,44 @@ describe('automatic unit split', () => {
       const selectedIndex = sql.sql.indexOf(')) = ANY(?::text[])');
       const selected = selectedIndex < 0 ? undefined
         : new Set(sql.values[sql.sql.slice(0, selectedIndex).split('?').length - 1] as string[]);
+      const orderIndex = sql.sql.indexOf('"rowData"->>\'FSEIBAN\' = ANY(?::text[])');
+      const order = sql.values[sql.sql.slice(0, orderIndex).split('?').length - 1] as string[];
       const afterParent = sql.sql.includes(') >')
         ? sql.values.find((value) => typeof value === 'string' && value.startsWith('row:')) : undefined;
       const cursorIndex = afterParent === undefined ? -1 : rows.findIndex((row) => row.parentId === afterParent);
-      return rows.filter((row, index) => index > cursorIndex && !excluded.has(row.parentId) && (!selected || selected.has(row.parentId))
+      return rows.filter((row, index) => index > cursorIndex && order.includes(row.fseiban) && !excluded.has(row.parentId) && (!selected || selected.has(row.parentId))
         && !rejected.some((entry) => entry.parentId === row.parentId && entry.inputVersion === row.inputVersion))
         .slice(0, Number(sql.values.at(-1)));
     });
   }
+  it('scopes both candidate queries in board order, keeps the full projection order and leaves the cursor alone', async () => {
+    const siteKey = 'targeted-cursor';
+    const seibanOrder = ['S', 'T', 'U', 'V'];
+    mocks.state.mockResolvedValue({ seibanOrder });
+    const heads = Array.from({ length: AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS + 1 }, (_, index) => item({
+      itemId: `row:target-head-${index}`, sourceRowId: `head-${index}`, fhincd: `HEAD-${index}`, plannedQuantity: 1
+    }));
+    const eligible = ['T', 'U', 'V'].map((fseiban) => item({ fseiban, itemId: `row:${fseiban}`, sourceRowId: fseiban }));
+    mocks.items = [...heads, ...eligible];
+    boundedDiscovery(mocks.items.map(({ sourceRowId: id, fseiban, itemId: parentId }) => ({ id, fseiban, parentId, inputVersion: 'v1' })));
+    expect(await autoSplitSessakuUnits({ siteKey })).toMatchObject({ splitCount: 0, hasMore: true });
+    mocks.query.mockClear();
+    mocks.split.mockResolvedValue({ pieceSetVersion: 1 });
+    expect(await autoSplitSessakuUnits({ siteKey, fseibans: ['U', 'missing', 'T'] })).toMatchObject({ splitCount: 2, hasMore: false });
+    expect(mocks.split.mock.calls.map(([params]) => params.parentItemId)).toEqual(['row:T', 'row:U']);
+    expect(mocks.projection).toHaveBeenLastCalledWith(expect.objectContaining({ seibanOrder }));
+    expect(mocks.query).toHaveBeenCalledTimes(2);
+    for (const [sql] of mocks.query.mock.calls) {
+      expect(sql.values).toContainEqual(['T', 'U']);
+      expect(sql.values).not.toContainEqual(seibanOrder);
+      expect(sql.values).not.toContain(heads[AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS - 1].itemId);
+    }
+    mocks.query.mockClear();
+    expect(await autoSplitSessakuUnits({ siteKey, fseibans: ['missing'] })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: false });
+    expect(mocks.query).not.toHaveBeenCalled();
+    await autoSplitSessakuUnits({ siteKey });
+    expect(mocks.query.mock.calls[0][0].values).toContain(heads[AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS - 1].itemId);
+  });
   it.each([8, 80, 800])('locks at most the fixed parent cap with %i eligible lots and scopes every later page', async (count) => {
     mocks.items = Array.from({ length: count }, (_, i) => item({ itemId: `row:bounded-${i}`, sourceRowId: `bounded-${i}`, fhincd: `BOUNDED-${i}` }));
     const rows = mocks.items.map((item) => ({ id: item.sourceRowId, fseiban: 'S', parentId: item.itemId, inputVersion: 'v1' }));
