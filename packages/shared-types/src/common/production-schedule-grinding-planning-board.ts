@@ -92,6 +92,7 @@ export type MaterialArrivalBasis = 'material' | 'part';
 export interface GrindingPlanningBoardItem {
   mountedResourceCd?: string | null;
   mountedPalletNo?: number | null;
+  countingStartedAt?: string | null;
   /** Read-only status-mail process absent from the schedule CSV. */
   standardHoursMissing?: boolean;
   itemId: string;
@@ -335,3 +336,15 @@ export function requiredMinutesUnknown(item: GrindingPlanningBoardBar): boolean 
   if (item.kind === 'test' || isUnitPiece(item)) return false;
   return !item.requiredMinutesKnown || (item.kind === 'piece' ? item.requiredMinutes == null : !item.requiredMinutes);
 }
+
+export const PLANNING_BOARD_HEAD_SHIFT_STEP_MINUTES = 5;
+
+export function planningBoardMountMinutes(item: GrindingPlanningBoardItem, setupByPart?: ReadonlyMap<string, number>): number | null {
+  const processing = ganttRequiredMinutes(item);
+  if (processing == null || requiredMinutesUnknown(item) || item.standardHoursMissing) return null;
+  const minutes = processing + planningBoardUnitSetupMinutes(item, undefined, undefined, setupByPart);
+  return Number.isFinite(minutes) && minutes > 0 ? minutes : null;
+}
+
+export const earliestPlanningBoardCountingStart = (nowMs: number, minutes: number): number =>
+  Math.ceil(nowMs - (minutes - PLANNING_BOARD_HEAD_SHIFT_STEP_MINUTES) * 60_000);

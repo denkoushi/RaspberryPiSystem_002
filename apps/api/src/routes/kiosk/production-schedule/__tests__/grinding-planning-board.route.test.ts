@@ -2,6 +2,8 @@ import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 
+import { ApiError } from '../../../../lib/errors.js';
+
 const mocks = vi.hoisted(() => ({
   createTestBar: vi.fn(), mutateTestBar: vi.fn(),
   partCandidates: vi.fn(),
@@ -22,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   updateArrival: vi.fn(),
   updateFirstProcessArrival: vi.fn(),
   updateOverrides: vi.fn(),
+  updateMountTiming: vi.fn(),
   updatePins: vi.fn(),
   updateRank: vi.fn(),
   updateResourceOrder: vi.fn(),
@@ -48,6 +51,7 @@ vi.mock('../../../../services/production-schedule/leaderboard/leaderboard-part-f
 }));
 
 vi.mock('../../../../services/production-schedule/grinding-planning-board/write.js', () => ({ updateGrindingPlanningBoardResourceMove: mocks.updateResourceMove }));
+vi.mock('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js', () => ({ updatePlanningBoardMountTiming: mocks.updateMountTiming }));
 
 vi.mock('../../../../services/production-schedule/grinding-planning-board.service.js', () => ({
   getGrindingPlanningBoard: mocks.get,
@@ -137,6 +141,36 @@ describe('planning board write due source', () => {
         if (dueSource === 'invalid') expect(mocks[mock]).not.toHaveBeenCalled();
         else expect(mocks[mock]).toHaveBeenCalledWith(expect.objectContaining({ dueSource: dueSource ?? 'excel' }));
       }
+    } finally { await app.close(); }
+  });
+});
+
+describe('planning board mount timing', () => {
+  const url = '/kiosk/production-schedule/grinding-planning-board/mount-timing';
+  const payload = { itemId: 'a', sourceRowId: 'row-a', expectedCountingStartedAt: '2026-10-14T01:00:00Z', countingStartedAt: '2026-10-14T01:05:00Z' };
+  afterEach(() => mocks.updateMountTiming.mockReset());
+
+  it('validates the time and uses the authenticated site scope', async () => {
+    const auth = vi.fn(async () => ({ id: 'device-1' }));
+    const app = await createApp(auth, 'site-a');
+    mocks.updateMountTiming.mockResolvedValue({ countingStartedAt: payload.countingStartedAt });
+    try {
+      const request = { method: 'PUT' as const, url, headers: { 'x-client-key': 'key-1' } };
+      expect((await app.inject({ ...request, payload: { ...payload, countingStartedAt: 'invalid' } })).statusCode).toBe(400);
+      expect(mocks.updateMountTiming).not.toHaveBeenCalled();
+      const response = await app.inject({ ...request, payload: { ...payload, siteKey: 'site-b' } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ countingStartedAt: payload.countingStartedAt });
+      expect(auth).toHaveBeenLastCalledWith('key-1');
+      expect(mocks.updateMountTiming).toHaveBeenCalledExactlyOnceWith({ ...payload, siteKey: 'site-a' });
+    } finally { await app.close(); }
+  });
+
+  it('rejects an unauthenticated write before calling the service', async () => {
+    const app = await createApp(async () => { throw new ApiError(401, 'Unauthorized'); });
+    try {
+      expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(401);
+      expect(mocks.updateMountTiming).not.toHaveBeenCalled();
     } finally { await app.close(); }
   });
 });

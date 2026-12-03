@@ -79,6 +79,17 @@ export interface GrindingPlanningBoardOverridesResponse {
   items: GrindingPlanningBoardItem[];
 }
 
+export interface GrindingPlanningBoardMountTimingRequest {
+  itemId: string;
+  sourceRowId: string;
+  expectedCountingStartedAt: string;
+  countingStartedAt: string;
+}
+
+export interface GrindingPlanningBoardMountTimingResponse {
+  countingStartedAt: string;
+}
+
 export interface GrindingPlanningBoardOverrideItemRequest {
   mountedResourceCd?: string | null;
   mountedPalletNo?: number | null;

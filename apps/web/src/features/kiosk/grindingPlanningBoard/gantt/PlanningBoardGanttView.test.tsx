@@ -919,6 +919,65 @@ describe('forward PlanningBoardGanttView', () => {
       layout: buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource', seibanOrder: [], resources: ['305'],
         dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T09:00:00+09:00'), scale: 2 }) };
   }
+  it.each([[3, '2026-10-13T23:55:00.000Z'], [-3, '2026-10-13T23:35:00.000Z'], [-80, '2026-10-13T23:05:00.000Z']] as const)
+    ('shifts only the mounted head and its lane with the right button (%i px)', (delta, expected) => {
+      const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+      const next = item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 45, alternateRank: 2 });
+      const parallel = item({ itemId: 'c', originalResourceCd: '306', fhincd: 'P3', requiredMinutes: 60,
+        mountedResourceCd: '306', countingStartedAt: '2026-10-14T00:00:00.000Z' });
+      const values = forwardProps([head, next, parallel]);
+      const shiftHead = vi.fn();
+      render(<PlanningBoardGanttView {...values} category="cutting" mount={{ disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+      const bar = (id: string) => screen.getByTestId(`planning-gantt-bar-${id}`);
+      const left = (id: string) => parseFloat(bar(id).style.left);
+      const before = ['a', 'b', 'c'].map(left);
+      fireEvent.pointerDown(bar('a'), { clientX: 100, button: 2, buttons: 2 });
+      expect(fireEvent.contextMenu(bar('a'))).toBe(false);
+      fireEvent.pointerMove(bar('a'), { clientX: 100 + delta, buttons: 2 });
+      expect(left('a') - before[0]!).toBeCloseTo(left('b') - before[1]!);
+      expect(Math.sign(left('a') - before[0]!)).toBe(Math.sign(delta));
+      expect(left('c')).toBe(before[2]);
+      expect(shiftHead).not.toHaveBeenCalled();
+      fireEvent.pointerUp(bar('a'), { clientX: 100 + delta, button: 2 });
+      expect(shiftHead).toHaveBeenCalledExactlyOnceWith(head, expected);
+      expect(values.resourceMove.onResourceReorder).not.toHaveBeenCalled();
+    });
+
+  it('shifts a mounted head clipped by the one-day folded view', () => {
+    const head = item({ requiredMinutes: 60, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+    const shiftHead = vi.fn();
+    render(<PlanningBoardGanttView {...forwardProps([head])} category="cutting" singleResourceCd="305" scale={1}
+      mount={{ disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    expect(bar.style.left).toBe('0px');
+    const width = parseFloat(bar.style.width);
+    fireEvent.pointerDown(bar, { clientX: 100, button: 2, buttons: 2 });
+    fireEvent.pointerMove(bar, { clientX: 116, buttons: 2 });
+    expect(parseFloat(bar.style.width)).toBeGreaterThan(width);
+    fireEvent.pointerUp(bar, { clientX: 116, button: 2 });
+    expect(shiftHead).toHaveBeenCalledExactlyOnceWith(head, '2026-10-13T23:50:00.000Z');
+  });
+
+  it('cancels a right drag and keeps the same mounted bar reorderable with the left button', () => {
+    const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+    const next = item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2 });
+    const values = forwardProps([head, next]);
+    const shiftHead = vi.fn();
+    render(<PlanningBoardGanttView {...values} category="cutting" mount={{ disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    const before = bar.style.left;
+    fireEvent.pointerDown(bar, { clientX: 100, button: 2, buttons: 2 });
+    fireEvent.pointerMove(bar, { clientX: 120, buttons: 2 });
+    expect(bar.style.left).not.toBe(before);
+    fireEvent.pointerCancel(bar);
+    expect(bar.style.left).toBe(before);
+    fireEvent.pointerDown(bar, { clientX: 100, button: 0 });
+    fireEvent.pointerMove(bar, { clientX: 300 });
+    fireEvent.pointerUp(bar, { clientX: 300 });
+    expect(values.resourceMove.onResourceReorder).toHaveBeenCalledExactlyOnceWith(head, next, 'after');
+    expect(shiftHead).not.toHaveBeenCalled();
+  });
+
   describe('dragging across layout refreshes', () => {
     const entries = () => [item({ requiredMinutes: 60, alternateRank: 1 }), item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2 })];
     const tickLayout = (items: GrindingPlanningBoardItem[]) => buildPlanningBoardGanttLayout({ items,

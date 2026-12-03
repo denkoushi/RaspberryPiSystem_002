@@ -114,5 +114,6 @@ export type PlanningBoardGanttHandle = { scrollToNextOverlap: () => void; scroll
 export type PlanningBoardMountActions = {
   toggle: (item: GrindingPlanningBoardItem, resourceCd: string) => void;
   setPallet: (item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) => void;
+  shiftHead?: (item: GrindingPlanningBoardItem, countingStartedAt: string) => void;
 };
 export type PlanningBoardMount = PlanningBoardMountActions & { disabled: boolean };

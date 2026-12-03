@@ -13,12 +13,17 @@ describe('PlanningBoardPageView', () => {
     const props = {
       onChainPartChange: vi.fn(), chainItems: [{ itemId: 'extra-completed-piece', isCompleted: true }],
       data: { siteKey: 'site', resources: [], items: [{ itemId: 'completed-piece', kind: 'piece', isCompleted: true }] }, ganttEnabled: true, gantt: { singleResourceLanes: [], testBarControls: { disabled: false } }, ganttLayout: { mode: 'forward', groups: [] },
-      resourcesQuery: {}, pinMode: false, writeQueue: { pending: false }, allocation: 'alternate',
-      interactionLocked: false, writeBlocked: false, specialDueMode: null
+      resourcesQuery: {}, pinMode: false, writeQueue: { pending: false, enqueue: vi.fn() }, allocation: 'alternate',
+      interactionLocked: false, writeBlocked: false, specialDueMode: null, bulkReady: true,
+      mountActions: { toggle: vi.fn(), setPallet: vi.fn() }
     } as ComponentProps<typeof PlanningBoardPageView>;
     const { rerender } = render(<PlanningBoardPageView {...props} />);
     expect(ganttView.mock.lastCall?.[0]).toEqual(expect.objectContaining({ chainItems: props.chainItems, onChainPartChange: props.onChainPartChange, pieceDisabled: false, testBarControls: expect.objectContaining({ disabled: false }) }));
     rerender(<PlanningBoardPageView {...props} writeBlocked />);
     expect(ganttView.mock.lastCall?.[0]).toEqual(expect.objectContaining({ pieceDisabled: true, disabled: false, testBarControls: expect.objectContaining({ disabled: true }) }));
+    rerender(<PlanningBoardPageView {...props} allocation="original" />);
+    expect(ganttView.mock.lastCall?.[0]).toEqual(expect.objectContaining({
+      mount: expect.objectContaining({ disabled: false, shiftHead: expect.any(Function) })
+    }));
   });
 });

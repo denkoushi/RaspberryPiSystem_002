@@ -1,11 +1,12 @@
 import type { Prisma, ProductionScheduleGrindingPlanningBoardMount as Mount } from '@prisma/client';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { runPlanningBoardMountAutoCompletion as tick } from '../grinding-planning-board/mount-auto-completion.js';
+import { runPlanningBoardMountAutoCompletion as tick, updatePlanningBoardMountTiming } from '../grinding-planning-board/mount-auto-completion.js';
 import type { MountCompletionGuard } from '../grinding-planning-board/shared.js';
 
 const mocks = vi.hoisted(() => ({
-  findMany: vi.fn(), count: vi.fn(), updateMany: vi.fn(), project: vi.fn(), testBars: vi.fn(),
+  findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn(), updateMany: vi.fn(), project: vi.fn(), testBars: vi.fn(),
+  lockState: vi.fn(async () => ({})), lockSourceRows: vi.fn(async () => undefined),
   row: vi.fn(), piece: vi.fn(), op: vi.fn(), warn: vi.fn()
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
@@ -17,8 +18,9 @@ vi.mock('../grinding-planning-board/source.js', () => ({
   readOverrides: async () => new Map(), readLaneCandidateKeys: async () => [{}], readWinnerRowsByFseibans: async () => []
 }));
 vi.mock('../grinding-planning-board/state.js', () => ({
-  readState: async () => ({}), readStateUncheckedFseibans: async () => [], stateOrder: () => ['S']
+  lockState: mocks.lockState, readState: async () => ({}), readStateUncheckedFseibans: async () => [], stateOrder: () => ['S']
 }));
+vi.mock('../grinding-planning-board/source-row-lock.js', () => ({ lockPlanningSourceRows: mocks.lockSourceRows }));
 vi.mock('../grinding-planning-board/test-bars.js', async (original) => ({
   ...await original<typeof import('../grinding-planning-board/test-bars.js')>(), readPlanningTestBars: mocks.testBars
 }));
@@ -64,10 +66,17 @@ beforeEach(() => {
   const matching = (where: Record<string, unknown>) => mounts.find((mark) =>
     Object.entries(where).every(([key, value]) => value instanceof Date
       ? mark[key as keyof Mount] instanceof Date && Number(mark[key as keyof Mount]) === +value
+      : key === 'mountedAt' && value && typeof value === 'object' && 'not' in value ? mark.mountedAt != null
       : mark[key as keyof Mount] === value));
   mocks.findMany.mockImplementation(async () => mounts.filter((mark) => mark.mountedAt && mark.siteKey).map((mark) => ({ ...mark })));
+  mocks.findFirst.mockImplementation(async ({ where }) => matching(where) ?? null);
   mocks.count.mockImplementation(async ({ where }) => Number(Boolean(matching(where))));
-  mocks.updateMany.mockImplementation(async ({ where, data }) => Object.assign(matching(where)!, data));
+  mocks.updateMany.mockImplementation(async ({ where, data }) => {
+    const mark = matching(where);
+    if (!mark) return { count: 0 };
+    Object.assign(mark, data);
+    return { count: 1 };
+  });
   mocks.testBars.mockImplementation(async () => ({ testBars: tests }));
   mocks.project.mockImplementation(async () => ({
     byItemId: new Map(items.map((item) => [item.itemId, item])), resourceMinutes: {
@@ -80,6 +89,43 @@ beforeEach(() => {
     finish(item);
   });
 });
+
+const shift = (target: GrindingPlanningBoardItem, to: number, siteKey = 'site') =>
+  updatePlanningBoardMountTiming({ siteKey, itemId: target.itemId, sourceRowId: target.sourceRowId,
+    expectedCountingStartedAt: date(50).toISOString(), countingStartedAt: date(to).toISOString() }, date(59));
+
+it('saves the start with the board and source-row locks and delays automatic completion', async () => {
+  const target = bar('head', 1, { requiredMinutes: 20 });
+  items = [target];
+  mounts = [mount(target, { countingStartedAt: date(50) })];
+  expect(await shift(target, 65)).toEqual({ countingStartedAt: date(65).toISOString() });
+  expect(mocks.lockState).toHaveBeenCalledWith(expect.anything(), 'site');
+  expect(mocks.lockSourceRows).toHaveBeenCalledWith(expect.anything(), [target.sourceRowId]);
+  await tick(date(70));
+  expect(target.isCompleted).toBe(false);
+  await tick(date(85));
+  expect(target.isCompleted).toBe(true);
+});
+
+it('clamps the start so processing plus setup ends exactly five minutes from now', async () => {
+  const target = bar('head', 1, { kind: 'piece', pieceId: 'p', unitRequiredMinutes: 20 });
+  items = [target];
+  mounts = [mount(target, { countingStartedAt: date(50) })];
+  expect(await shift(target, 0)).toEqual({ countingStartedAt: date(42).toISOString() });
+  expect(mounts[0]?.countingStartedAt).toEqual(date(42));
+});
+
+it.each(['not head', 'not mounted', 'not counting', 'unknown minutes', 'other site', 'concurrent change'] as const)
+  ('rejects a shift when %s', async (reason) => {
+    const target = bar('head', 2, reason === 'unknown minutes' ? { requiredMinutes: null } : {});
+    items = reason === 'not head' ? [bar('earlier', 1), target] : [target];
+    mounts = reason === 'not mounted' ? [] : [mount(target, { countingStartedAt: reason === 'not counting' ? null : date(50) })];
+    if (reason === 'concurrent change') mocks.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(shift(target, 65, reason === 'other site' ? 'elsewhere' : 'site')).rejects.toMatchObject({
+      statusCode: 409, code: reason === 'unknown minutes' ? 'PLANNING_BOARD_MOUNT_MINUTES_UNKNOWN' : 'STALE_PLANNING_BOARD_MOUNT'
+    });
+    if (reason !== 'concurrent change') expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
 
 it('waits behind unmarked work and test bars, then counts and completes one mount at a time', async () => {
   const [previous, first, second] = items = [bar('previous', 1), bar('first', 3), bar('second', 4)];

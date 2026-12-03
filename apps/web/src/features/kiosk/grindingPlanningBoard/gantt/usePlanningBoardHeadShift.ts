@@ -1,0 +1,103 @@
+import { PLANNING_BOARD_HEAD_SHIFT_STEP_MINUTES, earliestPlanningBoardCountingStart } from '@raspi-system/shared-types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { pageZoom } from '../pageZoom';
+
+import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
+import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import type { MouseEvent, PointerEvent, RefObject } from 'react';
+
+const DAY_MS = 86_400_000;
+const HEAD_SHIFT_STEP_MS = PLANNING_BOARD_HEAD_SHIFT_STEP_MINUTES * 60_000;
+type HeadShift = { item: GrindingPlanningBoardItem; resource: string; x: number; pointerId: number; started: number; minutes: number };
+type Preview = { resource: string; delta: number };
+
+/** Moves every bar of one machine's lane by `delta` days while the mounted head is being right-dragged. */
+function previewHeadShift(layout: GanttLayout, resource: string, delta: number): GanttLayout {
+  if (!delta) return layout;
+  const move = <T extends { start: number; end: number }>(span: T): T => ({ ...span, start: span.start + delta, end: span.end + delta });
+  let start = layout.start, end = layout.end;
+  const groups = layout.groups.map((group) => group.resource !== resource ? group : {
+    ...group, rows: group.rows.map((row) => ({
+      ...row, connectors: row.connectors.map(move), bars: row.bars.map((bar) => {
+        if (bar.start == null || bar.end == null) return bar;
+        start = Math.min(start, Math.floor(bar.start + delta));
+        end = Math.max(end, Math.ceil(bar.end + delta));
+        return { ...bar, start: bar.start + delta, end: bar.end + delta, segments: bar.segments?.map(move),
+          setupSegments: bar.setupSegments?.map(move), opSegments: bar.opSegments?.map(move) };
+      })
+    }))
+  });
+  return { ...layout, groups, start, end: Math.min(layout.today + 400, end) };
+}
+
+/** The layout with the dragged lane moved; call before the layout is used for sizes. */
+export function usePlanningBoardHeadShiftPreview(sourceLayout: GanttLayout) {
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const drag = useRef<HeadShift | null>(null);
+  const layout = useMemo(() => preview ? previewHeadShift(sourceLayout, preview.resource, preview.delta) : sourceLayout, [sourceLayout, preview]);
+  const cancel = useCallback(() => {
+    drag.current = null;
+    setPreview(null);
+  }, []);
+  useEffect(() => {
+    window.addEventListener('blur', cancel);
+    return () => window.removeEventListener('blur', cancel);
+  }, [cancel]);
+  return { layout, drag, setPreview, cancel };
+}
+
+type DragOptions = {
+  enabled: boolean;
+  /** Extra checks on press (another drag running, completion pending, offline gate). */
+  canStart: (item: GrindingPlanningBoardItem) => boolean;
+  itemOf: (bar: GanttBar) => GrindingPlanningBoardBar | undefined;
+  dayWidth: number;
+  /** JST day number of "now". */
+  nowDay: number;
+  viewport: RefObject<HTMLDivElement | null>;
+  onShift?: (item: GrindingPlanningBoardItem, countingStartedAt: string) => void;
+};
+
+/** Right-drag of a mounted head bar in 5-minute steps; releasing saves the new counting start. */
+export function usePlanningBoardHeadShiftDrag(state: ReturnType<typeof usePlanningBoardHeadShiftPreview>, options: DragOptions) {
+  const { drag, setPreview, cancel } = state;
+  const latest = useRef(options);
+  latest.current = options;
+  const { enabled } = options;
+  useEffect(() => { if (!enabled) cancel(); }, [enabled, cancel]);
+  const start = useCallback((event: PointerEvent<HTMLButtonElement>, bar: GanttBar) => {
+    const item = latest.current.itemOf(bar);
+    if (drag.current || !item || item.kind === 'test' || !item.countingStartedAt ||
+      bar.mountedHeadMinutes == null || !latest.current.canStart(item)) return;
+    event.preventDefault();
+    drag.current = { item, resource: bar.resource, x: event.clientX, pointerId: event.pointerId,
+      started: Date.parse(item.countingStartedAt), minutes: bar.mountedHeadMinutes };
+    latest.current.viewport.current?.setPointerCapture?.(event.pointerId);
+  }, [drag]);
+  const shiftedStart = (current: HeadShift, clientX: number) => {
+    const { dayWidth, nowDay } = latest.current;
+    const motion = (clientX - current.x) * DAY_MS / (pageZoom() * dayWidth);
+    const delta = Math.sign(motion) * Math.round(Math.abs(motion) / HEAD_SHIFT_STEP_MS) * HEAD_SHIFT_STEP_MS;
+    return delta === 0 ? current.started : Math.max(current.started + delta,
+      earliestPlanningBoardCountingStart(Math.round((nowDay - 9 / 24) * DAY_MS), current.minutes));
+  };
+  const own = (event: PointerEvent<HTMLDivElement>) => drag.current?.pointerId === event.pointerId ? drag.current : null;
+  const handlers = {
+    onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+      const current = own(event);
+      if (current) setPreview({ resource: current.resource, delta: (shiftedStart(current, event.clientX) - current.started) / DAY_MS });
+    },
+    onPointerUp: (event: PointerEvent<HTMLDivElement>) => {
+      const current = own(event);
+      if (!current) return;
+      cancel();
+      const next = shiftedStart(current, event.clientX);
+      if (latest.current.enabled && next !== current.started) latest.current.onShift?.(current.item, new Date(next).toISOString());
+    },
+    onPointerCancel: (event: PointerEvent<HTMLDivElement>) => { if (own(event)) cancel(); },
+    onLostPointerCapture: (event: PointerEvent<HTMLDivElement>) => { if (own(event)) cancel(); },
+    onContextMenu: (event: MouseEvent<HTMLDivElement>) => { if (drag.current) event.preventDefault(); }
+  };
+  return { start: enabled ? start : undefined, handlers };
+}

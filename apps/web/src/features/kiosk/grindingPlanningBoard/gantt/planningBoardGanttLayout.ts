@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, ganttRequiredMinutes, isUnitPiece, planningBoardUnitSetupMinutes, requiredMinutesUnknown, unitSetupMinutesByResource } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, ganttRequiredMinutes, isUnitPiece, planningBoardMountMinutes, planningBoardUnitSetupMinutes, requiredMinutesUnknown, unitSetupMinutesByResource } from '@raspi-system/shared-types';
 
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
@@ -83,6 +83,7 @@ export type GanttBar = {
   predecessorEnd?: number;
   lateDays?: number;
   arrivalPending?: boolean;
+  mountedHeadMinutes?: number | null;
 };
 function markOperationSplitBars(bars: GanttBar[], items: readonly GrindingPlanningBoardItem[]) {
   const pieces = new Map<string, GrindingPlanningBoardItem[]>();
@@ -390,14 +391,23 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     for (const id of predecessors.get(item.itemId) ?? NO_PREDECESSORS) ready = Math.max(ready, scheduled.get(id)?.end ?? now);
     return ready;
   };
-  const place = (item: GrindingPlanningBoardBar, resource: string) => {
+  const place = (item: GrindingPlanningBoardBar, resource: string, countingStart?: number) => {
     const hours = dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS;
     const pausesForBreaks = !options.runsThroughBreaks?.has(resource);
     const cursor = nextWorkingStart(cursors.get(resource) ?? now, hours, pausesForBreaks);
     const ready = readyAt(item);
-    const unknown = requiredMinutesUnknown(item);
+    const mountedHeadMinutes = countingStart !== undefined && item.kind !== 'test'
+      ? planningBoardMountMinutes(item, setupByResource.get(resource)) : undefined;
+    const unknown = mountedHeadMinutes === null || requiredMinutesUnknown(item);
     const setup = planningBoardUnitSetupMinutes(item, previousParts.get(resource), previousPieceIds.get(resource), setupByResource.get(resource));
-    const timing = placeForward(Math.max(cursor, ready), unknown ? 0 : ganttRequiredMinutes(item)! + setup, hours, pausesForBreaks);
+    let timing;
+    if (countingStart !== undefined) {
+      // The physical machine is already running on wall-clock time, including breaks.
+      const end = countingStart + (mountedHeadMinutes ?? 0) / 1440;
+      timing = { start: countingStart, end, segments: [{ start: countingStart, end }] };
+    } else {
+      timing = placeForward(Math.max(cursor, ready), unknown ? 0 : ganttRequiredMinutes(item)! + setup, hours, pausesForBreaks);
+    }
     if (item.kind === 'test') previousParts.delete(resource);
     else previousParts.set(resource, item.fhincd);
     previousPieceIds.set(resource, item.kind === 'piece' ? item.pieceId : undefined);
@@ -407,9 +417,15 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       partKey: planningBoardPartKey(item), tone: lateDays > 0 ? 'late' : 'planned', lateDays,
       overlaps: [], flagged: false,
       ...(isUnitPiece(item) ? buildUnitSegments(item, timing.segments, setup) : {}),
-      ...(ready > cursor + 1e-10 ? { waitFrom: cursor, predecessorEnd: ready } : {}) });
-    cursors.set(resource, timing.end);
+      ...(mountedHeadMinutes !== undefined ? { mountedHeadMinutes } : {}),
+      ...(countingStart === undefined && ready > cursor + 1e-10 ? { waitFrom: cursor, predecessorEnd: ready } : {}) });
+    cursors.set(resource, Math.max(now, timing.end));
   };
+  for (const [resource, [head]] of lanes) {
+    if (!head || head.kind === 'test' || head.mountedResourceCd !== resource || !head.countingStartedAt) continue;
+    const start = jstDay(new Date(head.countingStartedAt));
+    if (Number.isFinite(start)) place(head, resource, start);
+  }
   // Resolve resource heads only after their predecessors. Each pass schedules work, so it is bounded.
   while (scheduled.size < schedulingItems.length) {
     let progressed = false;
@@ -499,7 +515,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
           `${chain[0]!.fhincd} · ${processCounts?.get(key) ?? chain.length}工程`, chain.map((item) => scheduled.get(item.itemId)!))) }] : [];
     });
   markOperationSplitBars([...bars, ...(forwardQueue ?? [])], options.items);
-  return { groups, start: today, today, now, mode: 'forward', overlapCount: 0, forwardQueue,
+  return { groups, start: bars.reduce((start, bar) => bar.start == null ? start : Math.min(start, Math.floor(bar.start)), today), today, now, mode: 'forward', overlapCount: 0, forwardQueue,
     end: Math.min(today + 400, Math.max(today + scale + 2, ...bars.map((bar) => Math.ceil(bar.end!) + 1))),
     lateCount: bars.filter((bar) => bar.tone === 'late').length,
     completedOnly: (options.items.length > 0 || (options.testBars?.length ?? 0) > 0) && mixed.length === 0 };

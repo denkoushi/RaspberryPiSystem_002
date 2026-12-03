@@ -86,6 +86,7 @@ type Props = {
   chainPositions: ReadonlyMap<string, number>;
   onFocusChain: (bar: GanttBar, keepOpen?: boolean) => void;
   onBarTap?: (tap: PlanningBoardBarTap) => void;
+  onHeadShiftStart?: (event: PointerEvent<HTMLButtonElement>, bar: GanttBar) => void;
 };
 
 export const GANTT_FILL_MAX_TEXT_SCALE = 1.4;
@@ -94,7 +95,7 @@ const EDGE_SCROLL_DELAY_MS = 500;
 
 export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, fillRowHeight, foldedRowDisplay, insertionMarkers, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
-  lanes, draggedItemId, insertionLeft, replacementItemId, onDragPreview, focusedPartKey, chainPositions, onFocusChain, onBarTap }: Props) {
+  lanes, draggedItemId, insertionLeft, replacementItemId, onDragPreview, focusedPartKey, chainPositions, onFocusChain, onBarTap, onHeadShiftStart }: Props) {
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
   const { gate, frozen } = usePlanningBoardOffline();
   const entryDrag = useContext(PlanningBoardEnteredDragContext);
@@ -337,8 +338,13 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 zIndex: draggedItemId === bar.item.itemId ? 9 : inChain ? 8 : selected ? 4 : 2 }}
               onPointerEnter={(event) => { if (!normal?.standardHoursMissing && event.pointerType === 'mouse' && !drag.current) onShowQueue(bar, event.currentTarget); }}
               onPointerLeave={(event) => { if (event.pointerType === 'mouse') onLeaveQueue(); }}
+              onContextMenu={onHeadShiftStart && bar.mountedHeadMinutes != null ? (event) => event.preventDefault() : undefined}
               onPointerDown={(event) => {
                 onCloseQueue();
+                if (event.button === 2 && !disabled && !drag.current && bar.mountedHeadMinutes != null) {
+                  onHeadShiftStart?.(event, bar);
+                  return;
+                }
                 if (disabled || normal?.standardHoursMissing || bar.item.isCompleted || event.button !== 0 || event.isPrimary === false || drag.current) return;
                 dragPointer.current = { x: event.clientX, y: event.clientY };
                 setHeldItemId(bar.item.itemId);

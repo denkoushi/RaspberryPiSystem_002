@@ -20,6 +20,8 @@ import type { GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarPa
   GrindingPlanningBoardLoadResponse,
   GrindingPlanningBoardView,
   GrindingPlanningBoardOverridesRequest,
+  GrindingPlanningBoardMountTimingRequest,
+  GrindingPlanningBoardMountTimingResponse,
   GrindingPlanningBoardRankRequest,
   GrindingPlanningBoardRankResponse,
   GrindingPlanningBoardResourceOrderRequest,
@@ -131,6 +133,13 @@ export async function updateKioskGrindingPlanningBoardOverrides(payload: Grindin
   const { data } = await api.put<GrindingPlanningBoardOverridesResponse>(
     '/kiosk/production-schedule/grinding-planning-board/overrides',
     payload
+  );
+  return data;
+}
+
+export async function updateKioskGrindingPlanningBoardMountTiming(payload: GrindingPlanningBoardMountTimingRequest) {
+  const { data } = await api.put<GrindingPlanningBoardMountTimingResponse>(
+    '/kiosk/production-schedule/grinding-planning-board/mount-timing', payload
   );
   return data;
 }
