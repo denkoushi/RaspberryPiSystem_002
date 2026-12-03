@@ -137,6 +137,24 @@ it.each([[false, 0], [true, 1]])('redraws the board only when the entered-only s
   if (only) expect(shelfCommitsBeforeBoard).toBe(0);
 });
 
+it('tells the board when the entered-only view turns on or off during a search, and on unmount', () => {
+  const told: boolean[] = [];
+  const onSearchingChange = (value: boolean) => { told.push(value); };
+  const entered = (only: boolean) => ({ only, place: vi.fn(), selectedBars: new Set<string>(), clearBars: vi.fn(), again: vi.fn() });
+  const view = render(<PlanningBoardSeibanShelf {...searchProps} onSearchingChange={onSearchingChange} entered={entered(false)} />);
+  pressShelfDigits('1', '2');
+  expect(told).toEqual([]);
+  view.rerender(<PlanningBoardSeibanShelf {...searchProps} onSearchingChange={onSearchingChange} entered={entered(true)} />);
+  expect(told).toEqual([true]);
+  pressShelfDigits('3');
+  expect(told).toEqual([true]);
+  view.rerender(<PlanningBoardSeibanShelf {...searchProps} onSearchingChange={onSearchingChange} entered={entered(false)} />);
+  expect(told).toEqual([true, false]);
+  view.rerender(<PlanningBoardSeibanShelf {...searchProps} onSearchingChange={onSearchingChange} entered={entered(true)} />);
+  view.unmount();
+  expect(told).toEqual([true, false, true, false]);
+});
+
 it('matches only the digits from the normalized model name', () => {
   render(<PlanningBoardSeibanShelf {...searchProps} />);
   fireEvent.click(screen.getByRole('button', { name: '機種名', exact: true }));
