@@ -12,6 +12,7 @@ import { PlanningBoardOrderScan } from './PlanningBoardOrderScan';
 import { PlanningBoardPairsDialog } from './PlanningBoardPairsDialog';
 import { PlanningBoardSingleResourcePicker } from './PlanningBoardSingleResourcePicker';
 import { planningBoardPair } from './planningBoardTwoMachine';
+import { usePersistedPlanningBoardDayGoal } from './usePersistedPlanningBoardDayGoal';
 import { usePersistedPlanningBoardFillHeight } from './usePersistedPlanningBoardFillHeight';
 import { usePersistedPlanningBoardPieceLinks } from './usePersistedPlanningBoardPieceLinks';
 import { SCHEDULE_SOURCE_OPTIONS } from './usePlanningBoardScheduleSource';
@@ -213,6 +214,7 @@ export function PlanningBoardToolbar({
     onClick={() => setPairsOpen(true)}
     className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border border-slate-600 text-[13px] font-bold text-sky-300 disabled:opacity-40">組</button>;
   const { pieceLinks, changePieceLinks } = usePersistedPlanningBoardPieceLinks();
+  const [dayGoal, changeDayGoal] = usePersistedPlanningBoardDayGoal();
   const fill = usePersistedPlanningBoardFillHeight(category === 'grinding');
   const showFillHeight = fill.available && ganttEnabled && ganttMode === 'forward' && (view === 'resource' || Boolean(singleResourceCd));
   const [scaleOpen, setScaleOpen] = useState(false);
@@ -441,6 +443,11 @@ export function PlanningBoardToolbar({
           <circle cx="5" cy="6" r="2" /><path d="M5 8c0 7 14 1 14 8" /><circle cx="19" cy="18" r="2" />
         </svg>
       </button>}
+      {ganttEnabled && (category === 'grinding' || category === 'cutting') &&
+        <button type="button" aria-label="今日の分の終わりを表示" aria-pressed={dayGoal} onClick={() => changeDayGoal(!dayGoal)}
+          className={clsx('grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border', dayGoal ? 'border-sky-300 bg-sky-400' : 'border-slate-600')}>
+          <svg width="18" height="14" viewBox="0 0 18 14" aria-hidden="true" className="fill-red-500"><path d="M0 0h18L9 14z" /></svg>
+        </button>}
       {showFillHeight && <button type="button" aria-label="行を縦いっぱいに伸ばす" aria-pressed={fill.fillHeight}
         onClick={() => fill.changeFillHeight(!fill.fillHeight)}
         className={clsx('ml-auto grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border', fill.fillHeight ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 text-sky-300')}>

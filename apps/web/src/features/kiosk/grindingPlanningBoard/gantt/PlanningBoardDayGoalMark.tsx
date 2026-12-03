@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 import { createPortal } from 'react-dom';
 
 import { pageZoom } from '../pageZoom';
+import { usePersistedPlanningBoardDayGoal } from '../usePersistedPlanningBoardDayGoal';
 
 import { attachDayGoal, dayGoalAxisTime, dayGoalClockTime, dayGoalDuration, initialDayGoal, MINUTES_PER_DAY, resolveDayGoal, type DayGoal } from './planningBoardDayGoal';
 import { FOLDED_BAR_TOP, NORMAL_BAR_TOP } from './planningBoardGanttGeometry';
@@ -86,6 +87,7 @@ function atX(x: number, element: HTMLDivElement, pane: GoalPane, row: GoalRow): 
 export function PlanningBoardDayGoalProvider({ category, today, now, children }: {
   category: 'grinding' | 'cutting'; today: number; now: number; children: ReactNode;
 }) {
+  const [enabled] = usePersistedPlanningBoardDayGoal();
   const storageKey = `kiosk.planning-board.day-goal:${category}`;
   const [saved, setSaved] = useState(() => loadGoal(storageKey));
   const goal = useMemo(() => saved ?? initialDayGoal(today), [saved, today]);
@@ -113,6 +115,13 @@ export function PlanningBoardDayGoalProvider({ category, today, now, children }:
   useLayoutEffect(() => { latestPanes.current = orderedPanes; }, [orderedPanes]);
   useLayoutEffect(() => () => cleanup.current?.(), []);
   useLayoutEffect(() => {
+    if (!enabled) {
+      cleanup.current?.();
+      setPreview(null);
+    }
+  }, [enabled]);
+  useLayoutEffect(() => {
+    if (!enabled) return;
     if (!saved && resting) {
       // The first 17:00 placement rides on its bar too, so it shifts right with the queue like a moved mark.
       const first = attachDayGoal(resting.row.source, goal.time);
@@ -124,7 +133,7 @@ export function PlanningBoardDayGoalProvider({ category, today, now, children }:
       setSaved(followed);
       saveGoal(storageKey, followed);
     }
-  }, [saved, resting, goal, storageKey, resolved]);
+  }, [enabled, saved, resting, goal, storageKey, resolved]);
 
   const begin = (event: ReactPointerEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -174,8 +183,8 @@ export function PlanningBoardDayGoalProvider({ category, today, now, children }:
 
   const shown = preview ?? (resting && { ...resting, time: resolved.time });
   const element = shown?.pane.elements.current.get(shown.row.key);
-  return <RegisterPane.Provider value={register}>{children}
-    {shown && element && createPortal(<PlanningBoardDayGoalMark target={shown} verticalScale={Number(element.dataset.ganttVerticalScale ?? 1)}
+  return <RegisterPane.Provider value={enabled ? register : null}>{children}
+    {enabled && shown && element && createPortal(<PlanningBoardDayGoalMark target={shown} verticalScale={Number(element.dataset.ganttVerticalScale ?? 1)}
       labelAbove={shown.pane.rows[0]?.key !== shown.row.key}
       duration={preview && dayGoalDuration(shown.time, now)} onPointerDown={begin} />, element)}
   </RegisterPane.Provider>;

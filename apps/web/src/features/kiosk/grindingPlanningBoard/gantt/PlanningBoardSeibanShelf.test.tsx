@@ -1,5 +1,5 @@
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
-import { createRef } from 'react';
+import { createRef, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
@@ -523,6 +523,78 @@ it('keeps the column after the last bar on the shown machine is completed by han
   expect(columnsFor(onMachine('manual'))).toEqual([items[2]!.fseiban]);
   expect(columnsFor(onMachine('import'))).toEqual([]);
   expect(columnsFor(onMachine('manual'), '588')).toEqual([]);
+});
+
+it('moves blinking columns and parts forward in order and restores their order on dismissal', () => {
+  const members = [
+    { ...items[0]!, fseiban: 'S1' },
+    { ...items[1]!, fseiban: 'S2' },
+    { ...items[2]!, fseiban: 'S3' }
+  ];
+  const finished = [
+    { ...members[1]!, itemId: 'done2', fhincd: 'P2', fhinmei: '部品2', isCompleted: true },
+    { ...members[2]!, itemId: 'done3', fhincd: 'P3', fhinmei: '部品3', isCompleted: true }
+  ];
+  const colors = new Map(members.map(item => [item.fseiban, 'bg-sky-400']));
+  const project = (ids: string[]) => buildPlanningBoardSeibanShelf(members, [], ['021'], colors, 'cutting', false, finished, new Set(ids));
+  const sorted = project(['done3', 'done2']);
+  expect(sorted.map(column => column.seiban)).toEqual(['S2', 'S3', 'S1']);
+  expect(sorted[0]?.parts.map(part => part.code)).toEqual(['P2', 'P1']);
+  expect(sorted[1]?.parts.map(part => part.code)).toEqual(['P3', 'P1']);
+  const restored = project([]);
+  expect(restored.map(column => column.seiban)).toEqual(['S1', 'S2', 'S3']);
+  expect(restored[1]?.parts.map(part => part.code)).toEqual(['P1', 'P2']);
+});
+
+it('keeps an imported completion-only column in remaining view while it blinks', () => {
+  const done = { ...items[0]!, isCompleted: true, completionSource: 'import' } as const;
+  const layout = { groups: [], forwardQueue: [] } as unknown as GanttLayout;
+  function Shelf() {
+    const columns = usePlanningBoardSeibanShelf(layout, [], ['021'], [], new Set(), true);
+    return <PlanningBoardSeibanShelf {...props} columns={columns} />;
+  }
+  const value = { items: [done], onToggle: vi.fn(), pendingIds: new Set<string>(), disabled: false, refresh: vi.fn(),
+    beacons: { ids: new Set([done.itemId]), dismiss: vi.fn() } };
+  render(<PlanningBoardShelfCompletionContext.Provider value={value}><Shelf /></PlanningBoardShelfCompletionContext.Provider>);
+  fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
+  expect(screen.getByRole('button', { name: 'S1' })).toBeVisible();
+  expect(screen.getByTestId('planning-shelf-tile-a')).toHaveClass('motion-safe:before:animate-day-goal-beacon');
+});
+
+it('dismisses the frame on the first click and selects the completion on the second click', () => {
+  const done = { ...items[0]!, isCompleted: true, completionSource: 'manual' } as const;
+  const refresh = vi.fn();
+  function Shelf() {
+    const [ids, setIds] = useState(new Set([done.itemId]));
+    const value = { items: [done], onToggle: vi.fn(), pendingIds: new Set<string>(), disabled: false, refresh,
+      beacons: { ids, dismiss: () => setIds(new Set()) } };
+    const columns = buildPlanningBoardSeibanShelf([done], [], ['021'], colors, 'cutting', false, [], ids);
+    return <PlanningBoardShelfCompletionContext.Provider value={value}><PlanningBoardSeibanShelf {...props} columns={columns} /></PlanningBoardShelfCompletionContext.Provider>;
+  }
+  render(<Shelf />);
+  const tile = screen.getByTestId('planning-shelf-tile-a');
+  expect(tile).toHaveClass('before:border-[#22c55e]');
+  fireEvent.click(tile);
+  expect(tile).not.toHaveClass('before:border-[#22c55e]');
+  expect(tile).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByRole('button', { name: '未完了に戻す' })).toBeNull();
+  expect(refresh).not.toHaveBeenCalled();
+  fireEvent.click(tile);
+  expect(tile).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: '未完了に戻す' })).toBeVisible();
+});
+
+it('shows only the JST completion time on hover when there is a timestamp', () => {
+  const done = { ...items[0]!, isCompleted: true, completedAt: '2026-12-02T15:05:00Z' };
+  const undated = { ...items[1]!, isCompleted: true, completedAt: null };
+  render(<PlanningBoardSeibanShelf {...props} columns={buildPlanningBoardSeibanShelf([done, undated], [], ['021'], colors)} />);
+  const tile = screen.getByTestId('planning-shelf-tile-a');
+  expect(tile).not.toHaveAttribute('title');
+  fireEvent.pointerOver(tile);
+  expect(screen.getByRole('tooltip').textContent).toBe('2026/12/03 00:05');
+  fireEvent.pointerOut(tile);
+  fireEvent.pointerOver(screen.getByTestId('planning-shelf-tile-b'));
+  expect(screen.queryByRole('tooltip')).toBeNull();
 });
 
 it('underlines the seiban in the title only while one of its shown tiles has the white frame', () => {

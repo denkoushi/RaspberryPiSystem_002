@@ -1,6 +1,8 @@
 import clsx from 'clsx';
-import { Fragment, memo } from 'react';
+import { Fragment, memo, useEffect, useId, useState } from 'react';
+import { createPortal } from 'react-dom';
 
+import { pageZoom } from '../pageZoom';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
 
 import { dayLabel, dateToDay } from './planningBoardGanttLayout';
@@ -32,11 +34,34 @@ type Props = {
   cancelDrag: () => void;
 };
 
+const COMPLETED_AT_FORMAT = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+});
+
 export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanShelfColumn({
   column, enteredOnly, remaining, focused, highlightedItemId, selected, showPlaceButton, placeSelected, onFocus, toggle, clickTile, onToggleCompletion, completionDisabled, startDrag, moveDrag, endDrag, clearDrag, cancelDrag
 }: Props) {
+  const tooltipId = useId();
+  const [tip, setTip] = useState<{ itemId: string; left: number; bottom: number } | null>(null);
+  useEffect(() => {
+    if (!tip) return;
+    const hide = () => setTip(null);
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    return () => {
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+    };
+  }, [tip]);
+  const showTip = (button: HTMLButtonElement, itemId: string) => {
+    const zoom = pageZoom();
+    const rect = button.getBoundingClientRect();
+    const width = window.innerWidth / zoom;
+    setTip({ itemId, left: Math.max(8, Math.min(rect.left / zoom, width - 140)), bottom: window.innerHeight / zoom - rect.top / zoom + 4 });
+  };
   const isUnplaced = (tile: SeibanShelfTile) => !tile.placed && !tile.item.isCompleted;
-  const isVisible = (tile: SeibanShelfTile) => !remaining || isUnplaced(tile);
+  const isVisible = (tile: SeibanShelfTile) => !remaining || tile.blinking || isUnplaced(tile);
   const frameOf = ({ item: { itemId } }: SeibanShelfTile) => ({
     selected: selected.has(itemId), highlighted: highlightedItemId === itemId
   });
@@ -78,9 +103,17 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
                 const frame = frameOf(tile);
                 const color = operationSplitColor(column.color, index);
                 const done = tile.item.isCompleted;
-                return <button key={tile.item.itemId} type="button" data-testid={`planning-shelf-tile-${tile.item.itemId}`}
+                const completedAt = done && tile.item.completedAt ? Date.parse(tile.item.completedAt) : NaN;
+                const hasTime = Number.isFinite(completedAt);
+                const visibleTip = hasTime && tip?.itemId === tile.item.itemId ? tip : null;
+                return <Fragment key={tile.item.itemId}><button type="button" data-testid={`planning-shelf-tile-${tile.item.itemId}`}
                   aria-label={`${part.name || part.code} ${tile.item.itemId} ${tile.resource ?? '—'}`} aria-pressed={frame.selected}
+                  aria-describedby={visibleTip ? tooltipId : undefined}
                   data-highlighted={frame.highlighted ? '' : undefined}
+                  onPointerEnter={hasTime ? event => { if (event.pointerType !== 'touch') showTip(event.currentTarget, tile.item.itemId); } : undefined}
+                  onPointerLeave={hasTime ? () => setTip(null) : undefined}
+                  onFocus={hasTime ? event => { if (event.currentTarget.matches(':focus-visible')) showTip(event.currentTarget, tile.item.itemId); } : undefined}
+                  onBlur={hasTime ? () => setTip(null) : undefined}
                   onPointerDown={event => startDrag(event, tile.item.itemId)} onPointerMove={moveDrag} onPointerUp={endDrag}
                   onPointerCancel={cancelDrag} onLostPointerCapture={clearDrag}
                   onContextMenu={event => event.preventDefault()}
@@ -88,10 +121,15 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
                   className={clsx('relative grid h-[18px] shrink-0 touch-none select-none place-items-center rounded-[5px] font-mono text-xs font-extrabold',
                     connected.length > 1 ? 'w-[30px]' : 'w-11', visible.length > 1 && 'first:rounded-r-none last:rounded-l-none [&:not(:first-child):not(:last-child)]:rounded-none',
                     !tile.placed && !done && 'border-2 border-dashed', tile.placed && !done && tile.item.waitingForPair && 'opacity-[.45]',
+                    tile.blinking && 'before:pointer-events-none before:absolute before:-inset-[3px] before:rounded-[7px] before:border-2 before:border-[#22c55e] before:shadow-[0_0_4px_#22c55e80] motion-safe:before:animate-day-goal-beacon',
                     frame.selected && 'z-[1] ring-[3px] ring-white',
                     frame.highlighted && 'after:pointer-events-none after:absolute after:-inset-[5px] after:rounded-[7px] after:border-2 after:border-white')}
                   style={done ? { background: tile.item.completionSource === 'import' ? GANTT_IMPORT_HATCH : '#475569', color: '#cbd5e1' } : { background: tile.placed ? tile.late ? '#fb7185' : color : 'transparent',
-                    borderColor: color, color: tile.late ? tile.placed ? '#fff' : '#fb7185' : tile.placed ? '#020617' : color }}>{tile.resource ?? '—'}</button>;
+                    borderColor: color, color: tile.late ? tile.placed ? '#fff' : '#fb7185' : tile.placed ? '#020617' : color }}>{tile.resource ?? '—'}</button>
+                  {visibleTip && createPortal(<span id={tooltipId} role="tooltip" style={{ left: visibleTip.left, bottom: visibleTip.bottom }}
+                    className="pointer-events-none fixed z-[110] whitespace-nowrap rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 text-xs tabular-nums text-white shadow-md">
+                    {COMPLETED_AT_FORMAT.format(completedAt)}
+                  </span>, document.body)}</Fragment>;
               })}
             </div>{completedAfter && visible.includes(completedAfter) &&
               <PlanningBoardCompletionButton item={completedAfter.item} onToggle={onToggleCompletion} disabled={completionDisabled} className="-my-[5px]" />}
