@@ -74,7 +74,41 @@ export function summarizeAssemblyPurchases(rows: readonly PurchaseRow[]): Pick<A
   return { counts, total: parts.length, parts };
 }
 
-export async function listAssemblyArrivalStatus(locationKey: string): Promise<AssemblyArrivalStatusResponse> {
+const ARRIVAL_CACHE_FRESH_MS = 60_000;
+
+/**
+ * 生産日程と購買の集計に数秒かかるため、場所ごとに結果を覚えておく。
+ * 1分以内はそのまま返し、古ければ古い結果を返しながら裏で取り直す。
+ */
+export function createAssemblyArrivalCache(
+  load: (locationKey: string) => Promise<AssemblyArrivalStatusResponse>,
+  now: () => number = Date.now
+) {
+  const entries = new Map<string, { data?: AssemblyArrivalStatusResponse; fetchedAt: number; pending?: Promise<AssemblyArrivalStatusResponse> }>();
+  const refresh = (locationKey: string) => {
+    const entry = entries.get(locationKey) ?? { fetchedAt: 0 };
+    entry.pending ??= load(locationKey)
+      .then(data => {
+        entries.set(locationKey, { data, fetchedAt: now() });
+        return data;
+      })
+      .finally(() => {
+        delete entry.pending;
+      });
+    entries.set(locationKey, entry);
+    return entry.pending;
+  };
+  return async (locationKey: string): Promise<AssemblyArrivalStatusResponse> => {
+    const entry = entries.get(locationKey);
+    if (!entry?.data) return refresh(locationKey);
+    if (now() - entry.fetchedAt > ARRIVAL_CACHE_FRESH_MS) refresh(locationKey).catch(() => undefined);
+    return entry.data;
+  };
+}
+
+export const listAssemblyArrivalStatus = createAssemblyArrivalCache(loadAssemblyArrivalStatus);
+
+async function loadAssemblyArrivalStatus(locationKey: string): Promise<AssemblyArrivalStatusResponse> {
   const asOfDate = jstDate(new Date(Date.now() - DAY_MS));
   const { orderAssignmentJoin, processingOrderExpr } = buildLeaderboardShellRankJoinContext({
     locationKey,
