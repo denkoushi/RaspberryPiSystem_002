@@ -11,7 +11,7 @@ import { KIOSK_ASSEMBLY_HOME_PATH } from '../../features/assembly/assemblyRoutes
 import { PLANNING_BOARD_KEY_CLASS } from '../../features/kiosk/grindingPlanningBoard/planningBoardKeyClass';
 import { ASCENDING_DIGIT_KEYS, KioskDigitTenkey } from '../../features/kiosk/KioskDigitTenkey';
 import { useProductionScheduleMacDeviceScope } from '../../features/kiosk/loadBalancing/useProductionScheduleMacDeviceScope';
-import { useStoredToggleSet } from '../../hooks/useStoredToggleSet';
+import { storedSeibanToggleOptions, useStoredToggleSet } from '../../hooks/useStoredToggleSet';
 
 import type { AssemblyArrivalResource, AssemblyArrivalSeiban, MaterialArrivalStatus } from '@raspi-system/shared-types';
 
@@ -31,16 +31,6 @@ const BAR_COLORS: Record<MaterialArrivalStatus, string> = {
 const BAR_STATUSES = ['received', 'partial', 'ordered', 'unordered'] as const;
 const PANEL_CLASS = 'min-h-0 min-w-0 max-h-full self-start rounded-lg border border-white/10 bg-slate-800';
 const BADGE_CLASS = '!px-[3px] !text-[10.5px]';
-
-const pickedSeibanOptions = {
-  parse: (stored: unknown) => {
-    const saved = stored as { schemaVersion?: unknown; fseibans?: unknown } | null;
-    return saved?.schemaVersion === 1 && Array.isArray(saved.fseibans)
-      ? saved.fseibans.filter((value): value is string => typeof value === 'string')
-      : [];
-  },
-  serialize: (fseibans: readonly string[]) => ({ schemaVersion: 1, fseibans })
-};
 
 function AssemblyArrivalRow({ row, picked, selected, onToggle, onSelect }: {
   row: AssemblyArrivalSeiban;
@@ -127,7 +117,7 @@ export function KioskAssemblyArrivalPage() {
   const [searchMode, setSearchMode] = useState<(typeof SEARCH_MODES)[number]>('製番');
   const [searchValue, setSearchValue] = useState('');
   const [selection, setSelection] = useState<{ resource: AssemblyArrivalResource; fseiban: string } | null>(null);
-  const { values: picked, toggle } = useStoredToggleSet('kiosk-assembly-arrival-picked-seibans', pickedSeibanOptions);
+  const { values: picked, toggle } = useStoredToggleSet('kiosk-assembly-arrival-picked-seibans', storedSeibanToggleOptions);
   const first = data?.boards.KUMITATE2[0] ?? data?.boards.KUMITATE1[0];
   const firstResource = data?.boards.KUMITATE2.length ? 'KUMITATE2' : 'KUMITATE1';
   const selected = selection && data?.boards[selection.resource].find(row => row.fseiban === selection.fseiban);
