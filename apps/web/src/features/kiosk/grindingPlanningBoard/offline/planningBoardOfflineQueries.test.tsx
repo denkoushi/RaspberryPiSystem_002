@@ -93,11 +93,10 @@ it('refreshes the board only on an arrival revision change and waits for the ref
   const view = render(<PlanningBoardOfflineProvider config={config}><PageQueries /></PlanningBoardOfflineProvider>);
   await act(async () => { for (let index = 0; index < 20; index++) await Promise.resolve(); });
   await advance(15_000);
-  // The startup revision is dropped when the probe moves the gate to a new generation,
-  // so the next revision cannot be trusted as a baseline and the board is read once more.
+  // The revision requested before the startup board read is the baseline, so going online does not read the board again.
   const initialBoardCalls = boardCalls();
-  expect(initialBoardCalls).toBe(2);
-  expect(revisionCalls()).toBe(2);
+  expect(initialBoardCalls).toBe(1);
+  expect(revisionCalls()).toBe(3);
   revision = 'changed';
   holdBoard = true;
   await advance(15_000);
@@ -116,4 +115,24 @@ it('refreshes the board only on an arrival revision change and waits for the ref
   view.rerender(<PlanningBoardOfflineProvider config={config}><PageQueries /></PlanningBoardOfflineProvider>);
   await advance(0);
   expect(boardCalls()).toBe(initialBoardCalls + 2);
+});
+
+it('reads the board again when the arrival revision moved after the startup baseline was requested', async () => {
+  function PageQueries() {
+    usePlanningBoardPageQueries({ category: 'grinding', view: 'seiban' }, {
+      refetchIntervalMs: undefined, drawerOpen: false, showCompletedCandidates: false, dueDetailFseiban: null
+    });
+    return null;
+  }
+  let revisionCalls = 0;
+  mocks.get.mockImplementation(async (path: string) => {
+    if (path.endsWith('/arrival-revision')) { revisionCalls += 1; return { status: 200, headers: {}, data: { revision: revisionCalls === 1 ? 'before' : 'after' } }; }
+    if (path.endsWith('/load')) return { status: 200, headers: {}, data: { load: [] } };
+    if (path.endsWith('/resources')) return { status: 200, headers: {}, data: { resources: [] } };
+    return { status: 200, headers: {}, data: { items: [], sourceRevision: 'source', siteKey: 'test', nextCursor: null, dailyHoursByResource: {}, runsThroughBreaksResources: [] } };
+  });
+  render(<PlanningBoardOfflineProvider config={{ ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true }}><PageQueries /></PlanningBoardOfflineProvider>);
+  await act(async () => { for (let index = 0; index < 20; index++) await Promise.resolve(); });
+  await advance(0);
+  expect(boardCalls()).toBe(2);
 });
