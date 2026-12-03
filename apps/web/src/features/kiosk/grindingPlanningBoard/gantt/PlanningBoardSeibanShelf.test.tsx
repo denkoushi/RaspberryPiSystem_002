@@ -701,3 +701,15 @@ it('underlines the seiban of a tile pressed in the pane or selected as an entere
   fireEvent.click(screen.getByTestId('planning-shelf-tile-b'));
   expect(title()).not.toHaveClass('underline');
 });
+
+it('steps the Gantt text size from 11 and keeps it per terminal', () => {
+  render(<PlanningBoardSeibanShelf {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'ガントの文字を大きく' }));
+  expect(JSON.parse(localStorage.getItem('kiosk-planning-board-gantt-font')!)).toEqual({ schemaVersion: 1, step: 12 });
+  localStorage.setItem('kiosk-planning-board-gantt-font', JSON.stringify({ schemaVersion: 1, step: 10 }));
+  fireEvent(window, new StorageEvent('storage', { key: 'kiosk-planning-board-gantt-font' }));
+  expect(screen.getByRole('button', { name: 'ガントの文字を小さく' })).toBeDisabled();
+  localStorage.setItem('kiosk-planning-board-gantt-font', JSON.stringify({ schemaVersion: 1, step: 22 }));
+  fireEvent(window, new StorageEvent('storage', { key: 'kiosk-planning-board-gantt-font' }));
+  expect(screen.getByRole('button', { name: 'ガントの文字を大きく' })).toBeDisabled();
+});
