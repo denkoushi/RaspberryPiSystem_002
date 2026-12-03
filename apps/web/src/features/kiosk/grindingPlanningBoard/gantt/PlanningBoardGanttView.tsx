@@ -46,6 +46,7 @@ import { PlanningBoardTestBarInsertionMarkers, planningBoardTestBarInsertionSlot
 import { TwoMachineChainContext, useTwoMachineChainPane } from './PlanningBoardTwoMachineChainLinks';
 import { PlanningBoardUnitOpContext } from './PlanningBoardUnitOpEditor';
 import { usePersistedPlanningBoardChainView } from './usePersistedPlanningBoardChainView';
+import { usePersistedPlanningBoardGanttFontStep } from './usePersistedPlanningBoardGanttFontStep';
 import { usePlanningBoardChainPartChange, usePlanningBoardChainVisibility } from './usePlanningBoardChainPartChange';
 import { usePlanningBoardGanttBlankTap } from './usePlanningBoardGanttBlankTap';
 import { usePlanningBoardGanttPan } from './usePlanningBoardGanttPan';
@@ -61,10 +62,8 @@ import { usePlanningBoardShelfInteraction, useShelfSelectionPreview, type Shared
 
 import type { PlanningBoardGanttHandle, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
 import type { GrindingPlanningBoardBar , GrindingPlanningBoardItem } from '@raspi-system/shared-types';
-
 export type { PlanningBoardGanttHandle } from './planningBoardGanttViewTypes';
-const EMPTY_SEIBAN_ORDER: readonly string[] = [];
-const EMPTY_CHAIN: NormalGanttBar[] = [];
+const EMPTY_SEIBAN_ORDER: readonly string[] = []; const EMPTY_CHAIN: NormalGanttBar[] = [];
 const EMPTY_SELECTION: ReadonlySet<string> = new Set<string>();
 const GANTT_BOTTOM_GAP = 10;
 // With a 2- or 4-day span a day is wide enough to show where the hours fall.
@@ -283,7 +282,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     .filter(isNormalGanttBar).filter((bar) => !bar.item.standardHoursMissing && bar.partKey === focusedPartKey).sort(compareChainStripBars) : EMPTY_CHAIN, [forward, layout, focusedPartKey]);
   const stripChain = useMemo(() => forward && focusedPartKey ? planningBoardChainStripBars(chain, chainItems, focusedPartKey, chainAllocation) : EMPTY_CHAIN, [forward, focusedPartKey, chain, chainItems, chainAllocation]);
   const stripResource = (itemId: string | null) => stripChain.find((bar) => bar.item.itemId === itemId)?.resource;
-  const { view: chainView, changeView: changeChainView } = usePersistedPlanningBoardChainView();
+  const { view: chainView, changeView: changeChainView } = usePersistedPlanningBoardChainView(); const [fontStep] = usePersistedPlanningBoardGanttFontStep();
   const linkBars = sharedChain?.bars ?? chain;
   const hasPieceLinks = useMemo(() => planningBoardHasPieceLinks(linkBars), [linkBars]);
   const effectiveChainView = sharedChain?.view ?? (hasPieceLinks ? chainView : 'process');
@@ -584,7 +583,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
               const folded = foldedRows.get(row.key);
               const rowStart = folded?.display.window.start ?? layout.start;
               const rowEnd = folded?.display.window.end ?? layout.end;
-              return <PlanningBoardForwardRowBinding insertionMarkers={insertionSlots?.has(row.key) ? <PlanningBoardTestBarInsertionMarkers slots={insertionSlots.get(row.key)!} width={width} folded={Boolean(folded)} onChoose={(after) => testBarInsertionMarkers!.choose(group.resource!, after)} /> : undefined} store={dragStore} fallback={selectionFallback} resource={group.resource} folded={Boolean(folded)} nearViewport={!foldedWindowActive || (nearbyFoldedRows?.has(row.key) ?? rowIndex < 6)} fillRowHeight={fillRowHeight} showResourceChips={showResourceChips} foldedRowDisplay={folded && rowIndex === 0 && sendOutInRow ? { ...folded.display, sendOutButton: sendOut.button(group.resource!) } : folded?.display} window={ganttWindow} registerRow={registerRow} seibanColors={seibanColors} focusedSeiban={row.bars.some((bar) => bar.item.kind !== 'test' && bar.item.fseiban === focusedSeiban) ? focusedSeiban : null} sendOutFocusId={row.bars.some((bar) => bar.item.itemId === sendOut.focusId) ? sendOut.focusId : null} key={row.key} row={row} chipsByPart={chipsByPart} placementByPart={placementByPart} start={rowStart} end={rowEnd} today={layout.today} now={folded ? layout.now! >= folded.display.window.start && layout.now! < folded.display.window.end ? singleResourceWindowTime(folded.display.window, layout.now!) : NaN : layout.now!} width={width} dayWidth={dayWidth} scale={scale}
+              return <PlanningBoardForwardRowBinding insertionMarkers={insertionSlots?.has(row.key) ? <PlanningBoardTestBarInsertionMarkers slots={insertionSlots.get(row.key)!} width={width} folded={Boolean(folded)} onChoose={(after) => testBarInsertionMarkers!.choose(group.resource!, after)} /> : undefined} store={dragStore} fallback={selectionFallback} resource={group.resource} folded={Boolean(folded)} nearViewport={!foldedWindowActive || (nearbyFoldedRows?.has(row.key) ?? rowIndex < 6)} fillRowHeight={fillRowHeight} showResourceChips={showResourceChips} foldedRowDisplay={folded && rowIndex === 0 && sendOutInRow ? { ...folded.display, sendOutButton: sendOut.button(group.resource!) } : folded?.display} window={ganttWindow} registerRow={registerRow} seibanColors={seibanColors} focusedSeiban={row.bars.some((bar) => bar.item.kind !== 'test' && bar.item.fseiban === focusedSeiban) ? focusedSeiban : null} sendOutFocusId={row.bars.some((bar) => bar.item.itemId === sendOut.focusId) ? sendOut.focusId : null} key={row.key} row={row} chipsByPart={chipsByPart} placementByPart={placementByPart} start={rowStart} end={rowEnd} today={layout.today} now={folded ? layout.now! >= folded.display.window.start && layout.now! < folded.display.window.end ? singleResourceWindowTime(folded.display.window, layout.now!) : NaN : layout.now!} width={width} dayWidth={dayWidth} scale={scale} fontStep={fontStep}
                 pausesForBreaks={group.resource ? !runsThroughBreaks?.has(group.resource) : row.bars.some((bar) => !runsThroughBreaks?.has(bar.resource))}
                 hours={group.resource ? dailyHoursByResource[group.resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS : Math.max(...row.bars.map((bar) => dailyHoursByResource[bar.resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS), GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS)}
                 onShowQueue={testBarInsertionMarkers ? closeQueue : showQueue} onLeaveQueue={leaveQueue} onCloseQueue={closeQueue} selectedItemIds={rowSelections.get(row.key) ?? EMPTY_SELECTION} disabled={interaction.disabled || Boolean(testBarInsertionMarkers)} dragDisabled={interaction.dragDisabled}

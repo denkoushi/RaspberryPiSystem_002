@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { canReorderForwardBars, forwardItemDetails, forwardDueLabel, forwardQueueWindow, forwardStartLabel } from './planningBoardForwardQueue';
+import { canReorderForwardBars, forwardDueLabel, forwardQueueWindow, forwardStartLabel } from './planningBoardForwardQueue';
 import { buildForwardPlanningBoardGanttLayout, dateToDay } from './planningBoardGanttLayout';
 
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
@@ -39,12 +39,6 @@ describe('forward queue helpers', () => {
     expect(forwardQueueWindow(layout(entries), entries[5]!).map(({ position }) => position)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
     expect(forwardQueueWindow(layout(entries), entries[11]!).map(({ position }) => position)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
     expect(forwardQueueWindow(layout(entries), bar('missing'))).toEqual([]);
-  });
-  it('omits null/empty parts and preserves zero quantity', () => {
-    expect(forwardItemDetails(item())).toBe('26-1001 · P1 · 1個 · 機種');
-    expect(forwardItemDetails(item({ plannedQuantity: null, machineName: ' ' }))).toBe('26-1001 · P1');
-    expect(forwardItemDetails(item({ fseiban: '', fhincd: '', plannedQuantity: 0, machineName: null }))).toBe('0個');
-    expect(forwardItemDetails(item({ machineName: 'ｐｓｇ６３　ａ' }))).toBe('26-1001 · P1 · 1個 · PSG63 A');
   });
   it('inserts unarrived jobs at saved slots while keeping arrived jobs in start order', () => {
     const first = bar('first', today);

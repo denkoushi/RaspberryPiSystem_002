@@ -2,15 +2,15 @@ import clsx from 'clsx';
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { PlacementLocationBadge } from '../../../../components/kiosk/PlacementLocationBadge';
-import { normalizeFullMachineName } from '../../productionSchedule/machineName';
+import { normalizeFullMachineName, normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { formatPlanningBoardItemMinutes } from '../planningBoardLoad';
 
+import { barTextMetrics, layoutBarText } from './planningBoardBarTextLayout';
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
 import { CHIP_LINE_HEIGHT, CHIP_STRIP_FIT, layoutChipStrips, layoutForwardRowChips } from './planningBoardChipStrips';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
 import { allowedForwardDropResources, beginForwardDropCache, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar } from './planningBoardForwardDrop';
-import { forwardItemDetails } from './planningBoardForwardQueue';
 import { FOLDED_BAR_TOP, FOLDED_ROW_BASE_HEIGHT, NORMAL_BAR_TOP, NORMAL_ROW_BASE_HEIGHT, operationSplitGap } from './planningBoardGanttGeometry';
 import { dateToDay, workingPeriods } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH } from './PlanningBoardGanttRow';
@@ -24,6 +24,7 @@ import { PlanningBoardPinIcon } from './PlanningBoardPinIcon';
 import { operationSplitColor } from './planningBoardSeibanColor';
 import { singleResourceWindowTime } from './planningBoardSingleResourceWindows';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
+import { GANTT_FONT_DEFAULT } from './usePersistedPlanningBoardGanttFontStep';
 import { isSecondaryPress } from './usePlanningBoardHeadShift';
 
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
@@ -64,6 +65,7 @@ type Props = {
   width: number;
   dayWidth: number;
   scale: number;
+  fontStep?: number;
   onShowQueue: (bar: GanttBar, anchor: HTMLButtonElement) => void;
   onLeaveQueue: () => void;
   onCloseQueue: () => void;
@@ -95,7 +97,7 @@ export const GANTT_FILL_MAX_TEXT_SCALE = 1.4;
 
 const EDGE_SCROLL_DELAY_MS = 500;
 
-export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, fillRowHeight, showResourceChips, foldedRowDisplay, insertionMarkers, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, onShowQueue, onLeaveQueue, onCloseQueue,
+export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, fillRowHeight, showResourceChips, foldedRowDisplay, insertionMarkers, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, fontStep = GANTT_FONT_DEFAULT, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
   lanes, draggedItemId, insertionLeft, replacementItemId, onDragPreview, focusedPartKey, chainPositions, onFocusChain, onBarTap, onHeadShiftStart }: Props) {
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
@@ -252,6 +254,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   const verticalScale = fillRowHeight === undefined ? 1 : rowHeight / originalHeight;
   // Text grows less than the bar so names and part numbers still fit the fixed-width columns.
   const textScale = Math.min(verticalScale, GANTT_FILL_MAX_TEXT_SCALE);
+  const barFont = barTextMetrics(fontStep * textScale);
   const scaledChips = useMemo(() => !chipLayout || verticalScale === 1 ? chipLayout : layoutChipStrips(chipLayout.strips.map((strip) => ({
     ...strip, left: strip.left / verticalScale
   })), { ...CHIP_STRIP_FIT, maxLines: chipLayout.lines }), [chipLayout, verticalScale]);
@@ -304,7 +307,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
               aria-pressed={pinMode ? Boolean(normal?.orderPinned) : selected} disabled={disabled || bar.item.isCompleted || normal?.standardHoursMissing}
               title={normal?.standardHoursMissing ? `${normal.processOrder} 標準工数入力忘れ` : undefined}
               data-drag-disabled={pinMode || dragDisabled || disabled || !resourceView || normal?.standardHoursMissing}
-              className={clsx('absolute h-[70px] select-none rounded text-left text-[11px] font-bold leading-[14px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white',
+              className={clsx('absolute h-[70px] select-none rounded text-left font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-white',
                 entryDrag?.only && !dragDisabled ? 'cursor-grab touch-none' : 'touch-pan-y',
                 inChain && index === 0 ? 'overflow-visible' : 'overflow-hidden',
                 seibanColors && bar.tone === 'completed' ? 'bg-slate-600 text-slate-300' : color ? `${color} text-slate-950` : bar.tone === 'late' ? 'bg-rose-400 text-slate-950' : 'bg-sky-400 text-slate-950',
@@ -315,7 +318,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 normal?.quantityWarning && '!outline !outline-2 !-outline-offset-2 !outline-red-500',
                 split && opIndex > 0 && 'border-l border-slate-950/60',
                 index > 0 && 'border-l-2 border-dashed border-slate-950')}
-              style={{ top: (foldedWindow ? FOLDED_BAR_TOP : NORMAL_BAR_TOP) * verticalScale, height: 70 * verticalScale, fontSize: 11 * textScale, lineHeight: `${14 * textScale}px`, boxShadow: normal?.orderPinned ? `${sendOutFocused || focusedSeiban === normal?.fseiban ? 'var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), ' : ''}inset 0 0 0 3px rgb(251 191 36)` : undefined, left: (segment.start - start) * dayWidth, width: segmentWidth,
+              style={{ top: (foldedWindow ? FOLDED_BAR_TOP : NORMAL_BAR_TOP) * verticalScale, height: 70 * verticalScale, fontSize: barFont.fontSize, lineHeight: `${barFont.lineHeight}px`, boxShadow: normal?.orderPinned ? `${sendOutFocused || focusedSeiban === normal?.fseiban ? 'var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), ' : ''}inset 0 0 0 3px rgb(251 191 36)` : undefined, left: (segment.start - start) * dayWidth, width: segmentWidth,
                 borderRadius: split && !bar.item.itemId.startsWith('piece:') ? 0 : undefined,
                 clipPath: !split && bar.item.kind === 'piece' && segmentWidth >= PIECE_NOTCH_MIN_WIDTH ? pieceNotchClipPath({ left: index === 0, right: index === segments.length - 1 }) : undefined,
                 backgroundColor: draggedItemId === bar.item.itemId ? 'rgb(15 23 42)' : test ? '#c4b5fd' : undefined,
@@ -371,10 +374,15 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
               {bar.opSegments && <PlanningBoardUnitBarSections bar={bar} start={segment.start} end={segment.end} />}
               {normal?.orderPinned && index === 0 && <PlanningBoardPinIcon className="pointer-events-none absolute bottom-1 right-1 h-4 w-4 text-amber-300" />}
               {!split && inChain && chainPositions.has(bar.item.itemId) && index === 0 && <span data-testid={`planning-gantt-chain-badge-${bar.item.itemId}`} className="pointer-events-none absolute right-0 top-0 grid h-[22px] w-[22px] place-items-center rounded-full bg-slate-950 font-mono text-xs font-bold text-white">{chainPositions.get(bar.item.itemId)}</span>}
-              {test ? <span className="block px-1"><b className="block">{normalizeFullMachineName(test.name)}</b><span className="block">{test.minutes}分</span></span> : bar.unknown ? normal?.standardHoursMissing ? `${normal.processOrder} 標準工数入力忘れ` : '所要不明' : segmentWidth >= 48
-                ? <span className={clsx("block break-all px-1", bar.opSegments && "relative")}>{(!split || opIndex === 0 && index === 0 && !bar.opSplitContinuation) && <b className="line-clamp-2">{normal?.fhinmei || normal?.fhincd}</b>}
-                  {!split && <small style={{ fontSize: 11 * textScale }} className="line-clamp-3 text-[11px] font-normal">{index > 0 ? '続き' : scale <= 2 ? forwardItemDetails(bar.item) : formatPlanningBoardItemMinutes(bar.item)}</small>}
-                </span> : null}
+              {test ? <span className="block px-1"><b className="block">{normalizeFullMachineName(test.name)}</b><span className="block">{test.minutes}分</span></span> : bar.unknown ? normal?.standardHoursMissing ? `${normal.processOrder} 標準工数入力忘れ` : '所要不明' : (() => {
+                const name = normal?.fhinmei || normal?.fhincd || '';
+                const text = layoutBarText({ name, width: segmentWidth, fontSize: barFont.fontSize, barHeight: 70 * verticalScale, details: split ? { kind: 'fixed', tokens: [] }
+                  : index > 0 ? { kind: 'fixed', tokens: ['続き'] } : scale > 2 ? { kind: 'fixed', tokens: [formatPlanningBoardItemMinutes(bar.item)] }
+                    : { kind: 'item', seiban: normal?.fseiban ?? '', partNumber: normal?.fhincd ?? '', quantity: normal?.plannedQuantity == null ? null : `${normal.plannedQuantity}個`, machine: normalizeMachineName(normal?.machineName) } });
+                return text && <span className={clsx("block break-all px-1", bar.opSegments && "relative")}>{(!split || opIndex === 0 && index === 0 && !bar.opSplitContinuation) && <b className="line-clamp-2" style={{ WebkitLineClamp: text.nameLines }}>{name}</b>}
+                  {!split && text.details.map((line, lineIndex) => <span key={lineIndex} className="block whitespace-nowrap font-normal">{line}</span>)}
+                </span>;
+              })()}
             </button>{split && <span aria-hidden="true" data-gantt-unit-underline data-seiban-unfocused={focusedSeiban === null ? 'underline' : undefined} className={clsx('pointer-events-none absolute h-[3px] rounded', focusedSeiban !== null && focusedSeiban !== normal?.fseiban ? 'opacity-20' : focusedPartKey !== null && !inChain ? 'opacity-30' : undefined)}
               style={{ top: (foldedWindow ? 95 : NORMAL_BAR_TOP + 73) * verticalScale, left: (segment.start - start) * dayWidth, width: segmentWidth, background: operationSplitColor(color, 0) }} />}</div>;
           })}
