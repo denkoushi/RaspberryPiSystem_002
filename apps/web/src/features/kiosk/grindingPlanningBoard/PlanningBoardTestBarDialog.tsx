@@ -19,7 +19,7 @@ type CandidateTab = keyof typeof candidateTabs;
 function useTestBarPartPicker(candidates: Candidates | undefined, initialQuery = '') {
   const [chosenTab, setChosenTab] = useState<CandidateTab | null>(null);
   const choices = useMemo(() => ({
-    recent: [...new Set((candidates?.recent ?? []).map(normalizeFullMachineName))].map(partName => ({ partName })),
+    recent: [...new Set((candidates?.recent ?? []).map(normalizeFullMachineName))].filter(Boolean).slice(0, 30).map(partName => ({ partName })),
     machine: (candidates?.parts ?? []).filter(part => part.machineStock),
     part: (candidates?.parts ?? []).filter(part => !part.machineStock)
   }), [candidates]);
