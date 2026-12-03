@@ -1,7 +1,7 @@
 import type { Prisma, ProductionScheduleGrindingPlanningBoardMount } from '@prisma/client';
 import {
-  ganttRequiredMinutes, planningBoardUnitSetupMinutes,
-  requiredMinutesUnknown, unitSetupMinutesByResource, type GrindingPlanningBoardItem
+  earliestPlanningBoardCountingStart, planningBoardMountMinutes, unitSetupMinutesByResource,
+  type GrindingPlanningBoardItem, type GrindingPlanningBoardMountTimingRequest, type GrindingPlanningBoardMountTimingResponse
 } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { logger } from '../../../lib/logger.js';
@@ -13,7 +13,8 @@ import { runSessakuPieceOperation } from '../sessaku-pieces/piece-audit.js';
 import { setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces/sessaku-pieces.service.js';
 import { isCategoryResource, type MountCompletionGuard, type PlanningState } from './shared.js';
 import { readLaneCandidateKeys, readOverrides, readWinnerRowsByFseibans } from './source.js';
-import { readState, readStateUncheckedFseibans, stateOrder } from './state.js';
+import { lockPlanningSourceRows } from './source-row-lock.js';
+import { lockState, readState, readStateUncheckedFseibans, stateOrder } from './state.js';
 import { mixedPlanningLane, readPlanningTestBars } from './test-bars.js';
 import { resolveCurrentProjectionInTransaction } from './write.js';
 
@@ -47,10 +48,7 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
   for (const resource of resources) {
     const [item] = mixedPlanningLane(items, testBars, order, resource);
     if (!item || item.kind === 'test') continue;
-    const processing = ganttRequiredMinutes(item);
-    const minutes = processing == null || requiredMinutesUnknown(item) || item.standardHoursMissing
-      ? null : processing + planningBoardUnitSetupMinutes(item, undefined, undefined, setup.get(resource));
-    heads.set(resource, { item, minutes });
+    heads.set(resource, { item, minutes: planningBoardMountMinutes(item, setup.get(resource)) });
   }
   return heads;
 }
@@ -66,6 +64,31 @@ function isMountedItem(item: GrindingPlanningBoardItem | undefined, mount: Mount
 
 function elapsed(now: Date, started: Date, minutes: number | null | undefined): boolean {
   return minutes != null && Number.isFinite(minutes) && minutes > 0 && now.getTime() - started.getTime() >= minutes * MINUTE_MS;
+}
+
+export async function updatePlanningBoardMountTiming({ siteKey, itemId, sourceRowId, expectedCountingStartedAt, countingStartedAt }: GrindingPlanningBoardMountTimingRequest & { siteKey: string }, now?: Date): Promise<GrindingPlanningBoardMountTimingResponse> {
+  const stale = () => new ApiError(409, '取り付けまたは加工順が更新されています', undefined, 'STALE_PLANNING_BOARD_MOUNT');
+  return prisma.$transaction(async (tx) => {
+    const state = await lockState(tx, siteKey);
+    await lockPlanningSourceRows(tx, [sourceRowId]);
+    const mount = await tx.productionScheduleGrindingPlanningBoardMount.findFirst({
+      where: { siteKey, itemKey: itemId, sourceRowId, mountedAt: { not: null }, countingStartedAt: new Date(expectedCountingStartedAt) }
+    });
+    if (!mount) throw stale();
+    const head = (await readHeads(tx, siteKey, state, [mount.resourceCd])).get(mount.resourceCd);
+    if (!head || !isMountedItem(head.item, mount)) throw stale();
+    if (head.minutes == null) throw new ApiError(409, '標準工数が不明です', undefined, 'PLANNING_BOARD_MOUNT_MINUTES_UNKNOWN');
+    const minimum = earliestPlanningBoardCountingStart((now ?? new Date()).getTime(), head.minutes);
+    // Moving earlier never makes the completion later, even when less than one step remains.
+    const requested = Date.parse(countingStartedAt);
+    const next = new Date(Math.max(requested, requested < mount.countingStartedAt!.getTime() ? Math.min(minimum, mount.countingStartedAt!.getTime()) : minimum));
+    // The scheduler's timing pass uses the same compare-and-set, while its completion locks the board and source row.
+    const saved = await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
+      where: mountWhere(siteKey, mount), data: { countingStartedAt: next }
+    });
+    if (!saved.count) throw stale();
+    return { countingStartedAt: next.toISOString() };
+  }, { timeout: 30_000 });
 }
 
 async function completeMount(siteKey: string, mount: Mount, item: GrindingPlanningBoardItem, now: Date) {

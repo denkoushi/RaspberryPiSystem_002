@@ -44,7 +44,7 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
   const [policy, overrides, mounts] = await Promise.all([
     getResourceCategoryPolicy({ siteKey: params.siteKey }), readOverrides(params.client, params.siteKey),
     params.category === 'cutting' && rows.length ? params.client.productionScheduleGrindingPlanningBoardMount.findMany({
-      select: { itemKey: true, sourceRowId: true, resourceCd: true, palletNo: true }
+      select: { itemKey: true, sourceRowId: true, resourceCd: true, palletNo: true, siteKey: true, countingStartedAt: true }
     }) : []
   ]);
   const details = source.details;
@@ -62,6 +62,7 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
       const mount = mountsByItem.get(`${item.sourceRowId}:${item.itemId}`);
       if (mount && !item.isCompleted && mount.resourceCd === item.effectiveResourceCd) {
         item.mountedResourceCd = mount.resourceCd;
+        if (mount.siteKey === params.siteKey) item.countingStartedAt = mount.countingStartedAt?.toISOString() ?? null;
         if (mount.palletNo != null) item.mountedPalletNo = mount.palletNo;
       }
     }

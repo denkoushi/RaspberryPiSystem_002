@@ -6,7 +6,11 @@ import type { GrindingPlanningBoardTestBar, GrindingPlanningBoardItem } from '@r
 
 export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpecialDue?: 'today' | 'overnight' | null };
 export type PlanningBoardWriteDisplay = { items: PlanningBoardDisplayItem[]; order: string[]; uncheckedFseibans: string[] };
+type MountTiming = { itemId: string; expectedCountingStartedAt: string; countingStartedAt: string };
+// Server values this saved timing replaced; a refresh still showing one of them is older than the save.
+type KeptMountTiming = { countingStartedAt: string; superseded: ReadonlySet<string> };
 export type PlanningBoardWriteResult = {
+  mountTiming?: MountTiming;
   testBars?: GrindingPlanningBoardTestBar[];
   nextTestBarSequence?: number;
   items?: GrindingPlanningBoardItem[];
@@ -58,7 +62,7 @@ function savedFields(base: GrindingPlanningBoardItem, saved: GrindingPlanningBoa
     alternateRank: saved.alternateRank, effectiveResourceCd: saved.effectiveResourceCd,
     effectiveDueDate: saved.effectiveDueDate, specialDue: saved.specialDue, orderPinned: saved.orderPinned,
     ...(base.mountedResourceCd && (base.mountedResourceCd !== saved.effectiveResourceCd || saved.entered === false && base.entered)
-      ? { mountedResourceCd: null } : {}),
+      ? { mountedResourceCd: null, countingStartedAt: null } : {}),
     ...(saved.entered === undefined ? {} : { entered: saved.entered }) };
 }
 
@@ -68,6 +72,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
   const latest = useRef(options);
   latest.current = options;
   const createState = () => ({ scope: options.scope, writes: [] as PlanningBoardWrite[], confirmed: new Map<string, Confirmed>(),
+    mountTimings: new Map<string, KeptMountTiming>(),
     confirmedOrder: null as null | { order: string[]; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
     sourceRevision: options.sourceRevision, staleRevisions: new Set<string>(),
     awaitingItems: new Map<string, { items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> }>(),
@@ -94,6 +99,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     let dirty = false;
     if (current.blocked && current.blockedAt && (current.blockedAt.sourceRevision !== options.sourceRevision || current.blockedAt.items !== options.items)) {
       current.confirmed.clear(); current.confirmedOrder = null;
+      current.mountTimings.clear();
       current.sourceRevision = options.sourceRevision; current.staleRevisions.clear();
       current.blocked = false; current.blockedAt = null; dirty = true;
     }
@@ -110,6 +116,12 @@ export function usePlanningBoardWriteQueue(options: Options) {
       const saved = current.confirmed.get(item.itemId);
       if (saved && (item.itemRevision === saved.item.itemRevision || !saved.stale.has(item.itemRevision))) {
         current.confirmed.delete(item.itemId); dirty = true;
+      }
+    }
+    for (const [id, timing] of current.mountTimings) {
+      const counting = options.items.find((item) => item.itemId === id)?.countingStartedAt;
+      if (!counting || !timing.superseded.has(counting)) {
+        current.mountTimings.delete(id); dirty = true;
       }
     }
     const savedOrder = current.confirmedOrder;
@@ -130,7 +142,10 @@ export function usePlanningBoardWriteQueue(options: Options) {
     let result: PlanningBoardWriteDisplay = {
       items: options.items.map((item) => {
         const saved = current.confirmed.get(item.itemId)?.item;
-        return saved ? savedFields(item, saved) : item;
+        const base = saved ? savedFields(item, saved) : item;
+        const timing = current.mountTimings.get(item.itemId);
+        return timing && base.countingStartedAt && timing.superseded.has(base.countingStartedAt)
+          ? { ...base, countingStartedAt: timing.countingStartedAt } : base;
       }),
       order: current.confirmedOrder?.order ?? options.order,
       uncheckedFseibans: current.confirmedOrder?.uncheckedFseibans ?? options.uncheckedFseibans ?? []
@@ -145,7 +160,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     const current = state.current;
     for (const write of current.writes) write.onDiscarded?.();
     current.writes = [];
-    state.current = { ...current, writes: [], confirmed: new Map(), confirmedOrder: null, staleRevisions: new Set(), awaitingItems: new Map(), blockedAt: null, running: false, recovering: false, blocked: false };
+    state.current = { ...current, writes: [], confirmed: new Map(), mountTimings: new Map(), confirmedOrder: null, staleRevisions: new Set(), awaitingItems: new Map(), blockedAt: null, running: false, recovering: false, blocked: false };
   }), [gate]);
 
   const enqueue = useCallback((write: PlanningBoardWrite): boolean => {
@@ -174,6 +189,12 @@ export function usePlanningBoardWriteQueue(options: Options) {
             const result = await gate.run(() => next.save({ sourceRevision: current.sourceRevision,
               item: (original) => current.confirmed.get(original.itemId)?.item ?? original }));
             if (!mounted.current || current !== state.current || generation !== gate.generation()) return;
+            if (result.mountTiming) {
+              const timing = result.mountTiming;
+              const previous = current.mountTimings.get(timing.itemId);
+              current.mountTimings.set(timing.itemId, { countingStartedAt: timing.countingStartedAt,
+                superseded: new Set([...(previous?.countingStartedAt === timing.expectedCountingStartedAt ? previous.superseded : []), timing.expectedCountingStartedAt]) });
+            }
             if (result.awaitItemRefresh) {
               const stale = new Map([...current.confirmed].map(([id, saved]) => [id, new Set([...saved.stale, saved.item.itemRevision])]));
               for (const seiban of next.seibans) current.awaitingItems.set(seiban, { items: requestItems, sourceRevision: requestRevision, stale });
@@ -263,6 +284,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
   const acceptRefreshedState = useCallback(() => {
     if (state.current.running) return;
     state.current.confirmed.clear(); state.current.confirmedOrder = null;
+    state.current.mountTimings.clear();
     state.current.sourceRevision = latest.current.sourceRevision;
     state.current.blocked = false; state.current.blockedAt = null; state.current.staleRevisions.clear(); state.current.awaitingItems.clear();
     changed();

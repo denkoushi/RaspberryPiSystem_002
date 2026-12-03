@@ -1,6 +1,8 @@
 import { isProductionScheduleGrindingResourceCd } from '@raspi-system/shared-types';
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
+import { updateKioskGrindingPlanningBoardMountTiming } from '../../../api/domains/production-schedule/grinding-planning-board';
+
 import { PlanningBoardGanttDisplay } from './gantt/PlanningBoardGanttDisplay';
 import { PlanningBoardSeibanDrawerContext } from './gantt/planningBoardSeibanDrawer';
 import { PlanningBoardFocusView } from './PlanningBoardFocusView';
@@ -12,6 +14,7 @@ import type { PlanningBoardGanttCapacity , PlanningBoardEnteredOrder, PlanningBo
 import type { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
 import type { OrderPreview } from './planningBoardPageModel';
 import type { PlanningBoardAllocation } from './types';
+import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import type { SyntheticEvent } from 'react';
 
@@ -48,7 +51,7 @@ type Props = {
   moveResourceInGantt: (item: GrindingPlanningBoardItem, targetResource: string, targetItem: GrindingPlanningBoardItem | null, placement: GrindingPlanningBoardResourceOrderPlacement) => void;
   canMoveResource: (item: GrindingPlanningBoardItem, resource: string) => boolean;
   interactionLocked: boolean;
-  writeQueue: { pending: boolean };
+  writeQueue: Pick<ReturnType<typeof usePlanningBoardWriteQueue>, 'pending' | 'enqueue'>;
   allocation: PlanningBoardAllocation;
   writeBlocked: boolean;
   piecesWriting: boolean;
@@ -90,6 +93,21 @@ export function PlanningBoardPageView({
     && !isProductionScheduleGrindingResourceCd(resourceCd) && data?.resourceCategories?.[resourceCd] !== 'grinding'
     && !(resourcesQuery.data?.resourceItems ?? []).some((item) => item.resourceCd === resourceCd && item.excluded);
   const writingRef = useRef(piecesWriting);
+  const { enqueue } = writeQueue;
+  const shiftHead = useCallback((item: GrindingPlanningBoardItem, countingStartedAt: string) => {
+    const expectedCountingStartedAt = item.countingStartedAt;
+    if (!expectedCountingStartedAt) return;
+    const { itemId, sourceRowId } = item;
+    enqueue({
+      quiet: true, label: '加工開始時刻', affectsLoad: false, itemIds: [itemId], seibans: [item.fseiban],
+      apply: (display) => ({ ...display, items: display.items.map((entry) =>
+        entry.itemId === itemId && entry.countingStartedAt === expectedCountingStartedAt
+          ? { ...entry, countingStartedAt } : entry) }),
+      save: async () => ({ mountTiming: { itemId, expectedCountingStartedAt, ...await updateKioskGrindingPlanningBoardMountTiming({
+        itemId, sourceRowId, expectedCountingStartedAt, countingStartedAt
+      }) } })
+    });
+  }, [enqueue]);
   useLayoutEffect(() => { writingRef.current = piecesWriting; }, [piecesWriting]);
   // Only write controls in this DOM subtree are gated. Portaled rank choices
   // use the table's stable handler; dialogs and navigation remain interactive.
@@ -133,7 +151,8 @@ export function PlanningBoardPageView({
           onClearSelection={clearSelection}
           onToggleItem={(item, selected) => { gantt.testBarControls?.select(item, selected); if (item.kind !== 'test') toggleItem(item, selected); }}
           onCompleteToggle={(item, intent) => { if (item.kind === 'test') gantt.testBarControls?.complete(item, intent); else void toggleCompletion(item, intent); }} completionPendingItemIds={completionPendingItemIds} onDueDrop={moveDueByDrag}
-          mount={mountActions && { ...mountActions, disabled: !bulkReady || writeBlocked || writeQueue.pending || piecesWriting || Boolean(orderPreview) }}
+          mount={mountActions && { ...mountActions, shiftHead,
+            disabled: !bulkReady || writeBlocked || writeQueue.pending || piecesWriting || Boolean(orderPreview) }}
           resourceMove={{ onResourceReorder: (item, target, placement) => { if (item.kind === 'test' || target.kind === 'test' || gantt.testBarControls?.bars.some((bar) => !bar.isCompleted && bar.resourceCd === planningBoardItemResource(item))) gantt.testBarControls?.reorder?.(item, target, placement); else reorderResourceByDrag(item, target, placement); },
             onResourceMove: moveResourceInGantt, canMoveResource: (item, resource) => (item as GrindingPlanningBoardBar).kind !== 'test' && data.resources.includes(resource) && canMoveResource(item, resource) }}
           resourceOrderPending={writeQueue.pending}

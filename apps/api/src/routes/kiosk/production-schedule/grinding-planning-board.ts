@@ -1,5 +1,6 @@
 import { getSameModelResourceGroupsForSite, replaceSameModelResourceGroupsForSite, kioskSameModelGroupsSchema } from '../../../services/production-schedule/same-model-resource-groups.service.js';
 import { ApiError } from '../../../lib/errors.js';
+import { updatePlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import { updateGrindingPlanningBoardResourceMove } from '../../../services/production-schedule/grinding-planning-board/write.js';
 import { createPlanningTestBar, getPlanningTestBarPartCandidates, mutatePlanningTestBar } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
 import { createPlanningPair, deletePlanningPair, getPlanningPairCandidates, getPlanningPairStatus, getPlanningPairSuggestions, readPlanningPairs } from '../../../services/production-schedule/grinding-planning-board/pairs.js';
@@ -41,6 +42,7 @@ import {
 } from '../../../services/production-schedule/grinding-planning-board-resource-capacity.service.js';
 import { grindingPlanningBoardCategorySchema, type KioskRouteDeps } from './shared.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../../lib/terminal-route-rate-limit.js';
+import { offsetDateTimeSchema } from '../../../lib/offset-datetime-schema.js';
 
 const scheduleSourceSchema = z.enum(GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES).default('both');
 const pairPartNameSchema = z.string().refine((name) => Boolean(name.trim()) && !name.includes('\u0000') && [...name].length <= 200);
@@ -68,6 +70,13 @@ const querySchema = z.object({
 });
 
 const sourceRevisionSchema = z.string().min(1).max(256);
+const mountTimeSchema = offsetDateTimeSchema;
+const mountTimingBodySchema = z.object({
+  itemId: z.string().min(1).max(1000),
+  sourceRowId: z.string().min(1).max(1000),
+  expectedCountingStartedAt: mountTimeSchema,
+  countingStartedAt: mountTimeSchema
+});
 const testBarMinutesSchema = z.number().int().min(TEST_BAR_MINUTES.min).max(TEST_BAR_MINUTES.max);
 
 const processChipsBodySchema: z.ZodType<GrindingPlanningBoardProcessChipsRequest> = z.object({
@@ -424,6 +433,12 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const result = await updateGrindingPlanningBoardOverrides({ siteKey: scope.siteKey, ...body });
     void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
     return result;
+  });
+
+  app.put('/kiosk/production-schedule/grinding-planning-board/mount-timing', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+    const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
+    const { siteKey } = deps.resolveLocationScopeContext(clientDevice);
+    return updatePlanningBoardMountTiming({ ...mountTimingBodySchema.parse(request.body), siteKey });
   });
 
   for (const method of ['PUT', 'DELETE'] as const) {

@@ -758,14 +758,15 @@ describe('grinding planning board service orchestration', () => {
     expect(saved.itemRevision).toBe(projected.items[0]!.itemRevision);
   });
 
-  it('returns the pallet number with the mount on a cutting board', async () => {
+  it('returns the pallet and counting start with the mount on a cutting board', async () => {
     const projected = mocks.projectGrindingPlanningBoard();
+    const countingStartedAt = new Date('2026-10-14T01:00:00Z');
     mocks.projectGrindingPlanningBoard.mockImplementation(() => structuredClone(projected));
     mocks.prisma.productionScheduleGrindingPlanningBoardMount.findMany.mockResolvedValue([
-      { sourceRowId: mocks.sourceRow.id, itemKey: 'row:item-a', resourceCd: '305', palletNo: 12 }]);
+      { sourceRowId: mocks.sourceRow.id, itemKey: 'row:item-a', siteKey: 'site-a', resourceCd: '305', palletNo: 12, countingStartedAt }]);
     try {
       const result = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'cutting', view: 'resource' });
-      expect(result.items[0]).toMatchObject({ mountedResourceCd: '305', mountedPalletNo: 12 });
+      expect(result.items[0]).toMatchObject({ mountedResourceCd: '305', mountedPalletNo: 12, countingStartedAt: countingStartedAt.toISOString() });
     } finally {
       mocks.prisma.productionScheduleGrindingPlanningBoardMount.findMany.mockResolvedValue([]);
     }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { OsSecurityUpdateRequest, OsSecurityUpdateTarget, Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { offsetDateTimeSchema } from '../../lib/offset-datetime-schema.js';
 import { prisma } from '../../lib/prisma.js';
 import type { logger } from '../../lib/logger.js';
 import { loadHeartbeatAlertConfig } from '../clients/client-heartbeat-alert-policy.js';
@@ -15,7 +16,7 @@ const measurement = z.object({
   version: z.string().nullable(),
 });
 const finishedMeasurement = measurement.extend({ candidateRemaining: z.boolean().nullable() });
-const timestamp = z.string().datetime({ offset: true }).refine(value => Number.isFinite(Date.parse(value)));
+const timestamp = offsetDateTimeSchema;
 const requestId = z.string().min(1);
 export const osSecurityUpdateReportSchema = z.object({
   earlyEnabled: z.boolean(),

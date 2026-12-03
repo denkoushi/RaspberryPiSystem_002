@@ -30,6 +30,45 @@ function setup() {
   return { ...hook, save, requests, refresh, onError, failed, change, saved };
 }
 describe('planning board background writes', () => {
+  it('keeps the acknowledged mount time through stale reads and releases it when counting stops', async () => {
+    const h = setup();
+    const timing = { itemId: 'a', expectedCountingStartedAt: '2026-10-14T01:00:00Z', countingStartedAt: '2026-10-14T01:10:02Z' };
+    const renderStart = (countingStartedAt: string | null) => h.rerender({
+      data: [{ ...items[0]!, countingStartedAt }, items[1]!], scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0'
+    });
+    renderStart(timing.expectedCountingStartedAt);
+    await act(async () => {
+      h.result.current.enqueue({ label: '加工開始時刻', quiet: true, affectsLoad: false, itemIds: ['a'], seibans: ['a'],
+        apply: (display) => display, save: async () => ({ mountTiming: timing }) });
+    });
+    renderStart(timing.expectedCountingStartedAt);
+    expect(h.result.current.items[0]?.countingStartedAt).toBe(timing.countingStartedAt);
+    expect(h.refresh).toHaveBeenCalledExactlyOnceWith(false, 'board-0');
+    renderStart(null);
+    expect(h.result.current.items[0]?.countingStartedAt).toBeNull();
+    renderStart(timing.expectedCountingStartedAt);
+    expect(h.result.current.items[0]?.countingStartedAt).toBe(timing.expectedCountingStartedAt);
+  });
+
+  it('keeps the latest of two quick mount time saves while a refresh still shows the first', async () => {
+    const h = setup();
+    const times = ['2026-10-14T01:00:00.000Z', '2026-10-14T01:10:00.000Z', '2026-10-14T01:20:00.000Z'] as const;
+    const renderStart = (countingStartedAt: string) => h.rerender({
+      data: [{ ...items[0]!, countingStartedAt }, items[1]!], scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0'
+    });
+    renderStart(times[0]);
+    for (const step of [0, 1]) {
+      await act(async () => {
+        h.result.current.enqueue({ label: '加工開始時刻', quiet: true, affectsLoad: false, itemIds: ['a'], seibans: ['a'], apply: (display) => display,
+          save: async () => ({ mountTiming: { itemId: 'a', expectedCountingStartedAt: times[step]!, countingStartedAt: times[step + 1]! } }) });
+      });
+    }
+    renderStart(times[1]);
+    expect(h.result.current.items[0]?.countingStartedAt).toBe(times[2]);
+    renderStart(times[2]);
+    expect(h.result.current.items[0]?.countingStartedAt).toBe(times[2]);
+  });
+
   it.each([false, true])('invalidates load once per drained batch only when affected: %s', async (withMove) => {
     const h = setup();
     const invalidateLoad = vi.fn();
