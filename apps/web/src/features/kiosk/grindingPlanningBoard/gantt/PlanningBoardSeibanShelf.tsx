@@ -10,6 +10,7 @@ import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCom
 
 import { invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { canReorderForwardBars } from './planningBoardForwardQueue';
+import { PlanningBoardSeibanDrawerButton, PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
 import { PlanningBoardSeibanShelfColumn } from './PlanningBoardSeibanShelfColumn';
 import { usePersistedPlanningBoardShelf } from './usePersistedPlanningBoardShelf';
@@ -21,7 +22,7 @@ import type { PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
 import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
 import type { ShelfDropResolver, SeibanShelfHandle, ShelfPlacementActions, ShelfSelection } from './usePlanningBoardShelfInteraction';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
-import type { PointerEvent, RefObject } from 'react';
+import type { PointerEvent, Ref, RefObject } from 'react';
 
 const EMPTY_SELECTED: ReadonlySet<string> = new Set();
 const SEARCH_MODES = ['製番', '機種名'] as const;
@@ -53,6 +54,7 @@ function TopToggle({ className }: { className: string }) {
 
 type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onFirstProcessArrivalChange'> & {
   columns: readonly SeibanShelfColumn[];
+  resourceActionsRef?: Ref<HTMLDivElement>;
   interactionRef?: RefObject<SeibanShelfHandle | null>;
   getDrop?: ShelfDropResolver;
   /** Two-machine only: offers hiding the toolbar and the resource head above the Gantt. */
@@ -84,8 +86,10 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
 };
 
 export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(function PlanningBoardSeibanShelf({
+  resourceActionsRef,
   category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, topToggle = false, disabled = false, writePending = false, onDragPreview, onSearchingChange, onSelectionPreview, selectionDrop = null, onPlaced
 }, ref) {
+  const seibanDrawer = useContext(PlanningBoardSeibanDrawerContext);
   const enteredOnly = entered?.only ?? false;
   // Entered-order saves queue behind each other, so the next piece can be picked up while one is being saved.
   const locked = writePending && !enteredOnly;
@@ -412,6 +416,10 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
         </div>
         <KioskDigitTenkey value={searchValue} onChange={setSearchValue} digits={ASCENDING_DIGIT_KEYS} maxLength={100}
           showBackspace showReset resetLabel="↺" className="flex shrink-0 gap-1" keyClassName={SEARCH_KEY_CLASS} resetClassName={SEARCH_KEY_CLASS} />
+        <div className="ml-4 flex shrink-0 items-center gap-2.5 empty:hidden">
+          {seibanDrawer && <PlanningBoardSeibanDrawerButton count={seibanDrawer.registeredCount} onClick={seibanDrawer.onOpenDrawer} disabled={seibanDrawer.disabled} className="h-[30px] pr-1" badgeClassName="leading-4" />}
+          {resourceActionsRef && <div ref={resourceActionsRef} className="flex shrink-0 items-center gap-2.5 empty:hidden" />}
+        </div>
         <div className="ml-auto flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">
           {[false, true].map(rest => <button key={String(rest)} type="button" aria-pressed={remaining === rest} onClick={() => setRemaining(rest)}
             className={clsx('px-3 text-sm font-bold', remaining === rest ? 'bg-slate-200 text-slate-950' : 'text-slate-400')}>{rest ? '残り' : 'すべて'}</button>)}

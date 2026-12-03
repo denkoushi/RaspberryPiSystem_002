@@ -86,7 +86,7 @@ export function PlanningBoardPage() {
   const [view, setView] = useState<'seiban' | 'resource'>('resource');
   const [status, setStatus] = useState<PlanningBoardStatus>('incomplete');
   const [allocation, setAllocation] = useState<PlanningBoardAllocation>('alternate');
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false), openDrawer = useCallback(() => setDrawerOpen(true), []);
   const [focusedFseiban, setFocusedFseiban] = useState<string | null>(null);
   const [openFseibans, setOpenFseibans] = useState<ReadonlySet<string>>(new Set());
   const [showCompletedCandidates, setShowCompletedCandidates] = useState(false);
@@ -695,7 +695,7 @@ export function PlanningBoardPage() {
         scopeDisabled={writeQueue.pending || Boolean(orderPreview)}
         bulkDisabled={allocation === 'original' || toolbarSelectedItems.length === 0 || !bulkReady || writeBlocked}
         registeredCount={registeredFseibans.length}
-        onOpenDrawer={() => setDrawerOpen(true)}
+        onOpenDrawer={openDrawer}
         onCategoryChange={(value) => { if (!writeQueue.pending && (!offline.frozen || gate.attempt())) changeCategory(value); }}
         onViewChange={(next) => { if (offline.frozen && !gate.attempt()) return; setPinMode(false); if (next !== 'resource') gantt.changeSingleResource(null); setView(next); }}
         onStatusChange={(value) => { if (!writeQueue.pending && (!offline.frozen || gate.attempt())) setStatus(value); }}
@@ -731,7 +731,7 @@ export function PlanningBoardPage() {
       {scanNotice && <p role="status" className="pointer-events-none fixed left-1/2 top-16 z-[90] -translate-x-1/2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-emerald-50 shadow-lg">{scanNotice.text}</p>}
       {boardQuery.isError ? <p className={`${data ? 'absolute z-50 ' : ''}p-5 text-sm text-rose-200`}>一覧を読み込めませんでした。</p> : null}
       <PlanningBoardPageView
-        data={data} chainItems={chainItems} onChainPartChange={onChainPartChange} ganttEnabled={ganttEnabled} focusedSeiban={focusedSeiban} setFocusedSeiban={setFocusedSeiban}
+        onOpenDrawer={openDrawer} data={data} chainItems={chainItems} onChainPartChange={onChainPartChange} ganttEnabled={ganttEnabled} focusedSeiban={focusedSeiban} setFocusedSeiban={setFocusedSeiban}
         colorBySeiban={colorBySeiban} registeredFseibans={registeredFseibans} gantt={gantt} ganttLayout={ganttLayout}
         view={view} orderPreview={orderPreview} category={category} resourcesQuery={resourcesQuery}
         pinMode={pinMode} togglePin={togglePin} selectedItemIds={selectedItemIds} clearSelection={clearSelection} toggleItem={toggleItem}

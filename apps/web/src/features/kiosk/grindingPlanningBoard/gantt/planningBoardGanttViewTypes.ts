@@ -69,6 +69,7 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   machineSelectionLocked?: boolean;
   machineSelectionLabel?: string;
   resourceHeadContainer?: HTMLElement | null;
+  shelfResourceActionsContainer?: HTMLElement | null;
   valueSheetContainer?: HTMLElement | null;
   sharedValueSheetOpen?: boolean;
   chainOwner?: string | null;

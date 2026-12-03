@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 
+import { PlanningBoardTestBarAddButton, PlanningBoardValueSheetButton, planningBoardValueCount } from './PlanningBoardShelfResourceActions';
 import { PlanningBoardUnitSplitButton } from './PlanningBoardUnitSplitButton';
 
 import type { PlanningBoardEnteredOrder } from './planningBoardGanttViewTypes';
@@ -49,7 +50,7 @@ export function PlanningBoardSingleResourceHead({ sendOutButton, enteredOrder, o
     original: testMinutes + items.reduce((sum, item) => sum + (item.originalRequiredMinutes ?? 0), 0),
     own: testMinutes + items.reduce((sum, item) => sum + (item.ownRequiredMinutes ?? item.originalRequiredMinutes ?? 0), 0)
   }), [items, testMinutes]);
-  const valueCount = useMemo(() => minutes?.values.filter((value) => resourceCds.includes(value.resourceCd)).length ?? 0, [minutes?.values, resourceCds]);
+  const valueCount = useMemo(() => planningBoardValueCount(minutes, resourceCds), [minutes, resourceCds]);
   const { frozen } = usePlanningBoardOffline();
   // 2台表示の稼働時間と休憩は、押していない側の値も含めて上下段の機械へそろえて書く。
   const pair = machineMode === 2;
@@ -91,9 +92,8 @@ export function PlanningBoardSingleResourceHead({ sendOutButton, enteredOrder, o
         className={clsx('h-8 whitespace-nowrap px-3 text-sm font-bold disabled:opacity-40', resourceCds.every((resource) => (minutes?.ownSourceResourceCds.includes(resource) ?? false) === (source === 'own')) ? 'bg-amber-400 text-slate-950' : 'text-slate-300')}
         onClick={() => onSourceChange?.(source)}>{source === 'original' ? '元の値' : '独自の値'} <span className="font-mono">{(totals[source] / 60).toFixed(1)}h</span></button>)}
     </div>
-    <button type="button" aria-expanded={sheetOpen} onClick={onToggleSheet} className="h-8 shrink-0 whitespace-nowrap rounded-md border border-amber-500 px-3 text-sm font-bold text-amber-300">品番の値 {valueCount} {sheetOpen ? '▼' : '▲'}</button>
-    {onTestBarAdd && <button type="button" aria-label="棒を差し込む" aria-pressed={testBarSelecting} disabled={disabled || frozen || testBarDisabled} onClick={onTestBarAdd}
-      className={`${testBarSelecting === undefined ? 'h-8' : 'h-11'} w-11 shrink-0 rounded-lg border pb-0.5 text-[22px] font-extrabold leading-none disabled:opacity-40`}
-      style={{ borderColor: '#a78bfa', background: testBarSelecting ? '#c4b5fd' : 'rgba(167,139,250,.15)', color: testBarSelecting ? '#1e1b4b' : '#c4b5fd' }}>＋</button>}
+    <PlanningBoardValueSheetButton open={sheetOpen} count={valueCount} onToggle={onToggleSheet} className="h-8" />
+    {onTestBarAdd && <PlanningBoardTestBarAddButton selecting={testBarSelecting} disabled={disabled || frozen || testBarDisabled} onClick={onTestBarAdd}
+      className={`${testBarSelecting === undefined ? 'h-8' : 'h-11'} rounded-lg text-[22px]`} />}
   </div>;
 }

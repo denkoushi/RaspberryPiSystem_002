@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useTransition } from 'rea
 import { createPortal } from 'react-dom';
 
 import { PlanningBoardPinIcon } from './gantt/PlanningBoardPinIcon';
+import { PlanningBoardSeibanDrawerButton } from './gantt/planningBoardSeibanDrawer';
 import { GANTT_SCALES, ganttScaleLabel } from './gantt/usePersistedPlanningBoardGanttScale';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { pageZoom } from './pageZoom';
@@ -256,16 +257,7 @@ export function PlanningBoardToolbar({
   return (
     <div className="relative">
     <div ref={toolbar} data-planning-board-toolbar className="[&_button[aria-disabled=true]]:opacity-55 flex group-data-[top-hidden]/board:hidden h-[66px] min-w-0 flex-nowrap items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-lg border border-slate-800 bg-slate-925 px-2 py-1.5">
-      <button
-        type="button"
-        onClick={onOpenDrawer}
-        disabled={Boolean(orderPreview)}
-        className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-slate-500 bg-slate-800 pl-3 pr-2 text-[13px] font-bold text-slate-100 hover:border-emerald-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
-        aria-label="製番登録ペインを開く"
-      >
-        製番
-        <span className="min-w-6 rounded-full bg-slate-950 px-1.5 py-0.5 text-center tabular-nums text-emerald-300">{registeredCount}</span>
-      </button>
+      <PlanningBoardSeibanDrawerButton count={registeredCount} onClick={onOpenDrawer} disabled={Boolean(orderPreview)} className="min-h-11 pr-2" />
       <PlanningBoardDropdown ariaLabel="区分" value={scheduleSource}
         closedLabel={scheduleSource === 'both' ? '一般・D社' : scheduleSource === 'general' ? '一般' : 'D社'}
         options={SCHEDULE_SOURCE_OPTIONS}

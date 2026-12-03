@@ -2,6 +2,7 @@ import { isProductionScheduleGrindingResourceCd } from '@raspi-system/shared-typ
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { PlanningBoardGanttDisplay } from './gantt/PlanningBoardGanttDisplay';
+import { PlanningBoardSeibanDrawerContext } from './gantt/planningBoardSeibanDrawer';
 import { PlanningBoardFocusView } from './PlanningBoardFocusView';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { PlanningBoardResourceView } from './PlanningBoardResourceView';
@@ -23,6 +24,7 @@ type Props = {
   setFocusedSeiban: (fseiban: string | null) => void;
   colorBySeiban: boolean;
   registeredFseibans: string[];
+  onOpenDrawer?: () => void;
   gantt: ReturnType<typeof usePlanningBoardGantt> & { enteredOrder?: PlanningBoardEnteredOrder };
   ganttLayout: ReturnType<typeof usePlanningBoardGantt>['layout'];
   view: GrindingPlanningBoardView;
@@ -75,7 +77,7 @@ type Props = {
 };
 
 export function PlanningBoardPageView({
-  data, chainItems, onChainPartChange, ganttEnabled, focusedSeiban, setFocusedSeiban, colorBySeiban, registeredFseibans, gantt, ganttLayout,
+  data, chainItems, onChainPartChange, ganttEnabled, focusedSeiban, setFocusedSeiban, colorBySeiban, registeredFseibans, onOpenDrawer, gantt, ganttLayout,
   view, orderPreview, category, resourcesQuery, pinMode, togglePin, selectedItemIds, clearSelection, toggleItem,
   toggleCompletion, mountActions, completionPendingItemIds, onArrivalChange, onFirstProcessArrivalChange, arrivalPending, arrivalError, moveDueByDrag, reorderResourceByDrag, moveResourceInGantt,
   canMoveResource, interactionLocked, writeQueue, allocation, writeBlocked, piecesWriting, rankMutationReady,
@@ -100,6 +102,8 @@ export function PlanningBoardPageView({
   }, []);
   const dailyHoursByResource = orderPreview?.options.dailyHoursByResource ?? gantt.dailyHoursByResource;
   const runsThroughBreaks = orderPreview?.options.runsThroughBreaks ?? gantt.runsThroughBreaks;
+  const drawerDisabled = Boolean(orderPreview);
+  const seibanDrawer = useMemo(() => onOpenDrawer ? { onOpenDrawer, registeredCount: registeredFseibans.length, disabled: drawerDisabled } : null, [onOpenDrawer, registeredFseibans, drawerDisabled]);
   const capacity = useMemo<PlanningBoardGanttCapacity>(() => ({
     dailyHoursByResource,
     runsThroughBreaks,
@@ -224,6 +228,6 @@ export function PlanningBoardPageView({
     [&[data-planning-board-pieces-writing=true]_[data-planning-board-piece-write=resource]]:!cursor-default"
     onClickCapture={guardWriteControl} onChangeCapture={guardWriteControl}
     onPointerDownCapture={guardWriteControl} onKeyDownCapture={guardWriteControl}>
-    {content}
+    <PlanningBoardSeibanDrawerContext.Provider value={seibanDrawer}>{content}</PlanningBoardSeibanDrawerContext.Provider>
   </div>;
 }

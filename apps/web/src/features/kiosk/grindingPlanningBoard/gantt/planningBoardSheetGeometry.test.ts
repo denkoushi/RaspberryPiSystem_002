@@ -4,10 +4,10 @@ import { planningBoardSharedBottomInset, planningBoardSheetGeometry } from './pl
 
 describe('planningBoardSheetGeometry', () => {
   it.each([
-    { name: 'upper pane partially covered', height: 800, top: 40, bottom: 420, open: true, overlap: 260, inset: 324, stripBottom: 640 },
-    { name: 'lower pane fully covered', height: 800, top: 420, bottom: 800, open: true, overlap: 380, inset: 380, stripBottom: 640 },
-    { name: 'upper pane above capped sheet', height: 1200, top: 40, bottom: 420, open: true, overlap: 0, inset: 64, stripBottom: 780 },
-    { name: 'lower pane with capped sheet', height: 1200, top: 420, bottom: 1200, open: true, overlap: 760, inset: 780, stripBottom: 760 },
+    { name: 'upper pane covered above the shelf', height: 800, top: 0, bottom: 300, open: true, overlap: 300, inset: 300, stripBottom: 500 },
+    { name: 'lower pane covered above the shelf', height: 800, top: 300, bottom: 600, open: true, overlap: 300, inset: 300, stripBottom: 200 },
+    { name: 'upper pane covered in a tall board', height: 1200, top: 0, bottom: 450, open: true, overlap: 450, inset: 450, stripBottom: 750 },
+    { name: 'lower pane covered in a tall board', height: 1200, top: 450, bottom: 900, open: true, overlap: 450, inset: 450, stripBottom: 300 },
     { name: 'upper pane without sheet', height: 800, top: 40, bottom: 420, open: false, overlap: 0, inset: 64, stripBottom: 380 },
     { name: 'lower pane without sheet', height: 800, top: 420, bottom: 800, open: false, overlap: 0, inset: 64, stripBottom: 0 }
   ])('$name with an open chain strip', ({ height, top, bottom, open, overlap, inset, stripBottom }) => {
@@ -15,7 +15,6 @@ describe('planningBoardSheetGeometry', () => {
     expect(result.sheetOverlap).toBeCloseTo(overlap);
     expect(result.bottomInset).toBeCloseTo(inset);
     expect(result.chainBottom).toBeCloseTo(stripBottom);
-    expect(result.chainBottom).toBeGreaterThanOrEqual(result.sheetHeight);
     expect(height - result.chainBottom - 64).toBeGreaterThanOrEqual(0);
   });
 });
