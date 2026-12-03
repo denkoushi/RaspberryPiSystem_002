@@ -325,6 +325,77 @@ describe('PlanningBoardGanttView', () => {
     expect(strip.queryByRole('button', { name: '取り付け' })).toBeNull();
   });
 
+  describe('mounting a cutting bar by double tap', () => {
+    const other = item({ itemId: 'c', fhincd: 'P2', processOrder: '10', effectiveResourceCd: '305', requiredMinutes: 60 });
+    function renderBoard(category: 'cutting' | 'grinding', mountedResourceCd: string | null = null) {
+      const target = item({ effectiveResourceCd: '305', requiredMinutes: 60, mountedResourceCd });
+      const items = [target, other];
+      const toggle = vi.fn();
+      const layout = buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource',
+        seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+      render(<PlanningBoardGanttView {...props(items)} layout={layout} category={category} chainItems={items}
+        mount={{ toggle, setPallet: vi.fn(), disabled: false }} />);
+      return { toggle, target };
+    }
+    const bar = (id: string) => screen.getAllByTestId(new RegExp(`^planning-gantt-bar-${id}(?:-segment-\\d+)?$`))[0]!;
+    it('toggles once and opens the pallet keypad on an unmounted bar', () => {
+      const { toggle, target } = renderBoard('cutting');
+      fireEvent.click(bar('a'));
+      expect(toggle).not.toHaveBeenCalled();
+      fireEvent.click(bar('a'));
+      expect(toggle).toHaveBeenCalledTimes(1);
+      expect(toggle).toHaveBeenCalledWith(expect.objectContaining({ itemId: target.itemId }), '305');
+      expect(screen.getByRole('region', { name: '工程のつながり' })).toBeInTheDocument();
+    });
+    it('opens the keypad once the mark is on', () => {
+      const target = item({ effectiveResourceCd: '305', requiredMinutes: 60 });
+      function Board() {
+        const [mounted, setMounted] = useState<string | null>(null);
+        const items = [{ ...target, mountedResourceCd: mounted }];
+        const layout = buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource',
+          seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+        return <PlanningBoardGanttView {...props(items)} layout={layout} category="cutting" chainItems={items}
+          mount={{ toggle: (_, resource) => setMounted((current) => current === resource ? null : resource), setPallet: vi.fn(), disabled: false }} />;
+      }
+      render(<Board />);
+      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'));
+      expect(screen.getByRole('dialog', { name: 'パレット番号' })).toBeInTheDocument();
+    });
+    it('toggles once and opens no keypad on a mounted bar', () => {
+      const { toggle } = renderBoard('cutting', '305');
+      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'));
+      expect(toggle).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('dialog', { name: 'パレット番号' })).toBeNull();
+    });
+    it('takes the second tap at the same place even when the opened strip lies under it', () => {
+      const { toggle } = renderBoard('cutting');
+      fireEvent.click(bar('a'), { clientX: 40, clientY: 500 });
+      fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }), { clientX: 42, clientY: 502 });
+      expect(toggle).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('region', { name: '工程のつながり' })).toBeInTheDocument();
+    });
+    it('does nothing in grinding', () => {
+      const { toggle } = renderBoard('grinding');
+      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'));
+      expect(toggle).not.toHaveBeenCalled();
+    });
+    it('ignores a single tap, taps on different bars and taps apart in time', () => {
+      const { toggle } = renderBoard('cutting');
+      fireEvent.click(bar('a'));
+      expect(toggle).not.toHaveBeenCalled();
+      fireEvent.click(bar('c'), { clientX: 300, clientY: 0 });
+      expect(toggle).not.toHaveBeenCalled();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      fireEvent.click(bar('a'));
+      vi.setSystemTime(Date.now() + 500);
+      fireEvent.click(bar('a'));
+      expect(toggle).not.toHaveBeenCalled();
+    });
+  });
+
   it('places the mount halfway over the backward bar at its right edge', () => {
     render(<PlanningBoardGanttView {...props([item({ mountedResourceCd: '305' })])} category="cutting" />);
     const bar = screen.getByTestId('planning-gantt-bar-a');

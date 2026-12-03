@@ -30,6 +30,7 @@ import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
 import type { SingleRowTicks } from './planningBoardSingleResourceTicks';
 import type { ForwardDragLane, SingleResourceWindow } from './planningBoardSingleResourceWindows';
 import type { GanttWindow } from './usePlanningBoardGanttWindow';
+import type { PlanningBoardBarTap } from './usePlanningBoardMountDoubleTap';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceOrderPlacement } from '@raspi-system/shared-types';
 import type { PointerEvent, ReactNode } from 'react';
 
@@ -84,6 +85,7 @@ type Props = {
   focusedPartKey: string | null;
   chainPositions: ReadonlyMap<string, number>;
   onFocusChain: (bar: GanttBar, keepOpen?: boolean) => void;
+  onBarTap?: (tap: PlanningBoardBarTap) => void;
 };
 
 export const GANTT_FILL_MAX_TEXT_SCALE = 1.4;
@@ -92,7 +94,7 @@ const EDGE_SCROLL_DELAY_MS = 500;
 
 export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, fillRowHeight, foldedRowDisplay, insertionMarkers, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
-  lanes, draggedItemId, insertionLeft, replacementItemId, onDragPreview, focusedPartKey, chainPositions, onFocusChain }: Props) {
+  lanes, draggedItemId, insertionLeft, replacementItemId, onDragPreview, focusedPartKey, chainPositions, onFocusChain, onBarTap }: Props) {
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
   const { gate, frozen } = usePlanningBoardOffline();
   const entryDrag = useContext(PlanningBoardEnteredDragContext);
@@ -366,9 +368,10 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
               }}
               onPointerCancel={() => { suppressClick.current = true; clear(); }}
               onLostPointerCapture={() => { if (drag.current) { suppressClick.current = true; clear(); } }}
-              onClick={() => {
+              onClick={(event) => {
                 if (suppressClick.current) { suppressClick.current = false; return; }
                 if (normal?.standardHoursMissing) return;
+                if (onBarTap && !pinMode && !test && !entryDrag?.only) onBarTap({ bar, x: event.clientX, y: event.clientY, time: event.timeStamp, undo: foldedWindow ? () => onToggleItem(bar.item, selected, bar.resource) : undefined });
                 if (pinMode) { if (normal && gate.attempt()) onTogglePin?.(normal); } else { if (foldedWindow) { onToggleItem(bar.item, !selected, bar.resource); if (!entryDrag?.only || bar.item.kind === 'test') onFocusChain(bar, true); } else onFocusChain(bar); }
               }}>
               {bar.opSegments && <PlanningBoardUnitBarSections bar={bar} start={segment.start} end={segment.end} />}
