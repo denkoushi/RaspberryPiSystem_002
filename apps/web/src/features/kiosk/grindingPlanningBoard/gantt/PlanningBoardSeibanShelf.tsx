@@ -125,7 +125,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     if (enteredOnly && !searching) setSelected(current => [...current].every(id => bars.has(id)) ? current : new Set([...current].filter(id => bars.has(id))));
   }, [enteredOnly, searching, bars]);
   const activeSelected = useMemo(() => new Set([...selected].filter(id => bars.has(id) && !bars.get(id)!.item.isCompleted)), [selected, bars]);
-  const completedId = completedSelected && bars.get(completedSelected)?.item.isCompleted ? completedSelected : null;
+  const completedId = completedSelected && bars.get(completedSelected)?.item.isCompleted
+    && !completion.beacons?.ids.has(completedSelected) ? completedSelected : null;
   const activeOrEntered = enteredOnly && entered?.selectedBars.size ? entered.selectedBars : activeSelected;
   const highlightedSelection = useMemo(() => completedId ? new Set([...activeOrEntered, completedId]) : activeOrEntered, [activeOrEntered, completedId]);
   const previousSelection = useRef<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
@@ -149,7 +150,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const highlightedBar = highlightedItemId ? bars.get(highlightedItemId) : undefined;
   const highlightedSeiban = highlightedBar && highlightedBar.item.kind !== 'test' ? highlightedBar.item.fseiban : null;
   const visibleColumns = useMemo(() => columns.filter(column => {
-    if (remaining && column.placed >= column.total) return false;
+    if (remaining && !column.blinking && column.placed >= column.total) return false;
     if (!searchValue) return true;
     const searchText = searchMode === '製番' ? column.seiban : column.modelDigits;
     return searchText.includes(searchValue);
@@ -356,6 +357,11 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     clickTile: (id: string) => {
       if (!bars.get(id)?.item.isCompleted) { toggle([id]); return; }
       if (suppressClick.current) { suppressClick.current = false; return; }
+      if (completion.beacons?.ids.has(id)) {
+        if (completedSelected === id) setCompletedSelected(null);
+        completion.beacons.dismiss(id);
+        return;
+      }
       const next = completedSelected === id ? null : id;
       setCompletedSelected(next);
       setSelected(current => current.size ? new Set() : current);

@@ -14,6 +14,7 @@ export type SeibanShelfTile = {
   placed: boolean;
   late: boolean;
   arrivalPending: boolean;
+  blinking?: boolean;
 };
 export type SeibanShelfPart = {
   key: string;
@@ -32,6 +33,7 @@ export type SeibanShelfColumn = {
   total: number;
   late: boolean;
   parts: SeibanShelfPart[];
+  blinking?: boolean;
 };
 
 const isOnlyAdded = (members: readonly GrindingPlanningBoardItem[], added: ReadonlySet<string>) => members.every(item => added.has(item.itemId));
@@ -62,12 +64,17 @@ export function buildPlanningBoardSeibanShelf(
   items: readonly GrindingPlanningBoardItem[], bars: readonly GanttBar[],
   resources: readonly string[], colors: ReadonlyMap<string, string>,
   category?: 'grinding' | 'cutting' | 'all', enteredOnly = false,
-  completedItems: readonly GrindingPlanningBoardItem[] = []
+  completedItems: readonly GrindingPlanningBoardItem[] = [],
+  blinkingIds?: ReadonlySet<string>
 ): SeibanShelfColumn[] {
   const pendingIds = new Set(bars.filter(bar => bar.arrivalPending).map(bar => bar.item.itemId));
   const lateIds = new Set(bars.filter(bar => bar.tone === 'late').map(bar => bar.item.itemId));
   const bySeiban = new Map<string, Map<string, GrindingPlanningBoardItem[]>>();
-  const unique = [...new Map(items.map(item => [item.itemId, item])).values()];
+  const completedDates = new Map(completedItems.map(item => [item.itemId, item.completedAt]));
+  const unique = [...new Map(items.map(item => {
+    const completedAt = completedDates.get(item.itemId);
+    return [item.itemId, item.isCompleted && !item.completedAt && completedAt ? { ...item, completedAt } : item];
+  })).values()];
   // Entering a piece changes its rank and resource; the pane must not shuffle under the pointer.
   if (enteredOnly) unique.sort(comparePlanningBoardDueThenProduct);
   const memberIds = new Set(unique.map(item => item.itemId));
@@ -81,7 +88,7 @@ export function buildPlanningBoardSeibanShelf(
     const part = parts.get(key) ?? [];
     part.push(item); parts.set(key, part);
   }
-  return [...colors].flatMap(([seiban, color]) => {
+  return [...colors].flatMap(([seiban, color]): SeibanShelfColumn[] => {
     const parts = bySeiban.get(seiban);
     if (!parts) return [];
     let due: string | null = null;
@@ -106,7 +113,8 @@ export function buildPlanningBoardSeibanShelf(
         const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
         const placedOnMachine = planningBoardMachineIndex(item, resources) >= 0;
         const tile = { item, resource, placed: enteredOnly ? isEnteredPlanningBoardBar(item) : category === 'grinding' ? item.arrived !== false : placedOnMachine,
-          late: lateIds.has(item.itemId), arrivalPending: pendingIds.has(item.itemId) };
+          late: lateIds.has(item.itemId), arrivalPending: pendingIds.has(item.itemId),
+          blinking: item.isCompleted && blinkingIds?.has(item.itemId) };
         if (!added) { placed += Number(tile.placed); total++; late ||= tile.late; }
         const unitKey = item.kind === 'piece' && item.opRange && item.pieceId ? item.pieceId : item.itemId;
         const unit = units.get(unitKey) ?? [];
@@ -117,6 +125,9 @@ export function buildPlanningBoardSeibanShelf(
       return { key, name: members[0]!.fhinmei ?? '', code: members[0]!.fhincd,
         quantity: quantities.length ? Math.max(...quantities) : null, units: [...units.values()] };
     });
-    return [{ seiban, color, model, modelDigits, due, placed, total, late, parts: shelfParts }];
-  });
+    const blinkingParts = shelfParts.filter(part => part.units.some(unit => unit.some(tile => tile.blinking)));
+    const blinking = blinkingParts.length > 0;
+    return [{ seiban, color, model, modelDigits, due, placed, total, late, blinking,
+      parts: blinking ? [...blinkingParts, ...shelfParts.filter(part => !blinkingParts.includes(part))] : shelfParts }];
+  }).sort((a, b) => Number(b.blinking) - Number(a.blinking));
 }

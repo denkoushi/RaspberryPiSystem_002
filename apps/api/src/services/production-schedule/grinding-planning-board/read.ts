@@ -66,6 +66,7 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
       }
     }
   }
+  await attachCompletedAt(params.client, projection.items, source);
   // Even a row-only response needs the counterpart's piece arrivals.
   const splitRows = !params.includePieces && params.category !== 'cutting' && source.pieceSets?.size
     ? rows.filter((row) => source.pieceSets?.get(buildGrindingPlanningBoardLogicalKey(row.rowData))?.pieces.length)
@@ -74,6 +75,36 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
     ...input, rows: splitRows, includePieces: true, missingStandardHoursRows: undefined
   }).items : undefined;
   return { allItems: projection.allItems, items: projection.items, pairPieces, load: projection.load, unknownRequiredMinutesCount: projection.unknownRequiredMinutesCount, progress: projection.progress, policy, overrides, sourceRows: rows, details };
+}
+
+async function attachCompletedAt(client: DbClient, items: GrindingPlanningBoardItem[], source: PlanningSource) {
+  const completed = items.filter(item => item.isCompleted);
+  if (!completed.length) return;
+  const pieces = new Map([...(source.pieceSets?.values() ?? [])].flatMap(set => set.pieces.map(piece => [piece.id, piece] as const)));
+  const rangePieceIds = new Set(completed.flatMap(item => item.pieceId && item.opRange && item.completionSource !== 'import'
+    && item.ops?.length && item.ops.every(op => item.completedOpNos?.includes(op.opNo)) ? [item.pieceId] : []));
+  const opCompletions = rangePieceIds.size ? await client.productionScheduleSessakuPieceOpCompletion.findMany({
+    where: { pieceId: { in: [...rangePieceIds] } },
+    select: { pieceId: true, opNo: true, completedAt: true }
+  }) : [];
+  const opTimes = new Map<string, Map<number, number>>();
+  for (const { pieceId, opNo, completedAt } of opCompletions) {
+    const times = opTimes.get(pieceId) ?? new Map<number, number>();
+    times.set(opNo, completedAt.getTime());
+    opTimes.set(pieceId, times);
+  }
+  for (const item of completed) {
+    const detail = source.details.get(item.sourceRowId);
+    const piece = item.pieceId ? pieces.get(item.pieceId) : undefined;
+    const times = item.pieceId && item.opRange ? opTimes.get(item.pieceId) : undefined;
+    const rangeTimes = item.ops?.map(op => times?.get(op.opNo));
+    const rangeTime = rangeTimes?.length && rangeTimes.every(time => time !== undefined)
+      ? new Date(Math.max(...rangeTimes)) : undefined;
+    const date = item.completionSource === 'import' ? detail?.productionScheduleExternalCompletion?.updatedAt
+      : item.kind === 'piece' ? rangeTime ?? piece?.completedAt : detail?.productionScheduleProgress?.updatedAt;
+    // The source supplies an epoch sentinel when a row has no timestamp.
+    item.completedAt = date && date.getTime() !== 0 ? date.toISOString() : null;
+  }
 }
 
 type PlanningPayloadRequest = { scheduleSource?: GrindingPlanningBoardScheduleSource; includePieces?: boolean; dueSource?: BoardDueSource; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; fseibans?: string[]; completionFilter?: 'all' | 'complete' | 'incomplete'; includeLoad?: boolean; snapshotStore?: LeaderboardShellSnapshotStore };

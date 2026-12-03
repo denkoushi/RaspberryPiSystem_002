@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { createContext, useCallback, useMemo, useState } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { getKioskGrindingPlanningBoardSnapshot } from '../../../api/domains/production-schedule/grinding-planning-board';
 import { LEADER_BOARD_SCHEDULE_REFETCH_MS } from '../leaderOrderBoard/performance/leaderBoardRefetchPolicy';
@@ -15,6 +15,7 @@ export type PlanningBoardShelfCompletion = {
   pendingIds: ReadonlySet<string>;
   disabled: boolean;
   refresh: () => void;
+  beacons?: { ids: ReadonlySet<string>; dismiss: (id: string) => void };
 };
 
 // The API rejects a longer list; past it, ask for every seiban instead.
@@ -22,15 +23,55 @@ const MAX_FSEIBANS_QUERY_LENGTH = 4000;
 const NO_ITEMS: readonly GrindingPlanningBoardItem[] = [];
 const NO_SEIBANS: string[] = [];
 const NO_IDS: ReadonlySet<string> = new Set();
+const MOUNT_HISTORY_LIMIT = 512;
+type MountHistory = Map<string, { seiban: string; blinking: boolean }>;
+
+function readMountHistory(key: string): MountHistory {
+  try {
+    const saved: unknown = JSON.parse(window.localStorage.getItem(key) ?? 'null');
+    if (Array.isArray(saved)) {
+      return new Map(saved.slice(-MOUNT_HISTORY_LIMIT).filter(entry => Array.isArray(entry)
+        && typeof entry[0] === 'string' && typeof entry[1]?.seiban === 'string'
+        && typeof entry[1]?.blinking === 'boolean'));
+    }
+  } catch { /* Device storage is optional. */ }
+  return new Map();
+}
+
+function observeMounts(history: MountHistory, displayed: readonly GrindingPlanningBoardItem[], completed: readonly GrindingPlanningBoardItem[]): MountHistory {
+  const next = new Map(history);
+  let changed = false;
+  for (const item of displayed) {
+    if (item.isCompleted) continue;
+    const previous = next.get(item.itemId);
+    if (item.mountedResourceCd) {
+      if (previous?.seiban === item.fseiban && previous.blinking === false) continue;
+      next.delete(item.itemId);
+      next.set(item.itemId, { seiban: item.fseiban, blinking: false });
+      changed = true;
+    } else if (next.delete(item.itemId)) changed = true;
+  }
+  for (const item of completed) {
+    const previous = next.get(item.itemId);
+    if (!previous || previous.blinking) continue;
+    next.delete(item.itemId);
+    next.set(item.itemId, { seiban: item.fseiban, blinking: true });
+    changed = true;
+  }
+  return changed ? new Map([...next].slice(-MOUNT_HISTORY_LIMIT)) : history;
+}
 
 export const PlanningBoardShelfCompletionContext = createContext<PlanningBoardShelfCompletion>({
   items: NO_ITEMS, onToggle: () => undefined, pendingIds: NO_IDS, disabled: true, refresh: () => undefined
 });
 
 /** The shown seibans, held while the list is still loading so that a half-loaded list never starts its own request. */
-function useReadySeibans(scope: string, items: readonly GrindingPlanningBoardItem[], ready: boolean): string[] {
+function useReadySeibans(scope: string, items: readonly GrindingPlanningBoardItem[], history: MountHistory, ready: boolean): string[] {
   const [held, setHeld] = useState<{ scope: string; seibans: string[] }>({ scope, seibans: [] });
-  const shown = useMemo(() => [...new Set(items.map(item => item.fseiban))].sort(), [items]);
+  // Keep fetching the last mounted item even after its entire column leaves the incomplete response.
+  const shown = useMemo(() => [...new Set([
+    ...items.map(item => item.fseiban), ...[...history.values()].map(entry => entry.seiban)
+  ])].sort(), [items, history]);
   if (ready && (held.scope !== scope || held.seibans.join() !== shown.join())) setHeld({ scope, seibans: shown });
   return held.scope === scope ? held.seibans : NO_SEIBANS;
 }
@@ -41,7 +82,11 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   pendingIds: ReadonlySet<string>, disabled: boolean, displayReady: boolean): PlanningBoardShelfCompletion {
   const enabled = params.completionFilter === 'incomplete';
   const scope = JSON.stringify(planningBoardCompletedQueryParams(params, []));
-  const seibans = useReadySeibans(scope, displayItems, displayReady && enabled);
+  const storageKey = `kiosk.planning-board.mount-history:${params.category}`;
+  const [stored, setStored] = useState(() => ({ key: storageKey, history: readMountHistory(storageKey) }));
+  if (stored.key !== storageKey) setStored({ key: storageKey, history: readMountHistory(storageKey) });
+  const { history } = stored;
+  const seibans = useReadySeibans(scope, displayItems, history, displayReady && enabled);
   const queryParams = planningBoardCompletedQueryParams(params, seibans.join().length > MAX_FSEIBANS_QUERY_LENGTH ? [] : seibans);
   const query = useQuery({
     queryKey: [...planningBoardShelfCompletedKey, scope, seibans],
@@ -54,12 +99,39 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   const items = useMemo(() => {
     const merged = new Map<string, GrindingPlanningBoardItem>();
     for (const source of [displayItems, hiddenCompletedItems, enabled ? queried ?? NO_ITEMS : NO_ITEMS]) {
-      for (const item of source) if (!merged.has(item.itemId)) merged.set(item.itemId, item);
+      for (const item of source) {
+        const previous = merged.get(item.itemId);
+        if (!previous) merged.set(item.itemId, item);
+        else if (previous.isCompleted && item.isCompleted && !previous.completedAt && item.completedAt) {
+          merged.set(item.itemId, { ...previous, completedAt: item.completedAt });
+        }
+      }
     }
     return [...merged.values()].filter(item => item.isCompleted);
   }, [displayItems, hiddenCompletedItems, queried, enabled]);
+  useEffect(() => {
+    if (!displayReady) return;
+    setStored(current => {
+      const next = observeMounts(current.history, displayItems, items);
+      return next === current.history ? current : { ...current, history: next };
+    });
+  }, [displayItems, displayReady, items, storageKey]);
+  useEffect(() => {
+    try { window.localStorage.setItem(storageKey, JSON.stringify([...history])); }
+    catch { /* Keep tracking in memory when storage is unavailable. */ }
+  }, [history, storageKey]);
+  const ids = useMemo(() => new Set([...history].filter(([, entry]) => entry.blinking).map(([id]) => id)), [history]);
+  const dismiss = useCallback((id: string) => {
+    setStored(current => {
+      if (!current.history.get(id)?.blinking) return current;
+      const next = new Map(current.history);
+      next.delete(id);
+      return { ...current, history: next };
+    });
+  }, []);
   const onToggle = useCallback((item: GrindingPlanningBoardItem) => { void toggleCompletion(item, 'incomplete'); }, [toggleCompletion]);
   const { refetch } = query;
   const refresh = useCallback(() => { if (enabled && seibans.length) void refetch(); }, [enabled, seibans, refetch]);
-  return useMemo(() => ({ items, onToggle, pendingIds, disabled, refresh }), [items, onToggle, pendingIds, disabled, refresh]);
+  return useMemo(() => ({ items, onToggle, pendingIds, disabled, refresh, beacons: { ids, dismiss } }),
+    [items, onToggle, pendingIds, disabled, refresh, ids, dismiss]);
 }

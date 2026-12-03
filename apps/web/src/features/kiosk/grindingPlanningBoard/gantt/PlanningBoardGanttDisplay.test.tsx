@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { productionFixture } from '../__perf__/fixture';
 import { PlanningBoardPageView } from '../PlanningBoardPageView';
 import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
+import { DAY_GOAL_STORAGE_KEY, usePersistedPlanningBoardDayGoal } from '../usePersistedPlanningBoardDayGoal';
 
 import { invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
@@ -1617,6 +1618,29 @@ it.each([undefined, '021'])('hides the top on the grinding board but not on the 
   localStorage.clear();
 });
 
+it('hides the day goal by default and follows the device setting without remounting Gantt', () => {
+  localStorage.removeItem(DAY_GOAL_STORAGE_KEY);
+  function Toggle() {
+    const [visible, changeVisible] = usePersistedPlanningBoardDayGoal();
+    return <button type="button" onClick={() => changeVisible(!visible)}>切替</button>;
+  }
+  try {
+    render(<><Toggle /><PlanningBoardGanttDisplay {...props('forward', true)} category="grinding" /></>);
+    const mark = () => screen.queryByRole('button', { name: '今日の分の終わり' });
+    expect(mark()).toBeNull();
+    expect(screen.queryByText('17:00ここまで')).toBeNull();
+    fireEvent.click(screen.getByText('切替'));
+    expect(mark()).toBeInTheDocument();
+    expect(screen.getByText('17:00ここまで')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('切替'));
+    expect(mark()).toBeNull();
+    expect(screen.queryByText('17:00ここまで')).toBeNull();
+  } finally {
+    localStorage.removeItem(DAY_GOAL_STORAGE_KEY);
+    localStorage.removeItem('kiosk.planning-board.day-goal:grinding');
+  }
+});
+
 it('holds one day goal for 500ms, moves it to the other machine and saves on release', () => {
   class Pointer extends MouseEvent { readonly pointerId = 1; }
   const grindingKey = 'kiosk.planning-board.day-goal:grinding';
@@ -1626,6 +1650,7 @@ it('holds one day goal for 500ms, moves it to the other machine and saves on rel
   const hitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
   localStorage.setItem(grindingKey, 'invalid');
   localStorage.removeItem(cuttingKey);
+  localStorage.setItem(DAY_GOAL_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, enabled: true }));
   try {
     const values = props('forward', true);
     const { layout } = values;
@@ -1669,6 +1694,7 @@ it('holds one day goal for 500ms, moves it to the other machine and saves on rel
     else Reflect.deleteProperty(document, 'elementsFromPoint');
     localStorage.removeItem(grindingKey);
     localStorage.removeItem(cuttingKey);
+    localStorage.removeItem(DAY_GOAL_STORAGE_KEY);
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }

@@ -3,6 +3,7 @@ import { Suspense, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { PlanningBoardToolbar } from './PlanningBoardToolbar';
+import { DAY_GOAL_STORAGE_KEY } from './usePersistedPlanningBoardDayGoal';
 import { FILL_HEIGHT_STORAGE_KEY } from './usePersistedPlanningBoardFillHeight';
 
 import type { PlanningBoardToolbarProps } from './PlanningBoardToolbar';
@@ -14,6 +15,27 @@ const props = (): PlanningBoardToolbarProps => ({
   onOpenDrawer: vi.fn(), onCategoryChange: vi.fn(), onViewChange: vi.fn(), onStatusChange: vi.fn(), onAllocationChange: vi.fn(), onOpenDueEditor: vi.fn()
 });
 describe('PlanningBoardToolbar forward controls', () => {
+  it('shows an icon-only day goal toggle in Gantt and persists the setting', () => {
+    localStorage.removeItem(DAY_GOAL_STORAGE_KEY);
+    try {
+      const values = props();
+      const { rerender } = render(<PlanningBoardToolbar {...values} />);
+      const toggle = () => screen.getByRole('button', { name: '今日の分の終わりを表示' });
+      expect(toggle()).toHaveAttribute('aria-pressed', 'false');
+      expect(toggle().textContent).toBe('');
+      expect(toggle()).toHaveClass('h-[46px]', 'w-[46px]');
+      expect(toggle().nextElementSibling).toHaveClass('ml-auto');
+      fireEvent.click(toggle());
+      expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+      expect(toggle()).toHaveClass('border-sky-300', 'bg-sky-400');
+      expect(JSON.parse(localStorage.getItem(DAY_GOAL_STORAGE_KEY)!)).toEqual({ schemaVersion: 1, enabled: true });
+      rerender(<PlanningBoardToolbar {...values} ganttEnabled={false} />);
+      expect(screen.queryByRole('button', { name: '今日の分の終わりを表示' })).toBeNull();
+    } finally {
+      localStorage.removeItem(DAY_GOAL_STORAGE_KEY);
+    }
+  });
+
   it('places the all-machine insertion button immediately after 1台 and honors write blocking', () => {
     const onTestBarAdd = vi.fn();
     const values = { ...props(), onSingleResourceChange: vi.fn(), onTestBarAdd };
