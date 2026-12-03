@@ -52,7 +52,7 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarContro
       return false;
     }
   } : undefined, [available, only, place]);
-  return { selectedIds, highlightedIds, clear, toggle, place, drag,
+  return { selectedIds, testSelected: selectedIds.size > dragIds.size, highlightedIds, clear, toggle, place, drag,
     again: () => mode?.commit({ kind: 'again', ids: [...selectedIds] }, reveal),
     selected };
 }
