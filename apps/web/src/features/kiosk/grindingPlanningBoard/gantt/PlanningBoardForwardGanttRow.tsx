@@ -286,6 +286,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
         <PlanningBoardChipLine done={done} shown={shown} hidden={hidden} chipClassName="pointer-events-auto" />
       </div>)}
       {visibleBars.map((bar) => {
+        const suppressHeadMenu = Boolean(onHeadShiftStart && (bar.mountedHeadMinutes != null || bar.mountedHead && !bar.continuesInNextWindow));
         const test = bar.item.kind === 'test' ? bar.item : null;
         const normal = bar.item.kind !== 'test' ? bar.item : undefined;
         const color = bar.tone !== 'completed' && normal ? seibanColors?.get(normal.fseiban) : undefined;
@@ -329,11 +330,12 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 zIndex: draggedItemId === bar.item.itemId ? 9 : inChain ? 8 : selected ? 4 : 2 }}
               onPointerEnter={(event) => { if (!normal?.standardHoursMissing && event.pointerType === 'mouse' && !drag.current) onShowQueue(bar, event.currentTarget); }}
               onPointerLeave={(event) => { if (event.pointerType === 'mouse') onLeaveQueue(); }}
-              data-gantt-head-shift={onHeadShiftStart && bar.mountedHeadMinutes != null ? '' : undefined}
+              data-gantt-head-shift={suppressHeadMenu ? '' : undefined}
               onPointerDown={(event) => {
                 onCloseQueue();
-                if (onHeadShiftStart && bar.mountedHeadMinutes != null && isSecondaryPress(event)) {
-                  if (!disabled && !drag.current) onHeadShiftStart(event, bar);
+                if (suppressHeadMenu && isSecondaryPress(event)) {
+                  event.preventDefault();
+                  if (bar.mountedHeadMinutes != null && !disabled && !drag.current) onHeadShiftStart?.(event, bar);
                   return;
                 }
                 if (disabled || normal?.standardHoursMissing || bar.item.isCompleted || event.button !== 0 || event.isPrimary === false || drag.current) return;
@@ -366,6 +368,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
               onPointerCancel={() => { suppressClick.current = true; clear(); }}
               onLostPointerCapture={() => { if (drag.current) { suppressClick.current = true; clear(); } }}
               onClick={(event) => {
+                if (suppressHeadMenu && isSecondaryPress(event)) return;
                 if (suppressClick.current) { suppressClick.current = false; return; }
                 if (normal?.standardHoursMissing) return;
                 if (onBarTap && !pinMode && !test && event.detail > 0) onBarTap({ bar, x: event.clientX, y: event.clientY, time: event.timeStamp, undo: foldedWindow ? () => onToggleItem(bar.item, selected, bar.resource) : undefined });
