@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ query: vi.fn(), policy: vi.fn(), cachedBaseWhere: vi.fn(), uncachedBaseWhere: vi.fn() }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: { $queryRaw: mocks.query } }));
 vi.mock('../policies/resource-category-policy.service.js', () => ({ getResourceCategoryPolicy: mocks.policy }));
-vi.mock('../leaderboard/leaderboard-materialized-winner-cache.js', () => ({ resolveLeaderboardMaterializedBaseWhereWithGenerationCache: mocks.cachedBaseWhere }));
+vi.mock('../leaderboard/leaderboard-materialized-winner-cache.js', () => ({ resolveLeaderboardMaterializedWinnersWithGenerationCache: mocks.cachedBaseWhere }));
 vi.mock('../row-resolver/index.js', () => ({ resolveLeaderboardMaterializedBaseWhere: mocks.uncachedBaseWhere }));
 vi.mock('../seiban-machine-display-names.service.js', () => ({ resolveSeibanMachineDisplayNamesBatched: async () => ({ machineNames: {} }) }));
 
@@ -18,11 +18,11 @@ import {
 describe('grinding planning board seiban candidate date range', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.cachedBaseWhere.mockResolvedValue(Prisma.sql`TRUE`);
+    mocks.cachedBaseWhere.mockResolvedValue({ baseWhere: Prisma.sql`TRUE`, winnerRowIds: new Set(['winner-id']) });
   });
 
-  it('uses the generation cache without a token and includes its baseWhere in the SQL', async () => {
-    mocks.cachedBaseWhere.mockResolvedValue(Prisma.sql`"CsvDashboardRow"."id" = ${'cached-winner-id'}`);
+  it('uses the generation cache without a token and matches its winners with the C collation like the board reads', async () => {
+    mocks.cachedBaseWhere.mockResolvedValue({ baseWhere: Prisma.sql`UNUSED`, winnerRowIds: new Set(['cached-winner-id']) });
     mocks.policy.mockResolvedValue({ grindingResourceCds: ['305'], cuttingExcludedResourceCds: [] });
     mocks.query.mockResolvedValue([]);
 
@@ -31,8 +31,9 @@ describe('grinding planning board seiban candidate date range', () => {
     expect(mocks.cachedBaseWhere).toHaveBeenCalledExactlyOnceWith(prisma);
     expect(mocks.uncachedBaseWhere).not.toHaveBeenCalled();
     const sql = mocks.query.mock.lastCall![0] as Prisma.Sql;
-    expect(sql.text).toContain('WHERE "CsvDashboardRow"."id" = $');
-    expect(sql.values).toContain('cached-winner-id');
+    expect(sql.text).toContain('"CsvDashboardRow"."id" COLLATE "C" = ANY($');
+    expect(sql.text).not.toContain('UNUSED');
+    expect(sql.values).toContainEqual(['cached-winner-id']);
   });
 
   it.each([{ excluded: [] }, { excluded: ['10', 'MSZ'] }])('scopes all candidates to nonempty, nonexcluded resources: %j', async ({ excluded }) => {
