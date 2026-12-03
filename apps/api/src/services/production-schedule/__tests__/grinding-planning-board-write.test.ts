@@ -5,7 +5,7 @@ import { updateGrindingPlanningBoardSeibanOrder, updateGrindingPlanningBoardReso
 
 const mocks = vi.hoisted(() => ({
   tx: { productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { count: vi.fn().mockResolvedValue(0) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
-    productionScheduleGrindingPlanningBoardMount: { upsert: vi.fn(), deleteMany: vi.fn() } },
+    productionScheduleGrindingPlanningBoardMount: { upsert: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }), deleteMany: vi.fn() } },
   cutting: vi.fn().mockReturnValue(false),
   excluded: vi.fn().mockResolvedValue([]),
   source: { readWinnerRowsByIds: vi.fn(), readWinnerRowsByFseibans: vi.fn(), readWinnerRowsByLogicalKeyFseibans: vi.fn(), readRowDetails: vi.fn(), readRanks: vi.fn(), readOverrides: vi.fn(), readMasterResourceCds: vi.fn() }
@@ -201,18 +201,21 @@ describe('atomic resource move with real item projection', () => {
           ...('entered' in patch ? { entryOrder: true as const } : {}), items: [{ ...ref(current), ...patch }] });
       };
       await expect(save({ mountedResourceCd: '581' })).rejects.toMatchObject({ code: 'INVALID_MOUNT_RESOURCE' });
+      mocks.tx.productionScheduleGrindingPlanningBoardMount.updateMany.mockResolvedValueOnce({ count: 0 });
       await expect(save({ mountedResourceCd: '305' })).resolves.toMatchObject({ items: [{ mountedResourceCd: '305' }] });
       const key = { sourceRowId: 'row', itemKey };
+      const timing = { siteKey: 'site', mountedAt: expect.any(Date), countingStartedAt: null };
       expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.upsert).toHaveBeenCalledExactlyOnceWith({
-        where: { sourceRowId_itemKey: key }, create: { ...key, pieceId: null, resourceCd: '305', palletNo: null, opNos: [] },
-        update: { pieceId: null, resourceCd: '305', palletNo: null, opNos: [] }
+        where: { sourceRowId_itemKey: key }, create: { ...key, pieceId: null, resourceCd: '305', palletNo: null, opNos: [], ...timing },
+        update: { pieceId: null, resourceCd: '305', palletNo: null, opNos: [], ...timing }
       });
       expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
       await expect(save({ mountedResourceCd: '305', mountedPalletNo: 12 })).resolves.toMatchObject({ items: [{ mountedResourceCd: '305', mountedPalletNo: 12 }] });
-      expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.upsert).toHaveBeenLastCalledWith({
-        where: { sourceRowId_itemKey: key }, create: { ...key, pieceId: null, resourceCd: '305', palletNo: 12, opNos: [] },
-        update: { pieceId: null, resourceCd: '305', palletNo: 12, opNos: [] }
+      expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.updateMany).toHaveBeenCalledTimes(2);
+      expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.updateMany).toHaveBeenLastCalledWith({
+        where: { ...key, resourceCd: '305' }, data: { pieceId: null, resourceCd: '305', palletNo: 12, opNos: [] }
       });
+      expect(mocks.tx.productionScheduleGrindingPlanningBoardMount.upsert).toHaveBeenCalledOnce();
       await expect(save({ mountedResourceCd: null, mountedPalletNo: 12 })).rejects.toMatchObject({ code: 'INVALID_MOUNT_PALLET' });
       mocks.tx.productionScheduleGrindingPlanningBoardState.update.mockResolvedValue({ id: 'board', seibanOrder: ['S', 'H'] });
       await save({ entered: true });

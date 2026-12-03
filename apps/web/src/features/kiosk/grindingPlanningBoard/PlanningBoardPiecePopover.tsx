@@ -1,9 +1,9 @@
+import { isUnitPiece } from '@raspi-system/shared-types';
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { Dialog } from '../../../components/ui/Dialog';
 
 import { PlanningBoardUnitOpContext, PlanningBoardUnitOpEditor } from './gantt/PlanningBoardUnitOpEditor';
-import { isUnitPiece } from './gantt/planningBoardUnitSegments';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 
 import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem } from '@raspi-system/shared-types';

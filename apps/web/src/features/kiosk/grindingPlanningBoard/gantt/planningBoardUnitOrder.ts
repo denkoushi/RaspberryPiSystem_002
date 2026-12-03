@@ -1,7 +1,8 @@
+import { ganttRequiredMinutes, isUnitPiece, planningBoardUnitSetupMinutes, unitSetupMinutesByResource } from '@raspi-system/shared-types';
+
 import { resolveGrindingPlanningBoardSortDueDate } from '../sortGrindingPlanningBoardItems';
 
 import { planningBoardLaneOrder } from './planningBoardAutoOrder';
-import { ganttRequiredMinutes, isUnitPiece, planningBoardUnitSetupMinutes, unitSetupMinutesByResource } from './planningBoardUnitSegments';
 
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
