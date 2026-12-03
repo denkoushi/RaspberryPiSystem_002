@@ -21,7 +21,7 @@ import type { PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
 import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
 import type { ShelfDropResolver, SeibanShelfHandle, ShelfPlacementActions, ShelfSelection } from './usePlanningBoardShelfInteraction';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
-import type { PointerEvent, RefObject } from 'react';
+import type { PointerEvent, Ref, RefObject } from 'react';
 
 const EMPTY_SELECTED: ReadonlySet<string> = new Set();
 const SEARCH_MODES = ['製番', '機種名'] as const;
@@ -51,8 +51,9 @@ function TopToggle({ className }: { className: string }) {
   </button>;
 }
 
-type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onFirstProcessArrivalChange'> & {
+type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onFirstProcessArrivalChange' | 'seibanDrawer'> & {
   columns: readonly SeibanShelfColumn[];
+  resourceActionsRef?: Ref<HTMLDivElement>;
   interactionRef?: RefObject<SeibanShelfHandle | null>;
   getDrop?: ShelfDropResolver;
   /** Two-machine only: offers hiding the toolbar and the resource head above the Gantt. */
@@ -83,6 +84,7 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
 };
 
 export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(function PlanningBoardSeibanShelf({
+  seibanDrawer, resourceActionsRef,
   category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, topToggle = false, disabled = false, writePending = false, onDragPreview, onSearchingChange, onSelectionPreview, selectionDrop = null, onPlaced
 }, ref) {
   const enteredOnly = entered?.only ?? false;
@@ -411,6 +413,13 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
         </div>
         <KioskDigitTenkey value={searchValue} onChange={setSearchValue} digits={ASCENDING_DIGIT_KEYS} maxLength={100}
           showBackspace showReset resetLabel="↺" className="flex shrink-0 gap-1" keyClassName={SEARCH_KEY_CLASS} resetClassName={SEARCH_KEY_CLASS} />
+        <div className="ml-4 flex shrink-0 items-center gap-2.5 empty:hidden">
+          {seibanDrawer && <button type="button" aria-label="製番登録ペインを開く" onClick={seibanDrawer.onOpenDrawer} disabled={seibanDrawer.disabled}
+            className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-full border border-slate-500 bg-slate-800 pl-3 pr-1 text-[13px] font-bold text-slate-100 hover:border-emerald-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
+            製番 <span className="min-w-6 rounded-full bg-slate-950 px-1.5 py-0.5 text-center tabular-nums leading-4 text-emerald-300">{seibanDrawer.registeredCount}</span>
+          </button>}
+          {resourceActionsRef && <div ref={resourceActionsRef} className="flex shrink-0 items-center gap-2.5 empty:hidden" />}
+        </div>
         <div className="ml-auto flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">
           {[false, true].map(rest => <button key={String(rest)} type="button" aria-pressed={remaining === rest} onClick={() => setRemaining(rest)}
             className={clsx('px-3 text-sm font-bold', remaining === rest ? 'bg-slate-200 text-slate-950' : 'text-slate-400')}>{rest ? '残り' : 'すべて'}</button>)}

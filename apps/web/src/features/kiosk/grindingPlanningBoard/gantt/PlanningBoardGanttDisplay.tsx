@@ -98,6 +98,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
     setChainTops(current => current[resource]?.top === top && current[resource]?.height === height ? current : { ...current, [resource]: { top, height } });
   }, []);
   const [headContainer, setHeadContainer] = useState<HTMLDivElement | null>(null);
+  const [shelfResourceActionsContainer, setShelfResourceActionsContainer] = useState<HTMLDivElement | null>(null);
   const [picker, setPicker] = useState<{ anchor: HTMLElement; index: number } | null>(null);
   useEffect(() => {
     if (props.machineSelectionLocked) setPicker(null);
@@ -243,8 +244,8 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
     return next.join('+');
   };
   return <TwoMachineChainContext.Provider value={chainContext}><div ref={setContainer} data-testid="planning-two-machine" className="relative mt-2 flex min-h-0 flex-col overflow-hidden rounded-lg border border-slate-700 group-data-[top-hidden]/board:mt-0" style={{ height }}>
+    <div ref={setHeadContainer} className="shrink-0 group-data-[top-hidden]/board:hidden" />
     <div ref={setValueSheetContainer} className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={setHeadContainer} className="shrink-0 group-data-[top-hidden]/board:hidden" />
       <div className="grid min-h-0 flex-1 grid-rows-2">
       <PlanningBoardEnteredDragContext.Provider value={entry.drag}>
       {resources.map((resource, index) => <section key={resource} aria-label={resource}
@@ -261,6 +262,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
               else props.onToggleItem(item, selected);
             }} sharedShelfInteraction={shelfInteraction} chainOwner={chainOwner} onClearChain={() => { setChainOwner(null); setPartKey(null); }} onChainFocus={setChainOwner} sharedChainTop={chainOwner ? chainTops[chainOwner]?.top : null} sharedChainHeight={chainOwner ? chainTops[chainOwner]?.height : 0} onChainTopChange={onChainTopChange} layout={resourceLayouts[index]!} fitPane singleResourceCd={resource} minutesResourceCds={resources} minutes={minutes} valueSheetContainer={valueSheetContainer} sharedSeibanLegend sharedValueSheetOpen={props.valueSheetResource === resources[0]} resourceHeadContainer={index === 0 ? headContainer : undefined} hideResourceHead={index !== 0} sharedDrag={sharedDrag}
             ref={(handle) => { if (handle) handles.current.set(resource, handle); else handles.current.delete(resource); }}
+            shelfResourceActionsContainer={index === 0 ? shelfResourceActionsContainer : undefined}
             valueSheetOpen={index === 0 && props.valueSheetResource === resource} onToggleValueSheet={() => props.onToggleValueSheet?.(resource)}
             onNavigateBar={(bar) => {
               if (!planningBoardResourceMatches(props.singleResourceCd!, bar.resource)) return false;
@@ -272,6 +274,12 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
       </section>)}
       </PlanningBoardEnteredDragContext.Provider>
       </div>
+    {seibanColors && <PlanningBoardSeibanShelf topToggle seibanDrawer={props.seibanDrawer} resourceActionsRef={setShelfResourceActionsContainer}
+      onSearchingChange={setShelfSearching} interactionRef={shelfHandle}
+      entered={props.enteredOrder ? { only: enteredOnly, place: entry.place, selectedBars: entry.selectedIds, clearBars: entry.clear, again: entry.again } : undefined} writePending={props.resourceOrderPending} onDragPreview={setDragPreview} onSelectionPreview={setShelfSelection} selectionDrop={selectionPreview?.drop ?? null} onPlaced={revealPlaced} getDrop={getShelfDrop} resources={resources} actions={shelfActions}
+      category={props.category} onArrivalChange={props.onArrivalChange} onFirstProcessArrivalChange={props.onFirstProcessArrivalChange}
+      disabled={props.layout.mode !== 'forward' || props.disabled || props.dragDisabled || props.pieceDisabled || props.pinMode} columns={shelfColumns} highlightedItemId={[...props.selectedItemIds].at(-1) ?? null} seibanColors={seibanColors} focusedSeiban={focusedSeiban}
+      onFocusedSeibanChange={onFocusedSeibanChange} onFocusSeiban={focusSeiban} />}
     </div>
     {picker && !props.machineSelectionLocked && <PlanningBoardSingleResourcePicker placement="right" anchor={picker.anchor} resources={candidates}
       resourceCd={resources[picker.index]!} resourceNameMap={props.resourceNameMap}
@@ -283,11 +291,6 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
       }} />}
     {pieceLinks && <PlanningBoardPieceLinks panes={piecePanes} container={container} />}
     <PlanningBoardTwoMachineChainLinks container={container} panes={panes} bars={chainBars} view={effectiveView} />
-    {seibanColors && <PlanningBoardSeibanShelf topToggle onSearchingChange={setShelfSearching} interactionRef={shelfHandle}
-      entered={props.enteredOrder ? { only: enteredOnly, place: entry.place, selectedBars: entry.selectedIds, clearBars: entry.clear, again: entry.again } : undefined} writePending={props.resourceOrderPending} onDragPreview={setDragPreview} onSelectionPreview={setShelfSelection} selectionDrop={selectionPreview?.drop ?? null} onPlaced={revealPlaced} getDrop={getShelfDrop} resources={resources} actions={shelfActions}
-      category={props.category} onArrivalChange={props.onArrivalChange} onFirstProcessArrivalChange={props.onFirstProcessArrivalChange}
-      disabled={props.layout.mode !== 'forward' || props.disabled || props.dragDisabled || props.pieceDisabled || props.pinMode} columns={shelfColumns} highlightedItemId={[...props.selectedItemIds].at(-1) ?? null} seibanColors={seibanColors} focusedSeiban={focusedSeiban}
-      onFocusedSeibanChange={onFocusedSeibanChange} onFocusSeiban={focusSeiban} />}
   </div></TwoMachineChainContext.Provider>;
 });
 

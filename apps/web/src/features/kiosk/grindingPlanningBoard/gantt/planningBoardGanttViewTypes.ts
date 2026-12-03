@@ -69,6 +69,8 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   machineSelectionLocked?: boolean;
   machineSelectionLabel?: string;
   resourceHeadContainer?: HTMLElement | null;
+  shelfResourceActionsContainer?: HTMLElement | null;
+  seibanDrawer?: { onOpenDrawer: () => void; registeredCount: number; disabled: boolean };
   valueSheetContainer?: HTMLElement | null;
   sharedValueSheetOpen?: boolean;
   chainOwner?: string | null;

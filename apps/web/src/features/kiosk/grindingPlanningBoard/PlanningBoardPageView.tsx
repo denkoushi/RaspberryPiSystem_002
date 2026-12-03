@@ -23,6 +23,7 @@ type Props = {
   setFocusedSeiban: (fseiban: string | null) => void;
   colorBySeiban: boolean;
   registeredFseibans: string[];
+  onOpenDrawer?: () => void;
   gantt: ReturnType<typeof usePlanningBoardGantt> & { enteredOrder?: PlanningBoardEnteredOrder };
   ganttLayout: ReturnType<typeof usePlanningBoardGantt>['layout'];
   view: GrindingPlanningBoardView;
@@ -75,7 +76,7 @@ type Props = {
 };
 
 export function PlanningBoardPageView({
-  data, chainItems, onChainPartChange, ganttEnabled, focusedSeiban, setFocusedSeiban, colorBySeiban, registeredFseibans, gantt, ganttLayout,
+  data, chainItems, onChainPartChange, ganttEnabled, focusedSeiban, setFocusedSeiban, colorBySeiban, registeredFseibans, onOpenDrawer, gantt, ganttLayout,
   view, orderPreview, category, resourcesQuery, pinMode, togglePin, selectedItemIds, clearSelection, toggleItem,
   toggleCompletion, mountActions, completionPendingItemIds, onArrivalChange, onFirstProcessArrivalChange, arrivalPending, arrivalError, moveDueByDrag, reorderResourceByDrag, moveResourceInGantt,
   canMoveResource, interactionLocked, writeQueue, allocation, writeBlocked, piecesWriting, rankMutationReady,
@@ -118,6 +119,7 @@ export function PlanningBoardPageView({
       {data && ganttEnabled ? (
         <PlanningBoardGanttDisplay enteredOrder={gantt.enteredOrder} category={category} fillHeightEligible={category === 'grinding'} chainItems={chainItems ?? data.items} onChainPartChange={onChainPartChange} chainAllocation={allocation} testBarControls={gantt.testBarControls ? { ...gantt.testBarControls, disabled: gantt.testBarControls.disabled || writeBlocked } : undefined} testBarResources={testBarResources} testBarInsertion={gantt.testBarInsertion} testBarCreationEnabled={allocation === 'alternate'} capacityLoaded={gantt.capacityLoaded} machineSelectionLocked={Boolean(orderPreview)} resourceLanes={gantt.singleResourceLanes} unitSplitEnabledByResource={gantt.unitSplitEnabledByResource} minutes={{ resourceMinutesItems: gantt.resourceMinutesItems, resourceMinutes: gantt.resourceMinutes, minutesPending: gantt.minutesPending, minutesError: gantt.minutesError, onMinutesSourceChange: gantt.changeMinutesSource }}
           onUnitSplitChange={gantt.changeUnitSplit} unitSplitAvailable={unitSplitAvailable}
+          seibanDrawer={onOpenDrawer && { onOpenDrawer, registeredCount: registeredFseibans.length, disabled: Boolean(orderPreview) }}
           valueSheetResource={gantt.valueSheetResource} valueSheetOpen={gantt.valueSheetOpen} onToggleValueSheet={gantt.toggleValueSheet} focusedSeiban={focusedSeiban} onFocusedSeibanChange={setFocusedSeiban} colorBySeiban={colorBySeiban} seibanOrder={registeredFseibans} ref={gantt.viewRef} layout={ganttLayout} scale={gantt.scale} homeKey={gantt.homeKey}
           singleResourceCd={gantt.singleResourceCd} onSingleResourceChange={gantt.changeSingleResource} onOpenSingleResourcePicker={gantt.openSingleResourcePicker} singleResourcePickerOpen={Boolean(gantt.singleResourcePickerAnchor)}
           resourceView={Boolean(gantt.singleResourceCd) || view === 'resource'} preferenceScope={`${data.siteKey}:${category}`}

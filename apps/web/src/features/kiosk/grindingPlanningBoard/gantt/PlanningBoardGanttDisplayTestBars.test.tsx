@@ -43,7 +43,7 @@ function Board({ tests }: { tests: PlanningBoardTestBarControls }) {
   return <PlanningBoardGanttDisplay layout={gantt.layout} resourceLanes={['021', '022']} singleResourceCd={gantt.singleResourceCd} scale={14}
     capacity={{ dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() }} resourceNameMap={{}}
     onToggleItem={vi.fn()} onDueDrop={vi.fn()} disabled={false} dragDisabled={false} selectedItemIds={new Set()} resourceView
-    focusedSeiban={null} onFocusedSeibanChange={vi.fn()} category="cutting" enteredOrder={view} minutes={{ resourceMinutesItems: items }}
+    focusedSeiban={null} onFocusedSeibanChange={vi.fn()} category="cutting" colorBySeiban enteredOrder={view} minutes={{ resourceMinutesItems: items }}
     testBarCreationEnabled testBarInsertion={gantt.testBarInsertion} testBarResources={['021', '022']} testBarControls={{ insertionLane, ...tests }} resourceMove={{ canMoveResource: () => false }} />;
 }
 
@@ -55,6 +55,12 @@ afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
 
 describe('entered-only two-machine test bar', () => {
   const bar = (id: string) => screen.getAllByTestId(`planning-gantt-bar-${id}`)[0]!;
+  it('disables the shelf insertion button together with the original button', () => {
+    render(<Board tests={controls({ disabled: true })} />);
+    for (const id of ['planning-single-resource-head', 'planning-seiban-shelf']) {
+      expect(within(screen.getByTestId(id)).getByRole('button', { name: '棒を差し込む' })).toBeDisabled();
+    }
+  });
   it('outlines the selected test bar and drops that selection when a piece is selected', () => {
     const select = vi.fn();
     render(<Board tests={controls({ selectedId: testBar.itemId, selectedBar: testBar, select })} />);
@@ -68,7 +74,7 @@ describe('entered-only two-machine test bar', () => {
     render(<Board tests={controls({ create })} />);
     expect(screen.queryByTestId('planning-gantt-bar-item-0002')).not.toBeInTheDocument();
     fireEvent.click(bar('item-0000'));
-    fireEvent.click(screen.getByRole('button', { name: '棒を差し込む' }));
+    fireEvent.click(within(screen.getByTestId('planning-seiban-shelf')).getByRole('button', { name: '棒を差し込む' }));
     fireEvent.click(bar('item-0001'));
     expect(bar('item-0000')).toHaveAttribute('aria-pressed', 'true');
     const lower = within(screen.getByRole('region', { name: '022' }));
@@ -81,12 +87,15 @@ describe('entered-only two-machine test bar', () => {
     localStorage.removeItem(ENTERED_KEY);
     const create = vi.fn(async () => true);
     render(<Board tests={controls({ create })} />);
-    const plus = screen.getByRole('button', { name: '棒を差し込む' });
+    const plus = within(screen.getByTestId('planning-single-resource-head')).getByRole('button', { name: '棒を差し込む' });
+    const shelfPlus = within(screen.getByTestId('planning-seiban-shelf')).getByRole('button', { name: '棒を差し込む' });
     expect(plus).toHaveAttribute('aria-pressed', 'false');
     expect(plus).toHaveClass('h-11');
     expect(bar('item-0002')).toBeInTheDocument();
-    fireEvent.click(plus);
+    expect(shelfPlus).toHaveClass('h-[30px]', 'w-11', 'rounded-md');
+    fireEvent.click(shelfPlus);
     expect(plus).toHaveAttribute('aria-pressed', 'true');
+    expect(shelfPlus).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByRole('dialog', { name: 'テスト加工' })).not.toBeInTheDocument();
     const upper = selection.includes('+') ? within(screen.getByRole('region', { name: '021' })) : screen;
     const slots = upper.getAllByRole('button', { name: 'ここに差し込む' });
@@ -97,5 +106,6 @@ describe('entered-only two-machine test bar', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '差し込む' }));
     await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith('021', 30, expect.objectContaining({ itemId: 'item-0000' }), null));
     expect(plus).toHaveAttribute('aria-pressed', 'false');
+    expect(shelfPlus).toHaveAttribute('aria-pressed', 'false');
   });
 });

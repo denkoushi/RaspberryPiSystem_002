@@ -8,7 +8,6 @@ import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoa
 import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
 
 import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
-import { PLANNING_BOARD_SHEET_MAX_HEIGHT, PLANNING_BOARD_SHEET_RATIO } from './planningBoardSheetGeometry';
 
 import type { KioskSameModelResourceGroupsRequest, ProductionScheduleSameModelMinutesConflictDetails, GrindingPlanningBoardItem, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourcePartMinutesRequest } from '@raspi-system/shared-types';
 
@@ -452,8 +451,8 @@ export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap
     } finally { saving.current = false; setIsSaving(false); }
   };
   const button = 'h-11 rounded-lg border-2 border-slate-700 px-3 text-base font-normal text-slate-400 disabled:opacity-35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300';
-  return <div data-planning-board-value-sheet role="region" aria-label="品番の値" className="pointer-events-none absolute inset-x-0 bottom-0 z-[60] flex flex-col px-4 pb-4" style={{ height: `min(${PLANNING_BOARD_SHEET_RATIO * 100}%, ${PLANNING_BOARD_SHEET_MAX_HEIGHT}px)` }}>
-    <div className="pointer-events-auto relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border-[3px] border-amber-400 bg-slate-800 shadow-[0_0_48px_20px_rgba(0,0,0,0.9)]">
+  return <div data-planning-board-value-sheet role="region" aria-label="品番の値" className="absolute inset-0 z-[60] flex flex-col px-4 pb-4">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border-[3px] border-amber-400 bg-slate-800 shadow-[0_0_48px_20px_rgba(0,0,0,0.9)]">
     {onClose && <button type="button" aria-label="閉じる" onClick={onClose} className="absolute right-2 top-2 z-50 flex h-11 w-11 items-center justify-center rounded-full border-2 border-slate-500 bg-slate-900 text-2xl leading-none text-white">×</button>}
     <div className={`min-h-0 overflow-auto${onClose ? ' pr-14' : ''}`}>{[...tables].map(([representative, members]) => {
       const group = groups.find((group) => group.resourceCds.includes(representative));

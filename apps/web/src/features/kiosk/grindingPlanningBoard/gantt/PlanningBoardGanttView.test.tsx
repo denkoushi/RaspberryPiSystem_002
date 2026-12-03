@@ -1791,7 +1791,8 @@ describe('forward PlanningBoardGanttView', () => {
     render(<PlanningBoardGanttView {...values} resourceNameMap={{ '306': ['306 ＮＣ研削盤'] }} selectedItemIds={new Set(['a', 'c'])} />);
     const viewport = screen.getByLabelText('ガントの日付と工程');
     const section = screen.getByRole('region', { name: '製番ボード ガント' });
-    expect(section.firstElementChild).toBe(viewport);
+    const body = section.firstElementChild;
+    expect(body?.firstElementChild).toBe(viewport);
     expect(viewport.previousElementSibling).toBeNull();
     const a = screen.getByTestId('planning-gantt-bar-a');
     const b = screen.getByTestId('planning-gantt-bar-b');
@@ -1799,7 +1800,7 @@ describe('forward PlanningBoardGanttView', () => {
     expect(screen.getByTestId('planning-gantt-due-a')).toHaveTextContent('▲');
     tap(b);
     const strip = screen.getByRole('region', { name: '工程のつながり' });
-    expect(strip.parentElement).toBe(section);
+    expect(strip.parentElement).toBe(body);
     expect(viewport).not.toContainElement(strip);
     expect(strip).toHaveClass('absolute', 'inset-x-0', 'z-50', 'border-t');
     fireEvent.pointerDown(strip, { button: 1 });
@@ -1937,16 +1938,16 @@ describe('forward PlanningBoardGanttView', () => {
     render(<PlanningBoardGanttView {...forwardProps(chainItems())} colorBySeiban={colorBySeiban} />);
     const viewport = screen.getByLabelText('ガントの日付と工程');
     const content = viewport.firstElementChild as HTMLElement;
-    const section = screen.getByRole('region', { name: '製番ボード ガント' });
+    const body = screen.getByRole('region', { name: '製番ボード ガント' }).firstElementChild;
     const legend = screen.queryByRole('group', { name: '製番の色分け凡例' });
     if (legend) Object.defineProperty(legend, 'offsetHeight', { configurable: true, value: 52 });
     fireEvent(window, new Event('resize'));
     const height = viewport.style.height;
-    expect(section.firstElementChild).toBe(viewport);
+    expect(body?.firstElementChild).toBe(viewport);
     expect(content).toHaveStyle({ paddingBottom: '0px' });
     tap(screen.getByTestId('planning-gantt-bar-a'));
     const strip = screen.getByTestId('planning-gantt-chain-strip');
-    expect(strip.parentElement).toBe(section);
+    expect(strip.parentElement).toBe(body);
     expect(strip).toHaveStyle({ bottom: colorBySeiban ? '52px' : '0px' });
     expect(observers.has(strip)).toBe(true);
     for (const stripHeight of [80, 96]) {
@@ -1955,7 +1956,7 @@ describe('forward PlanningBoardGanttView', () => {
       expect(content).toHaveStyle({ paddingBottom: `${stripHeight}px` });
       expect(viewport).toHaveStyle({ scrollPaddingBottom: `${stripHeight}px`, overflowAnchor: 'none' });
       expect(viewport.style.height).toBe(height);
-      expect(section.firstElementChild).toBe(viewport);
+      expect(body?.firstElementChild).toBe(viewport);
     }
     if (legend) {
       Object.defineProperty(legend, 'offsetHeight', { configurable: true, value: 104 });
@@ -1977,7 +1978,7 @@ describe('forward PlanningBoardGanttView', () => {
     expect(content).toHaveStyle({ paddingBottom: '0px' });
     expect(viewport).toHaveStyle({ scrollPaddingBottom: '0px', overflowAnchor: 'none' });
     expect(viewport.style.height).toBe(heightBeforeClose);
-    expect(section.firstElementChild).toBe(viewport);
+    expect(body?.firstElementChild).toBe(viewport);
   });
   it.each(['backward', 'forward'] as const)('disables piece completion in the %s gantt and chain strip using the shared disabled IDs', (mode) => {
     const items = [item({ itemId: 'piece:a', kind: 'piece', parentItemId: 'parent', requiredMinutes: 40 }),
