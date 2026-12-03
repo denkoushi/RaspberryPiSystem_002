@@ -53,7 +53,6 @@ export type SharedShelfInteraction = {
   resolvers: RefObject<Map<string, ShelfDropResolver>>;
 };
 
-
 export function usePlanningBoardShelfInteraction(shared: SharedShelfInteraction | undefined, resource: string | null,
   lanes: { readonly current: readonly ForwardDragLane[] }, viewport: RefObject<HTMLDivElement | null>, start: number, dayWidth: number,
   rowActions: { onResourceMove: ForwardMove; onResourceReorder: ForwardReorder; canMoveResource: ShelfPlacementActions['canMove'] }) {
