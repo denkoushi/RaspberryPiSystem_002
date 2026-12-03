@@ -294,7 +294,7 @@ const measureShelf = () => vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get')
 
 it('scrolls by a page, updates the virtual window, and disables arrows at the edges', async () => {
   const width = measureShelf();
-  const contentWidth = manyColumns.length * SHELF_COLUMN_STRIDE + 8;
+  const contentWidth = manyColumns.length * SHELF_COLUMN_STRIDE + 4;
   const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(contentWidth);
   render(<PlanningBoardSeibanShelf {...manyProps} />);
   const strip = screen.getByRole('group', { name: '製番の棚' });
@@ -333,9 +333,9 @@ it('scrolls by a page, updates the virtual window, and disables arrows at the ed
   fireEvent(window, new Event('resize'));
   await nextFrame();
   expect(right).toBeEnabled();
-  scrollWidth.mockReturnValue(3 * SHELF_COLUMN_STRIDE + 8);
+  scrollWidth.mockReturnValue(3 * SHELF_COLUMN_STRIDE + 4);
   pressShelfDigits('1');
-  scrollWidth.mockReturnValue(SHELF_COLUMN_STRIDE + 8);
+  scrollWidth.mockReturnValue(SHELF_COLUMN_STRIDE + 4);
   pressShelfDigits('1');
   expect(screen.getByRole('button', { name: 'S11', exact: true })).toBeVisible();
   expect(left).toBeDisabled();
@@ -362,8 +362,8 @@ it('mounts only visible columns plus two on each side and batches passive scroll
   expect(screen.getByTestId('planning-shelf-tile-item-3')).toBeInTheDocument();
   expect(screen.getByTestId('planning-shelf-tile-item-8')).toBeInTheDocument();
   expect(screen.queryByTestId('planning-shelf-tile-item-9')).not.toBeInTheDocument();
-  expect(strip.firstElementChild).toHaveStyle({ width: `${3 * 232 - 8}px` });
-  expect(strip.lastElementChild).toHaveStyle({ width: `${3 * 232 - 8}px` });
+  expect(strip.firstElementChild).toHaveStyle({ width: `${3 * 232 - 4}px` });
+  expect(strip.lastElementChild).toHaveStyle({ width: `${3 * 232 - 4}px` });
 });
 
 it('reveals an offscreen focused seiban or highlighted bar, and leaves manual scrolling alone', async () => {
@@ -452,21 +452,21 @@ it('reveals a pressed overscan header and adjusts the window on resize and filte
   fireEvent.click(screen.getByRole('button', { name: 'S3', exact: true }));
   expect(props.onFocusSeiban).toHaveBeenCalledWith('S3');
   expect(strip.scrollLeft).toBeGreaterThan(0);
-  strip.scrollLeft = 8 + 10 * 232;
+  strip.scrollLeft = 4 + 10 * 232;
   fireEvent.scroll(strip);
   await nextFrame();
   expect(screen.queryByTestId('planning-shelf-tile-item-0')).not.toBeInTheDocument();
-  width.mockImplementation(function (this: HTMLElement) { return this === strip ? 12 * 232 + 8 : 0; });
+  width.mockImplementation(function (this: HTMLElement) { return this === strip ? 12 * 232 + 4 : 0; });
   fireEvent(window, new Event('resize'));
   await nextFrame();
   expect(strip.scrollLeft).toBe(0);
   expect(screen.getByTestId('planning-shelf-tile-item-0')).toBeInTheDocument();
   width.mockImplementation(function (this: HTMLElement) { return this === strip ? 464 : 0; });
-  strip.scrollLeft = 8 + 10 * 232;
+  strip.scrollLeft = 4 + 10 * 232;
   fireEvent.scroll(strip);
   await nextFrame();
   fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
-  expect(strip.scrollLeft).toBe(8);
+  expect(strip.scrollLeft).toBe(4);
   expect(screen.getByTestId('planning-shelf-tile-item-10')).toBeInTheDocument();
   expect(screen.getByTestId('planning-shelf-tile-item-11')).toBeInTheDocument();
   expect(screen.queryByTestId('planning-shelf-tile-item-0')).not.toBeInTheDocument();
