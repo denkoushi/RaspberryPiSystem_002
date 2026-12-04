@@ -1,6 +1,6 @@
 import { getSameModelResourceGroupsForSite, replaceSameModelResourceGroupsForSite, kioskSameModelGroupsSchema } from '../../../services/production-schedule/same-model-resource-groups.service.js';
 import { ApiError } from '../../../lib/errors.js';
-import { updatePlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
+import { alignPlanningBoardMountTiming, updatePlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import { updateGrindingPlanningBoardResourceMove } from '../../../services/production-schedule/grinding-planning-board/write.js';
 import { boardRevision, getOrCreateState, readState, readStateUncheckedFseibans, stateOrder } from '../../../services/production-schedule/grinding-planning-board/state.js';
 import { splitSessakuUnitsForSeibans } from '../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js';
@@ -250,6 +250,12 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
   app: FastifyInstance,
   deps: KioskRouteDeps
 ): Promise<void> {
+  // Any board write can change which mounted bar heads its machine; start or stop its counting now
+  // so the head can be shifted right away instead of after the next scheduler minute.
+  const afterBoardWrite = async (siteKey: string) => {
+    await alignPlanningBoardMountTiming(siteKey);
+    void scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+  };
   app.post('/kiosk/production-schedule/grinding-planning-board/process-chips', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request): Promise<GrindingPlanningBoardProcessChipsResponse> => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
@@ -371,7 +377,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const params = seibanParamSchema.parse(request.params);
     const body = dueScopeRequestSchema.parse(request.body);
     const result = await updateGrindingPlanningBoardDueScope({ siteKey: scope.siteKey, fseiban: params.fseiban, request: body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -429,7 +435,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       afterItem: z.object({ itemId: z.string().min(1).max(2000), itemRevision: z.string().min(1).max(200), overrideVersion: z.number().int().min(0).optional() }).optional()
     }).parse(request.body);
     const result = await createPlanningTestBar({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
   for (const operation of [
@@ -454,7 +460,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         }
         const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...mutation, action,
           ...(typeof partName === 'string' ? { partName: partName.trim() } : {}) });
-        void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+        await afterBoardWrite(scope.siteKey);
         return result;
       }
     });
@@ -465,7 +471,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = overridesBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardOverrides({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -498,7 +504,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = pinsBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardPins({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -507,7 +513,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = rankBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardRank({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -516,7 +522,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceOrderBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardResourceOrder({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -525,7 +531,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceMoveBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardResourceMove({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -534,7 +540,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceOrderBulkBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardResourceOrderBulk({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -550,7 +556,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const unchecked = new Set(result.uncheckedFseibans);
     const checked = previousUnchecked.filter((fseiban) => !unchecked.has(fseiban));
     const latest = await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, checked);
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return latest ? { sourceRevision: latest.sourceRevision, uncheckedFseibans: latest.uncheckedFseibans } : result;
   });
 
@@ -562,7 +568,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const result = await updateGrindingPlanningBoardSeibanOrder({ siteKey: scope.siteKey, ...body });
     const added = result.seibanOrder.filter((fseiban) => !previousOrder.has(fseiban));
     const latest = await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, added);
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return latest ?? result;
   });
 }

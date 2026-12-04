@@ -84,6 +84,7 @@ export type GanttBar = {
   predecessorEnd?: number;
   lateDays?: number;
   arrivalPending?: boolean;
+  mountedHead?: boolean;
   mountedHeadMinutes?: number | null;
 };
 function markOperationSplitBars(bars: GanttBar[], items: readonly GrindingPlanningBoardItem[]) {
@@ -422,6 +423,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       partKey: planningBoardPartKey(item), tone: lateDays > 0 ? 'late' : 'planned', lateDays,
       overlaps: [], flagged: false,
       ...(isUnitPiece(item) ? buildUnitSegments(item, timing.segments, setup) : {}),
+      ...(allLanes.get(resource)?.[0] === item && item.kind !== 'test' && item.mountedResourceCd === resource ? { mountedHead: true } : {}),
       ...(wallClock ? { mountedHeadMinutes } : {}),
       ...(!wallClock && ready > cursor + 1e-10 ? { waitFrom: cursor, predecessorEnd: ready } : {}) });
     cursors.set(resource, Math.max(now, timing.end));

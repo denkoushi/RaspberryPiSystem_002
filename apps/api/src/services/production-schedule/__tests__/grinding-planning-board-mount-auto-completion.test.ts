@@ -1,7 +1,7 @@
 import type { Prisma, ProductionScheduleGrindingPlanningBoardMount as Mount } from '@prisma/client';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { runPlanningBoardMountAutoCompletion as tick, updatePlanningBoardMountTiming } from '../grinding-planning-board/mount-auto-completion.js';
+import { alignPlanningBoardMountTiming, runPlanningBoardMountAutoCompletion as tick, updatePlanningBoardMountTiming } from '../grinding-planning-board/mount-auto-completion.js';
 import type { MountCompletionGuard } from '../grinding-planning-board/shared.js';
 
 const mocks = vi.hoisted(() => ({
@@ -68,7 +68,8 @@ beforeEach(() => {
       ? mark[key as keyof Mount] instanceof Date && Number(mark[key as keyof Mount]) === +value
       : key === 'mountedAt' && value && typeof value === 'object' && 'not' in value ? mark.mountedAt != null
       : mark[key as keyof Mount] === value));
-  mocks.findMany.mockImplementation(async () => mounts.filter((mark) => mark.mountedAt && mark.siteKey).map((mark) => ({ ...mark })));
+  mocks.findMany.mockImplementation(async ({ where }) => mounts.filter((mark) =>
+    mark.mountedAt && mark.siteKey && (typeof where.siteKey !== 'string' || mark.siteKey === where.siteKey)).map((mark) => ({ ...mark })));
   mocks.findFirst.mockImplementation(async ({ where }) => matching(where) ?? null);
   mocks.count.mockImplementation(async ({ where }) => Number(Boolean(matching(where))));
   mocks.updateMany.mockImplementation(async ({ where, data }) => {
@@ -148,10 +149,9 @@ it('waits behind unmarked work and test bars, then counts and completes one moun
   expect(mounts.map((mark) => mark.countingStartedAt)).toEqual([date(3), null]);
   await tick(date(8));
   expect(first!.isCompleted).toBe(true);
-  expect(mounts[0]!.countingStartedAt).toBeNull();
-  await tick(date(9));
-  expect(mounts[0]!.countingStartedAt).toEqual(date(9));
-  await tick(date(14));
+  expect(mounts[0]).toMatchObject({ itemKey: 'second', countingStartedAt: date(8) });
+  expect(second!.isCompleted).toBe(false);
+  await tick(date(13));
   expect(second!.isCompleted).toBe(true);
   first!.isCompleted = false;
   await tick(date(60));
@@ -160,6 +160,19 @@ it('waits behind unmarked work and test bars, then counts and completes one moun
     expect.objectContaining({ rowId: 'first', locationKey: 'site', intent: 'complete' }),
     expect.objectContaining({ rowId: 'second', locationKey: 'site', intent: 'complete' })
   ]);
+});
+
+it('starts a new head right after a write but leaves stopping to the scheduler', async () => {
+  const [previous, first] = items = [bar('previous', 1), bar('first', 3)];
+  mounts = [mount(previous!, { countingStartedAt: date(1) }), mount(first!)];
+  await alignPlanningBoardMountTiming('site');
+  expect(mounts.map((mark) => mark.countingStartedAt)).toEqual([date(1), null]);
+  previous!.isCompleted = true;
+  await alignPlanningBoardMountTiming('site');
+  expect(mounts.map((mark) => mark.countingStartedAt)).toEqual([date(1), expect.any(Date)]);
+  expect(first!.isCompleted).toBe(false);
+  await tick(date(2));
+  expect(mounts.map((mark) => mark.countingStartedAt)).toEqual([null, expect.any(Date)]);
 });
 
 it('skips legacy marks and unknown standard times', async () => {

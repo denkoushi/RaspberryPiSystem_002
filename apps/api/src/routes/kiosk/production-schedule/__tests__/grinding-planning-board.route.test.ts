@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   updateFirstProcessArrival: vi.fn(),
   updateOverrides: vi.fn(),
   updateMountTiming: vi.fn(),
+  alignMountTiming: vi.fn(),
   updatePins: vi.fn(),
   updateRank: vi.fn(),
   updateResourceOrder: vi.fn(),
@@ -69,7 +70,7 @@ vi.mock('../../../../services/production-schedule/leaderboard/leaderboard-part-f
 }));
 
 vi.mock('../../../../services/production-schedule/grinding-planning-board/write.js', () => ({ updateGrindingPlanningBoardResourceMove: mocks.updateResourceMove }));
-vi.mock('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js', () => ({ updatePlanningBoardMountTiming: mocks.updateMountTiming }));
+vi.mock('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js', () => ({ updatePlanningBoardMountTiming: mocks.updateMountTiming, alignPlanningBoardMountTiming: mocks.alignMountTiming }));
 
 vi.mock('../../../../services/production-schedule/grinding-planning-board.service.js', () => ({
   getGrindingPlanningBoard: mocks.get,
@@ -164,6 +165,20 @@ describe('planning board write due source', () => {
 });
 
 describe('planning board mount timing', () => {
+  it.each([
+    ['overrides', { sourceRevision: 'r', items: [{ itemId: 'a', itemRevision: 'r1', mountedResourceCd: null }] }, 'updateOverrides'],
+    ['resource-order', { sourceRevision: 'r', itemId: 'a', itemRevision: 'r1', targetItemId: 'b', targetItemRevision: 'r2', placement: 'before' }, 'updateResourceOrder']
+  ] as const)('aligns mount counting right after a %s write is saved', async (endpoint, payload, write) => {
+    const app = await createApp(async () => ({ id: 'device-1' }), 'site-a');
+    mocks[write].mockResolvedValue({ items: [] });
+    try {
+      const response = await app.inject({ method: 'PUT', url: `/kiosk/production-schedule/grinding-planning-board/${endpoint}`, payload });
+      expect(response.statusCode).toBe(200);
+      expect(mocks.alignMountTiming).toHaveBeenCalledExactlyOnceWith('site-a');
+      expect(mocks[write].mock.invocationCallOrder[0]).toBeLessThan(mocks.alignMountTiming.mock.invocationCallOrder[0]!);
+    } finally { await app.close(); vi.resetAllMocks(); }
+  });
+
   const url = '/kiosk/production-schedule/grinding-planning-board/mount-timing';
   const payload = { itemId: 'a', sourceRowId: 'row-a', expectedCountingStartedAt: '2026-10-14T01:00:00Z', countingStartedAt: '2026-10-14T01:05:00Z' };
   afterEach(() => mocks.updateMountTiming.mockReset());

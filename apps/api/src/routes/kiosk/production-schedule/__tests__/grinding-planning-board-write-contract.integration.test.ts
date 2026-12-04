@@ -425,9 +425,9 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     const key = { sourceRowId: rowIds[0]!, itemKey: target(await read()).itemId };
     const where = { sourceRowId_itemKey: key };
     const mounted = await table.findUniqueOrThrow({ where });
-    expect(mounted).toMatchObject({ siteKey: site, mountedAt: expect.any(Date), countingStartedAt: null });
-    const start = new Date(mounted.mountedAt!.getTime() + 1);
-    await autoCompleteMounts(start);
+    expect(mounted).toMatchObject({ siteKey: site, mountedAt: expect.any(Date), countingStartedAt: expect.any(Date) });
+    expect(mounted.countingStartedAt!.getTime()).toBeGreaterThanOrEqual(mounted.mountedAt!.getTime());
+    const start = mounted.countingStartedAt!;
     await update({ mountedResourceCd: '1', mountedPalletNo: 12 });
     expect(await table.findUniqueOrThrow({ where })).toMatchObject({
       palletNo: 12, mountedAt: mounted.mountedAt, countingStartedAt: start
