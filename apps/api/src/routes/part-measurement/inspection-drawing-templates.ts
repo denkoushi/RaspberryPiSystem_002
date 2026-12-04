@@ -115,30 +115,28 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
       }
     );
 
-    app.post(
-      '/part-measurement/inspection-drawing/template-groups/:id/resources',
-      { preHandler: allowWriteKiosk },
-      async (request) => {
-        const params = z.object({ id: z.string().guid() }).parse(request.params);
-        const body = addInspectionDrawingTemplateGroupResourcesBodySchema.parse(request.body);
-        const result = await templateService.addResourcesToInspectionDrawingTemplateSiblingGroup(params.id, {
-          resourceCds: body.resourceCds,
-          sourceTemplateId: body.sourceTemplateId
-        });
-        await enqueueDrawingOcrAndWake(result.templates[0]?.visualTemplateId, 'inspection_drawing_template_group_add_resources');
-        return {
-          group: serializeTemplateSiblingGroup(result.group, result.group.activeResourceCds),
-          templates: result.templates.map((template) =>
-            serializeTemplate({
-              ...template,
-              visualTemplateId: template.visualTemplateId,
-              visualTemplate: template.visualTemplate,
-              items: template.items
-            })
-          )
-        };
-      }
-    );
+    for (const target of ['template-groups', 'templates'] as const) {
+      app.post(
+        `/part-measurement/inspection-drawing/${target}/:id/resources`,
+        { preHandler: allowWriteKiosk },
+        async (request) => {
+          const params = z.object({ id: z.string().guid() }).parse(request.params);
+          const result = target === 'template-groups'
+            ? await templateService.addResourcesToInspectionDrawingTemplateSiblingGroup(
+                params.id, addInspectionDrawingTemplateGroupResourcesBodySchema.parse(request.body)
+              )
+            : await templateService.addResourcesToInspectionDrawingTemplate(
+                params.id, addInspectionDrawingTemplateGroupResourcesBodySchema.pick({ resourceCds: true })
+                  .parse(request.body).resourceCds
+              );
+          await enqueueDrawingOcrAndWake(result.templates[0]?.visualTemplateId, 'inspection_drawing_template_group_add_resources');
+          return {
+            group: serializeTemplateSiblingGroup(result.group, result.group.activeResourceCds),
+            templates: result.templates.map((template) => serializeTemplate(template))
+          };
+        }
+      );
+    }
 
     app.get('/part-measurement/inspection-drawing/fhincd-candidates', { preHandler: allowView }, async (request) => {
       const q = inspectionDrawingFhincdCandidatesQuerySchema.parse(request.query);

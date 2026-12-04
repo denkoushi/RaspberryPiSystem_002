@@ -110,7 +110,7 @@ export function InspectionDrawingFhincdSuggestInput({ id, value, onChange, disab
           if (candidates.length > 0) setOpen(true);
         }}
         onKeyDown={handleKeyDown}
-        className={inspectionDrawingCreateMetaChipInputClassName}
+        className={`!w-40 ${inspectionDrawingCreateMetaChipInputClassName}`}
         disabled={disabled}
         role="combobox"
         aria-expanded={open}

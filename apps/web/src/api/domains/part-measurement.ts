@@ -1123,20 +1123,14 @@ export async function reviseKioskInspectionDrawingTemplateGroup(
   return data;
 }
 
-export async function addKioskInspectionDrawingTemplateGroupResources(
-  siblingGroupId: string,
-  body: {
-    resourceCds: string[];
-    sourceTemplateId?: string | null;
-  },
-  clientKey?: string
+export async function addKioskInspectionDrawingTemplateResources(
+  templateId: string,
+  resourceCds: string[]
 ): Promise<{ group: PartMeasurementTemplateSiblingGroupDto; templates: PartMeasurementTemplateDto[] }> {
   const { data } = await api.post<{
     group: PartMeasurementTemplateSiblingGroupDto;
     templates: PartMeasurementTemplateDto[];
-  }>(`/part-measurement/inspection-drawing/template-groups/${siblingGroupId}/resources`, body, {
-    headers: clientKey ? { 'x-client-key': clientKey } : undefined
-  });
+  }>(`/part-measurement/inspection-drawing/templates/${templateId}/resources`, { resourceCds });
   return data;
 }
 

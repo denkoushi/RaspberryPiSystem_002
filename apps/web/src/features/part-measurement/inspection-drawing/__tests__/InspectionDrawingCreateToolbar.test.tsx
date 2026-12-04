@@ -9,8 +9,6 @@ describe('InspectionDrawingCreateToolbar', () => {
     render(
       <MemoryRouter>
         <InspectionDrawingCreateToolbar
-          processGroup="cutting"
-          onProcessGroupChange={vi.fn()}
           mode="place"
           onModeChange={vi.fn()}
           hasDrawingImage
@@ -39,7 +37,6 @@ describe('InspectionDrawingCreateToolbar', () => {
     const primary = within(screen.getByTestId('inspection-drawing-create-toolbar-primary-actions'));
     const secondary = within(screen.getByTestId('inspection-drawing-create-toolbar-secondary-actions'));
 
-    expect(primary.getByRole('button', { name: '切削' })).toBeInTheDocument();
     expect(primary.queryByRole('button', { name: '点を配置' })).not.toBeInTheDocument();
     expect(primary.queryByRole('button', { name: '丸数字' })).not.toBeInTheDocument();
     expect(primary.queryByRole('button', { name: '指差し' })).not.toBeInTheDocument();
@@ -64,8 +61,6 @@ describe('InspectionDrawingCreateToolbar', () => {
     render(
       <MemoryRouter>
         <InspectionDrawingCreateToolbar
-          processGroup="cutting"
-          onProcessGroupChange={vi.fn()}
           mode="place"
           onModeChange={vi.fn()}
           hasDrawingImage
@@ -81,8 +76,6 @@ describe('InspectionDrawingCreateToolbar', () => {
     render(
       <MemoryRouter>
         <InspectionDrawingCreateToolbar
-          processGroup="cutting"
-          onProcessGroupChange={vi.fn()}
           mode="place"
           onModeChange={vi.fn()}
           hasDrawingImage

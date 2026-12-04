@@ -15,6 +15,7 @@ import {
 import { normalizePartMeasurementResourceCd as normalizeResourceCd } from './part-measurement-resource-cd.js';
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
 import { templateSupportsInspectionDrawing } from './part-measurement-inspection-drawing-policy.js';
+import { prepareStandaloneInspectionDrawingSource } from './inspection-drawing-standalone-group.js';
 import {
   assertOperableProductionPartMeasurementTemplate,
   isInspectionDrawingEvaluationTemplate,
@@ -23,6 +24,7 @@ import {
 import { normalizeFhincd } from './template-candidate-rules.js';
 import {
   resolveReviseSelfInspectionFields,
+  resolveTemplateFixedCount,
   validateSelfInspectionConfigFromDb
 } from './self-inspection-config.js';
 import {
@@ -897,48 +899,63 @@ export class PartMeasurementTemplateService {
       sourceTemplateId?: string | null;
     }
   ) {
-    const group = await prisma.partMeasurementTemplateSiblingGroup.findUnique({
-      where: { id: siblingGroupId }
-    });
-    if (!group) {
-      throw new ApiError(404, '兄弟テンプレートグループが見つかりません');
-    }
+    return this.addInspectionDrawingTemplateResources({ siblingGroupId, ...params });
+  }
+
+  async addResourcesToInspectionDrawingTemplate(templateId: string, resourceCds: string[]) {
+    return this.addInspectionDrawingTemplateResources({ templateId, resourceCds });
+  }
+
+  private async addInspectionDrawingTemplateResources(
+    params: { resourceCds: string[] } & (
+      | { siblingGroupId: string; sourceTemplateId?: string | null }
+      | { templateId: string }
+    )
+  ) {
     const resourceCds = normalizeUniqueResourceCds(params.resourceCds);
-    if (resourceCds.length === 0) {
-      throw new ApiError(400, '追加する資源CDを1件以上選択してください');
-    }
-
-    const activeMembers = await prisma.partMeasurementTemplate.findMany({
-      where: {
-        siblingGroupId,
-        isActive: true,
-        templateScope: 'THREE_KEY'
-      },
-      orderBy: [{ updatedAt: 'desc' }, { resourceCd: 'asc' }],
-      include: partMeasurementTemplateFullInclude
-    });
-    if (activeMembers.length === 0) {
-      throw new ApiError(409, 'コピー元にできる有効な兄弟テンプレートがありません');
-    }
-    const source =
-      params.sourceTemplateId != null
-        ? activeMembers.find((member) => member.id === params.sourceTemplateId)
-        : activeMembers[0];
-    if (!source) {
-      throw new ApiError(400, '指定されたコピー元テンプレートはこのグループの有効版ではありません');
-    }
-    if (!source.items.length) {
-      throw new ApiError(400, 'コピー元テンプレートに項目がありません');
-    }
-    if (!source.visualTemplateId) {
-      throw new ApiError(400, 'コピー元テンプレートに図面がありません');
-    }
-    const sourceItems = copyTemplateItemsFromDb(source.items);
-
     const result = await prisma.$transaction(async (tx) => {
-      for (const resourceCd of resourceCds) {
-        await acquireThreeKeyLineageTransactionLock(tx, group.fhincd, group.processGroup, resourceCd);
+      const groupModel = tx.partMeasurementTemplateSiblingGroup;
+      let group;
+      let source;
+      if ('templateId' in params) {
+        ({ source, group } = await prepareStandaloneInspectionDrawingSource(tx, params.templateId, resourceCds, {
+          normalizeResourceCds: normalizeUniqueResourceCds,
+          normalizeFkojun
+        }));
+      } else {
+        group = await groupModel.findUnique({ where: { id: params.siblingGroupId } });
+        if (!group) {
+          throw new ApiError(404, '兄弟テンプレートグループが見つかりません');
+        }
+        for (const resourceCd of resourceCds) {
+          await acquireThreeKeyLineageTransactionLock(tx, group.fhincd, group.processGroup, resourceCd);
+        }
+        const activeMembers = await tx.partMeasurementTemplate.findMany({
+          where: { siblingGroupId: group.id, isActive: true, templateScope: 'THREE_KEY' },
+          orderBy: [{ updatedAt: 'desc' }, { resourceCd: 'asc' }],
+          include: partMeasurementTemplateFullInclude
+        });
+        if (activeMembers.length === 0) {
+          throw new ApiError(409, 'コピー元にできる有効な兄弟テンプレートがありません');
+        }
+        source = params.sourceTemplateId != null
+          ? activeMembers.find((member) => member.id === params.sourceTemplateId)
+          : activeMembers[0];
+        if (!source) {
+          throw new ApiError(400, '指定されたコピー元テンプレートはこのグループの有効版ではありません');
+        }
       }
+      if (resourceCds.length === 0) {
+        throw new ApiError(400, '追加する資源CDを1件以上選択してください');
+      }
+      if (!source.items.length) {
+        throw new ApiError(400, 'コピー元テンプレートに項目がありません');
+      }
+      if (!source.visualTemplateId) {
+        throw new ApiError(400, 'コピー元テンプレートに図面がありません');
+      }
+      const sourceItems = copyTemplateItemsFromDb(source.items);
+      const siblingGroupId = group.id;
 
       const templates = [];
       for (const resourceCd of resourceCds) {
@@ -977,7 +994,7 @@ export class PartMeasurementTemplateService {
             items: sourceItems,
             visualTemplateId: source.visualTemplateId,
             selfInspectionMode: source.selfInspectionMode,
-            selfInspectionFixedCount: source.selfInspectionFixedCount,
+            selfInspectionFixedCount: 'templateId' in params ? resolveTemplateFixedCount(source) : source.selfInspectionFixedCount,
             siblingGroupId
           },
           { lineageLockHeld: true }
@@ -993,12 +1010,12 @@ export class PartMeasurementTemplateService {
         orderBy: { resourceCd: 'asc' },
         include: partMeasurementTemplateFullInclude
       });
-      return { templates, allActive };
+      return { group, templates, allActive };
     });
 
     const activeResourceCds = result.allActive.map((template) => template.resourceCd).sort((a, b) => a.localeCompare(b, 'ja'));
     return {
-      group: { ...group, activeResourceCds },
+      group: { ...result.group, activeResourceCds },
       templates: result.templates.map((template) => ({
         ...template,
         siblingGroupActiveResourceCds: activeResourceCds

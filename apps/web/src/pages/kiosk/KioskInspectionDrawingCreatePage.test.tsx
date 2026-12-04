@@ -26,6 +26,7 @@ const apiMocks = vi.hoisted(() => ({
   createTemplate: vi.fn(),
   reviseTemplate: vi.fn(),
   createGroup: vi.fn(),
+  addResources: vi.fn(),
   reviseGroup: vi.fn(),
   placementProposals: vi.fn(),
   confirm: vi.fn()
@@ -35,6 +36,7 @@ vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
   return {
     ...actual,
+    addKioskInspectionDrawingTemplateResources: apiMocks.addResources,
     getResolvedClientKey: vi.fn(() => 'test-client-key'),
     getKioskInspectionDrawingTemplate: apiMocks.getTemplate,
     getPartMeasurementVisualTemplate: apiMocks.getVisual,
@@ -55,7 +57,7 @@ vi.mock('../../api/hooks', async () => {
   return {
     ...actual,
     useKioskProductionScheduleResources: () => ({
-      data: { resources: ['R001', 'R002'], resourceNameMap: {} }
+      data: { resources: ['R001', 'R002', 'R003'], resourceNameMap: {} }
     })
   };
 });
@@ -215,9 +217,9 @@ async function save() {
 async function fillNewDrawing() {
   await renderPage(`${createPath}?visualTemplateId=visual-1`);
   fireEvent.change(screen.getByRole('combobox', { name: '品番' }), { target: { value: ' PART-NEW ' } });
-  fireEvent.click(screen.getByRole('button', { name: '選択' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '＋ 資源追加' })); });
   fireEvent.click(screen.getByRole('checkbox', { name: 'R001' }));
-  fireEvent.click(screen.getByRole('button', { name: '決定' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '追加' })); });
   fireEvent.click(screen.getByRole('button', { name: 'テスト用の測定点配置' }));
   fireEvent.change(screen.getByRole('combobox', { name: '名称' }), { target: { value: '穴径' } });
   fireEvent.change(screen.getByRole('textbox', { name: '基準値' }), { target: { value: '10' } });
@@ -255,10 +257,9 @@ describe('KioskInspectionDrawingCreatePage', () => {
   it('renders a blank new drawing with metadata, drawing controls and an empty point list', async () => {
     await renderPage();
 
-    expect(screen.getByText('新規作成 — 品番・工程・資源CDごとに1テンプレートです。')).toBeVisible();
     expect(screen.getByRole('combobox', { name: '品番' })).toHaveValue('');
     expect(screen.getByRole('textbox', { name: 'テンプレ' })).toHaveValue('');
-    expect(screen.getByRole('textbox', { name: '工順 (FKOJUN)' })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: '工順' })).toHaveValue('');
     expect(screen.getByRole('combobox', { name: '検査数' })).toHaveValue('full');
     expect(screen.getByRole('button', { name: '切削' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: '図面ソースを選択' })).toHaveTextContent('未選択');
@@ -316,12 +317,12 @@ describe('KioskInspectionDrawingCreatePage', () => {
     expect(screen.getByText('PART-9000')).toBeVisible();
     expect(screen.getByText('R001')).toBeVisible();
     expect(screen.queryByRole('combobox', { name: '品番' })).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: '工順 (FKOJUN)' })).toHaveValue('10');
-    expect(screen.getByRole('textbox', { name: '工順 (FKOJUN)' })).toBeDisabled();
+    expect(screen.getByText('10', { selector: 'dd span' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '工順' })).toBeNull();
     expect(screen.getByRole('textbox', { name: 'テンプレ' })).toHaveValue(template.name);
     expect(screen.getByRole('combobox', { name: '工程' })).toHaveValue('cutting');
     expect(screen.getByText('v3 · 有効')).toBeVisible();
-    expect(screen.getByRole('button', { name: '図面ソースを選択' })).toHaveTextContent(`既存: ${visual.name}`);
+    expect(screen.getByRole('button', { name: '図面ソースを選択' })).toHaveTextContent(visual.name);
     expect(pointList().getByRole('button', { name: /No\.1.*穴径/ })).toBeVisible();
     expect(screen.getByRole('combobox', { name: '名称' })).toHaveValue('穴径');
     expect(screen.getByRole('textbox', { name: '基準値' })).toHaveValue('10');
@@ -329,6 +330,25 @@ describe('KioskInspectionDrawingCreatePage', () => {
     expect(screen.getByRole('textbox', { name: '下限公差' })).toHaveValue('-0.1');
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
     expect(screen.getByText('保存済み')).toBeVisible();
+  });
+
+  it('blocks a conflicting resource and adds a free resource to a standalone template', async () => {
+    apiMocks.activeExists.mockImplementation(async ({ resourceCd }) => resourceCd === 'R002');
+    apiMocks.addResources.mockResolvedValue({ group: { id: 'group-1', activeResourceCds: ['R001', 'R003'] } });
+    await renderPage(editPath);
+    expect(screen.queryByText('保存範囲')).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'テンプレ' }), { target: { value: '未保存の名前' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '＋ 資源追加' })); });
+    const picker = within(screen.getByRole('dialog', { name: '資源追加' }));
+    expect(picker.getByRole('checkbox', { name: /R002.*別テンプレあり/ })).toBeDisabled();
+    expect(picker.getByRole('button', { name: '追加' })).toBeDisabled();
+    fireEvent.click(picker.getByRole('checkbox', { name: 'R003' }));
+    await act(async () => { fireEvent.click(picker.getByRole('button', { name: '追加' })); });
+    expect(apiMocks.addResources).toHaveBeenCalledExactlyOnceWith('template-1', ['R003']);
+    expect(screen.getByText('R003')).toBeVisible();
+    expect(screen.getByRole('radio', { name: '兄弟テンプレをまとめて改版' })).toBeChecked();
+    expect(screen.getByRole('textbox', { name: 'テンプレ' })).toHaveValue('未保存の名前');
+    expect(screen.getByText('未保存あり')).toBeVisible();
   });
 
   it('returns to marker placement when the callout is deleted in dimension mode', async () => {
@@ -347,10 +367,10 @@ describe('KioskInspectionDrawingCreatePage', () => {
     await renderPage(`${createPath}?sourceTemplateId=template-1`);
 
     expect(apiMocks.getTemplate).toHaveBeenCalledWith('template-1', 'test-client-key');
-    expect(screen.getByText(/雛形から新規作成/)).toBeVisible();
+    expect(screen.getByText('既存テンプレートと重複')).toBeVisible();
     expect(screen.getByRole('combobox', { name: '品番' })).toHaveValue(template.fhincd);
     expect(screen.getByRole('textbox', { name: 'テンプレ' })).toHaveValue(`${visual.name} ${template.fhincd}`);
-    expect(screen.getByRole('button', { name: 'R001' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'R001 を外す' })).toBeEnabled();
     expect(pointList().getByRole('button', { name: /No\.1.*穴径/ })).toBeVisible();
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
     expect(apiMocks.createTemplate).not.toHaveBeenCalled();

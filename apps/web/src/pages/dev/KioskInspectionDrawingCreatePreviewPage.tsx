@@ -20,6 +20,7 @@ import {
   INSPECTION_DRAWING_PREVIEW_IMAGE_URL,
   INSPECTION_DRAWING_PREVIEW_POINTS
 } from '../../features/part-measurement/inspection-drawing/inspectionDrawingPreviewFixtures';
+import { InspectionDrawingResourceCdMultiSelect } from '../../features/part-measurement/inspection-drawing/InspectionDrawingResourceCdMultiSelect';
 import {
   createInspectionDrawingCalloutDimsChangeHandler,
   useInspectionDrawingDimensionModeReset
@@ -106,8 +107,8 @@ export function KioskInspectionDrawingCreatePreviewPage() {
           ...toPreviewMetadataRowProps(scenarioConfig),
           onFhincdChange: () => undefined,
           onFkojunChange: () => undefined,
-          onResourceCdChange: () => undefined,
-          resourceNameMap: {},
+          processGroup,
+          onProcessGroupChange: setProcessGroup,
           onTemplateNameChange: () => undefined,
           onSelfInspectionModeChange: () => undefined,
           onSelfInspectionFixedCountChange: () => undefined,
@@ -116,9 +117,16 @@ export function KioskInspectionDrawingCreatePreviewPage() {
         }}
         toolbar={
           <InspectionDrawingCreateToolbar
-            processGroup={processGroup}
-            onProcessGroupChange={setProcessGroup}
-            showProcessGroup={scenarioConfig.showProcessGroupInToolbar}
+            resources={
+              <InspectionDrawingResourceCdMultiSelect
+                values={[scenarioConfig.resourceCd]}
+                options={scenarioConfig.resourceSelectOptions}
+                resourceNameMap={{ '033': ['三井HS3A(25号機)', '横型'] }}
+                checkConflict={async () => false}
+                onAdd={() => undefined}
+                disabled
+              />
+            }
             mode={mode}
             onModeChange={setMode}
             hasDrawingImage

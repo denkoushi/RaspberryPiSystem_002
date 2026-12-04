@@ -1,7 +1,7 @@
 import { useId } from 'react';
 
+import { Button } from '../../../components/ui/Button';
 import { Input } from '../../../components/ui/Input';
-import { formatResourceCdWithJapaneseNames } from '../../kiosk/leaderOrderBoard/formatResourceCdWithJapaneseNames';
 
 import { InspectionDrawingCreateMetaChip } from './InspectionDrawingCreateMetaChip';
 import { InspectionDrawingFhincdSuggestInput } from './InspectionDrawingFhincdSuggestInput';
@@ -10,10 +10,9 @@ import {
   inspectionDrawingCreateMetaChipInputClassName,
   inspectionDrawingCreateMetaChipReadonlyValueClassName,
   inspectionDrawingCreateMetaChipWideInputClassName,
-  inspectionDrawingCreateMetaChipSelectClassName
+  inspectionDrawingCreateMetaChipSelectClassName,
+  inspectionDrawingKioskToggleInactiveClass
 } from './inspectionDrawingKioskUi';
-import { InspectionDrawingResourceCdMultiSelect } from './InspectionDrawingResourceCdMultiSelect';
-import { InspectionDrawingResourceCdSelect } from './InspectionDrawingResourceCdSelect';
 import { inspectionDrawingSopTargetProps } from './inspectionDrawingSopAnnotations';
 
 import type { InspectionDrawingCreateMetadataRowProps } from './InspectionDrawingCreateMetadataRow';
@@ -26,13 +25,8 @@ export function InspectionDrawingCreateMetaChipList({
   onFhincdChange,
   fkojun,
   onFkojunChange,
-  resourceCd,
-  onResourceCdChange,
-  resourceCds,
-  onResourceCdsChange,
-  resourceSelectOptions,
-  resourceNameMap,
   processGroup,
+  onProcessGroupChange,
   templateProcessGroup,
   onLineageLockedProcessGroupChange,
   processGroupChangeDisabled,
@@ -67,17 +61,8 @@ export function InspectionDrawingCreateMetaChipList({
           <InspectionDrawingCreateMetaChip term="品番">
             <span className={inspectionDrawingCreateMetaChipReadonlyValueClassName}>{fhincd}</span>
           </InspectionDrawingCreateMetaChip>
-          <InspectionDrawingCreateMetaChip term="工順 (FKOJUN)" controlId={fkojunFieldId}>
-            <Input id={fkojunFieldId} value={fkojun} disabled readOnly className={inspectionDrawingCreateMetaChipInputClassName} />
-          </InspectionDrawingCreateMetaChip>
-          <InspectionDrawingCreateMetaChip term="資源">
-            <span
-              className={inspectionDrawingCreateMetaChipReadonlyValueClassName}
-              title={resourceSelectOptions.find((o) => o.value === resourceCd)?.label}
-            >
-              {resourceSelectOptions.find((o) => o.value === resourceCd)?.label ??
-                formatResourceCdWithJapaneseNames(resourceCd, resourceNameMap)}
-            </span>
+          <InspectionDrawingCreateMetaChip term="工順">
+            <span className={inspectionDrawingCreateMetaChipReadonlyValueClassName}>{fkojun || '—'}</span>
           </InspectionDrawingCreateMetaChip>
           <InspectionDrawingCreateMetaChip term="工程" controlId={processGroupFieldId}>
             <select
@@ -107,33 +92,32 @@ export function InspectionDrawingCreateMetaChipList({
               disabled={contentReadOnly}
             />
           </InspectionDrawingCreateMetaChip>
-          <InspectionDrawingCreateMetaChip term="工順 (FKOJUN)" controlId={fkojunFieldId}>
+          <InspectionDrawingCreateMetaChip term="工順" controlId={fkojunFieldId}>
             <Input
               id={fkojunFieldId}
               value={fkojun}
               onChange={(e) => onFkojunChange(e.target.value)}
-              className={inspectionDrawingCreateMetaChipInputClassName}
+              className={`!w-20 ${inspectionDrawingCreateMetaChipInputClassName}`}
               disabled={contentReadOnly}
             />
           </InspectionDrawingCreateMetaChip>
-          {resourceCds && onResourceCdsChange ? (
-            <InspectionDrawingResourceCdMultiSelect
-              values={resourceCds}
-              onChange={onResourceCdsChange}
-              options={resourceSelectOptions}
-              resourceNameMap={resourceNameMap}
-              disabled={contentReadOnly}
-            />
-          ) : (
-            <InspectionDrawingResourceCdSelect
-              value={resourceCd}
-              onChange={onResourceCdChange}
-              options={resourceSelectOptions}
-              emptyOptionLabel="選択"
-              widthVariant="createChip"
-              disabled={contentReadOnly}
-            />
-          )}
+          <InspectionDrawingCreateMetaChip term="工程">
+            <div className="flex gap-1.5">
+              {(['cutting', 'grinding'] as const).map((group) => (
+                <Button
+                  key={group}
+                  type="button"
+                  variant="secondary"
+                  aria-pressed={processGroup === group}
+                  disabled={contentReadOnly || !onProcessGroupChange}
+                  className={`min-h-10 px-3 text-[0.95rem] ${inspectionDrawingKioskToggleInactiveClass(processGroup === group)}`}
+                  onClick={() => onProcessGroupChange?.(group)}
+                >
+                  {group === 'cutting' ? '切削' : '研削'}
+                </Button>
+              ))}
+            </div>
+          </InspectionDrawingCreateMetaChip>
         </>
       )}
       <InspectionDrawingCreateMetaChip term="テンプレ" controlId={templateNameFieldId}>
@@ -173,7 +157,7 @@ export function InspectionDrawingCreateMetaChipList({
             value={selfInspectionFixedCount}
             disabled={contentReadOnly}
             onChange={(e) => onSelfInspectionFixedCountChange(e.target.value)}
-            className={inspectionDrawingCreateMetaChipInputClassName}
+            className={`!w-[4.5rem] ${inspectionDrawingCreateMetaChipInputClassName}`}
           />
         </InspectionDrawingCreateMetaChip>
       ) : null}

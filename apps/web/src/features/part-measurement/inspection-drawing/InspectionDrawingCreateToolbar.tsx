@@ -13,14 +13,11 @@ import {
 } from './inspectionDrawingKioskUi';
 import { inspectionDrawingSopTargetProps } from './inspectionDrawingSopAnnotations';
 
-import type { PartMeasurementProcessGroup } from '../types';
 import type { ReactNode } from 'react';
 
 export type InspectionDrawingToolbarMode = 'place' | 'callout' | 'dimX' | 'dimY' | 'test' | 'guidedTrial';
 
 type Props = {
-  processGroup: PartMeasurementProcessGroup;
-  onProcessGroupChange: (group: PartMeasurementProcessGroup) => void;
   mode: InspectionDrawingToolbarMode;
   onModeChange: (mode: InspectionDrawingToolbarMode) => void;
   hasDrawingImage: boolean;
@@ -31,8 +28,8 @@ type Props = {
   saveStatus?: InspectionDrawingCreateSaveStatus;
   /** 指定時は状態ラベルの代わりに表示（保存不可の理由など） */
   saveStatusText?: string | null;
-  /** 編集時は系譜キー（品番・工程）を変えられないため非表示 */
-  showProcessGroup?: boolean;
+  resources?: ReactNode;
+  readOnly?: boolean;
   /** 指定時は保存ボタン右に戻るリンクを表示 */
   returnTo?: string;
   /** `returnTo` とセットで表示文言を渡す（例: 順位ボード / 一覧へ戻る） */
@@ -44,8 +41,6 @@ type Props = {
 };
 
 export function InspectionDrawingCreateToolbar({
-  processGroup,
-  onProcessGroupChange,
   mode,
   onModeChange,
   hasDrawingImage,
@@ -55,20 +50,21 @@ export function InspectionDrawingCreateToolbar({
   saveBusy = false,
   saveStatus,
   saveStatusText,
-  showProcessGroup = true,
+  resources,
+  readOnly = false,
   returnTo,
   returnLabel,
   savedPrintPath,
   supplementalAction
 }: Props) {
   const toggleClass = (isActive: boolean) =>
-    clsx(inspectionDrawingKioskToggleInactiveClass(isActive), inspectionDrawingKioskDisabledButtonClass);
+    clsx('min-h-11', inspectionDrawingKioskToggleInactiveClass(isActive), inspectionDrawingKioskDisabledButtonClass);
 
-  const testDisabled = !hasDrawingImage || !hasMeasurementPoints;
+  const testDisabled = readOnly || !hasDrawingImage || !hasMeasurementPoints;
   const guidedTrialDisabled = testDisabled;
   const saveBlocked = saveDisabled || saveBusy || !onSave;
   const saveStatusClassName = clsx(
-    'inline-flex min-h-9 max-w-[22rem] shrink-0 items-center truncate rounded border px-1.5 text-[0.85rem] font-semibold',
+    'inline-flex min-h-9 shrink-0 items-center rounded border px-1.5 text-[0.85rem] font-semibold',
     saveStatus === 'dirty' && 'border-amber-300/55 bg-amber-400/15 text-amber-100',
     saveStatus === 'blocked' && 'border-rose-300/55 bg-rose-400/10 text-rose-100',
     saveStatus === 'saved' && 'border-emerald-300/35 bg-emerald-400/10 text-emerald-100',
@@ -77,41 +73,16 @@ export function InspectionDrawingCreateToolbar({
   );
 
   return (
-    <div className="flex w-full min-w-0 items-center gap-2">
+    <div className="flex min-h-11 flex-wrap items-center gap-2">
       <div
         data-testid="inspection-drawing-create-toolbar-primary-actions"
         className="flex min-w-0 flex-wrap items-center gap-2"
       >
-        {showProcessGroup ? (
-          <>
-            <span className="sr-only">工程</span>
-            <Button
-              type="button"
-              variant="primary"
-              aria-pressed={processGroup === 'cutting'}
-              className={toggleClass(processGroup === 'cutting')}
-              onClick={() => onProcessGroupChange('cutting')}
-            >
-              切削
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              aria-pressed={processGroup === 'grinding'}
-              className={toggleClass(processGroup === 'grinding')}
-              onClick={() => onProcessGroupChange('grinding')}
-            >
-              研削
-            </Button>
-            <span className="mx-1 hidden h-6 w-px bg-white/20 sm:block" aria-hidden />
-          </>
-        ) : null}
-
         <Button
           {...inspectionDrawingSopTargetProps('save-revision')}
           type="button"
           variant="primary"
-          className={inspectionDrawingKioskDisabledButtonClass}
+          className={`min-h-11 ${inspectionDrawingKioskDisabledButtonClass}`}
           disabled={saveBlocked}
           onClick={onSave ? () => onSave() : undefined}
         >
@@ -143,15 +114,17 @@ export function InspectionDrawingCreateToolbar({
         ) : null}
       </div>
 
+      {resources}
+
       <div
         data-testid="inspection-drawing-create-toolbar-secondary-actions"
-        className="ml-auto flex shrink-0 items-center gap-2"
+        className="ml-auto flex flex-wrap items-center gap-2"
       >
         <Button
           {...inspectionDrawingSopTargetProps('test-input')}
           type="button"
-          variant="primary"
           aria-pressed={mode === 'test'}
+          variant="secondary"
           className={toggleClass(mode === 'test')}
           disabled={testDisabled}
           onClick={() => onModeChange('test')}
@@ -161,8 +134,8 @@ export function InspectionDrawingCreateToolbar({
         <Button
           {...inspectionDrawingSopTargetProps('guided-trial')}
           type="button"
-          variant="primary"
           aria-pressed={mode === 'guidedTrial'}
+          variant="secondary"
           className={toggleClass(mode === 'guidedTrial')}
           disabled={guidedTrialDisabled}
           onClick={() => onModeChange('guidedTrial')}

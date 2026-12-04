@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => {
     partMeasurementTemplateSiblingGroup: { create: vi.fn() },
     partMeasurementTemplate: {
       findFirst: vi.fn(),
+      findMany: vi.fn(),
+      update: vi.fn(),
       aggregate: vi.fn(),
       updateMany: vi.fn(),
       create: vi.fn()
@@ -89,4 +91,42 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
     expect(mocks.tx.partMeasurementTemplate.aggregate.mock.calls[0]?.[0]?.where).not.toHaveProperty('fkojun');
     expect(result.templates[0]?.fkojun).toBe('10');
   });
+
+  it.each([false, true])('copies a standalone template or returns 409 when a resource conflicts (%s)', async (conflict) => {
+    const source = {
+      id: 'source', name: '保存済み図面', fhincd: 'PART-1', fkojun: '10', processGroup: 'CUTTING',
+      resourceCd: 'R1', templateScope: 'THREE_KEY', isActive: true, siblingGroupId: null, siblingGroup: null,
+      selfInspectionMode: 'SAMPLE', selfInspectionSampleSize: 3, selfInspectionFixedCount: null,
+      visualTemplateId: 'visual-1', visualTemplate: { drawingImageRelativePath: '/image.png' },
+      items: [{ datumSurface: 'A', measurementPoint: 'P1', measurementLabel: '幅', markerXRatio: 0.5, markerYRatio: 0.5, lowerLimit: 9, upperLimit: 11 }]
+    };
+    mocks.tx.partMeasurementTemplateSiblingGroup.create.mockResolvedValueOnce({
+      id: 'group-10', fhincd: 'PART-1', processGroup: 'CUTTING', fkojun: '10'
+    });
+    mocks.tx.partMeasurementTemplate.findFirst
+      .mockResolvedValueOnce(source)
+      .mockResolvedValueOnce(source)
+      .mockResolvedValueOnce(conflict ? { siblingGroupId: null } : null);
+    mocks.tx.partMeasurementTemplate.findMany.mockResolvedValue([source, { resourceCd: 'R2' }]);
+    const addition = new PartMeasurementTemplateService().addResourcesToInspectionDrawingTemplate(source.id, ['R2']);
+
+    if (conflict) {
+      await expect(addition).rejects.toMatchObject({ statusCode: 409 });
+      expect(mocks.tx.partMeasurementTemplate.create).not.toHaveBeenCalled();
+      return;
+    }
+    await expect(addition).resolves.toMatchObject({ group: { id: 'group-10', activeResourceCds: ['R1', 'R2'] } });
+    expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.tx.partMeasurementTemplate.update).toHaveBeenCalledWith({
+      where: { id: source.id }, data: { siblingGroupId: 'group-10' }
+    });
+    expect(mocks.tx.partMeasurementTemplate.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        name: source.name, visualTemplateId: 'visual-1', resourceCd: 'R2', fkojun: '10',
+        siblingGroupId: 'group-10', selfInspectionFixedCount: 3,
+        items: { create: [expect.objectContaining({ measurementLabel: '幅' })] }
+      })
+    }));
+  });
+
 });
