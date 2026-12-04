@@ -465,9 +465,10 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
           ...(typeof partName === 'string' ? { partName: partName.trim() } : {}) });
         await afterBoardWrite(scope.siteKey);
         if (action === 'mount') {
+          // Only the timing pass may have changed the saved bar; a later write keeps the response as saved.
           const row = await prisma.productionScheduleGrindingPlanningBoardTestBar.findFirst({
-            where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: scope.siteKey }
-          });
+            where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: scope.siteKey, version: result.testBar.version }
+          }).catch(() => null);
           if (row) {
             const testBar = projectPlanningTestBar(row);
             result.testBar = testBar;

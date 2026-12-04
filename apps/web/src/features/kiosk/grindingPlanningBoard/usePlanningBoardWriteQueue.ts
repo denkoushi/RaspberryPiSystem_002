@@ -68,7 +68,7 @@ function savedFields(base: GrindingPlanningBoardItem, saved: GrindingPlanningBoa
 }
 
 function applySavedMountTiming<T extends GrindingPlanningBoardItem | GrindingPlanningBoardTestBar>(item: T, timing: KeptMountTiming | undefined): T {
-  return timing && item.countingStartedAt && timing.superseded.has(item.countingStartedAt)
+  return timing && item.countingStartedAt && item.countingStartedAt !== timing.countingStartedAt && timing.superseded.has(item.countingStartedAt)
     ? { ...item, countingStartedAt: timing.countingStartedAt } : item;
 }
 

@@ -1075,7 +1075,7 @@ describe('test bar parts route', () => {
   it('validates the test bar pallet and aligns timing before returning a mount', async () => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     const id = '22a2ef84-772f-4822-b4e3-bc1c930a9c83';
-    const testBar = { itemId: `test:${id}`, countingStartedAt: null };
+    const testBar = { itemId: `test:${id}`, countingStartedAt: null, version: 3 };
     mocks.mutateTestBar.mockResolvedValue({ testBar, testBars: [testBar] });
     const countingStartedAt = new Date('2026-11-05T00:01:00Z');
     const read = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardTestBar, 'findFirst').mockResolvedValue({
@@ -1098,7 +1098,7 @@ describe('test bar parts route', () => {
       expect(mocks.mutateTestBar).toHaveBeenLastCalledWith(expect.objectContaining({ siteKey: 'site-a', id, action: 'mount', mountedPalletNo: 99 }));
       expect(mocks.alignMountTiming).toHaveBeenCalledExactlyOnceWith('site-a');
       expect(mocks.alignMountTiming.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.mutateTestBar.mock.invocationCallOrder[0]!);
-      expect(read).toHaveBeenCalledExactlyOnceWith({ where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site-a' } });
+      expect(read).toHaveBeenCalledExactlyOnceWith({ where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site-a', version: 3 } });
       expect(read.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.alignMountTiming.mock.invocationCallOrder[0]!);
       expect((await send('unmount')).statusCode).toBe(200);
       expect(mocks.mutateTestBar).toHaveBeenLastCalledWith(expect.objectContaining({ id, action: 'unmount' }));
