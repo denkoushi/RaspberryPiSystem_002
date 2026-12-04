@@ -412,6 +412,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const barCount = enteredOnly ? entered!.selectedBars.size : 0;
   const selectionCount = barCount || activeSelected.size;
   const unavailable = disabled || frozen || locked;
+  const completableSelected = [...activeSelected].map(id => bars.get(id)!.item)
+    .filter((item): item is GrindingPlanningBoardItem => item.kind !== 'test' && !item.standardHoursMissing && !completion.pendingIds.has(item.itemId));
   return <div ref={ref} data-testid="planning-seiban-shelf" className="shrink-0 border-t-2 border-slate-600 bg-slate-900">
     {!open ? <div className="flex items-start">
       <button type="button" aria-label="製番の棚を開く" onClick={() => changeOpen(true)} className="m-1 grid h-11 w-9 shrink-0 place-items-center rounded border border-slate-600 text-slate-200"><Chevron direction="up" /></button>
@@ -432,8 +434,13 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
         {barCount > 0 && <button type="button" disabled={unavailable || entered!.againDisabled} onClick={entered!.again}
           className="h-[30px] shrink-0 rounded border border-emerald-300 bg-emerald-400 px-3 text-sm font-bold text-emerald-950 disabled:opacity-40">もう1回</button>}
         {enteredOnly && !barCount && activeSelected.size > 0 && resources?.map(resource => <button key={resource} type="button"
-          className={SCROLL_BUTTON_CLASS} disabled={unavailable || !allowedFor([...activeSelected]).has(resource)}
+          className={SCROLL_BUTTON_CLASS} disabled={unavailable || completion.pendingIds.size > 0 || !allowedFor([...activeSelected]).has(resource)}
           onClick={() => place([...activeSelected], { resource, bar: null, placement: 'after', left: 0 })}>{resource}</button>)}
+        {enteredOnly && !barCount && activeSelected.size > 0 && completion.onComplete && <button type="button" aria-label="選んだ片を完了にする"
+          data-planning-board-piece-write="completion"
+          disabled={unavailable || completion.disabled || completableSelected.length === 0}
+          onClick={() => { const targets = completableSelected; setSelected(new Set()); void completion.onComplete?.(targets); }}
+          className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full border-2 border-emerald-400 bg-emerald-600/20 text-sm text-emerald-100 disabled:opacity-40">✓</button>}
         <div className="flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">
           {SEARCH_MODES.map(mode => <button key={mode} type="button" aria-pressed={searchMode === mode} onClick={() => setSearchMode(mode)}
             className={clsx('px-3 text-sm font-bold', searchMode === mode ? 'bg-slate-200 text-slate-950' : 'text-slate-400')}>{mode}</button>)}
