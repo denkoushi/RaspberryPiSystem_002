@@ -12,6 +12,8 @@ import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 export type PlanningBoardShelfCompletion = {
   items: readonly GrindingPlanningBoardItem[];
   onToggle: (item: GrindingPlanningBoardItem) => void;
+  /** Completes unfinished items one after another, without placing them on the gantt. */
+  onComplete?: (items: readonly GrindingPlanningBoardItem[]) => Promise<void>;
   pendingIds: ReadonlySet<string>;
   disabled: boolean;
   refresh: () => void;
@@ -161,9 +163,12 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
     });
   }, []);
   const onToggle = useCallback((item: GrindingPlanningBoardItem) => { void toggleCompletion(item, 'incomplete'); }, [toggleCompletion]);
+  const onComplete = useCallback(async (targets: readonly GrindingPlanningBoardItem[]) => {
+    for (const item of targets) await toggleCompletion(item, 'complete');
+  }, [toggleCompletion]);
   const { refetch } = query;
   const refresh = useCallback(() => { if (enabled && seibans.length) void refetch(); }, [enabled, seibans, refetch]);
   const beacons = useMemo(() => ({ ids, promoted, dismiss, dismissAll }), [ids, promoted, dismiss, dismissAll]);
-  return useMemo(() => ({ items, onToggle, pendingIds, disabled, refresh, beacons }),
-    [items, onToggle, pendingIds, disabled, refresh, beacons]);
+  return useMemo(() => ({ items, onToggle, onComplete, pendingIds, disabled, refresh, beacons }),
+    [items, onToggle, onComplete, pendingIds, disabled, refresh, beacons]);
 }

@@ -527,6 +527,23 @@ it('places the next piece while the previous one is being saved only when showin
   expect(place).toHaveBeenCalledOnce();
 });
 
+it('completes the selected pieces from the head without placing them, and clears the selection', () => {
+  const place = vi.fn().mockReturnValue(true);
+  const onComplete = vi.fn().mockResolvedValue(undefined);
+  const members = items.map(item => ({ ...item, originalResourceCd: '021', entered: false }));
+  const value = { items: [], onToggle: vi.fn(), onComplete, pendingIds: new Set<string>(), disabled: false, refresh: vi.fn() };
+  render(<PlanningBoardShelfCompletionContext.Provider value={value}><PlanningBoardSeibanShelf {...props}
+    columns={buildPlanningBoardSeibanShelf(members, [], ['021', '022'], colors, 'cutting', true)}
+    entered={{ only: true, place, selectedBars: new Set(), clearBars: vi.fn(), again: vi.fn() }}
+    resources={['021', '022']} actions={{ canMove: () => true, move: vi.fn(), reorder: vi.fn() }} /></PlanningBoardShelfCompletionContext.Provider>);
+  expect(screen.queryByRole('button', { name: '選んだ片を完了にする' })).toBeNull();
+  fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));
+  fireEvent.click(screen.getByRole('button', { name: '選んだ片を完了にする' }));
+  expect(onComplete).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ itemId: 'a' })]);
+  expect(place).not.toHaveBeenCalled();
+  expect(screen.queryByText('1件')).toBeNull();
+});
+
 it('selects a completed tile to undo it, without counting it or joining the part selection', () => {
   const done = { ...items[2]!, itemId: 'done', isCompleted: true, completionSource: 'manual' } as GrindingPlanningBoardItem;
   const imported = { ...done, itemId: 'imp', completionSource: 'import' } as GrindingPlanningBoardItem;
