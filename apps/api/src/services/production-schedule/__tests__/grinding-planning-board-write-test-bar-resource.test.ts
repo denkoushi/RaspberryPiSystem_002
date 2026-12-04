@@ -4,7 +4,7 @@ import { mutatePlanningTestBar } from '../grinding-planning-board/test-bars.js';
 import type { GrindingPlanningBoardTestBarAction } from '@raspi-system/shared-types';
 
 const mocks = vi.hoisted(() => ({
-  tx: { productionScheduleGrindingPlanningBoardState: { update: vi.fn(), findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'board' }) }, $queryRaw: vi.fn(), $transaction: vi.fn(),
+  tx: { productionScheduleGrindingPlanningBoardState: { update: vi.fn(), findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'board' }) }, $queryRaw: vi.fn().mockResolvedValue([]), $transaction: vi.fn(),
     productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn(), findFirst: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
     productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) } },
   source: { readWinnerRowsByIds: vi.fn(), readWinnerRowsByFseibans: vi.fn().mockResolvedValue([]), readWinnerRowsByLogicalKeyFseibans: vi.fn(),

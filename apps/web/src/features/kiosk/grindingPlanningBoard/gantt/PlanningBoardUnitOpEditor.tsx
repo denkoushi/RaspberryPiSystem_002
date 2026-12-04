@@ -4,6 +4,7 @@ import { createContext, useContext, useState } from 'react';
 import { useConfigureKioskSessakuPieceOps } from '../../../../api/hooks/production-schedule/grinding-planning-board-mutations';
 import { DScheduleMinutesContext } from '../../productionSchedule/DScheduleMinutesContext';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteConflict, planningBoardWriteErrorMessage } from '../planningBoardWriteConflict';
 
 import { PlanningBoardMinutesStepper } from './PlanningBoardResourceMinutesSheet';
 
@@ -18,6 +19,7 @@ export const PlanningBoardUnitOpContext = createContext<{
 // The page owns write gates while the editor waits for its complete board refresh.
 export const PlanningBoardUnitOpMutationContext = createContext<{
   refreshBoard: () => Promise<unknown>;
+  onConflict?: (message: string) => Promise<void>;
   run: (item: GrindingPlanningBoardItem, save: () => Promise<unknown>) => Promise<unknown>;
 } | null>(null);
 
@@ -41,7 +43,7 @@ function unitOpFailureMessage(error: unknown) {
   const code = error.response?.data?.errorCode;
   if (code === 'OPERATION_SPLIT_IN_USE') return '別のロットや対象外の台が工程で分かれています。先にまとめてください';
   if (code === 'OPERATION_NUMBER_LIMIT') return '工程をこれ以上増やせません。';
-  return error.response?.status === 409 ? '表示中のデータが更新されています。最新状態を取得してください。' : '保存できませんでした。時間をおいて再試行してください。';
+  return planningBoardWriteErrorMessage(error, '保存できませんでした。時間をおいて再試行してください。');
 }
 
 export function PlanningBoardUnitOpEditor({ item, canConfigure, disabled, onClose, onPending, onFailure }: {
@@ -89,10 +91,17 @@ export function PlanningBoardUnitOpEditor({ item, canConfigure, disabled, onClos
       if (offline.enabled) await Promise.all(['board', 'load', 'resource-minutes'].map((key) => offline.refreshRead(key)));
       if (generation === gate.generation()) onClose();
     } catch (error) {
-      if (generation === gate.generation() && offline.enabled && isAxiosError(error) && error.response?.status === 409) {
-        await Promise.allSettled(['board', 'load', 'resource-minutes'].map((key) => offline.refreshRead(key)));
+      if (generation !== gate.generation()) return;
+      const message = unitOpFailureMessage(error);
+      if (isPlanningBoardWriteConflict(error) && pageMutation?.onConflict) {
+        void pageMutation.onConflict(message);
+        onClose();
+      } else {
+        if (offline.enabled && isPlanningBoardWriteConflict(error)) {
+          await Promise.allSettled(['board', 'load', 'resource-minutes'].map((key) => offline.refreshRead(key)));
+        }
+        if (generation === gate.generation()) onFailure({ message, isError: true });
       }
-      if (generation === gate.generation()) onFailure({ message: unitOpFailureMessage(error), isError: true });
     } finally { if (generation === gate.generation()) onPending(false); }
   };
   return <>

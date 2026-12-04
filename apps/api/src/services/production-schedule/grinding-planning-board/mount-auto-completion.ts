@@ -31,7 +31,7 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
   const overrides = await readOverrides(tx, siteKey);
   // Every bar of the machine's lane, entered or not, in the order the gantt shows.
   const inboundKeys = [];
-  for (const resource of resourceCds) inboundKeys.push(...await readLaneCandidateKeys(tx, siteKey, resource, []));
+  for (const resource of resourceCds) inboundKeys.push(...await readLaneCandidateKeys(tx, siteKey, [resource], []));
   // Hidden seibans are not on the gantt, so they never hold a mounted bar back.
   const hidden = new Set(await readStateUncheckedFseibans(state, tx));
   const order = stateOrder(state).filter((fseiban) => !hidden.has(fseiban));

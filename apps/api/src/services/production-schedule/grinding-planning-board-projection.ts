@@ -83,7 +83,7 @@ export function isGrindingPlanningBoardRowCompleted(detail: { productionSchedule
 }
 
 export function normalizeGrindingPlanningBoardResourceCd(value: string | null | undefined): string | null {
-  const normalized = value?.trim() ?? '';
+  const normalized = value?.trim().toUpperCase() ?? '';
   return normalized.length > 0 ? normalized : null;
 }
 

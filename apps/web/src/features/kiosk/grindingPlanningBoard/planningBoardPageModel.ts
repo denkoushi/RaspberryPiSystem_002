@@ -1,3 +1,4 @@
+import { planningBoardItemResource } from './planningBoardItemResource';
 import { resolveGrindingPlanningBoardDueDate } from './sortGrindingPlanningBoardItems';
 
 import type { PlanningBoardOrderMetrics } from './gantt/planningBoardAutoOrder';
@@ -8,7 +9,7 @@ import type { PlanningBoardAllocation } from './types';
 import type { PlanningBoardDisplayItem } from './usePlanningBoardWriteQueue';
 import type {
   GrindingPlanningBoardCategory, GrindingPlanningBoardDueScope, GrindingPlanningBoardDueScopeSnapshot,
-  GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest
+  GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResponse
 } from '@raspi-system/shared-types';
 
 export type CompletionOverlay = {
@@ -24,7 +25,34 @@ export type CompletionOverlay = {
 };
 
 export type ResourceOrderSnapshot = { resourceCd: string; itemIds: string[] };
-export type OrderPreview = { options: GanttLayoutOptions; sourceRevision: string; current: Record<string, string[]>;
+export function planningBoardOverrideResources(items: readonly GrindingPlanningBoardItem[], patches: ReadonlyMap<string, GrindingPlanningBoardOverrideItemRequest>) {
+  return items.flatMap(item => {
+    const target = patches.get(item.itemId)?.resourceCd;
+    const source = planningBoardItemResource(item);
+    return target === undefined ? [source] : [source, target ?? item.originalResourceCd];
+  });
+}
+
+export function parsePlanningBoardRevision(revision: string) {
+  try {
+    const value = JSON.parse(revision) as { boardVersion?: unknown; orderHash?: unknown } | null;
+    return typeof value?.boardVersion === 'number' && typeof value.orderHash === 'string'
+      ? { boardVersion: value.boardVersion, orderHash: value.orderHash } : undefined;
+  } catch { return undefined; }
+}
+
+export function isOlderPlanningBoardRevision(candidate: string, current: string) {
+  const a = parsePlanningBoardRevision(candidate), b = parsePlanningBoardRevision(current);
+  return a != null && b != null && a.boardVersion < b.boardVersion;
+}
+
+export function refreshedPlanningEditorItems(originals: readonly GrindingPlanningBoardItem[], current: readonly GrindingPlanningBoardItem[]) {
+  const byId = new Map(current.map((item) => [item.itemId, item]));
+  const items = originals.map((item) => byId.get(item.itemId));
+  return items.every((item): item is GrindingPlanningBoardItem => Boolean(item && !item.isCompleted)) ? items : [];
+}
+
+export type OrderPreview = { options: GanttLayoutOptions; sourceRevision: string; laneRevisions?: GrindingPlanningBoardResponse['laneRevisions']; current: Record<string, string[]>;
   layout: { value: GanttLayout; scale: number; options: GanttLayoutOptions; laneOrder: Record<string, string[]> };
   proposal: Record<string, string[]>; method?: UnitOrderMethod; resourceChanges?: UnitOrderResourceChange[]; before: PlanningBoardOrderMetrics; after: PlanningBoardOrderMetrics };
 

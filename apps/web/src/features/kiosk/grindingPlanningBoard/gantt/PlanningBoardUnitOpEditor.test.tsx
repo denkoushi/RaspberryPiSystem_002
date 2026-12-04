@@ -224,7 +224,7 @@ it('connects shuffled intervals in unit then operation order, and leaves gaps on
 
 it('refreshes all three offline reads after a 409 and preserves its failure message', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({ status: 200, data: { dailyHoursByResource: {}, runsThroughBreaksResources: [] } });
-  mutation.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: {} } });
+  mutation.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } });
   let offline!: ReturnType<typeof usePlanningBoardOffline>;
   const reads = ['board', 'load', 'resource-minutes'].map(() => vi.fn().mockResolvedValue({}));
   const onFailure = vi.fn(); const onClose = vi.fn(); const onPending = vi.fn();
@@ -244,7 +244,7 @@ it('refreshes all three offline reads after a 409 and preserves its failure mess
   reads.forEach((read) => read.mockClear());
   fireEvent.click(screen.getByRole('button', { name: '2工程にする' }));
   await waitFor(() => expect(onFailure).toHaveBeenLastCalledWith({
-    message: '表示中のデータが更新されています。最新状態を取得してください。', isError: true
+    message: 'ほかの変更と重なったため保存しませんでした', isError: true
   }));
   expect(refresh.mock.calls.map(([key]) => key)).toEqual(['board', 'load', 'resource-minutes']);
   reads.forEach((read) => expect(read).toHaveBeenCalledTimes(1));

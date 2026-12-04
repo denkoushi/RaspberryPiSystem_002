@@ -81,12 +81,12 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
     const snapshotResourceOrder = (resourceCd: string): ResourceOrderSnapshot => ({ resourceCd,
       itemIds: sortGrindingPlanningBoardItems(currentItemsRef.current.filter(item => !item.isCompleted &&
         resolveGrindingPlanningBoardResource(item, 'alternate') === resourceCd), input.seibans, 'resource', 'alternate').map(item => item.itemId) });
-    overrideRef.current = (originals, requests, label, onFailed, capturedSourceRevision, orderAction) => {
+    overrideRef.current = (originals, requests, label, onFailed, snapshot, orderAction) => {
       const byId = new Map(requests.map(request => [request.itemId, request]));
       return queue.enqueue({ label, itemIds: originals.map(item => item.itemId), seibans: [...new Set(originals.map(item => item.fseiban))],
-        order: Boolean(orderAction), onSaved: orderAction?.onSaved, onFailed,
+        laneBaseline: snapshot?.laneRevisions, order: Boolean(orderAction), onSaved: orderAction?.onSaved, onFailed,
         apply: display => ({ ...display, items: display.items.map(item => byId.has(item.itemId) ? applyOptimisticOverride(item, byId.get(item.itemId)!) : item) }),
-        save: context => saveOverrides(capturedSourceRevision ?? context.sourceRevision, requests.map((request, index) => {
+        save: context => saveOverrides(snapshot?.sourceRevision ?? context.sourceRevision, requests.map((request, index) => {
           const item = context.item(originals[index]!);
           return { ...request, itemRevision: item.itemRevision, overrideVersion: item.version };
         })) });
@@ -107,7 +107,7 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
         const existing = previous.find(entry => entry.id === id);
         return existing ? previous.map(entry => entry === existing ? { ...entry, orders: [...entry.orders, snapshot] } : entry)
           : [...previous, { id, scope: 'unit', orders: [snapshot] }];
-      }), setPinMode: noop, setOrderPreview: setPreview, sourceRevision: 'source-0', rankConflict: false, orderConflict: false,
+      }), setPinMode: noop, setOrderPreview: setPreview, sourceRevision: 'source-0',
       updatePinsAsync: vi.fn()
     });
     return { page, queue, preview, history, setPreview };

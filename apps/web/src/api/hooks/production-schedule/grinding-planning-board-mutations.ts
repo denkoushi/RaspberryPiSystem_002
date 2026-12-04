@@ -237,17 +237,17 @@ export function useUpdateKioskGrindingPlanningBoardFirstProcessArrival(dueSource
   });
 }
 
-export function useConfigureKioskSessakuPieceOps(dueSource?: 'excel' | 'scaw', options?: { refreshBoard: () => Promise<unknown> }) {
+export function useConfigureKioskSessakuPieceOps(dueSource?: 'excel' | 'scaw', options?: { refreshBoard: () => Promise<unknown>; onConflict?: (message: string) => Promise<void> }) {
   const client = useQueryClient();
   return useMutation({ retry: false,
     mutationFn: (payload: SessakuPieceOpsConfigureRequest | SessakuPieceOpsClearRequest) => 'minutes' in payload
       ? configureKioskSessakuPieceOps({ ...payload, dueSource }) : clearKioskSessakuPieceOps({ ...payload, dueSource }),
     // Capture the current board scope before a category change or unmount.
-    onMutate: (payload) => ({ refreshBoard: 'minutes' in payload ? options?.refreshBoard : undefined }),
-    // A stale board must refresh after a conflict, like the other piece operations.
-    onError: (error) => {
+    onMutate: (payload) => ({ refreshBoard: 'minutes' in payload ? options?.refreshBoard : undefined, pageHandlesConflict: Boolean(options?.onConflict) }),
+    onError: (error, _payload, context) => {
       if (isAxiosError(error) && error.response?.status === 409) void Promise.all([
-        client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll }),
+        client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll,
+          ...(context?.pageHandlesConflict ? { refetchType: 'none' as const } : {}) }),
         client.invalidateQueries({ queryKey: productionScheduleQueryKeys.planningBoardResourceMinutesAll })
       ]);
     },

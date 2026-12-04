@@ -150,7 +150,7 @@ describe('entered rank band', () => {
       { itemId: 'a', entered: true, effectiveResourceCd: '022', alternateRank: 1 },
       { itemId: 'b', entered: false, effectiveResourceCd: '022', alternateRank: null }
     ]);
-    const context = { item: (item: GrindingPlanningBoardItem) => item, sourceRevision: 'board' };
+    const context = { item: (item: GrindingPlanningBoardItem) => item, sourceRevision: 'board', laneGuard: () => ({}) };
     const saved = await writes[0]!.save(context);
     writes[0]!.onSaved?.(saved);
     expect(save).toHaveBeenCalledOnce();

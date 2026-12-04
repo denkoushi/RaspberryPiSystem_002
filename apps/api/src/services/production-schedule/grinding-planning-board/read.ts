@@ -1,3 +1,4 @@
+import { boardLaneRevisions } from './lane-revisions.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { readMissingStandardHoursBoardRows, type MissingStandardHoursBoardRow } from '../missing-standard-hours-process.js';
 import { readPlanningTestBars } from './test-bars.js';
@@ -145,7 +146,7 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
     reusablePlanningPayloads.set(store, reusablePayloads);
   }
   const request: ReusablePlanningPayload['request'] = { scheduleSource: params.scheduleSource ?? 'both', dueSource: params.dueSource ?? 'excel', category: params.category, view: params.view, requestedFseibans, completionFilter, includeLoad, includePieces: params.includePieces ?? false, includeMountedSeibans };
-  return { params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, filterFingerprint, store, reusablePayloads, request };
+  return { params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions: !requestedFseibans && !includeMountedSeibans && params.includePieces === true && (params.scheduleSource == null || params.scheduleSource === 'both'), filterFingerprint, store, reusablePayloads, request };
 }
 
 type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPayload>>;
@@ -162,7 +163,7 @@ async function findReusablePlanningPayload(context: PlanningPayloadContext): Pro
 }
 
 async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ orderedIds: readonly string[]; payload: PlanningSnapshotPayload }> {
-  const { params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, pieceScope } = context;
+  const { params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, pieceScope } = context;
   const source = await perf.measure('source', () => readPlanningSource({
     siteKey: params.siteKey,
     category: params.category,
@@ -204,8 +205,9 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
     throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
   }
   const orderedIds = filtered.map((item) => item.itemId);
+  const testBars = tests.testBars.filter((item) => isCategoryResource(item.resourceCd, params.category, projection.policy));
   const payload: PlanningSnapshotPayload = {
-    testBars: tests.testBars.filter((item) => isCategoryResource(item.resourceCd, params.category, projection.policy)),
+    testBars, laneRevisions: includeLaneRevisions ? boardLaneRevisions(resources, projection.allItems, testBars, order) : undefined,
     nextTestBarSequence: tests.nextTestBarSequence,
     items: projection.items,
     pairPieces: projection.pairPieces,
@@ -594,7 +596,7 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
     resourceCategories: payload.resourceCategories,
     dueSource: params.dueSource ?? 'excel',
     items: pageWithMaterialArrival,
-    testBars: payload.testBars ?? [],
+    laneRevisions: payload.laneRevisions, testBars: payload.testBars ?? [],
     nextTestBarSequence: payload.nextTestBarSequence ?? 1,
     ...(params.category === 'cutting' ? { enteredOrderSupported: true as const } : {}),
     ...(includeLoad ? {} : { loadDeferred: true }),

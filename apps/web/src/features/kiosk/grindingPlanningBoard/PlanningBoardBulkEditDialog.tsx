@@ -18,8 +18,6 @@ type Props = {
   setEditorOpen: (open: boolean) => void;
   editorItems: GrindingPlanningBoardItem[];
   editorError: string | null;
-  editorConflict: boolean;
-  refreshAfterConflict: () => Promise<void>;
   allocation: PlanningBoardAllocation;
   writeBlocked: boolean;
   editorSnapshot: { resources: string[] } | null;
@@ -38,7 +36,7 @@ type Props = {
 };
 
 export function PlanningBoardBulkEditDialog({
-  editorOpen, editorPending, setEditorOpen, editorItems, editorError, editorConflict, refreshAfterConflict,
+  editorOpen, editorPending, setEditorOpen, editorItems, editorError,
   allocation, writeBlocked, editorSnapshot, canMoveResource, data, resourceChoice, setResourceChoice,
   loadQuery, dueMode, setDueMode, dueDate, setDueDate, offsetDays, setOffsetDays, applyEditor
 }: Props) {
@@ -87,7 +85,6 @@ export function PlanningBoardBulkEditDialog({
         <div className="mt-4 space-y-4">
           <p className="text-sm font-semibold text-slate-800">対象 {editorItems.length}件</p>
           {editorError ? <p className="rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800" role="alert">{editorError}</p> : null}
-          {editorConflict ? <Button type="button" variant="secondary" onClick={() => void refreshAfterConflict()}>最新状態を取得して閉じる</Button> : null}
           {allocation === 'original' ? <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">元データ表示中は変更できません。別割当に切り替えてください。</p> : null}
           <fieldset disabled={allocation === 'original' || writeBlocked}>
             <legend className="text-sm font-semibold text-slate-800">資源CD</legend>
@@ -136,7 +133,7 @@ export function PlanningBoardBulkEditDialog({
           </div>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={() => setEditorOpen(false)}>キャンセル</Button>
-            <Button type="button" variant="primary" busy={editorPending} disabled={allocation === 'original' || writeBlocked || (resourceChoice === 'unchanged' && dueMode === 'none')} onClick={() => void applyEditor()}>{writeBlocked ? '適用中…' : '適用'}</Button>
+            <Button type="button" variant="primary" busy={editorPending} disabled={allocation === 'original' || writeBlocked || editorItems.length === 0 || (resourceChoice === 'unchanged' && dueMode === 'none')} onClick={() => void applyEditor()}>{writeBlocked ? '適用中…' : '適用'}</Button>
           </div>
         </div>
       </Dialog>

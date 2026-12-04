@@ -1,4 +1,4 @@
-import { isAxiosError } from 'axios';
+import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { PlanningBoardWriteGate } from './offline/planningBoardWriteGate';
 import type { FeedbackKind } from './planningBoardPageModel';
@@ -18,10 +18,8 @@ type Options = {
   enqueueWrite: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
   registeredFseibans: string[];
   updateOrder: ReturnType<typeof useUpdateKioskGrindingPlanningBoardSeibanOrder>;
-  setOrderConflict: Dispatch<SetStateAction<boolean>>;
   notify: (message: string, kind: FeedbackKind) => void;
   boardQuery: ReturnType<typeof useKioskGrindingPlanningBoardProgressive>;
-  setRankConflict: Dispatch<SetStateAction<boolean>>;
   acceptRefreshedState: () => void;
   setOpenFseibans: Dispatch<SetStateAction<ReadonlySet<string>>>;
   scheduleSplitRefresh: () => void;
@@ -29,7 +27,7 @@ type Options = {
 
 export function createPlanningBoardSeibanActions({
   data, scopeReady, writeBlocked, allocation, setOrderRegistrationError, enqueueWrite,
-  registeredFseibans, updateOrder, setOrderConflict, notify, boardQuery, setRankConflict,
+  registeredFseibans, updateOrder, notify, boardQuery,
   acceptRefreshedState, setOpenFseibans, gate, scheduleSplitRefresh
 }: Options) {
   const persistOrder = (nextOrder: string[], onAccepted?: () => void, onRejected?: () => void): Promise<boolean> => {
@@ -37,10 +35,10 @@ export function createPlanningBoardSeibanActions({
     if (!data || !scopeReady || writeBlocked || allocation === 'original') return Promise.resolve(false);
     setOrderRegistrationError(null);
     return new Promise((resolve) => {
-      const accepted = enqueueWrite({ label: '製番順', itemIds: [], seibans: [...new Set([...registeredFseibans, ...nextOrder])], order: true,
+      const accepted = enqueueWrite({ label: '製番順', itemIds: [], seibans: [...new Set([...registeredFseibans, ...nextOrder])], order: true, guardOrder: true,
         apply: (display) => ({ ...display, order: nextOrder }),
         save: async (context) => {
-          const save = () => updateOrder.mutateAsync({ sourceRevision: context.sourceRevision, fseibans: nextOrder });
+          const save = () => updateOrder.mutateAsync({ sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), fseibans: nextOrder });
           const result = await (gate ? gate.run(save) : save());
           return { sourceRevision: result.sourceRevision, order: result.seibanOrder, uncheckedFseibans: result.uncheckedFseibans };
         },
@@ -48,9 +46,8 @@ export function createPlanningBoardSeibanActions({
         onFailed: (error) => {
           onRejected?.();
           resolve(false);
-          const conflict = isAxiosError(error) && error.response?.status === 409;
-          setOrderConflict(conflict);
-          setOrderRegistrationError(conflict ? '製番順が他端末で更新されています。最新状態を取得してから再登録してください。' : '製番登録を保存できませんでした。通信状態と入力値を確認してください。');
+          const message = planningBoardWriteErrorMessage(error, '製番登録を保存できませんでした。通信状態と入力値を確認してください。');
+          setOrderRegistrationError(message === planningBoardStaleWriteMessage ? null : message);
         }
       });
       if (accepted) onAccepted?.(); else resolve(false);
@@ -59,9 +56,9 @@ export function createPlanningBoardSeibanActions({
 
   const refreshAfterOrderConflict = async () => {
     notify('最新状態を取得しています…', 'processing');
-    const result = await boardQuery.refetch();
-    if (result.isError || !result.data) { notify('最新状態を取得できませんでした。再試行してください。', 'error'); return; }
-    setOrderRegistrationError(null); setOrderConflict(false); setRankConflict(false);
+    const result = await boardQuery.refetch().catch(() => null);
+    if (!result || result.isError || !result.data) { notify('最新状態を取得できませんでした。再試行してください。', 'error'); return; }
+    setOrderRegistrationError(null);
     acceptRefreshedState();
     notify('最新状態を取得しました。', 'success');
   };

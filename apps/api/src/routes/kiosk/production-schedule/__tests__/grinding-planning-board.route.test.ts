@@ -1,3 +1,4 @@
+import { boardRevision } from '../../../../services/production-schedule/grinding-planning-board/state.js';
 import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
@@ -825,7 +826,8 @@ describe('automatic split after a seiban save', () => {
 
   it.each(['split', 'reorder', 'split error'])('responds to a seiban order save with %s', async (mode) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
-    const saved = { sourceRevision: 'saved', seibanOrder: ['B', 'A'], uncheckedFseibans: ['A'] };
+    const own = { id: 'board', version: 41, seibanOrder: ['B', 'A'], uncheckedFseibans: ['A'] };
+    const saved = { sourceRevision: boardRevision(own), seibanOrder: own.seibanOrder, uncheckedFseibans: own.uncheckedFseibans };
     mocks.rewarm.mockClear();
     mocks.getBoardState.mockResolvedValue({ seibanOrder: mode === 'reorder' ? ['A', 'B'] : ['A'] });
     mocks.updateOrder.mockResolvedValueOnce(saved);
@@ -849,7 +851,8 @@ describe('automatic split after a seiban save', () => {
   it.each(['check and uncheck', 'uncheck only', 'unchanged'])('only splits new checks on %s', async (mode) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     const uncheckedFseibans = mode === 'check and uncheck' ? ['B', 'C'] : mode === 'uncheck only' ? ['A', 'B', 'C'] : ['A', 'B'];
-    const saved = { sourceRevision: 'saved', uncheckedFseibans };
+    const own = { id: 'board', version: 42, seibanOrder: ['A', 'B', 'C'], uncheckedFseibans };
+    const saved = { sourceRevision: boardRevision(own), uncheckedFseibans };
     mocks.getBoardState.mockResolvedValue({ seibanOrder: ['A', 'B', 'C'], uncheckedFseibans: ['A', 'B'] });
     mocks.updateChecks.mockResolvedValueOnce(saved);
     try {

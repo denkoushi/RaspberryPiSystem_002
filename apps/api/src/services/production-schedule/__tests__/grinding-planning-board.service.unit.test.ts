@@ -360,14 +360,14 @@ describe('grinding planning board service orchestration', () => {
     ['dCompany', ['D', 'DUAL', 'MANUAL']],
     ['general', ['GENERAL', 'DUAL', 'MANUAL']],
     ['both', ['D', 'GENERAL', 'DUAL', 'MANUAL']]
-  ] as const)('filters %s before source/projection and retains all registrations', async (scheduleSource, visible) => {
+  ] as const)('filters %s before projection and retains all registrations', async (scheduleSource, visible) => {
     const registered = ['D', 'GENERAL', 'DUAL', 'MANUAL'];
     mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({ ...mocks.state, seibanOrder: registered });
     mocks.listKinds.mockResolvedValue(new Map([['D', ['D_COMPANY']], ['GENERAL', ['INTERNAL']], ['DUAL', ['INTERNAL', 'D_COMPANY']]]));
     const template = mocks.projectGrindingPlanningBoard.getMockImplementation()!({} as never);
     mocks.projectGrindingPlanningBoard.mockImplementation(({ selectedFseibans }) => {
-      const items = registered.filter((fseiban) => selectedFseibans.has(fseiban)).map((fseiban) => ({ ...template.items[0], itemId: `row:${fseiban}`, fseiban }));
-      return { ...template, allItems: items, items };
+      const allItems = registered.map((fseiban) => ({ ...template.items[0], itemId: `row:${fseiban}`, fseiban }));
+      return { ...template, allItems, items: allItems.filter((item) => selectedFseibans.has(item.fseiban)) };
     });
     const source = vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValue({
       baseWhere: { strings: ['TRUE'], values: [] } as never, generationToken: 'generation', rows: [], details: new Map(), progressRows: []
@@ -1872,6 +1872,7 @@ describe('bulk grinding resource order service', () => {
       version: 0, sourceRowId: row.id, fseiban: 'ORDER-A', originalResourceCd: '305', effectiveResourceCd: '305', isCompleted: false }));
     mocks.prisma.$queryRaw.mockImplementation(async (strings: unknown) => {
       const query = Array.isArray(strings) ? strings.join(' ') : JSON.stringify(strings);
+      if (query.includes('overrideResourceCd') && query.includes('BTRIM')) return [];
       return query.includes('ProductionScheduleGrindingPlanningBoardState') ? [mocks.state] : rows;
     });
     mocks.prisma.csvDashboardRow.findMany.mockResolvedValue(rows.map((row) => ({ id: row.id, updatedAt: row.updatedAt,
@@ -2051,6 +2052,8 @@ describe('bulk grinding resource order service', () => {
   });
 
   it('drag reorders the full pane without duplicate ranks and keeps a hidden leading row in place', async () => {
+    const { $transaction, ...transactionClient } = mocks.prisma;
+    $transaction.mockImplementationOnce(async (callback: (client: typeof transactionClient) => Promise<unknown>) => callback(transactionClient));
     const hidden = { ...items[0]!, itemId: 'hidden-parent', alternateRank: 1, productNo: '1', processOrder: '5', arrived: false };
     items = items.map((item, index) => ({ ...item, alternateRank: index + 2, productNo: '1', processOrder: String(index * 10 + 10) }));
     const [target, source] = items;
@@ -2061,10 +2064,15 @@ describe('bulk grinding resource order service', () => {
     expect(result.items.map((item) => item.itemId)).toEqual([hidden.itemId, source!.itemId, target!.itemId]);
     expect(result.items.map((item) => item.alternateRank)).toEqual([1, 2, 3]);
     expect(new Set(result.items.map((item) => item.alternateRank)).size).toBe(3);
-    expect(mocks.prisma.$executeRaw).not.toHaveBeenCalled();
-    expect(mocks.prisma.$transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'RepeatableRead', timeout: 30000, maxWait: 15000 });
+    expect(mocks.prisma.$executeRaw).toHaveBeenCalledTimes(2);
+    const [[jitSql], [advisorySql, lockIds]] = mocks.prisma.$executeRaw.mock.calls;
+    expect(jitSql.join(' ')).toBe('SET LOCAL jit = off');
+    expect(advisorySql.join(' ')).toContain('pg_advisory_xact_lock');
+    expect(lockIds).toEqual(['source-row-1', 'source-row-2'].map((id) => createHash('sha256').update(id).digest().readBigInt64BE(0)));
+    expect($transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'RepeatableRead', timeout: 30000, maxWait: 15000 });
     const winnerQueries = mocks.prisma.$queryRaw.mock.calls.filter(([query]) => JSON.stringify(query).includes('rowData'));
     expect(winnerQueries).toHaveLength(1); // one FSEIBAN-scoped winner read; no dashboard-wide winner materialization
+    expect(winnerQueries[0]![0]).toMatchObject({ values: expect.arrayContaining([['ORDER-A']]) });
 
     expect(result.items.find((item) => item.itemId === hidden.itemId)?.alternateRank).toBe(hidden.alternateRank);
     expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.upsert.mock.calls.map(([args]) => args.create.itemKey))

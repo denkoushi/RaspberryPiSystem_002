@@ -41,7 +41,7 @@ export function useDueSortHarness(fixture: ReturnType<typeof productionFixture>,
       return existing ? previous.map((entry) => entry === existing ? { ...entry, orders: [...entry.orders, snapshot] } : entry)
         : [...previous, { id, scope: 'perf:grinding', orders: [snapshot] }].slice(-10);
     }),
-    setPinMode: noop, setOrderPreview: noop, sourceRevision: 'source-0', rankConflict: false, orderConflict: false,
+    setPinMode: noop, setOrderPreview: noop, sourceRevision: 'source-0',
     updatePinsAsync: async () => { throw new Error('Pins are outside this harness'); },
     ...pageOptions
   });
