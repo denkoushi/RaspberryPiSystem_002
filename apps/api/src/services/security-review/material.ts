@@ -87,7 +87,3 @@ function packChangeLines(text: string): string[] {
   if (part) chunks.push(part);
   return chunks;
 }
-
-export function quoteData(value: unknown): string {
-  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
-}

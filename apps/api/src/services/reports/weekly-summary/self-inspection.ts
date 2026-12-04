@@ -31,6 +31,8 @@ export type SelfInspectionPartSummary = {
   targetLabel: string | null;
   verdict: SelfInspectionReductionVerdict;
   checks: SelfInspectionReductionChecks;
+  /** 判定に使った連続合格(設定により変化点から数え直した値)。 */
+  streak: number;
   /** 判定を決めている測定箇所。Cpk を計算できる箇所が無ければ null。 */
   worstItemName: string | null;
   items: SelfInspectionItemSummary[];
@@ -71,6 +73,7 @@ export function buildSelfInspectionPartSummary(
     targetLabel: judgement.target ? selfInspectionReductionLevelLabel(judgement.target) : null,
     verdict: judgement.verdict,
     checks: judgement.checks,
+    streak: judgement.effectiveConsecutivePassLots,
     worstItemName: items.find((item) => item.key === insight.worstItemKey && item.cpk != null)?.name ?? null,
     items,
     lots: part.sessions.map((session) => {
