@@ -1,6 +1,7 @@
 export const PLANNING_BOARD_MAX_DUE_OFFSET_DAYS = 3650;
 /** Items one resource-order or resource-move request may carry for a single resource (a busy cutting machine can hold several hundred). */
 export const GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT = 2000;
+export const GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT = 1000;
 
 /** キオスク研削順位ボードのページ専用API契約。既存順位ボードの順位・割当とは別管理。 */
 export type GrindingPlanningBoardView = 'seiban' | 'resource';
@@ -151,6 +152,7 @@ export interface GrindingPlanningBoardItem {
   manualArrivalDate?: string | null;
   completionSource?: 'manual' | 'import' | null;
   completedAt?: string | null;
+  completionBlinking?: boolean;
   progress: { completed: number; total: number; quantityKnown: boolean };
   /** 材料の購買行が無い部品は null / 省略 */
   materialArrivalStatus?: MaterialArrivalStatus | null;

@@ -113,7 +113,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
         jsonb_build_array("itemKey", "overrideResourceCd")::text, ',' ORDER BY "itemKey" COLLATE "C"
       ), '')) AS "fingerprint",
       (SELECT md5(COALESCE(string_agg(
-          jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo", "siteKey", "countingStartedAt")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
+          jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo", "siteKey", "countingStartedAt", "blinkDismissedAt")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
         ), '')) FROM "ProductionScheduleGrindingPlanningBoardMount") || ':' ||
       (SELECT md5(COALESCE(string_agg(
           jsonb_build_array("id", "mountedAt", "countingStartedAt", "palletNo")::text, ',' ORDER BY "id" COLLATE "C"
@@ -180,7 +180,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       partMinutesUpdatedAt: partMinutes._max.updatedAt?.toISOString() ?? '',
       capacityCount: capacity._count._all,
       capacityUpdatedAt: capacity._max.updatedAt?.toISOString() ?? '',
-      payloadFormat: 7
+      payloadFormat: 8
     }),
     // Only inputs to the persisted load aggregate, before category filtering.
     loadGenerationToken: JSON.stringify({

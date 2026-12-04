@@ -2316,6 +2316,7 @@ model ProductionScheduleGrindingPlanningBoardMount {
   siteKey           String?   @db.VarChar(100)
   mountedAt         DateTime?
   countingStartedAt DateTime?
+  blinkDismissedAt  DateTime?
 
   sourceRow CsvDashboardRow                @relation(fields: [sourceRowId], references: [id], onDelete: Cascade, map: "PSPlanningMount_row_fk")
   piece     ProductionScheduleSessakuPiece? @relation(fields: [pieceId], references: [id], onDelete: Cascade, map: "PSPlanningMount_piece_fk")

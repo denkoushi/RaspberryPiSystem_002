@@ -14,6 +14,7 @@ import type { GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarPa
   GrindingPlanningBoardResourceCapacityRequest,
   GrindingPlanningBoardResourceCapacityResponse,
   GrindingPlanningBoardCategory,
+  GrindingPlanningBoardItem,
   GrindingPlanningBoardScheduleSource,
   GrindingPlanningBoardOverridesResponse,
   GrindingPlanningBoardResponse,
@@ -56,6 +57,7 @@ export async function getKioskGrindingPlanningBoardProcessChips(body: GrindingPl
 export type KioskGrindingPlanningBoardQuery = {
   scheduleSource?: GrindingPlanningBoardScheduleSource;
   includePieces?: boolean;
+  includeMountedSeibans?: boolean;
   dueSource?: 'excel' | 'scaw';
   category: GrindingPlanningBoardCategory;
   view: GrindingPlanningBoardView;
@@ -75,6 +77,7 @@ export async function getKioskGrindingPlanningBoard(params: KioskGrindingPlannin
       view: params.view,
       includeLoad: false,
       ...(params.includePieces == null ? {} : { includePieces: params.includePieces }),
+      ...(params.includeMountedSeibans ? { includeMountedSeibans: true } : {}),
       ...(params.fseibans && params.fseibans.length > 0 ? { fseibans: params.fseibans.join(',') } : {}),
       ...(params.cursor == null ? {} : { cursor: params.cursor }),
       ...(params.pageSize == null ? {} : { pageSize: params.pageSize }),
@@ -142,6 +145,10 @@ export async function updateKioskGrindingPlanningBoardMountTiming(payload: Grind
     '/kiosk/production-schedule/grinding-planning-board/mount-timing', payload
   );
   return data;
+}
+
+export async function dismissKioskGrindingPlanningBoardMountBlinks(items: readonly Pick<GrindingPlanningBoardItem, 'itemId' | 'sourceRowId'>[]) {
+  await api.post('/kiosk/production-schedule/grinding-planning-board/completion-blinks/dismiss', { items });
 }
 
 export async function updateKioskGrindingPlanningBoardPins(payload: GrindingPlanningBoardPinsRequest): Promise<GrindingPlanningBoardOverridesResponse> {

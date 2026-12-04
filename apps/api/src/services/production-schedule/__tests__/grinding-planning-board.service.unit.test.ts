@@ -773,6 +773,55 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it.each([
+    { name: 'new mount with unknown completion time', completed: '', dismissed: null, expected: true },
+    { name: 'completed before migration', completed: '2026-12-01', dismissed: '2026-12-04', expected: false },
+    { name: 'completed again after dismissal', completed: '2026-12-05', dismissed: '2026-12-04', expected: true },
+    { name: 'completed at dismissal', completed: '2026-12-04', dismissed: '2026-12-04', expected: false },
+    { name: 'unknown completion time with dismissal', completed: '', dismissed: '2026-12-04', expected: false },
+    { name: 'same item key with unrelated source row', completed: '2026-12-05', dismissed: null, expected: undefined, sourceRowId: 'unrelated' },
+    { name: 'grinding board', completed: '2026-12-05', dismissed: null, expected: undefined, category: 'grinding' as const }
+  ])('projects completion blink for $name', async ({ completed, dismissed, expected, sourceRowId, category = 'cutting' }) => {
+    const projected = mocks.projectGrindingPlanningBoard();
+    const item = { ...projected.items[0]!, isCompleted: true, completionSource: 'manual' as const };
+    mocks.projectGrindingPlanningBoard.mockReturnValueOnce({ ...projected, items: [item] });
+    const [detail] = await mocks.prisma.csvDashboardRow.findMany();
+    const rowDetail = { ...detail, productionScheduleProgress: { isCompleted: true, updatedAt: new Date(completed || 0) } };
+    vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValueOnce({ baseWhere: { strings: ['TRUE'], values: [] } as never,
+      generationToken: 'generation', rows: [mocks.sourceRow], details: new Map([[mocks.sourceRow.id, rowDetail]]), progressRows: [] });
+    const mounts = mocks.prisma.productionScheduleGrindingPlanningBoardMount.findMany;
+    if (category === 'cutting') mounts.mockResolvedValueOnce([{
+      sourceRowId: sourceRowId ?? item.sourceRowId, itemKey: item.itemId, siteKey: 'other-site', resourceCd: '580',
+      blinkDismissedAt: dismissed ? new Date(dismissed) : null
+    }]);
+    const result = await getGrindingPlanningBoard({ siteKey: 'site-a', category, view: 'resource', completionFilter: 'complete',
+      includeLoad: false, snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) });
+    expect(result.items[0]?.completionBlinking).toBe(expected);
+    expect(result.items[0]?.mountedResourceCd).toBeFalsy();
+    if (category === 'grinding') expect(mounts).not.toHaveBeenCalled();
+  });
+
+  it('adds mounted registered seibans to a cutting completion read without selecting unrelated seibans', async () => {
+    mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({
+      ...mocks.state, seibanOrder: ['VISIBLE', 'MOUNTED', 'UNRELATED']
+    });
+    const raw = mocks.prisma.$queryRaw.getMockImplementation()!;
+    mocks.prisma.$queryRaw.mockImplementation((sql, ...values) => Array.isArray(sql) && sql.join(' ').includes('m."sourceRowId"')
+      ? Promise.resolve([{ fseiban: 'MOUNTED' }, { fseiban: 'UNREGISTERED' }]) : raw(sql, ...values));
+    const source = vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValue({
+      baseWhere: { strings: ['TRUE'], values: [] } as never, generationToken: 'generation', rows: [], details: new Map(), progressRows: []
+    });
+    const params = { siteKey: 'site-a', category: 'cutting' as const, view: 'resource' as const,
+      completionFilter: 'complete' as const, includeLoad: false, includeMountedSeibans: true };
+    try {
+      const withVisible = await getGrindingPlanningBoard({ ...params, fseibans: ['VISIBLE'] });
+      expect(withVisible.seibanOrder).toEqual(['VISIBLE', 'MOUNTED']);
+      const mountedOnly = await getGrindingPlanningBoard(params);
+      expect(mountedOnly.seibanOrder).toEqual(['MOUNTED']);
+      expect(source).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: ['MOUNTED'] }));
+    } finally { source.mockRestore(); }
+  });
+
+  it.each([
     ['manual', '2026-12-01T01:02:00.000Z'],
     ['import', '2026-12-02T03:04:00.000Z'],
     ['missing', null]
