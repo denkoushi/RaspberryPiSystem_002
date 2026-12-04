@@ -55,7 +55,7 @@ const enablePieces = () => {
   stores.board.listeners.forEach(listener => listener());
   return stores.board.data.items.find(item => item.kind === 'piece' && item.plannedQuantity === 3).itemId;
 };
-window.perfHarness = { refresh, swapPaged, enablePieces,
+window.perfHarness = { refresh, swapPaged, enablePieces, mutationsDone: 0,
   enableTwoMachines: () => {
     stores.capacity.data = { ...stores.capacity.data,
       unitSplitEnabledByResource: Object.fromEntries(window.perfHarness.twoResources.map(cd => [cd, true])) };
@@ -98,7 +98,22 @@ export const useUpdateKioskGrindingPlanningBoardResourceOrderBulk = mutation;
 export const useUpdateKioskGrindingPlanningBoardSeibanOrder = mutation;
 export const useUpdateKioskGrindingPlanningBoardSeibanChecks = mutation;
 export const useUpdateKioskGrindingPlanningBoardResourceMinutesSource = mutation;
-export const useUpdateKioskGrindingPlanningBoardResourcePartMinutes = mutation;
+// Mirrors useUpdateMinutes: optimistic store write, then two setQueryData writes and one board invalidate.
+const writeMinutes = update => { stores.resourceMinutes.data = update(stores.resourceMinutes.data); stores.resourceMinutes.listeners.forEach(listener => listener()); };
+export const useUpdateKioskGrindingPlanningBoardResourcePartMinutes = () => ({ mutateAsync: async payload => {
+  window.perfHarness.mutations.push([payload]);
+  const saved = payload.perUnitMinutes === null ? [] : [{ resourceCd: payload.resourceCd, fhincd: payload.fhincd,
+    perUnitMinutes: payload.perUnitMinutes, setupMinutes: payload.setupMinutes, ops: payload.ops ?? [] }];
+  const merge = (data, own) => ({ ...data, ownSourceResourceCds: own && !data.ownSourceResourceCds.includes(payload.resourceCd) ? [...data.ownSourceResourceCds, payload.resourceCd] : data.ownSourceResourceCds,
+    values: [...data.values.filter(value => !(value.resourceCd === payload.resourceCd && value.fhincd === payload.fhincd)), ...saved] });
+  const skip = window.perfHarness.skip ?? '';
+  if (!skip.includes('optimistic')) writeMinutes(data => merge(data, false));
+  await new Promise(resolve => setTimeout(resolve, 30));
+  if (!skip.includes('success')) { writeMinutes(data => merge(data, false)); writeMinutes(data => merge(data, saved.length > 0)); }
+  if (!skip.includes('board')) refresh(['board']);
+  window.perfHarness.mutationsDone++;
+  return { ownSourceResourceCds: stores.resourceMinutes.data.ownSourceResourceCds, values: saved };
+}, mutate: () => undefined, isPending: false, isError: false });
 export const useConfigureKioskSessakuPieceOps = mutation;
 
 const pieceMutation = operation => ({ mutateAsync: async payload => {
@@ -112,3 +127,6 @@ export const useKioskSessakuPieceMutations = () => pieceMutations;
 
 export const useUpdateKioskGrindingPlanningBoardArrival = mutation;
 export const useUpdateKioskGrindingPlanningBoardFirstProcessArrival = mutation;
+
+export const useKioskSameModelResourceGroups = () => ({ data: { groups: [], resources: [] } });
+export const useReplaceKioskSameModelResourceGroups = mutation;

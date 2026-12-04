@@ -109,7 +109,8 @@ try {
   // No app config, proxy, .env loading, HMR, or development React instrumentation.
   const config = { configFile: false, envFile: false, envDir: false, root: here, base: '/',
     plugins: [react()], resolve: { alias: [
-      { find: /^.*\/api\/hooks(?:\/machine-signal|\/self-inspection-nonconformities|\/production-schedule\/(?:d-schedule-minutes|grinding-planning-board(?:-mutations)?))?$/, replacement: resolve(here, 'hooks.jsx') }
+      // SHEET=1 only: the sheet imports the production-schedule barrel, which would otherwise reach the real hooks.
+      { find: process.env.SHEET === '1' ? /^.*\/api\/hooks(?:\/machine-signal|\/self-inspection-nonconformities|\/production-schedule(?:\/(?:d-schedule-minutes|grinding-planning-board(?:-mutations)?))?)?$/ : /^.*\/api\/hooks(?:\/machine-signal|\/self-inspection-nonconformities|\/production-schedule\/(?:d-schedule-minutes|grinding-planning-board(?:-mutations)?))?$/, replacement: resolve(here, 'hooks.jsx') }
     ] }, css: { postcss: { plugins: [tailwind({ ...loadConfig(resolve(web, 'tailwind.config.ts')), content: [resolve(web, 'src/**/*.{ts,tsx}')] }), autoprefixer()] } }, build: { outDir, emptyOutDir: false, minify: process.env.PROFILE !== '1' }, logLevel: 'warn' };
   await build(config);
   // Serve built bytes via routing, so no listening socket or upstream server is needed.
@@ -167,7 +168,7 @@ try {
       await page.goto(origin, { waitUntil: 'load' });
       await page.locator(`${gantt} [data-gantt-track]`).first().waitFor();
     });
-    if (iteration === 1) {
+    if (iteration === 1 && process.env.SHEET !== '1') {
       dom = await inventory(page);
       assert(dom.capabilities.monthlyUptime && dom.capabilities.processChips, 'fixture capabilities missing');
       assert(dom.scroll.scrollWidth > dom.scroll.width && dom.scroll.scrollHeight > dom.scroll.height, 'both scroll axes required');
@@ -242,6 +243,56 @@ try {
       const { x, y } = await point(locator);
       await settle(page);
       await measure(name, () => page.mouse.click(x, y));
+    }
+    if (process.env.SHEET === '1') {
+      // 品番の値の窓だけを測る: 切削の310を1台表示にして、窓の開閉・行選択・＋を測る。
+      await category('切削');
+      await page.evaluate(() => window.perfHarness.enableTwoMachines());
+      // PLUS_SKIP=optimistic,success,board: 保存の模造の各段を外して＋の内訳を切り分ける。
+      await page.evaluate(skip => { window.perfHarness.skip = skip; }, process.env.PLUS_SKIP ?? '');
+      await settle(page);
+      const [resource] = await page.evaluate(() => window.perfHarness.twoResources);
+      await button('1台').click();
+      await page.getByRole('group', { name: '1台の資源CD', exact: true }).getByRole('button')
+        .filter({ has: page.locator('b').filter({ hasText: new RegExp(`^${resource}$`) }) }).click();
+      await settle(page);
+      const region = page.getByRole('region', { name: '品番の値', exact: true });
+      const rows = region.locator('tbody tr');
+      await click('sheet_open', page.getByTestId('planning-single-resource-head').getByRole('button', { name: /^品番の値 \d+ ▲$/ }));
+      await region.waitFor();
+      assert((await rows.count()) >= 12, 'sheet needs 12+ rows');
+      await click('sheet_row', rows.nth(1).locator('td').nth(1));
+      const fhincd = (await rows.first().locator('td').first().locator('.font-mono').textContent()).trim();
+      const plus = region.getByRole('button', { name: `${fhincd} 1台を増やす`, exact: true });
+      const { x, y } = await point(plus);
+      await settle(page);
+      const done = () => page.evaluate(() => window.perfHarness.mutationsDone);
+      const doneBefore = await done();
+      let tapMs = 0;
+      await measure('sheet_plus', async () => {
+        const start = performance.now();
+        await page.mouse.click(x, y);
+        await settle(page);
+        tapMs = performance.now() - start;
+        await page.clock.fastForward(450); // 400ms save debounce, then the 30ms fake request.
+        await page.clock.fastForward(50);
+        await page.waitForFunction(n => window.perfHarness.mutationsDone > n, doneBefore);
+      });
+      if (iteration) (samples.sheet_plus_tap ??= []).push({ wallMs: tapMs, ScriptDuration: null, RecalcStyleDuration: null, LayoutDuration: null, TaskDuration: null,
+        paintMs: null, compositeMs: null, paintEvents: null, compositeEvents: null, nodes: null });
+      assert.equal(await page.evaluate(() => window.perfHarness.mutations.length), 1, 'plus should save once');
+      // 元の状態に戻す: 行の「元に戻す」も同じ保存経路を通る。
+      await rows.first().getByRole('button', { name: '元に戻す', exact: true }).click();
+      await page.clock.fastForward(450);
+      await page.clock.fastForward(50);
+      await page.waitForFunction(n => window.perfHarness.mutationsDone > n, doneBefore + 1);
+      await settle(page);
+      await click('sheet_close', region.getByRole('button', { name: '閉じる', exact: true }));
+      assert.equal(await region.count(), 0);
+      // The harness's board/arrival polling already hits the blocked /api/ routes before this scene; only page errors fail it.
+      assert.deepEqual(errors.filter(message => !message.startsWith('blocked request:')), []);
+      await context.close();
+      continue;
     }
     await click('gantt_off', button('ガント'));
     assert.equal(await page.locator(gantt).count(), 0);
