@@ -8,7 +8,7 @@ export const WEEKLY_SUMMARY_PERIOD_DAYS = 90;
 
 export type SelfInspectionSummary = {
   periodDays: number;
-  policy: { minimumSampleCount: number; requiredConsecutiveLots: number };
+  policy: { cpkThreshold: number; minimumSampleCount: number; requiredConsecutiveLots: number };
   parts: SelfInspectionPartSummary[];
 };
 
@@ -26,7 +26,11 @@ export async function loadSelfInspectionSummary(sendDateYmd: string): Promise<Se
   const weekStart = new Date(until.getTime() - 7 * DAY_MS);
   return {
     periodDays: WEEKLY_SUMMARY_PERIOD_DAYS,
-    policy: { minimumSampleCount: policy.minimumSampleCount, requiredConsecutiveLots: policy.requiredConsecutiveLots },
+    policy: {
+      cpkThreshold: policy.cpkThreshold,
+      minimumSampleCount: policy.minimumSampleCount,
+      requiredConsecutiveLots: policy.requiredConsecutiveLots,
+    },
     parts: parts.map((part) => buildSelfInspectionPartSummary(part, policy, weekStart)),
   };
 }

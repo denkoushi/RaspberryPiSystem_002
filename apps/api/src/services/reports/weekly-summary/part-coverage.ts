@@ -218,13 +218,20 @@ export function buildPartCoverage(input: PartCoverageInput): PartCoverage {
       .sort(compareCodePoint);
     const inTarget = new Set(fseibans);
 
-    const parts = new Map<string, { partName: string; partCode: string }>();
+    // マスは品番だけで決まるので、名前の表記(大文字小文字など)が違っても列は分けず、最も多い名前で出す
+    const nameCountsByPart = new Map<string, Map<string, number>>();
     for (const row of targetRows) {
       if (!inTarget.has(row.fseiban)) continue;
       const partName = row.partName.normalize('NFKC');
-      parts.set(keyOf(partName, row.partCode), { partName, partCode: row.partCode });
+      const counts = nameCountsByPart.get(row.partCode) ?? new Map<string, number>();
+      counts.set(partName, (counts.get(partName) ?? 0) + 1);
+      nameCountsByPart.set(row.partCode, counts);
     }
-    const sortedParts = [...parts.values()].sort(
+    const parts = [...nameCountsByPart].map(([partCode, counts]) => ({
+      partName: [...counts].sort((left, right) => right[1] - left[1] || compareCodePoint(left[0], right[0]))[0]![0],
+      partCode,
+    }));
+    const sortedParts = parts.sort(
       (left, right) => compareCodePoint(left.partName, right.partName) || compareCodePoint(left.partCode, right.partCode),
     );
 
