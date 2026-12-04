@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
+import { alignPlanningBoardMountTimingForActiveSites } from '../grinding-planning-board/mount-auto-completion.js';
 import { AUTO_UNIT_SPLIT_BUDGET_MS, autoSplitSessakuUnits } from './auto-unit-split.service.js';
 import { restoreGrindingLaterPieceSets } from './piece-grinding-restore.js';
 
@@ -115,6 +116,7 @@ export function createSessakuAutoUnitSplitScheduler() {
     let splitCount = 0;
     let restoreVisited = 0;
     const roundStarted = Date.now();
+    let alignMs = 0;
     for (const [siteKey, expiresAt] of priorityExpiresAt) {
       if (expiresAt > roundStarted) continue;
       dropPriority(siteKey);
@@ -183,6 +185,12 @@ export function createSessakuAutoUnitSplitScheduler() {
             'Automatic unit split background round failed');
         }
       }
+      // Splits rewrite every site's lanes for the seiban, so start counting wherever a mounted bar became the head.
+      if (splitCount > 0) {
+        const alignStarted = Date.now();
+        await alignPlanningBoardMountTimingForActiveSites();
+        alignMs = Date.now() - alignStarted;
+      }
     } catch (err) {
       delayed = true;
       logger.warn({ event: 'sessaku_piece.auto_unit_split_background_error', err },
@@ -206,7 +214,7 @@ export function createSessakuAutoUnitSplitScheduler() {
         backoffMs = 0;
         delayMs = priorityRound || hasMore || wakeRequested ? ACTIVE_INTERVAL_MS : IDLE_INTERVAL_MS;
         if (!priorityRound && splitCount + restoreVisited > 0 && hasMore) {
-          delayMs = Math.min(Math.max(delayMs, (Date.now() - roundStarted) * PACING_FACTOR), MAX_PACING_DELAY_MS);
+          delayMs = Math.min(Math.max(delayMs, (Date.now() - roundStarted - alignMs) * PACING_FACTOR), MAX_PACING_DELAY_MS);
           holding = true;
           logger.info({ event: 'sessaku_piece.auto_unit_split_background_pacing', splitCount, restoreVisited, retryAfterMs: delayMs },
             'Automatic unit split pacing the next round');

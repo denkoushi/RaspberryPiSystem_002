@@ -23,10 +23,12 @@ const mocks = vi.hoisted(() => ({
   historyVersion: 1, sites: ['A', 'B'],
   minutes: [] as { fseiban: string; assigneesKnown: boolean; assignees: string[]; partsCompleteDate?: Date | null }[],
   readWinners: vi.fn(), readDetails: vi.fn(), rawRows: [] as { rowData: { FSEIBAN: string } }[],
+  align: vi.fn(), transactionFinished: vi.fn(),
   writeBoard: vi.fn(), writeHistory: vi.fn(), readBoard: vi.fn(), readHistory: vi.fn()
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
-  $transaction: (fn: (tx: unknown) => unknown) => fn({
+  $transaction: async (fn: (tx: unknown) => unknown) => {
+    const result = await fn({
     $executeRaw: vi.fn(),
     csvDashboardRow: { findFirst: ({ where }: { where: { rowData: { equals: string } } }) =>
       mocks.rawRows.find((row) => row.rowData.FSEIBAN === where.rowData.equals) },
@@ -37,7 +39,10 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: {
     productionScheduleDScheduleMinutes: { findUnique: () => mocks.previousMinutes, upsert: vi.fn() },
     productionScheduleDScheduleMinutesKindMembership: { findUnique: () => null, upsert: (...args: unknown[]) => mocks.membershipUpsert(...args) },
     productionScheduleSeibanDueDate: { findUnique: () => null }
-  }),
+    });
+    mocks.transactionFinished();
+    return result;
+  },
   productionScheduleDScheduleMinutesImportRun: {
     findUniqueOrThrow: () => mocks.run,
     findFirst: ({ where }: { where: { kind: string; meetingDate?: unknown } }) => {
@@ -79,6 +84,7 @@ vi.mock('../grinding-planning-board/state.js', () => ({
   stateUncheckedFseibans: (state: { uncheckedFseibans?: string[] }) => state.uncheckedFseibans ?? []
 }));
 vi.mock('../grinding-planning-board/write.js', () => ({ updateGrindingPlanningBoardSeibanOrder: (...args: unknown[]) => mocks.writeBoard(...args) }));
+vi.mock('../grinding-planning-board/mount-auto-completion.js', () => ({ alignPlanningBoardMountTimingForActiveSites: mocks.align }));
 vi.mock('../production-schedule-search-state.service.js', () => ({
   getProductionScheduleSearchState: (...args: unknown[]) => mocks.readHistory(...args),
   updateProductionScheduleSearchState: (...args: unknown[]) => mocks.writeHistory(...args)
@@ -111,6 +117,20 @@ beforeEach(() => {
 });
 
 describe('D schedule automatic registration', () => {
+  it('aligns every mounted site once after the registration transaction finishes', async () => {
+    await register([block('NEW'), block('SECOND')]);
+    expect(mocks.align).toHaveBeenCalledOnce();
+    expect(mocks.writeBoard.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.transactionFinished.mock.invocationCallOrder[0]);
+    expect(mocks.transactionFinished).toHaveBeenCalledBefore(mocks.align);
+  });
+
+  it('still aligns if registration fails after writing one board', async () => {
+    mocks.writeBoard.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('board write failed'));
+    await expect(register([block('NEW')])).rejects.toThrow('board write failed');
+    expect(mocks.writeBoard).toHaveBeenCalledTimes(2);
+    expect(mocks.align).toHaveBeenCalledOnce();
+  });
+
   it.each(['D_COMPANY', 'INTERNAL'])('reconciles legacy one-sided ownership against the other latest file: %s', async (kind) => {
     mocks.run.kind = kind;
     const otherKind = kind === 'INTERNAL' ? 'D_COMPANY' : 'INTERNAL';
