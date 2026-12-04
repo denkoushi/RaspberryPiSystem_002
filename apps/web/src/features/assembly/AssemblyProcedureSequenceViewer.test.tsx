@@ -279,6 +279,8 @@ describe('AssemblyProcedureSequenceViewer', () => {
     if (mode === 'contain') {
       expect(screen.getByTestId('procedure-page-viewport')).toHaveClass('overflow-y-auto');
       expect(within(canvas).getByRole('presentation')).toHaveClass('h-auto');
+      // The overlay frame must grow with the page so text and shapes scale with it.
+      expect(within(canvas).getByTestId('assembly-procedure-image-with-markers')).toHaveClass('!max-h-none');
     }
   });
   it('resets width scrolling and determines the next page default independently', () => {

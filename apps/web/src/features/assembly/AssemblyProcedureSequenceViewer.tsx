@@ -397,7 +397,7 @@ export function AssemblyProcedureSequenceViewer({
       <div key={step.pageUrl} className={clsx('h-full w-full', fitWidth ? 'overflow-y-auto' : 'overflow-hidden')} data-testid={current ? 'procedure-page-viewport' : undefined} data-fit-mode={fitMode}>
         <AssemblyProcedureImageWithMarkers
           fitToParent={!fitWidth}
-          className={fitWidth ? '!block w-full' : clsx('h-full w-full', alignClass)}
+          className={fitWidth ? '!block !max-h-none w-full' : clsx('h-full w-full', alignClass)}
           imageContent={<KioskDocumentPageImage
             pageUrl={step.pageUrl}
             alt={current ? '' : '次ページ'}
@@ -558,7 +558,7 @@ export function AssemblyProcedureSequenceViewer({
             <div className={clsx("h-full w-full", fitWidth ? "overflow-y-auto" : "overflow-hidden")} data-testid="procedure-page-viewport" >
             <AssemblyProcedureImageWithMarkers
               fitToParent={!fitWidth}
-              className={fitWidth ? "!block w-full" : "h-full w-full"}
+              className={fitWidth ? "!block !max-h-none w-full" : "h-full w-full"}
               imageContent={
                 <KioskDocumentPageImage
                   pageUrl={currentStep.pageUrl}
