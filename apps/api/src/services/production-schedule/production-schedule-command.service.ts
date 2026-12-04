@@ -5,6 +5,8 @@ import { runSessakuPieceOperation, type PieceAuditContext } from './sessaku-piec
 import type { SessakuPieceSet } from './sessaku-pieces/piece-key.js';
 import { syncWholePiecesOperationCompletions } from './sessaku-pieces/piece-operation-definitions.js';
 import { readOverrides } from './grinding-planning-board/source.js';
+import { lockState } from './grinding-planning-board/state.js';
+import type { MountCompletionGuard } from './grinding-planning-board/shared.js';
 import { runDueDateTransaction } from './due-date-transaction.js';
 import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, findSessakuPieceWinner, sessakuPieceParentItemId, readSessakuPieceSet, sessakuPieceKeyFromRow, supportsSessakuPieceRelations } from './sessaku-pieces/piece-key.js';
 import { reconcileSessakuPieceQuantities } from './sessaku-pieces/piece-quantity.js';
@@ -116,6 +118,7 @@ export async function driveProductionScheduleRowCompletion(params: {
   locationKey: string;
   drive: ProductionScheduleCompletionDrive;
   debugSessionId?: string;
+  verifyMount?: MountCompletionGuard;
 }): Promise<ProductionScheduleCompletionResult> {
   const { rowId, locationKey, drive, debugSessionId } = params;
   const debugEnabled = debugSessionId === '30be23';
@@ -158,11 +161,13 @@ export async function driveProductionScheduleRowCompletion(params: {
           OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] }, select: { id: true }
       }) : [];
       if (set?.pieces.length || set?.sourcePieceSetId || related.length) await acquireSessakuPieceBoardStateLocks(tx);
+      else if (params.verifyMount) await lockState(tx, locationKey);
       await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
       const [lockedRow] = await tx.$queryRaw<Array<{ supersededAt: Date | null }>>`
         SELECT "id", "supersededAt" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR UPDATE
       `;
       if (lockedRow?.supersededAt) throw new ApiError(409, '元行が更新されています', undefined, 'SOURCE_ITEM_MISSING');
+      await params.verifyMount?.(tx, row.id);
       const tFindAssignmentStart = performance.now();
       currentAssignment = await tx.productionScheduleOrderAssignment.findUnique({
         where: {
@@ -259,7 +264,8 @@ export async function driveProductionScheduleRowCompletion(params: {
       isCompleted: nextIsCompleted,
       occurredAt: new Date(),
       metadata: {
-        from: drive.mode === 'toggle' ? 'kiosk_complete_toggle' : 'kiosk_complete_intent',
+        from: params.verifyMount ? 'planning_board_mount_scheduler'
+          : drive.mode === 'toggle' ? 'kiosk_complete_toggle' : 'kiosk_complete_intent',
         ...(drive.mode === 'intent' ? { intent: drive.intent } : {})
       }
     });
@@ -308,12 +314,12 @@ export async function setProductionScheduleRowCompletionIntent(params: {
   locationKey: string;
   intent: 'complete' | 'incomplete';
   debugSessionId?: string;
+  verifyMount?: MountCompletionGuard;
 }): Promise<ProductionScheduleCompletionResult> {
+  const { intent, ...completion } = params;
   return driveProductionScheduleRowCompletion({
-    rowId: params.rowId,
-    locationKey: params.locationKey,
-    drive: { mode: 'intent', intent: params.intent },
-    debugSessionId: params.debugSessionId
+    ...completion,
+    drive: { mode: 'intent', intent }
   });
 }
 

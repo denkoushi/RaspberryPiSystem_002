@@ -38,6 +38,9 @@ import { restoreGrindingLaterPieceSets } from '../piece-grinding-restore.js';
 import { splitSessakuPieces, mergeSessakuPieces, setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces.service.js';
 import { encodeSessakuPieceKey, acquireSessakuPieceLogicalLocks, sessakuPieceKeyFromRow, sessakuPieceParentItemId, readSessakuPieceSet, readSessakuPieceSets, findSessakuPieceWinner } from '../piece-key.js';
 import { publishSessakuPieceSourceCreates } from '../piece-source-publication.js';
+import { mutateSessakuPieceOperationConfiguration } from '../piece-op-configuration.js';
+import { readLaterProcesses } from '../piece-later-processes.js';
+import type { PieceOpSplitDependencies } from '../sessaku-pieces.service.js';
 import { reconcileSessakuPieceQuantities } from '../piece-quantity.js';
 import { reconcileSessakuPieceProgress } from '../piece-completion.js';
 import { lockSessakuPieceSourceRows, publishSessakuPieceProgress, readSessakuPiecePublicationState, synchronizeSessakuPieceSources } from '../piece-sync.js';
@@ -284,17 +287,18 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     expect(blocked, 'the sibling save must wait on the split state lock').toBe(true);
     expect(splitResult!.status).toBe('fulfilled');
     const [saveResult] = (await saving)!;
-    const persisted = await reader.productionScheduleGrindingPlanningBoardOverride.findUniqueOrThrow({
+    const persisted = await reader.productionScheduleGrindingPlanningBoardOverride.findUnique({
       where: { csvDashboardId_siteKey_itemKey: { csvDashboardId: dashboardId, siteKey: site, itemKey: sibling.itemId } }
     });
     if (saveResult!.status === 'fulfilled') {
-      expect(persisted.overrideDueDate?.toISOString(), 'successful sibling save must survive the split lane flush')
+      expect(persisted?.overrideDueDate?.toISOString(), 'successful sibling save must survive the split lane flush')
         .toBe('2026-12-01T00:00:00.000Z');
       expect(persisted).toMatchObject({ orderPinned: true, dueDateCleared: false, specialDueKind: 'today' });
-      expect(persisted.specialDueExpiresAt).not.toBeNull();
+      expect(persisted?.specialDueExpiresAt).not.toBeNull();
     } else {
       expect(saveResult!.reason).toMatchObject({ statusCode: 409 });
-      expect(persisted).toMatchObject({ overrideDueDate: null, dueDateCleared: null, orderPinned: false, specialDueKind: null, specialDueExpiresAt: null });
+      // The split no longer writes sibling rows, so a rejected save leaves no row at all.
+      if (persisted) expect(persisted).toMatchObject({ overrideDueDate: null, dueDateCleared: null, orderPinned: false, specialDueKind: null, specialDueExpiresAt: null });
     }
   });
   describe('unit operation configuration', () => {
@@ -696,6 +700,36 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     }
     return rows;
   }
+  it('splits only selected seibans, leaves held and source-linked pieces intact, and is idempotent', async () => {
+    await productionLot('TARGET', 5);
+    const untargeted = `${seiban}-other`;
+    const createLot = async (fseiban: string, fhincd: string, productNo: string) => {
+      const data = { ...rowData, FSEIBAN: fseiban, FHINCD: fhincd, ProductNo: productNo };
+      const row = await prisma.csvDashboardRow.create({ data: { csvDashboardId: dashboardId, rowData: data,
+        occurredAt: new Date(), dataHash: `${site}-${fhincd}` } });
+      await prisma.productionScheduleOrderSupplement.create({ data: { csvDashboardId: dashboardId, csvDashboardRowId: row.id,
+        sourceCsvDashboardId: site, productNo, resourceCd: '021', processOrder: '200', plannedQuantity: 5 } });
+      return sessakuPieceKeyFromRow(data);
+    };
+    const otherKey = await createLot(untargeted, 'UNTARGETED', '9001');
+    const heldKey = await createLot(seiban, 'HELD', '9002');
+    const linkedKey = await createLot(seiban, 'LINKED', '9003');
+    await prisma.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey: site }, data: { seibanOrder: [untargeted, seiban] } });
+    const held = await prisma.productionScheduleSessakuPieceSet.create({ data: { ...heldKey, csvDashboardId: dashboardId,
+      plannedQuantity: 5, autoUnitSplitHeldAt: new Date(), pieces: { create: { position: 1, quantity: 5 } } }, include: { pieces: true } });
+    await prisma.productionScheduleSessakuPieceSet.create({ data: { ...linkedKey, csvDashboardId: dashboardId,
+      plannedQuantity: 5, pieces: { create: { position: 1, quantity: 5, sourcePieceId: held.pieces[0].id } } } });
+
+    const runTargeted = () => autoSplitSessakuUnits({ siteKey: site, fseibans: [seiban] }, correctnessSplitLimits);
+    expect(await runTargeted()).toMatchObject({ splitCount: 1 });
+    const first = (await readSessakuPieceSet(prisma, key()))!.pieces;
+    expect(first.map((piece) => piece.quantity)).toEqual([1, 1, 1, 1, 1]);
+    expect(await runTargeted()).toMatchObject({ splitCount: 0, hasMore: false });
+    expect((await readSessakuPieceSet(prisma, key()))!.pieces.map((piece) => piece.id)).toEqual(first.map((piece) => piece.id));
+    expect(await readSessakuPieceSet(prisma, otherKey)).toBeNull();
+    expect((await readSessakuPieceSet(prisma, heldKey))!.pieces.map((piece) => piece.quantity)).toEqual([5]);
+    expect((await readSessakuPieceSet(prisma, linkedKey))!.pieces[0]).toMatchObject({ quantity: 5, sourcePieceId: held.pieces[0].id });
+  });
   it.each([['MD004291472', 5, 'BA1S7309'], ['MD004845965', 6, 'BA1S7309'], ['MD005194700', 5, 'BA1S9306']] as const)(
     'ignores retained history and splits the first 021/200 process of %s into %i units and propagates only to later orders', async (part, total, productionSeiban) => {
       const rows = await productionLot(part, total, productionSeiban);
@@ -777,6 +811,8 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         }
         console.info('candidate SQL / 3315 rows / four sites', { placement, quantity: total, sqlTimes, cachedSqlTimes });
       }
+      const initialOverrides = new Map((await prisma.productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey: { in: sites } } }))
+        .map((row) => [JSON.stringify([row.siteKey, row.itemKey]), row]));
       const operation = () => runSessakuPieceOperation(audit, (context) => splitSessakuPieces({ siteKey: site,
         parentItemId: p.itemId, itemRevision: p.itemRevision, expectedPieceSetVersion: 0,
         quantities: Array(total).fill(1), autoUnitSplit: true, audit: context }));
@@ -787,14 +823,18 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       expect(savedSets).toHaveLength(7);
       for (const set of savedSets) expect(set.pieces.map((piece) => piece.quantity)).toEqual(Array(total).fill(1));
       expect(audit.timing!.sourceRowCount).toBe(1808);
-      // Every changed lane is dense; only changed placements invalidate per-item writes.
+      // Only the replaced pieces and the one merged row are written; neighbours keep rank and version.
       expect(audit.timing!.replaceSiteItemsCount).toBe(28);
       expect(audit.timing!.placementUpsertSqlCount).toBe(1);
-      expect(audit.timing!.upsertCount).toBe(placement === 'head' ? (total === 5 ? 7348 : 7376) : (total === 5 ? 148 : 176));
+      expect(audit.timing!.upsertCount).toBe(total === 5 ? 140 : 168);
       expect(audit.timing!.versionUpdateCount).toBe(0);
       const states = await prisma.productionScheduleGrindingPlanningBoardState.findMany({ where: { siteKey: { in: sites } }, orderBy: { siteKey: 'asc' } });
       expect(states.map((state) => state.version)).toEqual([8, 8, 8, 8]);
       const overrides = await prisma.productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey: { in: sites } } });
+      for (const row of overrides.filter((item) => !item.itemKey.startsWith('piece:'))) {
+        const original = initialOverrides.get(JSON.stringify([row.siteKey, row.itemKey]));
+        if (original) expect({ rank: row.alternateRank, version: row.version }).toEqual({ rank: original.alternateRank, version: original.version });
+      }
       const projectedRows = await readWinnerRowsByFseibans(prisma, [...seibans, seiban]);
       for (const targetSite of sites) {
         const byResource = new Map<string, number[]>();
@@ -808,7 +848,13 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           const ranks = byResource.get(item.effectiveResourceCd!) ?? [];
           ranks.push(item.alternateRank!); byResource.set(item.effectiveResourceCd!, ranks);
         }
-        for (const ranks of byResource.values()) expect(ranks).toEqual(ranks.map((_, i) => i + 1));
+        // Pieces inherit the parent's rank, so ranks repeat but never go backwards in display order.
+        for (const ranks of byResource.values()) {
+          const ranked = ranks.filter((rank) => rank !== null);
+          expect(ranked).toEqual([...ranked].sort((a, b) => a - b));
+          // Unranked bars stay behind every ranked one.
+          expect(ranks.slice(ranked.length).every((rank) => rank === null)).toBe(true);
+        }
       }
       if (measure) {
         console.info('production-scale unit split', { placement, quantity: total, ...audit.timing });
@@ -967,24 +1013,26 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           }
         });
         currentSql = measured.counts;
-        expect(timing.upsertCount).toBe(placement === 'head' ? 17768 : 148);
+        expect(timing.upsertCount).toBe(140);
         expect(timing.versionUpdateCount).toBe(0);
         expect(currentSql.versionUpdate).toBe(0);
         expect(timing).toMatchObject({ replaceSiteItemsCount: 28, laneWriteCount: 20, repeatedLaneCount: 8, placementUpsertSqlCount: 1 });
         expect(currentSql.placementUpsert).toBe(1);
         const actual = await snapshot(prisma);
-        const normalize = (saved: typeof actual, legacyVersions: boolean) => {
+        const normalize = (saved: typeof actual) => {
           const pieceKeys = new Map<string, string>(saved.sets.flatMap((set) => set.pieces.map((piece) =>
             [`piece:${piece.id}`, `piece:${encodeSessakuPieceKey(set)}:${piece.position}`] as const)));
-          return saved.rows.map(({ id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...row }) => {
-            const original = initialRows.get(JSON.stringify([row.siteKey, row.itemKey]));
-            const expectedVersion = original ? original.version + Number(original.alternateRank !== row.alternateRank) : 1;
-            return { ...row, itemKey: pieceKeys.get(row.itemKey) ?? row.itemKey,
-              version: legacyVersions ? expectedVersion : row.version };
+          // Only the piece rows are compared; rank and version differ by design (legacy renumbers whole lanes).
+          return saved.rows.filter((row) => row.itemKey.startsWith('piece:')).map(({ id: _id, createdAt: _createdAt, updatedAt: _updatedAt, alternateRank: _rank, version: _version, ...row }) => {
+            return { ...row, itemKey: pieceKeys.get(row.itemKey) ?? row.itemKey };
           }).sort((a, b) => JSON.stringify([a.siteKey, a.itemKey]).localeCompare(JSON.stringify([b.siteKey, b.itemKey])));
         };
-        // Placements match the reference; changed ranks increment once and unchanged ranks keep their version.
-        expect(normalize(actual, false)).toEqual(normalize(legacy, true));
+        // Piece rows carry the same column values as the reference; other rows keep their rank and version.
+        expect(normalize(actual)).toEqual(normalize(legacy));
+        for (const row of actual.rows.filter((item) => !item.itemKey.startsWith('piece:'))) {
+          const original = initialRows.get(JSON.stringify([row.siteKey, row.itemKey]));
+          if (original) expect({ rank: row.alternateRank, version: row.version }).toEqual({ rank: original.alternateRank, version: original.version });
+        }
         if (measure) console.info('legacy VALUES reference', { placement, mode, ...legacyAudit.timing, sqlByStage: legacySql, pi5EstimatedMs: legacyAudit.timing!.totalMs * 2.6 });
         if (measure) console.info(mode === 'direct' ? 'production-scale unit split' : 'unit split including discovery', {
           placement, quantity: 5, fixtureRows: 4583, ...timing, sqlByStage: currentSql, pi5EstimatedMs: timing.totalMs * 2.6,
@@ -1008,7 +1056,8 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
             expect(lane).toHaveLength(rows.filter((row) => row.rowData.FSIGENCD === resource).length
               + resources.filter((value) => value === resource).length * 5);
             expect(lane.map((item) => item.itemId)).toEqual(expectedIds);
-            expect(lane.map((item) => item.alternateRank)).toEqual(lane.map((_, i) => i + 1));
+            const laneRanks = lane.map((item) => item.alternateRank!);
+            expect(laneRanks).toEqual([...laneRanks].sort((a, b) => a - b));
           }
         }
       }
@@ -1026,6 +1075,109 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     'measures one lot with production lane distribution at 4583 rows / four sites (%s)', async (placement) => {
       await productionLaneScale(placement, true);
     });
+  async function productionOpConfiguration(measure = false) {
+    const { sites, targets, rows } = productionLaneFixture();
+    // Production op configure moved about 520 bars per site in lane 021.
+    rows.push(...Array.from({ length: 425 }, (_, i) => ({ id: randomUUID(), csvDashboardId: dashboardId,
+      rowData: { ...rowData, FSEIBAN: `LANE-${i % 89}-${seiban}`, FHINCD: `FILL-021x-${i}`, FSIGENCD: '021', FKOJUN: '100', ProductNo: String(5000 + i) },
+      occurredAt: new Date(), dataHash: `${site}-lane-021x-${i}` })));
+    const seibans = [...new Set(rows.map((row) => row.rowData.FSEIBAN))];
+    try {
+      for (const target of targets.slice(0, 2)) await prisma.csvDashboardRow.update({ where: { id: target.id }, data: { rowData: target.rowData } });
+      await prisma.csvDashboardRow.createMany({ data: [...targets.slice(2), ...rows] });
+      await prisma.productionScheduleOrderSupplement.update({ where: { csvDashboardRowId: rowId }, data: { resourceCd: '021', processOrder: '100', plannedQuantity: 5 } });
+      await prisma.productionScheduleOrderSupplement.createMany({ data: [...targets.slice(1), ...rows].map((row) => ({
+        csvDashboardId: dashboardId, csvDashboardRowId: row.id, sourceCsvDashboardId: site, resourceCd: row.rowData.FSIGENCD,
+        processOrder: row.rowData.FKOJUN, productNo: row.rowData.ProductNo, plannedQuantity: targets.some((target) => target.id === row.id) ? 5 : 1 })) });
+      for (const targetSite of sites) {
+        const order = [seiban, ...seibans];
+        await prisma.productionScheduleGrindingPlanningBoardState.upsert({ where: { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: targetSite } },
+          create: { csvDashboardId: dashboardId, siteKey: targetSite, seibanOrder: order }, update: { seibanOrder: order } });
+        const ranks = new Map<string, number>();
+        await prisma.productionScheduleGrindingPlanningBoardOverride.createMany({ data: [...targets, ...rows].map((row) => {
+          const resource = row.rowData.FSIGENCD; const rank = (ranks.get(resource) ?? 0) + 1; ranks.set(resource, rank);
+          // One fourth-site filler is moved onto 021 so inbound lanes stay covered.
+          return { csvDashboardId: dashboardId, siteKey: targetSite, itemKey: buildGrindingPlanningBoardRowItemId(row.rowData), alternateRank: rank,
+            ...(targetSite === sites[3] && row === rows[0] ? { overrideResourceCd: '021' } : {}) };
+        }) });
+      }
+      await prisma.productionScheduleGrindingPlanningBoardTestBar.create({ data: { csvDashboardId: dashboardId, siteKey: site, sequence: 1, resourceCd: '021', minutes: 30, alternateRank: 3 } });
+      await prisma.productionScheduleGrindingPlanningBoardResourceCapacity.create({ data: { csvDashboardId: dashboardId, siteKey: site, resourceCd: '021', dailyHours: 8, unitSplitEnabled: true } });
+      await updateGrindingPlanningBoardResourcePartMinutes({ siteKey: site, resourceCd: '021', fhincd: 'PART-A', perUnitMinutes: 40, setupMinutes: 15,
+        ops: [1, 2, 3, 4].map((opNo) => ({ opNo, minutes: 10, setupMinutes: opNo === 1 ? 15 : 0 })) });
+      await updateGrindingPlanningBoardResourceMinutesSource({ siteKey: site, resourceCd: '021', source: 'own' });
+      await splitSessakuPieces({ siteKey: site, parentItemId: buildGrindingPlanningBoardRowItemId(rowData), itemRevision: '0'.repeat(64),
+        expectedPieceSetVersion: 0, quantities: Array(5).fill(1), autoUnitSplit: true, deadline: performance.now() + correctnessSplitLimits.budgetMs });
+      expect((await prisma.productionScheduleSessakuPiece.count({ where: { pieceSet: { fseiban: seiban }, sourcePieceId: { not: null } } }))).toBeGreaterThan(0);
+      const strip = (value: unknown): unknown => JSON.parse(JSON.stringify(value, (k, v) => ['createdAt', 'updatedAt', 'completedAt'].includes(k) ? undefined : v));
+      const snapshot = async (tx: Prisma.TransactionClient) => strip({
+        overrides: (await tx.productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey: { in: sites } }, orderBy: [{ siteKey: 'asc' }, { itemKey: 'asc' }] }))
+          .map(({ id: _id, ...row }) => row),
+        sets: (await tx.productionScheduleSessakuPieceSet.findMany({ where: { fseiban: seiban }, orderBy: { fkojun: 'asc' },
+          include: { pieces: { orderBy: { position: 'asc' }, include: { opSplits: { orderBy: { fromOpNo: 'asc' } } } } } }))
+          .map((set) => ({ ...set, pieces: set.pieces.map((piece) => ({ ...piece, opSplits: piece.opSplits.map(({ id: _id, ...split }) => split) })) })),
+        states: await tx.productionScheduleGrindingPlanningBoardState.findMany({ where: { siteKey: { in: sites } }, select: { siteKey: true, version: true }, orderBy: { siteKey: 'asc' } }),
+        testBars: await tx.productionScheduleGrindingPlanningBoardTestBar.findMany({ where: { siteKey: { in: sites } }, select: { alternateRank: true, version: true }, orderBy: [{ siteKey: 'asc' }, { alternateRank: 'asc' }] }),
+        minutes: (await tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findMany({ where: { siteKey: { in: sites } }, include: { ops: { orderBy: { opNo: 'asc' } } }, orderBy: [{ siteKey: 'asc' }, { resourceCd: 'asc' }, { fhincd: 'asc' }] }))
+          .map(({ id: _id, ...row }) => ({ ...row, ops: row.ops.map(({ id: _opId, partMinutesId: _p, ...op }) => op) }))
+      });
+      // Legacy reference: the pre-change projection scope that also loaded every later-process lane.
+      const legacyDeps: PieceOpSplitDependencies = { ...pieceOperations.pieceOpDeps, beforeProjections: async (tx, s, k, removed, later, audit, due) =>
+        pieceOperations.beforeProjections(tx, s, k, removed, later.length ? later : await readLaterProcesses(tx, k, await readSessakuPieceSet(tx, k), false), audit, due) };
+      const run = async (action: 'op_configure' | 'op_clear', deps: PieceOpSplitDependencies, reference: boolean) => {
+        const item = (await board()).items.find((bar) => bar.kind === 'piece' && bar.parentItemId === buildGrindingPlanningBoardRowItemId(rowData) && bar.effectiveResourceCd === '021')!;
+        const saved = (await getGrindingPlanningBoardResourceMinutes({ siteKey: site })).values.find((value) => value.resourceCd === '021' && value.fhincd === 'PART-A')!;
+        const params = action === 'op_configure' ? { siteKey: site, itemId: item.itemId, itemRevision: item.itemRevision, expectedPieceSetVersion: item.pieceSetVersion!,
+          resourceCd: '021', minutes: [10, 20], expectedOpIds: saved.ops!.map((op) => op.id!),
+          expectedMinutes: { perUnitMinutes: saved.perUnitMinutes, setupMinutes: saved.setupMinutes, ops: saved.ops!.map((op) => ({ opNo: op.opNo, minutes: op.minutes, setupMinutes: op.setupMinutes ?? null })) } }
+          : { siteKey: site, itemId: item.itemId, itemRevision: item.itemRevision, expectedPieceSetVersion: item.pieceSetVersion!, scope: 'set' as const };
+        const audit: PieceAuditContext = { action, siteKey: site };
+        let result: { snapshot: unknown; audit: unknown } | undefined;
+        const rollback = new Error('rollback legacy reference');
+        const originalTransaction = prisma.$transaction.bind(prisma);
+        const spy = reference ? vi.spyOn(prisma, '$transaction').mockImplementationOnce(((callback: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) =>
+          originalTransaction(async (tx) => { await callback(tx); result = { snapshot: await snapshot(tx), audit: strip({ before: audit.beforeJson, after: audit.afterJson }) }; throw rollback; }, options)) as never) : undefined;
+        const started = performance.now();
+        try {
+          const call = runSessakuPieceOperation(audit, (context) => mutateSessakuPieceOperationConfiguration({ ...params, audit: context }, deps));
+          if (reference) await expect(call).rejects.toBe(rollback); else await call;
+        } finally { spy?.mockRestore(); }
+        if (!reference) result = { snapshot: await snapshot(prisma), audit: strip({ before: audit.beforeJson, after: audit.afterJson }) };
+        return { ...result!, timing: audit.timing!, wallMs: performance.now() - started };
+      };
+      for (const action of ['op_configure', 'op_clear'] as const) {
+        const legacy = await run(action, legacyDeps, true);
+        const current = await run(action, pieceOperations.pieceOpDeps, false);
+        expect({ snapshot: current.snapshot, audit: current.audit }).toEqual({ snapshot: legacy.snapshot, audit: legacy.audit });
+        // The speed-up comes from leaving later-process lanes out of the read scope.
+        expect(current.timing.sourceRowCount).toBeLessThan(legacy.timing.sourceRowCount);
+      }
+      if (measure) {
+        // Alternate committed legacy/current runs on the same data; report medians.
+        const samples = new Map<string, PieceOperationTiming[]>();
+        for (let i = 0; i < 7; i++) for (const [label, deps] of [['legacy', legacyDeps], ['current', pieceOperations.pieceOpDeps]] as const) {
+          for (const action of ['op_configure', 'op_clear'] as const) {
+            const name = `${label} ${action}`;
+            samples.set(name, [...(samples.get(name) ?? []), (await run(action, deps, false)).timing]);
+          }
+        }
+        const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+        for (const [name, timings] of samples) console.info('production-scale op configuration', name, Object.fromEntries(
+          (['totalMs', 'writeMs', 'sourceDetailsMs', 'overridesMs', 'ranksMs', 'projectMs', 'placementUpsertMs', 'rerankMs', 'sourceRowCount', 'upsertCount'] as const)
+            .map((field) => [field, Math.round(median(timings.map((timing) => timing[field] as number)))])));
+      }
+    } finally {
+      await prisma.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: { siteKey: { in: sites } } });
+      await prisma.productionScheduleGrindingPlanningBoardState.deleteMany({ where: { siteKey: { in: sites.slice(2) } } });
+      await prisma.csvDashboardRow.deleteMany({ where: { id: { in: [...targets.slice(2), ...rows].map((row) => row.id) } } });
+    }
+  }
+  it('op configure and clear keep the legacy placements without loading later-process lanes at production scale', async () => {
+    await productionOpConfiguration();
+  }, 180000);
+  it.skipIf(process.env.SESSAKU_SPLIT_MEASURE !== '1')('measures op configure and clear at production scale', async () => {
+    await productionOpConfiguration(true);
+  }, 180000);
   async function productionBatchScale(lots: number, options: { measure?: boolean; measureHumanSave?: boolean; failureIndex?: number; failureCode?: string; postgresError?: boolean; differentSiteScopes?: boolean } = {}) {
     const { sites, seibans, targets, rows } = productionLaneFixture(lots);
     if (options.differentSiteScopes) for (const row of targets.slice(7)) row.rowData.FSEIBAN = `SCOPE-${seiban}`;
@@ -1402,7 +1554,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       expect(await autoSplitSessakuUnits({ siteKey: site }, correctnessSplitLimits)).toEqual({ splitCount: 0, skippedCount: 0, hasMore: false });
     } finally { query.mockRestore(); }
   });
-  it.each(['unchanged', 'changed'] as const)('rejects stale ranks but preserves non-position edits for an %s neighbour after splitting, at both sites', async (placement) => {
+  it.each(['unchanged', 'changed'] as const)('rejects stale ranks but preserves non-position edits for an %s neighbour after splitting (rank and version untouched), at both sites', async (placement) => {
     const neighbourData = { ...rowData, FHINCD: 'NEIGHBOUR' };
     const neighbour = await prisma.csvDashboardRow.create({ data: { csvDashboardId: dashboardId,
       rowData: neighbourData, occurredAt: new Date(), dataHash: `${site}-neighbour` } });
@@ -1425,21 +1577,17 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const saved = await prisma.productionScheduleGrindingPlanningBoardOverride.findUniqueOrThrow({
         where: { csvDashboardId_siteKey_itemKey: { csvDashboardId: dashboardId, siteKey: targetSite, itemKey: neighbourId } }
       });
-      expect(current.alternateRank).toBe(placement === 'unchanged' ? rank : rank + 1);
+      // The split writes nothing for the neighbour, wherever it sits relative to the split piece.
+      expect(current.alternateRank).toBe(rank);
       const saveOldVersion = () => updateGrindingPlanningBoardRank({ siteKey: targetSite, sourceRevision: before[index].sourceRevision,
         itemId: previous.itemId, itemRevision: previous.itemRevision, overrideVersion: previous.version, alternateRank: 42 });
-      if (placement === 'unchanged') {
-        expect(current.version).toBe(previous.version);
-        expect(current.itemRevision).toBe(previous.itemRevision);
-        expect(saved.updatedAt).toEqual(originalOverrides.find((row) => row.siteKey === targetSite)!.updatedAt);
-        await expect(saveOldVersion()).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ORDER' });
-        await expect(updateGrindingPlanningBoardOverrides({ siteKey: targetSite, sourceRevision: before[index].sourceRevision,
-          items: [{ itemId: previous.itemId, itemRevision: previous.itemRevision, overrideVersion: previous.version, due: { kind: 'date', date: '2027-01-01' } }]
-        })).resolves.toMatchObject({ items: [{ version: previous.version + 1 }] });
-      } else {
-        expect(current.version).toBe(previous.version + 1);
-        await expect(saveOldVersion()).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
-      }
+      expect(current.version).toBe(previous.version);
+      expect(current.itemRevision).toBe(previous.itemRevision);
+      expect(saved.updatedAt).toEqual(originalOverrides.find((row) => row.siteKey === targetSite)!.updatedAt);
+      await expect(saveOldVersion()).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ORDER' });
+      await expect(updateGrindingPlanningBoardOverrides({ siteKey: targetSite, sourceRevision: before[index].sourceRevision,
+        items: [{ itemId: previous.itemId, itemRevision: previous.itemRevision, overrideVersion: previous.version, due: { kind: 'date', date: '2027-01-01' } }]
+      })).resolves.toMatchObject({ items: [{ version: previous.version + 1 }] });
     }
   });
   it.each(['completed', 'operation', 'later-completed', 'later-locked'] as const)(
@@ -2623,7 +2771,10 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           const expected = lane.flatMap((item) => item.itemId === p.itemId ? result.pieces.map((piece) => piece.itemId) : item.sourceRowId === nextRowId ? later.map((piece) => piece.itemId) : [item.itemId]);
           const after = projected.filter((item) => item.effectiveResourceCd === laneResource && !item.isCompleted);
           expect(after.map((item) => item.itemId)).toEqual(expected);
-          expect(after.map((item) => item.alternateRank)).toEqual(expected.map((_, i) => i + 1));
+          // Pieces take over their parent's rank; every other bar keeps the rank it had.
+          const expectedRanks = lane.flatMap((item) => item.itemId === p.itemId ? result.pieces.map(() => item.alternateRank)
+            : item.sourceRowId === nextRowId ? later.map(() => item.alternateRank) : [item.alternateRank]);
+          expect(after.map((item) => item.alternateRank)).toEqual(expectedRanks);
         }
         for (const item of result.pieces) expect(overrides.get(item.itemId)).toMatchObject({ overrideResourceCd: resource, overrideDueDate: new Date('2026-12-01'), dueDateCleared: false, orderPinned: true, version: 1 });
         for (const item of later) expect(overrides.get(item.itemId)).toMatchObject({ overrideResourceCd: laterResource, dueDateCleared: true, orderPinned: true, version: 1 });
@@ -2658,12 +2809,13 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           const expected = before[index].filter((item) => item.effectiveResourceCd === resource && !item.isCompleted && isNeighbour(item)).map((item) => item.itemId);
           const after = projected.filter((item) => item.effectiveResourceCd === resource && !item.isCompleted);
           expect(after.filter(isNeighbour).map((item) => item.itemId)).toEqual(expected);
-          expect(after.map((item) => item.alternateRank)).toEqual(after.map((_, i) => i + 1));
+          const expectedRanks = before[index].filter((item) => item.effectiveResourceCd === resource && !item.isCompleted && isNeighbour(item)).map((item) => item.alternateRank);
+          expect(after.filter(isNeighbour).map((item) => item.alternateRank)).toEqual(expectedRanks);
         }
         const overrides = await readOverrides(prisma, targetSite);
         expect(overrides.get(p.itemId)).toMatchObject({ overrideResourceCd: inheritedCutting[index].overrideResourceCd,
-          overrideDueDate: inheritedCutting[index].overrideDueDate, dueDateCleared: inheritedCutting[index].dueDateCleared, orderPinned: true, version: 2 });
-        expect(overrides.get(laterParentId)).toMatchObject({ overrideResourceCd: index % 2 === 0 ? '5' : '6', dueDateCleared: true, orderPinned: true, version: 2 });
+          overrideDueDate: inheritedCutting[index].overrideDueDate, dueDateCleared: inheritedCutting[index].dueDateCleared, orderPinned: true });
+        expect(overrides.get(laterParentId)).toMatchObject({ overrideResourceCd: index % 2 === 0 ? '5' : '6', dueDateCleared: true, orderPinned: true, version: 1 });
         expect(result.pieces.some((item) => overrides.has(item.itemId))).toBe(false);
         expect((await prisma.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({ where: { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: targetSite } } })).version).toBe(9);
       }
@@ -4064,7 +4216,9 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const current = (await board()).items.filter((item) => item.sourceRowId === rowId);
       await resplit({ ...cutting, pieces: current });
       const lane = (await allBoard()).items.filter((item) => item.effectiveResourceCd === resource && !item.isCompleted);
-      expect(new Set(lane.map((item) => item.alternateRank)).size).toBe(lane.length);
+      // Ranks are inherited, so they may repeat; the display order must still follow them.
+      const laneRanks = lane.map((item) => item.alternateRank).filter((rank): rank is number => rank !== null);
+      expect(laneRanks).toEqual([...laneRanks].sort((a, b) => a - b));
       expect(await readSessakuPieceSet(prisma, laterKey())).toMatchObject({ pieces: [], sourcePieceSetId: (await readSessakuPieceSet(prisma, key()))!.id, plannedQuantity: 0 });
       const saved = await prisma.productionScheduleGrindingPlanningBoardOverride.findUniqueOrThrow({ where: { id: before.id } });
       // The later parent keeps its final rank, so its version and timestamp must also stay unchanged.
@@ -4609,7 +4763,8 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       for (const [index, siteKey] of [site, other].entries()) {
         const items = (await allBoard(siteKey)).items.filter((item) => item.sourceRowId === nextRowId);
         expect(items.map((item) => item.effectiveResourceCd)).toEqual(Array(3).fill(`GRIND-${index}`));
-        expect(items.map((item) => item.alternateRank)).toEqual([1, 2, 3]);
+        // Later pieces inherit the later parent's rank, so the same number repeats.
+        expect(items.map((item) => item.alternateRank)).toEqual([1, 1, 1]);
         expect(items.every((item) => item.sourcePieceId && item.orderPinned)).toBe(true);
         expect(items.map((item) => item.requiredMinutes)).toEqual([20, 40, 40]);
       }
@@ -4621,7 +4776,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const r = await splitThree(); const set = await readSessakuPieceSet(prisma, laterKey());
       expect(r.affectedItemIds).toContain(laterParent.itemId);
       const overrides = await prisma.productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey: other, itemKey: { in: set!.pieces.map((piece) => `piece:${piece.id}`) } }, orderBy: { alternateRank: 'asc' } });
-      expect(overrides.map((override) => [override.overrideResourceCd, override.alternateRank])).toEqual([['581', 1], ['581', 2], ['581', 3]]);
+      expect(overrides.map((override) => [override.overrideResourceCd, override.alternateRank])).toEqual([['581', 1], ['581', 1], ['581', 1]]);
     });
     it('mirrors resplit, nonadjacent merge and full merge while retaining surviving linked IDs', async () => {
       let r = await splitThree(); const first = await readSessakuPieceSet(prisma, laterKey());
@@ -4645,7 +4800,8 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       r = await merge(r, [r.pieces[0], r.pieces[2]]);
       expect(await prisma.productionScheduleGrindingPlanningBoardOverride.count({ where: { siteKey: site, itemKey: { in: removed } } })).toBe(0);
       const items = (await allBoard()).items.filter((item) => !item.isCompleted && item.effectiveResourceCd === '1');
-      expect(items.map((item) => item.alternateRank)).toEqual([1, 2, 3, 4]);
+      // Later pieces keep the later parent's rank 2; cutting pieces had no rank and stay last.
+      expect(items.map((item) => item.alternateRank)).toEqual([2, 2, null, null]);
       await merge(r);
       expect(await prisma.productionScheduleGrindingPlanningBoardOverride.count({ where: { siteKey: site, itemKey: { startsWith: 'piece:' } } })).toBe(0);
     });

@@ -4,7 +4,7 @@ import type { EnteredOrderAction } from './planningBoardEnteredOrder';
 import type { ForwardMove, ForwardReorder , ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttRowProps } from './PlanningBoardGanttRow';
-import type { GrindingPlanningBoardBar , GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourceMinutesSourceRequest, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardResponse, GrindingPlanningBoardBar , GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourceMinutesSourceRequest, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours } from '@raspi-system/shared-types';
 
 export type PlanningBoardGanttCapacity = {
   runsThroughBreaks?: ReadonlySet<string>;
@@ -38,13 +38,6 @@ export type EnteredGanttDrag = {
   finish: (itemId: string, ids: ReadonlySet<string> | undefined, drop: ForwardDragPreview['drop'], x: number, y: number) => boolean;
 };
 
-/** The first bar of a pane, completed directly from its row. */
-export type EnteredGanttHead = {
-  itemId: string;
-  complete: NonNullable<PlanningBoardGanttProps['onCompleteToggle']>;
-  pending: boolean;
-};
-
 export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completionPendingItemIds' | 'pieceDisabled' | 'disabled' | 'dragDisabled' | 'onDueDrop' | 'selectedItemIds' | 'resourceView'> & {
   capacity: PlanningBoardGanttCapacity;
   enteredOrder?: PlanningBoardEnteredOrder;
@@ -52,11 +45,16 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   testBarControls?: PlanningBoardTestBarControls;
   testBarCreationEnabled?: boolean;
   onTestBarAdd?: () => void;
+  testBarInsertionMarkers?: {
+    resources: readonly string[];
+    choose: (resource: string, after?: GrindingPlanningBoardBar) => void;
+  };
   onTestBarAnchorChange?: (item: GrindingPlanningBoardBar | null) => void;
   onClearSelection?: () => void;
   onClearChain?: () => void;
   onToggleItem: (item: GrindingPlanningBoardBar, selected: boolean) => void;
   onCompleteToggle?: (item: GrindingPlanningBoardBar, intent: 'complete' | 'incomplete') => void;
+  mount?: PlanningBoardMount;
   onChainPartChange?: (fseiban: string | null) => void;
   chainItems?: readonly GrindingPlanningBoardItem[];
   chainAllocation?: PlanningBoardAllocation;
@@ -71,6 +69,7 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   machineSelectionLocked?: boolean;
   machineSelectionLabel?: string;
   resourceHeadContainer?: HTMLElement | null;
+  shelfResourceActionsContainer?: HTMLElement | null;
   valueSheetContainer?: HTMLElement | null;
   sharedValueSheetOpen?: boolean;
   chainOwner?: string | null;
@@ -85,6 +84,7 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   onMachineModeChange?: (mode: 1 | 2) => void;
   fillHeightEligible?: boolean;
   category?: 'grinding' | 'cutting' | 'all';
+  resourceCategories?: GrindingPlanningBoardResponse['resourceCategories'];
   fitPane?: boolean; onNavigateBar?: (bar: GanttBar) => boolean;
   singleResourceCd?: string | null;
   singleResourcePickerOpen?: boolean;
@@ -110,4 +110,13 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   /** Device-local lane order key, shared with the resource list panes. */
   preferenceScope?: string;
 };
-export type PlanningBoardGanttHandle = { openTestBarDialog?: () => void; scrollToNextOverlap: () => void; scrollToNextLate: () => void; scrollToItem: (itemId: string) => boolean };
+export type PlanningBoardGanttHandle = { scrollToNextOverlap: () => void; scrollToNextLate: () => void; scrollToItem: (itemId: string) => boolean };
+/** Mount (取り付け) actions made by usePlanningBoardCompletion and used by the chain strip. */
+export type PlanningBoardMountActions = {
+  toggle: (item: GrindingPlanningBoardItem, resourceCd: string) => void;
+  setPallet: (item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) => void;
+  shiftHead?: (item: GrindingPlanningBoardBar, countingStartedAt: string) => void;
+};
+export type PlanningBoardMount = PlanningBoardMountActions & { disabled: boolean;
+  /** Gate for shiftHead; unlike `disabled` it stays open while queued writes save, so moves can follow each other. */
+  shiftDisabled?: boolean };

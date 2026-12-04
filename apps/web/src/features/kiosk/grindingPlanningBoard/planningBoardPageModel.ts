@@ -19,6 +19,7 @@ export type CompletionOverlay = {
   category: GrindingPlanningBoardCategory;
   snapshotId: string;
   saved?: boolean;
+  clearMount?: boolean;
   staleSnapshotId?: string;
 };
 
@@ -106,6 +107,7 @@ export function applyOptimisticOverride(
   return {
     ...item,
     effectiveResourceCd: nextResource,
+    ...(resourceChanged || request.entered === false ? { mountedResourceCd: null } : {}),
     effectiveDueDate: nextDue,
     ...(request.entered === undefined ? {} : { entered: request.entered }),
     alternateRank: request.alternateRank !== undefined ? request.alternateRank : resourceChanged || dueChanged && !item.entered ? null : item.alternateRank,
@@ -114,3 +116,7 @@ export function applyOptimisticOverride(
   };
 }
 
+/** The category (研削/切削) of the resource an item originally belongs to. */
+export function planningBoardItemCategory<C extends string>(resourceCategories: Readonly<Record<string, C>> | undefined, item: { originalResourceCd?: string | null }): C | undefined {
+  return resourceCategories?.[item.originalResourceCd ?? ''];
+}

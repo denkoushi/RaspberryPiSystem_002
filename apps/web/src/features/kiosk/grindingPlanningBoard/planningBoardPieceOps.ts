@@ -1,3 +1,5 @@
+import { comparePlanningBoardOpStart } from './sortGrindingPlanningBoardItems';
+
 import type { GrindingPlanningBoardItem, SessakuPieceOpMergeRequest, SessakuPieceOpSplitRequest, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
 // While an op split/merge refreshes, show the returned pieces in place of the parent's old bars.
@@ -16,7 +18,7 @@ export async function runPieceOpMutation(params: {
   const { item, fromOpNo, previousItems } = params;
   const payload = { itemId: item.itemId, expectedPieceSetVersion: item.pieceSetVersion!, itemRevision: item.itemRevision };
   const response = await params.run(() => fromOpNo == null ? params.opMerge(payload) : params.opSplit({ ...payload, fromOpNo }));
-  const intervals = previousItems.filter((candidate) => candidate.pieceId === item.pieceId).sort((a, b) => (a.opRange?.fromOpNo ?? 0) - (b.opRange?.fromOpNo ?? 0));
+  const intervals = previousItems.filter((candidate) => candidate.pieceId === item.pieceId).sort(comparePlanningBoardOpStart);
   const previous = intervals[intervals.findIndex((candidate) => candidate.itemId === item.itemId) - 1];
   return {
     response: { ...response, parentItemId: item.parentItemId! },

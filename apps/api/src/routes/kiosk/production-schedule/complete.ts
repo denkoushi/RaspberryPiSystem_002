@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 
 import { env } from '../../../config/env.js';
+import { alignPlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import {
   completeProductionScheduleRow,
   setProductionScheduleRowCompletionIntent
@@ -28,11 +29,13 @@ export async function registerProductionScheduleCompleteRoute(
       ? locationScopeContext.siteKey
       : toLegacyLocationKeyFromDeviceScope(deviceScopeKey);
 
-    return completeProductionScheduleRow({
+    const result = await completeProductionScheduleRow({
       rowId: params.rowId,
       locationKey: assignmentLocationKey,
       debugSessionId
     });
+    await alignPlanningBoardMountTiming(locationScopeContext.siteKey);
+    return result;
   });
 
   /** 明示的に完了/未完了へ。順位ボード等の主経路（トグル誤反転防止）。 */
@@ -48,11 +51,14 @@ export async function registerProductionScheduleCompleteRoute(
       ? locationScopeContext.siteKey
       : toLegacyLocationKeyFromDeviceScope(deviceScopeKey);
 
-    return setProductionScheduleRowCompletionIntent({
+    const result = await setProductionScheduleRowCompletionIntent({
       rowId: params.rowId,
       locationKey: assignmentLocationKey,
       intent: body.intent,
       debugSessionId
     });
+    // A completed head lets the next mounted bar start counting without waiting for the scheduler.
+    await alignPlanningBoardMountTiming(locationScopeContext.siteKey);
+    return result;
   });
 }

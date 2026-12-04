@@ -196,12 +196,12 @@ describe('KioskAssemblyHomePage', () => {
     );
   });
 
-  it('shows seven text-only menu links in order with unchanged destinations and grouped separators', async () => {
+  it('shows eight text-only menu links in order with unchanged destinations and grouped separators', async () => {
     renderPage();
     const nav = screen.getByRole('navigation', { name: '組立メニュー' });
     const links = within(nav).getAllByRole('link');
     expect(links.map(link => link.getAttribute('aria-label') || link.textContent?.trim())).toEqual([
-      '見る', '作る・直す', '使う', '記録確認', 'チェックシート', '製品構成', '訓練'
+      '見る', '作る・直す', '使う', '記録確認', 'チェックシート', '製品構成', '訓練', '入荷状況'
     ]);
     expect(links.map(link => link.getAttribute('href'))).toEqual([
       '/kiosk/assembly/manuals',
@@ -210,7 +210,8 @@ describe('KioskAssemblyHomePage', () => {
       '/kiosk/assembly/record-approvals',
       '/kiosk/assembly/check-sheets',
       '/kiosk/assembly/traceability',
-      '/kiosk/assembly/training'
+      '/kiosk/assembly/training',
+      '/kiosk/assembly/arrival'
     ]);
     expect(nav.querySelector('svg')).toBeNull();
     expect(within(nav).queryByText('手順書')).not.toBeInTheDocument();

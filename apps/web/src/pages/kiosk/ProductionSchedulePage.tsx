@@ -227,8 +227,6 @@ export function ProductionSchedulePage() {
     processingPending,
     notePending,
     dueDatePending,
-    isWriting,
-    isWriteCooldown,
     pauseRefetch,
     updateOrder,
     updateProcessing,
@@ -255,40 +253,6 @@ export function ProductionSchedulePage() {
     () => historyProgressQuery.data?.progressBySeiban ?? {},
     [historyProgressQuery.data?.progressBySeiban]
   );
-
-  // Debug: 「10往復目くらいでたまに数秒待つ」が、(a) 完了API遅延なのか (b) 再取得競合なのかを分離する
-  const scheduleFetchStartRef = useRef<number | null>(null);
-  const prevScheduleFetchingRef = useRef<boolean>(false);
-  useEffect(() => {
-    const prev = prevScheduleFetchingRef.current;
-    const next = scheduleQuery.isFetching;
-    prevScheduleFetchingRef.current = next;
-    if (!hasQuery) return;
-
-    if (!prev && next) {
-      scheduleFetchStartRef.current = performance.now();
-      return;
-    }
-
-    if (prev && !next) {
-      const start = scheduleFetchStartRef.current;
-      const elapsedMs = start ? Math.round(performance.now() - start) : null;
-      scheduleFetchStartRef.current = null;
-      if (cursorDebugEnabled) {
-        void elapsedMs;
-      }
-    }
-  }, [
-    cursorDebugEnabled,
-    hasQuery,
-    isWriteCooldown,
-    isWriting,
-    pauseRefetch,
-    queryClient,
-    scheduleQuery.isError,
-    scheduleQuery.isFetching,
-    scheduleQuery.isLoading
-  ]);
 
   const searchToolbarReveal = useTimedHoverReveal(true);
   const searchToolbarExpanded = searchToolbarReveal.isVisible;

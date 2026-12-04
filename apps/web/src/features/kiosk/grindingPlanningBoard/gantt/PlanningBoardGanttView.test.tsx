@@ -19,6 +19,7 @@ import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
 import { pieceNotchClipPath } from './planningBoardPieceNotch';
 import { buildSingleResourceWindows } from './planningBoardSingleResourceWindows';
 import { CHAIN_VIEW_STORAGE_KEY } from './usePersistedPlanningBoardChainView';
+import { RESOURCE_CHIPS_STORAGE_KEY } from './usePersistedPlanningBoardResourceChips';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
@@ -63,6 +64,12 @@ function props(items: GrindingPlanningBoardItem[] = [item()]) {
     selectedItemIds: new Set<string>(), resourceView: true
   };
 }
+function enableResourceChips() {
+  localStorage.setItem(RESOURCE_CHIPS_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, enabled: true }));
+}
+
+afterEach(() => { localStorage.removeItem(RESOURCE_CHIPS_STORAGE_KEY); });
+
 function hoverBarAndWaitForQueue(bar: HTMLElement) {
   if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   fireEvent.pointerEnter(bar, { pointerType: 'mouse' });
@@ -215,7 +222,17 @@ describe('PlanningBoardGanttView', () => {
     expect(screen.getByText('0.0h')).toBeInTheDocument();
   });
 
+  it('keeps resource chips visible without a seiban shelf, where the chip button is not shown', () => {
+    const target = item({ placement: { shelves: [{ shelfCodeRaw: 'A', label: '棚A', placedAt: '2026-10-24T06:20:00Z' }] } });
+    const layout = buildPlanningBoardGanttLayout({ items: [target], mode: 'forward', allocation: 'alternate', view: 'resource',
+      seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', scale: 2 });
+    render(<PlanningBoardGanttView {...props([target])} layout={layout} />);
+    expect(screen.queryByRole('button', { name: 'チップ', exact: true })).toBeNull();
+    expect(screen.getByTestId('planning-gantt-chips-a')).toHaveTextContent('棚A');
+  });
+
   it.each([false, true])('shows placement before forward process chips and falls back to material (chips=%s)', async (withChips) => {
+    enableResourceChips();
     const placement = { shelves: [
       { shelfCodeRaw: 'A', label: '棚A', placedAt: '2026-10-24T06:20:00Z' },
       { shelfCodeRaw: 'B', label: '棚B', placedAt: '2026-10-23T06:20:00Z' }
@@ -254,6 +271,7 @@ describe('PlanningBoardGanttView', () => {
   });
 
   it.each(['later', 'completed'] as const)('shows placement recorded on another process row of the same part (%s)', (variant) => {
+    enableResourceChips();
     const first = item({ itemId: 'a', productNo: '1', processOrder: '10',
       placement: { shelves: [{ shelfCodeRaw: 'B', label: '棚B', placedAt: '2026-10-23T06:20:00Z' }] } });
     const placed = item({ itemId: 'b', sourceRowId: 'b', productNo: '1', processOrder: '20', isCompleted: variant === 'completed',
@@ -285,6 +303,216 @@ describe('PlanningBoardGanttView', () => {
     fireEvent.click(buttons[1]);
     expect(onCompleteToggle).toHaveBeenLastCalledWith(items[1], 'complete');
     expect(values.onToggleItem).not.toHaveBeenCalled();
+  });
+
+  it('toggles the cutting chain mount and marks only the last segment at its right edge', () => {
+    const target = item({ effectiveResourceCd: '305', requiredMinutes: 900 });
+    const done = item({ itemId: 'b', processOrder: '20', isCompleted: true });
+    function Board({ category }: { category: 'cutting' | 'grinding' }) {
+      const [mountedResourceCd, setMount] = useState<string | null>(null);
+      const items = [{ ...target, mountedResourceCd }, done];
+      const layout = buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource',
+        seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+      return <PlanningBoardGanttView {...props(items)} layout={layout} category={category} chainItems={items}
+        onCompleteToggle={vi.fn()} mount={{ toggle: (_, resource) => setMount((current) => current === resource ? null : resource), setPallet: vi.fn(), disabled: false }} />;
+    }
+    const view = render(<Board category="cutting" />);
+    fireEvent.click(screen.getByTestId('planning-gantt-bar-a'));
+    const strip = within(screen.getByRole('region', { name: '工程のつながり' }));
+    expect(strip.getByRole('button', { name: '未完了に戻す' })).toBeInTheDocument();
+    const button = strip.getByRole('button', { name: '取り付け' });
+    expect(button).toHaveTextContent(/^段$/);
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('planning-gantt-mount-a')).toBeNull();
+
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    const segments = screen.getAllByTestId(/^planning-gantt-bar-a(?:-segment-\d+)?$/);
+    expect(segments.length).toBeGreaterThan(1);
+    const last = segments.at(-1)!;
+    const mark = screen.getByTestId('planning-gantt-mount-a');
+    expect(mark).toHaveClass('pointer-events-none', 'h-4', 'w-4', 'border-2', 'border-[#0f172a]', 'bg-white');
+    expect(parseFloat(mark.style.left)).toBeCloseTo(parseFloat(last.style.left) + parseFloat(last.style.width) - 16);
+    expect(mark.style.top).toBe('0px');
+
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('planning-gantt-mount-a')).toBeNull();
+    view.rerender(<Board category="grinding" />);
+    expect(strip.getByRole('button', { name: '完了にする' })).toBeInTheDocument();
+    expect(strip.queryByRole('button', { name: '取り付け' })).toBeNull();
+  });
+
+  describe('mounting a cutting bar by double tap', () => {
+    const other = item({ itemId: 'c', fhincd: 'P2', processOrder: '10', effectiveResourceCd: '305', requiredMinutes: 60 });
+    function renderBoard(category: 'cutting' | 'grinding', mountedResourceCd: string | null = null) {
+      const target = item({ effectiveResourceCd: '305', requiredMinutes: 60, mountedResourceCd });
+      const items = [target, other];
+      const toggle = vi.fn();
+      const layout = buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource',
+        seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+      render(<PlanningBoardGanttView {...props(items)} layout={layout} category={category} chainItems={items}
+        mount={{ toggle, setPallet: vi.fn(), disabled: false }} />);
+      return { toggle, target };
+    }
+    const bar = (id: string) => screen.getAllByTestId(new RegExp(`^planning-gantt-bar-${id}(?:-segment-\\d+)?$`))[0]!;
+    it('toggles once and opens the pallet keypad on an unmounted bar', () => {
+      const { toggle, target } = renderBoard('cutting');
+      fireEvent.click(bar('a'), { detail: 1 });
+      expect(toggle).not.toHaveBeenCalled();
+      fireEvent.click(bar('a'), { detail: 1 });
+      expect(toggle).toHaveBeenCalledTimes(1);
+      expect(toggle).toHaveBeenCalledWith(expect.objectContaining({ itemId: target.itemId }), '305');
+      expect(screen.getByRole('region', { name: '工程のつながり' })).toBeInTheDocument();
+    });
+    it('opens the keypad once the mark is on', () => {
+      const target = item({ effectiveResourceCd: '305', requiredMinutes: 60 });
+      function Board() {
+        const [mounted, setMounted] = useState<string | null>(null);
+        const items = [{ ...target, mountedResourceCd: mounted }];
+        const layout = buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource',
+          seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+        return <PlanningBoardGanttView {...props(items)} layout={layout} category="cutting" chainItems={items}
+          mount={{ toggle: (_, resource) => setMounted((current) => current === resource ? null : resource), setPallet: vi.fn(), disabled: false }} />;
+      }
+      render(<Board />);
+      fireEvent.click(bar('a'), { detail: 1 });
+      fireEvent.click(bar('a'), { detail: 1 });
+      expect(screen.getByRole('dialog', { name: 'パレット番号' })).toBeInTheDocument();
+    });
+    it('waits for the previous mark to finish saving instead of dropping the double tap', () => {
+      const target = item({ effectiveResourceCd: '305', requiredMinutes: 60, mountedResourceCd: '305' });
+      const items = [target];
+      const toggle = vi.fn();
+      const layout = buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource',
+        seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+      const board = (pending: boolean) => <PlanningBoardGanttView {...props(items)} layout={layout} category="cutting" chainItems={items}
+        completionPendingItemIds={pending ? new Set([target.itemId]) : new Set()} mount={{ toggle, setPallet: vi.fn(), disabled: false }} />;
+      const { rerender } = render(board(true));
+      fireEvent.click(bar('a'), { detail: 1 });
+      fireEvent.click(bar('a'), { detail: 1 });
+      expect(toggle).not.toHaveBeenCalled();
+      rerender(board(false));
+      expect(toggle).toHaveBeenCalledTimes(1);
+      rerender(board(false));
+      expect(toggle).toHaveBeenCalledTimes(1);
+    });
+    it('toggles once and opens no keypad on a mounted bar', () => {
+      const { toggle } = renderBoard('cutting', '305');
+      fireEvent.click(bar('a'), { detail: 1 });
+      fireEvent.click(bar('a'), { detail: 1 });
+      expect(toggle).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('dialog', { name: 'パレット番号' })).toBeNull();
+    });
+    it('takes the second tap at the same place even when the opened strip lies under it', () => {
+      const { toggle } = renderBoard('cutting');
+      fireEvent.click(bar('a'), { detail: 1, clientX: 40, clientY: 500 });
+      fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }), { detail: 1, clientX: 42, clientY: 502 });
+      expect(toggle).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('region', { name: '工程のつながり' })).toBeInTheDocument();
+    });
+    it('leaves a quick tap on a neighbouring bar to that bar', () => {
+      const { toggle } = renderBoard('cutting');
+      fireEvent.click(bar('a'), { detail: 1, clientX: 40, clientY: 500 });
+      fireEvent.click(bar('c'), { detail: 1, clientX: 50, clientY: 500 });
+      expect(toggle).not.toHaveBeenCalled();
+    });
+    it('ignores clicks without a pointer such as the Enter key', () => {
+      const { toggle } = renderBoard('cutting');
+      fireEvent.click(bar('a'));
+      fireEvent.click(bar('a'));
+      expect(toggle).not.toHaveBeenCalled();
+    });
+    it('does nothing in grinding', () => {
+      const { toggle } = renderBoard('grinding');
+      fireEvent.click(bar('a'), { detail: 1 });
+      fireEvent.click(bar('a'), { detail: 1 });
+      expect(toggle).not.toHaveBeenCalled();
+    });
+    describe('in both categories and in 納期から', () => {
+      const categories = { '305': 'cutting', '306': 'grinding' } as const;
+      const grindingItem = item({ itemId: 'g', fhincd: 'P3', processOrder: '10', originalResourceCd: '306', effectiveResourceCd: '305', requiredMinutes: 60 });
+      function renderAll(category: 'all' | 'grinding', mode: 'forward' | 'backward' = 'forward', mountedResourceCd: string | null = null) {
+        const target = item({ effectiveResourceCd: '305', requiredMinutes: 60, mountedResourceCd });
+        const items = [target, grindingItem];
+        const toggle = vi.fn();
+        const layout = buildPlanningBoardGanttLayout({ items, mode, allocation: 'alternate', view: 'resource',
+          seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+        render(<PlanningBoardGanttView {...props(items)} layout={layout} category={category} resourceCategories={categories} chainItems={items}
+          mount={{ toggle, setPallet: vi.fn(), disabled: false }} />);
+        return { toggle };
+      }
+      it('toggles a cutting bar in both, and leaves a grinding bar alone', () => {
+        const { toggle } = renderAll('all');
+        fireEvent.click(bar('g'), { detail: 1 });
+        fireEvent.click(bar('g'), { detail: 1 });
+        expect(toggle).not.toHaveBeenCalled();
+        fireEvent.click(bar('a'), { detail: 1 });
+        fireEvent.click(bar('a'), { detail: 1 });
+        expect(toggle).toHaveBeenCalledTimes(1);
+        expect(toggle).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'a' }), '305');
+      });
+      it('shows the mount button only for cutting steps in both', () => {
+        renderAll('all');
+        fireEvent.click(bar('g'), { detail: 1 });
+        expect(screen.getByRole('region', { name: '工程のつながり' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: '取り付け' })).toBeNull();
+        fireEvent.click(bar('a'), { detail: 1 });
+        expect(screen.getByRole('button', { name: '取り付け' })).toBeInTheDocument();
+      });
+      it('does nothing in grinding even for a cutting item', () => {
+        const { toggle } = renderAll('grinding');
+        fireEvent.click(bar('a'), { detail: 1 });
+        fireEvent.click(bar('a'), { detail: 1 });
+        expect(toggle).not.toHaveBeenCalled();
+      });
+      it('toggles by double tap in 納期から and opens the keypad once the mark is on', () => {
+        const target = item({ effectiveResourceCd: '305', requiredMinutes: 60 });
+        function Board() {
+          const [mounted, setMounted] = useState<string | null>(null);
+          const items = [{ ...target, mountedResourceCd: mounted }];
+          const layout = buildPlanningBoardGanttLayout({ items, mode: 'backward', allocation: 'alternate', view: 'resource',
+            seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+          return <PlanningBoardGanttView {...props(items)} layout={layout} category="cutting" chainItems={items}
+            mount={{ toggle: (_, resource) => setMounted((current) => current === resource ? null : resource), setPallet: vi.fn(), disabled: false }} />;
+        }
+        render(<Board />);
+        fireEvent.click(bar('a'), { detail: 1 });
+        expect(screen.queryByRole('dialog', { name: 'パレット番号' })).toBeNull();
+        fireEvent.click(bar('a'), { detail: 1 });
+        expect(screen.getByRole('dialog', { name: 'パレット番号' })).toBeInTheDocument();
+      });
+    });
+    it('ignores a single tap, taps on different bars and taps apart in time', () => {
+      const { toggle } = renderBoard('cutting');
+      fireEvent.click(bar('a'), { detail: 1 });
+      expect(toggle).not.toHaveBeenCalled();
+      fireEvent.click(bar('c'), { detail: 1, clientX: 300, clientY: 0 });
+      expect(toggle).not.toHaveBeenCalled();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      fireEvent.click(bar('a'), { detail: 1 });
+      vi.setSystemTime(Date.now() + 500);
+      fireEvent.click(bar('a'), { detail: 1 });
+      expect(toggle).not.toHaveBeenCalled();
+    });
+  });
+
+  it('places the mount halfway over the backward bar at its right edge', () => {
+    render(<PlanningBoardGanttView {...props([item({ mountedResourceCd: '305' })])} category="cutting" />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    const mark = screen.getByTestId('planning-gantt-mount-a');
+    expect(mark.style.top).toBe('10px');
+    expect(parseFloat(mark.style.left)).toBeCloseTo(parseFloat(bar.style.left) + parseFloat(bar.style.width) - 16);
+  });
+
+  it('enlarges the backward mount to carry the pallet number on the same right edge', () => {
+    render(<PlanningBoardGanttView {...props([item({ mountedResourceCd: '305', mountedPalletNo: 12 })])} category="cutting" />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    const mark = screen.getByTestId('planning-gantt-mount-a');
+    expect(mark).toHaveTextContent('12');
+    expect(mark).toHaveClass('h-6', 'min-w-6', 'font-extrabold');
+    expect(mark.style.top).toBe('6px');
+    expect(parseFloat(mark.style.left)).toBeCloseTo(parseFloat(bar.style.left) + parseFloat(bar.style.width));
   });
 
   it.each([false, true])('toggles backward completion without selecting or dragging completed bars (completed=%s)', (completed) => {
@@ -780,6 +1008,129 @@ describe('forward PlanningBoardGanttView', () => {
       layout: buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource', seibanOrder: [], resources: ['305'],
         dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T09:00:00+09:00'), scale: 2 }) };
   }
+  it.each([[3, '2026-10-13T23:55:00.000Z'], [-3, '2026-10-13T23:35:00.000Z'], [-80, '2026-10-13T23:05:00.000Z']] as const)
+    ('shifts only the mounted head and its lane with the right button (%i px)', (delta, expected) => {
+      const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+      const next = item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 45, alternateRank: 2 });
+      const parallel = item({ itemId: 'c', originalResourceCd: '306', fhincd: 'P3', requiredMinutes: 60,
+        mountedResourceCd: '306', countingStartedAt: '2026-10-14T00:00:00.000Z' });
+      const values = forwardProps([head, next, parallel]);
+      const shiftHead = vi.fn();
+      render(<PlanningBoardGanttView {...values} category="cutting" mount={{ disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+      const bar = (id: string) => screen.getByTestId(`planning-gantt-bar-${id}`);
+      const left = (id: string) => parseFloat(bar(id).style.left);
+      const before = ['a', 'b', 'c'].map(left);
+      fireEvent.pointerDown(bar('a'), { clientX: 100, button: 2, buttons: 2 });
+      expect(fireEvent.contextMenu(bar('a'))).toBe(false);
+      fireEvent.pointerMove(bar('a'), { clientX: 100 + delta, buttons: 2 });
+      expect(left('a') - before[0]!).toBeCloseTo(left('b') - before[1]!);
+      expect(Math.sign(left('a') - before[0]!)).toBe(Math.sign(delta));
+      expect(left('c')).toBe(before[2]);
+      expect(shiftHead).not.toHaveBeenCalled();
+      fireEvent.pointerUp(bar('a'), { clientX: 100 + delta, button: 2 });
+      expect(shiftHead).toHaveBeenCalledExactlyOnceWith(head, expected);
+      expect(values.resourceMove.onResourceReorder).not.toHaveBeenCalled();
+    });
+
+  it('shifts a mounted head clipped by the one-day folded view', () => {
+    const head = item({ requiredMinutes: 60, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+    const shiftHead = vi.fn();
+    render(<PlanningBoardGanttView {...forwardProps([head])} category="cutting" singleResourceCd="305" scale={1}
+      mount={{ disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    expect(bar.style.left).toBe('0px');
+    const width = parseFloat(bar.style.width);
+    fireEvent.pointerDown(bar, { clientX: 100, button: 2, buttons: 2 });
+    fireEvent.pointerMove(bar, { clientX: 116, buttons: 2 });
+    expect(parseFloat(bar.style.width)).toBeGreaterThan(width);
+    fireEvent.pointerUp(bar, { clientX: 116, button: 2 });
+    expect(shiftHead).toHaveBeenCalledExactlyOnceWith(head, '2026-10-13T23:50:00.000Z');
+  });
+
+  it('keeps the browser menu off a mounted head while grabbing is briefly unavailable, and only there', () => {
+    const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+    const next = item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2 });
+    const shiftHead = vi.fn();
+    render(<PlanningBoardGanttView {...forwardProps([head, next])} category="cutting" mount={{ disabled: true, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    const before = bar.style.left;
+    fireEvent.pointerDown(bar, { clientX: 100, button: 2, buttons: 2 });
+    expect(fireEvent.contextMenu(bar)).toBe(false);
+    fireEvent.pointerMove(bar, { clientX: 140, buttons: 2 });
+    fireEvent.pointerUp(bar, { clientX: 140, button: 2 });
+    expect(bar.style.left).toBe(before);
+    expect(shiftHead).not.toHaveBeenCalled();
+    expect(fireEvent.contextMenu(screen.getByTestId('planning-gantt-bar-b'))).toBe(true);
+  });
+
+  it('keeps the browser menu on every bar of the grinding board', () => {
+    const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+    render(<PlanningBoardGanttView {...forwardProps([head])} category="grinding" mount={{ disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead: vi.fn() }} />);
+    expect(fireEvent.contextMenu(screen.getByTestId('planning-gantt-bar-a'))).toBe(true);
+  });
+
+  it.each([['a', false], ['b', true]] as const)('handles the context menu on mounted bar %s before its start arrives', (id, menuAllowed) => {
+    const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: null });
+    const next = item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2, mountedResourceCd: '305', countingStartedAt: null });
+    const values = forwardProps([head, next]);
+    const shiftHead = vi.fn();
+    render(<PlanningBoardGanttView {...values} category="cutting" mount={{ disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+    expect(screen.getByTestId(`planning-gantt-mount-${id}`)).toBeInTheDocument();
+    const bar = screen.getByTestId(`planning-gantt-bar-${id}`);
+    fireEvent.pointerDown(bar, { clientX: 100, button: 2, buttons: 2 });
+    expect(fireEvent.contextMenu(bar)).toBe(menuAllowed);
+    fireEvent.pointerMove(bar, { clientX: 140, buttons: 2 });
+    fireEvent.pointerUp(bar, { clientX: 140, button: 2 });
+    expect(shiftHead).not.toHaveBeenCalled();
+    expect(values.resourceMove.onResourceReorder).not.toHaveBeenCalled();
+  });
+
+  it('lets the next move start while the previous one is still saving', () => {
+    const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+    const shiftHead = vi.fn();
+    render(<PlanningBoardGanttView {...forwardProps([head])} category="cutting" mount={{ disabled: true, shiftDisabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    fireEvent.pointerDown(bar, { clientX: 100, button: 2, buttons: 2 });
+    fireEvent.pointerUp(bar, { clientX: 103, button: 2 });
+    expect(shiftHead).toHaveBeenCalledExactlyOnceWith(head, '2026-10-13T23:55:00.000Z');
+  });
+
+  it('treats control+click as a right press on macOS', () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+    const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+    const next = item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2 });
+    const values = forwardProps([head, next]);
+    const shiftHead = vi.fn();
+    render(<PlanningBoardGanttView {...values} category="cutting" mount={{ disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    fireEvent.pointerDown(bar, { clientX: 100, button: 0, buttons: 1, ctrlKey: true });
+    expect(fireEvent.contextMenu(bar, { ctrlKey: true })).toBe(false);
+    fireEvent.pointerUp(bar, { clientX: 103, button: 0 });
+    expect(shiftHead).toHaveBeenCalledExactlyOnceWith(head, '2026-10-13T23:55:00.000Z');
+    expect(values.resourceMove.onResourceReorder).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it('cancels a right drag and keeps the same mounted bar reorderable with the left button', () => {
+    const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
+    const next = item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2 });
+    const values = forwardProps([head, next]);
+    const shiftHead = vi.fn();
+    render(<PlanningBoardGanttView {...values} category="cutting" mount={{ disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+    const bar = screen.getByTestId('planning-gantt-bar-a');
+    const before = bar.style.left;
+    fireEvent.pointerDown(bar, { clientX: 100, button: 2, buttons: 2 });
+    fireEvent.pointerMove(bar, { clientX: 120, buttons: 2 });
+    expect(bar.style.left).not.toBe(before);
+    fireEvent.pointerCancel(bar);
+    expect(bar.style.left).toBe(before);
+    fireEvent.pointerDown(bar, { clientX: 100, button: 0 });
+    fireEvent.pointerMove(bar, { clientX: 300 });
+    fireEvent.pointerUp(bar, { clientX: 300 });
+    expect(values.resourceMove.onResourceReorder).toHaveBeenCalledExactlyOnceWith(head, next, 'after');
+    expect(shiftHead).not.toHaveBeenCalled();
+  });
+
   describe('dragging across layout refreshes', () => {
     const entries = () => [item({ requiredMinutes: 60, alternateRank: 1 }), item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2 })];
     const tickLayout = (items: GrindingPlanningBoardItem[]) => buildPlanningBoardGanttLayout({ items,
@@ -911,7 +1262,7 @@ describe('forward PlanningBoardGanttView', () => {
       return <PlanningBoardGanttView {...forwardProps()} singleResourceCd="305" onTestBarAnchorChange={anchor}
         testBarControls={{ bars: [test], nextSequence: 2, selectedId: selected ? test.itemId : null, selectedBar: selected ? test : null,
           select: (item, checked) => { select(item, checked); setSelected(checked); }, disabled: false,
-          create: vi.fn(), remove: vi.fn(), complete: vi.fn(), accept: vi.fn(), undo: vi.fn() }} />;
+          create: vi.fn(), remove: vi.fn(), complete: vi.fn(), rename: vi.fn(), accept: vi.fn(), undo: vi.fn() }} />;
     }
     render(<Board />);
     expect(screen.getByRole('button', { name: '消す' })).toBeInTheDocument();
@@ -1704,12 +2055,12 @@ describe('forward PlanningBoardGanttView', () => {
     expect(screen.queryByTestId('planning-gantt-bar-done')).toBeNull();
     expect(screen.queryByTestId('planning-gantt-bar-imported')).toBeNull();
     expect(screen.getByTestId('planning-gantt-chain-badge-last')).toHaveTextContent(/^2$/);
-    expect(steps[0]).toHaveClass('opacity-45', 'min-h-11');
+    expect(steps[0]).toHaveClass('opacity-45', 'h-[30px]');
     expect(steps[0]).toBeDisabled();
     const lines = steps[0]!.querySelectorAll('strong');
     expect([...lines].map((line) => line.textContent)).toEqual(['工順10', '305']);
-    expect(lines[0]?.parentElement).toHaveClass('flex-col', 'leading-tight');
-    expect(lines[1]).toHaveClass('text-slate-300');
+    expect(lines[0]?.parentElement).toHaveClass('gap-1.5', 'whitespace-nowrap');
+    expect(lines[1]).toHaveClass('text-slate-700');
     fireEvent.click(steps[0]!);
     expect(steps[0]).not.toHaveAttribute('aria-current');
     expect(within(strip).getByRole('button', { name: '取込で完了' })).toBeDisabled();
@@ -1735,7 +2086,8 @@ describe('forward PlanningBoardGanttView', () => {
     render(<PlanningBoardGanttView {...values} resourceNameMap={{ '306': ['306 ＮＣ研削盤'] }} selectedItemIds={new Set(['a', 'c'])} />);
     const viewport = screen.getByLabelText('ガントの日付と工程');
     const section = screen.getByRole('region', { name: '製番ボード ガント' });
-    expect(section.firstElementChild).toBe(viewport);
+    const body = section.firstElementChild;
+    expect(body?.firstElementChild).toBe(viewport);
     expect(viewport.previousElementSibling).toBeNull();
     const a = screen.getByTestId('planning-gantt-bar-a');
     const b = screen.getByTestId('planning-gantt-bar-b');
@@ -1743,7 +2095,7 @@ describe('forward PlanningBoardGanttView', () => {
     expect(screen.getByTestId('planning-gantt-due-a')).toHaveTextContent('▲');
     tap(b);
     const strip = screen.getByRole('region', { name: '工程のつながり' });
-    expect(strip.parentElement).toBe(section);
+    expect(strip.parentElement).toBe(body);
     expect(viewport).not.toContainElement(strip);
     expect(strip).toHaveClass('absolute', 'inset-x-0', 'z-50', 'border-t');
     fireEvent.pointerDown(strip, { button: 1 });
@@ -1841,6 +2193,9 @@ describe('forward PlanningBoardGanttView', () => {
       .mockImplementation(() => rect(0, 297 - viewport.scrollTop, 1000, 100));
     tap(screen.getByTestId('planning-gantt-bar-a'));
     expect(viewport).toHaveStyle({ height: expectedHeight });
+    const tappedStep = within(screen.getByTestId('planning-gantt-chain-strip')).getAllByRole('button').find((button) => button.getAttribute('aria-current') === 'step');
+    expect(tappedStep).toHaveTextContent(/^1工順/);
+    expect(tappedStep).toHaveClass('bg-yellow-400');
     const path = screen.getByTestId('planning-gantt-chain-link');
     const expectPath = (pixelsPerDay: number) => {
       const x1 = 168 + (segments.at(-1)!.end - values.layout.start) * pixelsPerDay - 2;
@@ -1856,7 +2211,7 @@ describe('forward PlanningBoardGanttView', () => {
     const step = within(screen.getByTestId('planning-gantt-chain-strip')).getByRole('button', { name: /工順20/ });
     fireEvent.click(step);
     expect(step).toHaveAttribute('aria-current', 'step');
-    expect(step).toHaveClass('ring-white');
+    expect(step).toHaveClass('bg-yellow-400', 'ring-slate-900');
     expect(viewport.scrollLeft).toBeCloseTo(66);
     expect(viewport.scrollTop).toBe(164);
     const scrollTo = vi.fn();
@@ -1881,16 +2236,16 @@ describe('forward PlanningBoardGanttView', () => {
     render(<PlanningBoardGanttView {...forwardProps(chainItems())} colorBySeiban={colorBySeiban} />);
     const viewport = screen.getByLabelText('ガントの日付と工程');
     const content = viewport.firstElementChild as HTMLElement;
-    const section = screen.getByRole('region', { name: '製番ボード ガント' });
+    const body = screen.getByRole('region', { name: '製番ボード ガント' }).firstElementChild;
     const legend = screen.queryByRole('group', { name: '製番の色分け凡例' });
     if (legend) Object.defineProperty(legend, 'offsetHeight', { configurable: true, value: 52 });
     fireEvent(window, new Event('resize'));
     const height = viewport.style.height;
-    expect(section.firstElementChild).toBe(viewport);
+    expect(body?.firstElementChild).toBe(viewport);
     expect(content).toHaveStyle({ paddingBottom: '0px' });
     tap(screen.getByTestId('planning-gantt-bar-a'));
     const strip = screen.getByTestId('planning-gantt-chain-strip');
-    expect(strip.parentElement).toBe(section);
+    expect(strip.parentElement).toBe(body);
     expect(strip).toHaveStyle({ bottom: colorBySeiban ? '52px' : '0px' });
     expect(observers.has(strip)).toBe(true);
     for (const stripHeight of [80, 96]) {
@@ -1899,7 +2254,7 @@ describe('forward PlanningBoardGanttView', () => {
       expect(content).toHaveStyle({ paddingBottom: `${stripHeight}px` });
       expect(viewport).toHaveStyle({ scrollPaddingBottom: `${stripHeight}px`, overflowAnchor: 'none' });
       expect(viewport.style.height).toBe(height);
-      expect(section.firstElementChild).toBe(viewport);
+      expect(body?.firstElementChild).toBe(viewport);
     }
     if (legend) {
       Object.defineProperty(legend, 'offsetHeight', { configurable: true, value: 104 });
@@ -1921,7 +2276,7 @@ describe('forward PlanningBoardGanttView', () => {
     expect(content).toHaveStyle({ paddingBottom: '0px' });
     expect(viewport).toHaveStyle({ scrollPaddingBottom: '0px', overflowAnchor: 'none' });
     expect(viewport.style.height).toBe(heightBeforeClose);
-    expect(section.firstElementChild).toBe(viewport);
+    expect(body?.firstElementChild).toBe(viewport);
   });
   it.each(['backward', 'forward'] as const)('disables piece completion in the %s gantt and chain strip using the shared disabled IDs', (mode) => {
     const items = [item({ itemId: 'piece:a', kind: 'piece', parentItemId: 'parent', requiredMinutes: 40 }),
@@ -2306,7 +2661,14 @@ describe('forward PlanningBoardGanttView', () => {
     expect(screen.getByTestId('planning-forward-lane-305')).toHaveClass('border-slate-600');
     expect(screen.getByTestId('planning-board-gantt').querySelector('.top-9.border-l')).toBeNull();
     expect(bar.querySelector('b')).toHaveClass('line-clamp-2');
-    expect(bar.querySelector('small')).toHaveClass('line-clamp-3');
+    expect(bar.querySelector('span.whitespace-nowrap')).toHaveClass('font-normal');
+  });
+  it('sizes bar text with the step saved on this terminal', () => {
+    localStorage.setItem('kiosk-planning-board-gantt-font', JSON.stringify({ schemaVersion: 1, step: 16 }));
+    try {
+      render(<PlanningBoardGanttView {...forwardProps([item()])} />);
+      expect(screen.getByTestId('planning-gantt-bar-a').style.fontSize).toBe('16px');
+    } finally { localStorage.removeItem('kiosk-planning-board-gantt-font'); }
   });
   it('uses two lines at scale 1 and 2 and minutes at other scales, keeping process order only in the accessible label', () => {
     const values = forwardProps([item({ requiredMinutes: 480, processOrder: '987' })]);
@@ -2315,7 +2677,7 @@ describe('forward PlanningBoardGanttView', () => {
       today: '2026-10-14', now: new Date('2026-10-14T09:00:00+09:00'), scale: 2 });
     const { rerender } = render(<PlanningBoardGanttView {...values} />);
     const bar = screen.getByTestId('planning-gantt-bar-a');
-    expect(bar).toHaveTextContent('部品26-1001 · P1 · 1個 · 機種');
+    expect(bar).toHaveTextContent('部品26-1001 · P1 · 1個機種');
     expect(bar).not.toHaveTextContent('987');
     expect(bar).toHaveAccessibleName(/工順987/);
     rerender(<PlanningBoardGanttView {...values} scale={1} />);
@@ -3079,7 +3441,7 @@ describe('forward fill height', () => {
     expect(parseFloat(bar.style.top)).toBeCloseTo(11 * height / 84);
     expect(height / 84).toBeGreaterThan(GANTT_FILL_MAX_TEXT_SCALE);
     expect(parseFloat(bar.style.fontSize)).toBeCloseTo(11 * GANTT_FILL_MAX_TEXT_SCALE);
-    expect(parseFloat(bar.style.lineHeight)).toBeCloseTo(14 * GANTT_FILL_MAX_TEXT_SCALE);
+    expect(parseFloat(bar.style.lineHeight)).toBe(Math.round(11 * GANTT_FILL_MAX_TEXT_SCALE * 1.27));
     expect(parseFloat(lane.querySelector<HTMLElement>('[data-gantt-lane-label]')!.style.fontSize)).toBeCloseTo(12 * GANTT_FILL_MAX_TEXT_SCALE);
     expect(chart.container.querySelectorAll('*')).toHaveLength(count);
     act(() => { vi.stubGlobal('innerHeight', 1800); window.dispatchEvent(new Event('resize')); });
@@ -3089,6 +3451,7 @@ describe('forward fill height', () => {
     expect(bar).toHaveStyle({ height: '70px', top: '11px' });
   });
   it('keeps scaled process chips below the bar inside the stretched row', () => {
+    enableResourceChips();
     vi.stubGlobal('innerHeight', 2160);
     localStorage.setItem(FILL_HEIGHT_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, enabled: true }));
     const target = item();

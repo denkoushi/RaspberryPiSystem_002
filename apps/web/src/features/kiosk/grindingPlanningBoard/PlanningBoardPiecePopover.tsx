@@ -1,10 +1,11 @@
+import { isUnitPiece } from '@raspi-system/shared-types';
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { Dialog } from '../../../components/ui/Dialog';
 
 import { PlanningBoardUnitOpContext, PlanningBoardUnitOpEditor } from './gantt/PlanningBoardUnitOpEditor';
-import { isUnitPiece } from './gantt/planningBoardUnitSegments';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { planningBoardItemCategory } from './planningBoardPageModel';
 
 import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
@@ -85,7 +86,7 @@ export function usePlanningBoardPieceActions({ createEnabled, enabled, resourceC
   }, [selectedItems]);
   return useMemo(() => ({
     ...blockingAccess, onRemoved, createEnabled, enabled,
-    isCutting: (item: GrindingPlanningBoardItem) => resourceCategories?.[item.originalResourceCd ?? ''] === 'cutting',
+    isCutting: (item: GrindingPlanningBoardItem) => planningBoardItemCategory(resourceCategories, item) === 'cutting',
     selectedItemsByParent, completionPendingParentIds,
     onOpCompletion: (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete', opNo: number) => opCompletionRef.current?.(item, intent, opNo) ?? Promise.resolve(),
     onOpSplit: (item: GrindingPlanningBoardItem, fromOpNo: number) => changePieceOpsRef.current?.(item, fromOpNo) ?? Promise.resolve(),

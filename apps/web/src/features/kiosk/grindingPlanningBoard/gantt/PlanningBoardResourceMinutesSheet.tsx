@@ -8,7 +8,6 @@ import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoa
 import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
 
 import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
-import { PLANNING_BOARD_SHEET_MAX_HEIGHT, PLANNING_BOARD_SHEET_RATIO } from './planningBoardSheetGeometry';
 
 import type { KioskSameModelResourceGroupsRequest, ProductionScheduleSameModelMinutesConflictDetails, GrindingPlanningBoardItem, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourcePartMinutesRequest } from '@raspi-system/shared-types';
 
@@ -405,9 +404,9 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
 type SheetProps = {
   resourceCd: string; items: GrindingPlanningBoardItem[]; values: GrindingPlanningBoardResourceMinutesResponse['values']; disabled: boolean; unitSplitEnabledByResource?: Readonly<Record<string, boolean>>;
   shared?: boolean; siteKey?: string; sameModelResourceGroups?: GrindingPlanningBoardResourceMinutesResponse['sameModelResourceGroups'];
-  resourceCds?: readonly string[]; resourceNameMap?: Record<string, string[]>;
+  resourceCds?: readonly string[]; resourceNameMap?: Record<string, string[]>; onClose?: () => void;
 };
-export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap, sameModelResourceGroups = [], ...props }: SheetProps) {
+export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap, sameModelResourceGroups = [], onClose, ...props }: SheetProps) {
   const offline = usePlanningBoardOffline();
   const query = useKioskSameModelResourceGroups(!offline.frozen);
   const mutation = useReplaceKioskSameModelResourceGroups();
@@ -452,14 +451,15 @@ export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap
     } finally { saving.current = false; setIsSaving(false); }
   };
   const button = 'h-11 rounded-lg border-2 border-slate-700 px-3 text-base font-normal text-slate-400 disabled:opacity-35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300';
-  return <div data-planning-board-value-sheet role="region" aria-label="品番の値" className="pointer-events-none absolute inset-x-0 bottom-0 z-[60] flex flex-col px-4 pb-4" style={{ height: `min(${PLANNING_BOARD_SHEET_RATIO * 100}%, ${PLANNING_BOARD_SHEET_MAX_HEIGHT}px)` }}>
-    <div className="pointer-events-auto flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border-[3px] border-amber-400 bg-slate-800 shadow-[0_0_48px_20px_rgba(0,0,0,0.9)]">
-    <div className="min-h-0 overflow-auto">{[...tables].map(([representative, members]) => {
+  return <div data-planning-board-value-sheet role="region" aria-label="品番の値" className="absolute inset-0 z-[60] flex flex-col px-4 pb-4">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border-[3px] border-amber-400 bg-slate-800 shadow-[0_0_48px_20px_rgba(0,0,0,0.9)]">
+    {onClose && <button type="button" aria-label="閉じる" onClick={onClose} className="absolute right-2 top-2 z-50 flex h-11 w-11 items-center justify-center rounded-full border-2 border-slate-500 bg-slate-900 text-2xl leading-none text-white">×</button>}
+    <div className={`flex min-h-0 flex-1 flex-col overflow-auto${onClose ? ' pr-14' : ''}`}>{[...tables].map(([representative, members]) => {
       const group = groups.find((group) => group.resourceCds.includes(representative));
       const others = groups.filter((entry) => entry !== group);
       const conflict = pending?.heading === representative ? pending : null;
-      return <div key={representative} className="border-slate-700 [&+&]:border-t-2">
-        <div className="flex flex-wrap items-center gap-2 px-4 py-2 font-bold">
+      return <div key={representative} className={`flex flex-1 flex-col border-slate-700 [&+&]:border-t-2 ${tables.size > 1 ? 'min-h-[360px]' : 'min-h-0'}`}>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-2 font-bold">
           {group ? group.resourceCds.map((cd) => <span key={cd} className={`inline-flex h-11 items-center gap-1.5 rounded-full border-2 border-slate-700 pl-3.5 pr-1.5 ${visible.includes(cd) ? '' : 'text-slate-400'}`}>
             {name(cd)}<button type="button" aria-label={`${cd}を組から外す`} disabled={blocked || !!pending} className="h-8 w-8 rounded-full text-xl text-slate-400 disabled:opacity-35" onClick={() => {
               const rest = group.resourceCds.filter((member) => member !== cd);
@@ -474,7 +474,7 @@ export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap
           {group && <button type="button" className={`${button} ml-auto`} disabled={blocked || !!pending} onClick={() => void saveGroups(representative, { groups: others })}>組を解く</button>}
           {error === representative && <span role="alert" className="text-xs text-rose-200">保存できませんでした。</span>}
         </div>
-        {conflict && <div role="alert" className="mx-4 mb-3 grid gap-2.5 rounded-[10px] border-2 border-rose-400 p-3">
+        {conflict && <div role="alert" className="mx-4 mb-3 grid shrink-0 gap-2.5 rounded-[10px] border-2 border-rose-400 p-3">
           <h4 className="text-[17px] font-bold text-rose-400">品番の値が食い違っています</h4>
           {conflict.details.fhincds.map((fhincd) => <div key={fhincd} className="flex flex-wrap items-center gap-2">
             <div className="min-w-[170px]"><b className="block font-mono text-[17px]">{fhincd}</b><span className="text-[13px] text-slate-400">{props.items.find((item) => item.fhincd.trim() === fhincd)?.fhinmei}</span></div>
@@ -524,11 +524,11 @@ function ResourceMinutesTable({ resourceCd, siteKey, shared, resourceCds, items,
   const machineNames = [...new Set((groups.get(selected ?? '') ?? []).map((item) => normalizeMachineName(item.machineName)))].filter(Boolean);
   const header = 'sticky top-0 z-20 border-b border-slate-700 bg-slate-950 px-2 py-2 text-[15px] font-normal text-slate-400';
   return <>
-    <div data-planning-board-value-selected className="sticky top-0 z-40 flex h-14 items-center gap-8 bg-slate-800 px-4 text-[17px] leading-6">{selected && <>
+    <div data-planning-board-value-selected className="flex h-14 shrink-0 items-center gap-8 bg-slate-800 px-4 text-[17px] leading-6">{selected && <>
       <div className="shrink-0"><b className="mr-2 font-mono">{selected}</b>{groups.get(selected)?.[0]?.fhinmei}</div>
       <div className="flex min-w-0 flex-wrap gap-x-6 font-mono">{machineNames.map((name) => <span key={name}>{name}</span>)}</div>
     </>}</div>
-    <div className="min-h-0 overflow-auto"><table className="w-max text-left"><thead><tr>
+    <div className="min-h-0 flex-1 overflow-auto"><table className="w-max text-left"><thead><tr>
       <th className={`${header} sticky left-0 z-30`}>品番</th><th className={`${header} text-right`}>個数</th><th className={`${header} whitespace-nowrap text-right`}>元の1台</th><th className={`${header} min-w-[150px] text-right`}>合計</th>
       {columns.map((no) => <th key={no} colSpan={2} className={header}>{hasOps && <b className="mb-1 block border-b border-slate-700 pb-1 text-base text-sky-300">{no}工程</b>}<div className="grid grid-cols-[184px_220px]"><span>段取り</span><span>1台</span></div></th>)}
       <th className={`${header} sticky right-0 z-30`} aria-label="操作" />

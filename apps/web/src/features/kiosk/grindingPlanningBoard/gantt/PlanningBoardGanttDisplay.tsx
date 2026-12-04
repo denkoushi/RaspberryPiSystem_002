@@ -6,12 +6,13 @@ import { PlanningBoardSingleResourcePicker } from '../PlanningBoardSingleResourc
 import { PlanningBoardTestBarDialog } from '../PlanningBoardTestBarDialog';
 import { planningBoardPair, planningBoardResourceMatches } from '../planningBoardTwoMachine';
 import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
-import { compareProcessOrder } from '../sortGrindingPlanningBoardItems';
 import { usePersistedPlanningBoardPieceLinks } from '../usePersistedPlanningBoardPieceLinks';
+import { isPendingPlanningTestBar } from '../usePlanningBoardTestBars';
 
 import { planningBoardHasPieceLinks } from './PlanningBoardChainLinks';
+import { PlanningBoardDayGoalProvider } from './PlanningBoardDayGoalMark';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
-import { isNormalGanttBar, planningBoardVisibleBars } from './planningBoardGanttLayout';
+import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardVisibleBars } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { planningBoardSeibanColor } from './planningBoardSeibanColor';
@@ -33,10 +34,13 @@ import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
 
 const EMPTY_SEIBAN_ORDER: readonly string[] = [];
 
-type Props = PlanningBoardGanttProps & { valueSheetResource?: string | null; testBarResources?: readonly string[] };
-type TwoMachineProps = Props & { onEnteredAnchorChange?: (item: GrindingPlanningBoardBar | null) => void };
+type Props = PlanningBoardGanttProps & {
+  valueSheetResource?: string | null;
+  testBarResources?: readonly string[];
+  testBarInsertion?: { active: boolean; setActive: (active: boolean) => void };
+};
 
-const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, TwoMachineProps>(function TwoMachineGantt(props, ref) {
+const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function TwoMachineGantt(props, ref) {
   const candidates = props.resourceLanes ?? props.layout.groups.map(group => group.resource!).filter(Boolean);
   const resources = useMemo(() => planningBoardPair(props.singleResourceCd, props.resourceLanes)!, [props.singleResourceCd, props.resourceLanes]);
   const [dragPreview, setDragPreview, dragPointer, subscribeDragPreview, dragStore] = usePlanningBoardDragPreview();
@@ -94,7 +98,13 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, TwoMachineProps>(fu
   const onChainTopChange = useCallback((resource: string, top: number | null, height: number) => {
     setChainTops(current => current[resource]?.top === top && current[resource]?.height === height ? current : { ...current, [resource]: { top, height } });
   }, []);
+  const [removedChipHeights, setRemovedChipHeights] = useState<Record<string, number>>({});
+  const onRemovedChipHeightChange = useCallback((resource: string, height: number) => {
+    setRemovedChipHeights(current => (current[resource] ?? 0) === height ? current : { ...current, [resource]: height });
+  }, []);
+  const extraChipHeight = resources.reduce((sum, resource) => sum + (removedChipHeights[resource] ?? 0), 0);
   const [headContainer, setHeadContainer] = useState<HTMLDivElement | null>(null);
+  const [shelfResourceActionsContainer, setShelfResourceActionsContainer] = useState<HTMLDivElement | null>(null);
   const [picker, setPicker] = useState<{ anchor: HTMLElement; index: number } | null>(null);
   useEffect(() => {
     if (props.machineSelectionLocked) setPicker(null);
@@ -119,15 +129,11 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, TwoMachineProps>(fu
   const enteredOnly = Boolean(props.enteredOrder?.only);
   const [enteredRevealIds, setEnteredRevealIds] = useState<string[]>([]);
   const entry = usePlanningBoardEnteredGantt(props, paneBars, container, setEnteredRevealIds);
-  const { onEnteredAnchorChange } = props;
-  const enteredAnchor = enteredOnly ? entry.anchor : null;
-  useLayoutEffect(() => { onEnteredAnchorChange?.(enteredAnchor); }, [onEnteredAnchorChange, enteredAnchor]);
-  useLayoutEffect(() => () => onEnteredAnchorChange?.(null), [onEnteredAnchorChange]);
   const shelfMembers = useMemo(() => enteredOnly ? resourceMinutesItems.filter(item => !item.isCompleted &&
     isPlanningBoardItemOn(item, resources)) : resourceMinutesItems, [enteredOnly, resourceMinutesItems, resources]);
   const chainBars = useMemo(() => props.layout.mode === 'forward' && partKey && !props.pinMode && !selectedTestResource
     ? paneBars.flat().filter(isNormalGanttBar).filter(bar => bar.partKey === partKey)
-      .sort((a, b) => compareProcessOrder(a.item.processOrder, b.item.processOrder) || (a.item.piecePosition ?? Infinity) - (b.item.piecePosition ?? Infinity) || a.item.itemId.localeCompare(b.item.itemId)) : [],
+      .sort((a, b) => comparePlanningBoardChainOrder(a.item, b.item)) : [],
   [paneBars, partKey, props.layout.mode, props.pinMode, selectedTestResource]);
   useEffect(() => {
     if (partKey && !chainBars.some(bar => bar.resource === chainOwner)) { setPartKey(null); setChainOwner(null); }
@@ -244,25 +250,29 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, TwoMachineProps>(fu
     return next.join('+');
   };
   return <TwoMachineChainContext.Provider value={chainContext}><div ref={setContainer} data-testid="planning-two-machine" className="relative mt-2 flex min-h-0 flex-col overflow-hidden rounded-lg border border-slate-700 group-data-[top-hidden]/board:mt-0" style={{ height }}>
+    <div ref={setHeadContainer} className="shrink-0 group-data-[top-hidden]/board:hidden" />
     <div ref={setValueSheetContainer} className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={setHeadContainer} className="shrink-0 group-data-[top-hidden]/board:hidden" />
       <div className="grid min-h-0 flex-1 grid-rows-2">
       <PlanningBoardEnteredDragContext.Provider value={entry.drag}>
       {resources.map((resource, index) => <section key={resource} aria-label={resource}
         className={`flex min-h-0 overflow-hidden bg-slate-900 ${index ? 'border-t-4 border-slate-500' : ''}`}>
         <button type="button" aria-label={`${resource}の機械を選ぶ`} aria-expanded={picker?.index === index} disabled={props.machineSelectionLocked} onClick={(event) => { const anchor = event.currentTarget; if (!props.machineSelectionLocked) setPicker(current => current?.index === index ? null : { anchor, index }); }} className="flex w-9 shrink-0 items-center gap-1.5 justify-center border-r border-slate-700 bg-[#0a1122] font-mono text-[22px] font-black tracking-[.1em] text-sky-300 [writing-mode:vertical-rl]">{resource}<span className="text-xs text-slate-400">▼</span></button>
         <div className="min-h-0 min-w-0 flex-1">
-          <PlanningBoardGanttView {...props} onChainPartChange={undefined}
-            enteredHead={enteredOnly ? entry.heads[index] : undefined}
+          <PlanningBoardGanttView {...props} onChainPartChange={undefined} onRemovedChipHeightChange={seibanColors ? onRemovedChipHeightChange : undefined}
             colorBySeiban={enteredOnly || props.colorBySeiban}
             selectedItemIds={enteredOnly ? entry.highlightedIds : props.selectedItemIds}
             {...(resourceMove ? { resourceMove } : {})}
             onClearSelection={enteredOnly ? () => { entry.clear(); props.onClearSelection?.(); } : props.onClearSelection}
             onToggleItem={(item, selected) => {
-              if (enteredOnly && item.kind !== 'test' && !props.pinMode) { entry.toggle(item.itemId); props.testBarControls?.select(item, false); }
+              if (enteredOnly && !props.pinMode) {
+                if (isPendingPlanningTestBar(item)) return;
+                entry.toggle(item.itemId);
+                props.testBarControls?.select(item, item.kind === 'test' && !entry.selectedIds.has(item.itemId));
+              }
               else props.onToggleItem(item, selected);
             }} sharedShelfInteraction={shelfInteraction} chainOwner={chainOwner} onClearChain={() => { setChainOwner(null); setPartKey(null); }} onChainFocus={setChainOwner} sharedChainTop={chainOwner ? chainTops[chainOwner]?.top : null} sharedChainHeight={chainOwner ? chainTops[chainOwner]?.height : 0} onChainTopChange={onChainTopChange} layout={resourceLayouts[index]!} fitPane singleResourceCd={resource} minutesResourceCds={resources} minutes={minutes} valueSheetContainer={valueSheetContainer} sharedSeibanLegend sharedValueSheetOpen={props.valueSheetResource === resources[0]} resourceHeadContainer={index === 0 ? headContainer : undefined} hideResourceHead={index !== 0} sharedDrag={sharedDrag}
             ref={(handle) => { if (handle) handles.current.set(resource, handle); else handles.current.delete(resource); }}
+            shelfResourceActionsContainer={index === 0 ? shelfResourceActionsContainer : undefined}
             valueSheetOpen={index === 0 && props.valueSheetResource === resource} onToggleValueSheet={() => props.onToggleValueSheet?.(resource)}
             onNavigateBar={(bar) => {
               if (!planningBoardResourceMatches(props.singleResourceCd!, bar.resource)) return false;
@@ -274,6 +284,13 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, TwoMachineProps>(fu
       </section>)}
       </PlanningBoardEnteredDragContext.Provider>
       </div>
+    {seibanColors && <PlanningBoardSeibanShelf topToggle extraChipHeight={extraChipHeight} resourceActionsRef={setShelfResourceActionsContainer}
+      onSearchingChange={setShelfSearching} interactionRef={shelfHandle}
+      entered={props.enteredOrder ? { only: enteredOnly, place: entry.place, selectedBars: entry.selectedIds, clearBars: entry.clear,
+        again: entry.again, againDisabled: props.testBarControls?.disabled && entry.testSelected } : undefined} writePending={props.resourceOrderPending} onDragPreview={setDragPreview} onSelectionPreview={setShelfSelection} selectionDrop={selectionPreview?.drop ?? null} onPlaced={revealPlaced} getDrop={getShelfDrop} resources={resources} actions={shelfActions}
+      category={props.category} onArrivalChange={props.onArrivalChange} onFirstProcessArrivalChange={props.onFirstProcessArrivalChange}
+      disabled={props.layout.mode !== 'forward' || props.disabled || props.dragDisabled || props.pieceDisabled || props.pinMode} columns={shelfColumns} highlightedItemId={[...props.selectedItemIds].at(-1) ?? null} seibanColors={seibanColors} focusedSeiban={focusedSeiban}
+      onFocusedSeibanChange={onFocusedSeibanChange} onFocusSeiban={focusSeiban} />}
     </div>
     {picker && !props.machineSelectionLocked && <PlanningBoardSingleResourcePicker placement="right" anchor={picker.anchor} resources={candidates}
       resourceCd={resources[picker.index]!} resourceNameMap={props.resourceNameMap}
@@ -285,11 +302,6 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, TwoMachineProps>(fu
       }} />}
     {pieceLinks && <PlanningBoardPieceLinks panes={piecePanes} container={container} />}
     <PlanningBoardTwoMachineChainLinks container={container} panes={panes} bars={chainBars} view={effectiveView} />
-    {seibanColors && <PlanningBoardSeibanShelf topToggle onSearchingChange={setShelfSearching} interactionRef={shelfHandle}
-      entered={props.enteredOrder ? { only: enteredOnly, place: entry.place, selectedBars: entry.selectedIds, clearBars: entry.clear, again: entry.again } : undefined} writePending={props.resourceOrderPending} onDragPreview={setDragPreview} onSelectionPreview={setShelfSelection} selectionDrop={selectionPreview?.drop ?? null} onPlaced={revealPlaced} getDrop={getShelfDrop} resources={resources} actions={shelfActions}
-      category={props.category} onArrivalChange={props.onArrivalChange} onFirstProcessArrivalChange={props.onFirstProcessArrivalChange}
-      disabled={props.layout.mode !== 'forward' || props.disabled || props.dragDisabled || props.pieceDisabled || props.pinMode} columns={shelfColumns} highlightedItemId={[...props.selectedItemIds].at(-1) ?? null} seibanColors={seibanColors} focusedSeiban={focusedSeiban}
-      onFocusedSeibanChange={onFocusedSeibanChange} onFocusSeiban={focusSeiban} />}
   </div></TwoMachineChainContext.Provider>;
 });
 
@@ -349,32 +361,55 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
       onSingleResourceChange?.(pairTop);
     }
   }, [machineSelectionLocked, capacityLoaded, pairTop, pairBottom, topAvailable, unitSplitEnabledByResource, onSingleResourceChange]);
-  const [testDialog, setTestDialog] = useState<{ resources: string[]; after?: GrindingPlanningBoardBar; initial: string } | null>(null);
+  const [testDialog, setTestDialog] = useState<{ resource: string; after?: GrindingPlanningBoardBar; legacyResources?: string[] } | null>(null);
+  const insertion = props.testBarInsertion;
   const testAnchor = useRef<GrindingPlanningBoardBar | null>(null);
-  const enteredAnchor = useRef<GrindingPlanningBoardBar | null>(null);
-  const onEnteredAnchorChange = useCallback((item: GrindingPlanningBoardBar | null) => { enteredAnchor.current = item; }, []);
   const onTestBarAnchorChange = useCallback((item: GrindingPlanningBoardBar | null) => { testAnchor.current = item; }, []);
-  const openTestDialog = () => {
-    const shown = pair ?? (props.singleResourceCd ? [props.singleResourceCd] : [...(props.testBarResources ?? [])]);
-    if (!props.testBarCreationEnabled || props.layout.mode !== 'forward' || !shown.length || !props.testBarControls || props.testBarControls.disabled) return;
-    const selected = props.enteredOrder?.only && pair ? props.testBarControls.selectedBar ?? enteredAnchor.current ?? undefined
-      : props.testBarControls.selectedBar ?? testAnchor.current ?? props.layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars))
-      .find((bar) => props.selectedItemIds.has(bar.item.itemId))?.item;
-    const resource = selected?.kind === 'test' ? selected.resourceCd : selected && planningBoardItemResource(selected);
-    setTestDialog({ resources: shown, after: selected?.isCompleted ? undefined : selected, initial: resource && shown.includes(resource) ? resource : shown[0]! });
+  const eligibleResources = (props.testBarResources ?? []).filter((resource) => pair ? pair.includes(resource) : !top || resource === top);
+  const insertionAvailable = (props.category === 'grinding' || props.category === 'cutting') && props.testBarCreationEnabled && props.layout.mode === 'forward'
+    && Boolean(insertion && props.testBarControls && eligibleResources.length);
+  const selecting = Boolean(insertionAvailable && insertion?.active && !props.testBarControls?.disabled && !props.pieceDisabled && !props.disabled);
+  useEffect(() => { if (!insertion?.active) setTestDialog(null); }, [insertion?.active]);
+  const closeTestDialog = () => { setTestDialog(null); insertion?.setActive(false); };
+  const toggleInsertion = () => {
+    if (insertion?.active) closeTestDialog();
+    else insertion?.setActive(true);
   };
+  const legacyAvailable = props.category === 'all' && props.testBarCreationEnabled && props.layout.mode === 'forward'
+    && Boolean(top && props.testBarControls);
+  const openLegacyDialog = () => {
+    const shown = pair ?? [top!];
+    const selected = props.testBarControls?.selectedBar ?? testAnchor.current ??
+      planningBoardVisibleBars(props.layout).find((bar) => props.selectedItemIds.has(bar.item.itemId))?.item;
+    const resource = selected?.kind === 'test' ? selected.resourceCd : selected && planningBoardItemResource(selected);
+    setTestDialog({ legacyResources: shown, after: selected?.isCompleted ? undefined : selected ?? undefined,
+      resource: resource && shown.includes(resource) ? resource : shown[0]! });
+  };
+  const testBarInsertionMarkers = selecting ? {
+    resources: eligibleResources,
+    choose: (resource: string, after?: GrindingPlanningBoardBar) => setTestDialog({ resource, after })
+  } : undefined;
   const viewRef = useRef<PlanningBoardGanttHandle>(null);
   useImperativeHandle(ref, () => ({
     scrollToItem: (itemId) => viewRef.current?.scrollToItem(itemId) ?? false,
     scrollToNextLate: () => viewRef.current?.scrollToNextLate(),
-    scrollToNextOverlap: () => viewRef.current?.scrollToNextOverlap(),
-    openTestBarDialog: openTestDialog
+    scrollToNextOverlap: () => viewRef.current?.scrollToNextOverlap()
   }));
-  const shared = { ...props, onTestBarAnchorChange, onTestBarAdd: props.testBarCreationEnabled && props.layout.mode === 'forward' ? openTestDialog : undefined, machineModeButtonRef, machineMode: pair ? 2 as const : 1 as const, machineSelectionLabel: pair ? `${pair[0]}+${pair[1]}` : undefined, twoMachineDisabled: !pair && !canPair, onMachineModeChange };
-  return <> {pair
-    ? <TwoMachineGantt {...shared} onEnteredAnchorChange={onEnteredAnchorChange} key={shared.enteredOrder?.only ? 'entered' : 'all'} onSingleResourceChange={changeSelection} ref={viewRef} onSelectedBarResource={(resource) => { lastSelected.current = resource; }} />
-    : <PlanningBoardGanttView {...shared} ref={viewRef} />}
-    {testDialog && props.testBarControls && <PlanningBoardTestBarDialog sequence={props.testBarControls.nextSequence} resources={testDialog.resources} initialResource={testDialog.initial}
-      onClose={() => setTestDialog(null)} onInsert={(resource, minutes, partName) => props.testBarControls!.create(resource, minutes, testDialog.after && (testDialog.after.kind === 'test' ? testDialog.after.resourceCd : planningBoardItemResource(testDialog.after)) === resource ? testDialog.after : undefined, partName)} />}
+  const shared = { ...props, testBarInsertionMarkers, onTestBarAdd: insertionAvailable ? toggleInsertion : legacyAvailable ? openLegacyDialog : undefined,
+    onTestBarAnchorChange: legacyAvailable ? onTestBarAnchorChange : props.onTestBarAnchorChange, machineModeButtonRef, machineMode: pair ? 2 as const : 1 as const, machineSelectionLabel: pair ? `${pair[0]}+${pair[1]}` : undefined, twoMachineDisabled: !pair && !canPair, onMachineModeChange };
+  const gantt = pair
+    ? <TwoMachineGantt {...shared} key={shared.enteredOrder?.only ? 'entered' : 'all'} onSingleResourceChange={changeSelection} ref={viewRef} onSelectedBarResource={(resource) => { lastSelected.current = resource; }} />
+    : <PlanningBoardGanttView {...shared} ref={viewRef} />;
+  return <>
+    {props.category === 'grinding' || props.category === 'cutting'
+      ? <PlanningBoardDayGoalProvider key={props.category} category={props.category} today={props.layout.today}
+        now={props.layout.now ?? jstDay(new Date())}>{gantt}</PlanningBoardDayGoalProvider>
+      : gantt}
+    {testDialog && (testDialog.legacyResources ? legacyAvailable : insertionAvailable && insertion?.active) && props.testBarControls && <PlanningBoardTestBarDialog sequence={props.testBarControls.nextSequence} resource={testDialog.resource} legacyResources={testDialog.legacyResources}
+      onClose={closeTestDialog} onInsert={(resource, minutes, partName) => {
+        const { after, legacyResources } = testDialog;
+        const afterResource = after?.kind === 'test' ? after.resourceCd : after && planningBoardItemResource(after);
+        return props.testBarControls!.create(resource, minutes, legacyResources && afterResource !== resource ? undefined : after, partName);
+      }} />}
   </>;
 });

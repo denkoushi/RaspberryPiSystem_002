@@ -108,10 +108,17 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       _count: { _all: true },
       _max: { updatedAt: true }
     }),
-    prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string }>>(Prisma.sql`
+    prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string }>>(Prisma.sql`
       SELECT md5(COALESCE(string_agg(
         jsonb_build_array("itemKey", "overrideResourceCd")::text, ',' ORDER BY "itemKey" COLLATE "C"
       ), '')) AS "fingerprint",
+      (SELECT md5(COALESCE(string_agg(
+          jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo", "siteKey", "countingStartedAt")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
+        ), '')) FROM "ProductionScheduleGrindingPlanningBoardMount") || ':' ||
+      (SELECT md5(COALESCE(string_agg(
+          jsonb_build_array("id", "mountedAt", "countingStartedAt", "palletNo")::text, ',' ORDER BY "id" COLLATE "C"
+        ), '')) FROM "ProductionScheduleGrindingPlanningBoardTestBar"
+        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${siteKey} AND "mountedAt" IS NOT NULL) AS "mountFingerprint",
       (SELECT jsonb_build_array(COUNT(*), MAX("updatedAt"), (
           SELECT MAX("completedAt") FROM "CsvDashboardIngestRun"
           WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID}))::text
@@ -159,6 +166,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       boardUpdatedAt,
       overrideCount: overrides._count._all,
       overrideUpdatedAt: overrides._max.updatedAt?.toISOString() ?? '',
+      mountFingerprint: loadOverrides[0]?.mountFingerprint ?? '',
       resourceCount: resources._count._all,
       resourceUpdatedAt: resources._max.updatedAt?.toISOString() ?? '',
       machineNameCount: machineNames._count._all,
@@ -172,7 +180,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       partMinutesUpdatedAt: partMinutes._max.updatedAt?.toISOString() ?? '',
       capacityCount: capacity._count._all,
       capacityUpdatedAt: capacity._max.updatedAt?.toISOString() ?? '',
-      payloadFormat: 6
+      payloadFormat: 7
     }),
     // Only inputs to the persisted load aggregate, before category filtering.
     loadGenerationToken: JSON.stringify({

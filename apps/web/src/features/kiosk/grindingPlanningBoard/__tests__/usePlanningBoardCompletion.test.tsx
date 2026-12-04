@@ -32,7 +32,7 @@ const savedPieces = () => [piece('a', { pieceSetVersion: 2, itemRevision: 'saved
   piece('b', { pieceSetVersion: 2, itemRevision: 'saved-b' })];
 const response = (pieces = savedPieces()) => ({ pieces } as SessakuPiecesMutationResponse);
 const board = (items: GrindingPlanningBoardItem[], snapshotId = 'initial') => ({
-  siteKey: 'site-1', snapshotId, items, resourceCategories: { '305': 'cutting' }
+  siteKey: 'site-1', snapshotId, sourceRevision: 'board-revision', items, resourceCategories: { '305': 'cutting' }
 } as NonNullable<Options['data']>);
 
 function setup(items = initialPieces()) {
@@ -246,6 +246,61 @@ describe('usePlanningBoardCompletion piece overlays', () => {
 });
 
 describe('usePlanningBoardCompletion without pieces', () => {
+  it('optimistically mounts and restores the previous state when removing the mount fails', async () => {
+    const entry = item('mount');
+    const h = setup([entry]);
+    let resolve!: () => void;
+    let reject!: (error: Error) => void;
+    const saveMount = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((done) => { resolve = done; }))
+      .mockImplementationOnce(() => new Promise<void>((_, fail) => { reject = fail; }));
+    h.rerender({ ...h.options, saveMount });
+    let write!: Promise<void>;
+    act(() => { write = h.result.current.mountActions.toggle(entry, '305'); });
+    expect(h.result.current.displayItems[0]?.mountedResourceCd).toBe('305');
+    expect(h.result.current.completionPendingItemIds.has(entry.itemId)).toBe(true);
+    expect(saveMount).toHaveBeenCalledExactlyOnceWith({ sourceRevision: 'board-revision', items: [{
+      itemId: entry.itemId, itemRevision: entry.itemRevision, overrideVersion: entry.version, mountedResourceCd: '305'
+    }] });
+    await act(async () => { resolve(); await write; });
+    const mounted = { ...entry, mountedResourceCd: '305' };
+    h.options.currentItemsRef.current = [mounted];
+    h.rerender({ ...h.options, saveMount, queuedItems: [mounted], data: board([mounted], 'mounted') });
+    act(() => { write = h.result.current.mountActions.toggle(mounted, '305'); });
+    expect(h.result.current.displayItems[0]?.mountedResourceCd).toBeNull();
+    await act(async () => { reject(new Error('save failed')); await write; });
+    expect(h.result.current.displayItems[0]?.mountedResourceCd).toBe('305');
+    expect(h.options.notify).toHaveBeenCalledWith(expect.stringContaining('取り付け'), 'error');
+  });
+
+  it('saves a pallet number only for an item mounted on that machine, and shows it optimistically', async () => {
+    const unmounted = item('mount');
+    const entry = { ...unmounted, mountedResourceCd: '305' };
+    const h = setup([unmounted]);
+    const saveMount = vi.fn().mockResolvedValue(undefined);
+    h.rerender({ ...h.options, saveMount });
+    await act(async () => { await h.result.current.mountActions.setPallet(unmounted, '305', 12); });
+    expect(saveMount).not.toHaveBeenCalled();
+    h.options.currentItemsRef.current = [entry];
+    h.rerender({ ...h.options, saveMount, queuedItems: [entry], data: board([entry], 'mounted') });
+    let write!: Promise<void>;
+    act(() => { write = h.result.current.mountActions.setPallet(entry, '305', 12); });
+    expect(h.result.current.displayItems[0]).toMatchObject({ mountedResourceCd: '305', mountedPalletNo: 12 });
+    expect(saveMount).toHaveBeenCalledExactlyOnceWith({ sourceRevision: 'board-revision', items: [{
+      itemId: entry.itemId, itemRevision: entry.itemRevision, overrideVersion: entry.version, mountedResourceCd: '305', mountedPalletNo: 12
+    }] });
+    await act(async () => { await write; });
+  });
+
+  it('keeps a mount cleared when undoing a row completion before the GET catches up', async () => {
+    const entry = item('mount', { mountedResourceCd: '305' });
+    const h = setup([entry]);
+    await act(async () => { await h.result.current.toggleCompletion(entry, 'complete'); });
+    expect(h.result.current.displayItems).toHaveLength(0);
+    await act(async () => { await h.result.current.toggleCompletion(entry, 'incomplete'); });
+    expect(h.result.current.displayItems[0]).toMatchObject({ isCompleted: false, mountedResourceCd: null });
+  });
+
   it('keeps the toggle and all memoized rows stable as the write queue pending flag changes', () => {
     const rows = [item('row-a'), item('row-b')];
     const h = setup(rows);

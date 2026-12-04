@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => {
     productionScheduleSameModelResourceGroup: { findMany: vi.fn(), aggregate: vi.fn() },
     productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleSessakuPiece: { findMany: vi.fn() },
+    productionScheduleSessakuPieceOpCompletion: { findMany: vi.fn() },
     $transaction: vi.fn(),
     csvDashboardRow: { findMany: vi.fn() },
     csvDashboardIngestRun: { findMany: vi.fn() },
@@ -45,6 +46,7 @@ const mocks = vi.hoisted(() => {
     productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) },
     productionScheduleGrindingPlanningBoardPair: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleGrindingPlanningBoardOverride: { findMany: vi.fn(), aggregate: vi.fn(), upsert: vi.fn() },
+    productionScheduleGrindingPlanningBoardMount: { findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn() },
     productionScheduleOrderAssignment: { findMany: vi.fn() },
     productionScheduleResourceMaster: { findMany: vi.fn(), aggregate: vi.fn() },
     productionScheduleSeibanMachineNameSupplement: { aggregate: vi.fn() }
@@ -754,6 +756,69 @@ describe('grinding planning board service orchestration', () => {
       overrides: new Map([[item.itemId, { ...mocks.prisma.productionScheduleGrindingPlanningBoardOverride.upsert.mock.calls[0]![0].create, version: 1 }]]),
       ranks: { rows: new Map() }, seibanOrder: ['ORDER-A'], category: 'grinding', dueSource });
     expect(saved.itemRevision).toBe(projected.items[0]!.itemRevision);
+  });
+
+  it('returns the pallet and counting start with the mount on a cutting board', async () => {
+    const projected = mocks.projectGrindingPlanningBoard();
+    const countingStartedAt = new Date('2026-10-14T01:00:00Z');
+    mocks.projectGrindingPlanningBoard.mockImplementation(() => structuredClone(projected));
+    mocks.prisma.productionScheduleGrindingPlanningBoardMount.findMany.mockResolvedValue([
+      { sourceRowId: mocks.sourceRow.id, itemKey: 'row:item-a', siteKey: 'site-a', resourceCd: '305', palletNo: 12, countingStartedAt }]);
+    try {
+      const result = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'cutting', view: 'resource' });
+      expect(result.items[0]).toMatchObject({ mountedResourceCd: '305', mountedPalletNo: 12, countingStartedAt: countingStartedAt.toISOString() });
+    } finally {
+      mocks.prisma.productionScheduleGrindingPlanningBoardMount.findMany.mockResolvedValue([]);
+    }
+  });
+
+  it.each([
+    ['manual', '2026-12-01T01:02:00.000Z'],
+    ['import', '2026-12-02T03:04:00.000Z'],
+    ['missing', null]
+  ] as const)('returns the %s row completion timestamp', async (source, expected) => {
+    const actual = await vi.importActual<typeof import('../grinding-planning-board-projection.js')>('../grinding-planning-board-projection.js');
+    mocks.projectGrindingPlanningBoard.mockImplementation(actual.projectGrindingPlanningBoard);
+    const [detail] = await mocks.prisma.csvDashboardRow.findMany();
+    const rowDetail = { ...detail,
+      productionScheduleProgress: { isCompleted: true, updatedAt: new Date(source === 'missing' ? 0 : '2026-12-01T01:02:00Z') },
+      productionScheduleExternalCompletion: { isExternallyCompleted: source === 'import', updatedAt: new Date('2026-12-02T03:04:00Z') }
+    };
+    vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValueOnce({ baseWhere: { strings: ['TRUE'], values: [] } as never,
+      generationToken: 'generation', rows: [mocks.sourceRow], details: new Map([[mocks.sourceRow.id, rowDetail]]), progressRows: [] });
+    const result = await getGrindingPlanningBoard({
+      siteKey: 'site-a', category: 'grinding', view: 'resource', completionFilter: 'complete', includeLoad: false
+    });
+    expect(result.items[0]).toMatchObject({ isCompleted: true, completedAt: expected });
+  });
+
+  it('uses the piece timestamp or the last operation in each completed range', async () => {
+    const projected = mocks.projectGrindingPlanningBoard();
+    const piece = { ...projected.items[0], kind: 'piece', itemId: 'piece:single', pieceId: 'single', isCompleted: true, completionSource: 'manual' };
+    const makeRange = (fromOpNo: number, toOpNo: number, opNos: number[]) => ({
+      ...piece, itemId: `pieceops:split:${fromOpNo}`, pieceId: 'split', completionSource: null, opRange: { fromOpNo, toOpNo },
+      ops: opNos.map(opNo => ({ opNo, minutes: 1 })), isCompleted: fromOpNo === 1, completedOpNos: [1, 2]
+    });
+    const first = makeRange(1, 2, [1, 2]);
+    const second = makeRange(3, 3, [3]);
+    const [detail] = await mocks.prisma.csvDashboardRow.findMany();
+    const time = (day: number) => new Date(Date.UTC(2026, 11, day));
+    const pieceSets = new Map([['parent', { pieces: [
+      { id: 'single', completedAt: time(1) }, { id: 'split', completedAt: null }
+    ] }]]) as Awaited<ReturnType<typeof planningSource.readPlanningSource>>['pieceSets'];
+    vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValueOnce({ baseWhere: { strings: ['TRUE'], values: [] } as never,
+      generationToken: 'generation', rows: [mocks.sourceRow], details: new Map([[mocks.sourceRow.id, detail]]), progressRows: [], pieceSets });
+    mocks.projectGrindingPlanningBoard.mockReturnValue({ ...projected, items: [piece, first, second] });
+    mocks.prisma.productionScheduleSessakuPieceOpCompletion.findMany.mockResolvedValueOnce([
+      { pieceId: 'split', opNo: 2, completedAt: time(2) },
+      { pieceId: 'split', opNo: 1, completedAt: time(3) }
+    ]);
+    const result = await getGrindingPlanningBoard({
+      siteKey: 'site-a', category: 'cutting', view: 'resource', includePieces: true, includeLoad: false
+    });
+    expect(result.items.map(item => [item.itemId, item.completedAt])).toEqual([
+      [piece.itemId, time(1).toISOString()], [first.itemId, time(3).toISOString()], [second.itemId, undefined]
+    ]);
   });
 
   it('projects both categories, excludes invalid resources, and retains policy maps in snapshots', async () => {

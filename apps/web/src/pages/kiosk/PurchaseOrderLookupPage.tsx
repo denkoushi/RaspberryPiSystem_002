@@ -15,18 +15,21 @@ import { PurchaseOrderLookupPhoneView } from '../../features/purchase-order-look
 export function PurchaseOrderLookupPage() {
   const mp = usePurchaseOrderLookup();
   const isPhone = useIsPhoneViewport();
+  const scanModal = (
+    <BarcodeScanModal
+      open={mp.scanOpen}
+      formats={BARCODE_FORMAT_PRESET_PURCHASE_ORDER}
+      engine="auto-native"
+      {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
+      onSuccess={mp.onScanSuccess}
+      onAbort={() => mp.setScanOpen(false)}
+    />
+  );
 
   if (isPhone) {
     return <>
       <PurchaseOrderLookupPhoneView lookup={mp} />
-      <BarcodeScanModal
-        open={mp.scanOpen}
-        formats={BARCODE_FORMAT_PRESET_PURCHASE_ORDER}
-        engine="auto-native"
-        {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
-        onSuccess={mp.onScanSuccess}
-        onAbort={() => mp.setScanOpen(false)}
-      />
+      {scanModal}
     </>;
   }
 
@@ -83,14 +86,7 @@ export function PurchaseOrderLookupPage() {
         ) : null}
       </div>
 
-      <BarcodeScanModal
-        open={mp.scanOpen}
-        formats={BARCODE_FORMAT_PRESET_PURCHASE_ORDER}
-        engine="auto-native"
-        {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
-        onSuccess={mp.onScanSuccess}
-        onAbort={() => mp.setScanOpen(false)}
-      />
+      {scanModal}
     </div>
   );
 }

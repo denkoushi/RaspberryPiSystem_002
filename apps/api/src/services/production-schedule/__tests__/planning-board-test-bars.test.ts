@@ -7,11 +7,12 @@ import { sessakuPieceKeyFromRow } from '../sessaku-pieces/piece-key.js';
 const mocks = vi.hoisted(() => ({ categoryResource: vi.fn(() => true), master: vi.fn(), transaction: vi.fn(), winnerRows: vi.fn(), executeRaw: vi.fn(), queryRaw: vi.fn(), current: vi.fn(), save: vi.fn(), project: vi.fn(),
   details: vi.fn(), completionFlags: vi.fn(), overrides: vi.fn(), overrideRecords: vi.fn(), pieceSets: vi.fn(), pieces: vi.fn(),
   progressRows: vi.fn(),
-  table: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
+  partNames: { findMany: vi.fn(), upsert: vi.fn() },
+  table: { groupBy: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
   state: { findUniqueOrThrow: vi.fn(), update: vi.fn() } }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   $queryRaw: mocks.queryRaw, $transaction: mocks.transaction, productionScheduleGrindingPlanningBoardState: mocks.state,
-  productionScheduleSessakuPieceSet: { findMany: async () => [] }
+  productionScheduleGrindingPlanningBoardTestBar: mocks.table, productionScheduleGrindingPlanningBoardTestBarPartName: mocks.partNames, productionScheduleSessakuPieceSet: { findMany: async () => [] }
 } }));
 vi.mock('../grinding-planning-board/state.js', () => ({
   ensurePlanningBoardState: vi.fn(), lockState: async () => ({ id: 'board', seibanOrder: ['lot'] }),
@@ -70,13 +71,14 @@ beforeEach(() => {
   items = [normal('a1', 1, band), normal('a2', 2, band), normal('n1', 1), normal('n2', 2), normal('n3', 3)];
   rows = []; overrides = new Map();
   mocks.state.findUniqueOrThrow.mockResolvedValue({}); mocks.state.update.mockResolvedValue({});
+  mocks.table.groupBy.mockResolvedValue([]); mocks.partNames.findMany.mockResolvedValue([]); mocks.partNames.upsert.mockResolvedValue({});
   mocks.table.findMany.mockImplementation(async () => rows);
   mocks.table.findFirst.mockImplementation(async ({ where }) => { const row = rows.find((row) => row.id === where.id); return row ? { ...row } : null; });
   mocks.table.create.mockImplementation(async ({ data }) => { const row = { ...data, id: 'uuid', version: 1, completedAt: null, deletedAt: null }; rows.push(row); return row; });
   mocks.table.update.mockImplementation(async ({ where, data }) => { const row = rows.find((row) => row.id === where.id)!; Object.assign(row, { ...data, version: row.version + 1 }); return row; });
   mocks.table.findUniqueOrThrow.mockImplementation(async () => rows[0]);
   mocks.transaction.mockImplementation(async (run) => run({ $executeRaw: mocks.executeRaw, $queryRaw: mocks.queryRaw,
-    productionScheduleGrindingPlanningBoardTestBar: mocks.table, productionScheduleGrindingPlanningBoardState: mocks.state,
+    productionScheduleGrindingPlanningBoardTestBar: mocks.table, productionScheduleGrindingPlanningBoardTestBarPartName: mocks.partNames, productionScheduleGrindingPlanningBoardState: mocks.state,
     productionScheduleGrindingPlanningBoardOverride: { findMany: mocks.overrideRecords },
     productionScheduleSessakuPieceSet: { findMany: mocks.pieceSets }, productionScheduleSessakuPiece: { findMany: mocks.pieces } }));
   mocks.current.mockImplementation(async () => ({ state: { id: 'board' }, byItemId: new Map(items.map((item) => [item.itemId, { ...item, alternateRank: overrides.get(item.itemId)?.alternateRank ?? item.alternateRank }])), overrides, masterResourceCds: new Set(['761']) }));
@@ -216,6 +218,19 @@ it('takes no row locks when a test bar is deleted without rewriting a lane', asy
 });
 
 
+describe('test bar minutes', () => {
+  it('updates the minutes and version, and rejects stale or deleted rows', async () => {
+    await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 });
+    const target = rows[0]!;
+    await mutatePlanningTestBar({ ...request, id: target.id, expectedVersion: target.version, action: 'minutes', minutes: 45 });
+    expect(rows[0]).toMatchObject({ minutes: 45, version: 2 });
+    await expect(mutatePlanningTestBar({ ...request, id: target.id, expectedVersion: 1, action: 'minutes', minutes: 50 })).rejects.toMatchObject({ statusCode: 409 });
+    rows[0]!.deletedAt = new Date();
+    await expect(mutatePlanningTestBar({ ...request, id: target.id, expectedVersion: 2, action: 'minutes', minutes: 50 })).rejects.toMatchObject({ statusCode: 409 });
+    expect(rows[0]!.minutes).toBe(45);
+  });
+});
+
 describe('test bar restore predecessor', () => {
   it.each(['normal', 'head', 'test', 'deleted', 'completed', 'resource', 'band', 'omitted', 'incomplete'] as const)(
     'restores using %s while preserving the special due band', async (scenario) => {
@@ -273,10 +288,21 @@ describe('test bar part names', () => {
       .rejects.toMatchObject({ statusCode: 400, code: 'INVALID_TEST_BAR_PART_NAME' });
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
+  it('renames an existing bar, increments its version and rejects stale writes', async () => {
+    const { testBar } = await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 });
+    const mutation = { ...request, action: 'rename' as const, id: rows[0]!.id, expectedVersion: testBar.version };
+    const result = await mutatePlanningTestBar({ ...mutation, partName: ' 試作名 ' });
+    expect(rows[0]).toMatchObject({ partName: '試作名', version: 2, minutes: 30, alternateRank: testBar.alternateRank });
+    expect(result.testBar).toMatchObject({ name: '試作名', partName: '試作名', version: 2 });
+    expect(result.testBar.itemRevision).not.toBe(testBar.itemRevision);
+    await expect(mutatePlanningTestBar({ ...mutation, partName: '上書き' })).rejects.toMatchObject({ statusCode: 409, code: 'STALE_TEST_BAR' });
+    expect(rows[0]!.partName).toBe('試作名');
+  });
+
   it('queries all distinct nonempty names with indexed machine stock first in one query', async () => {
     const parts = [{ partName: 'B', machineStock: true }, { partName: 'A', machineStock: false }];
     mocks.queryRaw.mockResolvedValue(parts);
-    expect(await getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: '761' })).toEqual({ parts });
+    expect(await getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: '761' })).toEqual({ parts, recent: [] });
     expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
     const sql = mocks.queryRaw.mock.calls[0][0];
     expect(sql.values).toEqual([' ', '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01', ' ', '761', ' ', '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01', ' ']);
@@ -291,14 +317,50 @@ describe('test bar part names', () => {
     expect(sql.sql).toContain('ORDER BY "machineStock" DESC, parts."partName"');
     expect(mocks.categoryResource).toHaveBeenCalledWith('761', 'all', { cuttingExcludedResourceCds: [] });
   });
+  it('reads recent names from the name history by usedAt desc then name, up to 100', async () => {
+    const names = Array.from({ length: 100 }, (_, i) => `過去の名前${i}`);
+    mocks.queryRaw.mockResolvedValue([]);
+    mocks.partNames.findMany.mockResolvedValue(names.map(partName => ({ partName })));
+    const machine = await getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: '761' });
+    const site = await getPlanningTestBarPartCandidates({ siteKey: 'site' });
+    expect(machine.recent).toEqual(names);
+    expect(site.recent).toEqual(names);
+    const query = { where: { csvDashboardId: '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01', siteKey: 'site' }, select: { partName: true }, orderBy: [{ usedAt: 'desc' }, { partName: 'asc' }], take: 100 };
+    expect(mocks.partNames.findMany.mock.calls).toEqual([[query], [query]]);
+    expect(mocks.table.groupBy).not.toHaveBeenCalled();
+  });
+  it('records the name on create and rename without removing the old name', async () => {
+    const { testBar } = await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30, partName: '元の名前' });
+    expect(mocks.partNames.upsert).toHaveBeenCalledTimes(1);
+    expect(mocks.partNames.upsert.mock.calls[0]![0]).toMatchObject({ where: { csvDashboardId_siteKey_partName: { siteKey: 'site', partName: '元の名前' } } });
+    await mutatePlanningTestBar({ ...request, action: 'rename', id: rows[0]!.id, expectedVersion: testBar.version, partName: '新しい名前' });
+    expect(mocks.partNames.upsert).toHaveBeenCalledTimes(2);
+    expect(mocks.partNames.upsert.mock.calls[1]![0]).toMatchObject({ where: { csvDashboardId_siteKey_partName: { siteKey: 'site', partName: '新しい名前' } } });
+    // The old name's row is only touched by its own upsert, so it stays in the history.
+    expect(mocks.partNames.upsert.mock.calls[1]![0]).toMatchObject({ create: { partName: '新しい名前' }, update: { usedAt: expect.any(Date) } });
+    expect(Object.keys(mocks.partNames.upsert.mock.calls[1]![0].update)).toEqual(['usedAt']);
+  });
+
+  it('keeps the last name-use timestamp when changing minutes or deleting a bar', async () => {
+    const { testBar } = await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30, partName: '試作' });
+    const updatedAt = new Date('2026-11-05T00:00:00Z');
+    rows[0]!.updatedAt = updatedAt;
+    const id = rows[0]!.id;
+    const changed = await mutatePlanningTestBar({ ...request, id, action: 'minutes', minutes: 35, expectedVersion: testBar.version });
+    expect(mocks.table.update).toHaveBeenLastCalledWith({ where: { id }, data: expect.objectContaining({ updatedAt }) });
+    await mutatePlanningTestBar({ ...request, id, action: 'delete', expectedVersion: changed.testBar.version });
+    expect(mocks.table.update).toHaveBeenLastCalledWith({ where: { id }, data: expect.objectContaining({ updatedAt, deletedAt: expect.any(Date) }) });
+  });
+
   it('returns an empty candidate list when there are no nonempty names', async () => {
     mocks.queryRaw.mockResolvedValue([]);
-    expect(await getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: '761' })).toEqual({ parts: [] });
+    expect(await getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: '761' })).toEqual({ parts: [], recent: [] });
   });
   it.each(['unknown', 'category'])('rejects an invalid resource (%s) without querying rows', async (reason) => {
     if (reason === 'category') mocks.categoryResource.mockReturnValue(false);
     await expect(getPlanningTestBarPartCandidates({ siteKey: 'site', resourceCd: reason === 'unknown' ? '999' : '761' }))
       .rejects.toMatchObject({ statusCode: 400, code: 'INVALID_RESOURCE_CD' });
     expect(mocks.queryRaw).not.toHaveBeenCalled();
+    expect(mocks.table.groupBy).not.toHaveBeenCalled();
   });
 });

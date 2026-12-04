@@ -35,17 +35,21 @@ const describeDatabase = hasDedicatedDatabase ? describe : describe.skip;
 let prisma: PrismaClient;
 let registerBoard: typeof import('../grinding-planning-board.js').registerProductionScheduleGrindingPlanningBoardRoute;
 let registerPieces: typeof import('../sessaku-pieces.js').registerSessakuPiecesRoutes;
+let registerCompletion: typeof import('../complete.js').registerProductionScheduleCompleteRoute;
 let registerErrorHandler: typeof import('../../../../plugins/error-handler.js').registerErrorHandler;
 let createStore: typeof import('../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js').createInMemoryLeaderboardShellSnapshotStore;
 let rewarm: typeof import('../../../../services/production-schedule/grinding-planning-board.service.js').scheduleGrindingPlanningBoardRewarm;
+let autoCompleteMounts: typeof import('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js').runPlanningBoardMountAutoCompletion;
 if (hasDedicatedDatabase) {
   process.env.DATABASE_URL = testDatabaseUrl;
   ({ prisma } = await import('../../../../lib/prisma.js'));
   ({ registerProductionScheduleGrindingPlanningBoardRoute: registerBoard } = await import('../grinding-planning-board.js'));
   ({ registerSessakuPiecesRoutes: registerPieces } = await import('../sessaku-pieces.js'));
+  ({ registerProductionScheduleCompleteRoute: registerCompletion } = await import('../complete.js'));
   ({ registerErrorHandler } = await import('../../../../plugins/error-handler.js'));
   ({ createInMemoryLeaderboardShellSnapshotStore: createStore } = await import('../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js'));
   ({ scheduleGrindingPlanningBoardRewarm: rewarm } = await import('../../../../services/production-schedule/grinding-planning-board.service.js'));
+  ({ runPlanningBoardMountAutoCompletion: autoCompleteMounts } = await import('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js'));
 }
 
 const base = '/kiosk/production-schedule/grinding-planning-board';
@@ -130,7 +134,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     deps = {
       requireClientDevice: async (raw) => ({ clientKey: String(raw), clientDevice: {
         id: `write-contract-${raw}`, apiKey: String(raw), name: `terminal-${raw}`,
-        location: `${site} - terminal-${raw}`, siteKey: site, statusClientId: null
+        location: `${site} - terminal-${raw}`, siteKey: raw === 'C' ? `${site}-other` : site, statusClientId: null
       } }),
       resolveLocationScopeContext,
       resolveTargetLocation: ({ actorLocation }) => actorLocation,
@@ -140,6 +144,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     registerErrorHandler(app);
     await registerBoard(app, deps);
     await registerPieces(app, deps);
+    await registerCompletion(app, deps);
   });
 
   afterEach(async () => {
@@ -165,7 +170,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
         () => prisma.productionScheduleGrindingPlanningBoardArrival.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: { siteKey: site } }),
-        () => prisma.productionScheduleGrindingPlanningBoardState.deleteMany({ where: { siteKey: site } }),
+        () => prisma.productionScheduleGrindingPlanningBoardState.deleteMany({ where: { siteKey: { in: [site, `${site}-other`] } } }),
         () => prisma.productionScheduleResourceMaster.deleteMany({ where: { resourceName: site } }),
         () => prisma.productionScheduleDScheduleMinutes.deleteMany({ where: { csvDashboardId: dashboardId, fseiban: seiban } }),
         () => prisma.productionScheduleDScheduleMinutesImportRun.deleteMany({ where: { gmailMessageId: site } }),
@@ -366,6 +371,140 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     });
   });
 
+  it('saves a pallet number with the mount and reads it back', async () => {
+    const snapshot = await board();
+    const { itemId, itemRevision, version: overrideVersion } = itemFor(snapshot);
+    const result = await request('PUT', '/overrides', { sourceRevision: snapshot.sourceRevision,
+      items: [{ itemId, itemRevision, overrideVersion, mountedResourceCd: '1', mountedPalletNo: 12 }] });
+    expect(result.statusCode, result.body).toBe(200);
+    expect(itemFor(await board('excel', false, 'B'))).toMatchObject({ mountedResourceCd: '1', mountedPalletNo: 12 });
+  });
+
+  it.each(['row', 'unentered', 'piece', 'range'] as const)('automatically completes a mounted %s and keeps a manual reopen', async (variant) => {
+    const kind = variant === 'unentered' ? 'row' : variant;
+    let targetId: string | undefined;
+    let pieceId: string | undefined;
+    const range = kind === 'range';
+    if (range) {
+      const saved = await saveMinutes({ perUnitMinutes: 7, setupMinutes: 2, ops: [
+        { opNo: 1, minutes: 2, setupMinutes: 2 }, { opNo: 2, minutes: 2, setupMinutes: 0 },
+        { opNo: 3, minutes: 3, setupMinutes: 0 }
+      ] });
+      expect(saved.statusCode, saved.body).toBe(200);
+    }
+    if (kind !== 'row') {
+      const set = await prisma.productionScheduleSessakuPieceSet.create({ data: {
+        csvDashboardId: dashboardId, fseiban: seiban, fhincd: part, fsigencd: '1', fkojun: '1', productNo: '1',
+        plannedQuantity: 5, nextPosition: 3, pieces: { create: [
+          { position: 1, quantity: 1, ...(range ? { opSplits: { create: {
+            fromOpNo: 2, sourceResourceCd: '1', leadingSourceResourceCd: '1'
+          } } } : {}) },
+          { position: 2, quantity: 4 }
+        ] }
+      }, include: { pieces: { orderBy: { position: 'asc' } } } });
+      pieceId = set.pieces[0]!.id;
+      targetId = range ? `pieceops:${pieceId}:2` : `piece:${pieceId}`;
+    }
+    const read = () => board('excel', kind !== 'row');
+    const target = (snapshot: GrindingPlanningBoardResponse) =>
+      targetId ? snapshot.items.find((item) => item.itemId === targetId)! : itemFor(snapshot);
+    const update = async (patch: object, entryOrder = false) => {
+      const snapshot = await read();
+      const { itemId, itemRevision, version: overrideVersion } = target(snapshot);
+      const saved = await request('PUT', '/overrides', { sourceRevision: snapshot.sourceRevision, ...(entryOrder ? { entryOrder: true } : {}),
+        items: [{ itemId, itemRevision, overrideVersion, ...patch }] });
+      expect(saved.statusCode, saved.body).toBe(200);
+    };
+    if (variant === 'unentered') await update({ mountedResourceCd: '1' });
+    else await update({ entered: true, alternateRank: 1, mountedResourceCd: '1' }, true);
+    const table = prisma.productionScheduleGrindingPlanningBoardMount;
+    const key = { sourceRowId: rowIds[0]!, itemKey: target(await read()).itemId };
+    const where = { sourceRowId_itemKey: key };
+    const mounted = await table.findUniqueOrThrow({ where });
+    expect(mounted).toMatchObject({ siteKey: site, mountedAt: expect.any(Date), countingStartedAt: expect.any(Date) });
+    expect(mounted.countingStartedAt!.getTime()).toBeGreaterThanOrEqual(mounted.mountedAt!.getTime());
+    const start = mounted.countingStartedAt!;
+    await update({ mountedResourceCd: '1', mountedPalletNo: 12 });
+    expect(await table.findUniqueOrThrow({ where })).toMatchObject({
+      palletNo: 12, mountedAt: mounted.mountedAt, countingStartedAt: start
+    });
+    // Mounting the same machine again keeps the clock running.
+    await update({ mountedResourceCd: '1' });
+    expect(await table.findUniqueOrThrow({ where })).toMatchObject({
+      palletNo: null, mountedAt: mounted.mountedAt, countingStartedAt: start
+    });
+
+    const due = new Date(start.getTime() + 24 * 60 * 60_000);
+    await autoCompleteMounts(due);
+    expect(await table.findUnique({ where })).toBeNull();
+    const completed = target(await read());
+    // Range bars report completion from their operations, as with the per-operation check.
+    expect(completed).toMatchObject({ isCompleted: true, completionSource: range ? null : 'manual' });
+    if (range) expect((await read()).items.find((item) => item.itemId === `piece:${pieceId}`)!.isCompleted).toBe(false);
+
+    const undo = kind === 'row'
+      ? await app!.inject({ method: 'PUT', url: `/kiosk/production-schedule/${completed.sourceRowId}/completion`,
+        headers: { 'x-client-key': 'A' }, payload: { intent: 'incomplete' } })
+      : await request('PUT', `/pieces/${pieceId}${range ? '/ops/2' : ''}/completion`, {
+        itemId: completed.itemId, expectedPieceSetVersion: completed.pieceSetVersion,
+        itemRevision: completed.itemRevision, intent: 'incomplete'
+      });
+    expect(undo.statusCode, undo.body).toBe(200);
+    await autoCompleteMounts(due);
+    expect(target(await read()).isCompleted).toBe(false);
+    expect(await table.findUnique({ where })).toBeNull();
+  });
+
+  it.each(['toggle', 'completion', 'move', 'entered removal', 'assignment loss'] as const)(
+    'shares a mount between terminals and clears it on %s', async (action) => {
+      const update = async (patch: object, entryOrder = false) => {
+        const snapshot = await board();
+        const { itemId, itemRevision, version: overrideVersion } = itemFor(snapshot);
+        const result = await request('PUT', '/overrides', { sourceRevision: snapshot.sourceRevision,
+          ...(entryOrder ? { entryOrder: true } : {}), items: [{ itemId, itemRevision, overrideVersion, ...patch }] });
+        expect(result.statusCode, result.body).toBe(200);
+      };
+      if (action === 'entered removal') await update({ entered: true, alternateRank: 1 }, true);
+      await update({ mountedResourceCd: '1' });
+      const mounted = itemFor(await board('excel', false, 'B'));
+      expect(mounted.mountedResourceCd).toBe('1');
+      if (action === 'toggle') {
+        await prisma.productionScheduleGrindingPlanningBoardState.create({ data: {
+          csvDashboardId: dashboardId, siteKey: `${site}-other`, seibanOrder: [seiban]
+        } });
+        expect(itemFor(await board('excel', false, 'C')).mountedResourceCd).toBe('1');
+      }
+
+      if (action === 'completion') {
+        for (const intent of ['complete', 'incomplete']) {
+          const result = await app!.inject({ method: 'PUT', url: `/kiosk/production-schedule/${mounted.sourceRowId}/completion`,
+            headers: { 'x-client-key': 'B' }, payload: { intent } });
+          expect(result.statusCode, result.body).toBe(200);
+        }
+      } else if (action === 'move') {
+        await prisma.productionScheduleResourceMaster.create({ data: {
+          resourceCd: '2', resourceName: site, resourceClassCd: 'M02', resourceGroupCd: 'IT'
+        } });
+        await update({ resourceCd: '2' });
+        expect(itemFor(await board()).effectiveResourceCd).toBe('2');
+        await update({ resourceCd: null });
+      } else if (action === 'entered removal') {
+        await update({ entered: false, alternateRank: null }, true);
+        await update({ entered: true, alternateRank: 1 }, true);
+      } else if (action === 'assignment loss') {
+        const source = await prisma.csvDashboardRow.findUniqueOrThrow({ where: { id: mounted.sourceRowId } });
+        const rowData = source.rowData as Record<string, string>;
+        await prisma.csvDashboardRow.update({ where: { id: source.id }, data: { rowData: { ...rowData, FSIGENCD: '' } } });
+        await prisma.csvDashboardRow.update({ where: { id: source.id }, data: { rowData } });
+      } else {
+        await update({ mountedResourceCd: null });
+      }
+
+      expect(await prisma.productionScheduleGrindingPlanningBoardMount.count({ where: { sourceRowId: mounted.sourceRowId } })).toBe(0);
+      expect(itemFor(await board('excel', false, 'B')).mountedResourceCd).toBeUndefined();
+    }
+  );
+
   it('b: concurrent split and same-lane sibling save retain both results or return 409 (9b3f18df)', async () => {
     const before = await board();
     const parent = itemFor(before);
@@ -430,10 +569,11 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       expect(after.items.filter((item) => item.pieceId).map((item) => item.itemId).sort())
         .toEqual(pieces.map((piece) => piece.itemId).sort());
       expect(itemFor(after, rowIds[1]).orderPinned).toBe(save!.statusCode === 200);
-      const persisted = await prisma.productionScheduleGrindingPlanningBoardOverride.findUniqueOrThrow({
+      // The split no longer writes sibling rows, so a rejected save leaves no row at all.
+      const persisted = await prisma.productionScheduleGrindingPlanningBoardOverride.findUnique({
         where: { csvDashboardId_siteKey_itemKey: { csvDashboardId: dashboardId, siteKey: site, itemKey: sibling.itemId } }
       });
-      expect(persisted.orderPinned).toBe(save!.statusCode === 200);
+      expect(persisted?.orderPinned ?? false).toBe(save!.statusCode === 200);
       // Without the shared state lock, the successful save is overwritten by the paused split.
       expect(blocked).toBe(true);
     } finally {

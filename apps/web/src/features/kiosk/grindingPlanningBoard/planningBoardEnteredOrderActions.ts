@@ -1,13 +1,16 @@
+import { isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
+
 import { planningBoardLaneOrder } from './gantt/planningBoardAutoOrder';
 import { planEnteredOrder } from './gantt/planningBoardEnteredOrder';
 import { applyOptimisticOverride } from './planningBoardPageModel';
 import { resolveGrindingPlanningBoardResource } from './sortGrindingPlanningBoardItems';
+import { isPendingPlanningTestBar } from './usePlanningBoardTestBars';
 
 import type { EnteredOrderAction, EnteredOrderPatch } from './gantt/planningBoardEnteredOrder';
 import type { PlanningBoardTestBarControls } from './usePlanningBoardTestBars';
 import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type {
-  GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardOverridesRequest,
+  GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardOverridesRequest,
   GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardTestBar
 } from '@raspi-system/shared-types';
 
@@ -88,20 +91,36 @@ export function planningBoardEnteredOrderActions({ only, disabled, writing, test
       const order = planningBoardLaneOrder({ items, testBars, seibanOrder, allocation: 'alternate' });
       const patches = planEnteredOrder([...items, ...testBars], order, action, only);
       if (patches === null) return false;
-      enqueuePatches(patches, previous => {
+      const selected = new Set(action.ids);
+      const copies = only && action.kind === 'again'
+        ? testBars.filter(bar => selected.has(bar.itemId) && !isPendingPlanningTestBar(bar)) : [];
+      if (copies.length && tests.disabled) return true;
+      /** The last bar each patch adds to the entered part of its lane. */
+      const addedTails = () => {
+        const byId = new Map(items.map(item => [item.itemId, item]));
+        const tails = new Map<string | null, GrindingPlanningBoardBar>();
+        for (const patch of patches) {
+          const item = byId.get(patch.itemId);
+          if (patch.entered && item) tails.set(patch.resourceCd ?? resolveGrindingPlanningBoardResource(item, 'alternate'), item);
+        }
+        return tails;
+      };
+      const queued = enqueuePatches(patches, previous => {
         remember(previous);
         if (!reveal) return;
         if (action.kind === 'drop' && action.drop.targetId === null) reveal(action.ids.slice(-1));
-        if (action.kind === 'again') {
-          const byId = new Map(items.map(item => [item.itemId, item]));
-          const tails = new Map<string | null, string>();
-          for (const patch of patches) {
-            const item = byId.get(patch.itemId);
-            if (patch.entered && item) tails.set(patch.resourceCd ?? resolveGrindingPlanningBoardResource(item, 'alternate'), patch.itemId);
-          }
-          reveal([...tails.values()]);
-        }
+        if (action.kind === 'again') reveal([...addedTails().values()].map(item => item.itemId));
       }, '入れた分');
+      if (copies.length && (!patches.length || queued)) {
+        const byId = new Map<string, GrindingPlanningBoardBar>([...items, ...testBars].map(item => [item.itemId, item]));
+        const tails = new Map<string | null, GrindingPlanningBoardBar>();
+        for (const [resource, lane] of Object.entries(order)) {
+          const tail = lane.map(id => byId.get(id)!).filter(isEnteredPlanningBoardBar).at(-1);
+          if (tail) tails.set(resource, tail);
+        }
+        for (const [resource, item] of addedTails()) tails.set(resource, item);
+        tests.copyAfter?.(copies.map(source => ({ source, after: tails.get(source.resourceCd) ?? source })));
+      }
       return true;
     },
     undo: (patches: readonly EnteredOrderPatch[], onSaved: () => void) => !writing && enqueuePatches(patches, onSaved, '順番を戻す')

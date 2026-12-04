@@ -70,6 +70,7 @@ export function clipSingleResourceBar(bar: GanttBar, window: SingleResourceWindo
   const segments = clip(bar.unknown && bar.start != null ? [{ start: bar.start, end: bar.start + 70 / dayWidth }] : bar.segments ?? []);
   if (!segments.length) return null;
   return { ...bar,
+    continuesInNextWindow: (bar.unknown ? bar.start! + 70 / dayWidth : bar.segments?.at(-1)?.end ?? bar.end!) > window.end + EPSILON,
     ...(bar.item.kind === 'piece' && bar.item.opRange ? {
       opSplitLast: bar.opSplitLast !== false && bar.end! <= window.end + EPSILON,
       opSplitContinuation: bar.start! < window.start - EPSILON

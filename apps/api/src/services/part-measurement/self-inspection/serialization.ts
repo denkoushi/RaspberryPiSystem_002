@@ -813,9 +813,7 @@ export function serializeLotEntry(
     updatedAt: entry.updatedAt.toISOString(),
     values: entry.values.map((value) => ({
       id: value.id,
-      templateItemId: value.templateItemId,
-      value: value.value != null ? String(value.value) : null,
-      judgementResult: value.judgementResult ?? null,
+      ...serializeLotEntryValueCore(value),
       reviewStatus: value.finalReviewStatus ?? value.reviewStatus,
       outOfToleranceAcknowledgedAt: value.outOfToleranceAcknowledgedAt?.toISOString() ?? null,
       approvedAt: value.approvedAt?.toISOString() ?? null,
@@ -823,6 +821,19 @@ export function serializeLotEntry(
       approvedByUsername: value.approvedByUsername,
       approvalComment: value.approvalComment
     }))
+  };
+}
+
+/** 作業者の測定値1件の値と合否を、保存画面と検査員画面で同じ形にそろえる。 */
+export function serializeLotEntryValueCore<J>(value: {
+  templateItemId: string;
+  value: Prisma.Decimal | null;
+  judgementResult: J | null;
+}) {
+  return {
+    templateItemId: value.templateItemId,
+    value: value.value != null ? String(value.value) : null,
+    judgementResult: value.judgementResult ?? null
   };
 }
 

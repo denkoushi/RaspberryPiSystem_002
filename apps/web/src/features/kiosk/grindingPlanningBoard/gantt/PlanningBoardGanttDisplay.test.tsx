@@ -5,13 +5,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionFixture } from '../__perf__/fixture';
 import { PlanningBoardPageView } from '../PlanningBoardPageView';
+import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../planningBoardProcessChips';
 import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
+import { DAY_GOAL_STORAGE_KEY, usePersistedPlanningBoardDayGoal } from '../usePersistedPlanningBoardDayGoal';
+import { FILL_HEIGHT_STORAGE_KEY } from '../usePersistedPlanningBoardFillHeight';
 
+import { CHIP_LINE_HEIGHT } from './planningBoardChipStrips';
 import { invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
+import { FOLDED_ROW_BASE_HEIGHT, NORMAL_ROW_BASE_HEIGHT } from './planningBoardGanttGeometry';
 import { buildPlanningBoardGanttLayout, nextWorkingStart } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
+import { PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { buildSingleResourceWindows } from './planningBoardSingleResourceWindows';
+import { RESOURCE_CHIPS_STORAGE_KEY } from './usePersistedPlanningBoardResourceChips';
+import { SEIBAN_SHELF_STORAGE_KEY } from './usePersistedPlanningBoardShelf';
 import { usePersistedPlanningBoardSingleResource } from './usePersistedPlanningBoardSingleResource';
 import { usePlanningBoardGantt } from './usePlanningBoardGantt';
 
@@ -53,6 +61,90 @@ function props(mode: 'forward' | 'backward', empty = false): PlanningBoardGanttP
     disabled: false, dragDisabled: false, selectedItemIds: new Set(), resourceView: true,
     focusedSeiban: null, onFocusedSeibanChange: vi.fn() };
 }
+
+describe('resource chip preference', () => {
+  afterEach(() => {
+    localStorage.removeItem(RESOURCE_CHIPS_STORAGE_KEY);
+    localStorage.removeItem(FILL_HEIGHT_STORAGE_KEY);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([null, '021', '021+022'])('toggles lane chips and reallocates their height in view %s', singleResourceCd => {
+    const values = props('forward');
+    const bars = values.layout.groups.flatMap(group => group.rows.flatMap(row => row.bars));
+    const upper = bars.find(bar => bar.item.itemId === 'item-0000')!;
+    const lower = bars.find(bar => bar.item.itemId === 'item-0001')!;
+    const chips = new Map([[upper.partKey, [{ rowId: 'active', resourceCd: '021', isCompleted: false }]]]);
+    const placement = new Map([[lower.partKey, { shelves: [{ shelfCodeRaw: 'A', label: '棚A', placedAt: '2026-10-23T06:20:00Z' }] }]]);
+    const draw = () => render(<PlanningBoardProcessChipsContext.Provider value={chips}>
+      <PlanningBoardPlacementContext.Provider value={placement}>
+        <PlanningBoardGanttDisplay {...values} category="grinding" singleResourceCd={singleResourceCd} colorBySeiban />
+      </PlanningBoardPlacementContext.Provider>
+    </PlanningBoardProcessChipsContext.Provider>);
+    const view = draw();
+    const toggle = screen.getByRole('button', { name: 'チップ', exact: true });
+    const shelf = screen.getByRole('group', { name: '製番の棚', exact: true });
+    const row = screen.getByTestId('planning-gantt-bar-item-0000').closest<HTMLElement>('[data-planning-day-goal-row]')!;
+    const baseHeight = singleResourceCd ? FOLDED_ROW_BASE_HEIGHT : NORMAL_ROW_BASE_HEIGHT;
+    const removedHeight = singleResourceCd === '021' ? CHIP_LINE_HEIGHT : 2 * CHIP_LINE_HEIGHT;
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryAllByTestId(/^planning-gantt-chips-/)).toHaveLength(0);
+    expect(row.style.minHeight).toBe(`${baseHeight}px`);
+    expect(shelf.style.getPropertyValue('--shelf-extra-chip-height')).toBe(`${removedHeight}px`);
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('planning-gantt-chips-item-0000')).toHaveTextContent('021');
+    if (singleResourceCd !== '021') expect(screen.getByTestId('planning-gantt-chips-item-0001')).toHaveTextContent('棚A');
+    expect(row.style.minHeight).toBe(`${baseHeight + CHIP_LINE_HEIGHT}px`);
+    expect(shelf.style.getPropertyValue('--shelf-extra-chip-height')).toBe('0px');
+    expect(JSON.parse(localStorage.getItem(RESOURCE_CHIPS_STORAGE_KEY)!)).toEqual({ schemaVersion: 1, enabled: true });
+
+    view.unmount();
+    draw();
+    const restored = screen.getByRole('button', { name: 'チップ', exact: true });
+    expect(restored).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('planning-gantt-chips-item-0000')).toBeInTheDocument();
+    fireEvent.click(restored);
+    expect(screen.queryAllByTestId(/^planning-gantt-chips-/)).toHaveLength(0);
+    expect(screen.getByRole('group', { name: '製番の棚', exact: true }).style.getPropertyValue('--shelf-extra-chip-height'))
+      .toBe(`${removedHeight}px`);
+  });
+
+  it('resizes the viewport after the shelf grows by the unscaled chip height in fill mode', () => {
+    vi.stubGlobal('innerHeight', 2160);
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: () => void) {}
+      observe(element: Element) { observers.set(element, this.callback); }
+      disconnect() {}
+    });
+    localStorage.setItem(FILL_HEIGHT_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, enabled: true }));
+    localStorage.setItem(RESOURCE_CHIPS_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, enabled: true }));
+    const values = props('forward');
+    const bar = values.layout.groups[0]!.rows[0]!.bars[0]!;
+    const chips = new Map([[bar.partKey, [{ rowId: 'active', resourceCd: '021', isCompleted: false }]]]);
+    render(<PlanningBoardProcessChipsContext.Provider value={chips}>
+      <PlanningBoardGanttDisplay {...values} category="grinding" singleResourceCd={null} colorBySeiban fillHeightEligible />
+    </PlanningBoardProcessChipsContext.Provider>);
+    const viewport = screen.getByLabelText('ガントの日付と工程');
+    const shelf = screen.getByTestId('planning-seiban-shelf');
+    const shelfCards = screen.getByRole('group', { name: '製番の棚', exact: true });
+    // JSDOM does not compute offsetHeight from CSS.
+    Object.defineProperty(shelf, 'offsetHeight', { get: () => 456 + parseFloat(shelfCards.style.getPropertyValue('--shelf-extra-chip-height')) });
+    act(() => observers.get(shelf)!());
+    const height = parseFloat(viewport.style.height);
+    const lane = screen.getByTestId('planning-gantt-chips-' + bar.item.itemId).closest<HTMLElement>('[data-planning-day-goal-row]')!;
+    expect(Number(lane.dataset.ganttVerticalScale)).toBeGreaterThan(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'チップ', exact: true }));
+    // The fixture's part has one chip line on each of the two resource rows.
+    const removedHeight = 2 * CHIP_LINE_HEIGHT;
+    expect(shelfCards.style.getPropertyValue('--shelf-extra-chip-height')).toBe(`${removedHeight}px`);
+    act(() => observers.get(shelf)!());
+    expect(viewport.style.height).toBe(`${height - removedHeight}px`);
+  });
+});
 
 it.each(['021', '022'])('clears both panes from blank space in %s', resource => {
   class Pointer extends MouseEvent { readonly pointerId = 1; }
@@ -143,7 +235,7 @@ it('filters the 2-machine cutting chart only after switching and keeps the selec
   localStorage.removeItem('kiosk.planning-board.single-resource:entered-test');
 });
 
-it('renders one completion button when the first entered piece spans two working windows', () => {
+it('does not put a completion button on the first entered piece', () => {
   const fixture = productionFixture(1, 1);
   const item = { ...fixture.items[0]!, kind: 'piece' as const, originalResourceCd: '021',
     effectiveResourceCd: '021', requiredMinutes: 480, specialDue: null, entered: true };
@@ -153,7 +245,7 @@ it('renders one completion button when the first entered piece spans two working
     minutes={{ resourceMinutesItems: [item] }} onCompleteToggle={vi.fn()}
     enteredOrder={{ only: true, change: vi.fn(), commit: vi.fn() }} />);
   expect(screen.getAllByTestId('planning-gantt-bar-item-0000').length).toBeGreaterThan(1);
-  expect(screen.getAllByRole('button', { name: '完了にする' })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: '完了にする' })).not.toBeInTheDocument();
 });
 
 it('keeps every Gantt scroll pane opaque so Chromium can scroll it on the compositor', () => {
@@ -180,20 +272,53 @@ it('opens the upper machine value sheet at the bottom of the shared Gantt contai
   expect(onBreaks).toHaveBeenCalledWith(['021', '022'], true, 8);
   fireEvent.click(screen.getByRole('button', { name: /独自の値/ }));
   expect(onSource.mock.calls).toEqual([[[{ resourceCd: '021', source: 'own' }, { resourceCd: '022', source: 'own' }]]]);
-  fireEvent.click(screen.getByRole('button', { name: /品番の値/ }));
+  const shelf = screen.getByTestId('planning-seiban-shelf');
+  const shelfSheet = within(shelf).getByRole('button', { name: '品番の値 0 ▲' });
+  const headSheet = within(screen.getByTestId('planning-single-resource-head')).getByRole('button', { name: '品番の値 0 ▲' });
+  fireEvent.click(shelfSheet);
   const sheet = screen.getByRole('region', { name: '品番の値' });
   expect(sheet.parentElement!.parentElement).toBe(screen.getByTestId('planning-two-machine'));
-  const shelf = screen.getByTestId('planning-seiban-shelf');
-  expect(sheet.parentElement).not.toContainElement(shelf);
-  expect(screen.getByTestId('planning-two-machine').lastElementChild).toBe(shelf);
+  expect(sheet.parentElement).toContainElement(shelf);
+  expect(sheet.parentElement!.previousElementSibling).toContainElement(headSheet);
   expect(sheet.parentElement).toHaveClass('flex-1', 'min-h-0', 'flex-col');
   expect(sheet.parentElement).toHaveClass('relative');
-  expect(sheet).toHaveClass('absolute', 'inset-x-0', 'bottom-0');
-  expect(sheet).toHaveStyle({ height: 'min(80%, 760px)' });
+  expect(sheet).toHaveClass('absolute', 'inset-0');
+  for (const button of [headSheet, shelfSheet]) {
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(button).toHaveTextContent('品番の値 0 ▼');
+  }
   expect(within(screen.getByRole('region', { name: '021' })).queryByRole('region', { name: '品番の値' })).toBeNull();
   expect(within(within(sheet).getByText('021').parentElement!.parentElement!).getByText(values.layout.groups[0]!.rows[0]!.bars[0]!.item.fhincd)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /品番の値/ }));
+  fireEvent.click(within(sheet).getByRole('button', { name: '閉じる' }));
   expect(screen.queryByRole('region', { name: '品番の値' })).not.toBeInTheDocument();
+  expect(headSheet).toHaveAttribute('aria-expanded', 'false');
+  expect(shelfSheet).toHaveAttribute('aria-expanded', 'false');
+});
+
+it.each(['021', '021+022'])('opens the registration drawer from the shelf in %s and disables it during order preview', singleResourceCd => {
+  const onOpenDrawer = vi.fn();
+  const seibanDrawer = { onOpenDrawer, registeredCount: 12, disabled: false };
+  const values = { ...props('forward'), singleResourceCd, colorBySeiban: true };
+  const view = render(<PlanningBoardSeibanDrawerContext.Provider value={seibanDrawer}><PlanningBoardGanttDisplay {...values} /></PlanningBoardSeibanDrawerContext.Provider>);
+  const drawer = within(screen.getByTestId('planning-seiban-shelf')).getByRole('button', { name: '製番登録ペインを開く' });
+  expect(drawer).toHaveTextContent('製番 12');
+  fireEvent.click(drawer);
+  expect(onOpenDrawer).toHaveBeenCalledTimes(1);
+  view.rerender(<PlanningBoardSeibanDrawerContext.Provider value={{ ...seibanDrawer, disabled: true }}><PlanningBoardGanttDisplay {...values} /></PlanningBoardSeibanDrawerContext.Provider>);
+  expect(drawer).toBeDisabled();
+  fireEvent.click(drawer);
+  expect(onOpenDrawer).toHaveBeenCalledTimes(1);
+});
+
+it('shows only the registration button on the shelf without a resource head', () => {
+  render(<PlanningBoardSeibanDrawerContext.Provider value={{ onOpenDrawer: vi.fn(), registeredCount: 12, disabled: false }}>
+    <PlanningBoardGanttView {...props('forward')} singleResourceCd={null} category="grinding" colorBySeiban onTestBarAdd={vi.fn()} />
+  </PlanningBoardSeibanDrawerContext.Provider>);
+  expect(screen.queryByTestId('planning-single-resource-head')).not.toBeInTheDocument();
+  const shelf = within(screen.getByTestId('planning-seiban-shelf'));
+  expect(shelf.getByRole('button', { name: '製番登録ペインを開く' })).toBeInTheDocument();
+  expect(shelf.queryByRole('button', { name: /品番の値/ })).not.toBeInTheDocument();
+  expect(shelf.queryByRole('button', { name: '棒を差し込む' })).not.toBeInTheDocument();
 });
 
 it.each([['021', '022'], ['022', '021']])('keeps only the latest pane chain open: %s then %s', (first, second) => {
@@ -216,6 +341,7 @@ it.each([['021', '022'], ['022', '021']])('keeps only the latest pane chain open
   fireEvent.click(screen.getByRole('button', { name: /品番の値/ }));
   expect(screen.getAllByRole('region', { name: '工程のつながり' })).toHaveLength(1);
   expect(strip.parentElement!.parentElement).toBe(screen.getByTestId('planning-two-machine'));
+  fireEvent.click(within(screen.getByRole('region', { name: '品番の値' })).getByRole('button', { name: '閉じる' }));
   fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }));
   expect(screen.queryByRole('region', { name: '工程のつながり' })).toBeNull();
   openChain(first);
@@ -247,11 +373,12 @@ it.each(['021', '022'])('reserves only overlapping chain space in each pane (own
   expect(lower.style.scrollPaddingBottom).toBe(owner === '021' ? '0px' : '60px');
   expect(lower.firstElementChild).toHaveStyle({ paddingBottom: owner === '021' ? '0px' : '60px' });
   view.rerender(<PlanningBoardGanttDisplay {...values} valueSheetResource="021" />);
-  expect(parseFloat(screen.getByRole('region', { name: '工程のつながり' }).style.bottom)).toBeCloseTo(480);
-  expect(parseFloat(upper.style.scrollPaddingBottom)).toBeCloseTo(240);
+  expect(parseFloat(screen.getByRole('region', { name: '工程のつながり' }).style.bottom)).toBeCloseTo(owner === '021' ? 300 : 0);
+  expect(parseFloat(upper.style.scrollPaddingBottom)).toBeCloseTo(260);
   expect(parseFloat(lower.style.scrollPaddingBottom)).toBeCloseTo(300);
-  fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }));
-  expect(parseFloat(upper.style.scrollPaddingBottom)).toBeCloseTo(180);
+  view.rerender(<PlanningBoardGanttDisplay {...values} />);
+  expect(upper.style.scrollPaddingBottom).toBe(owner === '021' ? '60px' : '0px');
+  expect(lower.style.scrollPaddingBottom).toBe(owner === '021' ? '0px' : '60px');
 });
 
 it.each(['scrollToNextOverlap', 'scrollToNextLate'] as const)('moves one pane per %s and restarts on layout change', method => {
@@ -899,18 +1026,33 @@ it.each([[[]], [['021']], [['022']], [['021', '022']]])('reflects both machines 
   expect(onSource.mock.calls).toEqual(originalChanges.length ? [[originalChanges]] : []);
 });
 
+it('closes the two-machine value sheet from its corner button', () => {
+  const values = props('forward');
+  function Board() {
+    const [resource, setResource] = useState<string | null>('021');
+    return <PlanningBoardGanttDisplay {...values} valueSheetResource={resource}
+      onToggleValueSheet={(next) => setResource(current => current === next ? null : next ?? null)} />;
+  }
+  render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
+  fireEvent.click(within(screen.getByRole('region', { name: '品番の値' })).getByRole('button', { name: '閉じる' }));
+  expect(screen.queryByRole('region', { name: '品番の値' })).toBeNull();
+});
+
 it('totals both machines and groups their parts in pane order, excluding other resources', () => {
+  localStorage.removeItem(SEIBAN_SHELF_STORAGE_KEY);
   const values = props('forward');
   const base = values.layout.groups[0]!.rows[0]!.bars[0]!.item;
   const items = ['022', '021', '023'].map((resourceCd, index) => ({ ...base, itemId: `minutes-${resourceCd}`, fhincd: `PART-${resourceCd}`,
     originalResourceCd: resourceCd, effectiveResourceCd: resourceCd, originalRequiredMinutes: (index + 1) * 60, ownRequiredMinutes: (index + 1) * 120 }));
   const minutes = { ownSourceResourceCds: [], values: items.map(item => ({ resourceCd: item.originalResourceCd, fhincd: item.fhincd, perUnitMinutes: 5, setupMinutes: 0 })) };
   const missing = { ...items[0]!, itemId: 'missing', fhincd: 'MISSING-PART', standardHoursMissing: true, plannedQuantity: 999, requiredMinutes: null, requiredMinutesKnown: false, originalRequiredMinutes: null, ownRequiredMinutes: null };
-  render(<QueryClientProvider client={new QueryClient()}><PlanningBoardGanttDisplay {...values} minutes={{ resourceMinutesItems: [...items, items[0]!, missing], resourceMinutes: minutes }}
+  render(<QueryClientProvider client={new QueryClient()}><PlanningBoardGanttDisplay {...values} colorBySeiban minutes={{ resourceMinutesItems: [...items, items[0]!, missing], resourceMinutes: minutes }}
     resourceNameMap={{ '021': ['上段機'], '022': ['下段機'] }} valueSheetResource="021" /></QueryClientProvider>);
   expect(screen.getByRole('button', { name: /元の値/ })).toHaveTextContent('3.0h');
   expect(screen.getByRole('button', { name: /独自の値/ })).toHaveTextContent('6.0h');
-  expect(screen.getByRole('button', { name: /品番の値/ })).toHaveTextContent('品番の値 2');
+  for (const id of ['planning-single-resource-head', 'planning-seiban-shelf']) {
+    expect(within(screen.getByTestId(id)).getByRole('button', { name: '品番の値 2 ▼' })).toBeInTheDocument();
+  }
   const sheet = within(screen.getByRole('region', { name: '品番の値' }));
   const upper = sheet.getByText('021 上段機');
   const lower = sheet.getByText('022 下段機');
@@ -922,14 +1064,27 @@ it('totals both machines and groups their parts in pane order, excluding other r
 });
 
 it('keeps minutes controls and the ungrouped sheet scoped to one machine', () => {
+  localStorage.removeItem(SEIBAN_SHELF_STORAGE_KEY);
   const values = props('forward');
   const onSource = vi.fn();
-  render(<QueryClientProvider client={new QueryClient()}><PlanningBoardGanttDisplay {...values} singleResourceCd="021" valueSheetOpen
-    minutes={{ resourceMinutes: { ownSourceResourceCds: ['022'], values: [] }, onMinutesSourceChange: onSource }} /></QueryClientProvider>);
+  const onToggleValueSheet = vi.fn();
+  function Board() {
+    const [open, setOpen] = useState(false);
+    return <PlanningBoardGanttDisplay {...values} singleResourceCd="021" valueSheetOpen={open} colorBySeiban
+      onToggleValueSheet={(resource) => { onToggleValueSheet(resource); setOpen(!open); }}
+      minutes={{ resourceMinutes: { ownSourceResourceCds: ['022'], values: [] }, onMinutesSourceChange: onSource }} />;
+  }
+  render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
   expect(screen.getByRole('button', { name: /元の値/ })).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(screen.getByRole('button', { name: /独自の値/ }));
   expect(onSource.mock.calls).toEqual([[[{ resourceCd: '021', source: 'own' }]]]);
+  const shelf = screen.getByTestId('planning-seiban-shelf');
+  fireEvent.click(within(shelf).getByRole('button', { name: /品番の値/ }));
+  expect(onToggleValueSheet).toHaveBeenCalledExactlyOnceWith('021');
   const sheet = screen.getByRole('region', { name: '品番の値' });
+  expect(sheet).toHaveClass('absolute', 'inset-0');
+  expect(sheet.parentElement).toContainElement(shelf);
+  expect(sheet.parentElement!.previousElementSibling).toContainElement(screen.getByTestId('planning-single-resource-head'));
   expect(within(sheet).getAllByRole('table')).toHaveLength(1);
   expect(within(sheet).getByText('021').parentElement).toContainElement(within(sheet).getByRole('combobox', { name: '機械を足す' }));
 });
@@ -1026,7 +1181,7 @@ describe('two-machine chain links', () => {
 
   const controls = (): NonNullable<PlanningBoardGanttProps['testBarControls']> => ({
     bars: [], nextSequence: 1, selectedId: null, selectedBar: null, disabled: false,
-    select: vi.fn(), create: vi.fn(async () => true), remove: vi.fn(), complete: vi.fn(), accept: vi.fn(), undo: vi.fn()
+    select: vi.fn(), create: vi.fn(async () => true), remove: vi.fn(), complete: vi.fn(), rename: vi.fn(), accept: vi.fn(), undo: vi.fn()
   });
   const expectCleared = () => {
     expect(screen.queryByRole('region', { name: '工程のつながり' })).toBeNull();
@@ -1074,9 +1229,9 @@ describe('two-machine chain links', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it.each([0, 1])('keeps the insertion anchor when transferring the same part (owner %s)', async owner => {
+  it.each([0, 1])('keeps the all-category insertion anchor when transferring the same part (owner %s)', async owner => {
     const testControls = controls();
-    render(<PlanningBoardGanttDisplay {...pieces()} testBarCreationEnabled testBarControls={testControls} />);
+    render(<PlanningBoardGanttDisplay {...pieces()} category="all" testBarCreationEnabled testBarControls={testControls} />);
     fireEvent.click(bar(owner));
     fireEvent.click(bar(1 - owner));
     expect(screen.getByRole('region', { name: '工程のつながり' })).toBeInTheDocument();
@@ -1550,4 +1705,86 @@ it.each([undefined, '021'])('hides the top on the grinding board but not on the 
   fireEvent.click(screen.getByRole('button', { name: '上の段を隠す' }));
   expect(screen.getByRole('main')).not.toHaveAttribute('data-top-hidden');
   localStorage.clear();
+});
+
+it('hides the day goal by default and follows the device setting without remounting Gantt', () => {
+  localStorage.removeItem(DAY_GOAL_STORAGE_KEY);
+  function Toggle() {
+    const [visible, changeVisible] = usePersistedPlanningBoardDayGoal();
+    return <button type="button" onClick={() => changeVisible(!visible)}>切替</button>;
+  }
+  try {
+    render(<><Toggle /><PlanningBoardGanttDisplay {...props('forward', true)} category="grinding" /></>);
+    const mark = () => screen.queryByRole('button', { name: '今日の分の終わり' });
+    expect(mark()).toBeNull();
+    expect(screen.queryByText('17:00ここまで')).toBeNull();
+    fireEvent.click(screen.getByText('切替'));
+    expect(mark()).toBeInTheDocument();
+    expect(screen.getByText('17:00ここまで')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('切替'));
+    expect(mark()).toBeNull();
+    expect(screen.queryByText('17:00ここまで')).toBeNull();
+  } finally {
+    localStorage.removeItem(DAY_GOAL_STORAGE_KEY);
+    localStorage.removeItem('kiosk.planning-board.day-goal:grinding');
+  }
+});
+
+it('holds one day goal for 500ms, moves it to the other machine and saves on release', () => {
+  class Pointer extends MouseEvent { readonly pointerId = 1; }
+  const grindingKey = 'kiosk.planning-board.day-goal:grinding';
+  const cuttingKey = 'kiosk.planning-board.day-goal:cutting';
+  vi.stubGlobal('PointerEvent', Pointer);
+  vi.useFakeTimers();
+  const hitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
+  localStorage.setItem(grindingKey, 'invalid');
+  localStorage.removeItem(cuttingKey);
+  localStorage.setItem(DAY_GOAL_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, enabled: true }));
+  try {
+    const values = props('forward', true);
+    const { layout } = values;
+    layout.now = layout.today + 8 / 24;
+    const { rerender } = render(<PlanningBoardGanttDisplay {...values} category="grinding" />);
+    const upper = within(screen.getByRole('region', { name: '021' }));
+    const lower = within(screen.getByRole('region', { name: '022' }));
+    const mark = upper.getByRole('button', { name: '今日の分の終わり' });
+    expect(within(mark).getByText('17:00ここまで')).toHaveClass('animate-day-goal-beacon');
+    expect(lower.queryByRole('button', { name: '今日の分の終わり' })).toBeNull();
+    expect(JSON.parse(localStorage.getItem(grindingKey)!)).toEqual({
+      schemaVersion: 1, rowKey: '021', anchor: { itemId: 'item-0000', offsetMinutes: 540 }, time: layout.today + 17 / 24
+    });
+
+    const target = lower.getByTestId('planning-forward-lane-022:single:0');
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 1120, 100));
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] });
+    fireEvent.pointerDown(mark, { button: 0, clientX: 30, clientY: 30 });
+    act(() => vi.advanceTimersByTime(499));
+    expect(screen.queryByText('9時間0分')).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByText('9時間0分')).toBeInTheDocument();
+    expect(screen.queryByText('17:00ここまで')).toBeNull();
+    fireEvent.pointerMove(window, { clientX: 20, clientY: 140 });
+    expect(lower.getByText('6時間0分')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '今日の分の終わり' })).toHaveLength(1);
+    fireEvent.pointerUp(window);
+    expect(lower.queryByText('6時間0分')).toBeNull();
+    expect(lower.getByText('17:00ここまで')).toBeInTheDocument();
+    const saved = { schemaVersion: 1, rowKey: '022', anchor: null, time: layout.today + 14 / 24 };
+    expect(JSON.parse(localStorage.getItem(grindingKey)!)).toEqual(saved);
+    expect(values.onToggleItem).not.toHaveBeenCalled();
+
+    rerender(<PlanningBoardGanttDisplay {...values} category="cutting" />);
+    expect(JSON.parse(localStorage.getItem(cuttingKey)!)).toMatchObject({ rowKey: '021', time: layout.today + 17 / 24 });
+    rerender(<PlanningBoardGanttDisplay {...values} layout={{ ...layout, today: layout.today + 1 }} category="grinding" />);
+    expect(JSON.parse(localStorage.getItem(grindingKey)!)).toEqual(saved);
+    expect(within(screen.getByRole('region', { name: '022' })).getByRole('button', { name: '今日の分の終わり' })).toBeInTheDocument();
+  } finally {
+    if (hitTest) Object.defineProperty(document, 'elementsFromPoint', hitTest);
+    else Reflect.deleteProperty(document, 'elementsFromPoint');
+    localStorage.removeItem(grindingKey);
+    localStorage.removeItem(cuttingKey);
+    localStorage.removeItem(DAY_GOAL_STORAGE_KEY);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
 });

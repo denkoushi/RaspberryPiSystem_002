@@ -5,7 +5,6 @@ import { KioskResourceProcessChips } from '../../../../components/kiosk/resource
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { pageZoom } from '../pageZoom';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
-import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 import { PlanningBoardPiecePopover } from '../PlanningBoardPiecePopover';
 import { usePlanningBoardProcessChips } from '../planningBoardProcessChips';
 
@@ -13,13 +12,16 @@ import { ganttBarGeometry, unknownPlanningBarWidth } from './planningBoardGanttG
 import { isNormalGanttBar , dateToDay, dayLabel, shiftedDueDate } from './planningBoardGanttLayout';
 import { PlanningBoardGanttSendOutStars } from './PlanningBoardGanttSendOutStars';
 import { PlanningBoardLateStar, usePlanningBoardLateStars } from './planningBoardLateStars';
+import { PlanningBoardMountMark } from './PlanningBoardMountMark';
 import { PlanningBoardNonconformityMark } from './PlanningBoardNonconformityMark';
+import { planningBoardNonconformityMarkKey, PlanningBoardNonconformityMarksContext } from './planningBoardNonconformityMarks';
 import { PIECE_NOTCH_MIN_WIDTH, pieceNotchClipPath } from './planningBoardPieceNotch';
 import { operationSplitColor } from './planningBoardSeibanColor';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
 
 import type { NormalGanttBar as GanttBar, GanttRow } from './planningBoardGanttLayout';
 import type { GanttWindow } from './usePlanningBoardGanttWindow';
+import type { PlanningBoardBarTap } from './usePlanningBoardMountDoubleTap';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { PointerEvent } from 'react';
 
@@ -38,6 +40,7 @@ type InteractionProps = {
   completionTargetId?: string | null;
   onCompletionTarget?: (itemId: string) => void;
   onToggleItem: (item: GrindingPlanningBoardItem, selected: boolean) => void;
+  onBarTap?: (tap: PlanningBoardBarTap) => void;
   onDueDrop: (item: GrindingPlanningBoardItem, date: string) => void;
   disabled: boolean;
   dragDisabled: boolean;
@@ -58,7 +61,7 @@ type BarProps = InteractionProps & {
 type Drag = { pointerId: number; x: number; y: number; moved: boolean; delta: number; frame: number | null; element: HTMLButtonElement };
 
 const PlanningBoardGanttBar = memo(function PlanningBoardGanttBar({
-  bar, onHeldItem, sendOutFocused, start, dayWidth, today, selected, sibling, dimmed, disabled, pieceDisabled, showPieceQuantity, dragDisabled, onToggleItem, onDueDrop, onCompleteToggle, completionPendingItemIds, completionTargetId, onCompletionTarget, seibanColors, focusedSeiban = null
+  bar, onHeldItem, sendOutFocused, start, dayWidth, today, selected, sibling, dimmed, disabled, pieceDisabled, showPieceQuantity, dragDisabled, onToggleItem, onBarTap, onDueDrop, onCompleteToggle, completionPendingItemIds, completionTargetId, onCompletionTarget, seibanColors, focusedSeiban = null
 }: BarProps) {
   const { gate, frozen } = usePlanningBoardOffline();
   const pending = useRef<Drag | null>(null);
@@ -110,6 +113,7 @@ const PlanningBoardGanttBar = memo(function PlanningBoardGanttBar({
     <button
       type="button"
       data-testid={`planning-gantt-bar-${bar.item.itemId}`}
+      data-gantt-bar-item={bar.item.itemId}
       data-drag-disabled={dragDisabled || disabled || bar.item.isCompleted || bar.item.standardHoursMissing}
       aria-label={`${bar.item.fhinmei || bar.item.fhincd} 工順${bar.item.processOrder} ${bar.resource} 納期${bar.due}`}
       aria-pressed={selected}
@@ -137,11 +141,14 @@ const PlanningBoardGanttBar = memo(function PlanningBoardGanttBar({
       }}
       onPointerCancel={() => { suppressClick.current = true; clear(); }}
       onLostPointerCapture={() => { if (pending.current) { suppressClick.current = true; clear(); } }}
-      onClick={() => {
+      onClick={(event) => {
         if (suppressClick.current) { suppressClick.current = false; return; }
         if (bar.item.standardHoursMissing) return;
+        const toggles = !bar.item.isCompleted;
         onCompletionTarget?.(bar.item.itemId);
-        if (!bar.item.isCompleted) onToggleItem(bar.item, !selected);
+        if (toggles) onToggleItem(bar.item, !selected);
+        if (onBarTap && event.detail > 0) onBarTap({ bar, x: event.clientX, y: event.clientY, time: event.timeStamp,
+          undo: () => { onCompletionTarget?.(bar.item.itemId); if (toggles) onToggleItem(bar.item, selected); } });
       }}
     >
       <span className={clsx('absolute right-0 top-3 h-6 overflow-hidden whitespace-nowrap rounded px-1 text-left font-mono text-[10px] font-bold leading-6',
@@ -194,7 +201,7 @@ export const PlanningBoardGanttRow = memo(function PlanningBoardGanttRow({
   });
   const visibleIds = new Set(visibleBars.map((bar) => bar.item.itemId));
   const chipsByPart = usePlanningBoardProcessChips();
-  const nonconformities = useContext(PlanningBoardNonconformitiesContext);
+  const nonconformityMarks = useContext(PlanningBoardNonconformityMarksContext);
   const lateStars = usePlanningBoardLateStars(row.bars, dateToDay(today));
   // One chip strip per part, under that part's last bar on this row.
   const lastBarByPart = new Map<string, GanttBar>();
@@ -204,7 +211,7 @@ export const PlanningBoardGanttRow = memo(function PlanningBoardGanttRow({
     if (!last || bar.end > last.end!) lastBarByPart.set(bar.partKey, bar);
   }
   return (
-    <div ref={rowRef} data-gantt-flagged={row.flagged || undefined} className="flex border-b border-slate-800/70"
+    <div ref={rowRef} data-planning-day-goal-row={row.key} data-gantt-flagged={row.flagged || undefined} className="relative flex border-b border-slate-800/70"
       style={{ minHeight: GANTT_ROW_HEIGHT, contain: 'layout style', contentVisibility: 'auto', containIntrinsicSize: `auto ${GANTT_ROW_HEIGHT}px` }}>
       <div className={clsx('sticky left-0 z-20 flex shrink-0 items-center gap-1 border-r border-slate-700 bg-slate-900 px-2 text-xs', row.flagged && 'border-l-2 border-l-rose-400')}
         style={{ width: GANTT_LABEL_WIDTH }}>
@@ -223,11 +230,12 @@ export const PlanningBoardGanttRow = memo(function PlanningBoardGanttRow({
             dimmed={resourceView && selectedParts.size > 0 && !selectedParts.has(bar.partKey)} {...interaction} />
         ))}
         {visibleBars.map((bar) => {
-          if (planningBoardNonconformities(nonconformities, bar.item.fhincd, bar.resource).length === 0) return null;
+          if (!nonconformityMarks.has(planningBoardNonconformityMarkKey(row.key, bar.item.itemId))) return null;
           const rect = ganttBarGeometry(bar, start, dayWidth, false)!;
           return <PlanningBoardNonconformityMark key={`nc:${bar.item.itemId}`} itemId={bar.item.itemId} partNumber={bar.item.fhincd} resourceCd={bar.resource} dimmed={interaction.focusedSeiban != null && interaction.focusedSeiban !== bar.item.fseiban}
             style={{ top: 1, left: rect.left + rect.width - (bar.unknown ? unknownPlanningBarWidth(bar.item) : Math.max(5, (bar.end! - bar.start!) * dayWidth)) }} />;
         })}
+        {visibleBars.map((bar) => <PlanningBoardMountMark key={bar.item.itemId} bar={bar} start={start} dayWidth={dayWidth} />)}
         {visibleBars.filter((bar) => lateStars.has(bar.item.itemId)).map((bar) => (
           <PlanningBoardLateStar key={`late:${bar.item.itemId}`} left={(bar.end! - start) * dayWidth - (bar.unknown ? unknownPlanningBarWidth(bar.item) : Math.max(5, (bar.end! - bar.start!) * dayWidth))} top={26} />
         ))}

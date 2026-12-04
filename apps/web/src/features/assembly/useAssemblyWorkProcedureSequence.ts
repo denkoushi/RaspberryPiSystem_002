@@ -6,6 +6,8 @@ import { readAssemblyApiErrorMessage } from './assemblyUiHelpers';
 
 import type { AssemblyProcedureSequenceDto } from './types';
 
+export const ASSEMBLY_PROCEDURE_SEQUENCE_LOAD_ERROR = '要領書の取得に失敗しました。';
+
 export type AssemblyWorkProcedureSequenceState =
   | { status: 'idle'; sequence: null; error: null }
   | { status: 'loading'; sequence: null; error: null }
@@ -71,7 +73,7 @@ export function useAssemblyWorkProcedureSequence({ sessionId, enabled }: Options
         setStoredState({
           status: 'error',
           sequence: null,
-          error: readAssemblyApiErrorMessage(error, '要領書の取得に失敗しました。'),
+          error: readAssemblyApiErrorMessage(error, ASSEMBLY_PROCEDURE_SEQUENCE_LOAD_ERROR),
           sessionId,
           revision
         });

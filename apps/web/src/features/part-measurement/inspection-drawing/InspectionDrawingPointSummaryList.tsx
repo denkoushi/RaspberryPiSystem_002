@@ -31,6 +31,8 @@ type Props = {
   onSelectPointerDownCapture?: () => void;
   /** 入力値と OK/NG 等の状態を表示（自主検査セッション向け・opt-in） */
   showMeasurementStatus?: boolean;
+  /** 検査員画面向け: 点ID → 作業者の測定値（PASS/FAIL は OK/NG 表示）。指定時のみ3行目に表示 */
+  operatorValues?: Record<string, string>;
   measurementStatusOverrides?: Record<
     string,
     { label: string; tone: 'danger' | 'warning' }
@@ -73,6 +75,7 @@ export function InspectionDrawingPointSummaryList({
   onSelectPoint,
   onSelectPointerDownCapture,
   showMeasurementStatus = false,
+  operatorValues,
   measurementStatusOverrides = {},
   variant,
   layout = 'oneColumn',
@@ -139,24 +142,37 @@ export function InspectionDrawingPointSummaryList({
                     ) : null}
                   </span>
                   {showMeasurementStatus ? (
-                    <span className="flex min-w-0 items-center justify-between gap-2 text-white/75">
-                      <span className="min-w-0 flex-1 break-all [overflow-wrap:anywhere]">
-                        <span className="text-white/50">測定値</span> {testValueDisplay}
+                    <>
+                      <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 text-white/75">
+                        <span className="min-w-0 whitespace-nowrap">
+                          <span className="text-white/50">測定値</span> {testValueDisplay}
+                        </span>
+                        {inputStatus ? (
+                          <span
+                            className={clsx(
+                              'shrink-0 text-xs font-bold',
+                              statusOverride
+                                ? OVERRIDE_STATUS_CLASS[statusOverride.tone]
+                                : STATUS_CLASS[inputStatus] ?? 'text-white/60'
+                            )}
+                            data-testid="measurement-point-summary-status"
+                          >
+                            {statusOverride?.label ?? MEASUREMENT_POINT_INPUT_STATUS_LABEL[inputStatus]}
+                          </span>
+                        ) : null}
                       </span>
-                      {inputStatus ? (
+                      {operatorValues ? (
                         <span
-                          className={clsx(
-                            'shrink-0 text-xs font-bold',
-                            statusOverride
-                              ? OVERRIDE_STATUS_CLASS[statusOverride.tone]
-                              : STATUS_CLASS[inputStatus] ?? 'text-white/60'
-                          )}
-                          data-testid="measurement-point-summary-status"
+                          className="min-w-0 whitespace-nowrap text-white/75"
+                          data-testid="measurement-point-summary-operator-value"
                         >
-                          {statusOverride?.label ?? MEASUREMENT_POINT_INPUT_STATUS_LABEL[inputStatus]}
+                          <span className="text-white/50">作業者</span>{' '}
+                          <span className="font-semibold text-sky-300 tabular-nums">
+                            {displayRaw(operatorValues[pt.id] ?? '')}
+                          </span>
                         </span>
                       ) : null}
-                    </span>
+                    </>
                   ) : pt.valueKind === 'judgement' ? (
                     <span className="break-all [overflow-wrap:anywhere] font-semibold text-cyan-100">OK/NG判定</span>
                   ) : isInspectionDrawingThroughDepthMode(pt.depthMode) ? (

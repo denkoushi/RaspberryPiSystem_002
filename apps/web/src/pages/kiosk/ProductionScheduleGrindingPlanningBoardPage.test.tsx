@@ -487,7 +487,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       const row = screen.getByTestId('planning-board-item-a');
       expect(row).toHaveClass('ring-white');
       if (mode === 'editor') fireEvent.click(within(row).getByRole('button', { name: '部品aの個別指定' }));
-      else fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+      else fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
       expect(screen.getByRole('dialog')).toBeInTheDocument();
       fireEvent.keyDown(document, { key: 'Escape' });
       if (mode === 'editor') expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -1034,7 +1034,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       await waitFor(() => expect(screen.queryByRole('dialog', { name: '数量' })).not.toBeInTheDocument());
       expect(screen.queryByText('保存できませんでした。時間をおいて再試行してください。')).not.toBeInTheDocument();
       expect(mocks.pieceSplit).toHaveBeenCalledTimes(1);
-      expect(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: /の数量/ })).toBeEnabled();
+      await waitFor(() => expect(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: /の数量/ })).toBeEnabled());
       const other = screen.getByRole('button', { name: '資源CD', exact: true }); other.focus();
       data = { ...data, snapshotId: 'recovered-after-failure', items: splitBoard().items };
       page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
@@ -1402,7 +1402,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     renderSeibanBoard();
     expect(screen.getByTestId('planning-board-seiban-26-1041')).toBeInTheDocument();
     expect(screen.queryByTestId('planning-board-seiban-26-1042')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     expect(within(drawer).getByRole('button', { name: /^26-1041 / })).toBeInTheDocument();
     fireEvent.click(within(drawer).getByRole('button', { name: /^26-1042 / }));
@@ -1413,7 +1413,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     let current = { ...fixture(), uncheckedFseibans: [] as string[] };
     mocks.snapshot.mockImplementation(() => ({ data: current, isLoading: false, isError: false, refetch: mocks.refetch }));
     const view = renderSeibanBoard();
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     current = {
       ...current,
       registeredFseibans: [...current.registeredFseibans, '26-1043', '26-1044'],
@@ -1434,7 +1434,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     let finish!: (result: { sourceRevision: string; uncheckedFseibans: string[] }) => void;
     mocks.checks.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     renderSeibanBoard();
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     expect(within(drawer).queryByRole('button', { name: /登録を解除/ })).not.toBeInTheDocument();
     fireEvent.click(within(drawer).getByRole('button', { name: /^26-1042 / }));
@@ -1451,12 +1451,61 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const error = { isAxiosError: true, response: { status: 409 } };
     mocks.checks.mockRejectedValueOnce(error);
     renderSeibanBoard();
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(drawer).getByRole('button', { name: /^26-1042 / }));
     await waitFor(() => expect(mocks.refetch).toHaveBeenCalled());
     expect(screen.getByTestId('planning-board-seiban-26-1042')).toBeInTheDocument();
     expect(mocks.checks).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['register', 'success', 1],
+    ['register', 'failure', 0],
+    ['check', 'success', 1],
+    ['check', 'failure', 0],
+    ['uncheck', 'success', 0],
+    ['check', 'unmount', 0],
+    ['check', 'scope change', 0],
+    ['register', 'editor open', 0]
+  ] as const)('refreshes after %s and %s only when the saved split is relevant', async (action, outcome, expected) => {
+    vi.useFakeTimers();
+    const data = { ...fixture(), uncheckedFseibans: action === 'check' ? ['26-1042'] : [] };
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    const save = action === 'register' ? mocks.order : mocks.checks;
+    if (outcome === 'failure') save.mockRejectedValueOnce(new Error('save failed'));
+
+    const page = renderSeibanBoard();
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = screen.getByRole('dialog', { name: '製番登録' });
+    await act(async () => {
+      if (action === 'register') {
+        const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
+        fireEvent.change(input, { target: { value: '26-1043' } });
+        fireEvent.click(within(drawer).getByRole('button', { name: '登録' }));
+      } else {
+        fireEvent.click(within(drawer).getByRole('button', { name: /^26-1042 / }));
+      }
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    if (action !== 'register') {
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ uncheckedFseibans: action === 'check' ? [] : ['26-1042'] }));
+    }
+    if (outcome === 'unmount') page.unmount();
+    if (outcome === 'scope change') fireEvent.click(screen.getByRole('button', { name: 'SCAW' }));
+    if (outcome === 'editor open') {
+      fireEvent.click(within(drawer).getByRole('button', { name: '製番登録ペインを閉じる' }));
+      fireEvent.click(screen.getAllByRole('button', { name: '資源CD 305を変更' })[0]);
+      expect(screen.getByRole('dialog', { name: '一括変更' })).toBeInTheDocument();
+    }
+
+    const refreshes = () => mocks.refetch.mock.calls.filter(([options]) => options?.cancelRefetch === false).length;
+    await act(() => vi.advanceTimersByTimeAsync(14_999));
+    expect(refreshes()).toBe(0);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(refreshes()).toBe(expected);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(refreshes()).toBe(expected);
   });
 
   it('reads Excel by default and switches the board query to SCAW and back', () => {
@@ -1539,8 +1588,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   });
 
   it.each([{ mode: 'forward', pair: false }, { mode: 'forward', pair: true }, { mode: 'backward', pair: false }] as const)(
-    'fixes page drawer state render counts with the Gantt mounted (mode=$mode, pair=$pair)', async ({ mode, pair }) => {
-      vi.useFakeTimers({ toFake: ['Date'] });
+    'keeps the page and Gantt from re-rendering when the drawer opens or closes (mode=$mode, pair=$pair)', async ({ mode, pair }) => {
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
       vi.setSystemTime(new Date('2026-11-05T08:00:00+09:00'));
       vi.spyOn(machineSignalApi, 'getMachineSignalResourceUptime').mockResolvedValue({ endDate: null, days: 30, resources: [] });
       const data = fixture();
@@ -1554,30 +1603,30 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       ganttRowRenders.forward.length = 0;
       ganttRowRenders.backward.length = 0;
       render(<ProductionScheduleGrindingPlanningBoardPage />);
-      await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+      // Flush startup query notifications and layout before taking the render baseline.
+      await act(() => vi.advanceTimersByTimeAsync(32));
       const boards = screen.getAllByTestId('planning-board-gantt');
       expect(boards).toHaveLength(pair ? 2 : 1);
       expect(ganttRowRenders[mode].length).toBeGreaterThan(0);
       ganttRowRenders.forward.length = 0;
       ganttRowRenders.backward.length = 0;
       const sortedRenders = () => ({ forward: [...ganttRowRenders.forward].sort(), backward: [...ganttRowRenders.backward].sort() });
-      const expectedRenders = { forward: [], backward: mode === 'backward' ? ['a', 'b', 'c', 'd'] : [] };
+      const expectedRenders = { forward: [], backward: [] };
       mocks.snapshot.mockClear();
-      fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+      fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
       expect(screen.getByRole('button', { name: '製番登録ペインを閉じる' })).toBeInTheDocument();
-      expect(mocks.snapshot).toHaveBeenCalled(); // ページ自身のstateが変わったことも確認する。
+      expect(mocks.snapshot).not.toHaveBeenCalled();
       expect(sortedRenders()).toEqual(expectedRenders);
       ganttRowRenders.forward.length = 0;
       ganttRowRenders.backward.length = 0;
       mocks.snapshot.mockClear();
       fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを閉じる' }));
-      await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+      await act(() => vi.advanceTimersByTimeAsync(32));
       expect(screen.queryByRole('button', { name: '製番登録ペインを閉じる' })).not.toBeInTheDocument();
-      expect(mocks.snapshot).toHaveBeenCalled();
+      expect(mocks.snapshot).not.toHaveBeenCalled();
       const currentBoards = screen.getAllByTestId('planning-board-gantt');
       expect(currentBoards).toHaveLength(boards.length);
       boards.forEach((board, index) => expect(currentBoards[index]).toBe(board));
-      // 今の回数を固定：開く/閉じるそれぞれで前向き0回、後ろ向きは4行各1回。
       expect(sortedRenders()).toEqual(expectedRenders);
     }
   );
@@ -1720,9 +1769,10 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   });
 
   it('skips layout and chip calculations for snapshot-only board/chips/minutes refetches and updates changed payloads', () => {
+    localStorage.setItem('kiosk-planning-board-resource-chips', JSON.stringify({ schemaVersion: 1, enabled: true }));
     const gantt = vi.spyOn(pageGanttHook, 'usePlanningBoardPageGantt');
     const queue = vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue');
-    const strips = vi.spyOn(chipStrips, 'layoutChipStrips');
+    const strips = vi.spyOn(chipStrips, 'layoutForwardRowChips');
     const layouts = vi.spyOn(ganttLayout, 'buildPlanningBoardGanttLayout');
     const chips = vi.spyOn(chipData, 'buildPlanningBoardProcessChipsByPart');
     let board = fixture();
@@ -2128,7 +2178,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(mocks.load).toHaveBeenLastCalledWith('grinding', scheduleSource);
       expect(mocks.processChips).toHaveBeenLastCalledWith(expect.any(Array), scheduleSource);
       expect(screen.getByRole('button', { name: '区分' })).toHaveTextContent(closed);
-      expect(screen.getByRole('button', { name: '製番登録ペインを開く' })).toHaveTextContent('2');
+      expect(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]).toHaveTextContent('2');
     }
     selectToolbarOption('区分', 'D社');
     page.unmount();
@@ -2549,7 +2599,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     render(<ProductionScheduleGrindingPlanningBoardPage />);
     fireEvent.click(screen.getByRole('button', { name: '並べ替え' }));
     expect(screen.getByRole('button', { name: '適用', exact: true })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /品番の値/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /品番の値/ })[0]);
     expect(screen.getByRole('region', { name: '品番の値' })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('region', { name: '品番の値' })).toBeNull();
@@ -2604,7 +2654,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(jumpBottom).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '遅れ 2', exact: true }));
     expect(jumpBottom).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: /品番の値/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /品番の値/ })[0]);
     const sheet = screen.getByRole('region', { name: '品番の値' });
     expect(sheet.parentElement!.parentElement).toBe(screen.getByTestId('planning-two-machine'));
     expect(within(sheet).getByText('PART-0')).toBeInTheDocument();
@@ -2636,7 +2686,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     localStorage.setItem('kiosk.planning-board.single-resource:site-1:grinding', JSON.stringify({ schemaVersion: 1, resourceCd: '021+022' }));
     mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
     render(<ProductionScheduleGrindingPlanningBoardPage />);
-    fireEvent.click(screen.getByRole('button', { name: /品番の値/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /品番の値/ })[0]);
     expect(screen.getByRole('region', { name: '品番の値' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '021の機械を選ぶ' }));
     fireEvent.click(within(screen.getByRole('group', { name: '1台の資源CD' })).getByRole('button', { name: '022', exact: true }));
@@ -2658,7 +2708,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.getByRole('button', { name: '一括変更' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: '一括変更' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /品番の値/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /品番の値/ })[0]);
     expect(screen.getByRole('region', { name: '品番の値' })).toBeInTheDocument();
     // Open the picker behind the existing dialog to exercise the priority, too.
     fireEvent.click(screen.getByRole('button', { name: '1台の資源CDを選ぶ' }));
@@ -2848,7 +2898,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const view = renderSeibanBoard();
 
     fireEvent.click(screen.getByRole('button', { name: '製番26-1041の明細を閉じる' }));
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(drawer).getByRole('button', { name: /^26-1042 / }));
 
@@ -2878,7 +2928,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.queryByTestId('planning-board-seiban-26-1042')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '製番26-1043の明細を閉じる' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const reopenedDrawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(reopenedDrawer).getByRole('button', { name: /^26-1043 / }));
     await waitFor(() => expect(screen.getByRole('button', { name: '工程', exact: true })).toBeEnabled());
@@ -3023,7 +3073,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     expect(within(drawer).getByRole('button', { name: /^26-1050 / })).toHaveTextContent('DAD3351XYZ-3724343');
     expect(within(drawer).queryByText('機種名未登録')).not.toBeInTheDocument();
@@ -3062,7 +3112,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     });
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const machineNameSearch = within(drawer).getByTestId('planning-board-machine-name-search');
     expect(within(drawer).queryByRole('button', { name: '機種名で検索' })).not.toBeInTheDocument();
@@ -3123,7 +3173,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }));
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.change(within(drawer).getByRole('searchbox'), { target: { value: '末尾検索対象Ａ' } });
     expect(screen.getByRole('button', { name: /末尾検索対象Aの候補を閉じる/ })).toBeInTheDocument();
@@ -3173,7 +3223,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     mocks.order.mockRejectedValueOnce(new Error('save failed'));
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     fireEvent.change(screen.getByRole('searchbox', { name: '製番を検索' }), { target: { value: 'CAND' } });
     const candidateCheckbox = screen.getByLabelText('CAND-FAILを登録候補に選択');
     fireEvent.click(candidateCheckbox);
@@ -3211,7 +3261,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     });
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     fireEvent.change(screen.getByRole('searchbox', { name: '製番を検索' }), { target: { value: 'CAND' } });
     fireEvent.click(screen.getByLabelText('CAND-LIMIT-1を登録候補に選択'));
     fireEvent.click(screen.getByLabelText('CAND-LIMIT-2を登録候補に選択'));
@@ -3485,7 +3535,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     let resolve!: (value: unknown) => void;
     mocks.order.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
     renderSeibanBoard();
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
     fireEvent.change(input, { target: { value: '26-1043' } });
@@ -3837,7 +3887,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   it('左ペインの製番解除後も工程切替時の選択状態を保つ', async () => {
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(drawer).getAllByRole('button', { name: /^26-1041/ })[0]!);
     expect(screen.queryByTestId('planning-board-seiban-26-1041')).not.toBeInTheDocument();
@@ -3870,7 +3920,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     });
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(drawer).getAllByRole('button', { name: /^26-1041/ })[0]!);
     fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1041の納期詳細を開く' }));
@@ -3920,7 +3970,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       }));
       renderSeibanBoard();
 
-      fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+      fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
       const drawer = screen.getByRole('dialog', { name: '製番登録' });
       fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1041の納期詳細を開く' }));
       const dueButton = screen.getByRole('button', { name: /納期日:/ });
@@ -3951,7 +4001,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const originalQueue = writeQueueHook.usePlanningBoardWriteQueue;
     vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue').mockImplementation((options) => { queue = originalQueue(options); return queue; });
     renderSeibanBoard();
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1041の納期詳細を開く' }));
     fireEvent.click(screen.getByRole('button', { name: /納期日:/ }));
@@ -3998,7 +4048,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     });
     renderSeibanBoard();
     fireEvent.click(screen.getByRole('button', { name: '元割当' }));
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(drawer).getAllByRole('button', { name: /^26-1041/ })[0]!);
     fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1041の納期詳細を開く' }));
@@ -4031,7 +4081,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }));
 
     renderSeibanBoard();
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1041の納期詳細を開く' }));
     fireEvent.click(screen.getByRole('button', { name: /納期日:/ }));
@@ -4071,7 +4121,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     });
     mocks.dueScope.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } });
     renderSeibanBoard();
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(drawer).getAllByRole('button', { name: /^26-1041/ })[0]!);
     fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1041の納期詳細を開く' }));
@@ -4089,7 +4139,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     renderSeibanBoard();
 
     fireEvent.click(screen.getByRole('button', { name: '元割当' }));
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     expect(within(drawer).getByRole('button', { name: '製番26-1041を上へ' })).toBeDisabled();
     expect(within(drawer).queryByRole('button', { name: /登録を解除/ })).not.toBeInTheDocument();
@@ -4099,7 +4149,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   it('登録製番を順位つきのリストで出し、端の行では動かせない向きを無効にする', () => {
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const rows = within(within(drawer).getByRole('list', { name: '登録製番' })).getAllByRole('listitem');
     expect(rows.map((row) => row.textContent?.slice(0, 9))).toEqual(['1✓26-1041', '2✓26-1042']);
@@ -4114,7 +4164,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     mocks.order.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } });
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1042を上へ' }));
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('表示中のデータが更新されています'));
@@ -4131,7 +4181,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }));
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const moveUp = within(drawer).getByRole('button', { name: '製番26-1042を上へ' });
     fireEvent.click(moveUp);
@@ -4158,7 +4208,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     });
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
     fireEvent.change(input, { target: { value: '26-1043' } });
@@ -4191,7 +4241,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       });
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
     fireEvent.change(input, { target: { value: '26-1043' } });
@@ -4217,7 +4267,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       .mockResolvedValueOnce({ sourceRevision: 'board-3', seibanOrder: ['26-1044', '26-1043', '26-1041', '26-1042'] });
     const view = renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
     fireEvent.change(input, { target: { value: '26-1043' } });
@@ -4245,7 +4295,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }));
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
     fireEvent.change(input, { target: { value: '26-1043' } });
@@ -4269,7 +4319,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     });
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
     fireEvent.change(input, { target: { value: '26-1043' } });
@@ -4302,7 +4352,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     });
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
     fireEvent.change(input, { target: { value: '26-1043' } });
@@ -4320,7 +4370,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   it('共通数字キーは選択欄へ入力し、常設英字とハイフンは製番へ入力する', () => {
     renderSeibanBoard();
     expect(mocks.candidates.mock.calls.at(-1)?.[1]).toEqual({ enabled: false });
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     expect(mocks.candidates.mock.calls.at(-1)?.[1]).toEqual({ enabled: true });
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
@@ -4347,7 +4397,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
 
   it('検索に一致しなくても登録製番は全件表示し、選択状態と並び順を保持する', () => {
     renderSeibanBoard();
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
     const registeredCards = () => within(drawer).getAllByRole('button', { name: /^26-104[12] / });
@@ -4373,7 +4423,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     mocks.order.mockRejectedValueOnce(new Error('registration failed'));
     renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番登録ペインを開く' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
     fireEvent.change(input, { target: { value: '26-1043' } });

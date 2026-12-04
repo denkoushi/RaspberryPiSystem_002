@@ -1,5 +1,5 @@
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
-import { createRef } from 'react';
+import { Profiler, createRef, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
@@ -114,6 +114,45 @@ it('filters by a substring of the seiban and retains a hidden selection', () => 
   expect(screen.getByText('1件')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '↺' }));
   expect(screen.getByTestId('planning-shelf-tile-e')).toHaveAttribute('aria-pressed', 'true');
+});
+
+it.each([[false, 0], [true, 1]])('redraws the board only when the entered-only shelf starts searching (entered only: %s)', (only, boardRenders) => {
+  let renders = 0;
+  let shelfCommitsBeforeBoard = 0;
+  function Board() {
+    const [searching, setSearching] = useState(false);
+    renders += 1;
+    return <><span data-testid="board-searching">{String(searching)}</span>
+      <Profiler id="shelf" onRender={() => { if (renders === 1) shelfCommitsBeforeBoard += 1; }}>
+        <PlanningBoardSeibanShelf {...searchProps} onSearchingChange={setSearching}
+          entered={only ? { only: true, place: vi.fn(), selectedBars: new Set(), clearBars: vi.fn(), again: vi.fn() } : undefined} />
+      </Profiler></>;
+  }
+  render(<Board />);
+  shelfCommitsBeforeBoard = 0;
+  pressShelfDigits('1');
+  expect(renders - 1).toBe(boardRenders);
+  expect(screen.getByTestId('board-searching')).toHaveTextContent(String(only));
+  // The board is told from the key press, so the shelf is never drawn with the search before the board knows of it.
+  if (only) expect(shelfCommitsBeforeBoard).toBe(0);
+});
+
+it('tells the board when the entered-only view turns on or off during a search, and on unmount', () => {
+  const told: boolean[] = [];
+  const onSearchingChange = (value: boolean) => { told.push(value); };
+  const entered = (only: boolean) => ({ only, place: vi.fn(), selectedBars: new Set<string>(), clearBars: vi.fn(), again: vi.fn() });
+  const view = render(<PlanningBoardSeibanShelf {...searchProps} onSearchingChange={onSearchingChange} entered={entered(false)} />);
+  pressShelfDigits('1', '2');
+  expect(told).toEqual([]);
+  view.rerender(<PlanningBoardSeibanShelf {...searchProps} onSearchingChange={onSearchingChange} entered={entered(true)} />);
+  expect(told).toEqual([true]);
+  pressShelfDigits('3');
+  expect(told).toEqual([true]);
+  view.rerender(<PlanningBoardSeibanShelf {...searchProps} onSearchingChange={onSearchingChange} entered={entered(false)} />);
+  expect(told).toEqual([true, false]);
+  view.rerender(<PlanningBoardSeibanShelf {...searchProps} onSearchingChange={onSearchingChange} entered={entered(true)} />);
+  view.unmount();
+  expect(told).toEqual([true, false, true, false]);
 });
 
 it('matches only the digits from the normalized model name', () => {
@@ -294,7 +333,7 @@ const measureShelf = () => vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get')
 
 it('scrolls by a page, updates the virtual window, and disables arrows at the edges', async () => {
   const width = measureShelf();
-  const contentWidth = manyColumns.length * SHELF_COLUMN_STRIDE + 8;
+  const contentWidth = manyColumns.length * SHELF_COLUMN_STRIDE + 4;
   const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(contentWidth);
   render(<PlanningBoardSeibanShelf {...manyProps} />);
   const strip = screen.getByRole('group', { name: '製番の棚' });
@@ -333,9 +372,9 @@ it('scrolls by a page, updates the virtual window, and disables arrows at the ed
   fireEvent(window, new Event('resize'));
   await nextFrame();
   expect(right).toBeEnabled();
-  scrollWidth.mockReturnValue(3 * SHELF_COLUMN_STRIDE + 8);
+  scrollWidth.mockReturnValue(3 * SHELF_COLUMN_STRIDE + 4);
   pressShelfDigits('1');
-  scrollWidth.mockReturnValue(SHELF_COLUMN_STRIDE + 8);
+  scrollWidth.mockReturnValue(SHELF_COLUMN_STRIDE + 4);
   pressShelfDigits('1');
   expect(screen.getByRole('button', { name: 'S11', exact: true })).toBeVisible();
   expect(left).toBeDisabled();
@@ -362,8 +401,8 @@ it('mounts only visible columns plus two on each side and batches passive scroll
   expect(screen.getByTestId('planning-shelf-tile-item-3')).toBeInTheDocument();
   expect(screen.getByTestId('planning-shelf-tile-item-8')).toBeInTheDocument();
   expect(screen.queryByTestId('planning-shelf-tile-item-9')).not.toBeInTheDocument();
-  expect(strip.firstElementChild).toHaveStyle({ width: `${3 * 232 - 8}px` });
-  expect(strip.lastElementChild).toHaveStyle({ width: `${3 * 232 - 8}px` });
+  expect(strip.firstElementChild).toHaveStyle({ width: `${3 * 232 - 4}px` });
+  expect(strip.lastElementChild).toHaveStyle({ width: `${3 * 232 - 4}px` });
 });
 
 it('reveals an offscreen focused seiban or highlighted bar, and leaves manual scrolling alone', async () => {
@@ -452,21 +491,21 @@ it('reveals a pressed overscan header and adjusts the window on resize and filte
   fireEvent.click(screen.getByRole('button', { name: 'S3', exact: true }));
   expect(props.onFocusSeiban).toHaveBeenCalledWith('S3');
   expect(strip.scrollLeft).toBeGreaterThan(0);
-  strip.scrollLeft = 8 + 10 * 232;
+  strip.scrollLeft = 4 + 10 * 232;
   fireEvent.scroll(strip);
   await nextFrame();
   expect(screen.queryByTestId('planning-shelf-tile-item-0')).not.toBeInTheDocument();
-  width.mockImplementation(function (this: HTMLElement) { return this === strip ? 12 * 232 + 8 : 0; });
+  width.mockImplementation(function (this: HTMLElement) { return this === strip ? 12 * 232 + 4 : 0; });
   fireEvent(window, new Event('resize'));
   await nextFrame();
   expect(strip.scrollLeft).toBe(0);
   expect(screen.getByTestId('planning-shelf-tile-item-0')).toBeInTheDocument();
   width.mockImplementation(function (this: HTMLElement) { return this === strip ? 464 : 0; });
-  strip.scrollLeft = 8 + 10 * 232;
+  strip.scrollLeft = 4 + 10 * 232;
   fireEvent.scroll(strip);
   await nextFrame();
   fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
-  expect(strip.scrollLeft).toBe(8);
+  expect(strip.scrollLeft).toBe(4);
   expect(screen.getByTestId('planning-shelf-tile-item-10')).toBeInTheDocument();
   expect(screen.getByTestId('planning-shelf-tile-item-11')).toBeInTheDocument();
   expect(screen.queryByTestId('planning-shelf-tile-item-0')).not.toBeInTheDocument();
@@ -525,6 +564,100 @@ it('keeps the column after the last bar on the shown machine is completed by han
   expect(columnsFor(onMachine('manual'), '588')).toEqual([]);
 });
 
+it('moves blinking columns and parts forward in order and keeps them there after dismissal', () => {
+  const members = [
+    { ...items[0]!, fseiban: 'S1' },
+    { ...items[1]!, fseiban: 'S2' },
+    { ...items[2]!, fseiban: 'S3' }
+  ];
+  const finished = [
+    { ...members[1]!, itemId: 'done2', fhincd: 'P2', fhinmei: '部品2', isCompleted: true },
+    { ...members[2]!, itemId: 'done3', fhincd: 'P3', fhinmei: '部品3', isCompleted: true }
+  ];
+  const colors = new Map(members.map(item => [item.fseiban, 'bg-sky-400']));
+  const project = (ids: string[], promoted: string[] = []) => buildPlanningBoardSeibanShelf(members, [], ['021'], colors, 'cutting', false, finished, new Set(ids), promoted);
+  const sorted = project(['done3', 'done2']);
+  expect(sorted.map(column => column.seiban)).toEqual(['S2', 'S3', 'S1']);
+  expect(sorted[0]?.parts.map(part => part.code)).toEqual(['P2', 'P1']);
+  expect(sorted[1]?.parts.map(part => part.code)).toEqual(['P3', 'P1']);
+  const kept = project([], ['done3', 'done2']);
+  expect(kept.map(column => column.seiban)).toEqual(['S3', 'S2', 'S1']);
+  expect(kept[0]?.parts.map(part => part.code)).toEqual(['P3', 'P1']);
+  expect(kept.every(column => !column.blinking)).toBe(true);
+  expect(project(['done2'], ['done3']).map(column => column.seiban)).toEqual(['S2', 'S3', 'S1']);
+  expect(project([]).map(column => column.seiban)).toEqual(['S1', 'S2', 'S3']);
+  const undone = buildPlanningBoardSeibanShelf([...members, { ...finished[1]!, isCompleted: false }], [], ['021'], colors, 'cutting', false, [finished[0]!], new Set(), ['done3', 'done2']);
+  expect(undone.map(column => column.seiban)).toEqual(['S2', 'S1', 'S3']);
+});
+
+it('keeps an imported completion-only column in remaining view while it blinks', () => {
+  const done = { ...items[0]!, isCompleted: true, completionSource: 'import' } as const;
+  const layout = { groups: [], forwardQueue: [] } as unknown as GanttLayout;
+  function Shelf() {
+    const columns = usePlanningBoardSeibanShelf(layout, [], ['021'], [], new Set(), true);
+    return <PlanningBoardSeibanShelf {...props} columns={columns} />;
+  }
+  const value = { items: [done], onToggle: vi.fn(), pendingIds: new Set<string>(), disabled: false, refresh: vi.fn(),
+    beacons: { ids: new Set([done.itemId]), dismiss: vi.fn(), dismissAll: vi.fn() } };
+  render(<PlanningBoardShelfCompletionContext.Provider value={value}><Shelf /></PlanningBoardShelfCompletionContext.Provider>);
+  fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
+  expect(screen.getByRole('button', { name: 'S1' })).toBeVisible();
+  expect(screen.getByTestId('planning-shelf-tile-a')).toHaveClass('motion-safe:before:animate-day-goal-beacon');
+});
+
+it('dismisses the frame on the first click and selects the completion on the second click', () => {
+  const done = { ...items[0]!, isCompleted: true, completionSource: 'manual' } as const;
+  const refresh = vi.fn();
+  function Shelf() {
+    const [ids, setIds] = useState(new Set([done.itemId]));
+    const value = { items: [done], onToggle: vi.fn(), pendingIds: new Set<string>(), disabled: false, refresh,
+      beacons: { ids, dismiss: () => setIds(new Set()), dismissAll: vi.fn() } };
+    const columns = buildPlanningBoardSeibanShelf([done], [], ['021'], colors, 'cutting', false, [], ids);
+    return <PlanningBoardShelfCompletionContext.Provider value={value}><PlanningBoardSeibanShelf {...props} columns={columns} /></PlanningBoardShelfCompletionContext.Provider>;
+  }
+  render(<Shelf />);
+  const tile = screen.getByTestId('planning-shelf-tile-a');
+  expect(tile).toHaveClass('before:border-[#22c55e]');
+  fireEvent.click(tile);
+  expect(tile).not.toHaveClass('before:border-[#22c55e]');
+  expect(tile).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByRole('button', { name: '未完了に戻す' })).toBeNull();
+  expect(refresh).not.toHaveBeenCalled();
+  fireEvent.click(tile);
+  expect(tile).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: '未完了に戻す' })).toBeVisible();
+});
+
+it('stops every blink from the shelf head and dims the button when none are left', () => {
+  const done = [{ ...items[0]!, isCompleted: true, completionSource: 'manual' }, { ...items[1]!, isCompleted: true, completionSource: 'manual' }] as const;
+  function Shelf() {
+    const [ids, setIds] = useState(new Set(done.map(item => item.itemId)));
+    const value = { items: [...done], onToggle: vi.fn(), pendingIds: new Set<string>(), disabled: false, refresh: vi.fn(),
+      beacons: { ids, dismiss: vi.fn(), dismissAll: () => setIds(new Set()) } };
+    const columns = buildPlanningBoardSeibanShelf([...done], [], ['021'], colors, 'cutting', false, [], ids);
+    return <PlanningBoardShelfCompletionContext.Provider value={value}><PlanningBoardSeibanShelf {...props} columns={columns} /></PlanningBoardShelfCompletionContext.Provider>;
+  }
+  render(<Shelf />);
+  const stop = screen.getByRole('button', { name: '点滅 2 ✕' });
+  expect(stop).toBeEnabled();
+  fireEvent.click(stop);
+  expect(screen.getByRole('button', { name: '点滅 0 ✕' })).toBeDisabled();
+  expect(screen.getByTestId('planning-shelf-tile-a')).not.toHaveClass('before:border-[#22c55e]');
+});
+
+it('shows only the JST completion time on hover when there is a timestamp', () => {
+  const done = { ...items[0]!, isCompleted: true, completedAt: '2026-12-02T15:05:00Z' };
+  const undated = { ...items[1]!, isCompleted: true, completedAt: null };
+  render(<PlanningBoardSeibanShelf {...props} columns={buildPlanningBoardSeibanShelf([done, undated], [], ['021'], colors)} />);
+  const tile = screen.getByTestId('planning-shelf-tile-a');
+  expect(tile).not.toHaveAttribute('title');
+  fireEvent.pointerOver(tile);
+  expect(screen.getByRole('tooltip').textContent).toBe('2026/12/03 00:05');
+  fireEvent.pointerOut(tile);
+  fireEvent.pointerOver(screen.getByTestId('planning-shelf-tile-b'));
+  expect(screen.queryByRole('tooltip')).toBeNull();
+});
+
 it('underlines the seiban in the title only while one of its shown tiles has the white frame', () => {
   const title = (seiban: string) => within(screen.getByRole('button', { name: seiban })).getByText(seiban);
   const { rerender } = render(<PlanningBoardSeibanShelf {...searchProps} />);
@@ -572,4 +705,16 @@ it('underlines the seiban of a tile pressed in the pane or selected as an entere
   expect(title()).toHaveClass('underline');
   fireEvent.click(screen.getByTestId('planning-shelf-tile-b'));
   expect(title()).not.toHaveClass('underline');
+});
+
+it('steps the Gantt text size from 11 and keeps it per terminal', () => {
+  render(<PlanningBoardSeibanShelf {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'ガントの文字を大きく' }));
+  expect(JSON.parse(localStorage.getItem('kiosk-planning-board-gantt-font')!)).toEqual({ schemaVersion: 1, step: 12 });
+  localStorage.setItem('kiosk-planning-board-gantt-font', JSON.stringify({ schemaVersion: 1, step: 10 }));
+  fireEvent(window, new StorageEvent('storage', { key: 'kiosk-planning-board-gantt-font' }));
+  expect(screen.getByRole('button', { name: 'ガントの文字を小さく' })).toBeDisabled();
+  localStorage.setItem('kiosk-planning-board-gantt-font', JSON.stringify({ schemaVersion: 1, step: 22 }));
+  fireEvent(window, new StorageEvent('storage', { key: 'kiosk-planning-board-gantt-font' }));
+  expect(screen.getByRole('button', { name: 'ガントの文字を大きく' })).toBeDisabled();
 });

@@ -19,6 +19,7 @@ import {
   requiresFreshAssemblyWrenchConfirmation,
   useTorqueRecordLiveRefresh
 } from '../../features/assembly';
+import { KIOSK_ASSEMBLY_ARRIVAL_PATH } from '../../features/assembly/assemblyRoutes';
 import { TorqueTrainingAdminDialog } from '../../features/assembly/torque-training/TorqueTrainingAdminDialog';
 import { TorqueTrainingAttemptSlots, type TorqueTrainingSlotItem } from '../../features/assembly/torque-training/TorqueTrainingAttemptSlots';
 import { TorqueTrainingEyeOffIcon, TorqueTrainingNfcIcon, TorqueTrainingWrenchIcon } from '../../features/assembly/torque-training/TorqueTrainingIcons';
@@ -500,6 +501,7 @@ export function KioskAssemblyTrainingPage() {
         <h1 className="text-2xl font-bold">締付トルク訓練</h1>
         <TorqueTrainingStepper current={currentStep} />
         <div className="flex gap-2">
+          <Button variant="ghostOnDark" className="h-11" onClick={() => navigate(KIOSK_ASSEMBLY_ARRIVAL_PATH)}>入荷状況</Button>
           <Button variant="ghostOnDark" className="h-11" onClick={openSettings}>設定</Button>
           <Button variant="ghostOnDark" className="h-11" onClick={() => navigate('/kiosk/assembly')}>組立へ戻る</Button>
         </div>

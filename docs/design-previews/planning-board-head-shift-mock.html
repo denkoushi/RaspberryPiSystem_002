@@ -1,0 +1,73 @@
+<title>先頭の棒のずらし</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* 切削の製番ボード(先送り表示)の一部を写したモック。暗い一色の画面。 */
+:root{--bg:#0f172a;--panel:#020617;--line:#334155;--fg:#f8fafc;--sub:#94a3b8;--bar:#2563eb;--bar2:#0d9488;--done:#64748b;--now:#f43f5e;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:"Noto Sans JP",system-ui,sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px}
+p{margin:0 0 12px;color:var(--sub);font-size:14px;max-width:65ch}
+.wrap{overflow-x:auto;border:1px solid var(--line);background:var(--panel)}
+.board{position:relative;width:1120px;user-select:none}
+.axis{display:flex;height:28px;margin-left:120px;border-bottom:1px solid var(--line)}
+.axis div{width:120px;flex:none;border-left:1px solid var(--line);font-size:12px;color:var(--sub);padding:6px 4px;font-variant-numeric:tabular-nums}
+.lane{position:relative;height:64px;border-bottom:1px solid var(--line)}
+.lane .name{position:absolute;left:0;top:0;width:112px;height:100%;display:flex;align-items:center;padding-left:8px;font-weight:700;border-right:1px solid var(--line)}
+.bar{position:absolute;top:12px;height:40px;border-radius:3px;background:var(--bar);display:flex;align-items:center;gap:6px;padding:0 6px;font-size:13px;white-space:nowrap;overflow:hidden;cursor:default}
+.bar.b2{background:var(--bar2)}
+.bar.head{cursor:ew-resize}
+.bar.dragging{outline:2px solid var(--fg)}
+.mark{display:grid;place-items:center;min-width:22px;height:22px;border:2px solid var(--fg);border-radius:2px;background:var(--fg);color:var(--panel);font-weight:700;font-size:12px}
+.now{position:absolute;top:28px;bottom:0;width:2px;background:var(--now);pointer-events:none}
+.row{display:flex;gap:12px;align-items:center;margin-top:12px;font-size:14px;color:var(--sub);flex-wrap:wrap}
+button{min-height:44px;padding:0 16px;border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:4px;font:inherit}
+button:focus-visible{outline:2px solid var(--fg)}
+</style>
+<p>モックです。段の付いた先頭の棒を右クリックしたまま横へ動かすと、その機械の後ろの棒だけがいっしょに動きます。021 と 022 は別々に動かせます。右へ動かすと自動完了が遅れ、左へ動かすと早まります。5分きざみです。左クリックの動き(並べ替え)は今のままで、このモックでは何もしません。</p>
+<div class="wrap"><div class="board" id="board"></div></div>
+<div class="row"><span id="info"></span><button type="button" id="reset">最初に戻す</button></div>
+<script>
+const PX=2; // 1分=2px
+const START=8*60; // 横軸の左端 8:00
+const NOW=9*60+30; // 今 9:30
+const fmt=m=>`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
+const initial=()=>({count:{'021':9*60+10,'022':9*60},lanes:{'021':[{id:'a',name:'A123 工順10',min:60,head:true},{id:'b',name:'B456 工順20',min:90},{id:'c',name:'C789 工順10',min:70}],'022':[{id:'d',name:'D111 工順30',min:50,head:true},{id:'e',name:'E222 工順20',min:80},{id:'f',name:'F333 工順10',min:60}]}});
+let st=initial();
+const board=document.getElementById('board');
+function layout(){
+  const out={};
+  for(const [r,bars] of Object.entries(st.lanes)){let cur=NOW;out[r]=bars.map(b=>{const s=b.head?st.count[r]:Math.max(cur,NOW);cur=s+b.min;return {...b,s,e:s+b.min};});}
+  return out;
+}
+function render(){
+  const L=layout();
+  let h='<div class="axis">'+Array.from({length:8},(_,i)=>`<div>${fmt(START+i*60)}</div>`).join('')+'</div>';
+  for(const [r,bars] of Object.entries(L)){
+    h+=`<div class="lane"><div class="name">${r}</div>`;
+    for(const b of bars){const left=120+(b.s-START)*PX,w=b.min*PX-2;
+      h+=`<div class="bar ${r==='022'?'b2':''} ${b.head?'head':''}" data-head="${b.head?r:''}" style="left:${left}px;width:${w}px">${b.head?'<span class="mark">段</span>':''}${b.name}</div>`;}
+    h+='</div>';
+  }
+  h+=`<div class="now" style="left:${120+(NOW-START)*PX}px"></div>`;
+  board.innerHTML=h;
+  document.getElementById('info').textContent=Object.entries(L).map(([r,b])=>`${r} 自動完了 ${fmt(b[0].e)}`).join(' ・ ')+`(今 ${fmt(NOW)})`;
+}
+let drag=null;
+board.addEventListener('contextmenu',e=>e.preventDefault());
+board.addEventListener('pointerdown',e=>{
+  const bar=e.target.closest('.bar');
+  if(e.button!==2||!bar||!bar.dataset.head)return;
+  drag={x:e.clientX,lane:bar.dataset.head,count:st.count[bar.dataset.head]};bar.classList.add('dragging');board.setPointerCapture(e.pointerId);
+});
+board.addEventListener('pointermove',e=>{
+  if(!drag)return;
+  const d=Math.round((e.clientX-drag.x)/PX/5)*5;
+  const next=drag.count+d;
+  // 完了の時刻が今より前にならないようにする(過ぎた分はその場で完了扱いになるため)
+  const min=NOW-st.lanes[drag.lane][0].min+5;
+  st.count[drag.lane]=Math.max(min,next);render();
+  board.querySelector(`.bar[data-head="${drag.lane}"]`)?.classList.add('dragging');
+});
+const end=()=>{if(!drag)return;drag=null;render();};
+board.addEventListener('pointerup',end);board.addEventListener('pointercancel',end);
+document.getElementById('reset').addEventListener('click',()=>{st=initial();render();});
+render();
+</script>

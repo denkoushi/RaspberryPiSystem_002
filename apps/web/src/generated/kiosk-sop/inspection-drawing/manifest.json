@@ -1,23 +1,23 @@
 {
   "artifacts": {
-    "manual.html": "8f11664aa425e7506e0e20e8fce6d195b30cbb7b5e8adbeab579b824dc8e0f10",
-    "screens/edit-advanced-point.png": "69d86f808bfe0f8f8f39d009b86a57a849e29d52f32c65380004828ed21ace65",
-    "screens/edit-basics.png": "1995585161910dcd68901153ae6f93eadd38406c9a4db277fead72921871a2c5",
-    "screens/edit-group-history.png": "0f6ce0a3716113d9da95f1c3231a3667e9d171a187e8a93288110a12df02f0de",
-    "screens/edit-point-management.png": "1995585161910dcd68901153ae6f93eadd38406c9a4db277fead72921871a2c5",
-    "screens/edit-required-point.png": "1995585161910dcd68901153ae6f93eadd38406c9a4db277fead72921871a2c5",
-    "screens/edit-trial-report.png": "1995585161910dcd68901153ae6f93eadd38406c9a4db277fead72921871a2c5",
-    "screens/edit-visual-source.png": "508f8ebaa5eda7bf185096ac8094668ca49a9c8459d9a64c2845ddc67d465314",
+    "manual.html": "f054fc03fc8b9ab76e1f7f57c7edd5e5b898e179d62711ad8b780d669e7c42ef",
+    "screens/edit-advanced-point.png": "f1f3f7a96551c3ea4b378f29227064c43d0c569ea4e1b34d1a9f08b0721ba5c9",
+    "screens/edit-basics.png": "2e00992335af4f0d495fa3469af047f43267be3b7d30ace17074d29340aef487",
+    "screens/edit-group-history.png": "b27244f811497a688094069149baf7afa610e28791f69eb6418c55ae7960302b",
+    "screens/edit-point-management.png": "2e00992335af4f0d495fa3469af047f43267be3b7d30ace17074d29340aef487",
+    "screens/edit-required-point.png": "2e00992335af4f0d495fa3469af047f43267be3b7d30ace17074d29340aef487",
+    "screens/edit-trial-report.png": "2e00992335af4f0d495fa3469af047f43267be3b7d30ace17074d29340aef487",
+    "screens/edit-visual-source.png": "425186c5e21ca5b5ea6670d1009d1a5893a97b71261dad03980a1ab1e1608af6",
     "screens/library-entry-search.png": "f776092a40f17ac26acd651dc671d942cdc5c5926b8bde868578177b787f8379",
     "screens/library-template-management.png": "f776092a40f17ac26acd651dc671d942cdc5c5926b8bde868578177b787f8379",
     "screens/library-visual-management.png": "b3b890f605ac86dac4efeebef2a916f316ac3752f751a4bca168f46902a11115",
-    "sheets/edit-advanced-point.png": "cb50603c3fbd7a7a3edd429a5cc6da68edc0a0aa7daa2285a62e1487f35cee85",
-    "sheets/edit-basics.png": "bf8d682e268266a437e0d372d529e1bcf499f3627411734ef26ba7e045d342f8",
-    "sheets/edit-group-history.png": "c9fa9c6235fe498f60a39898dc54c9908273089309251587826bdb78c6213962",
-    "sheets/edit-point-management.png": "932aeca35745fa96c9d7d7c5c5709d8e9e332d460e7439e1469817dd9ebe8577",
-    "sheets/edit-required-point.png": "00991b2f4b03a9dede50940297afb863ab68a25504d853f8144855e493329a29",
-    "sheets/edit-trial-report.png": "12b2edac72925df20acf1afa3a758fab368aefb0d71673860e5c51d00cf1d944",
-    "sheets/edit-visual-source.png": "6ae0a43542c0e0498de7fa633ae8152ba4e86fb29bcea95cd59866d069f51ee7",
+    "sheets/edit-advanced-point.png": "985f6bd39523afd5546be6d14e6233590ddd8548d10f09d7edc22fa9bd2f9db8",
+    "sheets/edit-basics.png": "328f934de7d83952e7d1c757a4cc5ef5f8916ea9e2ab76841831af246e99516e",
+    "sheets/edit-group-history.png": "0826e374e756c407623e926c90138276323501e31ce09973de0a3dfe1b7c1974",
+    "sheets/edit-point-management.png": "5cba8f5a73ce5f3d2a0cdbd638ef6ad46bdb5a42928f5e4096b30e8a9479c7b0",
+    "sheets/edit-required-point.png": "6c87980da3a22511271d60498af01f24373ed40e20c558760876b3214a60b495",
+    "sheets/edit-trial-report.png": "c0110ab899b9e3d1a7a9e51b37612b9b9dbb5ebf04c7f580a8954a1e426d9faa",
+    "sheets/edit-visual-source.png": "d2262a33458f6139f9bc7b3e37635fdc01fdc22dd3ce7d9b104d82fd2a9cec5b",
     "sheets/library-entry-search.png": "1c214e92b63095aea639ea90efdf4395b6f73fbbfc0952347c9ae21c246288e3",
     "sheets/library-template-management.png": "11e67576abfbad477c1eb50632a55959a5e2f8a18f8d639b9c52a077ec7f4006",
     "sheets/library-visual-management.png": "52b0906e31e6a8618eee54d63553f9b20f61241506d7491b09816531201579d9"
@@ -296,8 +296,8 @@
           "text": "No.1外径 基準 20·上限 0.02·下限 -0.02"
         },
         "target": {
-          "x": 0.97265625,
-          "y": 0.8039460358796297
+          "x": 0.9713541666666666,
+          "y": 0.8062608506944444
         },
         "targetId": "select-point"
       },
@@ -663,7 +663,7 @@
       }
     ]
   },
-  "htmlSha256": "8f11664aa425e7506e0e20e8fce6d195b30cbb7b5e8adbeab579b824dc8e0f10",
+  "htmlSha256": "f054fc03fc8b9ab76e1f7f57c7edd5e5b898e179d62711ad8b780d669e7c42ef",
   "schemaVersion": 1,
-  "sourceSha256": "5ed70d429466172cc7e280f84b71c3fe515c55dbd6024c67e466783a954f74c2"
+  "sourceSha256": "8fa7ab03b2382a551cb431f8a34b03cd22e07482207fc2afec995fe9e77d4c92"
 }

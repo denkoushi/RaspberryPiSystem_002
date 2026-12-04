@@ -1,9 +1,11 @@
-import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, ganttRequiredMinutes, isUnitPiece, planningBoardMountMinutes, planningBoardUnitSetupMinutes, requiredMinutesUnknown, unitSetupMinutesByResource } from '@raspi-system/shared-types';
 
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import {
   sortMixedPlanningBoardLane,
+  comparePlanningBoardItemPosition,
+  comparePlanningBoardPieceSlot,
   compareProcessOrder,
   sortPlanningBoardResources,
   resolveGrindingPlanningBoardDueDate,
@@ -11,13 +13,14 @@ import {
   sortGrindingPlanningBoardItems
 } from '../sortGrindingPlanningBoardItems';
 
-import { buildUnitSegments, ganttRequiredMinutes, isUnitPiece, planningBoardUnitSetupMinutes, unitSetupMinutesByResource } from './planningBoardUnitSegments';
+import { buildUnitSegments } from './planningBoardUnitSegments';
 
 import type { OpSegment } from './planningBoardUnitSegments';
 import type { PlanningBoardAllocation } from '../types';
 import type { GrindingPlanningBoardCategory, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
+const JST_OFFSET_MS = 9 * 3_600_000;
 export const NO_PREDECESSORS: readonly string[] = [];
 export const dateToDay = (date: string): number => {
   const [year, month, day] = date.split('-').map(Number);
@@ -39,9 +42,11 @@ export function planningBoardPartKey(item: GrindingPlanningBoardBar): string {
   return [item.fseiban.trim(), item.fhincd.trim(), item.productNo.trim()].join('\0');
 }
 
-function requiredMinutesUnknown(item: GrindingPlanningBoardBar): boolean {
-  if (item.kind === 'test' || isUnitPiece(item)) return false;
-  return !item.requiredMinutesKnown || (item.kind === 'piece' ? item.requiredMinutes == null : !item.requiredMinutes);
+export function comparePlanningBoardChainOrder(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
+  // Process dependencies follow piece positions even when the bars have no parent ID.
+  return compareProcessOrder(left.processOrder, right.processOrder) ||
+    comparePlanningBoardPieceSlot(left, right) ||
+    comparePlanningBoardItemPosition(left, right);
 }
 
 // Sibling pieces are one process; ordinary rows retain their individual chain positions.
@@ -74,10 +79,13 @@ export type GanttBar = {
   opSplitIndex?: number;
   opSplitLast?: boolean;
   opSplitContinuation?: boolean;
+  continuesInNextWindow?: boolean;
   waitFrom?: number;
   predecessorEnd?: number;
   lateDays?: number;
   arrivalPending?: boolean;
+  mountedHead?: boolean;
+  mountedHeadMinutes?: number | null;
 };
 function markOperationSplitBars(bars: GanttBar[], items: readonly GrindingPlanningBoardItem[]) {
   const pieces = new Map<string, GrindingPlanningBoardItem[]>();
@@ -184,7 +192,7 @@ export function buildPlanningBoardGanttLayout(options: GanttLayoutOptions): Gant
   let overlapCount = 0;
   const connectors = new Map<string, { start: number; end: number }[]>();
   for (const [key, chain] of parts) {
-    chain.sort((a, b) => compareProcessOrder(a.item.processOrder, b.item.processOrder) || (a.item.piecePosition ?? Infinity) - (b.item.piecePosition ?? Infinity) || a.item.itemId.localeCompare(b.item.itemId));
+    chain.sort((a, b) => comparePlanningBoardChainOrder(a.item, b.item));
     const links: { start: number; end: number }[] = [];
     const processes = processCounts?.has(key) ? planningBoardProcessGroups(chain, (bar) => bar.item) : undefined;
     if (processes) {
@@ -240,7 +248,9 @@ export function shiftedDueDate(due: string, delta: number, today: string): strin
 }
 
 // The axis is a JST wall-clock day number, independent of the browser time zone.
-export const jstDay = (now: Date): number => (now.getTime() + 9 * 3_600_000) / DAY_MS;
+export const jstDay = (now: Date): number => (now.getTime() + JST_OFFSET_MS) / DAY_MS;
+/** Inverse of {@link jstDay}: epoch milliseconds of a JST day number. */
+export const jstDayToMs = (day: number): number => Math.round(day * DAY_MS - JST_OFFSET_MS);
 
 // 8H/10H count working time only: the shift starts at 8:00 and pauses for these breaks (minutes after midnight).
 const SHIFT_START_MINUTES = 8 * 60;
@@ -311,7 +321,7 @@ export function forwardPlanningBoardPredecessors(items: readonly GrindingPlannin
   }
   const predecessors = new Map<string, string[]>();
   for (const [key, chain] of parts) {
-    chain.sort((a, b) => compareProcessOrder(a.processOrder, b.processOrder) || (a.piecePosition ?? Infinity) - (b.piecePosition ?? Infinity) || a.itemId.localeCompare(b.itemId));
+    chain.sort(comparePlanningBoardChainOrder);
     const processes = processCounts?.has(key) ? planningBoardProcessGroups(chain, (item) => item) : undefined;
     if (processes) {
       (processCounts ??= new Map()).set(key, processes.length);
@@ -347,10 +357,20 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     if (queue.some((item) => item.kind === 'test')) {
       if (allocation === 'alternate') sortMixedPlanningBoardLane(queue);
       else {
-        const originalOrder: GrindingPlanningBoardBar[] = queue.filter((item) => item.kind !== 'test');
+        // Original allocation places tests by slot. Siblings sharing a placement
+        // still occupy the original lot's slot for test insertion.
+        const slots: GrindingPlanningBoardBar[][] = [];
+        for (const item of queue) {
+          if (item.kind === 'test') continue;
+          const lastSlot = slots.at(-1);
+          const first = lastSlot?.[0];
+          if (lastSlot && item.kind === 'piece' && item.parentItemId && first?.kind === 'piece' &&
+            first.parentItemId === item.parentItemId && first.alternateRank === item.alternateRank) lastSlot.push(item);
+          else slots.push([item]);
+        }
         for (const test of queue.filter((item): item is GrindingPlanningBoardTestBar => item.kind === 'test').sort((a, b) => a.alternateRank - b.alternateRank))
-          originalOrder.splice(Math.min(test.alternateRank - 1, originalOrder.length), 0, test);
-        queue.splice(0, queue.length, ...originalOrder);
+          slots.splice(Math.min(test.alternateRank - 1, slots.length), 0, [test]);
+        queue.splice(0, queue.length, ...slots.flat());
       }
     }
     const order = options.laneOrder?.[resource];
@@ -375,14 +395,26 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     for (const id of predecessors.get(item.itemId) ?? NO_PREDECESSORS) ready = Math.max(ready, scheduled.get(id)?.end ?? now);
     return ready;
   };
-  const place = (item: GrindingPlanningBoardBar, resource: string) => {
+  const place = (item: GrindingPlanningBoardBar, resource: string, countingStart?: number) => {
     const hours = dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS;
     const pausesForBreaks = !options.runsThroughBreaks?.has(resource);
     const cursor = nextWorkingStart(cursors.get(resource) ?? now, hours, pausesForBreaks);
     const ready = readyAt(item);
-    const unknown = requiredMinutesUnknown(item);
+    const countingMinutes = countingStart !== undefined
+      ? (item.kind === 'test' ? item.minutes : planningBoardMountMinutes(item, setupByResource.get(resource))) : undefined;
+    const unknown = countingMinutes === null || requiredMinutesUnknown(item);
     const setup = planningBoardUnitSetupMinutes(item, previousParts.get(resource), previousPieceIds.get(resource), setupByResource.get(resource));
-    const timing = placeForward(Math.max(cursor, ready), unknown ? 0 : ganttRequiredMinutes(item)! + setup, hours, pausesForBreaks);
+    // The physical machine runs on wall-clock time, including breaks. Until the server completes it,
+    // the head stays visible up to the next working moment instead of falling behind "now".
+    const wallClock = countingStart !== undefined && countingMinutes != null;
+    const mountedHead = allLanes.get(resource)?.[0] === item && item.mountedResourceCd === resource;
+    let timing;
+    if (wallClock) {
+      const end = Math.max(countingStart + countingMinutes / 1440, cursor);
+      timing = { start: countingStart, end, segments: [{ start: countingStart, end }] };
+    } else {
+      timing = placeForward(Math.max(cursor, ready), unknown ? 0 : ganttRequiredMinutes(item)! + setup, hours, pausesForBreaks);
+    }
     if (item.kind === 'test') previousParts.delete(resource);
     else previousParts.set(resource, item.fhincd);
     previousPieceIds.set(resource, item.kind === 'piece' ? item.pieceId : undefined);
@@ -392,9 +424,16 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       partKey: planningBoardPartKey(item), tone: lateDays > 0 ? 'late' : 'planned', lateDays,
       overlaps: [], flagged: false,
       ...(isUnitPiece(item) ? buildUnitSegments(item, timing.segments, setup) : {}),
-      ...(ready > cursor + 1e-10 ? { waitFrom: cursor, predecessorEnd: ready } : {}) });
-    cursors.set(resource, timing.end);
+      ...(mountedHead ? { mountedHead: true } : {}),
+      ...(wallClock && (item.kind !== 'test' || mountedHead) ? { mountedHeadMinutes: countingMinutes } : {}),
+      ...(!wallClock && ready > cursor + 1e-10 ? { waitFrom: cursor, predecessorEnd: ready } : {}) });
+    cursors.set(resource, Math.max(now, timing.end));
   };
+  for (const [resource, [head]] of lanes) {
+    if (!head || head.mountedResourceCd !== resource || !head.countingStartedAt) continue;
+    const start = jstDay(new Date(head.countingStartedAt));
+    if (Number.isFinite(start)) place(head, resource, start);
+  }
   // Resolve resource heads only after their predecessors. Each pass schedules work, so it is bounded.
   while (scheduled.size < schedulingItems.length) {
     let progressed = false;
@@ -484,7 +523,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
           `${chain[0]!.fhincd} · ${processCounts?.get(key) ?? chain.length}工程`, chain.map((item) => scheduled.get(item.itemId)!))) }] : [];
     });
   markOperationSplitBars([...bars, ...(forwardQueue ?? [])], options.items);
-  return { groups, start: today, today, now, mode: 'forward', overlapCount: 0, forwardQueue,
+  return { groups, start: bars.reduce((start, bar) => bar.start == null ? start : Math.min(start, Math.floor(bar.start)), today), today, now, mode: 'forward', overlapCount: 0, forwardQueue,
     end: Math.min(today + 400, Math.max(today + scale + 2, ...bars.map((bar) => Math.ceil(bar.end!) + 1))),
     lateCount: bars.filter((bar) => bar.tone === 'late').length,
     completedOnly: (options.items.length > 0 || (options.testBars?.length ?? 0) > 0) && mixed.length === 0 };

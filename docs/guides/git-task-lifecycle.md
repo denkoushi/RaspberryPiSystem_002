@@ -42,6 +42,16 @@ worktree and reports `main_sync=skipped_dirty` or
 `main_sync=skipped_diverged`. Existing branch or path collisions are kept and
 reported rather than overwritten.
 
+The task root defaults to the sibling `<repository>-worktrees` directory. A
+machine can move new task worktrees elsewhere (for example an external disk)
+with the repository-local setting
+`git config --local lifecycle.worktreeRoot /absolute/path`. The directory must
+already exist; `start` stops instead of creating it, so an unmounted disk never
+receives worktrees on the internal disk. Cleanup treats both the configured root
+and the default sibling root as task roots, so existing worktrees are still
+cleaned after the move. Without the setting nothing changes (CI and other
+machines are unaffected).
+
 `start` also cleans up `MERGED_CLEAN` task worktrees that have a PR number directly under the task root by default, using the same per-target safety checks as `finish` (it does not fetch again or synchronize main). Pass `--no-merged-cleanup` to skip it. A cleanup failure is reported as a warning and in `merged_cleanup`, and the new worktree is still created. The same cleanup can be run manually with `python3 -m scripts.git_lifecycle.cli finish-merged`.
 
 Both the automatic cleanup and `finish-merged` reuse the `audit` classification and the per-target checks of `finish` (re-observation, no-force removal, compare-and-delete). They skip targets outside the task root and protect main, the worktree containing the current cwd, and worktrees that another process uses as its cwd; if the process check fails, every candidate is protected with a warning. One failed or protected target does not stop the others, and a manual batch synchronizes main at most once after cleanup. A worktree whose HEAD is an ancestor of the merged PR head is treated as merged-clean when the other safety conditions hold.

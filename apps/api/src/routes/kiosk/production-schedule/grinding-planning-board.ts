@@ -1,16 +1,21 @@
 import { getSameModelResourceGroupsForSite, replaceSameModelResourceGroupsForSite, kioskSameModelGroupsSchema } from '../../../services/production-schedule/same-model-resource-groups.service.js';
 import { ApiError } from '../../../lib/errors.js';
+import { alignPlanningBoardMountTiming, updatePlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import { updateGrindingPlanningBoardResourceMove } from '../../../services/production-schedule/grinding-planning-board/write.js';
-import { createPlanningTestBar, getPlanningTestBarPartCandidates, mutatePlanningTestBar } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
+import { boardRevision, getOrCreateState, readState, readStateUncheckedFseibans, stateOrder } from '../../../services/production-schedule/grinding-planning-board/state.js';
+import { splitSessakuUnitsForSeibans } from '../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js';
+import { prisma } from '../../../lib/prisma.js';
+import { createPlanningTestBar, getPlanningTestBarPartCandidates, mutatePlanningTestBar, projectPlanningTestBar } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../../services/production-schedule/constants.js';
 import { createPlanningPair, deletePlanningPair, getPlanningPairCandidates, getPlanningPairStatus, getPlanningPairSuggestions, readPlanningPairs } from '../../../services/production-schedule/grinding-planning-board/pairs.js';
 import { grindingPlanningBoardDueSourceSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
 import { readGrindingPlanningBoardArrivalRevision } from '../../../services/production-schedule/grinding-planning-board/read-arrival-revision.js';
 import { readScheduleSourceExcludedFseibans } from '../../../services/production-schedule/grinding-planning-board/schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardResourceMinutesSource, updateGrindingPlanningBoardResourcePartMinutes, resourceMinutesSourceSchema, resourcePartMinutesSchema } from '../../../services/production-schedule/grinding-planning-board-resource-minutes.service.js';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardProcessChipsRequest, GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
 
 import { buildLeaderboardPartFooterChipLookupKey } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
@@ -41,6 +46,7 @@ import {
 } from '../../../services/production-schedule/grinding-planning-board-resource-capacity.service.js';
 import { grindingPlanningBoardCategorySchema, type KioskRouteDeps } from './shared.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../../lib/terminal-route-rate-limit.js';
+import { offsetDateTimeSchema } from '../../../lib/offset-datetime-schema.js';
 
 const scheduleSourceSchema = z.enum(GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES).default('both');
 const pairPartNameSchema = z.string().refine((name) => Boolean(name.trim()) && !name.includes('\u0000') && [...name].length <= 200);
@@ -68,6 +74,18 @@ const querySchema = z.object({
 });
 
 const sourceRevisionSchema = z.string().min(1).max(256);
+const mountTimeSchema = offsetDateTimeSchema;
+const palletNoSchema = z.number().int().min(1).max(99);
+const testBarIdSchema = z.string().uuid();
+const mountTimingBodySchema = z.object({
+  itemId: z.string().min(1).max(1000),
+  sourceRowId: z.string().min(1).max(1000).optional(),
+  expectedCountingStartedAt: mountTimeSchema,
+  countingStartedAt: mountTimeSchema
+}).refine(({ itemId, sourceRowId }) => itemId.startsWith('test:')
+  ? sourceRowId === undefined && testBarIdSchema.safeParse(itemId.slice('test:'.length)).success
+  : sourceRowId !== undefined, { path: ['itemId'] });
+const testBarMinutesSchema = z.number().int().min(TEST_BAR_MINUTES.min).max(TEST_BAR_MINUTES.max);
 
 const processChipsBodySchema: z.ZodType<GrindingPlanningBoardProcessChipsRequest> = z.object({
   parts: z.array(z.object({
@@ -94,6 +112,8 @@ const overridesBodySchema = z.object({
     itemRevision: z.string().min(1).max(200),
     overrideVersion: z.number().int().min(0).optional(),
     resourceCd: z.string().max(20).nullable().optional(),
+    mountedResourceCd: z.string().trim().min(1).max(20).nullable().optional(),
+    mountedPalletNo: palletNoSchema.nullable().optional(),
     due: dueSchema.optional(),
     specialDue: specialDueSchema.nullable().optional(),
     entered: z.boolean().optional(),
@@ -200,10 +220,41 @@ function parseFseibans(value: string | undefined): string[] | undefined {
   return Array.from(new Set(value.split(',').map((item) => item.trim()).filter(Boolean)));
 }
 
+async function splitAfterSeibanSave(request: FastifyRequest, siteKey: string, actorClientDeviceId: string | undefined, fseibans: string[]) {
+  if (!fseibans.length) return;
+  try {
+    const readOrderAndChecks = async () => {
+      const state = await readState(prisma, siteKey);
+      return { state, key: JSON.stringify([stateOrder(state), await readStateUncheckedFseibans(state, prisma)]) };
+    };
+    const saved = await readOrderAndChecks();
+    const { splitCount } = await splitSessakuUnitsForSeibans({ siteKey, fseibans,
+      audit: { action: 'auto_unit_split', requestId: request.id, actorClientDeviceId } });
+    if (!splitCount) return;
+    const { state, key } = await readOrderAndChecks();
+    // Another terminal changed the order or checks meanwhile: keep the save's own revision so the
+    // next write gets a conflict and reloads, instead of a revision that hides that change.
+    if (key !== saved.key) return;
+    return {
+      sourceRevision: boardRevision(state),
+      seibanOrder: stateOrder(state),
+      uncheckedFseibans: await readStateUncheckedFseibans(state, prisma)
+    };
+  } catch (err) {
+    request.log.warn({ err, siteKey }, 'Could not complete automatic unit split response after board save');
+  }
+}
+
 export async function registerProductionScheduleGrindingPlanningBoardRoute(
   app: FastifyInstance,
   deps: KioskRouteDeps
 ): Promise<void> {
+  // Any board write can change which mounted bar heads its machine; start or stop its counting now
+  // so the head can be shifted right away instead of after the next scheduler minute.
+  const afterBoardWrite = async (siteKey: string) => {
+    await alignPlanningBoardMountTiming(siteKey);
+    void scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+  };
   app.post('/kiosk/production-schedule/grinding-planning-board/process-chips', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request): Promise<GrindingPlanningBoardProcessChipsResponse> => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
@@ -325,7 +376,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const params = seibanParamSchema.parse(request.params);
     const body = dueScopeRequestSchema.parse(request.body);
     const result = await updateGrindingPlanningBoardDueScope({ siteKey: scope.siteKey, fseiban: params.fseiban, request: body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -378,29 +429,52 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = z.object({ sourceRevision: sourceRevisionSchema, dueSource: grindingPlanningBoardDueSourceSchema,
-      resourceCd: z.string().trim().min(1).max(20), minutes: z.number().int().min(5).max(1440),
-      partName: z.string().trim().refine((value) => [...value].length <= 200).nullable().optional(),
+      resourceCd: z.string().trim().min(1).max(20), minutes: testBarMinutesSchema,
+      partName: z.string().trim().refine((value) => isValidTestBarPartName(value, true)).nullable().optional(),
       afterItem: z.object({ itemId: z.string().min(1).max(2000), itemRevision: z.string().min(1).max(200), overrideVersion: z.number().int().min(0).optional() }).optional()
     }).parse(request.body);
     const result = await createPlanningTestBar({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
   for (const operation of [
     { method: 'DELETE', suffix: '', action: 'delete' },
     { method: 'POST', suffix: '/restore', action: 'restore' },
-    { method: 'PUT', suffix: '/completion', action: 'completion' }
+    { method: 'PUT', suffix: '/completion', action: 'completion' },
+    { method: 'PUT', suffix: '/mount', action: 'mount' },
+    { method: 'PUT', suffix: '/minutes', action: 'minutes' },
+    { method: 'PUT', suffix: '/name', action: 'rename' }
   ] as const) {
     app.route({ method: operation.method, url: `/kiosk/production-schedule/grinding-planning-board/test-bars/:id${operation.suffix}`,
       config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT }, handler: async (request) => {
         const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
         const scope = deps.resolveLocationScopeContext(clientDevice);
-        const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+        const { id } = z.object({ id: testBarIdSchema }).parse(request.params);
         const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, expectedVersion: z.number().int().min(1),
-          intent: z.enum(['complete', 'incomplete']).optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
-        const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(body.intent) : operation.action;
-        const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...body, action });
-        void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+          partName: (operation.action === 'rename' ? z.unknown() : z.undefined()).optional(),
+          intent: z.enum(['complete', 'incomplete', 'mount', 'unmount']).optional(),
+          mountedPalletNo: (operation.action === 'mount' ? palletNoSchema.nullable() : z.undefined()).optional(),
+          minutes: operation.action === 'minutes' ? testBarMinutesSchema : z.undefined().optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
+        const { partName, intent, ...mutation } = body;
+        const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(intent)
+          : operation.action === 'mount' ? z.enum(['mount', 'unmount']).parse(intent) : operation.action;
+        if (action === 'rename' && (typeof partName !== 'string' || !isValidTestBarPartName(partName))) {
+          throw new ApiError(400, '部品名は1〜200文字で指定してください', undefined, 'INVALID_TEST_BAR_PART_NAME');
+        }
+        const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...mutation, action,
+          ...(typeof partName === 'string' ? { partName: partName.trim() } : {}) });
+        await afterBoardWrite(scope.siteKey);
+        if (action === 'mount') {
+          // Only the timing pass may have changed the saved bar; a later write keeps the response as saved.
+          const row = await prisma.productionScheduleGrindingPlanningBoardTestBar.findFirst({
+            where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: scope.siteKey, version: result.testBar.version }
+          }).catch(() => null);
+          if (row) {
+            const testBar = projectPlanningTestBar(row);
+            result.testBar = testBar;
+            result.testBars = result.testBars.map((bar) => bar.itemId === testBar.itemId ? testBar : bar);
+          }
+        }
         return result;
       }
     });
@@ -411,8 +485,14 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = overridesBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardOverrides({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
+  });
+
+  app.put('/kiosk/production-schedule/grinding-planning-board/mount-timing', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+    const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
+    const { siteKey } = deps.resolveLocationScopeContext(clientDevice);
+    return updatePlanningBoardMountTiming({ ...mountTimingBodySchema.parse(request.body), siteKey });
   });
 
   for (const method of ['PUT', 'DELETE'] as const) {
@@ -438,7 +518,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = pinsBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardPins({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -447,7 +527,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = rankBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardRank({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -456,7 +536,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceOrderBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardResourceOrder({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -465,7 +545,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceMoveBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardResourceMove({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -474,7 +554,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceOrderBulkBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardResourceOrderBulk({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    await afterBoardWrite(scope.siteKey);
     return result;
   });
 
@@ -484,17 +564,25 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const body = z.object({ sourceRevision: sourceRevisionSchema,
       uncheckedFseibans: z.array(z.string().trim().min(1).max(100))
     }).parse(request.body);
+    const previous = await getOrCreateState(scope.siteKey, []);
+    const previousUnchecked = await readStateUncheckedFseibans(previous, prisma);
     const result = await updateGrindingPlanningBoardSeibanChecks({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
-    return result;
+    const unchecked = new Set(result.uncheckedFseibans);
+    const checked = previousUnchecked.filter((fseiban) => !unchecked.has(fseiban));
+    const latest = await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, checked);
+    await afterBoardWrite(scope.siteKey);
+    return latest ? { sourceRevision: latest.sourceRevision, uncheckedFseibans: latest.uncheckedFseibans } : result;
   });
 
   app.put('/kiosk/production-schedule/grinding-planning-board/seiban-order', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = orderBodySchema.parse(request.body);
+    const previousOrder = new Set(stateOrder(await getOrCreateState(scope.siteKey, [])));
     const result = await updateGrindingPlanningBoardSeibanOrder({ siteKey: scope.siteKey, ...body });
-    void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
-    return result;
+    const added = result.seibanOrder.filter((fseiban) => !previousOrder.has(fseiban));
+    const latest = await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, added);
+    await afterBoardWrite(scope.siteKey);
+    return latest ?? result;
   });
 }

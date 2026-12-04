@@ -23,7 +23,7 @@ import { ApiError } from '../../../lib/errors.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildGrindingPlanningBoardRowItemId, projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
 import { readOverrides, readRanks, readRowDetails, readWinnerRowsByLogicalKeyFseibans, readWinnerRowsByFseibans, type SessakuLaneSourceScope } from '../grinding-planning-board/source.js';
-import { decodeRowItemId } from '../grinding-planning-board/shared.js';
+import { decodeRowItemId, type MountCompletionGuard } from '../grinding-planning-board/shared.js';
 import { ensurePlanningBoardState, stateOrder } from '../grinding-planning-board/state.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd } from '../policies/resource-category-policy.service.js';
 import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
@@ -138,7 +138,7 @@ export async function beforeProjections(tx: Prisma.TransactionClient, sites: str
         const next = await projection(tx, site, key, true, source, audit, {
           state: batch.states!.find((state) => state.siteKey === site)!, overrides: previous.overrides, ranks: batch.ranks!.get(site)!
         }, dueSource);
-        batch.before.set(site, { ...next, testBars: previous.testBars, testBarRanks: previous.testBarRanks, laneWrites: previous.laneWrites, stateVersionIncrements: previous.stateVersionIncrements });
+        batch.before.set(site, { ...next, testBars: previous.testBars, laneWrites: previous.laneWrites, stateVersionIncrements: previous.stateVersionIncrements });
       }
     }
     return batch.before;
@@ -296,7 +296,7 @@ export async function runAutoUnitSplitLot<T>(work: () => Promise<T>): Promise<T>
   }
 }
 
-async function operate(params: { lockOperationDefinition?: boolean; dueSource?: 'excel' | 'scaw'; siteKey: string; parentItemId: string; expectedPieceSetVersion: number; audit?: PieceAuditContext; autoUnitSplit?: boolean; deadline?: number; discoverUnsplitLater?: boolean | ((set: Awaited<ReturnType<typeof readSessakuPieceSet>>) => boolean) }, action: (tx: Prisma.TransactionClient, context: {
+async function operate(params: { verifyMount?: MountCompletionGuard; lockOperationDefinition?: boolean; dueSource?: 'excel' | 'scaw'; siteKey: string; parentItemId: string; expectedPieceSetVersion: number; audit?: PieceAuditContext; autoUnitSplit?: boolean; deadline?: number; discoverUnsplitLater?: boolean | ((set: Awaited<ReturnType<typeof readSessakuPieceSet>>) => boolean) }, action: (tx: Prisma.TransactionClient, context: {
   key: SessakuPieceLogicalKey; winner: NonNullable<Awaited<ReturnType<typeof findSessakuPieceWinner>>>;
   set: Awaited<ReturnType<typeof readSessakuPieceSet>>; current: Awaited<ReturnType<typeof projection>>;
   definitionKeys: SessakuPieceLogicalKey[]; external: boolean; plannedQuantity: number | null; sites: string[]; later: LaterProcess[];
@@ -393,6 +393,7 @@ async function operate(params: { lockOperationDefinition?: boolean; dueSource?: 
       const laterBefore = await readLaterPieceAuditSnapshots(tx, [key]);
       if (params.audit?.timing) params.audit.timing.siteCount = sites.length;
       const current = await timed(params.audit, 'beforeProjectionMs', () => projection(tx, params.siteKey, key, false, undefined, undefined, undefined, params.dueSource));
+      await params.verifyMount?.(tx, winner.id);
       const writeStarted = performance.now();
       const beforeProjectionMs = params.audit?.timing?.beforeProjectionMs ?? 0;
       const batchProjectionMs = batch?.audit?.timing?.beforeProjectionMs ?? 0;
@@ -555,7 +556,8 @@ export async function mergeSessakuPieces(params: SessakuPiecesMergeRequest & { s
     await timed(params.audit, 'siteVersionMs', () => saveSiteVersions(tx, before));
   });
 }
-export async function setSessakuPieceCompletion(params: SessakuPieceCompletionRequest & { siteKey: string; pieceId: string; audit?: PieceAuditContext }): Promise<SessakuPiecesMutationResponse> {
+type PieceCompletionTarget = SessakuPieceCompletionRequest & { siteKey: string; pieceId: string; audit?: PieceAuditContext; verifyMount?: MountCompletionGuard; };
+export async function setSessakuPieceCompletion(params: PieceCompletionTarget): Promise<SessakuPiecesMutationResponse> {
   if (!params.audit) return runSessakuPieceOperation({ action: params.intent === 'complete' ? 'complete' : 'uncomplete', siteKey: params.siteKey, expectedVersion: params.expectedPieceSetVersion,
     pieceIds: [params.pieceId], itemRevision: params.itemRevision }, (audit) => setSessakuPieceCompletion({ ...params, audit }));
   const keys = await resolveSessakuPieceItemKeys(prisma, [`piece:${params.pieceId}`]);
@@ -588,9 +590,7 @@ async function writePieceCompletion(tx: Prisma.TransactionClient, pieceSetId: st
   }
 }
 
-export async function setSessakuPieceOpCompletion(params: SessakuPieceCompletionRequest & {
-  siteKey: string; pieceId: string; opNo: number; audit?: PieceAuditContext;
-}): Promise<SessakuPiecesMutationResponse> {
+export async function setSessakuPieceOpCompletion(params: PieceCompletionTarget & { opNo: number }): Promise<SessakuPiecesMutationResponse> {
   const body = sessakuPieceCompletionSchema.parse(params);
   const opNo = resourcePartOpMinutesSchema.shape.opNo.parse(params.opNo);
   if (!params.audit) return runSessakuPieceOperation({ action: body.intent === 'complete' ? 'op_complete' : 'op_uncomplete',
@@ -629,7 +629,7 @@ export async function setSessakuPieceOpCompletion(params: SessakuPieceCompletion
 }
 
 type PieceOpParams = { siteKey: string; audit?: PieceAuditContext };
-const pieceOpDeps = { operate, assertCuttingPieceSet, assertRevision, conflict, beforeProjections, saveSiteVersions };
+export const pieceOpDeps = { operate, assertCuttingPieceSet, assertRevision, conflict, beforeProjections, saveSiteVersions };
 export const splitSessakuPieceOps = (params: SessakuPieceOpSplitRequest & PieceOpParams): Promise<SessakuPiecesMutationResponse> => mutateSessakuPieceOps(params, false, pieceOpDeps);
 export const mergeSessakuPieceOps = (params: SessakuPieceOpMergeRequest & PieceOpParams): Promise<SessakuPiecesMutationResponse> => mutateSessakuPieceOps(params, true, pieceOpDeps);
 export const configureSessakuPieceOps = (params: SessakuPieceOpsConfigureRequest & PieceOpParams): Promise<SessakuPiecesMutationResponse> => mutateSessakuPieceOperationConfiguration(params, pieceOpDeps);

@@ -2,8 +2,12 @@ import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 
+import { ApiError } from '../../../../lib/errors.js';
+import { prisma } from '../../../../lib/prisma.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../../../services/production-schedule/constants.js';
+
 const mocks = vi.hoisted(() => ({
-  createTestBar: vi.fn(),
+  createTestBar: vi.fn(), mutateTestBar: vi.fn(),
   partCandidates: vi.fn(),
   getGroups: vi.fn(),
   replaceGroups: vi.fn(),
@@ -22,17 +26,38 @@ const mocks = vi.hoisted(() => ({
   updateArrival: vi.fn(),
   updateFirstProcessArrival: vi.fn(),
   updateOverrides: vi.fn(),
+  updateMountTiming: vi.fn(),
+  alignMountTiming: vi.fn(),
   updatePins: vi.fn(),
   updateRank: vi.fn(),
   updateResourceOrder: vi.fn(),
   updateResourceMove: vi.fn(),
   updateResourceOrderBulk: vi.fn(),
   updateChecks: vi.fn(),
-  updateOrder: vi.fn()
+  updateOrder: vi.fn(),
+  getBoardState: vi.fn(),
+  readBoardState: vi.fn(),
+  splitForSeibans: vi.fn()
 }));
 
-vi.mock('../../../../services/production-schedule/grinding-planning-board/test-bars.js', () => ({
-  createPlanningTestBar: mocks.createTestBar, getPlanningTestBarPartCandidates: mocks.partCandidates, mutatePlanningTestBar: vi.fn()
+vi.mock('../../../../services/production-schedule/grinding-planning-board/state.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../../services/production-schedule/grinding-planning-board/state.js')>(),
+  getOrCreateState: mocks.getBoardState,
+  readState: mocks.readBoardState
+}));
+vi.mock('../../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js', () => ({
+  splitSessakuUnitsForSeibans: mocks.splitForSeibans
+}));
+
+beforeEach(() => {
+  mocks.getBoardState.mockReset().mockResolvedValue({ seibanOrder: [], uncheckedFseibans: [] });
+  mocks.readBoardState.mockReset();
+  mocks.splitForSeibans.mockReset().mockResolvedValue({ splitCount: 0, hasMore: false });
+});
+
+vi.mock('../../../../services/production-schedule/grinding-planning-board/test-bars.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../../services/production-schedule/grinding-planning-board/test-bars.js')>(),
+  createPlanningTestBar: mocks.createTestBar, getPlanningTestBarPartCandidates: mocks.partCandidates, mutatePlanningTestBar: mocks.mutateTestBar
 }));
 
 vi.mock('../../../../services/production-schedule/same-model-resource-groups.service.js', async (importOriginal) => ({
@@ -48,6 +73,7 @@ vi.mock('../../../../services/production-schedule/leaderboard/leaderboard-part-f
 }));
 
 vi.mock('../../../../services/production-schedule/grinding-planning-board/write.js', () => ({ updateGrindingPlanningBoardResourceMove: mocks.updateResourceMove }));
+vi.mock('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js', () => ({ updatePlanningBoardMountTiming: mocks.updateMountTiming, alignPlanningBoardMountTiming: mocks.alignMountTiming }));
 
 vi.mock('../../../../services/production-schedule/grinding-planning-board.service.js', () => ({
   getGrindingPlanningBoard: mocks.get,
@@ -93,7 +119,7 @@ function createApp(requireClientDevice: (rawClientKey: unknown) => Promise<unkno
       : typeof (error as { statusCode?: unknown }).statusCode === 'number'
       ? (error as { statusCode: number }).statusCode
       : 500;
-    void reply.code(statusCode).send({ error: error.message });
+    void reply.code(statusCode).send({ error: error.message, code: (error as { code?: string }).code });
   });
   const clientDevice = { id: 'device-1', apiKey: 'key-1', name: 'terminal-1', location: 'site-a', statusClientId: null };
   const scope = {
@@ -137,6 +163,65 @@ describe('planning board write due source', () => {
         if (dueSource === 'invalid') expect(mocks[mock]).not.toHaveBeenCalled();
         else expect(mocks[mock]).toHaveBeenCalledWith(expect.objectContaining({ dueSource: dueSource ?? 'excel' }));
       }
+    } finally { await app.close(); }
+  });
+});
+
+describe('planning board mount timing', () => {
+  it.each([
+    ['overrides', { sourceRevision: 'r', items: [{ itemId: 'a', itemRevision: 'r1', mountedResourceCd: null }] }, 'updateOverrides'],
+    ['resource-order', { sourceRevision: 'r', itemId: 'a', itemRevision: 'r1', targetItemId: 'b', targetItemRevision: 'r2', placement: 'before' }, 'updateResourceOrder']
+  ] as const)('aligns mount counting right after a %s write is saved', async (endpoint, payload, write) => {
+    const app = await createApp(async () => ({ id: 'device-1' }), 'site-a');
+    mocks[write].mockResolvedValue({ items: [] });
+    try {
+      const response = await app.inject({ method: 'PUT', url: `/kiosk/production-schedule/grinding-planning-board/${endpoint}`, payload });
+      expect(response.statusCode).toBe(200);
+      expect(mocks.alignMountTiming).toHaveBeenCalledExactlyOnceWith('site-a');
+      expect(mocks[write].mock.invocationCallOrder[0]).toBeLessThan(mocks.alignMountTiming.mock.invocationCallOrder[0]!);
+    } finally { await app.close(); vi.resetAllMocks(); }
+  });
+
+  const url = '/kiosk/production-schedule/grinding-planning-board/mount-timing';
+  const payload = { itemId: 'a', sourceRowId: 'row-a', expectedCountingStartedAt: '2026-10-14T01:00:00Z', countingStartedAt: '2026-10-14T01:05:00Z' };
+  afterEach(() => mocks.updateMountTiming.mockReset());
+
+  it('validates the time and uses the authenticated site scope', async () => {
+    const auth = vi.fn(async () => ({ id: 'device-1' }));
+    const app = await createApp(auth, 'site-a');
+    mocks.updateMountTiming.mockResolvedValue({ countingStartedAt: payload.countingStartedAt });
+    try {
+      const request = { method: 'PUT' as const, url, headers: { 'x-client-key': 'key-1' } };
+      expect((await app.inject({ ...request, payload: { ...payload, countingStartedAt: 'invalid' } })).statusCode).toBe(400);
+      expect(mocks.updateMountTiming).not.toHaveBeenCalled();
+      const response = await app.inject({ ...request, payload: { ...payload, siteKey: 'site-b' } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ countingStartedAt: payload.countingStartedAt });
+      expect(auth).toHaveBeenLastCalledWith('key-1');
+      expect(mocks.updateMountTiming).toHaveBeenCalledExactlyOnceWith({ ...payload, siteKey: 'site-a' });
+    } finally { await app.close(); }
+  });
+
+  it('rejects an unauthenticated write before calling the service', async () => {
+    const app = await createApp(async () => { throw new ApiError(401, 'Unauthorized'); });
+    try {
+      expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(401);
+      expect(mocks.updateMountTiming).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+
+  it('accepts a test bar UUID without a source row and still requires one for normal bars', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }), 'site-a');
+    const request = { method: 'PUT' as const, url };
+    const { sourceRowId, ...timing } = payload;
+    const test = { ...timing, itemId: 'test:22a2ef84-772f-4822-b4e3-bc1c930a9c83' };
+    mocks.updateMountTiming.mockResolvedValue({ countingStartedAt: timing.countingStartedAt });
+    try {
+      for (const invalid of [timing, { ...test, sourceRowId }, { ...test, itemId: 'test:invalid' }]) {
+        expect((await app.inject({ ...request, payload: invalid })).statusCode).toBe(400);
+      }
+      expect((await app.inject({ ...request, payload: test })).statusCode).toBe(200);
+      expect(mocks.updateMountTiming).toHaveBeenCalledExactlyOnceWith({ ...test, siteKey: 'site-a' });
     } finally { await app.close(); }
   });
 });
@@ -237,7 +322,9 @@ describe('grinding planning board route scope', () => {
 
   it.each(writes)('schedules rewarm after a successful $path write and preserves the response', async ({ path, write, payload }) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
-    const result = { updated: true };
+    const result = path === 'seiban-order'
+      ? { sourceRevision: 'next', seibanOrder: ['ORDER-A'], uncheckedFseibans: [] }
+      : { updated: true };
     write.mockImplementationOnce(async () => {
       expect(mocks.rewarm).not.toHaveBeenCalled();
       return result;
@@ -676,6 +763,74 @@ describe('planning board seiban checks', () => {
   });
 });
 
+describe('automatic split after a seiban save', () => {
+  const base = '/kiosk/production-schedule/grinding-planning-board';
+
+  it.each(['split', 'reorder', 'split error'])('responds to a seiban order save with %s', async (mode) => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const saved = { sourceRevision: 'saved', seibanOrder: ['B', 'A'], uncheckedFseibans: ['A'] };
+    mocks.rewarm.mockClear();
+    mocks.getBoardState.mockResolvedValue({ seibanOrder: mode === 'reorder' ? ['A', 'B'] : ['A'] });
+    mocks.updateOrder.mockResolvedValueOnce(saved);
+    mocks.splitForSeibans.mockImplementationOnce(async () => {
+      expect(mocks.rewarm).not.toHaveBeenCalled();
+      if (mode === 'split error') throw new Error('split failed');
+      return { splitCount: 1, hasMore: false };
+    });
+    mocks.readBoardState.mockResolvedValue({ version: 42, seibanOrder: ['B', 'A', 'C'], uncheckedFseibans: ['A', 'C'] });
+    try {
+      const response = await app.inject({ method: 'PUT', url: `${base}/seiban-order`,
+        payload: { sourceRevision: 'current', fseibans: saved.seibanOrder } });
+      expect(response.statusCode).toBe(200);
+      if (mode === 'reorder') expect(mocks.splitForSeibans).not.toHaveBeenCalled();
+      else expect(mocks.splitForSeibans).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ siteKey: 'site-a', fseibans: ['B'] }));
+      if (mode === 'split') {
+        expect(response.json()).toEqual({ sourceRevision: expect.any(String), seibanOrder: ['B', 'A', 'C'], uncheckedFseibans: ['A', 'C'] });
+        expect(JSON.parse(response.json().sourceRevision).boardVersion).toBe(42);
+      } else expect(response.json()).toEqual(saved);
+      expect(mocks.rewarm).toHaveBeenCalledTimes(1);
+    } finally { await app.close(); }
+  });
+
+  it('keeps the save revision when another terminal changed the order during the split', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const saved = { sourceRevision: 'saved', seibanOrder: ['B', 'A'], uncheckedFseibans: [] };
+    mocks.getBoardState.mockResolvedValue({ seibanOrder: ['A'] });
+    mocks.updateOrder.mockResolvedValueOnce(saved);
+    mocks.splitForSeibans.mockResolvedValueOnce({ splitCount: 1, hasMore: false });
+    mocks.readBoardState.mockResolvedValueOnce({ version: 42, seibanOrder: ['B', 'A'], uncheckedFseibans: [] })
+      .mockResolvedValueOnce({ version: 44, seibanOrder: ['A', 'B'], uncheckedFseibans: [] });
+    try {
+      const response = await app.inject({ method: 'PUT', url: `${base}/seiban-order`,
+        payload: { sourceRevision: 'current', fseibans: saved.seibanOrder } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(saved);
+    } finally { await app.close(); }
+  });
+
+  it.each(['check and uncheck', 'uncheck only', 'unchanged'])('only splits new checks on %s', async (mode) => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const uncheckedFseibans = mode === 'check and uncheck' ? ['B', 'C'] : mode === 'uncheck only' ? ['A', 'B', 'C'] : ['A', 'B'];
+    const saved = { sourceRevision: 'saved', uncheckedFseibans };
+    mocks.getBoardState.mockResolvedValue({ seibanOrder: ['A', 'B', 'C'], uncheckedFseibans: ['A', 'B'] });
+    mocks.updateChecks.mockResolvedValueOnce(saved);
+    mocks.splitForSeibans.mockResolvedValueOnce({ splitCount: 1, hasMore: false });
+    mocks.readBoardState.mockResolvedValue({ version: 43, seibanOrder: ['A', 'B', 'C'], uncheckedFseibans });
+    try {
+      const response = await app.inject({ method: 'PUT', url: `${base}/seiban-checks`, payload: { sourceRevision: 'current', uncheckedFseibans } });
+      expect(response.statusCode).toBe(200);
+      if (mode === 'check and uncheck') {
+        expect(mocks.splitForSeibans).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ siteKey: 'site-a', fseibans: ['A'] }));
+        expect(response.json()).toEqual({ sourceRevision: expect.any(String), uncheckedFseibans });
+        expect(JSON.parse(response.json().sourceRevision).boardVersion).toBe(43);
+      } else {
+        expect(mocks.splitForSeibans).not.toHaveBeenCalled();
+        expect(response.json()).toEqual(saved);
+      }
+    } finally { await app.close(); }
+  });
+});
+
 describe('grinding planning board first-process arrival', () => {
   const url = '/kiosk/production-schedule/grinding-planning-board/first-process-arrival';
   const payload = { itemId: 'row:item-a', itemRevision: 'revision-a', overrideVersion: 1 };
@@ -882,11 +1037,11 @@ describe('test bar parts route', () => {
   it('authenticates candidates and forwards the site and trimmed resource', async () => {
     const requireClient = vi.fn(async () => ({ id: 'device-1' }));
     const app = await createApp(requireClient);
-    mocks.partCandidates.mockResolvedValue({ parts: [{ partName: 'モータブラケット', machineStock: true }] });
+    mocks.partCandidates.mockResolvedValue({ parts: [{ partName: 'モータブラケット', machineStock: true }], recent: ['試作プレート'] });
     try {
       const response = await app.inject({ method: 'GET', url: `${base}/part-candidates?resourceCd=%20761%20`, headers: { 'x-client-key': 'key-1' } });
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({ parts: [{ partName: 'モータブラケット', machineStock: true }] });
+      expect(response.json()).toEqual({ parts: [{ partName: 'モータブラケット', machineStock: true }], recent: ['試作プレート'] });
       expect(requireClient).toHaveBeenCalledWith('key-1');
       expect(mocks.partCandidates).toHaveBeenCalledWith({ siteKey: 'site-a', resourceCd: '761' });
     } finally { await app.close(); }
@@ -905,6 +1060,51 @@ describe('test bar parts route', () => {
       expect(mocks.partCandidates).not.toHaveBeenCalled();
     } finally { await app.close(); }
   });
+  it.each([5, 1440, 4, 1441])('validates and forwards the test bar minutes %s', async (minutes) => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    mocks.mutateTestBar.mockResolvedValue({ testBars: [] });
+    const id = '22a2ef84-772f-4822-b4e3-bc1c930a9c83';
+    try {
+      const response = await app.inject({ method: 'PUT', url: `${base}/${id}/minutes`, payload: { sourceRevision: 'r', expectedVersion: 2, minutes } });
+      const valid = minutes === 5 || minutes === 1440;
+      expect(response.statusCode).toBe(valid ? 200 : 400);
+      if (valid) expect(mocks.mutateTestBar).toHaveBeenCalledWith(expect.objectContaining({ siteKey: 'site-a', id, action: 'minutes', minutes, expectedVersion: 2 }));
+      else expect(mocks.mutateTestBar).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+  it('validates the test bar pallet and aligns timing before returning a mount', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const id = '22a2ef84-772f-4822-b4e3-bc1c930a9c83';
+    const testBar = { itemId: `test:${id}`, countingStartedAt: null, version: 3 };
+    mocks.mutateTestBar.mockResolvedValue({ testBar, testBars: [testBar] });
+    const countingStartedAt = new Date('2026-11-05T00:01:00Z');
+    const read = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardTestBar, 'findFirst').mockResolvedValue({
+      id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site-a', resourceCd: '021', sequence: 1,
+      partName: null, minutes: 30, alternateRank: 1, version: 3, palletNo: 99,
+      mountedAt: countingStartedAt, countingStartedAt, completedAt: null, deletedAt: null,
+      createdAt: countingStartedAt, updatedAt: countingStartedAt
+    });
+    const send = (intent: 'mount' | 'unmount', mountedPalletNo?: number) =>
+      app.inject({ method: 'PUT', url: `${base}/${id}/mount`, payload: { sourceRevision: 'r', expectedVersion: 2, intent, mountedPalletNo } });
+    try {
+      expect((await send('mount', 100)).statusCode).toBe(400);
+      expect(mocks.mutateTestBar).not.toHaveBeenCalled();
+      const mounted = await send('mount', 99);
+      expect(mounted.statusCode).toBe(200);
+      expect(mounted.json()).toMatchObject({
+        testBar: { ...testBar, countingStartedAt: countingStartedAt.toISOString() },
+        testBars: [{ ...testBar, countingStartedAt: countingStartedAt.toISOString() }]
+      });
+      expect(mocks.mutateTestBar).toHaveBeenLastCalledWith(expect.objectContaining({ siteKey: 'site-a', id, action: 'mount', mountedPalletNo: 99 }));
+      expect(mocks.alignMountTiming).toHaveBeenCalledExactlyOnceWith('site-a');
+      expect(mocks.alignMountTiming.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.mutateTestBar.mock.invocationCallOrder[0]!);
+      expect(read).toHaveBeenCalledExactlyOnceWith({ where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site-a', version: 3 } });
+      expect(read.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.alignMountTiming.mock.invocationCallOrder[0]!);
+      expect((await send('unmount')).statusCode).toBe(200);
+      expect(mocks.mutateTestBar).toHaveBeenLastCalledWith(expect.objectContaining({ id, action: 'unmount' }));
+      expect(mocks.alignMountTiming).toHaveBeenCalledTimes(2);
+    } finally { read.mockRestore(); await app.close(); }
+  });
   it.each([undefined, null, '', ' モータブラケット ', '名'.repeat(200), '名'.repeat(201), 123])('validates and forwards create partName %s', async (partName) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     mocks.createTestBar.mockResolvedValue({ testBars: [] });
@@ -914,6 +1114,23 @@ describe('test bar parts route', () => {
       expect(response.statusCode).toBe(invalid ? 400 : 200);
       if (invalid) expect(mocks.createTestBar).not.toHaveBeenCalled();
       else expect(mocks.createTestBar).toHaveBeenCalledWith(expect.objectContaining({ siteKey: 'site-a', ...(partName === undefined ? {} : { partName: typeof partName === 'string' ? partName.trim() : partName }) }));
+    } finally { await app.close(); }
+  });
+  it.each(['', '  ', '名'.repeat(201), undefined, ' 試作名 ', '𠮷'.repeat(200)])('validates and forwards rename partName %s', async (partName) => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const id = '22a2ef84-772f-4822-b4e3-bc1c930a9c83';
+    mocks.mutateTestBar.mockResolvedValue({ testBar: { partName: partName?.trim(), version: 3 } });
+    try {
+      const response = await app.inject({ method: 'PUT', url: `${base}/${id}/name`, payload: { sourceRevision: 'r', expectedVersion: 2, partName } });
+      if (!partName?.trim() || partName.length === 201) {
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toMatchObject({ code: 'INVALID_TEST_BAR_PART_NAME' });
+        expect(mocks.mutateTestBar).not.toHaveBeenCalled();
+      } else {
+        expect(response.statusCode).toBe(200);
+        expect(mocks.mutateTestBar).toHaveBeenCalledWith(expect.objectContaining({ siteKey: 'site-a', id, action: 'rename', expectedVersion: 2, partName: partName.trim() }));
+        expect(response.json()).toMatchObject({ testBar: { partName: partName.trim(), version: 3 } });
+      }
     } finally { await app.close(); }
   });
 });

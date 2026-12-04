@@ -2,7 +2,7 @@ import clsx from 'clsx';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { normalizeMachineName } from '../../productionSchedule/machineName';
+import { normalizeFullMachineName, normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { pageZoom } from '../pageZoom';
 import { formatPlanningBoardDate } from '../planningBoardDateLabel';
@@ -299,7 +299,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
           const rect = panel.current?.getBoundingClientRect();
           if (rect && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) hideSoon();
         }} onPointerCancel={() => { clearDrag(); hideSoon(); }} onLostPointerCapture={() => { if (drag.current) { clearDrag(); hideSoon(); } }}>
-        {item.kind === 'test' ? <><strong className="block text-sm text-violet-300">{item.name}</strong><div>{item.minutes}分</div></> : <>
+        {item.kind === 'test' ? <><strong className="block text-sm text-violet-300">{normalizeFullMachineName(item.name)}</strong><div>{item.minutes}分</div></> : <>
         <div className="truncate text-slate-400">{[item.fseiban, bar.unknown ? '所要不明' : formatPlanningBoardItemMinutes(item)].filter((part) => part !== '').join(' · ')}</div>
         <strong className="my-0.5 block truncate text-sm" title={item.fhinmei || item.fhincd}>{item.fhinmei || item.fhincd}</strong>
         <div className="truncate text-slate-400">{[item.fhincd, item.kind === 'piece' ? `${item.quantity ?? '—'}／${item.parentPlannedQuantity ?? '—'}` : item.plannedQuantity == null ? null : `${item.plannedQuantity}個`].filter((part) => part != null && part !== '').join(' · ')}</div>

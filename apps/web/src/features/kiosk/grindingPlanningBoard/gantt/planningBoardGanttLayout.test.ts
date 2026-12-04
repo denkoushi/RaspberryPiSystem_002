@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { planningBoardAutoOrder, planningBoardOrderMetrics } from './planningBoardAutoOrder';
-import { buildPlanningBoardGanttLayout, dateToDay, forwardPlanningBoardPredecessors, planningBoardPartKey, shiftedDueDate, workingPeriods } from './planningBoardGanttLayout';
+import { buildPlanningBoardGanttLayout, dateToDay, forwardPlanningBoardPredecessors, jstDay, planningBoardPartKey, shiftedDueDate, workingPeriods } from './planningBoardGanttLayout';
 
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
@@ -19,6 +19,80 @@ const layout = (items: GrindingPlanningBoardItem[], options: Partial<GanttLayout
 const bars = (value: ReturnType<typeof layout>) => value.groups.flatMap((group) => group.rows.flatMap((row) => row.bars));
 
 describe('planningBoardGanttLayout', () => {
+  it('anchors the mounted head to its counting start through a break and schedules only its lane afterwards', () => {
+    const time = (hm: string) => new Date(`2026-10-14T${hm}:00+09:00`);
+    const head = item({ originalResourceCd: '021', effectiveResourceCd: '021', alternateRank: 1,
+      kind: 'piece', pieceId: 'p', unitRequiredMinutes: 25, mountedResourceCd: '021', countingStartedAt: time('09:55').toISOString() });
+    const next = item({ itemId: 'b', fhincd: 'P2', originalResourceCd: '021', effectiveResourceCd: '021', alternateRank: 2, requiredMinutes: 20,
+      mountedResourceCd: '021', countingStartedAt: time('09:00').toISOString() });
+    const parallel = item({ itemId: 'c', fhincd: 'P3', originalResourceCd: '022', effectiveResourceCd: '022', requiredMinutes: 60,
+      mountedResourceCd: '022', countingStartedAt: time('09:40').toISOString() });
+    const options = { mode: 'forward', view: 'resource', now: time('10:15'), resources: ['021', '022'],
+      resourceMinutes: { ownSourceResourceCds: ['021'], values: [{ resourceCd: '021', fhincd: 'P1', perUnitMinutes: 25, setupMinutes: 5 }] }
+    } satisfies Partial<GanttLayoutOptions>;
+    const result = (start: string) => new Map(bars(layout([
+      { ...head, countingStartedAt: time(start).toISOString() }, next, parallel
+    ], options)).map((bar) => [bar.item.itemId, bar]));
+    const before = result('09:55');
+    expect(before.get('a')?.start).toBe(jstDay(time('09:55')));
+    expect(before.get('a')?.end).toBeCloseTo(jstDay(time('10:25')), 8);
+    expect(before.get('a')?.segments).toHaveLength(1);
+    expect(before.get('b')?.start).toBeCloseTo(jstDay(time('10:25')), 8);
+    expect(before.get('b')?.mountedHeadMinutes).toBeUndefined();
+    const after = result('10:00');
+    expect(after.get('b')?.start).toBeCloseTo(jstDay(time('10:30')), 8);
+    expect(after.get('c')).toEqual(before.get('c'));
+  });
+
+  it('keeps an elapsed or unknown mounted head at now and starts the next work no earlier than now', () => {
+    const now = new Date('2026-10-14T09:00:00+09:00');
+    const countingStart = new Date('2026-10-14T08:00:00+09:00');
+    const next = item({ itemId: 'b', fhincd: 'P2', alternateRank: 2, requiredMinutes: 20 });
+    for (const requiredMinutes of [30, null]) {
+      const head = item({ alternateRank: 1, requiredMinutes, mountedResourceCd: '305', countingStartedAt: countingStart.toISOString() });
+      const scheduled = bars(layout([head, next], { mode: 'forward', view: 'resource', now }));
+      const head0 = scheduled.find((bar) => bar.item.itemId === 'a');
+      expect(head0?.start).toBe(requiredMinutes ? jstDay(countingStart) : jstDay(now));
+      expect(head0?.end).toBe(jstDay(now));
+      expect(head0?.mountedHeadMinutes).toBe(requiredMinutes ?? undefined);
+      expect(scheduled.find((bar) => bar.item.itemId === 'b')?.start).toBe(jstDay(now));
+    }
+  });
+
+  it.each([['10:15', '10:25'], ['10:31', '10:31']])('places a mounted test head on wall-clock time at %s', (now, end) => {
+    const time = (hm: string) => new Date(`2026-10-14T${hm}:00+09:00`);
+    const test: GrindingPlanningBoardTestBar = { kind: 'test', itemId: 'test:t', itemRevision: 't1', version: 1,
+      sequence: 1, name: 'テスト1', resourceCd: '305', minutes: 30, alternateRank: 1, isCompleted: false,
+      completedAt: null, deletedAt: null, mountedResourceCd: '305', countingStartedAt: time('09:55').toISOString() };
+    const scheduled = bars(layout([item({ alternateRank: 2 })], {
+      mode: 'forward', view: 'resource', testBars: [test], now: time(now)
+    }));
+    const head = scheduled.find((bar) => bar.item.itemId === test.itemId);
+    expect(head?.start).toBe(jstDay(time('09:55')));
+    expect(head?.end).toBeCloseTo(jstDay(time(end)), 8);
+    expect(head?.segments).toHaveLength(1);
+    expect(head).toMatchObject({ mountedHead: true, mountedHeadMinutes: 30 });
+    expect(scheduled.find((bar) => bar.item.itemId === 'a')?.start).toBeCloseTo(jstDay(time(end)), 8);
+  });
+
+  it('keeps equal-rank siblings and operation ranges in order next to a test bar', () => {
+    const piece = { kind: 'piece' as const, parentItemId: 'row-a', alternateRank: 1, requiredMinutes: 30 };
+    const first = item({ ...piece, itemId: 'piece:z', pieceId: 'z', piecePosition: 1, opRange: { fromOpNo: 1, toOpNo: 1 } });
+    const middle = { ...first, itemId: 'pieceops:z:2', opRange: { fromOpNo: 2, toOpNo: 9 } };
+    const last = { ...first, itemId: 'pieceops:z:10', opRange: { fromOpNo: 10, toOpNo: 10 } };
+    const second = item({ ...piece, itemId: 'piece:a', pieceId: 'a', piecePosition: 2 });
+    const after = item({ itemId: 'row-z', alternateRank: 3, fhincd: 'P2', requiredMinutes: 30 });
+    const test: GrindingPlanningBoardTestBar = { kind: 'test', itemId: 'test:t', itemRevision: 't1', version: 1,
+      sequence: 1, name: 'テスト1', resourceCd: '305', minutes: 30, alternateRank: 2, isCompleted: false, completedAt: null, deletedAt: null };
+    const items = [second, last, after, middle, first];
+    expect(bars(layout(items)).map((bar) => bar.item.itemId)).toEqual([first, middle, last, second, after].map((bar) => bar.itemId));
+    for (const allocation of ['alternate', 'original'] as const) {
+      const result = layout(items, { allocation, mode: 'forward', view: 'resource', testBars: [test], now: new Date('2026-10-14T08:00:00+09:00') });
+      expect(bars(result).sort((a, b) => a.start! - b.start!).map((bar) => bar.item.itemId))
+        .toEqual([first, middle, last, second, test, after].map((bar) => bar.itemId));
+    }
+  });
+
   it('retains ordinary process dependencies without allocating piece groups', () => {
     const values = [item(), item({ itemId: 'b', processOrder: '20' }), item({ itemId: 'c', processOrder: '30' })];
     const { predecessors, processCounts } = forwardPlanningBoardPredecessors(values);

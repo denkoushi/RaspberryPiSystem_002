@@ -90,6 +90,9 @@ export type MaterialArrivalStatus = 'received' | 'partial' | 'ordered' | 'unorde
 export type MaterialArrivalBasis = 'material' | 'part';
 
 export interface GrindingPlanningBoardItem {
+  mountedResourceCd?: string | null;
+  mountedPalletNo?: number | null;
+  countingStartedAt?: string | null;
   /** Read-only status-mail process absent from the schedule CSV. */
   standardHoursMissing?: boolean;
   itemId: string;
@@ -147,6 +150,7 @@ export interface GrindingPlanningBoardItem {
   firstProcessState?: GrindingPlanningBoardFirstProcessState;
   manualArrivalDate?: string | null;
   completionSource?: 'manual' | 'import' | null;
+  completedAt?: string | null;
   progress: { completed: number; total: number; quantityKnown: boolean };
   /** 材料の購買行が無い部品は null / 省略 */
   materialArrivalStatus?: MaterialArrivalStatus | null;
@@ -156,6 +160,9 @@ export interface GrindingPlanningBoardItem {
 
 /** CSV・製番・品番を持たない独立した加工棒。 */
 export interface GrindingPlanningBoardTestBar {
+  mountedResourceCd?: string | null;
+  mountedPalletNo?: number | null;
+  countingStartedAt?: string | null;
   kind: 'test';
   itemId: string;
   itemRevision: string;
@@ -305,3 +312,43 @@ export interface GrindingPlanningBoardResourcePartOpMinutes {
   opNo: number;
   minutes: number;
 }
+
+export const isUnitPiece = (item: GrindingPlanningBoardBar): item is GrindingPlanningBoardItem & { kind: 'piece'; unitRequiredMinutes: number } => item.kind === 'piece' && typeof item.unitRequiredMinutes === 'number';
+export const ganttRequiredMinutes = (item: GrindingPlanningBoardBar) => item.kind === 'test' ? item.minutes : isUnitPiece(item) ? item.unitRequiredMinutes : item.requiredMinutes;
+
+export function unitSetupMinutesByResource(data?: GrindingPlanningBoardResourceMinutesResponse) {
+  const own = new Set(data?.ownSourceResourceCds);
+  const result = new Map<string, Map<string, number>>();
+  for (const value of data?.values ?? []) {
+    if (!own.has(value.resourceCd)) continue;
+    let parts = result.get(value.resourceCd);
+    if (!parts) result.set(value.resourceCd, parts = new Map<string, number>());
+    parts.set(value.fhincd, value.setupMinutes);
+  }
+  return result;
+}
+
+/** Match lane setup accounting in both layouts and machine balancing. */
+export function planningBoardUnitSetupMinutes(item: GrindingPlanningBoardBar, previousPart: string | undefined,
+  previousPieceId: string | undefined, setupByPart?: ReadonlyMap<string, number>) {
+  if (!isUnitPiece(item)) return 0;
+  if (previousPart === item.fhincd && !(item.opRange && item.pieceId && previousPieceId === item.pieceId)) return 0;
+  return item.opRange ? item.setupMinutes ?? 0 : setupByPart?.get(item.fhincd) ?? 0;
+}
+
+export function requiredMinutesUnknown(item: GrindingPlanningBoardBar): boolean {
+  if (item.kind === 'test' || isUnitPiece(item)) return false;
+  return !item.requiredMinutesKnown || (item.kind === 'piece' ? item.requiredMinutes == null : !item.requiredMinutes);
+}
+
+export const PLANNING_BOARD_HEAD_SHIFT_STEP_MINUTES = 5;
+
+export function planningBoardMountMinutes(item: GrindingPlanningBoardItem, setupByPart?: ReadonlyMap<string, number>): number | null {
+  const processing = ganttRequiredMinutes(item);
+  if (processing == null || requiredMinutesUnknown(item) || item.standardHoursMissing) return null;
+  const minutes = processing + planningBoardUnitSetupMinutes(item, undefined, undefined, setupByPart);
+  return Number.isFinite(minutes) && minutes > 0 ? minutes : null;
+}
+
+export const earliestPlanningBoardCountingStart = (nowMs: number, minutes: number): number =>
+  Math.ceil(nowMs - (minutes - PLANNING_BOARD_HEAD_SHIFT_STEP_MINUTES) * 60_000);

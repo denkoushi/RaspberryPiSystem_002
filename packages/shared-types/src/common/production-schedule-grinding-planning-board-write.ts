@@ -31,6 +31,7 @@ export interface GrindingPlanningBoardItemReference {
 }
 export interface GrindingPlanningBoardTestBarPartCandidatesResponse {
   parts: Array<{ partName: string; machineStock: boolean }>;
+  recent: string[];
 }
 export interface GrindingPlanningBoardTestBarCreateRequest {
   partName?: string | null;
@@ -40,8 +41,27 @@ export interface GrindingPlanningBoardTestBarCreateRequest {
   minutes: number;
   afterItem?: GrindingPlanningBoardItemReference;
 }
+/** テスト加工の時間(分)の範囲と刻み。画面と API で共通に使う。 */
+export const TEST_BAR_MINUTES = { min: 5, max: 1440, step: 5 } as const;
+export function isValidTestBarMinutes(minutes: unknown): minutes is number {
+  return Number.isInteger(minutes) && (minutes as number) >= TEST_BAR_MINUTES.min && (minutes as number) <= TEST_BAR_MINUTES.max;
+}
+export function stepTestBarMinutes(minutes: number, delta: number): number {
+  return Math.max(TEST_BAR_MINUTES.min, Math.min(TEST_BAR_MINUTES.max, minutes + delta));
+}
+export type GrindingPlanningBoardTestBarAction = 'delete' | 'restore' | 'complete' | 'incomplete' | 'minutes' | 'rename' | 'mount' | 'unmount';
+
+export function isValidTestBarPartName(value: string, allowEmpty = false): boolean {
+  const length = [...value.trim()].length;
+  return length <= 200 && (allowEmpty || length > 0);
+}
+
 export interface GrindingPlanningBoardTestBarMutationRequest {
+  partName?: string;
+  mountedPalletNo?: number | null;
   restoreAfterItemId?: string | null;
+  /** PUT /minutes のときだけ必須。他の動作では送らない。 */
+  minutes?: number;
   dueSource?: 'excel' | 'scaw';
   sourceRevision: string;
   expectedVersion: number;
@@ -60,7 +80,20 @@ export interface GrindingPlanningBoardOverridesResponse {
   items: GrindingPlanningBoardItem[];
 }
 
+export interface GrindingPlanningBoardMountTimingRequest {
+  itemId: string;
+  sourceRowId?: string;
+  expectedCountingStartedAt: string;
+  countingStartedAt: string;
+}
+
+export interface GrindingPlanningBoardMountTimingResponse {
+  countingStartedAt: string;
+}
+
 export interface GrindingPlanningBoardOverrideItemRequest {
+  mountedResourceCd?: string | null;
+  mountedPalletNo?: number | null;
   itemId: string;
   itemRevision: string;
   overrideVersion?: number;

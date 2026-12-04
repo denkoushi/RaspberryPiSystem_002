@@ -1,32 +1,40 @@
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { createRef } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { useState, type ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
 
 import { productionFixture } from './__perf__/fixture';
 import { planningBoardAutoOrder, planningBoardLaneOrder } from './gantt/planningBoardAutoOrder';
 import { findForwardDrop } from './gantt/planningBoardForwardDrop';
 import { canReorderForwardBars } from './gantt/planningBoardForwardQueue';
 import { PlanningBoardGanttDisplay } from './gantt/PlanningBoardGanttDisplay';
-import { buildPlanningBoardGanttLayout, planningBoardVisibleBars } from './gantt/planningBoardGanttLayout';
+import { buildPlanningBoardGanttLayout, planningBoardVisibleBars, type GanttBar } from './gantt/planningBoardGanttLayout';
 import { PlanningBoardSingleResourceHead } from './gantt/PlanningBoardSingleResourceHead';
+import { usePlanningBoardEnteredGantt } from './gantt/usePlanningBoardEnteredGantt';
 import { mergeVisibleResourceOrder } from './mergeVisibleResourceOrder';
-import { PlanningBoardTestBarDialog } from './PlanningBoardTestBarDialog';
+import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
+import { PlanningBoardPageView } from './PlanningBoardPageView';
+import { PlanningBoardTestBarDialog, PlanningBoardTestBarRenameDialog } from './PlanningBoardTestBarDialog';
 import { PlanningBoardTestBarStrip } from './PlanningBoardTestBarStrip';
 import { PlanningBoardToolbar } from './PlanningBoardToolbar';
 import { usePlanningBoardTestBars } from './usePlanningBoardTestBars';
 import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 
-import type { PlanningBoardGanttHandle } from './gantt/planningBoardGanttViewTypes';
 import type { PlanningBoardTestBarControls } from './usePlanningBoardTestBars';
 import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
-const api = vi.hoisted(() => ({ create: vi.fn(), mutate: vi.fn(), candidatesLoading: false }));
-vi.mock('../../../api/domains/production-schedule/grinding-planning-board', () => ({ createKioskGrindingPlanningBoardTestBar: api.create, mutateKioskGrindingPlanningBoardTestBar: api.mutate }));
+const api = vi.hoisted(() => ({ create: vi.fn(), mutate: vi.fn(), shift: vi.fn(), candidatesLoading: false, recent: [] as string[] }));
+vi.mock('../../../api/domains/production-schedule/grinding-planning-board', () => ({
+  createKioskGrindingPlanningBoardTestBar: api.create, mutateKioskGrindingPlanningBoardTestBar: api.mutate,
+  updateKioskGrindingPlanningBoardMountTiming: api.shift
+}));
 vi.mock('../../../api/hooks/production-schedule/grinding-planning-board-test-bar-parts', () => ({
-  usePlanningBoardTestBarPartCandidates: (resource: string) => ({ isLoading: api.candidatesLoading, data: { parts: resource === '300'
-    ? [{ partName: 'モータブラケット', machineStock: true }, { partName: 'ﾌﾟﾚｰﾄＡ-１', machineStock: false }, { partName: 'シャフト', machineStock: false }]
-    : [{ partName: '軸受', machineStock: true }] } })
+  usePlanningBoardTestBarPartCandidates: (resource?: string) => ({ isLoading: api.candidatesLoading, data: { recent: api.recent, parts: resource === '300'
+    ? [{ partName: 'モータブラケット', machineStock: true }, { partName: 'ﾌﾟﾚｰﾄＡ-１', machineStock: false }, { partName: 'シャフト', machineStock: false }, { partName: 'ﾌﾟﾚｰﾄA-1', machineStock: true }]
+    : [{ partName: '軸受', machineStock: resource !== undefined }] } })
 }));
 vi.mock('../../../api/hooks/machine-signal', () => ({ useMachineSignalResourceUptime: () => ({ data: undefined }) }));
 vi.mock('../../../api/hooks', () => ({ useKioskGrindingPlanningBoardProcessChips: () => ({ data: undefined }) }));
@@ -42,64 +50,93 @@ const fixture = () => {
 };
 const controls = (overrides: Partial<PlanningBoardTestBarControls> = {}): PlanningBoardTestBarControls => ({
   bars: [testBar()], nextSequence: 5, selectedId: null, selectedBar: null, disabled: false,
-  select: vi.fn(), create: vi.fn(async () => true), remove: vi.fn(), complete: vi.fn(), accept: vi.fn(), undo: vi.fn(), ...overrides
+  select: vi.fn(), create: vi.fn(async () => true), remove: vi.fn(), complete: vi.fn(), changeMinutes: vi.fn(), rename: vi.fn(), accept: vi.fn(), undo: vi.fn(), ...overrides
 });
 function ganttProps(mode: 'forward' | 'backward' = 'forward', singleResourceCd: string | null = '300') {
   const f = fixture();
-  return { layout: buildPlanningBoardGanttLayout({ ...f.options, mode }), minutes: { resourceMinutesItems: f.items }, resourceLanes: ['300', '301'], singleResourceCd,
+  return { category: 'grinding' as const, testBarResources: ['300', '301'], layout: buildPlanningBoardGanttLayout({ ...f.options, mode }), minutes: { resourceMinutesItems: f.items }, resourceLanes: ['300', '301'], singleResourceCd,
     scale: 1, capacity: { dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() }, resourceNameMap: {},
     onToggleItem: vi.fn(), onDueDrop: vi.fn(), disabled: false, dragDisabled: false,
     selectedItemIds: new Set<string>(), resourceView: true, focusedSeiban: null, onFocusedSeibanChange: vi.fn(), testBarCreationEnabled: true, testBarControls: controls() };
 }
-afterEach(() => { api.candidatesLoading = false; vi.clearAllMocks(); Reflect.deleteProperty(document, 'elementsFromPoint'); });
+const plus = () => screen.getByRole('button', { name: '棒を差し込む' });
+const slots = () => screen.getAllByRole('button', { name: 'ここに差し込む' });
+
+function TestGantt({ toolbar = false, ...props }: ComponentProps<typeof PlanningBoardGanttDisplay> & { toolbar?: boolean }) {
+  const [active, setActive] = useState(false);
+  return <>
+    {toolbar && <PlanningBoardToolbar category={props.category ?? 'grinding'} view="resource" status="incomplete" allocation="alternate" selectedCount={0} registeredCount={0}
+      onOpenDrawer={vi.fn()} onCategoryChange={vi.fn()} onViewChange={vi.fn()} onStatusChange={vi.fn()} onAllocationChange={vi.fn()} onOpenDueEditor={vi.fn()}
+      ganttEnabled onToggleGantt={vi.fn()} onSingleResourceChange={vi.fn()}
+      onTestBarAdd={Object.assign(() => setActive(!active), { pressed: active })} />}
+    <PlanningBoardGanttDisplay {...props} testBarInsertion={{ active, setActive }} />
+  </>;
+}
+
+afterEach(() => { api.candidatesLoading = false; api.recent = []; vi.clearAllMocks(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'elementsFromPoint'); });
 
 describe('テスト加工の画面', () => {
-  it.each(['test', 'item', 'anchor', 'none'] as const)('opens all-machine insertion from the toolbar using the %s selection', async (selection) => {
-    const ref = createRef<PlanningBoardGanttHandle>();
+  it.each([0, 1, 2, 3])('inserts from all-machine slot %s with its exact predecessor', async (position) => {
     const create = vi.fn(async () => true);
     const f = fixture();
-    const selected = selection === 'test' ? testBar({ resourceCd: '301' }) : f.items[0]!;
-    const expectedResource = selection === 'test' || selection === 'none' ? '301' : '300';
-    render(<>
-      <PlanningBoardToolbar category="grinding" view="resource" status="incomplete" allocation="alternate" selectedCount={0} registeredCount={0}
-        onOpenDrawer={vi.fn()} onCategoryChange={vi.fn()} onViewChange={vi.fn()} onStatusChange={vi.fn()} onAllocationChange={vi.fn()} onOpenDueEditor={vi.fn()}
-        ganttEnabled onToggleGantt={vi.fn()} onSingleResourceChange={vi.fn()} onTestBarAdd={() => ref.current?.openTestBarDialog?.()} />
-      <PlanningBoardGanttDisplay {...ganttProps('forward', null)} ref={ref} testBarResources={['301', '300', '302']}
-        selectedItemIds={new Set(selection === 'item' ? [selected.itemId] : [])}
-        testBarControls={controls({ create, selectedBar: selection === 'test' ? testBar({ resourceCd: '301' }) : null })} />
-    </>);
-    if (selection === 'anchor') fireEvent.click(screen.getAllByTestId(`planning-gantt-bar-${selected.itemId}`)[0]!);
-    const plus = screen.getByRole('button', { name: '棒を差し込む' });
-    expect(plus.nextElementSibling).toBe(screen.getByRole('button', { name: '組' }));
-    fireEvent.click(plus);
-    const machines = screen.getByRole('group', { name: '機械' });
-    expect(within(machines).getAllByRole('button').map((button) => button.textContent)).toEqual(['301', '300', '302']);
-    expect(within(machines).getByRole('button', { name: expectedResource })).toHaveAttribute('aria-pressed', 'true');
-    expect(machines).toHaveClass('flex-wrap');
-    expect(machines.compareDocumentPosition(screen.getByRole('textbox', { name: '部品検索' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const predecessors = [undefined, f.items[0], testBar(), f.items[1]];
+    render(<TestGantt {...ganttProps('forward', null)} toolbar testBarResources={['300']}
+      testBarControls={controls({ create })} />);
+    expect(plus()).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(plus());
+    expect(plus()).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(slots()).toHaveLength(4);
+    fireEvent.click(slots()[position]!);
+    expect(screen.queryByRole('group', { name: '機械' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '差し込む' }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith(expectedResource, 30, selection === 'none' ? undefined : selected, null));
-    fireEvent.click(screen.getByRole('button', { name: '棒を差し込む' }));
-    fireEvent.click(within(screen.getByRole('group', { name: '機械' })).getByRole('button', { name: '302' }));
-    fireEvent.click(screen.getByRole('button', { name: '差し込む' }));
-    await waitFor(() => expect(create).toHaveBeenLastCalledWith('302', 30, undefined, null));
+    const after = predecessors[position];
+    await waitFor(() => expect(create).toHaveBeenCalledWith('300', 30, after ? expect.objectContaining({ itemId: after.itemId }) : undefined, null));
+    expect(plus()).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('toggles off without opening a dialog and ignores bar taps while picking', () => {
+    const props = ganttProps('forward', null);
+    render(<TestGantt {...props} toolbar />);
+    fireEvent.click(plus());
+    const first = screen.getByTestId(`planning-gantt-bar-${fixture().items[0]!.itemId}`);
+    expect(first).toBeDisabled();
+    fireEvent.click(first);
+    expect(props.onToggleItem).not.toHaveBeenCalled();
+    expect(screen.queryByRole('region', { name: '工程のつながり' })).not.toBeInTheDocument();
+    fireEvent.click(plus());
+    expect(plus()).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('button', { name: 'ここに差し込む' })).not.toBeInTheDocument();
+  });
+  it('shows the cutting toolbar ＋ and uses it to toggle markers', () => {
+    render(<TestGantt {...ganttProps('forward', null)} category="cutting" toolbar />);
+    const button = plus();
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    expect(slots().length).toBeGreaterThan(0);
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('button', { name: 'ここに差し込む' })).not.toBeInTheDocument();
   });
   it('places the purple ＋ at the right end of the single-resource heading with its aria name', () => {
-    render(<PlanningBoardGanttDisplay {...ganttProps()} />);
+    render(<TestGantt {...ganttProps()} />);
     const head = screen.getByTestId('planning-single-resource-head'); const plus = within(head).getByRole('button', { name: '棒を差し込む' });
     expect(head.lastElementChild).toBe(plus); expect(plus).toHaveStyle({ borderColor: '#a78bfa', background: 'rgba(167,139,250,.15)', color: '#c4b5fd' });
-    expect(plus).toHaveClass('h-8', 'w-11');
-    fireEvent.click(plus); expect(screen.getByRole('dialog', { name: 'テスト加工' })).toBeInTheDocument();
+    expect(plus).toHaveClass('h-11', 'w-11');
+    fireEvent.click(plus); expect(plus).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(slots()[0]!); expect(screen.getByRole('dialog', { name: 'テスト加工' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'やめる' })); expect(plus).toHaveAttribute('aria-pressed', 'false');
   });
   it.each([['backward', '300'], ['forward', null]] as const)('hides ＋ in %s with selection %s', (mode, resource) => {
-    render(<PlanningBoardGanttDisplay {...ganttProps(mode, resource)} />); expect(screen.queryByRole('button', { name: '棒を差し込む' })).not.toBeInTheDocument();
+    render(<TestGantt {...ganttProps(mode, resource)} />); expect(screen.queryByRole('button', { name: '棒を差し込む' })).not.toBeInTheDocument();
   });
   it('hides ＋ for original allocation', () => {
-    render(<PlanningBoardGanttDisplay {...ganttProps()} testBarCreationEnabled={false} />); expect(screen.queryByRole('button', { name: '棒を差し込む' })).not.toBeInTheDocument();
+    render(<TestGantt {...ganttProps()} testBarCreationEnabled={false} />); expect(screen.queryByRole('button', { name: '棒を差し込む' })).not.toBeInTheDocument();
   });
   it.each(['300', '300+301'])('disables test insertion and strip writes while blocked for %s', (resource) => {
     const complete = vi.fn(), remove = vi.fn();
-    render(<PlanningBoardGanttDisplay {...ganttProps('forward', resource)} pieceDisabled
+    render(<TestGantt {...ganttProps('forward', resource)} pieceDisabled
       testBarControls={controls({ disabled: true, selectedBar: testBar(), selectedId: testBar().itemId, complete, remove })} />);
     const plus = screen.getByRole('button', { name: '棒を差し込む' });
     const completion = screen.getByRole('button', { name: '完了にする' });
@@ -110,7 +147,7 @@ describe('テスト加工の画面', () => {
     expect(complete).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled();
   });
   it('starts at 30 minutes, steps by five, and stops at 5 and 1440', () => {
-    render(<PlanningBoardTestBarDialog sequence={5} resources={['300']} initialResource="300" onInsert={vi.fn(async () => true)} onClose={vi.fn()} />);
+    render(<PlanningBoardTestBarDialog sequence={5} resource="300" onInsert={vi.fn(async () => true)} onClose={vi.fn()} />);
     expect(screen.getByRole('heading', { name: 'テスト5' })).toBeInTheDocument();
     const input = screen.getByRole('spinbutton', { name: '時間(分)' }); expect(input).toHaveValue(30); expect(input).toHaveAttribute('step', '5'); expect(input).toHaveAttribute('min', '5'); expect(input).toHaveAttribute('max', '1440');
     fireEvent.click(screen.getByRole('button', { name: '時間を5分増やす' })); expect(input).toHaveValue(35);
@@ -120,143 +157,334 @@ describe('テスト加工の画面', () => {
     fireEvent.change(input, { target: { value: '5.5' } }); expect(screen.getByRole('button', { name: '差し込む' })).toBeDisabled();
     expect(screen.queryByRole('group', { name: '機械' })).not.toBeInTheDocument();
   });
-  it('shows machine switching for multiple machines and inserts on the chosen one', async () => {
-    const insert = vi.fn(async () => true), close = vi.fn();
-    render(<PlanningBoardTestBarDialog sequence={5} resources={['300', '301']} initialResource="301" onInsert={insert} onClose={close} />);
-    expect(screen.getByRole('button', { name: '301' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: '300' })); fireEvent.click(screen.getByRole('button', { name: '差し込む' }));
-    await waitFor(() => expect(insert).toHaveBeenCalledWith('300', 30, null)); expect(close).toHaveBeenCalled();
-  });
-  it('offers テストN first, changes the title and resets the selection when switching machines', async () => {
+  it('offers the default name and filters part candidates by a typed substring', async () => {
     const insert = vi.fn(async () => true);
-    render(<PlanningBoardTestBarDialog sequence={5} resources={['300', '301']} initialResource="300" onInsert={insert} onClose={vi.fn()} />);
+    render(<PlanningBoardTestBarDialog sequence={5} resource="300" onInsert={insert} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: '機種名' })).toHaveAttribute('aria-pressed', 'true');
     const list = screen.getByRole('group', { name: '部品候補' });
     expect(within(list).getAllByRole('button')[0]).toHaveTextContent('テスト5');
-    expect(within(list).getAllByRole('button')[0]).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'ふ', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'モータブラケット' }));
-    expect(screen.getByRole('heading', { name: 'モータブラケット' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '301' }));
-    expect(screen.getByRole('textbox', { name: '部品検索' })).toHaveValue('');
-    expect(screen.getByRole('heading', { name: 'テスト5' })).toBeInTheDocument();
-    expect(within(list).queryByRole('button', { name: 'モータブラケット' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '軸受' }));
-    fireEvent.click(screen.getByRole('button', { name: 'テスト5' }));
-    expect(screen.getByRole('heading', { name: 'テスト5' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '軸受' }));
-    fireEvent.click(screen.getByRole('button', { name: '差し込む' }));
-    await waitFor(() => expect(insert).toHaveBeenCalledWith('301', 30, '軸受'));
-  });
-  it('filters with kana keys, disables dead ends, and inserts the selected name', async () => {
-    const insert = vi.fn(async () => true);
-    render(<PlanningBoardTestBarDialog sequence={5} resources={['300']} initialResource="300" onInsert={insert} onClose={vi.fn()} />);
-    const list = screen.getByRole('group', { name: '部品候補' });
-    expect(screen.getByText('3件')).toBeInTheDocument();
-    expect(within(list).getAllByRole('button')[1]).toHaveTextContent('モータブラケット');
-    expect(within(screen.getByRole('button', { name: 'モータブラケット' })).getByText('★')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'あ', exact: true })).toBeDisabled();
-    for (const key of ['ふ', 'ら', 'け']) fireEvent.click(screen.getByRole('button', { name: key, exact: true }));
-    expect(screen.getByRole('textbox', { name: '部品検索' })).toHaveValue('ふらけ');
-    expect(screen.getByText('1件')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: '部品検索' }), { target: { value: 'らけ' } });
     expect(within(list).getAllByRole('button')).toHaveLength(2);
-    expect(screen.getByRole('button', { name: 'ら', exact: true })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'モータブラケット' }));
+    const candidate = within(list).getByRole('button', { name: 'モータブラケット' });
+    expect(within(candidate).queryByText('★')).not.toBeInTheDocument();
+    fireEvent.click(candidate);
     expect(screen.getByRole('heading', { name: 'モータブラケット' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'モータブラケット' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: '差し込む' }));
     await waitFor(() => expect(insert).toHaveBeenCalledWith('300', 30, 'モータブラケット'));
   });
-  it('folds halfwidth, voicing and small kana and supports alphanumeric keys and clearing', () => {
-    render(<PlanningBoardTestBarDialog sequence={5} resources={['300']} initialResource="300" onInsert={vi.fn(async () => true)} onClose={vi.fn()} />);
-    const query = screen.getByRole('textbox', { name: '部品検索' });
-    const list = screen.getByRole('group', { name: '部品候補' });
-    fireEvent.change(query, { target: { value: 'しゃ' } });
-    expect(within(list).getByRole('button', { name: 'シャフト' })).toBeInTheDocument();
-    fireEvent.change(query, { target: { value: 'しや' } });
-    expect(within(list).getByRole('button', { name: 'シャフト' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '全部消す' }));
-    fireEvent.click(screen.getByRole('button', { name: 'ふ', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'れ', exact: true }));
-    expect(within(list).getByRole('button', { name: 'ﾌﾟﾚｰﾄＡ-１' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '全部消す' }));
-    fireEvent.click(screen.getByRole('button', { name: '英数' }));
-    expect(screen.getByRole('button', { name: 'Z', exact: true })).toBeDisabled();
-    for (const key of ['A', '-', '1']) fireEvent.click(screen.getByRole('button', { name: key, exact: true }));
-    expect(query).toHaveValue('A-1');
-    expect(within(list).getAllByRole('button')).toHaveLength(2);
-    fireEvent.click(screen.getByRole('button', { name: '1文字消す' }));
-    expect(query).toHaveValue('A-');
-    fireEvent.click(screen.getByRole('button', { name: '全部消す' }));
-    expect(query).toHaveValue('');
-    expect(screen.getByText('3件')).toBeInTheDocument();
-    fireEvent.change(query, { target: { value: '存在しない' } });
+  it('shows at most 30 recent names after merging full- and half-width duplicates', () => {
+    api.recent = ['ＡＢＣ', '　', 'ABC', ...Array.from({ length: 40 }, (_, i) => `N${i}`)];
+    render(<PlanningBoardTestBarDialog sequence={5} resource="300" onInsert={vi.fn()} onClose={vi.fn()} />);
+    const names = within(screen.getByRole('group', { name: '部品候補' })).getAllByRole('button').map(button => button.textContent);
+    expect(names).toEqual(['テスト5', 'ABC', ...Array.from({ length: 29 }, (_, i) => `N${i}`)]);
+    expect(screen.getByText('30件')).toBeInTheDocument();
+  });
+
+  it('defaults to recent in API order and switches candidate counts and search keys with each tab', () => {
+    api.recent = ['ZETA', 'ALPHA'];
+    render(<PlanningBoardTestBarDialog sequence={5} resource="300" onInsert={vi.fn()} onClose={vi.fn()} />);
+    const tab = (name: string) => screen.getByRole('button', { name });
+    const input = screen.getByRole('textbox', { name: '部品検索' });
+    const names = () => within(screen.getByRole('group', { name: '部品候補' })).getAllByRole('button').map(button => button.textContent);
+    expect(tab('前に使った')).toHaveAttribute('aria-pressed', 'true');
+    expect(names()).toEqual(['テスト5', 'ZETA', 'ALPHA']);
+    expect(screen.getByText('2件')).toBeInTheDocument();
+    fireEvent.click(tab('英数'));
+    expect(tab('Z')).toBeEnabled();
+    expect(tab('M')).toBeDisabled();
+    fireEvent.click(tab('Z'));
+    expect(input).toHaveValue('Z');
+    expect(tab('E')).toBeEnabled();
+    expect(names()).toEqual(['テスト5', 'ZETA']);
+    expect(screen.getByText('1件')).toBeInTheDocument();
+
+    fireEvent.click(tab('機種名'));
+    expect(tab('機種名')).toHaveAttribute('aria-pressed', 'true');
+    expect(input).toHaveValue('');
+    expect(screen.getByText('2件')).toBeInTheDocument();
+    expect(tab('Z')).toBeDisabled();
+    fireEvent.click(tab('かな'));
+    expect(tab('も')).toBeEnabled();
+    expect(tab('し')).toBeDisabled();
+    fireEvent.change(input, { target: { value: 'シャフト' } });
+    expect(names()).toEqual(['テスト5']);
     expect(screen.getByText('0件')).toBeInTheDocument();
-    expect(within(list).getAllByRole('button')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'A', exact: true })).toBeDisabled();
+
+    fireEvent.click(tab('部品名'));
+    expect(tab('部品名')).toHaveAttribute('aria-pressed', 'true');
+    expect(input).toHaveValue('');
+    expect(tab('も')).toBeDisabled();
+    expect(tab('し')).toBeEnabled();
+    expect(names()).toEqual(['テスト5', 'ﾌﾟﾚｰﾄA-1', 'シャフト']);
   });
-  it('disables the candidate list, search and keys while loading', () => {
-    api.candidatesLoading = true;
-    render(<PlanningBoardTestBarDialog sequence={5} resources={['300']} initialResource="300" onInsert={vi.fn(async () => true)} onClose={vi.fn()} />);
-    expect(screen.getByRole('textbox', { name: '部品検索' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'ふ', exact: true })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '英数' })).toBeDisabled();
-    for (const button of within(screen.getByRole('group', { name: '部品候補' })).getAllByRole('button')) expect(button).toBeDisabled();
+
+  it('shows the chosen machine names in the all-category picker and folds recent names to half width', () => {
+    render(<PlanningBoardTestBarDialog sequence={5} resource="300" legacyResources={['300', '301']} onInsert={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: '機種名' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'モータブラケット' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '301' }));
+    expect(screen.getByRole('button', { name: '軸受' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '前に使った' }));
+    expect(screen.getByText('0件')).toBeInTheDocument();
   });
-  it('passes the selected part through the gantt insertion control', async () => {
+
+  it('folds full-width recent names into one half-width choice', () => {
+    api.recent = ['ﾌﾟﾚｰﾄＡ-１', 'ﾌﾟﾚｰﾄA-1'];
+    render(<PlanningBoardTestBarDialog sequence={5} resource="300" onInsert={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: '前に使った' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('1件')).toBeInTheDocument();
+  });
+
+  it('starts rename with the current name in the recent search and clears it when switching tabs', () => {
+    api.recent = ['ZETA', 'ALPHA'];
+    render(<PlanningBoardTestBarRenameDialog name="ALPHA" resource="300" onRename={vi.fn()} onClose={vi.fn()} />);
+    const input = screen.getByRole('textbox', { name: '名前' });
+    expect(input).toHaveValue('ALPHA');
+    expect(screen.getByRole('button', { name: '前に使った' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('1件')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'ZETA' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '機種名' }));
+    expect(input).toHaveValue('');
+    expect(screen.getByText('2件')).toBeInTheDocument();
+  });
+
+  it('passes a trimmed free-text name through the gantt insertion control', async () => {
     const create = vi.fn(async () => true);
-    render(<PlanningBoardGanttDisplay {...ganttProps()} testBarControls={controls({ create })} />);
-    fireEvent.click(screen.getByRole('button', { name: '棒を差し込む' }));
-    fireEvent.click(screen.getByRole('button', { name: 'モータブラケット' }));
-    fireEvent.click(screen.getByRole('button', { name: '差し込む' }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith('300', 30, undefined, 'モータブラケット'));
+    api.candidatesLoading = true;
+    render(<TestGantt {...ganttProps()} testBarControls={controls({ create })} />);
+    fireEvent.click(plus());
+    fireEvent.click(slots()[0]!);
+    const input = screen.getByRole('textbox', { name: '部品検索' });
+    const insert = screen.getByRole('button', { name: '差し込む' });
+    fireEvent.change(input, { target: { value: '名'.repeat(201) } });
+    expect(insert).toBeDisabled();
+    fireEvent.change(input, { target: { value: '  試作プレート ABC  ' } });
+    fireEvent.click(insert);
+    await waitFor(() => expect(create).toHaveBeenCalledWith('300', 30, undefined, '試作プレート ABC'));
   });
   it('shows a part name on the purple gantt bar, aria label and strip', () => {
     const named = testBar({ partName: 'モータブラケット', name: 'モータブラケット' });
     const f = fixture();
     const layout = buildPlanningBoardGanttLayout({ ...f.options, testBars: [named], mode: 'forward' });
-    render(<PlanningBoardGanttDisplay {...ganttProps()} layout={layout} testBarControls={controls({ bars: [named], selectedBar: named, selectedId: named.itemId })} />);
+    render(<TestGantt {...ganttProps()} category="cutting" mount={{ toggle: vi.fn(), setPallet: vi.fn(), disabled: false }} layout={layout} testBarControls={controls({ bars: [named], selectedBar: named, selectedId: named.itemId })} />);
     const bar = screen.getAllByTestId(`planning-gantt-bar-${named.itemId}`)[0]!;
     expect(bar).toHaveStyle({ backgroundColor: '#c4b5fd' });
     expect(bar).toHaveAttribute('aria-label', expect.stringContaining('モータブラケット'));
     expect(within(bar).getByText('モータブラケット')).toBeInTheDocument();
     expect(screen.getAllByText('モータブラケット').length).toBeGreaterThan(1);
+    expect(screen.queryByRole('button', { name: '取り付け' })).not.toBeInTheDocument();
   });
-  it('initializes a two-machine dialog from the selected bar and otherwise from the first machine', () => {
-    const props = ganttProps('forward', '300+301');
-    render(<PlanningBoardGanttDisplay {...props} testBarControls={controls({ selectedBar: testBar({ resourceCd: '301' }), selectedId: testBar().itemId })} />);
-    fireEvent.click(screen.getByRole('button', { name: '棒を差し込む' })); expect(screen.getByRole('button', { name: '301', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  it.each([['cutting', '300'], ['all', '300'], ['cutting', '300+301']] as const)('toggles a test bar mount in %s on %s and saves its pallet', async (category, machines) => {
+    const initial = testBar({ alternateRank: 1 });
+    const { f, data } = optimisticBoard([initial]);
+    const mounted = { ...initial, version: 2, mountedResourceCd: '300', countingStartedAt: f.options.now?.toISOString() };
+    const numbered = { ...mounted, version: 3, mountedPalletNo: 9 };
+    const unmounted = { ...initial, version: 4 };
+    for (const saved of [mounted, numbered, unmounted]) {
+      api.mutate.mockResolvedValueOnce({ sourceRevision: `r${saved.version}`, testBar: saved, testBars: [saved], items: [] });
+    }
+    const toggle = vi.fn();
+    function Harness() {
+      const { controls, queue } = useTestBoard(data);
+      const layout = buildPlanningBoardGanttLayout({ ...f.options, items: [], testBars: controls.bars, mode: 'forward' });
+      return <TestGantt {...ganttProps('forward', machines)} category={category} resourceCategories={{ '300': 'cutting' }} layout={layout}
+        testBarControls={controls} mount={{ toggle, setPallet: vi.fn(), disabled: queue.pending }} />;
+    }
+    render(<Harness />);
+    const bar = () => screen.getAllByTestId(`planning-gantt-bar-${initial.itemId}`)[0]!;
+    const mark = `planning-gantt-mount-${initial.itemId}`;
+    const doubleTap = () => {
+      fireEvent.click(bar(), { detail: 1 });
+      fireEvent.click(bar(), { detail: 1 });
+    };
+    doubleTap();
+    expect(screen.getByTestId(mark)).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'パレット番号' });
+    const pane = bar().closest('[data-testid="planning-board-gantt"]');
+    if (machines === '300+301') {
+      expect(pane).not.toContainElement(dialog);
+      expect(dialog.parentElement?.parentElement).toBe(screen.getByRole('region', { name: 'テスト加工' }).parentElement);
+    } else expect(pane).toContainElement(dialog);
+    const keypad = within(dialog);
+    await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(initial.itemId, 'mount', expect.objectContaining({ expectedVersion: 1 })));
+    fireEvent.click(keypad.getByRole('button', { name: '9' }));
+    await waitFor(() => expect(keypad.getByRole('button', { name: '決定' })).toBeEnabled());
+    fireEvent.click(keypad.getByRole('button', { name: '決定' }));
+    await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(initial.itemId, 'mount', expect.objectContaining({ expectedVersion: 2, mountedPalletNo: 9 })));
+    expect(screen.getByTestId(mark)).toHaveTextContent('9');
+    doubleTap();
+    await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(initial.itemId, 'unmount', expect.objectContaining({ expectedVersion: 3 })));
+    expect(screen.queryByTestId(mark)).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'パレット番号' })).not.toBeInTheDocument();
+    expect(toggle).not.toHaveBeenCalled();
+  });
+  it('right-drags a mounted test head without opening the menu and rolls back a failed queued shift', async () => {
+    vi.stubGlobal('PointerEvent', MouseEvent);
+    const start = '2026-11-04T23:00:00.000Z';
+    const first = '2026-11-04T23:05:00.000Z';
+    const second = '2026-11-04T23:10:00.000Z';
+    const head = testBar({ alternateRank: 1, mountedResourceCd: '300', countingStartedAt: start });
+    const { f, data } = optimisticBoard([head]);
+    const board = { ...data, resources: ['300'], resourceCategories: { '300': 'cutting' as const } };
+    const onError = vi.fn();
+    let saveFirst!: (result: { countingStartedAt: string }) => void;
+    let failSecond!: (error: Error) => void;
+    api.shift.mockImplementationOnce(() => new Promise((resolve) => { saveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { failSecond = reject; }));
+
+    function Harness({ current = head }: { current?: GrindingPlanningBoardTestBar }) {
+      const { controls, queue } = useTestBoard({ ...board, testBars: [current] }, onError);
+      const ganttLayout = buildPlanningBoardGanttLayout({ ...f.options, category: 'cutting', resources: board.resources,
+        items: [], testBars: controls.bars, scale: 2 });
+      return <PlanningBoardPageView {...{
+        data: board, ganttEnabled: true, ganttLayout, gantt: {
+          mode: 'forward', scale: 2, testBarControls: controls, singleResourceLanes: board.resources, dailyHoursByResource: {}
+        },
+        category: 'cutting', view: 'resource', allocation: 'alternate', resourcesQuery: {}, selectedItemIds: new Set<string>(),
+        focusedSeiban: null, setFocusedSeiban: vi.fn(), registeredFseibans: [],
+        bulkReady: true, rankMutationReady: true, writeQueue: queue, mountActions: { toggle: vi.fn(), setPallet: vi.fn() }
+      } as unknown as ComponentProps<typeof PlanningBoardPageView>} />;
+    }
+
+    const { rerender } = render(<Harness />);
+    const bar = () => screen.getByTestId(`planning-gantt-bar-${head.itemId}`);
+    const left = () => parseFloat(bar().style.left);
+    const initialLeft = left();
+    const step = parseFloat(bar().style.width) / 6;
+    const down = () => fireEvent.pointerDown(bar(), { clientX: 100, button: 2, buttons: 2 });
+    const up = () => fireEvent.pointerUp(bar(), { clientX: 100 + step, button: 2 });
+    down();
+    expect(fireEvent.contextMenu(bar(), { button: 2 })).toBe(false);
+    fireEvent.pointerMove(bar(), { clientX: 100 + step, buttons: 2 });
+    expect(left()).toBeGreaterThan(initialLeft);
+    expect(api.shift).not.toHaveBeenCalled();
+    up();
+    expect(api.shift).toHaveBeenCalledExactlyOnceWith({ itemId: head.itemId, expectedCountingStartedAt: start, countingStartedAt: first });
+    const firstLeft = left();
+    down();
+    up();
+    expect(api.shift).toHaveBeenCalledTimes(1);
+    expect(left()).toBeGreaterThan(firstLeft);
+    await act(async () => saveFirst({ countingStartedAt: first }));
+    expect(api.shift).toHaveBeenLastCalledWith({ itemId: head.itemId, expectedCountingStartedAt: first, countingStartedAt: second });
+    const failure = new Error('save failed');
+    await act(async () => failSecond(failure));
+    expect(onError).toHaveBeenCalledWith(failure);
+    expect(left()).toBeCloseTo(firstLeft);
+    rerender(<Harness current={{ ...head, countingStartedAt: first }} />);
+    rerender(<Harness current={head} />);
+    expect(left()).toBeCloseTo(initialLeft);
+  });
+  it('shows a full-width machine name in half-width on the bar, strip and candidates', () => {
+    const named = testBar({ partName: 'ＤＡＤ３２４０', name: 'ＤＡＤ３２４０' });
+    const f = fixture();
+    const layout = buildPlanningBoardGanttLayout({ ...f.options, testBars: [named], mode: 'forward' });
+    render(<TestGantt {...ganttProps()} layout={layout} testBarControls={controls({ bars: [named], selectedBar: named, selectedId: named.itemId })} />);
+    const bar = screen.getAllByTestId(`planning-gantt-bar-${named.itemId}`)[0]!;
+    expect(bar).toHaveAttribute('aria-label', expect.stringContaining('DAD3240'));
+    expect(within(bar).getByText('DAD3240')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'テスト加工' })).getByText('DAD3240')).toBeInTheDocument();
+    expect(screen.queryByText('ＤＡＤ３２４０')).not.toBeInTheDocument();
+    cleanup();
+    render(<PlanningBoardTestBarDialog sequence={5} resource="300" onInsert={vi.fn(async () => true)} onClose={vi.fn()} />);
+    expect(within(screen.getByRole('group', { name: '部品候補' })).getByRole('button', { name: /ﾌﾟﾚｰﾄA-1/ })).toHaveTextContent('ﾌﾟﾚｰﾄA-1');
+    expect(screen.getByText('2件')).toBeInTheDocument();
+  });
+  it('uses the marker machine in the two-machine view, including an empty lane', async () => {
+    const create = vi.fn(async () => true);
+    render(<TestGantt {...ganttProps('forward', '300+301')} testBarControls={controls({ create })} />);
+    fireEvent.click(plus());
+    fireEvent.click(within(screen.getByRole('region', { name: '301' })).getByRole('button', { name: 'ここに差し込む' }));
+    fireEvent.click(screen.getByRole('button', { name: '軸受' }));
+    fireEvent.click(screen.getByRole('button', { name: '差し込む' }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith('301', 30, undefined, '軸受'));
   });
   it('shows the test name and minutes with the approved bar colors', () => {
-    render(<PlanningBoardGanttDisplay {...ganttProps()} />);
+    render(<TestGantt {...ganttProps()} />);
     const bar = screen.getAllByTestId(`planning-gantt-bar-${testBar().itemId}`)[0]!;
     expect(bar).toHaveStyle({ backgroundColor: '#c4b5fd', color: '#1e1b4b' });
     expect(within(bar).getByText('テスト4')).toBeInTheDocument(); expect(within(bar).getByText('30分')).toBeInTheDocument();
   });
-  it('inserts after the ordinary bar opened with a normal tap', async () => {
-    const props = ganttProps(); const create = vi.fn(async () => true);
-    render(<PlanningBoardGanttDisplay {...props} testBarControls={controls({ create })} />);
-    const first = fixture().items[0]!;
-    fireEvent.click(screen.getAllByTestId(`planning-gantt-bar-${first.itemId}`)[0]!);
-    fireEvent.click(screen.getByRole('button', { name: '棒を差し込む' }));
+  it('shows only the test rank band and skips missing standard hours', async () => {
+    const f = fixture();
+    const items = [
+      { ...f.items[0]!, specialDue: { kind: 'today' as const, expiresAt: '2099-01-01' } },
+      { ...f.items[1]!, standardHoursMissing: true },
+    ];
+    const create = vi.fn(async () => true);
+    const layout = buildPlanningBoardGanttLayout({ ...f.options, items, mode: 'forward' });
+    render(<TestGantt {...ganttProps('forward', null)} toolbar layout={layout} testBarResources={['300']} testBarControls={controls({ create })} />);
+    fireEvent.click(plus());
+    expect(slots()).toHaveLength(2);
+    fireEvent.click(slots().at(-1)!);
     fireEvent.click(screen.getByRole('button', { name: '差し込む' }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith('300', 30, expect.objectContaining({ itemId: first.itemId }), null));
+    await waitFor(() => expect(create).toHaveBeenCalledWith('300', 30, expect.objectContaining({ itemId: testBar().itemId }), null));
   });
   it('opens the strip for an inserted selection in the two-machine view', () => {
-    render(<PlanningBoardGanttDisplay {...ganttProps('forward', '300+301')} testBarControls={controls({ selectedBar: testBar(), selectedId: testBar().itemId })} />);
+    render(<TestGantt {...ganttProps('forward', '300+301')} testBarControls={controls({ selectedBar: testBar(), selectedId: testBar().itemId })} />);
     expect(screen.getByRole('button', { name: '消す' })).toBeInTheDocument();
   });
   it('shows manual completion, delete and close in the selected test strip', () => {
     const complete = vi.fn(), remove = vi.fn(), close = vi.fn();
-    const { rerender } = render(<PlanningBoardTestBarStrip item={testBar()} bottom={0} onComplete={complete} onRemove={remove} onClose={close} />);
-    expect(screen.getByText('300 · 30分')).toBeInTheDocument();
+    const { rerender } = render(<PlanningBoardTestBarStrip item={testBar()} bottom={0} onComplete={complete} onChangeMinutes={vi.fn()} onRemove={remove} onClose={close} />);
+    expect(screen.getByText('300')).toBeInTheDocument(); expect(screen.getByText('30分')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '完了にする' })); expect(complete).toHaveBeenCalledWith(testBar(), 'complete');
-    rerender(<PlanningBoardTestBarStrip item={testBar({ isCompleted: true })} bottom={0} onComplete={complete} onRemove={remove} onClose={close} />);
+    rerender(<PlanningBoardTestBarStrip item={testBar({ isCompleted: true })} bottom={0} onComplete={complete} onChangeMinutes={vi.fn()} onRemove={remove} onClose={close} />);
     fireEvent.click(screen.getByRole('button', { name: '未完了に戻す' })); expect(complete).toHaveBeenLastCalledWith(testBar({ isCompleted: true }), 'incomplete');
     fireEvent.click(screen.getByRole('button', { name: '消す' })); expect(remove).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '× 閉じる' })); expect(close).toHaveBeenCalled();
   });
+  it('changes the minutes in steps of five and disables − at 5', async () => {
+    const made = testBar(); api.mutate.mockResolvedValue({ sourceRevision: 'r2', testBar: { ...made, minutes: 35, version: 2 }, testBars: [{ ...made, minutes: 35, version: 2 }], items: [] });
+    const enqueue = (write: PlanningBoardWrite) => { void write.save({ sourceRevision: 'r1', item: (item) => item }).then(write.onSaved); return true; };
+    const data = { siteKey: 'site', sourceRevision: 'r1', testBars: [made], nextTestBarSequence: 5 } as unknown as GrindingPlanningBoardResponse;
+    const Harness = () => {
+      const testControls = usePlanningBoardTestBars({ data, enqueue, remember: vi.fn(), disabled: false });
+      return testControls.selectedBar
+        ? <PlanningBoardTestBarStrip item={testControls.selectedBar} bottom={0} onComplete={vi.fn()} onChangeMinutes={testControls.changeMinutes} onRemove={vi.fn()} onClose={vi.fn()} />
+        : <button type="button" onClick={() => testControls.select(made, true)}>選ぶ</button>;
+    };
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: '選ぶ' }));
+    fireEvent.click(screen.getByRole('button', { name: '5分長く' }));
+    expect(await screen.findByText('35分')).toBeInTheDocument();
+    expect(api.mutate).toHaveBeenCalledWith(made.itemId, 'minutes', expect.objectContaining({ minutes: 35, expectedVersion: 1 }));
+    cleanup();
+    render(<PlanningBoardTestBarStrip item={testBar({ minutes: 5 })} bottom={0} onComplete={vi.fn()} onChangeMinutes={vi.fn()} onRemove={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: '5分短く' })).toBeDisabled();
+  });
+  it.each(['grinding', 'cutting'] as const)('renames from the %s strip using the existing versioned mutation', async (category) => {
+    const made = testBar();
+    const renamed = { ...made, partName: 'モータブラケット', name: 'モータブラケット', version: 2 };
+    api.mutate.mockResolvedValue({ sourceRevision: 'r2', testBar: renamed, testBars: [renamed], items: [] });
+    const enqueue = (write: PlanningBoardWrite) => { void write.save({ sourceRevision: 'r1', item: (item) => item }).then(write.onSaved); return true; };
+    const data = { siteKey: 'site', sourceRevision: 'r1', testBars: [made] } as unknown as GrindingPlanningBoardResponse;
+    function Harness() {
+      const controls = usePlanningBoardTestBars({ data, enqueue, remember: vi.fn(), disabled: false });
+      return <TestGantt {...ganttProps()} category={category} testBarControls={{ ...controls, selectedBar: controls.bars[0] ?? null }} />;
+    }
+    const client = new QueryClient();
+    const candidatesKey = productionScheduleQueryKeys.grindingPlanningBoardTestBarPartCandidates();
+    client.setQueryData(candidatesKey, { parts: [], recent: [] });
+    render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '名前を書き換える' }));
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: '名前' });
+    expect(input).toHaveFocus();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, made.name.length]);
+    fireEvent.click(screen.getByRole('button', { name: '全部消す' }));
+    expect(screen.getByRole('button', { name: '決める' })).toBeDisabled();
+    fireEvent.change(input, { target: { value: 'ラケ' } });
+    const candidate = screen.getByRole('button', { name: 'モータブラケット' });
+    expect(within(candidate).queryByText('★')).not.toBeInTheDocument();
+    fireEvent.click(candidate);
+    fireEvent.click(screen.getByRole('button', { name: '決める' }));
+    await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(made.itemId, 'rename', expect.objectContaining({ partName: renamed.partName, expectedVersion: 1 })));
+    expect(within(screen.getByRole('region', { name: 'テスト加工' })).getByText(renamed.name)).toBeInTheDocument();
+    expect(client.getQueryState(candidatesKey)?.isInvalidated).toBe(true);
+    client.clear();
+  });
   it('keeps a completed selection available for the second ✓ press after its bar disappears', () => {
-    render(<PlanningBoardGanttDisplay {...ganttProps()} testBarControls={controls({ bars: [testBar({ isCompleted: true })], selectedBar: testBar({ isCompleted: true }), selectedId: testBar().itemId })} />);
+    render(<TestGantt {...ganttProps()} testBarControls={controls({ bars: [testBar({ isCompleted: true })], selectedBar: testBar({ isCompleted: true }), selectedId: testBar().itemId })} />);
     expect(screen.getByRole('button', { name: '未完了に戻す' })).toBeInTheDocument();
   });
   it('adds unfinished test minutes to both time sources', () => {
@@ -393,9 +621,112 @@ function optimisticBoard(initialBars = [testBar()]) {
 function useTestBoard(data: GrindingPlanningBoardResponse, onError = vi.fn()) {
   const queue = usePlanningBoardWriteQueue({ scope: data.siteKey, items: data.items, order: data.seibanOrder, sourceRevision: data.sourceRevision,
     refresh: async () => undefined, onStart: vi.fn(), onSuccess: vi.fn(), onError });
-  const controls = usePlanningBoardTestBars({ data, items: queue.items, enqueue: queue.enqueue, remember: vi.fn(), disabled: queue.pending });
+  const controls = usePlanningBoardTestBars({ data, items: queue.items, enqueue: queue.enqueue,
+    testBarTiming: queue.testBarTiming, remember: vi.fn(), disabled: queue.pending });
   return { controls, queue };
 }
+
+describe('切削の入れた分', () => {
+  it('counts selected test bars, clears their strip, and copies them after the added normal bar', async () => {
+    const resourceCd = '021';
+    const original = testBar({ resourceCd, partName: '試作プレート', name: '試作プレート', minutes: 45 });
+    const second = testBar({ resourceCd, itemId: 'test:second', itemRevision: 'test:s1', alternateRank: 3 });
+    const { f, data } = optimisticBoard([original, second]);
+    const [entered, available] = f.items.map((item, index) => ({ ...item, kind: 'piece' as const, fhincd: 'PLATE',
+      fseiban: 'LOT', processOrder: '10', entered: index === 0, originalResourceCd: resourceCd, effectiveResourceCd: resourceCd }));
+    data.items = [entered!, available!];
+    const added = { ...available!, entered: true, alternateRank: 4, itemRevision: 'saved-normal', version: 2 };
+    const firstCopy = { ...original, itemId: 'test:copy-1', itemRevision: 'test:c1', version: 1, alternateRank: 5 };
+    const secondCopy = { ...second, itemId: 'test:copy-2', itemRevision: 'test:c2', alternateRank: 6 };
+    api.create.mockResolvedValueOnce({ sourceRevision: 'r3', testBar: firstCopy, testBars: [original, second, firstCopy] })
+      .mockResolvedValueOnce({ sourceRevision: 'r4', testBar: secondCopy, testBars: [original, second, firstCopy, secondCopy] });
+    const save = vi.fn(async (_request) => ({ sourceRevision: 'r2', items: [added] }));
+    const resources = ['021', '022'];
+    function Board() {
+      const { controls, queue } = useTestBoard(data);
+      const layout = buildPlanningBoardGanttLayout({ ...f.options, items: queue.items.filter(item => item.entered),
+        testBars: controls.bars, resources, mode: 'forward' });
+      const actions = planningBoardEnteredOrderActions({ only: true, disabled: false, writing: queue.pending,
+        tests: controls, savedTests: new Map(), currentItems: () => queue.items, enqueue: queue.enqueue, save,
+        seibanOrder: data.seibanOrder, canMoveResource: () => true, hasPendingSeiban: () => false, remember: vi.fn(), notify: vi.fn() });
+      return <TestGantt {...ganttProps()} layout={layout} category="cutting" singleResourceCd="021+022" resourceLanes={resources}
+        enteredOrder={{ only: true, change: vi.fn(), commit: actions.commit }} testBarControls={controls} />;
+    }
+    render(<Board />);
+    const bar = (id: string) => screen.getAllByTestId(`planning-gantt-bar-${id}`)[0]!;
+    fireEvent.click(bar(original.itemId));
+    expect(bar(original.itemId)).toHaveAttribute('aria-pressed', 'true');
+    expect(bar(original.itemId)).toHaveClass('outline-yellow-300');
+    expect(screen.getByText('1件')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'テスト加工' })).toHaveTextContent('試作プレート');
+    fireEvent.click(screen.getByRole('button', { name: '選択を外す' }));
+    expect(bar(original.itemId)).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('region', { name: 'テスト加工' })).not.toBeInTheDocument();
+
+    fireEvent.click(bar(entered!.itemId));
+    fireEvent.click(bar(original.itemId));
+    fireEvent.click(bar(second.itemId));
+    expect(screen.getByText('3件')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'もう1回' }));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(2));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ items: [expect.objectContaining({ itemId: added.itemId, entered: true, alternateRank: 4 })] }));
+    expect(api.create).toHaveBeenNthCalledWith(1, expect.objectContaining({ sourceRevision: 'r2', resourceCd,
+      partName: original.partName, minutes: 45, afterItem: { itemId: added.itemId, itemRevision: added.itemRevision, overrideVersion: 2 } }));
+    expect(api.create).toHaveBeenNthCalledWith(2, expect.objectContaining({ sourceRevision: 'r3', resourceCd,
+      partName: null, minutes: 30, afterItem: { itemId: firstCopy.itemId, itemRevision: firstCopy.itemRevision, overrideVersion: 1 } }));
+  });
+
+  it('keeps test bars out of a mixed selection drag while allowing a test bar to move on its own', () => {
+    const f = fixture();
+    const test = testBar();
+    const normal = f.items[0]!;
+    const panes = [[{ item: normal, start: 1 }, { item: test, start: 2 }]] as GanttBar[][];
+    const { result } = renderHook(() => usePlanningBoardEnteredGantt({
+      enteredOrder: { only: true, change: vi.fn(), commit: vi.fn() }, testBarControls: controls()
+    }, panes, null, vi.fn()));
+    act(() => { result.current.toggle(normal.itemId); result.current.toggle(test.itemId); });
+    expect(result.current.selectedIds).toEqual(new Set([normal.itemId, test.itemId]));
+    expect(result.current.drag!.idsFor(normal.itemId)).toEqual(new Set([normal.itemId]));
+    expect(result.current.drag!.idsFor(test.itemId)).toBeUndefined();
+  });
+
+  it('counts a test bar selected after inserting it in the entered selection', () => {
+    const f = fixture();
+    const test = testBar();
+    const panes = [[{ item: f.items[0]!, start: 1 }, { item: test, start: 2 }]] as GanttBar[][];
+    const enteredOrder = { only: true, change: vi.fn(), commit: vi.fn() };
+    const { result, rerender } = renderHook(({ selectedId }) => usePlanningBoardEnteredGantt({
+      enteredOrder, testBarControls: controls({ selectedId, selectedBar: selectedId ? test : null })
+    }, panes, null, vi.fn()), { initialProps: { selectedId: null as string | null } });
+    rerender({ selectedId: test.itemId });
+    expect(result.current.selectedIds).toEqual(new Set([test.itemId]));
+    expect(result.current.testSelected).toBe(true);
+  });
+
+  it('counts an already selected test bar when switching to the entered-only view', () => {
+    const f = fixture();
+    const test = testBar();
+    const panes = [[{ item: f.items[0]!, start: 1 }, { item: test, start: 2 }]] as GanttBar[][];
+    const testBarControls = controls({ selectedId: test.itemId, selectedBar: test });
+    const { result, rerender } = renderHook(({ only }) => usePlanningBoardEnteredGantt({
+      enteredOrder: { only, change: vi.fn(), commit: vi.fn() }, testBarControls
+    }, panes, null, vi.fn()), { initialProps: { only: false } });
+    expect(result.current.selectedIds).toEqual(new Set());
+    rerender({ only: true });
+    expect(result.current.selectedIds).toEqual(new Set([test.itemId]));
+  });
+
+  it('counts a selected test bar when the entered-only view mounts', () => {
+    const f = fixture();
+    const test = testBar();
+    const panes = [[{ item: f.items[0]!, start: 1 }, { item: test, start: 2 }]] as GanttBar[][];
+    const { result } = renderHook(() => usePlanningBoardEnteredGantt({
+      enteredOrder: { only: true, change: vi.fn(), commit: vi.fn() },
+      testBarControls: controls({ selectedId: test.itemId, selectedBar: test })
+    }, panes, null, vi.fn()));
+    expect(result.current.selectedIds).toEqual(new Set([test.itemId]));
+  });
+});
 
 describe('テスト加工の楽観表示', () => {
   it.each(['create', 'delete', 'complete', 'incomplete'] as const)('shows %s before saving and rolls back on failure', async (action) => {
@@ -454,10 +785,11 @@ describe('テスト加工の楽観表示', () => {
     const { data, f } = optimisticBoard([]);
     function Board() {
       const { controls, queue } = useTestBoard(data);
-      return <PlanningBoardGanttDisplay {...ganttProps()} layout={buildPlanningBoardGanttLayout({ ...f.options, items: queue.items, testBars: [...controls.bars] })} testBarControls={controls} />;
+      return <TestGantt {...ganttProps()} layout={buildPlanningBoardGanttLayout({ ...f.options, items: queue.items, testBars: [...controls.bars] })} testBarControls={controls} />;
     }
     render(<Board />);
-    fireEvent.click(screen.getByRole('button', { name: '棒を差し込む' }));
+    fireEvent.click(plus());
+    fireEvent.click(slots()[0]!);
     fireEvent.click(screen.getByRole('button', { name: '差し込む' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'テスト加工' })).not.toBeInTheDocument());
     expect(document.querySelector('[data-testid^="planning-gantt-bar-test:pending:"]')).toBeInTheDocument();

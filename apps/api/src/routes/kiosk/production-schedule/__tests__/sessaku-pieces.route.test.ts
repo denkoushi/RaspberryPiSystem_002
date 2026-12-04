@@ -4,10 +4,11 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import { registerErrorHandler } from '../../../../plugins/error-handler.js';
 import { prisma } from '../../../../lib/prisma.js';
 import { ApiError } from '../../../../lib/errors.js';
-const mocks = vi.hoisted(() => ({ split: vi.fn(), merge: vi.fn(), opSplit: vi.fn(), opMerge: vi.fn(), completion: vi.fn(), opCompletion: vi.fn(), autoSplit: vi.fn(), wake: vi.fn() }));
+const mocks = vi.hoisted(() => ({ split: vi.fn(), merge: vi.fn(), opSplit: vi.fn(), opMerge: vi.fn(), completion: vi.fn(), opCompletion: vi.fn(), autoSplit: vi.fn(), wake: vi.fn(), align: vi.fn() }));
 vi.mock('../../../../services/production-schedule/sessaku-pieces/sessaku-pieces.service.js', () => ({ splitSessakuPieces: mocks.split, mergeSessakuPieces: mocks.merge, splitSessakuPieceOps: mocks.opSplit, mergeSessakuPieceOps: mocks.opMerge, setSessakuPieceCompletion: mocks.completion, setSessakuPieceOpCompletion: mocks.opCompletion }));
 vi.mock('../../../../services/production-schedule/sessaku-pieces/auto-unit-split.service.js', () => ({ autoSplitSessakuUnits: mocks.autoSplit }));
 vi.mock('../../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js', () => ({ wakeSessakuAutoUnitSplit: mocks.wake }));
+vi.mock('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js', () => ({ alignPlanningBoardMountTiming: mocks.align }));
 import { registerSessakuPiecesRoutes } from '../sessaku-pieces.js';
 vi.mock('../../../../lib/prisma.js', () => ({ prisma: { productionScheduleSessakuPieceAuditLog: { create: vi.fn() } } }));
 const base = '/kiosk/production-schedule/grinding-planning-board/pieces';
@@ -107,6 +108,8 @@ describe('sessaku piece routes', () => {
     expect((await instance.inject({ method: 'PUT', url: `${base}/${pieceId}/ops/20/completion`, payload })).statusCode).toBe(200);
     expect(mocks.opCompletion).toHaveBeenCalledWith({ intent: 'incomplete', dueSource: 'excel', expectedPieceSetVersion: 2, itemRevision: payload.itemRevision,
       siteKey: 'server-site', pieceId, opNo: 20, audit: expect.objectContaining({ action: 'op_uncomplete' }) });
+    expect(mocks.align).toHaveBeenCalledExactlyOnceWith('server-site');
+    expect(mocks.opCompletion.mock.invocationCallOrder[0]).toBeLessThan(mocks.align.mock.invocationCallOrder[0]!);
     for (const opNo of ['0', '21', '1.5', 'x']) {
       expect((await instance.inject({ method: 'PUT', url: `${base}/${pieceId}/ops/${opNo}/completion`, payload })).statusCode).toBe(400);
     }

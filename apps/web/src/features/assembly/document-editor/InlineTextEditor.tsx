@@ -53,7 +53,7 @@ export function InlineTextEditor({ element, crop, onCommit, onFinish, registerFl
   };
   const scaleX = crop?.widthRatio ?? 1, scaleY = crop?.heightRatio ?? 1;
   return <textarea ref={input} aria-label="本文をその場で編集" value={text} maxLength={12000}
-    className="pointer-events-auto absolute resize-none overflow-hidden border-0 p-0.5 outline outline-2 outline-blue-500"
+    className="pointer-events-auto absolute resize-none overflow-y-auto overflow-x-hidden overscroll-contain border-0 p-0.5 outline outline-2 outline-blue-500"
     style={{ left: `${(element.bbox.xRatio - (crop?.xRatio ?? 0)) / scaleX * 100}%`, top: `${(element.bbox.yRatio - (crop?.yRatio ?? 0)) / scaleY * 100}%`, width: `${element.bbox.widthRatio / scaleX * 100}%`, height: `${element.bbox.heightRatio / scaleY * 100}%`, zIndex: 1_000_002,
       backgroundColor: element.mask?.enabled ? element.mask.color : '#ffffff', color: element.style?.color ?? '#0f172a', fontFamily: element.style?.fontFamily, fontSize: overlayTextFontSize(element.style?.fontSizeRatio, crop), fontWeight: element.style?.fontWeight ?? 'normal', textAlign: element.style?.align === 'center' ? 'center' : element.style?.align === 'end' ? 'right' : 'left' }}
     onChange={event => { draft.current = event.target.value; setText(event.target.value); live.current.onDraftChange?.(event.target.value === element.text ? null : { ...element, text: event.target.value }); }}

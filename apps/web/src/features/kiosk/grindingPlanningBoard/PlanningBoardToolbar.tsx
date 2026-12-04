@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useTransition } from 'rea
 import { createPortal } from 'react-dom';
 
 import { PlanningBoardPinIcon } from './gantt/PlanningBoardPinIcon';
+import { PlanningBoardSeibanDrawerButton } from './gantt/planningBoardSeibanDrawer';
 import { GANTT_SCALES, ganttScaleLabel } from './gantt/usePersistedPlanningBoardGanttScale';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { pageZoom } from './pageZoom';
@@ -11,6 +12,7 @@ import { PlanningBoardOrderScan } from './PlanningBoardOrderScan';
 import { PlanningBoardPairsDialog } from './PlanningBoardPairsDialog';
 import { PlanningBoardSingleResourcePicker } from './PlanningBoardSingleResourcePicker';
 import { planningBoardPair } from './planningBoardTwoMachine';
+import { usePersistedPlanningBoardDayGoal } from './usePersistedPlanningBoardDayGoal';
 import { usePersistedPlanningBoardFillHeight } from './usePersistedPlanningBoardFillHeight';
 import { usePersistedPlanningBoardPieceLinks } from './usePersistedPlanningBoardPieceLinks';
 import { SCHEDULE_SOURCE_OPTIONS } from './usePlanningBoardScheduleSource';
@@ -96,7 +98,7 @@ export type PlanningBoardToolbarProps = {
   onOpenSingleResourcePicker?: (anchor: HTMLElement) => void;
   onCloseSingleResourcePicker?: () => void;
   onSingleResourceChange?: (resource: string | null) => void;
-  onTestBarAdd?: () => void;
+  onTestBarAdd?: (() => void) & { pressed?: boolean };
   testBarDisabled?: boolean;
   ganttEnabled?: boolean;
   onToggleGantt?: () => void;
@@ -212,6 +214,7 @@ export function PlanningBoardToolbar({
     onClick={() => setPairsOpen(true)}
     className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border border-slate-600 text-[13px] font-bold text-sky-300 disabled:opacity-40">組</button>;
   const { pieceLinks, changePieceLinks } = usePersistedPlanningBoardPieceLinks();
+  const [dayGoal, changeDayGoal] = usePersistedPlanningBoardDayGoal();
   const fill = usePersistedPlanningBoardFillHeight(category === 'grinding');
   const showFillHeight = fill.available && ganttEnabled && ganttMode === 'forward' && (view === 'resource' || Boolean(singleResourceCd));
   const [scaleOpen, setScaleOpen] = useState(false);
@@ -256,16 +259,7 @@ export function PlanningBoardToolbar({
   return (
     <div className="relative">
     <div ref={toolbar} data-planning-board-toolbar className="[&_button[aria-disabled=true]]:opacity-55 flex group-data-[top-hidden]/board:hidden h-[66px] min-w-0 flex-nowrap items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-lg border border-slate-800 bg-slate-925 px-2 py-1.5">
-      <button
-        type="button"
-        onClick={onOpenDrawer}
-        disabled={Boolean(orderPreview)}
-        className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-slate-500 bg-slate-800 pl-3 pr-2 text-[13px] font-bold text-slate-100 hover:border-emerald-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
-        aria-label="製番登録ペインを開く"
-      >
-        製番
-        <span className="min-w-6 rounded-full bg-slate-950 px-1.5 py-0.5 text-center tabular-nums text-emerald-300">{registeredCount}</span>
-      </button>
+      <PlanningBoardSeibanDrawerButton count={registeredCount} onClick={onOpenDrawer} disabled={Boolean(orderPreview)} className="min-h-11 pr-2" />
       <PlanningBoardDropdown ariaLabel="区分" value={scheduleSource}
         closedLabel={scheduleSource === 'both' ? '一般・D社' : scheduleSource === 'general' ? '一般' : 'D社'}
         options={SCHEDULE_SOURCE_OPTIONS}
@@ -314,9 +308,9 @@ export function PlanningBoardToolbar({
             className={clsx('h-[46px] shrink-0 rounded-md border px-3 text-[13px] font-bold', singleResourceCd ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 text-sky-300')}>
             {singleResourceCd ? `${singleResourceCd} ✕` : '1台'}
           </button>}
-          {!singleResourceCd && ganttMode === 'forward' && allocation === 'alternate' && onTestBarAdd && <button type="button" aria-label="棒を差し込む"
+          {!singleResourceCd && view === 'resource' && ganttMode === 'forward' && allocation === 'alternate' && onTestBarAdd && <button type="button" aria-label="棒を差し込む" aria-pressed={onTestBarAdd.pressed ?? false}
             onClick={onTestBarAdd} disabled={testBarDisabled || Boolean(orderPreview) || frozen}
-            className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border border-violet-400 bg-violet-400/15 text-2xl font-bold text-violet-300 disabled:opacity-40">＋</button>}
+            className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border border-violet-400 bg-violet-400/15 text-2xl font-bold text-violet-300 aria-pressed:bg-violet-300 aria-pressed:text-indigo-950 disabled:opacity-40">＋</button>}
           {pairsButton}
           {!orderPreview && singleResourcePickerAnchor && onSingleResourceChange && onCloseSingleResourcePicker && <PlanningBoardSingleResourcePicker
             anchor={singleResourcePickerAnchor} resources={singleResourceLanes} resourceCd={planningBoardPair(singleResourceCd, singleResourceLanes)?.[0] ?? singleResourceCd} resourceNameMap={singleResourceNameMap}
@@ -449,6 +443,11 @@ export function PlanningBoardToolbar({
           <circle cx="5" cy="6" r="2" /><path d="M5 8c0 7 14 1 14 8" /><circle cx="19" cy="18" r="2" />
         </svg>
       </button>}
+      {ganttEnabled && (category === 'grinding' || category === 'cutting') &&
+        <button type="button" aria-label="今日の分の終わりを表示" aria-pressed={dayGoal} onClick={() => changeDayGoal(!dayGoal)}
+          className={clsx('grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border', dayGoal ? 'border-sky-300 bg-sky-400' : 'border-slate-600')}>
+          <svg width="18" height="14" viewBox="0 0 18 14" aria-hidden="true" className="fill-red-500"><path d="M0 0h18L9 14z" /></svg>
+        </button>}
       {showFillHeight && <button type="button" aria-label="行を縦いっぱいに伸ばす" aria-pressed={fill.fillHeight}
         onClick={() => fill.changeFillHeight(!fill.fillHeight)}
         className={clsx('ml-auto grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border', fill.fillHeight ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 text-sky-300')}>
