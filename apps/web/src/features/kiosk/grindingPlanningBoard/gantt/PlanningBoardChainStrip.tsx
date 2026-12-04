@@ -77,7 +77,7 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, re
     {bars.map((bar, index) => <Fragment key={bar.item.itemId}>
       {index > 0 && (bars[index - 1]!.item.parentItemId ?? bars[index - 1]!.item.itemId) !== (bar.item.parentItemId ?? bar.item.itemId) && <span aria-hidden="true" className="text-slate-600">→</span>}
       <button type="button" aria-current={currentItemId === bar.item.itemId ? 'step' : undefined}
-        className={clsx('flex min-h-11 shrink-0 items-center gap-2 rounded border px-2 py-1 text-left', currentItemId === bar.item.itemId ? 'border-slate-900 bg-yellow-400 ring-2 ring-slate-900' : 'border-slate-500 bg-white', bar.item.isCompleted && 'opacity-45')}
+        className={clsx('flex min-h-11 shrink-0 items-center gap-2 rounded border px-2 py-1 text-left', currentItemId === bar.item.itemId ? 'border-slate-900 bg-yellow-400 ring-2 ring-slate-900' : 'border-slate-500 bg-white', bar.item.isCompleted && currentItemId !== bar.item.itemId && 'opacity-45')}
         disabled={bar.item.isCompleted}
         onClick={() => onStep(bar)}>
         <span className={clsx('grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full font-mono font-bold', currentItemId === bar.item.itemId ? 'bg-slate-900 text-yellow-400' : 'bg-slate-700 text-white')}>{positions[index]}</span>
@@ -86,7 +86,7 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, re
           <strong className="text-slate-700">{ganttResourceLabel(normalizeMachineName(bar.resource), resourceNameMap[bar.resource])}</strong>
         </span>
       </button>
-      {!bar.item.isCompleted && <span className="contents text-slate-100"><PlanningBoardPiecePopover item={bar.item} variant="gantt" selected={selectedItemIds.has(bar.item.itemId)} disabled={pieceDisabled || disabled || completionPendingItemIds?.has(bar.item.itemId)} /></span>}
+      {!bar.item.isCompleted && <span className="contents text-slate-900 [&_button]:text-slate-100"><PlanningBoardPiecePopover item={bar.item} variant="gantt" selected={selectedItemIds.has(bar.item.itemId)} disabled={pieceDisabled || disabled || completionPendingItemIds?.has(bar.item.itemId)} /></span>}
       {onCompleteToggle && <PlanningBoardCompletionButton item={bar.item} onToggle={onCompleteToggle} tone="light"
         disabled={disabled || completionPendingItemIds?.has(bar.item.itemId)} />}
       {mount && !bar.item.isCompleted && (!canMount || canMount(bar.item)) && <button type="button" aria-label="取り付け"
