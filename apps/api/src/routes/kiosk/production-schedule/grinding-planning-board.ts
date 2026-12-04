@@ -5,7 +5,8 @@ import { updateGrindingPlanningBoardResourceMove } from '../../../services/produ
 import { boardRevision, getOrCreateState, readState, readStateUncheckedFseibans, stateOrder } from '../../../services/production-schedule/grinding-planning-board/state.js';
 import { splitSessakuUnitsForSeibans } from '../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js';
 import { prisma } from '../../../lib/prisma.js';
-import { createPlanningTestBar, getPlanningTestBarPartCandidates, mutatePlanningTestBar } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
+import { createPlanningTestBar, getPlanningTestBarPartCandidates, mutatePlanningTestBar, projectPlanningTestBar } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../../services/production-schedule/constants.js';
 import { createPlanningPair, deletePlanningPair, getPlanningPairCandidates, getPlanningPairStatus, getPlanningPairSuggestions, readPlanningPairs } from '../../../services/production-schedule/grinding-planning-board/pairs.js';
 import { grindingPlanningBoardDueSourceSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
 import { readGrindingPlanningBoardArrivalRevision } from '../../../services/production-schedule/grinding-planning-board/read-arrival-revision.js';
@@ -452,7 +453,17 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         }
         const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...mutation, action,
           ...(typeof partName === 'string' ? { partName: partName.trim() } : {}) });
-        if (action === 'mount') await alignPlanningBoardMountTiming(scope.siteKey);
+        if (action === 'mount') {
+          await alignPlanningBoardMountTiming(scope.siteKey);
+          const row = await prisma.productionScheduleGrindingPlanningBoardTestBar.findFirst({
+            where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: scope.siteKey }
+          });
+          if (row) {
+            const testBar = projectPlanningTestBar(row);
+            result.testBar = testBar;
+            result.testBars = result.testBars.map((bar) => bar.itemId === testBar.itemId ? testBar : bar);
+          }
+        }
         void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
         return result;
       }

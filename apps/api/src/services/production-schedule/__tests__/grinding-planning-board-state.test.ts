@@ -128,15 +128,19 @@ describe('load generation token', () => {
     expect(query.sql).toContain('ORDER BY "itemKey" COLLATE "C"');
     expect(query.sql).toContain('"csvDashboardId" = ? AND "siteKey" = ?');
     for (const prefix of ['row:', 'piece:', 'pieceops:']) expect(query.sql).toContain(`"itemKey" LIKE '${prefix}%'`);
-    expect(query.values).toEqual([PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID, PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_DASHBOARD_ID, 'site-a']);
-    expect(query.sql).not.toMatch(/IS NOT NULL|alternateRank|pinned|overrideDueDate/);
+    expect(query.values).toEqual([PRODUCTION_SCHEDULE_DASHBOARD_ID, 'site-a', PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
+      PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_DASHBOARD_ID, 'site-a']);
+    expect(query.sql.split('FROM "ProductionScheduleGrindingPlanningBoardOverride"')[1]).not.toMatch(/IS NOT NULL|alternateRank|pinned|overrideDueDate/);
     mocks.prisma.$queryRaw.mockResolvedValue([{ fingerprint: 'override-resources-2' }]);
     const after = await readPlanningSnapshotGenerationDetails('site-a');
     expect(JSON.parse(after.loadGenerationToken).overrideResourceFingerprint).toBe('override-resources-2');
   });
 
-  it('invalidates board snapshots when shared mounts change without changing the load generation', async () => {
+  it('includes scoped test mounts in the board fingerprint without changing the load generation', async () => {
     const before = await readPlanningSnapshotGenerationDetails('site-a');
+    const [query] = mocks.prisma.$queryRaw.mock.calls[0] as [Prisma.Sql];
+    expect(query.sql).toContain('jsonb_build_array("id", "mountedAt", "countingStartedAt", "palletNo")::text, \',\' ORDER BY "id" COLLATE "C"');
+    expect(query.sql).toMatch(/FROM "ProductionScheduleGrindingPlanningBoardTestBar"\s+WHERE "csvDashboardId" = \? AND "siteKey" = \? AND "mountedAt" IS NOT NULL\) AS "mountFingerprint"/);
     mocks.prisma.$queryRaw.mockResolvedValue([{ fingerprint: 'override-resources-1', mountFingerprint: 'changed' }]);
     const after = await readPlanningSnapshotGenerationDetails('site-a');
     expect(after.generationToken).not.toBe(before.generationToken);

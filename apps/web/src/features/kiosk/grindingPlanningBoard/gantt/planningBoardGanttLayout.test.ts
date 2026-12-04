@@ -59,6 +59,23 @@ describe('planningBoardGanttLayout', () => {
     }
   });
 
+  it.each([['10:15', '10:25'], ['10:31', '10:31']])('places a mounted test head on wall-clock time at %s', (now, end) => {
+    const time = (hm: string) => new Date(`2026-10-14T${hm}:00+09:00`);
+    const test: GrindingPlanningBoardTestBar = { kind: 'test', itemId: 'test:t', itemRevision: 't1', version: 1,
+      sequence: 1, name: 'テスト1', resourceCd: '305', minutes: 30, alternateRank: 1, isCompleted: false,
+      completedAt: null, deletedAt: null, mountedResourceCd: '305', countingStartedAt: time('09:55').toISOString() };
+    const scheduled = bars(layout([item({ alternateRank: 2 })], {
+      mode: 'forward', view: 'resource', testBars: [test], now: time(now)
+    }));
+    const head = scheduled.find((bar) => bar.item.itemId === test.itemId);
+    expect(head?.start).toBe(jstDay(time('09:55')));
+    expect(head?.end).toBeCloseTo(jstDay(time(end)), 8);
+    expect(head?.segments).toHaveLength(1);
+    expect(head).not.toHaveProperty('mountedHead');
+    expect(head).not.toHaveProperty('mountedHeadMinutes');
+    expect(scheduled.find((bar) => bar.item.itemId === 'a')?.start).toBeCloseTo(jstDay(time(end)), 8);
+  });
+
   it('keeps equal-rank siblings and operation ranges in order next to a test bar', () => {
     const piece = { kind: 'piece' as const, parentItemId: 'row-a', alternateRank: 1, requiredMinutes: 30 };
     const first = item({ ...piece, itemId: 'piece:z', pieceId: 'z', piecePosition: 1, opRange: { fromOpNo: 1, toOpNo: 1 } });

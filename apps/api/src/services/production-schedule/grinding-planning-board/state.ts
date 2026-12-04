@@ -114,7 +114,11 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       ), '')) AS "fingerprint",
       (SELECT md5(COALESCE(string_agg(
           jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo", "siteKey", "countingStartedAt")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
-        ), '')) FROM "ProductionScheduleGrindingPlanningBoardMount") AS "mountFingerprint",
+        ), '')) FROM "ProductionScheduleGrindingPlanningBoardMount") || ':' ||
+      (SELECT md5(COALESCE(string_agg(
+          jsonb_build_array("id", "mountedAt", "countingStartedAt", "palletNo")::text, ',' ORDER BY "id" COLLATE "C"
+        ), '')) FROM "ProductionScheduleGrindingPlanningBoardTestBar"
+        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${siteKey} AND "mountedAt" IS NOT NULL) AS "mountFingerprint",
       (SELECT jsonb_build_array(COUNT(*), MAX("updatedAt"), (
           SELECT MAX("completedAt") FROM "CsvDashboardIngestRun"
           WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID}))::text

@@ -270,10 +270,10 @@ describe('テスト加工の画面', () => {
     expect(screen.getAllByText('モータブラケット').length).toBeGreaterThan(1);
     expect(screen.queryByRole('button', { name: '取り付け' })).not.toBeInTheDocument();
   });
-  it.each(['cutting', 'all'] as const)('toggles a test bar mount by double tap in %s and saves its pallet', async (category) => {
+  it.each([['cutting', '300'], ['all', '300'], ['cutting', '300+301']] as const)('toggles a test bar mount in %s on %s and saves its pallet', async (category, machines) => {
     const initial = testBar({ alternateRank: 1 });
     const { f, data } = optimisticBoard([initial]);
-    const mounted = { ...initial, version: 2, mountedResourceCd: '300', countingStartedAt: '2026-10-14T00:00:00.000Z' };
+    const mounted = { ...initial, version: 2, mountedResourceCd: '300', countingStartedAt: f.options.now?.toISOString() };
     const numbered = { ...mounted, version: 3, mountedPalletNo: 9 };
     const unmounted = { ...initial, version: 4 };
     for (const saved of [mounted, numbered, unmounted]) {
@@ -284,7 +284,7 @@ describe('テスト加工の画面', () => {
     function Harness() {
       const { controls, queue } = useTestBoard(data);
       const layout = buildPlanningBoardGanttLayout({ ...f.options, items: [], testBars: controls.bars, mode: 'forward' });
-      return <TestGantt {...ganttProps()} category={category} resourceCategories={{ '300': 'cutting' }} layout={layout}
+      return <TestGantt {...ganttProps('forward', machines)} category={category} resourceCategories={{ '300': 'cutting' }} layout={layout}
         testBarControls={controls} mount={{ toggle, setPallet: vi.fn(), shiftHead, disabled: queue.pending }} />;
     }
     render(<Harness />);
@@ -296,7 +296,13 @@ describe('テスト加工の画面', () => {
     };
     doubleTap();
     expect(screen.getByTestId(mark)).toBeInTheDocument();
-    const keypad = within(screen.getByRole('dialog', { name: 'パレット番号' }));
+    const dialog = screen.getByRole('dialog', { name: 'パレット番号' });
+    const pane = bar().closest('[data-testid="planning-board-gantt"]');
+    if (machines === '300+301') {
+      expect(pane).not.toContainElement(dialog);
+      expect(dialog.parentElement?.parentElement).toBe(screen.getByRole('region', { name: 'テスト加工' }).parentElement);
+    } else expect(pane).toContainElement(dialog);
+    const keypad = within(dialog);
     await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(initial.itemId, 'mount', expect.objectContaining({ expectedVersion: 1 })));
     fireEvent.click(keypad.getByRole('button', { name: '9' }));
     await waitFor(() => expect(keypad.getByRole('button', { name: '決定' })).toBeEnabled());

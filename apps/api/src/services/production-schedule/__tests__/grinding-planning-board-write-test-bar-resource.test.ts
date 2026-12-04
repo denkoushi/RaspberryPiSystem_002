@@ -93,6 +93,7 @@ describe('test bar resource change in entered order saves', () => {
     expect(completed.testBar).toMatchObject({ isCompleted: true, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null });
     expect(row).toMatchObject({ mountedAt: null, countingStartedAt: null, palletNo: null });
     await expect(mutate('mount')).rejects.toMatchObject({ statusCode: 409, code: 'COMPLETED_ITEM' });
+    await expect(mutate('unmount')).rejects.toMatchObject({ statusCode: 409, code: 'COMPLETED_ITEM' });
     expect((await mutate('incomplete')).testBar).toMatchObject({ isCompleted: false, mountedResourceCd: null });
 
     row.resourceCd = '305';

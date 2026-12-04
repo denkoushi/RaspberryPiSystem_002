@@ -258,11 +258,9 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
     const row = await tx.productionScheduleGrindingPlanningBoardTestBar.findFirst({ where: { id: params.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey } });
     if (!row) throw new ApiError(404, 'テスト加工がありません', undefined, 'TEST_BAR_NOT_FOUND');
     if (row.version !== params.expectedVersion || (params.action !== 'restore' && row.deletedAt)) throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
+    if (row.completedAt && (action === 'mount' || action === 'unmount')) throw new ApiError(409, '完了済みの工程は変更できません', undefined, 'COMPLETED_ITEM');
     const current = await readLane(row.resourceCd);
-    if (action === 'mount') {
-      if (!isCategoryResource(row.resourceCd, 'cutting', current.policy)) throw new ApiError(400, '取り付ける切削の加工機を指定してください', undefined, 'INVALID_MOUNT_RESOURCE');
-      if (row.completedAt) throw new ApiError(409, '完了済みの工程は変更できません', undefined, 'COMPLETED_ITEM');
-    }
+    if (action === 'mount' && !isCategoryResource(row.resourceCd, 'cutting', current.policy)) throw new ApiError(400, '取り付ける切削の加工機を指定してください', undefined, 'INVALID_MOUNT_RESOURCE');
     const changes: Prisma.ProductionScheduleGrindingPlanningBoardTestBarUpdateInput = {};
     switch (action) {
       case 'mount':
