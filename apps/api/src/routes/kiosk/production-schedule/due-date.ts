@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 
 import { upsertProductionScheduleDueDate } from '../../../services/production-schedule/production-schedule-command.service.js';
+import { alignPlanningBoardMountTimingForActiveSites } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import {
   productionScheduleDueDateBodySchema,
   productionScheduleDueDateParamsSchema,
@@ -20,12 +21,15 @@ export async function registerProductionScheduleDueDateRoute(
     const params = productionScheduleDueDateParamsSchema.parse(request.params);
     const body = productionScheduleDueDateBodySchema.parse(request.body);
 
-    return upsertProductionScheduleDueDate({
+    const result = await upsertProductionScheduleDueDate({
       actorClientDeviceId: clientDevice.id,
       actorDeviceName: clientDevice.name,
       rowId: params.rowId,
       dueDateText: body.dueDate,
       locationKey: toLegacyLocationKeyFromDeviceScope(deviceScopeKey)
     });
+    // Due dates are shared across sites; never hold the save response for every board.
+    void alignPlanningBoardMountTimingForActiveSites();
+    return result;
   });
 }

@@ -1,7 +1,7 @@
 import type { Prisma, ProductionScheduleGrindingPlanningBoardMount as Mount, ProductionScheduleGrindingPlanningBoardTestBar as TestBar } from '@prisma/client';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { alignPlanningBoardMountTiming, runPlanningBoardMountAutoCompletion as tick, updatePlanningBoardMountTiming } from '../grinding-planning-board/mount-auto-completion.js';
+import { alignPlanningBoardMountTiming, alignPlanningBoardMountTimingForActiveSites, runPlanningBoardMountAutoCompletion as tick, updatePlanningBoardMountTiming } from '../grinding-planning-board/mount-auto-completion.js';
 import type { MountCompletionGuard } from '../grinding-planning-board/shared.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { projectPlanningTestBar } from '../grinding-planning-board/test-bars.js';
@@ -252,6 +252,46 @@ it('starts a new head right after a write but leaves stopping to the scheduler',
   expect(first!.isCompleted).toBe(false);
   await tick(date(2));
   expect(mounts.map((mark) => mark.countingStartedAt)).toEqual([null, expect.any(Date)]);
+});
+
+it('aligns only sites with active mounts or active test mounts and continues after a site fails', async () => {
+  const first = bar('first', 1);
+  items = [first];
+  mounts = [
+    mount(first, { siteKey: 'row-only' }),
+    mount(first, { siteKey: 'inactive', mountedAt: null }),
+    mount(first, { siteKey: null })
+  ];
+  mountedTests = [
+    mountedTest({ siteKey: 'row-only', mountedAt: date(0) }),
+    mountedTest({ siteKey: 'test-only', mountedAt: date(0) }),
+    mountedTest({ siteKey: 'completed', mountedAt: date(0), completedAt: date(1) }),
+    mountedTest({ siteKey: 'deleted', mountedAt: date(0), deletedAt: date(1) })
+  ];
+  const error = new Error('site unavailable');
+  mocks.project.mockRejectedValueOnce(error);
+
+  await alignPlanningBoardMountTimingForActiveSites();
+
+  expect(mocks.findMany).toHaveBeenNthCalledWith(1, {
+    where: { mountedAt: { not: null }, siteKey: { not: null } }, select: { siteKey: true }, distinct: ['siteKey']
+  });
+  expect(mocks.testTable.findMany).toHaveBeenNthCalledWith(1, {
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, mountedAt: { not: null }, deletedAt: null, completedAt: null },
+    select: { siteKey: true }, distinct: ['siteKey']
+  });
+  expect(mocks.findMany.mock.calls.slice(1).map(([{ where }]) => where.siteKey)).toEqual(['row-only', 'test-only']);
+  expect(mocks.project).toHaveBeenCalledTimes(2);
+  expect(mocks.warn).toHaveBeenCalledExactlyOnceWith({ err: error, siteKey: 'row-only' }, expect.any(String));
+  expect(mocks.row).not.toHaveBeenCalled();
+});
+
+it('warns and resolves if active-site discovery fails', async () => {
+  const error = new Error('discovery unavailable');
+  mocks.findMany.mockRejectedValueOnce(error);
+  await expect(alignPlanningBoardMountTimingForActiveSites()).resolves.toBeUndefined();
+  expect(mocks.warn).toHaveBeenCalledExactlyOnceWith({ err: error }, 'Planning board mount site discovery failed');
+  expect(mocks.project).not.toHaveBeenCalled();
 });
 
 it('skips legacy marks and unknown standard times', async () => {
