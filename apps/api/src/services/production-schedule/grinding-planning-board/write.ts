@@ -359,8 +359,8 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
       if (!isCategoryResource(source.originalResourceCd, sourceCategory, policy) || !isCategoryResource(target.originalResourceCd, sourceCategory, policy)) {
         throw new ApiError(409, '工程区分が異なるため並べ替えできません', undefined, 'RESOURCE_CATEGORY_MISMATCH');
       }
-      const sourceResource = source.effectiveResourceCd ?? source.originalResourceCd;
-      const targetResource = target.effectiveResourceCd ?? target.originalResourceCd;
+      const sourceResource = planningBarResource(source);
+      const targetResource = planningBarResource(target);
       if (!sourceResource || sourceResource !== targetResource) {
         throw new ApiError(409, '同じ資源CDの中でのみ並べ替えできます', undefined, 'RESOURCE_ORDER_PANE_MISMATCH');
       }
@@ -371,7 +371,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
       }
       const pane = [...current.byItemId.values()].filter((item) =>
         isCategoryResource(item.originalResourceCd, sourceCategory, policy) &&
-        (item.effectiveResourceCd ?? item.originalResourceCd) === sourceResource
+        planningBarResource(item) === sourceResource
       );
       const { testBars } = params.laneRevisions ? await readPlanningTestBars(client, params.siteKey, [resource]) : { testBars: [] };
       assertLaneRevisions(params.laneRevisions, current, testBars, [resource], params.laneCategory);
@@ -490,7 +490,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
         const paneItems = [...fullPane.byItemId.values()].map((item) => move?.itemId === item.itemId ? { ...item, effectiveResourceCd: resource,
           alternateRank: item.effectiveResourceCd === resource ? item.alternateRank : null } : item);
         const pane = sortGrindingPlanningBoardProjectionItems(paneItems.filter((item) =>
-          isCategoryResource(item.originalResourceCd, category, policy) && (item.effectiveResourceCd ?? item.originalResourceCd) === resource), stateOrder(state), 'resource', 'alternate');
+          isCategoryResource(item.originalResourceCd, category, policy) && planningBarResource(item) === resource), stateOrder(state), 'resource', 'alternate');
         const requested = new Set(itemIds); rankedItemIds = mergeScheduleSourceOrder(pane.map((item) => item.itemId), itemIds);
         if (pane.filter((item) => requested.has(item.itemId)).length !== itemIds.length) throw new ApiError(409, '同じ資源CDの中でのみ並べ替えできます', undefined, 'RESOURCE_ORDER_PANE_MISMATCH');
       }
@@ -516,7 +516,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
         // The move was checked before changing its resource/version; neighbours still use their original revisions.
         if (request.itemId !== move?.itemId) assertItemRevision(request.itemRevision, item, request.overrideVersion);
         if (item.isCompleted) throw new ApiError(409, '完了済みの工程は並べ替えできません', undefined, 'COMPLETED_ITEM');
-        if ((item.effectiveResourceCd ?? item.originalResourceCd) !== resource) {
+        if (planningBarResource(item) !== resource) {
           throw new ApiError(409, '同じ資源CDの中でのみ並べ替えできます', undefined, 'RESOURCE_ORDER_PANE_MISMATCH');
         }
       }
