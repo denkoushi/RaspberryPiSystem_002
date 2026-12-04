@@ -407,6 +407,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     // The physical machine runs on wall-clock time, including breaks. Until the server completes it,
     // the head stays visible up to the next working moment instead of falling behind "now".
     const wallClock = countingStart !== undefined && countingMinutes != null;
+    const mountedHead = allLanes.get(resource)?.[0] === item && item.mountedResourceCd === resource;
     let timing;
     if (wallClock) {
       const end = Math.max(countingStart + countingMinutes / 1440, cursor);
@@ -423,8 +424,8 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       partKey: planningBoardPartKey(item), tone: lateDays > 0 ? 'late' : 'planned', lateDays,
       overlaps: [], flagged: false,
       ...(isUnitPiece(item) ? buildUnitSegments(item, timing.segments, setup) : {}),
-      ...(allLanes.get(resource)?.[0] === item && item.kind !== 'test' && item.mountedResourceCd === resource ? { mountedHead: true } : {}),
-      ...(wallClock && item.kind !== 'test' ? { mountedHeadMinutes: countingMinutes } : {}),
+      ...(mountedHead ? { mountedHead: true } : {}),
+      ...(wallClock && (item.kind !== 'test' || mountedHead) ? { mountedHeadMinutes: countingMinutes } : {}),
       ...(!wallClock && ready > cursor + 1e-10 ? { waitFrom: cursor, predecessorEnd: ready } : {}) });
     cursors.set(resource, Math.max(now, timing.end));
   };

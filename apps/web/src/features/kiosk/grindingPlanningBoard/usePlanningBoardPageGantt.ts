@@ -94,7 +94,7 @@ export function usePlanningBoardPageGantt({
   );
   const orderItems = useMemo(() => ganttItems.filter((item) => !item.standardHoursMissing && isVisibleByArrival(item, arrivalFilterEnabled)), [ganttItems, arrivalFilterEnabled]);
   const ganttNow = useMemo(() => new Date(nowMs), [nowMs]);
-  const tests = usePlanningBoardTestBars({ data, items: writeQueue.items, enqueue: enqueueWrite,
+  const tests = usePlanningBoardTestBars({ data, items: writeQueue.items, enqueue: enqueueWrite, testBarTiming: writeQueue.testBarTiming,
     disabled: !scopeReady || !rankMutationReady || writeBlocked || writeQueue.pending || Boolean(orderPreview) || pinMode || allocation !== 'alternate',
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
       setResourceOrderHistory((history) => [...history, { id, scope: historyScope, orders: [], testBarUndo: { item, action, restoreAfterItemId } }].slice(-10)); }

@@ -209,6 +209,21 @@ describe('planning board mount timing', () => {
       expect(mocks.updateMountTiming).not.toHaveBeenCalled();
     } finally { await app.close(); }
   });
+
+  it('accepts a test bar UUID without a source row and still requires one for normal bars', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }), 'site-a');
+    const request = { method: 'PUT' as const, url };
+    const { sourceRowId, ...timing } = payload;
+    const test = { ...timing, itemId: 'test:22a2ef84-772f-4822-b4e3-bc1c930a9c83' };
+    mocks.updateMountTiming.mockResolvedValue({ countingStartedAt: timing.countingStartedAt });
+    try {
+      for (const invalid of [timing, { ...test, sourceRowId }, { ...test, itemId: 'test:invalid' }]) {
+        expect((await app.inject({ ...request, payload: invalid })).statusCode).toBe(400);
+      }
+      expect((await app.inject({ ...request, payload: test })).statusCode).toBe(200);
+      expect(mocks.updateMountTiming).toHaveBeenCalledExactlyOnceWith({ ...test, siteKey: 'site-a' });
+    } finally { await app.close(); }
+  });
 });
 
 describe('grinding planning board process chips', () => {

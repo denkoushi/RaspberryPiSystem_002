@@ -76,12 +76,15 @@ const querySchema = z.object({
 const sourceRevisionSchema = z.string().min(1).max(256);
 const mountTimeSchema = offsetDateTimeSchema;
 const palletNoSchema = z.number().int().min(1).max(99);
+const testBarIdSchema = z.string().uuid();
 const mountTimingBodySchema = z.object({
   itemId: z.string().min(1).max(1000),
-  sourceRowId: z.string().min(1).max(1000),
+  sourceRowId: z.string().min(1).max(1000).optional(),
   expectedCountingStartedAt: mountTimeSchema,
   countingStartedAt: mountTimeSchema
-});
+}).refine(({ itemId, sourceRowId }) => itemId.startsWith('test:')
+  ? sourceRowId === undefined && testBarIdSchema.safeParse(itemId.slice('test:'.length)).success
+  : sourceRowId !== undefined, { path: ['itemId'] });
 const testBarMinutesSchema = z.number().int().min(TEST_BAR_MINUTES.min).max(TEST_BAR_MINUTES.max);
 
 const processChipsBodySchema: z.ZodType<GrindingPlanningBoardProcessChipsRequest> = z.object({
@@ -446,7 +449,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT }, handler: async (request) => {
         const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
         const scope = deps.resolveLocationScopeContext(clientDevice);
-        const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+        const { id } = z.object({ id: testBarIdSchema }).parse(request.params);
         const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, expectedVersion: z.number().int().min(1),
           partName: (operation.action === 'rename' ? z.unknown() : z.undefined()).optional(),
           intent: z.enum(['complete', 'incomplete', 'mount', 'unmount']).optional(),

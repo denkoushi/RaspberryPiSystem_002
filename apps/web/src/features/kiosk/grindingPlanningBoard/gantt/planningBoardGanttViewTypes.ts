@@ -115,7 +115,7 @@ export type PlanningBoardGanttHandle = { scrollToNextOverlap: () => void; scroll
 export type PlanningBoardMountActions = {
   toggle: (item: GrindingPlanningBoardItem, resourceCd: string) => void;
   setPallet: (item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) => void;
-  shiftHead?: (item: GrindingPlanningBoardItem, countingStartedAt: string) => void;
+  shiftHead?: (item: GrindingPlanningBoardBar, countingStartedAt: string) => void;
 };
 export type PlanningBoardMount = PlanningBoardMountActions & { disabled: boolean;
   /** Gate for shiftHead; unlike `disabled` it stays open while queued writes save, so moves can follow each other. */
