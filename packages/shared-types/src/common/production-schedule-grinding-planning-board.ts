@@ -160,6 +160,9 @@ export interface GrindingPlanningBoardItem {
 
 /** CSV・製番・品番を持たない独立した加工棒。 */
 export interface GrindingPlanningBoardTestBar {
+  mountedResourceCd?: string | null;
+  mountedPalletNo?: number | null;
+  countingStartedAt?: string | null;
   kind: 'test';
   itemId: string;
   itemRevision: string;

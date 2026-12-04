@@ -270,6 +270,49 @@ describe('テスト加工の画面', () => {
     expect(screen.getAllByText('モータブラケット').length).toBeGreaterThan(1);
     expect(screen.queryByRole('button', { name: '取り付け' })).not.toBeInTheDocument();
   });
+  it.each(['cutting', 'all'] as const)('toggles a test bar mount by double tap in %s and saves its pallet', async (category) => {
+    const initial = testBar({ alternateRank: 1 });
+    const { f, data } = optimisticBoard([initial]);
+    const mounted = { ...initial, version: 2, mountedResourceCd: '300', countingStartedAt: '2026-10-14T00:00:00.000Z' };
+    const numbered = { ...mounted, version: 3, mountedPalletNo: 9 };
+    const unmounted = { ...initial, version: 4 };
+    for (const saved of [mounted, numbered, unmounted]) {
+      api.mutate.mockResolvedValueOnce({ sourceRevision: `r${saved.version}`, testBar: saved, testBars: [saved], items: [] });
+    }
+    const toggle = vi.fn();
+    const shiftHead = vi.fn();
+    function Harness() {
+      const { controls, queue } = useTestBoard(data);
+      const layout = buildPlanningBoardGanttLayout({ ...f.options, items: [], testBars: controls.bars, mode: 'forward' });
+      return <TestGantt {...ganttProps()} category={category} resourceCategories={{ '300': 'cutting' }} layout={layout}
+        testBarControls={controls} mount={{ toggle, setPallet: vi.fn(), shiftHead, disabled: queue.pending }} />;
+    }
+    render(<Harness />);
+    const bar = () => screen.getAllByTestId(`planning-gantt-bar-${initial.itemId}`)[0]!;
+    const mark = `planning-gantt-mount-${initial.itemId}`;
+    const doubleTap = () => {
+      fireEvent.click(bar(), { detail: 1 });
+      fireEvent.click(bar(), { detail: 1 });
+    };
+    doubleTap();
+    expect(screen.getByTestId(mark)).toBeInTheDocument();
+    const keypad = within(screen.getByRole('dialog', { name: 'パレット番号' }));
+    await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(initial.itemId, 'mount', expect.objectContaining({ expectedVersion: 1 })));
+    fireEvent.click(keypad.getByRole('button', { name: '9' }));
+    await waitFor(() => expect(keypad.getByRole('button', { name: '決定' })).toBeEnabled());
+    fireEvent.click(keypad.getByRole('button', { name: '決定' }));
+    await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(initial.itemId, 'mount', expect.objectContaining({ expectedVersion: 2, mountedPalletNo: 9 })));
+    expect(screen.getByTestId(mark)).toHaveTextContent('9');
+    expect(fireEvent.contextMenu(bar())).toBe(true);
+    fireEvent.pointerDown(bar(), { button: 2 });
+    expect(shiftHead).not.toHaveBeenCalled();
+
+    doubleTap();
+    await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(initial.itemId, 'unmount', expect.objectContaining({ expectedVersion: 3 })));
+    expect(screen.queryByTestId(mark)).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'パレット番号' })).not.toBeInTheDocument();
+    expect(toggle).not.toHaveBeenCalled();
+  });
   it('shows a full-width machine name in half-width on the bar, strip and candidates', () => {
     const named = testBar({ partName: 'ＤＡＤ３２４０', name: 'ＤＡＤ３２４０' });
     const f = fixture();

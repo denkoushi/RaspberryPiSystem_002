@@ -1056,6 +1056,24 @@ describe('test bar parts route', () => {
       else expect(mocks.mutateTestBar).not.toHaveBeenCalled();
     } finally { await app.close(); }
   });
+  it('validates the test bar pallet and aligns timing before returning a mount', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    mocks.mutateTestBar.mockResolvedValue({ testBars: [] });
+    const id = '22a2ef84-772f-4822-b4e3-bc1c930a9c83';
+    const send = (intent: 'mount' | 'unmount', mountedPalletNo?: number) =>
+      app.inject({ method: 'PUT', url: `${base}/${id}/mount`, payload: { sourceRevision: 'r', expectedVersion: 2, intent, mountedPalletNo } });
+    try {
+      expect((await send('mount', 100)).statusCode).toBe(400);
+      expect(mocks.mutateTestBar).not.toHaveBeenCalled();
+      expect((await send('mount', 99)).statusCode).toBe(200);
+      expect(mocks.mutateTestBar).toHaveBeenLastCalledWith(expect.objectContaining({ siteKey: 'site-a', id, action: 'mount', mountedPalletNo: 99 }));
+      expect(mocks.alignMountTiming).toHaveBeenCalledExactlyOnceWith('site-a');
+      expect(mocks.alignMountTiming.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.mutateTestBar.mock.invocationCallOrder[0]!);
+      expect((await send('unmount')).statusCode).toBe(200);
+      expect(mocks.mutateTestBar).toHaveBeenLastCalledWith(expect.objectContaining({ id, action: 'unmount' }));
+      expect(mocks.alignMountTiming).toHaveBeenCalledTimes(1);
+    } finally { await app.close(); }
+  });
   it.each([undefined, null, '', ' モータブラケット ', '名'.repeat(200), '名'.repeat(201), 123])('validates and forwards create partName %s', async (partName) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     mocks.createTestBar.mockResolvedValue({ testBars: [] });

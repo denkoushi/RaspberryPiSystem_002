@@ -430,6 +430,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     { method: 'DELETE', suffix: '', action: 'delete' },
     { method: 'POST', suffix: '/restore', action: 'restore' },
     { method: 'PUT', suffix: '/completion', action: 'completion' },
+    { method: 'PUT', suffix: '/mount', action: 'mount' },
     { method: 'PUT', suffix: '/minutes', action: 'minutes' },
     { method: 'PUT', suffix: '/name', action: 'rename' }
   ] as const) {
@@ -440,14 +441,18 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
         const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, expectedVersion: z.number().int().min(1),
           partName: (operation.action === 'rename' ? z.unknown() : z.undefined()).optional(),
-          intent: z.enum(['complete', 'incomplete']).optional(), minutes: operation.action === 'minutes' ? testBarMinutesSchema : z.undefined().optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
-        const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(body.intent) : operation.action;
-        const { partName, ...mutation } = body;
+          intent: z.enum(['complete', 'incomplete', 'mount', 'unmount']).optional(),
+          mountedPalletNo: (operation.action === 'mount' ? z.number().int().min(1).max(99).nullable() : z.undefined()).optional(),
+          minutes: operation.action === 'minutes' ? testBarMinutesSchema : z.undefined().optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
+        const { partName, intent, ...mutation } = body;
+        const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(intent)
+          : operation.action === 'mount' ? z.enum(['mount', 'unmount']).parse(intent) : operation.action;
         if (action === 'rename' && (typeof partName !== 'string' || !isValidTestBarPartName(partName))) {
           throw new ApiError(400, '部品名は1〜200文字で指定してください', undefined, 'INVALID_TEST_BAR_PART_NAME');
         }
         const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...mutation, action,
           ...(typeof partName === 'string' ? { partName: partName.trim() } : {}) });
+        if (action === 'mount') await alignPlanningBoardMountTiming(scope.siteKey);
         void scheduleGrindingPlanningBoardRewarm({ siteKey: scope.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
         return result;
       }
