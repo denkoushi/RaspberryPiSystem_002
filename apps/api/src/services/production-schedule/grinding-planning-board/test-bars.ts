@@ -246,7 +246,7 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
 export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBarMutationRequest & { siteKey: string; id: string; action: GrindingPlanningBoardTestBarAction }): Promise<GrindingPlanningBoardTestBarMutationResponse> {
   assertWritablePlanningItemIds([params.id, params.restoreAfterItemId]);
   const { action, mountedPalletNo } = params;
-  if (mountedPalletNo != null && (action !== 'mount' || !Number.isInteger(mountedPalletNo) || mountedPalletNo < 1 || mountedPalletNo > 99)) {
+  if (mountedPalletNo != null && action !== 'mount') {
     throw new ApiError(400, 'パレット番号は取り付けと一緒に指定してください', undefined, 'INVALID_MOUNT_PALLET');
   }
   if (params.action === 'minutes') assertTestBarMinutes(params.minutes);

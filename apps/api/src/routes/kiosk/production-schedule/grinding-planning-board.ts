@@ -75,6 +75,7 @@ const querySchema = z.object({
 
 const sourceRevisionSchema = z.string().min(1).max(256);
 const mountTimeSchema = offsetDateTimeSchema;
+const palletNoSchema = z.number().int().min(1).max(99);
 const mountTimingBodySchema = z.object({
   itemId: z.string().min(1).max(1000),
   sourceRowId: z.string().min(1).max(1000),
@@ -109,7 +110,7 @@ const overridesBodySchema = z.object({
     overrideVersion: z.number().int().min(0).optional(),
     resourceCd: z.string().max(20).nullable().optional(),
     mountedResourceCd: z.string().trim().min(1).max(20).nullable().optional(),
-    mountedPalletNo: z.number().int().min(1).max(99).nullable().optional(),
+    mountedPalletNo: palletNoSchema.nullable().optional(),
     due: dueSchema.optional(),
     specialDue: specialDueSchema.nullable().optional(),
     entered: z.boolean().optional(),
@@ -449,7 +450,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, expectedVersion: z.number().int().min(1),
           partName: (operation.action === 'rename' ? z.unknown() : z.undefined()).optional(),
           intent: z.enum(['complete', 'incomplete', 'mount', 'unmount']).optional(),
-          mountedPalletNo: (operation.action === 'mount' ? z.number().int().min(1).max(99).nullable() : z.undefined()).optional(),
+          mountedPalletNo: (operation.action === 'mount' ? palletNoSchema.nullable() : z.undefined()).optional(),
           minutes: operation.action === 'minutes' ? testBarMinutesSchema : z.undefined().optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
         const { partName, intent, ...mutation } = body;
         const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(intent)
