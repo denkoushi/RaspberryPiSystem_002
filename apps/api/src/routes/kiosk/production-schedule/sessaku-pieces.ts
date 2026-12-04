@@ -19,13 +19,14 @@ export async function registerSessakuPiecesRoutes(app: FastifyInstance, deps: Ki
       request.log.warn({ event: 'sessaku_piece.auth_failed', outcome: 'rejected', requestId: request.id, action, httpStatus, errorCode }, 'Sessaku piece authentication failed');
       throw error;
     });
+    let siteKey: string | undefined;
     return runSessakuPieceOperation({ requestId: request.id, action, actorClientDeviceId: clientDevice.id,
       actorDeviceName: resolveDeviceName(clientDevice) }, async (audit) => {
-      audit.siteKey = deps.resolveLocationScopeContext(clientDevice).siteKey;
+      siteKey = audit.siteKey = deps.resolveLocationScopeContext(clientDevice).siteKey;
       return operation(audit);
     }).then(async (result) => {
       // Piece writes can change which mounted bar heads its machine.
-      await alignPlanningBoardMountTiming(deps.resolveLocationScopeContext(clientDevice).siteKey);
+      if (siteKey) await alignPlanningBoardMountTiming(siteKey);
       return result;
     });
   };
