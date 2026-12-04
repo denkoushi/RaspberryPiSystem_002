@@ -71,8 +71,7 @@ describe('planningBoardGanttLayout', () => {
     expect(head?.start).toBe(jstDay(time('09:55')));
     expect(head?.end).toBeCloseTo(jstDay(time(end)), 8);
     expect(head?.segments).toHaveLength(1);
-    expect(head).not.toHaveProperty('mountedHead');
-    expect(head).not.toHaveProperty('mountedHeadMinutes');
+    expect(head).toMatchObject({ mountedHead: true, mountedHeadMinutes: 30 });
     expect(scheduled.find((bar) => bar.item.itemId === 'a')?.start).toBeCloseTo(jstDay(time(end)), 8);
   });
 

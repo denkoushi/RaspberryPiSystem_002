@@ -37,10 +37,11 @@ export type PlanningBoardTestBarControls = {
   reorder?: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after') => void;
   disabled: boolean;
 };
-export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqueue, remember, disabled }: {
+export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqueue, remember, disabled, testBarTiming }: {
   data: Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor'> | undefined;
   items?: GrindingPlanningBoardItem[];
   enqueue: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
+  testBarTiming?: ReturnType<typeof usePlanningBoardWriteQueue>['testBarTiming'];
   remember: (item: GrindingPlanningBoardTestBar, action: 'delete' | 'restore', restoreAfterItemId?: string | null) => void;
   disabled: boolean;
 }): PlanningBoardTestBarControls {
@@ -60,7 +61,12 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
   const latest = useRef({ data, activeOverlay }); latest.current = { data, activeOverlay };
   const acknowledged = useRef<{ siteKey: string | undefined; result: PlanningBoardWriteResult } | null>(null);
   const pendingHere = pending.filter((write) => write.siteKey === data?.siteKey);
-  const bars = pendingHere.reduce((bars, write) => write.apply(bars), activeOverlay?.bars ?? data?.testBars ?? EMPTY);
+  // Once the board read has caught up, it can include clock changes with no board revision change.
+  const baseBars = activeOverlay && activeOverlay.revision !== data?.sourceRevision
+    ? activeOverlay.bars : data?.testBars ?? activeOverlay?.bars ?? EMPTY;
+  useEffect(() => { testBarTiming?.reconcile(baseBars); }, [baseBars, testBarTiming]);
+  const pendingBars = pendingHere.reduce((bars, write) => write.apply(bars), baseBars);
+  const bars = testBarTiming?.project(pendingBars) ?? pendingBars;
   const nextSequence = Math.max(activeOverlay?.next ?? data?.nextTestBarSequence ?? 1, ...pendingHere.map((write) => write.next ?? 1));
   const accept = (result: PlanningBoardWriteResult) => {
     if (!result.testBars) return;

@@ -2055,11 +2055,11 @@ describe('forward PlanningBoardGanttView', () => {
     expect(screen.queryByTestId('planning-gantt-bar-done')).toBeNull();
     expect(screen.queryByTestId('planning-gantt-bar-imported')).toBeNull();
     expect(screen.getByTestId('planning-gantt-chain-badge-last')).toHaveTextContent(/^2$/);
-    expect(steps[0]).toHaveClass('opacity-45', 'min-h-11');
+    expect(steps[0]).toHaveClass('opacity-45', 'h-[30px]');
     expect(steps[0]).toBeDisabled();
     const lines = steps[0]!.querySelectorAll('strong');
     expect([...lines].map((line) => line.textContent)).toEqual(['工順10', '305']);
-    expect(lines[0]?.parentElement).toHaveClass('flex-col', 'leading-tight');
+    expect(lines[0]?.parentElement).toHaveClass('gap-1.5', 'whitespace-nowrap');
     expect(lines[1]).toHaveClass('text-slate-700');
     fireEvent.click(steps[0]!);
     expect(steps[0]).not.toHaveAttribute('aria-current');

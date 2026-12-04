@@ -9,7 +9,7 @@ import { projectPlanningTestBar } from '../grinding-planning-board/test-bars.js'
 const mocks = vi.hoisted(() => ({
   findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn(), updateMany: vi.fn(), project: vi.fn(), testBars: vi.fn(),
   lockState: vi.fn(async () => ({ id: 'board' })), lockSourceRows: vi.fn(async () => undefined),
-  testTable: { findMany: vi.fn(), updateMany: vi.fn() }, boardTable: { update: vi.fn() },
+  testTable: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() }, boardTable: { update: vi.fn() },
   row: vi.fn(), piece: vi.fn(), op: vi.fn(), warn: vi.fn()
 }));
 vi.mock('../../../lib/prisma.js', () => {
@@ -86,9 +86,13 @@ beforeEach(() => {
   });
   mocks.testTable.findMany.mockImplementation(async ({ where }) => mountedTests.filter((row) =>
     row.mountedAt && !row.completedAt && !row.deletedAt && (!where.siteKey || row.siteKey === where.siteKey)).map((row) => ({ ...row })));
+  const matchingTest = (where: Record<string, unknown>) => mountedTests.find((row) => Object.entries(where).every(([key, value]) =>
+    value instanceof Date ? row[key as keyof TestBar] instanceof Date && Number(row[key as keyof TestBar]) === +value
+      : key === 'mountedAt' && value && typeof value === 'object' && 'not' in value ? row.mountedAt != null
+      : row[key as keyof TestBar] === value));
+  mocks.testTable.findFirst.mockImplementation(async ({ where }) => matchingTest(where) ?? null);
   mocks.testTable.updateMany.mockImplementation(async ({ where, data }) => {
-    const row = mountedTests.find((candidate) => Object.entries(where).every(([key, value]) =>
-      value instanceof Date ? Number(candidate[key as keyof TestBar]) === +value : candidate[key as keyof TestBar] === value));
+    const row = matchingTest(where);
     if (!row) return { count: 0 };
     Object.assign(row, data, { version: row.version + (data.version?.increment ?? 0) });
     return { count: 1 };
@@ -150,6 +154,39 @@ it.each(['not head', 'not mounted', 'not counting', 'unknown minutes', 'other si
     if (reason !== 'concurrent change') expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 
+const mountedTest = (patch?: Partial<TestBar>): TestBar => ({
+  id: '22a2ef84-772f-4822-b4e3-bc1c930a9c83', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site',
+  sequence: 1, partName: '試作部品', resourceCd: '1', minutes: 20, alternateRank: 2, version: 1, completedAt: null,
+  deletedAt: null, createdAt: date(0), updatedAt: date(1), mountedAt: date(50), countingStartedAt: date(50), palletNo: 12, ...patch
+});
+const shiftTest = (target: TestBar, to: number, expected = 50) => updatePlanningBoardMountTiming({
+  siteKey: 'site', itemId: `test:${target.id}`, expectedCountingStartedAt: date(expected).toISOString(), countingStartedAt: date(to).toISOString()
+}, date(59));
+
+it.each([[65, 65], [0, 44]])('shifts a mounted test head from 50 to %i (saved %i)', async (requested, saved) => {
+  const target = mountedTest();
+  mountedTests = [target];
+  expect(await shiftTest(target, requested)).toEqual({ countingStartedAt: date(saved).toISOString() });
+  expect(mocks.lockState).toHaveBeenCalledWith(expect.anything(), 'site');
+  expect(mocks.lockSourceRows).not.toHaveBeenCalled();
+  expect(mocks.testTable.updateMany).toHaveBeenCalledExactlyOnceWith({
+    where: expect.objectContaining({ version: 1, mountedAt: date(50), countingStartedAt: date(50) }),
+    data: { countingStartedAt: date(saved), updatedAt: date(1) }
+  });
+  expect(target).toMatchObject({ countingStartedAt: date(saved), updatedAt: date(1), version: 1 });
+});
+
+it.each(['not head', 'stale expectation', 'concurrent change'] as const)('rejects a test shift when %s', async (reason) => {
+  const target = mountedTest();
+  mountedTests = [target];
+  if (reason === 'not head') items = [bar('earlier', 1)];
+  if (reason === 'concurrent change') mocks.testTable.updateMany.mockResolvedValueOnce({ count: 0 });
+  await expect(shiftTest(target, 65, reason === 'stale expectation' ? 55 : 50)).rejects.toMatchObject({
+    statusCode: 409, code: 'STALE_PLANNING_BOARD_MOUNT'
+  });
+  expect(mocks.testTable.updateMany).toHaveBeenCalledTimes(reason === 'concurrent change' ? 1 : 0);
+});
+
 it('waits behind unmarked work and test bars, then counts and completes one mount at a time', async () => {
   const [previous, first, second] = items = [bar('previous', 1), bar('first', 3), bar('second', 4)];
   tests = [{ kind: 'test', resourceCd: '1', alternateRank: 2 }] as GrindingPlanningBoardTestBar[];
@@ -181,9 +218,7 @@ it('resets a test bar behind earlier work and completes it after its own minutes
   const previous = bar('previous', 1, { isCompleted: true });
   const next = bar('next', 3);
   items = [previous, next];
-  const target: TestBar = { id: 'test-bar', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site', sequence: 1, partName: null,
-    resourceCd: '1', minutes: 5, alternateRank: 2, version: 1, completedAt: null, deletedAt: null, createdAt: date(0),
-    updatedAt: date(0), mountedAt: date(0), countingStartedAt: null, palletNo: 12 };
+  const target = mountedTest({ minutes: 5, updatedAt: date(0), mountedAt: date(0), countingStartedAt: null });
   mountedTests = [target];
   await tick(date(1));
   expect(target.countingStartedAt).toEqual(date(1));

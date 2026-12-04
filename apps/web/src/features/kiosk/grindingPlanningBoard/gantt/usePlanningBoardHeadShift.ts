@@ -7,11 +7,11 @@ import { pageZoom } from '../pageZoom';
 import { DAY_MS, jstDayToMs } from './planningBoardGanttLayout';
 
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
-import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
 import type { MouseEvent, PointerEvent, RefObject } from 'react';
 
 const HEAD_SHIFT_STEP_MS = PLANNING_BOARD_HEAD_SHIFT_STEP_MINUTES * 60_000;
-type HeadShift = { item: GrindingPlanningBoardItem; resource: string; x: number; pointerId: number; started: number; minutes: number };
+type HeadShift = { item: GrindingPlanningBoardBar; resource: string; x: number; pointerId: number; started: number; minutes: number };
 type Preview = { resource: string; delta: number };
 
 /** Moves every bar of one machine's lane by `delta` days while the mounted head is being right-dragged. */
@@ -60,13 +60,13 @@ type DragOptions = {
   /** Grabbing is allowed right now (not saving, locked or offline). */
   enabled: boolean;
   /** Extra checks on press (another drag running, completion pending, offline gate). */
-  canStart: (item: GrindingPlanningBoardItem) => boolean;
+  canStart: (item: GrindingPlanningBoardBar) => boolean;
   itemOf: (bar: GanttBar) => GrindingPlanningBoardBar | undefined;
   dayWidth: number;
   /** JST day number of "now". */
   nowDay: number;
   viewport: RefObject<HTMLDivElement | null>;
-  onShift?: (item: GrindingPlanningBoardItem, countingStartedAt: string) => void;
+  onShift?: (item: GrindingPlanningBoardBar, countingStartedAt: string) => void;
 };
 
 /** Right-drag of a mounted head bar in 5-minute steps; releasing saves the new counting start. */
@@ -82,7 +82,7 @@ export function usePlanningBoardHeadShiftDrag(state: ReturnType<typeof usePlanni
     // Pressed while grabbing is briefly unavailable: swallow the press so it is not taken as a left press.
     event.preventDefault();
     const item = latest.current.itemOf(bar);
-    if (!latest.current.enabled || drag.current || !item || item.kind === 'test' || !item.countingStartedAt ||
+    if (!latest.current.enabled || drag.current || !item?.countingStartedAt ||
       bar.mountedHeadMinutes == null || !latest.current.canStart(item)) return;
     drag.current = { item, resource: bar.resource, x: event.clientX, pointerId: event.pointerId,
       started: Date.parse(item.countingStartedAt), minutes: bar.mountedHeadMinutes };
