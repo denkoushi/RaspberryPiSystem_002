@@ -65,6 +65,18 @@ Parent completion updated pieces without passing through the piece audit writer.
   `sessaku_piece.auto_unit_split_background_backoff` (`retryAfterMs`),
   `sessaku_piece.auto_unit_split_background_pacing` (`retryAfterMs`),
   and `sessaku_piece.auto_unit_split_call` (`totalMs`, `lockHeldMs`, `yieldReason`, `errorCode`).
+- 2026-12-04: Adding BA1S9310 and BA1S9318 (20 lots) in the left pane took 10.5 min to split fully.
+  - On Pi5, one lot takes 7-10 s (all audit rows 11/28-12/04). The same lot takes 0.3-0.5 s on a Mac with the production-scale fixture.
+  - The timed stages covered under 1 s of it.
+  - The save-time split (#3272, 8 s budget) never fit one lot. It returned after 6.5 s with nothing split.
+  - The 120 s priority window expired by wall clock. The rest went back to the paced sweep (about 30 s between lots).
+- Fix:
+  - Saves now only queue a priority round and return at once.
+  - Priority is extended whenever a lot commits or a new seiban is added, and it ends after 120 s without progress.
+  - Priority runs without pacing for at most 10 min (`PRIORITY_MAX_MS`). After that the paced sweep takes over.
+  - The board re-reads 15, 40, 70, 110, 160 and 220 s after the last seiban save (`usePlanningBoardSplitRefresh`).
+  - The audit `timing` now records the previously untimed reads: `pieceSetReadMs`, `laterReadMs`, `winnerReadMs`, `rowDetailsMs`, `laterAuditMs`, `progressMs`, `resourceConfigMs`, `batchProjectionCopyMs`, `dbAwaitMs` and `lockRetryCount`.
+  - Read these on the next production split to find the per-lot cost.
 
 ## Planning Board Override Lost Updates (2026-11-11)
 

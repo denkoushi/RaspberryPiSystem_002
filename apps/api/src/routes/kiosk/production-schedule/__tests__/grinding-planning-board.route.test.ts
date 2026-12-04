@@ -773,38 +773,19 @@ describe('automatic split after a seiban save', () => {
     mocks.getBoardState.mockResolvedValue({ seibanOrder: mode === 'reorder' ? ['A', 'B'] : ['A'] });
     mocks.updateOrder.mockResolvedValueOnce(saved);
     mocks.splitForSeibans.mockImplementationOnce(async () => {
-      expect(mocks.rewarm).not.toHaveBeenCalled();
       if (mode === 'split error') throw new Error('split failed');
-      return { splitCount: 1, hasMore: false };
+      return { splitCount: 0, hasMore: true };
     });
-    mocks.readBoardState.mockResolvedValue({ version: 42, seibanOrder: ['B', 'A', 'C'], uncheckedFseibans: ['A', 'C'] });
     try {
       const response = await app.inject({ method: 'PUT', url: `${base}/seiban-order`,
         payload: { sourceRevision: 'current', fseibans: saved.seibanOrder } });
       expect(response.statusCode).toBe(200);
       if (mode === 'reorder') expect(mocks.splitForSeibans).not.toHaveBeenCalled();
       else expect(mocks.splitForSeibans).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ siteKey: 'site-a', fseibans: ['B'] }));
-      if (mode === 'split') {
-        expect(response.json()).toEqual({ sourceRevision: expect.any(String), seibanOrder: ['B', 'A', 'C'], uncheckedFseibans: ['A', 'C'] });
-        expect(JSON.parse(response.json().sourceRevision).boardVersion).toBe(42);
-      } else expect(response.json()).toEqual(saved);
-      expect(mocks.rewarm).toHaveBeenCalledTimes(1);
-    } finally { await app.close(); }
-  });
-
-  it('keeps the save revision when another terminal changed the order during the split', async () => {
-    const app = await createApp(async () => ({ id: 'device-1' }));
-    const saved = { sourceRevision: 'saved', seibanOrder: ['B', 'A'], uncheckedFseibans: [] };
-    mocks.getBoardState.mockResolvedValue({ seibanOrder: ['A'] });
-    mocks.updateOrder.mockResolvedValueOnce(saved);
-    mocks.splitForSeibans.mockResolvedValueOnce({ splitCount: 1, hasMore: false });
-    mocks.readBoardState.mockResolvedValueOnce({ version: 42, seibanOrder: ['B', 'A'], uncheckedFseibans: [] })
-      .mockResolvedValueOnce({ version: 44, seibanOrder: ['A', 'B'], uncheckedFseibans: [] });
-    try {
-      const response = await app.inject({ method: 'PUT', url: `${base}/seiban-order`,
-        payload: { sourceRevision: 'current', fseibans: saved.seibanOrder } });
-      expect(response.statusCode).toBe(200);
+      // The split runs in the background, so the save revision is returned as is.
       expect(response.json()).toEqual(saved);
+      expect(mocks.readBoardState).not.toHaveBeenCalled();
+      expect(mocks.rewarm).toHaveBeenCalledTimes(1);
     } finally { await app.close(); }
   });
 
@@ -814,19 +795,13 @@ describe('automatic split after a seiban save', () => {
     const saved = { sourceRevision: 'saved', uncheckedFseibans };
     mocks.getBoardState.mockResolvedValue({ seibanOrder: ['A', 'B', 'C'], uncheckedFseibans: ['A', 'B'] });
     mocks.updateChecks.mockResolvedValueOnce(saved);
-    mocks.splitForSeibans.mockResolvedValueOnce({ splitCount: 1, hasMore: false });
-    mocks.readBoardState.mockResolvedValue({ version: 43, seibanOrder: ['A', 'B', 'C'], uncheckedFseibans });
     try {
       const response = await app.inject({ method: 'PUT', url: `${base}/seiban-checks`, payload: { sourceRevision: 'current', uncheckedFseibans } });
       expect(response.statusCode).toBe(200);
       if (mode === 'check and uncheck') {
         expect(mocks.splitForSeibans).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ siteKey: 'site-a', fseibans: ['A'] }));
-        expect(response.json()).toEqual({ sourceRevision: expect.any(String), uncheckedFseibans });
-        expect(JSON.parse(response.json().sourceRevision).boardVersion).toBe(43);
-      } else {
-        expect(mocks.splitForSeibans).not.toHaveBeenCalled();
-        expect(response.json()).toEqual(saved);
-      }
+      } else expect(mocks.splitForSeibans).not.toHaveBeenCalled();
+      expect(response.json()).toEqual(saved);
     } finally { await app.close(); }
   });
 });

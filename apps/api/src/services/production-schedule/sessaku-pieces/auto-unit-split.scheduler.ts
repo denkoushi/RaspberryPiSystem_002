@@ -18,23 +18,21 @@ const MAX_PACING_DELAY_MS = 300000;
 // One lot per transaction gives every lot the full budget, and a flush/commit failure or
 // yield can only be caused by that lot, so the per-lot deferral always blames the right lot.
 const BACKGROUND_LIMITS = { maxLots: 1, budgetMs: AUTO_UNIT_SPLIT_BUDGET_MS };
-const SAVE_SPLIT_BUDGET_MS = 8000;
-const RUNNER_RETRY_MS = 200;
-// Below this a lot cannot finish inside the runner's own margins, so leave it to the background.
-const MIN_SAVE_ATTEMPT_MS = 2000;
-// A seiban that keeps failing must not hold the normal sweep and grinding restore forever;
-// once this expires the normal sweep still picks it up.
+// Expire after this long without a committed lot so failing work cannot hold the normal sweep.
 const PRIORITY_TTL_MS = 120000;
+// Priority skips pacing, so even steady progress hands the database back to the paced sweep after this.
+const PRIORITY_MAX_MS = 600000;
+type SplitAudit = Parameters<typeof autoSplitSessakuUnits>[0]['audit'];
 let activeWake: (() => void) | undefined;
-let activePrioritize: ((siteKey: string, fseibans: readonly string[]) => void) | undefined;
+let activePrioritize: ((siteKey: string, fseibans: readonly string[], audit?: SplitAudit) => void) | undefined;
 
 /** Legacy pages can only bring forward a running leader's next round. */
 export function wakeSessakuAutoUnitSplit(): void {
   activeWake?.();
 }
 
-export function prioritizeSessakuAutoUnitSplit(siteKey: string, fseibans: readonly string[]): void {
-  if (fseibans.length) activePrioritize?.(siteKey, fseibans);
+export function prioritizeSessakuAutoUnitSplit(siteKey: string, fseibans: readonly string[], audit?: SplitAudit): void {
+  if (fseibans.length) activePrioritize?.(siteKey, fseibans, audit);
 }
 
 export async function splitSessakuUnitsForSeibans(
@@ -43,29 +41,10 @@ export async function splitSessakuUnitsForSeibans(
   if (process.env.SESSAKU_PIECES_CREATE_ENABLED !== 'true' || !params.fseibans.length) {
     return { splitCount: 0, hasMore: false };
   }
-  const deadline = performance.now() + SAVE_SPLIT_BUDGET_MS;
-  let remainingMs = SAVE_SPLIT_BUDGET_MS;
-  let splitCount = 0;
-  try {
-    while (remainingMs > MIN_SAVE_ATTEMPT_MS) {
-      let yieldReason: string | undefined;
-      const result = await autoSplitSessakuUnits({ ...params, onYield: (reason) => { yieldReason = reason; } },
-        { ...BACKGROUND_LIMITS, budgetMs: remainingMs, totalBudgetMs: remainingMs });
-      splitCount += result.splitCount;
-      if (yieldReason === 'runner_busy') {
-        if (deadline - performance.now() <= MIN_SAVE_ATTEMPT_MS) break;
-        await new Promise<void>((resolve) => setTimeout(resolve, RUNNER_RETRY_MS));
-      } else {
-        if (yieldReason === undefined && !result.hasMore) return { splitCount, hasMore: false };
-        if (yieldReason !== undefined || result.splitCount === 0) break;
-      }
-      remainingMs = Math.floor(deadline - performance.now());
-    }
-  } catch (err) {
-    logger.warn({ event: 'sessaku_piece.auto_unit_split_save_error', siteKey: params.siteKey, err }, 'Automatic unit split after board save failed');
-  }
-  prioritizeSessakuAutoUnitSplit(params.siteKey, params.fseibans);
-  return { splitCount, hasMore: true };
+  // Discovery plus a single lot can exhaust the save budget on a Pi. Use the existing
+  // priority runner with its full lot budget so neither database work nor retries delay saves.
+  prioritizeSessakuAutoUnitSplit(params.siteKey, params.fseibans, params.audit);
+  return { splitCount: 0, hasMore: true };
 }
 
 export function createSessakuAutoUnitSplitScheduler() {
@@ -76,8 +55,19 @@ export function createSessakuAutoUnitSplitScheduler() {
   let started = false;
   let wakeRequested = false;
   let priorityWakeRequested = false;
-  const priority = new Map<string, string[]>();
+  const priority = new Map<string, { fseibans: string[]; audit?: SplitAudit }>();
   const priorityExpiresAt = new Map<string, number>();
+  const priorityStartedAt = new Map<string, number>();
+  const extendPriority = (siteKey: string) => {
+    const startedAt = priorityStartedAt.get(siteKey) ?? Date.now();
+    priorityStartedAt.set(siteKey, startedAt);
+    priorityExpiresAt.set(siteKey, Math.min(Date.now() + PRIORITY_TTL_MS, startedAt + PRIORITY_MAX_MS));
+  };
+  const dropPriority = (siteKey: string) => {
+    priority.delete(siteKey);
+    priorityExpiresAt.delete(siteKey);
+    priorityStartedAt.delete(siteKey);
+  };
   let backoffMs = 0;
   let holding = false;
   let splitEnabled = false;
@@ -104,12 +94,17 @@ export function createSessakuAutoUnitSplitScheduler() {
     if (running) wakeRequested = true;
     else schedule(ACTIVE_INTERVAL_MS);
   };
-  const prioritize = (siteKey: string, fseibans: readonly string[]) => {
+  const prioritize = (siteKey: string, fseibans: readonly string[], audit?: SplitAudit) => {
     if (stopped) return;
+    const previous = priority.get(siteKey);
     // Replace the entry so a running round cannot clear a request received during its work.
-    priority.set(siteKey, [...new Set([...(priority.get(siteKey) ?? []), ...fseibans])]);
-    // Later requests join the entry without extending it, so one stuck seiban cannot hold the sweep.
-    if (!priorityExpiresAt.has(siteKey)) priorityExpiresAt.set(siteKey, Date.now() + PRIORITY_TTL_MS);
+    priority.set(siteKey, {
+      fseibans: [...new Set([...(previous?.fseibans ?? []), ...fseibans])],
+      // Coalesced requests cannot share one actor or request ID.
+      audit: previous ? undefined : audit
+    });
+    // A newly added seiban gets its own window; repeating the same seibans cannot hold the sweep.
+    if (!previous || fseibans.some((fseiban) => !previous.fseibans.includes(fseiban))) extendPriority(siteKey);
     backoffMs = 0;
     if (running) priorityWakeRequested = true;
     else schedule(ACTIVE_INTERVAL_MS);
@@ -122,8 +117,7 @@ export function createSessakuAutoUnitSplitScheduler() {
     const roundStarted = Date.now();
     for (const [siteKey, expiresAt] of priorityExpiresAt) {
       if (expiresAt > roundStarted) continue;
-      priority.delete(siteKey);
-      priorityExpiresAt.delete(siteKey);
+      dropPriority(siteKey);
       logger.info({ event: 'sessaku_piece.auto_unit_split_priority_expired', siteKey }, 'Automatic unit split priority expired');
     }
     const priorityRound = priority.size > 0;
@@ -152,8 +146,8 @@ export function createSessakuAutoUnitSplitScheduler() {
       }
       hasMore = !priorityRound && restoreAfter !== undefined;
       if (!splitEnabled || stopped) return;
-      const sites: Array<{ siteKey: string; fseibans?: string[] }> = priorityRound
-        ? [...priority].map(([siteKey, fseibans]) => ({ siteKey, fseibans }))
+      const sites: Array<{ siteKey: string; fseibans?: string[]; audit?: SplitAudit }> = priorityRound
+        ? [...priority].map(([siteKey, entry]) => ({ siteKey, ...entry }))
         : await prisma.$queryRaw<Array<{ siteKey: string }>>(Prisma.sql`
         SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardState"
         WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
@@ -162,15 +156,17 @@ export function createSessakuAutoUnitSplitScheduler() {
         WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
         ORDER BY "siteKey"
       `);
-      for (const { siteKey, fseibans } of sites) {
+      for (const { siteKey, fseibans, audit } of sites) {
         if (stopped) return;
         if (!siteKey.trim()) continue;
         let yieldReason: string | null = null;
         try {
-          const result = await autoSplitSessakuUnits({ siteKey, ...(fseibans && { fseibans }), onYield: reason => { yieldReason = reason; } }, BACKGROUND_LIMITS);
-          if (fseibans && !result.hasMore && !yieldReason && priority.get(siteKey) === fseibans) {
-            priority.delete(siteKey);
-            priorityExpiresAt.delete(siteKey);
+          const result = await autoSplitSessakuUnits({ siteKey, ...(fseibans && { fseibans }), ...(audit && { audit }),
+            onYield: reason => { yieldReason = reason; } }, BACKGROUND_LIMITS);
+          if (fseibans) {
+            if (!result.hasMore && !yieldReason && priority.get(siteKey)?.fseibans === fseibans) {
+              dropPriority(siteKey);
+            } else if (result.splitCount > 0) extendPriority(siteKey);
           }
           hasMore ||= result.hasMore;
           splitCount += result.splitCount;
@@ -218,6 +214,8 @@ export function createSessakuAutoUnitSplitScheduler() {
       }
       wakeRequested = false;
       priorityWakeRequested = false;
+      // Wake at expiry to resume the normal sweep, but never cut an error backoff short.
+      if (!delayed) for (const expiresAt of priorityExpiresAt.values()) delayMs = Math.min(delayMs, Math.max(ACTIVE_INTERVAL_MS, expiresAt - Date.now()));
       schedule(delayMs);
     }
   };

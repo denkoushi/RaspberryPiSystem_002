@@ -2,7 +2,7 @@ import { getSameModelResourceGroupsForSite, replaceSameModelResourceGroupsForSit
 import { ApiError } from '../../../lib/errors.js';
 import { alignPlanningBoardMountTiming, updatePlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import { updateGrindingPlanningBoardResourceMove } from '../../../services/production-schedule/grinding-planning-board/write.js';
-import { boardRevision, getOrCreateState, readState, readStateUncheckedFseibans, stateOrder } from '../../../services/production-schedule/grinding-planning-board/state.js';
+import { getOrCreateState, readStateUncheckedFseibans, stateOrder } from '../../../services/production-schedule/grinding-planning-board/state.js';
 import { splitSessakuUnitsForSeibans } from '../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js';
 import { prisma } from '../../../lib/prisma.js';
 import { createPlanningTestBar, getPlanningTestBarPartCandidates, mutatePlanningTestBar, projectPlanningTestBar } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
@@ -223,25 +223,10 @@ function parseFseibans(value: string | undefined): string[] | undefined {
 async function splitAfterSeibanSave(request: FastifyRequest, siteKey: string, actorClientDeviceId: string | undefined, fseibans: string[]) {
   if (!fseibans.length) return;
   try {
-    const readOrderAndChecks = async () => {
-      const state = await readState(prisma, siteKey);
-      return { state, key: JSON.stringify([stateOrder(state), await readStateUncheckedFseibans(state, prisma)]) };
-    };
-    const saved = await readOrderAndChecks();
-    const { splitCount } = await splitSessakuUnitsForSeibans({ siteKey, fseibans,
-      audit: { action: 'auto_unit_split', requestId: request.id, actorClientDeviceId } });
-    if (!splitCount) return;
-    const { state, key } = await readOrderAndChecks();
-    // Another terminal changed the order or checks meanwhile: keep the save's own revision so the
-    // next write gets a conflict and reloads, instead of a revision that hides that change.
-    if (key !== saved.key) return;
-    return {
-      sourceRevision: boardRevision(state),
-      seibanOrder: stateOrder(state),
-      uncheckedFseibans: await readStateUncheckedFseibans(state, prisma)
-    };
+    // Queues a priority round; the board shows the pieces on its follow-up refetches.
+    await splitSessakuUnitsForSeibans({ siteKey, fseibans, audit: { action: 'auto_unit_split', requestId: request.id, actorClientDeviceId } });
   } catch (err) {
-    request.log.warn({ err, siteKey }, 'Could not complete automatic unit split response after board save');
+    request.log.warn({ err, siteKey }, 'Could not queue automatic unit split after board save');
   }
 }
 
@@ -569,9 +554,9 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const result = await updateGrindingPlanningBoardSeibanChecks({ siteKey: scope.siteKey, ...body });
     const unchecked = new Set(result.uncheckedFseibans);
     const checked = previousUnchecked.filter((fseiban) => !unchecked.has(fseiban));
-    const latest = await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, checked);
+    await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, checked);
     await afterBoardWrite(scope.siteKey);
-    return latest ? { sourceRevision: latest.sourceRevision, uncheckedFseibans: latest.uncheckedFseibans } : result;
+    return result;
   });
 
   app.put('/kiosk/production-schedule/grinding-planning-board/seiban-order', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
@@ -581,8 +566,8 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const previousOrder = new Set(stateOrder(await getOrCreateState(scope.siteKey, [])));
     const result = await updateGrindingPlanningBoardSeibanOrder({ siteKey: scope.siteKey, ...body });
     const added = result.seibanOrder.filter((fseiban) => !previousOrder.has(fseiban));
-    const latest = await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, added);
+    await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, added);
     await afterBoardWrite(scope.siteKey);
-    return latest ?? result;
+    return result;
   });
 }
