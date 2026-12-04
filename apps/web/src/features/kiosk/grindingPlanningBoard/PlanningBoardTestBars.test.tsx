@@ -514,7 +514,7 @@ function optimisticBoard(initialBars = [testBar()]) {
   return { f, data };
 }
 function useTestBoard(data: GrindingPlanningBoardResponse, onError = vi.fn()) {
-  const queue = usePlanningBoardWriteQueue({ scope: data.siteKey, items: data.items, order: data.seibanOrder, sourceRevision: data.sourceRevision,
+  const queue = usePlanningBoardWriteQueue({ scope: data.siteKey, items: data.items, order: data.seibanOrder, sourceRevision: data.sourceRevision, laneRevisions: data.laneRevisions,
     refresh: async () => undefined, onStart: vi.fn(), onSuccess: vi.fn(), onError });
   const controls = usePlanningBoardTestBars({ data, items: queue.items, enqueue: queue.enqueue, remember: vi.fn(), disabled: queue.pending });
   return { controls, queue };
@@ -645,6 +645,34 @@ describe('テスト加工の楽観表示', () => {
     await act(async () => reject(new Error('save failed')));
     expect(result.current.controls.bars).toEqual([original]);
     expect(result.current.controls.nextSequence).toBe(5); expect(onError).toHaveBeenCalledOnce();
+  });
+
+  it('差し込みを3回続け、2本目以降は直前の保存応答の列の版を送る', async () => {
+    const { data } = optimisticBoard([]);
+    data.laneRevisions = { '300': 'lane-0' };
+    const pending: Array<() => void> = [];
+    const saved: GrindingPlanningBoardTestBar[] = [];
+    api.create.mockImplementation(({ laneRevisions, partName }) => new Promise((resolve, reject) => {
+      if (laneRevisions?.['300'] !== `lane-${saved.length}`) {
+        reject({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_LANE' } } });
+        return;
+      }
+      pending.push(() => {
+        const test = testBar({ partName, name: partName, itemId: `test:${saved.length + 1}` });
+        saved.push(test);
+        resolve({ sourceRevision: `board-${saved.length}`, laneRevisions: { '300': `lane-${saved.length}` }, testBar: test, testBars: [...saved] });
+      });
+    }));
+    const onError = vi.fn();
+    const { result } = renderHook(() => useTestBoard(data, onError));
+    await act(async () => {
+      const create = result.current.controls.create;
+      expect(await Promise.all(['加工A', '加工B', '加工C'].map(name => create('300', 30, undefined, name)))).toEqual([true, true, true]);
+    });
+    for (let index = 0; index < 3; index++) await act(async () => pending[index]!());
+    expect(api.create.mock.calls.map(([request]) => request.laneRevisions)).toEqual([{ '300': 'lane-0' }, { '300': 'lane-1' }, { '300': 'lane-2' }]);
+    expect(result.current.controls.bars.map(bar => bar.partName)).toEqual(['加工A', '加工B', '加工C']);
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it('shows the part name optimistically and sends it in the create request', async () => {

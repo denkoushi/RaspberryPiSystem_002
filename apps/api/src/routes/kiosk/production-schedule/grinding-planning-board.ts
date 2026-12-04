@@ -73,6 +73,7 @@ const querySchema = z.object({
 });
 
 const sourceRevisionSchema = z.string().min(1).max(256);
+const laneRevisionsSchema = z.record(z.string().min(1).max(20), z.string().regex(/^[0-9a-f]{64}$/)).optional();
 const mountTimeSchema = offsetDateTimeSchema;
 const mountTimingBodySchema = z.object({
   itemId: z.string().min(1).max(1000),
@@ -102,6 +103,7 @@ const overridesBodySchema = z.object({
   entryOrder: z.literal(true).optional(),
   dueSource: grindingPlanningBoardDueSourceSchema,
   sourceRevision: sourceRevisionSchema,
+  laneRevisions: laneRevisionsSchema,
   items: z.array(z.object({
     itemId: z.string().min(1).max(2_000),
     itemRevision: z.string().min(1).max(200),
@@ -137,6 +139,7 @@ const pinsBodySchema = z.object({
 const rankBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   sourceRevision: sourceRevisionSchema,
+  laneRevisions: laneRevisionsSchema,
   itemId: z.string().min(1).max(2_000),
   itemRevision: z.string().min(1).max(200),
   overrideVersion: z.number().int().min(0).optional(),
@@ -147,6 +150,7 @@ const resourceOrderBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
   sourceRevision: sourceRevisionSchema,
+  laneRevisions: laneRevisionsSchema,
   itemId: z.string().min(1).max(2_000),
   itemRevision: z.string().min(1).max(200),
   overrideVersion: z.number().int().min(0).optional(),
@@ -160,6 +164,7 @@ const resourceOrderBulkBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
   sourceRevision: sourceRevisionSchema,
+  laneRevisions: laneRevisionsSchema,
   resourceCd: z.string().trim().min(1).max(20),
   items: z.array(z.object({
     itemId: z.string().min(1).max(2_000),
@@ -172,6 +177,7 @@ const resourceMoveBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
   sourceRevision: sourceRevisionSchema,
+  laneRevisions: laneRevisionsSchema,
   move: z.object({
     itemId: z.string().min(1).max(2_000),
     itemRevision: z.string().min(1).max(200),
@@ -417,7 +423,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
   app.post('/kiosk/production-schedule/grinding-planning-board/test-bars', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
-    const body = z.object({ sourceRevision: sourceRevisionSchema, dueSource: grindingPlanningBoardDueSourceSchema,
+    const body = z.object({ sourceRevision: sourceRevisionSchema, laneRevisions: laneRevisionsSchema, dueSource: grindingPlanningBoardDueSourceSchema,
       resourceCd: z.string().trim().min(1).max(20), minutes: testBarMinutesSchema,
       partName: z.string().trim().refine((value) => isValidTestBarPartName(value, true)).nullable().optional(),
       afterItem: z.object({ itemId: z.string().min(1).max(2000), itemRevision: z.string().min(1).max(200), overrideVersion: z.number().int().min(0).optional() }).optional()
@@ -438,7 +444,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
         const scope = deps.resolveLocationScopeContext(clientDevice);
         const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-        const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, expectedVersion: z.number().int().min(1),
+        const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, laneRevisions: laneRevisionsSchema, expectedVersion: z.number().int().min(1),
           partName: (operation.action === 'rename' ? z.unknown() : z.undefined()).optional(),
           intent: z.enum(['complete', 'incomplete']).optional(), minutes: operation.action === 'minutes' ? testBarMinutesSchema : z.undefined().optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
         const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(body.intent) : operation.action;

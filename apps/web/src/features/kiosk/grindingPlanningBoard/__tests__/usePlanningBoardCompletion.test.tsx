@@ -228,11 +228,11 @@ describe('usePlanningBoardCompletion piece overlays', () => {
 
   it.each([409, 403])('refreshes after a %i completion failure and removes the optimistic overlay', async (status) => {
     const h = setup();
-    vi.mocked(h.options.completePiece).mockRejectedValueOnce({ isAxiosError: true, response: { status } });
+    vi.mocked(h.options.completePiece).mockRejectedValueOnce({ isAxiosError: true, response: { status, data: { errorCode: status === 409 ? 'STALE_SESSAKU_PIECES' : undefined } } });
     await act(async () => { await h.result.current.toggleCompletion(piece('a'), 'complete'); });
     expect(h.refetch).toHaveBeenCalledTimes(1);
     expect(h.result.current.completionOverlay.size).toBe(0);
-    if (status === 409) expect(h.options.notify).toHaveBeenCalledWith('表示中のデータが更新されています。最新状態を取得してください。', 'error');
+    if (status === 409) expect(h.options.notify).toHaveBeenCalledWith('ほかの変更と重なったため保存しませんでした', 'error');
   });
 
   it('performs one explicit board GET on successful piece completion', async () => {
@@ -371,13 +371,13 @@ describe('piece operation completion', () => {
   });
   it.each([409, 403, 500])('rolls back operation changes after %i and refreshes conflicts', async status => {
     const entry = unit(); const h = setup([entry]);
-    const completePieceOp = vi.fn().mockRejectedValue({ isAxiosError: true, response: { status } });
+    const completePieceOp = vi.fn().mockRejectedValue({ isAxiosError: true, response: { status, data: { errorCode: status === 409 ? 'STALE_SESSAKU_PIECES' : undefined } } });
     h.rerender({ ...h.options, completePieceOp });
     await act(async () => { await h.result.current.toggleCompletion(entry, 'complete', 10); });
     expect(h.result.current.displayItems[0]?.completedOpNos).toEqual([]);
     expect(h.result.current.completionOverlay.size).toBe(0); expect(h.result.current.completionPendingParentIds.size).toBe(0);
     expect(h.refetch).toHaveBeenCalledTimes(status === 500 ? 0 : 1);
-    expect(h.options.notify).toHaveBeenCalledWith(status === 409 ? '表示中のデータが更新されています。最新状態を取得してください。' : '完了状態を保存できませんでした。時間をおいて再試行してください。', 'error');
+    expect(h.options.notify).toHaveBeenCalledWith(status === 409 ? 'ほかの変更と重なったため保存しませんでした' : '完了状態を保存できませんでした。時間をおいて再試行してください。', 'error');
   });
   it.each([{ writePending: true }, { bulkReady: false }, { interactionLocked: true }, { piecePendingRef: { current: true } }])('honors existing write gates: %j', async gates => {
     const entry = unit(); const h = setup([entry]); const completePieceOp = vi.fn();

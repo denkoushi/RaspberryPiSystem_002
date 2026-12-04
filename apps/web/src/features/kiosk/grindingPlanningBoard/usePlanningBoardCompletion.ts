@@ -9,6 +9,7 @@ import { reportSessakuPieceError } from '../errorTelemetry';
 import { planningBoardCanMount } from './gantt/usePlanningBoardMountDoubleTap';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardItemCategory } from './planningBoardPageModel';
+import { planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 import { planningBoardChainCompletedKey, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
 
 import type { PlanningBoardMountActions } from './gantt/planningBoardGanttViewTypes';
@@ -36,12 +37,13 @@ type Options = {
   completePieceOp?: (payload: SessakuPieceCompletionRequest & { pieceId: string; opNo: number }) => Promise<SessakuPiecesMutationResponse>;
   saveMount?: (payload: GrindingPlanningBoardOverridesRequest) => Promise<unknown>;
   notify: (message: string, kind: FeedbackKind) => void;
+  recoverConflict?: () => Promise<void>;
   onCompleted: (item: GrindingPlanningBoardItem, opNo?: number) => void;
   onIncomplete: () => void;
 };
 
 export function usePlanningBoardCompletion({ data, boardQuery, category, queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending,
-  piecePending = false, piecePendingRef, piecePendingParentRef, currentItemsRef, completePiece, completePieceOp, saveMount, notify, onCompleted, onIncomplete }: Options) {
+  piecePending = false, piecePendingRef, piecePendingParentRef, currentItemsRef, completePiece, completePieceOp, saveMount, notify, recoverConflict, onCompleted, onIncomplete }: Options) {
   const { gate, snapshot, enabled } = usePlanningBoardOffline();
   const latestDataRef = useRef(data);
   useLayoutEffect(() => { latestDataRef.current = data; }, [data]);
@@ -95,9 +97,9 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
     setMountOverlay((previous) => new Map(previous).set(item.itemId, optimistic));
     let saved = false;
     try {
-      await gate.run(() => saveMount({ sourceRevision: data.sourceRevision,
-        items: [{ itemId: item.itemId, itemRevision: current.itemRevision, overrideVersion: current.version, mountedResourceCd,
-          ...(palletNo !== undefined ? { mountedPalletNo: palletNo } : {}) }] }));
+      const items = [{ itemId: item.itemId, itemRevision: current.itemRevision, overrideVersion: current.version, mountedResourceCd,
+        ...(palletNo !== undefined ? { mountedPalletNo: palletNo } : {}) }];
+      await gate.run(() => saveMount({ sourceRevision: data.sourceRevision, items }));
       if (generation !== gate.generation()) return;
       saved = true;
       setMountOverlay((previous) => new Map(previous).set(item.itemId, { ...optimistic, savedAt: latestDataRef.current?.snapshotId ?? data.snapshotId }));
@@ -105,8 +107,8 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll, refetchType: 'none' });
     } catch (error) {
       if (generation !== gate.generation()) return;
-      notify('取り付け状態を保存できませんでした。時間をおいて再試行してください。', 'error');
-      if (isAxiosError(error) && error.response?.status === 409) await refetch().catch(() => undefined);
+      notify(planningBoardWriteErrorMessage(error, '取り付け状態を保存できませんでした。時間をおいて再試行してください。'), 'error');
+      if (isAxiosError(error) && error.response?.status === 409) await (recoverConflict?.() ?? refetch()).catch(() => undefined);
     } finally {
       mountPending.current.delete(item.itemId);
       setMountPendingIds(new Set(mountPending.current));
@@ -118,7 +120,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
         return next;
       });
     }
-  }, [category, currentItemsRef, gate, interactionLocked, mountOverlay, notify, piecePendingRef, queryClient, refetch, saveMount]);
+  }, [category, currentItemsRef, gate, interactionLocked, mountOverlay, notify, piecePendingRef, queryClient, recoverConflict, refetch, saveMount]);
   const toggleMount = useCallback((item: GrindingPlanningBoardItem, resourceCd: string) =>
     saveMountState(item, resourceCd, (mounted) => ({ mountedResourceCd: mounted === resourceCd ? null : resourceCd })), [saveMountState]);
   const setMountPallet = useCallback((item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) =>
@@ -252,10 +254,9 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
         return next;
       });
       const status = isAxiosError(error) ? error.response?.status : undefined;
-      notify(item.kind === 'piece' && status === 409
-        ? '表示中のデータが更新されています。最新状態を取得してください。'
-        : '完了状態を保存できませんでした。時間をおいて再試行してください。', 'error');
-      if (item.kind === 'piece' && (status === 409 || status === 403)) await refetch();
+      notify(planningBoardWriteErrorMessage(error, '完了状態を保存できませんでした。時間をおいて再試行してください。'), 'error');
+      if (item.kind === 'piece' && status === 409) await (recoverConflict?.() ?? refetch()).catch(() => undefined);
+      if (item.kind === 'piece' && status === 403) await refetch().catch(() => undefined);
     } finally {
       if (generation !== gate.generation()) { completionPendingRef.current.delete(item.itemId); if (parentId) pendingPieceParentsRef.current.delete(parentId); }
       else {
@@ -267,7 +268,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
       setCompletionPendingItemIds(new Set(completionPendingRef.current));
       }
     }
-  }, [interactionLocked, category, setCompletionAsync, completePiece, completePieceOp, queryClient, notify, onCompleted, onIncomplete, refetch, currentItemsRef, piecePendingRef, piecePendingParentRef, gate, enabled]);
+  }, [interactionLocked, category, setCompletionAsync, completePiece, completePieceOp, queryClient, notify, onCompleted, onIncomplete, recoverConflict, refetch, currentItemsRef, piecePendingRef, piecePendingParentRef, gate, enabled]);
   const clearPieceCompletion = useCallback((parentItemId: string) => {
     setCompletionOverlay((current) => new Map([...current].filter(([, overlay]) =>
       overlay.item.itemId !== parentItemId && (overlay.item.kind !== 'piece' || overlay.item.parentItemId !== parentItemId))));

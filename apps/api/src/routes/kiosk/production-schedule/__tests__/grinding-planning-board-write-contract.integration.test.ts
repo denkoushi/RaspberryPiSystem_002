@@ -39,6 +39,7 @@ let registerCompletion: typeof import('../complete.js').registerProductionSchedu
 let registerErrorHandler: typeof import('../../../../plugins/error-handler.js').registerErrorHandler;
 let createStore: typeof import('../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js').createInMemoryLeaderboardShellSnapshotStore;
 let rewarm: typeof import('../../../../services/production-schedule/grinding-planning-board.service.js').scheduleGrindingPlanningBoardRewarm;
+let splitPieces: typeof import('../../../../services/production-schedule/sessaku-pieces/sessaku-pieces.service.js').splitSessakuPieces;
 let autoCompleteMounts: typeof import('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js').runPlanningBoardMountAutoCompletion;
 if (hasDedicatedDatabase) {
   process.env.DATABASE_URL = testDatabaseUrl;
@@ -49,6 +50,7 @@ if (hasDedicatedDatabase) {
   ({ registerErrorHandler } = await import('../../../../plugins/error-handler.js'));
   ({ createInMemoryLeaderboardShellSnapshotStore: createStore } = await import('../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js'));
   ({ scheduleGrindingPlanningBoardRewarm: rewarm } = await import('../../../../services/production-schedule/grinding-planning-board.service.js'));
+  ({ splitSessakuPieces: splitPieces } = await import('../../../../services/production-schedule/sessaku-pieces/sessaku-pieces.service.js'));
   ({ runPlanningBoardMountAutoCompletion: autoCompleteMounts } = await import('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js'));
 }
 
@@ -167,6 +169,8 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
         () => prisma.productionScheduleGrindingPlanningBoardResourcePartMinutes.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleGrindingPlanningBoardResourceMinutesSource.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleGrindingPlanningBoardTestBar.deleteMany({ where: { siteKey: site } }),
+        () => prisma.productionScheduleGrindingPlanningBoardTestBarPartName.deleteMany({ where: { siteKey: site } }),
+        () => prisma.productionScheduleGrindingPlanningBoardResourceCapacity.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleGrindingPlanningBoardArrival.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: { siteKey: site } }),
@@ -625,6 +629,78 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     const after = await board('excel', true, 'B');
     expect(after.sourceRevision).toBe(before.sourceRevision);
     expect(after.items).toEqual(before.items);
+  });
+
+  describe('lane revisions across terminals', () => {
+    beforeEach(async () => {
+      await prisma.productionScheduleResourceMaster.createMany({ data: ['1', '2'].map(resourceCd => ({
+        resourceCd, resourceName: site, resourceClassCd: 'M02', resourceGroupCd: 'IT'
+      })) });
+      const row = await prisma.csvDashboardRow.findUniqueOrThrow({ where: { id: rowIds[1] } });
+      await prisma.csvDashboardRow.update({ where: { id: row.id }, data: { rowData: { ...(row.rowData as object), FSIGENCD: '2' } } });
+    });
+
+    it.each(['rank', 'test bar', 'auto split'] as const)('allows a save after a different lane changes its %s', async (change) => {
+      await exerciseLaneChange('2', change, 200);
+    });
+
+    it.each(['rank', 'test bar', 'auto split', 'move in'] as const)('rejects a save after the same lane changes its %s', async (change) => {
+      await exerciseLaneChange('1', change, 409);
+    });
+
+    async function exerciseLaneChange(resource: string, change: 'rank' | 'test bar' | 'auto split' | 'move in', status: number) {
+      const initial = await board('excel', true);
+      const item = itemFor(initial, rowIds[resource === '1' && change !== 'move in' ? 0 : 1]);
+      const reference = { itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version };
+      const laneRevisions = { [resource]: initial.laneRevisions![resource] };
+      const body = { sourceRevision: initial.sourceRevision, laneRevisions };
+      if (change === 'auto split') {
+        const enabled = await request('PUT', '/resource-capacity', { resourceCd: resource, unitSplitEnabled: true }, 'B');
+        expect(enabled.statusCode, enabled.body).toBe(200);
+        const split = await splitPieces({ siteKey: site, parentItemId: item.itemId, itemRevision: item.itemRevision,
+          expectedPieceSetVersion: item.pieceSetVersion ?? 0, quantities: [1, 1, 1, 1, 1], autoUnitSplit: true });
+        expect(split.pieces).toHaveLength(5);
+      } else {
+        const changed = change === 'rank' ? await request('PUT', '/rank', { ...reference, ...body, alternateRank: 17 }, 'B')
+          : change === 'test bar' ? await request('POST', '/test-bars', { ...body, resourceCd: resource, minutes: 20 }, 'B')
+          : await request('PUT', '/resource-move', { ...body, laneRevisions: initial.laneRevisions,
+            move: { ...reference, resourceCd: '1' }, items: [reference] }, 'B');
+        expect(changed.statusCode, changed.body).toBe(200);
+        const current = await board('excel', true, 'B');
+        const changedLanes = changed.json<GrindingPlanningBoardTestBarMutationResponse>().laneRevisions;
+        const touched = change === 'move in' ? ['1', '2'] : [resource];
+        expect(changedLanes).toEqual(Object.fromEntries(touched.map(cd => [cd, current.laneRevisions![cd]])));
+      }
+      const originalRequest = { sourceRevision: initial.sourceRevision, resourceCd: '1', minutes: 30, partName: '加工A' };
+      // Old screens keep the whole-board check. Rank and move saves do not move the board version, as before.
+      if (change === 'test bar' || change === 'auto split') {
+        const legacy = await request('POST', '/test-bars', originalRequest);
+        expectConflict(legacy, 'STALE_PLANNING_BOARD_ORDER');
+      }
+      const saved = await request('POST', '/test-bars', { ...originalRequest, laneRevisions: { '1': initial.laneRevisions!['1'] } });
+      expect(saved.statusCode, saved.body).toBe(status);
+      if (status === 409) {
+        expectConflict(saved, 'STALE_PLANNING_BOARD_LANE');
+      } else {
+        const result = saved.json<GrindingPlanningBoardTestBarMutationResponse>();
+        const next = await request('POST', '/test-bars', { ...originalRequest, laneRevisions: result.laneRevisions,
+          sourceRevision: result.sourceRevision, partName: '加工B' });
+        expect(next.statusCode, next.body).toBe(200);
+      }
+    }
+
+    it('still rejects whole-list writes when another terminal changes the checks or order', async () => {
+      const initial = await board();
+      const checked = await request('PUT', '/seiban-checks', { sourceRevision: initial.sourceRevision, uncheckedFseibans: [seiban] }, 'B');
+      expect(checked.statusCode, checked.body).toBe(200);
+      expectConflict(await request('PUT', '/seiban-checks', { sourceRevision: initial.sourceRevision, uncheckedFseibans: [] }), 'STALE_PLANNING_BOARD_ORDER');
+      expectConflict(await request('PUT', '/seiban-order', { sourceRevision: initial.sourceRevision, fseibans: [seiban] }), 'STALE_PLANNING_BOARD_ORDER');
+      const current = await board();
+      expect(current.uncheckedFseibans).toEqual([seiban]);
+      const ordered = await request('PUT', '/seiban-order', { sourceRevision: current.sourceRevision, fseibans: [] });
+      expect(ordered.statusCode, ordered.body).toBe(200);
+      expectConflict(await request('PUT', '/seiban-order', { sourceRevision: current.sourceRevision, fseibans: [seiban] }), 'STALE_PLANNING_BOARD_ORDER');
+    });
   });
 
   it('a/b: test-bar writes reject stale versions and restore at the requested position (e7318fa3)', async () => {

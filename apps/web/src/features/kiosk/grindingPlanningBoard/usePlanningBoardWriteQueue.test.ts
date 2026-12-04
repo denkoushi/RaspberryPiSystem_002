@@ -9,20 +9,20 @@ import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 const items = ['a', 'b'].map((itemId) => ({ itemId, itemRevision: `${itemId}-0`, version: 0,
   fseiban: itemId, effectiveResourceCd: '305', alternateRank: null, specialDue: null,
   machineName: '機種名' } as GrindingPlanningBoardItem));
-function setup() {
-  const requests: { resolve: (value: PlanningBoardWriteResult) => void; reject: (error: Error) => void }[] = [];
+function setup(laneRevisions?: Record<string, string>) {
+  const requests: { resolve: (value: PlanningBoardWriteResult) => void; reject: (error: unknown) => void }[] = [];
   const save = vi.fn((_context: PlanningBoardWriteContext) => new Promise<PlanningBoardWriteResult>((resolve, reject) => requests.push({ resolve, reject })));
   const refresh = vi.fn(async (_affectsLoad?: boolean) => ({ isError: false }));
   const onError = vi.fn();
   const failed = vi.fn();
   const hook = renderHook(({ data, scope, order, sourceRevision }) => usePlanningBoardWriteQueue({
-    scope, items: data, order, sourceRevision, refresh, onStart: vi.fn(), onSuccess: vi.fn(), onError
+    scope, items: data, order, sourceRevision, laneRevisions, refresh, onStart: vi.fn(), onSuccess: vi.fn(), onError
   }), { initialProps: { data: items, scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' } });
   const change = (id: string, rank: number, affectsLoad?: boolean) => {
     const original = hook.result.current.items.find((item) => item.itemId === id)!;
     act(() => { hook.result.current.enqueue({ label: '順位', itemIds: [id], seibans: [id], affectsLoad,
       apply: (display) => ({ ...display, items: display.items.map((item) => item.itemId === id ? { ...item, alternateRank: rank } : item) }),
-      save: (context) => save({ ...context, item: () => context.item(original) }), onFailed: failed
+      save: (context) => { context.laneRevisions?.([original.effectiveResourceCd]); return save({ ...context, item: () => context.item(original) }); }, onFailed: failed
     }); });
   };
   const saved = (id: string, rank: number, version: number): PlanningBoardWriteResult => ({ sourceRevision: 'board-0',
@@ -172,6 +172,30 @@ describe('planning board background writes', () => {
     expect(h.result.current.order).toEqual(['b', 'a']);
     h.rerender({ data: items, scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' });
     expect(h.result.current.order).toEqual(['b', 'a']);
+  });
+  const staleLane = { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_LANE' } } };
+  it('reports a stale lane once, rolls back, and fetches without resending', async () => {
+    const h = setup();
+    h.change('a', 1, false);
+    h.refresh.mockResolvedValue({ isError: false, data: { sourceRevision: 'board-2' } });
+    await act(async () => h.requests[0].reject(staleLane));
+    expect(h.save).toHaveBeenCalledTimes(1);
+    expect(h.refresh).toHaveBeenCalledTimes(1);
+    expect(h.failed).toHaveBeenCalledExactlyOnceWith(staleLane);
+    expect(h.onError).toHaveBeenCalledExactlyOnceWith(staleLane);
+    expect(h.result.current.items[0]?.alternateRank).toBeNull();
+    expect(h.result.current.blocked).toBe(false);
+  });
+
+  it('keeps the viewed board revision for a whole-list write queued behind a lane save', async () => {
+    const h = setup({ '305': 'lane-0' });
+    h.change('a', 1, false);
+    act(() => { h.result.current.enqueue({ label: '製番チェック', itemIds: [], seibans: [], order: true, guardOrder: true,
+      apply: display => display, save: h.save }); });
+    await act(async () => h.requests[0].resolve({ ...h.saved('a', 1, 1), sourceRevision: 'board-2', laneRevisions: { '305': 'lane-1' } }));
+    expect(h.save.mock.calls[1][0].sourceRevision).toBe('board-0');
+    await act(async () => h.requests[1].reject(staleLane));
+    expect(h.save).toHaveBeenCalledTimes(2);
   });
   it('fails only unsent writes on unmount and ignores the in-flight response', async () => {
     const h = setup(); h.change('a', 1); h.change('b', 2);

@@ -1,4 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
+
+const source = { id: 'source', rowData: { FSEIBAN: 'lot', FSIGENCD: '20' } };
+const target = { id: 'target', rowData: { FSEIBAN: 'lot', FSIGENCD: '10' } };
+const sourceItemId = buildGrindingPlanningBoardRowItemId(source.rowData);
+const targetItemId = buildGrindingPlanningBoardRowItemId(target.rowData);
 
 const mocks = vi.hoisted(() => ({ count: vi.fn(), reorder: vi.fn(), legacy: vi.fn(), transaction: vi.fn() }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
@@ -13,19 +19,18 @@ vi.mock('../grinding-planning-board/state.js', () => ({
   getOrCreateState: vi.fn(async () => ({})), lockState: vi.fn(async () => ({})),
   assertBoardRevision: vi.fn(), stateOrder: () => ['lot'], ensurePlanningBoardState: vi.fn()
 }));
-vi.mock('../grinding-planning-board/source.js', () => ({
-  readOverrides: vi.fn(async () => new Map([['row:source', { overrideResourceCd: '10' }]])),
-  readWinnerRowsByFseibans: vi.fn(async () => [
-    { id: 'source', rowData: { FSEIBAN: 'lot', FSIGENCD: '20' } },
-    { id: 'target', rowData: { FSEIBAN: 'lot', FSIGENCD: '10' } }
-  ])
+vi.mock('../grinding-planning-board/source.js', async (original) => ({
+  ...await original<typeof import('../grinding-planning-board/source.js')>(),
+  readOverrides: vi.fn(async (_client, _siteKey, itemIds: string[]) =>
+    new Map(itemIds.includes(sourceItemId) ? [[sourceItemId, { overrideResourceCd: '10' }]] : [])),
+  readWinnerRowsByFseibans: vi.fn<typeof import('../grinding-planning-board/source.js').readWinnerRowsByFseibans>()
+    .mockImplementation(async (_client, fseibans, scope) => [source, target].filter(({ rowData }) =>
+      fseibans.includes(rowData.FSEIBAN) && (!scope || scope.resourceCds.includes(rowData.FSIGENCD)
+        || scope.inboundKeys.some((key) => key.fsigencd === rowData.FSIGENCD))))
 }));
-vi.mock('../grinding-planning-board-projection.js', () => ({
-  buildGrindingPlanningBoardRowItemId: (row: { FSIGENCD: string }) => row.FSIGENCD === '20' ? 'row:source' : 'row:target'
-}));
-vi.mock('../sessaku-pieces/piece-key.js', () => ({
-  acquireSessakuPieceLogicalLocks: vi.fn(), readSessakuPieceSets: vi.fn(async () => new Map()),
-  encodeSessakuPieceKey: () => '', sessakuPieceKeyFromRow: () => ({})
+vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
+  ...await original<typeof import('../sessaku-pieces/piece-key.js')>(),
+  acquireSessakuPieceLogicalLocks: vi.fn()
 }));
 vi.mock('../policies/resource-category-policy.service.js', () => ({
   getResourceCategoryPolicy: vi.fn(async () => ({ grindingResourceCds: ['10'] })),
@@ -37,14 +42,19 @@ vi.mock('../grinding-planning-board/schedule-source.js', () => ({ readScheduleSo
 
 import { updateGrindingPlanningBoardResourceOrder, updateGrindingPlanningBoardResourceOrderBulk } from '../grinding-planning-board/write.js';
 
-const single = { siteKey: 'site', sourceRevision: 'r1', itemId: 'row:source', itemRevision: 'r1',
-  targetItemId: 'row:target', targetItemRevision: 'r1', placement: 'before' as const };
+const single = { siteKey: 'site', sourceRevision: 'r1', itemId: sourceItemId, itemRevision: 'r1',
+  targetItemId, targetItemRevision: 'r1', placement: 'before' as const };
 const legacyReached = new Error('legacy projection reached');
 beforeEach(() => {
   vi.clearAllMocks();
   // There is a live test on another machine, but none on the reordered machine.
   mocks.count.mockImplementation(async ({ where }) => where.resourceCd === '20' ? 1 : 0);
-  mocks.transaction.mockImplementation(async (run) => run({ productionScheduleGrindingPlanningBoardTestBar: { count: mocks.count } }));
+  mocks.transaction.mockImplementation(async (run) => run({
+    $queryRaw: async () => [{ itemKey: sourceItemId }],
+    csvDashboardIngestRun: { findMany: async () => [] },
+    productionScheduleGrindingPlanningBoardTestBar: { count: mocks.count },
+    productionScheduleSessakuPieceSet: { findMany: async () => [] }
+  }));
   mocks.legacy.mockRejectedValue(legacyReached);
   mocks.reorder.mockResolvedValue({ sourceRevision: 'r2', items: [] });
 });
@@ -63,13 +73,13 @@ describe('resource order routing', () => {
     expect(mocks.reorder).not.toHaveBeenCalled();
   });
   it('routes a single-item reorder through the mixed lane when that machine has a live test', async () => {
-    mocks.count.mockResolvedValue(1);
+    mocks.count.mockImplementation(async ({ where }) => where.resourceCd === '10' ? 1 : 0);
     await updateGrindingPlanningBoardResourceOrder(single);
     expect(mocks.reorder).toHaveBeenCalledWith(single);
     expect(mocks.legacy).not.toHaveBeenCalled();
   });
   it('routes bulk reorders through the mixed lane for the machine with a test', async () => {
-    const params = { siteKey: 'site', sourceRevision: 'r1', resourceCd: '20', items: [{ itemId: 'row:source', itemRevision: 'r1' }] };
+    const params = { siteKey: 'site', sourceRevision: 'r1', resourceCd: '20', items: [{ itemId: sourceItemId, itemRevision: 'r1' }] };
     await updateGrindingPlanningBoardResourceOrderBulk(params);
     expect(mocks.reorder).toHaveBeenCalledWith(params);
   });

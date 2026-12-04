@@ -8,10 +8,11 @@ const mocks = vi.hoisted(() => ({
     productionScheduleGrindingPlanningBoardMount: { upsert: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }), deleteMany: vi.fn() } },
   cutting: vi.fn().mockReturnValue(false),
   excluded: vi.fn().mockResolvedValue([]),
-  source: { readWinnerRowsByIds: vi.fn(), readWinnerRowsByFseibans: vi.fn(), readWinnerRowsByLogicalKeyFseibans: vi.fn(), readRowDetails: vi.fn(), readRanks: vi.fn(), readOverrides: vi.fn(), readMasterResourceCds: vi.fn() }
+  source: { readLaneCandidateKeys: vi.fn().mockResolvedValue([]), readWinnerProgressRows: vi.fn().mockResolvedValue([]), readWinnerRowsByIds: vi.fn(), readWinnerRowsByFseibans: vi.fn(), readWinnerRowsByLogicalKeyFseibans: vi.fn(), readRowDetails: vi.fn(), readRanks: vi.fn(), readOverrides: vi.fn(), readMasterResourceCds: vi.fn() }
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.tx }));
 vi.mock('../grinding-planning-board/source.js', () => mocks.source);
+vi.mock('../schedule-row-presence.service.js', () => ({ readScheduleRowPresence: vi.fn().mockResolvedValue({ cutoff: null }) }));
 vi.mock('../grinding-planning-board/schedule-source.js', async (original) => ({ ...await original<typeof import('../grinding-planning-board/schedule-source.js')>(), readScheduleSourceExcludedFseibans: mocks.excluded }));
 vi.mock('../grinding-planning-board/state.js', () => ({
   ensurePlanningBoardState: vi.fn(), getOrCreateState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: ['S', 'H'] }), lockState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: ['S', 'H'] }), readState: vi.fn().mockResolvedValue({ seibanOrder: ['S'] }),
@@ -154,6 +155,7 @@ describe('atomic resource move with real item projection', () => {
     mocks.source.readOverrides.mockImplementation(async () => new Map(overrides));
     mocks.source.readMasterResourceCds.mockResolvedValue(new Set(['305', '581']));
     mocks.tx.productionScheduleGrindingPlanningBoardTestBar.count.mockResolvedValue(0);
+    mocks.tx.productionScheduleGrindingPlanningBoardState.update.mockResolvedValue({ id: 'board', version: 1, seibanOrder: ['S', 'H'] });
     mocks.tx.$queryRaw.mockResolvedValue([{ id: 'row' }, { id: 'other' }]);
     mocks.tx.$transaction.mockImplementation(async (callback) => {
       const before = new Map(overrides);

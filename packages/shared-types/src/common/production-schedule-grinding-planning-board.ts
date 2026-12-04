@@ -214,6 +214,9 @@ export interface GrindingPlanningBoardLoadResponse {
   unknownRequiredMinutesCount: number;
 }
 
+/** SHA-256 revisions keyed by effective resource CD. */
+export type GrindingPlanningBoardLaneRevisions = Record<string, string>;
+
 export interface GrindingPlanningBoardResponse {
   dueSource?: 'excel' | 'scaw';
   pieceCapabilities?: { createEnabled: boolean; includePieces: boolean };
@@ -221,6 +224,7 @@ export interface GrindingPlanningBoardResponse {
   category: GrindingPlanningBoardCategory;
   view: GrindingPlanningBoardView;
   sourceRevision: string;
+  laneRevisions?: GrindingPlanningBoardLaneRevisions;
   boardVersion: number;
   registeredFseibans: string[];
   excelNonMachineFseibans?: string[];

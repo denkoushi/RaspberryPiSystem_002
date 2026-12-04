@@ -8,7 +8,7 @@ import type { PlanningBoardAllocation } from './types';
 import type { PlanningBoardDisplayItem } from './usePlanningBoardWriteQueue';
 import type {
   GrindingPlanningBoardCategory, GrindingPlanningBoardDueScope, GrindingPlanningBoardDueScopeSnapshot,
-  GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest
+  GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResponse
 } from '@raspi-system/shared-types';
 
 export type CompletionOverlay = {
@@ -24,7 +24,14 @@ export type CompletionOverlay = {
 };
 
 export type ResourceOrderSnapshot = { resourceCd: string; itemIds: string[] };
-export type OrderPreview = { options: GanttLayoutOptions; sourceRevision: string; current: Record<string, string[]>;
+export function planningBoardOverrideResources(items: readonly GrindingPlanningBoardItem[], patches: ReadonlyMap<string, GrindingPlanningBoardOverrideItemRequest>) {
+  return items.flatMap(item => {
+    const target = patches.get(item.itemId)?.resourceCd;
+    return target === undefined ? [] : [item.effectiveResourceCd ?? item.originalResourceCd, target ?? item.originalResourceCd];
+  });
+}
+
+export type OrderPreview = { options: GanttLayoutOptions; sourceRevision: string; laneRevisions?: GrindingPlanningBoardResponse['laneRevisions']; current: Record<string, string[]>;
   layout: { value: GanttLayout; scale: number; options: GanttLayoutOptions; laneOrder: Record<string, string[]> };
   proposal: Record<string, string[]>; method?: UnitOrderMethod; resourceChanges?: UnitOrderResourceChange[]; before: PlanningBoardOrderMetrics; after: PlanningBoardOrderMetrics };
 

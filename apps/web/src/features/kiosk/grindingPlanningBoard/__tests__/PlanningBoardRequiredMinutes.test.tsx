@@ -48,7 +48,7 @@ describe('planning board required minutes display', () => {
   ] as const)('formats projected bulk load for %s without rounding stored minutes', (kind, label) => {
     const value = item(kind, 100 / 3);
     render(<PlanningBoardBulkEditDialog editorOpen editorPending={false} setEditorOpen={vi.fn()}
-      editorItems={[value]} editorError={null} editorConflict={false} refreshAfterConflict={vi.fn()}
+      editorItems={[value]} editorError={null}
       allocation="alternate" writeBlocked={false} editorSnapshot={{ resources: ['305', '584'] }} canMoveResource={() => true}
       data={{ resourceCategories: { '305': 'cutting', '584': 'cutting' } }} resourceChoice="584" setResourceChoice={vi.fn()}
       loadQuery={{ data: { load: [{ resourceCd: '584', originalItemCount: 1, alternateItemCount: 1,

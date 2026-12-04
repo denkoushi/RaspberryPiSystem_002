@@ -303,13 +303,21 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       };
       expectLocked(); expect(mocks.refetch).not.toHaveBeenCalled();
       if (outcome !== 'success') {
-        await act(async () => { fail(outcome === 'conflict' ? { isAxiosError: true, response: { status: 409 } } : new Error('save failed')); });
-        expect(await screen.findByRole('alert')).toHaveTextContent(outcome === 'conflict'
-          ? '表示中のデータが更新されています。最新状態を取得してください。' : '保存できませんでした。時間をおいて再試行してください。');
-        expect(screen.getByRole('dialog', { name: '数量' })).toBeInTheDocument();
+        await act(async () => { fail(outcome === 'conflict' ? {
+          isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } }
+        } : new Error('save failed')); });
+        if (outcome === 'conflict') {
+          expect(screen.getByText('ほかの変更と重なったため保存しませんでした')).toBeInTheDocument();
+          expect(screen.queryByRole('dialog', { name: '数量' })).not.toBeInTheDocument();
+          expect(mocks.refetch).toHaveBeenCalledTimes(1);
+          // The conflict's refresh keeps the piece controls locked until it settles.
+          await act(async () => { refresh({ data, isError: false }); });
+        } else {
+          expect(await screen.findByRole('alert')).toHaveTextContent('保存できませんでした。時間をおいて再試行してください。');
+          expect(submit).toBeEnabled();
+        }
         expect(gantt.mock.lastCall![0].ganttItems).toEqual(oldBars);
         expect(gantt.mock.lastCall![0].writeBlocked).toBe(false);
-        expect(submit).toBeEnabled();
         return;
       }
       // Even exact returned parent bars cannot describe reranks/definition changes elsewhere.
@@ -385,33 +393,35 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(within(screen.getByTestId('planning-board-item-pieceops:id-0:20')).getByRole('checkbox')).toBeChecked();
       await act(async () => { refresh({ data, isError: true }); });
     });
-    it('keeps the operation split dialog and refreshes after a conflict', async () => {
+    it('closes the operation split dialog and refreshes after a conflict', async () => {
       const data = splitBoard(); const entry = { ...data.items[0]!, itemId: 'piece:id-0',
         plannedQuantity: 1, quantity: 1, unitRequiredMinutes: 50, opRange: { fromOpNo: 20, toOpNo: 30 },
         ops: [{ opNo: 20, minutes: 20 }, { opNo: 30, minutes: 30 }] };
       data.items = [entry];
       mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
-      mocks.opSplit.mockRejectedValue({ isAxiosError: true, response: { status: 409 } });
+      mocks.opSplit.mockRejectedValue({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } });
       renderSeibanBoard();
       fireEvent.click(within(screen.getByTestId(`planning-board-item-${entry.itemId}`)).getByRole('button', { name: /の数量/ }));
       const action = screen.getByRole('button', { name: '工程30の前で分ける' });
       await waitFor(() => expect(action).toBeEnabled()); fireEvent.click(action);
-      await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('表示中のデータが更新されています。最新状態を取得してください。'));
-      expect(mocks.refetch).toHaveBeenCalled(); expect(action).toBeEnabled();
+      expect(await screen.findByText('ほかの変更と重なったため保存しませんでした')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: '数量' })).not.toBeInTheDocument();
+      expect(mocks.refetch).toHaveBeenCalledTimes(1);
     });
-    it('keeps the merge dialog with the stale-data message after a conflict', async () => {
+    it('closes the operation merge dialog and shows the conflict notice', async () => {
       const data = splitBoard(); const entry = { ...data.items[0]!, itemId: 'pieceops:id-0:20',
         plannedQuantity: 1, quantity: 1, unitRequiredMinutes: 50, opRange: { fromOpNo: 20, toOpNo: 30 },
         ops: [{ opNo: 20, minutes: 20 }, { opNo: 30, minutes: 30 }] };
       data.items = [entry];
       mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
-      mocks.opClear.mockRejectedValue(Object.assign(new Error('Request failed with status code 409'), { isAxiosError: true, response: { status: 409, data: {} } }));
+      mocks.opClear.mockRejectedValue(Object.assign(new Error('Request failed with status code 409'), { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } }));
       renderSeibanBoard();
       fireEvent.click(within(screen.getByTestId(`planning-board-item-${entry.itemId}`)).getByRole('button', { name: /の数量/ }));
       const action = screen.getByRole('button', { name: 'まとめる' });
       await waitFor(() => expect(action).toBeEnabled()); fireEvent.click(action);
-      await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('表示中のデータが更新されています。最新状態を取得してください。'));
-      expect(action).toBeEnabled();
+      expect(await screen.findByText('ほかの変更と重なったため保存しませんでした')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: '数量' })).not.toBeInTheDocument();
+      expect(mocks.refetch).toHaveBeenCalledTimes(1);
     });
     it.each([false, true])('clears affected later selections returned by split and preserves other parts (piece=%s)', async (asPiece) => {
       const data = { ...fixture(), pieceCapabilities: { createEnabled: true, includePieces: true } };
@@ -524,7 +534,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
       for (const item of affected) expect(within(screen.getByTestId(`planning-board-item-${item.itemId}`)).getByRole('checkbox')).not.toBeChecked();
     });
-    it.each([['split', 409], ['merge', 409], ['split', 400]] as const)('shows a %s conflict (%s) immediately and allows closing during a stalled recovery GET', async (operation, status) => {
+    it.each([['split', 409], ['merge', 409], ['split', 400]] as const)('shows a %s conflict (%s) immediately and closes the stale dialog during a stalled recovery GET', async (operation, status) => {
       const data = operation === 'split' ? { ...fixture(), pieceCapabilities: { createEnabled: true, includePieces: true } } : splitBoard();
       data.resourceCategories['305'] = 'cutting';
       mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
@@ -537,12 +547,10 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       fireEvent.click(within(screen.getByTestId(`planning-board-item-${data.items[0]!.itemId}`)).getByRole('button', { name: /の数量/ }));
       const action = screen.getByRole('button', { name: operation === 'split' ? '2つに分ける' : 'まとめる' });
       await waitFor(() => expect(action).toBeEnabled()); fireEvent.click(action);
-      const popup = screen.getByRole('dialog', { name: '数量' });
-      await waitFor(() => expect(within(popup).getByRole('alert')).toHaveTextContent('表示中のデータが更新されています。最新状態を取得してください。'));
+      expect(await screen.findByText('ほかの変更と重なったため保存しませんでした')).toBeInTheDocument();
       expect(report).toHaveBeenCalledWith(operation, data.items[0], expect.anything());
-      expect(within(popup).queryByText('保存中…')).not.toBeInTheDocument();
-      fireEvent.keyDown(window, { key: 'Escape' });
       expect(screen.queryByRole('dialog', { name: '数量' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '最新状態を取得' })).not.toBeInTheDocument();
       expect(mocks.refetch).toHaveBeenCalledTimes(1);
     });
     it.each(['split', 'merge'])('gates old quantities and piece completion until the %s refresh settles', async (operation) => {
@@ -807,11 +815,12 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(row.getByRole('button', { name: '完了にする' })).toBeDisabled();
       expect(mocks.pieceMerge).not.toHaveBeenCalled();
     });
-    it('keeps an open split action disabled after a rank conflict without calling it saving', async () => {
+    it('keeps an open split action disabled after failed rank recovery without calling it saving', async () => {
       const data = { ...fixture(), pieceCapabilities: { createEnabled: true, includePieces: true } };
       data.resourceCategories['305'] = 'cutting';
       mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
       mocks.rank.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } });
+      mocks.refetch.mockResolvedValueOnce({ isError: true });
       renderSeibanBoard();
       fireEvent.click(screen.getByRole('button', { name: '資源CD', exact: true }));
       fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: /の数量/ }));
@@ -1447,7 +1456,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.order).not.toHaveBeenCalled();
   });
 
-  it('rolls back a conflicting check write and offers the existing refresh flow', async () => {
+  it('rolls back a conflicting check write and refreshes automatically', async () => {
     const error = { isAxiosError: true, response: { status: 409 } };
     mocks.checks.mockRejectedValueOnce(error);
     renderSeibanBoard();
@@ -2254,23 +2263,22 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.overrides).not.toHaveBeenCalled();
   });
 
-  it.each(['conflict', 'failed recovery'])('keeps explicit refresh available after dismissing %s feedback', async (scenario) => {
+  it('keeps explicit refresh available after dismissing failed recovery feedback', async () => {
     const data = fixture();
+    data.sourceRevision = JSON.stringify({ boardVersion: 1, orderHash: 'a'.repeat(64) });
     data.items[0]!.originalDueDate = '2026-10-20';
     data.items[1]!.originalDueDate = '2026-10-17';
     data.items[2]!.originalDueDate = '2026-10-18';
     data.items[3]!.originalDueDate = '2026-10-16';
     mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
-    mocks.resourceOrderBulk.mockRejectedValueOnce(scenario === 'conflict'
-      ? { isAxiosError: true, response: { status: 409 } }
-      : new Error('save failed'));
-    mocks.refetch.mockResolvedValueOnce(scenario === 'conflict' ? { data } : { isError: true });
+    mocks.resourceOrderBulk.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ORDER' } } });
+    mocks.refetch.mockResolvedValueOnce({ isError: true });
     render(<ProductionScheduleGrindingPlanningBoardPage />);
     fireEvent.click(screen.getByRole('button', { name: '納期順に並べる' }));
     await waitFor(() => expect(mocks.refetch).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: '通知を閉じる' }));
-    expect(screen.getByText('表示中のデータが更新されています。最新状態を取得してください。')).toBeInTheDocument();
+    expect(screen.getByText('最新状態を取得できませんでした。再試行してください。')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '通知を閉じる' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '納期順に並べる' })).toBeDisabled();
@@ -4099,7 +4107,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('納期409後は編集を止め、明示的な最新取得まで再送しない', async () => {
+  it('納期409後は自動で取り直し、再送せず編集を再開できる', async () => {
     const dueRefetch = vi.fn().mockResolvedValue({ isError: false });
     const detail = {
       fseiban: '26-1041',
@@ -4119,7 +4127,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       isError: false,
       refetch: dueRefetch
     });
-    mocks.dueScope.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } });
+    mocks.dueScope.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_DUE_SCOPE' } } });
     renderSeibanBoard();
     fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
@@ -4128,11 +4136,11 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /納期日:/ }));
     fireEvent.click(within(screen.getByRole('dialog', { name: '納期日' })).getByRole('button', { name: '今日' }));
 
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('表示中の納期が更新されています'));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('ほかの変更と重なったため保存しませんでした'));
+    await waitFor(() => expect(dueRefetch).toHaveBeenCalledTimes(1));
     expect(mocks.dueScope).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: /納期日:/ })).toBeDisabled();
-    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '最新状態を取得' }));
-    await waitFor(() => expect(dueRefetch).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('button', { name: /納期日:/ })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: '最新状態を取得' })).not.toBeInTheDocument();
   });
 
   it('元割当表示では共有製番順の変更操作を無効にする', () => {
@@ -4160,18 +4168,18 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(within(drawer).getByRole('button', { name: '製番26-1042を下へ' })).toBeDisabled();
   });
 
-  it('製番順409時は最新状態を明示取得できる', async () => {
-    mocks.order.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } });
+  it('製番順409時は自動取得し、並べ替えを再開できる', async () => {
+    mocks.order.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ORDER' } } });
     renderSeibanBoard();
 
     fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1042を上へ' }));
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('表示中のデータが更新されています'));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('ほかの変更と重なったため保存しませんでした'));
     expect(screen.getByTestId('planning-board-seiban-26-1042')).toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: '最新状態を取得' }));
-    await waitFor(() => expect(mocks.refetch).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole('status')).toHaveTextContent('最新状態を取得しました');
+    await waitFor(() => expect(within(drawer).getByRole('button', { name: '製番26-1042を上へ' })).toBeEnabled());
+    expect(mocks.refetch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: '最新状態を取得' })).not.toBeInTheDocument();
   });
 
   it('製番順の保存中は並行リクエストを送らない', async () => {
@@ -4343,7 +4351,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     refreshed.registeredFseibans = ['26-1050', '26-1041'];
     refreshed.seibanOrder = ['26-1050', '26-1041'];
     mocks.order
-      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ORDER' } } })
       .mockResolvedValueOnce({ sourceRevision: 'board-4', seibanOrder: ['26-1051', '26-1050', '26-1041'] });
     mocks.snapshot.mockReturnValue({ data: fixture(), isLoading: false, isError: false, refetch: mocks.refetch });
     mocks.refetch.mockImplementationOnce(async () => {
@@ -4357,9 +4365,9 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const input = within(drawer).getByRole('searchbox', { name: '製番を検索' });
     fireEvent.change(input, { target: { value: '26-1043' } });
     fireEvent.click(within(drawer).getByRole('button', { name: '登録' }));
-    await waitFor(() => expect(within(drawer).getByRole('alert')).toHaveTextContent('他端末で更新'));
-    fireEvent.click(within(drawer).getByRole('button', { name: '最新状態を取得' }));
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('最新状態を取得しました'));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('ほかの変更と重なったため保存しませんでした'));
+    await waitFor(() => expect(within(drawer).getByRole('button', { name: '登録' })).toBeEnabled());
+    expect(within(drawer).queryByRole('button', { name: '最新状態を取得' })).not.toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: '26-1051' } });
     fireEvent.click(within(drawer).getByRole('button', { name: '登録' }));
@@ -4433,20 +4441,37 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(input).toHaveValue('26-1043');
   });
 
-  it('順位409時も最新状態を明示取得できる', async () => {
-    mocks.rank.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } });
-    renderSeibanBoard();
+  it('列の版が古いときは再送せず自動取得し、通知だけを2.5秒表示する', async () => {
+    vi.useFakeTimers();
+    try {
+      const data = { ...fixture(), laneRevisions: { '305': 'lane-1' } };
+      const fresh = { ...data, laneRevisions: { '305': 'lane-2' } };
+      mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+      mocks.refetch.mockResolvedValueOnce({ data: fresh, isError: false });
+      mocks.rank.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_LANE' } } });
+      renderSeibanBoard();
 
-    fireEvent.click(screen.getByRole('button', { name: '製番26-1041を広げる' }));
-    fireEvent.change(screen.getAllByRole('combobox')[0]!, { target: { value: '1' } });
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('最新状態を取得してください'));
-    fireEvent.click(screen.getByRole('button', { name: '最新状態を取得' }));
-    await waitFor(() => expect(mocks.refetch).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole('status')).toHaveTextContent('最新状態を取得しました');
+      fireEvent.click(screen.getByRole('button', { name: '製番26-1041を広げる' }));
+      await act(async () => { fireEvent.change(screen.getAllByRole('combobox')[0]!, { target: { value: '1' } }); });
+      const message = 'ほかの変更と重なったため保存しませんでした';
+      expect(mocks.rank).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ laneRevisions: data.laneRevisions }));
+      expect(mocks.refetch).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(message)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '最新状態を取得' })).not.toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(2499));
+      expect(screen.getByText(message)).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('409時は固定した編集対象を再表示し、再適用を自動実行しない', async () => {
-    mocks.overrides.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } });
+  it.each([
+    ['COMPLETED_ITEM', '完了済みの対象は変更できません', '完了済みの対象は変更できません'],
+    ['PIECES_REQUIRE_PIECE_TARGET', '片を指定して再読み込みしてください', 'ほかの変更と重なったため保存しませんでした']
+  ])('一括変更の409 (%s) は窓を閉じて最新状態を取得する', async (errorCode, message, notice) => {
+    mocks.overrides.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode, message } } });
     renderSeibanBoard();
     selectAllBoardItems();
 
@@ -4455,11 +4480,11 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '資源CD 584へ変更' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '適用' }));
 
-    await waitFor(() => expect(within(screen.getByRole('dialog', { name: '一括変更' })).getByRole('alert')).toHaveTextContent('表示中のデータが更新されています'));
-    expect(mocks.overrides).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(screen.getByRole('dialog', { name: '一括変更' })).getByRole('button', { name: '最新状態を取得して閉じる' }));
-    await waitFor(() => expect(mocks.refetch).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(notice)).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: '一括変更' })).not.toBeInTheDocument();
+    expect(mocks.overrides).toHaveBeenCalledTimes(1);
+    expect(mocks.refetch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: /最新状態を取得/ })).not.toBeInTheDocument();
   });
 
   it('再取得で表示データが変わっても開いた編集snapshotのrevisionを送る', async () => {

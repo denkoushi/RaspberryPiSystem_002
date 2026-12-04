@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
+
+import { assertLaneRevisions, planningLaneRevisions } from './lane-revisions.js';
+import type { CurrentProjection } from './shared.js';
+
+const row = (itemId: string, resource: string): GrindingPlanningBoardItem => ({
+  itemId, itemRevision: `${itemId}:0`, fseiban: itemId, kind: 'row', originalResourceCd: resource,
+  effectiveResourceCd: resource, alternateRank: null, isCompleted: false
+} as GrindingPlanningBoardItem);
+const test = { itemId: 'test:1', itemRevision: 'test:1:0', resourceCd: 'A', kind: 'test', alternateRank: 1,
+  isCompleted: false, deletedAt: null } as GrindingPlanningBoardTestBar;
+const rows = [row('a', 'A'), row('a2', 'A'), row('b', 'B')];
+const order = ['a', 'a2', 'b'];
+const revisions = planningLaneRevisions(rows, [], order);
+const current = (items: GrindingPlanningBoardItem[], seibanOrder = order) =>
+  ({ state: { seibanOrder }, byItemId: new Map(items.map(item => [item.itemId, item])) } as CurrentProjection);
+
+describe('planning lane revisions', () => {
+  it.each([
+    ['rank', [{ ...rows[2]!, alternateRank: 1 }], []],
+    ['test bar', [rows[2]!], [{ ...test, resourceCd: 'B' }]],
+    ['auto split', [{ ...rows[2]!, kind: 'piece' as const, itemId: 'piece:1', itemRevision: 'set:1' }], []]
+  ] as const)('accepts a change to %s in another lane', (_name, other, tests) => {
+    expect(() => assertLaneRevisions(revisions, current([rows[0]!, rows[1]!, ...other]), tests, ['A'])).not.toThrow();
+  });
+
+  it.each([
+    ['rank', [{ ...rows[0]!, alternateRank: 1 }, rows[1]!, rows[2]!], []],
+    ['test bar', rows, [test]],
+    ['inbound item', [...rows.slice(0, 2), { ...rows[2]!, effectiveResourceCd: 'A' }], []],
+    ['outbound item', [{ ...rows[0]!, effectiveResourceCd: 'B' }, ...rows.slice(1)], []],
+    ['auto split', [{ ...rows[0]!, kind: 'piece' as const, itemId: 'piece:1', itemRevision: 'set:1' }, ...rows.slice(1)], []],
+    ['completed item', [{ ...rows[0]!, isCompleted: true }, ...rows.slice(1)], []],
+    ['entered item', [{ ...rows[0]!, entered: true }, ...rows.slice(1)], []]
+  ] as const)('rejects a change to %s in the saved lane', (_name, items, tests) => {
+    expect(() => assertLaneRevisions(revisions, current([...items]), tests, ['A'])).toThrow(expect.objectContaining({ code: 'STALE_PLANNING_BOARD_LANE' }));
+  });
+
+  it('uses relative seiban order and rejects a missing destination revision', () => {
+    expect(() => assertLaneRevisions(revisions, current([...rows].reverse(), ['b', 'a', 'a2']), [], ['A'])).not.toThrow();
+    expect(() => assertLaneRevisions(revisions, current(rows, ['a2', 'a', 'b']), [], ['A'])).toThrow();
+    expect(() => assertLaneRevisions({ A: revisions.A }, current(rows), [], ['A', 'B'])).toThrow();
+  });
+});

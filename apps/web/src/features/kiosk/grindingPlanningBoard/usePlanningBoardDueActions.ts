@@ -1,9 +1,9 @@
-import { isAxiosError } from 'axios';
 import { useCallback, useLayoutEffect, useRef } from 'react';
 
 import { normalizeDueDateInput } from '../productionSchedule/dueManagement';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { DuePickerState, FeedbackKind, PendingDueScopeUpdate } from './planningBoardPageModel';
 import type { PlanningBoardAllocation } from './types';
@@ -27,7 +27,6 @@ type Options = {
   pendingDueScope: PendingDueScopeUpdate | null;
   notify: (message: string, kind: FeedbackKind) => void;
   boardQuery: ReturnType<typeof useKioskGrindingPlanningBoardProgressive>;
-  setRankConflict: Dispatch<SetStateAction<boolean>>;
   acceptRefreshedState: () => void;
   duePickerState: DuePickerState | null;
   writeBlocked: boolean;
@@ -39,7 +38,7 @@ type Options = {
 export function usePlanningBoardDueActions({
   dueDetailIdentityRef, setDueDetailTargetFseiban, setDueDetailFseiban, setDuePickerState,
   setDueConflict, setDueError, dueDetailQuery, dueDetailFseiban, allocation, dueConflict,
-  hasPendingSeiban, pendingDueScope, notify, boardQuery, setRankConflict, acceptRefreshedState,
+  hasPendingSeiban, pendingDueScope, notify, boardQuery, acceptRefreshedState,
   duePickerState, writeBlocked, enqueueWrite, updateDueScope, setPendingDueScope
 }: Options) {
   const { gate } = usePlanningBoardOffline();
@@ -95,7 +94,6 @@ export function usePlanningBoardDueActions({
         return;
       }
       setDueConflict(false);
-      setRankConflict(false);
       acceptRefreshedState();
       setDueError(null);
       notify('最新状態を取得しました。対象を選び直して再適用してください。', 'success');
@@ -143,9 +141,8 @@ export function usePlanningBoardDueActions({
         if (!mounted.current) return;
         setPendingDueScope((pending) => pending?.fseiban === current.fseiban ? null : pending);
         if (dueDetailIdentityRef.current !== current.fseiban) return;
-        const conflict = isAxiosError(error) && error.response?.status === 409;
-        setDueConflict(conflict);
-        setDueError(conflict ? '表示中の納期が更新されています。最新状態を取得してから再適用してください。' : '納期を保存できませんでした。最新状態を取得して確認してください。');
+        const message = planningBoardWriteErrorMessage(error, '納期を保存できませんでした。時間をおいて再試行してください。');
+        setDueError(message === planningBoardStaleWriteMessage ? null : message);
       }
     });
     if (accepted) { setPendingDueScope(pendingUpdate); setDuePickerState(null); }

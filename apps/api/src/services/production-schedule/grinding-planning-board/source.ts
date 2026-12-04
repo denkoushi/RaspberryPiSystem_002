@@ -1,5 +1,6 @@
 import { resolveSessakuPieceItemKeys, sessakuPieceIdFromItemId, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
 import { BOARD_DUE_JOINS_SQL, BOARD_MANUAL_UPDATED_AT_SQL } from '../d-schedule-minutes/board-due.sql.js';
+import { buildScheduleRowPresenceCondition } from '../schedule-row-presence.service.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
 import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
 import { chunkLeaderboardRowIdsForHydrate } from '../leaderboard/leaderboard-display-row-scope.js';
@@ -29,12 +30,12 @@ export async function readWinnerRowsByIds(client: DbClient, rowIds: readonly str
  * Filters must keep or drop whole winner partitions so ROW_NUMBER inside each
  * kept partition stays unchanged.
  */
-async function readWinnerRowsByFseibanFilter(client: DbClient, fseibanFilter: Prisma.Sql, progressOnly = false): Promise<WinnerRow[]> {
+async function readWinnerRowsByFseibanFilter(client: DbClient, fseibanFilter: Prisma.Sql, progressOnly = false, presenceCutoff?: Date | null): Promise<WinnerRow[]> {
   const rowData = progressOnly ? Prisma.sql`jsonb_build_object('FSEIBAN', "rowData"->>'FSEIBAN', 'ProductNo', "rowData"->>'ProductNo',
     'FHINCD', "rowData"->>'FHINCD', 'FSIGENCD', "rowData"->>'FSIGENCD')` : Prisma.sql`"rowData"`;
   return client.$queryRaw<WinnerRow[]>(Prisma.sql`
     WITH "ranked" AS (
-      SELECT "r"."id", "r"."rowData", "r"."updatedAt",
+      SELECT "r"."id", "r"."rowData", "r"."updatedAt", "r"."dataHash",
         ROW_NUMBER() OVER (
           PARTITION BY ${Prisma.raw(buildMaxProductNoLogicalKeyPartitionExprs('r'))}
           ORDER BY ${Prisma.raw(buildMaxProductNoWinnerSelectionOrderBySql('r'))}
@@ -43,12 +44,15 @@ async function readWinnerRowsByFseibanFilter(client: DbClient, fseibanFilter: Pr
       WHERE "r"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
         AND ${fseibanFilter}
     )
-    SELECT "id", ${rowData} AS "rowData", "updatedAt" FROM "ranked" WHERE "rn" = 1
+    SELECT "CsvDashboardRow"."id", ${rowData} AS "rowData", "updatedAt"
+    FROM "ranked" AS "CsvDashboardRow"
+    WHERE "rn" = 1 AND ${buildScheduleRowPresenceCondition(presenceCutoff ?? null)}
   `);
 }
 
 export type SessakuLaneSourceScope = {
   targetFseiban?: string;
+  presenceCutoff?: Date | null;
   resourceCds: readonly string[];
   inboundKeys: readonly SessakuPieceLogicalKey[];
 };
@@ -77,23 +81,23 @@ export async function readWinnerRowsByFseibans(client: DbClient, fseibans: reado
       OR ${inbound})`;
   }
   const filter = Prisma.sql`"r"."rowData"->>'FSEIBAN' = ANY(${values}::text[]) AND ${scope}`;
-  if (!laneScope?.inboundKeys.length) return readWinnerRowsByFseibanFilter(client, filter);
+  if (!laneScope?.inboundKeys.length) return readWinnerRowsByFseibanFilter(client, filter, false, laneScope?.presenceCutoff);
   // A long inbound tuple IN list pushes the plan cost past jit_above_cost. PostgreSQL 18 JIT then
   // compiles for minutes without checking interrupts (statement_timeout and pg_terminate_backend
   // do not stop it), so turn JIT off for this transaction only. SET LOCAL needs the same connection
   // inside a transaction; a root client gets its own short transaction.
   const read = async (tx: Prisma.TransactionClient) => {
     await tx.$executeRaw`SET LOCAL jit = off`;
-    return readWinnerRowsByFseibanFilter(tx, filter);
+    return readWinnerRowsByFseibanFilter(tx, filter, false, laneScope.presenceCutoff);
   };
   return '$transaction' in client ? client.$transaction(read) : read(client);
 }
 
-export async function readLaneCandidateKeys(client: DbClient, siteKey: string, resourceCd: string | null | undefined, referenceIds: readonly string[]) {
-  const inbound = resourceCd == null ? [] : await client.$queryRaw<Array<{ itemKey: string }>>(Prisma.sql`
+export async function readLaneCandidateKeys(client: DbClient, siteKey: string, resources: readonly string[], referenceIds: readonly string[]) {
+  const inbound = !resources.length ? [] : await client.$queryRaw<Array<{ itemKey: string }>>(Prisma.sql`
     SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
     WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${siteKey}
-      AND BTRIM("overrideResourceCd", ${STRING_TRIM_CHARACTERS}) = ${resourceCd}
+      AND BTRIM("overrideResourceCd", ${STRING_TRIM_CHARACTERS}) = ANY(${[...resources]}::text[])
   `);
   // IDs containing strings PostgreSQL cannot store are stale references, just like missing IDs.
   const isDatabaseText = (value: string) => !value.includes('\0') && !/[\uD800-\uDFFF]/u.test(value);
