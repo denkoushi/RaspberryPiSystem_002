@@ -434,7 +434,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
         {barCount > 0 && <button type="button" disabled={unavailable || entered!.againDisabled} onClick={entered!.again}
           className="h-[30px] shrink-0 rounded border border-emerald-300 bg-emerald-400 px-3 text-sm font-bold text-emerald-950 disabled:opacity-40">もう1回</button>}
         {enteredOnly && !barCount && activeSelected.size > 0 && resources?.map(resource => <button key={resource} type="button"
-          className={SCROLL_BUTTON_CLASS} disabled={unavailable || !allowedFor([...activeSelected]).has(resource)}
+          className={SCROLL_BUTTON_CLASS} disabled={unavailable || completion.pendingIds.size > 0 || !allowedFor([...activeSelected]).has(resource)}
           onClick={() => place([...activeSelected], { resource, bar: null, placement: 'after', left: 0 })}>{resource}</button>)}
         {enteredOnly && !barCount && activeSelected.size > 0 && completion.onComplete && <button type="button" aria-label="選んだ片を完了にする"
           data-planning-board-piece-write="completion"
