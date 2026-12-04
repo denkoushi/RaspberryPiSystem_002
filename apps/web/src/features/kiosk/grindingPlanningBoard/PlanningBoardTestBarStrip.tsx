@@ -17,7 +17,7 @@ export function PlanningBoardTestBarStrip({ item, bottom, onComplete, onChangeMi
   onRemove: (item: GrindingPlanningBoardTestBar) => void; onClose: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
-  const label = <><strong className="truncate text-[15px]">{normalizeFullMachineName(item.name)}</strong><span className="shrink-0 text-[13px] text-slate-700">{item.resourceCd}</span></>;
+  const label = <><strong className="truncate text-[15px] leading-[26px]">{normalizeFullMachineName(item.name)}</strong><span className="shrink-0 text-[13px] text-slate-700">{item.resourceCd}</span></>;
   return <div ref={ref} role="region" aria-label="テスト加工" style={{ bottom }} className="absolute inset-x-0 z-50 flex items-center gap-2 overflow-x-auto border-t border-white bg-slate-200 px-2 py-[3px] text-slate-900 shadow-[0_-8px_16px_rgba(0,0,0,.55)]">
     {onRename ? <button type="button" aria-label="名前を書き換える" disabled={disabled} onClick={() => setRenaming(true)}
       className="flex h-[30px] max-w-[50%] shrink-0 items-center gap-2 whitespace-nowrap text-left underline decoration-violet-700 underline-offset-4 disabled:opacity-50">{label}</button>
