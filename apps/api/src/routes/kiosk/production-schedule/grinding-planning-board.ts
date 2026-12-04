@@ -77,6 +77,8 @@ const sourceRevisionSchema = z.string().min(1).max(256);
 const laneCategorySchema = z.enum(['grinding', 'cutting', 'all']).optional();
 const expectedUncheckedFseibans = z.array(z.string().trim().min(1).max(100)).optional();
 const laneRevisionsSchema = z.record(z.string().min(1).max(20), z.string().regex(/^[0-9a-f]{64}$/)).optional();
+/** Every lane-checked save accepts both, so a new save type cannot drop one. */
+const laneGuardShape = { laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema };
 const mountTimeSchema = offsetDateTimeSchema;
 const palletNoSchema = z.number().int().min(1).max(99);
 const testBarIdSchema = z.string().uuid();
@@ -110,7 +112,7 @@ const overridesBodySchema = z.object({
   entryOrder: z.literal(true).optional(),
   dueSource: grindingPlanningBoardDueSourceSchema,
   sourceRevision: sourceRevisionSchema,
-  laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema,
+  ...laneGuardShape,
   items: z.array(z.object({
     itemId: z.string().min(1).max(2_000),
     itemRevision: z.string().min(1).max(200),
@@ -146,7 +148,7 @@ const pinsBodySchema = z.object({
 const rankBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   sourceRevision: sourceRevisionSchema,
-  laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema,
+  ...laneGuardShape,
   itemId: z.string().min(1).max(2_000),
   itemRevision: z.string().min(1).max(200),
   overrideVersion: z.number().int().min(0).optional(),
@@ -157,7 +159,7 @@ const resourceOrderBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
   sourceRevision: sourceRevisionSchema,
-  laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema,
+  ...laneGuardShape,
   itemId: z.string().min(1).max(2_000),
   itemRevision: z.string().min(1).max(200),
   overrideVersion: z.number().int().min(0).optional(),
@@ -171,7 +173,7 @@ const resourceOrderBulkBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
   sourceRevision: sourceRevisionSchema,
-  laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema,
+  ...laneGuardShape,
   resourceCd: z.string().trim().min(1).max(20),
   items: z.array(z.object({
     itemId: z.string().min(1).max(2_000),
@@ -184,7 +186,7 @@ const resourceMoveBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
   sourceRevision: sourceRevisionSchema,
-  laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema,
+  ...laneGuardShape,
   move: z.object({
     itemId: z.string().min(1).max(2_000),
     itemRevision: z.string().min(1).max(200),
@@ -421,7 +423,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
   app.post('/kiosk/production-schedule/grinding-planning-board/test-bars', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
-    const body = z.object({ sourceRevision: sourceRevisionSchema, laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema, dueSource: grindingPlanningBoardDueSourceSchema,
+    const body = z.object({ sourceRevision: sourceRevisionSchema, ...laneGuardShape, dueSource: grindingPlanningBoardDueSourceSchema,
       resourceCd: z.string().trim().min(1).max(20), minutes: testBarMinutesSchema,
       partName: z.string().trim().refine((value) => isValidTestBarPartName(value, true)).nullable().optional(),
       afterItem: z.object({ itemId: z.string().min(1).max(2000), itemRevision: z.string().min(1).max(200), overrideVersion: z.number().int().min(0).optional() }).optional()
@@ -443,7 +445,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
         const scope = deps.resolveLocationScopeContext(clientDevice);
         const { id } = z.object({ id: testBarIdSchema }).parse(request.params);
-        const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema, expectedVersion: z.number().int().min(1),
+        const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, ...laneGuardShape, expectedVersion: z.number().int().min(1),
           partName: (operation.action === 'rename' ? z.unknown() : z.undefined()).optional(),
           intent: z.enum(['complete', 'incomplete', 'mount', 'unmount']).optional(),
           mountedPalletNo: (operation.action === 'mount' ? palletNoSchema.nullable() : z.undefined()).optional(),

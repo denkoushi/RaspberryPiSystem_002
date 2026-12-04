@@ -55,7 +55,7 @@ function setup({ only = true }: { only?: boolean } = {}) {
   const saved = vi.fn();
   const actions = planningBoardEnteredOrderActions({ only, disabled: false, writing: false, tests: { bars: [] } as never, savedTests: new Map(),
     currentItems: () => items, enqueue: ((write: { save: (view: unknown) => unknown }) => {
-      write.save({ item: (item: unknown) => item, sourceRevision: 'r' });
+      write.save({ item: (item: unknown) => item, sourceRevision: 'r', laneGuard: () => ({}) });
       return true;
     }) as never, save: saved, seibanOrder: ['S1', 'S777', 'S888'], canMoveResource: () => true, hasPendingSeiban: () => false, remember: vi.fn(), notify: vi.fn() });
   const values = { resourceLanes: ['021', '022', '023', '024'], scale: 14,

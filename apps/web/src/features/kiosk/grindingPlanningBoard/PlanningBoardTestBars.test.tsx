@@ -436,7 +436,7 @@ describe('テスト加工の画面', () => {
   });
   it('changes the minutes in steps of five and disables − at 5', async () => {
     const made = testBar(); api.mutate.mockResolvedValue({ sourceRevision: 'r2', testBar: { ...made, minutes: 35, version: 2 }, testBars: [{ ...made, minutes: 35, version: 2 }], items: [] });
-    const enqueue = (write: PlanningBoardWrite) => { void write.save({ sourceRevision: 'r1', item: (item) => item }).then(write.onSaved); return true; };
+    const enqueue = (write: PlanningBoardWrite) => { void write.save({ sourceRevision: 'r1', item: (item) => item, laneGuard: () => ({}) }).then(write.onSaved); return true; };
     const data = { siteKey: 'site', sourceRevision: 'r1', testBars: [made], nextTestBarSequence: 5 } as unknown as GrindingPlanningBoardResponse;
     const Harness = () => {
       const testControls = usePlanningBoardTestBars({ data, enqueue, remember: vi.fn(), disabled: false });
@@ -457,7 +457,7 @@ describe('テスト加工の画面', () => {
     const made = testBar();
     const renamed = { ...made, partName: 'モータブラケット', name: 'モータブラケット', version: 2 };
     api.mutate.mockResolvedValue({ sourceRevision: 'r2', testBar: renamed, testBars: [renamed], items: [] });
-    const enqueue = (write: PlanningBoardWrite) => { void write.save({ sourceRevision: 'r1', item: (item) => item }).then(write.onSaved); return true; };
+    const enqueue = (write: PlanningBoardWrite) => { void write.save({ sourceRevision: 'r1', item: (item) => item, laneGuard: () => ({}) }).then(write.onSaved); return true; };
     const data = { siteKey: 'site', sourceRevision: 'r1', testBars: [made] } as unknown as GrindingPlanningBoardResponse;
     function Harness() {
       const controls = usePlanningBoardTestBars({ data, enqueue, remember: vi.fn(), disabled: false });
@@ -544,7 +544,7 @@ describe('テスト加工の順番と選択', () => {
     const made = testBar(); const response = { sourceRevision: 'r2', testBar: made, testBars: [made], nextTestBarSequence: 5, items: [] };
     api.create.mockResolvedValue(response); api.mutate.mockResolvedValue({ ...response, sourceRevision: 'r3', testBar: { ...made, version: 2, deletedAt: '2026-11-05' }, testBars: [] });
     const remember = vi.fn(); const writes: PlanningBoardWrite[] = [];
-    const enqueue = (write: PlanningBoardWrite) => { writes.push(write); void write.save({ sourceRevision: 'r1', item: (item) => item }).then(write.onSaved); return true; };
+    const enqueue = (write: PlanningBoardWrite) => { writes.push(write); void write.save({ sourceRevision: 'r1', item: (item) => item, laneGuard: () => ({}) }).then(write.onSaved); return true; };
     const data = { siteKey: 'site', sourceRevision: 'r1', testBars: [], nextTestBarSequence: 4 } as unknown as GrindingPlanningBoardResponse;
     const { result } = renderHook(() => usePlanningBoardTestBars({ data, enqueue, remember, disabled: false }));
     await act(async () => { expect(await result.current.create('300', 30)).toBe(true); });
@@ -570,13 +570,13 @@ describe('テスト加工の順番と選択', () => {
     act(() => result.current.remove(made));
     const deleted = { ...made, version: 2, deletedAt: '2026-11-05' };
     api.mutate.mockResolvedValueOnce({ sourceRevision: 'r2', testBar: deleted, testBars: [] });
-    await act(async () => { const saved = await writes[0]!.save({ sourceRevision: 'r1', item: (item) => item }); writes[0]!.onSaved?.(saved); });
+    await act(async () => { const saved = await writes[0]!.save({ sourceRevision: 'r1', item: (item) => item, laneGuard: () => ({}) }); writes[0]!.onSaved?.(saved); });
     expect(remember).toHaveBeenCalledWith(deleted, 'restore', expected);
     const [item, action, restoreAfterItemId] = remember.mock.calls[0]!;
     act(() => { result.current.undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item, action, restoreAfterItemId } }, vi.fn()); });
     // The queue retains the captured anchor until save is run later with a fresh revision.
     api.mutate.mockResolvedValueOnce({});
-    await writes[1]!.save({ sourceRevision: 'r3', item: (item) => item });
+    await writes[1]!.save({ sourceRevision: 'r3', item: (item) => item, laneGuard: () => ({}) });
     expect(api.mutate).toHaveBeenLastCalledWith(made.itemId, 'restore', expect.objectContaining({ sourceRevision: 'r3', restoreAfterItemId: expected }));
   });
   it.each(['complete', 'delete', 'create'] as const)('uses the refreshed version for %s after an overlay is superseded', async (action) => {
@@ -597,7 +597,7 @@ describe('テスト加工の順番と選択', () => {
       else result.current.complete(fresh, 'complete');
     });
     api.create.mockResolvedValue({}); api.mutate.mockResolvedValue({});
-    await writes[0]!.save({ sourceRevision: 'r3', item: (item) => item });
+    await writes[0]!.save({ sourceRevision: 'r3', item: (item) => item, laneGuard: () => ({}) });
     if (action === 'create') expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
       afterItem: { itemId: fresh.itemId, itemRevision: fresh.itemRevision, overrideVersion: 3 }
     }));

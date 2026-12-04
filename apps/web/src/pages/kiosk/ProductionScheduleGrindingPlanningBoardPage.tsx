@@ -407,7 +407,7 @@ export function PlanningBoardPage() {
         return request ? applyOptimisticOverride(item, request) : item;
       }) }),
       save: async (context) => updateOverridesAsync({ sourceRevision: snapshot?.sourceRevision ?? context.sourceRevision,
-        laneCategory: context.laneRevisions ? category : undefined, laneRevisions: context.laneRevisions?.(moveResources),
+        ...context.laneGuard(category, moveResources),
         items: requests.map((request) => {
           const original = originals.find((candidate) => candidate.itemId === request.itemId);
           if (!original) throw new Error('Missing planning board item');
@@ -558,7 +558,7 @@ export function PlanningBoardPage() {
       save: async (context) => {
         const source = context.item(item); const target = context.item(targetItem);
         const response = await updateResourceOrderAsync({ scheduleSource, sourceRevision: context.sourceRevision, itemId: source.itemId,
-          laneCategory: context.laneRevisions ? data.category : undefined, laneRevisions: context.laneRevisions?.([resolveGrindingPlanningBoardResource(source, 'alternate')]),
+          ...context.laneGuard(data.category, [resolveGrindingPlanningBoardResource(source, 'alternate')]),
           itemRevision: source.itemRevision, overrideVersion: source.version, targetItemId: target.itemId,
           targetItemRevision: target.itemRevision, targetOverrideVersion: target.version, placement });
         return { ...response, items: response.items.map((ranked) => ({ ...context.item(affected.find((candidate) => candidate.itemId === ranked.itemId) ?? ranked),
@@ -574,7 +574,7 @@ export function PlanningBoardPage() {
       save: async (context) => {
         const current = context.item(item);
         const result = await updateRankAsync({ sourceRevision: context.sourceRevision, itemId: current.itemId,
-          laneCategory: context.laneRevisions ? data.category : undefined, laneRevisions: context.laneRevisions?.([resolveGrindingPlanningBoardResource(current, 'alternate')]),
+          ...context.laneGuard(data.category, [resolveGrindingPlanningBoardResource(current, 'alternate')]),
           itemRevision: current.itemRevision, overrideVersion: current.version, alternateRank: rank });
         return { sourceRevision: result.sourceRevision, laneRevisions: result.laneRevisions, items: [{ ...current, alternateRank: result.alternateRank,
           itemRevision: result.itemRevision, version: result.overrideVersion }, ...(result.laterItems ?? [])] };

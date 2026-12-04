@@ -71,9 +71,9 @@ export function planningBoardEnteredOrderActions({ only, disabled, writing, test
         const patch = byPatch.get(item.itemId);
         return patch ? applyOptimisticOverride(item, { ...patch, itemRevision: item.itemRevision }) : item;
       }) }),
-      save: ({ item, sourceRevision, laneRevisions }) => save({
-        entryOrder: true, sourceRevision, laneCategory: laneRevisions ? 'cutting' : undefined,
-        laneRevisions: laneRevisions?.(members.flatMap(original => {
+      save: ({ item, sourceRevision, laneGuard }) => save({
+        entryOrder: true, sourceRevision,
+        ...laneGuard('cutting', members.flatMap(original => {
           const current = original.kind === 'test' ? newerTest(original) : item(original);
           const source = resolveGrindingPlanningBoardResource(current, 'alternate');
           const target = byPatch.get(original.itemId)?.resourceCd;

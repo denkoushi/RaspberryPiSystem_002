@@ -96,7 +96,7 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
         const expectedVersion = currentTestBar(context, item).version;
         saved = await mutateKioskGrindingPlanningBoardTestBar(item.itemId, action, { ...changes, expectedVersion,
           dueSource: latest.current.data?.dueSource, sourceRevision: context.sourceRevision,
-          ...(context.laneRevisions ? { laneCategory: latest.current.data?.category, laneRevisions: context.laneRevisions([item.resourceCd]) } : {}) });
+          ...context.laneGuard(latest.current.data?.category, [item.resourceCd]) });
         return saved;
       }, onSaved: (result) => { clearPending(id); accept(result); if (saved) onSaved?.(saved); },
       onFailed: () => clearPending(id), onDiscarded: () => clearPending(id)
@@ -124,7 +124,7 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
       const current = after?.kind === 'test' ? currentTestBar(context, after) : after && context.item(after);
       return createKioskGrindingPlanningBoardTestBar({
         dueSource: latest.current.data?.dueSource, sourceRevision: context.sourceRevision,
-        ...(context.laneRevisions ? { laneCategory: latest.current.data?.category, laneRevisions: context.laneRevisions([resourceCd]) } : {}), resourceCd, minutes, partName,
+        ...context.laneGuard(latest.current.data?.category, [resourceCd]), resourceCd, minutes, partName,
         ...(current ? { afterItem: { itemId: current.itemId, itemRevision: current.itemRevision, overrideVersion: current.version } } : {})
       });
     };

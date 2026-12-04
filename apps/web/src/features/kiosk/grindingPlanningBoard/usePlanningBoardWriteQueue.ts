@@ -4,7 +4,7 @@ import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { isPlanningBoardWriteConflict } from './planningBoardWriteConflict';
 
-import type { GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
 
 export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpecialDue?: 'today' | 'overnight' | null };
 export type PlanningBoardWriteDisplay = { items: PlanningBoardDisplayItem[]; order: string[]; uncheckedFseibans: string[] };
@@ -28,6 +28,8 @@ export type PlanningBoardWriteContext = {
   sourceRevision: string;
   expectedUncheckedFseibans?: string[];
   laneRevisions?: (resources: readonly (string | null)[]) => GrindingPlanningBoardLaneRevisions;
+  /** Spread into a save request: the lane category and revisions, or nothing when the board has no lane revisions. */
+  laneGuard: (category: GrindingPlanningBoardCategory | undefined, resources: readonly (string | null)[]) => { laneCategory?: GrindingPlanningBoardCategory; laneRevisions?: GrindingPlanningBoardLaneRevisions };
 };
 export type PlanningBoardWrite = {
   label: string;
@@ -254,19 +256,21 @@ export function usePlanningBoardWriteQueue(options: Options) {
           const isCurrent = () => mounted.current && current === state.current && generation === gate.generation();
           const sentLanes = new Map<string, string>();
           try {
+            const laneRevisions: PlanningBoardWriteContext['laneRevisions'] = next.laneBaseline && ((resources) => Object.fromEntries(resources.flatMap((cd) => {
+              const key = cd?.trim().toUpperCase() || '未設定';
+              const viewed = next.laneBaseline![key];
+              if (!viewed) return [];
+              const saved = current.laneRevisions.get(key);
+              const revision = saved?.superseded.has(viewed) ? saved.revision : viewed;
+              sentLanes.set(key, revision);
+              return [[key, revision]];
+            })));
             const result = await gate.run(() => next.save({
               sourceRevision: requestRevision,
               expectedUncheckedFseibans: advance ? current.confirmedOrder?.uncheckedFseibans ?? next.viewedChecks : undefined,
               item: (original) => current.confirmed.get(original.itemId)?.item ?? original,
-              laneRevisions: next.laneBaseline && ((resources) => Object.fromEntries(resources.flatMap((cd) => {
-                const key = cd?.trim().toUpperCase() || '未設定';
-                const viewed = next.laneBaseline![key];
-                if (!viewed) return [];
-                const saved = current.laneRevisions.get(key);
-                const revision = saved?.superseded.has(viewed) ? saved.revision : viewed;
-                sentLanes.set(key, revision);
-                return [[key, revision]];
-              })))
+              laneRevisions,
+              laneGuard: (category, resources) => laneRevisions ? { laneCategory: category, laneRevisions: laneRevisions(resources) } : {},
             }));
             if (!isCurrent()) return;
             // Incorporate all acknowledged lanes, including lanes outside the request.

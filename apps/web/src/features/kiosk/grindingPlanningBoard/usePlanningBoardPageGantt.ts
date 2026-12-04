@@ -155,7 +155,7 @@ export function usePlanningBoardPageGantt({
     return enqueueWrite({ label, laneResources: [snapshot.resourceCd], itemIds: snapshot.itemIds, seibans: [...new Set(members.flatMap((item) => item.kind === 'test' ? [] : [item.fseiban]))], order: true, affectsLoad: false, laneBaseline: baseline?.laneRevisions,
       apply: (display) => ({ ...display, items: display.items.map((item) => ranks.has(item.itemId) ? { ...item, alternateRank: ranks.get(item.itemId)! } : item) }),
       save: (context) => gate.run(() => updateResourceOrderBulkAsync({ ...(scheduleSource == null ? {} : { scheduleSource }), sourceRevision: baseline?.sourceRevision ?? context.sourceRevision, resourceCd: snapshot.resourceCd,
-        laneCategory: context.laneRevisions ? category : undefined, laneRevisions: context.laneRevisions?.([snapshot.resourceCd]),
+        ...context.laneGuard(category, [snapshot.resourceCd]),
         items: members.map((original) => { const item = original.kind === 'test' ? tests.bars.find((item) => item.itemId === original.itemId) ?? original : context.item(original); return { itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version }; }) })),
       onSaved: (result) => { tests.accept(result); onSaved(); }, onFailed
     });
@@ -215,7 +215,7 @@ export function usePlanningBoardPageGantt({
         save: (context) => {
           const moved = context.item(item);
           return gate.run(() => updateResourceMoveAsync({ ...(scheduleSource == null ? {} : { scheduleSource }), sourceRevision: context.sourceRevision,
-            laneCategory: context.laneRevisions ? category : undefined, laneRevisions: context.laneRevisions?.([resolveGrindingPlanningBoardResource(moved, 'alternate'), targetResource]),
+            ...context.laneGuard(category, [resolveGrindingPlanningBoardResource(moved, 'alternate'), targetResource]),
             move: { itemId: moved.itemId, itemRevision: moved.itemRevision, overrideVersion: moved.version, resourceCd: targetResource },
             items: members.map((member) => { const current = context.item(member!);
               return { itemId: current.itemId, itemRevision: current.itemRevision, overrideVersion: current.version }; }) }));
