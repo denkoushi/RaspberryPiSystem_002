@@ -4,6 +4,7 @@ import { resolveDeviceName } from '../shared.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { classifyErrorResponse } from '../../../lib/error-response.js';
+import { alignPlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import { configureSessakuPieceOps, clearSessakuPieceOps, splitSessakuPieces, mergeSessakuPieces, splitSessakuPieceOps, mergeSessakuPieceOps, setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../../../services/production-schedule/sessaku-pieces/sessaku-pieces.service.js';
 import { sessakuPieceOpsConfigureSchema, sessakuPieceOpsClearSchema, sessakuPiecesSplitSchema, sessakuPiecesMergeSchema, sessakuPieceCompletionSchema, sessakuPieceOpsSplitSchema, sessakuPieceOpsMergeSchema } from '../../../services/production-schedule/sessaku-pieces/sessaku-pieces.schemas.js';
 import { sessakuPieceIdFromItemId } from '../../../services/production-schedule/sessaku-pieces/piece-key.js';
@@ -18,10 +19,15 @@ export async function registerSessakuPiecesRoutes(app: FastifyInstance, deps: Ki
       request.log.warn({ event: 'sessaku_piece.auth_failed', outcome: 'rejected', requestId: request.id, action, httpStatus, errorCode }, 'Sessaku piece authentication failed');
       throw error;
     });
+    let siteKey: string | undefined;
     return runSessakuPieceOperation({ requestId: request.id, action, actorClientDeviceId: clientDevice.id,
       actorDeviceName: resolveDeviceName(clientDevice) }, async (audit) => {
-      audit.siteKey = deps.resolveLocationScopeContext(clientDevice).siteKey;
+      siteKey = audit.siteKey = deps.resolveLocationScopeContext(clientDevice).siteKey;
       return operation(audit);
+    }).then(async (result) => {
+      // Piece writes can change which mounted bar heads its machine.
+      if (siteKey) await alignPlanningBoardMountTiming(siteKey);
+      return result;
     });
   };
   app.post(`${base}/auto-unit-split`, { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
