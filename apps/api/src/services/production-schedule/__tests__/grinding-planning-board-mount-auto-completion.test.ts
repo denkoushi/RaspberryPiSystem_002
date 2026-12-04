@@ -1,7 +1,7 @@
 import type { Prisma, ProductionScheduleGrindingPlanningBoardMount as Mount, ProductionScheduleGrindingPlanningBoardTestBar as TestBar } from '@prisma/client';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { runPlanningBoardMountAutoCompletion as tick, updatePlanningBoardMountTiming } from '../grinding-planning-board/mount-auto-completion.js';
+import { alignPlanningBoardMountTiming, runPlanningBoardMountAutoCompletion as tick, updatePlanningBoardMountTiming } from '../grinding-planning-board/mount-auto-completion.js';
 import type { MountCompletionGuard } from '../grinding-planning-board/shared.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { projectPlanningTestBar } from '../grinding-planning-board/test-bars.js';
@@ -204,6 +204,19 @@ it('resets a test bar behind earlier work and completes it after its own minutes
   await tick(date(13));
   expect(target).toMatchObject({ completedAt: date(13), version: 2, mountedAt: null, countingStartedAt: null, palletNo: null });
   expect(mounts[0]!.countingStartedAt).toEqual(date(13));
+});
+
+it('starts a new head right after a write but leaves stopping to the scheduler', async () => {
+  const [previous, first] = items = [bar('previous', 1), bar('first', 3)];
+  mounts = [mount(previous!, { countingStartedAt: date(1) }), mount(first!)];
+  await alignPlanningBoardMountTiming('site');
+  expect(mounts.map((mark) => mark.countingStartedAt)).toEqual([date(1), null]);
+  previous!.isCompleted = true;
+  await alignPlanningBoardMountTiming('site');
+  expect(mounts.map((mark) => mark.countingStartedAt)).toEqual([date(1), expect.any(Date)]);
+  expect(first!.isCompleted).toBe(false);
+  await tick(date(2));
+  expect(mounts.map((mark) => mark.countingStartedAt)).toEqual([null, expect.any(Date)]);
 });
 
 it('skips legacy marks and unknown standard times', async () => {

@@ -170,7 +170,7 @@ function nextCountingStart(mount: Mount | TestMount, observedAt: Date) {
   return mount.countingStartedAt ?? new Date(Math.max(mount.mountedAt!.getTime(), observedAt.getTime()));
 }
 
-async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly Mount[]) {
+async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly Mount[], startOnly = false) {
   return prisma.$transaction(async (tx) => {
     const siteMounts = mounts ?? await tx.productionScheduleGrindingPlanningBoardMount.findMany({
       where: { ...activeMounts, siteKey }
@@ -188,6 +188,8 @@ async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly M
       const item = head?.item;
       const started = mount.countingStartedAt;
       const atHead = isMountedItem(item, mount);
+      // Without the board lock a request may read a passing order; only the scheduler stops counting.
+      if (startOnly && !atHead) continue;
       // Keep a range mount's operations current so the completion trigger removes it.
       const opNos = atHead && item.opRange ? (item.ops ?? []).map(({ opNo }) => opNo) : mount.opNos;
       const opsChanged = opNos.join() !== mount.opNos.join();
@@ -202,6 +204,7 @@ async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly M
       const head = heads.get(mount.resourceCd);
       const started = mount.countingStartedAt;
       const atHead = head != null && isMountedTest(head.item, mount);
+      if (startOnly && !atHead) continue;
       if (atHead && started && elapsed(observedAt, started, head.minutes)) readyTests.push(mount);
       if (atHead === Boolean(started)) continue;
       await tx.productionScheduleGrindingPlanningBoardTestBar.updateMany({
@@ -212,10 +215,10 @@ async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly M
   }, { timeout: 30_000 });
 }
 
-/** Starts counting for a mount that just became its machine's head (or stops it), without completing anything. */
+/** Starts counting for a mount that just became its machine's head, without completing or stopping anything. */
 export async function alignPlanningBoardMountTiming(siteKey: string): Promise<void> {
   try {
-    await alignMountTiming(siteKey);
+    await alignMountTiming(siteKey, undefined, undefined, true);
   } catch (error) {
     logger.warn({ err: error, siteKey }, 'Planning board mount timing failed');
   }

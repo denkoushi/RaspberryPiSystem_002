@@ -168,19 +168,17 @@ describe('planning board write due source', () => {
 });
 
 describe('planning board mount timing', () => {
-  it('starts counting a new mount right after the overrides are saved, and only for mounts', async () => {
+  it.each([
+    ['overrides', { sourceRevision: 'r', items: [{ itemId: 'a', itemRevision: 'r1', mountedResourceCd: null }] }, 'updateOverrides'],
+    ['resource-order', { sourceRevision: 'r', itemId: 'a', itemRevision: 'r1', targetItemId: 'b', targetItemRevision: 'r2', placement: 'before' }, 'updateResourceOrder']
+  ] as const)('aligns mount counting right after a %s write is saved', async (endpoint, payload, write) => {
     const app = await createApp(async () => ({ id: 'device-1' }), 'site-a');
-    mocks.updateOverrides.mockResolvedValue({ items: [] });
+    mocks[write].mockResolvedValue({ items: [] });
     try {
-      const put = (item: object) => app.inject({ method: 'PUT', url: '/kiosk/production-schedule/grinding-planning-board/overrides',
-        payload: { sourceRevision: 'r', items: [{ itemId: 'a', itemRevision: 'r1', ...item }] } });
-      expect((await put({ mountedResourceCd: '305' })).statusCode).toBe(200);
+      const response = await app.inject({ method: 'PUT', url: `/kiosk/production-schedule/grinding-planning-board/${endpoint}`, payload });
+      expect(response.statusCode).toBe(200);
       expect(mocks.alignMountTiming).toHaveBeenCalledExactlyOnceWith('site-a');
-      expect(mocks.updateOverrides.mock.invocationCallOrder[0]).toBeLessThan(mocks.alignMountTiming.mock.invocationCallOrder[0]!);
-      mocks.alignMountTiming.mockClear();
-      expect((await put({ mountedResourceCd: null })).statusCode).toBe(200);
-      expect((await put({})).statusCode).toBe(200);
-      expect(mocks.alignMountTiming).not.toHaveBeenCalled();
+      expect(mocks[write].mock.invocationCallOrder[0]).toBeLessThan(mocks.alignMountTiming.mock.invocationCallOrder[0]!);
     } finally { await app.close(); vi.resetAllMocks(); }
   });
 
@@ -1089,7 +1087,7 @@ describe('test bar parts route', () => {
       expect(read.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.alignMountTiming.mock.invocationCallOrder[0]!);
       expect((await send('unmount')).statusCode).toBe(200);
       expect(mocks.mutateTestBar).toHaveBeenLastCalledWith(expect.objectContaining({ id, action: 'unmount' }));
-      expect(mocks.alignMountTiming).toHaveBeenCalledTimes(1);
+      expect(mocks.alignMountTiming).toHaveBeenCalledTimes(2);
     } finally { read.mockRestore(); await app.close(); }
   });
   it.each([undefined, null, '', ' モータブラケット ', '名'.repeat(200), '名'.repeat(201), 123])('validates and forwards create partName %s', async (partName) => {
