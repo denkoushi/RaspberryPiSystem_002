@@ -72,7 +72,9 @@ Parent completion updated pieces without passing through the piece audit writer.
   - The 120 s priority window expired by wall clock. The rest went back to the paced sweep (about 30 s between lots).
 - Fix:
   - Saves now only queue a priority round and return at once.
-  - Priority is extended whenever a lot commits, and it ends after 120 s without progress.
+  - Priority is extended whenever a lot commits or a new seiban is added, and it ends after 120 s without progress.
+  - Priority runs without pacing for at most 10 min (`PRIORITY_MAX_MS`). After that the paced sweep takes over.
+  - The board re-reads 15, 40, 70, 110, 160 and 220 s after the last seiban save (`usePlanningBoardSplitRefresh`).
   - The audit `timing` now records the previously untimed reads: `pieceSetReadMs`, `laterReadMs`, `winnerReadMs`, `rowDetailsMs`, `laterAuditMs`, `progressMs`, `resourceConfigMs`, `batchProjectionCopyMs`, `dbAwaitMs` and `lockRetryCount`.
   - Read these on the next production split to find the per-lot cost.
 

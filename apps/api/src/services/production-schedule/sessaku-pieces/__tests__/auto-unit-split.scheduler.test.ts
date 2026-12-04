@@ -184,6 +184,27 @@ describe('sessaku background splitting', () => {
     expect(mocks.split.mock.calls.some(([params]) => params.siteKey === 'site-b' && !params.fseibans)).toBe(true);
     expect(mocks.info).toHaveBeenCalledWith(expect.objectContaining({ event: 'sessaku_piece.auto_unit_split_priority_expired' }), expect.any(String));
   });
+  it('hands steady priority progress back to the normal sweep after 10 minutes', async () => {
+    mocks.split.mockImplementation(async ({ fseibans }) => ({ splitCount: fseibans ? 1 : 0, skippedCount: 0, hasMore: Boolean(fseibans) }));
+    scheduler.start();
+    prioritizeSessakuAutoUnitSplit('site-a', ['T']);
+    await vi.advanceTimersByTimeAsync(599000);
+    expect(mocks.restore).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(mocks.restore).toHaveBeenCalled();
+  });
+  it.each([['a new seiban', ['U'], true], ['the same seiban', ['T'], false]] as const)(
+    'extends the priority window only for %s', async (_label, later, extended) => {
+      mocks.split.mockImplementation(async ({ fseibans }) => ({ splitCount: 0, skippedCount: 0, hasMore: Boolean(fseibans) }));
+      scheduler.start();
+      prioritizeSessakuAutoUnitSplit('site-a', ['T']);
+      await vi.advanceTimersByTimeAsync(100000);
+      prioritizeSessakuAutoUnitSplit('site-a', later);
+      await vi.advanceTimersByTimeAsync(21000);
+      expect(mocks.restore).toHaveBeenCalledTimes(extended ? 0 : 1);
+      await vi.advanceTimersByTimeAsync(100000);
+      expect(mocks.restore).toHaveBeenCalled();
+    });
   it('does not prioritize a save when split creation is disabled', async () => {
     vi.stubEnv('SESSAKU_PIECES_CREATE_ENABLED', 'false');
     scheduler.start();
