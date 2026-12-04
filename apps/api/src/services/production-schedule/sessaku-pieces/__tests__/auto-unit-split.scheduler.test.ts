@@ -142,23 +142,14 @@ describe('sessaku background splitting', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(mocks.split.mock.calls[2][0]).toMatchObject({ fseibans: ['T'] });
   });
-  it('retries a busy save runner after 200 ms and hands remaining work to priority', async () => {
-    mocks.split.mockImplementationOnce(async ({ onYield }) => {
-      onYield('runner_busy');
-      return { splitCount: 0, hasMore: true };
-    }).mockResolvedValueOnce({ splitCount: 1, hasMore: true }).mockImplementationOnce(async ({ onYield }) => {
-      onYield('human_write');
-      return { splitCount: 0, hasMore: true };
-    });
+  it('hands a save directly to priority with the original audit and the background budget', async () => {
     scheduler.start();
-    const result = splitSessakuUnitsForSeibans({ siteKey: 'site-a', fseibans: ['T'] });
-    await vi.advanceTimersByTimeAsync(199);
-    expect(mocks.split).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1);
-    await expect(result).resolves.toEqual({ splitCount: 1, hasMore: true });
-    expect(mocks.split.mock.calls[1][1]).toMatchObject({ maxLots: 1, totalBudgetMs: 7800 });
+    const audit = { action: 'auto_unit_split', requestId: 'save' };
+    await expect(splitSessakuUnitsForSeibans({ siteKey: 'site-a', fseibans: ['T'], audit })).resolves.toEqual({ splitCount: 0, hasMore: true });
+    expect(mocks.split).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1000);
-    expect(mocks.split.mock.calls[3][0]).toMatchObject({ fseibans: ['T'] });
+    expect(mocks.split).toHaveBeenCalledWith(expect.objectContaining({ siteKey: 'site-a', fseibans: ['T'], audit }),
+      { maxLots: 1, budgetMs: 20000 });
   });
   it('keeps priority and retries a busy priority runner with zero-progress backoff', async () => {
     const busy = async ({ onYield }: { onYield: (reason: string) => void }) => {
@@ -179,36 +170,35 @@ describe('sessaku background splitting', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(mocks.split.mock.calls.map(([params]) => params.fseibans)).toEqual([['T'], ['T'], ['T']]);
   });
-  it('drops a stuck priority after its expiry and returns to the normal sweep', async () => {
+  it('extends priority on progress, then returns to the normal sweep after 120 seconds without progress', async () => {
     mocks.split.mockImplementation(async ({ fseibans }) => ({ splitCount: 0, skippedCount: 0, hasMore: Boolean(fseibans) }));
     scheduler.start();
     prioritizeSessakuAutoUnitSplit('site-a', ['T']);
-    await vi.advanceTimersByTimeAsync(110000);
+    await vi.advanceTimersByTimeAsync(62000);
+    mocks.split.mockResolvedValueOnce({ splitCount: 1, skippedCount: 0, hasMore: true });
+    await vi.advanceTimersByTimeAsync(120000);
     expect(mocks.split.mock.calls.every(([params]) => params.fseibans)).toBe(true);
     expect(mocks.restore).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(120000);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.restore).toHaveBeenCalled();
     expect(mocks.split.mock.calls.some(([params]) => params.siteKey === 'site-b' && !params.fseibans)).toBe(true);
     expect(mocks.info).toHaveBeenCalledWith(expect.objectContaining({ event: 'sessaku_piece.auto_unit_split_priority_expired' }), expect.any(String));
   });
-  it('stops retrying a busy save runner within the total budget', async () => {
-    mocks.split.mockImplementation(async ({ onYield }) => {
-      onYield('runner_busy');
-      return { splitCount: 0, hasMore: true };
-    });
-    const result = splitSessakuUnitsForSeibans({ siteKey: 'site-a', fseibans: ['T'] });
-    await vi.advanceTimersByTimeAsync(8000);
-    await expect(result).resolves.toEqual({ splitCount: 0, hasMore: true });
-    // (8000 - 2000 minimum attempt) / 200 ms retry interval
-    expect(mocks.split).toHaveBeenCalledTimes(30);
+  it('does not prioritize a save when split creation is disabled', async () => {
+    vi.stubEnv('SESSAKU_PIECES_CREATE_ENABLED', 'false');
+    scheduler.start();
+    await expect(splitSessakuUnitsForSeibans({ siteKey: 'site-a', fseibans: ['T'] })).resolves.toEqual({ splitCount: 0, hasMore: false });
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(mocks.split).not.toHaveBeenCalled();
   });
-  it('logs a save runner failure, queues the seiban and resolves successfully', async () => {
+  it('logs a priority runner failure and retries independently of the save', async () => {
     const error = new Error('unavailable');
     mocks.split.mockRejectedValueOnce(error);
     scheduler.start();
     await expect(splitSessakuUnitsForSeibans({ siteKey: 'site-a', fseibans: ['T'] })).resolves.toEqual({ splitCount: 0, hasMore: true });
-    expect(mocks.warn).toHaveBeenCalledWith(expect.objectContaining({ err: error }), expect.any(String));
     await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.warn).toHaveBeenCalledWith(expect.objectContaining({ err: error }), expect.any(String));
+    await vi.advanceTimersByTimeAsync(60000);
     expect(mocks.split.mock.calls[1][0]).toMatchObject({ fseibans: ['T'] });
   });
   it('restores in paged rounds and logs the sweep when creation is disabled', async () => {
