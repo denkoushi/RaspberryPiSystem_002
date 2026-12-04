@@ -64,6 +64,11 @@ describe('InlineTextEditor', () => {
     act(() => { p.flush(); });
     expect(p.onCommit).toHaveBeenCalledExactlyOnceWith({ ...element, text: '確定する文章' });
   });
+  it('scrolls vertically inside the frame when the text overflows', () => {
+    const p = setup();
+    expect(p.input).toHaveClass('overflow-y-auto', 'overflow-x-hidden');
+    expect(p.input).not.toHaveClass('overflow-hidden');
+  });
   it('stops arrow and pointer events reaching the parent move handlers', () => {
     const key = vi.fn(), pointer = vi.fn();
     render(<div onKeyDown={key} onPointerDown={pointer}><InlineTextEditor element={element} onCommit={vi.fn()} onFinish={vi.fn()} /></div>);

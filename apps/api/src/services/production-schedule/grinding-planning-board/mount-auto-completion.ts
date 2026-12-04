@@ -1,11 +1,12 @@
-import type { Prisma, ProductionScheduleGrindingPlanningBoardMount } from '@prisma/client';
+import type { Prisma, ProductionScheduleGrindingPlanningBoardMount, ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
 import {
   earliestPlanningBoardCountingStart, planningBoardMountMinutes, unitSetupMinutesByResource,
-  type GrindingPlanningBoardItem, type GrindingPlanningBoardMountTimingRequest, type GrindingPlanningBoardMountTimingResponse
+  type GrindingPlanningBoardBar, type GrindingPlanningBoardItem, type GrindingPlanningBoardMountTimingRequest, type GrindingPlanningBoardMountTimingResponse
 } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-board-resource-capacity.service.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { setProductionScheduleRowCompletionIntent } from '../production-schedule-command.service.js';
@@ -15,21 +16,22 @@ import { isCategoryResource, type MountCompletionGuard, type PlanningState } fro
 import { readLaneCandidateKeys, readOverrides, readWinnerRowsByFseibans } from './source.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
 import { lockState, readState, readStateUncheckedFseibans, stateOrder } from './state.js';
-import { mixedPlanningLane, readPlanningTestBars } from './test-bars.js';
+import { clearedTestBarMount, mixedPlanningLane, readPlanningTestBars } from './test-bars.js';
 import { resolveCurrentProjectionInTransaction } from './write.js';
 
 const MINUTE_MS = 60_000;
 const ACTOR = 'planning-board-mount-scheduler';
 type Mount = ProductionScheduleGrindingPlanningBoardMount;
+type TestMount = ProductionScheduleGrindingPlanningBoardTestBar;
 
 async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: PlanningState, resources: Iterable<string>) {
   const resourceCds = [...resources];
+  const heads = new Map<string, { item: GrindingPlanningBoardBar; minutes: number | null }>();
+  if (!resourceCds.length) return heads;
   const overrides = await readOverrides(tx, siteKey);
   // Every bar of the machine's lane, entered or not, in the order the gantt shows.
   const inboundKeys = [];
   for (const resource of resourceCds) inboundKeys.push(...await readLaneCandidateKeys(tx, siteKey, [resource], []));
-  const heads = new Map<string, { item: GrindingPlanningBoardItem; minutes: number | null }>();
-  if (!resourceCds.length) return heads;
   // Hidden seibans are not on the gantt, so they never hold a mounted bar back.
   const hidden = new Set(await readStateUncheckedFseibans(state, tx));
   const order = stateOrder(state).filter((fseiban) => !hidden.has(fseiban));
@@ -45,10 +47,10 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
   });
   const items = [...byItemId.values()].filter((item) => isCategoryResource(item.originalResourceCd, 'cutting', policy));
   const setup = unitSetupMinutesByResource(resourceMinutes);
-  for (const resource of resources) {
+  for (const resource of resourceCds) {
     const [item] = mixedPlanningLane(items, testBars, order, resource);
-    if (!item || item.kind === 'test') continue;
-    heads.set(resource, { item, minutes: planningBoardMountMinutes(item, setup.get(resource)) });
+    if (!item || item.kind === 'test' && !isCategoryResource(resource, 'cutting', policy)) continue;
+    heads.set(resource, { item, minutes: item.kind === 'test' ? item.minutes : planningBoardMountMinutes(item, setup.get(resource)) });
   }
   return heads;
 }
@@ -58,8 +60,8 @@ function mountWhere(siteKey: string, mount: Mount) {
   return { siteKey, sourceRowId, itemKey, resourceCd, mountedAt, countingStartedAt };
 }
 
-function isMountedItem(item: GrindingPlanningBoardItem | undefined, mount: Mount): boolean {
-  return item?.itemId === mount.itemKey && item.sourceRowId === mount.sourceRowId && item.effectiveResourceCd === mount.resourceCd;
+function isMountedItem(item: GrindingPlanningBoardBar | undefined, mount: Mount): item is GrindingPlanningBoardItem {
+  return item != null && item.kind !== 'test' && item.itemId === mount.itemKey && item.sourceRowId === mount.sourceRowId && item.effectiveResourceCd === mount.resourceCd;
 }
 
 function elapsed(now: Date, started: Date, minutes: number | null | undefined): boolean {
@@ -137,35 +139,79 @@ async function completeMount(siteKey: string, mount: Mount, item: GrindingPlanni
 }
 
 const activeMounts = { mountedAt: { not: null }, siteKey: { not: null } } satisfies Prisma.ProductionScheduleGrindingPlanningBoardMountWhereInput;
+const activeTestMounts = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, mountedAt: { not: null },
+  deletedAt: null, completedAt: null } satisfies Prisma.ProductionScheduleGrindingPlanningBoardTestBarWhereInput;
+
+function testMountWhere({ id, siteKey, resourceCd, version, mountedAt, countingStartedAt }: TestMount) {
+  return { ...activeTestMounts, id, siteKey, resourceCd, version, mountedAt, countingStartedAt };
+}
+
+function isMountedTest(item: GrindingPlanningBoardBar | undefined, mount: TestMount): boolean {
+  return item?.kind === 'test' && item.itemId === `test:${mount.id}` && item.version === mount.version &&
+    item.mountedResourceCd === mount.resourceCd;
+}
+
+async function completeTestMount(mount: TestMount, now: Date): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const state = await lockState(tx, mount.siteKey);
+    const head = (await readHeads(tx, mount.siteKey, state, [mount.resourceCd])).get(mount.resourceCd);
+    if (!head || !isMountedTest(head.item, mount) || !elapsed(now, mount.countingStartedAt!, head.minutes)) return false;
+    const saved = await tx.productionScheduleGrindingPlanningBoardTestBar.updateMany({
+      where: testMountWhere(mount),
+      data: { ...clearedTestBarMount, completedAt: now, version: { increment: 1 }, updatedAt: mount.updatedAt }
+    });
+    if (!saved.count) return false;
+    await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: state.id }, data: { version: { increment: 1 } } });
+    return true;
+  }, { timeout: 30_000 });
+}
+
+function nextCountingStart(mount: Mount | TestMount, observedAt: Date) {
+  return mount.countingStartedAt ?? new Date(Math.max(mount.mountedAt!.getTime(), observedAt.getTime()));
+}
 
 async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly Mount[], startOnly = false) {
   return prisma.$transaction(async (tx) => {
     const siteMounts = mounts ?? await tx.productionScheduleGrindingPlanningBoardMount.findMany({
       where: { ...activeMounts, siteKey }
     });
+    const testMounts = await tx.productionScheduleGrindingPlanningBoardTestBar.findMany({ where: { ...activeTestMounts, siteKey } });
     const ready: Array<{ mount: Mount; item: GrindingPlanningBoardItem }> = [];
-    if (!siteMounts.length) return ready;
+    const readyTests: TestMount[] = [];
+    if (!siteMounts.length && !testMounts.length) return { ready, readyTests };
     // Read without the board lock. Completion rechecks under the locks.
     const state = await readState(tx, siteKey);
-    const heads = await readHeads(tx, siteKey, state, new Set(siteMounts.map(({ resourceCd }) => resourceCd)));
+    const heads = await readHeads(tx, siteKey, state, new Set([...siteMounts, ...testMounts].map(({ resourceCd }) => resourceCd)));
     const observedAt = now ?? new Date();
     for (const mount of siteMounts) {
       const head = heads.get(mount.resourceCd);
+      const item = head?.item;
       const started = mount.countingStartedAt;
-      const atHead = head != null && isMountedItem(head.item, mount);
+      const atHead = isMountedItem(item, mount);
       // Without the board lock a request may read a passing order; only the scheduler stops counting.
       if (startOnly && !atHead) continue;
       // Keep a range mount's operations current so the completion trigger removes it.
-      const opNos = atHead && head.item.opRange ? (head.item.ops ?? []).map(({ opNo }) => opNo) : mount.opNos;
+      const opNos = atHead && item.opRange ? (item.ops ?? []).map(({ opNo }) => opNo) : mount.opNos;
       const opsChanged = opNos.join() !== mount.opNos.join();
-      if (atHead && started && !opsChanged && elapsed(observedAt, started, head.minutes)) ready.push({ mount, item: head.item });
+      if (atHead && started && !opsChanged && elapsed(observedAt, started, head?.minutes)) ready.push({ mount, item });
       if (atHead === Boolean(started) && !opsChanged) continue;
-      const countingStartedAt = atHead ? started ?? new Date(Math.max(mount.mountedAt!.getTime(), observedAt.getTime())) : null;
+      const countingStartedAt = atHead ? nextCountingStart(mount, observedAt) : null;
       await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
         where: mountWhere(siteKey, mount), data: { countingStartedAt, opNos }
       });
     }
-    return ready;
+    for (const mount of testMounts) {
+      const head = heads.get(mount.resourceCd);
+      const started = mount.countingStartedAt;
+      const atHead = head != null && isMountedTest(head.item, mount);
+      if (startOnly && !atHead) continue;
+      if (atHead && started && elapsed(observedAt, started, head.minutes)) readyTests.push(mount);
+      if (atHead === Boolean(started)) continue;
+      await tx.productionScheduleGrindingPlanningBoardTestBar.updateMany({
+        where: testMountWhere(mount), data: { countingStartedAt: atHead ? nextCountingStart(mount, observedAt) : null, updatedAt: mount.updatedAt }
+      });
+    }
+    return { ready, readyTests };
   }, { timeout: 30_000 });
 }
 
@@ -179,7 +225,10 @@ export async function alignPlanningBoardMountTiming(siteKey: string): Promise<vo
 }
 
 export async function runPlanningBoardMountAutoCompletion(now?: Date): Promise<void> {
-  const mounts = await prisma.productionScheduleGrindingPlanningBoardMount.findMany({ where: activeMounts });
+  const [mounts, testSites] = await Promise.all([
+    prisma.productionScheduleGrindingPlanningBoardMount.findMany({ where: activeMounts }),
+    prisma.productionScheduleGrindingPlanningBoardTestBar.findMany({ where: activeTestMounts, select: { siteKey: true }, distinct: ['siteKey'] })
+  ]);
   const bySite = new Map<string, Mount[]>();
   for (const mount of mounts) {
     if (!mount.siteKey) continue;
@@ -187,16 +236,24 @@ export async function runPlanningBoardMountAutoCompletion(now?: Date): Promise<v
     if (siteMounts) siteMounts.push(mount);
     else bySite.set(mount.siteKey, [mount]);
   }
+  for (const { siteKey } of testSites) if (!bySite.has(siteKey)) bySite.set(siteKey, []);
   for (const [siteKey, siteMounts] of bySite) {
     try {
-      const due = await alignMountTiming(siteKey, now, siteMounts);
+      const { ready, readyTests } = await alignMountTiming(siteKey, now, siteMounts);
       let completed = false;
-      for (const { mount, item } of due) {
+      for (const { mount, item } of ready) {
         try {
           await completeMount(siteKey, mount, item, now ?? new Date());
           completed = true;
         } catch (error) {
           logger.warn({ err: error, siteKey, itemId: item.itemId }, 'Planning board mount completion failed');
+        }
+      }
+      for (const mount of readyTests) {
+        try {
+          if (await completeTestMount(mount, now ?? new Date())) completed = true;
+        } catch (error) {
+          logger.warn({ err: error, siteKey, itemId: `test:${mount.id}` }, 'Planning board mount completion failed');
         }
       }
       if (completed) await alignMountTiming(siteKey, now);

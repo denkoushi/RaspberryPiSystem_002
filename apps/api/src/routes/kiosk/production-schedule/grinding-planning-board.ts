@@ -5,7 +5,8 @@ import { updateGrindingPlanningBoardResourceMove } from '../../../services/produ
 import { boardRevision, getOrCreateState, readState, readStateUncheckedFseibans, stateOrder } from '../../../services/production-schedule/grinding-planning-board/state.js';
 import { splitSessakuUnitsForSeibans } from '../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js';
 import { prisma } from '../../../lib/prisma.js';
-import { createPlanningTestBar, getPlanningTestBarPartCandidates, mutatePlanningTestBar } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
+import { createPlanningTestBar, getPlanningTestBarPartCandidates, mutatePlanningTestBar, projectPlanningTestBar } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../../services/production-schedule/constants.js';
 import { createPlanningPair, deletePlanningPair, getPlanningPairCandidates, getPlanningPairStatus, getPlanningPairSuggestions, readPlanningPairs } from '../../../services/production-schedule/grinding-planning-board/pairs.js';
 import { grindingPlanningBoardDueSourceSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
 import { readGrindingPlanningBoardArrivalRevision } from '../../../services/production-schedule/grinding-planning-board/read-arrival-revision.js';
@@ -77,6 +78,7 @@ const laneCategorySchema = z.enum(['grinding', 'cutting', 'all']).optional();
 const expectedUncheckedFseibans = z.array(z.string().trim().min(1).max(100)).optional();
 const laneRevisionsSchema = z.record(z.string().min(1).max(20), z.string().regex(/^[0-9a-f]{64}$/)).optional();
 const mountTimeSchema = offsetDateTimeSchema;
+const palletNoSchema = z.number().int().min(1).max(99);
 const mountTimingBodySchema = z.object({
   itemId: z.string().min(1).max(1000),
   sourceRowId: z.string().min(1).max(1000),
@@ -112,7 +114,7 @@ const overridesBodySchema = z.object({
     overrideVersion: z.number().int().min(0).optional(),
     resourceCd: z.string().max(20).nullable().optional(),
     mountedResourceCd: z.string().trim().min(1).max(20).nullable().optional(),
-    mountedPalletNo: z.number().int().min(1).max(99).nullable().optional(),
+    mountedPalletNo: palletNoSchema.nullable().optional(),
     due: dueSchema.optional(),
     specialDue: specialDueSchema.nullable().optional(),
     entered: z.boolean().optional(),
@@ -444,6 +446,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     { method: 'DELETE', suffix: '', action: 'delete' },
     { method: 'POST', suffix: '/restore', action: 'restore' },
     { method: 'PUT', suffix: '/completion', action: 'completion' },
+    { method: 'PUT', suffix: '/mount', action: 'mount' },
     { method: 'PUT', suffix: '/minutes', action: 'minutes' },
     { method: 'PUT', suffix: '/name', action: 'rename' }
   ] as const) {
@@ -454,15 +457,28 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
         const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema, expectedVersion: z.number().int().min(1),
           partName: (operation.action === 'rename' ? z.unknown() : z.undefined()).optional(),
-          intent: z.enum(['complete', 'incomplete']).optional(), minutes: operation.action === 'minutes' ? testBarMinutesSchema : z.undefined().optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
-        const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(body.intent) : operation.action;
-        const { partName, ...mutation } = body;
+          intent: z.enum(['complete', 'incomplete', 'mount', 'unmount']).optional(),
+          mountedPalletNo: (operation.action === 'mount' ? palletNoSchema.nullable() : z.undefined()).optional(),
+          minutes: operation.action === 'minutes' ? testBarMinutesSchema : z.undefined().optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
+        const { partName, intent, ...mutation } = body;
+        const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(intent)
+          : operation.action === 'mount' ? z.enum(['mount', 'unmount']).parse(intent) : operation.action;
         if (action === 'rename' && (typeof partName !== 'string' || !isValidTestBarPartName(partName))) {
           throw new ApiError(400, '部品名は1〜200文字で指定してください', undefined, 'INVALID_TEST_BAR_PART_NAME');
         }
         const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...mutation, action,
           ...(typeof partName === 'string' ? { partName: partName.trim() } : {}) });
         await afterBoardWrite(scope.siteKey);
+        if (action === 'mount') {
+          const row = await prisma.productionScheduleGrindingPlanningBoardTestBar.findFirst({
+            where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: scope.siteKey }
+          });
+          if (row) {
+            const testBar = projectPlanningTestBar(row);
+            result.testBar = testBar;
+            result.testBars = result.testBars.map((bar) => bar.itemId === testBar.itemId ? testBar : bar);
+          }
+        }
         return result;
       }
     });

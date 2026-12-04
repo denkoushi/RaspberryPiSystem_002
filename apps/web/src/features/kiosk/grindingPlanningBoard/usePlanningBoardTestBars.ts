@@ -17,6 +17,7 @@ import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlann
 export const isPendingPlanningTestBar = (item: GrindingPlanningBoardBar) => item.itemId.startsWith('test:pending:');
 
 const EMPTY: GrindingPlanningBoardTestBar[] = [];
+const clearedMount = { mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null } as const;
 export type PlanningBoardTestBarControls = {
   bars: readonly GrindingPlanningBoardTestBar[];
   nextSequence: number;
@@ -29,6 +30,7 @@ export type PlanningBoardTestBarControls = {
   insertionLane?: (resource: string) => readonly GrindingPlanningBoardBar[];
   remove: (item: GrindingPlanningBoardTestBar) => void;
   complete: (item: GrindingPlanningBoardTestBar, intent: 'complete' | 'incomplete') => void;
+  setMount?: (item: GrindingPlanningBoardTestBar, mounted: boolean, palletNo?: number) => boolean;
   changeMinutes: (item: GrindingPlanningBoardTestBar, minutes: number) => void;
   accept: (result: PlanningBoardWriteResult) => void;
   previewRanks?: (ranks: ReadonlyMap<string, { alternateRank: number; resourceCd?: string }>) => () => void;
@@ -68,15 +70,20 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
     setOverlay((previous) => ({ siteKey: latest.current.data?.siteKey ?? '', stale: new Set([...previous?.stale ?? [], latest.current.data?.sourceRevision ?? '', previous?.revision ?? '']),
       revision: result.sourceRevision ?? '', bars: result.testBars!, next: result.nextTestBarSequence ?? previous?.next ?? data?.nextTestBarSequence ?? 1 }));
   };
-  const mutate = (item: GrindingPlanningBoardTestBar, action: GrindingPlanningBoardTestBarAction, onSaved?: (result: GrindingPlanningBoardTestBarMutationResponse) => void, changes: Pick<GrindingPlanningBoardTestBarMutationRequest, 'restoreAfterItemId' | 'minutes' | 'partName'> = {}) => {
+  const mutate = (item: GrindingPlanningBoardTestBar, action: GrindingPlanningBoardTestBarAction, onSaved?: (result: GrindingPlanningBoardTestBarMutationResponse) => void, changes: Pick<GrindingPlanningBoardTestBarMutationRequest, 'restoreAfterItemId' | 'minutes' | 'partName' | 'mountedPalletNo'> = {}) => {
     if (disabled || isPendingPlanningTestBar(item)) return false;
     const id = ++pendingId.current;
     setPending((writes) => [...writes, { id, siteKey: data?.siteKey ?? '', apply: (bars) => action === 'delete'
       ? bars.filter((bar) => bar.itemId !== item.itemId)
-      : action === 'restore' ? [...bars.filter((bar) => bar.itemId !== item.itemId), { ...item, deletedAt: null }]
+      : action === 'restore' ? [...bars.filter((bar) => bar.itemId !== item.itemId), { ...item, ...clearedMount, deletedAt: null }]
       : action === 'minutes' ? bars.map((bar) => bar.itemId === item.itemId ? { ...bar, minutes: changes.minutes! } : bar)
       : action === 'rename' ? bars.map((bar) => bar.itemId === item.itemId ? { ...bar, partName: changes.partName!, name: changes.partName! } : bar)
-      : bars.map((bar) => bar.itemId === item.itemId ? { ...bar, isCompleted: action === 'complete', completedAt: action === 'complete' ? new Date().toISOString() : null } : bar) }]);
+      : bars.map((bar) => {
+        if (bar.itemId !== item.itemId) return bar;
+        if (action === 'mount') return { ...bar, mountedResourceCd: bar.resourceCd, mountedPalletNo: changes.mountedPalletNo ?? null };
+        if (action === 'unmount') return { ...bar, ...clearedMount };
+        return { ...bar, ...clearedMount, isCompleted: action === 'complete', completedAt: action === 'complete' ? new Date().toISOString() : null };
+      }) }]);
     let saved: GrindingPlanningBoardTestBarMutationResponse | undefined;
     const queued = enqueue({ label: 'テスト加工', laneResources: [item.resourceCd], itemIds: [item.itemId], seibans: [], order: true, apply: (display) => display,
       save: async (context) => {
@@ -120,7 +127,12 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
     previewRanks: ranks => {
       const id = ++pendingId.current;
       setPending(writes => [...writes, { id, siteKey: data?.siteKey ?? '', apply: bars =>
-        bars.map(bar => ranks.has(bar.itemId) ? { ...bar, ...ranks.get(bar.itemId)! } : bar) }]);
+        bars.map(bar => {
+          const rank = ranks.get(bar.itemId);
+          if (!rank) return bar;
+          const moved = rank.resourceCd !== undefined && rank.resourceCd !== bar.resourceCd;
+          return { ...bar, ...rank, ...(moved ? clearedMount : {}) };
+        }) }]);
       return () => clearPending(id);
     },
     select: (item, selected) => { if (!isPendingPlanningTestBar(item)) setSelectedId(item.kind === 'test' && selected ? item.itemId : null); }, accept,
@@ -185,6 +197,8 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
       mutate(item, 'delete', (result) => { remember(result.testBar, 'restore', restoreAfterItemId); setSelectedId(null); });
     },
     complete: (item, intent) => { mutate(item, intent); },
+    setMount: (item, mounted, mountedPalletNo) => !item.isCompleted &&
+      mutate(item, mounted ? 'mount' : 'unmount', undefined, { mountedPalletNo }),
     changeMinutes: (item, minutes) => { mutate(item, 'minutes', undefined, { minutes }); },
     rename: (item, partName) => mutate(item, 'rename', refreshCandidates, { partName }),
     undo: (entry, done) => {

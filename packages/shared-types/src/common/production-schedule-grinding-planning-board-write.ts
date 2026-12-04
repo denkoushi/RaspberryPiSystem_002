@@ -53,7 +53,7 @@ export function isValidTestBarMinutes(minutes: unknown): minutes is number {
 export function stepTestBarMinutes(minutes: number, delta: number): number {
   return Math.max(TEST_BAR_MINUTES.min, Math.min(TEST_BAR_MINUTES.max, minutes + delta));
 }
-export type GrindingPlanningBoardTestBarAction = 'delete' | 'restore' | 'complete' | 'incomplete' | 'minutes' | 'rename';
+export type GrindingPlanningBoardTestBarAction = 'delete' | 'restore' | 'complete' | 'incomplete' | 'minutes' | 'rename' | 'mount' | 'unmount';
 
 export function isValidTestBarPartName(value: string, allowEmpty = false): boolean {
   const length = [...value.trim()].length;
@@ -62,6 +62,7 @@ export function isValidTestBarPartName(value: string, allowEmpty = false): boole
 
 export interface GrindingPlanningBoardTestBarMutationRequest {
   partName?: string;
+  mountedPalletNo?: number | null;
   restoreAfterItemId?: string | null;
   /** PUT /minutes のときだけ必須。他の動作では送らない。 */
   minutes?: number;

@@ -5,7 +5,7 @@ import { assertSeibanWriteRevision } from './seiban-write-revision.js';
 import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand } from '@raspi-system/shared-types';
 import { discoverSourceRows } from './write-source.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
-import { hasPlanningTestBars, readPlanningLaneResource, readPlanningLanes, readPlanningTestBars, reorderPlanningTestBarLane } from './test-bars.js';
+import { clearedTestBarMount, hasPlanningTestBars, readPlanningLaneResource, readPlanningLanes, readPlanningTestBars, reorderPlanningTestBarLane } from './test-bars.js';
 import { resolvePieceOverrideBase } from './piece-override-base.js';
 import { mergeScheduleSourceOrder, readScheduleSourceExcludedFseibans } from './schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
@@ -266,13 +266,13 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
             throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
           }
           const resourceCd = request.resourceCd === undefined ? bar.resourceCd : normalizeProductionScheduleResourceCd(request.resourceCd ?? '');
-          if (request.alternateRank == null || request.entered !== undefined || request.due !== undefined || request.specialDue !== undefined || request.mountedResourceCd !== undefined ||
+          if (request.alternateRank == null || request.entered !== undefined || request.due !== undefined || request.specialDue !== undefined || request.mountedResourceCd !== undefined || request.mountedPalletNo !== undefined ||
               !isCategoryResource(bar.resourceCd, 'cutting', policy) ||
               request.resourceCd !== undefined && (!resourceCd || !applied.current.masterResourceCds.has(resourceCd) || !isCategoryResource(resourceCd, 'cutting', policy))) {
             throw new ApiError(400, 'テスト加工の順番を指定してください', undefined, 'INVALID_TEST_BAR_RANK');
           }
           if (request.alternateRank !== bar.alternateRank || resourceCd !== bar.resourceCd) await client.productionScheduleGrindingPlanningBoardTestBar.update({
-            where: { id: bar.itemId.slice(5) }, data: { alternateRank: request.alternateRank, resourceCd, version: { increment: 1 }, updatedAt: nameUsedAt.get(bar.itemId.slice(5)) }
+            where: { id: bar.itemId.slice(5) }, data: { alternateRank: request.alternateRank, resourceCd, version: { increment: 1 }, updatedAt: nameUsedAt.get(bar.itemId.slice(5)), ...(resourceCd !== bar.resourceCd ? clearedTestBarMount : {}) }
           });
         }
       }

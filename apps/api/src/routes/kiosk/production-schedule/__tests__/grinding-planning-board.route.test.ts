@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 
 import { ApiError } from '../../../../lib/errors.js';
+import { prisma } from '../../../../lib/prisma.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../../../services/production-schedule/constants.js';
 
 const mocks = vi.hoisted(() => ({
   createTestBar: vi.fn(), mutateTestBar: vi.fn(),
@@ -54,7 +56,8 @@ beforeEach(() => {
   mocks.splitForSeibans.mockReset().mockResolvedValue({ splitCount: 0, hasMore: false });
 });
 
-vi.mock('../../../../services/production-schedule/grinding-planning-board/test-bars.js', () => ({
+vi.mock('../../../../services/production-schedule/grinding-planning-board/test-bars.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../../services/production-schedule/grinding-planning-board/test-bars.js')>(),
   createPlanningTestBar: mocks.createTestBar, getPlanningTestBarPartCandidates: mocks.partCandidates, mutatePlanningTestBar: mocks.mutateTestBar
 }));
 
@@ -1058,6 +1061,39 @@ describe('test bar parts route', () => {
       if (valid) expect(mocks.mutateTestBar).toHaveBeenCalledWith(expect.objectContaining({ siteKey: 'site-a', id, action: 'minutes', minutes, expectedVersion: 2 }));
       else expect(mocks.mutateTestBar).not.toHaveBeenCalled();
     } finally { await app.close(); }
+  });
+  it('validates the test bar pallet and aligns timing before returning a mount', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const id = '22a2ef84-772f-4822-b4e3-bc1c930a9c83';
+    const testBar = { itemId: `test:${id}`, countingStartedAt: null };
+    mocks.mutateTestBar.mockResolvedValue({ testBar, testBars: [testBar] });
+    const countingStartedAt = new Date('2026-11-05T00:01:00Z');
+    const read = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardTestBar, 'findFirst').mockResolvedValue({
+      id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site-a', resourceCd: '021', sequence: 1,
+      partName: null, minutes: 30, alternateRank: 1, version: 3, palletNo: 99,
+      mountedAt: countingStartedAt, countingStartedAt, completedAt: null, deletedAt: null,
+      createdAt: countingStartedAt, updatedAt: countingStartedAt
+    });
+    const send = (intent: 'mount' | 'unmount', mountedPalletNo?: number) =>
+      app.inject({ method: 'PUT', url: `${base}/${id}/mount`, payload: { sourceRevision: 'r', expectedVersion: 2, intent, mountedPalletNo } });
+    try {
+      expect((await send('mount', 100)).statusCode).toBe(400);
+      expect(mocks.mutateTestBar).not.toHaveBeenCalled();
+      const mounted = await send('mount', 99);
+      expect(mounted.statusCode).toBe(200);
+      expect(mounted.json()).toMatchObject({
+        testBar: { ...testBar, countingStartedAt: countingStartedAt.toISOString() },
+        testBars: [{ ...testBar, countingStartedAt: countingStartedAt.toISOString() }]
+      });
+      expect(mocks.mutateTestBar).toHaveBeenLastCalledWith(expect.objectContaining({ siteKey: 'site-a', id, action: 'mount', mountedPalletNo: 99 }));
+      expect(mocks.alignMountTiming).toHaveBeenCalledExactlyOnceWith('site-a');
+      expect(mocks.alignMountTiming.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.mutateTestBar.mock.invocationCallOrder[0]!);
+      expect(read).toHaveBeenCalledExactlyOnceWith({ where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site-a' } });
+      expect(read.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.alignMountTiming.mock.invocationCallOrder[0]!);
+      expect((await send('unmount')).statusCode).toBe(200);
+      expect(mocks.mutateTestBar).toHaveBeenLastCalledWith(expect.objectContaining({ id, action: 'unmount' }));
+      expect(mocks.alignMountTiming).toHaveBeenCalledTimes(2);
+    } finally { read.mockRestore(); await app.close(); }
   });
   it.each([undefined, null, '', ' モータブラケット ', '名'.repeat(200), '名'.repeat(201), 123])('validates and forwards create partName %s', async (partName) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
