@@ -415,6 +415,63 @@ describeIntegration('grinding planning board service real Postgres integration',
     expect(await boardFor(f, options)).toEqual({ ...overridden, snapshotId: expect.any(String) });
   });
 
+  it.each(['manual', 'external', 'piece', 'op range', 'source change'] as const)('clears the mount and records a blink only on completion via %s', async (cause) => {
+    const fixture = await createFixture();
+    const fseiban = `${fixture.prefix}-BLINK`;
+    const [sourceRowId] = await addRows(fixture, [{ fseiban, fhincd: 'PART-A', resourceCd: '700', processOrder: '1', productNo: '1' }]);
+    const row = { csvDashboardRowId: sourceRowId!, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID };
+    const key = { sourceRowId: sourceRowId!, itemKey: 'test-mount' };
+    const where = { sourceRowId_itemKey: key };
+    await db().$transaction(async (tx) => {
+      const piece = cause === 'piece' || cause === 'op range'
+        ? (await tx.productionScheduleSessakuPieceSet.create({
+          data: { csvDashboardId: row.csvDashboardId, fseiban, fhincd: 'PART-A', fsigencd: '700', fkojun: '1', productNo: '1',
+            pieces: { create: { position: 1, quantity: 1 } } },
+          include: { pieces: true }
+        })).pieces[0]! : null;
+      const mount = { ...key, pieceId: piece?.id ?? null, resourceCd: '700', opNos: cause === 'op range' ? [1, 2] : [] };
+      const blinks = tx.productionScheduleGrindingPlanningBoardCompletionBlink;
+      const mounts = tx.productionScheduleGrindingPlanningBoardMount;
+      await mounts.create({ data: mount });
+      expect(await blinks.findUnique({ where })).toBeNull();
+
+      if (cause === 'manual') {
+        await tx.productionScheduleProgress.create({ data: { ...row, isCompleted: true } });
+      } else if (cause === 'external') {
+        await tx.productionScheduleExternalCompletion.create({ data: { ...row, isExternallyCompleted: true } });
+      } else if (cause === 'piece') {
+        await tx.productionScheduleSessakuPiece.update({ where: { id: piece!.id }, data: { isCompleted: true, completedAt: new Date() } });
+      } else if (cause === 'op range') {
+        await tx.productionScheduleSessakuPieceOpCompletion.create({ data: { pieceId: piece!.id, opNo: 1 } });
+        expect(await mounts.findUnique({ where })).toMatchObject(key);
+        expect(await blinks.findUnique({ where })).toBeNull();
+        await tx.productionScheduleSessakuPieceOpCompletion.create({ data: { pieceId: piece!.id, opNo: 2 } });
+      } else {
+        await tx.csvDashboardRow.update({ where: { id: sourceRowId! }, data: { supersededAt: new Date() } });
+      }
+
+      expect(await mounts.findUnique({ where })).toBeNull();
+      const blink = await blinks.findUnique({ where });
+      if (cause === 'source change') {
+        expect(blink).toBeNull();
+      } else {
+        expect(blink).toMatchObject({ ...key, pieceId: mount.pieceId, resourceCd: '700', createdAt: expect.any(Date), dismissedAt: null });
+      }
+
+      if (cause === 'manual') {
+        await blinks.update({ where, data: { createdAt: new Date(0), dismissedAt: new Date() } });
+        const progress = { csvDashboardRowId: row.csvDashboardRowId };
+        await tx.productionScheduleProgress.update({ where: progress, data: { isCompleted: false } });
+        await mounts.create({ data: { ...mount, resourceCd: '701' } });
+        await tx.productionScheduleProgress.update({ where: progress, data: { isCompleted: true } });
+        expect(await mounts.findUnique({ where })).toBeNull();
+        expect(await blinks.findUnique({ where })).toMatchObject({
+          resourceCd: '701', dismissedAt: null, createdAt: blink!.createdAt
+        });
+      }
+    });
+  });
+
   it('invalidates reusable first pages when resource or machine-name masters change', async () => {
     const f = await createFixture();
     const fseiban = `${f.prefix}-ORDER`;

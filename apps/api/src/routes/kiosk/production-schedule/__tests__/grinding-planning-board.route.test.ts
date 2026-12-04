@@ -231,24 +231,24 @@ describe('planning board completion blink dismissal', () => {
   const items = [{ itemId: 'row:a', sourceRowId: 'source-a' }, { itemId: 'piece:b', sourceRowId: 'source-b' }];
   afterEach(() => { mocks.get.mockReset(); mocks.rewarm.mockReset(); });
 
-  it('timestamps matching shared mounts in one write and uses the authenticated site for rewarm', async () => {
+  it('timestamps matching active completion blinks in one write and uses the authenticated site for rewarm', async () => {
     const auth = vi.fn(async () => ({ id: 'device-1' }));
     const app = await createApp(auth);
-    const update = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardMount, 'updateMany').mockResolvedValue({ count: 2 });
+    const update = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardCompletionBlink, 'updateMany').mockResolvedValue({ count: 2 });
     try {
       const response = await app.inject({ method: 'POST', url, headers: { 'x-client-key': 'key-1' }, payload: { items, siteKey: 'foreign' } });
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({ updatedCount: 2 });
       expect(auth).toHaveBeenCalledExactlyOnceWith('key-1');
-      const now = update.mock.calls[0]?.[0]?.data.blinkDismissedAt;
+      const now = update.mock.calls[0]?.[0]?.data.dismissedAt;
       expect(now).toBeInstanceOf(Date);
       expect(update).toHaveBeenCalledExactlyOnceWith({
         where: {
           sourceRow: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID },
-          OR: [{ itemKey: 'row:a', sourceRowId: 'source-a' }, { itemKey: 'piece:b', sourceRowId: 'source-b' }],
-          AND: [{ OR: [{ blinkDismissedAt: null }, { blinkDismissedAt: { lt: now } }] }]
+          dismissedAt: null,
+          OR: [{ itemKey: 'row:a', sourceRowId: 'source-a' }, { itemKey: 'piece:b', sourceRowId: 'source-b' }]
         },
-        data: { blinkDismissedAt: now }
+        data: { dismissedAt: now }
       });
       expect(mocks.rewarm).toHaveBeenLastCalledWith(expect.objectContaining({ siteKey: 'site-a' }));
     } finally { update.mockRestore(); await app.close(); }
@@ -259,7 +259,7 @@ describe('planning board completion blink dismissal', () => {
       if (!key) throw new ApiError(401, 'Unauthorized');
       return { id: 'device-1' };
     });
-    const update = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardMount, 'updateMany').mockResolvedValue({ count: 0 });
+    const update = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardCompletionBlink, 'updateMany').mockResolvedValue({ count: 0 });
     try {
       const request = { method: 'POST' as const, url, headers: { 'x-client-key': 'key-1' } };
       expect((await app.inject({ ...request, payload: { items: [] } })).statusCode).toBe(400);

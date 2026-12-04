@@ -29,7 +29,7 @@ import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWi
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, uniqueFseibans, valueAsString } from './shared.js';
-import { readUndismissedMountSeibans } from './mount-write.js';
+import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
 import { readPlanningSource } from './planning-source.js';
 import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateUncheckedFseibans, stateOrder } from './state.js';
@@ -45,7 +45,7 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
   const [policy, overrides, mounts] = await Promise.all([
     getResourceCategoryPolicy({ siteKey: params.siteKey }), readOverrides(params.client, params.siteKey),
     params.category === 'cutting' && rows.length ? params.client.productionScheduleGrindingPlanningBoardMount.findMany({
-      select: { itemKey: true, sourceRowId: true, resourceCd: true, palletNo: true, siteKey: true, countingStartedAt: true, blinkDismissedAt: true }
+      select: { itemKey: true, sourceRowId: true, resourceCd: true, palletNo: true, siteKey: true, countingStartedAt: true }
     }) : []
   ]);
   const details = source.details;
@@ -57,21 +57,18 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
   const resourceCapacity = params.includePieces ? await getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey }, params.client) : undefined;
   const input: GrindingPlanningBoardProjectionInput = { missingStandardHoursRows: params.missingStandardHoursRows, resourceCapacity, resourceMinutes: params.resourceMinutes, pieceSets: source.pieceSets, includePieces: params.includePieces, dueSource: params.dueSource, rows, details, ranks, overrides, progressRows: source.progressRows, category: params.category, view: params.view, seibanOrder: stateOrder(params.state), selectedFseibans: params.selectedFseibans, machineNameBySeiban: params.machineNames, isResourceInCategory: (resourceCd, category) => isCategoryResource(resourceCd, category, policy) };
   const projection = projectGrindingPlanningBoard(input);
-  await attachCompletedAt(params.client, projection.items, source);
   if (mounts.length) {
     const mountsByItem = new Map(mounts.map((mount) => [`${mount.sourceRowId}:${mount.itemKey}`, mount]));
     for (const item of projection.items) {
       const mount = mountsByItem.get(`${item.sourceRowId}:${item.itemId}`);
-      if (!mount) continue;
-      if (item.isCompleted) {
-        item.completionBlinking = mount.blinkDismissedAt == null || (item.completedAt != null && Date.parse(item.completedAt) > mount.blinkDismissedAt.getTime());
-      } else if (mount.resourceCd === item.effectiveResourceCd) {
+      if (mount && !item.isCompleted && mount.resourceCd === item.effectiveResourceCd) {
         item.mountedResourceCd = mount.resourceCd;
         if (mount.siteKey === params.siteKey) item.countingStartedAt = mount.countingStartedAt?.toISOString() ?? null;
         if (mount.palletNo != null) item.mountedPalletNo = mount.palletNo;
       }
     }
   }
+  await attachCompletedAt(params.client, projection.items, source);
   // Even a row-only response needs the counterpart's piece arrivals.
   const splitRows = !params.includePieces && params.category !== 'cutting' && source.pieceSets?.size
     ? rows.filter((row) => source.pieceSets?.get(buildGrindingPlanningBoardLogicalKey(row.rowData))?.pieces.length)
@@ -177,6 +174,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   const missingStandardHoursRows = await perf.measure('missingStandardHours', () => readMissingStandardHoursBoardRows(prisma));
   const projection = await perf.measure('projection', () => projectCurrentBoard({ missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client: prisma, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names.machineNames)), source }));
   const filtered = completionFilter === 'complete' ? projection.items.filter((item) => item.isCompleted || item.quantityWarning) : completionFilter === 'incomplete' ? projection.items.filter((item) => !item.isCompleted || item.quantityWarning) : projection.items;
+  if (params.category === 'cutting') await attachPlanningBoardCompletionBlinks(prisma, filtered);
   // includeLoad always aggregates pieces, regardless of the board projection includePieces flag.
   const loadPresence = includeLoad ? await readScheduleRowPresence() : undefined;
   const loadWinners = includeLoad ? await resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, { generationToken: source.generationToken }) : undefined;

@@ -773,40 +773,46 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it.each([
-    { name: 'new mount with unknown completion time', completed: '', dismissed: null, expected: true },
-    { name: 'completed before migration', completed: '2026-12-01', dismissed: '2026-12-04', expected: false },
-    { name: 'completed again after dismissal', completed: '2026-12-05', dismissed: '2026-12-04', expected: true },
-    { name: 'completed at dismissal', completed: '2026-12-04', dismissed: '2026-12-04', expected: false },
-    { name: 'unknown completion time with dismissal', completed: '', dismissed: '2026-12-04', expected: false },
-    { name: 'same item key with unrelated source row', completed: '2026-12-05', dismissed: null, expected: undefined, sourceRowId: 'unrelated' },
-    { name: 'grinding board', completed: '2026-12-05', dismissed: null, expected: undefined, category: 'grinding' as const }
-  ])('projects completion blink for $name', async ({ completed, dismissed, expected, sourceRowId, category = 'cutting' }) => {
+    { name: 'an active record after the mount was deleted', expected: true },
+    { name: 'no active record', active: false },
+    { name: 'an unrelated source row with the same item key', sourceRowId: 'unrelated' },
+    { name: 'an unrelated item on the same source row', itemKey: 'row:other' },
+    { name: 'an incomplete item', isCompleted: false },
+    { name: 'the grinding board', category: 'grinding' as const }
+  ])('projects completion blink for $name', async ({ active = true, expected, sourceRowId, itemKey, isCompleted = true, category = 'cutting' }) => {
     const projected = mocks.projectGrindingPlanningBoard();
-    const item = { ...projected.items[0]!, isCompleted: true, completionSource: 'manual' as const };
+    const item = { ...projected.items[0]!, isCompleted };
     mocks.projectGrindingPlanningBoard.mockReturnValueOnce({ ...projected, items: [item] });
     const [detail] = await mocks.prisma.csvDashboardRow.findMany();
-    const rowDetail = { ...detail, productionScheduleProgress: { isCompleted: true, updatedAt: new Date(completed || 0) } };
     vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValueOnce({ baseWhere: { strings: ['TRUE'], values: [] } as never,
-      generationToken: 'generation', rows: [mocks.sourceRow], details: new Map([[mocks.sourceRow.id, rowDetail]]), progressRows: [] });
-    const mounts = mocks.prisma.productionScheduleGrindingPlanningBoardMount.findMany;
-    if (category === 'cutting') mounts.mockResolvedValueOnce([{
-      sourceRowId: sourceRowId ?? item.sourceRowId, itemKey: item.itemId, siteKey: 'other-site', resourceCd: '580',
-      blinkDismissedAt: dismissed ? new Date(dismissed) : null
-    }]);
-    const result = await getGrindingPlanningBoard({ siteKey: 'site-a', category, view: 'resource', completionFilter: 'complete',
+      generationToken: 'generation', rows: [mocks.sourceRow], details: new Map([[mocks.sourceRow.id, detail]]), progressRows: [] });
+    const readBlinks = vi.fn().mockResolvedValue(active ? [{ sourceRowId: sourceRowId ?? item.sourceRowId, itemKey: itemKey ?? item.itemId }] : []);
+    const raw = mocks.prisma.$queryRaw.getMockImplementation()!;
+    mocks.prisma.$queryRaw.mockImplementation((sql, ...values) => Array.isArray(sql) && sql.join(' ').includes('SELECT b."sourceRowId", b."itemKey"')
+      ? readBlinks(sql.join(' '), ...values) : raw(sql, ...values));
+    const result = await getGrindingPlanningBoard({ siteKey: 'site-a', category, view: 'resource',
       includeLoad: false, snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) });
-    expect(result.items[0]?.completionBlinking).toBe(expected);
-    expect(result.items[0]?.mountedResourceCd).toBeFalsy();
-    if (category === 'grinding') expect(mounts).not.toHaveBeenCalled();
+    expect(result.items[0]).toMatchObject({ itemId: item.itemId, isCompleted });
+    expect(result.items[0]!.completionBlinking).toBe(expected);
+    expect(result.items[0]!.mountedResourceCd).toBeFalsy();
+    if (category === 'cutting' && isCompleted) {
+      expect(readBlinks).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining('b."dismissedAt" IS NULL AND (b."sourceRowId", b."itemKey") IN'),
+        JSON.stringify([{ sourceRowId: item.sourceRowId, itemKey: item.itemId }])
+      );
+    } else {
+      expect(readBlinks).not.toHaveBeenCalled();
+    }
   });
 
-  it('adds mounted registered seibans to a cutting completion read without selecting unrelated seibans', async () => {
+  it('adds registered seibans with active blinks to a cutting completion read', async () => {
     mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({
       ...mocks.state, seibanOrder: ['VISIBLE', 'MOUNTED', 'UNRELATED']
     });
     const raw = mocks.prisma.$queryRaw.getMockImplementation()!;
-    mocks.prisma.$queryRaw.mockImplementation((sql, ...values) => Array.isArray(sql) && sql.join(' ').includes('m."sourceRowId"')
-      ? Promise.resolve([{ fseiban: 'MOUNTED' }, { fseiban: 'UNREGISTERED' }]) : raw(sql, ...values));
+    const readBlinkSeibans = vi.fn().mockResolvedValue([{ fseiban: 'MOUNTED' }, { fseiban: 'UNREGISTERED' }]);
+    mocks.prisma.$queryRaw.mockImplementation((sql, ...values) => Array.isArray(sql) && sql.join(' ').includes('SELECT DISTINCT BTRIM(r."rowData"->>\'FSEIBAN\'')
+      ? readBlinkSeibans(sql.join(' ')) : raw(sql, ...values));
     const source = vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValue({
       baseWhere: { strings: ['TRUE'], values: [] } as never, generationToken: 'generation', rows: [], details: new Map(), progressRows: []
     });
@@ -818,6 +824,7 @@ describe('grinding planning board service orchestration', () => {
       const mountedOnly = await getGrindingPlanningBoard(params);
       expect(mountedOnly.seibanOrder).toEqual(['MOUNTED']);
       expect(source).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: ['MOUNTED'] }));
+      expect(readBlinkSeibans).toHaveBeenLastCalledWith(expect.stringMatching(/FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink"[\s\S]+b\."dismissedAt" IS NULL/));
     } finally { source.mockRestore(); }
   });
 

@@ -136,10 +136,10 @@ describe('load generation token', () => {
     expect(JSON.parse(after.loadGenerationToken).overrideResourceFingerprint).toBe('override-resources-2');
   });
 
-  it('includes blink dismissals and scoped test mounts in the board fingerprint without changing the load generation', async () => {
+  it('tracks active completion blinks and scoped test mounts without changing the load generation', async () => {
     const before = await readPlanningSnapshotGenerationDetails('site-a');
     const [query] = mocks.prisma.$queryRaw.mock.calls[0] as [Prisma.Sql];
-    expect(query.sql).toContain('"countingStartedAt", "blinkDismissedAt")::text');
+    expect(query.sql).toMatch(/FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink"\s+WHERE "dismissedAt" IS NULL\) AS "completionBlinkFingerprint"/);
     expect(JSON.parse(before.generationToken).payloadFormat).toBe(8);
     expect(query.sql).toContain('jsonb_build_array("id", "mountedAt", "countingStartedAt", "palletNo")::text, \',\' ORDER BY "id" COLLATE "C"');
     expect(query.sql).toMatch(/FROM "ProductionScheduleGrindingPlanningBoardTestBar"\s+WHERE "csvDashboardId" = \? AND "siteKey" = \? AND "mountedAt" IS NOT NULL\) AS "mountFingerprint"/);
@@ -147,6 +147,11 @@ describe('load generation token', () => {
     const after = await readPlanningSnapshotGenerationDetails('site-a');
     expect(after.generationToken).not.toBe(before.generationToken);
     expect(after.loadGenerationToken).toBe(before.loadGenerationToken);
+    mocks.prisma.$queryRaw.mockResolvedValue([{ fingerprint: 'override-resources-1', mountFingerprint: 'changed', completionBlinkFingerprint: 'active-blink' }]);
+    const withBlink = await readPlanningSnapshotGenerationDetails('site-a');
+    expect(JSON.parse(withBlink.generationToken).completionBlinkFingerprint).toBe('active-blink');
+    expect(withBlink.generationToken).not.toBe(after.generationToken);
+    expect(withBlink.loadGenerationToken).toBe(before.loadGenerationToken);
   });
 
   it.each(['boardVersion', 'boardUpdatedAt', 'resource', 'machineName', 'capacity'])('excludes %s while retaining it in the full token', async (input) => {

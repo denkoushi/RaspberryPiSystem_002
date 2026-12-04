@@ -4,26 +4,42 @@ import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { STRING_TRIM_CHARACTERS, type CurrentProjection, type OverrideRequest } from './shared.js';
 
-/** Seibans of mounts whose completion blink nobody has dismissed yet. */
+export async function attachPlanningBoardCompletionBlinks(client: Prisma.TransactionClient, items: readonly GrindingPlanningBoardItem[]): Promise<void> {
+  const completed = items.filter((item) => item.isCompleted);
+  if (!completed.length) return;
+  const keys = completed.map(({ sourceRowId, itemId }) => ({ sourceRowId, itemKey: itemId }));
+  const blinks = await client.$queryRaw<Array<{ sourceRowId: string; itemKey: string }>>`
+    SELECT b."sourceRowId", b."itemKey"
+    FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink" b
+    WHERE b."dismissedAt" IS NULL AND (b."sourceRowId", b."itemKey") IN (
+      SELECT "sourceRowId", "itemKey"
+      FROM jsonb_to_recordset(${JSON.stringify(keys)}::jsonb) AS keys("sourceRowId" text, "itemKey" text)
+    )
+  `;
+  const blinkingItems = new Set(blinks.map(({ sourceRowId, itemKey }) => `${sourceRowId}:${itemKey}`));
+  for (const item of completed) {
+    if (blinkingItems.has(`${item.sourceRowId}:${item.itemId}`)) item.completionBlinking = true;
+  }
+}
+
+/** Seibans whose completion blink is still active. */
 export async function readUndismissedMountSeibans(): Promise<Array<{ fseiban: string }>> {
   return prisma.$queryRaw<Array<{ fseiban: string }>>`
     SELECT DISTINCT BTRIM(r."rowData"->>'FSEIBAN', ${STRING_TRIM_CHARACTERS}) AS "fseiban"
-    FROM "ProductionScheduleGrindingPlanningBoardMount" m
-    JOIN "CsvDashboardRow" r ON r."id" = m."sourceRowId"
-    WHERE r."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND m."blinkDismissedAt" IS NULL
+    FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink" b
+    JOIN "CsvDashboardRow" r ON r."id" = b."sourceRowId"
+    WHERE r."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND b."dismissedAt" IS NULL
   `;
 }
 
 export async function dismissPlanningBoardMountBlinks(items: readonly Pick<GrindingPlanningBoardItem, 'itemId' | 'sourceRowId'>[]) {
-  const now = new Date();
-  // Mounts are shared across sites; siteKey on the mount belongs to its timing controls.
-  return prisma.productionScheduleGrindingPlanningBoardMount.updateMany({
+  return prisma.productionScheduleGrindingPlanningBoardCompletionBlink.updateMany({
     where: {
       sourceRow: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID },
-      OR: items.map(({ itemId, sourceRowId }) => ({ itemKey: itemId, sourceRowId })),
-      AND: [{ OR: [{ blinkDismissedAt: null }, { blinkDismissedAt: { lt: now } }] }]
+      dismissedAt: null,
+      OR: items.map(({ itemId, sourceRowId }) => ({ itemKey: itemId, sourceRowId }))
     },
-    data: { blinkDismissedAt: now }
+    data: { dismissedAt: new Date() }
   });
 }
 
@@ -36,9 +52,7 @@ export async function writePlanningBoardMounts(client: Prisma.TransactionClient,
     if (resourceCd == null) continue;
     const item = current.byItemId.get(request.itemId)!;
     const key = { sourceRowId: item.sourceRowId, itemKey: item.itemId };
-    const values = { pieceId: item.pieceId ?? null, resourceCd, palletNo: request.mountedPalletNo ?? null, opNos: item.opRange ? (item.ops ?? []).map((op) => op.opNo) : [],
-      // A new mount watches for its next completion again on every terminal.
-      blinkDismissedAt: null };
+    const values = { pieceId: item.pieceId ?? null, resourceCd, palletNo: request.mountedPalletNo ?? null, opNos: item.opRange ? (item.ops ?? []).map((op) => op.opNo) : [] };
     // A repeated mount on the same machine keeps its timing; only a new mount restarts it.
     const saved = await client.productionScheduleGrindingPlanningBoardMount.updateMany({ where: { ...key, resourceCd },
       data: request.mountedPalletNo !== undefined ? values : { ...values, palletNo: null } });

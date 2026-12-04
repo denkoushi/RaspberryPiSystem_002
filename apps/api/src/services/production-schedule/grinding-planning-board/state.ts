@@ -108,17 +108,21 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       _count: { _all: true },
       _max: { updatedAt: true }
     }),
-    prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string }>>(Prisma.sql`
+    prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string }>>(Prisma.sql`
       SELECT md5(COALESCE(string_agg(
         jsonb_build_array("itemKey", "overrideResourceCd")::text, ',' ORDER BY "itemKey" COLLATE "C"
       ), '')) AS "fingerprint",
       (SELECT md5(COALESCE(string_agg(
-          jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo", "siteKey", "countingStartedAt", "blinkDismissedAt")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
+          jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo", "siteKey", "countingStartedAt")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
         ), '')) FROM "ProductionScheduleGrindingPlanningBoardMount") || ':' ||
       (SELECT md5(COALESCE(string_agg(
           jsonb_build_array("id", "mountedAt", "countingStartedAt", "palletNo")::text, ',' ORDER BY "id" COLLATE "C"
         ), '')) FROM "ProductionScheduleGrindingPlanningBoardTestBar"
         WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${siteKey} AND "mountedAt" IS NOT NULL) AS "mountFingerprint",
+      (SELECT jsonb_build_array(COUNT(*), MAX("createdAt"),
+          SUM(hashtextextended(ROW("sourceRowId", "itemKey", "createdAt")::text, 0)))::text
+        FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink"
+        WHERE "dismissedAt" IS NULL) AS "completionBlinkFingerprint",
       (SELECT jsonb_build_array(COUNT(*), MAX("updatedAt"), (
           SELECT MAX("completedAt") FROM "CsvDashboardIngestRun"
           WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID}))::text
@@ -167,6 +171,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       overrideCount: overrides._count._all,
       overrideUpdatedAt: overrides._max.updatedAt?.toISOString() ?? '',
       mountFingerprint: loadOverrides[0]?.mountFingerprint ?? '',
+      completionBlinkFingerprint: loadOverrides[0]?.completionBlinkFingerprint ?? '',
       resourceCount: resources._count._all,
       resourceUpdatedAt: resources._max.updatedAt?.toISOString() ?? '',
       machineNameCount: machineNames._count._all,
