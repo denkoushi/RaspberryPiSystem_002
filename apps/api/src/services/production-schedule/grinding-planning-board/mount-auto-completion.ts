@@ -275,3 +275,17 @@ export async function runPlanningBoardMountAutoCompletion(now?: Date): Promise<v
     }
   }
 }
+
+export async function alignPlanningBoardMountTimingForActiveSites(): Promise<void> {
+  try {
+    const [mountSites, testSites] = await Promise.all([
+      prisma.productionScheduleGrindingPlanningBoardMount.findMany({ where: activeMounts, select: { siteKey: true }, distinct: ['siteKey'] }),
+      prisma.productionScheduleGrindingPlanningBoardTestBar.findMany({ where: activeTestMounts, select: { siteKey: true }, distinct: ['siteKey'] })
+    ]);
+    for (const siteKey of new Set([...mountSites, ...testSites].map((mount) => mount.siteKey))) {
+      if (siteKey) await alignPlanningBoardMountTiming(siteKey);
+    }
+  } catch (error) {
+    logger.warn({ err: error }, 'Planning board mount site discovery failed');
+  }
+}

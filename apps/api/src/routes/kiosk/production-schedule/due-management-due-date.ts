@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 
 import { upsertProductionScheduleSeibanDueDate } from '../../../services/production-schedule/due-management-command.service.js';
+import { alignPlanningBoardMountTimingForActiveSites } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import {
   resolveDueManagementStorageLocationKey,
   toDueManagementScopeFromContext
@@ -27,13 +28,15 @@ export async function registerProductionScheduleDueManagementDueDateRoute(
       const params = productionScheduleDueManagementSeibanParamsSchema.parse(request.params);
       const body = productionScheduleDueManagementSeibanDueDateBodySchema.parse(request.body);
 
-      return upsertProductionScheduleSeibanDueDate({
+      const result = await upsertProductionScheduleSeibanDueDate({
         actorClientDeviceId: clientDevice.id,
         actorDeviceName: clientDevice.name,
         locationKey,
         fseiban: params.fseiban,
         dueDateText: body.dueDate
       });
+      if (result.affectedRows > 0) await alignPlanningBoardMountTimingForActiveSites();
+      return result;
     }
   );
 }

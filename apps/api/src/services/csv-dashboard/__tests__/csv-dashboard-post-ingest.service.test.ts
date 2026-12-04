@@ -33,6 +33,10 @@ vi.mock('../csv-dashboard-append-raw-row-prune.service.js', async (importOrigina
 
 const pruneCompleted = vi.hoisted(() => vi.fn());
 vi.mock('../../production-schedule/grinding-planning-board/completion.js', () => ({ pruneCompletedGrindingPlanningBoardSeibans: pruneCompleted }));
+const alignMountTiming = vi.hoisted(() => vi.fn());
+vi.mock('../../production-schedule/grinding-planning-board/mount-auto-completion.js', () => ({
+  alignPlanningBoardMountTimingForActiveSites: alignMountTiming
+}));
 
 const refreshSupersededProductionScheduleRows = vi.hoisted(() => vi.fn());
 vi.mock('../../production-schedule/superseded-order-marker.js', () => ({ refreshSupersededProductionScheduleRows }));
@@ -192,6 +196,7 @@ describe('CsvDashboardPostIngestService', () => {
     expect(syncFromStatusMailDashboard).not.toHaveBeenCalled();
     expect(syncFromCurrentStatusMailDashboard).not.toHaveBeenCalled();
     expect(pruneCompleted).not.toHaveBeenCalled();
+    expect(alignMountTiming).not.toHaveBeenCalled();
     expect(syncFromSeibanMachineNameSupplementDashboard).not.toHaveBeenCalled();
     expect(syncFromCustomerScawDashboard).not.toHaveBeenCalled();
     expect(syncFromFkobainoDashboard).not.toHaveBeenCalled();
@@ -403,6 +408,8 @@ describe('CsvDashboardPostIngestService', () => {
     expect(refreshSupersededProductionScheduleRows).toHaveBeenCalledBefore(syncFromCurrentStatusMailDashboard);
     expect(pruneCompleted).toHaveBeenCalledTimes(1);
     expect(pruneCompleted.mock.invocationCallOrder[0]).toBeGreaterThan(syncFromCurrentStatusMailDashboard.mock.invocationCallOrder[0]);
+    expect(alignMountTiming).toHaveBeenCalledOnce();
+    expect(pruneCompleted).toHaveBeenCalledBefore(alignMountTiming);
     expect(syncFromSupplementDashboard).not.toHaveBeenCalled();
     expect(syncFromFkojunstDashboard).not.toHaveBeenCalled();
     expect(syncFromStatusMailDashboard).not.toHaveBeenCalled();
@@ -438,6 +445,7 @@ describe('CsvDashboardPostIngestService', () => {
       ingestSource: 'gmail',
     })).rejects.toThrow('projection failed');
     expect(markProductionScheduleResourceCdsCacheStale).toHaveBeenCalledTimes(1);
+    expect(alignMountTiming).not.toHaveBeenCalled();
   });
 
   it('runs rigging inspection sync only for the rigging slings inspection dashboard id', async () => {

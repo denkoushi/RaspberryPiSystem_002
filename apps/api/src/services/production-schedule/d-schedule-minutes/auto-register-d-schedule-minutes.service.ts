@@ -6,6 +6,7 @@ import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { readMachiningCompletionBySeiban } from '../grinding-planning-board/completion.js';
+import { alignPlanningBoardMountTiming } from '../grinding-planning-board/mount-auto-completion.js';
 import { boardRevision, getOrCreateState, stateOrder, stateUncheckedFseibans } from '../grinding-planning-board/state.js';
 import { updateGrindingPlanningBoardSeibanOrder } from '../grinding-planning-board/write.js';
 import { getProductionScheduleSearchState, updateProductionScheduleSearchState } from '../production-schedule-search-state.service.js';
@@ -17,6 +18,7 @@ type RegistrationOwnership = { planningBoards: Record<string, string[]>; searchH
 
 /** Run after persistence; no scheduler or HTTP entry point is installed here. */
 export async function autoRegisterDScheduleMinutes(input: { runId: string; blocks: DScheduleMinutesBlock[] }): Promise<void> {
+  const sitesToAlign = new Set<string>();
   // The lock serializes imports while existing write services retain their own optimistic concurrency checks.
   await prisma.$transaction(async (lock) => {
     await lockByTextKey(lock, 'd-schedule-minutes');
@@ -142,6 +144,8 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
 
     const existingBoardKeys = new Set(existingBoards.map((board) => board.siteKey));
     for (const siteKey of new Set([...sites.map((site) => site.key), ...existingBoards.map((board) => board.siteKey)])) {
+      // Applied Excel dates can reorder tied bars even if registration leaves the board order intact.
+      if (ownership.metrics?.dateChanged || !existingBoardKeys.has(siteKey)) sitesToAlign.add(siteKey);
       // A new board is seeded from shared history by the existing state service.
       const inherited = existingBoardKeys.has(siteKey) ? [] : previousOwnership.searchHistory;
       const otherInherited = existingBoardKeys.has(siteKey) ? [] : otherOwnership.searchHistory;
@@ -165,6 +169,7 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
           siteKey, fseibans, sourceRevision, newUncheckedFseibans,
           ...(recheckBoard ? { recheckedFseibans: rechecked } : {})
         }, recheckBoard ? saveProgress : undefined);
+        sitesToAlign.add(siteKey);
         if (!recheckBoard) await saveProgress(prisma);
       }, (owned) => ({ planningBoards: { ...ownership.planningBoards, [siteKey]: owned } }));
     }
@@ -180,4 +185,5 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
       where: { id: run.id }, data: { status: 'SUCCESS', autoRegisteredSeibans: ownership, warnings: nextWarnings as Prisma.InputJsonValue[] }
     });
   }, { timeout: 120000 });
+  for (const siteKey of sitesToAlign) await alignPlanningBoardMountTiming(siteKey);
 }

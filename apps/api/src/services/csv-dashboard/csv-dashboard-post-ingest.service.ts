@@ -1,6 +1,7 @@
 import { CsvDashboardFkobainoAgePruneService, type FkobainoAgePruneResult } from './csv-dashboard-fkobaino-age-prune.service.js';
 import { APPEND_RAW_ROW_PRUNE_DASHBOARD_IDS, CsvDashboardAppendRawRowPruneService, type PruneResult } from './csv-dashboard-append-raw-row-prune.service.js';
 import { pruneCompletedGrindingPlanningBoardSeibans } from '../production-schedule/grinding-planning-board/completion.js';
+import { alignPlanningBoardMountTimingForActiveSites } from '../production-schedule/grinding-planning-board/mount-auto-completion.js';
 import { markProductionScheduleResourceCdsCacheStale } from '../production-schedule/production-schedule-query/resources.js';
 import { logger } from '../../lib/logger.js';
 import {
@@ -197,6 +198,7 @@ export class CsvDashboardPostIngestService {
         // Pruning is housekeeping; it must not fail the schedule ingest.
         logger.error({ err: error, dashboardId: params.dashboardId }, '[CsvDashboardPostIngestService] planning board completion prune failed');
       }
+      await alignPlanningBoardMountTimingForActiveSites();
       logger.info(
         { dashboardId: params.dashboardId, ingestSource: params.ingestSource, syncResult: externalCompletionSync },
         '[CsvDashboardPostIngestService] external completion sync completed after production schedule ingest'

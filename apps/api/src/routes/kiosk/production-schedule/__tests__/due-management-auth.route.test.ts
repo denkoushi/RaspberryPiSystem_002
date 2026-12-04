@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   verify: vi.fn(), command: vi.fn(), selection: vi.fn(), dailyPlan: vi.fn(),
-  rank: vi.fn(), auto: vi.fn(), importHours: vi.fn(), proposal: vi.fn(), learning: vi.fn()
+  rank: vi.fn(), auto: vi.fn(), importHours: vi.fn(), proposal: vi.fn(), learning: vi.fn(), align: vi.fn()
 }));
 vi.mock('../../../../lib/prisma.js', () => ({ prisma: { authSession: { findUnique: vi.fn(async ({ where }) => ({ id: where.id, userId: 'user', expiresAt: new Date(Date.now() + 86400000), revokedAt: null, user: { id: 'user', username: 'test', role: 'ADMIN', status: 'ACTIVE', mfaEnabled: false } })) }, productionScheduleAccessPasswordConfig: { findUnique: vi.fn().mockResolvedValue(null) }, user: { findUnique: vi.fn().mockResolvedValue({ id: 'user', username: 'test', role: 'ADMIN', status: 'ACTIVE', mfaEnabled: false }) } } }));
 vi.mock('../../../../config/env.js', () => ({ env: { JWT_ACCESS_SECRET: 'test-due-management-secret' } }));
@@ -13,6 +13,9 @@ vi.mock('../../../../services/production-schedule/production-schedule-settings.s
   SHARED_DUE_MANAGEMENT_PASSWORD_LOCATION: 'shared', verifyDueManagementAccessPassword: mocks.verify, verifyDueManagementAccessPasswordForToken: mocks.verify
 }));
 vi.mock('../../../../services/production-schedule/production-schedule-command.service.js', () => ({ upsertProductionScheduleDueDate: mocks.command }));
+vi.mock('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js', () => ({
+  alignPlanningBoardMountTimingForActiveSites: mocks.align
+}));
 vi.mock('../../../../services/production-schedule/due-management-command.service.js', () => ({
   upsertProductionScheduleDueManagementPartProcessingType: mocks.command,
   upsertProductionScheduleDueManagementPartNote: mocks.command,
@@ -70,6 +73,11 @@ import { registerProductionScheduleDueManagementProcessingDueDateRoute } from '.
 import type { KioskRouteDeps } from '../shared.js';
 
 const base = '/kiosk/production-schedule/due-management';
+const dueDatePaths = [
+  `${base}/seiban/A/due-date`,
+  `${base}/seiban/A/processing/LSLH/due-date`,
+  '/kiosk/production-schedule/00000000-0000-4000-8000-000000000001/due-date'
+];
 const routes = [
   { method: 'PUT', path: '/seiban/A/parts/X/processing', payload: { processingType: '塗装' }, service: mocks.command },
   { method: 'PUT', path: '/seiban/A/parts/X/note', payload: { note: 'memo' }, service: mocks.command },
@@ -137,11 +145,28 @@ describe('due-management authorization', () => {
     expect(service).toHaveBeenCalledOnce();
   });
 
-  it.each(['/seiban/A/due-date', '/seiban/A/processing/LSLH/due-date', '/row'])('keeps %s available without a token', async (path) => {
-    const response = await app.inject({ method: 'PUT', url: path === '/row' ? '/kiosk/production-schedule/00000000-0000-4000-8000-000000000001/due-date' : base + path, headers: { 'x-client-key': 'device' }, payload: { dueDate: '2026-10-07' } });
+  it.each(dueDatePaths)('keeps %s available without a token and aligns after saving', async (url) => {
+    mocks.command.mockResolvedValueOnce({ success: true, affectedRows: 2 });
+    const response = await app.inject({ method: 'PUT', url, headers: { 'x-client-key': 'device' }, payload: { dueDate: '2026-10-07' } });
     expect(response.statusCode).toBe(200);
     expect(mocks.command).toHaveBeenCalledOnce();
     expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({ actorClientDeviceId: 'device', actorDeviceName: 'terminal' }));
+    expect(mocks.align).toHaveBeenCalledOnce();
+    expect(mocks.command).toHaveBeenCalledBefore(mocks.align);
+  });
+
+  it.each(dueDatePaths)('skips alignment if saving %s fails', async (url) => {
+    mocks.command.mockRejectedValueOnce(new ApiError(409, 'save failed'));
+    const response = await app.inject({ method: 'PUT', url, headers: { 'x-client-key': 'device' }, payload: { dueDate: '2026-10-07' } });
+    expect(response.statusCode).toBe(409);
+    expect(mocks.align).not.toHaveBeenCalled();
+  });
+
+  it.each(dueDatePaths.slice(0, 2))('skips alignment when %s has no rows to update', async (url) => {
+    mocks.command.mockResolvedValueOnce({ success: true, affectedRows: 0 });
+    const response = await app.inject({ method: 'PUT', url, headers: { 'x-client-key': 'device' }, payload: { dueDate: '2026-10-07' } });
+    expect(response.statusCode).toBe(200);
+    expect(mocks.align).not.toHaveBeenCalled();
   });
 
   it('records the verified PIN generation in the token and returns only the result and token', async () => {
