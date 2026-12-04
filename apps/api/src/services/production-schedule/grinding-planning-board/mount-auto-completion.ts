@@ -72,22 +72,35 @@ export async function updatePlanningBoardMountTiming({ siteKey, itemId, sourceRo
   const stale = () => new ApiError(409, '取り付けまたは加工順が更新されています', undefined, 'STALE_PLANNING_BOARD_MOUNT');
   return prisma.$transaction(async (tx) => {
     const state = await lockState(tx, siteKey);
-    await lockPlanningSourceRows(tx, [sourceRowId]);
-    const mount = await tx.productionScheduleGrindingPlanningBoardMount.findFirst({
-      where: { siteKey, itemKey: itemId, sourceRowId, mountedAt: { not: null }, countingStartedAt: new Date(expectedCountingStartedAt) }
-    });
-    if (!mount) throw stale();
+    const expected = new Date(expectedCountingStartedAt);
+    let mount: Mount | TestMount | null;
+    if (sourceRowId === undefined) {
+      mount = await tx.productionScheduleGrindingPlanningBoardTestBar.findFirst({
+        where: { ...activeTestMounts, id: itemId.slice('test:'.length), siteKey, countingStartedAt: expected }
+      });
+    } else {
+      await lockPlanningSourceRows(tx, [sourceRowId]);
+      mount = await tx.productionScheduleGrindingPlanningBoardMount.findFirst({
+        where: { siteKey, itemKey: itemId, sourceRowId, mountedAt: { not: null }, countingStartedAt: expected }
+      });
+    }
+    if (!mount?.countingStartedAt) throw stale();
     const head = (await readHeads(tx, siteKey, state, [mount.resourceCd])).get(mount.resourceCd);
-    if (!head || !isMountedItem(head.item, mount)) throw stale();
+    if (!head || !('itemKey' in mount ? isMountedItem(head.item, mount) : isMountedTest(head.item, mount))) throw stale();
     if (head.minutes == null) throw new ApiError(409, '標準工数が不明です', undefined, 'PLANNING_BOARD_MOUNT_MINUTES_UNKNOWN');
     const minimum = earliestPlanningBoardCountingStart((now ?? new Date()).getTime(), head.minutes);
     // Moving earlier never makes the completion later, even when less than one step remains.
     const requested = Date.parse(countingStartedAt);
-    const next = new Date(Math.max(requested, requested < mount.countingStartedAt!.getTime() ? Math.min(minimum, mount.countingStartedAt!.getTime()) : minimum));
+    const started = mount.countingStartedAt.getTime();
+    const next = new Date(Math.max(requested, requested < started ? Math.min(minimum, started) : minimum));
     // The scheduler's timing pass uses the same compare-and-set, while its completion locks the board and source row.
-    const saved = await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
-      where: mountWhere(siteKey, mount), data: { countingStartedAt: next }
-    });
+    const saved = 'itemKey' in mount
+      ? await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
+        where: mountWhere(siteKey, mount), data: { countingStartedAt: next }
+      })
+      : await tx.productionScheduleGrindingPlanningBoardTestBar.updateMany({
+        where: testMountWhere(mount), data: { countingStartedAt: next, updatedAt: mount.updatedAt }
+      });
     if (!saved.count) throw stale();
     return { countingStartedAt: next.toISOString() };
   }, { timeout: 30_000 });
