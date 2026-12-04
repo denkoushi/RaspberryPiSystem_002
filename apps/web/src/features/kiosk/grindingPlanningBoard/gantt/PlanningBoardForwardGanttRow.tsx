@@ -371,7 +371,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 if (suppressHeadMenu && isSecondaryPress(event)) return;
                 if (suppressClick.current) { suppressClick.current = false; return; }
                 if (normal?.standardHoursMissing) return;
-                if (onBarTap && !pinMode && !test && event.detail > 0) onBarTap({ bar, x: event.clientX, y: event.clientY, time: event.timeStamp, undo: foldedWindow ? () => onToggleItem(bar.item, selected, bar.resource) : undefined });
+                if (onBarTap && !pinMode && event.detail > 0) onBarTap({ bar, x: event.clientX, y: event.clientY, time: event.timeStamp, undo: foldedWindow ? () => onToggleItem(bar.item, selected, bar.resource) : undefined });
                 if (pinMode) { if (normal && gate.attempt()) onTogglePin?.(normal); } else { if (foldedWindow) { onToggleItem(bar.item, !selected, bar.resource); if (!entryDrag?.only) onFocusChain(bar, true); } else onFocusChain(bar); }
               }}>
               {bar.opSegments && <PlanningBoardUnitBarSections bar={bar} start={segment.start} end={segment.end} />}
