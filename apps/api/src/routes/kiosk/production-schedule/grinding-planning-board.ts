@@ -1,6 +1,7 @@
 import { getSameModelResourceGroupsForSite, replaceSameModelResourceGroupsForSite, kioskSameModelGroupsSchema } from '../../../services/production-schedule/same-model-resource-groups.service.js';
 import { ApiError } from '../../../lib/errors.js';
 import { alignPlanningBoardMountTiming, updatePlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
+import { dismissPlanningBoardMountBlinks } from '../../../services/production-schedule/grinding-planning-board/mount-write.js';
 import { updateGrindingPlanningBoardResourceMove } from '../../../services/production-schedule/grinding-planning-board/write.js';
 import { getOrCreateState, readStateUncheckedFseibans, stateOrder } from '../../../services/production-schedule/grinding-planning-board/state.js';
 import { splitSessakuUnitsForSeibans } from '../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js';
@@ -15,7 +16,7 @@ import { getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardRes
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardProcessChipsRequest, GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
 
 import { buildLeaderboardPartFooterChipLookupKey } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
@@ -58,6 +59,7 @@ const querySchema = z.object({
   view: z.enum(['seiban', 'resource']).default('seiban'),
   category: grindingPlanningBoardCategorySchema,
   includePieces: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
+  includeMountedSeibans: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
   includeLoad: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
   fseibans: z.string().max(4000).optional(),
   cursor: z.coerce.number().int().min(0).optional(),
@@ -283,6 +285,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       completionFilter: query.completionFilter,
       includeLoad: query.includeLoad,
       ...(query.includePieces ? { includePieces: true } : {}),
+      ...(query.includeMountedSeibans ? { includeMountedSeibans: true } : {}),
       snapshotStore: deps.leaderboardShellSnapshotStore
     });
   });
@@ -478,6 +481,18 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const { siteKey } = deps.resolveLocationScopeContext(clientDevice);
     return updatePlanningBoardMountTiming({ ...mountTimingBodySchema.parse(request.body), siteKey });
+  });
+
+  app.post('/kiosk/production-schedule/grinding-planning-board/completion-blinks/dismiss', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+    const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
+    const { siteKey } = deps.resolveLocationScopeContext(clientDevice);
+    const { items } = z.object({
+      items: z.array(z.object({ itemId: z.string().trim().min(1).max(1000), sourceRowId: z.string().trim().min(1).max(1000) }))
+        .min(1).max(GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT)
+    }).parse(request.body);
+    const { count } = await dismissPlanningBoardMountBlinks(items);
+    if (count) void scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    return { updatedCount: count };
   });
 
   for (const method of ['PUT', 'DELETE'] as const) {
