@@ -72,7 +72,7 @@ export function planningBoardEnteredOrderActions({ only, disabled, writing, test
         return patch ? applyOptimisticOverride(item, { ...patch, itemRevision: item.itemRevision }) : item;
       }) }),
       save: ({ item, sourceRevision, laneRevisions }) => save({
-        entryOrder: true, sourceRevision,
+        entryOrder: true, sourceRevision, laneCategory: laneRevisions ? 'cutting' : undefined,
         laneRevisions: laneRevisions?.(members.flatMap(original => {
           const current = original.kind === 'test' ? newerTest(original) : item(original);
           const source = resolveGrindingPlanningBoardResource(current, 'alternate');

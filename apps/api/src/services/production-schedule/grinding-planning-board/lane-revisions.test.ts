@@ -6,7 +6,7 @@ import type { CurrentProjection } from './shared.js';
 
 const row = (itemId: string, resource: string): GrindingPlanningBoardItem => ({
   itemId, itemRevision: `${itemId}:0`, fseiban: itemId, kind: 'row', originalResourceCd: resource,
-  effectiveResourceCd: resource, alternateRank: null, isCompleted: false
+  effectiveResourceCd: resource, effectiveDueDate: null, productNo: itemId, processOrder: '1', fhincd: itemId, alternateRank: null, isCompleted: false
 } as GrindingPlanningBoardItem);
 const test = { itemId: 'test:1', itemRevision: 'test:1:0', resourceCd: 'A', kind: 'test', alternateRank: 1,
   isCompleted: false, deletedAt: null } as GrindingPlanningBoardTestBar;
@@ -35,6 +35,13 @@ describe('planning lane revisions', () => {
     ['entered item', [{ ...rows[0]!, entered: true }, ...rows.slice(1)], []]
   ] as const)('rejects a change to %s in the saved lane', (_name, items, tests) => {
     expect(() => assertLaneRevisions(revisions, current([...items]), tests, ['A'])).toThrow(expect.objectContaining({ code: 'STALE_PLANNING_BOARD_LANE' }));
+  });
+
+  it('ignores item revisions and test names or versions while retaining test position', () => {
+    const baseline = planningLaneRevisions(rows, [test], order);
+    const renamed = { ...test, name: 'renamed', version: 2, itemRevision: 'test:1:2' };
+    expect(planningLaneRevisions([{ ...rows[0]!, itemRevision: 'different' }, ...rows.slice(1)], [renamed], order)).toEqual(baseline);
+    expect(planningLaneRevisions(rows, [{ ...renamed, alternateRank: 2 }], order).A).not.toBe(baseline.A);
   });
 
   it('uses relative seiban order and rejects a missing destination revision', () => {

@@ -38,7 +38,7 @@ export function createPlanningBoardSeibanActions({
       const accepted = enqueueWrite({ label: '製番順', itemIds: [], seibans: [...new Set([...registeredFseibans, ...nextOrder])], order: true, guardOrder: true,
         apply: (display) => ({ ...display, order: nextOrder }),
         save: async (context) => {
-          const save = () => updateOrder.mutateAsync({ sourceRevision: context.sourceRevision, fseibans: nextOrder });
+          const save = () => updateOrder.mutateAsync({ sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), fseibans: nextOrder });
           const result = await (gate ? gate.run(save) : save());
           return { sourceRevision: result.sourceRevision, order: result.seibanOrder, uncheckedFseibans: result.uncheckedFseibans };
         },

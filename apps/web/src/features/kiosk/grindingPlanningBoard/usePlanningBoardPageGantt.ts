@@ -152,10 +152,10 @@ export function usePlanningBoardPageGantt({
       (resolveGrindingPlanningBoardResource(item, 'alternate') ?? '未設定') !== snapshot.resourceCd || (item.kind !== 'test' && hasPendingSeiban(item.fseiban, true)))) return false;
     const members = items as GrindingPlanningBoardBar[];
     const ranks = new Map(snapshot.itemIds.map((id, index) => [id, index + 1]));
-    return enqueueWrite({ label, itemIds: snapshot.itemIds, seibans: [...new Set(members.flatMap((item) => item.kind === 'test' ? [] : [item.fseiban]))], order: true, affectsLoad: false, laneBaseline: baseline?.laneRevisions,
+    return enqueueWrite({ label, laneResources: [snapshot.resourceCd], itemIds: snapshot.itemIds, seibans: [...new Set(members.flatMap((item) => item.kind === 'test' ? [] : [item.fseiban]))], order: true, affectsLoad: false, laneBaseline: baseline?.laneRevisions,
       apply: (display) => ({ ...display, items: display.items.map((item) => ranks.has(item.itemId) ? { ...item, alternateRank: ranks.get(item.itemId)! } : item) }),
       save: (context) => gate.run(() => updateResourceOrderBulkAsync({ ...(scheduleSource == null ? {} : { scheduleSource }), sourceRevision: baseline?.sourceRevision ?? context.sourceRevision, resourceCd: snapshot.resourceCd,
-        laneRevisions: context.laneRevisions?.([snapshot.resourceCd]),
+        laneCategory: context.laneRevisions ? category : undefined, laneRevisions: context.laneRevisions?.([snapshot.resourceCd]),
         items: members.map((original) => { const item = original.kind === 'test' ? tests.bars.find((item) => item.itemId === original.itemId) ?? original : context.item(original); return { itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version }; }) })),
       onSaved: (result) => { tests.accept(result); onSaved(); }, onFailed
     });
@@ -206,7 +206,7 @@ export function usePlanningBoardPageGantt({
       if (members.some((member) => !member || member.standardHoursMissing || member.isCompleted || hasPendingSeiban(member.fseiban, true) ||
         (member.itemId !== item.itemId && (resolveGrindingPlanningBoardResource(member, 'alternate') ?? '未設定') !== targetResource))) return;
       const ranks = new Map(proposed.map((itemId, index) => [itemId, index + 1]));
-      enqueueWrite({ label: '資源CD', successLabel: '資源CDと順番', itemIds: proposed,
+      enqueueWrite({ label: '資源CD', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate'), targetResource], successLabel: '資源CDと順番', itemIds: proposed,
         seibans: [...new Set(members.map((member) => member!.fseiban))], order: true,
         apply: (display) => ({ ...display, items: display.items.map((candidate) => {
           const moved = candidate.itemId === item.itemId ? applyOptimisticOverride(candidate, request) : candidate;
@@ -215,7 +215,7 @@ export function usePlanningBoardPageGantt({
         save: (context) => {
           const moved = context.item(item);
           return gate.run(() => updateResourceMoveAsync({ ...(scheduleSource == null ? {} : { scheduleSource }), sourceRevision: context.sourceRevision,
-            laneRevisions: context.laneRevisions?.([resolveGrindingPlanningBoardResource(moved, 'alternate'), targetResource]),
+            laneCategory: context.laneRevisions ? category : undefined, laneRevisions: context.laneRevisions?.([resolveGrindingPlanningBoardResource(moved, 'alternate'), targetResource]),
             move: { itemId: moved.itemId, itemRevision: moved.itemRevision, overrideVersion: moved.version, resourceCd: targetResource },
             items: members.map((member) => { const current = context.item(member!);
               return { itemId: current.itemId, itemRevision: current.itemRevision, overrideVersion: current.version }; }) }));

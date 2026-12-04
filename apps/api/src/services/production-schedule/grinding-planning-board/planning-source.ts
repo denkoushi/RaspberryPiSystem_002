@@ -43,7 +43,6 @@ export async function readPlanningSource(params: {
   siteKey: string;
   category: GrindingPlanningBoardCategory;
   fseibans: readonly string[];
-  progressFseibans?: readonly string[];
   leaderboardGenerationToken?: string;
 }): Promise<PlanningSource> {
   const generationToken = params.leaderboardGenerationToken ?? await readGrindingPlanningBoardSnapshotGenerationToken();
@@ -94,7 +93,7 @@ export async function readPlanningSource(params: {
     allowResourceOnly: true,
     locationKey: params.siteKey,
     siteKey: params.siteKey,
-    planningFseibans: params.progressFseibans ?? order
+    planningFseibans: order
   });
   const progressRowIds = progressFilters.kind === 'blocked_empty_search'
     ? []

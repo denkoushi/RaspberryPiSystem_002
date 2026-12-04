@@ -1,4 +1,4 @@
-import { boardLaneRevisions, withSplitLaneItems } from './lane-revisions.js';
+import { boardLaneRevisions } from './lane-revisions.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { readMissingStandardHoursBoardRows, type MissingStandardHoursBoardRow } from '../missing-standard-hours-process.js';
 import { readPlanningTestBars } from './test-bars.js';
@@ -35,7 +35,7 @@ import { readPlanningSource } from './planning-source.js';
 import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateUncheckedFseibans, stateOrder } from './state.js';
 
 
-async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly MissingStandardHoursBoardRow[]; resourceMinutes: GrindingPlanningBoardResourceMinutesResponse; includePieces?: boolean; includeLaneRevisions?: boolean; dueSource?: BoardDueSource; client: DbClient; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; state: PlanningState; selectedFseibans?: ReadonlySet<string>; machineNames?: ReadonlyMap<string, string | null>; source?: PlanningSource }): Promise<{ allItems: GrindingPlanningBoardItem[]; laneItems: GrindingPlanningBoardItem[]; items: GrindingPlanningBoardItem[]; pairPieces?: GrindingPlanningBoardItem[]; load: GrindingPlanningBoardLoad[]; unknownRequiredMinutesCount: number; progress: ReturnType<typeof projectGrindingPlanningBoard>['progress']; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; overrides: Map<string, ProductionScheduleGrindingPlanningBoardOverride>; sourceRows: WinnerRow[]; details: Map<string, RowDetail> }> {
+async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly MissingStandardHoursBoardRow[]; resourceMinutes: GrindingPlanningBoardResourceMinutesResponse; includePieces?: boolean; dueSource?: BoardDueSource; client: DbClient; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; state: PlanningState; selectedFseibans?: ReadonlySet<string>; machineNames?: ReadonlyMap<string, string | null>; source?: PlanningSource }): Promise<{ allItems: GrindingPlanningBoardItem[]; items: GrindingPlanningBoardItem[]; pairPieces?: GrindingPlanningBoardItem[]; load: GrindingPlanningBoardLoad[]; unknownRequiredMinutesCount: number; progress: ReturnType<typeof projectGrindingPlanningBoard>['progress']; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; overrides: Map<string, ProductionScheduleGrindingPlanningBoardOverride>; sourceRows: WinnerRow[]; details: Map<string, RowDetail> }> {
   const source = params.source ?? await readPlanningSource({
     siteKey: params.siteKey,
     category: params.category,
@@ -50,7 +50,7 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
   ]);
   const details = source.details;
   const displayRowIds = rows.filter((row) => {
-    if (!params.selectedFseibans || params.includeLaneRevisions) return true;
+    if (!params.selectedFseibans) return true;
     return params.selectedFseibans.has(valueAsString(asRowData(row.rowData), 'FSEIBAN'));
   }).map((row) => row.id);
   const ranks = await readRanks(params.client, displayRowIds, params.siteKey);
@@ -70,14 +70,13 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
   }
   await attachCompletedAt(params.client, projection.items, source);
   // Even a row-only response needs the counterpart's piece arrivals.
-  const splitRows = !params.includePieces && (params.includeLaneRevisions || params.category !== 'cutting') && source.pieceSets?.size
+  const splitRows = !params.includePieces && params.category !== 'cutting' && source.pieceSets?.size
     ? rows.filter((row) => source.pieceSets?.get(buildGrindingPlanningBoardLogicalKey(row.rowData))?.pieces.length)
     : [];
-  const split = splitRows.length ? projectGrindingPlanningBoard({
+  const pairPieces = splitRows.length ? projectGrindingPlanningBoard({
     ...input, rows: splitRows, includePieces: true, missingStandardHoursRows: undefined
-  }) : undefined;
-  const laneItems = split && params.includeLaneRevisions ? withSplitLaneItems(projection.allItems, splitRows, split.allItems) : projection.allItems;
-  return { allItems: projection.allItems, laneItems, items: projection.items, pairPieces: params.category !== 'cutting' ? split?.items : undefined, load: projection.load, unknownRequiredMinutesCount: projection.unknownRequiredMinutesCount, progress: projection.progress, policy, overrides, sourceRows: rows, details };
+  }).items : undefined;
+  return { allItems: projection.allItems, items: projection.items, pairPieces, load: projection.load, unknownRequiredMinutesCount: projection.unknownRequiredMinutesCount, progress: projection.progress, policy, overrides, sourceRows: rows, details };
 }
 
 async function attachCompletedAt(client: DbClient, items: GrindingPlanningBoardItem[], source: PlanningSource) {
@@ -129,7 +128,7 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
   const selection = readScheduleSourceExcludedFseibans(params.scheduleSource, includeLoad ? undefined : order).then((excludedFseibans) => {
     const excluded = new Set(excludedFseibans);
     const selected = order.filter((value) => (!requested || requested.has(value)) && !excluded.has(value));
-    return { excludedFseibans, selected, pieceScope: includeLoad ? undefined : { fseibans: !requested ? order : selected } };
+    return { excludedFseibans, selected, pieceScope: includeLoad ? undefined : { fseibans: selected } };
   });
   const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, selection.then(({ pieceScope }) => pieceScope)));
   const { excludedFseibans, selected, pieceScope } = await selection;
@@ -144,7 +143,7 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
     reusablePlanningPayloads.set(store, reusablePayloads);
   }
   const request: ReusablePlanningPayload['request'] = { scheduleSource: params.scheduleSource ?? 'both', dueSource: params.dueSource ?? 'excel', category: params.category, view: params.view, requestedFseibans, completionFilter, includeLoad, includePieces: params.includePieces ?? false };
-  return { params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions: !requested, filterFingerprint, store, reusablePayloads, request };
+  return { params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions: !requested && params.includePieces === true && (params.scheduleSource == null || params.scheduleSource === 'both'), filterFingerprint, store, reusablePayloads, request };
 }
 
 type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPayload>>;
@@ -162,18 +161,16 @@ async function findReusablePlanningPayload(context: PlanningPayloadContext): Pro
 
 async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ orderedIds: readonly string[]; payload: PlanningSnapshotPayload }> {
   const { params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, pieceScope } = context;
-  // A schedule-source filter hides rows from the display but does not remove them from a writable lane.
   const source = await perf.measure('source', () => readPlanningSource({
     siteKey: params.siteKey,
     category: params.category,
-    fseibans: includeLaneRevisions ? order : selected,
-    progressFseibans: selected,
+    fseibans: selected,
     leaderboardGenerationToken: generationBeforeRead.leaderboardGenerationToken
   }));
   const names = await perf.measure('machineNames', () => resolveSeibanMachineDisplayNamesBatched(order));
   const resourceMinutes = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey });
   const missingStandardHoursRows = await perf.measure('missingStandardHours', () => readMissingStandardHoursBoardRows(prisma));
-  const projection = await perf.measure('projection', () => projectCurrentBoard({ missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, includeLaneRevisions, dueSource: params.dueSource, client: prisma, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names.machineNames)), source }));
+  const projection = await perf.measure('projection', () => projectCurrentBoard({ missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client: prisma, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names.machineNames)), source }));
   const filtered = completionFilter === 'complete' ? projection.items.filter((item) => item.isCompleted || item.quantityWarning) : completionFilter === 'incomplete' ? projection.items.filter((item) => !item.isCompleted || item.quantityWarning) : projection.items;
   // includeLoad always aggregates pieces, regardless of the board projection includePieces flag.
   const loadPresence = includeLoad ? await readScheduleRowPresence() : undefined;
@@ -206,7 +203,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   const orderedIds = filtered.map((item) => item.itemId);
   const testBars = tests.testBars.filter((item) => isCategoryResource(item.resourceCd, params.category, projection.policy));
   const payload: PlanningSnapshotPayload = {
-    laneRevisions: includeLaneRevisions ? boardLaneRevisions(resources, projection.laneItems, testBars, order) : undefined,
+    laneRevisions: includeLaneRevisions ? boardLaneRevisions(resources, projection.allItems, testBars, order) : undefined,
     testBars,
     nextTestBarSequence: tests.nextTestBarSequence,
     items: projection.items,

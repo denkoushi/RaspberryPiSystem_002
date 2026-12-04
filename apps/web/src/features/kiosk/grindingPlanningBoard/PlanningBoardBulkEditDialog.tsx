@@ -133,7 +133,7 @@ export function PlanningBoardBulkEditDialog({
           </div>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={() => setEditorOpen(false)}>キャンセル</Button>
-            <Button type="button" variant="primary" busy={editorPending} disabled={allocation === 'original' || writeBlocked || (resourceChoice === 'unchanged' && dueMode === 'none')} onClick={() => void applyEditor()}>{writeBlocked ? '適用中…' : '適用'}</Button>
+            <Button type="button" variant="primary" busy={editorPending} disabled={allocation === 'original' || writeBlocked || editorItems.length === 0 || (resourceChoice === 'unchanged' && dueMode === 'none')} onClick={() => void applyEditor()}>{writeBlocked ? '適用中…' : '適用'}</Button>
           </div>
         </div>
       </Dialog>

@@ -46,6 +46,7 @@ const mocks = vi.hoisted(() => ({
   pieceCompletion: vi.fn(), pieceSplit: vi.fn(), pieceMerge: vi.fn(), opSplit: vi.fn(), opMerge: vi.fn(), opClear: vi.fn(), opConfigure: vi.fn(),
   arrival: vi.fn(),
   capacity: vi.fn(),
+  createTestBar: vi.fn(),
   snapshot: vi.fn(),
   load: vi.fn(),
   processChips: vi.fn(),
@@ -95,7 +96,7 @@ vi.mock('../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover', 
 });
 
 vi.mock('../../api/domains/production-schedule/grinding-planning-board', async (importOriginal) => ({
-  ...await importOriginal<object>(), getKioskGrindingPlanningBoardSnapshot: vi.fn().mockResolvedValue({ items: [] }), configureKioskSessakuPieceOps: (args: unknown) => mocks.opConfigure(args), clearKioskSessakuPieceOps: (args: unknown) => mocks.opClear(args)
+  ...await importOriginal<object>(), getKioskGrindingPlanningBoardSnapshot: vi.fn().mockResolvedValue({ items: [] }), createKioskGrindingPlanningBoardTestBar: (args: unknown) => mocks.createTestBar(args), configureKioskSessakuPieceOps: (args: unknown) => mocks.opConfigure(args), clearKioskSessakuPieceOps: (args: unknown) => mocks.opClear(args)
 }));
 
 vi.mock('../../api/hooks/production-schedule/d-schedule-minutes', () => ({ useKioskDScheduleMinutes: () => mocks.minutes() }));
@@ -4107,8 +4108,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('納期409後は自動で取り直し、再送せず編集を再開できる', async () => {
-    const dueRefetch = vi.fn().mockResolvedValue({ isError: false });
+  it('納期409後、納期詳細だけ取り直しに失敗してもボードを再開できる', async () => {
+    const dueRefetch = vi.fn().mockResolvedValue({ isError: true });
     const detail = {
       fseiban: '26-1041',
       machineName: null,
@@ -4166,6 +4167,37 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(within(drawer).getByRole('button', { name: '製番26-1041を下へ' })).not.toBeDisabled();
     expect(within(drawer).getByRole('button', { name: '製番26-1042を上へ' })).not.toBeDisabled();
     expect(within(drawer).getByRole('button', { name: '製番26-1042を下へ' })).toBeDisabled();
+  });
+
+  it.each(['check', 'order'] as const)('テスト加工の直後も製番の%sを保存する', async (action) => {
+    const revision = (boardVersion: number) => JSON.stringify({ boardVersion, orderHash: 'a'.repeat(64) });
+    const data = { ...fixture(), sourceRevision: revision(4), laneRevisions: { '305': 'lane-1' } };
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    const testBar = { kind: 'test', itemId: 'test:added', itemRevision: 'test:added:1', version: 1,
+      resourceCd: '305', sequence: 1, name: 'テスト1', minutes: 30, alternateRank: 1, isCompleted: false, deletedAt: null };
+    mocks.createTestBar.mockResolvedValueOnce({ sourceRevision: revision(5), testBar, testBars: [testBar], items: [],
+      nextTestBarSequence: 2, laneRevisions: { '305': 'lane-2' } });
+    const save = action === 'check' ? mocks.checks : mocks.order;
+    save.mockImplementationOnce(async (payload) => {
+      if (payload.sourceRevision !== revision(5)) throw { isAxiosError: true, response: { status: 409 } };
+      return { ...payload, sourceRevision: revision(6), seibanOrder: payload.fseibans };
+    });
+    const originalGantt = pageGanttHook.usePlanningBoardPageGantt;
+    let controls: ReturnType<typeof originalGantt>['gantt']['testBarControls'];
+    vi.spyOn(pageGanttHook, 'usePlanningBoardPageGantt').mockImplementation((options) => {
+      const model = originalGantt(options);
+      controls = model.gantt.testBarControls;
+      return model;
+    });
+    renderSeibanBoard();
+    await act(async () => { expect(await controls!.create('305', 30)).toBe(true); });
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = screen.getByRole('dialog', { name: '製番登録' });
+    fireEvent.click(within(drawer).getByRole('button', { name: action === 'check' ? /^26-1042 / : '製番26-1042を上へ' }));
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      sourceRevision: revision(5), expectedUncheckedFseibans: []
+    })));
+    expect(screen.queryByText('ほかの変更と重なったため保存しませんでした')).not.toBeInTheDocument();
   });
 
   it('製番順409時は自動取得し、並べ替えを再開できる', async () => {
@@ -4470,7 +4502,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   it.each([
     ['COMPLETED_ITEM', '完了済みの対象は変更できません', '完了済みの対象は変更できません'],
     ['PIECES_REQUIRE_PIECE_TARGET', '片を指定して再読み込みしてください', 'ほかの変更と重なったため保存しませんでした']
-  ])('一括変更の409 (%s) は窓を閉じて最新状態を取得する', async (errorCode, message, notice) => {
+  ])('一括変更の409 (%s) は入力を保持して最新状態を取得する', async (errorCode, message, notice) => {
     mocks.overrides.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode, message } } });
     renderSeibanBoard();
     selectAllBoardItems();
@@ -4478,10 +4510,12 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '一括変更' }));
     const dialog = screen.getByRole('dialog', { name: '一括変更' });
     fireEvent.click(within(dialog).getByRole('button', { name: '資源CD 584へ変更' }));
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: '加算日数' }), { target: { value: '3' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '適用' }));
 
     expect(await screen.findByText(notice)).toBeInTheDocument();
-    expect(screen.queryByRole('dialog', { name: '一括変更' })).not.toBeInTheDocument();
+    expect(dialog).toBeVisible();
+    expect(within(dialog).getByRole('spinbutton', { name: '加算日数' })).toHaveValue(3);
     expect(mocks.overrides).toHaveBeenCalledTimes(1);
     expect(mocks.refetch).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: /最新状態を取得/ })).not.toBeInTheDocument();

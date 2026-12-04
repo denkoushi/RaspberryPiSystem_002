@@ -4,10 +4,11 @@ import { useUpdateKioskGrindingPlanningBoardArrival, useUpdateKioskGrindingPlann
 import { usePersistedArrivalFilter } from '../usePersistedArrivalFilter';
 
 import { useFrozenValue, usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
 
 import type { GrindingPlanningBoardFirstProcessState, GrindingPlanningBoardItem, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 
-export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | undefined, _nowMs: number, dueSource?: 'excel' | 'scaw') {
+export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | undefined, _nowMs: number, dueSource?: 'excel' | 'scaw', onConflict?: (message: string) => Promise<void>) {
   const { gate, snapshot, enabled, refreshRead } = usePlanningBoardOffline();
   useLayoutEffect(() => { if (enabled && snapshot.phase === 'online') { setOverlay(new Map()); setFirstProcessOverlay(new Map()); } }, [enabled, snapshot.phase]);
   const { arrivalFilterEnabled, toggleArrivalFilter } = usePersistedArrivalFilter('kiosk-planning-board-arrival-filter');
@@ -43,6 +44,10 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
       return next.size === previous.size ? previous : next;
     });
   }, [data]);
+  const handleFailure = async (error: unknown, generation: number) => {
+    if (generation === gate.generation() && isPlanningBoardWriteConflict(error)) await onConflict?.(planningBoardStaleWriteMessage);
+    return false;
+  };
   const changeFirstProcessArrival = async (item: GrindingPlanningBoardItem, state: GrindingPlanningBoardFirstProcessState) => {
     if (!gate.attempt()) return false;
     const generation = gate.generation();
@@ -59,9 +64,8 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
       });
       if (enabled) void Promise.all([refreshRead('board'), refreshRead('load')]).catch(() => undefined);
       return true;
-    } catch {
-      // The popover displays the mutation error next to the arrival controls.
-      return false;
+    } catch (error) {
+      return await handleFailure(error, generation);
     } finally { pending.current = false; }
   };
   const changeArrival = async (item: GrindingPlanningBoardItem, recorded: boolean) => {
@@ -81,11 +85,11 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
       });
       if (enabled) void Promise.all([refreshRead('board'), refreshRead('load')]).catch(() => undefined);
       return true;
-    } catch {
-      // The popover displays the mutation error next to the arrival controls.
-      return false;
+    } catch (error) {
+      return await handleFailure(error, generation);
     } finally { pending.current = false; }
   };
   return { arrivalFilterEnabled, toggleArrivalFilter, applyArrival, changeArrival, changeFirstProcessArrival,
-    arrivalPending: useFrozenValue(mutation.isPending || firstProcessMutation.isPending), arrivalError: useFrozenValue(mutation.isError || firstProcessMutation.isError) };
+    arrivalPending: useFrozenValue(mutation.isPending || firstProcessMutation.isPending), arrivalError: useFrozenValue((mutation.isError && !isPlanningBoardWriteConflict(mutation.error)) ||
+      (firstProcessMutation.isError && !isPlanningBoardWriteConflict(firstProcessMutation.error))) };
 }

@@ -360,7 +360,7 @@ describe('grinding planning board service orchestration', () => {
     ['dCompany', ['D', 'DUAL', 'MANUAL']],
     ['general', ['GENERAL', 'DUAL', 'MANUAL']],
     ['both', ['D', 'GENERAL', 'DUAL', 'MANUAL']]
-  ] as const)('filters %s after the lane projection and retains all registrations', async (scheduleSource, visible) => {
+  ] as const)('filters %s before projection and retains all registrations', async (scheduleSource, visible) => {
     const registered = ['D', 'GENERAL', 'DUAL', 'MANUAL'];
     mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({ ...mocks.state, seibanOrder: registered });
     mocks.listKinds.mockResolvedValue(new Map([['D', ['D_COMPANY']], ['GENERAL', ['INTERNAL']], ['DUAL', ['INTERNAL', 'D_COMPANY']]]));
@@ -378,7 +378,7 @@ describe('grinding planning board service orchestration', () => {
       expect(result.items.map((item) => item.fseiban)).toEqual(visible);
       expect(result.seibanOrder).toEqual(visible);
       expect(result.registeredFseibans).toEqual(registered);
-      expect(source).toHaveBeenCalledWith(expect.objectContaining({ fseibans: registered }));
+      expect(source).toHaveBeenCalledWith(expect.objectContaining({ fseibans: visible }));
       if (scheduleSource === 'both') expect(mocks.listKinds).not.toHaveBeenCalled();
       // A cursor cannot cross the schedule-source boundary, even when CSV/state generations match.
       await expect(getGrindingPlanningBoard({ ...params, scheduleSource: scheduleSource === 'general' ? 'dCompany' : 'general', snapshotId: result.snapshotId, cursor: 1 }))

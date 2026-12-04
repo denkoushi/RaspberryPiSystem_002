@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.tx }));
 vi.mock('../grinding-planning-board/source.js', () => mocks.source);
-vi.mock('../schedule-row-presence.service.js', () => ({ readScheduleRowPresence: vi.fn().mockResolvedValue({ cutoff: null }) }));
 vi.mock('../grinding-planning-board/schedule-source.js', async (original) => ({ ...await original<typeof import('../grinding-planning-board/schedule-source.js')>(), readScheduleSourceExcludedFseibans: mocks.excluded }));
 vi.mock('../grinding-planning-board/state.js', () => ({
   ensurePlanningBoardState: vi.fn(), getOrCreateState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: ['S', 'H'] }), lockState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: ['S', 'H'] }), readState: vi.fn().mockResolvedValue({ seibanOrder: ['S'] }),

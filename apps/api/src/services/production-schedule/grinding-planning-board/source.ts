@@ -77,7 +77,7 @@ export async function readWinnerRowsByFseibans(client: DbClient, fseibans: reado
     // Each predicate depends only on logical-key columns, so it keeps entire winner partitions.
     // Match String.trim() in the projection, including tabs and Unicode whitespace.
     scope = Prisma.sql`("r"."rowData"->>'FSEIBAN' = ${targetFseiban ?? null}
-      OR BTRIM("r"."rowData"->>'FSIGENCD', ${STRING_TRIM_CHARACTERS}) = ANY(${[...laneScope.resourceCds]}::text[])
+      OR UPPER(BTRIM("r"."rowData"->>'FSIGENCD', ${STRING_TRIM_CHARACTERS})) = ANY(${[...laneScope.resourceCds]}::text[])
       OR ${inbound})`;
   }
   const filter = Prisma.sql`"r"."rowData"->>'FSEIBAN' = ANY(${values}::text[]) AND ${scope}`;
@@ -97,7 +97,7 @@ export async function readLaneCandidateKeys(client: DbClient, siteKey: string, r
   const inbound = !resources.length ? [] : await client.$queryRaw<Array<{ itemKey: string }>>(Prisma.sql`
     SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
     WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${siteKey}
-      AND BTRIM("overrideResourceCd", ${STRING_TRIM_CHARACTERS}) = ANY(${[...resources]}::text[])
+      AND UPPER(BTRIM("overrideResourceCd", ${STRING_TRIM_CHARACTERS})) = ANY(${[...resources]}::text[])
   `);
   // IDs containing strings PostgreSQL cannot store are stale references, just like missing IDs.
   const isDatabaseText = (value: string) => !value.includes('\0') && !/[\uD800-\uDFFF]/u.test(value);

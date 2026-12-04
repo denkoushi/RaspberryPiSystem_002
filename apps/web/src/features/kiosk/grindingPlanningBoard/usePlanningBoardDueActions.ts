@@ -12,6 +12,12 @@ import type { useKioskGrindingPlanningBoardDueDetail, useKioskGrindingPlanningBo
 import type { GrindingPlanningBoardDueScope } from '@raspi-system/shared-types';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
+function refreshedDueScopeItems(data: NonNullable<ReturnType<typeof useKioskGrindingPlanningBoardProgressive>['data']>, fseiban: string) {
+  const items = data.items.filter((item) => item.fseiban === fseiban);
+  const lanes = new Set(items.map((item) => item.effectiveResourceCd ?? item.originalResourceCd ?? '未設定'));
+  return { items, laneRevisions: data.laneRevisions && Object.fromEntries(Object.entries(data.laneRevisions).filter(([cd]) => lanes.has(cd))) };
+}
+
 type Options = {
   dueDetailIdentityRef: MutableRefObject<string | null>;
   setDueDetailTargetFseiban: Dispatch<SetStateAction<string | null>>;
@@ -131,7 +137,7 @@ export function usePlanningBoardDueActions({
         }
         return { awaitItemRefresh: Boolean(boardFailed),
           ...(board.status === 'fulfilled' && !board.value?.isError && board.value?.data
-            ? { items: board.value.data.items.filter((item) => item.fseiban === current.fseiban), sourceRevision: board.value.data.sourceRevision } : {}) };
+            ? refreshedDueScopeItems(board.value.data, current.fseiban) : {}) };
       },
       onSaved: () => {
         if (!mounted.current) return;

@@ -67,7 +67,7 @@ beforeEach(() => {
   mocks.pieces.mockResolvedValue([]);
   mocks.overrideRecords.mockResolvedValue([]);
   mocks.progressRows.mockResolvedValue([]);
-  mocks.queryRaw.mockImplementation(async (_sql, _dashboardId?: string, ids?: string[]) => (ids ?? []).map((id) => ({ id })));
+  mocks.queryRaw.mockImplementation(async (_sql, _dashboardId?: string, ids?: string[]) => (Array.isArray(ids) ? ids : []).map((id) => ({ id })));
   items = [normal('a1', 1, band), normal('a2', 2, band), normal('n1', 1), normal('n2', 2), normal('n3', 3)];
   rows = []; overrides = new Map();
   mocks.state.findUniqueOrThrow.mockResolvedValue({}); mocks.state.update.mockResolvedValue({});
@@ -123,7 +123,10 @@ describe('test bar special due bands', () => {
 
 it('locks only the parent rows of the saved lane, however many rows the board has', async () => {
   // 10k+ board rows used to be advisory-locked one by one and exhausted the shared lock table.
-  mocks.winnerRows.mockResolvedValue(Array.from({ length: 12000 }, (_, index) => ({ id: `board-${index}` })));
+  mocks.winnerRows.mockResolvedValue([
+    ...items.map((item) => winner(item.sourceRowId, '761')),
+    ...Array.from({ length: 12000 }, (_, index) => winner(`board-${index}`, '762'))
+  ]);
   items = [...items, normal('n1-piece', 4), { ...normal('other', 1), effectiveResourceCd: '762', originalResourceCd: '762' }];
   items[items.length - 2] = { ...items[items.length - 2]!, sourceRowId: 'row-n1' };
   await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 });
@@ -152,11 +155,11 @@ it('reads row data, overrides and piece sets only for the lane candidates, even 
       return [inside];
     }
     if (sql.text?.includes('FROM "ranked"')) {
-      expect(sql.text).toMatch(/BTRIM\("r"."rowData"->>'FSIGENCD', \$\d+\) = ANY/);
+      expect(sql.text).toMatch(/UPPER\(BTRIM\("r"."rowData"->>'FSIGENCD', \$\d+\)\) = ANY/);
       expect(sql.values).toContainEqual(['761']);
       return [inside, outside].filter((row) => sql.values.at(-1).includes(row.rowData.FSIGENCD));
     }
-    return (ids ?? []).map((id) => ({ id }));
+    return (Array.isArray(ids) ? ids : []).map((id) => ({ id }));
   });
   await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 });
   expect(mocks.overrideRecords).toHaveBeenCalledExactlyOnceWith({ where: expect.objectContaining({
@@ -205,7 +208,8 @@ it('hydrates details only for lane parents, including rows, pieces and operation
 });
 
 it('rejects the save when a lane parent row has disappeared', async () => {
-  mocks.queryRaw.mockImplementation(async (_sql, _dashboardId?: string, ids?: string[]) => (ids ?? []).slice(1).map((id) => ({ id })));
+  mocks.winnerRows.mockResolvedValue([winner('row-a1', '761')]);
+  mocks.queryRaw.mockImplementation(async (_sql, _dashboardId?: string, ids?: string[]) => (Array.isArray(ids) ? ids : []).slice(1).map((id) => ({ id })));
   await expect(createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_ITEM' });
   expect(mocks.save).not.toHaveBeenCalled();
 });

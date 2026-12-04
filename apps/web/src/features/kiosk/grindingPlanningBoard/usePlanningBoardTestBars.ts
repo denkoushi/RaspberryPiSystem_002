@@ -6,6 +6,7 @@ import { createKioskGrindingPlanningBoardTestBar, mutateKioskGrindingPlanningBoa
 import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { isOlderPlanningBoardRevision } from './planningBoardPageModel';
 import { sortMixedPlanningBoardLane, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 
 
@@ -54,7 +55,7 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
   const copying = useRef(new Set<string>());
   const clearPending = (id: number) => setPending((writes) => writes.filter((write) => write.id !== id));
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const activeOverlay = overlay && data && overlay.siteKey === data.siteKey && (overlay.stale.has(data.sourceRevision) || overlay.revision === data.sourceRevision) ? overlay : null;
+  const activeOverlay = overlay && data && overlay.siteKey === data.siteKey && (overlay.stale.has(data.sourceRevision) || overlay.revision === data.sourceRevision || isOlderPlanningBoardRevision(data.sourceRevision, overlay.revision)) ? overlay : null;
   const latest = useRef({ data, activeOverlay }); latest.current = { data, activeOverlay };
   const acknowledged = useRef<{ siteKey: string | undefined; result: PlanningBoardWriteResult } | null>(null);
   const pendingHere = pending.filter((write) => write.siteKey === data?.siteKey);
@@ -77,12 +78,12 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
       : action === 'rename' ? bars.map((bar) => bar.itemId === item.itemId ? { ...bar, partName: changes.partName!, name: changes.partName! } : bar)
       : bars.map((bar) => bar.itemId === item.itemId ? { ...bar, isCompleted: action === 'complete', completedAt: action === 'complete' ? new Date().toISOString() : null } : bar) }]);
     let saved: GrindingPlanningBoardTestBarMutationResponse | undefined;
-    const queued = enqueue({ label: 'テスト加工', itemIds: [item.itemId], seibans: [], order: true, apply: (display) => display,
+    const queued = enqueue({ label: 'テスト加工', laneResources: [item.resourceCd], itemIds: [item.itemId], seibans: [], order: true, apply: (display) => display,
       save: async (context) => {
         const expectedVersion = currentTestBar(context, item).version;
         saved = await mutateKioskGrindingPlanningBoardTestBar(item.itemId, action, { ...changes, expectedVersion,
           dueSource: latest.current.data?.dueSource, sourceRevision: context.sourceRevision,
-          laneRevisions: context.laneRevisions?.([item.resourceCd]) });
+          ...(context.laneRevisions ? { laneCategory: latest.current.data?.category, laneRevisions: context.laneRevisions([item.resourceCd]) } : {}) });
         return saved;
       }, onSaved: (result) => { clearPending(id); accept(result); if (saved) onSaved?.(saved); },
       onFailed: () => clearPending(id), onDiscarded: () => clearPending(id)
@@ -110,7 +111,7 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
       const current = after?.kind === 'test' ? currentTestBar(context, after) : after && context.item(after);
       return createKioskGrindingPlanningBoardTestBar({
         dueSource: latest.current.data?.dueSource, sourceRevision: context.sourceRevision,
-        laneRevisions: context.laneRevisions?.([resourceCd]), resourceCd, minutes, partName,
+        ...(context.laneRevisions ? { laneCategory: latest.current.data?.category, laneRevisions: context.laneRevisions([resourceCd]) } : {}), resourceCd, minutes, partName,
         ...(current ? { afterItem: { itemId: current.itemId, itemRevision: current.itemRevision, overrideVersion: current.version } } : {})
       });
     };
@@ -139,7 +140,7 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
         apply: (bars) => [...bars.map((bar) => ranks.has(bar.itemId) ? { ...bar, alternateRank: ranks.get(bar.itemId)! } : bar), temporary] }]);
       let saved: GrindingPlanningBoardTestBarMutationResponse | undefined;
       const save = prepareCreate(resourceCd, minutes, partName, () => after);
-      const queued = enqueue({ label: 'テスト加工', itemIds: after ? [after.itemId] : [], seibans: [], order: true, apply: (display) => ({ ...display, items: display.items.map((item) => ranks.has(item.itemId) ? { ...item, alternateRank: ranks.get(item.itemId)! } : item) }),
+      const queued = enqueue({ label: 'テスト加工', laneResources: [resourceCd], itemIds: after ? [after.itemId] : [], seibans: [], order: true, apply: (display) => ({ ...display, items: display.items.map((item) => ranks.has(item.itemId) ? { ...item, alternateRank: ranks.get(item.itemId)! } : item) }),
         save: async (context) => {
           saved = await save(context); return saved;
         }, onSaved: (result) => { clearPending(id); accept(result); if (saved) { refreshCandidates(); setSelectedId(saved.testBar.itemId); remember(saved.testBar, 'delete'); } },
@@ -157,7 +158,7 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
         const done = () => copying.current.delete(source.itemId);
         let created: GrindingPlanningBoardTestBar;
         const save = prepareCreate(source.resourceCd, source.minutes, source.partName, () => tails.get(source.resourceCd) ?? after);
-        const queued = enqueue({ label: 'テスト加工', itemIds: [after.itemId], seibans: [], order: true, apply: display => display,
+        const queued = enqueue({ label: 'テスト加工', laneResources: [source.resourceCd], itemIds: [after.itemId], seibans: [], order: true, apply: display => display,
           save: async context => {
             const result = await save(context);
             created = result.testBar;

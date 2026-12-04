@@ -73,6 +73,8 @@ const querySchema = z.object({
 });
 
 const sourceRevisionSchema = z.string().min(1).max(256);
+const laneCategorySchema = z.enum(['grinding', 'cutting', 'all']).optional();
+const expectedUncheckedFseibans = z.array(z.string().trim().min(1).max(100)).optional();
 const laneRevisionsSchema = z.record(z.string().min(1).max(20), z.string().regex(/^[0-9a-f]{64}$/)).optional();
 const mountTimeSchema = offsetDateTimeSchema;
 const mountTimingBodySchema = z.object({
@@ -103,7 +105,7 @@ const overridesBodySchema = z.object({
   entryOrder: z.literal(true).optional(),
   dueSource: grindingPlanningBoardDueSourceSchema,
   sourceRevision: sourceRevisionSchema,
-  laneRevisions: laneRevisionsSchema,
+  laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema,
   items: z.array(z.object({
     itemId: z.string().min(1).max(2_000),
     itemRevision: z.string().min(1).max(200),
@@ -139,7 +141,7 @@ const pinsBodySchema = z.object({
 const rankBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   sourceRevision: sourceRevisionSchema,
-  laneRevisions: laneRevisionsSchema,
+  laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema,
   itemId: z.string().min(1).max(2_000),
   itemRevision: z.string().min(1).max(200),
   overrideVersion: z.number().int().min(0).optional(),
@@ -150,7 +152,7 @@ const resourceOrderBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
   sourceRevision: sourceRevisionSchema,
-  laneRevisions: laneRevisionsSchema,
+  laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema,
   itemId: z.string().min(1).max(2_000),
   itemRevision: z.string().min(1).max(200),
   overrideVersion: z.number().int().min(0).optional(),
@@ -164,7 +166,7 @@ const resourceOrderBulkBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
   sourceRevision: sourceRevisionSchema,
-  laneRevisions: laneRevisionsSchema,
+  laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema,
   resourceCd: z.string().trim().min(1).max(20),
   items: z.array(z.object({
     itemId: z.string().min(1).max(2_000),
@@ -177,7 +179,7 @@ const resourceMoveBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
   sourceRevision: sourceRevisionSchema,
-  laneRevisions: laneRevisionsSchema,
+  laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema,
   move: z.object({
     itemId: z.string().min(1).max(2_000),
     itemRevision: z.string().min(1).max(200),
@@ -194,7 +196,7 @@ const resourceMoveBodySchema = z.object({
 { message: '移動するアイテムを含む重複しない並び順を指定してください' });
 
 const orderBodySchema = z.object({
-  sourceRevision: sourceRevisionSchema,
+  sourceRevision: sourceRevisionSchema, expectedUncheckedFseibans,
   fseibans: z.array(z.string().min(1).max(100))
 });
 
@@ -221,7 +223,7 @@ function parseFseibans(value: string | undefined): string[] | undefined {
   return Array.from(new Set(value.split(',').map((item) => item.trim()).filter(Boolean)));
 }
 
-async function splitAfterSeibanSave(request: FastifyRequest, siteKey: string, actorClientDeviceId: string | undefined, fseibans: string[]) {
+async function splitAfterSeibanSave(request: FastifyRequest, siteKey: string, actorClientDeviceId: string | undefined, fseibans: string[], sourceRevision: string) {
   if (!fseibans.length) return;
   try {
     const readOrderAndChecks = async () => {
@@ -235,7 +237,7 @@ async function splitAfterSeibanSave(request: FastifyRequest, siteKey: string, ac
     const { state, key } = await readOrderAndChecks();
     // Another terminal changed the order or checks meanwhile: keep the save's own revision so the
     // next write gets a conflict and reloads, instead of a revision that hides that change.
-    if (key !== saved.key) return;
+    if (boardRevision(saved.state) !== sourceRevision || key !== saved.key) return;
     return {
       sourceRevision: boardRevision(state),
       seibanOrder: stateOrder(state),
@@ -429,7 +431,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
   app.post('/kiosk/production-schedule/grinding-planning-board/test-bars', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
-    const body = z.object({ sourceRevision: sourceRevisionSchema, laneRevisions: laneRevisionsSchema, dueSource: grindingPlanningBoardDueSourceSchema,
+    const body = z.object({ sourceRevision: sourceRevisionSchema, laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema, dueSource: grindingPlanningBoardDueSourceSchema,
       resourceCd: z.string().trim().min(1).max(20), minutes: testBarMinutesSchema,
       partName: z.string().trim().refine((value) => isValidTestBarPartName(value, true)).nullable().optional(),
       afterItem: z.object({ itemId: z.string().min(1).max(2000), itemRevision: z.string().min(1).max(200), overrideVersion: z.number().int().min(0).optional() }).optional()
@@ -450,7 +452,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
         const scope = deps.resolveLocationScopeContext(clientDevice);
         const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-        const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, laneRevisions: laneRevisionsSchema, expectedVersion: z.number().int().min(1),
+        const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema, expectedVersion: z.number().int().min(1),
           partName: (operation.action === 'rename' ? z.unknown() : z.undefined()).optional(),
           intent: z.enum(['complete', 'incomplete']).optional(), minutes: operation.action === 'minutes' ? testBarMinutesSchema : z.undefined().optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
         const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(body.intent) : operation.action;
@@ -547,7 +549,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
   app.put('/kiosk/production-schedule/grinding-planning-board/seiban-checks', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
-    const body = z.object({ sourceRevision: sourceRevisionSchema,
+    const body = z.object({ sourceRevision: sourceRevisionSchema, expectedUncheckedFseibans,
       uncheckedFseibans: z.array(z.string().trim().min(1).max(100))
     }).parse(request.body);
     const previous = await getOrCreateState(scope.siteKey, []);
@@ -555,7 +557,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const result = await updateGrindingPlanningBoardSeibanChecks({ siteKey: scope.siteKey, ...body });
     const unchecked = new Set(result.uncheckedFseibans);
     const checked = previousUnchecked.filter((fseiban) => !unchecked.has(fseiban));
-    const latest = await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, checked);
+    const latest = await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, checked, result.sourceRevision);
     await afterBoardWrite(scope.siteKey);
     return latest ? { sourceRevision: latest.sourceRevision, uncheckedFseibans: latest.uncheckedFseibans } : result;
   });
@@ -567,7 +569,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const previousOrder = new Set(stateOrder(await getOrCreateState(scope.siteKey, [])));
     const result = await updateGrindingPlanningBoardSeibanOrder({ siteKey: scope.siteKey, ...body });
     const added = result.seibanOrder.filter((fseiban) => !previousOrder.has(fseiban));
-    const latest = await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, added);
+    const latest = await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, added, result.sourceRevision);
     await afterBoardWrite(scope.siteKey);
     return latest ?? result;
   });

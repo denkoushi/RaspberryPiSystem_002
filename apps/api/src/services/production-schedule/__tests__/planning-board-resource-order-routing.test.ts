@@ -50,8 +50,9 @@ beforeEach(() => {
   // There is a live test on another machine, but none on the reordered machine.
   mocks.count.mockImplementation(async ({ where }) => where.resourceCd === '20' ? 1 : 0);
   mocks.transaction.mockImplementation(async (run) => run({
-    $queryRaw: async () => [{ itemKey: sourceItemId }],
-    csvDashboardIngestRun: { findMany: async () => [] },
+    $executeRaw: async () => 0,
+    $queryRaw: async (query: TemplateStringsArray, _dashboardId: string, ids: unknown) =>
+      query.join?.('?').includes('FOR UPDATE') && Array.isArray(ids) ? ids.map((id) => ({ id })) : [{ itemKey: sourceItemId }],
     productionScheduleGrindingPlanningBoardTestBar: { count: mocks.count },
     productionScheduleSessakuPieceSet: { findMany: async () => [] }
   }));

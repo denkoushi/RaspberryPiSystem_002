@@ -20,7 +20,7 @@ function setup(laneRevisions?: Record<string, string>) {
   }), { initialProps: { data: items, scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' } });
   const change = (id: string, rank: number, affectsLoad?: boolean) => {
     const original = hook.result.current.items.find((item) => item.itemId === id)!;
-    act(() => { hook.result.current.enqueue({ label: '順位', itemIds: [id], seibans: [id], affectsLoad,
+    act(() => { hook.result.current.enqueue({ label: '順位', itemIds: [id], seibans: [id], affectsLoad, laneResources: [original.effectiveResourceCd],
       apply: (display) => ({ ...display, items: display.items.map((item) => item.itemId === id ? { ...item, alternateRank: rank } : item) }),
       save: (context) => { context.laneRevisions?.([original.effectiveResourceCd]); return save({ ...context, item: () => context.item(original) }); }, onFailed: failed
     }); });
@@ -196,6 +196,43 @@ describe('planning board background writes', () => {
     expect(h.save.mock.calls[1][0].sourceRevision).toBe('board-0');
     await act(async () => h.requests[1].reject(staleLane));
     expect(h.save).toHaveBeenCalledTimes(2);
+  });
+  it('uses a saved revision for a lane that the previous request did not send', async () => {
+    const h = setup({ '305': 'lane-0', '584': 'other-0' });
+    h.change('a', 1);
+    const lane = vi.fn();
+    act(() => { h.result.current.enqueue({ label: '順位', itemIds: ['b'], seibans: ['b'],
+      apply: display => display, save: async (context) => { lane(context.laneRevisions?.(['584'])); return {}; } }); });
+    await act(async () => h.requests[0].resolve({ ...h.saved('a', 1, 1), laneRevisions: { '305': 'lane-1', '584': 'other-1' } }));
+    expect(lane).toHaveBeenCalledExactlyOnceWith({ '584': 'other-1' });
+  });
+  it('keeps the original stale guard when a save also reports someone else’s change to a lane', async () => {
+    const h = setup({ '305': 'lane-0', '584': 'other-0' });
+    h.change('a', 1);
+    const lane = vi.fn();
+    act(() => { h.result.current.enqueue({ label: '順位', itemIds: ['b'], seibans: ['b'],
+      apply: display => display, save: async (context) => { lane(context.laneRevisions?.(['584'])); return {}; } }); });
+    await act(async () => h.requests[0].resolve({ ...h.saved('a', 1, 1),
+      previousLaneRevisions: { '584': 'external-1' }, laneRevisions: { '584': 'other-2' } }));
+    expect(lane).toHaveBeenCalledExactlyOnceWith({ '584': 'other-0' });
+  });
+  it('cancels a different item in the same lane after a conflict', async () => {
+    const h = setup({ '305': 'lane-0' });
+    h.change('a', 1); h.change('b', 2);
+    await act(async () => h.requests[0].reject(staleLane));
+    expect(h.save).toHaveBeenCalledTimes(1);
+    expect(h.failed).toHaveBeenCalledTimes(2);
+    expect(h.refresh).toHaveBeenCalledTimes(1);
+  });
+  it('stays blocked until overlapping recoveries finish', async () => {
+    const h = setup();
+    const finishes: Array<() => void> = [];
+    h.refresh.mockImplementation(() => new Promise(resolve => finishes.push(() => resolve({ isError: false }))));
+    act(() => { void h.result.current.recoverConflict(); void h.result.current.recoverConflict(); });
+    await act(async () => finishes[0]!());
+    expect(h.result.current.blocked).toBe(true);
+    await act(async () => finishes[1]!());
+    expect(h.result.current.blocked).toBe(false);
   });
   it('fails only unsent writes on unmount and ignores the in-flight response', async () => {
     const h = setup(); h.change('a', 1); h.change('b', 2);
