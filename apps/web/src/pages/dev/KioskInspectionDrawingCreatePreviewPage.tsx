@@ -89,7 +89,7 @@ export function KioskInspectionDrawingCreatePreviewPage() {
       productionPath="/kiosk/part-measurement/inspection/create"
       rootClassName={inspectionDrawingCreatePageRootClassName}
       simulateKioskContentWidth
-      footnote={`scenario=${scenario} · 1280px・長い資源名で wrap 確認 · 下部 DEV バーは本番に無し`}
+      footnote={`scenario=${scenario} · 1920px・長い資源名でレイアウト確認 · 下部 DEV バーは本番に無し`}
     >
       <InspectionDrawingCreateCompactHeader
         centerSlot={
@@ -122,7 +122,7 @@ export function KioskInspectionDrawingCreatePreviewPage() {
                 values={[scenarioConfig.resourceCd]}
                 options={scenarioConfig.resourceSelectOptions}
                 resourceNameMap={{ '033': ['三井HS3A(25号機)', '横型'] }}
-                checkConflict={async () => false}
+                loadConflictingResourceCds={async () => []}
                 onAdd={() => undefined}
                 disabled
               />

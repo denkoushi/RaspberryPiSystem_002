@@ -117,6 +117,7 @@ expectTypeOf<Parameters<typeof Client.reviseKioskInspectionDrawingTemplate>[1]>(
 expectTypeOf<NonNullable<Parameters<typeof Client.createKioskInspectionDrawingTemplateGroup>[0]>>().toEqualTypeOf<ApiInputs['createInspectionDrawingTemplateGroupBodySchema']>();
 // 未決: 共通 schema の candidateFhinmei / detachFromSiblingGroup をグループ改版ルートは service に渡さず、対応判断が必要。
 expectTypeOf<Parameters<typeof Client.reviseKioskInspectionDrawingTemplateGroup>[1]>().toEqualTypeOf<Omit<ApiInputs['reviseTemplateBodySchema'], 'candidateFhinmei' | 'detachFromSiblingGroup'>>();
+expectTypeOf<Parameters<typeof Client.addKioskInspectionDrawingTemplateResources>[1]>().toEqualTypeOf<ApiInputs['addInspectionDrawingTemplateGroupResourcesBodySchema']['resourceCds']>();
 expectTypeOf<NonNullable<Parameters<typeof Client.listPartMeasurementTemplateCandidates>[0]>>().toEqualTypeOf<ApiInputs['listTemplateCandidatesQuerySchema']>();
 expectTypeOf<NonNullable<Parameters<typeof Client.clonePartMeasurementTemplateForScheduleKey>[0]>>().toEqualTypeOf<ApiInputs['cloneTemplateForScheduleBodySchema']>();
 expectTypeOf<NonNullable<Parameters<typeof Client.listPartMeasurementDrawingOcrCandidates>[1]>>().toEqualTypeOf<ApiInputs['drawingOcrCandidateBodySchema']>();

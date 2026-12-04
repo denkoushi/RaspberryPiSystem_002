@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
 import { Button } from '../../../components/ui/Button';
 import { Input } from '../../../components/ui/Input';
@@ -14,7 +14,7 @@ type Props = {
   options: ReadonlyArray<InspectionDrawingResourceCdSelectOption>;
   resourceNameMap: Readonly<Record<string, string[]>>;
   conflictingValues?: ReadonlySet<string>;
-  checkConflict: (resourceCd: string) => Promise<boolean>;
+  loadConflictingResourceCds: () => Promise<string[]>;
   onRemove?: (value: string) => void;
   onAdd: (values: string[]) => void | Promise<void>;
   disabled?: boolean;
@@ -25,50 +25,48 @@ export function InspectionDrawingResourceCdMultiSelect({
   options,
   resourceNameMap,
   conflictingValues,
-  checkConflict,
+  loadConflictingResourceCds,
   onRemove,
   onAdd,
   disabled = false
 }: Props) {
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const filterRef = useRef<HTMLInputElement>(null);
+  const requestId = useRef(0);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
   const [checks, setChecks] = useState<{
-    checkConflict: Props['checkConflict'];
-    options: Props['options'];
-    conflicts: Record<string, boolean>;
+    load: Props['loadConflictingResourceCds'];
+    conflicts: ReadonlySet<string>;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const conflicts = checks?.checkConflict === checkConflict && checks.options === options
-    ? checks.conflicts
-    : null;
+  const conflicts = checks?.load === loadConflictingResourceCds ? checks.conflicts : null;
 
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    void Promise.all(options.filter(({ value }) => !values.includes(value)).map(async ({ value }) =>
-      [value, await checkConflict(value)] as const
-    )).then((entries) => {
-      if (!cancelled) setChecks({ checkConflict, options, conflicts: Object.fromEntries(entries) });
-    }).catch(() => {
-      if (!cancelled) setError('資源の重複確認に失敗しました。');
-    });
-    return () => { cancelled = true; };
-  }, [checkConflict, open, options, values]);
-
-  useEffect(() => {
-    if (open) filterRef.current?.focus();
-  }, [open]);
+  const openPanel = async () => {
+    const id = ++requestId.current;
+    setQuery('');
+    setPicked([]);
+    setChecks(null);
+    setError(null);
+    setOpen(true);
+    try {
+      const resourceCds = await loadConflictingResourceCds();
+      if (requestId.current === id) {
+        setChecks({ load: loadConflictingResourceCds, conflicts: new Set(resourceCds) });
+      }
+    } catch {
+      if (requestId.current === id) setError('資源の重複確認に失敗しました。');
+    }
+  };
 
   const close = () => {
+    requestId.current += 1;
     setOpen(false);
     triggerRef.current?.focus();
   };
-  const availablePicks = picked.filter((value) => conflicts?.[value] === false && !values.includes(value));
+  const availablePicks = picked.filter((value) => conflicts?.has(value) === false && !values.includes(value));
   const add = async () => {
     setSubmitting(true);
     setError(null);
@@ -119,17 +117,7 @@ export function InspectionDrawingResourceCdMultiSelect({
           disabled={disabled || submitting}
           aria-expanded={open}
           aria-controls={open ? panelId : undefined}
-          onClick={() => {
-            if (open) {
-              close();
-            } else {
-              setQuery('');
-              setPicked([]);
-              setChecks(null);
-              setError(null);
-              setOpen(true);
-            }
-          }}
+          onClick={open ? close : () => void openPanel()}
         >
           ＋ 資源追加
         </Button>
@@ -148,7 +136,6 @@ export function InspectionDrawingResourceCdMultiSelect({
             }}
           >
             <Input
-              ref={filterRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="資源CD・名前で絞り込み"
@@ -157,7 +144,7 @@ export function InspectionDrawingResourceCdMultiSelect({
             />
             <div className="max-h-44 overflow-y-auto">
               {options.filter(({ value, label }) => !values.includes(value) && label.toLowerCase().includes(filter)).map(({ value }) => {
-                const conflict = conflicts?.[value] === true;
+                const conflict = conflicts?.has(value) === true;
                 const checked = availablePicks.includes(value);
                 return (
                   <label key={value} className={clsx(
@@ -168,7 +155,7 @@ export function InspectionDrawingResourceCdMultiSelect({
                     <input
                       type="checkbox"
                       className="size-5 shrink-0 accent-cyan-300"
-                      disabled={conflicts?.[value] !== false || submitting}
+                      disabled={!conflicts || conflict || submitting}
                       checked={checked}
                       onChange={() => setPicked((previous) =>
                         checked ? previous.filter((cd) => cd !== value) : [...previous, value]

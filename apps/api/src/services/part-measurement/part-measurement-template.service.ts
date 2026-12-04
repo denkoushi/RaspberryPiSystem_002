@@ -23,6 +23,12 @@ import {
 } from './part-measurement-template-guards.js';
 import { normalizeFhincd } from './template-candidate-rules.js';
 import {
+  existsActiveProductionThreeKeyTemplate,
+  fkojunWhere,
+  normalizeFkojun,
+  threeKeyFhincdEqualsFilter
+} from './production-three-key-template-read.js';
+import {
   resolveReviseSelfInspectionFields,
   resolveTemplateFixedCount,
   validateSelfInspectionConfigFromDb
@@ -86,17 +92,6 @@ function clampRatio(value: number | null | undefined): number | null {
   return Math.min(1, Math.max(0, value));
 }
 
-function normalizeFkojun(raw: string | null | undefined): string {
-  return String(raw ?? '').trim();
-}
-
-function fkojunWhere(fkojun: string): Prisma.PartMeasurementTemplateWhereInput {
-  const normalized = normalizeFkojun(fkojun);
-  return normalized
-    ? { fkojun: normalized }
-    : { OR: [{ fkojun: '' }, { fkojun: null }] };
-}
-
 function appendFkojunFilter(
   where: Prisma.PartMeasurementTemplateWhereInput,
   fkojun: string
@@ -107,10 +102,6 @@ function appendFkojunFilter(
       ? where.AND
       : [where.AND];
   where.AND = [...existingAnd, fkojunWhere(fkojun)];
-}
-
-function threeKeyFhincdEqualsFilter(fhincd: string): Prisma.StringFilter {
-  return { equals: normalizeFhincd(fhincd), mode: 'insensitive' };
 }
 
 function lineageFhincdWhere(
@@ -547,30 +538,7 @@ export class PartMeasurementTemplateService {
   }
 
   /** 本番 THREE_KEY の有効テンプレ存在確認（items/visual を読まない） */
-  async existsActiveProductionThreeKeyTemplate(
-    fhincd: string,
-    processGroup: PartMeasurementProcessGroup,
-    resourceCd: string,
-    fkojun = ''
-  ): Promise<boolean> {
-    const f = normalizeFhincd(fhincd);
-    const r = normalizeResourceCd(resourceCd);
-    if (f.length === 0 || !isProductionThreeKeyLineage('THREE_KEY', processGroup)) {
-      return false;
-    }
-    const row = await prisma.partMeasurementTemplate.findFirst({
-      where: productionPartMeasurementTemplateWhere({
-        fhincd: threeKeyFhincdEqualsFilter(f),
-        processGroup,
-        resourceCd: r,
-        AND: [fkojunWhere(fkojun)],
-        isActive: true,
-        templateScope: 'THREE_KEY'
-      }),
-      select: { id: true }
-    });
-    return row !== null;
-  }
+  existsActiveProductionThreeKeyTemplate = existsActiveProductionThreeKeyTemplate;
 
   async listTemplates(query: {
     fhincd?: string;
@@ -994,7 +962,7 @@ export class PartMeasurementTemplateService {
             items: sourceItems,
             visualTemplateId: source.visualTemplateId,
             selfInspectionMode: source.selfInspectionMode,
-            selfInspectionFixedCount: 'templateId' in params ? resolveTemplateFixedCount(source) : source.selfInspectionFixedCount,
+            selfInspectionFixedCount: resolveTemplateFixedCount(source),
             siblingGroupId
           },
           { lineageLockHeld: true }

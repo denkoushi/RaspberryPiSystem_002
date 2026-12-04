@@ -13,6 +13,7 @@ import {
   getPartMeasurementVisualTemplateOcrStatus,
   getResolvedClientKey,
   existsActivePartMeasurementTemplate,
+  listActivePartMeasurementTemplateResourceCds,
   listInspectionDrawingMeasurementLabelSettings,
   listPartMeasurementDrawingOcrCandidates,
   listPartMeasurementVisualTemplates
@@ -244,15 +245,15 @@ export function KioskInspectionDrawingCreatePage() {
     });
   }, [activeKeyExistsByResourceCd, fhincd, fkojun, isEditing, processGroup, selectedResourceCds, sourceTemplateDraft]);
   const keyCollision = resourceCollisions[0]?.collision ?? null;
-  const resourceChips = template?.siblingGroup?.activeResourceCds.length
+  const resourceChips = template?.isActive && template.siblingGroup?.activeResourceCds.length
     ? template.siblingGroup.activeResourceCds
     : selectedResourceCds;
-  const checkResourceConflict = useCallback((cd: string) => {
+  const loadConflictingResourceCds = useCallback(() => {
     const part = fhincd.trim();
     return part
-      ? existsActivePartMeasurementTemplate({ fhincd: part, processGroup, resourceCd: cd, fkojun }, clientKey)
-      : Promise.resolve(false);
-  }, [clientKey, fhincd, fkojun, processGroup]);
+      ? listActivePartMeasurementTemplateResourceCds({ fhincd: part, processGroup, fkojun })
+      : Promise.resolve([]);
+  }, [fhincd, fkojun, processGroup]);
 
   const keyCollisionMessage = keyCollision
     ? inspectionDrawingCreateKeyCollisionMessage(keyCollision)
@@ -1255,7 +1256,7 @@ export function KioskInspectionDrawingCreatePage() {
                   options={resourceSelectOptions}
                   resourceNameMap={resourceNameMap}
                   conflictingValues={new Set(resourceCollisions.map(({ cd }) => cd))}
-                  checkConflict={checkResourceConflict}
+                  loadConflictingResourceCds={loadConflictingResourceCds}
                   onRemove={isEditing ? undefined : (cd) =>
                     handleResourceCdsChange(selectedResourceCds.filter((value) => value !== cd))}
                   onAdd={handleAddResources}

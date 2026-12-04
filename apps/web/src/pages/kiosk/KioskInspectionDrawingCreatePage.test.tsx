@@ -23,6 +23,7 @@ const apiMocks = vi.hoisted(() => ({
   ocrStatus: vi.fn(),
   fhincdCandidates: vi.fn(),
   activeExists: vi.fn(),
+  activeResourceCds: vi.fn(),
   createTemplate: vi.fn(),
   reviseTemplate: vi.fn(),
   createGroup: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock('../../api/client', async () => {
     getPartMeasurementVisualTemplateOcrStatus: apiMocks.ocrStatus,
     listInspectionDrawingFhincdCandidates: apiMocks.fhincdCandidates,
     existsActivePartMeasurementTemplate: apiMocks.activeExists,
+    listActivePartMeasurementTemplateResourceCds: apiMocks.activeResourceCds,
     createPartMeasurementTemplate: apiMocks.createTemplate,
     reviseKioskInspectionDrawingTemplate: apiMocks.reviseTemplate,
     createKioskInspectionDrawingTemplateGroup: apiMocks.createGroup,
@@ -333,17 +335,30 @@ describe('KioskInspectionDrawingCreatePage', () => {
   });
 
   it('blocks a conflicting resource and adds a free resource to a standalone template', async () => {
-    apiMocks.activeExists.mockImplementation(async ({ resourceCd }) => resourceCd === 'R002');
+    apiMocks.activeResourceCds.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(['R002']);
     apiMocks.addResources.mockResolvedValue({ group: { id: 'group-1', activeResourceCds: ['R001', 'R003'] } });
     await renderPage(editPath);
     expect(screen.queryByText('保存範囲')).toBeNull();
     fireEvent.change(screen.getByRole('textbox', { name: 'テンプレ' }), { target: { value: '未保存の名前' } });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '＋ 資源追加' })); });
+    const trigger = screen.getByRole('button', { name: '＋ 資源追加' });
+    await act(async () => { fireEvent.click(trigger); });
     const picker = within(screen.getByRole('dialog', { name: '資源追加' }));
-    expect(picker.getByRole('checkbox', { name: /R002.*別テンプレあり/ })).toBeDisabled();
-    expect(picker.getByRole('button', { name: '追加' })).toBeDisabled();
-    fireEvent.click(picker.getByRole('checkbox', { name: 'R003' }));
-    await act(async () => { fireEvent.click(picker.getByRole('button', { name: '追加' })); });
+    expect(picker.getByRole('alert')).toHaveTextContent('資源の重複確認に失敗しました。');
+    expect(picker.getByRole('checkbox', { name: 'R003' })).toBeDisabled();
+    expect(apiMocks.activeResourceCds).toHaveBeenCalledExactlyOnceWith({
+      fhincd: template.fhincd, processGroup: template.processGroup, fkojun: template.fkojun
+    });
+    fireEvent.click(picker.getByRole('button', { name: '閉じる' }));
+    await act(async () => { fireEvent.click(trigger); });
+    const reopenedPicker = within(screen.getByRole('dialog', { name: '資源追加' }));
+    expect(reopenedPicker.queryByRole('alert')).toBeNull();
+    expect(reopenedPicker.getByRole('textbox')).not.toHaveFocus();
+    expect(apiMocks.activeResourceCds).toHaveBeenCalledTimes(2);
+    expect(apiMocks.activeExists).not.toHaveBeenCalled();
+    expect(reopenedPicker.getByRole('checkbox', { name: /R002.*別テンプレあり/ })).toBeDisabled();
+    expect(reopenedPicker.getByRole('button', { name: '追加' })).toBeDisabled();
+    fireEvent.click(reopenedPicker.getByRole('checkbox', { name: 'R003' }));
+    await act(async () => { fireEvent.click(reopenedPicker.getByRole('button', { name: '追加' })); });
     expect(apiMocks.addResources).toHaveBeenCalledExactlyOnceWith('template-1', ['R003']);
     expect(screen.getByText('R003')).toBeVisible();
     expect(screen.getByRole('radio', { name: '兄弟テンプレをまとめて改版' })).toBeChecked();

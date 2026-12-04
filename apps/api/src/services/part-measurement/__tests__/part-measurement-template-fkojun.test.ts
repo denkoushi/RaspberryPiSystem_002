@@ -31,7 +31,9 @@ vi.mock('../part-measurement-visual-template.service.js', () => ({
   lockActiveVisualTemplateForBindingInTransaction: vi.fn()
 }));
 
+import { PART_MEASUREMENT_INSPECTION_DRAWING_EVAL_BUCKET_FHINCD } from '../part-measurement-constants.js';
 import { PartMeasurementTemplateService } from '../part-measurement-template.service.js';
+import { listActiveProductionThreeKeyTemplateResourceCds } from '../production-three-key-template-read.js';
 
 describe('PartMeasurementTemplateService FKOJUN identity', () => {
   beforeEach(() => {
@@ -90,6 +92,42 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
     }));
     expect(mocks.tx.partMeasurementTemplate.aggregate.mock.calls[0]?.[0]?.where).not.toHaveProperty('fkojun');
     expect(result.templates[0]?.fkojun).toBe('10');
+  });
+
+  it('lists distinct resources for the same active production part, process and order', async () => {
+    mocks.prisma.partMeasurementTemplate.findMany.mockResolvedValueOnce([{ resourceCd: 'R1' }, { resourceCd: 'R2' }]);
+    await expect(listActiveProductionThreeKeyTemplateResourceCds(' part-1 ', 'CUTTING', ' 10 '))
+      .resolves.toEqual(['R1', 'R2']);
+    expect(mocks.prisma.partMeasurementTemplate.findMany).toHaveBeenCalledExactlyOnceWith({
+      where: { AND: [
+        {
+          fhincd: { equals: 'PART-1', mode: 'insensitive' },
+          processGroup: 'CUTTING',
+          AND: [{ fkojun: '10' }],
+          isActive: true,
+          templateScope: 'THREE_KEY'
+        },
+        { fhincd: { not: PART_MEASUREMENT_INSPECTION_DRAWING_EVAL_BUCKET_FHINCD } }
+      ] },
+      select: { resourceCd: true },
+      distinct: ['resourceCd'],
+      orderBy: { resourceCd: 'asc' }
+    });
+  });
+
+  it('rejects adding only the standalone template’s own resource before creating a group', async () => {
+    const source = {
+      id: 'source', fhincd: 'PART-1', processGroup: 'CUTTING', resourceCd: 'R1',
+      templateScope: 'THREE_KEY', isActive: true, siblingGroup: null,
+      visualTemplate: { drawingImageRelativePath: '/image.png' },
+      items: [{ markerXRatio: 0.5, markerYRatio: 0.5, lowerLimit: 9, upperLimit: 11 }]
+    };
+    mocks.tx.partMeasurementTemplate.findFirst.mockResolvedValueOnce(source).mockResolvedValueOnce(source);
+
+    await expect(new PartMeasurementTemplateService().addResourcesToInspectionDrawingTemplate(source.id, [' R1 ']))
+      .rejects.toMatchObject({ statusCode: 400, message: '追加する資源CDを1件以上選択してください' });
+    expect(mocks.tx.partMeasurementTemplateSiblingGroup.create).not.toHaveBeenCalled();
+    expect(mocks.tx.partMeasurementTemplate.update).not.toHaveBeenCalled();
   });
 
   it.each([false, true])('copies a standalone template or returns 409 when a resource conflicts (%s)', async (conflict) => {

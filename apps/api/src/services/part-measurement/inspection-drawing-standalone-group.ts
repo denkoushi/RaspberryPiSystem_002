@@ -47,6 +47,9 @@ export async function prepareStandaloneInspectionDrawingSource(
   ) {
     throw new ApiError(409, 'コピー元にできる有効な検査図面テンプレートがありません');
   }
+  if (!source.siblingGroup && !resourceCds.some((cd) => cd !== source.resourceCd)) {
+    throw new ApiError(400, '追加する資源CDを1件以上選択してください');
+  }
   const group = source.siblingGroup ?? await tx.partMeasurementTemplateSiblingGroup.create({
     data: {
       displayName: source.name.slice(0, 200),
