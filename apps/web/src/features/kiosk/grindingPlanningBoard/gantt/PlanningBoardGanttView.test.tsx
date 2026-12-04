@@ -1069,6 +1069,22 @@ describe('forward PlanningBoardGanttView', () => {
     expect(fireEvent.contextMenu(screen.getByTestId('planning-gantt-bar-a'))).toBe(true);
   });
 
+  it.each([['a', false], ['b', true]] as const)('handles the context menu on mounted bar %s before its start arrives', (id, menuAllowed) => {
+    const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: null });
+    const next = item({ itemId: 'b', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2, mountedResourceCd: '305', countingStartedAt: null });
+    const values = forwardProps([head, next]);
+    const shiftHead = vi.fn();
+    render(<PlanningBoardGanttView {...values} category="cutting" mount={{ disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead }} />);
+    expect(screen.getByTestId(`planning-gantt-mount-${id}`)).toBeInTheDocument();
+    const bar = screen.getByTestId(`planning-gantt-bar-${id}`);
+    fireEvent.pointerDown(bar, { clientX: 100, button: 2, buttons: 2 });
+    expect(fireEvent.contextMenu(bar)).toBe(menuAllowed);
+    fireEvent.pointerMove(bar, { clientX: 140, buttons: 2 });
+    fireEvent.pointerUp(bar, { clientX: 140, button: 2 });
+    expect(shiftHead).not.toHaveBeenCalled();
+    expect(values.resourceMove.onResourceReorder).not.toHaveBeenCalled();
+  });
+
   it('lets the next move start while the previous one is still saving', () => {
     const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });
     const shiftHead = vi.fn();

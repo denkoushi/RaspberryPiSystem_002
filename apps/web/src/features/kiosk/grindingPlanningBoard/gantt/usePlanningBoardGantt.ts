@@ -36,6 +36,15 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const useCapacity = offlineEnabled ? useOfflineResourceCapacity : useKioskGrindingPlanningBoardResourceCapacity;
   const minutes = useMinutes(enabled);
   const resourceMinutes = usePlanningBoardQueryData(minutes.data);
+  // The layout reads only own-source setup minutes; editing a part's per-unit minutes must not rebuild every bar.
+  const layoutMinutes = usePlanningBoardQueryData(useMemo(() => {
+    if (!resourceMinutes) return undefined;
+    const own = new Set(resourceMinutes.ownSourceResourceCds);
+    // Saves move the edited row to the end; sort so the comparison ignores order.
+    return { ownSourceResourceCds: [...own].sort(), values: resourceMinutes.values.filter(value => own.has(value.resourceCd))
+      .map(({ resourceCd, fhincd, setupMinutes }) => ({ resourceCd, fhincd, setupMinutes, perUnitMinutes: 0 }))
+      .sort((a, b) => a.resourceCd.localeCompare(b.resourceCd) || a.fhincd.localeCompare(b.fhincd)) };
+  }, [resourceMinutes]));
   const sourceMutation = useUpdateKioskGrindingPlanningBoardResourceMinutesSource();
   const [valueSheetResource, setValueSheetResource] = useState<string | null>(null);
   const capacity = useCapacity(enabled);
@@ -97,8 +106,8 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const effectiveView = singleResourceCd ? 'resource' : view;
   const layout = useMemo(() => buildPlanningBoardGanttLayout({
     testBars: enabled ? layoutTests : undefined,
-    items: enabled ? layoutItems : EMPTY_ITEMS, allocation, view: effectiveView, seibanOrder, resources: resourceOrder, resourceMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, mode: effectiveMode, now, category, resourceCategories, laneOrder, arrivalFilterEnabled: only ? false : arrivalFilterEnabled
-  }), [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, resourceMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, laneOrder, arrivalFilterEnabled, only]);
+    items: enabled ? layoutItems : EMPTY_ITEMS, allocation, view: effectiveView, seibanOrder, resources: resourceOrder, resourceMinutes: layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, mode: effectiveMode, now, category, resourceCategories, laneOrder, arrivalFilterEnabled: only ? false : arrivalFilterEnabled
+  }), [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, laneOrder, arrivalFilterEnabled, only]);
   const [selectingTestBarPosition, setSelectingTestBarPosition] = useState(false);
   useEffect(() => { setSelectingTestBarPosition(false); }, [enabled, effectiveMode, effectiveView, singleResourceCd, allocation, preferenceScope]);
   const testBarInsertion = { active: selectingTestBarPosition, setActive: setSelectingTestBarPosition };
@@ -133,7 +142,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   }, [mutate, mutateAsync]);
   return { enteredView, openTestBarDialog, testBarInsertion, testBarControls: undefined as PlanningBoardTestBarControls | undefined,
     mode: effectiveMode, changeMode: (next: 'forward' | 'backward') => { if (next === 'backward') changeSingleResource(null); changeMode(next); },
-    resourceMinutesItems: items, resourceMinutes: minutes.data, minutesPending: writeStatus.minutesPending, minutesError: writeStatus.minutesError,
+    resourceMinutesItems: items, resourceMinutes, minutesPending: writeStatus.minutesPending, minutesError: writeStatus.minutesError,
     changeMinutesSource: (sources: Parameters<typeof sourceMutation.mutate>[0][]) => {
       if (sources.length === 0 || !gate.attempt()) return;
       if (!offlineEnabled) sources.forEach((source) => sourceMutation.mutate(source));
