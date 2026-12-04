@@ -5,7 +5,7 @@ import type { GanttBar } from './planningBoardGanttLayout';
 export function PlanningBoardMountMark({ bar, start, dayWidth, forward = false, folded = false, verticalScale = 1 }: {
   bar: GanttBar; start: number; dayWidth: number; forward?: boolean; folded?: boolean; verticalScale?: number;
 }) {
-  if (bar.item.kind === 'test' || bar.item.isCompleted || bar.item.mountedResourceCd !== bar.resource || bar.continuesInNextWindow) return null;
+  if (bar.item.isCompleted || bar.item.mountedResourceCd !== bar.resource || bar.continuesInNextWindow) return null;
   const rect = ganttBarGeometry(bar, start, dayWidth, forward, true, folded, verticalScale);
   if (!rect) return null;
   // The backward bar's coloured span starts 12px below its button.

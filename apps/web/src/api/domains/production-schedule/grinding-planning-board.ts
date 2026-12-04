@@ -328,6 +328,7 @@ export async function mutateKioskGrindingPlanningBoardTestBar(id: string, action
   if (action === 'restore') return (await api.post<GrindingPlanningBoardTestBarMutationResponse>(`${path}/restore`, body)).data;
   if (action === 'minutes') return (await api.put<GrindingPlanningBoardTestBarMutationResponse>(`${path}/minutes`, body)).data;
   if (action === 'rename') return (await api.put<GrindingPlanningBoardTestBarMutationResponse>(`${path}/name`, body)).data;
+  if (action === 'mount' || action === 'unmount') return (await api.put<GrindingPlanningBoardTestBarMutationResponse>(`${path}/mount`, { ...body, intent: action })).data;
   return (await api.put<GrindingPlanningBoardTestBarMutationResponse>(`${path}/completion`, { ...body, intent: action })).data;
 }
 

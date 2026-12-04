@@ -67,40 +67,40 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, re
     return processPositions.get(key)!;
   });
   const processCount = processPositions.size;
-  return <div ref={ref} style={{ bottom }} data-testid="planning-gantt-chain-strip" role="region" aria-label="工程のつながり" className="absolute inset-x-0 z-50 border-t border-slate-700">
-    <div className="flex items-center gap-3 overflow-x-auto bg-slate-950 p-2 text-xs text-slate-100">
+  return <div ref={ref} style={{ bottom }} data-testid="planning-gantt-chain-strip" role="region" aria-label="工程のつながり" className="absolute inset-x-0 z-50 border-t border-white shadow-[0_-8px_16px_rgba(0,0,0,.55)]">
+    <div className="flex items-center gap-3 overflow-x-auto bg-slate-200 p-2 text-xs text-slate-900">
     <div className="shrink-0">
       <strong className="text-base">{part.fhinmei || part.fhincd}</strong>
-      <div className="text-sm text-white">{part.fseiban} · {part.fhincd} · {processCount}工程</div>
+      <div className="text-sm text-slate-700">{part.fseiban} · {part.fhincd} · {processCount}工程</div>
     </div>
     <SelfInspectionNonconformityPanel key={part.itemId} variant="strip" items={planningBoardNonconformities(nonconformities, part.fhincd, nonconformityResourceCd)} panelStyle={nonconformityPanelStyle} />
     {bars.map((bar, index) => <Fragment key={bar.item.itemId}>
-      {index > 0 && (bars[index - 1]!.item.parentItemId ?? bars[index - 1]!.item.itemId) !== (bar.item.parentItemId ?? bar.item.itemId) && <span aria-hidden="true" className="text-slate-400">→</span>}
+      {index > 0 && (bars[index - 1]!.item.parentItemId ?? bars[index - 1]!.item.itemId) !== (bar.item.parentItemId ?? bar.item.itemId) && <span aria-hidden="true" className="text-slate-600">→</span>}
       <button type="button" aria-current={currentItemId === bar.item.itemId ? 'step' : undefined}
-        className={clsx('flex min-h-11 shrink-0 items-center gap-2 rounded border border-slate-700 px-2 py-1 text-left', currentItemId === bar.item.itemId && 'ring-2 ring-white', bar.item.isCompleted && 'opacity-45')}
+        className={clsx('flex min-h-11 shrink-0 items-center gap-2 rounded border px-2 py-1 text-left', currentItemId === bar.item.itemId ? 'border-slate-900 bg-yellow-400 ring-2 ring-slate-900' : 'border-slate-500 bg-white', bar.item.isCompleted && currentItemId !== bar.item.itemId && 'opacity-45')}
         disabled={bar.item.isCompleted}
         onClick={() => onStep(bar)}>
-        <span className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full bg-slate-800 font-mono font-bold text-white">{positions[index]}</span>
+        <span className={clsx('grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full font-mono font-bold', currentItemId === bar.item.itemId ? 'bg-slate-900 text-yellow-400' : 'bg-slate-700 text-white')}>{positions[index]}</span>
         <span className="flex flex-col leading-tight">
           <strong>工順{bar.item.processOrder}</strong>
-          <strong className="text-slate-300">{ganttResourceLabel(normalizeMachineName(bar.resource), resourceNameMap[bar.resource])}</strong>
+          <strong className="text-slate-700">{ganttResourceLabel(normalizeMachineName(bar.resource), resourceNameMap[bar.resource])}</strong>
         </span>
       </button>
-      {!bar.item.isCompleted && <PlanningBoardPiecePopover item={bar.item} variant="gantt" selected={selectedItemIds.has(bar.item.itemId)} disabled={pieceDisabled || disabled || completionPendingItemIds?.has(bar.item.itemId)} />}
-      {onCompleteToggle && <PlanningBoardCompletionButton item={bar.item} onToggle={onCompleteToggle}
+      {!bar.item.isCompleted && <span className="contents text-slate-900 [&_button]:text-slate-100"><PlanningBoardPiecePopover item={bar.item} variant="gantt" selected={selectedItemIds.has(bar.item.itemId)} disabled={pieceDisabled || disabled || completionPendingItemIds?.has(bar.item.itemId)} /></span>}
+      {onCompleteToggle && <PlanningBoardCompletionButton item={bar.item} onToggle={onCompleteToggle} tone="light"
         disabled={disabled || completionPendingItemIds?.has(bar.item.itemId)} />}
       {mount && !bar.item.isCompleted && (!canMount || canMount(bar.item)) && <button type="button" aria-label="取り付け"
         aria-pressed={bar.item.mountedResourceCd === bar.resource} aria-disabled={frozen || undefined}
         disabled={disabled || mount.disabled || completionPendingItemIds?.has(bar.item.itemId) || bar.resource !== bar.item.effectiveResourceCd}
-        className="grid h-9 min-w-9 shrink-0 place-items-center rounded-sm border-2 border-slate-300 px-1 font-bold tabular-nums text-white aria-pressed:bg-white aria-pressed:text-slate-950 disabled:opacity-60"
+        className="grid h-9 min-w-9 shrink-0 place-items-center rounded-sm border-2 border-slate-700 bg-white px-1 font-bold tabular-nums text-slate-900 aria-pressed:bg-slate-900 aria-pressed:text-white disabled:opacity-60"
         onClick={() => {
           const mounted = bar.item.mountedResourceCd === bar.resource;
           mount.toggle(bar.item, bar.resource);
           setPalletFor(mounted ? null : bar.item.itemId);
         }}>{bar.item.mountedResourceCd === bar.resource && bar.item.mountedPalletNo != null ? bar.item.mountedPalletNo : '段'}</button>}
     </Fragment>)}
-    {onChainViewToggle && <button type="button" aria-label={`線の表示を切り替える(今は${chainView === 'pieces' ? '分割' : '工順'})`} className="min-h-11 shrink-0 rounded border border-slate-700 px-3 text-xs" onClick={onChainViewToggle}>{chainView === 'pieces' ? '分割' : '工順'}</button>}
-    <button type="button" aria-label="工程のつながりを閉じる" className="min-h-11 shrink-0 rounded border border-slate-700 px-3 text-xs" onClick={onClose}>× 閉じる</button>
+    {onChainViewToggle && <button type="button" aria-label={`線の表示を切り替える(今は${chainView === 'pieces' ? '分割' : '工順'})`} className="min-h-11 shrink-0 rounded border border-slate-500 bg-white px-3 text-xs" onClick={onChainViewToggle}>{chainView === 'pieces' ? '分割' : '工順'}</button>}
+    <button type="button" aria-label="工程のつながりを閉じる" className="min-h-11 shrink-0 rounded border border-slate-500 bg-white px-3 text-xs" onClick={onClose}>× 閉じる</button>
     </div>
     {mount && palletBar && <PlanningBoardPalletKeypad key={palletBar.item.itemId} disabled={disabled || mount.disabled || completionPendingItemIds?.has(palletBar.item.itemId)}
       onSubmit={(palletNo) => { mount.setPallet(palletBar.item, palletBar.resource, palletNo); setPalletFor(null); }} onClose={() => setPalletFor(null)} />}

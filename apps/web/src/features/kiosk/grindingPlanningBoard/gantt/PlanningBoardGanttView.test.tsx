@@ -2060,7 +2060,7 @@ describe('forward PlanningBoardGanttView', () => {
     const lines = steps[0]!.querySelectorAll('strong');
     expect([...lines].map((line) => line.textContent)).toEqual(['工順10', '305']);
     expect(lines[0]?.parentElement).toHaveClass('flex-col', 'leading-tight');
-    expect(lines[1]).toHaveClass('text-slate-300');
+    expect(lines[1]).toHaveClass('text-slate-700');
     fireEvent.click(steps[0]!);
     expect(steps[0]).not.toHaveAttribute('aria-current');
     expect(within(strip).getByRole('button', { name: '取込で完了' })).toBeDisabled();
@@ -2193,6 +2193,9 @@ describe('forward PlanningBoardGanttView', () => {
       .mockImplementation(() => rect(0, 297 - viewport.scrollTop, 1000, 100));
     tap(screen.getByTestId('planning-gantt-bar-a'));
     expect(viewport).toHaveStyle({ height: expectedHeight });
+    const tappedStep = within(screen.getByTestId('planning-gantt-chain-strip')).getAllByRole('button').find((button) => button.getAttribute('aria-current') === 'step');
+    expect(tappedStep).toHaveTextContent(/^1工順/);
+    expect(tappedStep).toHaveClass('bg-yellow-400');
     const path = screen.getByTestId('planning-gantt-chain-link');
     const expectPath = (pixelsPerDay: number) => {
       const x1 = 168 + (segments.at(-1)!.end - values.layout.start) * pixelsPerDay - 2;
@@ -2208,7 +2211,7 @@ describe('forward PlanningBoardGanttView', () => {
     const step = within(screen.getByTestId('planning-gantt-chain-strip')).getByRole('button', { name: /工順20/ });
     fireEvent.click(step);
     expect(step).toHaveAttribute('aria-current', 'step');
-    expect(step).toHaveClass('ring-white');
+    expect(step).toHaveClass('bg-yellow-400', 'ring-slate-900');
     expect(viewport.scrollLeft).toBeCloseTo(66);
     expect(viewport.scrollTop).toBe(164);
     const scrollTo = vi.fn();

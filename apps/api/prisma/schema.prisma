@@ -2125,6 +2125,9 @@ model ProductionScheduleGrindingPlanningBoardTestBar {
   version        Int      @default(1)
   completedAt    DateTime?
   deletedAt      DateTime?
+  mountedAt      DateTime?
+  countingStartedAt DateTime?
+  palletNo       Int?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 

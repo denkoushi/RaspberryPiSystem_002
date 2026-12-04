@@ -1,18 +1,22 @@
-import type { Prisma, ProductionScheduleGrindingPlanningBoardMount as Mount } from '@prisma/client';
+import type { Prisma, ProductionScheduleGrindingPlanningBoardMount as Mount, ProductionScheduleGrindingPlanningBoardTestBar as TestBar } from '@prisma/client';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { alignPlanningBoardMountTiming, runPlanningBoardMountAutoCompletion as tick, updatePlanningBoardMountTiming } from '../grinding-planning-board/mount-auto-completion.js';
 import type { MountCompletionGuard } from '../grinding-planning-board/shared.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
+import { projectPlanningTestBar } from '../grinding-planning-board/test-bars.js';
 
 const mocks = vi.hoisted(() => ({
   findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn(), updateMany: vi.fn(), project: vi.fn(), testBars: vi.fn(),
-  lockState: vi.fn(async () => ({})), lockSourceRows: vi.fn(async () => undefined),
+  lockState: vi.fn(async () => ({ id: 'board' })), lockSourceRows: vi.fn(async () => undefined),
+  testTable: { findMany: vi.fn(), updateMany: vi.fn() }, boardTable: { update: vi.fn() },
   row: vi.fn(), piece: vi.fn(), op: vi.fn(), warn: vi.fn()
 }));
-vi.mock('../../../lib/prisma.js', () => ({ prisma: {
-  productionScheduleGrindingPlanningBoardMount: mocks,
-  $transaction: (work: (tx: unknown) => unknown) => work({ productionScheduleGrindingPlanningBoardMount: mocks })
-} }));
+vi.mock('../../../lib/prisma.js', () => {
+  const tables = { productionScheduleGrindingPlanningBoardMount: mocks,
+    productionScheduleGrindingPlanningBoardTestBar: mocks.testTable, productionScheduleGrindingPlanningBoardState: mocks.boardTable };
+  return { prisma: { ...tables, $transaction: (work: (tx: unknown) => unknown) => work(tables) } };
+});
 vi.mock('../../../lib/logger.js', () => ({ logger: { warn: mocks.warn } }));
 vi.mock('../grinding-planning-board/source.js', () => ({
   readOverrides: async () => new Map(), readLaneCandidateKeys: async () => [{}], readWinnerRowsByFseibans: async () => []
@@ -42,6 +46,7 @@ const date = (minutes: number) => new Date(minutes * 60_000);
 let items: GrindingPlanningBoardItem[];
 let mounts: Mount[];
 let tests: GrindingPlanningBoardTestBar[];
+let mountedTests: TestBar[];
 const bar = (id: string, alternateRank: number, patch?: Partial<GrindingPlanningBoardItem>): GrindingPlanningBoardItem => ({
   itemId: id, sourceRowId: id, kind: 'row', fseiban: 'S', fhincd: 'P', productNo: '1', processOrder: '1',
   originalResourceCd: '1', effectiveResourceCd: '1', entered: true, alternateRank, isCompleted: false,
@@ -63,6 +68,7 @@ beforeEach(() => {
   items = [];
   mounts = [];
   tests = [];
+  mountedTests = [];
   const matching = (where: Record<string, unknown>) => mounts.find((mark) =>
     Object.entries(where).every(([key, value]) => value instanceof Date
       ? mark[key as keyof Mount] instanceof Date && Number(mark[key as keyof Mount]) === +value
@@ -78,7 +84,16 @@ beforeEach(() => {
     Object.assign(mark, data);
     return { count: 1 };
   });
-  mocks.testBars.mockImplementation(async () => ({ testBars: tests }));
+  mocks.testTable.findMany.mockImplementation(async ({ where }) => mountedTests.filter((row) =>
+    row.mountedAt && !row.completedAt && !row.deletedAt && (!where.siteKey || row.siteKey === where.siteKey)).map((row) => ({ ...row })));
+  mocks.testTable.updateMany.mockImplementation(async ({ where, data }) => {
+    const row = mountedTests.find((candidate) => Object.entries(where).every(([key, value]) =>
+      value instanceof Date ? Number(candidate[key as keyof TestBar]) === +value : candidate[key as keyof TestBar] === value));
+    if (!row) return { count: 0 };
+    Object.assign(row, data, { version: row.version + (data.version?.increment ?? 0) });
+    return { count: 1 };
+  });
+  mocks.testBars.mockImplementation(async () => ({ testBars: [...tests, ...mountedTests.map(projectPlanningTestBar)] }));
   mocks.project.mockImplementation(async () => ({
     byItemId: new Map(items.map((item) => [item.itemId, item])), resourceMinutes: {
       ownSourceResourceCds: ['1'], values: [{ resourceCd: '1', fhincd: 'P', setupMinutes: 2 }]
@@ -160,6 +175,35 @@ it('waits behind unmarked work and test bars, then counts and completes one moun
     expect.objectContaining({ rowId: 'first', locationKey: 'site', intent: 'complete' }),
     expect.objectContaining({ rowId: 'second', locationKey: 'site', intent: 'complete' })
   ]);
+});
+
+it('resets a test bar behind earlier work and completes it after its own minutes as head', async () => {
+  const previous = bar('previous', 1, { isCompleted: true });
+  const next = bar('next', 3);
+  items = [previous, next];
+  const target: TestBar = { id: 'test-bar', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site', sequence: 1, partName: null,
+    resourceCd: '1', minutes: 5, alternateRank: 2, version: 1, completedAt: null, deletedAt: null, createdAt: date(0),
+    updatedAt: date(0), mountedAt: date(0), countingStartedAt: null, palletNo: 12 };
+  mountedTests = [target];
+  await tick(date(1));
+  expect(target.countingStartedAt).toEqual(date(1));
+
+  // A reorder after the timing pass must still stop completion under the board lock.
+  mocks.lockState.mockImplementationOnce(async () => { previous.isCompleted = false; return { id: 'board' }; });
+  await tick(date(6));
+  expect(target.completedAt).toBeNull();
+  await tick(date(7));
+  expect(target.countingStartedAt).toBeNull();
+
+  previous.isCompleted = true;
+  await tick(date(8));
+  mounts = [mount(next)];
+  await tick(date(12));
+  expect(target.completedAt).toBeNull();
+  expect(mounts[0]!.countingStartedAt).toBeNull();
+  await tick(date(13));
+  expect(target).toMatchObject({ completedAt: date(13), version: 2, mountedAt: null, countingStartedAt: null, palletNo: null });
+  expect(mounts[0]!.countingStartedAt).toEqual(date(13));
 });
 
 it('starts a new head right after a write but leaves stopping to the scheduler', async () => {

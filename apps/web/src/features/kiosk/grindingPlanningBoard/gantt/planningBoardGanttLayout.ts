@@ -400,16 +400,16 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     const pausesForBreaks = !options.runsThroughBreaks?.has(resource);
     const cursor = nextWorkingStart(cursors.get(resource) ?? now, hours, pausesForBreaks);
     const ready = readyAt(item);
-    const mountedHeadMinutes = countingStart !== undefined && item.kind !== 'test'
-      ? planningBoardMountMinutes(item, setupByResource.get(resource)) : undefined;
-    const unknown = mountedHeadMinutes === null || requiredMinutesUnknown(item);
+    const countingMinutes = countingStart !== undefined
+      ? (item.kind === 'test' ? item.minutes : planningBoardMountMinutes(item, setupByResource.get(resource))) : undefined;
+    const unknown = countingMinutes === null || requiredMinutesUnknown(item);
     const setup = planningBoardUnitSetupMinutes(item, previousParts.get(resource), previousPieceIds.get(resource), setupByResource.get(resource));
     // The physical machine runs on wall-clock time, including breaks. Until the server completes it,
     // the head stays visible up to the next working moment instead of falling behind "now".
-    const wallClock = countingStart !== undefined && mountedHeadMinutes != null;
+    const wallClock = countingStart !== undefined && countingMinutes != null;
     let timing;
     if (wallClock) {
-      const end = Math.max(countingStart + mountedHeadMinutes / 1440, cursor);
+      const end = Math.max(countingStart + countingMinutes / 1440, cursor);
       timing = { start: countingStart, end, segments: [{ start: countingStart, end }] };
     } else {
       timing = placeForward(Math.max(cursor, ready), unknown ? 0 : ganttRequiredMinutes(item)! + setup, hours, pausesForBreaks);
@@ -424,12 +424,12 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       overlaps: [], flagged: false,
       ...(isUnitPiece(item) ? buildUnitSegments(item, timing.segments, setup) : {}),
       ...(allLanes.get(resource)?.[0] === item && item.kind !== 'test' && item.mountedResourceCd === resource ? { mountedHead: true } : {}),
-      ...(wallClock ? { mountedHeadMinutes } : {}),
+      ...(wallClock && item.kind !== 'test' ? { mountedHeadMinutes: countingMinutes } : {}),
       ...(!wallClock && ready > cursor + 1e-10 ? { waitFrom: cursor, predecessorEnd: ready } : {}) });
     cursors.set(resource, Math.max(now, timing.end));
   };
   for (const [resource, [head]] of lanes) {
-    if (!head || head.kind === 'test' || head.mountedResourceCd !== resource || !head.countingStartedAt) continue;
+    if (!head || head.mountedResourceCd !== resource || !head.countingStartedAt) continue;
     const start = jstDay(new Date(head.countingStartedAt));
     if (Number.isFinite(start)) place(head, resource, start);
   }

@@ -23,11 +23,15 @@ async function recordPlanningTestBarPartName(tx: Prisma.TransactionClient, siteK
     create: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, partName, usedAt }, update: { usedAt }
   });
 }
+export const clearedTestBarMount = { mountedAt: null, countingStartedAt: null, palletNo: null } as const;
+
 export function projectPlanningTestBar(row: ProductionScheduleGrindingPlanningBoardTestBar): GrindingPlanningBoardTestBar {
   return { kind: 'test', itemId: `test:${row.id}`, itemRevision: `test:${row.id}:${row.version}`, version: row.version,
     sequence: row.sequence, partName: row.partName, name: row.partName || `テスト${row.sequence}`, resourceCd: row.resourceCd, minutes: row.minutes,
     alternateRank: row.alternateRank, isCompleted: row.completedAt != null,
-    completedAt: row.completedAt?.toISOString() ?? null, deletedAt: row.deletedAt?.toISOString() ?? null };
+    completedAt: row.completedAt?.toISOString() ?? null, deletedAt: row.deletedAt?.toISOString() ?? null,
+    mountedResourceCd: row.mountedAt ? row.resourceCd : null, mountedPalletNo: row.palletNo ?? null,
+    countingStartedAt: row.countingStartedAt?.toISOString() ?? null };
 }
 export async function getPlanningTestBarPartCandidates(params: { siteKey: string; resourceCd?: string }): Promise<GrindingPlanningBoardTestBarPartCandidatesResponse> {
   const resourceCd = params.resourceCd == null ? null : normalizeProductionScheduleResourceCd(params.resourceCd);
@@ -241,6 +245,10 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
 }
 export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBarMutationRequest & { siteKey: string; id: string; action: GrindingPlanningBoardTestBarAction }): Promise<GrindingPlanningBoardTestBarMutationResponse> {
   assertWritablePlanningItemIds([params.id, params.restoreAfterItemId]);
+  const { action, mountedPalletNo } = params;
+  if (mountedPalletNo != null && action !== 'mount') {
+    throw new ApiError(400, 'パレット番号は取り付けと一緒に指定してください', undefined, 'INVALID_MOUNT_PALLET');
+  }
   if (params.action === 'minutes') assertTestBarMinutes(params.minutes);
   const partName = params.partName?.trim();
   if (params.action === 'rename' && !isValidTestBarPartName(partName ?? '')) {
@@ -250,11 +258,27 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
     const row = await tx.productionScheduleGrindingPlanningBoardTestBar.findFirst({ where: { id: params.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey } });
     if (!row) throw new ApiError(404, 'テスト加工がありません', undefined, 'TEST_BAR_NOT_FOUND');
     if (row.version !== params.expectedVersion || (params.action !== 'restore' && row.deletedAt)) throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
+    if (row.completedAt && (action === 'mount' || action === 'unmount')) throw new ApiError(409, '完了済みの工程は変更できません', undefined, 'COMPLETED_ITEM');
     const current = await readLane(row.resourceCd);
+    if (action === 'mount' && !isCategoryResource(row.resourceCd, 'cutting', current.policy)) throw new ApiError(400, '取り付ける切削の加工機を指定してください', undefined, 'INVALID_MOUNT_RESOURCE');
+    const changes: Prisma.ProductionScheduleGrindingPlanningBoardTestBarUpdateInput = {};
+    switch (action) {
+      case 'mount':
+        if (!row.mountedAt) Object.assign(changes, { mountedAt: new Date(), countingStartedAt: null });
+        changes.palletNo = mountedPalletNo ?? null;
+        break;
+      case 'unmount': Object.assign(changes, clearedTestBarMount); break;
+      case 'delete': Object.assign(changes, clearedTestBarMount, { deletedAt: new Date() }); break;
+      case 'restore': Object.assign(changes, clearedTestBarMount, { deletedAt: null }); break;
+      case 'minutes': changes.minutes = params.minutes; break;
+      case 'rename': changes.partName = partName; break;
+      case 'complete': Object.assign(changes, clearedTestBarMount, { completedAt: new Date() }); break;
+      case 'incomplete': Object.assign(changes, clearedTestBarMount, { completedAt: null }); break;
+    }
     await tx.productionScheduleGrindingPlanningBoardTestBar.update({ where: { id: row.id }, data: {
       // Only a rename moves updatedAt; other edits keep it.
       ...(params.action === 'rename' ? {} : { updatedAt: row.updatedAt }),
-      ...(params.action === 'delete' ? { deletedAt: new Date() } : params.action === 'restore' ? { deletedAt: null } : params.action === 'minutes' ? { minutes: params.minutes } : params.action === 'rename' ? { partName } : { completedAt: params.action === 'complete' ? new Date() : null }), version: { increment: 1 }
+      ...changes, version: { increment: 1 }
     } });
     if (params.action === 'rename' && partName) await recordPlanningTestBarPartName(tx, params.siteKey, partName);
     // Use the current predecessor position for restore, otherwise keep the tombstone rank.
