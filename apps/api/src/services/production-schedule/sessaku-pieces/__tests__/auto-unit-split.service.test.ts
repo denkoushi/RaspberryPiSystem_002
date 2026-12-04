@@ -91,7 +91,7 @@ describe('automatic unit split', () => {
   it.each([
     ['AUTO_UNIT_SPLIT_BUDGET', 'AUTO_UNIT_SPLIT_BUDGET'],
     ['AUTO_UNIT_SPLIT_YIELD', 'human_write']
-  ])('retries the same targeted lot in the priority round after %s', async (code, reason) => {
+  ])('retries the same lot in the next priority round after %s', async (code, reason) => {
     mocks.items = [item()];
     mocks.query.mockImplementation(async sql => sqlExcludedParents(sql).has('row:one')
       ? [] : [{ id: 'source', fseiban: 'S', parentId: 'row:one' }]);
@@ -102,9 +102,11 @@ describe('automatic unit split', () => {
     scheduler.start();
     try {
       expect(await splitSessakuUnitsForSeibans(params)).toEqual({ splitCount: 0, hasMore: true });
+      expect(mocks.transaction).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
       expect(mocks.warn.mock.calls.some(([entry]) => entry.event === 'sessaku_piece.auto_unit_split_deferred')).toBe(false);
       expect(mocks.callLog).toHaveBeenLastCalledWith(expect.objectContaining({ yieldReason: reason }), expect.any(String));
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(2000);
       expect(mocks.callLog).toHaveBeenLastCalledWith(expect.objectContaining({ processedLotCount: 1 }), expect.any(String));
       expect(mocks.split.mock.calls.map(([lot]) => lot.parentItemId)).toEqual(['row:one', 'row:one']);
     } finally {
@@ -112,7 +114,7 @@ describe('automatic unit split', () => {
       vi.useRealTimers();
     }
   });
-  it('commits one lot per save transaction within the shared eight-second budget', async () => {
+  it('commits one lot per priority transaction with the full background budget', async () => {
     mocks.items = [item(), item({ itemId: 'row:two', sourceRowId: 'two', fhincd: 'TWO' }),
       item({ itemId: 'row:three', sourceRowId: 'three', fhincd: 'THREE' })];
     mocks.query.mockImplementation(async () => mocks.items.map(row => ({ id: row.sourceRowId, fseiban: 'S', parentId: row.itemId })));
@@ -128,12 +130,20 @@ describe('automatic unit split', () => {
       return result;
     });
     mocks.split.mockResolvedValue({ pieceSetVersion: 1 });
-    expect(await splitSessakuUnitsForSeibans({ siteKey: 'save-transactions', fseibans: ['S'] })).toEqual({ splitCount: 2, hasMore: true });
-    expect(lotsPerTransaction).toEqual([['row:one'], ['row:two']]);
-    expect(mocks.transaction.mock.calls.map(([, options]) => options)).toEqual([
-      { timeout: 7200, maxWait: 800 }, { timeout: 3690, maxWait: 410 }
-    ]);
-    expect(performance.now()).toBe(7800);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const scheduler = createSessakuAutoUnitSplitScheduler();
+    scheduler.start();
+    try {
+      expect(await splitSessakuUnitsForSeibans({ siteKey: 'save-transactions', fseibans: ['S'] })).toEqual({ splitCount: 0, hasMore: true });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(lotsPerTransaction).toEqual([['row:one'], ['row:two']]);
+      expect(mocks.transaction.mock.calls.map(([, options]) => options)).toEqual([
+        { timeout: 27000, maxWait: 1000 }, { timeout: 27000, maxWait: 1000 }
+      ]);
+    } finally {
+      await scheduler.stop();
+      vi.useRealTimers();
+    }
   });
   it.each(['AUTO_UNIT_SPLIT_YIELD', 'AUTO_UNIT_SPLIT_BUDGET', 'SPLIT_FAILED', 'P2028'])(
     'defers a %s head, progresses the tail and retries after expiry', async (code) => {

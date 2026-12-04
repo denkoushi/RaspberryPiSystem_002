@@ -66,7 +66,7 @@ async function projection(tx: Prisma.TransactionClient, siteKey: string, key: Se
   siteData?: { state: { seibanOrder: Prisma.JsonValue }; overrides: Awaited<ReturnType<typeof readOverrides>>; ranks: Awaited<ReturnType<typeof readRanks>> }, dueSource?: 'excel' | 'scaw') {
   const state = siteData?.state ?? await tx.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({ where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } } });
   const fseibans = allSiteRows ? [...stateOrder(state), key.fseiban] : [key.fseiban];
-  const shared = source ?? await readProjectionSource(tx, fseibans);
+  const shared = source ?? await readProjectionSource(tx, fseibans, audit);
   const scope = new Set(fseibans.map((value) => value.trim()).filter(Boolean));
   const rows = source ? shared.rows.filter((row) => scope.has(sessakuPieceKeyFromRow(row.rowData).fseiban)) : shared.rows;
   const itemKeys = siteData ? [] : [...rows.map((row) => buildGrindingPlanningBoardRowItemId(row.rowData)),
@@ -75,11 +75,11 @@ async function projection(tx: Prisma.TransactionClient, siteKey: string, key: Se
   const ranks = siteData?.ranks ?? await timed(audit, 'ranksMs', () => readRanks(tx, rows.map((row) => row.id), siteKey));
   // Split intervals need operation definitions even for placement: completed ranges leave the lane.
   const hasOpSplits = [...shared.pieceSets.values()].some((set) => set.pieces.some((piece) => piece.opSplits?.length));
-  const resourceMinutes = allSiteRows && !hasOpSplits ? undefined : await getGrindingPlanningBoardResourceMinutes({ siteKey }, tx);
-  const resourceCapacity = allSiteRows ? undefined : await getGrindingPlanningBoardResourceCapacity({ siteKey }, tx);
+  const resourceMinutes = allSiteRows && !hasOpSplits ? undefined : await timed(audit, 'resourceConfigMs', () => getGrindingPlanningBoardResourceMinutes({ siteKey }, tx));
+  const resourceCapacity = allSiteRows ? undefined : await timed(audit, 'resourceConfigMs', () => getGrindingPlanningBoardResourceCapacity({ siteKey }, tx));
   const input = { dueSource, resourceMinutes, resourceCapacity, placementOnly: allSiteRows, rows, details: shared.details, overrides, pieceSets: shared.pieceSets, ranks, seibanOrder: stateOrder(state), category: 'all' as const, view: 'resource' as const };
   // Lane replacement only consumes pieces; avoid projecting every parent a second time.
-  return timed(audit, 'projectMs', async (): Promise<LaneReplacementState & { parents: GrindingPlanningBoardItem[] }> => ({ parents: allSiteRows ? [] : projectGrindingPlanningBoard(input).items, pieces: projectGrindingPlanningBoard({ ...input, includePieces: true }).items, seibanOrder: stateOrder(state), overrides, stateVersionIncrements: 0, laneWrites: createLaneWrites(overrides) }));
+  return timed(audit, 'projectMs', async (): Promise<LaneReplacementState & { parents: GrindingPlanningBoardItem[]; resourceCapacity: typeof resourceCapacity }> => ({ parents: allSiteRows ? [] : projectGrindingPlanningBoard(input).items, pieces: projectGrindingPlanningBoard({ ...input, includePieces: true }).items, seibanOrder: stateOrder(state), overrides, stateVersionIncrements: 0, laneWrites: createLaneWrites(overrides), resourceCapacity }));
 }
 async function readLaneScope(tx: Prisma.TransactionClient, sites: string[], key: SessakuPieceLogicalKey, removed: string[], later: LaterProcess[]): Promise<SessakuLaneSourceScope> {
   // Later replacements share this projection, including their lanes at every affected site.
@@ -169,7 +169,7 @@ export async function beforeProjections(tx: Prisma.TransactionClient, sites: str
     state, overrides: new Map(overrides.filter((row) => row.siteKey === state.siteKey).map((row) => [row.itemKey, row])),
     ranks: siteRanks.get(state.siteKey)!
   }, dueSource));
-  if (batch) { batch.before = before; batch.initialBefore = copyBatchProjections(before); batch.states = states; batch.source = source; batch.ranks = siteRanks; }
+  if (batch) { batch.before = before; batch.initialBefore = await timed(audit, 'batchProjectionCopyMs', async () => copyBatchProjections(before)); batch.states = states; batch.source = source; batch.ranks = siteRanks; }
   return before;
 }
 export async function saveSiteVersions(tx: Prisma.TransactionClient, before: Map<string, Awaited<ReturnType<typeof projection>>>, once = false) {
@@ -332,10 +332,11 @@ async function operate(params: { verifyMount?: MountCompletionGuard; lockOperati
           const value = Reflect.get(object, property);
           if (typeof value === 'function') return async (...args: unknown[]) => {
             if (params.autoUnitSplit) assertActive();
+            const started = performance.now();
             if (params.audit?.timing) params.audit.timing.dbCallCount += 1;
             const query = Reflect.apply(value, object, args);
             if (batch) pending.push(Promise.resolve(query));
-            const result = await query;
+            const result = await Promise.resolve(query).finally(() => { if (params.audit?.timing) params.audit.timing.dbAwaitMs += performance.now() - started; });
             if (params.autoUnitSplit) assertActive();
             return result;
           };
@@ -365,9 +366,9 @@ async function operate(params: { verifyMount?: MountCompletionGuard; lockOperati
         }
       });
       if (batch) { lockedKeys = batch.lockedKeys; for (const id of batch.rowIds) lockedRowIds.add(id); }
-      const set = await readSessakuPieceSet(tx, key);
+      const set = await timed(params.audit, 'pieceSetReadMs', () => readSessakuPieceSet(tx, key));
       const discoverUnsplit = typeof params.discoverUnsplitLater === 'function' ? params.discoverUnsplitLater(set) : params.discoverUnsplitLater === true;
-      const later = await readLaterProcesses(tx, key, set, discoverUnsplit);
+      const later = await timed(params.audit, 'laterReadMs', () => readLaterProcesses(tx, key, set, discoverUnsplit));
       const unlocked = later.filter((process) => !lockedKeys.has(encodeSessakuPieceKey(process.key)) || (process.rowId && !lockedRowIds.has(process.rowId)));
       if (batch && (!lockedKeys.has(encodeSessakuPieceKey(key)) || unlocked.length)) conflict('STALE_SESSAKU_PIECES');
       if (unlocked.length) {
@@ -380,17 +381,17 @@ async function operate(params: { verifyMount?: MountCompletionGuard; lockOperati
       const overrideSites = new Set(siteOverrides.map((o) => o.siteKey));
       const sites = (await tx.productionScheduleGrindingPlanningBoardState.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }, orderBy: { siteKey: 'asc' } }))
         .filter((state) => state.siteKey === params.siteKey || stateOrder(state).includes(key.fseiban) || overrideSites.has(state.siteKey)).map((s) => s.siteKey);
-      const winner = await findSessakuPieceWinner(tx, key);
+      const winner = await timed(params.audit, 'winnerReadMs', () => findSessakuPieceWinner(tx, key));
       if (!winner) conflict('SOURCE_ITEM_MISSING');
       if (batch && !batch.rowIds.has(winner.id)) conflict('STALE_SESSAKU_PIECES');
       if (!batch) await timed(params.audit, 'lockWaitMs', async () => {
         await acquireProductionScheduleParentRowLockInTransaction(tx, winner.id);
         await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${winner.id} FOR UPDATE`;
       });
-      const detail = (await readRowDetails(tx, [winner.id])).get(winner.id);
+      const detail = (await timed(params.audit, 'rowDetailsMs', () => readRowDetails(tx, [winner.id]))).get(winner.id);
       if (params.audit) params.audit.beforeJson = { count: set?.pieces.length ?? 0, quantities: (set?.pieces ?? []).map((p) => p.quantity), pieceIds: (set?.pieces ?? []).map((p) => p.id), completedPieceIds: (set?.pieces ?? []).filter((p) => p.isCompleted).map((p) => p.id), plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null };
       if ((set?.version ?? 0) !== params.expectedPieceSetVersion) conflict();
-      const laterBefore = await readLaterPieceAuditSnapshots(tx, [key]);
+      const laterBefore = params.audit ? await timed(params.audit, 'laterAuditMs', () => readLaterPieceAuditSnapshots(tx, [key])) : [];
       if (params.audit?.timing) params.audit.timing.siteCount = sites.length;
       const current = await timed(params.audit, 'beforeProjectionMs', () => projection(tx, params.siteKey, key, false, undefined, undefined, undefined, params.dueSource));
       await params.verifyMount?.(tx, winner.id);
@@ -400,12 +401,12 @@ async function operate(params: { verifyMount?: MountCompletionGuard; lockOperati
       const { saved, result } = await (async () => {
         try {
           await action(tx, { key, winner, set, current, definitionKeys, external: detail?.productionScheduleExternalCompletion?.isExternallyCompleted === true, plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null, sites, later });
-          const saved = await readSessakuPieceSet(tx, key);
-          const result = await reconcileSessakuPieceProgress(tx, key, { emptyIsIncomplete: true, source: params.autoUnitSplit ? {
+          const saved = await timed(params.audit, 'pieceSetReadMs', () => readSessakuPieceSet(tx, key));
+          const result = await timed(params.audit, 'progressMs', () => reconcileSessakuPieceProgress(tx, key, { emptyIsIncomplete: true, source: params.autoUnitSplit ? {
             set: saved, rowId: winner.id, externallyCompleted: detail?.productionScheduleExternalCompletion?.isExternallyCompleted === true,
             previousCompleted: detail?.productionScheduleProgress?.isCompleted ?? null,
             plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null
-          } : undefined });
+          } : undefined }));
           return { saved, result };
         } finally {
           if (params.audit?.timing) params.audit.timing.writeMs += performance.now() - writeStarted - (params.audit.timing.beforeProjectionMs - beforeProjectionMs)
@@ -415,7 +416,7 @@ async function operate(params: { verifyMount?: MountCompletionGuard; lockOperati
       const after = await timed(params.audit, 'afterProjectionMs', () => projection(tx, params.siteKey, key, false, undefined, undefined, undefined, params.dueSource));
       if (params.audit) Object.assign(params.audit, { resultPieceIds: [...new Set([...(params.audit.pieceIds ?? []), ...(saved?.pieces ?? []).filter((p) => !set?.pieces.some((before) => before.id === p.id)).map((p) => p.id)])], resultVersion: saved?.version ?? 0, afterJson: { ...params.audit.afterJson, count: saved?.pieces.length ?? 0, quantities: (saved?.pieces ?? []).map((p) => p.quantity), pieceIds: (saved?.pieces ?? []).map((p) => p.id), completedPieceIds: (saved?.pieces ?? []).filter((p) => p.isCompleted).map((p) => p.id), plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null } });
       if (params.audit) {
-        const changes = collectLaterPiecePropagationAudits(laterBefore, await readLaterPieceAuditSnapshots(tx, [key], laterBefore), params.siteKey);
+        const changes = await timed(params.audit, 'laterAuditMs', async () => collectLaterPiecePropagationAudits(laterBefore, await readLaterPieceAuditSnapshots(tx, [key], laterBefore), params.siteKey));
         if (changes.length) {
           params.audit.beforeJson = { ...params.audit.beforeJson, laterProcesses: changes[0].beforeJson!.laterProcesses };
           params.audit.afterJson = { ...params.audit.afterJson, laterProcesses: changes[0].afterJson!.laterProcesses };
@@ -431,7 +432,7 @@ async function operate(params: { verifyMount?: MountCompletionGuard; lockOperati
   for (let attempt = 0; attempt < 3; attempt++) {
     try { return await execute(); }
     catch (error) {
-      if (error === retryWithExpandedLocks) continue;
+      if (error === retryWithExpandedLocks) { if (params.audit?.timing) params.audit.timing.lockRetryCount += 1; continue; }
       if (params.autoUnitSplit) {
         if (isAutoUnitSplitBusyError(error)) conflict('AUTO_UNIT_SPLIT_BUSY');
       }
@@ -456,15 +457,14 @@ export async function splitSessakuPieces(params: SessakuPiecesSplitRequest & { s
       const item = params.targetPieceId
         ? c.current.pieces.find((item) => item.pieceId === params.targetPieceId)
         : c.current.parents.find((item) => item.itemId === params.parentItemId);
-      const capacity = await getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey }, tx);
-      if (c.set?.autoUnitSplitHeldAt || !item || !isUnitSplitEnabled(item.effectiveResourceCd, capacity)
+      if (c.set?.autoUnitSplitHeldAt || !item || !isUnitSplitEnabled(item.effectiveResourceCd, c.current.resourceCapacity!)
         || !Number.isSafeInteger(c.plannedQuantity) || c.plannedQuantity! < 2 || c.plannedQuantity! > 50
         || !Number.isSafeInteger(item.plannedQuantity) || item.plannedQuantity! < 2 || item.plannedQuantity! > 50) {
         conflict('AUTO_UNIT_SPLIT_INELIGIBLE');
       }
       if (!isFirstAutoUnitSplitProcess(item, c.current.parents)) conflict('AUTO_UNIT_SPLIT_STRUCTURALLY_INELIGIBLE');
     }
-    const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
+    const policy = await timed(params.audit, 'resourceConfigMs', () => getResourceCategoryPolicy({ siteKey: params.siteKey }, params.autoUnitSplit ? tx : undefined));
     if (!isProductionScheduleCuttingResourceCd(c.key.fsigencd, policy)) throw new ApiError(403, '切削工程だけ分割できます', undefined, 'RESOURCE_CATEGORY_MISMATCH');
     if (!c.key.fseiban || !c.key.fhincd || !c.key.fsigencd || !c.key.fkojun || c.key.fseiban === '********') conflict('UNSUPPORTED_PIECE_PARENT');
     if (c.external) conflict('EXTERNALLY_COMPLETED_ITEM');

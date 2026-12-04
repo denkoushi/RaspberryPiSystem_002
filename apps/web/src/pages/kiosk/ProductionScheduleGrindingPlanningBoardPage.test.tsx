@@ -1514,8 +1514,10 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(refreshes()).toBe(0);
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(refreshes()).toBe(expected);
-    await act(() => vi.advanceTimersByTimeAsync(15_000));
-    expect(refreshes()).toBe(expected);
+    await act(() => vi.advanceTimersByTimeAsync(205_000));
+    expect(refreshes()).toBe(expected * 6);
+    await act(() => vi.advanceTimersByTimeAsync(300_000));
+    expect(refreshes()).toBe(expected * 6);
   });
 
   it('reads Excel by default and switches the board query to SCAW and back', () => {

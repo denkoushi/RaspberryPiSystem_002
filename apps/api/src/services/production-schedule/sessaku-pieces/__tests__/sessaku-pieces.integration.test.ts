@@ -882,17 +882,26 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
   async function countDriverSql<T>(work: () => Promise<T>) {
     const counts: Record<string, number> = { candidateMs: 0, lockWaitMs: 0, projection: 0, pieceCreationMs: 0,
       propagationMs: 0, siteVersionMs: 0, versionUpdate: 0, placementUpsert: 0, overrideDelete: 0, other: 0 };
+    const driverMs: Record<string, number> = {};
+    const measure = process.env.SESSAKU_SPLIT_MEASURE === '1';
     const query = pg.Client.prototype.query;
     const spy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation((function (this: pg.Client, ...args: unknown[]) {
       const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string })?.text ?? '';
       let stage = pieceTimingStage.getStore() ?? 'other';
+      const timingStage = text.includes('pg_blocking_pids') ? 'yieldCheckMs' : stage;
       if (/^\s*(INSERT|UPDATE|DELETE).*"ProductionScheduleGrindingPlanningBoardOverride"/s.test(text)) {
         stage = text.includes('INSERT') ? 'placementUpsert' : text.includes('DELETE') ? 'overrideDelete' : 'versionUpdate';
       } else if (/Projection|sourceWinner|sourceDetails|sourcePieceSets|overridesMs|ranksMs|projectMs|laneDiscovery/.test(stage)) stage = 'projection';
       counts[stage] = (counts[stage] ?? 0) + 1;
-      return Reflect.apply(query, this, args);
+      const started = measure ? performance.now() : 0;
+      const result = Reflect.apply(query, this, args);
+      if (measure && result instanceof Promise) {
+        const record = () => { driverMs[timingStage] = (driverMs[timingStage] ?? 0) + performance.now() - started; };
+        void result.then(record, record);
+      }
+      return result;
     }) as never);
-    try { return { result: await work(), counts }; }
+    try { return { result: await work(), counts, driverMs }; }
     finally { spy.mockRestore(); }
   }
   function productionLaneFixture(lotCount = 1) {
@@ -993,7 +1002,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         let timing!: PieceOperationTiming;
         let totalMs!: number;
         const started = performance.now();
-        let currentSql: Record<string, number> = {};
+        let batchTiming: PieceOperationTiming | undefined;
         const measured = await countDriverSql(async () => {
           if (mode === 'direct') {
             const audit: PieceAuditContext = { action: 'auto_unit_split_lot', siteKey: site };
@@ -1010,9 +1019,13 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
               where: { requestId, action: 'auto_unit_split_lot', fseiban: seiban }
             });
             timing = log.timing as unknown as PieceOperationTiming;
+            const batchLog = await prisma.productionScheduleSessakuPieceAuditLog.findFirstOrThrow({
+              where: { requestId, action: 'auto_unit_split' }
+            });
+            batchTiming = batchLog.timing as unknown as PieceOperationTiming;
           }
         });
-        currentSql = measured.counts;
+        const currentSql = measured.counts;
         expect(timing.upsertCount).toBe(140);
         expect(timing.versionUpdateCount).toBe(0);
         expect(currentSql.versionUpdate).toBe(0);
@@ -1035,8 +1048,9 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         }
         if (measure) console.info('legacy VALUES reference', { placement, mode, ...legacyAudit.timing, sqlByStage: legacySql, pi5EstimatedMs: legacyAudit.timing!.totalMs * 2.6 });
         if (measure) console.info(mode === 'direct' ? 'production-scale unit split' : 'unit split including discovery', {
-          placement, quantity: 5, fixtureRows: 4583, ...timing, sqlByStage: currentSql, pi5EstimatedMs: timing.totalMs * 2.6,
-          ...(mode === 'auto' ? { lotTotalMs: timing.totalMs, totalMs } : {})
+          placement, quantity: 5, fixtureRows: 4583, ...timing, sqlByStage: currentSql,
+          driverMsByStage: measured.driverMs, pi5EstimatedMs: timing.totalMs * 2.6,
+          ...(mode === 'auto' ? { lotTotalMs: timing.totalMs, totalMs, batchTiming } : {})
         });
         const sets = await readSessakuPieceSets(prisma, await readWinnerRowsByFseibans(prisma, [seiban]));
         const overrides = await prisma.productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey: { in: sites } } });

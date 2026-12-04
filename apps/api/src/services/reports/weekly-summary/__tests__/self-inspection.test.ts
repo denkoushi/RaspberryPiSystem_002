@@ -83,6 +83,21 @@ describe('buildSelfInspectionPartSummary', () => {
     ]);
   });
 
+  it('続けて合格の数は、判定と同じく変化点から数え直した値にする', () => {
+    const sessions = ['2026-11-18', '2026-11-19', '2026-11-25'].map((day) => session(day, [[item('1'), 10]]));
+    const insight = buildReductionPartInsight({
+      sessions, activeTemplate: null, changePoints: [], latestDecision: null, nonconformityCount: 0, periodDays: 90,
+    });
+    const metrics = { ...insight.metrics, consecutivePassLots: 3, consecutivePassLotsSinceChangePoint: 1 };
+    const build = (resetStreakOnChangePoint: boolean) =>
+      buildSelfInspectionPartSummary(
+        { sessions, insight: { ...insight, metrics } },
+        { ...DEFAULT_SELF_INSPECTION_REDUCTION_POLICY, resetStreakOnChangePoint },
+        new Date('2026-11-30T00:00:00+09:00'),
+      );
+    expect([build(true).streak, build(false).streak]).toEqual([1, 3]);
+  });
+
   it('Cpk を計算できる箇所が無ければ、判定を決めた箇所も無い', () => {
     expect(summarize([session('2026-11-30', [[item('1'), 10], [item('1'), 10]])]).worstItemName).toBeNull();
   });
