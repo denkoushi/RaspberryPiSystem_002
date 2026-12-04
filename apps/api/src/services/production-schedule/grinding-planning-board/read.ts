@@ -30,6 +30,7 @@ import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWi
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, uniqueFseibans, valueAsString } from './shared.js';
+import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
 import { readPlanningSource } from './planning-source.js';
 import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateUncheckedFseibans, stateOrder } from './state.js';
@@ -109,7 +110,7 @@ async function attachCompletedAt(client: DbClient, items: GrindingPlanningBoardI
   }
 }
 
-type PlanningPayloadRequest = { scheduleSource?: GrindingPlanningBoardScheduleSource; includePieces?: boolean; dueSource?: BoardDueSource; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; fseibans?: string[]; completionFilter?: 'all' | 'complete' | 'incomplete'; includeLoad?: boolean; snapshotStore?: LeaderboardShellSnapshotStore };
+type PlanningPayloadRequest = { scheduleSource?: GrindingPlanningBoardScheduleSource; includePieces?: boolean; dueSource?: BoardDueSource; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; fseibans?: string[]; completionFilter?: 'all' | 'complete' | 'incomplete'; includeLoad?: boolean; includeMountedSeibans?: boolean; snapshotStore?: LeaderboardShellSnapshotStore };
 type PlanningPayloadBuild = { orderedIds: readonly string[]; payload: PlanningSnapshotPayload; generationToken: string };
 const inFlightPlanningPayloads = new WeakMap<LeaderboardShellSnapshotStore, Map<string, Promise<PlanningPayloadBuild>>>();
 
@@ -120,13 +121,15 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
   const stateForRead = await perf.measure('state', () => getOrCreateState(params.siteKey, [], prisma));
   const order = stateOrder(stateForRead);
   const requestedFseibans = params.fseibans && params.fseibans.length > 0 ? uniqueFseibans(params.fseibans) : undefined;
-  const requested = requestedFseibans ? new Set(requestedFseibans) : undefined;
   const completionFilter = params.completionFilter ?? 'all';
   const includeLoad = params.includeLoad !== false;
+  const includeMountedSeibans = params.includeMountedSeibans && params.category === 'cutting' && completionFilter === 'complete';
+  const mounted = includeMountedSeibans && order.length ? readUndismissedMountSeibans() : []; // An undismissed blink outlives its seiban's column.
   // Capture the other source generations while resolving the selected piece parents,
   // so a schedule-source update during selection still invalidates the final token.
-  const selection = readScheduleSourceExcludedFseibans(params.scheduleSource, includeLoad ? undefined : order).then((excludedFseibans) => {
+  const selection = Promise.all([mounted, readScheduleSourceExcludedFseibans(params.scheduleSource, includeLoad ? undefined : order)]).then(([mounts, excludedFseibans]) => {
     const excluded = new Set(excludedFseibans);
+    const requested = includeMountedSeibans || requestedFseibans ? new Set([...(requestedFseibans ?? []), ...mounts.map(({ fseiban }) => fseiban)]) : undefined;
     const selected = order.filter((value) => (!requested || requested.has(value)) && !excluded.has(value));
     return { excludedFseibans, selected, pieceScope: includeLoad ? undefined : { fseibans: selected } };
   });
@@ -142,8 +145,8 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
     reusablePayloads = new Map();
     reusablePlanningPayloads.set(store, reusablePayloads);
   }
-  const request: ReusablePlanningPayload['request'] = { scheduleSource: params.scheduleSource ?? 'both', dueSource: params.dueSource ?? 'excel', category: params.category, view: params.view, requestedFseibans, completionFilter, includeLoad, includePieces: params.includePieces ?? false };
-  return { params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions: !requested && params.includePieces === true && (params.scheduleSource == null || params.scheduleSource === 'both'), filterFingerprint, store, reusablePayloads, request };
+  const request: ReusablePlanningPayload['request'] = { scheduleSource: params.scheduleSource ?? 'both', dueSource: params.dueSource ?? 'excel', category: params.category, view: params.view, requestedFseibans, completionFilter, includeLoad, includePieces: params.includePieces ?? false, includeMountedSeibans };
+  return { params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions: !requestedFseibans && !includeMountedSeibans && params.includePieces === true && (params.scheduleSource == null || params.scheduleSource === 'both'), filterFingerprint, store, reusablePayloads, request };
 }
 
 type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPayload>>;
@@ -172,6 +175,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   const missingStandardHoursRows = await perf.measure('missingStandardHours', () => readMissingStandardHoursBoardRows(prisma));
   const projection = await perf.measure('projection', () => projectCurrentBoard({ missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client: prisma, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names.machineNames)), source }));
   const filtered = completionFilter === 'complete' ? projection.items.filter((item) => item.isCompleted || item.quantityWarning) : completionFilter === 'incomplete' ? projection.items.filter((item) => !item.isCompleted || item.quantityWarning) : projection.items;
+  if (params.category === 'cutting') await attachPlanningBoardCompletionBlinks(prisma, filtered);
   // includeLoad always aggregates pieces, regardless of the board projection includePieces flag.
   const loadPresence = includeLoad ? await readScheduleRowPresence() : undefined;
   const loadWinners = includeLoad ? await resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, { generationToken: source.generationToken }) : undefined;
@@ -203,8 +207,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   const orderedIds = filtered.map((item) => item.itemId);
   const testBars = tests.testBars.filter((item) => isCategoryResource(item.resourceCd, params.category, projection.policy));
   const payload: PlanningSnapshotPayload = {
-    laneRevisions: includeLaneRevisions ? boardLaneRevisions(resources, projection.allItems, testBars, order) : undefined,
-    testBars,
+    testBars, laneRevisions: includeLaneRevisions ? boardLaneRevisions(resources, projection.allItems, testBars, order) : undefined,
     nextTestBarSequence: tests.nextTestBarSequence,
     items: projection.items,
     pairPieces: projection.pairPieces,
@@ -495,7 +498,7 @@ async function readPlanningItemsWithArrival(page: readonly GrindingPlanningBoard
   });
 }
 
-export async function getGrindingPlanningBoard(params: { scheduleSource?: GrindingPlanningBoardScheduleSource; includePieces?: boolean; dueSource?: BoardDueSource; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; fseibans?: string[]; cursor?: number; pageSize?: number; snapshotId?: string; completionFilter?: 'all' | 'complete' | 'incomplete'; includeLoad?: boolean; snapshotStore?: LeaderboardShellSnapshotStore }): Promise<GrindingPlanningBoardResponse> {
+export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & { cursor?: number; pageSize?: number; snapshotId?: string }): Promise<GrindingPlanningBoardResponse> {
   if ((params.cursor ?? 0) > 0 && !params.snapshotId) throw new ApiError(400, '続きの cursor には snapshotId が必要です', undefined, 'INVALID_PLANNING_BOARD_CURSOR');
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board');
   const context = await preparePlanningPayload(params, perf);
@@ -593,8 +596,7 @@ export async function getGrindingPlanningBoard(params: { scheduleSource?: Grindi
     resourceCategories: payload.resourceCategories,
     dueSource: params.dueSource ?? 'excel',
     items: pageWithMaterialArrival,
-    laneRevisions: payload.laneRevisions,
-    testBars: payload.testBars ?? [],
+    laneRevisions: payload.laneRevisions, testBars: payload.testBars ?? [],
     nextTestBarSequence: payload.nextTestBarSequence ?? 1,
     ...(params.category === 'cutting' ? { enteredOrderSupported: true as const } : {}),
     ...(includeLoad ? {} : { loadDeferred: true }),

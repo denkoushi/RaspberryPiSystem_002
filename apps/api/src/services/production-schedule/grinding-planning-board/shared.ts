@@ -30,6 +30,7 @@ export type ReusablePlanningPayload = {
     category: GrindingPlanningBoardCategory;
     view: GrindingPlanningBoardView;
     requestedFseibans?: string[];
+    includeMountedSeibans?: boolean;
     completionFilter: 'all' | 'complete' | 'incomplete';
     includeLoad: boolean;
     includePieces?: boolean;

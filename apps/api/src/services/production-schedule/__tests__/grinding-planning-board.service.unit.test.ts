@@ -773,6 +773,62 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it.each([
+    { name: 'an active record after the mount was deleted', expected: true },
+    { name: 'no active record', active: false },
+    { name: 'an unrelated source row with the same item key', sourceRowId: 'unrelated' },
+    { name: 'an unrelated item on the same source row', itemKey: 'row:other' },
+    { name: 'an incomplete item', isCompleted: false },
+    { name: 'the grinding board', category: 'grinding' as const }
+  ])('projects completion blink for $name', async ({ active = true, expected, sourceRowId, itemKey, isCompleted = true, category = 'cutting' }) => {
+    const projected = mocks.projectGrindingPlanningBoard();
+    const item = { ...projected.items[0]!, isCompleted };
+    mocks.projectGrindingPlanningBoard.mockReturnValueOnce({ ...projected, items: [item] });
+    const [detail] = await mocks.prisma.csvDashboardRow.findMany();
+    vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValueOnce({ baseWhere: { strings: ['TRUE'], values: [] } as never,
+      generationToken: 'generation', rows: [mocks.sourceRow], details: new Map([[mocks.sourceRow.id, detail]]), progressRows: [] });
+    const readBlinks = vi.fn().mockResolvedValue(active ? [{ sourceRowId: sourceRowId ?? item.sourceRowId, itemKey: itemKey ?? item.itemId }] : []);
+    const raw = mocks.prisma.$queryRaw.getMockImplementation()!;
+    mocks.prisma.$queryRaw.mockImplementation((sql, ...values) => Array.isArray(sql) && sql.join(' ').includes('SELECT b."sourceRowId", b."itemKey"')
+      ? readBlinks(sql.join(' '), ...values) : raw(sql, ...values));
+    const result = await getGrindingPlanningBoard({ siteKey: 'site-a', category, view: 'resource',
+      includeLoad: false, snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) });
+    expect(result.items[0]).toMatchObject({ itemId: item.itemId, isCompleted });
+    expect(result.items[0]!.completionBlinking).toBe(expected);
+    expect(result.items[0]!.mountedResourceCd).toBeFalsy();
+    if (category === 'cutting' && isCompleted) {
+      expect(readBlinks).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining('b."dismissedAt" IS NULL AND (b."sourceRowId", b."itemKey") IN'),
+        JSON.stringify([{ sourceRowId: item.sourceRowId, itemKey: item.itemId }])
+      );
+    } else {
+      expect(readBlinks).not.toHaveBeenCalled();
+    }
+  });
+
+  it('adds registered seibans with active blinks to a cutting completion read', async () => {
+    mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({
+      ...mocks.state, seibanOrder: ['VISIBLE', 'MOUNTED', 'UNRELATED']
+    });
+    const raw = mocks.prisma.$queryRaw.getMockImplementation()!;
+    const readBlinkSeibans = vi.fn().mockResolvedValue([{ fseiban: 'MOUNTED' }, { fseiban: 'UNREGISTERED' }]);
+    mocks.prisma.$queryRaw.mockImplementation((sql, ...values) => Array.isArray(sql) && sql.join(' ').includes('SELECT DISTINCT BTRIM(r."rowData"->>\'FSEIBAN\'')
+      ? readBlinkSeibans(sql.join(' ')) : raw(sql, ...values));
+    const source = vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValue({
+      baseWhere: { strings: ['TRUE'], values: [] } as never, generationToken: 'generation', rows: [], details: new Map(), progressRows: []
+    });
+    const params = { siteKey: 'site-a', category: 'cutting' as const, view: 'resource' as const,
+      completionFilter: 'complete' as const, includeLoad: false, includeMountedSeibans: true };
+    try {
+      const withVisible = await getGrindingPlanningBoard({ ...params, fseibans: ['VISIBLE'] });
+      expect(withVisible.seibanOrder).toEqual(['VISIBLE', 'MOUNTED']);
+      const mountedOnly = await getGrindingPlanningBoard(params);
+      expect(mountedOnly.seibanOrder).toEqual(['MOUNTED']);
+      expect(source).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: ['MOUNTED'] }));
+      expect(readBlinkSeibans).toHaveBeenLastCalledWith(expect.stringMatching(/FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink"[\s\S]+b\."dismissedAt" IS NULL/));
+    } finally { source.mockRestore(); }
+  });
+
+  it.each([
     ['manual', '2026-12-01T01:02:00.000Z'],
     ['import', '2026-12-02T03:04:00.000Z'],
     ['missing', null]

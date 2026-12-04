@@ -227,6 +227,63 @@ describe('planning board mount timing', () => {
   });
 });
 
+describe('planning board completion blink dismissal', () => {
+  const url = '/kiosk/production-schedule/grinding-planning-board/completion-blinks/dismiss';
+  const items = [{ itemId: 'row:a', sourceRowId: 'source-a' }, { itemId: 'piece:b', sourceRowId: 'source-b' }];
+  afterEach(() => { mocks.get.mockReset(); mocks.rewarm.mockReset(); });
+
+  it('timestamps matching active completion blinks in one write and uses the authenticated site for rewarm', async () => {
+    const auth = vi.fn(async () => ({ id: 'device-1' }));
+    const app = await createApp(auth);
+    const update = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardCompletionBlink, 'updateMany').mockResolvedValue({ count: 2 });
+    try {
+      const response = await app.inject({ method: 'POST', url, headers: { 'x-client-key': 'key-1' }, payload: { items, siteKey: 'foreign' } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ updatedCount: 2 });
+      expect(auth).toHaveBeenCalledExactlyOnceWith('key-1');
+      const now = update.mock.calls[0]?.[0]?.data.dismissedAt;
+      expect(now).toBeInstanceOf(Date);
+      expect(update).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          sourceRow: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID },
+          dismissedAt: null,
+          OR: [{ itemKey: 'row:a', sourceRowId: 'source-a' }, { itemKey: 'piece:b', sourceRowId: 'source-b' }]
+        },
+        data: { dismissedAt: now }
+      });
+      expect(mocks.rewarm).toHaveBeenLastCalledWith(expect.objectContaining({ siteKey: 'site-a' }));
+    } finally { update.mockRestore(); await app.close(); }
+  });
+
+  it('rejects empty, malformed and unauthenticated writes', async () => {
+    const app = await createApp(async (key) => {
+      if (!key) throw new ApiError(401, 'Unauthorized');
+      return { id: 'device-1' };
+    });
+    const update = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardCompletionBlink, 'updateMany').mockResolvedValue({ count: 0 });
+    try {
+      const request = { method: 'POST' as const, url, headers: { 'x-client-key': 'key-1' } };
+      expect((await app.inject({ ...request, payload: { items: [] } })).statusCode).toBe(400);
+      expect((await app.inject({ ...request, payload: { items: [{ itemId: 'row:a' }] } })).statusCode).toBe(400);
+      expect((await app.inject({ ...request, headers: {}, payload: { items } })).statusCode).toBe(401);
+      expect(update).not.toHaveBeenCalled();
+    } finally { update.mockRestore(); await app.close(); }
+  });
+
+  it('passes mounted-seiban discovery through the completed snapshot route', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    mocks.get.mockResolvedValue({ items: [] });
+    try {
+      const response = await app.inject({ method: 'GET',
+        url: '/kiosk/production-schedule/grinding-planning-board?category=cutting&completionFilter=complete&includeMountedSeibans=true' });
+      expect(response.statusCode).toBe(200);
+      expect(mocks.get).toHaveBeenLastCalledWith(expect.objectContaining({
+        category: 'cutting', completionFilter: 'complete', includeMountedSeibans: true
+      }));
+    } finally { await app.close(); }
+  });
+});
+
 describe('grinding planning board process chips', () => {
   const url = '/kiosk/production-schedule/grinding-planning-board/process-chips';
   const part = { fseiban: 'ORDER-1', productNo: '001', fhincd: 'PART-1' };
