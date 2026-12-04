@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useRef } from 'react';
 import { normalizeDueDateInput } from '../productionSchedule/dueManagement';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { planningBoardItemResource } from './planningBoardItemResource';
 import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { DuePickerState, FeedbackKind, PendingDueScopeUpdate } from './planningBoardPageModel';
@@ -14,7 +15,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
 function refreshedDueScopeItems(data: NonNullable<ReturnType<typeof useKioskGrindingPlanningBoardProgressive>['data']>, fseiban: string) {
   const items = data.items.filter((item) => item.fseiban === fseiban);
-  const lanes = new Set(items.map((item) => item.effectiveResourceCd ?? item.originalResourceCd ?? '未設定'));
+  const lanes = new Set(items.map((item) => planningBoardItemResource(item) ?? '未設定'));
   return { items, laneRevisions: data.laneRevisions && Object.fromEntries(Object.entries(data.laneRevisions).filter(([cd]) => lanes.has(cd))) };
 }
 

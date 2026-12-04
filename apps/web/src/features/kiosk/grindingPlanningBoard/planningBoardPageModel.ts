@@ -1,3 +1,4 @@
+import { planningBoardItemResource } from './planningBoardItemResource';
 import { resolveGrindingPlanningBoardDueDate } from './sortGrindingPlanningBoardItems';
 
 import type { PlanningBoardOrderMetrics } from './gantt/planningBoardAutoOrder';
@@ -27,7 +28,7 @@ export type ResourceOrderSnapshot = { resourceCd: string; itemIds: string[] };
 export function planningBoardOverrideResources(items: readonly GrindingPlanningBoardItem[], patches: ReadonlyMap<string, GrindingPlanningBoardOverrideItemRequest>) {
   return items.flatMap(item => {
     const target = patches.get(item.itemId)?.resourceCd;
-    const source = item.effectiveResourceCd ?? item.originalResourceCd;
+    const source = planningBoardItemResource(item);
     return target === undefined ? [source] : [source, target ?? item.originalResourceCd];
   });
 }

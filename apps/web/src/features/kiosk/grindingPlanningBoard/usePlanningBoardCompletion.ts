@@ -9,7 +9,7 @@ import { reportSessakuPieceError } from '../errorTelemetry';
 import { planningBoardCanMount } from './gantt/usePlanningBoardMountDoubleTap';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardItemCategory } from './planningBoardPageModel';
-import { planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
+import { isPlanningBoardWriteConflict, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 import { planningBoardChainCompletedKey, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
 
 import type { PlanningBoardMountActions } from './gantt/planningBoardGanttViewTypes';
@@ -108,7 +108,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
     } catch (error) {
       if (generation !== gate.generation()) return;
       notify(planningBoardWriteErrorMessage(error, '取り付け状態を保存できませんでした。時間をおいて再試行してください。'), 'error');
-      if (isAxiosError(error) && error.response?.status === 409) await (recoverConflict?.() ?? refetch()).catch(() => undefined);
+      if (isPlanningBoardWriteConflict(error)) await (recoverConflict?.() ?? refetch()).catch(() => undefined);
     } finally {
       mountPending.current.delete(item.itemId);
       setMountPendingIds(new Set(mountPending.current));
