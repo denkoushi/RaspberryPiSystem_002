@@ -36,7 +36,8 @@ export async function registerProductionScheduleDueManagementProcessingDueDateRo
         processingType: params.processingType,
         dueDateText: body.dueDate
       });
-      if (result.affectedRows > 0) await alignPlanningBoardMountTimingForActiveSites();
+      // Due dates are shared across sites; never hold the save response for every board.
+      if (result.affectedRows > 0) void alignPlanningBoardMountTimingForActiveSites();
       return result;
     }
   );

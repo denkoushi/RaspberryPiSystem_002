@@ -329,6 +329,24 @@ describe('CsvDashboardPostIngestService', () => {
     expect(resetSelfInspectionMachineBoardScheduleRowCaches).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID, syncFromSupplementDashboard],
+    [PRODUCTION_SCHEDULE_FKOJUNST_DASHBOARD_ID, syncFromFkojunstDashboard],
+    [PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID, syncFromStatusMailDashboard],
+  ])('aligns mount timing once after the %s sync saves', async (dashboardId, sync) => {
+    await new CsvDashboardPostIngestService().runAfterSuccessfulIngest({ dashboardId, ingestSource: 'gmail' });
+    expect(alignMountTiming).toHaveBeenCalledOnce();
+    expect(sync).toHaveBeenCalledBefore(alignMountTiming);
+  });
+
+  it('skips mount timing when the status mail sync fails', async () => {
+    syncFromStatusMailDashboard.mockRejectedValueOnce(new Error('sync failed'));
+    await expect(new CsvDashboardPostIngestService().runAfterSuccessfulIngest({
+      dashboardId: PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID, ingestSource: 'gmail',
+    })).rejects.toThrow('sync failed');
+    expect(alignMountTiming).not.toHaveBeenCalled();
+  });
+
   it('runs FKOBAINO purchase order lookup sync only for the FKOBAINO dashboard id', async () => {
     const svc = new CsvDashboardPostIngestService();
     const hit = await svc.runAfterSuccessfulIngest({

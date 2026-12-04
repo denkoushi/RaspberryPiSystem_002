@@ -28,7 +28,8 @@ export async function registerProductionScheduleDueDateRoute(
       dueDateText: body.dueDate,
       locationKey: toLegacyLocationKeyFromDeviceScope(deviceScopeKey)
     });
-    await alignPlanningBoardMountTimingForActiveSites();
+    // Due dates are shared across sites; never hold the save response for every board.
+    void alignPlanningBoardMountTimingForActiveSites();
     return result;
   });
 }

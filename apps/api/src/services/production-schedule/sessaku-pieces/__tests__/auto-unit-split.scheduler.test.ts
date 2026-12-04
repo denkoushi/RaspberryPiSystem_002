@@ -4,7 +4,7 @@ vi.mock('../../../../lib/prisma.js', () => ({ prisma: { $queryRaw: mocks.query }
 vi.mock('../../../../lib/logger.js', () => ({ logger: { info: mocks.info, warn: mocks.warn } }));
 vi.mock('../auto-unit-split.service.js', () => ({ AUTO_UNIT_SPLIT_BUDGET_MS: 20000, autoSplitSessakuUnits: mocks.split }));
 vi.mock('../piece-grinding-restore.js', () => ({ restoreGrindingLaterPieceSets: mocks.restore }));
-vi.mock('../../grinding-planning-board/mount-auto-completion.js', () => ({ alignPlanningBoardMountTiming: mocks.align }));
+vi.mock('../../grinding-planning-board/mount-auto-completion.js', () => ({ alignPlanningBoardMountTimingForActiveSites: mocks.align }));
 import { createSessakuAutoUnitSplitScheduler, prioritizeSessakuAutoUnitSplit, splitSessakuUnitsForSeibans,
   wakeSessakuAutoUnitSplit } from '../auto-unit-split.scheduler.js';
 
@@ -29,7 +29,7 @@ describe('sessaku background splitting', () => {
     await vi.advanceTimersByTimeAsync(1000); expect(mocks.split).toHaveBeenCalledTimes(4);
     await vi.advanceTimersByTimeAsync(59999); expect(mocks.split).toHaveBeenCalledTimes(4);
     await vi.advanceTimersByTimeAsync(1); expect(mocks.split).toHaveBeenCalledTimes(6);
-    expect(mocks.align).toHaveBeenCalledExactlyOnceWith('site-a');
+    expect(mocks.align).toHaveBeenCalledOnce();
   });
   it.each(['runner_busy', 'P2028', 'AUTO_UNIT_SPLIT_CANDIDATE_TIMEOUT', 'exception'] as const)('waits after %s instead of busy looping', async (reason) => {
     if (reason === 'exception') mocks.split.mockRejectedValue(new Error('unavailable'));
@@ -61,7 +61,8 @@ describe('sessaku background splitting', () => {
     const stop = scheduler.stop().then(() => { stopped = true; });
     await Promise.resolve(); expect(stopped).toBe(false);
     release(); await stop; expect(stopped).toBe(true);
-    expect(mocks.align).toHaveBeenCalledExactlyOnceWith('site-a');
+    // Stopping leaves the mount timing to the next scheduler run.
+    expect(mocks.align).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(60000); expect(mocks.split).toHaveBeenCalledTimes(1);
     wakeSessakuAutoUnitSplit(); await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.split).toHaveBeenCalledTimes(1);

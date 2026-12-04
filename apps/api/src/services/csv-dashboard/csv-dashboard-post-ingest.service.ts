@@ -158,6 +158,7 @@ export class CsvDashboardPostIngestService {
         { dashboardId: params.dashboardId, ingestSource: params.ingestSource, syncResult: orderSupplementSync },
         '[CsvDashboardPostIngestService] Production schedule order supplement sync completed'
       );
+      await alignPlanningBoardMountTimingForActiveSites();
       resetSelfInspectionMachineBoardScheduleRowCaches();
     }
 
@@ -167,6 +168,7 @@ export class CsvDashboardPostIngestService {
         { dashboardId: params.dashboardId, ingestSource: params.ingestSource, syncResult: fkojunstSync },
         '[CsvDashboardPostIngestService] FKOJUNST status sync completed'
       );
+      await alignPlanningBoardMountTimingForActiveSites();
     }
 
     if (params.dashboardId === PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID) {
@@ -175,6 +177,7 @@ export class CsvDashboardPostIngestService {
         { dashboardId: params.dashboardId, ingestSource: params.ingestSource, syncResult: fkojunstMailSync },
         '[CsvDashboardPostIngestService] FKOJUNST_Status mail sync completed'
       );
+      await alignPlanningBoardMountTimingForActiveSites();
       resetSelfInspectionMachineBoardScheduleRowCaches();
     }
 
