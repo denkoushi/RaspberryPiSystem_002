@@ -15,6 +15,7 @@ import { PlanningBoardSingleResourceHead } from './gantt/PlanningBoardSingleReso
 import { usePlanningBoardEnteredGantt } from './gantt/usePlanningBoardEnteredGantt';
 import { mergeVisibleResourceOrder } from './mergeVisibleResourceOrder';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
+import { PlanningBoardPageView } from './PlanningBoardPageView';
 import { PlanningBoardTestBarDialog, PlanningBoardTestBarRenameDialog } from './PlanningBoardTestBarDialog';
 import { PlanningBoardTestBarStrip } from './PlanningBoardTestBarStrip';
 import { PlanningBoardToolbar } from './PlanningBoardToolbar';
@@ -25,8 +26,11 @@ import type { PlanningBoardTestBarControls } from './usePlanningBoardTestBars';
 import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
-const api = vi.hoisted(() => ({ create: vi.fn(), mutate: vi.fn(), candidatesLoading: false, recent: [] as string[] }));
-vi.mock('../../../api/domains/production-schedule/grinding-planning-board', () => ({ createKioskGrindingPlanningBoardTestBar: api.create, mutateKioskGrindingPlanningBoardTestBar: api.mutate }));
+const api = vi.hoisted(() => ({ create: vi.fn(), mutate: vi.fn(), shift: vi.fn(), candidatesLoading: false, recent: [] as string[] }));
+vi.mock('../../../api/domains/production-schedule/grinding-planning-board', () => ({
+  createKioskGrindingPlanningBoardTestBar: api.create, mutateKioskGrindingPlanningBoardTestBar: api.mutate,
+  updateKioskGrindingPlanningBoardMountTiming: api.shift
+}));
 vi.mock('../../../api/hooks/production-schedule/grinding-planning-board-test-bar-parts', () => ({
   usePlanningBoardTestBarPartCandidates: (resource?: string) => ({ isLoading: api.candidatesLoading, data: { recent: api.recent, parts: resource === '300'
     ? [{ partName: 'モータブラケット', machineStock: true }, { partName: 'ﾌﾟﾚｰﾄＡ-１', machineStock: false }, { partName: 'シャフト', machineStock: false }, { partName: 'ﾌﾟﾚｰﾄA-1', machineStock: true }]
@@ -69,7 +73,7 @@ function TestGantt({ toolbar = false, ...props }: ComponentProps<typeof Planning
   </>;
 }
 
-afterEach(() => { api.candidatesLoading = false; api.recent = []; vi.clearAllMocks(); Reflect.deleteProperty(document, 'elementsFromPoint'); });
+afterEach(() => { api.candidatesLoading = false; api.recent = []; vi.clearAllMocks(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'elementsFromPoint'); });
 
 describe('テスト加工の画面', () => {
   it.each([0, 1, 2, 3])('inserts from all-machine slot %s with its exact predecessor', async (position) => {
@@ -280,12 +284,11 @@ describe('テスト加工の画面', () => {
       api.mutate.mockResolvedValueOnce({ sourceRevision: `r${saved.version}`, testBar: saved, testBars: [saved], items: [] });
     }
     const toggle = vi.fn();
-    const shiftHead = vi.fn();
     function Harness() {
       const { controls, queue } = useTestBoard(data);
       const layout = buildPlanningBoardGanttLayout({ ...f.options, items: [], testBars: controls.bars, mode: 'forward' });
       return <TestGantt {...ganttProps('forward', machines)} category={category} resourceCategories={{ '300': 'cutting' }} layout={layout}
-        testBarControls={controls} mount={{ toggle, setPallet: vi.fn(), shiftHead, disabled: queue.pending }} />;
+        testBarControls={controls} mount={{ toggle, setPallet: vi.fn(), disabled: queue.pending }} />;
     }
     render(<Harness />);
     const bar = () => screen.getAllByTestId(`planning-gantt-bar-${initial.itemId}`)[0]!;
@@ -309,15 +312,68 @@ describe('テスト加工の画面', () => {
     fireEvent.click(keypad.getByRole('button', { name: '決定' }));
     await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(initial.itemId, 'mount', expect.objectContaining({ expectedVersion: 2, mountedPalletNo: 9 })));
     expect(screen.getByTestId(mark)).toHaveTextContent('9');
-    expect(fireEvent.contextMenu(bar())).toBe(true);
-    fireEvent.pointerDown(bar(), { button: 2 });
-    expect(shiftHead).not.toHaveBeenCalled();
-
     doubleTap();
     await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(initial.itemId, 'unmount', expect.objectContaining({ expectedVersion: 3 })));
     expect(screen.queryByTestId(mark)).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'パレット番号' })).not.toBeInTheDocument();
     expect(toggle).not.toHaveBeenCalled();
+  });
+  it('right-drags a mounted test head without opening the menu and rolls back a failed queued shift', async () => {
+    vi.stubGlobal('PointerEvent', MouseEvent);
+    const start = '2026-11-04T23:00:00.000Z';
+    const first = '2026-11-04T23:05:00.000Z';
+    const second = '2026-11-04T23:10:00.000Z';
+    const head = testBar({ alternateRank: 1, mountedResourceCd: '300', countingStartedAt: start });
+    const { f, data } = optimisticBoard([head]);
+    const board = { ...data, resources: ['300'], resourceCategories: { '300': 'cutting' as const } };
+    const onError = vi.fn();
+    let saveFirst!: (result: { countingStartedAt: string }) => void;
+    let failSecond!: (error: Error) => void;
+    api.shift.mockImplementationOnce(() => new Promise((resolve) => { saveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { failSecond = reject; }));
+
+    function Harness({ current = head }: { current?: GrindingPlanningBoardTestBar }) {
+      const { controls, queue } = useTestBoard({ ...board, testBars: [current] }, onError);
+      const ganttLayout = buildPlanningBoardGanttLayout({ ...f.options, category: 'cutting', resources: board.resources,
+        items: [], testBars: controls.bars, scale: 2 });
+      return <PlanningBoardPageView {...{
+        data: board, ganttEnabled: true, ganttLayout, gantt: {
+          mode: 'forward', scale: 2, testBarControls: controls, singleResourceLanes: board.resources, dailyHoursByResource: {}
+        },
+        category: 'cutting', view: 'resource', allocation: 'alternate', resourcesQuery: {}, selectedItemIds: new Set<string>(),
+        focusedSeiban: null, setFocusedSeiban: vi.fn(), registeredFseibans: [],
+        bulkReady: true, rankMutationReady: true, writeQueue: queue, mountActions: { toggle: vi.fn(), setPallet: vi.fn() }
+      } as unknown as ComponentProps<typeof PlanningBoardPageView>} />;
+    }
+
+    const { rerender } = render(<Harness />);
+    const bar = () => screen.getByTestId(`planning-gantt-bar-${head.itemId}`);
+    const left = () => parseFloat(bar().style.left);
+    const initialLeft = left();
+    const step = parseFloat(bar().style.width) / 6;
+    const down = () => fireEvent.pointerDown(bar(), { clientX: 100, button: 2, buttons: 2 });
+    const up = () => fireEvent.pointerUp(bar(), { clientX: 100 + step, button: 2 });
+    down();
+    expect(fireEvent.contextMenu(bar(), { button: 2 })).toBe(false);
+    fireEvent.pointerMove(bar(), { clientX: 100 + step, buttons: 2 });
+    expect(left()).toBeGreaterThan(initialLeft);
+    expect(api.shift).not.toHaveBeenCalled();
+    up();
+    expect(api.shift).toHaveBeenCalledExactlyOnceWith({ itemId: head.itemId, expectedCountingStartedAt: start, countingStartedAt: first });
+    const firstLeft = left();
+    down();
+    up();
+    expect(api.shift).toHaveBeenCalledTimes(1);
+    expect(left()).toBeGreaterThan(firstLeft);
+    await act(async () => saveFirst({ countingStartedAt: first }));
+    expect(api.shift).toHaveBeenLastCalledWith({ itemId: head.itemId, expectedCountingStartedAt: first, countingStartedAt: second });
+    const failure = new Error('save failed');
+    await act(async () => failSecond(failure));
+    expect(onError).toHaveBeenCalledWith(failure);
+    expect(left()).toBeCloseTo(firstLeft);
+    rerender(<Harness current={{ ...head, countingStartedAt: first }} />);
+    rerender(<Harness current={head} />);
+    expect(left()).toBeCloseTo(initialLeft);
   });
   it('shows a full-width machine name in half-width on the bar, strip and candidates', () => {
     const named = testBar({ partName: 'ＤＡＤ３２４０', name: 'ＤＡＤ３２４０' });
@@ -565,7 +621,8 @@ function optimisticBoard(initialBars = [testBar()]) {
 function useTestBoard(data: GrindingPlanningBoardResponse, onError = vi.fn()) {
   const queue = usePlanningBoardWriteQueue({ scope: data.siteKey, items: data.items, order: data.seibanOrder, sourceRevision: data.sourceRevision, laneRevisions: data.laneRevisions,
     refresh: async () => undefined, onStart: vi.fn(), onSuccess: vi.fn(), onError });
-  const controls = usePlanningBoardTestBars({ data, items: queue.items, enqueue: queue.enqueue, remember: vi.fn(), disabled: queue.pending });
+  const controls = usePlanningBoardTestBars({ data, items: queue.items, enqueue: queue.enqueue,
+    testBarTiming: queue.testBarTiming, remember: vi.fn(), disabled: queue.pending });
   return { controls, queue };
 }
 

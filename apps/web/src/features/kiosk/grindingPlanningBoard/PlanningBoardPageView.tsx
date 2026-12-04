@@ -96,13 +96,14 @@ export function PlanningBoardPageView({
   const { enqueue } = writeQueue;
   // The server may clamp a move; a move queued behind it then starts from the saved time and keeps its own step.
   const savedShifts = useRef(new Map<string, { requested: string; saved: string }>());
-  const shiftHead = useCallback((item: GrindingPlanningBoardItem, countingStartedAt: string) => {
+  const shiftHead = useCallback((item: GrindingPlanningBoardBar, countingStartedAt: string) => {
     const optimisticStart = item.countingStartedAt;
     if (!optimisticStart) return;
-    const { itemId, sourceRowId } = item;
+    const { itemId } = item;
     enqueue({
-      quiet: true, label: '加工開始時刻', affectsLoad: false, itemIds: [itemId], seibans: [item.fseiban],
-      apply: (display) => ({ ...display, items: display.items.map((entry) =>
+      quiet: true, label: '加工開始時刻', affectsLoad: false, itemIds: [itemId], seibans: item.kind === 'test' ? [] : [item.fseiban],
+      testBarMountTiming: item.kind === 'test' ? { itemId, expectedCountingStartedAt: optimisticStart, countingStartedAt } : undefined,
+      apply: (display) => item.kind === 'test' ? display : ({ ...display, items: display.items.map((entry) =>
         entry.itemId === itemId && entry.countingStartedAt === optimisticStart
           ? { ...entry, countingStartedAt } : entry) }),
       save: async () => {
@@ -110,7 +111,8 @@ export function PlanningBoardPageView({
         const offset = previous?.requested === optimisticStart ? Date.parse(previous.saved) - Date.parse(previous.requested) : 0;
         const expectedCountingStartedAt = offset ? previous!.saved : optimisticStart;
         const requested = offset ? new Date(Date.parse(countingStartedAt) + offset).toISOString() : countingStartedAt;
-        const saved = await updateKioskGrindingPlanningBoardMountTiming({ itemId, sourceRowId, expectedCountingStartedAt, countingStartedAt: requested });
+        const saved = await updateKioskGrindingPlanningBoardMountTiming({ itemId,
+          ...(item.kind === 'test' ? {} : { sourceRowId: item.sourceRowId }), expectedCountingStartedAt, countingStartedAt: requested });
         savedShifts.current.set(itemId, { requested: countingStartedAt, saved: saved.countingStartedAt });
         return { mountTiming: { itemId, expectedCountingStartedAt, ...saved } };
       }

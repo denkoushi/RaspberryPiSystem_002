@@ -79,12 +79,15 @@ const expectedUncheckedFseibans = z.array(z.string().trim().min(1).max(100)).opt
 const laneRevisionsSchema = z.record(z.string().min(1).max(20), z.string().regex(/^[0-9a-f]{64}$/)).optional();
 const mountTimeSchema = offsetDateTimeSchema;
 const palletNoSchema = z.number().int().min(1).max(99);
+const testBarIdSchema = z.string().uuid();
 const mountTimingBodySchema = z.object({
   itemId: z.string().min(1).max(1000),
-  sourceRowId: z.string().min(1).max(1000),
+  sourceRowId: z.string().min(1).max(1000).optional(),
   expectedCountingStartedAt: mountTimeSchema,
   countingStartedAt: mountTimeSchema
-});
+}).refine(({ itemId, sourceRowId }) => itemId.startsWith('test:')
+  ? sourceRowId === undefined && testBarIdSchema.safeParse(itemId.slice('test:'.length)).success
+  : sourceRowId !== undefined, { path: ['itemId'] });
 const testBarMinutesSchema = z.number().int().min(TEST_BAR_MINUTES.min).max(TEST_BAR_MINUTES.max);
 
 const processChipsBodySchema: z.ZodType<GrindingPlanningBoardProcessChipsRequest> = z.object({
@@ -454,7 +457,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT }, handler: async (request) => {
         const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
         const scope = deps.resolveLocationScopeContext(clientDevice);
-        const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+        const { id } = z.object({ id: testBarIdSchema }).parse(request.params);
         const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema, expectedVersion: z.number().int().min(1),
           partName: (operation.action === 'rename' ? z.unknown() : z.undefined()).optional(),
           intent: z.enum(['complete', 'incomplete', 'mount', 'unmount']).optional(),
@@ -470,9 +473,10 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
           ...(typeof partName === 'string' ? { partName: partName.trim() } : {}) });
         await afterBoardWrite(scope.siteKey);
         if (action === 'mount') {
+          // Only the timing pass may have changed the saved bar; a later write keeps the response as saved.
           const row = await prisma.productionScheduleGrindingPlanningBoardTestBar.findFirst({
-            where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: scope.siteKey }
-          });
+            where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: scope.siteKey, version: result.testBar.version }
+          }).catch(() => null);
           if (row) {
             const testBar = projectPlanningTestBar(row);
             result.testBar = testBar;

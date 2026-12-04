@@ -210,6 +210,21 @@ describe('planning board mount timing', () => {
       expect(mocks.updateMountTiming).not.toHaveBeenCalled();
     } finally { await app.close(); }
   });
+
+  it('accepts a test bar UUID without a source row and still requires one for normal bars', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }), 'site-a');
+    const request = { method: 'PUT' as const, url };
+    const { sourceRowId, ...timing } = payload;
+    const test = { ...timing, itemId: 'test:22a2ef84-772f-4822-b4e3-bc1c930a9c83' };
+    mocks.updateMountTiming.mockResolvedValue({ countingStartedAt: timing.countingStartedAt });
+    try {
+      for (const invalid of [timing, { ...test, sourceRowId }, { ...test, itemId: 'test:invalid' }]) {
+        expect((await app.inject({ ...request, payload: invalid })).statusCode).toBe(400);
+      }
+      expect((await app.inject({ ...request, payload: test })).statusCode).toBe(200);
+      expect(mocks.updateMountTiming).toHaveBeenCalledExactlyOnceWith({ ...test, siteKey: 'site-a' });
+    } finally { await app.close(); }
+  });
 });
 
 describe('grinding planning board process chips', () => {
@@ -1065,7 +1080,7 @@ describe('test bar parts route', () => {
   it('validates the test bar pallet and aligns timing before returning a mount', async () => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     const id = '22a2ef84-772f-4822-b4e3-bc1c930a9c83';
-    const testBar = { itemId: `test:${id}`, countingStartedAt: null };
+    const testBar = { itemId: `test:${id}`, countingStartedAt: null, version: 3 };
     mocks.mutateTestBar.mockResolvedValue({ testBar, testBars: [testBar] });
     const countingStartedAt = new Date('2026-11-05T00:01:00Z');
     const read = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardTestBar, 'findFirst').mockResolvedValue({
@@ -1088,7 +1103,7 @@ describe('test bar parts route', () => {
       expect(mocks.mutateTestBar).toHaveBeenLastCalledWith(expect.objectContaining({ siteKey: 'site-a', id, action: 'mount', mountedPalletNo: 99 }));
       expect(mocks.alignMountTiming).toHaveBeenCalledExactlyOnceWith('site-a');
       expect(mocks.alignMountTiming.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.mutateTestBar.mock.invocationCallOrder[0]!);
-      expect(read).toHaveBeenCalledExactlyOnceWith({ where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site-a' } });
+      expect(read).toHaveBeenCalledExactlyOnceWith({ where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site-a', version: 3 } });
       expect(read.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.alignMountTiming.mock.invocationCallOrder[0]!);
       expect((await send('unmount')).statusCode).toBe(200);
       expect(mocks.mutateTestBar).toHaveBeenLastCalledWith(expect.objectContaining({ id, action: 'unmount' }));

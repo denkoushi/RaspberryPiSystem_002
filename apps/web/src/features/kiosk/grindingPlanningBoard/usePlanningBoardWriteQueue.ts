@@ -35,6 +35,7 @@ export type PlanningBoardWrite = {
   affectsLoad?: boolean;
   /** Direct manipulation already shows its result: no saving/saved notice. Failures are still reported. */
   quiet?: boolean;
+  testBarMountTiming?: MountTiming;
   itemIds: readonly string[];
   seibans: readonly string[];
   wholeSeiban?: boolean;
@@ -84,6 +85,11 @@ function savedFields(base: GrindingPlanningBoardItem, saved: GrindingPlanningBoa
     ...(base.mountedResourceCd && (base.mountedResourceCd !== saved.effectiveResourceCd || saved.entered === false && base.entered)
       ? { mountedResourceCd: null, countingStartedAt: null } : {}),
     ...(saved.entered === undefined ? {} : { entered: saved.entered }) };
+}
+
+function applySavedMountTiming<T extends GrindingPlanningBoardItem | GrindingPlanningBoardTestBar>(item: T, timing: KeptMountTiming | undefined): T {
+  return timing && item.countingStartedAt && item.countingStartedAt !== timing.countingStartedAt && timing.superseded.has(item.countingStartedAt)
+    ? { ...item, countingStartedAt: timing.countingStartedAt } : item;
 }
 
 /** A single board writer keeps accepted display intents above acknowledged server state. */
@@ -139,6 +145,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
       }
     }
     for (const [id, timing] of current.mountTimings) {
+      if (id.startsWith('test:')) continue;
       const counting = options.items.find((item) => item.itemId === id)?.countingStartedAt;
       if (!counting || !timing.superseded.has(counting)) {
         current.mountTimings.delete(id); dirty = true;
@@ -167,9 +174,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
       items: options.items.map((item) => {
         const saved = current.confirmed.get(item.itemId)?.item;
         const base = saved ? savedFields(item, saved) : item;
-        const timing = current.mountTimings.get(item.itemId);
-        return timing && base.countingStartedAt && timing.superseded.has(base.countingStartedAt)
-          ? { ...base, countingStartedAt: timing.countingStartedAt } : base;
+        return applySavedMountTiming(base, current.mountTimings.get(item.itemId));
       }),
       order: current.confirmedOrder?.order ?? options.order,
       uncheckedFseibans: current.confirmedOrder?.uncheckedFseibans ?? options.uncheckedFseibans ?? []
@@ -179,6 +184,37 @@ export function usePlanningBoardWriteQueue(options: Options) {
   // Ref-owned queue mutations invalidate the projection through revision.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options.scope, options.items, options.order, options.uncheckedFseibans, revision]);
+
+  const testBarTiming = useMemo(() => ({
+    project: (bars: GrindingPlanningBoardTestBar[]) => {
+      const current = state.current;
+      if (current.scope !== options.scope) return bars;
+      const pending = current.writes.flatMap((write) => write.testBarMountTiming ?? []);
+      const projected = bars.map((bar) => {
+        let item = applySavedMountTiming(bar, current.mountTimings.get(bar.itemId));
+        for (const timing of pending) {
+          if (item.itemId === timing.itemId && item.countingStartedAt === timing.expectedCountingStartedAt) {
+            item = { ...item, countingStartedAt: timing.countingStartedAt };
+          }
+        }
+        return item;
+      });
+      return projected.some((bar, index) => bar !== bars[index]) ? projected : bars;
+    },
+    reconcile: (bars: GrindingPlanningBoardTestBar[]) => {
+      const current = state.current;
+      if (current.scope !== options.scope || current.running || current.recovering) return;
+      let dirty = false;
+      for (const [id, timing] of current.mountTimings) {
+        if (!id.startsWith('test:')) continue;
+        const counting = bars.find((bar) => bar.itemId === id)?.countingStartedAt;
+        if (!counting || !timing.superseded.has(counting)) dirty = current.mountTimings.delete(id) || dirty;
+      }
+      if (dirty) changed();
+    }
+  // Ref-owned timings and writes change with revision.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [options.scope, revision, changed]);
 
   useEffect(() => gate.subscribeReadOnly(() => {
     const current = state.current;
@@ -364,6 +400,6 @@ export function usePlanningBoardWriteQueue(options: Options) {
   }, [changed, gate]);
   const hasPendingSeiban = useCallback((fseiban: string, wholeOnly = false) => state.current.awaitingItems.has(fseiban) || state.current.writes.some((write) =>
     (!wholeOnly || write.wholeSeiban) && write.seibans.includes(fseiban)), []);
-  return { ...display, enqueue, pendingQuietOnly: state.current.writes.every(write => write.quiet), pending: state.current.running || state.current.recovering > 0,
+  return { ...display, enqueue, testBarTiming, pendingQuietOnly: state.current.writes.every(write => write.quiet), pending: state.current.running || state.current.recovering > 0,
     blocked: state.current.blocked || state.current.recovering > 0, hasPendingSeiban, acceptRefreshedState, recoverConflict };
 }

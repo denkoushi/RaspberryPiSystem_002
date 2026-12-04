@@ -91,7 +91,7 @@ export interface GrindingPlanningBoardOverridesResponse {
 
 export interface GrindingPlanningBoardMountTimingRequest {
   itemId: string;
-  sourceRowId: string;
+  sourceRowId?: string;
   expectedCountingStartedAt: string;
   countingStartedAt: string;
 }
