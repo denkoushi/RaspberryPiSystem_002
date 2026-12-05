@@ -15,10 +15,10 @@ B が終わると、12月末の棚卸しで、Excel の対象部品リストを�
 - [x] (2026-12-05 09:00 JST) 現状の調査と計画書の初版。
 - [x] (2026-12-05 JST) ユーザーの合意: モックの形と端末内保存の形で進める。
 - [ ] B の Excel 見本(ユーザーは自宅のため、次の営業日に受け取る)。
-- [ ] A-1 閲覧用のデータ一式(サーバー)。
-- [ ] A-2 閲覧ページ(画面)。
-- [ ] A-3 閲覧アプリ(Android)。
-- [ ] A-4 タブレットへの導入と実機の計測(復電後、端末登録と Tailscale は事前確認)。
+- [x] (2026-12-05 JST) A-1 閲覧用のデータ一式(サーバー)。#3300 で本番反映。
+- [x] (2026-12-05 JST) A-2 閲覧ページ(画面)。#3300 で本番反映。
+- [x] (2026-12-05 JST) A-3 閲覧アプリ(Android)。#3300、写真の直しは #3304(0.6)。
+- [ ] A-4 タブレットへの導入と実機の計測。導入・端末登録・開く時間・圏外表示は済み(下の観察)。今の Chrome の画面との比較は未実施。
 - [ ] B 棚卸し(Excel 見本を受け取ってから詳細を書く)。
 
 ## Surprises & Discoveries
@@ -31,6 +31,11 @@ B が終わると、12月末の棚卸しで、Excel の対象部品リストを�
 - 観察: スマホの配膳アプリ `apps/android-haizen-shell` には、アプリを閉じていても Wi-Fi のとき 30 分ごとにデータを落とす仕組み(`LocalDataPrefetchWorker`、`androidx.work`)と、落としたファイルを画面へ渡す仕組み(`MainActivity.localDataResponse` が `/__haizen-native/local-data/<key>` を横取りして返す)が既にある。データは `GET /kiosk/mobile-local-data/versions?format=2` と `GET /kiosk/mobile-local-data/<dataset>` で配られ、今の種類は `purchase`、`schedule`、`placements`、`purchaseEnrichment` の4つ(`apps/api/src/routes/kiosk/mobile-local-data.ts`)。棚の一覧と照合の記録は含まれていない。
 - 観察: 画面そのもの(HTML と JS)を圏外で開くための Service Worker(`apps/web/public/sw.js`)は、`/kiosk/mobile-placement` 以下と `/kiosk/purchase-order-lookup` だけを対象にしている(`isMobileAppShellPath`)。新しい閲覧ページはこの判定に足さないと圏外で開けない。
 - 観察: `apps/android-haizen-shell/app/build.gradle.kts` には今は flavor(同じソースから作り分ける設定)が無い。カメラの権限は `src/main/AndroidManifest.xml` にある。
+
+- 観察(A-4、2026-12-05): Tailscale の ACL は変えずに、タブレットから Pi5 の 443/8443 に届いた。端末登録は管理者のログインが要るため、ユーザーが Mac のターミナルで登録用の手順を動かし、キーは画面に出さずにアプリへ入れた。
+- 観察(A-4): 半角空白を含む棚番号(26棚中24棚)の写真が取れなかった。`URLEncoder` が空白を `+` にしていたため。#3304 で `%20` にした。
+- 観察(A-4): 実機の計測(画面の撮影で判定、1回あたり約1秒の誤差を含む)。ホームから戻る: 約2.7秒。裏で終了された後に開く: 約7秒。Wi-Fi を切って裏で終了された後に開く: 約9秒で写真付きの一覧が出た(圏外表示を確認)。
+- 観察(A-4): adb の `am force-stop` の直後に開くと、画面が黒いまま止まることがあった(描画用のプロセスが起動しない)。ホームから戻る、`am kill` の後に開く、端末の再起動後は毎回開いた。普段の使い方では起きない見込みだが、現場で黒い画面が出たら、この記録を手がかりにする。
 
 ## Decision Log
 
