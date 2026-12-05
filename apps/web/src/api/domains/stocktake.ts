@@ -1,9 +1,10 @@
 import { queryOptions } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 
+import { api } from '../http';
+
 import type { StocktakeMailScope, StocktakeSlipKind, StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
-import { api } from '../http';
 
 const stocktakePath = '/mobile-placement/stocktake';
 const adminPath = '/admin/stocktake';

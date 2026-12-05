@@ -17,8 +17,8 @@ import { useRegisteredShelves } from '../mobile-placement/useRegisteredShelves';
 
 import { filterStocktakeTargets, stocktakeFilters, StocktakeMarks, stocktakePartLine, StocktakePhoto } from './stocktakeView';
 
-import type { ShelfPhotoData } from '../mobile-placement/shelfPhoto/resizeShelfPhoto';
 import type { StocktakeFilter } from './stocktakeView';
+import type { ShelfPhotoData } from '../mobile-placement/shelfPhoto/resizeShelfPhoto';
 
 const panel = 'rounded-[14px] border border-[var(--hp-line)] bg-[var(--hp-panel)]';
 const fieldButton = 'flex h-[60px] w-full items-center gap-2.5 rounded-[14px] border-2 bg-[var(--hp-panel)] px-3.5 text-left font-black disabled:opacity-50';

@@ -62,7 +62,7 @@ td, th { text-align: left; border: 1px solid #999; padding: 3px 4px; overflow-wr
 .photos > * { box-sizing: border-box; width: 30px; height: 40px; object-fit: contain; }
 .photos span { border: 1px dashed #aaa; }
 </style></head><body>
-<h1>棚卸し 対象部品 ${targets.length}件　${dateTime} JST</h1>
+<h1>棚卸し 対象部品 ${targets.length}件\u3000${dateTime} JST</h1>
 <table><colgroup><col><col style="width:10%"><col style="width:12%"><col style="width:10%">
 <col style="width:6%"><col style="width:12%"><col style="width:20%"><col style="width:106px"></colgroup>
 <thead><tr>${columns.map(column => '<th>' + column + '</th>').join('')}</tr></thead>

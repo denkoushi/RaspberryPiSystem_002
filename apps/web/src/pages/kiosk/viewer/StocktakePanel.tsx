@@ -7,8 +7,8 @@ import {
   filterStocktakeTargets, stocktakeFilters, StocktakeMarks, stocktakePartLine, StocktakePhoto
 } from '../../../features/stocktake/stocktakeView';
 
-import type { FormEvent } from 'react';
 import type { StocktakeFilter } from '../../../features/stocktake/stocktakeView';
+import type { FormEvent } from 'react';
 
 const segment = 'inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2';
 const chip = 'h-11 whitespace-nowrap bg-inv-s2 px-3.5 text-base font-bold text-inv-muted aria-pressed:bg-inv-cyan aria-pressed:text-inv-cyan-ink';
@@ -28,7 +28,7 @@ function StocktakeDetail({ target }: { target: StocktakeTargetDto }) {
     <div className="flex min-w-0 flex-col gap-1.5 overflow-y-auto">
       <h3 className="break-words text-[22px] font-black">{target.partName}</h3>
       <p className="text-[15px]">
-        製番 <b className="break-all">{target.fseiban}</b>{'　'}品番 <b className="break-all">{target.fhincd}</b>
+        製番 <b className="break-all">{target.fseiban}</b>{'\u3000'}品番 <b className="break-all">{target.fhincd}</b>
       </p>
       <p className="text-[15px]">棚 <b className="break-all text-inv-amber">{target.shelfName ?? '—'}</b></p>
       {([['移動票', target.transferOrderBarcodeRaw, 'border-inv-cyan'], ['現品票', target.actualSlipRaw, 'border-inv-violet']] as const)
@@ -75,7 +75,7 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
           className={button + ' h-[52px] text-lg aria-pressed:border-inv-cyan aria-pressed:bg-inv-cyan aria-pressed:text-inv-cyan-ink'}>{label}</button>)}
       </div>
       <div className="max-h-[300px] overflow-auto rounded-md bg-white p-3 text-[11px] text-[#111] [color-scheme:light]">
-        <strong>棚卸し 対象部品 {rows.length}件　{previewTime}</strong>
+        <strong>棚卸し 対象部品 {rows.length}件{'\u3000'}{previewTime}</strong>
         <table className="w-full table-fixed border-collapse text-left [&_td]:border [&_td]:border-[#999] [&_td]:px-1 [&_td]:py-0.5 [&_th]:border [&_th]:border-[#999] [&_th]:px-1">
           <thead><tr>{['品名', '製番', '品番', '機種名', '個数', '棚', '移動票 / 現品票', '写真']
             .map(label => <th key={label} scope="col" className={label === '写真' ? 'w-[88px]' : ''}>{label}</th>)}</tr></thead>

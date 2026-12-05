@@ -3,11 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
 import { api } from '../../api/http';
 
 import { StocktakePhone } from './StocktakePhone';
+
+import type { StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
 vi.mock('../../api/http', () => ({ api: { get: vi.fn(), put: vi.fn() } }));
 vi.mock('../../components/common/ProtectedImage', () => ({
