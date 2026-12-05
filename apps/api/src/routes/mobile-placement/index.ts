@@ -28,11 +28,10 @@ import {
 } from '../../services/mobile-placement/order-placement-branch.service.js';
 import {
   deleteMobilePlacementShelf,
-  listRegisteredShelvesFromShelfMaster,
   registerMobilePlacementShelf,
   replaceShelfOrder
 } from '../../services/mobile-placement/mobile-placement-shelf-master.service.js';
-import { getResourceShelfAssignments, replaceResourceShelves } from '../../services/mobile-placement/mobile-placement-resource-shelves.service.js';
+import { getResourceShelfAssignments, listRegisteredShelvesWithFallback, replaceResourceShelves } from '../../services/mobile-placement/mobile-placement-resource-shelves.service.js';
 import {
   applyHaizenScan,
   deleteHaizenCurrentPlacement,
@@ -183,14 +182,9 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
    */
   app.get('/mobile-placement/registered-shelves', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     await requireClientDevice(request.headers['x-client-key']);
-    try {
-      const { shelves } = await getResourceShelfAssignments();
-      return { shelves };
-    } catch (error) {
-      // Shelf choice must keep working even if the resource links cannot be read.
-      request.log.warn({ err: error }, 'resource shelf links unavailable');
-      return { shelves: await listRegisteredShelvesFromShelfMaster() };
-    }
+    // Shelf choice must keep working even if the resource links cannot be read.
+    const shelves = await listRegisteredShelvesWithFallback((error) => request.log.warn({ err: error }, 'resource shelf links unavailable'));
+    return { shelves };
   });
 
   app.get('/mobile-placement/resource-shelves', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {

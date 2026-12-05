@@ -1,0 +1,175 @@
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+
+import { getViewerDataFromApp, getViewerDataFromServer, VIEWER_NATIVE_BASE } from '../../api/domains/kiosk-viewer';
+import { buildHaizenDueRows, formatHaizenBranch } from '../../features/kiosk/haizen/haizenDueRows';
+import { formatHaizenClock, matchesHaizenSearch, normalizeHaizenSearch, searchKinds, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
+import { HaizenShelfPhoto } from '../../features/kiosk/haizen/HaizenShelfPhoto';
+import { effectiveVerifyResult, RecheckBadge, verifyResults } from '../../features/kiosk/haizen/haizenVerifyResult';
+import { invCard } from '../../features/kiosk/inventory/inventoryUi';
+import { normalizeMachineName } from '../../features/kiosk/productionSchedule/machineName';
+
+import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
+import type { HaizenVerifyRecord } from '../../features/kiosk/haizen/haizenRecordTypes';
+import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
+
+const NATIVE_BASE = VIEWER_NATIVE_BASE;
+const isNative = () => typeof window !== 'undefined' && Boolean(window.HaizenNative);
+
+/** In the app the saved file is read; in a plain browser the server is asked once. */
+function useViewerData() {
+  const native = isNative();
+  return useQuery({
+    queryKey: ['kiosk-viewer', native ? 'native' : 'server'],
+    queryFn: native ? getViewerDataFromApp : getViewerDataFromServer,
+    staleTime: native ? 0 : Infinity,
+    refetchInterval: native ? 60_000 : false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false
+  });
+}
+
+function ShelfImage({ shelf }: { shelf: RegisteredShelfEntryDto }) {
+  const [failed, setFailed] = useState(false);
+  if (!isNative()) return <HaizenShelfPhoto shelf={shelf} />;
+  return <div className="aspect-[4/3] w-full bg-inv-s3">
+    {shelf.photoUpdatedAt && !failed
+      ? <img loading="lazy" decoding="async" src={`${NATIVE_BASE}/shelf-photo/${encodeURIComponent(shelf.shelfCodeRaw)}`} alt={`棚 ${shelf.shelfCodeRaw} の外観写真`} className="h-full w-full object-cover" onError={() => setFailed(true)} />
+      : <span className="grid h-full place-items-center text-base text-inv-muted">{shelf.photoUpdatedAt ? '写真を表示できません' : '写真なし'}</span>}
+  </div>;
+}
+
+const shelfName = (shelf: RegisteredShelfEntryDto) => shelf.displayLabel || shelf.shelfCodeRaw;
+const tabClass = (on: boolean) => `h-12 px-[18px] text-lg font-extrabold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
+const chipClass = (on: boolean, width = 'px-3.5') => `h-11 ${width} text-base font-bold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
+const navButton = 'inline-flex h-12 shrink-0 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s2 text-lg font-bold text-inv-text';
+
+function PartCard({ row, now }: { row: HaizenOverviewRow; now: number }) {
+  const facts: [string, string][] = [['製番', row.fseiban || '—'], ['品番', row.fhincd || '—'], ['製造オーダー', row.manufacturingOrderBarcodeRaw], ['機種名', normalizeMachineName(row.machineName) || '—'], ['分配', formatHaizenBranch(row.branchNo)]];
+  return <article className="flex flex-col gap-1.5 rounded-[14px] border border-inv-line bg-inv-s2 px-4 py-3">
+    <div className="flex items-baseline gap-3"><h3 className="m-0 flex-1 text-[26px] font-black">{row.fhinmei || '—'}</h3><span className="text-[22px] font-extrabold tabular-nums">{timeSincePlaced(row.updatedAt, now)}</span></div>
+    <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
+      {facts.map(([label, value]) => <div key={label} className="flex items-baseline gap-1.5"><dt className="text-sm text-inv-muted">{label}</dt><dd className="m-0 font-mono text-xl font-bold">{value}</dd></div>)}
+    </dl>
+  </article>;
+}
+
+function VerifyDetail({ record, shelves }: { record: HaizenVerifyRecord; shelves: RegisteredShelfEntryDto[] }) {
+  const view = verifyResults[record.result];
+  const code = record.placedShelfCodeRaw;
+  const shelf = code ? shelves.find(entry => entry.shelfCodeRaw === code) ?? { shelfCodeRaw: code, isStructured: false, photoUpdatedAt: null } : null;
+  const when = `${timeSincePlaced(record.verifiedAt, Date.now())} ・ ${record.deviceName}`;
+  return <div className="grid min-h-0 flex-1 grid-cols-[400px_minmax(0,1fr)] border-t-2 border-inv-line2 bg-inv-s1">
+    <div className="relative min-h-0 overflow-hidden bg-inv-s3">
+      {shelf && <><ShelfImage shelf={shelf} /><span className="absolute bottom-2.5 left-2.5 rounded-[10px] bg-inv-bg/85 px-3 py-1 text-[26px] font-black text-inv-amber">{shelfName(shelf)}</span></>}
+    </div>
+    <div className="flex min-w-0 flex-col gap-2.5 px-4 py-3.5">
+      <div className="flex items-center gap-2.5">
+        <div className="relative shrink-0"><span className={`flex h-12 w-12 items-center justify-center rounded-full text-[26px] font-extrabold ${view.color} ${view.background}`}>{view.mark}</span><RecheckBadge outcome={record.recheckOutcome} size="lg" /></div>
+        <div><strong className={`text-[26px] ${view.color}`}>{view.label}</strong><br /><span className="text-sm text-inv-muted">{when}</span></div>
+      </div>
+      <h3 className="m-0 text-2xl font-black">{record.fhinmei || '—'}</h3>
+      {(['transfer', 'actual'] as const).map(kind => <section key={kind} className={`${invCard} min-w-0 border-t-[3px] bg-inv-s2 px-3 py-2 ${kind === 'transfer' ? 'border-t-inv-cyan' : 'border-t-inv-violet'}`}>
+        <h4 className="text-sm text-inv-muted">{kind === 'transfer' ? '移動票' : '現品票'}</h4>
+        <p className="break-all font-mono text-[22px] font-extrabold">{(kind === 'transfer' ? record.transfer.orderNo : record.actual.slipNo) || '—'}</p>
+        <p className="text-base">
+          製番 <b className={`font-mono ${record.mismatch === 'fseiban' && kind === 'actual' ? 'text-inv-red' : ''}`}>{record[kind].fseiban || '—'}</b>
+          {'　'}品番 <b className={`font-mono ${record.mismatch === 'part' && kind === 'actual' ? 'text-inv-red' : ''}`}>{record[kind].partNo || '—'}</b>
+        </p>
+      </section>)}
+    </div>
+  </div>;
+}
+
+export function KioskViewerPage() {
+  const query = useViewerData();
+  const [view, setView] = useState<'haizen' | 'verify'>('haizen');
+  const [shelfCode, setShelfCode] = useState<string | null>(null);
+  const [text, setText] = useState('');
+  const [period, setPeriod] = useState<'today' | 'week'>('week');
+  const [result, setResult] = useState<'all' | HaizenVerifyRecord['result']>('all');
+  const [recordId, setRecordId] = useState<string | null>(null);
+  const data = query.data;
+  const shelves = data?.shelves.shelves ?? [];
+  const placed = data?.placements.rows ?? [];
+  const needle = normalizeHaizenSearch(text);
+  const now = Date.now();
+
+  const rowsByShelf = new Map<string, HaizenOverviewRow[]>();
+  for (const row of placed) rowsByShelf.set(row.shelfCodeRaw, [...rowsByShelf.get(row.shelfCodeRaw) ?? [], row]);
+  const matchesText = (row: HaizenOverviewRow) => !needle || normalizeHaizenSearch(row.manufacturingOrderBarcodeRaw).includes(needle) ||
+    (Object.keys(searchKinds) as (keyof typeof searchKinds)[]).some(kind => matchesHaizenSearch(row, { kind, text }));
+  const visibleShelves = shelves.filter(shelf => !needle || (rowsByShelf.get(shelf.shelfCodeRaw) ?? []).some(matchesText));
+  const current = shelves.find(shelf => shelf.shelfCodeRaw === shelfCode) ?? null;
+  const currentIndex = current ? visibleShelves.indexOf(current) : -1;
+  const goShelf = (offset: number) => { const next = visibleShelves[currentIndex + offset]; if (next) setShelfCode(next.shelfCodeRaw); };
+
+  const startOfToday = new Date().setHours(0, 0, 0, 0);
+  const periodRecords = (data?.verifyRecords.records ?? []).filter(record => (period === 'week' || Date.parse(record.verifiedAt) >= startOfToday) &&
+    (!needle || [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo].some(value => value && normalizeHaizenSearch(value).includes(needle))));
+  const records = periodRecords.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
+  const selected = records.find(record => record.id === recordId) ?? records[0];
+  const updatedAt = data?.dataUpdatedAt ?? (query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toISOString() : null);
+  const inShelf = view === 'haizen' && current !== null;
+
+  return <section className="-m-4 flex min-h-0 flex-1 flex-col overflow-hidden bg-inv-bg text-inv-text [color-scheme:dark] [font-feature-settings:'palt']">
+    <div className="flex h-16 shrink-0 items-center gap-2 border-b border-inv-line bg-inv-s1 px-3">
+      {inShelf ? <>
+        <button type="button" className={`${navButton} px-3.5`} onClick={() => setShelfCode(null)}>‹ 棚の一覧</button>
+        <button type="button" aria-label="前の棚" disabled={currentIndex <= 0} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(-1)}>‹</button>
+        <button type="button" aria-label="次の棚" disabled={currentIndex < 0 || currentIndex >= visibleShelves.length - 1} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(1)}>›</button>
+      </> : <div role="group" aria-label="画面" className="inline-flex overflow-hidden rounded-xl border border-inv-line2">
+        <button type="button" aria-pressed={view === 'haizen'} className={tabClass(view === 'haizen')} onClick={() => { setView('haizen'); setShelfCode(null); }}>配膳の場所</button>
+        <button type="button" aria-pressed={view === 'verify'} className={tabClass(view === 'verify')} onClick={() => { setView('verify'); setShelfCode(null); }}>照合の記録</button>
+      </div>}
+      <span className="flex-1" />
+      <input aria-label="番号" placeholder="番号" inputMode="numeric" value={text} maxLength={100} onChange={event => setText(event.target.value)} className={`h-12 w-[190px] rounded-xl border-2 bg-inv-bg px-3 font-mono text-2xl font-bold placeholder:text-base placeholder:text-inv-faint ${text ? 'border-inv-cyan' : 'border-inv-line2'}`} />
+      <span className="w-16 text-right text-[13px] tabular-nums text-inv-faint">{updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : ''}</span>
+    </div>
+    {query.isError && <p role="alert" className="p-3 text-inv-red">データを表示できません</p>}
+    {query.isPending && <p className="p-3 text-inv-muted">読込中…</p>}
+    {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 grid-cols-2 content-start gap-3 overflow-y-auto p-3">
+      {visibleShelves.map(shelf => {
+        const count = rowsByShelf.get(shelf.shelfCodeRaw)?.length ?? 0;
+        return <button key={shelf.shelfCodeRaw} type="button" aria-label={`棚 ${shelfName(shelf)}`} onClick={() => setShelfCode(shelf.shelfCodeRaw)} className="flex flex-col overflow-hidden rounded-[14px] border border-inv-line bg-inv-s1 p-0 text-left text-inv-text">
+          <div className="relative w-full"><ShelfImage shelf={shelf} /><span className={`absolute left-2 top-2 rounded-[10px] px-3 py-1 text-[26px] font-black ${count ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-bg/85 text-inv-muted'}`}>{count ? `${count}件` : '空き'}</span></div>
+          <span className="px-3 py-2.5 text-[22px] font-extrabold">{shelfName(shelf)}</span>
+        </button>;
+      })}
+    </div>}
+    {data && inShelf && current && <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="relative w-full shrink-0">
+        <ShelfImage shelf={current} />
+        <span className="absolute bottom-3 left-3 rounded-xl bg-inv-bg/85 px-4 py-1.5 text-[34px] font-black">{shelfName(current)}</span>
+        <span className="absolute bottom-3 right-3 rounded-xl bg-inv-bg/85 px-3.5 py-1.5 text-[22px] font-extrabold">{(rowsByShelf.get(current.shelfCodeRaw) ?? []).length ? `${rowsByShelf.get(current.shelfCodeRaw)!.length}件` : '空き'}</span>
+      </div>
+      <div className="flex flex-col gap-2.5 p-3">
+        {buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], []).map(row => <PartCard key={row.id} row={row} now={now} />)}
+      </div>
+    </div>}
+    {data && view === 'verify' && <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 gap-2 border-b border-inv-line px-3 py-2.5">
+        <div role="group" aria-label="期間" className="inline-flex overflow-hidden rounded-xl border border-inv-line2">
+          {([['today', '今日'], ['week', '7日']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={period === value} className={chipClass(period === value, 'w-16')} onClick={() => setPeriod(value)}>{label}</button>)}
+        </div>
+        <div role="group" aria-label="結果" className="inline-flex overflow-hidden rounded-xl border border-inv-line2">
+          {(['all', 'match', 'mismatch', 'not_found', 'error'] as const).map(value => <button key={value} type="button" aria-pressed={result === value} className={chipClass(result === value)} onClick={() => setResult(value)}>{value === 'all' ? '全部' : value === 'error' ? '照合できず' : verifyResults[value].label} {periodRecords.filter(record => value === 'all' || effectiveVerifyResult(record) === value).length}</button>)}
+        </div>
+      </div>
+      <div className="h-[430px] shrink-0 overflow-y-auto">
+        {records.length === 0 ? <p className="py-12 text-center text-inv-muted">記録はありません</p> : records.map(record => {
+          const status = verifyResults[record.result];
+          const code = record.placedShelfCodeRaw;
+          const shelf = code ? shelves.find(entry => entry.shelfCodeRaw === code) : undefined;
+          return <button key={record.id} type="button" aria-label={`${status.label} ${record.transfer.orderNo}`} onClick={() => setRecordId(record.id)} className={`grid w-full grid-cols-[48px_92px_minmax(0,1fr)_150px] items-center gap-2.5 border-b border-inv-line px-3 py-2.5 text-left text-inv-text ${record.id === selected?.id ? 'bg-inv-cyan/10' : ''}`}>
+            <span className="relative"><span className={`flex h-10 w-10 items-center justify-center rounded-full text-[22px] font-extrabold ${status.color} ${status.background}`}>{status.mark}</span><RecheckBadge outcome={record.recheckOutcome} size="sm" /></span>
+            <span className="text-xl font-extrabold tabular-nums">{timeSincePlaced(record.verifiedAt, now)}</span>
+            <span className="min-w-0"><span className="block truncate text-[22px] font-black">{record.fhinmei || '—'}</span><span className="font-mono text-[17px] text-inv-muted">{record.transfer.orderNo}</span></span>
+            <span className="text-right text-[19px] font-extrabold text-inv-amber">{shelf ? shelfName(shelf) : code || '—'}</span>
+          </button>;
+        })}
+      </div>
+      {selected && <VerifyDetail record={selected} shelves={shelves} />}
+    </div>}
+  </section>;
+}

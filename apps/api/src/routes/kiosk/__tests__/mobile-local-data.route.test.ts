@@ -27,6 +27,7 @@ const versions = {
   purchaseEnrichment: v('pe'),
   schedule: v('s1'),
   placements: v('pl'),
+  viewer: v('vw'),
 };
 const json = (value: unknown) => Buffer.from(JSON.stringify(value));
 const snapshotFor = (version: string, pages: unknown[][] = [[{ id: 1 }], [{ id: 2 }]]) => ({
@@ -73,10 +74,21 @@ describe('kiosk mobile local data routes', () => {
   it('serves the legacy versions shape by default and the paged shape for format=2', async () => {
     const legacy = await get('/kiosk/mobile-local-data/versions');
     expect(legacy.headers['cache-control']).toBe('private, no-store');
-    expect(legacy.json()).toEqual({ purchase: v('p1'), schedule: v('s1'), placements: v('pl') });
+    expect(legacy.json()).toEqual({ purchase: v('p1'), schedule: v('s1'), placements: v('pl'), viewer: v('vw') });
 
     const paged = await get('/kiosk/mobile-local-data/versions?format=2');
-    expect(paged.json()).toEqual({ purchase: v('p2'), schedule: v('s1'), placements: v('pl'), purchaseEnrichment: v('pe'), paged: true });
+    expect(paged.json()).toEqual({ purchase: v('p2'), schedule: v('s1'), placements: v('pl'), viewer: v('vw'), purchaseEnrichment: v('pe'), paged: true });
+  });
+
+  it('serves the viewer dataset as one download with shelves, placements and verifyRecords', async () => {
+    const body = { version: 'vw', dataUpdatedAt: null, shelves: [{ shelfCodeRaw: 'A-1' }], placements: { placements: [] }, verifyRecords: { records: [] } };
+    vi.mocked(getMobileDataSnapshot).mockResolvedValue({ ...snapshotFor('vw'), gzip: gzipSync(json(body)) } as never);
+    const response = await get('/kiosk/mobile-local-data/viewer?format=2');
+    expect(response.statusCode).toBe(200);
+    expect(Object.keys(response.json())).toEqual(expect.arrayContaining(['shelves', 'placements', 'verifyRecords']));
+    expect(getMobileDataSnapshot).toHaveBeenCalledWith('viewer', v('vw'));
+    expect((await get('/kiosk/mobile-local-data/viewer?format=2&version=vw')).statusCode).toBe(304);
+    expect((await get('/kiosk/mobile-local-data/viewer?format=2&page=1')).statusCode).toBe(400);
   });
 
   it('answers 304 when the device already holds the current version', async () => {

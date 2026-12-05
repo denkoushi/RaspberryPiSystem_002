@@ -51,9 +51,9 @@ describe('mobile data versions and snapshots', () => {
     expect(await getMobileDataVersions()).toEqual(first);
     for (const [source, changed] of [
       [mocks.purchase, ['purchase', 'legacyPurchase']],
-      [mocks.schedule, ['schedule', 'purchaseEnrichment', 'placements', 'legacyPurchase']],
-      [mocks.dates, ['purchaseEnrichment', 'placements', 'legacyPurchase']],
-      [mocks.machines, ['purchaseEnrichment', 'placements', 'legacyPurchase']]
+      [mocks.schedule, ['schedule', 'purchaseEnrichment', 'placements', 'viewer', 'legacyPurchase']],
+      [mocks.dates, ['purchaseEnrichment', 'placements', 'viewer', 'legacyPurchase']],
+      [mocks.machines, ['purchaseEnrichment', 'placements', 'viewer', 'legacyPurchase']]
     ] as const) {
       for (const value of [stamp('2026-10-28T00:00:00Z'), stamp(undefined, 0)]) {
         source.mockResolvedValue(value);
