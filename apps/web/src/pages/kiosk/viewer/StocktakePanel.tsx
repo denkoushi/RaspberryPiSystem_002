@@ -7,6 +7,7 @@ import { normalizeMachineName } from '../../../features/kiosk/productionSchedule
 import {
   filterStocktakeTargets, stocktakeFilters, StocktakeMarks, stocktakePartLine, StocktakePhoto
 } from '../../../features/stocktake/stocktakeView';
+import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 
 import type { StocktakeFilter } from '../../../features/stocktake/stocktakeView';
 import type { FormEvent } from 'react';
@@ -16,10 +17,6 @@ const chip = 'h-11 whitespace-nowrap bg-inv-s2 px-3.5 text-base font-bold text-i
 const button = 'rounded-xl border border-inv-line2 bg-inv-s2 px-4 font-extrabold text-inv-text disabled:opacity-50';
 const dialog = '!rounded-[18px] !border-inv-line2 !bg-inv-s1 !text-inv-text [color-scheme:dark]';
 
-const tokyoTime = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-});
 
 function StocktakeDetail({ target }: { target: StocktakeTargetDto }) {
   return <div className="grid h-[330px] max-h-[36dvh] shrink-0 grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,0.8fr)] gap-2.5 border-t-2 border-inv-line2 bg-inv-s1 p-3">
@@ -48,7 +45,7 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
   const [localPart, setLocalPart] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const [previewTime] = useState(() => tokyoTime.format(new Date()));
+  const [previewTime] = useState(() => formatTokyoDateTime(new Date()));
   const rows = filterStocktakeTargets(targets, scope);
 
   async function send(event: FormEvent) {
