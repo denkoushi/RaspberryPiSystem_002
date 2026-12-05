@@ -302,11 +302,13 @@ sudo systemctl status torque-bluetooth-guard --no-pager
 
 ## イメージの採用（CI）
 
-`clients/torque-agent/` か `infrastructure/docker/Dockerfile.torque-agent` を変えたPRがmainへ入ると、`scripts/deploy/release_artifact_contract.py` の `TORQUE_ADOPTION` を新しいイメージへ差し替える採用PRが要る。採用PRがmainへ入るまで、torqueの対象と判定されたPRは中身に関係なく `torque-release-compatibility` の「an unchanged adoption manifest is required for the source-publication stage」で落ちる。採用を置き去りにしないため、マージした側が続けて次を行う。
+`clients/torque-agent/` か `infrastructure/docker/Dockerfile.torque-agent` を変えたPRがmainへ入ると、`scripts/deploy/release_artifact_contract.py` の `TORQUE_ADOPTION` を新しいイメージへ差し替える採用PRが要る。採用PRがmainへ入るまで、torqueの対象と判定されたPRは中身に関係なく `torque-release-compatibility` の「an unchanged adoption manifest is required for the source-publication stage」で落ちる。採用は `.github/workflows/torque-adoption.yml`（Torque Adoption）が次のとおり自動で行う。書き込みにはリポジトリ secret `TORQUE_ADOPTION_TOKEN`（持ち主の fine-grained token）を使う。標準の `GITHUB_TOKEN` で作ったPRや取り込みでは必須チェックが動かないため。
 
-1. mainのCI（`pi4-agent-images-publish (torque-agent)`）の成功を待ち、`python3 scripts/deploy/prepare_torque_adoption.py write --pr-body <本文のパス>` で値をGHCRから読んで書き換える。採用済みなら何もしない。
-2. 書き換えを採用PRにして、全チェックの合格後にマージする。
-3. `python3 scripts/deploy/prepare_torque_adoption.py update-blocked-prs` で、このチェックで落ちたまま古いmainの上にある開いたPRへmainを取り込む（`--dry-run` で対象だけを表示）。
+1. mainのCIが終わるたびに `status` で採用待ちかを見て、採用待ちなら `write --pr-body` で書き換え、`fix: #<元のPR> で作り直した torque-agent イメージを採用する` の題で `chore/torque-adopt-<元のPR番号>` から採用PRを作る。`pi4-agent-images-publish (torque-agent)` がまだ成功していなければ何もせず、次のCIの終わりにまた見る。同じブランチが既にあれば作らない。
+2. 採用PRのマージは自動にしない。全チェックの合格後に人（進捗追跡）がマージする。
+3. 採用PRがmainへ入ると（`release_artifact_contract.py` を変えるmainへのpush）、`update-blocked-prs` で、このチェックで落ちたまま古いmainの上にある開いたPRへmainを取り込む。
+
+自動で動かないとき（token の期限切れなど）は、Actions の Torque Adoption を手で実行するか、同じ3つを手元で行う（`write --pr-body <本文のパス>`、採用PRのマージ、`update-blocked-prs`。`--dry-run` で対象だけを表示）。
 
 採用待ちが残っているかは `python3 scripts/deploy/prepare_torque_adoption.py status` で分かる（終了コード3が採用待ち）。
 

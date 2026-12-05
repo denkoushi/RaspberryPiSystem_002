@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Prepare the torque-agent adoption PR and refresh PRs blocked by it.
 
-Run by a human/agent on a Mac with `gh` and `git` logged in. Not run in CI.
+Run by .github/workflows/torque-adoption.yml after main CI, or by hand with `gh` and `git`
+logged in.
 """
 
 from __future__ import annotations
