@@ -41,7 +41,7 @@ export function buildViewerSearchIndex(rows: HaizenOverviewRow[]): ViewerSearchE
   });
 }
 
-export function matchesViewerSearch(entry: ViewerSearchEntry, field: ViewerSearchField, text: string): boolean {
-  const needle = normalizeViewerValue(text);
+/** `needle` is the search word already passed through normalizeViewerValue, so a key press normalizes it once. */
+export function matchesViewerSearch(entry: ViewerSearchEntry, field: ViewerSearchField, needle: string): boolean {
   return !needle || entry[field === 'all' ? 'all' : field].includes(needle);
 }

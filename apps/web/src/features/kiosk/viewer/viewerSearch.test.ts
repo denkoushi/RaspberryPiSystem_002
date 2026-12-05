@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildViewerSearchIndex, matchesViewerSearch, pressViewerKey } from './viewerSearch';
+import { buildViewerSearchIndex, matchesViewerSearch, normalizeViewerValue, pressViewerKey } from './viewerSearch';
 
 import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
 
@@ -9,19 +9,19 @@ const [shaft, plate] = buildViewerSearchIndex([make('シャフト', 'B20811', 'K
 
 describe('viewer search', () => {
   it('matches a katakana name with hiragana and with small kana', () => {
-    expect(matchesViewerSearch(shaft, 'name', 'しゃふと')).toBe(true);
-    expect(matchesViewerSearch(shaft, 'name', 'しやふと')).toBe(true);
-    expect(matchesViewerSearch(plate, 'name', 'しゃふと')).toBe(false);
+    expect(matchesViewerSearch(shaft, 'name', normalizeViewerValue('しゃふと'))).toBe(true);
+    expect(matchesViewerSearch(shaft, 'name', normalizeViewerValue('しやふと'))).toBe(true);
+    expect(matchesViewerSearch(plate, 'name', normalizeViewerValue('しゃふと'))).toBe(false);
   });
   it('looks only at the chosen field', () => {
-    expect(matchesViewerSearch(shaft, 'name', 'B20811')).toBe(false);
-    expect(matchesViewerSearch(shaft, 'seiban', 'b20811')).toBe(true);
-    expect(matchesViewerSearch(shaft, 'machine', 'kv80')).toBe(true);
-    expect(matchesViewerSearch(shaft, 'all', 'HB01')).toBe(true);
-    expect(matchesViewerSearch(shaft, 'all', '1234567')).toBe(true);
+    expect(matchesViewerSearch(shaft, 'name', normalizeViewerValue('B20811'))).toBe(false);
+    expect(matchesViewerSearch(shaft, 'seiban', normalizeViewerValue('b20811'))).toBe(true);
+    expect(matchesViewerSearch(shaft, 'machine', normalizeViewerValue('kv80'))).toBe(true);
+    expect(matchesViewerSearch(shaft, 'all', normalizeViewerValue('HB01'))).toBe(true);
+    expect(matchesViewerSearch(shaft, 'all', normalizeViewerValue('1234567'))).toBe(true);
   });
   it('matches everything for an empty draft', () => {
-    expect(matchesViewerSearch(shaft, 'name', '')).toBe(true);
+    expect(matchesViewerSearch(shaft, 'name', normalizeViewerValue(''))).toBe(true);
   });
   it('adds dakuten to the last character', () => {
     expect(pressViewerKey('か', '゛')).toBe('が');

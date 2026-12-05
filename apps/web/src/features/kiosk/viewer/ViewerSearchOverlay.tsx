@@ -3,12 +3,14 @@ import { useMemo, useState } from 'react';
 import { haizenShelfName } from '../haizen/haizenShelfName';
 import { normalizeMachineName } from '../productionSchedule/machineName';
 
-import { alnumRows, kanaRows, matchesViewerSearch, pressViewerKey, viewerSearchFields } from './viewerSearch';
+import { alnumRows, kanaRows, matchesViewerSearch, normalizeViewerValue, pressViewerKey, viewerSearchFields } from './viewerSearch';
 
 import type { ViewerSearchEntry, ViewerSearchField } from './viewerSearch';
 import type { RegisteredShelfEntryDto } from '../../mobile-placement/registeredShelves/types';
 
 const segClass = (on: boolean, on_class: string) => `h-12 px-4 text-lg font-extrabold ${on ? on_class : 'bg-inv-s2 text-inv-muted'}`;
+/** Drawing every row would make each key press slow on the tablet; the count still shows all hits. */
+const MAX_SHOWN_HITS = 100;
 const smallKey = 'h-11 w-[52px] rounded-[10px] border border-inv-line2 bg-inv-s2 text-xl text-inv-muted';
 
 type Props = {
@@ -24,15 +26,15 @@ export function ViewerSearchOverlay({ index, shelves, initialDraft, initialField
   const [draft, setDraft] = useState(initialDraft);
   const [field, setField] = useState<ViewerSearchField>(initialField);
   const [kana, setKana] = useState(true);
-  const hits = useMemo(() => index.filter(entry => matchesViewerSearch(entry, field, draft)), [index, field, draft]);
+  const hits = useMemo(() => { const needle = normalizeViewerValue(draft); return index.filter(entry => matchesViewerSearch(entry, field, needle)); }, [index, field, draft]);
+  const shelfNames = useMemo(() => new Map(shelves.map(shelf => [shelf.shelfCodeRaw, haizenShelfName(shelf)])), [shelves]);
   const keys = (kana ? kanaRows : alnumRows).join('').split('');
   return <div className="absolute inset-0 z-10 flex flex-col bg-[#050810]">
     <div className="min-h-0 flex-1 overflow-y-auto border-b border-inv-line">
-      {hits.map(({ row }) => {
-        const shelf = shelves.find(entry => entry.shelfCodeRaw === row.shelfCodeRaw);
+      {hits.slice(0, MAX_SHOWN_HITS).map(({ row }) => {
         return <button key={row.id} type="button" onClick={() => onPick(draft, field, row.shelfCodeRaw)} className="grid w-full grid-cols-[minmax(0,1fr)_210px] items-center gap-3 border-0 border-b border-inv-line bg-transparent px-4 py-3 text-left text-inv-text">
           <span className="min-w-0"><span className="block truncate text-2xl font-black">{row.fhinmei || '—'}</span><span className="text-lg text-inv-muted">製番 <b className="font-mono text-inv-text">{row.fseiban || '—'}</b>{'\u3000'}{normalizeMachineName(row.machineName)}</span></span>
-          <span className="text-right text-[22px] font-extrabold text-inv-amber">{shelf ? haizenShelfName(shelf) : row.shelfCodeRaw}</span>
+          <span className="text-right text-[22px] font-extrabold text-inv-amber">{shelfNames.get(row.shelfCodeRaw) ?? row.shelfCodeRaw}</span>
         </button>;
       })}
     </div>

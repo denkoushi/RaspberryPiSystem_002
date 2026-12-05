@@ -69,7 +69,7 @@ function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecor
     <div className="relative h-[300px] w-[400px] overflow-hidden bg-inv-s3">
       {shelf && <><ShelfImage key={shelf.shelfCodeRaw} shelf={shelf} retryKey={retryKey} fill /><span className="absolute bottom-2.5 left-2.5 rounded-[10px] bg-inv-bg/85 px-3 py-1 text-[26px] font-black text-inv-amber">{haizenShelfName(shelf)}</span></>}
     </div>
-    <div className="flex min-w-0 flex-col gap-2 px-3.5 py-2.5">
+    <div className="flex min-w-0 flex-col gap-2 overflow-hidden px-3.5 py-2.5">
       <div className="flex items-center gap-2.5">
         <div className="relative shrink-0"><span className={`flex h-9 w-9 items-center justify-center rounded-full text-xl font-extrabold ${view.color} ${view.background}`}>{view.mark}</span><RecheckBadge outcome={record.recheckOutcome} size="lg" /></div>
         <strong className={`text-[22px] ${view.color}`}>{view.label}</strong>
@@ -110,11 +110,11 @@ export function KioskViewerPage() {
     return map;
   }, [data?.placements.rows]);
   const searchIndex = useMemo(() => buildViewerSearchIndex(data?.placements.rows ?? []), [data?.placements.rows]);
-  const matchedShelves = useMemo(() => new Set(searchIndex.filter(entry => matchesViewerSearch(entry, queryField, term)).map(entry => entry.row.shelfCodeRaw)), [searchIndex, queryField, term]);
+  const matchedShelves = useMemo(() => new Set(searchIndex.filter(entry => matchesViewerSearch(entry, queryField, needle)).map(entry => entry.row.shelfCodeRaw)), [searchIndex, queryField, needle]);
   const visibleShelves = shelves.filter(shelf => !needle || matchedShelves.has(shelf.shelfCodeRaw));
   const pickHit = (draft: string, field: ViewerSearchField, code: string) => {
-    setTerm(draft); setQueryField(field); setSearchOpen(false); setView('haizen');
-    setShelfCode(shelves.some(shelf => shelf.shelfCodeRaw === code) ? code : null);
+    setTerm(draft); setQueryField(field); setSearchOpen(false);
+    if (view === 'haizen') setShelfCode(shelves.some(shelf => shelf.shelfCodeRaw === code) ? code : null);
   };
   const current = shelves.find(shelf => shelf.shelfCodeRaw === shelfCode) ?? null;
   const currentIndex = current ? visibleShelves.indexOf(current) : -1;
@@ -122,7 +122,7 @@ export function KioskViewerPage() {
 
   const startOfToday = new Date().setHours(0, 0, 0, 0);
   const periodRecords = (data?.verifyRecords.records ?? []).filter(record => (period === 'week' || Date.parse(record.verifiedAt) >= startOfToday) &&
-    (!needle || [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo, record.fhinmei].some(value => value && normalizeViewerValue(value).includes(needle))));
+    (!needle || [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo, record.fhinmei, record.machineName].some(value => value && normalizeViewerValue(value).includes(needle))));
   const records = periodRecords.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
   const selected = records.find(record => record.id === recordId) ?? records[0];
   const updatedAt = data?.dataUpdatedAt ?? (query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toISOString() : null);
@@ -143,8 +143,8 @@ export function KioskViewerPage() {
       {term && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => setTerm('')}>×</button>}
       <span className="w-16 text-right text-[13px] tabular-nums text-inv-faint">{updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : ''}</span>
     </div>
-    {query.isError && <p role="alert" className="p-3 text-inv-red">データを表示できません</p>}
-    {query.isPending && <p className="p-3 text-inv-muted">読込中…</p>}
+    {query.isError && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
+    {query.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
     {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
       {visibleShelves.map(shelf => {
         const count = rowsByShelf.get(shelf.shelfCodeRaw)?.length ?? 0;
