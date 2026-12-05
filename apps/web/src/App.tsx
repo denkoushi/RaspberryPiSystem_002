@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, type ReactNode } from 'react';
-import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 
 import { useDeployStatus } from './api/hooks';
 import { HermesFloatingChat } from './components/hermes/HermesFloatingChat';
@@ -8,6 +8,7 @@ import { KioskRedirect } from './components/KioskRedirect';
 import { RequireAuth } from './components/RequireAuth';
 import { RouteLoadingScreen } from './components/RouteLoadingScreen';
 import { readProductionBuildConfig } from './config/productionBuildConfig';
+import { AuthProvider } from './contexts/AuthContext';
 import { kioskAssemblyLibraryPath, parseAssemblyProcedureOrderSettingsSearch } from './features/assembly';
 import { KIOSK_ASSEMBLY_ARRIVAL_PATH, KIOSK_ASSEMBLY_CHECK_SHEETS_PATH, KIOSK_ASSEMBLY_CHECK_SHEET_PATH, KIOSK_ASSEMBLY_MANUALS_PATH, KIOSK_ASSEMBLY_MANUALS_WORKSHOP_PATH } from './features/assembly/assemblyRoutes';
 import { kioskLazy } from './features/kiosk/kioskLazyPreload';
@@ -276,6 +277,10 @@ const MobileScanBenchPage = lazy(() =>
 
 function lazyRouteElement(element: ReactNode) {
   return <Suspense fallback={<RouteLoadingScreen />}>{element}</Suspense>;
+}
+
+export function AppRoot() {
+  return <AuthProvider><BrowserRouter><App /></BrowserRouter></AuthProvider>;
 }
 
 function App() {

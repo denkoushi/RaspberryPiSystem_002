@@ -1,16 +1,13 @@
 import { KIOSK_INITIAL_ROUTE_PATHS, DEFAULT_KIOSK_HEADER_TAB_ORDER, normalizeKioskHeaderTabOrder } from '@raspi-system/shared-types';
 import clsx from 'clsx';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 
-import { getResolvedClientKey, setClientKeyHeader } from '../api/client';
-import { acknowledgeDeployStatus } from '../api/domains/system';
+import { getResolvedClientKey } from '../api/client';
 import { useDeployStatus, useKioskCallTargets, useKioskConfig } from '../api/hooks';
-import { KioskDeployPreNotice } from '../components/kiosk/KioskDeployPreNotice';
 import { KioskHeader } from '../components/kiosk/KioskHeader';
 import { KioskMaintenanceScreen } from '../components/kiosk/KioskMaintenanceScreen';
 import { KioskRedirect } from '../components/KioskRedirect';
-import { readProductionBuildConfig } from '../config/productionBuildConfig';
 import {
   VIEWPORT_HEIGHT_FULL,
   VIEWPORT_MIN_HEIGHT_FULL
@@ -27,17 +24,12 @@ import {
   KIOSK_IMMERSIVE_HEADER_VISIBLE_TRANSFORM_CLASS
 } from '../features/kiosk/kioskImmersiveHeaderChrome';
 import { usesKioskImmersiveLayout } from '../features/kiosk/kioskImmersiveLayoutPolicy';
-import { resolveKioskReadyChallenge } from '../features/kiosk/kioskReleaseIdentity';
-import {
-  advanceKioskWebActivation,
-  kioskWebNavigation
-} from '../features/kiosk/kioskWebActivation';
 import { useLoanOutboxReplay } from '../features/kiosk/loan/offline/useLoanOutboxReplay';
 import { usePalletOutboxReplay } from '../features/kiosk/pallet-visualization/offline/usePalletOutboxReplay';
 import { KioskPortalControls } from '../features/kiosk/portal/KioskPortalControls';
 import { useKioskPortalLargeScreen } from '../features/kiosk/portal/useKioskPortalLargeScreen';
-import { useKioskSeamlessWebUpdate } from '../features/kiosk/useKioskSeamlessWebUpdate';
-import { isMobileAppShellPath, isOfflineMobileAppShell } from '../features/mobile-app-shell/registerMobileAppShell';
+import { useKioskDeployment } from '../features/kiosk/useKioskDeployment';
+import { useKioskSessionBootstrap } from '../features/kiosk/useKioskSessionBootstrap';
 import {
   proveNfcRuntimeReady,
   resolveNfcRuntimeContract
@@ -45,6 +37,10 @@ import {
 import { useKioskBottomRightHeaderReveal } from '../hooks/useKioskBottomRightHeaderReveal';
 
 import type { TimedHoverRevealCloseReason } from '../hooks/useTimedHoverReveal';
+
+function proveKioskNfcReady(signal: AbortSignal) {
+  return proveNfcRuntimeReady(resolveNfcRuntimeContract(), { signal });
+}
 
 export function KioskLayout() {
   useInventoryOutboxReplay();
@@ -54,22 +50,10 @@ export function KioskLayout() {
   const callTargetsQuery = useKioskCallTargets();
   const selfClientId = callTargetsQuery.data?.selfClientId ?? '';
   const { data: kioskConfig } = useKioskConfig();
-  const { data: deployStatus, isError: deployStatusError } = useDeployStatus();
-  const deployRunId = deployStatus?.runId;
-  const deployIsMaintenance = deployStatus?.isMaintenance === true;
-  const deployPhase = deployStatus?.phase;
-  const deployDesiredReleaseSha = deployStatus?.desiredReleaseSha;
-  const deployVerificationId = deployStatus?.verificationId;
+  const deployStatusQuery = useDeployStatus();
   const location = useLocation();
   const isPortal = location.pathname.replace(/\/$/, '') === KIOSK_INITIAL_ROUTE_PATHS.portal;
   const { largeScreen: portalLargeScreen, toggleLargeScreen } = useKioskPortalLargeScreen();
-  useKioskSeamlessWebUpdate(location.pathname, deployStatus === undefined || deployIsMaintenance);
-  const acknowledgedRunIdRef = useRef<Record<'notice' | 'maintenance', string | null>>({
-    notice: null,
-    maintenance: null
-  });
-  const acknowledgedReadyRef = useRef<string | null>(null);
-  const [noticeScheduledAt, setNoticeScheduledAt] = useState<{ runId: string; scheduledAt: string } | null>(null);
   const immersiveKioskLayout = usesKioskImmersiveLayout(location.pathname);
   const planningBoardRoute = location.pathname.replace(/\/$/, '') === '/kiosk/production-schedule/planning-board';
   const headerRef = useRef<HTMLElement>(null);
@@ -107,157 +91,10 @@ export function KioskLayout() {
     kioskConfig?.navTabOrder ?? DEFAULT_KIOSK_HEADER_TAB_ORDER
   );
 
-  // client-key が空になってもデフォルトを自動で復元する
-  useEffect(() => {
-    setClientKeyHeader(getResolvedClientKey());
-  }, []);
+  useKioskSessionBootstrap(location.pathname);
 
-  // 直近のキオスクパスを記録し、/kiosk リロード時に復元できるようにする
-  useEffect(() => {
-    const path = location.pathname.replace(/\/$/, '');
-    if (path.startsWith('/kiosk') && path !== '/kiosk') {
-      sessionStorage.setItem('kiosk-last-path', path);
-    }
-  }, [location.pathname]);
-
-  useEffect(() => {
-    const runId = deployStatus?.isMaintenance ? deployStatus.runId : undefined;
-    if (!runId || acknowledgedRunIdRef.current.maintenance === runId) return;
-    acknowledgedRunIdRef.current.maintenance = runId;
-    void acknowledgeDeployStatus(runId, 'maintenance').catch(() => {
-      acknowledgedRunIdRef.current.maintenance = null;
-    });
-  }, [deployStatus?.isMaintenance, deployStatus?.runId]);
-
-  useEffect(() => {
-    const runId = deployStatus?.preNotice ? deployStatus.runId : undefined;
-    if (!runId || acknowledgedRunIdRef.current.notice === runId) return;
-    acknowledgedRunIdRef.current.notice = runId;
-    void acknowledgeDeployStatus(runId, 'notice')
-      .then((acknowledgement) => {
-        if (acknowledgement.scheduledAt) {
-          setNoticeScheduledAt({ runId, scheduledAt: acknowledgement.scheduledAt });
-        }
-      })
-      .catch(() => {
-        acknowledgedRunIdRef.current.notice = null;
-      });
-  }, [deployStatus?.preNotice, deployStatus?.runId]);
-
-  useEffect(() => {
-    let cancelled = false;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    const advance = () => {
-      if (cancelled) return;
-      let storage: Storage;
-      try {
-        storage = window.sessionStorage;
-      } catch {
-        // A stale bundle without bounded retry storage must not navigate or
-        // manufacture evidence. The exact-SHA ready check remains separate.
-        return;
-      }
-      const decision = advanceKioskWebActivation({
-        status: {
-          isMaintenance: deployIsMaintenance,
-          phase: deployPhase,
-          desiredReleaseSha: deployDesiredReleaseSha,
-          verificationId: deployVerificationId
-        },
-        runId: deployRunId,
-        compiledReleaseSha: readProductionBuildConfig().releaseSha,
-        currentHref: window.location.href,
-        storage
-      });
-      if (decision.kind === 'reload') {
-        kioskWebNavigation.replace(decision.href);
-      } else if (decision.kind === 'wait') {
-        retryTimer = setTimeout(advance, decision.retryAfterMs);
-      }
-    };
-    advance();
-    return () => {
-      cancelled = true;
-      if (retryTimer !== undefined) clearTimeout(retryTimer);
-    };
-  }, [
-    deployDesiredReleaseSha,
-    deployIsMaintenance,
-    deployPhase,
-    deployRunId,
-    deployVerificationId
-  ]);
-
-  useEffect(() => {
-    const challenge = resolveKioskReadyChallenge({
-      isMaintenance: deployIsMaintenance,
-      phase: deployPhase,
-      desiredReleaseSha: deployDesiredReleaseSha,
-      verificationId: deployVerificationId
-    });
-    const runId = deployRunId;
-    if (!runId || !challenge) {
-      acknowledgedReadyRef.current = null;
-      return;
-    }
-    const { releaseSha, verificationId } = challenge;
-    const acknowledgementKey = `${runId}:${verificationId}:${releaseSha}`;
-    if (acknowledgedReadyRef.current === acknowledgementKey) return;
-    let cancelled = false;
-    const abortController = new AbortController();
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    let retryAttempt = 0;
-    const acknowledge = async () => {
-      if (cancelled) return;
-      const nfcReady = await proveNfcRuntimeReady(resolveNfcRuntimeContract(), {
-        signal: abortController.signal
-      });
-      if (cancelled || !nfcReady) {
-        if (!cancelled) retryTimer = setTimeout(() => void acknowledge(), 1000);
-        return;
-      }
-      acknowledgedReadyRef.current = acknowledgementKey;
-      void acknowledgeDeployStatus(runId, 'ready', releaseSha, verificationId)
-        .catch(() => {
-          if (cancelled || acknowledgedReadyRef.current !== acknowledgementKey) return;
-          acknowledgedReadyRef.current = null;
-          const delay = Math.min(1000 * (2 ** retryAttempt), 10_000);
-          retryAttempt += 1;
-          retryTimer = setTimeout(() => void acknowledge(), delay);
-        });
-    };
-    void acknowledge();
-    return () => {
-      cancelled = true;
-      abortController.abort();
-      if (retryTimer !== undefined) clearTimeout(retryTimer);
-    };
-  }, [
-    deployDesiredReleaseSha,
-    deployIsMaintenance,
-    deployPhase,
-    deployRunId,
-    deployVerificationId
-  ]);
-
-  // A fresh document has no query cache yet. Mounting the routed page before
-  // the first deploy-status response can let a synchronous browser dialog in
-  // that page (for example window.prompt) block the event loop before this
-  // layout can observe a verifying release and acknowledge it. Keep the
-  // application route fail-closed until the deployment authority is known.
-  // The mobile shell must mount offline or after an API failure; Pi kiosks stay fail-closed.
-  const mobileShellWithoutStatus = isOfflineMobileAppShell(location.pathname) ||
-    (isMobileAppShellPath(location.pathname) && deployStatusError);
-  if ((deployStatus === undefined && !mobileShellWithoutStatus) || deployStatus?.isMaintenance) {
-    return <KioskMaintenanceScreen />;
-  }
-
-  const preNoticeRunId = deployStatus?.preNotice ? deployStatus.runId : undefined;
-  const locallyAcknowledgedScheduledAt = noticeScheduledAt && noticeScheduledAt.runId === preNoticeRunId
-    ? noticeScheduledAt.scheduledAt
-    : undefined;
-  const preNoticeScheduledAt = deployStatus?.preNotice?.scheduledAt
-    ?? locallyAcknowledgedScheduledAt;
+  const { showMaintenance, preNotice } = useKioskDeployment(location.pathname, deployStatusQuery, { proveReady: proveKioskNfcReady });
+  if (showMaintenance) return <KioskMaintenanceScreen />;
 
   return (
     <div
@@ -273,9 +110,7 @@ export function KioskLayout() {
       {/* 設定変更を監視してリダイレクト */}
       <KioskRedirect />
       <InventoryNfcRouter />
-      {deployStatus?.preNotice ? (
-        <KioskDeployPreNotice runId={preNoticeRunId} scheduledAt={preNoticeScheduledAt} />
-      ) : null}
+      {preNotice}
       {!isPortal && (<>
         <div
           className={KIOSK_IMMERSIVE_HEADER_HOT_ZONE_CLASS}

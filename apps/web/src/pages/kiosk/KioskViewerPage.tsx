@@ -13,7 +13,7 @@ import { normalizeMachineName } from '../../features/kiosk/productionSchedule/ma
 import { buildViewerSearchIndex, matchesViewerSearch, normalizeViewerValue } from '../../features/kiosk/viewer/viewerSearch';
 import { ViewerSearchOverlay } from '../../features/kiosk/viewer/ViewerSearchOverlay';
 import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenNative';
-import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/sync/nativeLocalDataImport';
+import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
 
 import { StocktakePanel } from './viewer/StocktakePanel';
 
