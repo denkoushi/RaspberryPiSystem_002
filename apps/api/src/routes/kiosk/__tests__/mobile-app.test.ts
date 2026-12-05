@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -78,5 +78,43 @@ describe('mobile app routes', () => {
   it('returns 404 when metadata exists but APK is missing', async () => {
     await publish();
     for (const route of ['version', 'apk']) expect((await app.inject({ url: url(route), headers })).statusCode).toBe(404);
+  });
+  it('serves each flavor from its own directory, defaulting to phone', async () => {
+    await publish();
+    await writeFile(join(directory, version.fileName), bytes);
+    const viewerDirectory = join(directory, 'viewer');
+    const viewerBytes = Buffer.from('viewer apk');
+    await mkdir(viewerDirectory);
+    await writeFile(join(viewerDirectory, version.fileName), viewerBytes);
+    await writeFile(join(viewerDirectory, 'version.json'), JSON.stringify({
+      ...version, versionCode: 7, versionName: '0.7', sha256: 'b'.repeat(64), size: viewerBytes.length
+    }));
+
+    for (const query of ['', '?flavor=phone', '?flavor=viewer']) {
+      const viewer = query === '?flavor=viewer';
+      const metadata = await app.inject({ url: url('version') + query, headers });
+      const apk = await app.inject({ url: url('apk') + query, headers });
+      expect(metadata.statusCode).toBe(200);
+      expect(metadata.json()).toMatchObject(viewer
+        ? { versionCode: 7, sha256: 'b'.repeat(64), size: viewerBytes.length }
+        : { versionCode: version.versionCode, sha256: version.sha256, size: bytes.length });
+      expect(apk.statusCode).toBe(200);
+      expect(apk.rawPayload).toEqual(viewer ? viewerBytes : bytes);
+      for (const response of [metadata, apk]) {
+        expect(response.headers['x-haizen-app-flavor']).toBe(viewer ? 'viewer' : 'phone');
+      }
+    }
+  });
+  it('does not fall back to phone when viewer is unpublished', async () => {
+    await publish();
+    await writeFile(join(directory, version.fileName), bytes);
+    for (const route of ['version', 'apk']) {
+      expect((await app.inject({ url: url(route) + '?flavor=viewer', headers })).statusCode).toBe(404);
+    }
+  });
+  it.each(['unknown', '', '../viewer', 'phone&flavor=viewer'])('rejects invalid flavor query %j', async (flavor) => {
+    for (const route of ['version', 'apk']) {
+      expect((await app.inject({ url: url(route) + '?flavor=' + flavor, headers })).statusCode).toBe(400);
+    }
   });
 });

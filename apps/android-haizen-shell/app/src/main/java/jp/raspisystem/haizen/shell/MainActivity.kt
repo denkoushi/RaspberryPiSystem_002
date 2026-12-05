@@ -175,12 +175,12 @@ class MainActivity : ComponentActivity() {
         })
         webView.loadUrl(BuildConfig.HAIZEN_ORIGIN + BuildConfig.HAIZEN_START_PATH)
         LocalDataPrefetchWorker.schedule(this)
-        if (!BuildConfig.HAIZEN_VIEWER) appUpdater.check()
+        appUpdater.check()
     }
 
     override fun onResume() {
         super.onResume()
-        if (::appUpdater.isInitialized && !BuildConfig.HAIZEN_VIEWER) appUpdater.onResume()
+        if (::appUpdater.isInitialized) appUpdater.onResume()
         if (BuildConfig.HAIZEN_VIEWER) LocalDataPrefetchWorker.fetchOnce(this)
     }
 
