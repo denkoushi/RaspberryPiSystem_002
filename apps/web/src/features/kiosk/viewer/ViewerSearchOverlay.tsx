@@ -18,7 +18,7 @@ type Props = {
   shelves: RegisteredShelfEntryDto[];
   initialDraft: string;
   initialField: ViewerSearchField;
-  onPick: (draft: string, field: ViewerSearchField, shelfCode: string) => void;
+  onPick: (draft: string, field: ViewerSearchField, shelfCode: string, rowId: string) => void;
   onClose: () => void;
 };
 
@@ -32,7 +32,7 @@ export function ViewerSearchOverlay({ index, shelves, initialDraft, initialField
   return <div className="absolute inset-0 z-10 flex flex-col bg-[#050810]">
     <div className="min-h-0 flex-1 overflow-y-auto border-b border-inv-line">
       {hits.slice(0, MAX_SHOWN_HITS).map(({ row }) => {
-        return <button key={row.id} type="button" onClick={() => onPick(draft, field, row.shelfCodeRaw)} className="grid w-full grid-cols-[minmax(0,1fr)_210px] items-center gap-3 border-0 border-b border-inv-line bg-transparent px-4 py-3 text-left text-inv-text">
+        return <button key={row.id} type="button" onClick={() => onPick(draft, field, row.shelfCodeRaw, row.id)} className="grid w-full grid-cols-[minmax(0,1fr)_210px] items-center gap-3 border-0 border-b border-inv-line bg-transparent px-4 py-3 text-left text-inv-text">
           <span className="min-w-0"><span className="block truncate text-2xl font-black">{row.fhinmei || '—'}</span><span className="text-lg text-inv-muted">製番 <b className="font-mono text-inv-text">{row.fseiban || '—'}</b>{'\u3000'}{normalizeMachineName(row.machineName)}</span></span>
           <span className="text-right text-[22px] font-extrabold text-inv-amber">{shelfNames.get(row.shelfCodeRaw) ?? row.shelfCodeRaw}</span>
         </button>;
