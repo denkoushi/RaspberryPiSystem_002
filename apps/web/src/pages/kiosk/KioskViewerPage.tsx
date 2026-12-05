@@ -10,7 +10,7 @@ import { HaizenShelfPhoto } from '../../features/kiosk/haizen/HaizenShelfPhoto';
 import { effectiveVerifyResult, RecheckBadge, verifyResults } from '../../features/kiosk/haizen/haizenVerifyResult';
 import { invCard } from '../../features/kiosk/inventory/inventoryUi';
 import { normalizeMachineName } from '../../features/kiosk/productionSchedule/machineName';
-import { buildViewerSearchIndex, matchesViewerSearch, normalizeViewerValue } from '../../features/kiosk/viewer/viewerSearch';
+import { buildViewerSearchIndex, emptyViewerSearchWords, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, viewerSearchFields } from '../../features/kiosk/viewer/viewerSearch';
 import { ViewerSearchOverlay } from '../../features/kiosk/viewer/ViewerSearchOverlay';
 import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenNative';
 import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
@@ -19,7 +19,7 @@ import { StocktakePanel } from './viewer/StocktakePanel';
 
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 import type { HaizenVerifyRecord } from '../../features/kiosk/haizen/haizenRecordTypes';
-import type { ViewerSearchField } from '../../features/kiosk/viewer/viewerSearch';
+import type { ViewerSearchWords } from '../../features/kiosk/viewer/viewerSearch';
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
 
 const NATIVE_BASE = HAIZEN_NATIVE_ROOT;
@@ -100,8 +100,7 @@ export function KioskViewerPage() {
   const stocktakeQuery = useQuery({ ...stocktakeTargetsQuery, enabled: stocktake, refetchInterval: 30_000 });
   const [stocktakeTerm, setStocktakeTerm] = useState('');
   const [shelfCode, setShelfCode] = useState<string | null>(null);
-  const [term, setTerm] = useState('');
-  const [queryField, setQueryField] = useState<ViewerSearchField>('all');
+  const [words, setWords] = useState<ViewerSearchWords>(emptyViewerSearchWords);
   const [searchOpen, setSearchOpen] = useState(false);
   const [focusRowId, setFocusRowId] = useState<string | null>(null);
   const [period, setPeriod] = useState<'today' | 'week'>('week');
@@ -115,7 +114,8 @@ export function KioskViewerPage() {
     const timer = window.setTimeout(() => setFocusRowId(null), 3000);
     return () => window.clearTimeout(timer);
   }, [focusRowId]);
-  const needle = normalizeViewerValue(term);
+  const needles = useMemo(() => normalizeViewerWords(words), [words]);
+  const hasWord = viewerSearchFields.some(([field]) => needles[field]);
   const now = Date.now();
 
   const rowsByShelf = useMemo(() => {
@@ -124,10 +124,10 @@ export function KioskViewerPage() {
     return map;
   }, [data?.placements.rows]);
   const searchIndex = useMemo(() => buildViewerSearchIndex(data?.placements.rows ?? [], shelves), [data?.placements.rows, shelves]);
-  const matchedShelves = useMemo(() => new Set(searchIndex.filter(entry => matchesViewerSearch(entry, queryField, needle)).map(entry => entry.row.shelfCodeRaw)), [searchIndex, queryField, needle]);
-  const visibleShelves = shelves.filter(shelf => !needle || matchedShelves.has(shelf.shelfCodeRaw));
-  const pickHit = (draft: string, field: ViewerSearchField, code: string, rowId: string) => {
-    setTerm(draft); setQueryField(field); setSearchOpen(false);
+  const matchedShelves = useMemo(() => new Set(searchIndex.filter(entry => matchesViewerSearch(entry, needles)).map(entry => entry.row.shelfCodeRaw)), [searchIndex, needles]);
+  const visibleShelves = shelves.filter(shelf => !hasWord || matchedShelves.has(shelf.shelfCodeRaw));
+  const pickHit = (picked: ViewerSearchWords, code: string, rowId: string) => {
+    setWords(picked); setSearchOpen(false);
     if (view !== 'haizen') return;
     const found = shelves.some(shelf => shelf.shelfCodeRaw === code);
     setShelfCode(found ? code : null);
@@ -139,11 +139,11 @@ export function KioskViewerPage() {
 
   const startOfToday = new Date().setHours(0, 0, 0, 0);
   const periodRecords = (data?.verifyRecords.records ?? []).filter(record => (period === 'week' || Date.parse(record.verifiedAt) >= startOfToday) &&
-    (!needle || [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo, record.fhinmei, record.machineName].some(value => value && normalizeViewerValue(value).includes(needle))));
+    (!hasWord || (() => { const values = [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo, record.fhinmei, record.machineName].map(value => value ? normalizeViewerValue(value) : ''); return viewerSearchFields.every(([field]) => !needles[field] || values.some(value => value.includes(needles[field]))); })()));
   const records = periodRecords.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
   const selected = records.find(record => record.id === recordId) ?? records[0];
   const activeQuery = stocktake ? stocktakeQuery : query;
-  const searchTerm = stocktake ? stocktakeTerm : term;
+  const searchTerm = stocktake ? stocktakeTerm : viewerSearchFields.map(([field]) => words[field]).filter(Boolean).join('・');
   const updatedAt = (stocktake ? null : data?.dataUpdatedAt)
     ?? (activeQuery.dataUpdatedAt ? new Date(activeQuery.dataUpdatedAt).toISOString() : null);
   const inShelf = view === 'haizen' && current !== null;
@@ -160,8 +160,8 @@ export function KioskViewerPage() {
         <button type="button" aria-pressed={stocktake} className={tabClass(stocktake)} onClick={() => { setView('stocktake'); setSearchOpen(false); }}>棚卸し</button>
       </div>}
       <span className="flex-1" />
-      <button type="button" onClick={() => setSearchOpen(true)} className={`h-12 w-[200px] min-w-0 truncate rounded-xl border-2 border-inv-line2 bg-inv-bg px-3 text-left text-[22px] font-bold ${searchTerm ? 'text-inv-text' : 'text-inv-faint'}`}>{searchTerm || '検索'}</button>
-      {searchTerm && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => stocktake ? setStocktakeTerm('') : setTerm('')}>×</button>}
+      <button type="button" onClick={() => setSearchOpen(true)} className={`h-12 w-[250px] min-w-0 truncate rounded-xl border-2 border-inv-line2 bg-inv-bg px-3 text-left text-[22px] font-bold ${searchTerm ? 'text-inv-text' : 'text-inv-faint'}`}>{searchTerm || '検索'}</button>
+      {searchTerm && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => stocktake ? setStocktakeTerm('') : setWords(emptyViewerSearchWords)}>×</button>}
       <span className="w-16 text-right text-[13px] tabular-nums text-inv-faint">{updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : ''}</span>
     </div>
     {activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
@@ -211,6 +211,6 @@ export function KioskViewerPage() {
       </div>
       {selected && <VerifyDetail record={selected} shelves={shelves} retryKey={query.dataUpdatedAt} />}
     </div>}
-    {!stocktake && searchOpen && <ViewerSearchOverlay index={searchIndex} shelves={shelves} initialDraft={term} initialField={queryField} onPick={pickHit} onClose={() => setSearchOpen(false)} />}
+    {!stocktake && searchOpen && <ViewerSearchOverlay index={searchIndex} shelves={shelves} initialWords={words} onPick={pickHit} onClose={() => setSearchOpen(false)} />}
   </section>;
 }
