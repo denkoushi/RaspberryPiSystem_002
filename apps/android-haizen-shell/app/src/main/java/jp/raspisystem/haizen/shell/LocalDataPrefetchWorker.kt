@@ -109,7 +109,7 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
             val saved = JSONObject(versionsFile.readText(Charsets.UTF_8))
             for (code in saved.keys()) versions[code] = saved.getString(code)
         } catch (_: Exception) { /* Start over with the files on disk. */ }
-        val files = photos.listFiles()?.filter { it.isFile && it.extension == "jpg" }?.map { it.nameWithoutExtension }?.toSet() ?: emptySet()
+        val files = photos.listFiles()?.filter { it.isFile && it.extension == "jpg" }?.map { it.name }?.toSet() ?: emptySet()
         val plan = ShelfPhotoRules.plan(remote, versions, files)
         fun saveVersions() {
             val temporary = File.createTempFile("photos-", ".tmp", photos)
@@ -118,10 +118,8 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
                 publish(temporary, versionsFile)
             } finally { temporary.delete() }
         }
-        for (code in plan.toDelete) {
-            if (ShelfPhotoRules.isValidShelfCode(code)) File(photos, "$code.jpg").delete()
-            versions.remove(code)
-        }
+        for (name in plan.deleteFiles) File(photos, name).delete()
+        for (code in plan.toDelete) versions.remove(code)
         if (plan.toDelete.isNotEmpty()) saveVersions()
         for (code in plan.toFetch) {
             if (isStopped) throw IOException("Prefetch stopped")
@@ -131,7 +129,7 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
                         val temporary = File.createTempFile("photo-", ".tmp", photos)
                         try {
                             connection.inputStream.use { input -> temporary.outputStream().use { input.copyTo(it) } }
-                            publish(temporary, File(photos, "$code.jpg"))
+                            publish(temporary, File(photos, ShelfPhotoRules.fileName(code)))
                             versions[code] = remote.getValue(code)!!
                             saveVersions()
                         } finally { temporary.delete() }
@@ -194,12 +192,19 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
             schedule(context)
         }
 
+        fun fetchOnce(context: Context) {
+            if (preferences(context).getString("client-key", null).isNullOrBlank()) return
+            val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+            WorkManager.getInstance(context).enqueueUniqueWork("local-data-immediate", ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<LocalDataPrefetchWorker>().setConstraints(constraints).build())
+        }
+
         fun schedule(context: Context) {
             if (preferences(context).getString("client-key", null).isNullOrBlank()) return
             val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
             val manager = WorkManager.getInstance(context)
             manager.enqueueUniquePeriodicWork("local-data-periodic", ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<LocalDataPrefetchWorker>(30, TimeUnit.MINUTES).setConstraints(constraints).build())
+                PeriodicWorkRequestBuilder<LocalDataPrefetchWorker>(if (BuildConfig.HAIZEN_VIEWER) 15L else 30L, TimeUnit.MINUTES).setConstraints(constraints).build())
             manager.enqueueUniqueWork("local-data-immediate", ExistingWorkPolicy.KEEP,
                 OneTimeWorkRequestBuilder<LocalDataPrefetchWorker>().setConstraints(constraints).build())
         }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import { useScheduleSeiban } from '../../../api/hooks/schedule-seibans';
+import { haizenShelfName } from '../../kiosk/haizen/haizenShelfName';
 import { normalizeMachineName } from '../../kiosk/productionSchedule/machineName';
 import { ShelfPhoto } from '../shelfPhoto/ShelfPhoto';
 import { haizenPhoneStyle, hp } from '../ui/haizenPhoneTokens';
@@ -49,7 +50,7 @@ export function HaizenScheduleDetail() {
         {state === 'shelf' ? [...groups].sort((a, b) => b[1].length - a[1].length).map(([code, shelfParts]) => {
           const shelf = shelfFor(code);
           return <button type="button" key={code} className="rounded-2xl border border-[var(--hp-line)] bg-[var(--hp-panel)] p-3 text-left" onClick={() => setSelectedShelf(code)}>
-            <div className="flex items-center gap-3"><ShelfPhoto shelf={shelf} label={shelf.displayLabel || code} className="h-20 w-24 shrink-0 rounded-lg" /><strong className="min-w-0 flex-1 break-all text-xl">{shelf.displayLabel || code}</strong><span className="text-xl font-bold">{shelfParts.length}</span></div>
+            <div className="flex items-center gap-3"><ShelfPhoto shelf={shelf} label={haizenShelfName(shelf)} className="h-20 w-24 shrink-0 rounded-lg" /><strong className="min-w-0 flex-1 break-all text-xl">{haizenShelfName(shelf)}</strong><span className="text-xl font-bold">{shelfParts.length}</span></div>
             <div className="mt-2 space-y-2">{shelfParts.slice(0, 3).map(part => <div key={part.productNo}>{partText(part)}</div>)}{shelfParts.length > 3 && <p className={hp.muted}>+{shelfParts.length - 3}</p>}</div>
           </button>;
         }) : parts.map(part => state === 'done'

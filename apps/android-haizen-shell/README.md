@@ -12,8 +12,8 @@ ML KitのLatinモデルはAPKに同梱されます。製番候補の補正・業
 
 ```sh
 ./gradlew testDebugUnitTest
-./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew assemblePhoneDebug
+adb install -r app/build/outputs/apk/phone/debug/app-phone-debug.apk
 adb shell am start -n jp.raspisystem.haizen.shell/.MainActivity
 ```
 

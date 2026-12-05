@@ -6,7 +6,7 @@ import { api } from '../../api/http';
 
 import { KioskViewerPage } from './KioskViewerPage';
 
-vi.mock('../../api/http', () => ({ api: { get: vi.fn() } }));
+vi.mock('../../api/http', () => ({ api: { get: vi.fn() }, getResolvedClientKey: () => 'test-key' }));
 vi.mock('../../features/kiosk/haizen/HaizenShelfPhoto', () => ({ HaizenShelfPhoto: ({ shelf }: { shelf: { shelfCodeRaw: string } }) => <div data-testid="web-photo">{shelf.shelfCodeRaw}</div> }));
 
 const now = new Date().toISOString();
@@ -38,7 +38,7 @@ describe('KioskViewerPage in the app', () => {
     expect(await screen.findByText('ベースプレート')).toBeTruthy();
     expect(screen.getByText('1234567')).toBeTruthy();
     const photo = document.querySelector('img');
-    expect(photo?.getAttribute('src')).toBe('/__haizen-native/shelf-photo/A-1');
+    expect(photo?.getAttribute('src')).toBe('/__haizen-native/shelf-photo/A-1?v=2026-12-01T00%3A00%3A00Z');
     fireEvent.click(screen.getByRole('button', { name: '‹ 棚の一覧' }));
     expect(screen.getByRole('button', { name: '棚 B-2' })).toBeTruthy();
     expect(screen.getByText('空き')).toBeTruthy();
@@ -49,6 +49,26 @@ describe('KioskViewerPage in the app', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith('/__haizen-native/local-data/viewer');
     expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it('hands the client key to the app on first display', async () => {
+    const setClientKey = vi.fn();
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn(), setClientKey };
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    expect(setClientKey).toHaveBeenCalledWith('test-key');
+  });
+
+  it('shows the photo again after the data is read again', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><KioskViewerPage /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
+    fireEvent.error(await waitFor(() => { const img = document.querySelector('img'); if (!img) throw new Error('no img'); return img; }));
+    expect(document.querySelector('img')).toBeNull();
+    expect(screen.getByText('写真を表示できません')).toBeTruthy();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await client.invalidateQueries({ queryKey: ['kiosk-viewer'] });
+    await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
   });
 
   it('narrows the shelves by the number typed', async () => {

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { useHaizenShelves } from '../../api/hooks/haizen-overview';
 import { useHaizenVerifyRecords } from '../../api/hooks/haizen-records';
 import { formatHaizenClock, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
+import { haizenShelfName } from '../../features/kiosk/haizen/haizenShelfName';
 import { effectiveVerifyResult, RecheckBadge, verifyResults } from '../../features/kiosk/haizen/haizenVerifyResult';
 import { TrailIcon } from '../../features/kiosk/inventory/InventoryIcons';
 import { invButton, invButtonGhost, invCard, invPanel, invSurface, invTitle } from '../../features/kiosk/inventory/inventoryUi';
@@ -30,7 +31,7 @@ export function KioskHaizenVerifyHistoryPage() {
   const base = all.filter(record => (!device || record.deviceName === device) && [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo].some(value => value?.includes(text.trim())));
   const rows = base.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
   const selected = rows.find(record => record.id === selectedId) ?? rows[0];
-  const shelfLabel = (code: string) => master.data?.shelves.find(shelf => shelf.shelfCodeRaw === code)?.displayLabel || code;
+  const shelfLabel = (code: string) => haizenShelfName(master.data?.shelves.find(shelf => shelf.shelfCodeRaw === code) ?? { shelfCodeRaw: code });
   const now = Date.now();
   return <section className={`${invSurface} [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-inv-cyan`}>
     <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">

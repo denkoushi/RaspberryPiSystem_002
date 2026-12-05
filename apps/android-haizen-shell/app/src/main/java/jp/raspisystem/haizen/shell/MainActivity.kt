@@ -175,19 +175,20 @@ class MainActivity : ComponentActivity() {
         })
         webView.loadUrl(BuildConfig.HAIZEN_ORIGIN + BuildConfig.HAIZEN_START_PATH)
         LocalDataPrefetchWorker.schedule(this)
-        appUpdater.check()
+        if (!BuildConfig.HAIZEN_VIEWER) appUpdater.check()
     }
 
     override fun onResume() {
         super.onResume()
-        if (::appUpdater.isInitialized) appUpdater.onResume()
+        if (::appUpdater.isInitialized && !BuildConfig.HAIZEN_VIEWER) appUpdater.onResume()
+        if (BuildConfig.HAIZEN_VIEWER) LocalDataPrefetchWorker.fetchOnce(this)
     }
 
     private fun localDataResponse(request: WebResourceRequest): WebResourceResponse? {
         if (request.method != "GET" || !trusted(request.url.toString())) return null
         val path = request.url.encodedPath ?: return null
         val photoPrefix = "/__haizen-native/shelf-photo/"
-        if (path.startsWith(photoPrefix)) return shelfPhotoResponse(path.removePrefix(photoPrefix))
+        if (path.startsWith(photoPrefix)) return shelfPhotoResponse(Uri.decode(path.removePrefix(photoPrefix)))
         val prefix = "/__haizen-native/local-data/"
         if (!path.startsWith(prefix)) return null
         val key = path.removePrefix(prefix)
@@ -209,7 +210,7 @@ class MainActivity : ComponentActivity() {
         }
         return try {
             WebResourceResponse("image/jpeg", null, 200, "OK", headers,
-                FileInputStream(File(filesDir, "local-data/shelf-photos/$code.jpg")))
+                FileInputStream(File(filesDir, "local-data/shelf-photos/${ShelfPhotoRules.fileName(code)}")))
         } catch (_: FileNotFoundException) {
             WebResourceResponse("image/jpeg", null, 404, "Not Found", headers, ByteArrayInputStream(byteArrayOf()))
         }

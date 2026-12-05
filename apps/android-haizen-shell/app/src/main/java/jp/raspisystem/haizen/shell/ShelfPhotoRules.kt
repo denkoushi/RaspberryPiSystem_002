@@ -1,20 +1,27 @@
 package jp.raspisystem.haizen.shell
 
+import java.security.MessageDigest
+
 /** Shelf photo decisions; no Android or JSON dependency. */
 object ShelfPhotoRules {
-    data class Plan(val toFetch: List<String>, val toDelete: Set<String>)
+    /** toDelete: shelf codes to forget; deleteFiles: file names to remove from disk. */
+    data class Plan(val toFetch: List<String>, val toDelete: Set<String>, val deleteFiles: Set<String>)
 
-    private val codePattern = Regex("^[A-Za-z0-9_-]{1,64}$")
-    fun isValidShelfCode(code: String) = codePattern.matches(code)
+    fun isValidShelfCode(code: String) = code.isNotEmpty() && code.length <= 200
+
+    /** Shelf codes may hold Japanese text and spaces, so files are named by a hash of the code. */
+    fun fileName(code: String): String =
+        MessageDigest.getInstance("SHA-256").digest(code.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) } + ".jpg"
 
     /**
      * remote: shelfCode -> photoUpdatedAt (null when the shelf has no photo).
-     * versions: saved photo versions. files: shelf codes that have a photo file on disk.
+     * versions: saved photo versions by shelf code. files: photo file names on disk.
      */
     fun plan(remote: Map<String, String?>, versions: Map<String, String>, files: Set<String>): Plan {
         val wanted = remote.filter { (code, version) -> version != null && isValidShelfCode(code) }
-        val toFetch = wanted.filter { (code, version) -> versions[code] != version || code !in files }.keys.toList()
-        val toDelete = (files + versions.keys).filter { it !in wanted }.toSet()
-        return Plan(toFetch, toDelete)
+        val toFetch = wanted.filter { (code, version) -> versions[code] != version || fileName(code) !in files }.keys.toList()
+        val toDelete = versions.keys.filter { it !in wanted }.toSet()
+        val keepFiles = wanted.keys.map { fileName(it) }.toSet()
+        return Plan(toFetch, toDelete, files.filter { it !in keepFiles }.toSet())
     }
 }
