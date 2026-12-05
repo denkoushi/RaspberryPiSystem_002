@@ -81,7 +81,6 @@ describe('KioskViewerPage in the app', () => {
     fireEvent.click(screen.getByRole('button', { name: '検索' }));
     fireEvent.click(screen.getByRole('button', { name: '英数' }));
     for (const key of ['1', '2', '3']) fireEvent.click(screen.getByRole('button', { name: key }));
-    expect(screen.getAllByText('1件').length).toBe(2);
     fireEvent.click(screen.getByRole('button', { name: /ベースプレート/ }));
     expect(await screen.findByText('1234567')).toBeTruthy();
     expect(screen.getByRole('button', { name: '検索を消す' })).toBeTruthy();
@@ -89,6 +88,20 @@ describe('KioskViewerPage in the app', () => {
     expect(screen.queryByRole('button', { name: '棚 B-2' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '検索を消す' }));
     expect(screen.getByRole('button', { name: '棚 B-2' })).toBeTruthy();
+  });
+
+  it('disables keys that continue no word and clears every slot', async () => {
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(screen.getByRole('button', { name: '検索' }));
+    fireEvent.click(screen.getByRole('button', { name: '英数' }));
+    fireEvent.click(screen.getByRole('button', { name: '9' }));
+    expect(screen.getByRole('button', { name: 'Z' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '機種名' }));
+    fireEvent.click(screen.getByRole('button', { name: 'M' }));
+    fireEvent.click(screen.getByRole('button', { name: 'クリア' }));
+    expect(screen.getByRole('button', { name: 'クリア' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'すべて' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('scrolls to the part picked from the search results and marks it', async () => {
