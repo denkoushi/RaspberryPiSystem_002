@@ -6,6 +6,9 @@ import { ViewerRoot } from './ViewerRoot';
 vi.mock('../api/hooks/system', () => ({
   useDeployStatus: () => ({ data: { isMaintenance: true }, isError: false })
 }));
+vi.mock('../api/hooks/kiosk', () => ({
+  useKioskConfig: () => ({ data: undefined })
+}));
 vi.mock('../pages/kiosk/KioskViewerPage', () => ({
   KioskViewerPage: () => <div>viewer-content</div>
 }));

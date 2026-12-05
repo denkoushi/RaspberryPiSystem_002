@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 
+import { useKioskConfig } from '../api/hooks/kiosk';
 import { useDeployStatus } from '../api/hooks/system';
 import { getResolvedClientKey, setClientKeyHeader } from '../api/http';
 import { KioskMaintenanceScreen } from '../components/kiosk/KioskMaintenanceScreen';
@@ -11,6 +12,8 @@ import { KioskViewerPage } from '../pages/kiosk/KioskViewerPage';
 export function ViewerRoot() {
   const pathname = window.location.pathname;
   const deployStatus = useDeployStatus();
+  // The config poll also records this terminal's last-seen time for the admin client list.
+  useKioskConfig();
 
   useEffect(() => {
     setClientKeyHeader(getResolvedClientKey());
