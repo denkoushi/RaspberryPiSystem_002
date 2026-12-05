@@ -10,8 +10,8 @@ android {
         minSdk = 26
         targetSdk = 34
         buildConfigField("String", "HAIZEN_ORIGIN", "\"https://raspberrypi.tail7312a3.ts.net:8443\"")
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 6
+        versionName = "0.6"
     }
     flavorDimensions += "app"
     productFlavors {

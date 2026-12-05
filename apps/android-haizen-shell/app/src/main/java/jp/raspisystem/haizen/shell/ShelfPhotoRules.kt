@@ -1,5 +1,6 @@
 package jp.raspisystem.haizen.shell
 
+import java.net.URLEncoder
 import java.security.MessageDigest
 
 /** Shelf photo decisions; no Android or JSON dependency. */
@@ -12,6 +13,10 @@ object ShelfPhotoRules {
     /** Shelf codes may hold Japanese text and spaces, so files are named by a hash of the code. */
     fun fileName(code: String): String =
         MessageDigest.getInstance("SHA-256").digest(code.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) } + ".jpg"
+
+    /** URLEncoder writes a space as "+", which a URL path keeps as a plus sign. */
+    fun photoPath(code: String): String =
+        "/mobile-placement/shelves/${URLEncoder.encode(code, "UTF-8").replace("+", "%20")}/photo"
 
     /**
      * remote: shelfCode -> photoUpdatedAt (null when the shelf has no photo).

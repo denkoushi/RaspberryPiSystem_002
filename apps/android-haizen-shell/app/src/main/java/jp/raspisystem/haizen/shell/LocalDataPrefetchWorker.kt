@@ -123,7 +123,7 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
         if (plan.toDelete.isNotEmpty()) saveVersions()
         for (code in plan.toFetch) {
             if (isStopped) throw IOException("Prefetch stopped")
-            request("/mobile-placement/shelves/${URLEncoder.encode(code, "UTF-8")}/photo", key, "/api") { connection ->
+            request(ShelfPhotoRules.photoPath(code), key, "/api") { connection ->
                 when (connection.responseCode) {
                     200 -> {
                         val temporary = File.createTempFile("photo-", ".tmp", photos)

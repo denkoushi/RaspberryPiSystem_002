@@ -20,6 +20,11 @@ class ShelfPhotoRulesTest {
         assertTrue(ShelfPhotoRules.fileName("../x") != ShelfPhotoRules.fileName("x"))
     }
 
+    @Test fun photoPathKeepsSpacesAsSpaces() {
+        assertEquals("/mobile-placement/shelves/584%E3%80%80PSG63%20%E6%9D%B1/photo", ShelfPhotoRules.photoPath("584\u3000PSG63 東"))
+        assertEquals("/mobile-placement/shelves/a%2Bb/photo", ShelfPhotoRules.photoPath("a+b"))
+    }
+
     @Test fun fetchesChangedOrMissingAndDeletesGone() {
         val f = ShelfPhotoRules::fileName
         val plan = ShelfPhotoRules.plan(
