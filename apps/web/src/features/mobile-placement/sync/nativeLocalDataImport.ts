@@ -11,7 +11,9 @@ type Kind = keyof Replacement;
 type Versions = Awaited<ReturnType<MobileLocalDataStore['versions']>>;
 // Add one entry when the store gains a dataset. The type check keeps this list exhaustive.
 const supportedKinds = { purchase: true, purchaseEnrichment: true, schedule: true, placements: true } satisfies Record<Kind, true>;
-const base = '/__haizen-native/local-data';
+/** Paths the Android app answers from its own storage; they never reach the network. */
+export const HAIZEN_NATIVE_ROOT = '/__haizen-native';
+const base = `${HAIZEN_NATIVE_ROOT}/local-data`;
 
 export function pushClientKeyToNative(): void {
   try {
@@ -22,7 +24,7 @@ export function pushClientKeyToNative(): void {
 }
 
 // The timeout also covers reading the body, so snapshots get the web downloader's budget.
-async function readNativeJson<T>(path: string, timeoutMs: number): Promise<T> {
+export async function readNativeJson<T>(path: string, timeoutMs: number): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {

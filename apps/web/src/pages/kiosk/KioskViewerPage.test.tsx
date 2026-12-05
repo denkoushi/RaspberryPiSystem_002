@@ -47,7 +47,7 @@ describe('KioskViewerPage in the app', () => {
     expect(screen.getByText('移動票')).toBeTruthy();
     expect(screen.getByText('現品票')).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/__haizen-native/local-data/viewer');
+    expect(fetchMock).toHaveBeenCalledWith('/__haizen-native/local-data/viewer', expect.objectContaining({ cache: 'no-store' }));
     expect(api.get).not.toHaveBeenCalled();
   });
 

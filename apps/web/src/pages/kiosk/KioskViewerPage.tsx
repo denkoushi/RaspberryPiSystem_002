@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
-import { getViewerDataFromApp, getViewerDataFromServer, VIEWER_NATIVE_BASE } from '../../api/domains/kiosk-viewer';
+import { getViewerDataFromApp, getViewerDataFromServer } from '../../api/domains/kiosk-viewer';
 import { buildHaizenDueRows, formatHaizenBranch } from '../../features/kiosk/haizen/haizenDueRows';
 import { formatHaizenClock, matchesHaizenSearch, normalizeHaizenSearch, searchKinds, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
 import { haizenShelfName } from '../../features/kiosk/haizen/haizenShelfName';
@@ -9,14 +9,15 @@ import { HaizenShelfPhoto } from '../../features/kiosk/haizen/HaizenShelfPhoto';
 import { effectiveVerifyResult, RecheckBadge, verifyResults } from '../../features/kiosk/haizen/haizenVerifyResult';
 import { invCard } from '../../features/kiosk/inventory/inventoryUi';
 import { normalizeMachineName } from '../../features/kiosk/productionSchedule/machineName';
-import { pushClientKeyToNative } from '../../features/mobile-placement/sync/nativeLocalDataImport';
+import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenNative';
+import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/sync/nativeLocalDataImport';
 
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 import type { HaizenVerifyRecord } from '../../features/kiosk/haizen/haizenRecordTypes';
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
 
-const NATIVE_BASE = VIEWER_NATIVE_BASE;
-const isNative = () => typeof window !== 'undefined' && Boolean(window.HaizenNative);
+const NATIVE_BASE = HAIZEN_NATIVE_ROOT;
+const isNative = isHaizenNativeAvailable;
 
 /** In the app the saved file is read; in a plain browser the server is asked once. */
 function useViewerData() {

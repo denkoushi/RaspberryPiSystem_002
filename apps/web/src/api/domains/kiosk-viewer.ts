@@ -1,3 +1,4 @@
+import { HAIZEN_NATIVE_ROOT, readNativeJson } from '../../features/mobile-placement/sync/nativeLocalDataImport';
 import { api } from '../http';
 
 import type { HaizenOverviewRow } from './mobile-placement';
@@ -11,13 +12,8 @@ export type ViewerData = {
   verifyRecords: { records: HaizenVerifyRecord[] };
 };
 
-/** Paths the Android app answers from its own storage; they never reach the network. */
-export const VIEWER_NATIVE_BASE = '/__haizen-native';
-
 export async function getViewerDataFromApp(): Promise<ViewerData> {
-  const response = await fetch(`${VIEWER_NATIVE_BASE}/local-data/viewer`);
-  if (!response.ok) throw new Error('viewer data unavailable');
-  return response.json() as Promise<ViewerData>;
+  return readNativeJson<ViewerData>(`${HAIZEN_NATIVE_ROOT}/local-data/viewer`, 10_000);
 }
 
 export async function getViewerDataFromServer(): Promise<ViewerData> {
