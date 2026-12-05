@@ -8,10 +8,14 @@ import { encodeShelfPhoto } from './resizeShelfPhoto';
 
 import type { ShelfPhotoData } from './resizeShelfPhoto';
 
-export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile }: {
+export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous = false, captureDisabled = false, captureError, title }: {
   onCapture: (photo: ShelfPhotoData) => void;
   onClose: () => void;
-  onSelectFile: () => void;
+  onSelectFile?: () => void;
+  continuous?: boolean;
+  captureDisabled?: boolean;
+  captureError?: string;
+  title?: string;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -98,10 +102,10 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile }: {
   const close = () => { cancelRef.current(); onClose(); };
   const capture = () => {
     const video = videoRef.current;
-    if (!ready || !video || !streamRef.current) return;
+    if (captureDisabled || !ready || !video || !streamRef.current) return;
     try {
       const photo = encodeShelfPhoto(video, video.videoWidth, video.videoHeight);
-      cancelRef.current();
+      if (!continuous) cancelRef.current();
       onCapture(photo);
     } catch {
       cancelRef.current();
@@ -110,17 +114,21 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile }: {
     }
   };
 
-  return <Dialog isOpen onClose={close} ariaLabel="写真を撮る" overlayZIndex={80}
+  return <Dialog isOpen onClose={close} ariaLabel={title ?? '写真を撮る'} overlayZIndex={80}
     className="!fixed !inset-0 !m-0 !flex !h-dvh !max-h-none !w-full !max-w-none !flex-col !rounded-none !border-0 !p-0">
     <div style={haizenPhoneStyle} className={`${hp.surface} flex min-h-0 flex-1 flex-col pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] landscape:grid landscape:grid-cols-[minmax(0,1fr)_auto] landscape:grid-rows-[auto_minmax(0,1fr)] landscape:pb-[env(safe-area-inset-bottom,0px)]`}>
-      <header className="flex shrink-0 justify-end p-3.5 landscape:col-start-2 landscape:row-start-1 landscape:justify-center"><button type="button" className={hp.mini} onClick={close}>閉じる</button></header>
+      <header className="flex shrink-0 justify-end p-3.5 landscape:col-start-2 landscape:row-start-1 landscape:justify-center">
+        {title && <h2 className="mr-auto self-center text-lg font-black">{title}</h2>}
+        <button type="button" className={hp.mini} onClick={close}>閉じる</button>
+      </header>
       <video ref={videoRef} autoPlay muted playsInline className="min-h-0 w-full flex-1 object-contain landscape:col-start-1 landscape:row-span-2 landscape:row-start-1 landscape:h-full landscape:min-w-0" />
       {error && <div className="flex shrink-0 flex-col items-center gap-3 p-3.5 landscape:col-start-2 landscape:row-start-2 landscape:max-w-40 landscape:overflow-y-auto">
         <p role="alert" className="text-sm text-[var(--hp-ng)]">{error}</p>
-        <button type="button" className={hp.mini} onClick={() => { cancelRef.current(); onSelectFile(); onClose(); }}>写真を選ぶ</button>
+        {onSelectFile && <button type="button" className={hp.mini} onClick={() => { cancelRef.current(); onSelectFile(); onClose(); }}>写真を選ぶ</button>}
       </div>}
-      {!error && <footer className="flex shrink-0 justify-center px-3.5 pt-4 pb-[calc(24px+env(safe-area-inset-bottom,0px))] landscape:col-start-2 landscape:row-start-2 landscape:items-center landscape:py-3.5">
-        <button type="button" aria-label="撮る" disabled={!ready} onClick={capture}
+      {!error && <footer className="flex shrink-0 flex-col items-center justify-center gap-2 px-3.5 pt-4 pb-[calc(24px+env(safe-area-inset-bottom,0px))] landscape:col-start-2 landscape:row-start-2 landscape:items-center landscape:py-3.5">
+        {captureError && <p role="alert" className="text-sm text-[var(--hp-ng)]">{captureError}</p>}
+        <button type="button" aria-label="撮る" disabled={!ready || captureDisabled} onClick={capture}
           className="h-20 w-20 rounded-full border-4 border-[var(--hp-ink2)] bg-[var(--hp-ink)] ring-4 ring-[var(--hp-panel)] disabled:opacity-40" />
       </footer>}
     </div>

@@ -33,7 +33,8 @@ const menuTiles = [
   { label: '日程', hint: 'エクセルの製番', path: '/kiosk/mobile-placement/schedule-seibans', icon: 'calendar', color: colors.teal },
   { label: 'パレット', hint: '加工機ごとの部品', path: '/kiosk/mobile-placement/pallet-viz', icon: 'pallet', color: colors.teal },
   { label: 'Zero2W 配膳', hint: '棚スキャナの記録', path: '/kiosk/mobile-placement/zero2w-status', icon: 'zero', color: colors.slip },
-  { label: '棚マスタ', hint: '写真で棚を登録する', path: '/kiosk/mobile-placement/shelf-master', icon: 'grid', color: colors.actual }
+  { label: '棚マスタ', hint: '写真で棚を登録する', path: '/kiosk/mobile-placement/shelf-master', icon: 'grid', color: colors.actual },
+  { label: '棚卸し', hint: null, path: '/kiosk/mobile-placement/stocktake', icon: 'receipt', color: colors.shelf }
 ] as const;
 
 export type HaizenHubSheet = 'menu' | 'shelves' | 'inputs' | 'pending' | 'needs_check' | null;
@@ -319,7 +320,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
       {sheet === 'menu' && <div className="grid grid-cols-2 gap-2">
         {menuTiles.map((tile, i) => <button key={tile.path} type="button" aria-label={tile.label} onClick={() => onNavigate(tile.path)}
           className={`flex rounded-2xl border border-[var(--hp-line)] bg-[var(--hp-bg)] px-3.5 py-3 text-left text-base font-black leading-tight ${menuTiles.length % 2 === 1 && i === menuTiles.length - 1 ? 'col-span-2 h-16 flex-row items-center gap-3.5' : 'h-[88px] flex-col items-start justify-between'}`}>
-          <span style={{ color: tile.color }}><HaizenIcon name={tile.icon} /></span><span>{tile.label}<small className={`mt-0.5 block text-[11px] font-bold tracking-[.02em] ${hp.faint}`}>{tile.hint}</small></span>
+          <span style={{ color: tile.color }}><HaizenIcon name={tile.icon} /></span><span>{tile.label}{tile.hint && <small className={`mt-0.5 block text-[11px] font-bold tracking-[.02em] ${hp.faint}`}>{tile.hint}</small>}</span>
         </button>)}
       </div>}
       {sheet === 'inputs' && <>

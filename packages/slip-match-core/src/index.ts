@@ -10,3 +10,4 @@ export * from './genpyo-field-normalize.js';
 export * from './actual-slip-ocr-preview.js';
 export * from './native-slip.js';
 export * from './purchase-enrichment.js';
+export * from './stocktake.js';

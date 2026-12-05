@@ -1,0 +1,98 @@
+import { isStocktakeComplete } from '@raspi-system/slip-match-core';
+import { z } from 'zod';
+
+import type { FastifyInstance } from 'fastify';
+
+import { env } from '../../config/env.js';
+import { authorizeRoles } from '../../lib/auth.js';
+import { ApiError } from '../../lib/errors.js';
+import { resolveCredentialIdentity } from '../../lib/location-scope-resolver.js';
+import { prisma } from '../../lib/prisma.js';
+import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
+import { importStocktakeTargets, parseStocktakeCsv } from '../../services/stocktake/stocktake-import.js';
+import { sendStocktakePdf } from '../../services/stocktake/stocktake-mail.js';
+import {
+  findStocktakeTargetBySlip, getStocktakePhoto, listStocktakeTargets, putStocktakePhoto, setStocktakeShelf, setStocktakeSlip
+} from '../../services/stocktake/stocktake-targets.js';
+import { requireClientDevice } from '../kiosk/shared.js';
+
+const stocktake = '/mobile-placement/stocktake';
+const admin = '/admin/stocktake';
+const terminal = { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } };
+const targetParams = z.object({ targetId: z.uuid() });
+const photoParams = targetParams.extend({ slot: z.enum(['1', '2', '3']).transform(Number) });
+const slipKind = z.enum(['transfer', 'actual']);
+const rawSlip = z.string().max(512).refine(value => value.trim().length > 0 && !value.includes('\0'));
+
+async function getDeviceId(rawKey: unknown) {
+  const { clientDevice } = await requireClientDevice(rawKey);
+  return resolveCredentialIdentity(clientDevice).clientDeviceId;
+}
+
+export function registerStocktakeRoutes(app: FastifyInstance) {
+  app.get(stocktake + '/targets', terminal, async request => {
+    await requireClientDevice(request.headers['x-client-key']);
+    const targets = await listStocktakeTargets();
+    return {
+      targets,
+      completed: targets.filter(isStocktakeComplete).length,
+      mailDomain: env.ASSEMBLY_PROCEDURE_MAIL_DOMAIN ?? null
+    };
+  });
+
+  app.put(stocktake + '/targets/:targetId/shelf', terminal, async request => {
+    const clientDeviceId = await getDeviceId(request.headers['x-client-key']);
+    const { targetId } = targetParams.parse(request.params);
+    const { shelfCodeRaw } = z.object({ shelfCodeRaw: z.string().min(1).max(255).nullable() }).parse(request.body);
+    return setStocktakeShelf(targetId, shelfCodeRaw, clientDeviceId);
+  });
+
+  app.put(stocktake + '/targets/:targetId/photos/:slot', { ...terminal, bodyLimit: 1_500_000 }, async request => {
+    const clientDeviceId = await getDeviceId(request.headers['x-client-key']);
+    const { targetId, slot } = photoParams.parse(request.params);
+    const body = z.object({
+      contentType: z.enum(['image/jpeg', 'image/webp', 'image/png']),
+      dataBase64: z.string().min(1).max(1_398_104)
+    }).parse(request.body);
+    return putStocktakePhoto(targetId, slot, body, clientDeviceId);
+  });
+
+  app.get(stocktake + '/targets/:targetId/photos/:slot', terminal, async (request, reply) => {
+    await requireClientDevice(request.headers['x-client-key']);
+    const { targetId, slot } = photoParams.parse(request.params);
+    const photo = await getStocktakePhoto(targetId, slot);
+    return reply.type(photo.contentType).header('Cache-Control', 'private, no-store').send(Buffer.from(photo.bytes));
+  });
+
+  app.put(stocktake + '/targets/:targetId/slip', terminal, async request => {
+    const clientDeviceId = await getDeviceId(request.headers['x-client-key']);
+    const { targetId } = targetParams.parse(request.params);
+    const { kind, raw, onlyIfEmpty } = z.object({ kind: slipKind, raw: rawSlip, onlyIfEmpty: z.boolean().optional() }).parse(request.body);
+    return setStocktakeSlip(targetId, kind, raw, clientDeviceId, onlyIfEmpty);
+  });
+
+  app.get(stocktake + '/targets/by-slip', terminal, async request => {
+    await requireClientDevice(request.headers['x-client-key']);
+    const { raw, kind } = z.object({ raw: rawSlip, kind: slipKind.optional() }).parse(request.query);
+    return findStocktakeTargetBySlip(raw, kind);
+  });
+
+  app.post(stocktake + '/pdf-mail', terminal, async request => {
+    await requireClientDevice(request.headers['x-client-key']);
+    const body = z.object({ localPart: z.string().max(64), scope: z.enum(['all', 'todo']) }).parse(request.body);
+    return sendStocktakePdf(body);
+  });
+
+  const adminOnly = { onRequest: authorizeRoles('ADMIN') };
+  app.post(admin + '/import', adminOnly, async request => {
+    if (!request.isMultipart()) throw new ApiError(400, 'CSVを選んでください');
+    const file = await request.file({ limits: { files: 1, fileSize: 5 * 1024 * 1024 } });
+    if (!file) throw new ApiError(400, 'CSVを選んでください');
+    return importStocktakeTargets(parseStocktakeCsv(await file.toBuffer()));
+  });
+
+  app.delete(admin + '/targets', adminOnly, async () => {
+    const { count } = await prisma.stocktakeTarget.deleteMany();
+    return { deleted: count };
+  });
+}

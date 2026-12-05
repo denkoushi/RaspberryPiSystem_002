@@ -12,6 +12,7 @@ type PdfMail = {
   subject: string;
   filename: string;
   pdf: Buffer;
+  text?: string;
 };
 
 export interface ProcedureManualMailSender {
@@ -51,7 +52,7 @@ function encodeHeaderWords(value: string): string {
     .map((part) => `=?UTF-8?B?${Buffer.from(part, 'latin1').toString('base64')}?=`).join('\r\n ');
 }
 
-export function buildProcedureManualMime({ to, subject, filename, pdf }: PdfMail): string {
+export function buildProcedureManualMime({ to, subject, filename, pdf, text = '要領書の控えを添付しました。' }: PdfMail): string {
   // eslint-disable-next-line no-control-regex -- reject CR/LF and other control characters in headers
   if ([to, subject, filename].some((header) => /[\u0000-\u001f\u007f]/.test(header))) {
     throw new Error('Invalid mail header');
@@ -73,7 +74,7 @@ export function buildProcedureManualMime({ to, subject, filename, pdf }: PdfMail
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: base64',
     '',
-    Buffer.from('要領書の控えを添付しました。\r\n').toString('base64'),
+    wrapBase64ForRfc2045(Buffer.from(text + '\r\n').toString('base64')),
     `--${boundary}`,
     'Content-Type: application/pdf;',
     ` name="${encodeHeaderWords(filename)}"`,

@@ -7118,3 +7118,37 @@ model DepartmentMasterEntry {
 
   @@unique([code, validFrom])
 }
+
+model StocktakeTarget {
+  id                      String                 @id @default(uuid())
+  machineName             String?
+  fseiban                 String
+  partName                String
+  quantity                Int?
+  fhincd                  String
+  sortOrder               Int
+  shelfCodeRaw            String?
+  shelfLinkedAt           DateTime?
+  transferOrderBarcodeRaw String?
+  actualSlipRaw           String?
+  slipMatch               Boolean?
+  slipLinkedAt            DateTime?
+  updatedByClientDeviceId String?
+  createdAt               DateTime               @default(now())
+  updatedAt               DateTime               @updatedAt
+  photos                  StocktakeTargetPhoto[]
+
+  @@unique([fseiban, fhincd])
+}
+
+model StocktakeTargetPhoto {
+  targetId    String
+  target      StocktakeTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  slot        Int
+  contentType String
+  bytes       Bytes
+  byteSize    Int
+  updatedAt   DateTime        @updatedAt
+
+  @@id([targetId, slot])
+}

@@ -1,13 +1,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../api/http';
 
 import { KioskViewerPage } from './KioskViewerPage';
 
-vi.mock('../../api/http', () => ({ api: { get: vi.fn() }, getResolvedClientKey: () => 'test-key' }));
+vi.mock('../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn() }, getResolvedClientKey: () => 'test-key' }));
 vi.mock('../../features/kiosk/haizen/HaizenShelfPhoto', () => ({ HaizenShelfPhoto: ({ shelf }: { shelf: { shelfCodeRaw: string } }) => <div data-testid="web-photo">{shelf.shelfCodeRaw}</div> }));
+
+vi.mock('../../components/common/ProtectedImage', () => ({
+  ProtectedImage: ({ path, alt }: { path: string; alt: string }) => <img src={path} alt={alt} />
+}));
 
 const now = new Date().toISOString();
 const row = { verified: true, dueDate: null, sendOutDate: null, id: 'r1', source: 'branch', shelfCodeRaw: 'A-1', manufacturingOrderBarcodeRaw: '1234567', branchNo: 0,
@@ -111,5 +115,56 @@ describe('KioskViewerPage in a browser', () => {
     expect(api.get).toHaveBeenCalledExactlyOnceWith('/kiosk/mobile-local-data/viewer', { params: { format: 2 } });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getAllByTestId('web-photo').length).toBe(2);
+  });
+});
+
+describe('KioskViewerPage stocktake', () => {
+  it('switches between tabs, reads stocktake directly, and uses the same completion rule in the list and mail preview', async () => {
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    const complete = {
+      id: 'stock-complete', partName: '主軸ハウジング', fseiban: 'B998011', fhincd: 'SH-7781-C', machineName: 'KX-11', quantity: 1,
+      shelfCodeRaw: 'A-1', shelfName: '研削A-1', actualSlipRaw: 'A123456-SG-0412', transferOrderBarcodeRaw: null, slipMatch: false,
+      photos: [1, 2, 3].map(slot => ({ slot, updatedAt: now }))
+    };
+    const incomplete = {
+      ...complete, id: 'stock-todo', partName: 'ブラケット', shelfCodeRaw: null, shelfName: null, actualSlipRaw: null,
+      photos: [{ slot: 1, updatedAt: now }]
+    };
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [complete, incomplete], completed: 1, mailDomain: 'example.com' } });
+    vi.mocked(api.post).mockResolvedValue({ data: { messageId: 'sent' } });
+
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    expect(api.get).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '棚卸し' }));
+    expect(await screen.findByRole('button', { name: /主軸ハウジング/ })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('button', { name: '棚卸し' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('写真3/3')).toHaveClass('bg-inv-green');
+    expect(screen.getByText('写真1/3')).toHaveClass('text-inv-green');
+    expect(screen.getByText('/ 2 完了').parentElement).toHaveTextContent('1 / 2 完了');
+    expect(screen.getAllByRole('img').map(image => image.getAttribute('alt'))).toEqual(['写真1', '写真2', '写真3']);
+    expect(api.get).toHaveBeenCalledExactlyOnceWith('/mobile-placement/stocktake/targets', { signal: expect.any(AbortSignal) });
+
+    fireEvent.click(screen.getByRole('button', { name: '未完了' }));
+    expect(screen.queryByRole('button', { name: /主軸ハウジング/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ブラケット/ })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByText('写真3なし')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'PDF をメール' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'PDF をメールで送る' }));
+    expect(dialog.getByText('@example.com')).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: '未完了だけ' }));
+    expect(dialog.getByText(/棚卸し 対象部品 1件/)).toBeInTheDocument();
+    expect(dialog.queryByText('主軸ハウジング')).not.toBeInTheDocument();
+    fireEvent.change(dialog.getByRole('textbox', { name: '宛先' }), { target: { value: 'tanaka' } });
+    fireEvent.click(dialog.getByRole('button', { name: '送る' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('送りました');
+    expect(api.post).toHaveBeenCalledExactlyOnceWith('/mobile-placement/stocktake/pdf-mail', { localPart: 'tanaka', scope: 'todo' },
+      { timeout: 240_000 });
+
+    fireEvent.click(screen.getByRole('button', { name: '照合の記録' }));
+    expect(await screen.findByText('9988776')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '配膳の場所' }));
+    expect(await screen.findByRole('button', { name: '棚 ロボドリル北' })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

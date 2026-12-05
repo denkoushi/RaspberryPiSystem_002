@@ -73,6 +73,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     label: 'システム',
     items: [
       { label: 'CSV取り込み', to: '/admin/import' },
+      { label: '棚卸し', to: '/admin/stocktake' },
       { label: '設備稼働', to: '/admin/machine-signal' },
       { label: '生産スケジュール設定', to: '/admin/production-schedule-settings' },
       { label: 'Gmail設定', to: '/admin/gmail/config', matchPrefix: '/admin/gmail' },
