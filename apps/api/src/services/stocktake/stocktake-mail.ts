@@ -5,6 +5,7 @@ import { env } from '../../config/env.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
+import { withTimeout } from '../../lib/with-timeout.js';
 import { procedureManualGmailSender } from '../assembly/procedure-manual-gmail-send.js';
 import { isProcedureManualMailLocalPart } from '../assembly/procedure-manual-mail-address.js';
 import { formatProcedureManualMailTime } from '../assembly/procedure-manual-mail.service.js';
@@ -80,21 +81,17 @@ let sending = false;
 let rendering = false;
 
 async function renderStocktakePdf(html: string) {
-  const timeoutError = new ApiError(504, 'PDF の作成が時間切れになりました');
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(timeoutError), renderTimeoutMs);
-  });
+  const timeoutMessage = 'stocktake pdf render timeout';
   try {
     rendering = true;
     const render = new PlaywrightHtmlToPdfAdapter().convert(html).finally(() => { rendering = false; });
-    return await Promise.race([render, timeout]);
+    return await withTimeout(render, renderTimeoutMs, timeoutMessage);
   } catch (error) {
-    if (error === timeoutError || (error instanceof Error && error.name === 'TimeoutError')) throw timeoutError;
+    if (error instanceof Error && (error.message === timeoutMessage || error.name === 'TimeoutError')) {
+      throw new ApiError(504, 'PDF の作成が時間切れになりました');
+    }
     logger.error({ err: error }, 'Failed to render a stocktake PDF');
     throw new ApiError(503, '棚卸しの PDF を作成できませんでした');
-  } finally {
-    clearTimeout(timer);
   }
 }
 

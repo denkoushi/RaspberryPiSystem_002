@@ -41,9 +41,13 @@ type StocktakeEvidence = Pick<StocktakeTargetDto, 'shelfCodeRaw' | 'transferOrde
   photos: readonly { slot: number }[];
 };
 
+export function stocktakeHasPhoto(target: { photos: readonly { slot: number }[] }, slot: number): boolean {
+  return target.photos.some(photo => photo.slot === slot);
+}
+
 export function isStocktakeComplete(target: StocktakeEvidence): boolean {
   return Boolean(target.shelfCodeRaw)
-    && STOCKTAKE_PHOTO_SLOTS.every(slot => target.photos.some(photo => photo.slot === slot))
+    && STOCKTAKE_PHOTO_SLOTS.every(slot => stocktakeHasPhoto(target, slot))
     && stocktakeHasSlip(target)
     && target.slipMatch !== false;
 }

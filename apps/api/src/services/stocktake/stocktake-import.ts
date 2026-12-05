@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { decodeCsvText } from '../../lib/decode-csv-text.js';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
+import { isSerializationFailure } from '../../lib/serialization-failure.js';
 
 const headers = ['機種名', '製番', '品名', '個数', '品番'] as const;
 
@@ -103,7 +104,7 @@ export async function importStocktakeTargets(rows: readonly StocktakeImportRow[]
       return { added, updated: valid.length - added, errors };
     }, { isolationLevel: 'Serializable', timeout: 60_000 });
   } catch (error) {
-    if ((error as { code?: string }).code === 'P2034') {
+    if (isSerializationFailure(error)) {
       throw new ApiError(409, '別の更新と重なりました。もう一度取り込んでください');
     }
     throw error;

@@ -1,4 +1,4 @@
-import { STOCKTAKE_PHOTO_SLOTS, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPhoto, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useEffect, useState } from 'react';
 
 import { mailStocktakePdf, stocktakeErrorMessage } from '../../../api/domains/stocktake';
@@ -21,7 +21,7 @@ const dialog = '!rounded-[18px] !border-inv-line2 !bg-inv-s1 !text-inv-text [col
 function StocktakeDetail({ target }: { target: StocktakeTargetDto }) {
   return <div className="grid h-[330px] max-h-[36dvh] shrink-0 grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,0.8fr)] gap-2.5 border-t-2 border-inv-line2 bg-inv-s1 p-3">
     {STOCKTAKE_PHOTO_SLOTS.map(slot => <div key={slot} className="grid min-h-0 min-w-0 place-items-center overflow-hidden rounded-[10px] bg-inv-s3 text-inv-faint">
-      {target.photos.some(photo => photo.slot === slot) ? <StocktakePhoto target={target} slot={slot} fit="contain" /> : '写真' + slot + 'なし'}
+      {stocktakeHasPhoto(target, slot) ? <StocktakePhoto target={target} slot={slot} fit="contain" /> : '写真' + slot + 'なし'}
     </div>)}
     <div className="flex min-w-0 flex-col gap-1.5 overflow-y-auto">
       <h3 className="break-words text-[22px] font-black">{target.partName}</h3>
@@ -82,7 +82,7 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
               [target.transferOrderBarcodeRaw, target.actualSlipRaw].filter(Boolean).join(' / ')]
               .map((value, index) => <td key={index}>{value}</td>)}
             <td><div aria-hidden className="flex gap-0.5">{STOCKTAKE_PHOTO_SLOTS.map(slot => <span key={slot}
-              className={'h-[34px] w-[26px] ' + (target.photos.some(photo => photo.slot === slot) ? 'bg-[#ccc]' : 'border border-dashed border-[#aaa]')} />)}</div></td>
+              className={'h-[34px] w-[26px] ' + (stocktakeHasPhoto(target, slot) ? 'bg-[#ccc]' : 'border border-dashed border-[#aaa]')} />)}</div></td>
           </tr>)}</tbody>
         </table>
       </div>

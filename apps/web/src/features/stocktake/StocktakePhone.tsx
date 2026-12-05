@@ -1,4 +1,4 @@
-import { combineStocktakeSlipMatch, isStocktakeComplete, STOCKTAKE_PHOTO_SLOTS, type StocktakeSlipKind, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { combineStocktakeSlipMatch, isStocktakeComplete, STOCKTAKE_PHOTO_SLOTS, stocktakeHasPhoto, type StocktakeSlipKind, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -139,7 +139,7 @@ export function StocktakePhone() {
 
   function openCamera(slot: number) {
     if (!target) return;
-    const missing = STOCKTAKE_PHOTO_SLOTS.filter(slot => !target.photos.some(photo => photo.slot === slot));
+    const missing = STOCKTAKE_PHOTO_SLOTS.filter(slot => !stocktakeHasPhoto(target, slot));
     setCameraError(undefined);
     setCameraSlots(missing.some(empty => empty === slot) ? missing : [slot]);
   }
@@ -207,7 +207,7 @@ export function StocktakePhone() {
             <h3 className={sectionTitle}>写真</h3>
             <div className="grid grid-cols-3 gap-2">
               {STOCKTAKE_PHOTO_SLOTS.map(slot => {
-                const filled = target.photos.some(photo => photo.slot === slot);
+                const filled = stocktakeHasPhoto(target, slot);
                 return <button key={slot} type="button" disabled={busy} onClick={() => openCamera(slot)}
                   aria-label={'写真' + slot + (filled ? 'を撮り直す' : 'を撮る')}
                   className={'relative grid aspect-[3/4] min-h-0 place-items-center overflow-hidden rounded-xl border-2 bg-[var(--hp-panel)] text-[30px] font-light ' +
