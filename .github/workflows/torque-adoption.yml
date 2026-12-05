@@ -1,0 +1,105 @@
+name: Torque Adoption
+
+# Opens the torque-agent adoption PR once main has published a new image, and
+# merges main into the PRs that failed torque-release-compatibility while the
+# adoption was pending. Both steps are scripts/deploy/prepare_torque_adoption.py,
+# the same commands the manual procedure uses.
+#
+# TORQUE_ADOPTION_TOKEN is a fine-grained token of the repository owner. The
+# workflow GITHUB_TOKEN is not used for writes: PRs and pushes made with it do
+# not start the required checks, so the adoption PR could never be merged.
+# Merging the adoption PR stays manual (the tracker session merges it).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - scripts/deploy/release_artifact_contract.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Per event: GitHub keeps one pending run per group, so a shared group would let
+  # the next CI completion drop a queued update-blocked-prs push run.
+  group: torque-adoption-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  open-adoption-pr:
+    name: open-adoption-pr
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push')
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.TORQUE_ADOPTION_TOKEN }}
+
+      - name: Open the adoption PR when a newer torque source is published
+        env:
+          GH_TOKEN: ${{ secrets.TORQUE_ADOPTION_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 scripts/deploy/prepare_torque_adoption.py status || rc=$?
+          if [ "$rc" -eq 0 ]; then exit 0; fi
+          if [ "$rc" -ne 3 ]; then exit "$rc"; fi
+
+          body="$RUNNER_TEMP/adoption-body.md"
+          out="$RUNNER_TEMP/adoption-write.txt"
+          rc=0
+          python3 scripts/deploy/prepare_torque_adoption.py write --pr-body "$body" > "$out" || rc=$?
+          cat "$out"
+          # 4: the torque image of the pending source is not published yet; a later CI run retries.
+          if [ "$rc" -eq 4 ]; then exit 0; fi
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          if git diff --quiet; then exit 0; fi
+
+          sha="$(sed -n 's/^source_sha: //p' "$out")"
+          title="$(sed -n 's/^suggested PR title: //p' "$out")"
+          pr_ref="$(printf '%s\n' "$title" | sed -n 's/^fix: #\([0-9][0-9]*\) .*/\1/p')"
+          branch="chore/torque-adopt-${pr_ref:-${sha:0:8}}"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "adoption branch $branch already exists; leaving its PR as is"
+            exit 0
+          fi
+
+          read -r login id < <(gh api user --jq '"\(.login) \(.id)"')
+          git config user.name "$login"
+          git config user.email "${id}+${login}@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -q -m "$title" -- scripts/deploy/release_artifact_contract.py
+          git push -q origin "$branch"
+          gh pr create --base main --head "$branch" --title "$title" --body-file "$body"
+
+  update-blocked-prs:
+    name: update-blocked-prs
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout main with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.TORQUE_ADOPTION_TOKEN }}
+
+      - name: Merge main into PRs blocked by the pending adoption
+        env:
+          GH_TOKEN: ${{ secrets.TORQUE_ADOPTION_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 scripts/deploy/prepare_torque_adoption.py update-blocked-prs
