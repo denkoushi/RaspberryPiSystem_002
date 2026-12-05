@@ -9,6 +9,7 @@ import { ApiError } from '../../lib/errors.js';
 import { resolveCredentialIdentity } from '../../lib/location-scope-resolver.js';
 import { prisma } from '../../lib/prisma.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
+import { SHELF_PHOTO_BASE64_MAX, SHELF_PHOTO_BODY_LIMIT } from '../../services/mobile-placement/mobile-placement-shelf-photo.service.js';
 import { importStocktakeTargets, parseStocktakeCsv } from '../../services/stocktake/stocktake-import.js';
 import { sendStocktakePdf } from '../../services/stocktake/stocktake-mail.js';
 import {
@@ -47,12 +48,12 @@ export function registerStocktakeRoutes(app: FastifyInstance) {
     return setStocktakeShelf(targetId, shelfCodeRaw, clientDeviceId);
   });
 
-  app.put(stocktake + '/targets/:targetId/photos/:slot', { ...terminal, bodyLimit: 1_500_000 }, async request => {
+  app.put(stocktake + '/targets/:targetId/photos/:slot', { ...terminal, bodyLimit: SHELF_PHOTO_BODY_LIMIT }, async request => {
     const clientDeviceId = await getDeviceId(request.headers['x-client-key']);
     const { targetId, slot } = photoParams.parse(request.params);
     const body = z.object({
       contentType: z.enum(['image/jpeg', 'image/webp', 'image/png']),
-      dataBase64: z.string().min(1).max(1_398_104)
+      dataBase64: z.string().min(1).max(SHELF_PHOTO_BASE64_MAX)
     }).parse(request.body);
     return putStocktakePhoto(targetId, slot, body, clientDeviceId);
   });
