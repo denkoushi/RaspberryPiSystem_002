@@ -18,6 +18,7 @@ export * from './domains/mobile-placement';
 export * from './domains/measuring-instruments';
 export * from './domains/rigging';
 export * from './domains/part-measurement';
+export { listActivePartMeasurementTemplateResourceCds } from './domains/part-measurement-active-resources';
 export * from './domains/clients';
 export * from './domains/system';
 export * from './domains/signage';

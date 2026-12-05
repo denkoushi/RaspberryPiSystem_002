@@ -1,29 +1,29 @@
 {
   "artifacts": {
-    "manual.html": "f054fc03fc8b9ab76e1f7f57c7edd5e5b898e179d62711ad8b780d669e7c42ef",
-    "screens/edit-advanced-point.png": "f1f3f7a96551c3ea4b378f29227064c43d0c569ea4e1b34d1a9f08b0721ba5c9",
-    "screens/edit-basics.png": "2e00992335af4f0d495fa3469af047f43267be3b7d30ace17074d29340aef487",
-    "screens/edit-group-history.png": "b27244f811497a688094069149baf7afa610e28791f69eb6418c55ae7960302b",
-    "screens/edit-point-management.png": "2e00992335af4f0d495fa3469af047f43267be3b7d30ace17074d29340aef487",
-    "screens/edit-required-point.png": "2e00992335af4f0d495fa3469af047f43267be3b7d30ace17074d29340aef487",
-    "screens/edit-trial-report.png": "2e00992335af4f0d495fa3469af047f43267be3b7d30ace17074d29340aef487",
-    "screens/edit-visual-source.png": "425186c5e21ca5b5ea6670d1009d1a5893a97b71261dad03980a1ab1e1608af6",
+    "manual.html": "44b664b19e16261007689f5199123d24692681f13d503efd873c6c6f6c028a41",
+    "screens/edit-advanced-point.png": "75ea4d964c7628b1e799f822d9a857d8f0f4b90e80b36ee2904e6e18f67b24da",
+    "screens/edit-basics.png": "338b29fa04bda35451bd1338190a749a79528bfd28de2653737c8e1ac2314c63",
+    "screens/edit-group-history.png": "60a69fb03d6ee102f4e4edad036e908d0a92c327bc954ac905adcb6c36b1f417",
+    "screens/edit-point-management.png": "338b29fa04bda35451bd1338190a749a79528bfd28de2653737c8e1ac2314c63",
+    "screens/edit-required-point.png": "338b29fa04bda35451bd1338190a749a79528bfd28de2653737c8e1ac2314c63",
+    "screens/edit-trial-report.png": "338b29fa04bda35451bd1338190a749a79528bfd28de2653737c8e1ac2314c63",
+    "screens/edit-visual-source.png": "17300d34171e245302c0b15468e01404e4d15c0645ab125ae2b365de4fdb2274",
     "screens/library-entry-search.png": "f776092a40f17ac26acd651dc671d942cdc5c5926b8bde868578177b787f8379",
     "screens/library-template-management.png": "f776092a40f17ac26acd651dc671d942cdc5c5926b8bde868578177b787f8379",
     "screens/library-visual-management.png": "b3b890f605ac86dac4efeebef2a916f316ac3752f751a4bca168f46902a11115",
-    "sheets/edit-advanced-point.png": "985f6bd39523afd5546be6d14e6233590ddd8548d10f09d7edc22fa9bd2f9db8",
-    "sheets/edit-basics.png": "328f934de7d83952e7d1c757a4cc5ef5f8916ea9e2ab76841831af246e99516e",
-    "sheets/edit-group-history.png": "0826e374e756c407623e926c90138276323501e31ce09973de0a3dfe1b7c1974",
-    "sheets/edit-point-management.png": "5cba8f5a73ce5f3d2a0cdbd638ef6ad46bdb5a42928f5e4096b30e8a9479c7b0",
-    "sheets/edit-required-point.png": "6c87980da3a22511271d60498af01f24373ed40e20c558760876b3214a60b495",
-    "sheets/edit-trial-report.png": "c0110ab899b9e3d1a7a9e51b37612b9b9dbb5ebf04c7f580a8954a1e426d9faa",
-    "sheets/edit-visual-source.png": "d2262a33458f6139f9bc7b3e37635fdc01fdc22dd3ce7d9b104d82fd2a9cec5b",
+    "sheets/edit-advanced-point.png": "5dc79f4c0b20943b39557c4d3a7af81229dac7afdc57312250ab0ea3ddb0e7ff",
+    "sheets/edit-basics.png": "bc7f8c06408703557c434bb146d65b24ddf00f6d7e077c81a842e26b1bf667b4",
+    "sheets/edit-group-history.png": "ec955cfae3b9a6934f821839e1c6767864599e2abfc46fcb53a8c3d8a8a8f4ec",
+    "sheets/edit-point-management.png": "68b5b2a637937431345d9d61084835feb80254040bdb1fc02c53aad84d04ebdc",
+    "sheets/edit-required-point.png": "fd3747ace9903a9b6880c1999fda870545f635b075cebd89743679eaac8b7064",
+    "sheets/edit-trial-report.png": "adcdc9ee3b51a11b855601717f75ebb802912386a333dd499ce5754098355bb5",
+    "sheets/edit-visual-source.png": "7605c4846fa7303b5273a14baab4a0c2bc5c6cf65b2cccc3f71568f6339e8573",
     "sheets/library-entry-search.png": "1c214e92b63095aea639ea90efdf4395b6f73fbbfc0952347c9ae21c246288e3",
     "sheets/library-template-management.png": "11e67576abfbad477c1eb50632a55959a5e2f8a18f8d639b9c52a077ec7f4006",
     "sheets/library-visual-management.png": "52b0906e31e6a8618eee54d63553f9b20f61241506d7491b09816531201579d9"
   },
   "browserVersion": "156.0.8078.80",
-  "definitionSha256": "b07cc7dbe4f1b9d7f004d8c708baf828731fac3bd12419d402eddae24127ee5e",
+  "definitionSha256": "9e12258b7923ad82c8511cd99eae9c308043ed9a5fa185db79e2f7fd62d5bdd5",
   "generatorVersion": "1.3.0",
   "geometry": {
     "edit-advanced-point": [
@@ -37,7 +37,7 @@
         },
         "target": {
           "x": 0.9765625,
-          "y": 0.4351851851851852
+          "y": 0.42824074074074076
         },
         "targetId": "depth-mode"
       },
@@ -51,7 +51,7 @@
         },
         "target": {
           "x": 0.9765625,
-          "y": 0.5235279224537037
+          "y": 0.5165834780092593
         },
         "targetId": "face-thread"
       },
@@ -65,7 +65,7 @@
         },
         "target": {
           "x": 0.9765523274739584,
-          "y": 0.5235279224537037
+          "y": 0.5165834780092593
         },
         "targetId": "direct-label"
       },
@@ -79,7 +79,7 @@
         },
         "target": {
           "x": 0.9765625,
-          "y": 0.6214916087962963
+          "y": 0.6145471643518519
         },
         "targetId": "ocr-candidate"
       }
@@ -91,11 +91,11 @@
           "ariaLabel": null,
           "role": null,
           "tagName": "dl",
-          "text": "品番 PART-9000 工順 (FKOJUN) 資源 R001（旋盤1号） 工程 切削 研削 テンプレ 検査数 全数 抜き取り1個 最初と最後 指定数 指定数"
+          "text": "品番 PART-9000 工順 — 工程 切削 研削 テンプレ 検査数 全数 抜き取り1個 最初と最後 指定数 指定数"
         },
         "target": {
-          "x": 0.9543965657552084,
-          "y": 0.0798611111111111
+          "x": 0.727874755859375,
+          "y": 0.07523148148148148
         },
         "targetId": "template-metadata"
       },
@@ -105,11 +105,11 @@
           "ariaLabel": "図面ソースを選択",
           "role": null,
           "tagName": "button",
-          "text": "既存: 図面71-A61"
+          "text": "図面71-A61"
         },
         "target": {
-          "x": 0.18073527018229166,
-          "y": 0.13541666666666666
+          "x": 0.836578369140625,
+          "y": 0.07799840856481481
         },
         "targetId": "open-visual-source"
       },
@@ -122,8 +122,8 @@
           "text": "検査数 全数 抜き取り1個 最初と最後 指定数"
         },
         "target": {
-          "x": 0.8025919596354166,
-          "y": 0.0798611111111111
+          "x": 0.63726806640625,
+          "y": 0.07523148148148148
         },
         "targetId": "self-inspection-setting"
       },
@@ -136,8 +136,8 @@
           "text": "保存"
         },
         "target": {
-          "x": 0.3057352701822917,
-          "y": 0.13310185185185186
+          "x": 0.060546875,
+          "y": 0.13541666666666666
         },
         "targetId": "save-revision"
       }
@@ -152,8 +152,8 @@
           "text": "兄弟テンプレをまとめて改版"
         },
         "target": {
-          "x": 0.20374552408854166,
-          "y": 0.2326388888888889
+          "x": 0.6067097981770834,
+          "y": 0.13310185185185186
         },
         "targetId": "group-save"
       },
@@ -166,8 +166,8 @@
           "text": "この資源だけ個別改版"
         },
         "target": {
-          "x": 0.3237406412760417,
-          "y": 0.2326388888888889
+          "x": 0.7267049153645834,
+          "y": 0.13310185185185186
         },
         "targetId": "single-save"
       },
@@ -177,11 +177,11 @@
           "ariaLabel": null,
           "role": null,
           "tagName": "button",
-          "text": "資源追加"
+          "text": "＋ 資源追加"
         },
         "target": {
-          "x": 0.7253926595052084,
-          "y": 0.2326388888888889
+          "x": 0.4029642740885417,
+          "y": 0.13541666666666666
         },
         "targetId": "add-group-resource"
       },
@@ -195,7 +195,7 @@
         },
         "target": {
           "x": 0.15226236979166666,
-          "y": 0.2916666666666667
+          "y": 0.2847222222222222
         },
         "targetId": "activate-history"
       },
@@ -208,8 +208,8 @@
           "text": "保存範囲"
         },
         "target": {
-          "x": 0.055338541666666664,
-          "y": 0.22106481481481483
+          "x": 0.4583028157552083,
+          "y": 0.12152777777777778
         },
         "targetId": "save-scope-warning"
       }
@@ -225,7 +225,7 @@
         },
         "target": {
           "x": 0.8551737467447916,
-          "y": 0.3229166666666667
+          "y": 0.3159722222222222
         },
         "targetId": "add-point"
       },
@@ -239,7 +239,7 @@
         },
         "target": {
           "x": 0.880584716796875,
-          "y": 0.3229166666666667
+          "y": 0.3159722222222222
         },
         "targetId": "place-callout"
       },
@@ -267,7 +267,7 @@
         },
         "target": {
           "x": 0.896484375,
-          "y": 0.7032515914351852
+          "y": 0.6963071469907407
         },
         "targetId": "delete-one-point"
       },
@@ -281,7 +281,7 @@
         },
         "target": {
           "x": 0.9765625,
-          "y": 0.7032515914351852
+          "y": 0.6963071469907407
         },
         "targetId": "delete-all-points"
       }
@@ -297,7 +297,7 @@
         },
         "target": {
           "x": 0.9713541666666666,
-          "y": 0.8062608506944444
+          "y": 0.79931640625
         },
         "targetId": "select-point"
       },
@@ -311,7 +311,7 @@
         },
         "target": {
           "x": 0.9765625,
-          "y": 0.3888888888888889
+          "y": 0.3819444444444444
         },
         "targetId": "measurement-name"
       },
@@ -325,7 +325,7 @@
         },
         "target": {
           "x": 0.9765625,
-          "y": 0.5335286458333334
+          "y": 0.5265842013888888
         },
         "targetId": "nominal-value"
       },
@@ -339,7 +339,7 @@
         },
         "target": {
           "x": 0.896484375,
-          "y": 0.6685293692129629
+          "y": 0.6615849247685185
         },
         "targetId": "upper-tolerance"
       },
@@ -353,7 +353,7 @@
         },
         "target": {
           "x": 0.9765625,
-          "y": 0.6685293692129629
+          "y": 0.6615849247685185
         },
         "targetId": "lower-tolerance"
       }
@@ -368,8 +368,8 @@
           "text": "テスト入力"
         },
         "target": {
-          "x": 0.5246175130208334,
-          "y": 0.13310185185185186
+          "x": 0.7804361979166666,
+          "y": 0.19560185185185186
         },
         "targetId": "test-input"
       },
@@ -382,8 +382,8 @@
           "text": "ガイド試行"
         },
         "target": {
-          "x": 0.6034749348958334,
-          "y": 0.13310185185185186
+          "x": 0.8592936197916666,
+          "y": 0.19560185185185186
         },
         "targetId": "guided-trial"
       },
@@ -396,8 +396,8 @@
           "text": "− ＋ □"
         },
         "target": {
-          "x": 0.2588602701822917,
-          "y": 0.13078703703703703
+          "x": 0.9811197916666666,
+          "y": 0.07523148148148148
         },
         "targetId": "zoom-drawing"
       },
@@ -410,7 +410,7 @@
           "text": "保存済み帳票"
         },
         "target": {
-          "x": 0.4457600911458333,
+          "x": 0.20057169596354166,
           "y": 0.13541666666666666
         },
         "targetId": "saved-report"
@@ -424,8 +424,8 @@
           "text": "一覧へ戻る"
         },
         "target": {
-          "x": 0.7253011067708334,
-          "y": 0.13541666666666666
+          "x": 0.9811197916666666,
+          "y": 0.19560185185185186
         },
         "targetId": "return-library"
       }
@@ -663,7 +663,7 @@
       }
     ]
   },
-  "htmlSha256": "f054fc03fc8b9ab76e1f7f57c7edd5e5b898e179d62711ad8b780d669e7c42ef",
+  "htmlSha256": "44b664b19e16261007689f5199123d24692681f13d503efd873c6c6f6c028a41",
   "schemaVersion": 1,
-  "sourceSha256": "8fa7ab03b2382a551cb431f8a34b03cd22e07482207fc2afec995fe9e77d4c92"
+  "sourceSha256": "406fdfe42772761d9b13909322eace456e374d3cad5d30b5585210af3c8cc3a4"
 }

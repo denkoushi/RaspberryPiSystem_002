@@ -2,7 +2,6 @@ import { InspectionDrawingCreateDrawingFileControl } from './InspectionDrawingCr
 import { InspectionDrawingCreateMetaChipList } from './InspectionDrawingCreateMetaChipList';
 import { InspectionDrawingCreateVersionBadge } from './InspectionDrawingCreateVersionBadge';
 
-import type { InspectionDrawingResourceCdSelectOption } from './InspectionDrawingResourceCdSelect';
 import type { PartMeasurementProcessGroup, SelfInspectionMode } from '../types';
 
 export type InspectionDrawingCreateMetadataRowProps = {
@@ -11,13 +10,8 @@ export type InspectionDrawingCreateMetadataRowProps = {
   onFhincdChange: (value: string) => void;
   fkojun: string;
   onFkojunChange: (value: string) => void;
-  resourceCd: string;
-  onResourceCdChange: (value: string) => void;
-  resourceCds?: string[];
-  onResourceCdsChange?: (values: string[]) => void;
-  resourceSelectOptions: ReadonlyArray<InspectionDrawingResourceCdSelectOption>;
-  resourceNameMap: Readonly<Record<string, string[]>>;
   processGroup: PartMeasurementProcessGroup;
+  onProcessGroupChange?: (group: PartMeasurementProcessGroup) => void;
   templateProcessGroup?: PartMeasurementProcessGroup | null;
   onLineageLockedProcessGroupChange?: (group: PartMeasurementProcessGroup) => void;
   processGroupChangeDisabled?: boolean;

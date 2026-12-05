@@ -52,13 +52,13 @@ export const inspectionDrawingHeaderBandClassName =
 export const inspectionDrawingCreateHeaderBandClassName =
   'flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-white/15 bg-slate-900/60 px-2 py-1';
 
-/** 作成/改版 — フラット band（CompactHeader 専用・top-band 相当） */
+/** 作成/改版 — 2段の帯（CompactHeader 専用） */
 export const inspectionDrawingCreateFlatBandClassName =
-  'flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-white/15 bg-slate-900/60 px-2 py-1';
+  'flex shrink-0 flex-col gap-1 rounded-lg border border-white/15 bg-[#0b1222] px-2 py-1';
 
-/** フラット band — meta-row（dl）。band 直下・内部 nowrap */
+/** 作成/改版の1段目の編集項目 */
 export const inspectionDrawingCreateFlatMetaRowClassName =
-  'flex shrink min-w-0 flex-nowrap list-none items-center gap-x-2';
+  'flex min-w-0 flex-wrap list-none items-center gap-x-[18px] gap-y-1';
 
 /** フラット band — zoom / toolbar 等の shrink-0 スロット */
 export const inspectionDrawingCreateFlatBandItemClassName = 'shrink-0';
@@ -72,7 +72,7 @@ export const inspectionDrawingCreateMetaRowClassName =
   'flex min-w-0 flex-1 flex-wrap list-none items-center gap-x-2 gap-y-1';
 
 export const inspectionDrawingCreateMetaChipClassName =
-  'inline-flex items-baseline gap-1.5 whitespace-nowrap text-[0.9rem]';
+  'inline-flex items-center gap-1.5 whitespace-nowrap text-[0.9rem]';
 
 export const inspectionDrawingCreateMetaChipTermClassName =
   'font-semibold text-slate-400';
@@ -81,12 +81,12 @@ export const inspectionDrawingCreateMetaChipValueClassName = 'm-0 min-w-0';
 
 /** chip 内の読取専用値 */
 export const inspectionDrawingCreateMetaChipReadonlyValueClassName =
-  'inline-block max-w-[11rem] overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-white/20 bg-slate-950/60 px-1.5 py-0.5 text-[0.95rem] text-white';
+  'whitespace-nowrap text-base font-bold text-white';
 
 /** chip 内の Input / select */
 export const inspectionDrawingCreateMetaChipControlClassName = clsx(
   kioskInputClassName,
-  'box-border h-9 max-w-[11rem] min-w-0 px-2 text-[0.95rem]'
+  'box-border h-9 !min-h-9 max-w-[11rem] min-w-0 px-2 text-[0.95rem]'
 );
 
 export const inspectionDrawingCreateMetaChipWideShellClassName =
@@ -94,7 +94,7 @@ export const inspectionDrawingCreateMetaChipWideShellClassName =
 
 export const inspectionDrawingCreateMetaChipWideControlClassName = clsx(
   kioskInputClassName,
-  'box-border h-9 w-full min-w-0 max-w-[22rem] px-2 text-[0.95rem] disabled:opacity-40'
+  'box-border h-9 !min-h-9 !w-[22rem] max-w-[calc(100vw-6rem)] px-2 text-[0.95rem] disabled:opacity-40'
 );
 
 /** chip 内の Input（品番・テンプレ・指定数）— 白背景＋黒文字で可読性を確保 */
@@ -109,8 +109,7 @@ export const inspectionDrawingCreateMetaChipWideInputClassName = clsx(
 );
 
 export const inspectionDrawingCreateMetaChipSelectClassName = clsx(
-  inspectionDrawingCreateMetaChipControlClassName,
-  'w-full max-w-[11rem]'
+  inspectionDrawingCreateMetaChipControlClassName
 );
 
 /** 版バッジ（v2 · 有効） */

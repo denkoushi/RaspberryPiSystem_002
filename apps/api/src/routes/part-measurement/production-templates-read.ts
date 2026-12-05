@@ -1,16 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
-
-
-
-
-
-
-
-
-
-
-
+import { listActiveProductionThreeKeyTemplateResourceCds } from '../../services/part-measurement/production-three-key-template-read.js';
 
 
 import {
@@ -20,6 +10,8 @@ import {
   serializeTemplate,
   type PartMeasurementRouteDeps
 } from './shared.js';
+
+const activeResourceCdsQuerySchema = activeTemplateExistsQuerySchema.omit({ resourceCd: true });
 
 export function registerProductionTemplateReadRoutes(app: FastifyInstance, deps: PartMeasurementRouteDeps): void {
   const {
@@ -59,6 +51,13 @@ export function registerProductionTemplateReadRoutes(app: FastifyInstance, deps:
         q.fkojun
       );
       return { exists };
+    });
+
+    app.get('/part-measurement/templates/active-resource-cds', { preHandler: allowView }, async (request) => {
+      const q = activeResourceCdsQuerySchema.parse(request.query);
+      const processGroup = q.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING';
+      const resourceCds = await listActiveProductionThreeKeyTemplateResourceCds(q.fhincd, processGroup, q.fkojun);
+      return { resourceCds };
     });
 
     app.get('/part-measurement/templates', { preHandler: allowView }, async (request) => {
