@@ -20,23 +20,26 @@ const queryClient = new QueryClient({
   }
 });
 
-const pathname = window.location.pathname;
-const Root = isKioskViewerPath(pathname)
-  ? React.lazy(() => import('./viewer/ViewerRoot').then(({ ViewerRoot }) => ({ default: ViewerRoot })))
-  : React.lazy(() => import('./App').then(({ AppRoot }) => ({ default: AppRoot })));
-
 const root = document.getElementById('root');
 
 if (root) {
-  ReactDOM.createRoot(root).render(
+  const loadRoot = isKioskViewerPath(window.location.pathname)
+    ? import('./viewer/ViewerRoot').then(({ ViewerRoot }) => ViewerRoot)
+    : import('./App').then(({ AppRoot }) => AppRoot);
+  const reactRoot = ReactDOM.createRoot(root);
+  const renderRoot = (Root: React.ComponentType) => reactRoot.render(
     <AppErrorBoundary>
       <React.StrictMode>
         <QueryClientProvider client={queryClient}>
-          <React.Suspense fallback={null}>
-            <Root />
-          </React.Suspense>
+          <Root />
         </QueryClientProvider>
       </React.StrictMode>
     </AppErrorBoundary>
   );
+  void loadRoot.then(renderRoot, (error: unknown) => {
+    function FailedRoot(): never {
+      throw error;
+    }
+    renderRoot(FailedRoot);
+  });
 }

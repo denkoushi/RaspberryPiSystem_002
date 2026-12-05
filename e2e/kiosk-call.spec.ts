@@ -36,33 +36,19 @@ test.describe('キオスク通話画面', () => {
   });
 
   test('クライアント一覧が表示される（データがある場合）', async ({ page }) => {
-    // APIレスポンスを待つ（最大10秒）
-    await page.waitForTimeout(2000);
-    
     // クライアント一覧のコンテナが存在するか確認
     // データがない場合でもページは表示される
     const card = page.locator('div').filter({ hasText: /通話先/i }).or(page.locator('div').filter({ hasText: /クライアント/i }));
     // カードが存在するか、または「通話先がありません」メッセージが表示される
-    const cardCount = await card.count();
-    const hasCard = cardCount > 0;
-    const noTargetsText = page.getByText(/通話先がありません/i);
     const noTargetsAltText = page.getByText(/発信可能な端末がありません/i);
-    const loadingText = page.getByText(/読み込み中/i);
-    const errorText = page.getByText(/エラーが発生しました/i);
-    const hasNoTargetsMessage = await noTargetsText.isVisible().catch(() => false);
-    const hasNoTargetsAltMessage = await noTargetsAltText.isVisible().catch(() => false);
-    const hasLoadingMessage = await loadingText.isVisible().catch(() => false);
-    const hasErrorMessage = await errorText.isVisible().catch(() => false);
-    
-    expect(hasCard || hasNoTargetsAltMessage).toBe(true);
+    await expect(card.or(noTargetsAltText).first()).toBeVisible();
   });
 
   test('発信ボタンが存在し、クリック可能（クライアントがある場合）', async ({ page }) => {
-    // APIレスポンスを待つ
-    await page.waitForTimeout(2000);
-    
     // 発信ボタンを探す（📞 発信 テキストまたはボタン要素）
     const callButton = page.getByRole('button', { name: /発信/i }).or(page.locator('button').filter({ hasText: /📞/i }));
+    const noTargetsAltText = page.getByText(/発信可能な端末がありません/i);
+    await expect(callButton.or(noTargetsAltText).first()).toBeVisible();
     
     // ボタンが存在する場合（クライアントがある場合）
     const buttonCount = await callButton.count();
@@ -80,7 +66,6 @@ test.describe('キオスク通話画面', () => {
       }
     } else {
       // クライアントがない場合は「発信可能な端末がありません」が表示される
-      const noTargetsAltText = page.getByText(/発信可能な端末がありません/i);
       const noTargetsAltMessage = await noTargetsAltText.isVisible().catch(() => false);
       expect(noTargetsAltMessage).toBe(true);
     }
