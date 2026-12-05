@@ -88,8 +88,12 @@ describe('KioskViewerPage in the app', () => {
   });
 
   it('scrolls to the part picked from the search results and marks it', async () => {
-    const scrollIntoView = vi.fn();
-    Element.prototype.scrollIntoView = scrollIntoView;
+    const setScrollTop = vi.fn();
+    const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    Object.defineProperty(Element.prototype, 'scrollTop', { configurable: true, get: () => 0, set(value: number) { setScrollTop(this, value); } });
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return { top: this.tagName === 'ARTICLE' ? 900 : 100 } as DOMRect;
+    });
     mount();
     await screen.findByRole('button', { name: '棚 ロボドリル北' });
     fireEvent.click(screen.getByRole('button', { name: '検索' }));
@@ -98,8 +102,9 @@ describe('KioskViewerPage in the app', () => {
     fireEvent.click(screen.getByRole('button', { name: /ベースプレート/ }));
     const card = (await screen.findByText('1234567')).closest('article');
     expect(card?.getAttribute('aria-current')).toBe('true');
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' });
-    expect(scrollIntoView.mock.contexts[0]).toBe(card);
+    await waitFor(() => expect(setScrollTop).toHaveBeenCalledWith(card?.parentElement, 800));
+    rect.mockRestore();
+    if (descriptor) Object.defineProperty(Element.prototype, 'scrollTop', descriptor);
   });
 });
 

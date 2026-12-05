@@ -52,7 +52,17 @@ const navButton = 'inline-flex h-12 shrink-0 items-center justify-center rounded
 
 function PartCard({ row, now, focused = false }: { row: HaizenOverviewRow; now: number; focused?: boolean }) {
   const ref = useRef<HTMLElement>(null);
-  useEffect(() => { if (focused) ref.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); }, [focused]);
+  useEffect(() => {
+    if (!focused) return;
+    // Set the list's scroll position directly: a smooth scrollIntoView did not move the list in the tablet's WebView.
+    const frame = requestAnimationFrame(() => {
+      const card = ref.current;
+      const list = card?.parentElement;
+      if (!card || !list) return;
+      list.scrollTop += card.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - card.offsetHeight) / 2;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focused]);
   const facts: [string, string][] = [['製番', row.fseiban || '—'], ['品番', row.fhincd || '—'], ['製造オーダー', row.manufacturingOrderBarcodeRaw], ['機種名', normalizeMachineName(row.machineName) || '—'], ['分配', formatHaizenBranch(row.branchNo)]];
   return <article ref={ref} aria-current={focused || undefined} className={`flex flex-col gap-1.5 rounded-[14px] border px-4 py-3 transition-colors duration-700 ${focused ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line bg-inv-s2'}`}>
     <div className="flex items-baseline gap-3"><h3 className="m-0 flex-1 text-[26px] font-black">{row.fhinmei || '—'}</h3><span className="text-[22px] font-extrabold tabular-nums">{timeSincePlaced(row.updatedAt, now)}</span></div>
