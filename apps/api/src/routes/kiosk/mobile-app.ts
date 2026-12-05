@@ -14,14 +14,15 @@ const versionSchema = z.object({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   size: z.number().int().positive()
 });
+const flavorQuery = z.object({ flavor: z.enum(['phone', 'viewer']).default('phone') });
 
 export async function registerMobileAppRoutes(
   app: FastifyInstance,
   deps: Pick<KioskRouteDeps, 'requireClientDevice'>,
   options: { directory?: string } = {}
 ) {
-  const directory = options.directory ?? process.env.HAIZEN_APP_DIR ?? '/app/haizen-app';
-  const readVersion = async () => {
+  const baseDirectory = options.directory ?? process.env.HAIZEN_APP_DIR ?? '/app/haizen-app';
+  const readVersion = async (directory: string) => {
     try {
       return versionSchema.parse(JSON.parse(await readFile(join(directory, 'version.json'), 'utf8')));
     } catch {
@@ -32,8 +33,12 @@ export async function registerMobileAppRoutes(
   app.get('/kiosk/mobile-app/version', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => {
     await deps.requireClientDevice(request.headers['x-client-key']);
     reply.header('Cache-Control', 'private, no-store');
-    const version = await readVersion();
+    const query = flavorQuery.safeParse(request.query);
+    if (!query.success) return reply.code(400).send();
+    const directory = query.data.flavor === 'viewer' ? join(baseDirectory, 'viewer') : baseDirectory;
+    const version = await readVersion(directory);
     if (!version || !(await stat(join(directory, version.fileName)).catch(() => null))?.isFile()) return reply.code(404).send();
+    reply.header('X-Haizen-App-Flavor', query.data.flavor);
     const { versionCode, versionName, sha256, size } = version;
     return { versionCode, versionName, sha256, size };
   });
@@ -41,7 +46,10 @@ export async function registerMobileAppRoutes(
   app.get('/kiosk/mobile-app/apk', { config: { compress: false, rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (request, reply) => {
     await deps.requireClientDevice(request.headers['x-client-key']);
     reply.header('Cache-Control', 'private, no-store');
-    const version = await readVersion();
+    const query = flavorQuery.safeParse(request.query);
+    if (!query.success) return reply.code(400).send();
+    const directory = query.data.flavor === 'viewer' ? join(baseDirectory, 'viewer') : baseDirectory;
+    const version = await readVersion(directory);
     if (!version) return reply.code(404).send();
     const path = join(directory, version.fileName);
     const info = await stat(path).catch(() => null);
@@ -57,6 +65,8 @@ export async function registerMobileAppRoutes(
       stream.destroy();
       return reply.code(404).send();
     }
-    return reply.type('application/vnd.android.package-archive').header('Content-Length', info.size).send(stream);
+    return reply.type('application/vnd.android.package-archive')
+      .header('X-Haizen-App-Flavor', query.data.flavor)
+      .header('Content-Length', info.size).send(stream);
   });
 }

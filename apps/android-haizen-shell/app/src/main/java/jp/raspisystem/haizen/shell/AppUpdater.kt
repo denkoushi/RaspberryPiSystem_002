@@ -132,13 +132,17 @@ class AppUpdater(private val activity: MainActivity, private val banner: TextVie
     }
 
     private fun <T> request(route: String, key: String, read: (HttpURLConnection) -> T): T {
-        val connection = URL("${BuildConfig.HAIZEN_ORIGIN}/api/kiosk/mobile-app/$route").openConnection() as HttpURLConnection
+        val query = if (BuildConfig.HAIZEN_VIEWER) "?flavor=viewer" else ""
+        val connection = URL("${BuildConfig.HAIZEN_ORIGIN}/api/kiosk/mobile-app/$route$query").openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 10_000
             connection.readTimeout = 180_000
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("x-client-key", key)
             if (connection.responseCode != 200) throw IOException("Update unavailable")
+            if (BuildConfig.HAIZEN_VIEWER && connection.getHeaderField("X-Haizen-App-Flavor") != "viewer") {
+                throw IOException("Viewer update unavailable")
+            }
             return read(connection)
         } finally { connection.disconnect() }
     }

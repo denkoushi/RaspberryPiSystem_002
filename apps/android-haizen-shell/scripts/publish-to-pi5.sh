@@ -4,13 +4,29 @@ set -euo pipefail
 app_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 host="${1:-${PI5_SSH_HOST:-raspi5-tailscale}}"
 remote_dir="${2:-${PI5_APP_DIR:-/opt/RaspberryPiSystem_002/storage/haizen-app}}"
+flavor="${3:-phone}"
 if [[ ! "$host" =~ ^[A-Za-z0-9_@.:-]+$ || "$host" == -* || ! "$remote_dir" =~ ^/[A-Za-z0-9_./-]+$ ]]; then
   echo 'Invalid SSH host or remote directory.' >&2
   exit 1
 fi
+case "$flavor" in
+  phone)
+    task=assemblePhoneDebug
+    application_id=jp.raspisystem.haizen.shell
+    ;;
+  viewer)
+    task=assembleViewerDebug
+    application_id=jp.raspisystem.haizen.viewer
+    remote_dir="${remote_dir%/}/viewer"
+    ;;
+  *)
+    echo 'Invalid flavor. Use phone or viewer as the third argument.' >&2
+    exit 1
+    ;;
+esac
 cd "$app_dir"
-./gradlew assemblePhoneDebug
-apk="$app_dir/app/build/outputs/apk/phone/debug/app-phone-debug.apk"
+./gradlew "$task"
+apk="$app_dir/app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk"
 
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
 build_tools="$(python3 - "$sdk/build-tools" <<'PY'
@@ -23,9 +39,11 @@ print(max(versions, key=lambda p: tuple(int(n) for n in re.findall(r'\d+', p.nam
 PY
 )"
 package_line="$("$build_tools/aapt2" dump badging "$apk" | sed -n '/^package: /p')"
-version_fields="$(python3 - "$package_line" <<'PY'
+version_fields="$(python3 - "$package_line" "$application_id" <<'PY'
 import shlex, sys
 fields = dict(token.split('=', 1) for token in shlex.split(sys.argv[1]) if '=' in token)
+if fields.get('name') != sys.argv[2]:
+    sys.exit('APK application ID does not match the selected flavor')
 code = int(fields['versionCode'])
 if code <= 0:
     sys.exit('Invalid versionCode')
