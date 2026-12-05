@@ -74,7 +74,7 @@ export function ViewerSearchOverlay({ index, shelves, initialWords, onPick, onCl
       <div className="grid grid-cols-10 gap-1.5">
         {keys.map((key, position) => key === BLANK
           ? <button key={position} type="button" tabIndex={-1} aria-hidden="true" disabled className={`${keyBase} invisible`} />
-          : <button key={position} type="button" disabled={!isEnabled(key)} onClick={() => press(key)}
+          : <button key={position} type="button" aria-label={key === '⌫' ? '1文字消す' : undefined} disabled={!isEnabled(key)} onClick={() => press(key)}
             className={`${keyBase} ${functionKeys.has(key) ? `${key === 'クリア' ? 'text-lg' : 'text-xl'} text-[#c9d2e0]` : 'text-2xl text-inv-text'}`}>{key}</button>)}
       </div>
     </div>
