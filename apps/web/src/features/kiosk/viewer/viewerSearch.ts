@@ -1,7 +1,6 @@
-import { normalizePartSearchQuery } from '@raspi-system/part-search-core';
+import { toPartSearchComparable } from '@raspi-system/part-search-core';
 
-import { normalizeHaizenSearch } from '../haizen/haizenSearch';
-import { normalizeMachineName } from '../productionSchedule/machineName';
+import { normalizeHaizenSearch, searchValue } from '../haizen/haizenSearch';
 
 import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
 
@@ -22,18 +21,14 @@ export function pressViewerKey(draft: string, key: string): string {
   return draft + key;
 }
 
-// The core only folds small hiragana; the part names are katakana, so fold those too.
-const smallKatakana: Record<string, string> = { ァ: 'ア', ィ: 'イ', ゥ: 'ウ', ェ: 'エ', ォ: 'オ', ャ: 'ヤ', ュ: 'ユ', ョ: 'ヨ', ヮ: 'ワ', ヵ: 'カ', ヶ: 'ケ' };
-
-export const normalizeViewerValue = (value: string): string =>
-  normalizeHaizenSearch(normalizePartSearchQuery(value)).replace(/[ァィゥェォャュョヮヵヶ]/g, char => smallKatakana[char]);
+export const normalizeViewerValue = (value: string): string => normalizeHaizenSearch(toPartSearchComparable(value));
 
 export type ViewerSearchEntry = { row: HaizenOverviewRow; machine: string; name: string; seiban: string; all: string };
 
 /** The compared values of every row, made once so a key press only runs the comparison. */
 export function buildViewerSearchIndex(rows: HaizenOverviewRow[]): ViewerSearchEntry[] {
   return rows.map(row => {
-    const machine = normalizeViewerValue(normalizeMachineName(row.machineName, { maxChars: Infinity }));
+    const machine = normalizeViewerValue(searchValue(row, 'machineName'));
     const name = normalizeViewerValue(row.fhinmei ?? '');
     const seiban = normalizeViewerValue(row.fseiban ?? '');
     const all = [machine, name, seiban, normalizeViewerValue(row.fhincd ?? ''), normalizeViewerValue(row.manufacturingOrderBarcodeRaw ?? '')].join('\n');

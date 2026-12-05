@@ -138,6 +138,13 @@ export function katakanaToHiragana(s: string): string {
 }
 
 /**
+ * 画面内の絞り込み用の比較値。1文字ずつ正規化するので、拗音の中の小書きかな(カタカナも)も畳み込む。
+ */
+export function toPartSearchComparable(value: string): string {
+  return [...katakanaToHiragana(value.normalize('NFKC'))].map((ch) => normalizePartSearchQuery(ch)).join('').toUpperCase();
+}
+
+/**
  * 部品名検索用の正規化（表記ゆれ吸収の前処理）。
  * DB ILIKE とクライアント剪定で同一の前提にする。
  *
