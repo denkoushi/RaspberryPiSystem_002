@@ -62,6 +62,7 @@ import { KioskSelfInspectionPage } from './pages/kiosk/KioskSelfInspectionPage';
 import { KioskSelfInspectionRecordApprovalPage } from './pages/kiosk/KioskSelfInspectionRecordApprovalPage';
 import { KioskSelfInspectionReductionPage } from './pages/kiosk/KioskSelfInspectionReductionPage';
 import { KioskTagDeskPage } from './pages/kiosk/KioskTagDeskPage';
+import { KioskViewerPage } from './pages/kiosk/KioskViewerPage';
 import { MobilePlacementPage } from './pages/kiosk/MobilePlacementPage';
 import { MobilePlacementPartSearchPage } from './pages/kiosk/MobilePlacementPartSearchPage';
 import { ProductionScheduleDueManagementPage } from './pages/kiosk/ProductionScheduleDueManagementPage';
@@ -314,6 +315,7 @@ function App() {
             path="/kiosk/production-schedule/planning-board"
             element={<ProductionScheduleGrindingPlanningBoardPage />}
           />
+          <Route path="/kiosk/viewer" element={<KioskViewerPage />} />
           <Route element={<MobileSyncProvider><PlacementDeleteSyncJob /><TailscaleOffBand /><Outlet /></MobileSyncProvider>}>
             <Route path="/kiosk/inventory/haizen" element={<KioskHaizenPage />} />
             <Route path="/kiosk/inventory/haizen/verify-history" element={<KioskHaizenVerifyHistoryPage />} />

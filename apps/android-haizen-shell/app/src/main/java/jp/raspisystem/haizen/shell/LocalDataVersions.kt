@@ -7,6 +7,9 @@ object LocalDataVersions {
     private val keyPattern = Regex("^[a-z][A-Za-z0-9-]{0,31}$")
     fun isValidKey(key: String) = keyPattern.matches(key)
 
+    /** The viewer app only reads `viewer`; the phone app keeps everything else. */
+    fun isFetchedBy(key: String, viewer: Boolean) = if (viewer) key == "viewer" else key != "viewer"
+
     fun keysToFetch(cached: Map<String, Version>, latest: Map<String, Version>): List<String> =
         latest.keys.filter { isValidKey(it) && cached[it]?.version != latest[it]?.version }
 

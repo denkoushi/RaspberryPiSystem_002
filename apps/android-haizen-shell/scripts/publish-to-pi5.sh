@@ -9,8 +9,8 @@ if [[ ! "$host" =~ ^[A-Za-z0-9_@.:-]+$ || "$host" == -* || ! "$remote_dir" =~ ^/
   exit 1
 fi
 cd "$app_dir"
-./gradlew assembleDebug
-apk="$app_dir/app/build/outputs/apk/debug/app-debug.apk"
+./gradlew assemblePhoneDebug
+apk="$app_dir/app/build/outputs/apk/phone/debug/app-phone-debug.apk"
 
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
 build_tools="$(python3 - "$sdk/build-tools" <<'PY'

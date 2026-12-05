@@ -7,6 +7,7 @@ import { buildHaizenDueRows, buildHaizenUnplacedRows, formatHaizenBranch, haizen
 import { HaizenListTableRow } from '../../features/kiosk/haizen/HaizenListTableRow';
 import { formatHaizenClock, formatHaizenPlacedAt, matchesHaizenSearch, normalizeHaizenSearch, parseHaizenSpeech, searchKinds, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
 import { HaizenShelfHoverCard } from '../../features/kiosk/haizen/HaizenShelfHoverCard';
+import { haizenShelfName } from '../../features/kiosk/haizen/haizenShelfName';
 import { HaizenShelfPhoto } from '../../features/kiosk/haizen/HaizenShelfPhoto';
 import { useHaizenVoiceSearch } from '../../features/kiosk/haizen/useHaizenVoiceSearch';
 import { GridIcon, ListIcon, MicIcon, TrailIcon, VerifyLogIcon } from '../../features/kiosk/inventory/InventoryIcons';
@@ -177,7 +178,7 @@ export function KioskHaizenPage() {
       {unavailable ? <p className="py-12 text-center text-inv-muted">{overview.isError || master.isError ? '配膳情報を取得できません' : '配膳情報を読み込んでいます…'}</p> : selected ? <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
         <div className={`${invPanel} overflow-hidden lg:sticky lg:top-0`}>
           <HaizenShelfPhoto key={selected.shelfCodeRaw} shelf={selected} />
-          <div className="space-y-1 px-5 py-4"><h1 className="text-3xl font-black">{selected.displayLabel || selected.shelfCodeRaw}</h1>{selected.displayLabel === UNREGISTERED_SHELF_LABEL && <p className="font-mono text-lg text-inv-muted">{selected.shelfCodeRaw}</p>}</div>
+          <div className="space-y-1 px-5 py-4"><h1 className="text-3xl font-black">{haizenShelfName(selected)}</h1>{selected.displayLabel === UNREGISTERED_SHELF_LABEL && <p className="font-mono text-lg text-inv-muted">{selected.shelfCodeRaw}</p>}</div>
         </div>
         <div className={`${invPanel} flex min-w-0 flex-col gap-3 p-4`}>
           <div className="flex flex-wrap items-baseline gap-3"><h2 className="text-xl font-bold">この棚の部品</h2><span className="text-inv-muted">{items.length} 件 ・ 新しく置いた順</span></div>
@@ -192,7 +193,7 @@ export function KioskHaizenPage() {
               <dl className="col-span-full flex flex-wrap gap-x-5 gap-y-2">
                 {([['fseiban', '製番', row.fseiban], ['fhincd', '品番', row.fhincd], ['machineName', '機種名', normalizeMachineName(row.machineName)], ['order', '製造オーダー', row.manufacturingOrderBarcodeRaw], ['branch', '分配', formatHaizenBranch(row.branchNo)]] as const).map(([kind, label, value]) => <div key={kind} className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">{label}</dt><dd className="break-all font-mono text-lg font-bold">{hitIds.has(`${row.source}:${row.id}`) && query?.kind === kind ? <mark className="rounded bg-inv-cyan px-1 text-inv-cyan-ink">{value || '—'}</mark> : value || '—'}</dd></div>)}
               </dl>
-              {siblings.length > 0 && <div className="col-span-full flex flex-wrap items-center gap-2 text-sm text-inv-muted">分けて置いた残りは{siblings.map(code => <button type="button" key={code} className={invButtonGhost} onClick={() => openShelf(code)}>{shelves.find(shelf => shelf.shelfCodeRaw === code)?.displayLabel || code}</button>)}</div>}
+              {siblings.length > 0 && <div className="col-span-full flex flex-wrap items-center gap-2 text-sm text-inv-muted">分けて置いた残りは{siblings.map(code => <button type="button" key={code} className={invButtonGhost} onClick={() => openShelf(code)}>{haizenShelfName(shelves.find(shelf => shelf.shelfCodeRaw === code) ?? { shelfCodeRaw: code })}</button>)}</div>}
               {confirmId === `${row.source}:${row.id}` && <div className="col-span-full flex flex-wrap items-center gap-3 border-t border-inv-line pt-2">
                 <strong className="mr-auto text-inv-red">この品物を消しますか？</strong>
                 <button type="button" className={invButtonDanger} disabled={deletion.isPending} onClick={() => void deleteItem(row)}>🗑 消す</button>
@@ -208,7 +209,7 @@ export function KioskHaizenPage() {
           </thead>
           <tbody>{listRows.map((row, rowIndex) => {
             const shelf = shelves.find(entry => entry.shelfCodeRaw === row.shelfCodeRaw);
-            const label = shelf?.displayLabel || row.shelfCodeRaw;
+            const label = haizenShelfName(shelf ?? { shelfCodeRaw: row.shelfCodeRaw });
             const sameShelf = listOrder === 'shelf' && rowIndex > 0 && listRows[rowIndex - 1].shelfCodeRaw === row.shelfCodeRaw;
             const sameSeiban = listOrder === 'due' && rowIndex > 0 && listRows[rowIndex - 1].fseiban === row.fseiban;
             const boundary = rowIndex > 0 && ((listOrder === 'shelf' && !sameShelf) || (listOrder === 'due' && !sameSeiban));
@@ -227,7 +228,7 @@ export function KioskHaizenPage() {
             onBlur={hideTooltip}
             className={`${invCard} flex flex-col overflow-hidden text-left transition-[transform,opacity,box-shadow] duration-150 motion-reduce:transition-none hover:border-inv-cyan ${matching.length ? 'border-2 border-inv-cyan' : ''} ${tooltip?.shelf.shelfCodeRaw === shelf.shelfCodeRaw ? '-translate-y-0.5 ring-2 ring-inv-cyan shadow-xl' : tooltip ? 'opacity-[.55]' : ''}`} onClick={() => openShelf(shelf.shelfCodeRaw)}>
             <div className="relative w-full"><HaizenShelfPhoto shelf={shelf} dimmed={!parts.length} /><span className={`absolute left-2 top-2 rounded-lg px-3 py-1 text-2xl font-black ${matching.length ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-bg/90 text-inv-text'}`}>{query ? `${matching.length}件 一致` : parts.length ? `${parts.length}件` : '空き'}</span></div>
-            <h2 className={`w-full truncate px-3 py-3 font-mono text-lg font-bold ${parts.length ? '' : 'text-inv-faint'}`}>{shelf.displayLabel || shelf.shelfCodeRaw}</h2>
+            <h2 className={`w-full truncate px-3 py-3 font-mono text-lg font-bold ${parts.length ? '' : 'text-inv-faint'}`}>{haizenShelfName(shelf)}</h2>
           </button>;
         })}
       </div>}

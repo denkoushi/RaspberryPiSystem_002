@@ -20,11 +20,11 @@ export async function registerMobileLocalDataRoutes(app: FastifyInstance, deps: 
   });
   app.get('/kiosk/mobile-local-data/:dataset', { config: { rateLimit: { max: 30, timeWindow: '1 minute' }, compress: false } }, async (request, reply) => {
     await deps.requireClientDevice(request.headers['x-client-key']);
-    const { dataset } = z.object({ dataset: z.enum(['purchase', 'schedule', 'placements', 'purchaseEnrichment']) }).parse(request.params);
+    const { dataset } = z.object({ dataset: z.enum(['purchase', 'schedule', 'placements', 'purchaseEnrichment', 'viewer']) }).parse(request.params);
     const { version, format, page, pageVersion } = z.object({ version: z.string().optional(), format: z.enum(['2']).optional(),
       page: z.coerce.number().int().min(1).optional(), pageSize: z.coerce.number().int().positive().optional(),
       pageVersion: z.string().optional() }).parse(request.query);
-    if (page !== undefined && (format !== '2' || dataset === 'purchaseEnrichment')) return reply.code(400).send();
+    if (page !== undefined && (format !== '2' || dataset === 'purchaseEnrichment' || dataset === 'viewer')) return reply.code(400).send();
     const kind = dataset === 'purchase' && format !== '2' ? 'legacyPurchase' : dataset;
     const current = (await getMobileDataVersions())[kind];
     reply.header('Cache-Control', 'private, no-store').header('Vary', 'Accept-Encoding');

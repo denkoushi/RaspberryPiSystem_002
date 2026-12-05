@@ -41,7 +41,7 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
                     val json = connection.inputStream.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
                     buildMap {
                         for (name in json.keys()) {
-                            if (!LocalDataVersions.isValidKey(name)) continue
+                            if (!LocalDataVersions.isValidKey(name) || !LocalDataVersions.isFetchedBy(name, BuildConfig.HAIZEN_VIEWER)) continue
                             val value = json.optJSONObject(name) ?: continue
                             put(name, LocalDataVersions.Version(value.getString("version"),
                                 if (value.isNull("dataUpdatedAt")) null else value.getString("dataUpdatedAt")))
@@ -68,6 +68,7 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
                         }
                     }
                 }
+                if (BuildConfig.HAIZEN_VIEWER) syncShelfPhotos(directory, key)
             } finally {
                 val versions = LocalDataVersions.merge(cached, downloaded,
                     datasetFiles(directory).map { it.nameWithoutExtension }.toSet())
@@ -85,6 +86,58 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
             Result.success()
         } catch (_: Exception) {
             Result.retry()
+        }
+    }
+
+    private fun syncShelfPhotos(directory: File, key: String) {
+        val viewerFile = File(directory, "viewer.json")
+        if (!viewerFile.isFile) return
+        val root = JSONObject(viewerFile.readText(Charsets.UTF_8))
+        val shelves = root.optJSONObject("shelves")?.optJSONArray("shelves") ?: return
+        val remote = LinkedHashMap<String, String?>()
+        for (i in 0 until shelves.length()) {
+            val shelf = shelves.optJSONObject(i) ?: continue
+            val code = shelf.optString("shelfCodeRaw", "")
+            if (code.isEmpty()) continue
+            remote[code] = if (shelf.isNull("photoUpdatedAt")) null else shelf.optString("photoUpdatedAt").ifEmpty { null }
+        }
+        val photos = File(directory, "shelf-photos")
+        if (!photos.isDirectory && !photos.mkdirs()) throw IOException("Cannot create shelf-photos")
+        val versionsFile = File(photos, "photos.json")
+        val versions = mutableMapOf<String, String>()
+        try {
+            val saved = JSONObject(versionsFile.readText(Charsets.UTF_8))
+            for (code in saved.keys()) versions[code] = saved.getString(code)
+        } catch (_: Exception) { /* Start over with the files on disk. */ }
+        val files = photos.listFiles()?.filter { it.isFile && it.extension == "jpg" }?.map { it.name }?.toSet() ?: emptySet()
+        val plan = ShelfPhotoRules.plan(remote, versions, files)
+        fun saveVersions() {
+            val temporary = File.createTempFile("photos-", ".tmp", photos)
+            try {
+                temporary.writeText(JSONObject(versions as Map<*, *>).toString(), Charsets.UTF_8)
+                publish(temporary, versionsFile)
+            } finally { temporary.delete() }
+        }
+        for (name in plan.deleteFiles) File(photos, name).delete()
+        for (code in plan.toDelete) versions.remove(code)
+        if (plan.toDelete.isNotEmpty()) saveVersions()
+        for (code in plan.toFetch) {
+            if (isStopped) throw IOException("Prefetch stopped")
+            request("/mobile-placement/shelves/${URLEncoder.encode(code, "UTF-8")}/photo", key, "/api") { connection ->
+                when (connection.responseCode) {
+                    200 -> {
+                        val temporary = File.createTempFile("photo-", ".tmp", photos)
+                        try {
+                            connection.inputStream.use { input -> temporary.outputStream().use { input.copyTo(it) } }
+                            publish(temporary, File(photos, ShelfPhotoRules.fileName(code)))
+                            versions[code] = remote.getValue(code)!!
+                            saveVersions()
+                        } finally { temporary.delete() }
+                    }
+                    404 -> Unit
+                    else -> throw IOException("Photo request failed")
+                }
+            }
         }
     }
 
@@ -116,8 +169,8 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
         Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
-    private fun <T> request(path: String, key: String, read: (HttpURLConnection) -> T): T {
-        val connection = URL("${BuildConfig.HAIZEN_ORIGIN}/kiosk/mobile-local-data$path").openConnection() as HttpURLConnection
+    private fun <T> request(path: String, key: String, base: String = "/api/kiosk/mobile-local-data", read: (HttpURLConnection) -> T): T {
+        val connection = URL("${BuildConfig.HAIZEN_ORIGIN}$base$path").openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 10_000
             connection.readTimeout = 180_000
@@ -139,12 +192,19 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
             schedule(context)
         }
 
+        fun fetchOnce(context: Context) {
+            if (preferences(context).getString("client-key", null).isNullOrBlank()) return
+            val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+            WorkManager.getInstance(context).enqueueUniqueWork("local-data-immediate", ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<LocalDataPrefetchWorker>().setConstraints(constraints).build())
+        }
+
         fun schedule(context: Context) {
             if (preferences(context).getString("client-key", null).isNullOrBlank()) return
             val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
             val manager = WorkManager.getInstance(context)
             manager.enqueueUniquePeriodicWork("local-data-periodic", ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<LocalDataPrefetchWorker>(30, TimeUnit.MINUTES).setConstraints(constraints).build())
+                PeriodicWorkRequestBuilder<LocalDataPrefetchWorker>(if (BuildConfig.HAIZEN_VIEWER) 15L else 30L, TimeUnit.MINUTES).setConstraints(constraints).build())
             manager.enqueueUniqueWork("local-data-immediate", ExistingWorkPolicy.KEEP,
                 OneTimeWorkRequestBuilder<LocalDataPrefetchWorker>().setConstraints(constraints).build())
         }

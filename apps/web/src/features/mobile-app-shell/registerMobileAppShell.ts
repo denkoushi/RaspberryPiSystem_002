@@ -7,6 +7,7 @@ const PERSIST_REQUESTED_KEY = 'mobile-app-shell-persist-requested';
 export function isMobileAppShellPath(pathname: string): boolean {
   return pathname === '/kiosk/mobile-placement' ||
     pathname.startsWith('/kiosk/mobile-placement/') ||
+    pathname === '/kiosk/viewer' ||
     pathname === '/kiosk/purchase-order-lookup' || pathname === '/kiosk/purchase-order-lookup/';
 }
 

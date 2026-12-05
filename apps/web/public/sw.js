@@ -13,6 +13,7 @@ const assetFetches = new Map();
 function isMobilePath(pathname) {
   return pathname === '/kiosk/mobile-placement' ||
     pathname.startsWith('/kiosk/mobile-placement/') ||
+    pathname === '/kiosk/viewer' ||
     pathname === '/kiosk/purchase-order-lookup' || pathname === '/kiosk/purchase-order-lookup/';
 }
 
