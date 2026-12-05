@@ -93,6 +93,12 @@ const BackupTargetsPage = lazy(() =>
 const ClientsPage = lazy(() =>
   import('./pages/admin/ClientsPage').then((module) => ({ default: module.ClientsPage }))
 );
+const StocktakePhone = lazy(() =>
+  import('./features/stocktake/StocktakePhone').then((module) => ({ default: module.StocktakePhone }))
+);
+const StocktakeImportPage = lazy(() =>
+  import('./pages/admin/StocktakeImportPage').then((module) => ({ default: module.StocktakeImportPage }))
+);
 const CsvImportPage = lazy(() =>
   import('./pages/admin/CsvImportPage').then((module) => ({ default: module.CsvImportPage }))
 );
@@ -327,6 +333,7 @@ function App() {
             <Route path="/kiosk/inventory/haizen/trail" element={<KioskHaizenTrailPage />} />
             <Route path="/kiosk/inventory/haizen/materials" element={<KioskHaizenMaterialPage />} />
             <Route path="/kiosk/mobile-placement" element={<MobilePlacementPage />} />
+            <Route path="/kiosk/mobile-placement/stocktake" element={lazyRouteElement(<StocktakePhone />)} />
             <Route path="/kiosk/mobile-placement/schedule-seibans" element={<HaizenScheduleList />} />
             <Route path="/kiosk/mobile-placement/schedule-seibans/:fseiban" element={<HaizenScheduleDetail />} />
             <Route path="/kiosk/mobile-placement/part-search" element={<MobilePlacementPartSearchPage />} />
@@ -502,6 +509,7 @@ function App() {
         <Route path="kiosk-settings" element={lazyRouteElement(<KioskSettingsPage />)} />
         <Route path="security" element={lazyRouteElement(<SecurityPage />)} />
         <Route path="import" element={lazyRouteElement(<CsvImportPage />)} />
+        <Route path="stocktake" element={lazyRouteElement(<StocktakeImportPage />)} />
         <Route path="backup">
           <Route path="targets" element={lazyRouteElement(<BackupTargetsPage />)} />
           <Route path="config-history" element={lazyRouteElement(<BackupConfigHistoryPage />)} />

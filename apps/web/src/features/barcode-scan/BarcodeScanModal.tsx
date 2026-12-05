@@ -12,6 +12,8 @@ import type { BarcodeFormat } from '@zxing/library';
 
 export type BarcodeScanModalProps = {
   open: boolean;
+  title?: string;
+  showInstructions?: boolean;
   formats: BarcodeFormat[];
   readerOptions?: BarcodeReaderTimingOptions;
   engine?: UseBarcodeScanSessionOptions['engine'];
@@ -30,6 +32,8 @@ export type BarcodeScanModalProps = {
  */
 export function BarcodeScanModal({
   open,
+  title = 'バーコードをスキャン',
+  showInstructions = true,
   formats,
   readerOptions,
   engine,
@@ -86,16 +90,16 @@ export function BarcodeScanModal({
     >
       <div className="flex w-full max-w-lg flex-col gap-3 rounded-lg border border-white/15 bg-slate-900 p-4 shadow-xl">
         <h2 id="barcode-scan-modal-title" className="text-lg font-semibold text-white">
-          バーコードをスキャン
+          {title}
         </h2>
 
         {cameraError ? (
           <p className="text-sm text-red-300" role="alert">
             {cameraError}
           </p>
-        ) : (
+        ) : showInstructions ? (
           <p className="text-sm text-white/70">コードをカメラに向けてください</p>
-        )}
+        ) : null}
 
         <div className="relative aspect-video w-full overflow-hidden rounded-md bg-black">
           <video

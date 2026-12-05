@@ -23,6 +23,7 @@ import { registerProductionScheduleSettingsRoutes } from './production-schedule-
 import { registerKioskSettingsRoutes } from './kiosk-settings.js';
 import { registerKioskDocumentRoutes } from './kiosk-documents.js';
 import { registerPartMeasurementRoutes } from './part-measurement/index.js';
+import { registerStocktakeRoutes } from './stocktake/index.js';
 import { registerMobilePlacementRoutes } from './mobile-placement/index.js';
 import { registerLoanReportRoutes } from './reports/loan-report.js';
 import { registerTorqueWrenchRoutes } from './torque-wrenches/index.js';
@@ -63,6 +64,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       registerKioskDocumentRoutes(subApp);
       await registerPartMeasurementRoutes(subApp);
       await registerMobilePlacementRoutes(subApp);
+      registerStocktakeRoutes(subApp);
       await registerWatchCameraRoutes(subApp);
       await registerImportRoutes(subApp);
       await registerStorageRoutes(subApp);

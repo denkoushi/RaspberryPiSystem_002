@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { getViewerDataFromApp, getViewerDataFromServer } from '../../api/domains/kiosk-viewer';
+import { stocktakeTargetsQuery } from '../../api/domains/stocktake';
 import { buildHaizenDueRows, formatHaizenBranch } from '../../features/kiosk/haizen/haizenDueRows';
 import { formatHaizenClock, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
 import { haizenShelfName } from '../../features/kiosk/haizen/haizenShelfName';
@@ -13,6 +14,8 @@ import { buildViewerSearchIndex, matchesViewerSearch, normalizeViewerValue } fro
 import { ViewerSearchOverlay } from '../../features/kiosk/viewer/ViewerSearchOverlay';
 import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenNative';
 import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
+
+import { StocktakePanel } from './viewer/StocktakePanel';
 
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 import type { HaizenVerifyRecord } from '../../features/kiosk/haizen/haizenRecordTypes';
@@ -46,7 +49,7 @@ function ShelfImage({ shelf, retryKey, fill = false }: { shelf: RegisteredShelfE
   </div>;
 }
 
-const tabClass = (on: boolean) => `h-12 px-[18px] text-lg font-extrabold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
+const tabClass = (on: boolean) => `h-12 shrink-0 whitespace-nowrap px-[18px] text-lg font-extrabold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
 const chipClass = (on: boolean, width = 'px-3.5') => `h-11 ${width} text-base font-bold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
 const navButton = 'inline-flex h-12 shrink-0 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s2 text-lg font-bold text-inv-text';
 
@@ -83,7 +86,7 @@ function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecor
         <p className="break-all font-mono text-xl font-extrabold">{(kind === 'transfer' ? record.transfer.orderNo : record.actual.slipNo) || '—'}</p>
         <p className="text-base">
           製番 <b className={`font-mono ${record.mismatch === 'fseiban' && kind === 'actual' ? 'text-inv-red' : ''}`}>{record[kind].fseiban || '—'}</b>
-          {'　'}品番 <b className={`font-mono ${record.mismatch === 'part' && kind === 'actual' ? 'text-inv-red' : ''}`}>{record[kind].partNo || '—'}</b>
+          {'\u3000'}品番 <b className={`font-mono ${record.mismatch === 'part' && kind === 'actual' ? 'text-inv-red' : ''}`}>{record[kind].partNo || '—'}</b>
         </p>
       </section>)}
     </div>
@@ -92,7 +95,10 @@ function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecor
 
 export function KioskViewerPage() {
   const query = useViewerData();
-  const [view, setView] = useState<'haizen' | 'verify'>('haizen');
+  const [view, setView] = useState<'haizen' | 'verify' | 'stocktake'>('haizen');
+  const stocktake = view === 'stocktake';
+  const stocktakeQuery = useQuery({ ...stocktakeTargetsQuery, enabled: stocktake, refetchInterval: 30_000 });
+  const [stocktakeTerm, setStocktakeTerm] = useState('');
   const [shelfCode, setShelfCode] = useState<string | null>(null);
   const [term, setTerm] = useState('');
   const [queryField, setQueryField] = useState<ViewerSearchField>('all');
@@ -136,7 +142,10 @@ export function KioskViewerPage() {
     (!needle || [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo, record.fhinmei, record.machineName].some(value => value && normalizeViewerValue(value).includes(needle))));
   const records = periodRecords.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
   const selected = records.find(record => record.id === recordId) ?? records[0];
-  const updatedAt = data?.dataUpdatedAt ?? (query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toISOString() : null);
+  const activeQuery = stocktake ? stocktakeQuery : query;
+  const searchTerm = stocktake ? stocktakeTerm : term;
+  const updatedAt = (stocktake ? null : data?.dataUpdatedAt)
+    ?? (activeQuery.dataUpdatedAt ? new Date(activeQuery.dataUpdatedAt).toISOString() : null);
   const inShelf = view === 'haizen' && current !== null;
 
   return <section className="relative -m-4 flex min-h-0 flex-1 flex-col overflow-hidden bg-inv-bg text-inv-text [color-scheme:dark] [font-feature-settings:'palt']">
@@ -145,17 +154,20 @@ export function KioskViewerPage() {
         <button type="button" className={`${navButton} px-3.5`} onClick={() => setShelfCode(null)}>‹ 棚の一覧</button>
         <button type="button" aria-label="前の棚" disabled={currentIndex <= 0} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(-1)}>‹</button>
         <button type="button" aria-label="次の棚" disabled={currentIndex < 0 || currentIndex >= visibleShelves.length - 1} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(1)}>›</button>
-      </> : <div role="group" aria-label="画面" className="inline-flex overflow-hidden rounded-xl border border-inv-line2">
+      </> : <div role="group" aria-label="画面" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2">
         <button type="button" aria-pressed={view === 'haizen'} className={tabClass(view === 'haizen')} onClick={() => { setView('haizen'); setShelfCode(null); }}>配膳の場所</button>
         <button type="button" aria-pressed={view === 'verify'} className={tabClass(view === 'verify')} onClick={() => { setView('verify'); setShelfCode(null); }}>照合の記録</button>
+        <button type="button" aria-pressed={stocktake} className={tabClass(stocktake)} onClick={() => { setView('stocktake'); setSearchOpen(false); }}>棚卸し</button>
       </div>}
       <span className="flex-1" />
-      <button type="button" onClick={() => setSearchOpen(true)} className={`h-12 w-[250px] truncate rounded-xl border-2 border-inv-line2 bg-inv-bg px-3 text-left text-[22px] font-bold ${term ? 'text-inv-text' : 'text-inv-faint'}`}>{term || '検索'}</button>
-      {term && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => setTerm('')}>×</button>}
+      <button type="button" onClick={() => setSearchOpen(true)} className={`h-12 w-[200px] min-w-0 truncate rounded-xl border-2 border-inv-line2 bg-inv-bg px-3 text-left text-[22px] font-bold ${searchTerm ? 'text-inv-text' : 'text-inv-faint'}`}>{searchTerm || '検索'}</button>
+      {searchTerm && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => stocktake ? setStocktakeTerm('') : setTerm('')}>×</button>}
       <span className="w-16 text-right text-[13px] tabular-nums text-inv-faint">{updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : ''}</span>
     </div>
-    {query.isError && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
-    {query.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
+    {activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
+    {activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
+    {stocktake && stocktakeQuery.data && <StocktakePanel {...stocktakeQuery.data} search={stocktakeTerm} searchOpen={searchOpen}
+      onSearch={setStocktakeTerm} onCloseSearch={() => setSearchOpen(false)} />}
     {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
       {visibleShelves.map(shelf => {
         const count = rowsByShelf.get(shelf.shelfCodeRaw)?.length ?? 0;
@@ -199,6 +211,6 @@ export function KioskViewerPage() {
       </div>
       {selected && <VerifyDetail record={selected} shelves={shelves} retryKey={query.dataUpdatedAt} />}
     </div>}
-    {searchOpen && <ViewerSearchOverlay index={searchIndex} shelves={shelves} initialDraft={term} initialField={queryField} onPick={pickHit} onClose={() => setSearchOpen(false)} />}
+    {!stocktake && searchOpen && <ViewerSearchOverlay index={searchIndex} shelves={shelves} initialDraft={term} initialField={queryField} onPick={pickHit} onClose={() => setSearchOpen(false)} />}
   </section>;
 }

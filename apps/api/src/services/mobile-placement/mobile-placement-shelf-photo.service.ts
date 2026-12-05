@@ -7,8 +7,12 @@ async function requireShelf(shelfCodeRaw: string) {
   return shelf;
 }
 
-export async function putShelfPhoto(shelfCodeRaw: string, input: { contentType: string; dataBase64: string }, clientDeviceId: string) {
-  if (input.dataBase64.length > 1_398_104) throw new ApiError(400, '写真は1MB以下にしてください');
+/** 写真1枚の上限(1MB)を base64 にした長さと、それを JSON で受ける本文の上限。 */
+export const SHELF_PHOTO_BASE64_MAX = 1_398_104;
+export const SHELF_PHOTO_BODY_LIMIT = 1_500_000;
+
+export function decodeShelfPhoto(input: { contentType: string; dataBase64: string }) {
+  if (input.dataBase64.length > SHELF_PHOTO_BASE64_MAX) throw new ApiError(400, '写真は1MB以下にしてください');
   const bytes = Buffer.from(input.dataBase64, 'base64');
   if (bytes.length === 0 || bytes.length > 1024 * 1024) throw new ApiError(400, '写真は1MB以下にしてください');
   if (bytes.toString('base64') !== input.dataBase64) throw new ApiError(400, '写真の形式が正しくありません');
@@ -16,6 +20,11 @@ export async function putShelfPhoto(shelfCodeRaw: string, input: { contentType: 
     : input.contentType === 'image/png' ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
     : input.contentType === 'image/webp' && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
   if (!matches) throw new ApiError(400, '写真の形式が一致しません');
+  return bytes;
+}
+
+export async function putShelfPhoto(shelfCodeRaw: string, input: { contentType: string; dataBase64: string }, clientDeviceId: string) {
+  const bytes = decodeShelfPhoto(input);
   const shelf = await requireShelf(shelfCodeRaw);
   const data = { contentType: input.contentType, bytes, byteSize: bytes.length, updatedByClientDeviceId: clientDeviceId };
   const photo = await prisma.mobilePlacementShelfPhoto.upsert({

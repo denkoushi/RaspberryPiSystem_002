@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { resolveAssemblyOperatorNfc } from '../../../api/client';
 import { sendProcedureManualMail } from '../../../api/domains/assembly/procedure-manuals';
 import { Dialog } from '../../../components/ui/Dialog';
+import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 import { useArmedNfcRead } from '../../kiosk/inventory/setup/useArmedNfcRead';
 import { AssemblyProcedureCropView } from '../AssemblyProcedureCropView';
 import { AssemblyProcedureOverlayLayer } from '../AssemblyProcedureOverlayLayer';
@@ -27,10 +28,6 @@ type Step = 'tag' | 'address' | 'confirm' | 'preview' | 'sending' | 'done' | 'er
 
 const keyRows = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm.-_'].map(row => [...row]);
 const validLocalPart = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
-const tokyoTime = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-});
 
 const resultUnknown = '送信結果を確認できませんでした。メールが届いたか確認してください';
 
@@ -71,7 +68,7 @@ export function ProcedureManualMailDialog({ documentId, revision, firstPage, pag
   const submitted = useRef(false);
   const read = useArmedNfcRead(step === 'tag' && !verifying);
   const address = `${localPart}@${domain}`;
-  const revisionLabel = `第${revision.revisionNumber ?? 1}版(改版 ${tokyoTime.format(new Date(revision.publishedAt ?? revision.createdAt)).slice(0, 10)})`;
+  const revisionLabel = `第${revision.revisionNumber ?? 1}版(改版 ${formatTokyoDateTime(new Date(revision.publishedAt ?? revision.createdAt)).slice(0, 10)})`;
 
   useEffect(() => () => { verification.current += 1; }, []);
   useEffect(() => {
@@ -173,7 +170,7 @@ export function ProcedureManualMailDialog({ documentId, revision, firstPage, pag
         <div className="procedure-mail-row">
           <button type="button" onClick={onClose}>やめる</button>
           <button type="button" className="procedure-mail-primary" disabled={!validLocalPart.test(localPart) || localPart.includes('..')}
-            onClick={() => { setOutputTime(tokyoTime.format(new Date())); setStep('confirm'); }}>次へ</button>
+            onClick={() => { setOutputTime(formatTokyoDateTime(new Date())); setStep('confirm'); }}>次へ</button>
         </div>
       </> : null}
 
