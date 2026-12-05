@@ -49,7 +49,7 @@ function ShelfImage({ shelf, retryKey, fill = false }: { shelf: RegisteredShelfE
   </div>;
 }
 
-const tabClass = (on: boolean) => `h-12 px-[18px] text-lg font-extrabold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
+const tabClass = (on: boolean) => `h-12 shrink-0 whitespace-nowrap px-[18px] text-lg font-extrabold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
 const chipClass = (on: boolean, width = 'px-3.5') => `h-11 ${width} text-base font-bold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
 const navButton = 'inline-flex h-12 shrink-0 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s2 text-lg font-bold text-inv-text';
 
@@ -86,7 +86,7 @@ function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecor
         <p className="break-all font-mono text-xl font-extrabold">{(kind === 'transfer' ? record.transfer.orderNo : record.actual.slipNo) || '—'}</p>
         <p className="text-base">
           製番 <b className={`font-mono ${record.mismatch === 'fseiban' && kind === 'actual' ? 'text-inv-red' : ''}`}>{record[kind].fseiban || '—'}</b>
-          {'　'}品番 <b className={`font-mono ${record.mismatch === 'part' && kind === 'actual' ? 'text-inv-red' : ''}`}>{record[kind].partNo || '—'}</b>
+          {'\u3000'}品番 <b className={`font-mono ${record.mismatch === 'part' && kind === 'actual' ? 'text-inv-red' : ''}`}>{record[kind].partNo || '—'}</b>
         </p>
       </section>)}
     </div>
@@ -154,13 +154,13 @@ export function KioskViewerPage() {
         <button type="button" className={`${navButton} px-3.5`} onClick={() => setShelfCode(null)}>‹ 棚の一覧</button>
         <button type="button" aria-label="前の棚" disabled={currentIndex <= 0} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(-1)}>‹</button>
         <button type="button" aria-label="次の棚" disabled={currentIndex < 0 || currentIndex >= visibleShelves.length - 1} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(1)}>›</button>
-      </> : <div role="group" aria-label="画面" className="inline-flex overflow-hidden rounded-xl border border-inv-line2">
+      </> : <div role="group" aria-label="画面" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2">
         <button type="button" aria-pressed={view === 'haizen'} className={tabClass(view === 'haizen')} onClick={() => { setView('haizen'); setShelfCode(null); }}>配膳の場所</button>
         <button type="button" aria-pressed={view === 'verify'} className={tabClass(view === 'verify')} onClick={() => { setView('verify'); setShelfCode(null); }}>照合の記録</button>
         <button type="button" aria-pressed={stocktake} className={tabClass(stocktake)} onClick={() => { setView('stocktake'); setSearchOpen(false); }}>棚卸し</button>
       </div>}
       <span className="flex-1" />
-      <button type="button" onClick={() => setSearchOpen(true)} className={`h-12 ${stocktake ? 'w-[200px]' : 'w-[250px]'} min-w-0 truncate rounded-xl border-2 border-inv-line2 bg-inv-bg px-3 text-left text-[22px] font-bold ${searchTerm ? 'text-inv-text' : 'text-inv-faint'}`}>{searchTerm || '検索'}</button>
+      <button type="button" onClick={() => setSearchOpen(true)} className={`h-12 w-[200px] min-w-0 truncate rounded-xl border-2 border-inv-line2 bg-inv-bg px-3 text-left text-[22px] font-bold ${searchTerm ? 'text-inv-text' : 'text-inv-faint'}`}>{searchTerm || '検索'}</button>
       {searchTerm && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => stocktake ? setStocktakeTerm('') : setTerm('')}>×</button>}
       <span className="w-16 text-right text-[13px] tabular-nums text-inv-faint">{updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : ''}</span>
     </div>

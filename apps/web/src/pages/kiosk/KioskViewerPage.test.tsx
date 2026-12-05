@@ -123,11 +123,13 @@ describe('KioskViewerPage stocktake', () => {
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
     const complete = {
       id: 'stock-complete', partName: '主軸ハウジング', fseiban: 'B998011', fhincd: 'SH-7781-C', machineName: 'KX-11', quantity: 1,
-      shelfCodeRaw: 'A-1', shelfName: '研削A-1', actualSlipRaw: 'A123456-SG-0412', transferOrderBarcodeRaw: null, slipMatch: false,
+      shelfCodeRaw: 'A-1', shelfName: '研削A-1', actualSlipRaw: 'B998011-SH-7781-C', transferOrderBarcodeRaw: null, slipMatch: true,
+      actualSlipMatch: true, transferSlipMatch: null,
       photos: [1, 2, 3].map(slot => ({ slot, updatedAt: now }))
     };
     const incomplete = {
-      ...complete, id: 'stock-todo', partName: 'ブラケット', shelfCodeRaw: null, shelfName: null, actualSlipRaw: null,
+      ...complete, id: 'stock-todo', partName: 'ブラケット', shelfCodeRaw: null, shelfName: null,
+      actualSlipRaw: 'A123456-SG-0412', actualSlipMatch: false, slipMatch: false,
       photos: [{ slot: 1, updatedAt: now }]
     };
     vi.mocked(api.get).mockResolvedValue({ data: { targets: [complete, incomplete], completed: 1, mailDomain: 'example.com' } });
@@ -148,6 +150,7 @@ describe('KioskViewerPage stocktake', () => {
     fireEvent.click(screen.getByRole('button', { name: '未完了' }));
     expect(screen.queryByRole('button', { name: /主軸ハウジング/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ブラケット/ })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByText('A123456-SG-0412')).toHaveClass('text-inv-red');
     expect(screen.getByText('写真3なし')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'PDF をメール' }));
     const dialog = within(screen.getByRole('dialog', { name: 'PDF をメールで送る' }));

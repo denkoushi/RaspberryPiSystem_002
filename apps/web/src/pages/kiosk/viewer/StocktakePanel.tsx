@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 
 import { mailStocktakePdf, stocktakeErrorMessage } from '../../../api/domains/stocktake';
 import { Dialog } from '../../../components/ui/Dialog';
+import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
 import {
   filterStocktakeTargets, stocktakeFilters, StocktakeMarks, stocktakePartLine, StocktakePhoto
 } from '../../../features/stocktake/stocktakeView';
@@ -34,7 +35,7 @@ function StocktakeDetail({ target }: { target: StocktakeTargetDto }) {
       {([['移動票', target.transferOrderBarcodeRaw, 'border-inv-cyan'], ['現品票', target.actualSlipRaw, 'border-inv-violet']] as const)
         .map(([label, value, color]) => <section key={label} className={'rounded-[10px] border-t-[3px] bg-inv-s2 px-2.5 py-1.5 ' + color}>
           <h4 className="text-[13px] text-inv-muted">{label}</h4>
-          <p className="break-all font-mono text-lg font-extrabold">{value ?? '—'}</p>
+          <p className={'break-all font-mono text-lg font-extrabold' + (value && target.slipMatch === false ? ' text-inv-red' : '')}>{value ?? '—'}</p>
         </section>)}
     </div>
   </div>;
@@ -56,7 +57,7 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
     setPending(true);
     setError('');
     try {
-      await mailStocktakePdf(localPart, scope);
+      await mailStocktakePdf(localPart.trim(), scope);
       onSent();
     } catch (error) {
       setError(stocktakeErrorMessage(error, '送信できませんでした'));
@@ -80,7 +81,7 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
           <thead><tr>{['品名', '製番', '品番', '機種名', '個数', '棚', '移動票 / 現品票', '写真']
             .map(label => <th key={label} scope="col" className={label === '写真' ? 'w-[88px]' : ''}>{label}</th>)}</tr></thead>
           <tbody>{rows.slice(0, 6).map(target => <tr key={target.id} className="break-all">
-            {[target.partName, target.fseiban, target.fhincd, target.machineName, target.quantity, target.shelfName,
+            {[target.partName, target.fseiban, target.fhincd, normalizeMachineName(target.machineName), target.quantity, target.shelfName,
               [target.transferOrderBarcodeRaw, target.actualSlipRaw].filter(Boolean).join(' / ')]
               .map((value, index) => <td key={index}>{value}</td>)}
             <td><div aria-hidden className="flex gap-0.5">{STOCKTAKE_PHOTO_SLOTS.map(slot => <span key={slot}
@@ -99,7 +100,7 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
       <div className="flex justify-end gap-2.5">
         <button type="button" className={button + ' h-14 px-6 text-xl'} onClick={onClose} disabled={pending}>やめる</button>
         <button className="h-14 rounded-xl bg-inv-cyan px-6 text-xl font-black text-inv-cyan-ink disabled:opacity-50"
-          type="submit" disabled={pending || !localPart}>送る</button>
+          type="submit" disabled={pending || !localPart.trim()}>送る</button>
       </div>
     </form>
   </Dialog>;

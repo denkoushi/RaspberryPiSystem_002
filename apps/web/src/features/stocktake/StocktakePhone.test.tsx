@@ -29,11 +29,11 @@ const guide: StocktakeTargetDto = {
   id: 'guide', partName: 'スライドガイド', machineName: 'RS-200', fseiban: 'A123456', fhincd: 'SG-0412',
   quantity: 4, sortOrder: 0, shelfCodeRaw: 'A-1', shelfName: '研削A-1', shelfLinkedAt: now,
   photos: [], transferOrderBarcodeRaw: null, actualSlipRaw: 'A123456-SG-0412',
-  slipMatch: true, slipLinkedAt: now, updatedAt: now
+  transferSlipMatch: null, actualSlipMatch: true, slipMatch: true, slipLinkedAt: now, updatedAt: now
 };
 const base: StocktakeTargetDto = {
   ...guide, id: 'base', partName: 'ベースプレート', machineName: 'KX-11', fhincd: 'BP-1203-A', sortOrder: 1,
-  shelfCodeRaw: null, shelfName: null, shelfLinkedAt: null, actualSlipRaw: null, slipLinkedAt: null, slipMatch: null
+  shelfCodeRaw: null, shelfName: null, shelfLinkedAt: null, actualSlipRaw: null, actualSlipMatch: null, slipLinkedAt: null, slipMatch: null
 };
 const jpeg = { contentType: 'image/jpeg', dataBase64: 'mock-image' };
 const root = '/mobile-placement/stocktake/targets';
@@ -129,9 +129,9 @@ describe('StocktakePhone', () => {
 
   it('uses the shelf master, shows the saved barcode result, and opens the matching target by scan', async () => {
     const linked = { ...base, shelfCodeRaw: 'A-1', shelfName: '研削A-1', shelfLinkedAt: now };
-    const saved = { ...linked, transferOrderBarcodeRaw: 'MO-20261105-0412', slipMatch: false, slipLinkedAt: now };
+    const saved = { ...linked, transferOrderBarcodeRaw: 'MO-20261105-0412', transferSlipMatch: false, slipMatch: false, slipLinkedAt: now };
     vi.mocked(api.put).mockResolvedValueOnce({ data: linked }).mockResolvedValueOnce({ data: saved })
-      .mockResolvedValueOnce({ data: { ...guide, transferOrderBarcodeRaw: 'MO-20261105-0412' } });
+      .mockResolvedValueOnce({ data: { ...guide, transferOrderBarcodeRaw: 'MO-20261105-0412', transferSlipMatch: true } });
     mount([guide, base]);
     fireEvent.change(screen.getByRole('textbox', { name: '探す' }), { target: { value: 'KX-11' } });
     fireEvent.click(await screen.findByRole('button', { name: /ベースプレート/ }));
@@ -149,6 +149,27 @@ describe('StocktakePhone', () => {
     expect(await screen.findByRole('heading', { name: guide.partName })).toBeInTheDocument();
     expect(api.get).toHaveBeenLastCalledWith(root + '/by-slip', { params: { raw: 'MO-20261105-0412' } });
     expect(api.put).toHaveBeenLastCalledWith(root + '/guide/slip', { kind: 'transfer', raw: 'MO-20261105-0412', onlyIfEmpty: true });
+  });
+
+  it('opens the target without saving when both slip kinds match', async () => {
+    mount([base]);
+    await screen.findByRole('button', { name: /ベースプレート/ });
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { targetId: base.id, kind: null } });
+    fireEvent.click(screen.getByRole('button', { name: '票を読んで探す' }));
+    fireEvent.click(screen.getByRole('button', { name: '移動票か現品票を読む' }));
+    expect(await screen.findByRole('heading', { name: base.partName })).toBeInTheDocument();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it('stays on the list when saving the slip found by scan fails', async () => {
+    mount([base]);
+    await screen.findByRole('button', { name: /ベースプレート/ });
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { targetId: base.id, kind: 'transfer' } });
+    vi.mocked(api.put).mockRejectedValueOnce(new Error('save failed'));
+    fireEvent.click(screen.getByRole('button', { name: '票を読んで探す' }));
+    fireEvent.click(screen.getByRole('button', { name: '移動票か現品票を読む' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('票を読み取れません');
+    expect(screen.getByRole('textbox', { name: '探す' })).toBeInTheDocument();
   });
 
   it('does not upload offline and keeps the same slot visible', async () => {

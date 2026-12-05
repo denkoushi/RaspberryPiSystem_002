@@ -16,6 +16,8 @@ export type StocktakeTargetDto = {
   shelfLinkedAt: string | null;
   transferOrderBarcodeRaw: string | null;
   actualSlipRaw: string | null;
+  transferSlipMatch: boolean | null;
+  actualSlipMatch: boolean | null;
   slipMatch: boolean | null;
   slipLinkedAt: string | null;
   photos: { slot: number; updatedAt: string }[];
@@ -26,12 +28,22 @@ export function stocktakeHasSlip(target: Pick<StocktakeTargetDto, 'transferOrder
   return Boolean(target.transferOrderBarcodeRaw || target.actualSlipRaw);
 }
 
-type StocktakeEvidence = Pick<StocktakeTargetDto, 'shelfCodeRaw' | 'transferOrderBarcodeRaw' | 'actualSlipRaw'> & {
+export function combineStocktakeSlipMatch(target: Pick<StocktakeTargetDto,
+  'transferOrderBarcodeRaw' | 'actualSlipRaw' | 'transferSlipMatch' | 'actualSlipMatch'>): boolean | null {
+  const matches = [];
+  if (target.transferOrderBarcodeRaw) matches.push(target.transferSlipMatch);
+  if (target.actualSlipRaw) matches.push(target.actualSlipMatch);
+  if (matches.includes(false)) return false;
+  return matches.length > 0 && matches.every(match => match === true) ? true : null;
+}
+
+type StocktakeEvidence = Pick<StocktakeTargetDto, 'shelfCodeRaw' | 'transferOrderBarcodeRaw' | 'actualSlipRaw' | 'slipMatch'> & {
   photos: readonly { slot: number }[];
 };
 
 export function isStocktakeComplete(target: StocktakeEvidence): boolean {
   return Boolean(target.shelfCodeRaw)
     && STOCKTAKE_PHOTO_SLOTS.every(slot => target.photos.some(photo => photo.slot === slot))
-    && stocktakeHasSlip(target);
+    && stocktakeHasSlip(target)
+    && target.slipMatch !== false;
 }

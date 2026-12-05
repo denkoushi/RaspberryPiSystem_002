@@ -7131,7 +7131,8 @@ model StocktakeTarget {
   shelfLinkedAt           DateTime?
   transferOrderBarcodeRaw String?
   actualSlipRaw           String?
-  slipMatch               Boolean?
+  transferSlipMatch       Boolean?
+  actualSlipMatch         Boolean?
   slipLinkedAt            DateTime?
   updatedByClientDeviceId String?
   createdAt               DateTime               @default(now())

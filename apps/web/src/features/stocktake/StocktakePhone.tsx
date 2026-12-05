@@ -1,4 +1,4 @@
-import { isStocktakeComplete, STOCKTAKE_PHOTO_SLOTS, type StocktakeSlipKind, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { combineStocktakeSlipMatch, isStocktakeComplete, STOCKTAKE_PHOTO_SLOTS, type StocktakeSlipKind, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -8,6 +8,7 @@ import {
 } from '../../api/domains/stocktake';
 import { BARCODE_FORMAT_PRESET_ALL_COMMON, BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../barcode-scan';
 import { haizenShelfName } from '../kiosk/haizen/haizenShelfName';
+import { normalizeMachineName } from '../kiosk/productionSchedule/machineName';
 import { HaizenHeader } from '../mobile-placement/haizen/HaizenHeader';
 import { HaizenIcon } from '../mobile-placement/haizen/HaizenIcon';
 import { HaizenSheet } from '../mobile-placement/haizen/HaizenSheet';
@@ -58,6 +59,7 @@ export function StocktakePhone() {
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const targets = query.data?.targets ?? [];
   const target = targets.find(target => target.id === selectedId);
+  const slipMatch = target ? combineStocktakeSlipMatch(target) : null;
   const completed = query.data?.completed ?? 0;
   const visible = filterStocktakeTargets(targets, filter, search);
 
@@ -119,10 +121,12 @@ export function StocktakePhone() {
             return;
           }
         }
+        if (found.kind) {
+          const saved = await setStocktakeSlip(found.targetId, found.kind, raw, true);
+          updateTarget(found.targetId, () => saved);
+        }
         setSelectedId(found.targetId);
-        const saved = await setStocktakeSlip(found.targetId, found.kind, raw, true);
-        updateTarget(found.targetId, () => saved);
-        setNotice({ text: slipLabels[found.kind] + 'の部品を開きました' });
+        setNotice(found.kind ? { text: slipLabels[found.kind] + 'の部品を開きました' } : undefined);
       }, error => showFailure(error, '票を読み取れません'));
     } else if (target) {
       void runOnline(async () => {
@@ -182,7 +186,7 @@ export function StocktakePhone() {
           <section className={panel + ' p-3'}>
             <h2 className="mb-1.5 break-words text-[22px] font-black">{target.partName}</h2>
             <dl className="flex flex-wrap gap-x-3.5 gap-y-1">
-              {([['製番', target.fseiban], ['品番', target.fhincd], ['機種名', target.machineName], ['個数', target.quantity]] as const)
+              {([['製番', target.fseiban], ['品番', target.fhincd], ['機種名', normalizeMachineName(target.machineName) || null], ['個数', target.quantity]] as const)
                 .map(([label, value]) => <div key={label} className="flex min-w-0 items-baseline gap-1.5">
                   <dt className={'shrink-0 text-xs ' + hp.faint}>{label}</dt>
                   <dd className="break-all font-mono text-[15px] font-bold">{value ?? '—'}</dd>
@@ -228,8 +232,8 @@ export function StocktakePhone() {
                 <span className={'truncate font-mono text-lg ' + (raw ? '' : hp.faint)}>{raw ?? '読み取る'}</span>
               </button>;
             })}
-            {target.slipMatch !== null && <p className={'text-[13px] font-extrabold ' + (target.slipMatch ? 'text-[var(--hp-ok)]' : 'text-[var(--hp-ng)]')}>
-              {target.slipMatch ? '製番・品番が合っています' : '製番か品番が違います'}
+            {slipMatch !== null && <p className={'text-[13px] font-extrabold ' + (slipMatch ? 'text-[var(--hp-ok)]' : 'text-[var(--hp-ng)]')}>
+              {slipMatch ? '製番・品番が合っています' : '製番か品番が違います'}
             </p>}
           </section>
         </div>

@@ -2,22 +2,24 @@ import { isStocktakeComplete, stocktakeHasSlip, type StocktakeTargetDto } from '
 
 import { stocktakePhotoSource } from '../../api/domains/stocktake';
 import { ProtectedImage } from '../../components/common/ProtectedImage';
+import { normalizeMachineName } from '../kiosk/productionSchedule/machineName';
+import { normalizeViewerValue } from '../kiosk/viewer/viewerSearch';
 
 export const stocktakeFilters = [['all', '全部'], ['todo', '未完了'], ['done', '完了']] as const;
 export type StocktakeFilter = typeof stocktakeFilters[number][0];
 
 export function filterStocktakeTargets(targets: StocktakeTargetDto[], filter: StocktakeFilter, search = '') {
-  const needle = search.trim().toLowerCase();
+  const needle = normalizeViewerValue(search);
   return targets.filter(target =>
     (filter === 'all' || isStocktakeComplete(target) === (filter === 'done'))
     && (!needle || [target.fseiban, target.fhincd, target.partName, target.machineName]
-      .some(value => value?.toLowerCase().includes(needle)))
+      .some(value => value && normalizeViewerValue(value).includes(needle)))
   );
 }
 
 export function stocktakePartLine(target: StocktakeTargetDto) {
-  return [target.fseiban, target.fhincd, target.machineName, target.quantity === null ? null : '×' + target.quantity]
-    .filter(value => value !== null).join('　');
+  return [target.fseiban, target.fhincd, normalizeMachineName(target.machineName) || null, target.quantity === null ? null : '×' + target.quantity]
+    .filter(value => value !== null).join('\u3000');
 }
 
 export function StocktakeMarks({ target, tablet = false }: { target: StocktakeTargetDto; tablet?: boolean }) {

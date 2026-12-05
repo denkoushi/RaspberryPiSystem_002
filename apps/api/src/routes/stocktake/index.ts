@@ -78,9 +78,9 @@ export function registerStocktakeRoutes(app: FastifyInstance) {
   });
 
   app.post(stocktake + '/pdf-mail', terminal, async request => {
-    await requireClientDevice(request.headers['x-client-key']);
-    const body = z.object({ localPart: z.string().max(64), scope: z.enum(['all', 'todo']) }).parse(request.body);
-    return sendStocktakePdf(body);
+    const { clientDevice } = await requireClientDevice(request.headers['x-client-key']);
+    const body = z.object({ localPart: z.string().trim().max(64), scope: z.enum(['all', 'todo']) }).parse(request.body);
+    return sendStocktakePdf(body, clientDevice.id);
   });
 
   const adminOnly = { onRequest: authorizeRoles('ADMIN') };

@@ -34,7 +34,7 @@ export async function setStocktakeSlip(id: string, kind: StocktakeSlipKind, raw:
 }
 
 export async function findStocktakeTarget(raw: string) {
-  return (await api.get<{ targetId: string; kind: StocktakeSlipKind }>(stocktakePath + '/targets/by-slip', { params: { raw } })).data;
+  return (await api.get<{ targetId: string; kind: StocktakeSlipKind | null }>(stocktakePath + '/targets/by-slip', { params: { raw } })).data;
 }
 
 const photoPath = (id: string, slot: number) => stocktakePath + '/targets/' + id + '/photos/' + slot;

@@ -318,8 +318,8 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
       onScan={() => { setSheet(null); mp.setScanField('shelf'); }} onMaster={onShelfMaster} />}
     {(sheet === 'menu' || sheet === 'inputs') && <HaizenSheet title={sheet === 'menu' ? 'ほかの画面' : '部品番号・手入力'} onClose={() => setSheet(null)}>
       {sheet === 'menu' && <div className="grid grid-cols-2 gap-2">
-        {menuTiles.map((tile, i) => <button key={tile.path} type="button" aria-label={tile.label} onClick={() => onNavigate(tile.path)}
-          className={`flex rounded-2xl border border-[var(--hp-line)] bg-[var(--hp-bg)] px-3.5 py-3 text-left text-base font-black leading-tight ${menuTiles.length % 2 === 1 && i === menuTiles.length - 1 ? 'col-span-2 h-16 flex-row items-center gap-3.5' : 'h-[88px] flex-col items-start justify-between'}`}>
+        {menuTiles.map(tile => <button key={tile.path} type="button" aria-label={tile.label} onClick={() => onNavigate(tile.path)}
+          className="flex h-[88px] flex-col items-start justify-between rounded-2xl border border-[var(--hp-line)] bg-[var(--hp-bg)] px-3.5 py-3 text-left text-base font-black leading-tight">
           <span style={{ color: tile.color }}><HaizenIcon name={tile.icon} /></span><span>{tile.label}{tile.hint && <small className={`mt-0.5 block text-[11px] font-bold tracking-[.02em] ${hp.faint}`}>{tile.hint}</small>}</span>
         </button>)}
       </div>}

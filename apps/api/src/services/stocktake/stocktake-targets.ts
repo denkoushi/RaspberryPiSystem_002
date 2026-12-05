@@ -1,4 +1,5 @@
 import {
+  combineStocktakeSlipMatch,
   extractManufacturingOrder10,
   normalizePurchaseFhinCdForScheduleLookup,
   normalizeSlipToken,
@@ -32,7 +33,9 @@ function toTargetDto(target: TargetWithPhotos, shelfName: string | null): Stockt
     shelfLinkedAt: target.shelfLinkedAt?.toISOString() ?? null,
     transferOrderBarcodeRaw: target.transferOrderBarcodeRaw,
     actualSlipRaw: target.actualSlipRaw,
-    slipMatch: target.slipMatch,
+    transferSlipMatch: target.transferSlipMatch,
+    actualSlipMatch: target.actualSlipMatch,
+    slipMatch: combineStocktakeSlipMatch(target),
     slipLinkedAt: target.slipLinkedAt?.toISOString() ?? null,
     photos: target.photos.map(photo => ({ slot: photo.slot, updatedAt: photo.updatedAt.toISOString() })),
     updatedAt: target.updatedAt.toISOString()
@@ -90,16 +93,17 @@ export async function getStocktakePhoto(targetId: string, slot: number) {
 }
 
 type PartPair = { fseiban: string; fhincd: string };
+type SlipPair = PartPair & { purchase?: true };
 const matchToken = (value: string) => normalizeSlipToken(value).toUpperCase();
 
-async function resolveSlipPairs(raw: string, kind: StocktakeSlipKind): Promise<PartPair[]> {
+async function resolveSlipPairs(raw: string, kind: StocktakeSlipKind): Promise<SlipPair[]> {
   if (kind === 'transfer') {
     const row = await resolveScheduleRowByProductNo(raw);
     return row ? [row] : [];
   }
 
   const value = normalizeSlipToken(raw);
-  const pairs: PartPair[] = [];
+  const pairs: SlipPair[] = [];
   // 現品票の「製番-品番」。品番にもハイフンを含むため、登録済みの組で区切りを確定する。
   for (const separator of value.matchAll(/-/g)) {
     const fseiban = normalizeSlipToken(value.slice(0, separator.index));
@@ -117,13 +121,15 @@ async function resolveSlipPairs(raw: string, kind: StocktakeSlipKind): Promise<P
   // 枝番付きの品番も棚卸しでは別の対象になるので、数値の末尾を残して照合する。
   return pairs.concat(purchaseRows.map(row => ({
     fseiban: row.seiban,
-    fhincd: normalizePurchaseFhinCdForScheduleLookup(row.purchasePartCodeRaw)
+    fhincd: normalizePurchaseFhinCdForScheduleLookup(row.purchasePartCodeRaw),
+    purchase: true
   })));
 }
 
-function matchesSlip(target: PartPair, pairs: PartPair[]): boolean {
+function matchesSlip(target: PartPair, pairs: SlipPair[]): boolean | null {
+  if (!pairs.length) return null;
   return pairs.some(pair => matchToken(pair.fseiban) === matchToken(target.fseiban)
-    && matchToken(pair.fhincd) === matchToken(target.fhincd));
+    && matchToken(pair.fhincd) === matchToken(pair.purchase ? normalizePurchaseFhinCdForScheduleLookup(target.fhincd) : target.fhincd));
 }
 
 export async function setStocktakeSlip(targetId: string, kind: StocktakeSlipKind, raw: string, clientDeviceId: string, onlyIfEmpty = false) {
@@ -133,7 +139,8 @@ export async function setStocktakeSlip(targetId: string, kind: StocktakeSlipKind
   if (!target) throw new ApiError(404, '部品が見つかりません');
   const slipMatch = matchesSlip(target, await resolveSlipPairs(raw, kind));
   const field = kind === 'transfer' ? 'transferOrderBarcodeRaw' : 'actualSlipRaw';
-  const data = { [field]: raw, slipMatch, slipLinkedAt: new Date(), updatedByClientDeviceId: clientDeviceId };
+  const matchField = kind === 'transfer' ? 'transferSlipMatch' : 'actualSlipMatch';
+  const data = { [field]: raw, [matchField]: slipMatch, slipLinkedAt: new Date(), updatedByClientDeviceId: clientDeviceId };
   if (onlyIfEmpty) {
     await prisma.stocktakeTarget.updateMany({ where: { id: targetId, [field]: null }, data });
   }
@@ -155,8 +162,8 @@ export async function findStocktakeTargetBySlip(raw: string, kind?: StocktakeSli
     select: { id: true, fseiban: true, fhincd: true }
   }) : [];
   const matches = candidates.flatMap(target => {
-    const match = lookups.find(lookup => matchesSlip(target, lookup.pairs));
-    return match ? [{ targetId: target.id, kind: match.kind }] : [];
+    const matched = lookups.filter(lookup => matchesSlip(target, lookup.pairs));
+    return matched.length ? [{ targetId: target.id, kind: matched.length === 1 ? matched[0].kind : null }] : [];
   });
   if (!matches.length) throw new ApiError(404, '部品が見つかりません');
   if (matches.length > 1) throw new ApiError(409, '対象部品を1件に絞れません');

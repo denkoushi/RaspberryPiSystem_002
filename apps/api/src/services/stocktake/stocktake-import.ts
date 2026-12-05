@@ -7,7 +7,7 @@ import { prisma } from '../../lib/prisma.js';
 
 const headers = ['機種名', '製番', '品名', '個数', '品番'] as const;
 
-type StocktakeImportRow = {
+export type StocktakeImportRow = {
   line: number;
   machineName: unknown;
   fseiban: unknown;
@@ -21,12 +21,14 @@ const noNullBytes = (value: string) => !value.includes('\0');
 const requiredText = (label: string, max: number) => z.string({ error: label + 'を入力してください' })
   .trim().min(1, label + 'を入力してください').max(max, label + 'は' + max + '文字以内で入力してください')
   .refine(noNullBytes, label + 'に使えない文字があります');
-const importRowSchema = z.object({
+const importKeySchema = z.object({
+  fseiban: requiredText('製番', 100).transform(value => value.toUpperCase()),
+  fhincd: requiredText('品番', 100).transform(value => value.toUpperCase())
+});
+const importRowSchema = importKeySchema.extend({
   machineName: z.string().trim().max(200, '機種名は200文字以内で入力してください')
     .refine(noNullBytes, '機種名に使えない文字があります').nullish().transform(value => value || null),
-  fseiban: requiredText('製番', 100),
   partName: requiredText('品名', 300),
-  fhincd: requiredText('品番', 100),
   quantity: z.preprocess(value => {
     if (typeof value === 'string') {
       const trimmed = value.trim();
@@ -75,8 +77,18 @@ export function parseStocktakeCsv(bytes: Buffer): StocktakeImportRow[] {
 
 export async function importStocktakeTargets(rows: readonly StocktakeImportRow[]) {
   const errors: { line: number; reason: string }[] = [];
+  const seen = new Set<string>();
   const valid = rows.flatMap((row, sortOrder) => {
     const parsed = importRowSchema.safeParse(row);
+    const parts = parsed.success ? parsed.data : importKeySchema.safeParse(row).data;
+    if (parts) {
+      const key = parts.fseiban + '\0' + parts.fhincd;
+      if (seen.has(key)) {
+        errors.push({ line: row.line, reason: '同じ製番・品番の行がすでにあります' });
+        return [];
+      }
+      seen.add(key);
+    }
     if (row.error || !parsed.success) {
       const reason = row.error || parsed.error?.issues.map(issue => issue.message).join('、') || '行を取り込めません';
       errors.push({ line: row.line, reason });

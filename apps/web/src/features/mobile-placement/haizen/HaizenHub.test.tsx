@@ -218,7 +218,7 @@ describe('Haizen hub', () => {
     expect(within(screen.getByRole('tablist', { name: '作業' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['照合', '配膳', '購買', '部品']);
     fireEvent.click(screen.getByRole('button', { name: 'ほかの画面' }));
     expect(within(screen.getByRole('dialog')).getAllByRole('button')).toHaveLength(5);
-    expect(within(screen.getByRole('dialog')).getByRole('button', { name: '棚卸し' })).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: '棚卸し' })).not.toHaveClass('col-span-2');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'ほかの画面' }));

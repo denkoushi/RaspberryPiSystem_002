@@ -66,7 +66,7 @@ function newTarget(id = targetId, fields: Partial<StocktakeTarget> = {}): Stockt
   return {
     id, fseiban: 'A123456', fhincd: 'SG-0412', partName: 'スライドガイド', quantity: 4, machineName: 'RS-200',
     sortOrder: 0, shelfCodeRaw: null, shelfLinkedAt: null, transferOrderBarcodeRaw: null, actualSlipRaw: null,
-    slipMatch: null, slipLinkedAt: null, updatedByClientDeviceId: null, updatedAt: now, createdAt: now, ...fields
+    transferSlipMatch: null, actualSlipMatch: null, slipLinkedAt: null, updatedByClientDeviceId: null, updatedAt: now, createdAt: now, ...fields
   };
 }
 
@@ -178,15 +178,17 @@ describe('stocktake routes', () => {
 
   it('upserts by both keys in import order, preserving shelf, photos, slip, and device, and reports invalid lines', async () => {
     Object.assign(targets[0], { shelfCodeRaw: 'A-1', shelfLinkedAt: now, actualSlipRaw: 'A123456-SG-0412',
-      slipLinkedAt: now, slipMatch: true, updatedByClientDeviceId: 'device-id' });
+      slipLinkedAt: now, actualSlipMatch: true, updatedByClientDeviceId: 'device-id' });
     photos.push({ targetId, slot: 2, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now });
-    const request = csvRequest('\uFEFF品番,機種名,品名,個数,製番\r\nN-05,,新しい部品,,A123456\r\n' +
-      'SG-0412,RS-300,ガイド,5,A123456\r\n\r\nERR,RS-200,不正,1.5,A123456\r\nERR-2,RS-200,欠落\r\n');
+    const request = csvRequest('\uFEFF品番,機種名,品名,個数,製番\r\n" n-05 ",,新しい部品,," a123456 "\r\n' +
+      'sg-0412,RS-300,ガイド,5,a123456\r\n\r\nERR,RS-200,不正,1.5,A123456\r\nERR-2,RS-200,欠落\r\n' +
+      'SG-0412,RS-999,重複,9,A123456\r\n');
     const result = await app.inject(request);
 
     expect(result.statusCode).toBe(200);
     expect(result.json()).toEqual({ added: 1, updated: 1, errors: [
-      { line: 5, reason: '個数は整数で入力してください' }, { line: 6, reason: '列数が見出しと一致しません' }
+      { line: 5, reason: '個数は整数で入力してください' }, { line: 6, reason: '列数が見出しと一致しません' },
+      { line: 7, reason: '同じ製番・品番の行がすでにあります' }
     ] });
     expect(mock.target.upsert).toHaveBeenLastCalledWith({
       where: { fseiban_fhincd: { fseiban: 'A123456', fhincd: 'SG-0412' } },
@@ -205,7 +207,8 @@ describe('stocktake routes', () => {
       include: { photos: { select: { slot: true, updatedAt: true }, orderBy: { slot: 'asc' } } }
     }));
     expect(targets[0].updatedByClientDeviceId).toBe('device-id');
-    expect((await app.inject(request)).json()).toMatchObject({ added: 0, updated: 2 });
+    expect((await app.inject(csvRequest('品番,機種名,品名,個数,製番\r\nN-05,,新しい部品,,A123456\r\n'))).json())
+      .toEqual({ added: 0, updated: 1, errors: [] });
   });
 
   it('links registered shelves and clears a link with null', async () => {
@@ -219,13 +222,17 @@ describe('stocktake routes', () => {
 
   it.each([
     ['transfer', ' MO-20261105-0412 ', true],
-    ['transfer', 'MO-unknown', false],
+    ['transfer', 'MO-unknown', null],
     ['actual', 'a123456-sg-0412', true],
     ['actual', 'A123456-SG-0999', false],
     ['actual', '1234567890', true],
     ['actual', '1234567891', false],
+    ['actual', '1234567892', null],
   ] as const)('stores %s raw %s and reports slipMatch=%s', async (kind, raw, slipMatch) => {
-    mock.purchaseLookup.mockResolvedValueOnce([{ seiban: 'A123456', purchasePartCodeRaw: raw === '1234567891' ? 'SG-0999' : 'SG-0412(A)' }]);
+    if (raw === '1234567890') targets[0].fhincd = 'SG-0412(B)';
+    if (raw === '1234567890' || raw === '1234567891') {
+      mock.purchaseLookup.mockResolvedValueOnce([{ seiban: 'A123456', purchasePartCodeRaw: raw === '1234567891' ? 'SG-0999' : 'SG-0412(A)' }]);
+    }
     const result = await app.inject({ method: 'PUT', url: targetPath + '/' + targetId + '/slip', headers: device, payload: { kind, raw } });
     const field = kind === 'actual' ? 'actualSlipRaw' : 'transferOrderBarcodeRaw';
     expect(result.statusCode).toBe(200);
@@ -233,11 +240,28 @@ describe('stocktake routes', () => {
     expect(targets[0].updatedByClientDeviceId).toBe('device-id');
   });
 
+  it('keeps the result for each slip when the other slip is scanned', async () => {
+    const save = async (kind: 'transfer' | 'actual', raw: string) => (await app.inject({
+      method: 'PUT', url: targetPath + '/' + targetId + '/slip', headers: device, payload: { kind, raw }
+    })).json();
+    mock.resolveOrder.mockResolvedValueOnce({ fseiban: 'A123456', fhincd: 'SG-0999' });
+    expect(await save('transfer', 'MO-wrong')).toMatchObject({ transferSlipMatch: false, actualSlipMatch: null, slipMatch: false });
+    expect(await save('actual', 'A123456-SG-0412')).toMatchObject({
+      transferOrderBarcodeRaw: 'MO-wrong', transferSlipMatch: false, actualSlipMatch: true, slipMatch: false
+    });
+    expect(await save('transfer', 'MO-unknown')).toMatchObject({ transferSlipMatch: null, actualSlipMatch: true, slipMatch: null });
+    expect(await save('transfer', 'MO-20261105-0412')).toMatchObject({ transferSlipMatch: true, actualSlipMatch: true, slipMatch: true });
+  });
+
   it('locates a target by both identifiers and leaves an existing slip intact when opened by scanning', async () => {
     targets.push(newTarget(secondId, { fhincd: 'BP-1203-A' }));
     const find = (raw: string) => app.inject({ url: targetPath + '/by-slip?raw=' + encodeURIComponent(raw), headers: device });
     expect((await find('MO-20261105-0412')).json()).toEqual({ targetId, kind: 'transfer' });
     expect((await find('A123456-BP-1203-A')).json()).toEqual({ targetId: secondId, kind: 'actual' });
+    mock.resolveOrder.mockResolvedValue({ fseiban: 'A123456', fhincd: 'SG-0412' });
+    expect((await find('1234567890')).json()).toEqual({ targetId, kind: null });
+    expect(mock.target.updateMany).not.toHaveBeenCalled();
+    mock.resolveOrder.mockResolvedValue(null);
     expect((await find('A123456')).statusCode).toBe(404);
     targets[0].actualSlipRaw = 'earlier-read';
     const res = await app.inject({ method: 'PUT', url: targetPath + '/' + targetId + '/slip', headers: device,
@@ -275,14 +299,16 @@ describe('stocktake routes', () => {
     expect(mock.photo.upsert).not.toHaveBeenCalled();
   });
 
-  it('counts completion only with a shelf, all slots and one slip, even when the slip does not match', async () => {
+  it('requires a shelf, all slots and a slip with no mismatch for completion', async () => {
     const list = async () => (await app.inject({ url: targetPath, headers: device })).json().completed;
     expect(await list()).toBe(0);
-    Object.assign(targets[0], { shelfCodeRaw: 'A-1', actualSlipRaw: 'mismatch', slipMatch: false });
+    Object.assign(targets[0], { shelfCodeRaw: 'A-1', actualSlipRaw: 'unresolved' });
     for (const slot of [1, 3]) photos.push({ targetId, slot, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now });
     expect(await list()).toBe(0);
     photos.push({ ...photos[0], slot: 2 });
     expect(await list()).toBe(1);
+    targets[0].actualSlipMatch = false;
+    expect(await list()).toBe(0);
     targets[0].actualSlipRaw = null;
     expect(await list()).toBe(0);
     targets[0].transferOrderBarcodeRaw = 'MO-20261105-0412';
@@ -293,7 +319,7 @@ describe('stocktake routes', () => {
 
   it.each(['all', 'todo'] as const)('sends only the %s PDF scope to the configured domain', async scope => {
     targets[0] = newTarget(targetId, { partName: '完了部品 & <確認>', shelfCodeRaw: 'A-1', transferOrderBarcodeRaw: 'MO-20261105-0412',
-      actualSlipRaw: '現品票《確認》', slipMatch: false });
+      actualSlipRaw: '現品票《確認》', transferSlipMatch: true, actualSlipMatch: true });
     targets.push(newTarget(secondId, { partName: '未完了部品', fhincd: 'OTHER' }));
     photos = [1, 2, 3].map(slot => ({ targetId, slot, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now }));
     mock.photo.findMany.mockImplementation(({ where }) => photos.filter(photo => where.targetId.in.includes(photo.targetId)));
