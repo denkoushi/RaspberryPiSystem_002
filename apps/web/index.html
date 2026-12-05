@@ -9,12 +9,21 @@
     <title>Raspberry Pi 持出返却システム</title>
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#0d0f0e">
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700;900&family=Noto+Sans+Mono:wght@400;700&family=Noto+Serif+JP:wght@400;700&display=swap"
-      rel="stylesheet"
-    />
+    <script>
+      if (!/^\/kiosk\/viewer\/?$/.test(location.pathname)) {
+        const template = document.createElement('template');
+        template.innerHTML = `
+          <link rel="preconnect" href="https://fonts.googleapis.com" />
+          <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+          <link
+            href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700;900&family=Noto+Sans+Mono:wght@400;700&family=Noto+Serif+JP:wght@400;700&display=swap"
+            rel="stylesheet"
+          />
+        `;
+        // Keep the font stylesheet out of the parser's script-blocking set.
+        document.head.append(template.content);
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
