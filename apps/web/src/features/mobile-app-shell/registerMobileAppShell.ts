@@ -5,6 +5,7 @@ let persistenceRequested = false;
 const PERSIST_REQUESTED_KEY = 'mobile-app-shell-persist-requested';
 
 export function isKioskViewerPath(pathname: string): boolean {
+  // index.html のインラインスクリプトにも同じ判定があるため、変更時は両方を更新する。
   return pathname === '/kiosk/viewer' || pathname === '/kiosk/viewer/';
 }
 

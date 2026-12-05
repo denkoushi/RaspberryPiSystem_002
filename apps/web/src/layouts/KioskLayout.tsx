@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { useCallback, useEffect, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 
-import { getResolvedClientKey, setClientKeyHeader } from '../api/client';
+import { getResolvedClientKey } from '../api/client';
 import { useDeployStatus, useKioskCallTargets, useKioskConfig } from '../api/hooks';
 import { KioskHeader } from '../components/kiosk/KioskHeader';
 import { KioskMaintenanceScreen } from '../components/kiosk/KioskMaintenanceScreen';
@@ -29,6 +29,7 @@ import { usePalletOutboxReplay } from '../features/kiosk/pallet-visualization/of
 import { KioskPortalControls } from '../features/kiosk/portal/KioskPortalControls';
 import { useKioskPortalLargeScreen } from '../features/kiosk/portal/useKioskPortalLargeScreen';
 import { useKioskDeployment } from '../features/kiosk/useKioskDeployment';
+import { useKioskSessionBootstrap } from '../features/kiosk/useKioskSessionBootstrap';
 import {
   proveNfcRuntimeReady,
   resolveNfcRuntimeContract
@@ -90,18 +91,7 @@ export function KioskLayout() {
     kioskConfig?.navTabOrder ?? DEFAULT_KIOSK_HEADER_TAB_ORDER
   );
 
-  // client-key が空になってもデフォルトを自動で復元する
-  useEffect(() => {
-    setClientKeyHeader(getResolvedClientKey());
-  }, []);
-
-  // 直近のキオスクパスを記録し、/kiosk リロード時に復元できるようにする
-  useEffect(() => {
-    const path = location.pathname.replace(/\/$/, '');
-    if (path.startsWith('/kiosk') && path !== '/kiosk') {
-      sessionStorage.setItem('kiosk-last-path', path);
-    }
-  }, [location.pathname]);
+  useKioskSessionBootstrap(location.pathname);
 
   const { showMaintenance, preNotice } = useKioskDeployment(location.pathname, deployStatusQuery, { proveReady: proveKioskNfcReady });
   if (showMaintenance) return <KioskMaintenanceScreen />;

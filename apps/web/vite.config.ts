@@ -21,6 +21,8 @@ export default defineConfig({
   server: {
     port: 4173,
     host: '0.0.0.0',
+    // App is dynamically imported, so warm its module graph before the first navigation.
+    warmup: { clientFiles: ['./src/App.tsx'] },
     proxy: {
       // API/WSをAPIサーバー(8080)へフォワード。CIのPlaywright実行時も同じオリジンでアクセスさせる
       '/api': {
