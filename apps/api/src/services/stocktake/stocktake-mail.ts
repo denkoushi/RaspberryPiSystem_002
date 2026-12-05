@@ -7,23 +7,19 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { procedureManualGmailSender } from '../assembly/procedure-manual-gmail-send.js';
 import { isProcedureManualMailLocalPart } from '../assembly/procedure-manual-mail-address.js';
+import { formatProcedureManualMailTime } from '../assembly/procedure-manual-mail.service.js';
 import { PlaywrightHtmlToPdfAdapter } from '../kiosk-documents/adapters/playwright-html-to-pdf.adapter.js';
 import { normalizeMachineNameForSignage } from '../signage/kiosk-progress-overview/progress-overview-signage-format.js';
+import { escapeHtml } from '../signage/loan-grid/html/html-escape.js';
 
 import { listStocktakeTargets } from './stocktake-targets.js';
 
 const columns = ['品名', '製番', '品番', '機種名', '個数', '棚', '移動票 / 現品票', '写真'];
-const tokyoTime = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-});
 const maxPdfBytes = 14_000_000;
 const maxThumbnailBytes = 18_000_000;
 const pdfTooLarge = '件数が多すぎて送れません。未完了だけで送ってください';
 const renderTimeoutMs = 75_000;
-const escapeHtml = (value: string | number | null) => String(value ?? '')
-  .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+const escapeCell = (value: string | number | null) => escapeHtml(String(value ?? ''));
 
 async function buildStocktakePdfHtml(targets: StocktakeTargetDto[], dateTime: string) {
   const rows: string[] = [];
@@ -49,13 +45,13 @@ async function buildStocktakePdfHtml(targets: StocktakeTargetDto[], dateTime: st
     }
     for (const target of batch) {
       const fields = [target.partName, target.fseiban, target.fhincd, normalizeMachineNameForSignage(target.machineName), target.quantity, target.shelfName];
-      const slips = [target.transferOrderBarcodeRaw, target.actualSlipRaw].filter(Boolean).map(escapeHtml).join(' / ');
+      const slips = [target.transferOrderBarcodeRaw, target.actualSlipRaw].filter(Boolean).map(escapeCell).join(' / ');
       const slipCell = target.slipMatch === false ? '<td class="mismatch">' : '<td>';
       const images = STOCKTAKE_PHOTO_SLOTS.map(slot => {
         const image = thumbnails.get(target.id + ':' + slot);
         return image ? '<img alt="写真' + slot + '" src="data:image/jpeg;base64,' + image + '">' : '<span></span>';
       }).join('');
-      rows.push('<tr>' + fields.map(field => '<td>' + escapeHtml(field) + '</td>').join('')
+      rows.push('<tr>' + fields.map(field => '<td>' + escapeCell(field) + '</td>').join('')
         + slipCell + slips + '</td><td><div class="photos">' + images + '</div></td></tr>');
     }
   }
@@ -114,7 +110,7 @@ export async function sendStocktakePdf(input: { localPart: string; scope: Stockt
   sending = true;
   try {
     await procedureManualGmailSender.assertAvailable();
-    const dateTime = tokyoTime.format(new Date());
+    const dateTime = formatProcedureManualMailTime(new Date());
     const targets = await listStocktakeTargets();
     const selected = scope === 'todo' ? targets.filter(target => !isStocktakeComplete(target)) : targets;
     const html = await buildStocktakePdfHtml(selected, dateTime);
