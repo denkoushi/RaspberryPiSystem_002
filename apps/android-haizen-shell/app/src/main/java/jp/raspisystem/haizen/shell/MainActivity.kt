@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
@@ -88,6 +89,8 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         webView = WebView(this)
+        // Match the viewer page background while the page loads.
+        if (BuildConfig.HAIZEN_VIEWER) webView.setBackgroundColor(Color.rgb(9, 13, 20))
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
