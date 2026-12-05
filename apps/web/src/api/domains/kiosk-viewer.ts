@@ -1,4 +1,4 @@
-import { HAIZEN_NATIVE_ROOT, readNativeJson } from '../../features/mobile-placement/sync/nativeLocalDataImport';
+import { HAIZEN_NATIVE_ROOT, readNativeJson } from '../../features/mobile-placement/nativeLocalData';
 import { api } from '../http';
 
 import type { HaizenOverviewRow } from './mobile-placement';

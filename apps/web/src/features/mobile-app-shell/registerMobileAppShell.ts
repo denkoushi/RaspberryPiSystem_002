@@ -4,10 +4,14 @@ let registrationRequested = false;
 let persistenceRequested = false;
 const PERSIST_REQUESTED_KEY = 'mobile-app-shell-persist-requested';
 
+export function isKioskViewerPath(pathname: string): boolean {
+  return pathname === '/kiosk/viewer' || pathname === '/kiosk/viewer/';
+}
+
 export function isMobileAppShellPath(pathname: string): boolean {
   return pathname === '/kiosk/mobile-placement' ||
     pathname.startsWith('/kiosk/mobile-placement/') ||
-    pathname === '/kiosk/viewer' ||
+    isKioskViewerPath(pathname) ||
     pathname === '/kiosk/purchase-order-lookup' || pathname === '/kiosk/purchase-order-lookup/';
 }
 
