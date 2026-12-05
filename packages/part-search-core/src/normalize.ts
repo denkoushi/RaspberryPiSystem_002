@@ -65,10 +65,11 @@ const HIRAGANA_YOON_TO_KATAKANA: Record<string, string> = {
   ぢょ: 'ヂョ'
 };
 
+const HIRAGANA_YOON_ENTRIES = Object.entries(HIRAGANA_YOON_TO_KATAKANA).sort((a, b) => b[0].length - a[0].length);
+
 function replaceHiraganaYoonWithKatakana(s: string): string {
-  const entries = Object.entries(HIRAGANA_YOON_TO_KATAKANA).sort((a, b) => b[0].length - a[0].length);
   let out = s;
-  for (const [k, rep] of entries) {
+  for (const [k, rep] of HIRAGANA_YOON_ENTRIES) {
     out = out.split(k).join(rep);
   }
   return out;
@@ -140,8 +141,19 @@ export function katakanaToHiragana(s: string): string {
 /**
  * 画面内の絞り込み用の比較値。1文字ずつ正規化するので、拗音の中の小書きかな(カタカナも)も畳み込む。
  */
+const comparableCharCache = new Map<string, string>();
+
+function toComparableChar(ch: string): string {
+  let out = comparableCharCache.get(ch);
+  if (out === undefined) {
+    out = normalizePartSearchQuery(ch);
+    comparableCharCache.set(ch, out);
+  }
+  return out;
+}
+
 export function toPartSearchComparable(value: string): string {
-  return [...katakanaToHiragana(value.normalize('NFKC'))].map((ch) => normalizePartSearchQuery(ch)).join('').toUpperCase();
+  return [...katakanaToHiragana(value.normalize('NFKC'))].map(toComparableChar).join('').toUpperCase();
 }
 
 /**
