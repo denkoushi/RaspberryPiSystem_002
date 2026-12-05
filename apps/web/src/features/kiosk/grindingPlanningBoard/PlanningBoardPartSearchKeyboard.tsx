@@ -1,13 +1,10 @@
-import { katakanaToHiragana, normalizePartSearchQuery } from '@raspi-system/part-search-core';
+import { toPartSearchComparable as comparable } from '@raspi-system/part-search-core';
 import { useMemo, useState, type Ref } from 'react';
 
 const KANA_COLUMNS = ['あいうえお', 'かきくけこ', 'さしすせそ', 'たちつてと', 'なにぬねの', 'はひふへほ', 'まみむめも', 'や ゆ よ', 'らりるれろ', 'わを ん '];
 const KANA_KEYS = Array.from({ length: 5 }, (_, row) => KANA_COLUMNS.map((column) => column[row])).flat();
 const ABC_KEYS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-'];
 
-// Normalize one kana at a time so small kana fold even inside yoon combinations.
-const comparable = (value: string) => [...katakanaToHiragana(value.normalize('NFKC'))]
-  .map((char) => normalizePartSearchQuery(char)).join('').toUpperCase();
 
 export function usePlanningBoardPartSearch<Part extends { partName: string; partCode?: string }>(parts: readonly Part[] | undefined, initialQuery = '') {
   const [query, setQuery] = useState(initialQuery);

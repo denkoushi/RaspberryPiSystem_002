@@ -71,12 +71,20 @@ describe('KioskViewerPage in the app', () => {
     await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
   });
 
-  it('narrows the shelves by the number typed', async () => {
+  it('narrows the shelves by the search word picked from the results', async () => {
     mount();
     await screen.findByRole('button', { name: '棚 ロボドリル北' });
-    fireEvent.change(screen.getByLabelText('番号'), { target: { value: '1234567' } });
+    fireEvent.click(screen.getByRole('button', { name: '検索' }));
+    fireEvent.click(screen.getByRole('button', { name: '英数' }));
+    for (const key of ['1', '2', '3']) fireEvent.click(screen.getByRole('button', { name: key }));
+    expect(screen.getAllByText('1件').length).toBe(2);
+    fireEvent.click(screen.getByRole('button', { name: /ベースプレート/ }));
+    expect(await screen.findByText('1234567')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '検索を消す' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '‹ 棚の一覧' }));
     expect(screen.queryByRole('button', { name: '棚 B-2' })).toBeNull();
-    expect(screen.getByRole('button', { name: '棚 ロボドリル北' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '検索を消す' }));
+    expect(screen.getByRole('button', { name: '棚 B-2' })).toBeTruthy();
   });
 });
 
