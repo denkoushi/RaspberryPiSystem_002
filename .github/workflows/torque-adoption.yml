@@ -24,7 +24,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: torque-adoption
+  # Per event: GitHub keeps one pending run per group, so a shared group would let
+  # the next CI completion drop a queued update-blocked-prs push run.
+  group: torque-adoption-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
