@@ -1,7 +1,7 @@
 import { parse } from 'csv-parse/sync';
-import iconv from 'iconv-lite';
 import { z } from 'zod';
 
+import { decodeCsvText } from '../../lib/decode-csv-text.js';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 
@@ -38,21 +38,13 @@ const importRowSchema = importKeySchema.extend({
   }, z.int32({ error: '個数は整数で入力してください' }).nullable())
 });
 
-function decodeStocktakeCsv(bytes: Buffer) {
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    return iconv.decode(bytes, 'cp932');
-  }
-}
-
 type CsvRecord = { record: string[]; info: { lines: number }; raw: string };
 
 export function parseStocktakeCsv(bytes: Buffer): StocktakeImportRow[] {
   let records: CsvRecord[];
   try {
     // csv-parse's sync type does not account for info/raw wrapping a record.
-    records = parse(decodeStocktakeCsv(bytes), {
+    records = parse(decodeCsvText(bytes), {
       trim: true, skip_empty_lines: true, relax_column_count: true, info: true, raw: true
     }) as unknown as CsvRecord[];
   } catch (error) {

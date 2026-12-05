@@ -1,5 +1,6 @@
 import { parse } from 'csv-parse/sync';
-import iconv from 'iconv-lite';
+
+import { decodeCsvText } from '../../lib/decode-csv-text.js';
 
 import {
   SIGNAL_DAY_SECONDS,
@@ -30,13 +31,7 @@ export function parseSignalFileName(fileName: string): { signalNo: number; repor
 }
 
 /** UTF-8 として読めなければ Shift_JIS とみなす（導入時期の古いセンサーの出力に備える）。 */
-export function decodeSignalCsv(content: Buffer): string {
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(content).replace(/^\uFEFF/, '');
-  } catch {
-    return iconv.decode(content, 'cp932');
-  }
-}
+export const decodeSignalCsv = decodeCsvText;
 
 function toLampCode(value: string | undefined): LampCode {
   const code = Number((value ?? '').trim());
