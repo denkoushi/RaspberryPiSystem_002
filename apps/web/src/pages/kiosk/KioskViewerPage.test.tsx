@@ -86,6 +86,21 @@ describe('KioskViewerPage in the app', () => {
     fireEvent.click(screen.getByRole('button', { name: '検索を消す' }));
     expect(screen.getByRole('button', { name: '棚 B-2' })).toBeTruthy();
   });
+
+  it('scrolls to the part picked from the search results and marks it', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(screen.getByRole('button', { name: '検索' }));
+    fireEvent.click(screen.getByRole('button', { name: '英数' }));
+    for (const key of ['1', '2', '3']) fireEvent.click(screen.getByRole('button', { name: key }));
+    fireEvent.click(screen.getByRole('button', { name: /ベースプレート/ }));
+    const card = (await screen.findByText('1234567')).closest('article');
+    expect(card?.getAttribute('aria-current')).toBe('true');
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' });
+    expect(scrollIntoView.mock.contexts[0]).toBe(card);
+  });
 });
 
 describe('KioskViewerPage in a browser', () => {

@@ -8,6 +8,12 @@ const make = (fhinmei: string, fseiban: string, machineName: string) => ({ id: f
 const [shaft, plate] = buildViewerSearchIndex([make('シャフト', 'B20811', 'KV-80'), make('ベースプレート', 'A12345', 'MH-500')]);
 
 describe('viewer search', () => {
+  it('finds the parts on a shelf by the shelf name in all fields only', () => {
+    const [onShelf] = buildViewerSearchIndex([make('シャフト', 'B20811', 'KV-80')], [{ shelfCodeRaw: 'A-1', displayLabel: 'ロボドリル北', isStructured: false, photoUpdatedAt: null }]);
+    expect(matchesViewerSearch(onShelf, 'all', normalizeViewerValue('ろぼどりる'))).toBe(true);
+    expect(matchesViewerSearch(onShelf, 'name', normalizeViewerValue('ろぼどりる'))).toBe(false);
+    expect(matchesViewerSearch(shaft, 'all', normalizeViewerValue('A-1'))).toBe(true);
+  });
   it('matches a katakana name with hiragana and with small kana', () => {
     expect(matchesViewerSearch(shaft, 'name', normalizeViewerValue('しゃふと'))).toBe(true);
     expect(matchesViewerSearch(shaft, 'name', normalizeViewerValue('しやふと'))).toBe(true);

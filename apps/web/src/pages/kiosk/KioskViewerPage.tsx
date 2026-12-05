@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { getViewerDataFromApp, getViewerDataFromServer } from '../../api/domains/kiosk-viewer';
 import { buildHaizenDueRows, formatHaizenBranch } from '../../features/kiosk/haizen/haizenDueRows';
@@ -50,9 +50,11 @@ const tabClass = (on: boolean) => `h-12 px-[18px] text-lg font-extrabold ${on ? 
 const chipClass = (on: boolean, width = 'px-3.5') => `h-11 ${width} text-base font-bold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
 const navButton = 'inline-flex h-12 shrink-0 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s2 text-lg font-bold text-inv-text';
 
-function PartCard({ row, now }: { row: HaizenOverviewRow; now: number }) {
+function PartCard({ row, now, focused = false }: { row: HaizenOverviewRow; now: number; focused?: boolean }) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => { if (focused) ref.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); }, [focused]);
   const facts: [string, string][] = [['製番', row.fseiban || '—'], ['品番', row.fhincd || '—'], ['製造オーダー', row.manufacturingOrderBarcodeRaw], ['機種名', normalizeMachineName(row.machineName) || '—'], ['分配', formatHaizenBranch(row.branchNo)]];
-  return <article className="flex flex-col gap-1.5 rounded-[14px] border border-inv-line bg-inv-s2 px-4 py-3">
+  return <article ref={ref} aria-current={focused || undefined} className={`flex flex-col gap-1.5 rounded-[14px] border px-4 py-3 transition-colors duration-700 ${focused ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line bg-inv-s2'}`}>
     <div className="flex items-baseline gap-3"><h3 className="m-0 flex-1 text-[26px] font-black">{row.fhinmei || '—'}</h3><span className="text-[22px] font-extrabold tabular-nums">{timeSincePlaced(row.updatedAt, now)}</span></div>
     <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
       {facts.map(([label, value]) => <div key={label} className="flex items-baseline gap-1.5"><dt className="text-sm text-inv-muted">{label}</dt><dd className="m-0 font-mono text-xl font-bold">{value}</dd></div>)}
@@ -95,12 +97,18 @@ export function KioskViewerPage() {
   const [term, setTerm] = useState('');
   const [queryField, setQueryField] = useState<ViewerSearchField>('all');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [focusRowId, setFocusRowId] = useState<string | null>(null);
   const [period, setPeriod] = useState<'today' | 'week'>('week');
   const [result, setResult] = useState<'all' | HaizenVerifyRecord['result']>('all');
   const [recordId, setRecordId] = useState<string | null>(null);
   const data = query.data;
-  const shelves = data?.shelves.shelves ?? [];
+  const shelves = useMemo(() => data?.shelves.shelves ?? [], [data?.shelves.shelves]);
   useEffect(() => { pushClientKeyToNative(); }, []);
+  useEffect(() => {
+    if (!focusRowId) return;
+    const timer = window.setTimeout(() => setFocusRowId(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [focusRowId]);
   const needle = normalizeViewerValue(term);
   const now = Date.now();
 
@@ -109,12 +117,15 @@ export function KioskViewerPage() {
     for (const row of data?.placements.rows ?? []) map.set(row.shelfCodeRaw, [...map.get(row.shelfCodeRaw) ?? [], row]);
     return map;
   }, [data?.placements.rows]);
-  const searchIndex = useMemo(() => buildViewerSearchIndex(data?.placements.rows ?? []), [data?.placements.rows]);
+  const searchIndex = useMemo(() => buildViewerSearchIndex(data?.placements.rows ?? [], shelves), [data?.placements.rows, shelves]);
   const matchedShelves = useMemo(() => new Set(searchIndex.filter(entry => matchesViewerSearch(entry, queryField, needle)).map(entry => entry.row.shelfCodeRaw)), [searchIndex, queryField, needle]);
   const visibleShelves = shelves.filter(shelf => !needle || matchedShelves.has(shelf.shelfCodeRaw));
-  const pickHit = (draft: string, field: ViewerSearchField, code: string) => {
+  const pickHit = (draft: string, field: ViewerSearchField, code: string, rowId: string) => {
     setTerm(draft); setQueryField(field); setSearchOpen(false);
-    if (view === 'haizen') setShelfCode(shelves.some(shelf => shelf.shelfCodeRaw === code) ? code : null);
+    if (view !== 'haizen') return;
+    const found = shelves.some(shelf => shelf.shelfCodeRaw === code);
+    setShelfCode(found ? code : null);
+    setFocusRowId(found ? rowId : null);
   };
   const current = shelves.find(shelf => shelf.shelfCodeRaw === shelfCode) ?? null;
   const currentIndex = current ? visibleShelves.indexOf(current) : -1;
@@ -161,7 +172,7 @@ export function KioskViewerPage() {
         <span className="absolute bottom-3 right-3 rounded-xl bg-inv-bg/85 px-3.5 py-1.5 text-[22px] font-extrabold">{(rowsByShelf.get(current.shelfCodeRaw) ?? []).length ? `${rowsByShelf.get(current.shelfCodeRaw)!.length}件` : '空き'}</span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
-        {buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], []).map(row => <PartCard key={row.id} row={row} now={now} />)}
+        {buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], []).map(row => <PartCard key={row.id} row={row} now={now} focused={row.id === focusRowId} />)}
       </div>
     </div>}
     {data && view === 'verify' && <div className="flex min-h-0 flex-1 flex-col">

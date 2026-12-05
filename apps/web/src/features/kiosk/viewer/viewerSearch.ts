@@ -1,8 +1,10 @@
 import { toPartSearchComparable } from '@raspi-system/part-search-core';
 
 import { normalizeHaizenSearch, searchValue } from '../haizen/haizenSearch';
+import { haizenShelfName } from '../haizen/haizenShelfName';
 
 import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
+import type { RegisteredShelfEntryDto } from '../../mobile-placement/registeredShelves/types';
 
 export type ViewerSearchField = 'all' | 'machine' | 'name' | 'seiban';
 export const viewerSearchFields: [ViewerSearchField, string][] = [['all', 'すべて'], ['machine', '機種名'], ['name', '部品名'], ['seiban', '製番']];
@@ -26,12 +28,14 @@ export const normalizeViewerValue = (value: string): string => normalizeHaizenSe
 export type ViewerSearchEntry = { row: HaizenOverviewRow; machine: string; name: string; seiban: string; all: string };
 
 /** The compared values of every row, made once so a key press only runs the comparison. */
-export function buildViewerSearchIndex(rows: HaizenOverviewRow[]): ViewerSearchEntry[] {
+export function buildViewerSearchIndex(rows: HaizenOverviewRow[], shelves: RegisteredShelfEntryDto[] = []): ViewerSearchEntry[] {
+  const shelfNames = new Map(shelves.map(shelf => [shelf.shelfCodeRaw, normalizeViewerValue(haizenShelfName(shelf))]));
   return rows.map(row => {
     const machine = normalizeViewerValue(searchValue(row, 'machineName'));
     const name = normalizeViewerValue(row.fhinmei ?? '');
     const seiban = normalizeViewerValue(row.fseiban ?? '');
-    const all = [machine, name, seiban, normalizeViewerValue(row.fhincd ?? ''), normalizeViewerValue(row.manufacturingOrderBarcodeRaw ?? '')].join('\n');
+    const all = [machine, name, seiban, normalizeViewerValue(row.fhincd ?? ''), normalizeViewerValue(row.manufacturingOrderBarcodeRaw ?? ''),
+      shelfNames.get(row.shelfCodeRaw) ?? normalizeViewerValue(row.shelfCodeRaw)].join('\n');
     return { row, machine, name, seiban, all };
   });
 }
