@@ -14,7 +14,6 @@ from typing import Any
 
 
 SCHEMA_VERSION = 5
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_REGISTRY_PATH = Path(__file__).with_name("terminal-profile-registry.json")
 _SAFE_ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 _SAFE_COMPONENT_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
@@ -431,11 +430,8 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
 
 def load_registry(
     registry_path: Path | str = DEFAULT_REGISTRY_PATH,
-    *,
-    repository_root: Path | str = PROJECT_ROOT,
 ) -> TerminalProfileRegistry:
     """Load and validate the static registry without executing repository content."""
-    del repository_root
     path = Path(registry_path)
     try:
         raw = path.read_bytes()
