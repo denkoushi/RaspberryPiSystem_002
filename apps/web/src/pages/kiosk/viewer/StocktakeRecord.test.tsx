@@ -108,6 +108,7 @@ describe('閲覧タブレットの棚卸記録', () => {
       branchNo: 1, fseiban: part.fseiban, fhincd: part.fhincd, fhinmei: part.partName, machineName: part.machineName,
       verified: false, dueDate: null, sendOutDate: null, updatedAt: now
     };
+    vi.mocked(api.get).mockResolvedValue({ data: [] });
     vi.mocked(api.put).mockResolvedValue({ data: part });
     mount([unknown, { ...part, id: 'duplicate' }, { ...part, id: 'target-only', fhincd: 'BR-01', partName: 'ブラケット' }], [placement]);
     click(/部品未定.*—/);
@@ -121,11 +122,28 @@ describe('閲覧タブレットの棚卸記録', () => {
     expect(within(picker).getByRole('button', { name: /ブラケット/ })).toBeInTheDocument();
     expect(api.get).not.toHaveBeenCalled();
     click('S');
-    expect(within(picker).getByRole('button', { name: 'A' })).toBeDisabled();
+    await waitFor(() => expect(within(picker).getByRole('button', { name: 'A' })).toBeDisabled());
     expect(within(picker).getByRole('button', { name: 'G' })).toBeEnabled();
     fireEvent.click(within(picker).getByRole('button', { name: /スライドガイド/ }));
     await screen.findByRole('heading', { name: 'スライドガイド' });
     expect(api.put).toHaveBeenCalledWith(root + '/record/part', { fseiban: part.fseiban, fhincd: part.fhincd });
+  });
+
+  it('品名のタッチキーで生産日程にだけある部品を探して選べる', async () => {
+    const scheduled = { fseiban: 'Z789012', fhincd: 'GT-03', partName: 'ギヤ', machineName: 'GT-300' };
+    vi.mocked(api.get).mockImplementation(async (_url, config) => ({ data: config?.params.q === 'ギ' ? [scheduled] : [] }));
+    vi.mocked(api.put).mockResolvedValue({ data: { ...unknown, ...scheduled } });
+    mount([unknown]);
+    click(/部品未定.*—/);
+    click('部品を決める');
+    click('品名');
+    expect(screen.getByRole('button', { name: 'き', exact: true })).toBeEnabled();
+    click('き');
+    click('゛');
+    fireEvent.click(await screen.findByRole('button', { name: /ギヤ/ }));
+    await screen.findByRole('heading', { name: 'ギヤ' });
+    expect(api.get).toHaveBeenCalledWith('/mobile-placement/stocktake/parts/search', { params: { q: 'ギ' }, signal: expect.any(AbortSignal) });
+    expect(api.put).toHaveBeenCalledWith(root + '/record/part', { fseiban: scheduled.fseiban, fhincd: scheduled.fhincd });
   });
 
   it('撮影中に閉じても写真が残り、空き枠を撮って3枚になると閉じる', async () => {
