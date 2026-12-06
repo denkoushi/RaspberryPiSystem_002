@@ -20,7 +20,8 @@ import {
   reviseTemplateBodySchema,
   cloneTemplateForScheduleBodySchema,
   serializeTemplate,
-  type PartMeasurementRouteDeps
+  type PartMeasurementRouteDeps,
+  toPrismaProcessGroup
 } from './shared.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 
@@ -36,7 +37,7 @@ export function registerProductionTemplateLifecycleRoutes(app: FastifyInstance, 
       { preHandler: allowWriteKiosk, config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } },
       async (request) => {
         const body = cloneTemplateForScheduleBodySchema.parse(request.body);
-        const processGroup = body.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING';
+        const processGroup = toPrismaProcessGroup(body.processGroup);
         const result = await templateService.cloneActiveTemplateToScheduleKey({
           sourceTemplateId: body.sourceTemplateId,
           targetFhincd: body.fhincd,

@@ -17,7 +17,8 @@ import {
   createTemplateBodySchema,
   serializeTemplate,
   selfInspectionFieldsFromBody,
-  type PartMeasurementRouteDeps
+  type PartMeasurementRouteDeps,
+  toPrismaProcessGroup
 } from './shared.js';
 
 export function registerProductionTemplateCreateRoutes(app: FastifyInstance, deps: PartMeasurementRouteDeps): void {
@@ -29,7 +30,7 @@ export function registerProductionTemplateCreateRoutes(app: FastifyInstance, dep
 
     app.post('/part-measurement/templates', { preHandler: allowWriteKiosk }, async (request) => {
       const body = createTemplateBodySchema.parse(request.body);
-      const processGroup = body.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING';
+      const processGroup = toPrismaProcessGroup(body.processGroup);
       const templateScope =
         body.templateScope === 'fhincd_resource'
           ? 'FHINCD_RESOURCE'

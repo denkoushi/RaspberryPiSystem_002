@@ -36,7 +36,8 @@ import {
   serializeDrawingOcrCandidate,
   serializeDrawingDimensionMapCandidate,
   readMultipartFile,
-  type PartMeasurementRouteDeps
+  type PartMeasurementRouteDeps,
+  toPrismaProcessGroup
 } from './shared.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 
@@ -189,7 +190,7 @@ export function registerVisualTemplateRoutes(app: FastifyInstance, deps: PartMea
         const { processGroup } = drawingPlacementProposalsQuerySchema.parse(request.query);
         const clientIdentifiers = await resolveBaselineClientIdentifiers(request.headers['x-client-key']);
         return drawingPlacementService.listForEditor(
-          id, processGroup === 'grinding' ? 'GRINDING' : 'CUTTING',
+          id, toPrismaProcessGroup(processGroup),
           clientIdentifiers.length > 0 ? { clientIdentifiers } : undefined
         );
       }

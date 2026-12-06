@@ -56,7 +56,8 @@ import {
   serializeSelfInspectionPaperOcrReview,
   serializeSelfInspectionRegistrationPolicy,
   tryGetClientDeviceId,
-  type PartMeasurementRouteDeps
+  type PartMeasurementRouteDeps,
+  toPrismaProcessGroup
 } from './shared.js';
 
 // NFC UID の総当たり・認証レコードの過剰作成を防ぎつつ、キオスクの再スキャンを許容する。
@@ -191,7 +192,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
       const session = await selfInspectionService.resolveOrCreateSession({
         templateId: body.templateId,
         productNo: body.productNo,
-        processGroup: body.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING',
+        processGroup: toPrismaProcessGroup(body.processGroup),
         resourceCd: body.resourceCd,
         scheduleRowId: body.scheduleRowId,
         fseiban: body.fseiban,
