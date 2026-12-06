@@ -206,8 +206,11 @@ it('opens the work screens in place and keeps the two workflows independent', as
 
   fireEvent.click(verify);
   expect(screen.getByRole('button', { name: '移動票を読む' })).toHaveTextContent('1234567890');
+  fireEvent.click(screen.getByRole('button', { name: '移動票を読む' }));
+  expect(screen.getByRole('dialog', { name: '読取' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '照合の記録' }));
   expect(screen.queryByRole('button', { name: '移動票を読む' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('dialog', { name: '読取', hidden: true })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '照合の記録' })).toHaveAttribute('aria-pressed', 'true');
   expect(window.location.pathname).toBe('/kiosk/viewer');
   expect(window.history.length).toBe(historyLength);
