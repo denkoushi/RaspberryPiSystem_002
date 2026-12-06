@@ -37,15 +37,16 @@
       register: kiosk_rpi_swap_simulation
       changed_when: false
 
-    # Allowed: upgrading rpi-swap and newly installing packages it needs. Refused: removing any
-    # package or upgrading any installed package other than rpi-swap.
-    - name: Refuse to change any installed package other than rpi-swap
+    # Allowed: upgrading rpi-swap, its sibling rpi-loop-utils (built from the same source; 1.2.4
+    # requires the same version, seen on stonebase01 2026-12-06), and newly installing packages it
+    # needs (ack, libfile-next-perl). Refused: removing any package or upgrading any other one.
+    - name: Refuse to change any installed package other than rpi-swap and rpi-loop-utils
       ansible.builtin.assert:
         that:
           - kiosk_rpi_swap_simulation.stdout_lines | select('match', '^Remv ') | list | length == 0
-          - kiosk_rpi_swap_simulation.stdout_lines | select('match', '^Inst \\S+ \\[') | reject('match', '^Inst rpi-swap ') | list | length == 0
+          - kiosk_rpi_swap_simulation.stdout_lines | select('match', '^Inst \\S+ \\[') | reject('match', '^Inst (rpi-swap|rpi-loop-utils) ') | list | length == 0
           - kiosk_rpi_swap_simulation.stdout_lines | select('match', '^Inst rpi-swap ') | list | length == 1
-        fail_msg: "apt would change other installed packages or has no rpi-swap upgrade; rpi-swap was left as it is."
+        fail_msg: "apt would change installed packages other than rpi-swap and rpi-loop-utils, or has no rpi-swap upgrade; rpi-swap was left as it is."
 
     - name: Upgrade only rpi-swap
       ansible.builtin.apt:
