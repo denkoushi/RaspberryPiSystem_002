@@ -1651,7 +1651,7 @@ describe('two-machine forward dragging', () => {
         resourcesQuery={{}} pinMode={false} togglePin={vi.fn()} selectedItemIds={new Set()} toggleItem={vi.fn()}
         toggleCompletion={vi.fn()} completionPendingItemIds={new Set()} moveDueByDrag={vi.fn()} reorderResourceByDrag={vi.fn()}
         moveResourceInGantt={onResourceMove} canMoveResource={() => true} interactionLocked={false} writeQueue={{ pending: false }}
-        writeBlocked={false} piecesWriting={false} rankMutationReady orderPreview={null} focusedFseiban={null} focusItems={[]}
+        writeBlocked={false} rankMutationReady orderPreview={null} focusedFseiban={null} focusItems={[]}
         machineNames={new Map()} returnFromFocus={vi.fn()} toggleFocusAll={vi.fn()} openEditorForItem={vi.fn()} changeRank={vi.fn()}
         rankDisabled={() => false} bulkReady activeFseibans={new Set()} itemsBySeiban={new Map()} paneActionsBySeiban={new Map()}
         sortedItemsBySeiban={new Map()} openFseibans={new Set()} scanFocusKey={0} visibleItems={items} moveResourceByDrag={vi.fn()}

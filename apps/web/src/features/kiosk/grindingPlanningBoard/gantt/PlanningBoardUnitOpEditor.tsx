@@ -4,11 +4,12 @@ import { createContext, useContext, useState } from 'react';
 import { useConfigureKioskSessakuPieceOps } from '../../../../api/hooks/production-schedule/grinding-planning-board-mutations';
 import { DScheduleMinutesContext } from '../../productionSchedule/DScheduleMinutesContext';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
+import { PieceOperationBlockedError } from '../planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardWriteErrorMessage } from '../planningBoardWriteConflict';
 
 import { PlanningBoardMinutesStepper } from './PlanningBoardResourceMinutesSheet';
 
-import type { GrindingPlanningBoardItem, GrindingPlanningBoardResourceMinutesResponse, SessakuPieceOpsConfigureRequest, SessakuPieceOpsClearRequest } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardItem, GrindingPlanningBoardResourceMinutesResponse, SessakuPieceOpsConfigureRequest, SessakuPieceOpsClearRequest, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
 export const PlanningBoardUnitOpContext = createContext<{
   minutes?: GrindingPlanningBoardResourceMinutesResponse;
@@ -16,12 +17,11 @@ export const PlanningBoardUnitOpContext = createContext<{
   loading: boolean;
 } | null>(null);
 
-// The page owns write gates while the editor waits for its complete board refresh.
-export const PlanningBoardUnitOpMutationContext = createContext<{
-  refreshBoard: () => Promise<unknown>;
-  onConflict?: (message: string) => Promise<void>;
-  run: (item: GrindingPlanningBoardItem, save: () => Promise<unknown>) => Promise<unknown>;
-} | null>(null);
+export type PlanningBoardUnitOpMutation = {
+  onConflict: (message: string) => void;
+  run: (item: GrindingPlanningBoardItem, save: (current: GrindingPlanningBoardItem) => Promise<SessakuPiecesMutationResponse>, configuresPart: boolean) => Promise<SessakuPiecesMutationResponse>;
+};
+export const PlanningBoardUnitOpMutationContext = createContext<PlanningBoardUnitOpMutation | null>(null);
 
 const half = (value: number) => Math.round(value * 2) / 2;
 export function unitOpDraft(total: number | null, count: number, registered: readonly { minutes: number }[]) {
@@ -54,7 +54,7 @@ export function PlanningBoardUnitOpEditor({ item, canConfigure, disabled, onClos
   const { dueSource } = useContext(DScheduleMinutesContext);
   const offline = usePlanningBoardOffline();
   const pageMutation = useContext(PlanningBoardUnitOpMutationContext);
-  const mutation = useConfigureKioskSessakuPieceOps(dueSource, offline.enabled ? undefined : pageMutation ?? undefined);
+  const mutation = useConfigureKioskSessakuPieceOps(dueSource, Boolean(pageMutation));
   const { gate } = offline;
   // Freeze the definition snapshot until the dialog closes: concurrent edits must conflict.
   const [saved] = useState(() => context.minutes?.values.find((value) => value.resourceCd === item.effectiveResourceCd && value.fhincd === item.fhincd.trim()));
@@ -84,17 +84,26 @@ export function PlanningBoardUnitOpEditor({ item, canConfigure, disabled, onClos
         expectedMinutes: saved ? { perUnitMinutes: saved.perUnitMinutes, setupMinutes: saved.setupMinutes,
           ops: registered.map((op) => ({ opNo: op.opNo, minutes: op.minutes, setupMinutes: op.setupMinutes ?? null })) } : null
       };
-      const save = () => gate.run(() => mutation.mutateAsync(payload));
-      if (!scope && !offline.enabled && pageMutation) await pageMutation.run(item, save);
-      else await save();
+      const save = (current: GrindingPlanningBoardItem) => mutation.mutateAsync({
+        ...payload, itemRevision: current.itemRevision, expectedPieceSetVersion: current.pieceSetVersion!
+      });
+      if (pageMutation) await pageMutation.run(item, save, !scope);
+      else await gate.run(() => save(item));
       if (generation !== gate.generation()) return;
-      if (offline.enabled) await Promise.all(['board', 'load', 'resource-minutes'].map((key) => offline.refreshRead(key)));
+      if (offline.enabled) {
+        const reads = pageMutation ? ['resource-minutes'] : ['board', 'load', 'resource-minutes'];
+        void Promise.allSettled(reads.map((key) => offline.refreshRead(key)));
+      }
       if (generation === gate.generation()) onClose();
     } catch (error) {
       if (generation !== gate.generation()) return;
+      if (error instanceof PieceOperationBlockedError) {
+        if (error.failure) onFailure({ message: error.message, isError: true });
+        return;
+      }
       const message = unitOpFailureMessage(error);
       if (isPlanningBoardWriteConflict(error) && pageMutation?.onConflict) {
-        void pageMutation.onConflict(message);
+        pageMutation.onConflict(message);
         onClose();
       } else {
         if (offline.enabled && isPlanningBoardWriteConflict(error)) {

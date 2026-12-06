@@ -95,8 +95,6 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const [showResourceChips, setShowResourceChips] = usePersistedPlanningBoardResourceChips();
   const seibanDrawer = useContext(PlanningBoardSeibanDrawerContext);
   const enteredOnly = entered?.only ?? false;
-  // Entered-order saves queue behind each other, so the next piece can be picked up while one is being saved.
-  const locked = writePending && !enteredOnly;
   const entryMode = entered && (enteredOnly ? 'only' : 'all');
   const { open, changeOpen } = usePersistedPlanningBoardShelf();
   const [fontStep, changeFontStep] = usePersistedPlanningBoardGanttFontStep();
@@ -253,7 +251,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   };
   useEffect(() => { advance(); });
   const place = (ids: readonly string[], drop: ReturnType<ShelfDropResolver>) => {
-    if (!drop || disabled || frozen || locked || savingArrival || pending.current || !actions) return false;
+    if (!drop || disabled || frozen || savingArrival || pending.current || !actions) return false;
     const moving = new Set(ids);
     const ordered = [...bars.keys()].filter(id => moving.has(id));
     if (!ordered.length) return false;
@@ -261,7 +259,6 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       setSelected(new Set());
       return true;
     }
-    if (writePending) return false;
     // Inserting repeatedly after one anchor requires reverse dispatch to retain shelf order.
     if (drop.bar && drop.placement === 'after') ordered.reverse();
     const batch: Placement = { ids: ordered, resource: drop.resource, targetId: drop.bar?.item.itemId ?? null, placement: drop.placement };
@@ -291,21 +288,21 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     return bar && !bar.arrivalPending && !bar.item.isCompleted && bar.item.kind !== 'test' && (bar.resource === resource || actions?.canMove(bar.item, resource));
   }))), [resources, bars, actions]);
   const selectionPreview = useMemo(() => {
-    if (enteredOnly || !open || disabled || frozen || writePending || !activeSelected.size) return null;
+    if (enteredOnly || !open || disabled || frozen || !activeSelected.size) return null;
     const ids = [...activeSelected];
     const bar = bars.get(ids[0]!)!;
     return { bar, allowed: allowedFor(ids), moving: activeSelected };
-  }, [enteredOnly, open, disabled, frozen, writePending, activeSelected, bars, allowedFor]);
+  }, [enteredOnly, open, disabled, frozen, activeSelected, bars, allowedFor]);
   useLayoutEffect(() => { onSelectionPreview?.(selectionPreview); }, [onSelectionPreview, selectionPreview]);
   useLayoutEffect(() => () => onSelectionPreview?.(null), [onSelectionPreview]);
   useImperativeHandle(interactionRef, () => ({ placeAt: (x, y) => {
-    if (!open || !activeSelected.size || !getDrop || disabled || locked || pending.current) return false;
+    if (!open || !activeSelected.size || !getDrop || disabled || pending.current) return false;
     const ids = [...activeSelected];
     const source = bars.get(ids[0]!);
     return source ? place(ids, getDrop(x, y, source, allowedFor(ids), new Set(ids), entryMode)) : false;
   } }));
   const lastSelectedSeiban = useMemo(() => [...visibleColumns].reverse().find(column => selectedBySeiban.has(column.seiban))?.seiban ?? null, [visibleColumns, selectedBySeiban]);
-  const canPlaceSelected = Boolean(open && actions && selectionDrop && !disabled && !frozen && !locked && !savingArrival && activeSelected.size > 0 && [...activeSelected].some(id => {
+  const canPlaceSelected = Boolean(open && actions && selectionDrop && !disabled && !frozen && !savingArrival && activeSelected.size > 0 && [...activeSelected].some(id => {
     const bar = bars.get(id)!;
     return bar.item.kind !== 'test' && !bar.item.isCompleted && !bar.arrivalPending &&
       ((category === 'grinding' && bar.item.arrived === false) || !atDestination(bar, { ids: [], resource: selectionDrop!.resource,
@@ -324,14 +321,14 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     window.addEventListener('blur', cancel);
     return () => { cancel(); window.removeEventListener('blur', cancel); };
   }, [clearDrag]);
-  useEffect(() => { clearDrag(); }, [disabled, frozen, locked, open, clearDrag]);
+  useEffect(() => { clearDrag(); }, [disabled, frozen, open, clearDrag]);
   useEffect(() => {
     if (drag.current?.ids.some(id => !bars.has(id))) { suppressClick.current = true; clearDrag(); }
   }, [bars, clearDrag]);
   useEffect(() => gate.subscribeReadOnly(clearDrag), [gate, clearDrag]);
   const startDrag = (event: PointerEvent<HTMLButtonElement>, id: string, single = false) => {
     suppressClick.current = false;
-    if (event.button !== 0 || disabled || frozen || locked || pending.current || !getDrop || !onDragPreview) return;
+    if (event.button !== 0 || disabled || frozen || pending.current || !getDrop || !onDragPreview) return;
     const source = bars.get(id);
     if (!source || source.item.isCompleted) return;
     const ids = !single && activeSelected.has(id) ? [...bars.keys()].filter(id => activeSelected.has(id)) : [id];
@@ -411,7 +408,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   }), []);
   const barCount = enteredOnly ? entered!.selectedBars.size : 0;
   const selectionCount = barCount || activeSelected.size;
-  const unavailable = disabled || frozen || locked;
+  const unavailable = disabled || frozen;
   const completableSelected = [...activeSelected].map(id => bars.get(id)!.item)
     .filter((item): item is GrindingPlanningBoardItem => item.kind !== 'test' && !item.standardHoursMissing && !completion.pendingIds.has(item.itemId));
   return <div ref={ref} data-testid="planning-seiban-shelf" className="shrink-0 border-t-2 border-slate-600 bg-slate-900">

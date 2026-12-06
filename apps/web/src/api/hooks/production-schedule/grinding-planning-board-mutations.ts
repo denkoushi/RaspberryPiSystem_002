@@ -22,7 +22,7 @@ import {
   updateKioskGrindingPlanningBoardDueScope
 } from '../../client';
 import { configureKioskSessakuPieceOps, clearKioskSessakuPieceOps } from '../../domains/production-schedule/grinding-planning-board';
-import { productionScheduleQueryKeys } from '../../queryKeys/productionSchedule';
+import { planningBoardDataQueries, productionScheduleQueryKeys } from '../../queryKeys/productionSchedule';
 
 import type {
   SessakuPieceOpsConfigureRequest,
@@ -201,19 +201,13 @@ export function useUpdateKioskGrindingPlanningBoardArrival(dueSource?: 'excel' |
   });
 }
 
-export function useKioskSessakuPieceMutations(dueSource?: 'excel' | 'scaw') {
-  const queryClient = useQueryClient();
+export function useKioskSessakuPieceMutations(dueSource?: 'excel' | 'scaw', boardManaged = false) {
+  const client = useQueryClient();
   const onSuccess = () => {
-    void Promise.all([
-      // The caller refreshes the full progressive board once; refresh its secondary consumers here.
-      queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll, refetchType: 'none' }),
-      queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll,
-        predicate: (query) => typeof query.queryKey[1] === 'string' }),
-      queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.scheduleAll }),
-      queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.orderUsageAll }),
-      queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.historyProgressAll }),
-      queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardDueDetail(null).slice(0, 1) })
-    ]);
+    if (!boardManaged) {
+      void client.invalidateQueries({ ...planningBoardDataQueries, refetchType: 'none' });
+      void client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });
+    }
   };
   const split = useMutation({ mutationFn: (payload: SessakuPiecesSplitRequest) => splitKioskSessakuPieces({ ...payload, ...(dueSource == null ? {} : { dueSource }) }), retry: false, onSuccess });
   const merge = useMutation({ mutationFn: (payload: SessakuPiecesMergeRequest) => mergeKioskSessakuPieces({ ...payload, ...(dueSource == null ? {} : { dueSource }) }), retry: false, onSuccess });
@@ -236,45 +230,19 @@ export function useUpdateKioskGrindingPlanningBoardFirstProcessArrival(dueSource
   });
 }
 
-export function useConfigureKioskSessakuPieceOps(dueSource?: 'excel' | 'scaw', options?: { refreshBoard: () => Promise<unknown>; onConflict?: (message: string) => Promise<void> }) {
+export function useConfigureKioskSessakuPieceOps(dueSource?: 'excel' | 'scaw', boardManaged = false) {
   const client = useQueryClient();
+  const invalidateBoard = () => {
+    void client.invalidateQueries({
+      ...planningBoardDataQueries, ...(boardManaged ? { refetchType: 'none' as const } : {})
+    });
+    void client.invalidateQueries({ queryKey: productionScheduleQueryKeys.planningBoardResourceMinutesAll });
+    if (!boardManaged) void client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });
+  };
   return useMutation({ retry: false,
     mutationFn: (payload: SessakuPieceOpsConfigureRequest | SessakuPieceOpsClearRequest) => 'minutes' in payload
       ? configureKioskSessakuPieceOps({ ...payload, dueSource }) : clearKioskSessakuPieceOps({ ...payload, dueSource }),
-    // Capture the current board scope before a category change or unmount.
-    onMutate: (payload) => ({ refreshBoard: 'minutes' in payload ? options?.refreshBoard : undefined, pageHandlesConflict: Boolean(options?.onConflict) }),
-    onError: (error, _payload, context) => {
-      if (isAxiosError(error) && error.response?.status === 409) void Promise.all([
-        client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll,
-          ...(context?.pageHandlesConflict ? { refetchType: 'none' as const } : {}) }),
-        client.invalidateQueries({ queryKey: productionScheduleQueryKeys.planningBoardResourceMinutesAll })
-      ]);
-    },
-    onSuccess: async (_response, _payload, context) => {
-      if (context.refreshBoard) {
-        // Refresh the complete progressive board once, with revision-driven load refresh suppressed.
-        await client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll, refetchType: 'none' });
-        try { await context.refreshBoard(); } finally {
-          // Mutation callbacks survive unmount; secondary consumers must not delay the dialog.
-          void Promise.all([
-            client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll,
-              predicate: (query) => typeof query.queryKey[1] === 'string' }),
-            client.invalidateQueries({ queryKey: productionScheduleQueryKeys.planningBoardResourceMinutesAll }),
-            client.invalidateQueries({ queryKey: productionScheduleQueryKeys.scheduleAll }),
-            client.invalidateQueries({ queryKey: productionScheduleQueryKeys.orderUsageAll }),
-            client.invalidateQueries({ queryKey: productionScheduleQueryKeys.historyProgressAll }),
-            client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardDueDetail(null).slice(0, 1) })
-          ]);
-        }
-        return;
-      }
-      await Promise.all([
-        client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll }),
-        client.invalidateQueries({ queryKey: productionScheduleQueryKeys.planningBoardResourceMinutesAll }),
-        client.invalidateQueries({ queryKey: productionScheduleQueryKeys.scheduleAll }),
-        client.invalidateQueries({ queryKey: productionScheduleQueryKeys.orderUsageAll }),
-        client.invalidateQueries({ queryKey: productionScheduleQueryKeys.historyProgressAll })
-      ]);
-    }
+    onError: (error) => { if (isAxiosError(error) && error.response?.status === 409) invalidateBoard(); },
+    onSuccess: invalidateBoard
   });
 }

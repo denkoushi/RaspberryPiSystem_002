@@ -115,3 +115,10 @@ export const productionScheduleQueryKeys = {
   resourceCodeMappings: (location: string) => ['production-schedule-resource-code-mappings', location] as const,
   dueManagementSeibanDetailAll: ['kiosk-production-schedule-due-management-seiban-detail'] as const,
 };
+
+// Board snapshots and load share a prefix with independent lookup queries.
+export const planningBoardDataQueries = {
+  queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll,
+  predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+    typeof queryKey[1] !== 'string' || queryKey[1] === 'snapshot' || queryKey[1] === 'chain-completed'
+};

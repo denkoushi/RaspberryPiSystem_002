@@ -1,35 +1,32 @@
 import { useMemo, useRef } from 'react';
 
-import { PieceOperationBlockedError } from '../PlanningBoardPiecePopover';
+import { PieceOperationBlockedError } from '../planningBoardPieceOps';
 
-import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import type { PlanningBoardUnitOpMutation } from './PlanningBoardUnitOpEditor';
+import type { FeedbackKind } from '../planningBoardPageModel';
+import type { usePlanningBoardWriteQueue } from '../usePlanningBoardWriteQueue';
 
 export { PlanningBoardUnitOpMutationContext } from './PlanningBoardUnitOpEditor';
 
-type UnitOpMutationOptions = {
-  refreshBoard: () => Promise<unknown>;
-  onConflict: (message: string) => Promise<void>;
-  /** True while another write, a piece operation or polling-sensitive state must block the save. */
-  isBlocked: () => boolean;
-  gate: { generation: () => number };
-  begin: (item: GrindingPlanningBoardItem) => void;
-  end: () => void;
+type Options = {
+  notify: (message: string, kind: FeedbackKind) => void;
+  runItemWrite: ReturnType<typeof usePlanningBoardWriteQueue>['runItemWrite'];
+  blocked: boolean;
+  refreshRequired: boolean;
 };
 
-// The page owns the piece write gates while the unit-op editor saves and refreshes the board.
-export function usePlanningBoardUnitOpMutation(options: UnitOpMutationOptions) {
-  const optionsRef = useRef(options); optionsRef.current = options;
+export function usePlanningBoardUnitOpMutation(options: Options): PlanningBoardUnitOpMutation {
+  const latest = useRef(options); latest.current = options;
   return useMemo(() => ({
-    refreshBoard: () => optionsRef.current.refreshBoard(),
-    onConflict: (message: string) => optionsRef.current.onConflict(message),
-    run: async (item: GrindingPlanningBoardItem, save: () => Promise<unknown>) => {
-      const { isBlocked, gate, begin } = optionsRef.current;
-      if (isBlocked()) throw new PieceOperationBlockedError('保存中…');
-      const generation = gate.generation();
-      begin(item);
-      try { return await save(); } finally {
-        if (generation === optionsRef.current.gate.generation()) optionsRef.current.end();
-      }
+    onConflict: (message) => latest.current.notify(message, 'error'),
+    run: (item, save, configuresPart) => {
+      const { blocked, refreshRequired, runItemWrite } = latest.current;
+      if (blocked) throw new PieceOperationBlockedError(refreshRequired
+        ? '最新状態を取得できませんでした。再試行してください。' : '保存中…', refreshRequired);
+      return runItemWrite(item, ({ item: current }) => save(current(item)), {
+        pieceSet: (result) => ({ ...result, parentItemId: item.parentItemId ?? item.itemId }),
+        refreshLanes: true, refreshPart: configuresPart
+      });
     }
   }), []);
 }

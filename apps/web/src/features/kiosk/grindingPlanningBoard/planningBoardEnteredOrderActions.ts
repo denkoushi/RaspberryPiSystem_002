@@ -14,12 +14,11 @@ import type {
   GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardTestBar
 } from '@raspi-system/shared-types';
 
-export function planningBoardEnteredOrderActions({ only, disabled, writing, tests, savedTests, currentItems, enqueue, save, seibanOrder,
+export function planningBoardEnteredOrderActions({ only, disabled, tests, savedTests, currentItems, enqueue, save, seibanOrder,
   canMoveResource, hasPendingSeiban, remember, notify }: {
   only: boolean;
   disabled: boolean;
   /** A save is running; only entered-order saves may queue behind another one. */
-  writing: boolean;
   tests: PlanningBoardTestBarControls;
   /** Latest saved test bars, so a queued save does not send the version read before the previous save. */
   savedTests: Map<string, GrindingPlanningBoardTestBar>;
@@ -37,7 +36,7 @@ export function planningBoardEnteredOrderActions({ only, disabled, writing, test
     return saved && saved.version > bar.version ? saved : bar;
   };
   const enqueuePatches = (patches: readonly EnteredOrderPatch[], onSaved: (previous: EnteredOrderPatch[]) => void, label: string) => {
-    if (!patches.length || disabled || (writing && !only)) return false;
+    if (!patches.length || disabled) return false;
     const byId = new Map([...currentItems(), ...tests.bars].map(item => [item.itemId, item]));
     const byPatch = new Map(patches.map(patch => [patch.itemId, patch]));
     const members = patches.flatMap(patch => byId.has(patch.itemId) ? [byId.get(patch.itemId)!] : []);
@@ -63,22 +62,22 @@ export function planningBoardEnteredOrderActions({ only, disabled, writing, test
       const resourceCd = byPatch.get(item.itemId)?.resourceCd;
       return item.kind === 'test' && rank != null ? [[item.itemId, { alternateRank: rank, ...(resourceCd ? { resourceCd } : {}) }] as const] : [];
     }));
+    const laneResources = (member: GrindingPlanningBoardBar) => {
+      const source = resolveGrindingPlanningBoardResource(member, 'alternate');
+      const target = byPatch.get(member.itemId)?.resourceCd;
+      return target === undefined ? [source] : [source, target ?? (member.kind === 'test' ? source : member.originalResourceCd)];
+    };
     let clearPreview: (() => void) | undefined;
     const queued = enqueue({
       label, itemIds: [...byPatch.keys()], seibans: [...new Set(members.flatMap(item => item.kind === 'test' ? [] : [item.fseiban]))],
-      order: true, quiet: true, affectsLoad: patches.some(patch => patch.resourceCd !== undefined),
+      order: true, quiet: true, laneResources: members.flatMap(laneResources), affectsLoad: patches.some(patch => patch.resourceCd !== undefined),
       apply: display => ({ ...display, items: display.items.map(item => {
         const patch = byPatch.get(item.itemId);
         return patch ? applyOptimisticOverride(item, { ...patch, itemRevision: item.itemRevision }) : item;
       }) }),
       save: ({ item, sourceRevision, laneGuard }) => save({
         entryOrder: true, sourceRevision,
-        ...laneGuard('cutting', members.flatMap(original => {
-          const current = original.kind === 'test' ? newerTest(original) : item(original);
-          const source = resolveGrindingPlanningBoardResource(current, 'alternate');
-          const target = byPatch.get(original.itemId)?.resourceCd;
-          return target === undefined ? [source] : [source, target ?? (current.kind === 'test' ? source : current.originalResourceCd)];
-        })),
+        ...laneGuard('cutting', members.flatMap(original => laneResources(original.kind === 'test' ? newerTest(original) : item(original)))),
         items: members.map(original => {
           const current = original.kind === 'test' ? newerTest(original) : item(original);
           return { ...byPatch.get(current.itemId)!, itemRevision: current.itemRevision, overrideVersion: current.version } satisfies GrindingPlanningBoardOverrideItemRequest;
@@ -130,6 +129,6 @@ export function planningBoardEnteredOrderActions({ only, disabled, writing, test
       }
       return true;
     },
-    undo: (patches: readonly EnteredOrderPatch[], onSaved: () => void) => !writing && enqueuePatches(patches, onSaved, '順番を戻す')
+    undo: (patches: readonly EnteredOrderPatch[], onSaved: () => void) => enqueuePatches(patches, onSaved, '順番を戻す')
   };
 }

@@ -95,7 +95,7 @@ it('keeps the complete display while refreshing and rejects an older continuatio
   hook.unmount(); client.clear();
 });
 
-it('defers load exactly once until every page settles, suppressing revision-driven invalidation', async () => {
+it('allows the save to settle before the complete board read in the page-owned flow', async () => {
   mocks.board.mockImplementation(({ cursor }: { cursor?: number }) => Promise.resolve(cursor ? page('b', 120, null) : page('a', 60, '160')));
   mocks.load.mockResolvedValue({ load: [] });
   mocks.configure.mockResolvedValue({ pieces: [] });
@@ -105,9 +105,7 @@ it('defers load exactly once until every page settles, suppressing revision-driv
   const hook = renderHook(() => {
     const board = useKioskGrindingPlanningBoardProgressive(params, { refetchIntervalMs: false });
     const load = useKioskGrindingPlanningBoardLoad('cutting', 'dCompany');
-    const configure = useConfigureKioskSessakuPieceOps(undefined, {
-      refreshBoard: () => board.refetch({ loadAlreadyInvalidated: true })
-    });
+    const configure = useConfigureKioskSessakuPieceOps(undefined, true);
     return { board, load, configure };
   }, { wrapper: Wrapper });
   await flush();
@@ -118,20 +116,24 @@ it('defers load exactly once until every page settles, suppressing revision-driv
     : Promise.resolve({ ...page('a', 10, '160', 'configured'), sourceRevision: 'configured-revision' }));
   let settled = false;
   act(() => { void hook.result.current.configure.mutateAsync({ itemId: 'piece:a', itemRevision: 'r',
-    expectedPieceSetVersion: 1, resourceCd: '021', minutes: [10, 20] }).then(() => { settled = true; }); });
+    expectedPieceSetVersion: 1, resourceCd: '021', minutes: [10, 20] }).then(() => {
+      settled = true;
+      void hook.result.current.board.refetch({ loadAlreadyInvalidated: true });
+      void client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });
+    }); });
   await flush();
   expect(mocks.board).toHaveBeenCalledTimes(4); // Initial head/tail and refreshing head/tail.
-  expect(hook.result.current.configure.isPending).toBe(true);
+  expect(hook.result.current.configure.isPending).toBe(false);
   expect(hook.result.current.board.data?.snapshotId).toBe('same-snapshot');
-  expect(mocks.load).toHaveBeenCalledTimes(1);
-  expect(settled).toBe(false);
+  expect(mocks.load).toHaveBeenCalledTimes(2);
+  expect(settled).toBe(true);
   await act(async () => { tail.resolve({ ...page('b', 20, null, 'configured'), sourceRevision: 'configured-revision' }); });
   await flush();
   expect(hook.result.current.board.data?.snapshotId).toBe('configured');
   expect(hook.result.current.board.data?.items.map(({ requiredMinutes }) => requiredMinutes)).toEqual([10, 20]);
   expect(settled).toBe(true);
   expect(mocks.load).toHaveBeenCalledTimes(2);
-  expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey === productionScheduleQueryKeys.grindingPlanningBoardLoadAll)).toHaveLength(0);
+  expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey === productionScheduleQueryKeys.grindingPlanningBoardLoadAll)).toHaveLength(1);
   hook.unmount(); client.clear();
 });
 

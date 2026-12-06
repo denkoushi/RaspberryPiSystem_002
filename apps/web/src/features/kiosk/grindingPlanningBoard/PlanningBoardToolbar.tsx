@@ -324,7 +324,7 @@ export function PlanningBoardToolbar({
           </button>
         </>}
       </div>}
-      {!orderPreview && <button type="button" aria-pressed={scawEnabled} onClick={onToggleScawMode}
+      {!orderPreview && <button type="button" aria-pressed={scawEnabled} disabled={scopeDisabled} onClick={onToggleScawMode}
         className={clsx('grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border text-[11px] font-bold', scawEnabled ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 text-sky-300')}>SCAW</button>}
       {(!onToggleGantt || !ganttEnabled) && pairsButton}
       {pairsOpen && <PlanningBoardPairsDialog onClose={() => setPairsOpen(false)} />}

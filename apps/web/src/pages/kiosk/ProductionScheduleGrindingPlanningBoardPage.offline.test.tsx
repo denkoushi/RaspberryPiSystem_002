@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,7 +17,8 @@ vi.mock('../../api/hooks/self-inspection-nonconformities', () => ({ useMachineSh
 
 const board = () => ({
   siteKey: 'site-1', category: 'grinding', view: 'resource', sourceRevision: 'revision-1', boardVersion: 1,
-  registeredFseibans: ['26-1041'], uncheckedFseibans: [], seibanOrder: ['26-1041'], resources: ['305'],
+  registeredFseibans: ['26-1041'], uncheckedFseibans: [] as string[], seibanOrder: ['26-1041'], resources: ['305'],
+  laneRevisions: { '305': 'lane-1' },
   resourceCategories: { '305': 'grinding' }, snapshotId: 'snapshot-1', nextCursor: null, seibanProgress: {},
   items: [{ itemId: 'a', kind: 'row', itemRevision: 'item-1', version: 1, sourceRowId: 'row-a',
     fseiban: '26-1041', fhincd: 'PART-A', fhinmei: '部品A', machineName: '研削機', productNo: 'P-A', processOrder: '10',
@@ -164,6 +165,71 @@ describe('planning board offline page', () => {
     reachable = false;
     await advance(15000);
     expect(screen.getByText('圏外')).toBeVisible();
+  });
+  it('saves completion and undo while the offline-enabled board read is stalled', async () => {
+    const put = vi.spyOn(api, 'put').mockResolvedValue(response({ rowData: {} }));
+    await mount();
+    const originalGet = get.getMockImplementation()!;
+    get.mockImplementation((url, config) => url.endsWith('/grinding-planning-board') && !config?.kioskTelemetry
+      ? new Promise(() => undefined) : originalGet(url, config));
+    fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
+    get.mockClear();
+    fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '完了にする' }));
+    await advance();
+    expect(get.mock.calls.filter(([url]) => String(url).endsWith('/grinding-planning-board'))).toHaveLength(1);
+    expect(screen.queryByTestId('planning-board-item-a')).not.toBeInTheDocument();
+    const undo = screen.getByRole('button', { name: '↶ 戻す' });
+    expect(undo).toBeEnabled();
+    fireEvent.click(undo);
+    await advance();
+    expect(put.mock.calls.map(([, body]) => body)).toEqual([{ intent: 'complete' }, { intent: 'incomplete' }]);
+    expect(screen.getByTestId('planning-board-item-a')).toBeVisible();
+  });
+  it.each(['complete', 'incomplete'] as const)('queues a rank behind %s until the offline board returns its lane revision', async (intent) => {
+    current.items.push({ ...current.items[0]!, itemId: 'b', itemRevision: 'item-b', fhinmei: '部品B' });
+    const put = vi.spyOn(api, 'put').mockResolvedValue(response({ rowData: {} }));
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
+    const complete = () => fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '完了にする' }));
+    if (intent === 'incomplete') { complete(); await advance(); }
+    const originalGet = get.getMockImplementation()!;
+    let finish!: (value: AxiosResponse) => void;
+    get.mockImplementation((url, config) => url.endsWith('/grinding-planning-board') &&
+      config?.params?.completionFilter === 'incomplete' && !config.kioskTelemetry && !finish
+      ? new Promise((resolve) => { finish = resolve; }) : originalGet(url, config));
+    if (intent === 'complete') complete();
+    else fireEvent.click(screen.getByRole('button', { name: '↶ 戻す' }));
+    await advance();
+    expect(put).toHaveBeenLastCalledWith(expect.stringContaining('/completion'), { intent });
+    fireEvent.click(screen.getByRole('button', { name: '部品Bの個別指定' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '順位を選択' })).getByRole('button', { name: '1', exact: true }));
+    await advance();
+    const ranks = () => put.mock.calls.filter(([url]) => String(url).endsWith('/rank'));
+    expect(ranks()).toHaveLength(0);
+    current = { ...current, sourceRevision: 'revision-2', laneRevisions: { '305': 'lane-2' } };
+    finish(response(current));
+    await advance();
+    expect(ranks()).toEqual([[expect.stringContaining('/rank'), expect.objectContaining({ laneRevisions: { '305': 'lane-2' } })]]);
+  });
+
+  it('starts a new offline board read at ten seconds even while the registration refresh is pending', async () => {
+    current = { ...current, uncheckedFseibans: ['26-1041'] };
+    vi.spyOn(api, 'put').mockResolvedValue(response({ sourceRevision: 'revision-2', uncheckedFseibans: [] }));
+    await mount();
+    const originalGet = get.getMockImplementation()!;
+    const reads = vi.fn();
+    get.mockImplementation((url, config) => {
+      if (!url.endsWith('/grinding-planning-board') || config?.kioskTelemetry) return originalGet(url, config);
+      reads(config?.signal);
+      return reads.mock.calls.length === 1 ? new Promise(() => undefined) : originalGet(url, config);
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]!);
+    fireEvent.click(within(screen.getByRole('dialog', { name: '製番登録' })).getByRole('button', { name: /^26-1041 / }));
+    await advance(9_999);
+    expect(reads).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(reads.mock.calls[0]?.[0]?.aborted).toBe(true);
   });
   it('keeps a short interruption invisible, blocks writes at 15s, and keeps local browsing available', async () => {
     const put = vi.spyOn(api, 'put');

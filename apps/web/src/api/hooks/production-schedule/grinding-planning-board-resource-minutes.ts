@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 
 import { getKioskSameModelResourceGroups, replaceKioskSameModelResourceGroups, getKioskGrindingPlanningBoardResourceMinutes, updateKioskGrindingPlanningBoardResourceMinutesSource, updateKioskGrindingPlanningBoardResourcePartMinutes } from '../../client';
-import { productionScheduleQueryKeys } from '../../queryKeys/productionSchedule';
+import { planningBoardDataQueries, productionScheduleQueryKeys } from '../../queryKeys/productionSchedule';
 
 import type { GrindingPlanningBoardResourceMinutesResponse as Settings, GrindingPlanningBoardResourceMinutesSourceRequest as Source, GrindingPlanningBoardResourcePartMinutesRequest as Value } from '@raspi-system/shared-types';
 import type { QueryClient } from '@tanstack/react-query';
@@ -59,8 +59,8 @@ function useUpdateMinutes<T extends Source | Value>(mutationFn: (payload: T) => 
         needsRefresh.delete(client);
         void client.invalidateQueries({ queryKey: key });
       }
-      // The board prefix includes progressive snapshots and load queries.
-      void client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll });
+      void client.invalidateQueries(planningBoardDataQueries);
+      void client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });
     }
   });
 }

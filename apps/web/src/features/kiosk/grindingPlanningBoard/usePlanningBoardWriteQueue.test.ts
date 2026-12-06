@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { usePlanningBoardUnitOpMutation } from './gantt/usePlanningBoardUnitOpMutation';
 import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 
 import type { PlanningBoardWriteContext, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
@@ -30,6 +31,55 @@ function setup(laneRevisions?: Record<string, string>) {
   return { ...hook, save, requests, refresh, onError, failed, change, saved };
 }
 describe('planning board background writes', () => {
+  it.each(['split', 'merge'] as const)('waits for the affected lane revision after %s and saves on another lane meanwhile', async (operation) => {
+    const h = setup({ '305': 'old', '584': 'other' });
+    const reads: Array<(result: { isError: boolean }) => void> = [];
+    h.refresh.mockImplementation(() => new Promise((resolve) => { reads.push(resolve); }));
+    const parent = items[0]!;
+    const pieceSet = { parentItemId: parent.itemId, pieceSetVersion: 2, sourceRowId: 'source', parentIsCompleted: false,
+      pieces: operation === 'merge' ? [] : [{ ...parent, itemId: 'piece:1', parentItemId: parent.itemId }] };
+    await act(async () => {
+      await h.result.current.runItemWrite(parent, async () => pieceSet, { pieceSet: (saved) => saved, refreshLanes: true });
+    });
+    const save = vi.fn(async (_guard: unknown) => ({}));
+    const rank = (lane: string) => act(() => { expect(h.result.current.enqueue({
+      label: '順位', order: true, laneResources: [lane], itemIds: [lane], seibans: [], apply: (display) => display,
+      save: (context) => save(context.laneGuard('grinding', [lane]))
+    })).toBe(true); });
+    rank('305');
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => { rank('584'); });
+    expect(save.mock.calls).toEqual([[{ laneCategory: 'grinding', laneRevisions: { '584': 'other' } }]]);
+    // The independent save can refresh the board too. Its reply covers the already acknowledged split/merge.
+    await act(async () => { reads[0]!({ isError: true }); });
+    const refreshed = { isError: false, data: { items, sourceRevision: 'board-0', laneRevisions: { '305': 'fresh', '584': 'other' } } };
+    await act(async () => { reads[1]!(refreshed); });
+    expect(save).toHaveBeenLastCalledWith({ laneCategory: 'grinding', laneRevisions: { '305': 'fresh' } });
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it('rebases a queued write for a different lot after configuring their shared part', async () => {
+    const rows = items.map((item) => ({ ...item, fhincd: 'PART', pieceSetVersion: 1 }));
+    const fresh = { ...rows[1]!, pieceSetVersion: 2, itemRevision: 'b-after-configure' };
+    let finish!: (result: unknown) => void;
+    const refresh = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; })).mockResolvedValue({});
+    const h = renderHook(() => {
+      const queue = usePlanningBoardWriteQueue({ scope: 'board', items: rows, order: [], sourceRevision: 'board-0',
+        refresh, onStart: vi.fn(), onSuccess: vi.fn(), onError: vi.fn() });
+      return { queue, editor: usePlanningBoardUnitOpMutation({ notify: vi.fn(), runItemWrite: queue.runItemWrite, blocked: false, refreshRequired: false }) };
+    });
+    await act(async () => {
+      await h.result.current.editor.run(rows[0]!, async () => ({
+        parentItemId: 'a', sourceRowId: 'source', parentIsCompleted: false, pieces: [], pieceSetVersion: 2
+      }), true);
+    });
+    const save = vi.fn();
+    act(() => { void h.result.current.queue.runItemWrite(rows[1]!, (context) => Promise.resolve(save(context.item(rows[1]!)))); });
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => { finish({ isError: false, data: { items: [rows[0], fresh], sourceRevision: 'board-0' } }); });
+    expect(save).toHaveBeenCalledExactlyOnceWith(fresh);
+  });
+
   it('keeps the acknowledged mount time through stale reads and releases it when counting stops', async () => {
     const h = setup();
     const timing = { itemId: 'a', expectedCountingStartedAt: '2026-10-14T01:00:00Z', countingStartedAt: '2026-10-14T01:10:02Z' };

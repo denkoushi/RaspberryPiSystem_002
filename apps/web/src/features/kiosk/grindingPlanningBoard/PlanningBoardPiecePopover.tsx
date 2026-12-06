@@ -6,14 +6,13 @@ import { Dialog } from '../../../components/ui/Dialog';
 import { PlanningBoardUnitOpContext, PlanningBoardUnitOpEditor } from './gantt/PlanningBoardUnitOpEditor';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardItemCategory } from './planningBoardPageModel';
+import { PieceOperationBlockedError } from './planningBoardPieceOps';
 
 import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 type PieceBlocking = { ready?: boolean; blocked: boolean; message: string; isError: boolean };
 
-export class PieceOperationBlockedError extends Error {
-  constructor(message: string, readonly failure = false) { super(message); }
-}
+export { PieceOperationBlockedError } from './planningBoardPieceOps';
 
 type PieceActions = {
   createEnabled: boolean;
@@ -23,6 +22,7 @@ type PieceActions = {
   getBlocking: () => PieceBlocking;
   selectedItemsByParent: ReadonlyMap<string, GrindingPlanningBoardItem[]>;
   completionPendingParentIds?: ReadonlySet<string>;
+  pendingItemIds?: ReadonlySet<string>;
   onSplit: (item: GrindingPlanningBoardItem, quantities: number[]) => Promise<void>;
   onMerge: (items: GrindingPlanningBoardItem[]) => Promise<void>;
   onOpSplit?: (item: GrindingPlanningBoardItem, fromOpNo: number) => Promise<void>;
@@ -42,7 +42,7 @@ const EMPTY_SELECTED_PIECES: ReadonlyMap<string, GrindingPlanningBoardItem[]> = 
 const PIECE_COLORS = ['bg-sky-400', 'bg-violet-400', 'bg-amber-500', 'bg-pink-400', 'bg-green-400', 'bg-rose-400'];
 const PIECE_BORDERS = ['border-t-sky-400', 'border-t-violet-400', 'border-t-amber-500', 'border-t-pink-400', 'border-t-green-400', 'border-t-rose-400'];
 
-export function usePlanningBoardPieceActions({ createEnabled, enabled, resourceCategories, selectedItems, changePieces, completionPendingParentIds, ready = true, blocked = false, blockedMessage = '保存中…', blockedIsError = false, onRemoved, onOpCompletion, changePieceOps }: {
+export function usePlanningBoardPieceActions({ createEnabled, enabled, resourceCategories, selectedItems, changePieces, completionPendingParentIds, pendingItemIds, ready = true, blocked = false, blockedMessage = '保存中…', blockedIsError = false, onRemoved, onOpCompletion, changePieceOps }: {
   changePieceOps?: (item: GrindingPlanningBoardItem, fromOpNo?: number) => Promise<void>;
   onRemoved?: (item: GrindingPlanningBoardItem) => void;
   onOpCompletion?: PieceActions['onOpCompletion'];
@@ -51,6 +51,7 @@ export function usePlanningBoardPieceActions({ createEnabled, enabled, resourceC
   resourceCategories: Record<string, GrindingPlanningBoardCategory> | undefined;
   selectedItems: readonly GrindingPlanningBoardItem[];
   completionPendingParentIds?: ReadonlySet<string>;
+  pendingItemIds?: ReadonlySet<string>;
   ready?: boolean;
   blocked?: boolean;
   blockedMessage?: string;
@@ -87,25 +88,26 @@ export function usePlanningBoardPieceActions({ createEnabled, enabled, resourceC
   return useMemo(() => ({
     ...blockingAccess, onRemoved, createEnabled, enabled,
     isCutting: (item: GrindingPlanningBoardItem) => planningBoardItemCategory(resourceCategories, item) === 'cutting',
-    selectedItemsByParent, completionPendingParentIds,
+    selectedItemsByParent, completionPendingParentIds, pendingItemIds,
     onOpCompletion: (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete', opNo: number) => opCompletionRef.current?.(item, intent, opNo) ?? Promise.resolve(),
     onOpSplit: (item: GrindingPlanningBoardItem, fromOpNo: number) => changePieceOpsRef.current?.(item, fromOpNo) ?? Promise.resolve(),
     onOpMerge: (item: GrindingPlanningBoardItem) => changePieceOpsRef.current?.(item) ?? Promise.resolve(),
     onSplit: (item: GrindingPlanningBoardItem, quantities: number[]) => changePiecesRef.current([item], quantities),
     onMerge: (items: GrindingPlanningBoardItem[]) => changePiecesRef.current(items)
-  }), [blockingAccess, onRemoved, createEnabled, enabled, resourceCategories, selectedItemsByParent, completionPendingParentIds]);
+  }), [blockingAccess, onRemoved, createEnabled, enabled, resourceCategories, selectedItemsByParent, completionPendingParentIds, pendingItemIds]);
 }
 
 type PieceFocusTarget = string | { itemId: string; parentItemId: string };
 
-export function usePlanningBoardPieceFocus(items: readonly GrindingPlanningBoardItem[], pending: boolean, refreshSucceeded = true, focusRevision = 0) {
+export function usePlanningBoardPieceFocus(items: readonly GrindingPlanningBoardItem[], pending: boolean | ReadonlySet<string>, refreshSucceeded = true, focusRevision = 0) {
   const itemIdRef = useRef<PieceFocusTarget | null>(null);
   // Dialog restores a surviving trigger itself. A replacement target lasts
   // until its own refresh settles, without taking focus from a new input.
   useEffect(() => {
-    if (pending || !itemIdRef.current) return;
-    if (document.querySelector('[role="dialog"][aria-modal="true"]')) { itemIdRef.current = null; return; }
     const request = itemIdRef.current;
+    if (!request || (typeof pending === 'boolean' ? pending :
+      typeof request === 'string' ? pending.has(request) : pending.has(request.parentItemId))) return;
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) { itemIdRef.current = null; return; }
     if (!refreshSucceeded) return;
     // Consume at the next successful refresh; another input owns any newer focus.
     itemIdRef.current = null;
@@ -152,7 +154,7 @@ export function PlanningBoardPiecePopover({ item, disabled = false, selected = f
   if (item.kind !== 'piece' && !operable && !open) return <>{label}</>;
   return <span className={`inline-block min-w-8 align-middle ${variant === 'gantt' ? 'shrink-0 whitespace-nowrap' : ''}`} onClick={operable || open ? (event) => event.stopPropagation() : undefined}>
     {(operable || open) && actions
-      ? <PiecePopoverControl variant={variant} item={item} actions={actions} canSplit={canSplit} mergeItems={mergeItems} label={label} disabled={disabled || !operable || actions.completionPendingParentIds?.has(item.parentItemId ?? item.itemId) === true} open={open} setOpen={setOpen} />
+      ? <PiecePopoverControl variant={variant} item={item} actions={actions} canSplit={canSplit} mergeItems={mergeItems} label={label} disabled={disabled || !operable || actions.pendingItemIds?.has(item.itemId) === true || actions.completionPendingParentIds?.has(item.parentItemId ?? item.itemId) === true} open={open} setOpen={setOpen} />
       : label}
     {item.kind === 'piece' && <span className="block h-0.5 overflow-hidden rounded bg-slate-700" aria-hidden="true">
       <span className="block h-full bg-emerald-400" style={{ width: `${Math.min(100, Math.max(0, (quantity ?? 0) / (item.parentPlannedQuantity || 1) * 100))}%` }} />

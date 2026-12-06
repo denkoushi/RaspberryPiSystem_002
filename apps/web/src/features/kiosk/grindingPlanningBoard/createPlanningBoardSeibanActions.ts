@@ -22,7 +22,7 @@ type Options = {
   boardQuery: ReturnType<typeof useKioskGrindingPlanningBoardProgressive>;
   acceptRefreshedState: () => void;
   setOpenFseibans: Dispatch<SetStateAction<ReadonlySet<string>>>;
-  scheduleSplitRefresh: () => void;
+  scheduleSplitRefresh: (fseibans: readonly string[]) => void;
 };
 
 export function createPlanningBoardSeibanActions({
@@ -74,7 +74,7 @@ export function createPlanningBoardSeibanActions({
     }, () => {
       setOpenFseibans((current) => new Set([...current].filter((value) => !additions.includes(value))));
     });
-    if (saved) scheduleSplitRefresh();
+    if (saved) scheduleSplitRefresh(additions);
     return saved;
   };
   const addSeiban = async (fseiban: string): Promise<boolean> => {

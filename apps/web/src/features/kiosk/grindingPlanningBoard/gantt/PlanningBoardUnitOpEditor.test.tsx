@@ -252,12 +252,12 @@ it('refreshes all three offline reads after a 409 and preserves its failure mess
   expect(onPending).toHaveBeenLastCalledWith(false);
 });
 
-it('keeps offline configure waiting for board, load and resource minutes, bypassing the page flow', async () => {
+it('closes offline configure after the page save while resource minutes are still being refreshed', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({ status: 200, data: { dailyHoursByResource: {}, runsThroughBreaksResources: [] } });
   mutation.mockResolvedValueOnce({});
   let offline!: ReturnType<typeof usePlanningBoardOffline>;
   const reads = ['board', 'load', 'resource-minutes'].map(() => vi.fn().mockResolvedValue({}));
-  const run = vi.fn(); const refreshBoard = vi.fn(); const onClose = vi.fn(); const onPending = vi.fn();
+  const run = vi.fn((item, save) => save(item)); const onClose = vi.fn(); const onPending = vi.fn();
   function Harness() {
     offline = usePlanningBoardOffline();
     const { registerRead } = offline;
@@ -266,7 +266,7 @@ it('keeps offline configure waiting for board, load and resource minutes, bypass
         registerRead(key, { read: reads[index], commit: () => undefined }));
       return () => unregister.forEach((remove) => remove());
     }, [registerRead]);
-    return <PlanningBoardUnitOpMutationContext.Provider value={{ run, refreshBoard }}>
+    return <PlanningBoardUnitOpMutationContext.Provider value={{ run, onConflict: vi.fn() }}>
       <PlanningBoardUnitOpEditor item={item} canConfigure disabled={false} onClose={onClose} onPending={onPending} onFailure={vi.fn()} />
     </PlanningBoardUnitOpMutationContext.Provider>;
   }
@@ -275,12 +275,11 @@ it('keeps offline configure waiting for board, load and resource minutes, bypass
   const finish: (() => void)[] = [];
   reads.forEach((read) => { read.mockClear(); read.mockReturnValue(new Promise<void>((resolve) => finish.push(resolve))); });
   fireEvent.click(screen.getByRole('button', { name: '2工程にする' }));
-  await waitFor(() => reads.forEach((read) => expect(read).toHaveBeenCalledTimes(1)));
-  expect(run).not.toHaveBeenCalled(); expect(refreshBoard).not.toHaveBeenCalled();
-  expect(onClose).not.toHaveBeenCalled(); expect(onPending).toHaveBeenLastCalledWith(true);
-  for (const resolve of finish.slice(0, 2)) await act(async () => { resolve(); });
-  expect(onClose).not.toHaveBeenCalled();
-  await act(async () => { finish[2]!(); });
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(reads[0]).not.toHaveBeenCalled();
+  expect(reads[1]).not.toHaveBeenCalled();
+  expect(reads[2]).toHaveBeenCalledTimes(1);
   expect(onPending).toHaveBeenLastCalledWith(false);
+  await act(async () => { finish[0]!(); });
 });
