@@ -70,7 +70,8 @@ function ShelfPartCards({ rows, now, focusRowId }: { rows: HaizenOverviewRow[]; 
     const frame = requestAnimationFrame(() => startTransition(() => setAll(true)));
     return () => cancelAnimationFrame(frame);
   }, [all]);
-  const shown = all ? rows : rows.slice(0, Math.max(FIRST_PART_CARDS, rows.findIndex(row => row.id === focusRowId) + 1));
+  // A part picked from search past the first screen shows every card at once, so it can still scroll to the center.
+  const shown = all || rows.findIndex(row => row.id === focusRowId) >= FIRST_PART_CARDS ? rows : rows.slice(0, FIRST_PART_CARDS);
   return <>{shown.map(row => <PartCard key={row.id} row={row} now={now} focused={row.id === focusRowId} />)}</>;
 }
 
