@@ -1,9 +1,7 @@
 import { stocktakePartKey, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
-import { normalizeMachineName } from '../kiosk/productionSchedule/machineName';
-import { normalizeViewerValue } from '../kiosk/viewer/viewerSearch';
+import { stocktakeSearchWords, type StocktakeSearchWords } from './stocktakeView';
 
-import type { StocktakeSearchWords } from './stocktakeView';
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 
 export type StocktakeItem = HaizenOverviewRow & { fseiban: string; fhincd: string };
@@ -19,12 +17,7 @@ export function findStocktakeTargetOf(targets: StocktakeTargetDto[], row: Haizen
 }
 
 export function buildStocktakeItemSearchIndex(rows: HaizenOverviewRow[], shelfName: (code: string) => string): StocktakeItemEntry[] {
-  return rows.filter(hasStocktakePart).map(row => {
-    const machine = normalizeViewerValue(normalizeMachineName(row.machineName));
-    const name = normalizeViewerValue(row.fhinmei ?? '');
-    const seiban = normalizeViewerValue(row.fseiban);
-    const hin = normalizeViewerValue(row.fhincd);
-    const all = [machine, name, seiban, hin, normalizeViewerValue(shelfName(row.shelfCodeRaw)), normalizeViewerValue(row.shelfCodeRaw)].join('\n');
-    return { row, machine, name, seiban, hin, all };
-  });
+  return rows.filter(hasStocktakePart).map(row => ({
+    row, ...stocktakeSearchWords({ ...row, partName: row.fhinmei, shelfName: shelfName(row.shelfCodeRaw) })
+  }));
 }
