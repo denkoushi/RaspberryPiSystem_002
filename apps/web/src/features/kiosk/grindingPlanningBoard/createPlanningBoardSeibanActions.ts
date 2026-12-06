@@ -84,11 +84,11 @@ export function createPlanningBoardSeibanActions({
   const moveSeiban = (fseiban: string, direction: 'up' | 'down') => {
     const index = registeredFseibans.indexOf(fseiban); const target = direction === 'up' ? index - 1 : index + 1;
     if (index < 0 || target < 0 || target >= registeredFseibans.length) return;
-    const neighbor = registeredFseibans[target];
+    // Swap with the neighbour in the order being saved, which may differ from the shown one while a registration is pending.
     void persistOrder((order) => {
-      if (!order.includes(fseiban) || !order.includes(neighbor)) return order;
-      const next = order.filter((value) => value !== fseiban);
-      next.splice(next.indexOf(neighbor) + (direction === 'down' ? 1 : 0), 0, fseiban);
+      const from = order.indexOf(fseiban); const to = direction === 'up' ? from - 1 : from + 1;
+      if (from < 0 || to < 0 || to >= order.length) return order;
+      const next = [...order]; [next[from], next[to]] = [next[to], next[from]];
       return next;
     });
   };

@@ -12,7 +12,7 @@ import { prisma } from '../../../lib/prisma.js';
 import {
   getGrindingPlanningBoardSeibanCandidates,
   readSeibanRegistrationDates,
-  resolveSeibanCandidateDateRange,
+  resolvePlanningBoardSeibanCandidateDateRange,
   todayJstYmd
 } from '../grinding-planning-board-seiban-candidates.service.js';
 
@@ -72,11 +72,11 @@ describe('grinding planning board seiban candidate date range', () => {
   });
 
   it('clamps month-end for the one-month lookback and three-month lookahead', () => {
-    expect(resolveSeibanCandidateDateRange('2024-03-31')).toEqual({
+    expect(resolvePlanningBoardSeibanCandidateDateRange('2024-03-31')).toEqual({
       rangeStart: '2024-02-29',
       rangeEnd: '2024-06-30'
     });
-    expect(resolveSeibanCandidateDateRange('2024-01-31')).toEqual({
+    expect(resolvePlanningBoardSeibanCandidateDateRange('2024-01-31')).toEqual({
       rangeStart: '2023-12-31',
       rangeEnd: '2024-04-30'
     });
