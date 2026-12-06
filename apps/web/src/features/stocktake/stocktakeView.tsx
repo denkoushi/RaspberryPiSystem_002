@@ -8,6 +8,8 @@ import { matchesViewerSearch, normalizeViewerValue, normalizeViewerWords } from 
 
 export const stocktakeFilters = [['all', '全部'], ['todo', '入力中'], ['unknown', '部品未定'], ['done', '入力済']] as const;
 export type StocktakeFilter = typeof stocktakeFilters[number][0];
+export const stocktakeViewerFilters = [...stocktakeFilters, ['items', '棚の品目']] as const;
+export type StocktakeViewerFilter = typeof stocktakeViewerFilters[number][0];
 
 export type StocktakeSearchField = 'all' | 'machine' | 'name' | 'seiban' | 'hin';
 export type StocktakeSearchWords = Record<StocktakeSearchField, string>;

@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest';
+
+import { buildStocktakeItemSearchIndex, findStocktakeTargetOf, hasStocktakePart } from './stocktakeItemTarget';
+
+import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
+import type { StocktakeTargetDto } from '@raspi-system/slip-match-core';
+
+const row = { id: 'r1', shelfCodeRaw: 'a-1', fseiban: 'FS100', fhincd: 'hb-01', fhinmei: 'ベースプレート', machineName: 'MH-500' } as HaizenOverviewRow;
+const target = (extra: Partial<StocktakeTargetDto>) => ({ id: 't1', fseiban: 'fs100', fhincd: 'HB-01', shelfCodeRaw: 'A-1', ...extra }) as StocktakeTargetDto;
+
+describe('stocktake item target', () => {
+  it('finds the record of the same part on the same shelf ignoring case', () => {
+    expect(findStocktakeTargetOf([target({})], row)?.id).toBe('t1');
+  });
+
+  it('does not match another shelf, another part or a row without a part', () => {
+    expect(findStocktakeTargetOf([target({ shelfCodeRaw: 'B-2' })], row)).toBeUndefined();
+    expect(findStocktakeTargetOf([target({ fhincd: 'HB-02' })], row)).toBeUndefined();
+    expect(findStocktakeTargetOf([target({ shelfCodeRaw: null })], row)).toBeUndefined();
+    expect(findStocktakeTargetOf([target({})], { ...row, fhincd: null })).toBeUndefined();
+  });
+
+  it('indexes only rows that have both numbers', () => {
+    const rows = [row, { ...row, id: 'r2', fseiban: null }];
+    expect(rows.map(hasStocktakePart)).toEqual([true, false]);
+    expect(buildStocktakeItemSearchIndex(rows, () => '研削A-1').map(entry => entry.row.id)).toEqual(['r1']);
+  });
+});

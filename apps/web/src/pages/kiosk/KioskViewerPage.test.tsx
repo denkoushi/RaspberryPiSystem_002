@@ -10,7 +10,7 @@ import { KioskViewerPage } from './KioskViewerPage';
 // The work and menu screens load on first press; give the cold import time when the suite runs in parallel.
 configure({ asyncUtilTimeout: 5000 });
 
-vi.mock('../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() }, getResolvedClientKey: () => 'test-key' }));
+vi.mock('../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() }, getResolvedClientKey: () => 'test-key' }));
 vi.mock('../../features/kiosk/haizen/HaizenShelfPhoto', () => ({ HaizenShelfPhoto: ({ shelf }: { shelf: { shelfCodeRaw: string } }) => <div data-testid="web-photo">{shelf.shelfCodeRaw}</div> }));
 
 vi.mock('../../components/common/ProtectedImage', () => ({
@@ -66,7 +66,7 @@ describe('KioskViewerPage in the app', () => {
     expect(screen.getByText('現品票')).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith('/__haizen-native/local-data/viewer', expect.objectContaining({ cache: 'no-store' }));
-    expect(api.get).not.toHaveBeenCalled();
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(['/mobile-placement/stocktake/targets']);
   });
 
   it('shows 圏外 instead of the update time while the tablet is offline, and the time again when back', async () => {
@@ -148,7 +148,7 @@ describe('KioskViewerPage in the app', () => {
     fireEvent.click(screen.getByRole('button', { name: '英数' }));
     for (const key of ['1', '2', '3']) fireEvent.click(screen.getByRole('button', { name: key }));
     fireEvent.click(screen.getByRole('button', { name: /ベースプレート/ }));
-    const card = (await screen.findByText('1234567')).closest('article');
+    const card = (await screen.findByText('1234567')).closest('button');
     expect(card?.getAttribute('aria-current')).toBe('true');
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' });
     expect(scrollIntoView.mock.contexts[0]).toBe(card);
@@ -444,5 +444,57 @@ describe('KioskViewerPage stocktake', () => {
     expect(screen.getByRole('status')).toHaveTextContent('部品を決めました');
     fireEvent.click(screen.getByRole('button', { name: '一覧' }));
     expect(await screen.findAllByText('2か所')).toHaveLength(2);
+  });
+});
+
+describe('KioskViewerPage stocktake targets', () => {
+  const base = '/mobile-placement/stocktake/targets';
+  const saved = {
+    id: 'stock-new', partName: 'ベースプレート', fseiban: 'FS100', fhincd: 'HB-01', machineName: 'MH-500', quantity: null, countedQuantity: null, listed: false,
+    shelfCodeRaw: 'A-1', shelfName: 'ロボドリル北', actualSlipRaw: null, transferOrderBarcodeRaw: null, slipMatch: null,
+    actualSlipMatch: null, transferSlipMatch: null, photos: []
+  };
+  const openItems = async () => {
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    fireEvent.click(await screen.findByRole('button', { name: '棚の品目' }));
+  };
+
+  it('puts a shelf item on the stocktake list by pressing its 対象 button', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, mailDomain: null } });
+    vi.mocked(api.post).mockResolvedValue({ data: saved });
+    await openItems();
+    const button = await screen.findByRole('button', { name: '対象 ベースプレート' });
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' });
+  });
+
+  it('takes an item off with ifBlank when it is pressed again, and shows the refusal', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [saved], completed: 0, mailDomain: null } });
+    vi.mocked(api.delete).mockResolvedValueOnce({ data: undefined }).mockRejectedValueOnce(Object.assign(new Error('409'), {
+      isAxiosError: true, response: { status: 409, data: { message: '入力済みの記録は外せません' } }
+    }));
+    await openItems();
+    const button = await screen.findByRole('button', { name: '対象 ベースプレート' });
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'false'));
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith(base + '/stock-new', { params: { ifBlank: 'true' } });
+  });
+
+  it('puts a part on the list by tapping its card inside a shelf', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, mailDomain: null } });
+    vi.mocked(api.post).mockResolvedValue({ data: saved });
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
+    const card = await screen.findByRole('button', { name: /ベースプレート/ });
+    fireEvent.click(card);
+    await waitFor(() => expect(card).toHaveAttribute('aria-pressed', 'true'));
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' });
   });
 });

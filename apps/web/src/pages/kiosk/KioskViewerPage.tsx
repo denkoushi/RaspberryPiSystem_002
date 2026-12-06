@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { stocktakeTargetsQuery } from '../../api/domains/stocktake';
 import { preopenHeldCameraStream, SCAN_CAMERA_HOLD_MS, unpinHeldCameraStream } from '../../features/barcode-scan/heldCameraStream';
@@ -16,9 +16,11 @@ import { useMobileLinkStatus } from '../../features/mobile-placement/connectivit
 import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenNative';
 import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
 import { stocktakeCameraConstraints } from '../../features/mobile-placement/shelfPhoto/shelfPhotoCameraConstraints';
+import { hasStocktakePart } from '../../features/stocktake/stocktakeItemTarget';
 import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeView';
 
 import { StocktakePanel } from './viewer/StocktakePanel';
+import { useStocktakeItemToggle, type StocktakeItemToggle } from './viewer/useStocktakeItemToggle';
 import { useViewerData } from './viewer/useViewerData';
 
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
@@ -50,16 +52,23 @@ const tabClass = (on: boolean) => `h-12 shrink-0 whitespace-nowrap px-3.5 text-l
 const chipClass = (on: boolean, width = 'px-3.5') => `h-11 ${width} text-base font-bold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
 const navButton = 'inline-flex h-12 shrink-0 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s2 text-lg font-bold text-inv-text';
 
-function PartCard({ row, now, focused = false }: { row: HaizenOverviewRow; now: number; focused?: boolean }) {
-  const ref = useRef<HTMLElement>(null);
+function PartCard({ row, now, focused = false, item }: { row: HaizenOverviewRow; now: number; focused?: boolean; item: StocktakeItemToggle }) {
+  const ref = useRef<HTMLElement | null>(null);
   useEffect(() => { if (focused) ref.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); }, [focused]);
   const facts: [string, string][] = [['製番', row.fseiban || '—'], ['品番', row.fhincd || '—'], ['製造オーダー', row.manufacturingOrderBarcodeRaw], ['機種名', normalizeMachineName(row.machineName) || '—'], ['分配', formatHaizenBranch(row.branchNo)]];
-  return <article ref={ref} aria-current={focused || undefined} className={`flex flex-col gap-1.5 rounded-[14px] border px-4 py-3 transition-colors duration-700 ${focused ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line bg-inv-s2'}`}>
+  const targetable = hasStocktakePart(row);
+  const on = item.isTarget(row);
+  const card = `relative flex flex-col gap-1.5 rounded-[14px] border px-4 py-3 text-left text-inv-text transition-colors duration-700 ${targetable ? 'pr-[156px]' : ''} ${focused ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line bg-inv-s2'}`;
+  const body = <>
     <div className="flex items-baseline gap-3"><h3 className="m-0 flex-1 text-[26px] font-black">{row.fhinmei || '—'}</h3><span className="text-[22px] font-extrabold tabular-nums">{timeSincePlaced(row.updatedAt, now)}</span></div>
     <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
       {facts.map(([label, value]) => <div key={label} className="flex items-baseline gap-1.5"><dt className="text-sm text-inv-muted">{label}</dt><dd className="m-0 font-mono text-xl font-bold">{value}</dd></div>)}
     </dl>
-  </article>;
+    {targetable && <span aria-hidden className={`absolute right-4 top-1/2 grid h-14 w-[120px] -translate-y-1/2 place-items-center rounded-xl text-[22px] font-black ${on ? 'bg-inv-text text-inv-bg' : 'border-2 border-dashed border-inv-line2 text-inv-faint'}`}>対象</span>}
+  </>;
+  return targetable
+    ? <button ref={element => { ref.current = element; }} type="button" aria-pressed={on} aria-current={focused || undefined} disabled={item.pending.has(row.id)} onClick={() => void item.toggle(row)} className={`${card} w-full disabled:opacity-60`}>{body}</button>
+    : <article ref={element => { ref.current = element; }} aria-current={focused || undefined} className={card}>{body}</article>;
 }
 
 function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecord; shelves: RegisteredShelfEntryDto[]; retryKey: number }) {
@@ -106,9 +115,16 @@ export function KioskViewerPage() {
     setSearchOpen(false);
     setMenuOpen(false);
   };
-  const stocktakeQuery = useQuery({ ...stocktakeTargetsQuery, enabled: stocktake, refetchInterval: 30_000 });
-  const [stocktakeWords, setStocktakeWords] = useState<StocktakeSearchWords>(emptyStocktakeSearchWords);
   const [shelfCode, setShelfCode] = useState<string | null>(null);
+  const stocktakeQuery = useQuery({ ...stocktakeTargetsQuery, enabled: stocktake || (view === 'haizen' && shelfCode !== null), refetchInterval: 30_000 });
+  const [targetError, setTargetError] = useState<string>();
+  const item = useStocktakeItemToggle(stocktakeQuery.data?.targets, setTargetError);
+  useEffect(() => {
+    if (!targetError) return;
+    const timer = window.setTimeout(() => setTargetError(undefined), 1500);
+    return () => window.clearTimeout(timer);
+  }, [targetError]);
+  const [stocktakeWords, setStocktakeWords] = useState<StocktakeSearchWords>(emptyStocktakeSearchWords);
   const [words, setWords] = useState<ViewerSearchWords>(emptyViewerSearchWords);
   const [searchOpen, setSearchOpen] = useState(false);
   const [focusRowId, setFocusRowId] = useState<string | null>(null);
@@ -138,6 +154,8 @@ export function KioskViewerPage() {
     return map;
   }, [data?.placements.rows]);
   const shelfNames = useMemo(() => viewerShelfNames(shelves), [shelves]);
+  const itemShelfNames = useMemo(() => new Map(shelves.map(shelf => [shelf.shelfCodeRaw, haizenShelfName(shelf)])), [shelves]);
+  const itemShelfName = useCallback((code: string) => itemShelfNames.get(code) ?? code, [itemShelfNames]);
   const searchIndex = useMemo(() => buildViewerSearchIndex(data?.placements.rows ?? [], shelves), [data?.placements.rows, shelves]);
   const matchedShelves = useMemo(() => new Set(searchIndex.filter(entry => matchesViewerSearch(entry, needles)).map(entry => entry.row.shelfCodeRaw)), [searchIndex, needles]);
   const visibleShelves = shelves.filter(shelf => !hasWord || matchedShelves.has(shelf.shelfCodeRaw));
@@ -196,6 +214,7 @@ export function KioskViewerPage() {
     {!mobileTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
     {!mobileTab && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
     {stocktake && stocktakeQuery.data && <StocktakePanel {...stocktakeQuery.data} words={stocktakeWords} searchOpen={searchOpen}
+      items={data?.placements.rows ?? []} shelfName={itemShelfName} item={item}
       onWords={setStocktakeWords} onCloseSearch={() => setSearchOpen(false)} />}
     {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
       {visibleShelves.map(shelf => {
@@ -213,7 +232,7 @@ export function KioskViewerPage() {
         <span className="absolute bottom-3 right-3 rounded-xl bg-inv-bg/85 px-3.5 py-1.5 text-[22px] font-extrabold">{(rowsByShelf.get(current.shelfCodeRaw) ?? []).length ? `${rowsByShelf.get(current.shelfCodeRaw)!.length}件` : '空き'}</span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
-        {buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], []).map(row => <PartCard key={row.id} row={row} now={now} focused={row.id === focusRowId} />)}
+        {buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], []).map(row => <PartCard key={row.id} row={row} now={now} focused={row.id === focusRowId} item={item} />)}
       </div>
     </div>}
     {data && view === 'history' && <div className="flex min-h-0 flex-1 flex-col">
@@ -241,6 +260,7 @@ export function KioskViewerPage() {
       {selected && <VerifyDetail record={selected} shelves={shelves} retryKey={query.dataUpdatedAt} />}
     </div>}
     {!stocktake && searchOpen && <ViewerSearchOverlay index={searchIndex} shelves={shelves} initialWords={words} onPick={pickHit} onClose={() => setSearchOpen(false)} />}
+    {targetError && <p role="alert" className="pointer-events-none absolute bottom-[126px] right-5 z-20 rounded-2xl bg-inv-text px-6 py-3.5 text-[26px] font-black text-inv-bg">{targetError}</p>}
     {menuOpen && <Suspense fallback={null}><ViewerMoreMenu onClose={() => setMenuOpen(false)} onSelect={selectMobile} /></Suspense>}
   </section>;
 }
