@@ -4,7 +4,7 @@ import { Dialog } from '../../../components/ui/Dialog';
 import { isHaizenSpeechAvailable, recognizeSpeechNative, stopSpeechNative } from '../haizenNative';
 import { sortShelvesBySetting } from '../registeredShelves';
 import { ShelfPhoto } from '../shelfPhoto/ShelfPhoto';
-import { haizenPhoneStyle, hp } from '../ui/haizenPhoneTokens';
+import { haizenPhoneStyle, haizenTabletStyle, hp } from '../ui/haizenPhoneTokens';
 
 import { HaizenHeader } from './HaizenHeader';
 import { HaizenShelfPhotoViewer } from './HaizenShelfPhotoViewer';
@@ -186,10 +186,11 @@ export function HaizenShelfPhotoPicker({ onClose, onScan, onMaster, wide, ...lis
   onClose: () => void; onScan: () => void; onMaster?: () => void;
 }) {
   const [viewer, setViewer] = useState<RegisteredShelfEntryDto | null>(null);
-  return <div style={haizenPhoneStyle}><Dialog isOpen onClose={onClose} ariaLabel="棚を選ぶ" overlayZIndex={60}
+  const palette = wide ? haizenTabletStyle : haizenPhoneStyle;
+  return <div style={palette}><Dialog isOpen onClose={onClose} ariaLabel="棚を選ぶ" overlayZIndex={60}
     closeOnEsc={!viewer} trapFocus={!viewer}
-    className={`!fixed !inset-0 !m-auto !flex !h-dvh !max-h-none !w-full ${wide ? '!max-w-none' : '!max-w-[480px]'} !flex-col !rounded-none !border-0 !bg-[#0d0f0e] !p-0 !text-[#f2f4f1]`}>
-    <div style={haizenPhoneStyle} className="flex min-h-0 flex-1 flex-col">
+    className={`!fixed !inset-0 !m-auto !flex !h-dvh !max-h-none !w-full ${wide ? '!max-w-none' : '!max-w-[480px]'} !flex-col !rounded-none !border-0 !bg-[var(--hp-bg)] !p-0 !text-[var(--hp-ink)]`}>
+    <div style={palette} className="flex min-h-0 flex-1 flex-col">
       <HaizenShelfPhotoList {...list} wide={wide} onView={setViewer} renderHeader={(speechButton) => <HaizenHeader title="棚を選ぶ" onBack={onClose}>
         <div className="ml-auto flex items-center gap-2.5">{speechButton}<button type="button" className={hp.mini} onClick={onScan}>QR</button></div>
       </HaizenHeader>} />

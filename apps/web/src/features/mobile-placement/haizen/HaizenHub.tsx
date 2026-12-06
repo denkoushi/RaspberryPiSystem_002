@@ -10,7 +10,7 @@ import { useMobileLocalData } from '../local-data/useMobileLocalData';
 import { saveScanFrame, onScanIdle, type FrameDetails } from '../scan-frames/saveScanFrame';
 import { scanFrameStore, shouldSampleFrame } from '../scan-frames/scanFrameStore';
 import { useShelfOfflineQueue } from '../shelfMaster/offline/useShelfOfflineQueue';
-import { haizenPhoneColors as colors, haizenPhoneStyle, hp } from '../ui/haizenPhoneTokens';
+import { haizenPhoneColors, haizenPhoneStyle, haizenTabletColors, haizenTabletStyle, hp } from '../ui/haizenPhoneTokens';
 import { useShelfMachines } from '../useShelfMachines';
 
 import { HaizenBottomNav } from './HaizenBottomNav';
@@ -30,11 +30,11 @@ import type { useOrderPlacementBranches } from '../useOrderPlacementBranches';
 import type { useRegisteredShelves } from '../useRegisteredShelves';
 
 const menuTiles = [
-  { label: '日程', hint: 'エクセルの製番', path: '/kiosk/mobile-placement/schedule-seibans', icon: 'calendar', color: colors.teal },
-  { label: 'パレット', hint: '加工機ごとの部品', path: '/kiosk/mobile-placement/pallet-viz', icon: 'pallet', color: colors.teal },
-  { label: 'Zero2W 配膳', hint: '棚スキャナの記録', path: '/kiosk/mobile-placement/zero2w-status', icon: 'zero', color: colors.slip },
-  { label: '棚マスタ', hint: '写真で棚を登録する', path: '/kiosk/mobile-placement/shelf-master', icon: 'grid', color: colors.actual },
-  { label: '棚卸', hint: null, path: '/kiosk/mobile-placement/stocktake', icon: 'receipt', color: colors.shelf }
+  { label: '日程', hint: 'エクセルの製番', path: '/kiosk/mobile-placement/schedule-seibans', icon: 'calendar', color: haizenPhoneColors.teal },
+  { label: 'パレット', hint: '加工機ごとの部品', path: '/kiosk/mobile-placement/pallet-viz', icon: 'pallet', color: haizenPhoneColors.teal },
+  { label: 'Zero2W 配膳', hint: '棚スキャナの記録', path: '/kiosk/mobile-placement/zero2w-status', icon: 'zero', color: haizenPhoneColors.slip },
+  { label: '棚マスタ', hint: '写真で棚を登録する', path: '/kiosk/mobile-placement/shelf-master', icon: 'grid', color: haizenPhoneColors.actual },
+  { label: '棚卸', hint: null, path: '/kiosk/mobile-placement/stocktake', icon: 'receipt', color: haizenPhoneColors.shelf }
 ] as const;
 
 export type HaizenHubSheet = 'menu' | 'shelves' | 'inputs' | 'pending' | 'needs_check' | null;
@@ -48,6 +48,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
   | { embeddedTab: 'verify' | 'place'; onNavigate?: never; onShelfMaster?: never; onPhoto?: never }
 )) {
   const embedded = embeddedTab !== undefined;
+  const colors = embedded ? haizenTabletColors : haizenPhoneColors;
   const [params] = useSearchParams();
   const targetFseiban = embedded ? undefined : params.get('scheduleFseiban') || undefined;
   const targetProductNo = embedded ? undefined : params.get('scheduleProductNo') || undefined;
@@ -235,7 +236,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
 
   const Content = embedded ? 'div' : 'main';
   const dockWidth = embedded ? ' mx-auto w-full max-w-[480px]' : '';
-  return <div style={haizenPhoneStyle} onPointerDown={unlockHaizenSound} onClickCapture={(e) => { if ((e.target as Element).closest('button')) playHaizenSound('tap'); }} className={embedded ? hp.embeddedFrame : hp.frame}>
+  return <div style={embedded ? haizenTabletStyle : haizenPhoneStyle} onPointerDown={unlockHaizenSound} onClickCapture={(e) => { if ((e.target as Element).closest('button')) playHaizenSound('tap'); }} className={embedded ? hp.embeddedFrame : hp.frame}>
     <div className={embedded ? 'relative flex min-h-0 w-full flex-1 flex-col pb-3' : hp.content}>
       <Content className="relative flex min-h-0 flex-1 flex-col gap-2.5 px-3.5 pt-3.5">
         {tab === 'verify' ? <>

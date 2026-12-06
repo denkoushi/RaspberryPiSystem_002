@@ -23,7 +23,12 @@ function ViewerWorkHub({ activeTab }: { activeTab: ViewerWorkTab }) {
 
 export default function ViewerWorkScreens({ activeTab }: { activeTab: ViewerWorkTab | null }) {
   const hasRouter = useInRouterContext();
-  const work = activeTab && <ViewerWorkHub activeTab={activeTab} />;
+  // Keep the read slips while the user checks a viewing tab; only hide the work screen.
+  const [lastTab, setLastTab] = useState<ViewerWorkTab>(activeTab ?? 'verify');
+  if (activeTab && activeTab !== lastTab) setLastTab(activeTab);
+  const work = <div hidden={!activeTab} className={activeTab ? 'flex min-h-0 flex-1 flex-col' : undefined}>
+    <ViewerWorkHub activeTab={activeTab ?? lastTab} />
+  </div>;
 
   // Keep the outbox running after the user returns to a viewing tab.
   return <MobileSyncProvider>

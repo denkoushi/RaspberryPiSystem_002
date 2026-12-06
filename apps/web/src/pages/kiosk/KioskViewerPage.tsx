@@ -136,7 +136,8 @@ export function KioskViewerPage() {
   const visibleShelves = shelves.filter(shelf => !hasWord || matchedShelves.has(shelf.shelfCodeRaw));
   const pickHit = (picked: ViewerSearchWords, code: string, rowId: string) => {
     setWords(picked); setSearchOpen(false);
-    if (view !== 'haizen') return;
+    if (workTab) setView('haizen');
+    else if (view !== 'haizen') return;
     const found = shelves.some(shelf => shelf.shelfCodeRaw === code);
     setShelfCode(found ? code : null);
     setFocusRowId(found ? rowId : null);

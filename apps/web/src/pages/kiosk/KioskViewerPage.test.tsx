@@ -211,6 +211,12 @@ it('opens the work screens in place and keeps the two workflows independent', as
   expect(screen.getByRole('button', { name: '照合の記録' })).toHaveAttribute('aria-pressed', 'true');
   expect(window.location.pathname).toBe('/kiosk/viewer');
   expect(window.history.length).toBe(historyLength);
+
+  // Checking a viewing tab mid-work keeps the slips that were read.
+  fireEvent.click(verify);
+  expect(screen.getByRole('button', { name: '移動票を読む' })).toHaveTextContent('1234567890');
+  fireEvent.click(place);
+  expect(screen.getByRole('button', { name: '現品票を読む' })).toHaveTextContent('9876543210');
 });
 
 describe('KioskViewerPage stocktake', () => {
