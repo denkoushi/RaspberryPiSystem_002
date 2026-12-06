@@ -13,6 +13,7 @@ import type { DScheduleMinutesBlock } from './parse-d-schedule-minutes.js';
 const mocks = vi.hoisted(() => ({
   run: { id: 'current', kind: 'D_COMPANY', status: 'APPLIED', warnings: [] as unknown[], autoRegisteredSeibans: { planningBoards: {} as Record<string, string[]>, searchHistory: [] as string[], metrics: undefined as DScheduleMinutesMetrics | undefined } },
   newer: false,
+  scheduleDates: vi.fn(async (_client: unknown, _fseibans: string[]) => new Map<string, string | null>()),
   memberships: [] as { fseiban: string; kind: string; lastSourceRunId: string }[],
   previousMinutes: null as null | { sourceRun: { kind: string; meetingDate: Date }; partsCompleteDate: Date },
   membershipUpsert: vi.fn(),
@@ -84,6 +85,7 @@ vi.mock('../grinding-planning-board/state.js', () => ({
   stateUncheckedFseibans: (state: { uncheckedFseibans?: string[] }) => state.uncheckedFseibans ?? []
 }));
 vi.mock('../grinding-planning-board/write.js', () => ({ updateGrindingPlanningBoardSeibanOrder: (...args: unknown[]) => mocks.writeBoard(...args) }));
+vi.mock('../grinding-planning-board-seiban-candidates.service.js', () => ({ readSeibanRegistrationDates: (...args: unknown[]) => mocks.scheduleDates(...args) }));
 vi.mock('../grinding-planning-board/mount-auto-completion.js', () => ({ alignPlanningBoardMountTimingForActiveSites: mocks.align }));
 vi.mock('../production-schedule-search-state.service.js', () => ({
   getProductionScheduleSearchState: (...args: unknown[]) => mocks.readHistory(...args),
@@ -122,6 +124,14 @@ describe('D schedule automatic registration', () => {
     expect(mocks.align).toHaveBeenCalledOnce();
     expect(mocks.writeBoard.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.transactionFinished.mock.invocationCallOrder[0]);
     expect(mocks.transactionFinished).toHaveBeenCalledBefore(mocks.align);
+  });
+
+  it('places a new Excel seiban before a hand-added seiban whose schedule due is later', async () => {
+    mocks.boards.A.seibanOrder = ['FUTURE'];
+    mocks.scheduleDates.mockResolvedValueOnce(new Map([['FUTURE', '2027-03-01']]));
+    mocks.minutes = [{ fseiban: 'NEW', partsCompleteDate: new Date('2027-01-10Z'), assigneesKnown: false, assignees: [] }];
+    await register([block('NEW', '2027-01-10')]);
+    expect(mocks.boards.A.seibanOrder).toEqual(['NEW', 'FUTURE']);
   });
 
   it('still aligns if registration fails after writing one board', async () => {

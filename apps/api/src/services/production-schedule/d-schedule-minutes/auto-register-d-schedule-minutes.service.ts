@@ -9,6 +9,7 @@ import { readMachiningCompletionBySeiban } from '../grinding-planning-board/comp
 import { alignPlanningBoardMountTimingForActiveSites } from '../grinding-planning-board/mount-auto-completion.js';
 import { boardRevision, getOrCreateState, stateOrder, stateUncheckedFseibans } from '../grinding-planning-board/state.js';
 import { insertSeibansByDate } from '../grinding-planning-board/seiban-order.js';
+import { readSeibanRegistrationDates } from '../grinding-planning-board-seiban-candidates.service.js';
 import { updateGrindingPlanningBoardSeibanOrder } from '../grinding-planning-board/write.js';
 import { getProductionScheduleSearchState, updateProductionScheduleSearchState } from '../production-schedule-search-state.service.js';
 import type { DScheduleMinutesBlock, DScheduleMinutesWarning } from './parse-d-schedule-minutes.js';
@@ -90,6 +91,9 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
         else if (!isMachineSectionAssigned(assignees)) nonMachineAssignees.add(fseiban);
       }
       const partsDates = new Map(minutes.map((row) => [row.fseiban, row.partsCompleteDate?.toISOString().slice(0, 10) ?? null]));
+      // Hand-added seibans without an Excel date anchor by their schedule due, the same date their registration used.
+      const anchorDates = new Map(await readSeibanRegistrationDates(prisma, [...new Set([...eligible, ...listed])]));
+      for (const [seiban, date] of partsDates) if (date != null) anchorDates.set(seiban, date);
 
       const reconcile = async (
         previousAuto: string[],
@@ -116,7 +120,7 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
           const nextEntries = entries.filter((seiban) => !moves.has(seiban));
           const insertions = [...additions, ...moves].sort((a, b) =>
             (partsDates.get(a) ?? '9999-12-31').localeCompare(partsDates.get(b) ?? '9999-12-31'));
-          insertSeibansByDate(nextEntries, insertions, partsDates);
+          insertSeibansByDate(nextEntries, insertions, anchorDates);
           const newOwned = insertions.filter((seiban) => !moves.has(seiban));
           owned.push(...newOwned);
           try {
