@@ -52,20 +52,15 @@ export function todayJstYmd(now: Date = new Date()): string {
   return `${values.get('year')}-${values.get('month')}-${values.get('day')}`;
 }
 
-export function resolveSeibanCandidateDateRange(today: string): { rangeStart: string; rangeEnd: string } {
+export function resolveSeibanCandidateDateRange(today: string, monthsAhead = 1): { rangeStart: string; rangeEnd: string } {
   return {
     rangeStart: shiftCalendarMonth(today, -1),
-    rangeEnd: shiftCalendarMonth(today, 1)
+    rangeEnd: shiftCalendarMonth(today, monthsAhead)
   };
 }
 
 /** The planning board offers seibans up to three months ahead, since later ones are sometimes started early. */
-export function resolvePlanningBoardSeibanCandidateDateRange(today: string): { rangeStart: string; rangeEnd: string } {
-  return {
-    rangeStart: shiftCalendarMonth(today, -1),
-    rangeEnd: shiftCalendarMonth(today, 3)
-  };
-}
+export const PLANNING_BOARD_SEIBAN_CANDIDATE_MONTHS_AHEAD = 3;
 
 const dueExpression = Prisma.sql`COALESCE("seibanDue"."dueDate", "n"."dueDate", "supplement"."plannedEndDate")`;
 const fseibanExpression = Prisma.sql`BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')`;
@@ -111,7 +106,7 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
   now?: Date;
 }): Promise<GrindingPlanningBoardSeibanCandidatesResponse> {
   const today = todayJstYmd(params.now);
-  const { rangeStart, rangeEnd } = resolvePlanningBoardSeibanCandidateDateRange(today);
+  const { rangeStart, rangeEnd } = resolveSeibanCandidateDateRange(today, PLANNING_BOARD_SEIBAN_CANDIDATE_MONTHS_AHEAD);
   const completionFilter = params.completionFilter ?? 'incomplete';
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board/seiban-candidates');
   const [winners, policy] = await perf.measure('baseWhereAndPolicy', () => Promise.all([

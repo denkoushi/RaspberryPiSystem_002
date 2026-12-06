@@ -608,8 +608,7 @@ export async function updateGrindingPlanningBoardSeibanOrder(params: {
         nextOrder = stateOrder(current);
         const present = new Set(nextOrder);
         const dates = additionDates ?? new Map<string, string | null>();
-        const additions = requested.filter((fseiban) => !present.has(fseiban))
-          .sort((a, b) => (dates.get(a) ?? '9999-12-31').localeCompare(dates.get(b) ?? '9999-12-31'));
+        const additions = requested.filter((fseiban) => !present.has(fseiban));
         if (additions.length > 0) insertSeibansByDate(nextOrder, additions, dates);
       }
       const saved = await saveSeibanOrderInTransaction(client, current, nextOrder, params.newUncheckedFseibans, params.recheckedFseibans);

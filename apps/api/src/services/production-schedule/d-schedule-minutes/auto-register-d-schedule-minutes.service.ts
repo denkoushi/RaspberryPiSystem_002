@@ -118,8 +118,7 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
           const moves = new Set(repositionManual ? entries.filter((seiban) =>
             firstPartsDates.has(seiban) && partsDates.get(seiban) != null && !auto.has(seiban) && !other.has(seiban)) : []);
           const nextEntries = entries.filter((seiban) => !moves.has(seiban));
-          const insertions = [...additions, ...moves].sort((a, b) =>
-            (partsDates.get(a) ?? '9999-12-31').localeCompare(partsDates.get(b) ?? '9999-12-31'));
+          const insertions = [...additions, ...moves];
           insertSeibansByDate(nextEntries, insertions, anchorDates);
           const newOwned = insertions.filter((seiban) => !moves.has(seiban));
           owned.push(...newOwned);
