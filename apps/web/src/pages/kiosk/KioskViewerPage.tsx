@@ -12,7 +12,7 @@ import { invCard } from '../../features/kiosk/inventory/inventoryUi';
 import { normalizeMachineName } from '../../features/kiosk/productionSchedule/machineName';
 import { buildViewerSearchIndex, emptyViewerSearchWords, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, viewerSearchFields, viewerShelfNames, viewerShelfValue } from '../../features/kiosk/viewer/viewerSearch';
 import { ViewerSearchOverlay } from '../../features/kiosk/viewer/ViewerSearchOverlay';
-import { useMobileConnectivity } from '../../features/mobile-placement/connectivity';
+import { useMobileLinkStatus } from '../../features/mobile-placement/connectivity';
 import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenNative';
 import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
 
@@ -99,7 +99,7 @@ function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecor
 
 export function KioskViewerPage() {
   const query = useViewerData();
-  const online = useMobileConnectivity();
+  const online = useMobileLinkStatus();
   const [view, setView] = useState<'haizen' | 'history' | 'stocktake' | ViewerWorkTab>('haizen');
   const workTab = view === 'verify' || view === 'place' ? view : null;
   const [workStarted, setWorkStarted] = useState(false);

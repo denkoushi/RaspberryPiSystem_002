@@ -110,3 +110,22 @@ export async function mobileRequest<T>(request: () => Promise<T>, { timeoutMs = 
     clearTimeout(timer);
   }
 }
+
+/** Tailscale keeps navigator.onLine true after Wi-Fi drops; the link type turns 'none' or 'unknown' at once. */
+export function hasLocalLink() {
+  const type = mobileConnection()?.type;
+  return type !== 'none' && type !== 'unknown';
+}
+
+function subscribeLocalLink(listener: () => void) {
+  const connection = mobileConnection();
+  connection?.addEventListener('change', listener);
+  return () => { connection?.removeEventListener('change', listener); };
+}
+
+/** For a status display only: also offline when the device has no Wi-Fi or wired link. */
+export function useMobileLinkStatus() {
+  const reachable = useMobileConnectivity();
+  const linked = useSyncExternalStore(subscribeLocalLink, hasLocalLink, () => true);
+  return reachable && linked;
+}
