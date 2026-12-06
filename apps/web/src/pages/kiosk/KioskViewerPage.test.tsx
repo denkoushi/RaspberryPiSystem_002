@@ -372,6 +372,10 @@ describe('KioskViewerPage stocktake', () => {
     expect(screen.getByRole('button', { name: '棚卸' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('写真3/3')).toHaveClass('text-inv-muted');
     expect(screen.getByText('写真1/3')).toHaveClass('text-inv-red');
+    expect(screen.getAllByText('KX-11')).toHaveLength(2);
+    expect(screen.getByText('研削A-1')).not.toHaveClass('text-inv-red');
+    expect(screen.getByText('棚なし')).toHaveClass('text-inv-red');
+    expect(screen.getByText('×1')).toHaveClass('text-inv-muted');
     expect(screen.getByText('/ 2 入力済').parentElement).toHaveTextContent('1 / 2 入力済');
     expect(api.get).toHaveBeenCalledExactlyOnceWith('/mobile-placement/stocktake/targets', { signal: expect.any(AbortSignal) });
     fireEvent.click(screen.getByRole('button', { name: /主軸ハウジング/ }));
