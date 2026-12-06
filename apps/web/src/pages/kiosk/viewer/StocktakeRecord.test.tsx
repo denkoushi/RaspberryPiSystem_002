@@ -140,6 +140,20 @@ describe('閲覧タブレットの棚卸記録', () => {
     expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('2');
   });
 
+  it('続けて押した途中の保存が通り、次の保存に失敗すると数字は通った値に戻る', async () => {
+    let finish!: (value: unknown) => void;
+    vi.mocked(api.put).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockRejectedValueOnce(Object.assign(new AxiosError(), { response: { status: 500 } }));
+    mount([part]);
+    click(/スライドガイド/);
+    click('1つ増やす');
+    click('1つ増やす');
+    expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('4');
+    finish({ data: { ...part, countedQuantity: 3 } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('個数を保存できません');
+    expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('3');
+  });
+
   it('個数の保存中は「この記録を消す」を押せない', async () => {
     let finish!: (value: unknown) => void;
     vi.mocked(api.put).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));

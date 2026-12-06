@@ -57,8 +57,10 @@ async function drain(id: string) {
       const sent = entry.count;
       const saved = await entry.put(sent);
       if (epoch !== mine) return;
-      if (state.entries.get(id)!.count !== sent) continue;
+      // Keep each saved value in the cache, so a later failure falls back to what the server holds.
       await state.entries.get(id)!.onSaved(saved);
+      if (epoch !== mine) return;
+      if (state.entries.get(id)!.count !== sent) continue;
       // The query cache tells its views on the next tick; drop the pressed value only after that, or the old number flashes back.
       await new Promise(resolve => setTimeout(resolve, 0));
       if (epoch !== mine) return;
