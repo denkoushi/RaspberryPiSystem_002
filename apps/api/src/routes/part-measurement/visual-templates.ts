@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { apiProcessGroupToPrisma } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
 import type { MultipartFile } from '@fastify/multipart';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
@@ -189,7 +190,7 @@ export function registerVisualTemplateRoutes(app: FastifyInstance, deps: PartMea
         const { processGroup } = drawingPlacementProposalsQuerySchema.parse(request.query);
         const clientIdentifiers = await resolveBaselineClientIdentifiers(request.headers['x-client-key']);
         return drawingPlacementService.listForEditor(
-          id, processGroup === 'grinding' ? 'GRINDING' : 'CUTTING',
+          id, apiProcessGroupToPrisma(processGroup),
           clientIdentifiers.length > 0 ? { clientIdentifiers } : undefined
         );
       }
@@ -203,7 +204,7 @@ export function registerVisualTemplateRoutes(app: FastifyInstance, deps: PartMea
         const { processGroup, ...body } = drawingPlacementDecisionsBodySchema.parse(request.body);
         return drawingPlacementService.recordDecisions(id, {
           ...body,
-          processGroup: processGroup ? (processGroup === 'grinding' ? 'GRINDING' : 'CUTTING') : undefined
+          processGroup: processGroup ? apiProcessGroupToPrisma(processGroup) : undefined
         });
       }
     );

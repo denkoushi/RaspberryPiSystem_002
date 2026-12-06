@@ -6,8 +6,7 @@ import { InspectionDrawingCreateHeaderBand } from '../InspectionDrawingCreateHea
 import { InspectionDrawingCreateMetadataRow } from '../InspectionDrawingCreateMetadataRow';
 import {
   inspectionDrawingCreateMetadataSlotClassName,
-  inspectionDrawingMetadataGridClassName,
-  inspectionDrawingToolbarSlotClassName
+  inspectionDrawingMetadataGridClassName
 } from '../inspectionDrawingKioskUi';
 
 const drawingSourceControl = (
@@ -18,10 +17,8 @@ const metadataProps = {
   lineageLocked: true,
   fhincd: 'SD000107240',
   onFhincdChange: vi.fn(),
-  resourceCd: '033',
-  onResourceCdChange: vi.fn(),
-  resourceSelectOptions: [{ value: '033', label: '033 (三井HS3A(25号機) / 横型)' }],
-  resourceNameMap: {},
+  fkojun: '10',
+  onFkojunChange: vi.fn(),
   processGroup: 'cutting' as const,
   templateProcessGroup: 'cutting' as const,
   templateName: 'test01',
@@ -37,7 +34,7 @@ const metadataProps = {
 };
 
 describe('InspectionDrawingCreateCompactHeader', () => {
-  it('renders flat band direct children without metadataSlot wrapper', () => {
+  it('renders metadata, drawing, version and zoom in the first row', () => {
     render(
       <InspectionDrawingCreateCompactHeader
         metadata={metadataProps}
@@ -47,17 +44,16 @@ describe('InspectionDrawingCreateCompactHeader', () => {
       />
     );
 
-    const band = screen.getByTestId('inspection-drawing-create-header-band');
-    const directChildTestIds = Array.from(band.children).map((child) =>
+    const row = screen.getByTestId('inspection-drawing-create-header-first-row');
+    const directChildTestIds = Array.from(row.children).map((child) =>
       child.getAttribute('data-testid')
     );
 
     expect(directChildTestIds).toEqual([
       'inspection-drawing-create-meta-row',
-      'inspection-drawing-create-version-badge',
       'inspection-drawing-create-visual-source',
-      'inspection-drawing-create-zoom-slot',
-      'inspection-drawing-create-toolbar-slot'
+      'inspection-drawing-create-version-badge',
+      'inspection-drawing-create-zoom-slot'
     ]);
   });
 
@@ -74,22 +70,6 @@ describe('InspectionDrawingCreateCompactHeader', () => {
     expect(toolbarSlot.querySelector('[data-testid="toolbar-root"]')).toBeTruthy();
   });
 
-  it('keeps toolbar-slot shrink-0 so primary actions stay horizontal', () => {
-    render(
-      <InspectionDrawingCreateCompactHeader
-        metadata={metadataProps}
-        drawingSourceControl={drawingSourceControl}
-        toolbar={<div data-testid="toolbar-root">toolbar</div>}
-      />
-    );
-
-    const toolbarSlot = screen.getByTestId('inspection-drawing-create-toolbar-slot');
-    expect(toolbarSlot).toHaveClass(...inspectionDrawingToolbarSlotClassName.split(' '));
-    expect(toolbarSlot.className).toContain('shrink-0');
-    expect(toolbarSlot.className).not.toContain('flex-1');
-    expect(toolbarSlot.className).not.toContain('min-w-0');
-  });
-
   it('applies shrink-0 to version badge as a flat band item', () => {
     render(
       <InspectionDrawingCreateCompactHeader
@@ -102,20 +82,7 @@ describe('InspectionDrawingCreateCompactHeader', () => {
     expect(screen.getByTestId('inspection-drawing-create-version-badge').className).toContain('shrink-0');
   });
 
-  it('does not wrap chips in metadataSlot class', () => {
-    render(
-      <InspectionDrawingCreateCompactHeader
-        metadata={metadataProps}
-        drawingSourceControl={drawingSourceControl}
-        toolbar={<div>tools</div>}
-      />
-    );
 
-    const metaRow = screen.getByTestId('inspection-drawing-create-meta-row');
-    expect(metaRow.parentElement).toHaveAttribute('data-testid', 'inspection-drawing-create-header-band');
-    expect(metaRow.className).toContain('flex-nowrap');
-    expect(metaRow.className).not.toContain('flex-1');
-  });
 });
 
 describe('InspectionDrawingCreateHeaderBand', () => {
@@ -154,10 +121,8 @@ describe('InspectionDrawingCreateMetadataRow', () => {
         lineageLocked={false}
         fhincd="MD100469601"
         onFhincdChange={vi.fn()}
-        resourceCd="033"
-        onResourceCdChange={vi.fn()}
-        resourceSelectOptions={[{ value: '033', label: '033 (横型)' }]}
-        resourceNameMap={{}}
+        fkojun="10"
+        onFkojunChange={vi.fn()}
         processGroup="cutting"
         templateName="7161サドル"
         onTemplateNameChange={vi.fn()}
@@ -173,7 +138,7 @@ describe('InspectionDrawingCreateMetadataRow', () => {
     );
 
     expect(screen.getByLabelText('品番')).toHaveValue('MD100469601');
-    expect(screen.getByLabelText('資源')).toHaveValue('033');
+    expect(screen.getByLabelText('工順')).toHaveValue('10');
     expect(screen.getByLabelText('テンプレ')).toHaveValue('7161サドル');
     expect(screen.getByLabelText('検査数')).toHaveValue('fixed_count');
     expect(screen.getByLabelText('指定数')).toHaveValue(3);
@@ -185,10 +150,8 @@ describe('InspectionDrawingCreateMetadataRow', () => {
         lineageLocked={false}
         fhincd="MD100469601"
         onFhincdChange={vi.fn()}
-        resourceCd="033"
-        onResourceCdChange={vi.fn()}
-        resourceSelectOptions={[{ value: '033', label: '033 (横型)' }]}
-        resourceNameMap={{}}
+        fkojun="10"
+        onFkojunChange={vi.fn()}
         processGroup="cutting"
         templateName="7161サドル"
         onTemplateNameChange={vi.fn()}
@@ -220,10 +183,8 @@ describe('InspectionDrawingCreateMetadataRow', () => {
         lineageLocked
         fhincd="SD000107240"
         onFhincdChange={vi.fn()}
-        resourceCd="033"
-        onResourceCdChange={vi.fn()}
-        resourceSelectOptions={[{ value: '033', label: '033 (横型)' }]}
-        resourceNameMap={{}}
+        fkojun="10"
+        onFkojunChange={vi.fn()}
         processGroup="cutting"
         templateProcessGroup="cutting"
         onLineageLockedProcessGroupChange={vi.fn()}

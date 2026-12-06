@@ -9,7 +9,6 @@ import {
 } from '../partMeasurementDrawingFileInput';
 
 import {
-  inspectionDrawingCreateFlatBandItemClassName,
   inspectionDrawingKioskDialogClassName,
   inspectionDrawingKioskDialogTitleClassName,
   inspectionDrawingKioskDisabledButtonClass
@@ -39,7 +38,7 @@ function sourceSummary(
 ): string {
   if (visualSource === 'upload') return '新規アップロード';
   if (visualSource === 'pickExisting') {
-    return selectedVisualLabel ? `既存: ${selectedVisualLabel}` : '既存図面';
+    return selectedVisualLabel || '既存図面';
   }
   return '未選択';
 }
@@ -78,14 +77,14 @@ export function InspectionDrawingVisualSourceControl({
     <>
       <div
         data-testid="inspection-drawing-create-visual-source"
-        className={`flex min-w-0 items-center gap-1.5 ${inspectionDrawingCreateFlatBandItemClassName}`}
+        className="flex min-w-0 items-center gap-1.5"
       >
         <span className="whitespace-nowrap text-[0.9rem] font-semibold text-slate-400">図面</span>
         <Button
           {...inspectionDrawingSopTargetProps('open-visual-source')}
           type="button"
           variant="ghostOnDark"
-          className={`min-h-11 max-w-[12rem] truncate px-2 text-sm ${inspectionDrawingKioskDisabledButtonClass}`}
+          className={`min-h-9 min-w-0 whitespace-normal break-words bg-slate-900 px-2.5 py-1 text-[0.95rem] font-normal ${inspectionDrawingKioskDisabledButtonClass}`}
           disabled={contentReadOnly}
           onClick={handleOpen}
           aria-label="図面ソースを選択"
@@ -160,7 +159,7 @@ export function InspectionDrawingVisualSourceControl({
                           }
                         }}
                       >
-                        <span className="truncate font-semibold">{visual.name}</span>
+                        <span className="break-words font-semibold">{visual.name}</span>
                         {selectedVisualTemplateId === visual.id ? (
                           <span className="shrink-0 text-xs text-emerald-300">選択中</span>
                         ) : null}

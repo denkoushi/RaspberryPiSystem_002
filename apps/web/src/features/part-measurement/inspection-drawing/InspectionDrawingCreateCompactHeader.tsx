@@ -1,9 +1,7 @@
 import { InspectionDrawingCreateMetaChipList } from './InspectionDrawingCreateMetaChipList';
 import { InspectionDrawingCreateVersionBadge } from './InspectionDrawingCreateVersionBadge';
 import {
-  inspectionDrawingCreateFlatBandClassName,
-  inspectionDrawingCreateFlatBandItemClassName,
-  inspectionDrawingToolbarSlotClassName
+  inspectionDrawingCreateFlatBandClassName
 } from './inspectionDrawingKioskUi';
 
 import type { InspectionDrawingCreateMetadataRowProps } from './InspectionDrawingCreateMetadataRow';
@@ -16,10 +14,6 @@ type Props = {
   toolbar: ReactNode;
 };
 
-/**
- * 作成/改版専用 — フラット top-band（正本 HTML と同型）。
- * dl / badge / file / zoom / toolbar が band 直下の兄弟。
- */
 export function InspectionDrawingCreateCompactHeader({
   metadata,
   drawingSourceControl,
@@ -33,26 +27,25 @@ export function InspectionDrawingCreateCompactHeader({
       data-testid="inspection-drawing-create-header-band"
       className={inspectionDrawingCreateFlatBandClassName}
     >
-      <InspectionDrawingCreateMetaChipList {...metadata} />
-      {showVersionBadge ? (
-        <InspectionDrawingCreateVersionBadge
-          version={metadata.templateVersion!}
-          isActive={metadata.templateIsActive!}
-        />
-      ) : null}
-      {drawingSourceControl}
-      {centerSlot ? (
-        <div
-          data-testid="inspection-drawing-create-zoom-slot"
-          className={inspectionDrawingCreateFlatBandItemClassName}
-        >
-          {centerSlot}
-        </div>
-      ) : null}
       <div
-        data-testid="inspection-drawing-create-toolbar-slot"
-        className={inspectionDrawingToolbarSlotClassName}
+        data-testid="inspection-drawing-create-header-first-row"
+        className="flex min-h-11 flex-wrap items-center gap-x-[18px] gap-y-1"
       >
+        <InspectionDrawingCreateMetaChipList {...metadata} />
+        {drawingSourceControl}
+        {showVersionBadge ? (
+          <InspectionDrawingCreateVersionBadge
+            version={metadata.templateVersion!}
+            isActive={metadata.templateIsActive!}
+          />
+        ) : null}
+        {centerSlot ? (
+          <div data-testid="inspection-drawing-create-zoom-slot" className="ml-auto shrink-0">
+            {centerSlot}
+          </div>
+        ) : null}
+      </div>
+      <div data-testid="inspection-drawing-create-toolbar-slot">
         {toolbar}
       </div>
     </div>

@@ -1,16 +1,7 @@
 import type { FastifyInstance } from 'fastify';
+import { apiProcessGroupToPrisma } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
 
-
-
-
-
-
-
-
-
-
-
-
+import { listActiveProductionThreeKeyTemplateResourceCds } from '../../services/part-measurement/production-three-key-template-read.js';
 
 
 import {
@@ -21,6 +12,8 @@ import {
   type PartMeasurementRouteDeps
 } from './shared.js';
 
+const activeResourceCdsQuerySchema = activeTemplateExistsQuerySchema.omit({ resourceCd: true });
+
 export function registerProductionTemplateReadRoutes(app: FastifyInstance, deps: PartMeasurementRouteDeps): void {
   const {
     allowView,
@@ -30,7 +23,7 @@ export function registerProductionTemplateReadRoutes(app: FastifyInstance, deps:
 
     app.get('/part-measurement/templates/candidates', { preHandler: allowView }, async (request) => {
       const q = listTemplateCandidatesQuerySchema.parse(request.query);
-      const processGroup = q.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING';
+      const processGroup = apiProcessGroupToPrisma(q.processGroup);
       const rows = await templateCandidateService.listCandidates({
         fhincd: q.fhincd,
         processGroup,
@@ -51,7 +44,7 @@ export function registerProductionTemplateReadRoutes(app: FastifyInstance, deps:
 
     app.get('/part-measurement/templates/active-exists', { preHandler: allowView }, async (request) => {
       const q = activeTemplateExistsQuerySchema.parse(request.query);
-      const processGroup = q.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING';
+      const processGroup = apiProcessGroupToPrisma(q.processGroup);
       const exists = await templateService.existsActiveProductionThreeKeyTemplate(
         q.fhincd,
         processGroup,
@@ -59,6 +52,13 @@ export function registerProductionTemplateReadRoutes(app: FastifyInstance, deps:
         q.fkojun
       );
       return { exists };
+    });
+
+    app.get('/part-measurement/templates/active-resource-cds', { preHandler: allowView }, async (request) => {
+      const q = activeResourceCdsQuerySchema.parse(request.query);
+      const processGroup = apiProcessGroupToPrisma(q.processGroup);
+      const resourceCds = await listActiveProductionThreeKeyTemplateResourceCds(q.fhincd, processGroup, q.fkojun);
+      return { resourceCds };
     });
 
     app.get('/part-measurement/templates', { preHandler: allowView }, async (request) => {
