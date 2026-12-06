@@ -3,10 +3,11 @@ import { useMemo, useState } from 'react';
 import { haizenShelfName } from '../haizen/haizenShelfName';
 import { normalizeMachineName } from '../productionSchedule/machineName';
 
-import { alnumRows, dakuten, emptyViewerSearchWords, handakuten, kanaRows, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, pressViewerKey, viewerNextChars, viewerSearchFields, viewerShelfKeyRows } from './viewerSearch';
+import { alnumRows, dakuten, handakuten, kanaRows, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, pressViewerKey, viewerNextChars, viewerSearchFields, viewerShelfKeyRows } from './viewerSearch';
 
-import type { ViewerSearchEntry, ViewerSearchField, ViewerSearchWords } from './viewerSearch';
+import type { ViewerSearchEntry, ViewerSearchWords } from './viewerSearch';
 import type { RegisteredShelfEntryDto } from '../../mobile-placement/registeredShelves/types';
+import type { ReactElement } from 'react';
 
 /** Drawing every row would make each key press slow on the tablet. */
 const MAX_SHOWN_HITS = 100;
@@ -26,24 +27,26 @@ export function ViewerSearchKeyboard({ keys, isEnabled, onKey, large = false }: 
   </div>;
 }
 
-type Props = {
-  index: ViewerSearchEntry[];
-  shelves: RegisteredShelfEntryDto[];
-  initialWords: ViewerSearchWords;
-  onPick: (words: ViewerSearchWords, shelfCode: string, rowId: string) => void;
-  onClose: () => void;
+type SearchKeyboardProps<F extends string, E extends Record<F, string>> = {
+  fields: [F, string][];
+  index: E[];
+  initialWords: Record<F, string>;
+  /** Own key rows of a field (the 棚 keyboard); null uses the かな / 英数 keyboard. */
+  fieldKeys?: (field: F) => string[][] | null;
+  renderHit: (entry: E, words: Record<F, string>) => ReactElement;
+  onClose: (words: Record<F, string>) => void;
 };
 
-export function ViewerSearchOverlay({ index, shelves, initialWords, onPick, onClose }: Props) {
+export function SearchKeyboardOverlay<F extends string, E extends Record<F, string>>({ fields, index, initialWords, fieldKeys, renderHit, onClose }: SearchKeyboardProps<F, E>) {
   const [words, setWords] = useState(initialWords);
-  const [active, setActive] = useState<ViewerSearchField>(() => viewerSearchFields.find(([field]) => !initialWords[field])?.[0] ?? 'all');
+  const [active, setActive] = useState<F>(() => fields.find(([field]) => !initialWords[field])?.[0] ?? fields[0][0]);
   const [kana, setKana] = useState(true);
   const hits = useMemo(() => { const needles = normalizeViewerWords(words); return index.filter(entry => matchesViewerSearch(entry, needles)); }, [index, words]);
   const nextChars = useMemo(() => viewerNextChars(index, words, active), [index, words, active]);
-  const shelfNames = useMemo(() => new Map(shelves.map(shelf => [shelf.shelfCodeRaw, haizenShelfName(shelf)])), [shelves]);
   const word = words[active];
   const last = word.slice(-1);
-  const hasAnyWord = viewerSearchFields.some(([field]) => words[field]);
+  const hasAnyWord = fields.some(([field]) => words[field]);
+  const ownKeys = fieldKeys?.(active) ?? null;
   const isEnabled = (key: string) => {
     if (key === '゛') return Boolean(dakuten[last]);
     if (key === '゜') return Boolean(handakuten[last]);
@@ -53,24 +56,18 @@ export function ViewerSearchOverlay({ index, shelves, initialWords, onPick, onCl
     return Boolean(first) && nextChars.has(first);
   };
   const press = (key: string) => {
-    if (key === 'クリア') { setWords(emptyViewerSearchWords); setActive('all'); return; }
+    if (key === 'クリア') { setWords(Object.fromEntries(fields.map(([field]) => [field, ''])) as Record<F, string>); setActive(fields[0][0]); return; }
     setWords(current => ({ ...current, [active]: key === '⌫' ? current[active].slice(0, -1) : pressViewerKey(current[active], key) }));
   };
-  const shelfKeys = useMemo(() => viewerShelfKeyRows(shelves), [shelves]);
-  const keys = (active === 'shelf' ? shelfKeys : kana ? kanaRows : alnumRows).flat();
+  const keys = (ownKeys ?? (kana ? kanaRows : alnumRows)).flat();
   return <div className="absolute inset-0 z-10 flex flex-col bg-[#050810]">
     <div className="min-h-0 flex-1 overflow-y-auto border-b border-inv-line">
-      {hits.slice(0, MAX_SHOWN_HITS).map(({ row }) => {
-        return <button key={row.id} type="button" onClick={() => onPick(words, row.shelfCodeRaw, row.id)} className="grid w-full grid-cols-[minmax(0,1fr)_210px] items-center gap-3 border-0 border-b border-inv-line bg-transparent px-4 py-3 text-left text-inv-text">
-          <span className="min-w-0"><span className="block truncate text-2xl font-black">{row.fhinmei || '—'}</span><span className="text-lg text-inv-muted">製番 <b className="font-mono text-inv-text">{row.fseiban || '—'}</b>{'\u3000'}{normalizeMachineName(row.machineName)}</span></span>
-          <span className="text-right text-[22px] font-extrabold text-inv-amber">{shelfNames.get(row.shelfCodeRaw) ?? row.shelfCodeRaw}</span>
-        </button>;
-      })}
+      {hits.slice(0, MAX_SHOWN_HITS).map(entry => renderHit(entry, words))}
     </div>
     <div className="flex shrink-0 flex-col gap-2 bg-[#0b1019] px-3 pb-3.5 pt-2.5">
       <div className="flex items-center gap-2">
         <div role="group" aria-label="探す項目" className="grid min-w-0 flex-1 grid-cols-5 gap-1.5">
-          {viewerSearchFields.map(([field, label]) => {
+          {fields.map(([field, label]) => {
             const on = active === field;
             const labelColor = on ? 'text-[#c4baff]' : 'text-inv-muted';
             return <button key={field} type="button" aria-pressed={on} onClick={() => setActive(field)}
@@ -81,10 +78,30 @@ export function ViewerSearchOverlay({ index, shelves, initialWords, onPick, onCl
             </button>;
           })}
         </div>
-        <button type="button" className="h-14 w-[76px] shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 text-xl font-extrabold text-inv-text disabled:border-[#141a24] disabled:bg-transparent disabled:text-[#3a4558]" disabled={active === 'shelf'} onClick={() => setKana(value => !value)}>{kana ? '英数' : 'かな'}</button>
-        <button type="button" aria-label="やめる" className="h-14 w-[60px] shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 text-[30px] font-bold text-inv-text" onClick={onClose}>×</button>
+        <button type="button" className="h-14 w-[76px] shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 text-xl font-extrabold text-inv-text disabled:border-[#141a24] disabled:bg-transparent disabled:text-[#3a4558]" disabled={ownKeys !== null} onClick={() => setKana(value => !value)}>{kana ? '英数' : 'かな'}</button>
+        <button type="button" aria-label="やめる" className="h-14 w-[60px] shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 text-[30px] font-bold text-inv-text" onClick={() => onClose(words)}>×</button>
       </div>
       <ViewerSearchKeyboard keys={keys} isEnabled={isEnabled} onKey={press} />
     </div>
   </div>;
+}
+
+type Props = {
+  index: ViewerSearchEntry[];
+  shelves: RegisteredShelfEntryDto[];
+  initialWords: ViewerSearchWords;
+  onPick: (words: ViewerSearchWords, shelfCode: string, rowId: string) => void;
+  onClose: () => void;
+};
+
+export function ViewerSearchOverlay({ index, shelves, initialWords, onPick, onClose }: Props) {
+  const shelfNames = useMemo(() => new Map(shelves.map(shelf => [shelf.shelfCodeRaw, haizenShelfName(shelf)])), [shelves]);
+  const shelfKeys = useMemo(() => viewerShelfKeyRows(shelves), [shelves]);
+  return <SearchKeyboardOverlay fields={viewerSearchFields} index={index} initialWords={initialWords} onClose={onClose}
+    fieldKeys={field => field === 'shelf' ? shelfKeys : null}
+    renderHit={({ row }, words) =>
+      <button key={row.id} type="button" onClick={() => onPick(words, row.shelfCodeRaw, row.id)} className="grid w-full grid-cols-[minmax(0,1fr)_210px] items-center gap-3 border-0 border-b border-inv-line bg-transparent px-4 py-3 text-left text-inv-text">
+        <span className="min-w-0"><span className="block truncate text-2xl font-black">{row.fhinmei || '—'}</span><span className="text-lg text-inv-muted">製番 <b className="font-mono text-inv-text">{row.fseiban || '—'}</b>{'\u3000'}{normalizeMachineName(row.machineName)}</span></span>
+        <span className="text-right text-[22px] font-extrabold text-inv-amber">{shelfNames.get(row.shelfCodeRaw) ?? row.shelfCodeRaw}</span>
+      </button>} />;
 }

@@ -69,16 +69,19 @@ export type ViewerSearchWords = Record<ViewerSearchField, string>;
 export const emptyViewerSearchWords: ViewerSearchWords = { all: '', machine: '', name: '', seiban: '', shelf: '' };
 
 /** Normalizes every word once, so a key press does not normalize per entry. */
-export const normalizeViewerWords = (words: ViewerSearchWords): ViewerSearchWords =>
-  ({ all: normalizeViewerValue(words.all), machine: normalizeViewerValue(words.machine), name: normalizeViewerValue(words.name), seiban: normalizeViewerValue(words.seiban), shelf: normalizeViewerValue(words.shelf) });
+export function normalizeViewerWords<F extends string>(words: Record<F, string>): Record<F, string> {
+  const result = {} as Record<F, string>;
+  for (const field of Object.keys(words) as F[]) result[field] = normalizeViewerValue(words[field]);
+  return result;
+}
 
 /** `needles` are already normalized; every non-empty one must be in its own field. */
-export function matchesViewerSearch(entry: ViewerSearchEntry, needles: ViewerSearchWords): boolean {
-  return viewerSearchFields.every(([field]) => !needles[field] || entry[field].includes(needles[field]));
+export function matchesViewerSearch<F extends string>(entry: Record<F, string>, needles: Record<F, string>): boolean {
+  return (Object.keys(needles) as F[]).every(field => !needles[field] || entry[field].includes(needles[field]));
 }
 
 /** Characters that can follow the word of `field` in an entry that still matches the other words. */
-export function viewerNextChars(index: ViewerSearchEntry[], words: ViewerSearchWords, field: ViewerSearchField): Set<string> {
+export function viewerNextChars<F extends string>(index: Record<F, string>[], words: Record<F, string>, field: F): Set<string> {
   const needles = normalizeViewerWords(words);
   const own = needles[field];
   const others = { ...needles, [field]: '' };

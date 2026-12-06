@@ -1,5 +1,5 @@
 import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakePartKey, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { mailStocktakePdf, stocktakeErrorMessage } from '../../../api/domains/stocktake';
 import { Dialog } from '../../../components/ui/Dialog';
@@ -7,17 +7,17 @@ import { BARCODE_FORMAT_PRESET_ALL_COMMON, BarcodeScanModal, KIOSK_STANDARD_BARC
 import { SCAN_CAMERA_HOLD_MS } from '../../../features/barcode-scan/heldCameraStream';
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
 import { alnumRows } from '../../../features/kiosk/viewer/viewerSearch';
-import { keyBase } from '../../../features/kiosk/viewer/ViewerSearchOverlay';
+import { keyBase, SearchKeyboardOverlay } from '../../../features/kiosk/viewer/ViewerSearchOverlay';
 import {
-  filterStocktakeTargets, groupStocktakeTargets, stocktakeFilters, StocktakeMarks,
-  stocktakePartLine, StocktakePartName
+  buildStocktakeSearchIndex, filterStocktakeTargets, groupStocktakeTargets, stocktakeFilters, StocktakeMarks,
+  stocktakePartLine, StocktakePartName, stocktakeSearchFields
 } from '../../../features/stocktake/stocktakeView';
 import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 
 import { StocktakeDock, StocktakeRecord } from './StocktakeRecord';
 import { useViewerStocktakeRecord } from './useViewerStocktakeRecord';
 
-import type { StocktakeFilter } from '../../../features/stocktake/stocktakeView';
+import type { StocktakeFilter, StocktakeSearchWords } from '../../../features/stocktake/stocktakeView';
 import type { FormEvent } from 'react';
 
 const segment = 'inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2';
@@ -98,13 +98,13 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
   </Dialog>;
 }
 
-export function StocktakePanel({ targets, completed, mailDomain, search, searchOpen, onSearch, onCloseSearch }: {
+export function StocktakePanel({ targets, completed, mailDomain, words, searchOpen, onWords, onCloseSearch }: {
   targets: StocktakeTargetDto[];
   completed: number;
   mailDomain: string | null;
-  search: string;
+  words: StocktakeSearchWords;
   searchOpen: boolean;
-  onSearch: (value: string) => void;
+  onWords: (words: StocktakeSearchWords) => void;
   onCloseSearch: () => void;
 }) {
   const [filter, setFilter] = useState<StocktakeFilter>('all');
@@ -113,7 +113,23 @@ export function StocktakePanel({ targets, completed, mailDomain, search, searchO
   const flow = useViewerStocktakeRecord(targets, text => setNotice({ text }));
   const { target, scan, busy } = flow;
   const groups = groupStocktakeTargets(targets);
-  const visible = filterStocktakeTargets(targets, filter, search);
+  const visible = filterStocktakeTargets(targets, filter, words);
+  const searchIndex = useMemo(() => buildStocktakeSearchIndex(filterStocktakeTargets(targets, filter)), [targets, filter]);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const rows = useRef(new Map<string, HTMLElement>());
+  const searching = searchOpen && !target && scan === null;
+
+  useEffect(() => {
+    if (searchOpen && target) flow.open(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchOpen, target]);
+  useEffect(() => { if (searchOpen && scan !== null) onCloseSearch(); }, [searchOpen, scan, onCloseSearch]);
+  useEffect(() => {
+    if (!focusId) return;
+    rows.current.get(focusId)?.scrollIntoView?.({ block: 'center' });
+    const timer = window.setTimeout(() => setFocusId(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [focusId]);
 
   useEffect(() => {
     if (!notice) return;
@@ -135,9 +151,10 @@ export function StocktakePanel({ targets, completed, mailDomain, search, searchO
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {visible.length === 0 && <p className="m-auto text-[22px] text-inv-faint">ありません</p>}
-        {visible.map(target => <button key={target.id} type="button" disabled={busy}
+        {visible.map(target => <button key={target.id} type="button" disabled={busy} ref={element => { if (element) rows.current.set(target.id, element); else rows.current.delete(target.id); }}
           onClick={() => { flow.clearError(); flow.open(target.id); }}
-          className="grid w-full grid-cols-[minmax(0,1fr)_minmax(0,140px)_minmax(48px,76px)_minmax(52px,84px)_minmax(72px,96px)_minmax(48px,76px)] items-center gap-2.5 border-b border-inv-line px-3 py-3 text-left">
+          className={'grid w-full grid-cols-[minmax(0,1fr)_minmax(0,140px)_minmax(48px,76px)_minmax(52px,84px)_minmax(72px,96px)_minmax(48px,76px)] items-center gap-2.5 border-b px-3 py-3 text-left '
+            + (focusId === target.id ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line')}>
           <span className="min-w-0">
             <strong className="block truncate text-[22px] font-black">
               <StocktakePartName target={target} places={groups.get(stocktakePartKey(target))?.length} tablet />
@@ -155,13 +172,14 @@ export function StocktakePanel({ targets, completed, mailDomain, search, searchO
       title="移動票・現品票を読む" showInstructions={false} onSuccess={flow.scanSlip} onAbort={() => flow.setScan(null)} />
     {mailOpen && mailDomain && <StocktakeMailDialog targets={targets} domain={mailDomain} onClose={() => setMailOpen(false)}
       onSent={() => { setMailOpen(false); setNotice({ text: '送りました', mail: true }); }} />}
-    {searchOpen && <Dialog isOpen onClose={onCloseSearch} ariaLabel="検索" className={dialog} overlayZIndex={65}>
-      <form onSubmit={event => { event.preventDefault(); onCloseSearch(); }} className="flex gap-2">
-        <input aria-label="検索" placeholder="製番・品番・品名" value={search} onChange={event => onSearch(event.target.value)}
-          className="h-12 min-w-0 flex-1 rounded-xl border border-inv-line2 bg-inv-bg px-3 text-xl" />
-        <button type="submit" className={button}>検索</button>
-      </form>
-    </Dialog>}
+    {searching && <SearchKeyboardOverlay fields={stocktakeSearchFields} index={searchIndex} initialWords={words}
+      onClose={picked => { onWords(picked); onCloseSearch(); }}
+      renderHit={({ target: hit }, picked) => <button key={hit.id} type="button" onClick={() => { onWords(picked); onCloseSearch(); setFocusId(hit.id); }}
+        className="grid w-full grid-cols-[minmax(0,1fr)_210px] items-center gap-3 border-0 border-b border-inv-line bg-transparent px-4 py-3 text-left text-inv-text">
+        <span className="min-w-0"><strong className="block truncate text-2xl font-black"><StocktakePartName target={hit} tablet /></strong>
+          <span className="text-lg text-inv-muted">製番 <b className="font-mono text-inv-text">{hit.fseiban || '—'}</b>{'\u3000'}品番 <b className="font-mono text-inv-text">{hit.fhincd || '—'}</b>{'\u3000'}{normalizeMachineName(hit.machineName)}</span></span>
+        <span className="text-right text-[22px] font-extrabold text-inv-amber">{hit.shelfName ?? '—'}</span>
+      </button>} />}
     {notice && <div role="status" className={'pointer-events-none absolute z-20 bg-inv-text font-black text-inv-bg ' + (notice.mail
       ? 'bottom-[110px] left-1/2 -translate-x-1/2 rounded-[14px] px-[22px] py-3 text-center text-[22px]'
       : 'bottom-[126px] right-5 rounded-2xl px-6 py-3.5 text-[26px]')}>{notice.text}</div>}

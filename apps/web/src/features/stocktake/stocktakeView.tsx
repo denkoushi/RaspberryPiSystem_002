@@ -4,16 +4,36 @@ import { useQuery } from '@tanstack/react-query';
 import { stocktakePartsQuery, stocktakePhotoSource } from '../../api/domains/stocktake';
 import { ProtectedImage } from '../../components/common/ProtectedImage';
 import { normalizeMachineName } from '../kiosk/productionSchedule/machineName';
-import { normalizeViewerValue } from '../kiosk/viewer/viewerSearch';
+import { matchesViewerSearch, normalizeViewerValue, normalizeViewerWords } from '../kiosk/viewer/viewerSearch';
 
 export const stocktakeFilters = [['all', '全部'], ['todo', '入力中'], ['unknown', '部品未定'], ['done', '入力済']] as const;
 export type StocktakeFilter = typeof stocktakeFilters[number][0];
 
-export function filterStocktakeTargets(targets: StocktakeTargetDto[], filter: StocktakeFilter, search = '') {
-  const needle = normalizeViewerValue(search);
+export type StocktakeSearchField = 'all' | 'machine' | 'name' | 'seiban' | 'hin';
+export type StocktakeSearchWords = Record<StocktakeSearchField, string>;
+export const stocktakeSearchFields: [StocktakeSearchField, string][] = [['all', 'すべて'], ['machine', '機種名'], ['name', '品名'], ['seiban', '製番'], ['hin', '品番']];
+export const emptyStocktakeSearchWords: StocktakeSearchWords = { all: '', machine: '', name: '', seiban: '', hin: '' };
+export type StocktakeSearchEntry = StocktakeSearchWords & { target: StocktakeTargetDto };
+
+/** The compared values of every record, made once so a key press only runs the comparison. */
+export function buildStocktakeSearchIndex(targets: StocktakeTargetDto[]): StocktakeSearchEntry[] {
+  return targets.map(target => {
+    const machine = normalizeViewerValue(normalizeMachineName(target.machineName));
+    const name = normalizeViewerValue(target.partName ?? '');
+    const seiban = normalizeViewerValue(target.fseiban ?? '');
+    const hin = normalizeViewerValue(target.fhincd ?? '');
+    const all = [machine, name, seiban, hin, normalizeViewerValue(target.shelfName ?? ''), normalizeViewerValue(target.shelfCodeRaw ?? '')].join('\n');
+    return { target, machine, name, seiban, hin, all };
+  });
+}
+
+export function filterStocktakeTargets(targets: StocktakeTargetDto[], filter: StocktakeFilter, search: string | StocktakeSearchWords = '') {
+  const needle = typeof search === 'string' ? normalizeViewerValue(search) : '';
+  const needles = typeof search === 'string' ? null : normalizeViewerWords(search);
+  const entries = needles && stocktakeSearchFields.some(([field]) => needles[field]) ? new Map(buildStocktakeSearchIndex(targets).map(entry => [entry.target, entry])) : null;
   return targets.filter(target =>
     (filter === 'all' || (filter === 'unknown' ? !stocktakeHasPart(target) : isStocktakeComplete(target) === (filter === 'done')))
-    && (!needle || [target.fseiban, target.fhincd, target.partName, target.machineName, target.shelfName, target.shelfCodeRaw]
+    && (needles && entries ? matchesViewerSearch(entries.get(target)!, needles) : !needle || [target.fseiban, target.fhincd, target.partName, target.machineName, target.shelfName, target.shelfCodeRaw]
       .some(value => value && normalizeViewerValue(value).includes(needle)))
   );
 }
