@@ -1,5 +1,6 @@
 import { Dialog } from '../../../components/ui/Dialog';
 import { haizenMenuTiles } from '../../mobile-placement/haizen/haizenMenuTiles';
+import { haizenTabletColors } from '../../mobile-placement/ui/haizenPhoneTokens';
 
 import './viewerMoreMenu.css';
 
@@ -11,14 +12,12 @@ const viewerMoreTiles = [
 
 export type ViewerMoreTab = typeof viewerMoreTiles[number]['id'];
 
-const tileColors = { slip: '#39d0f0', teal: '#2dd4bf', actual: '#a99bff' };
-
 export default function ViewerMoreMenu({ onClose, onSelect }: { onClose: () => void; onSelect: (tab: ViewerMoreTab) => void }) {
   return <Dialog isOpen onClose={onClose} title="ほかの画面"
     overlayClassName="viewer-more-overlay" className="viewer-more-panel">
     <div className="viewer-more-tiles">
       {viewerMoreTiles.map(tile => <button key={tile.id} type="button" aria-label={tile.label} onClick={() => onSelect(tile.id)}>
-        <span aria-hidden className="viewer-more-mark" style={{ borderColor: tileColors[tile.color] }} />
+        <span aria-hidden className="viewer-more-mark" style={{ borderColor: haizenTabletColors[tile.color] }} />
         <span>{tile.label}{tile.hint && <small>{tile.hint}</small>}</span>
       </button>)}
     </div>
