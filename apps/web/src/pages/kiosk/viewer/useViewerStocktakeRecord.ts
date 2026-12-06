@@ -7,6 +7,8 @@ import {
 } from '../../../api/domains/stocktake';
 import { updateStocktakeTargetsCache } from '../../../features/stocktake/stocktakeCache';
 
+import { clearStocktakePhotoError, useStocktakePhotoUploads } from './stocktakePhotoUploads';
+
 import type { StocktakePart, StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
 const queryKey = stocktakeTargetsQuery.queryKey;
@@ -20,6 +22,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const target = targets.find(record => record.id === selectedId);
+  const photoError = useStocktakePhotoUploads().error;
 
   function open(id: string | null, nextPicker: typeof picker = null) {
     setSelectedId(id);
@@ -31,6 +34,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     saving.current = true;
     setBusy(true);
     setError(undefined);
+    clearStocktakePhotoError();
     try {
       if (navigator.onLine === false) {
         setError('オフラインです');
@@ -130,6 +134,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     });
   }
 
-  return { target, picker, setPicker, scan, setScan, scanSlip, busy, error, clearError: () => setError(undefined),
+  return { target, picker, setPicker, scan, setScan, scanSlip, busy, error: error ?? photoError,
+    clearError: () => { setError(undefined); clearStocktakePhotoError(); },
     open, beginRecord, pickShelf, pickPart, run, saveTarget, updateTargets, remove };
 }

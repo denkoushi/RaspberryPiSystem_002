@@ -10,7 +10,7 @@ import type { ShelfQueueRecord } from '../../offline/shelfOfflineQueueStore';
 
 const offline = vi.hoisted(() => ({ records: [] as ShelfQueueRecord[], submit: vi.fn(), remove: vi.fn() }));
 vi.mock('../../offline/useShelfOfflineQueue', () => ({ useShelfOfflineQueue: () => offline }));
-vi.mock('../../../shelfPhoto/resizeShelfPhoto', () => ({ resizeShelfPhoto: vi.fn(async () => ({ contentType: 'image/jpeg', dataBase64: 'photo' })), rotateShelfPhoto: vi.fn(async () => ({ contentType: 'image/jpeg', dataBase64: 'rotated' })) }));
+vi.mock('../../../shelfPhoto/resizeShelfPhoto', async importOriginal => ({ shelfPhotoSrc: (await importOriginal<typeof import('../../../shelfPhoto/resizeShelfPhoto')>()).shelfPhotoSrc, resizeShelfPhoto: vi.fn(async () => ({ contentType: 'image/jpeg', dataBase64: 'photo' })), rotateShelfPhoto: vi.fn(async () => ({ contentType: 'image/jpeg', dataBase64: 'rotated' })) }));
 
 vi.mock('../../../../../api/client', () => ({
   getMobilePlacementShelfMachines: vi.fn(), getMobilePlacementRegisteredShelves: vi.fn(), getMobilePlacementShelfPhoto: vi.fn(),
