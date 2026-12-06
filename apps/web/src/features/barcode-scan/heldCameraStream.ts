@@ -15,6 +15,8 @@ let listening = false;
 /** 棚卸の中など、画面を離れるまでカメラを開いておく間の条件(印が無ければ null) */
 let pinned: MediaStreamConstraints | null = null;
 let pending: { key: string; done: Promise<void> } | null = null;
+/** 読み取りや写真に渡して使用中のカメラ。使用中に先開きして二重に開かないため */
+let lent: MediaStream | null = null;
 
 const isLive = (stream: MediaStream) => {
   const tracks = stream.getVideoTracks();
@@ -46,6 +48,7 @@ export function preopenHeldCameraStream(constraints: MediaStreamConstraints): vo
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
   pinned = constraints;
   listen();
+  if (lent && isLive(lent)) return;
   const key = JSON.stringify(constraints);
   if (held && held.key === key && isLive(held.stream)) {
     if (held.timer) clearTimeout(held.timer);
@@ -84,13 +87,17 @@ export async function openHeldCameraStream(constraints: MediaStreamConstraints):
   if (current && current.key === key && isLive(current.stream)) {
     held = null;
     if (current.timer) clearTimeout(current.timer);
+    lent = current.stream;
     return { stream: current.stream, reused: true };
   }
   stopHeldCameraStream();
-  return { stream: await navigator.mediaDevices.getUserMedia(constraints), reused: false };
+  const stream = await navigator.mediaDevices.getUserMedia(constraints);
+  lent = stream;
+  return { stream, reused: false };
 }
 
 export function releaseHeldCameraStream(stream: MediaStream, constraints: MediaStreamConstraints, holdMs: number): void {
+  if (lent === stream) lent = null;
   if (held?.stream !== stream) stopHeldCameraStream();
   else if (held.timer) clearTimeout(held.timer);
   if (!isLive(stream) || isHidden()) {

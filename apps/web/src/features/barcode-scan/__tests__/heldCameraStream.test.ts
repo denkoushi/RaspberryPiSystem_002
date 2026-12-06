@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openHeldCameraStream, preopenHeldCameraStream, releaseHeldCameraStream, stopHeldCameraStream, unpinHeldCameraStream } from '../heldCameraStream';
 
+const opened: Array<{ stop: () => void }> = [];
 const makeStream = () => {
   const track = { readyState: 'live', muted: false, stop: vi.fn(() => { track.readyState = 'ended'; }) };
+  opened.push(track);
   return { stream: { getVideoTracks: () => [track], getTracks: () => [track] } as unknown as MediaStream, track };
 };
 
@@ -20,6 +22,7 @@ describe('heldCameraStream', () => {
   afterEach(() => {
     unpinHeldCameraStream(0);
     stopHeldCameraStream();
+    opened.splice(0).forEach(track => track.stop());
     vi.useRealTimers();
   });
 
@@ -133,5 +136,16 @@ describe('heldCameraStream', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
     expect(await openHeldCameraStream(scan)).toEqual({ stream: second.stream, reused: true });
+  });
+
+  it('読み取りや写真でカメラを使っている間は、先開きで2本目を開かない', async () => {
+    const first = makeStream();
+    getUserMedia.mockResolvedValueOnce(first.stream);
+    const using = await openHeldCameraStream(scan);
+    preopenHeldCameraStream(scan);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    releaseHeldCameraStream(using.stream, scan, 20_000);
+    vi.advanceTimersByTime(20_000);
+    expect(first.track.stop).not.toHaveBeenCalled();
   });
 });
