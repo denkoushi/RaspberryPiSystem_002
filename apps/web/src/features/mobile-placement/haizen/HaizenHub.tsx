@@ -33,6 +33,8 @@ import type { useRegisteredShelves } from '../useRegisteredShelves';
 
 export type HaizenHubSheet = 'menu' | 'shelves' | 'inputs' | 'pending' | 'needs_check' | null;
 
+const HAIZEN_SCAN_CAMERA = { holdMs: SCAN_CAMERA_HOLD_MS };
+
 export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, onShelfMaster, onPhoto, embeddedTab }: {
   mp: HaizenState; shelves: ReturnType<typeof useRegisteredShelves>;
   sheet: HaizenHubSheet; setSheet: (sheet: HaizenHubSheet) => void;
@@ -358,7 +360,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
       </section>)}
       {(sheet === 'pending' ? queue.pending : queue.needsCheck).length === 0 && <p className={hp.empty}>記録はありません</p>}
     </HaizenSheet>}
-    <BarcodeScanModal onFrameCaptured={captureFrame} open={mp.scanField !== null} formats={mp.scanFormats} engine="auto-native" holdCameraMs={SCAN_CAMERA_HOLD_MS} {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
+    <BarcodeScanModal onFrameCaptured={captureFrame} open={mp.scanField !== null} formats={mp.scanFormats} engine="auto-native" camera={HAIZEN_SCAN_CAMERA} {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
       onSuccess={(text) => {
         if (tab === 'place' && (mp.scanField === 'transferOrder' || mp.scanField === 'placePurchaseOrder')) {
           if (text.trim()) playHaizenSound('decide');
