@@ -384,6 +384,33 @@ describe('KioskViewerPage stocktake', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('searches the stocktake list with the same keyboard as the other tabs', async () => {
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    const base = {
+      id: 'stock-a', partName: '主軸ハウジング', fseiban: 'B998011', fhincd: 'SH-7781-C', machineName: 'KX-11', quantity: 1, countedQuantity: 1, listed: true,
+      shelfCodeRaw: 'A-1', shelfName: '研削A-1', actualSlipRaw: null, transferOrderBarcodeRaw: null, slipMatch: null,
+      actualSlipMatch: null, transferSlipMatch: null, photos: []
+    };
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [base, { ...base, id: 'stock-b', partName: 'ブラケット', fhincd: 'BR-1' }], completed: 0, mailDomain: null } });
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    expect(await screen.findByRole('button', { name: /主軸ハウジング/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '検索' }));
+    const fields = within(screen.getByRole('group', { name: '探す項目' }));
+    for (const label of ['すべて', '機種名', '品名', '製番', '品番']) expect(fields.getByRole('button', { name: label })).toBeInTheDocument();
+    fireEvent.click(fields.getByRole('button', { name: '品番' }));
+    fireEvent.click(screen.getByRole('button', { name: '英数' }));
+    expect(screen.getByRole('button', { name: 'Z' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'B' }));
+    expect(screen.getAllByText('ブラケット')).toHaveLength(2);
+    expect(screen.getAllByText('主軸ハウジング')).toHaveLength(1);
+    fireEvent.click(screen.getAllByText('ブラケット')[1]);
+    expect(screen.queryByRole('group', { name: '探す項目' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ブラケット/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /主軸ハウジング/ })).not.toBeInTheDocument();
+  });
+
   it('links an unknown part on the tablet and reloads the sibling shelves with a total', async () => {
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
     const unknown = {

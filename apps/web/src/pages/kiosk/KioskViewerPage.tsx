@@ -14,6 +14,7 @@ import { ViewerSearchOverlay } from '../../features/kiosk/viewer/ViewerSearchOve
 import { useMobileLinkStatus } from '../../features/mobile-placement/connectivity';
 import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenNative';
 import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
+import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeView';
 
 import { StocktakePanel } from './viewer/StocktakePanel';
 import { useViewerData } from './viewer/useViewerData';
@@ -24,6 +25,7 @@ import type { ViewerMoreTab } from '../../features/kiosk/viewer/ViewerMoreMenu';
 import type { ViewerSearchWords } from '../../features/kiosk/viewer/viewerSearch';
 import type { ViewerWorkTab } from '../../features/kiosk/viewer/ViewerWorkScreens';
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
+import type { StocktakeSearchWords } from '../../features/stocktake/stocktakeView';
 
 const NATIVE_BASE = HAIZEN_NATIVE_ROOT;
 const isNative = isHaizenNativeAvailable;
@@ -103,7 +105,7 @@ export function KioskViewerPage() {
     setMenuOpen(false);
   };
   const stocktakeQuery = useQuery({ ...stocktakeTargetsQuery, enabled: stocktake, refetchInterval: 30_000 });
-  const [stocktakeTerm, setStocktakeTerm] = useState('');
+  const [stocktakeWords, setStocktakeWords] = useState<StocktakeSearchWords>(emptyStocktakeSearchWords);
   const [shelfCode, setShelfCode] = useState<string | null>(null);
   const [words, setWords] = useState<ViewerSearchWords>(emptyViewerSearchWords);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -150,7 +152,7 @@ export function KioskViewerPage() {
   const records = periodRecords.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
   const selected = records.find(record => record.id === recordId) ?? records[0];
   const activeQuery = stocktake ? stocktakeQuery : query;
-  const searchTerm = stocktake ? stocktakeTerm : viewerSearchFields.map(([field]) => words[field]).filter(Boolean).join('・');
+  const searchTerm = (stocktake ? stocktakeSearchFields.map(([field]) => stocktakeWords[field]) : viewerSearchFields.map(([field]) => words[field])).filter(Boolean).join('・');
   const updatedAt = (stocktake ? null : data?.dataUpdatedAt)
     ?? (activeQuery.dataUpdatedAt ? new Date(activeQuery.dataUpdatedAt).toISOString() : null);
   const inShelf = view === 'haizen' && current !== null;
@@ -176,7 +178,7 @@ export function KioskViewerPage() {
         onClick={() => { setSearchOpen(false); setMenuOpen(!menuOpen); }}>⋮</button>
       <span className="flex-1" />
       <button type="button" onClick={() => { setMenuOpen(false); setSearchOpen(true); }} className="h-12 min-w-0 max-w-[200px] truncate rounded-xl border border-inv-line2 bg-inv-s2 px-4 text-lg font-extrabold text-inv-text">{searchTerm || '検索'}</button>
-      {searchTerm && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => stocktake ? setStocktakeTerm('') : setWords(emptyViewerSearchWords)}>×</button>}
+      {searchTerm && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => stocktake ? setStocktakeWords(emptyStocktakeSearchWords) : setWords(emptyViewerSearchWords)}>×</button>}
       {online
         ? <span className="w-16 shrink-0 text-right text-[13px] tabular-nums text-inv-faint">{updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : ''}</span>
         : <span role="status" className="inline-flex h-12 w-16 shrink-0 items-center justify-center rounded-xl bg-inv-red text-xl font-black text-[#2b0606]">圏外</span>}
@@ -186,8 +188,8 @@ export function KioskViewerPage() {
     </Suspense>}
     {!mobileTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
     {!mobileTab && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
-    {stocktake && stocktakeQuery.data && <StocktakePanel {...stocktakeQuery.data} search={stocktakeTerm} searchOpen={searchOpen}
-      onSearch={setStocktakeTerm} onCloseSearch={() => setSearchOpen(false)} />}
+    {stocktake && stocktakeQuery.data && <StocktakePanel {...stocktakeQuery.data} words={stocktakeWords} searchOpen={searchOpen}
+      onWords={setStocktakeWords} onCloseSearch={() => setSearchOpen(false)} />}
     {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
       {visibleShelves.map(shelf => {
         const count = rowsByShelf.get(shelf.shelfCodeRaw)?.length ?? 0;
