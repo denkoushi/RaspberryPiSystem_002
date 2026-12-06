@@ -3,6 +3,9 @@ export const KIOSK_WEB_UPDATE_POLL_MS = 180_000;
 export const KIOSK_WEB_UPDATE_IDLE_MS = 600_000;
 export const KIOSK_WEB_UPDATE_RETRY_INTERVAL_MS = 300_000;
 export const KIOSK_WEB_UPDATE_MAX_ATTEMPTS = 2;
+export const KIOSK_WEB_UPDATE_FRESH_LOAD_MS = 30_000;
+export const KIOSK_WEB_UPDATE_FRESH_RETRY_MS = 2_000;
+export const KIOSK_IDLE_UPDATE_PARAMETER = '__raspi_kiosk_idle_update';
 
 export function isKioskPath(pathname: string): boolean {
   return pathname === '/kiosk' || pathname.startsWith('/kiosk/');
@@ -45,6 +48,8 @@ export interface KioskWebUpdateInput {
   hasInputFocus: boolean;
   hasDialog: boolean;
   hasChatPanel: boolean;
+  hasFilePicker: boolean;
+  freshLoad: boolean;
   isOnline: boolean;
   isMaintenance: boolean;
   storedValue: string | null;
@@ -55,9 +60,10 @@ export function decideKioskWebUpdate(input: KioskWebUpdateInput):
   | { kind: 'none' }
   | { kind: 'reload'; storedValue: string } {
   if (!isKioskPath(input.pathname) || !hasKioskEntryChanged(input.currentEntry, input.serverEntry)
-    || !input.isOnline || input.isMaintenance || input.hasInputFocus || input.hasDialog || input.hasChatPanel
+    || !input.isOnline || input.isMaintenance || input.hasInputFocus || input.hasDialog || input.hasChatPanel || input.hasFilePicker
     || !Number.isSafeInteger(input.nowMs) || !Number.isSafeInteger(input.lastInputAtMs)
-    || input.lastInputAtMs < 0 || input.nowMs - input.lastInputAtMs < KIOSK_WEB_UPDATE_IDLE_MS) {
+    || input.lastInputAtMs < 0
+    || (!input.freshLoad && input.nowMs - input.lastInputAtMs < KIOSK_WEB_UPDATE_IDLE_MS)) {
     return { kind: 'none' };
   }
   const attempts = readAttempts(input.storedValue);

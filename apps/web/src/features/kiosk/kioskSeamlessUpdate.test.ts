@@ -19,6 +19,8 @@ const input: KioskWebUpdateInput = {
   hasInputFocus: false,
   hasDialog: false,
   hasChatPanel: false,
+  hasFilePicker: false,
+  freshLoad: false,
   isOnline: true,
   isMaintenance: false,
   storedValue: null
@@ -44,7 +46,7 @@ describe('kiosk idle Web update policy', () => {
     { pathname: '/admin' }, { pathname: '/kiosks' },
     { serverEntry: null }, { currentEntry: null }, { serverEntry: input.currentEntry },
     { lastInputAtMs: input.lastInputAtMs + 1 },
-    { hasInputFocus: true }, { hasDialog: true }, { hasChatPanel: true },
+    { hasInputFocus: true }, { hasDialog: true }, { hasChatPanel: true }, { hasFilePicker: true },
     { isOnline: false }, { isMaintenance: true },
     { lastInputAtMs: input.nowMs + 1 }, { nowMs: NaN }, { lastInputAtMs: -1 },
     { storedValue: '{broken' }, { storedValue: '{}' },
@@ -67,5 +69,22 @@ describe('kiosk idle Web update policy', () => {
     if (other.kind !== 'reload') throw new Error('expected other entry');
     // A rollback must not reset the exhausted budget of a previously seen entry.
     expect(decideKioskWebUpdate({ ...input, storedValue: other.storedValue, nowMs: input.nowMs + 20_000_000 }).kind).toBe('none');
+  });
+});
+
+describe('kiosk fresh-load update', () => {
+  const recent = { ...input, lastInputAtMs: input.nowMs - 1_000 };
+  it('waives the idle requirement only when freshLoad is set', () => {
+    expect(decideKioskWebUpdate(recent).kind).toBe('none');
+    expect(decideKioskWebUpdate({ ...recent, freshLoad: true }).kind).toBe('reload');
+  });
+  it.each([{ hasInputFocus: true }, { hasDialog: true }, { hasChatPanel: true }, { hasFilePicker: true }, { isMaintenance: true }])
+    ('does not bypass guard %o', (changes) => {
+      expect(decideKioskWebUpdate({ ...recent, freshLoad: true, ...changes }).kind).toBe('none');
+    });
+  it('keeps attempt limits', () => {
+    const first = decideKioskWebUpdate({ ...recent, freshLoad: true });
+    if (first.kind !== 'reload') throw new Error('expected reload');
+    expect(decideKioskWebUpdate({ ...recent, freshLoad: true, storedValue: first.storedValue }).kind).toBe('none');
   });
 });
