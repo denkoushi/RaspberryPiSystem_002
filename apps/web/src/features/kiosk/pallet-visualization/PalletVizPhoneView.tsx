@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { HaizenHeader } from '../../mobile-placement/haizen/HaizenHeader';
 import { HaizenIcon } from '../../mobile-placement/haizen/HaizenIcon';
-import { haizenPhoneStyle, haizenTabletStyle, hp } from '../../mobile-placement/ui/haizenPhoneTokens';
+import { haizenSurface, hp } from '../../mobile-placement/ui/haizenPhoneTokens';
 
 import type { usePalletVisualizationController } from './usePalletVisualizationController';
 
@@ -40,8 +40,9 @@ export function PalletVizPhoneView({ ctrl, onBack, embedded = false }: Props) {
   };
   const error = ctrl.phoneMutationError || (ctrl.boardQuery.isError ? 'パレットを取得できませんでした' : null);
 
-  return <div style={embedded ? haizenTabletStyle : haizenPhoneStyle} className={embedded ? hp.embeddedFrame : hp.screen}>
-    <div className={embedded ? hp.embeddedContent : hp.content}>
+  const surface = haizenSurface(embedded);
+  return <div style={surface.style} className={surface.className}>
+    <div className={surface.contentClassName}>
       <HaizenHeader title="パレット" embedded={embedded} onBack={onBack} />
       <div role="group" aria-label="加工機" className="flex shrink-0 gap-1.5 overflow-x-auto px-3.5 pb-2 pt-2">
         {ctrl.machines.map((machine) => <button key={machine.machineCd} type="button"

@@ -10,7 +10,7 @@ import { useMobileLocalData } from '../local-data/useMobileLocalData';
 import { saveScanFrame, onScanIdle, type FrameDetails } from '../scan-frames/saveScanFrame';
 import { scanFrameStore, shouldSampleFrame } from '../scan-frames/scanFrameStore';
 import { useShelfOfflineQueue } from '../shelfMaster/offline/useShelfOfflineQueue';
-import { haizenPhoneColors, haizenPhoneStyle, haizenTabletColors, haizenTabletStyle, hp } from '../ui/haizenPhoneTokens';
+import { haizenPhoneColors, haizenSurface, haizenTabletColors, hp } from '../ui/haizenPhoneTokens';
 import { useShelfMachines } from '../useShelfMachines';
 
 import { HaizenBottomNav } from './HaizenBottomNav';
@@ -42,6 +42,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
 )) {
   const embedded = embeddedTab !== undefined;
   const colors = embedded ? haizenTabletColors : haizenPhoneColors;
+  const surface = haizenSurface(embedded);
   const [params] = useSearchParams();
   const targetFseiban = embedded ? undefined : params.get('scheduleFseiban') || undefined;
   const targetProductNo = embedded ? undefined : params.get('scheduleProductNo') || undefined;
@@ -229,7 +230,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
 
   const Content = embedded ? 'div' : 'main';
   const dockWidth = embedded ? ' mx-auto w-full max-w-[480px]' : '';
-  return <div style={embedded ? haizenTabletStyle : haizenPhoneStyle} onPointerDown={unlockHaizenSound} onClickCapture={(e) => { if ((e.target as Element).closest('button')) playHaizenSound('tap'); }} className={embedded ? hp.embeddedFrame : hp.frame}>
+  return <div style={surface.style} onPointerDown={unlockHaizenSound} onClickCapture={(e) => { if ((e.target as Element).closest('button')) playHaizenSound('tap'); }} className={embedded ? hp.embeddedFrame : hp.frame}>
     <div className={embedded ? 'relative flex min-h-0 w-full flex-1 flex-col pb-3' : hp.content}>
       <Content className="relative flex min-h-0 flex-1 flex-col gap-2.5 px-3.5 pt-3.5">
         {tab === 'verify' ? <>

@@ -7,7 +7,7 @@ import { HaizenSheet } from '../../mobile-placement/haizen/HaizenSheet';
 import { haizenTabNavigationOptions } from '../../mobile-placement/haizen/useHubBackGuard';
 import { MobileOfflineChip } from '../../mobile-placement/local-data/MobileOfflineChip';
 import { useMobileLocalData } from '../../mobile-placement/local-data/useMobileLocalData';
-import { haizenPhoneStyle, haizenTabletStyle, hp } from '../../mobile-placement/ui/haizenPhoneTokens';
+import { haizenSurface, hp } from '../../mobile-placement/ui/haizenPhoneTokens';
 import { buildPurchaseOrderRowLines } from '../model/buildPurchaseOrderRowLines';
 
 import type { usePurchaseOrderLookup } from '../hooks/usePurchaseOrderLookup';
@@ -28,7 +28,8 @@ export function PurchaseOrderLookupPhoneView({ lookup, embedded = false }: { loo
       <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-6 w-6"><rect x="4" y="2" width="16" height="20" rx="3" /><path d="M8 6h8m-8 4h1m3 0h1m3 0h1M8 14h1m3 0h1m3 0h1M8 18h1m3 0h1m3 0h1" /></svg>手入力
     </button>
   </>;
-  return <div style={embedded ? haizenTabletStyle : haizenPhoneStyle} className={embedded ? hp.embeddedFrame : hp.screen}>
+  const surface = haizenSurface(embedded);
+  return <div style={surface.style} className={surface.className}>
     <div className={hp.content}>
       <section aria-label="注文番号" className="relative flex items-center justify-between gap-2 mx-3.5 mb-2.5 mt-3.5 shrink-0 rounded-[18px] border border-[var(--hp-line)] bg-[var(--hp-panel)] py-2.5 pl-5 pr-4 before:absolute before:bottom-4 before:left-0 before:top-4 before:w-1 before:rounded-r before:bg-[var(--hp-lime)]">
         <div aria-label={`注文番号 ${orderNo || '未入力'}`} className="min-w-0 whitespace-nowrap font-mono text-[36px] font-bold leading-[1.2] tracking-[.04em] tabular-nums">

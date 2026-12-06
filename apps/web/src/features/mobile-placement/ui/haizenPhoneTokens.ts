@@ -55,3 +55,10 @@ export const hp = {
   segment: 'h-10 shrink-0 whitespace-nowrap rounded-xl border border-[var(--hp-line)] bg-[var(--hp-panel)] px-3.5 text-[15px] font-bold aria-pressed:border-[var(--hp-shelf)] aria-pressed:bg-[color-mix(in_srgb,var(--hp-panel)_70%,var(--hp-shelf))]',
   sheet: '!overflow-y-auto !fixed !bottom-0 !left-0 !right-0 !mx-auto !my-0 !max-h-[90dvh] !max-w-[480px] !rounded-b-none !rounded-t-[22px] !border-x-0 !border-b-0 !border-t !border-[#2c312e] !bg-[#171a19] !p-3.5 !pb-[calc(18px+env(safe-area-inset-bottom,0px))] !text-[#f2f4f1]'
 } as const;
+
+/** The palette and frame classes of a 配膳 screen, as a phone page or embedded in the viewer tablet. */
+export function haizenSurface(embedded?: boolean) {
+  return embedded
+    ? { style: haizenTabletStyle, className: hp.embeddedFrame, contentClassName: hp.embeddedContent, listPadding: '' }
+    : { style: haizenPhoneStyle, className: hp.screen, contentClassName: hp.content, listPadding: hp.hermesBottomPadding };
+}

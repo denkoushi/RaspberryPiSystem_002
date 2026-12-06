@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { HaizenHeader } from '../../features/mobile-placement/haizen/HaizenHeader';
-import { haizenPhoneStyle, haizenTabletStyle, hp } from '../../features/mobile-placement/ui/haizenPhoneTokens';
+import { haizenSurface, hp } from '../../features/mobile-placement/ui/haizenPhoneTokens';
 import { useHaizenCurrentPlacements } from '../../features/mobile-placement/useHaizenCurrentPlacements';
 import { formatHaizenTime } from '../../features/mobile-placement/zero2w/formatHaizenTime';
 
@@ -14,8 +14,9 @@ export function KioskMobileZero2wStatusPage({ embedded = false }: { embedded?: b
   const unmatched = rows.filter((row) => row.resolutionNote !== 'RESOLVED');
   const visibleRows = [...(unmatchedOnly ? unmatched : rows)]
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  return <div style={embedded ? haizenTabletStyle : haizenPhoneStyle} className={embedded ? hp.embeddedFrame : hp.screen}>
-    <div className={embedded ? hp.embeddedContent : hp.content}>
+  const surface = haizenSurface(embedded);
+  return <div style={surface.style} className={surface.className}>
+    <div className={surface.contentClassName}>
       <HaizenHeader title="Zero2W 配膳" embedded={embedded} onBack={embedded ? undefined : () => navigate('/kiosk/mobile-placement')}>
         <span className={`ml-auto flex items-center gap-1.5 text-[10px] font-bold leading-tight min-[390px]:whitespace-nowrap min-[390px]:text-xs ${hp.faint}`}>
           <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-[var(--hp-ok)]" />自動で更新
@@ -29,7 +30,7 @@ export function KioskMobileZero2wStatusPage({ embedded = false }: { embedded?: b
         <button type="button" className={`${hp.chip} ${unmatched.length ? '!text-[var(--hp-shelf)]' : ''}`} aria-pressed={unmatchedOnly} onClick={() => setUnmatchedOnly(true)}>未照合 {unmatched.length}</button>
         <span className={`ml-auto whitespace-nowrap pl-1.5 text-[13px] font-bold ${hp.faint}`}>新しい順</span>
       </div>
-      <section aria-label="Zero2W 棚番配膳の状態" className={`${hp.list} ${embedded ? '' : hp.hermesBottomPadding}`}>
+      <section aria-label="Zero2W 棚番配膳の状態" className={`${hp.list} ${surface.listPadding}`}>
         {query.isError ? <div role="alert" className={hp.empty}>配膳一覧の取得に失敗しました<br /><button type="button" className={hp.mini} onClick={() => void query.refetch()}>再試行</button></div>
           : query.isLoading ? <p className={hp.empty}>読み込み中…</p>
             : !visibleRows.length ? <p className={hp.empty}>該当する配膳記録はありません。</p> : null}

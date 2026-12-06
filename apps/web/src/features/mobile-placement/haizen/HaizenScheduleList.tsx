@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useScheduleSeibans } from '../../../api/hooks/schedule-seibans';
 import { SCHEDULE_SOURCE_OPTIONS } from '../../kiosk/grindingPlanningBoard/usePlanningBoardScheduleSource';
 import { normalizeMachineName } from '../../kiosk/productionSchedule/machineName';
-import { haizenPhoneStyle, haizenTabletStyle, hp } from '../ui/haizenPhoneTokens';
+import { haizenSurface, hp } from '../ui/haizenPhoneTokens';
 
 import { HaizenHeader } from './HaizenHeader';
 import { HaizenScheduleDropdown } from './HaizenScheduleDropdown';
@@ -19,8 +19,9 @@ export function HaizenScheduleList({ embedded = false }: { embedded?: boolean })
   const query = useScheduleSeibans(view);
   const [incomplete, setIncomplete] = useState(false);
   const rows = (query.data?.seibans ?? []).filter(row => !incomplete || row.counts.pending + row.counts.verified > 0);
-  return <section style={embedded ? haizenTabletStyle : haizenPhoneStyle} className={embedded ? hp.embeddedFrame : hp.screen}>
-    <div className={embedded ? hp.embeddedContent : hp.content}>
+  const surface = haizenSurface(embedded);
+  return <section style={surface.style} className={surface.className}>
+    <div className={surface.contentClassName}>
       <HaizenHeader title="日程" embedded={embedded} onBack={embedded ? undefined : () => navigate('/kiosk/mobile-placement')} />
       <div className="flex max-w-full shrink-0 flex-nowrap gap-1.5 overflow-x-auto [scrollbar-width:none] px-3.5 pb-1 pt-3" role="group" aria-label="製番の絞り込み">
         <HaizenScheduleDropdown ariaLabel="区分" value={view.source}
@@ -34,7 +35,7 @@ export function HaizenScheduleList({ embedded = false }: { embedded?: boolean })
         {([false, true] as const).map(value => <button type="button" key={String(value)} aria-pressed={incomplete === value} className={`${hp.segment} !px-2.5 !text-[14px]`} onClick={() => setIncomplete(value)}>{value ? '揃っていない' : 'すべて'}</button>)}
       </div>
       {query.isError && <p role="alert" className="px-3.5 text-[var(--hp-ng)]">日程を取得できません</p>}
-      <div className={`${hp.list} !pt-2 ${embedded ? '' : hp.hermesBottomPadding}`}>
+      <div className={`${hp.list} !pt-2 ${surface.listPadding}`}>
         {rows.map(row => {
           const unfinished = row.counts.shelf + row.counts.verified + row.counts.pending;
           const total = unfinished + row.counts.done;

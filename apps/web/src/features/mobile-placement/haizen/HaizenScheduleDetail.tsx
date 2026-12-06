@@ -5,7 +5,7 @@ import { useScheduleSeiban } from '../../../api/hooks/schedule-seibans';
 import { haizenShelfName } from '../../kiosk/haizen/haizenShelfName';
 import { normalizeMachineName } from '../../kiosk/productionSchedule/machineName';
 import { ShelfPhoto } from '../shelfPhoto/ShelfPhoto';
-import { haizenPhoneStyle, haizenTabletStyle, hp } from '../ui/haizenPhoneTokens';
+import { haizenSurface, hp } from '../ui/haizenPhoneTokens';
 import { useRegisteredShelves } from '../useRegisteredShelves';
 
 import { HaizenHeader } from './HaizenHeader';
@@ -31,8 +31,9 @@ export function HaizenScheduleDetail({ embedded = false }: { embedded?: boolean 
   const shelfFor = (code: string) => shelves.data?.shelves.find(shelf => shelf.shelfCodeRaw === code) ?? { shelfCodeRaw: code, isStructured: false, displayLabel: groups.get(code)?.[0]?.shelfLabel ?? code };
   const selected = selectedShelf ? shelfFor(selectedShelf) : null;
   const partText = (part: ScheduleSeibanPart) => <><span className="break-all font-mono text-[20px] font-bold">{part.fhincd}</span><span className={`block break-words text-[18px] ${hp.muted}`}>{part.fhinmei}</span></>;
-  return <section style={embedded ? haizenTabletStyle : haizenPhoneStyle} className={embedded ? hp.embeddedFrame : hp.screen}>
-    <div className={embedded ? hp.embeddedContent : hp.content}>
+  const surface = haizenSurface(embedded);
+  return <section style={surface.style} className={surface.className}>
+    <div className={surface.contentClassName}>
       <HaizenHeader title={fseiban ?? '日程'} embedded={embedded} onBack={() => navigate('/kiosk/mobile-placement/schedule-seibans')} />
       {detail && <>
         <div className="px-3.5 pb-3">
@@ -46,7 +47,7 @@ export function HaizenScheduleDetail({ embedded = false }: { embedded?: boolean 
         </div>
       </>}
       {query.isError && <p role="alert" className="px-3.5 text-[var(--hp-ng)]">日程を取得できません</p>}
-      <div className={`${hp.list} ${embedded ? '' : hp.hermesBottomPadding}`}>
+      <div className={`${hp.list} ${surface.listPadding}`}>
         {state === 'shelf' ? [...groups].sort((a, b) => b[1].length - a[1].length).map(([code, shelfParts]) => {
           const shelf = shelfFor(code);
           return <button type="button" key={code} className="rounded-2xl border border-[var(--hp-line)] bg-[var(--hp-panel)] p-3 text-left" onClick={() => setSelectedShelf(code)}>
