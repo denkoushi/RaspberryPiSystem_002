@@ -199,7 +199,8 @@ export function KioskViewerPage() {
     </Suspense>}
     {!mobileTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
     {!mobileTab && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
-    {stocktake && stocktakeQuery.data && <StocktakePanel {...stocktakeQuery.data} search={stocktakeTerm} searchOpen={searchOpen}
+    {stocktake && stocktakeQuery.data && <StocktakePanel {...stocktakeQuery.data} placements={data?.placements.rows ?? []}
+      shelves={shelves} search={stocktakeTerm} searchOpen={searchOpen}
       onSearch={setStocktakeTerm} onCloseSearch={() => setSearchOpen(false)} />}
     {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
       {visibleShelves.map(shelf => {

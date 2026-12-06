@@ -14,6 +14,7 @@ export type BarcodeScanModalProps = {
   open: boolean;
   title?: string;
   showInstructions?: boolean;
+  tablet?: boolean;
   formats: BarcodeFormat[];
   readerOptions?: BarcodeReaderTimingOptions;
   engine?: UseBarcodeScanSessionOptions['engine'];
@@ -34,6 +35,7 @@ export function BarcodeScanModal({
   open,
   title = 'バーコードをスキャン',
   showInstructions = true,
+  tablet = false,
   formats,
   readerOptions,
   engine,
@@ -88,20 +90,23 @@ export function BarcodeScanModal({
       aria-modal="true"
       aria-labelledby="barcode-scan-modal-title"
     >
-      <div className="flex w-full max-w-lg flex-col gap-3 rounded-lg border border-white/15 bg-slate-900 p-4 shadow-xl">
-        <h2 id="barcode-scan-modal-title" className="text-lg font-semibold text-white">
+      <div className={tablet
+        ? 'flex w-full max-w-[736px] flex-col gap-[18px] rounded-[20px] border-2 border-inv-line2 bg-inv-s1 p-7 text-inv-text'
+        : 'flex w-full max-w-lg flex-col gap-3 rounded-lg border border-white/15 bg-slate-900 p-4 shadow-xl'}>
+        <h2 id="barcode-scan-modal-title" className={tablet ? 'text-[38px] font-black leading-tight' : 'text-lg font-semibold text-white'}>
           {title}
         </h2>
 
         {cameraError ? (
-          <p className="text-sm text-red-300" role="alert">
+          <p className={tablet ? 'text-xl text-inv-muted' : 'text-sm text-red-300'} role="alert">
             {cameraError}
           </p>
         ) : showInstructions ? (
           <p className="text-sm text-white/70">コードをカメラに向けてください</p>
         ) : null}
 
-        <div className="relative aspect-video w-full overflow-hidden rounded-md bg-black">
+        <div className={tablet ? 'relative h-[300px] w-full overflow-hidden rounded-2xl border-2 border-inv-line2 bg-inv-bg'
+          : 'relative aspect-video w-full overflow-hidden rounded-md bg-black'}>
           <video
             ref={assignVideoRef}
             className="h-full w-full object-cover"
@@ -112,7 +117,10 @@ export function BarcodeScanModal({
         </div>
 
         <div className="flex justify-end gap-2">
-          {cameraError ? (
+          {tablet ? (
+            <button type="button" className="h-20 rounded-2xl border-2 border-inv-line2 bg-inv-s2 px-9 text-[30px] font-black"
+              onClick={cameraError ? handleDismissError : requestCancel}>やめる</button>
+          ) : cameraError ? (
             <Button type="button" variant="secondary" onClick={handleDismissError}>
               閉じる
             </Button>

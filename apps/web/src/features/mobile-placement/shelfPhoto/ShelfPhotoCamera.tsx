@@ -7,8 +7,9 @@ import { haizenPhoneStyle, hp } from '../ui/haizenPhoneTokens';
 import { encodeShelfPhoto } from './resizeShelfPhoto';
 
 import type { ShelfPhotoData } from './resizeShelfPhoto';
+import type { ReactNode, RefObject } from 'react';
 
-export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous = false, captureDisabled = false, captureError, title }: {
+export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous = false, captureDisabled = false, captureError, title, renderCamera }: {
   onCapture: (photo: ShelfPhotoData) => void;
   onClose: () => void;
   onSelectFile?: () => void;
@@ -16,6 +17,13 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous 
   captureDisabled?: boolean;
   captureError?: string;
   title?: string;
+  renderCamera?: (camera: {
+    videoRef: RefObject<HTMLVideoElement | null>;
+    close: () => void;
+    capture: () => void;
+    captureDisabled: boolean;
+    error: string | undefined;
+  }) => ReactNode;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -113,6 +121,8 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous 
       setError('写真を撮れませんでした');
     }
   };
+
+  if (renderCamera) return renderCamera({ videoRef, close, capture, captureDisabled: !ready || captureDisabled, error: error ?? captureError });
 
   return <Dialog isOpen onClose={close} ariaLabel={title ?? '写真を撮る'} overlayZIndex={80}
     className="!fixed !inset-0 !m-0 !flex !h-dvh !max-h-none !w-full !max-w-none !flex-col !rounded-none !border-0 !p-0">

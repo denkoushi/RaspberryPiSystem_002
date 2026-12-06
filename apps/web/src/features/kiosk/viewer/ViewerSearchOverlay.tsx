@@ -14,6 +14,18 @@ const BLANK = '\u3000';
 export const keyBase = 'h-[60px] rounded-[10px] border border-inv-line2 bg-inv-s2 p-0 font-extrabold disabled:border-[#141a24] disabled:bg-transparent disabled:text-[#3a4558]';
 const functionKeys = new Set(['゛', '゜', 'ー', '-', 'クリア', '⌫']);
 
+export function ViewerSearchKeyboard({ keys, isEnabled, onKey, large = false }: {
+  keys: string[]; isEnabled: (key: string) => boolean; onKey: (key: string) => void; large?: boolean;
+}) {
+  const base = large ? keyBase + ' !h-[68px]' : keyBase;
+  return <div className={large ? 'grid grid-cols-10 gap-2' : 'grid grid-cols-10 gap-1.5'}>
+    {keys.map((key, position) => key === BLANK
+      ? <button key={position} type="button" tabIndex={-1} aria-hidden="true" disabled className={`${base} invisible`} />
+      : <button key={position} type="button" aria-label={key === '⌫' ? '1文字消す' : undefined} disabled={!isEnabled(key)} onClick={() => onKey(key)}
+        className={`${base} ${functionKeys.has(key) ? `${key === 'クリア' && !large ? 'text-lg' : 'text-xl'} text-[#c9d2e0]` : large ? 'text-[32px] text-inv-text' : 'text-2xl text-inv-text'}`}>{key}</button>)}
+  </div>;
+}
+
 type Props = {
   index: ViewerSearchEntry[];
   shelves: RegisteredShelfEntryDto[];
@@ -72,12 +84,7 @@ export function ViewerSearchOverlay({ index, shelves, initialWords, onPick, onCl
         <button type="button" className="h-14 w-[76px] shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 text-xl font-extrabold text-inv-text disabled:border-[#141a24] disabled:bg-transparent disabled:text-[#3a4558]" disabled={active === 'shelf'} onClick={() => setKana(value => !value)}>{kana ? '英数' : 'かな'}</button>
         <button type="button" aria-label="やめる" className="h-14 w-[60px] shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 text-[30px] font-bold text-inv-text" onClick={onClose}>×</button>
       </div>
-      <div className="grid grid-cols-10 gap-1.5">
-        {keys.map((key, position) => key === BLANK
-          ? <button key={position} type="button" tabIndex={-1} aria-hidden="true" disabled className={`${keyBase} invisible`} />
-          : <button key={position} type="button" aria-label={key === '⌫' ? '1文字消す' : undefined} disabled={!isEnabled(key)} onClick={() => press(key)}
-            className={`${keyBase} ${functionKeys.has(key) ? `${key === 'クリア' ? 'text-lg' : 'text-xl'} text-[#c9d2e0]` : 'text-2xl text-inv-text'}`}>{key}</button>)}
-      </div>
+      <ViewerSearchKeyboard keys={keys} isEnabled={isEnabled} onKey={press} />
     </div>
   </div>;
 }

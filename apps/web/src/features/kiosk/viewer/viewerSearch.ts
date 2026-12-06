@@ -82,10 +82,13 @@ export function viewerNextChars(index: ViewerSearchEntry[], words: ViewerSearchW
   const needles = normalizeViewerWords(words);
   const own = needles[field];
   const others = { ...needles, [field]: '' };
+  return nextViewerChars(index.filter(entry => matchesViewerSearch(entry, others)).map(entry => entry[field]), own);
+}
+
+/** Compared values and the word use the same normalization. */
+export function nextViewerChars(values: Iterable<string>, own: string): Set<string> {
   const next = new Set<string>();
-  for (const entry of index) {
-    if (!matchesViewerSearch(entry, others)) continue;
-    const value = entry[field];
+  for (const value of values) {
     let at = value.indexOf(own);
     while (at >= 0 && at < value.length) {
       const char = value[at + own.length];

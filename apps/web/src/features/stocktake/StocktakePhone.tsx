@@ -17,6 +17,7 @@ import { ShelfPhotoCamera } from '../mobile-placement/shelfPhoto/ShelfPhotoCamer
 import { haizenPhoneStyle, hp } from '../mobile-placement/ui/haizenPhoneTokens';
 import { useRegisteredShelves } from '../mobile-placement/useRegisteredShelves';
 
+import { StocktakeCountForm } from './StocktakeCountForm';
 import {
   filterStocktakeTargets, groupStocktakeTargets, stocktakeFilters, StocktakeMarks, StocktakePartCandidates,
   stocktakePartLine, StocktakePartName, StocktakePlaceTag, StocktakePhoto, stocktakeTotal
@@ -408,17 +409,8 @@ export function StocktakePhone() {
       {notice?.error && <p role="alert" className="text-[var(--hp-ng)]">{notice.text}</p>}
     </HaizenSheet>}
     {countDraft !== null && <HaizenSheet title="個数" onClose={() => { if (!busy) setCountDraft(null); }}>
-      <form className="flex flex-col gap-2.5" onSubmit={event => {
-        event.preventDefault();
-        saveCount(countDraft === '' ? null : Number(countDraft));
-      }}>
-        <h2 className="text-[17px] font-black">個数</h2>
-        <input type="number" inputMode="numeric" min="0" max="99999" step="1" aria-label="個数"
-          className="h-[72px] rounded-[14px] border-2 border-[#fb923c] bg-[var(--hp-bg)] text-center font-mono text-4xl font-black text-[#fb923c]"
-          value={countDraft} onChange={event => setCountDraft(event.target.value)} onFocus={event => event.target.select()} />
-        {notice?.error && <p role="alert" className="text-[var(--hp-ng)]">{notice.text}</p>}
-        <button type="submit" disabled={busy} className={dockPrimary + ' !flex-none self-end px-6'}>保存</button>
-      </form>
+      <StocktakeCountForm draft={countDraft} onChange={setCountDraft} onSave={saveCount} busy={busy}
+        error={notice?.error ? notice.text : undefined} />
     </HaizenSheet>}
     {partSearch !== null && scan === null && <HaizenSheet title="部品を決める" onClose={() => { if (!busy) setPartSearch(null); }}>
       <h2 className="text-[17px] font-black">部品を決める</h2>
