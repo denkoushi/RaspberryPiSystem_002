@@ -458,7 +458,7 @@ describe('stocktake routes', () => {
     expect(mock.photo.upsert).not.toHaveBeenCalled();
   });
 
-  it('requires a part, shelf, count, all slots and a slip with no mismatch for completion', async () => {
+  it('requires a part, shelf, count, all slots and no slip mismatch for completion', async () => {
     const list = async () => (await app.inject({ url: targetPath, headers: device })).json().completed;
     expect(await list()).toBe(0);
     Object.assign(targets[0], { shelfCodeRaw: 'A-1', actualSlipRaw: 'unresolved' });
@@ -474,9 +474,10 @@ describe('stocktake routes', () => {
     targets[0].actualSlipMatch = false;
     expect(await list()).toBe(0);
     targets[0].actualSlipRaw = null;
-    expect(await list()).toBe(0);
-    targets[0].transferOrderBarcodeRaw = 'MO-20261105-0412';
     expect(await list()).toBe(1);
+    targets[0].transferOrderBarcodeRaw = 'MO-20261105-0412';
+    targets[0].transferSlipMatch = false;
+    expect(await list()).toBe(0);
     targets[0].shelfCodeRaw = null;
     expect(await list()).toBe(0);
   });
@@ -493,7 +494,7 @@ describe('stocktake routes', () => {
     expect(result.json()).toEqual({ messageId: 'gmail-message-id' });
     const count = scope === 'all' ? 2 : 1;
     expect(mock.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ to: 'tanaka.test@example.com',
-      subject: '棚卸し 部品 ' + count + '件', filename: expect.stringMatching(/^棚卸し-.*\.pdf$/), pdf: Buffer.from('%PDF-stocktake') }),
+      subject: '棚卸 部品 ' + count + '件', filename: expect.stringMatching(/^棚卸-.*\.pdf$/), pdf: Buffer.from('%PDF-stocktake') }),
       expect.any(Function));
     const html: string = mock.convert.mock.lastCall?.[0];
     expect(html).toContain('部品 ' + count + '件');

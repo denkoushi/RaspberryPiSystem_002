@@ -6,7 +6,7 @@ import { ProtectedImage } from '../../components/common/ProtectedImage';
 import { normalizeMachineName } from '../kiosk/productionSchedule/machineName';
 import { normalizeViewerValue } from '../kiosk/viewer/viewerSearch';
 
-export const stocktakeFilters = [['all', '全部'], ['todo', '未完了'], ['unknown', '部品未定'], ['done', '完了']] as const;
+export const stocktakeFilters = [['all', '全部'], ['todo', '入力中'], ['unknown', '部品未定'], ['done', '入力済']] as const;
 export type StocktakeFilter = typeof stocktakeFilters[number][0];
 
 export function filterStocktakeTargets(targets: StocktakeTargetDto[], filter: StocktakeFilter, search = '') {

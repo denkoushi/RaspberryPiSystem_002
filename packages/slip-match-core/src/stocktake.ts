@@ -65,6 +65,5 @@ export function isStocktakeComplete(target: StocktakeEvidence): boolean {
     && Boolean(target.shelfCodeRaw)
     && target.countedQuantity != null
     && STOCKTAKE_PHOTO_SLOTS.every(slot => stocktakeHasPhoto(target, slot))
-    && stocktakeHasSlip(target)
     && target.slipMatch !== false;
 }

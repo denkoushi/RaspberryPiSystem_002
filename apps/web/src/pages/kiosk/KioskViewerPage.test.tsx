@@ -151,16 +151,16 @@ describe('KioskViewerPage stocktake', () => {
     mount();
     await screen.findByRole('button', { name: '棚 ロボドリル北' });
     expect(api.get).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '棚卸し' }));
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
     expect(await screen.findByRole('button', { name: /主軸ハウジング/ })).toHaveAttribute('aria-current', 'true');
-    expect(screen.getByRole('button', { name: '棚卸し' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '棚卸' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('写真3/3')).toHaveClass('bg-inv-green');
     expect(screen.getByText('写真1/3')).toHaveClass('text-inv-green');
-    expect(screen.getByText('/ 2 完了').parentElement).toHaveTextContent('1 / 2 完了');
+    expect(screen.getByText('/ 2 入力済').parentElement).toHaveTextContent('1 / 2 入力済');
     expect(screen.getAllByRole('img').map(image => image.getAttribute('alt'))).toEqual(['写真1', '写真2', '写真3']);
     expect(api.get).toHaveBeenCalledExactlyOnceWith('/mobile-placement/stocktake/targets', { signal: expect.any(AbortSignal) });
 
-    fireEvent.click(screen.getByRole('button', { name: '未完了' }));
+    fireEvent.click(screen.getByRole('button', { name: '入力中' }));
     expect(screen.queryByRole('button', { name: /主軸ハウジング/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ブラケット/ })).toHaveAttribute('aria-current', 'true');
     expect(screen.getByText('A123456-SG-0412')).toHaveClass('text-inv-red');
@@ -168,12 +168,19 @@ describe('KioskViewerPage stocktake', () => {
     fireEvent.click(screen.getByRole('button', { name: 'PDF をメール' }));
     const dialog = within(screen.getByRole('dialog', { name: 'PDF をメールで送る' }));
     expect(dialog.getByText('@example.com')).toBeInTheDocument();
-    fireEvent.click(dialog.getByRole('button', { name: '未完了だけ' }));
-    expect(dialog.getByText(/棚卸し 部品 1件/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: '入力中だけ' }));
+    expect(dialog.getByText(/棚卸 部品 1件/)).toBeInTheDocument();
     expect(dialog.queryByText('主軸ハウジング')).not.toBeInTheDocument();
     expect(dialog.getByRole('cell', { name: '7' })).toBeInTheDocument();
     expect(dialog.queryByRole('cell', { name: '99' })).not.toBeInTheDocument();
-    fireEvent.change(dialog.getByRole('textbox', { name: '宛先' }), { target: { value: 'tanaka' } });
+    const recipient = dialog.getByRole('textbox', { name: '宛先' });
+    for (const key of ['t', 'a', 'x']) fireEvent.click(dialog.getByRole('button', { name: key }));
+    expect(recipient).toHaveValue('tax');
+    fireEvent.click(dialog.getByRole('button', { name: '1文字消す' }));
+    expect(recipient).toHaveValue('ta');
+    fireEvent.click(dialog.getByRole('button', { name: 'クリア' }));
+    expect(recipient).toHaveValue('');
+    fireEvent.change(recipient, { target: { value: 'tanaka' } });
     fireEvent.click(dialog.getByRole('button', { name: '送る' }));
     expect(await screen.findByRole('status')).toHaveTextContent('送りました');
     expect(api.post).toHaveBeenCalledExactlyOnceWith('/mobile-placement/stocktake/pdf-mail', { localPart: 'tanaka', scope: 'todo' },
@@ -204,7 +211,7 @@ describe('KioskViewerPage stocktake', () => {
 
     mount();
     await screen.findByRole('button', { name: '棚 ロボドリル北' });
-    fireEvent.click(screen.getByRole('button', { name: '棚卸し' }));
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
     await screen.findByRole('heading', { name: '部品未定' });
     fireEvent.click(screen.getByRole('button', { name: '部品を決める' }));
     const dialog = within(screen.getByRole('dialog', { name: '部品を決める' }));

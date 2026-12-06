@@ -5,6 +5,8 @@ import { useEffect, useState } from 'react';
 import { deleteStocktakeTarget, mailStocktakePdf, setStocktakePart, stocktakeErrorMessage, stocktakeTargetsQuery } from '../../../api/domains/stocktake';
 import { Dialog } from '../../../components/ui/Dialog';
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
+import { alnumRows } from '../../../features/kiosk/viewer/viewerSearch';
+import { keyBase } from '../../../features/kiosk/viewer/ViewerSearchOverlay';
 import {
   filterStocktakeTargets, groupStocktakeTargets, stocktakeFilters, StocktakeMarks, StocktakePartCandidates,
   stocktakePartLine, StocktakePartName, StocktakePhoto, stocktakeTotal
@@ -17,6 +19,7 @@ import type { FormEvent } from 'react';
 const segment = 'inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2';
 const chip = 'h-11 whitespace-nowrap bg-inv-s2 px-3.5 text-base font-bold text-inv-muted aria-pressed:bg-inv-cyan aria-pressed:text-inv-cyan-ink';
 const button = 'rounded-xl border border-inv-line2 bg-inv-s2 px-4 font-extrabold text-inv-text disabled:opacity-50';
+const mailKeys = [...alnumRows.flat().filter(key => /^[0-9A-Z-]$/.test(key)).map(key => key.toLowerCase()), '.', '_', 'クリア', '⌫'];
 const dialog = '!rounded-[18px] !border-inv-line2 !bg-inv-s1 !text-inv-text [color-scheme:dark]';
 
 
@@ -166,12 +169,12 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
     <form onSubmit={send} className="flex flex-col gap-3.5" aria-busy={pending}>
       <h2 className="text-2xl font-black">PDF をメールで送る</h2>
       <div className="flex flex-wrap gap-2">
-        {([['all', '全部'], ['todo', '未完了だけ']] as const).map(([key, label]) => <button type="button"
+        {([['all', '全部'], ['todo', '入力中だけ']] as const).map(([key, label]) => <button type="button"
           key={key} aria-pressed={scope === key} disabled={pending} onClick={() => setScope(key)}
           className={button + ' h-[52px] text-lg aria-pressed:border-inv-cyan aria-pressed:bg-inv-cyan aria-pressed:text-inv-cyan-ink'}>{label}</button>)}
       </div>
-      <div className="max-h-[300px] overflow-auto rounded-md bg-white p-3 text-[11px] text-[#111] [color-scheme:light]">
-        <strong>棚卸し 部品 {rows.length}件{'\u3000'}{previewTime}</strong>
+      <div className="max-h-[300px] overflow-auto rounded-md [@media(max-height:900px)]:max-h-[150px] bg-white p-3 text-[11px] text-[#111] [color-scheme:light]">
+        <strong>棚卸 部品 {rows.length}件{'\u3000'}{previewTime}</strong>
         <table className="w-full table-fixed border-collapse text-left [&_td]:border [&_td]:border-[#999] [&_td]:px-1 [&_td]:py-0.5 [&_th]:border [&_th]:border-[#999] [&_th]:px-1">
           <thead><tr>{['品名', '製番', '品番', '機種名', '棚', '個数', '移動票 / 現品票', '写真']
             .map(label => <th key={label} scope="col" className={label === '写真' ? 'w-[88px]' : ''}>{label}</th>)}</tr></thead>
@@ -187,11 +190,17 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
       </div>
       <label className="flex flex-wrap items-baseline gap-2 text-lg text-inv-muted">
         宛先
-        <input required maxLength={64} disabled={pending} autoCapitalize="none" spellCheck={false} value={localPart}
+        <input required maxLength={64} disabled={pending} autoCapitalize="none" spellCheck={false} inputMode="none" value={localPart}
           aria-label="宛先" onChange={event => setLocalPart(event.target.value)}
           className="min-w-0 max-w-52 flex-1 border-b-2 border-inv-line2 bg-inv-bg px-2 py-1 font-mono font-bold text-inv-text" />
         <strong className="break-all font-mono text-inv-text">@{domain}</strong>
       </label>
+      <div className="grid grid-cols-10 gap-1.5">
+        {mailKeys.map(key => <button key={key} type="button" disabled={pending}
+          aria-label={key === '⌫' ? '1文字消す' : undefined}
+          onClick={() => setLocalPart(value => key === 'クリア' ? '' : key === '⌫' ? value.slice(0, -1) : (value + key).slice(0, 64))}
+          className={`${keyBase} ${key.length > 1 || key === '⌫' ? 'text-lg' : 'text-2xl'} text-inv-text`}>{key}</button>)}
+      </div>
       {error && <p role="alert" className="text-inv-red">{error}</p>}
       <div className="flex justify-end gap-2.5">
         <button type="button" className={button + ' h-14 px-6 text-xl'} onClick={onClose} disabled={pending}>やめる</button>
@@ -255,7 +264,7 @@ export function StocktakePanel({ targets, completed, mailDomain, search, searchO
         {stocktakeFilters.map(([key, label]) => <button key={key} type="button" className={chip}
           aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
       </div>
-      <span className="ml-1 text-xl font-black tabular-nums">{completed}<small className="text-[15px] font-bold text-inv-muted"> / {targets.length} 完了</small></span>
+      <span className="ml-1 text-xl font-black tabular-nums">{completed}<small className="text-[15px] font-bold text-inv-muted"> / {targets.length} 入力済</small></span>
       <button type="button" className={button + ' ml-auto h-12 text-lg'} disabled={!mailDomain}
         onClick={() => { setNotice(''); setMailOpen(true); }}>PDF をメール</button>
     </div>

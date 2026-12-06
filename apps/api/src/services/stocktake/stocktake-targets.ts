@@ -140,7 +140,7 @@ async function resolveSlipPairs(raw: string, kind: StocktakeSlipKind): Promise<S
   if (order.length !== 10) return pairs;
 
   const purchaseRows = await findPurchaseOrderLookupRows(order);
-  // 枝番付きの品番も棚卸しでは別の対象になるので、数値の末尾を残して照合する。
+  // 枝番付きの品番も棚卸では別の対象になるので、数値の末尾を残して照合する。
   return pairs.concat(purchaseRows.map(row => ({
     fseiban: row.seiban,
     fhincd: normalizePurchaseFhinCdForScheduleLookup(row.purchasePartCodeRaw),

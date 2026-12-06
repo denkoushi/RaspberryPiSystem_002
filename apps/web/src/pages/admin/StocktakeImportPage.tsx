@@ -20,9 +20,9 @@ export function StocktakeImportPage() {
   });
   const pending = upload.isPending || remove.isPending;
 
-  if (user?.role !== 'ADMIN') return <Card title="棚卸し"><p>操作権限がありません</p></Card>;
+  if (user?.role !== 'ADMIN') return <Card title="棚卸"><p>操作権限がありません</p></Card>;
 
-  return <Card title="棚卸し">
+  return <Card title="棚卸">
     <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault();
       if (file && !pending) { remove.reset(); upload.mutate(file); }

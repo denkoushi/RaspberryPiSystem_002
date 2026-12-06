@@ -109,7 +109,7 @@ describe('StocktakePhone', () => {
     fireEvent.click(screen.getByRole('button', { name: '一覧' }));
     expect(screen.getByText('1 / 2')).toBeInTheDocument();
     expect(screen.getByText('写真3/3')).toHaveClass('bg-[var(--hp-teal)]');
-    fireEvent.click(screen.getByRole('button', { name: '完了' }));
+    fireEvent.click(screen.getByRole('button', { name: '入力済' }));
     expect(screen.queryByRole('button', { name: /ベースプレート/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /スライドガイド/ }));
     fireEvent.click(screen.getByRole('button', { name: '次の票を読む' }));

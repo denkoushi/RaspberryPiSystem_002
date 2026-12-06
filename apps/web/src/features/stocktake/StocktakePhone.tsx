@@ -261,7 +261,7 @@ export function StocktakePhone() {
 
   return <main style={haizenPhoneStyle} className={hp.screen}>
     <div className={hp.content}>
-      <HaizenHeader title="棚卸し" onBack={goBack} />
+      <HaizenHeader title="棚卸" onBack={goBack} />
       {target ? <>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 pb-3.5 pt-1">
           {stocktakeHasPart(target) ? <section className={panel + ' p-3'}>
