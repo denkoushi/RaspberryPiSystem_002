@@ -19,6 +19,7 @@ export function KioskMobilePalletVisualizationPage({ embedded = false }: { embed
     <BarcodeScanModal
       open={ctrl.scanOpen}
       formats={BARCODE_FORMAT_PRESET_ONE_DIMENSIONAL_CORE}
+      engine="auto-native"
       {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
       onSuccess={ctrl.handleScanSuccess}
       onAbort={() => ctrl.setScanOpen(false)}

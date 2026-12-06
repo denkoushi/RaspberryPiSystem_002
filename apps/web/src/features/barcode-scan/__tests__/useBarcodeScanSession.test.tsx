@@ -72,16 +72,13 @@ describe('barcode session engine', () => {
   });
 
   it('uses native 720p and confirms only after stable reads', async () => {
-    let nextFrame: FrameRequestCallback | undefined;
-    vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => { nextFrame = callback; return 1; }));
     const { onSuccess, unmount } = session('auto-native');
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
     expect(onSuccess).not.toHaveBeenCalled();
     expect(getUserMedia).toHaveBeenCalledWith({ audio: false, video: {
       facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 }
     } });
-    await act(async () => { nextFrame?.(0); });
-    expect(onSuccess).toHaveBeenCalledExactlyOnceWith('1234567890');
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledExactlyOnceWith('1234567890'));
     expect(createBrowserMultiFormatReader).not.toHaveBeenCalled();
     expect(stopCameraStream).toHaveBeenCalledWith(stream);
     unmount();
@@ -136,6 +133,23 @@ describe('barcode session engine', () => {
 });
 
 
+describe('native detect interval', () => {
+  it('does not start detect calls less than 120ms apart when nothing is found', async () => {
+    vi.useFakeTimers();
+    detect.mockResolvedValue([]);
+    const { unmount } = session('auto-native');
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(detect).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(119); });
+    expect(detect).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(detect).toHaveBeenCalledTimes(2);
+    unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(detect).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('optional scan frame capture', () => {
   it('does not create canvas or read camera settings without the prop, including errors and timeout', async () => {
     const create = vi.spyOn(document, 'createElement');
@@ -154,14 +168,11 @@ describe('optional scan frame capture', () => {
   it('draws once before stopping, snapshots metadata once and counts native misses', async () => {
     const draw = vi.fn();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: draw } as unknown as CanvasRenderingContext2D);
-    let nextFrame: FrameRequestCallback | undefined;
-    vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => { nextFrame = callback; return 1; }));
     detect.mockResolvedValueOnce([]).mockResolvedValue([{ rawValue: '001', boundingBox: { x: 100, y: 200, width: 500, height: 100 } }]);
     const captured = vi.fn();
     const { unmount } = session('auto-native', captured);
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
-    await act(async () => { nextFrame?.(0); });
-    await act(async () => { nextFrame?.(0); });
+    await waitFor(() => expect(captured).toHaveBeenCalled());
     expect(draw).toHaveBeenCalledTimes(1);
     expect(draw.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(stopCameraStream).mock.invocationCallOrder[0]);
     expect(captured).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'decoded', decodedValue: '001', retryCount: 1, engine: 'native', torchOn: true, zoom: 2 }));
@@ -189,8 +200,6 @@ describe('optional scan frame capture', () => {
     const camera = new Promise<MediaStream>((resolve) => { acquire = resolve; });
     getUserMedia.mockReturnValue(camera);
     vi.mocked(getCameraStream).mockReturnValue(camera);
-    let nextFrame: FrameRequestCallback | undefined;
-    vi.stubGlobal('requestAnimationFrame', vi.fn((callback) => { nextFrame = callback; return 1; }));
     const captured = vi.fn();
     const { unmount } = session(engine, captured);
     await waitFor(() => expect(engine ? getUserMedia : getCameraStream).toHaveBeenCalled());
@@ -198,13 +207,13 @@ describe('optional scan frame capture', () => {
     await act(async () => { acquire(stream); });
     clock.mockReturnValue(5100);
     await act(async () => {
-      if (engine) nextFrame?.(0);
-      else {
+      if (!engine) {
         const decode = decodeFromStream.mock.calls[0][2];
         const value = { getText: () => '001', getResultPoints: () => [] };
         decode(value); decode(value);
       }
     });
+    if (engine) await waitFor(() => expect(captured).toHaveBeenCalled());
     expect(captured).toHaveBeenCalledWith(expect.objectContaining({ decodeMs: 100 }));
     unmount();
   });
