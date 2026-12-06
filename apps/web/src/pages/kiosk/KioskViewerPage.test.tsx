@@ -69,6 +69,14 @@ describe('KioskViewerPage in the app', () => {
     expect(api.get).not.toHaveBeenCalled();
   });
 
+  it('shows the first screen of parts at once and the rest right after', async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => ({ ...row, id: `r${i}`, manufacturingOrderBarcodeRaw: `M${i}` }));
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...viewer, placements: { rows, truncated: false } }) });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
+    expect(document.querySelectorAll('article')).toHaveLength(10);
+    await waitFor(() => expect(document.querySelectorAll('article')).toHaveLength(30));
+  });
   it('shows 圏外 instead of the update time while the tablet is offline, and the time again when back', async () => {
     vi.stubGlobal('navigator', { ...navigator, onLine: false });
     mount();

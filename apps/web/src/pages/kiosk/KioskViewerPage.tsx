@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, startTransition, useEffect, useMemo, useRef, useState } from 'react';
 
 import { stocktakeTargetsQuery } from '../../api/domains/stocktake';
 import { preopenHeldCameraStream, SCAN_CAMERA_HOLD_MS, unpinHeldCameraStream } from '../../features/barcode-scan/heldCameraStream';
@@ -58,6 +58,20 @@ function PartCard({ row, now, focused = false }: { row: HaizenOverviewRow; now: 
       {facts.map(([label, value]) => <div key={label} className="flex items-baseline gap-1.5"><dt className="text-sm text-inv-muted">{label}</dt><dd className="m-0 font-mono text-xl font-bold">{value}</dd></div>)}
     </dl>
   </article>;
+}
+
+/** About one screen of cards; the rest follow right after the first paint so opening a full shelf is not held by them. */
+const FIRST_PART_CARDS = 10;
+
+function ShelfPartCards({ rows, now, focusRowId }: { rows: HaizenOverviewRow[]; now: number; focusRowId: string | null }) {
+  const [all, setAll] = useState(rows.length <= FIRST_PART_CARDS);
+  useEffect(() => {
+    if (all) return;
+    const frame = requestAnimationFrame(() => startTransition(() => setAll(true)));
+    return () => cancelAnimationFrame(frame);
+  }, [all]);
+  const shown = all ? rows : rows.slice(0, Math.max(FIRST_PART_CARDS, rows.findIndex(row => row.id === focusRowId) + 1));
+  return <>{shown.map(row => <PartCard key={row.id} row={row} now={now} focused={row.id === focusRowId} />)}</>;
 }
 
 function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecord; shelves: RegisteredShelfEntryDto[]; retryKey: number }) {
@@ -211,7 +225,7 @@ export function KioskViewerPage() {
         <span className="absolute bottom-3 right-3 rounded-xl bg-inv-bg/85 px-3.5 py-1.5 text-[22px] font-extrabold">{(rowsByShelf.get(current.shelfCodeRaw) ?? []).length ? `${rowsByShelf.get(current.shelfCodeRaw)!.length}件` : '空き'}</span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
-        {buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], []).map(row => <PartCard key={row.id} row={row} now={now} focused={row.id === focusRowId} />)}
+        <ShelfPartCards key={current.shelfCodeRaw} rows={buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], [])} now={now} focusRowId={focusRowId} />
       </div>
     </div>}
     {data && view === 'history' && <div className="flex min-h-0 flex-1 flex-col">
