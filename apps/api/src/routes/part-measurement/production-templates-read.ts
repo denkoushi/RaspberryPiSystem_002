@@ -8,6 +8,7 @@ import {
   activeTemplateExistsQuerySchema,
   listTemplateCandidatesQuerySchema,
   serializeTemplate,
+  toPrismaProcessGroup,
   type PartMeasurementRouteDeps
 } from './shared.js';
 
@@ -22,7 +23,7 @@ export function registerProductionTemplateReadRoutes(app: FastifyInstance, deps:
 
     app.get('/part-measurement/templates/candidates', { preHandler: allowView }, async (request) => {
       const q = listTemplateCandidatesQuerySchema.parse(request.query);
-      const processGroup = q.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING';
+      const processGroup = toPrismaProcessGroup(q.processGroup);
       const rows = await templateCandidateService.listCandidates({
         fhincd: q.fhincd,
         processGroup,
@@ -43,7 +44,7 @@ export function registerProductionTemplateReadRoutes(app: FastifyInstance, deps:
 
     app.get('/part-measurement/templates/active-exists', { preHandler: allowView }, async (request) => {
       const q = activeTemplateExistsQuerySchema.parse(request.query);
-      const processGroup = q.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING';
+      const processGroup = toPrismaProcessGroup(q.processGroup);
       const exists = await templateService.existsActiveProductionThreeKeyTemplate(
         q.fhincd,
         processGroup,
@@ -55,7 +56,7 @@ export function registerProductionTemplateReadRoutes(app: FastifyInstance, deps:
 
     app.get('/part-measurement/templates/active-resource-cds', { preHandler: allowView }, async (request) => {
       const q = activeResourceCdsQuerySchema.parse(request.query);
-      const processGroup = q.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING';
+      const processGroup = toPrismaProcessGroup(q.processGroup);
       const resourceCds = await listActiveProductionThreeKeyTemplateResourceCds(q.fhincd, processGroup, q.fkojun);
       return { resourceCds };
     });

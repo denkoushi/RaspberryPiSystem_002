@@ -34,6 +34,10 @@ import type { PartMeasurementDrawingDimensionMapService } from '../../services/p
 import type { PartMeasurementDrawingDimensionMapCandidate } from '../../services/part-measurement/part-measurement-drawing-dimension-map-candidates.js';
 
 export const processGroupSchema = z.enum(['cutting', 'grinding']);
+
+export function toPrismaProcessGroup(processGroup: z.infer<typeof processGroupSchema>): 'CUTTING' | 'GRINDING' {
+  return processGroup === 'grinding' ? 'GRINDING' : 'CUTTING';
+}
 export const authOnlyErrorCodes = new Set(['AUTH_TOKEN_REQUIRED', 'AUTH_TOKEN_INVALID', 'AUTH_TOKEN_EXPIRED']);
 
 export const resolveTicketBodySchema = z.object({
