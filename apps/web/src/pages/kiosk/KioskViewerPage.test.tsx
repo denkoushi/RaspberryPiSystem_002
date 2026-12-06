@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../api/http';
@@ -53,6 +53,16 @@ describe('KioskViewerPage in the app', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith('/__haizen-native/local-data/viewer', expect.objectContaining({ cache: 'no-store' }));
     expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it('shows 圏外 instead of the update time while the tablet is offline, and the time again when back', async () => {
+    vi.stubGlobal('navigator', { ...navigator, onLine: false });
+    mount();
+    expect(await screen.findByRole('status')).toHaveProperty('textContent', '圏外');
+    vi.stubGlobal('navigator', { ...navigator, onLine: true });
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(await screen.findByText(/更新/)).toBeTruthy();
   });
 
   it('hands the client key to the app on first display', async () => {
