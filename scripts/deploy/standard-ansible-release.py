@@ -300,18 +300,25 @@ def inventory_path(value: str) -> tuple[Path, str]:
     return resolved, resolved.relative_to(ROOT).as_posix()
 
 
-def gateway_recreate_environment() -> dict[str, str]:
-    value = os.environ.get("PI5_GATEWAY_RECREATE", "")
+TRISTATE_RELEASE_SWITCHES = frozenset({"PI5_GATEWAY_RECREATE", "PI5_CGROUP_MEMORY_ENABLE"})
+
+
+def validate_tristate(name: str, value: str) -> str:
     if value not in {"", "true", "false"}:
-        raise UsageError("PI5_GATEWAY_RECREATE must be true, false, or empty")
-    return {"PI5_GATEWAY_RECREATE": value}
+        raise UsageError(f"{name} must be true, false, or empty")
+    return value
+
+
+def tristate_environment(name: str) -> dict[str, str]:
+    return {name: validate_tristate(name, os.environ.get(name, ""))}
+
+
+def gateway_recreate_environment() -> dict[str, str]:
+    return tristate_environment("PI5_GATEWAY_RECREATE")
 
 
 def cgroup_memory_environment() -> dict[str, str]:
-    value = os.environ.get("PI5_CGROUP_MEMORY_ENABLE", "")
-    if value not in {"", "true", "false"}:
-        raise UsageError("PI5_CGROUP_MEMORY_ENABLE must be true, false, or empty")
-    return {"PI5_CGROUP_MEMORY_ENABLE": value}
+    return tristate_environment("PI5_CGROUP_MEMORY_ENABLE")
 
 
 def ansible_environment() -> dict[str, str]:
@@ -1279,10 +1286,8 @@ def systemd_argv(args: argparse.Namespace, sha: str, run_id: str, relative: str,
                        "HERMES_SEARCH_TRIAL_ARTIFACT", "HERMES_SEARCH_TRIAL_MAINTENANCE",
                        "HERMES_ANSWER_CACHE_ARTIFACT"}:
             raise UsageError("unsupported Hermes release environment")
-        if key == "PI5_GATEWAY_RECREATE" and value not in {"", "true", "false"}:
-            raise UsageError("PI5_GATEWAY_RECREATE must be true, false, or empty")
-        if key == "PI5_CGROUP_MEMORY_ENABLE" and value not in {"", "true", "false"}:
-            raise UsageError("PI5_CGROUP_MEMORY_ENABLE must be true, false, or empty")
+        if key in TRISTATE_RELEASE_SWITCHES:
+            validate_tristate(key, value)
         command.append(f"--setenv={key}={value}")
     command.extend(["--", "/bin/bash", "-lc", remote_script(args, sha, run_id, relative, profiles, remote_root)])
     return command
