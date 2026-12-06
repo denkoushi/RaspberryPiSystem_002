@@ -1,7 +1,7 @@
 import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
-import { putStocktakePhoto, setStocktakeCount } from '../../../api/domains/stocktake';
+import { putStocktakePhoto, setStocktakeCount, stocktakeErrorMessage } from '../../../api/domains/stocktake';
 import { Dialog } from '../../../components/ui/Dialog';
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
 import { StocktakePartPicker, StocktakeShelfPicker } from '../../../features/kiosk/viewer/StocktakePicker';
@@ -21,6 +21,8 @@ const dialog = '!m-auto !w-full !max-w-[736px] !rounded-[20px] !border-inv-line2
 const dialogButton = control + ' h-20 px-9 text-[30px]';
 type PhotoSlot = typeof STOCKTAKE_PHOTO_SLOTS[number];
 type RecordFlow = ReturnType<typeof useViewerStocktakeRecord>;
+// Photos taken in this session, shown from memory so the slot fills at once and is not fetched back.
+type Shots = Partial<Record<PhotoSlot, string>>;
 
 export function StocktakeDock({ recording, busy, onSecondary, onScan }: {
   recording?: boolean; busy: boolean; onSecondary: () => void; onScan: () => void;
@@ -36,16 +38,18 @@ export function StocktakeDock({ recording, busy, onSecondary, onScan }: {
   </div>;
 }
 
-function PhotoSlots({ target, active, onPick }: {
-  target: StocktakeTargetDto; active?: PhotoSlot; onPick: (slot: PhotoSlot) => void;
+function PhotoSlots({ target, shots, active, onPick }: {
+  target: StocktakeTargetDto; shots: Shots; active?: PhotoSlot; onPick: (slot: PhotoSlot) => void;
 }) {
   return <div className={'grid min-h-0 grid-cols-3 gap-3.5 ' + (active ? 'h-[300px] shrink-0' : 'max-h-[460px] flex-1 basis-[320px]')}>
     {STOCKTAKE_PHOTO_SLOTS.map(slot => {
-      const filled = stocktakeHasPhoto(target, slot);
+      const shot = shots[slot];
+      const filled = !!shot || stocktakeHasPhoto(target, slot);
       return <button key={slot} type="button" aria-label={'写真' + slot + (filled ? 'を撮り直す' : 'を撮る')}
         aria-pressed={active ? slot === active : undefined} onClick={() => onPick(slot)}
         className={`relative grid min-h-0 min-w-0 place-items-center overflow-hidden rounded-2xl border-[3px] border-inv-line2 bg-inv-s2 text-inv-muted aria-pressed:border-[5px] aria-pressed:border-solid aria-pressed:border-inv-text ${filled ? '' : 'border-dashed'}`}>
-        {filled ? <StocktakePhoto target={target} slot={slot} /> : !active && <HaizenIcon name="photo" className="size-[88px]" />}
+        {shot ? <img src={shot} alt={'写真' + slot} className="block h-full w-full object-cover" />
+          : filled ? <StocktakePhoto target={target} slot={slot} /> : !active && <HaizenIcon name="photo" className="size-[88px]" />}
         <span className={`absolute left-2.5 top-2.5 rounded-[10px] px-[11px] py-1 text-[34px] font-black leading-none ${filled ? 'bg-inv-bg/80' : ''}`}>{slot}</span>
       </button>;
     })}
@@ -60,6 +64,9 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
   const [countDraft, setCountDraft] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [cameraSlot, setCameraSlot] = useState<PhotoSlot | null>(null);
+  const [shots, setShots] = useState<Shots>({});
+  const [uploading, setUploading] = useState(0);
+  const uploads = useRef(Promise.resolve());
   const { busy, error, picker, scan, clearError } = flow;
   const linked = stocktakeHasPart(target);
   const quantity = target.countedQuantity;
@@ -72,17 +79,31 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
   }
 
   function capture(photo: ShelfPhotoData) {
-    if (cameraSlot === null) return;
-    void flow.run('写真を保存できません', async () => {
-      const saved = await putStocktakePhoto(target.id, cameraSlot, photo);
-      await flow.updateTargets(records => records.map(record => record.id === target.id ? {
-        ...record, updatedAt: saved.updatedAt,
-        photos: [...record.photos.filter(photo => photo.slot !== cameraSlot), saved.photo]
-      } : record));
-      const nextSlots = [...STOCKTAKE_PHOTO_SLOTS.slice(cameraSlot), ...STOCKTAKE_PHOTO_SLOTS.slice(0, cameraSlot - 1)];
-      const next = nextSlots.find(slot => !stocktakeHasPhoto(target, slot)) ?? null;
-      // An operator can close the camera while an upload is finishing.
-      setCameraSlot(slot => slot === null ? null : next);
+    const slot = cameraSlot;
+    if (slot === null) return;
+    const shot = `data:${photo.contentType};base64,${photo.dataBase64}`;
+    const taken = { ...shots, [slot]: shot };
+    setShots(taken);
+    clearError();
+    const nextSlots = [...STOCKTAKE_PHOTO_SLOTS.slice(slot), ...STOCKTAKE_PHOTO_SLOTS.slice(0, slot - 1)];
+    setCameraSlot(nextSlots.find(next => !taken[next] && !stocktakeHasPhoto(target, next)) ?? null);
+    // Uploads run one at a time behind the camera so the next photo can be taken right away.
+    setUploading(count => count + 1);
+    uploads.current = uploads.current.then(async () => {
+      try {
+        if (navigator.onLine === false) throw new Error('offline');
+        const saved = await putStocktakePhoto(target.id, slot, photo);
+        await flow.updateTargets(records => records.map(record => record.id === target.id ? {
+          ...record, updatedAt: saved.updatedAt,
+          photos: [...record.photos.filter(photo => photo.slot !== slot), saved.photo]
+        } : record));
+      } catch (failure) {
+        setShots(current => current[slot] === shot ? { ...current, [slot]: undefined } : current);
+        // Kept on the shared flow so the error still shows after the operator leaves this record.
+        flow.fail(navigator.onLine === false ? 'オフラインです' : stocktakeErrorMessage(failure, '写真を保存できません'));
+      } finally {
+        setUploading(count => count - 1);
+      }
     });
   }
 
@@ -121,7 +142,7 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
               disabled={busy || quantity === 99999} onClick={() => saveCount((quantity ?? 0) + 1)}>＋</button>
           </div>
         </div>
-        <PhotoSlots target={target} onPick={slot => { if (!busy) { clearError(); setCameraSlot(slot); } }} />
+        <PhotoSlots target={target} shots={shots} onPick={slot => { if (!busy) { clearError(); setCameraSlot(slot); } }} />
         {linked && <div className="flex shrink-0 items-center gap-3.5">
           <span className={label}>別の棚</span>
           <div className="flex min-w-0 gap-3 overflow-x-auto">
@@ -134,7 +155,7 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
           <button type="button" disabled={busy} onClick={openSibling}
             className={control + ' h-20 border-dashed px-[22px] text-[30px] text-inv-muted'}>＋ 別の棚にもある</button>
         </div>}
-        <button type="button" disabled={busy} onClick={() => { clearError(); setDeleteOpen(true); }}
+        <button type="button" disabled={busy || uploading > 0} onClick={() => { clearError(); setDeleteOpen(true); }}
           className={control + ' h-[76px] self-start px-7 text-[30px] text-inv-red'}>この記録を消す</button>
       </div>
       <StocktakeDock recording busy={busy} onSecondary={() => { clearError(); flow.open(null); }} onScan={() => { clearError(); flow.setScan('next'); }} />
@@ -164,7 +185,7 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
       <Dialog isOpen ariaLabel="写真を撮る" onClose={close} overlayZIndex={80} overlayClassName="!bottom-[72px] !overflow-hidden !p-0"
         className="!absolute !inset-0 !m-0 !flex !max-h-none !max-w-none !flex-col !gap-[18px] !rounded-none !border-0 !bg-[#050810] !px-5 !pb-[30px] !pt-5 !text-inv-text">
         <video ref={videoRef} autoPlay muted playsInline className="min-h-0 w-full flex-1 rounded-2xl border-2 border-inv-line2 bg-inv-bg object-contain" />
-        <PhotoSlots target={target} active={cameraSlot} onPick={slot => { if (!busy) setCameraSlot(slot); }} />
+        <PhotoSlots target={target} shots={shots} active={cameraSlot} onPick={slot => { if (!busy) setCameraSlot(slot); }} />
         {error && <p role="alert" className="text-[26px] font-black">{error}</p>}
         <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4">
           <button type="button" aria-label="撮る" disabled={captureDisabled} onClick={capture}

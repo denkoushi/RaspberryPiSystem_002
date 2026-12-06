@@ -174,6 +174,47 @@ describe('閲覧タブレットの棚卸記録', () => {
     expect(stop).toHaveBeenCalledTimes(2);
   });
 
+  it('送信を待たずに次の写真を撮れ、撮った写真はその場で枠に出し、失敗した枠だけ空に戻す', async () => {
+    let finish!: (value: unknown) => void;
+    vi.mocked(api.put).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockRejectedValueOnce(Object.assign(new AxiosError(), { response: { status: 500 } }));
+    mount([part]);
+    click(/スライドガイド/);
+    click('写真1を撮る');
+    const camera = screen.getByRole('dialog', { name: '写真を撮る' });
+    await waitFor(() => expect(within(camera).getByRole('button', { name: '撮る' })).toBeEnabled());
+    click('撮る');
+    expect(within(camera).getByRole('button', { name: '写真2を撮る' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(camera).getByRole('button', { name: '撮る' })).toBeEnabled();
+    expect(within(camera).getByRole('img', { name: '写真1' })).toHaveAttribute('src', 'data:image/jpeg;base64,mock-image');
+    click('撮る');
+    expect(within(camera).getByRole('button', { name: '写真3を撮る' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    finish({ data: { photo: { slot: 1, updatedAt: now }, updatedAt: now } });
+    expect(await within(camera).findByRole('alert')).toHaveTextContent('写真を保存できません');
+    expect(api.put).toHaveBeenNthCalledWith(2, root + '/record/photos/2', expect.anything());
+    expect(within(camera).getByRole('button', { name: '写真1を撮り直す' })).toBeInTheDocument();
+    expect(within(camera).getByRole('button', { name: '写真2を撮る' })).toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it('送信中に一覧へ戻っても、写真の保存に失敗したことを表示する', async () => {
+    let fail!: (reason: unknown) => void;
+    vi.mocked(api.put).mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+    mount([part]);
+    click(/スライドガイド/);
+    click('写真1を撮る');
+    const camera = screen.getByRole('dialog', { name: '写真を撮る' });
+    await waitFor(() => expect(within(camera).getByRole('button', { name: '撮る' })).toBeEnabled());
+    click('撮る');
+    click('閉じる');
+    click('一覧');
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    fail(Object.assign(new AxiosError(), { response: { status: 500 } }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('写真を保存できません');
+    expect(screen.getByRole('button', { name: '票なしで記録' })).toBeInTheDocument();
+  });
+
   it('既存記録が一覧になければ取り直し、既存の票を上書きせずに開く', async () => {
     vi.mocked(api.get).mockResolvedValueOnce({ data: { part, kind: 'actual', targetIds: [part.id] } })
       .mockResolvedValueOnce({ data: { targets: [part], completed: 0, mailDomain: null } });

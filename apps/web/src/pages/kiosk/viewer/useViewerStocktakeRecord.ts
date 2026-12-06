@@ -130,6 +130,6 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     });
   }
 
-  return { target, picker, setPicker, scan, setScan, scanSlip, busy, error, clearError: () => setError(undefined),
+  return { target, picker, setPicker, scan, setScan, scanSlip, busy, error, clearError: () => setError(undefined), fail: setError,
     open, beginRecord, pickShelf, pickPart, run, saveTarget, updateTargets, remove };
 }
