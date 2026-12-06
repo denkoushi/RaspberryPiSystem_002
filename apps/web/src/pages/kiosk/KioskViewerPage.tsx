@@ -12,6 +12,7 @@ import { invCard } from '../../features/kiosk/inventory/inventoryUi';
 import { normalizeMachineName } from '../../features/kiosk/productionSchedule/machineName';
 import { buildViewerSearchIndex, emptyViewerSearchWords, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, viewerSearchFields, viewerShelfNames, viewerShelfValue } from '../../features/kiosk/viewer/viewerSearch';
 import { ViewerSearchOverlay } from '../../features/kiosk/viewer/ViewerSearchOverlay';
+import { useMobileConnectivity } from '../../features/mobile-placement/connectivity';
 import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenNative';
 import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
 
@@ -95,6 +96,7 @@ function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecor
 
 export function KioskViewerPage() {
   const query = useViewerData();
+  const online = useMobileConnectivity();
   const [view, setView] = useState<'haizen' | 'verify' | 'stocktake'>('haizen');
   const stocktake = view === 'stocktake';
   const stocktakeQuery = useQuery({ ...stocktakeTargetsQuery, enabled: stocktake, refetchInterval: 30_000 });
@@ -161,9 +163,11 @@ export function KioskViewerPage() {
         <button type="button" aria-pressed={stocktake} className={tabClass(stocktake)} onClick={() => { setView('stocktake'); setSearchOpen(false); }}>棚卸</button>
       </div>}
       <span className="flex-1" />
-      <button type="button" onClick={() => setSearchOpen(true)} className={`h-12 w-[250px] min-w-0 truncate rounded-xl border-2 border-inv-line2 bg-inv-bg px-3 text-left text-[22px] font-bold ${searchTerm ? 'text-inv-text' : 'text-inv-faint'}`}>{searchTerm || '検索'}</button>
+      <button type="button" onClick={() => setSearchOpen(true)} className="h-12 min-w-0 max-w-[200px] shrink-0 truncate rounded-xl border border-inv-line2 bg-inv-s2 px-4 text-lg font-extrabold text-inv-text">{searchTerm || '検索'}</button>
       {searchTerm && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => stocktake ? setStocktakeTerm('') : setWords(emptyViewerSearchWords)}>×</button>}
-      <span className="w-16 text-right text-[13px] tabular-nums text-inv-faint">{updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : ''}</span>
+      {online
+        ? <span className="w-16 text-right text-[13px] tabular-nums text-inv-faint">{updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : ''}</span>
+        : <span role="status" className="inline-flex h-12 w-16 shrink-0 items-center justify-center rounded-xl bg-inv-red text-xl font-black text-[#2b0606]">圏外</span>}
     </div>
     {activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
     {activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
