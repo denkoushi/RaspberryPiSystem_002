@@ -173,7 +173,8 @@ function queueShellSave(response, event) {
 async function navigate(event) {
   const url = new URL(event.request.url);
   if (isMobilePath(url.pathname) && !url.searchParams.has('__raspi_kiosk_web_release') &&
-      !url.searchParams.has('__raspi_web_runtime_recovery')) {
+      !url.searchParams.has('__raspi_web_runtime_recovery') &&
+      !url.searchParams.has('__raspi_kiosk_idle_update')) {
     try {
       const cache = await caches.open(SHELL_CACHE);
       const cached = await cache.match(INDEX_URL);

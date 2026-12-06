@@ -343,7 +343,7 @@ describe('shipped mobile Service Worker', () => {
     expect(await (await (await worker.caches.open(shellName)).match('/index.html'))?.text()).toBe(html('old'));
   });
 
-  it.each(['__raspi_kiosk_web_release', '__raspi_web_runtime_recovery'])('uses the network for %s even with a complete cache', async (param) => {
+  it.each(['__raspi_kiosk_web_release', '__raspi_web_runtime_recovery', '__raspi_kiosk_idle_update'])('uses the network for %s even with a complete cache', async (param) => {
     const worker = setup();
     await seedShell(worker, true);
     const { event, done } = worker.dispatch('fetch', `/kiosk/mobile-placement?${param}=`);

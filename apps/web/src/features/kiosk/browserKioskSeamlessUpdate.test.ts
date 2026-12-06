@@ -83,7 +83,9 @@ describe('browser idle Web update', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(fetchMock).toHaveBeenCalledWith('/kiosk/tag', { cache: 'no-store', signal: expect.any(AbortSignal) });
-    expect(replace).toHaveBeenCalledWith(window.location.href);
+    expect(replace).toHaveBeenCalledWith(expect.stringContaining('__raspi_kiosk_idle_update=app-new.js'));
+    expect(new URL(replace.mock.calls[0][0] as string).search).toBe('?mode=active&__raspi_kiosk_idle_update=app-new.js');
+    expect(new URL(replace.mock.calls[0][0] as string).hash).toBe('#panel');
     expect(window.location.search).toBe('?mode=active');
     expect(window.location.hash).toBe('#panel');
     await poll();
@@ -181,5 +183,72 @@ describe('browser idle Web update', () => {
     expect(signal?.aborted).toBe(true);
     await poll();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('strips the idle update parameter on start', () => {
+    window.history.replaceState(null, '', '/kiosk/tag?mode=active&__raspi_kiosk_idle_update=x#panel');
+    stop = startBrowserKioskWebUpdate(() => maintenance);
+    expect(window.location.search).toBe('?mode=active');
+    expect(window.location.hash).toBe('#panel');
+  });
+
+  it('reloads immediately for a cached mobile shell with no input', async () => {
+    document.head.insertAdjacentHTML('beforeend', '<meta name="mobile-app-shell-offline" content="1">');
+    stop = startBrowserKioskWebUpdate(() => maintenance);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps checking a cached mobile shell until deploy status is known', async () => {
+    document.head.insertAdjacentHTML('beforeend', '<meta name="mobile-app-shell-offline" content="1">');
+    maintenance = true;
+    stop = startBrowserKioskWebUpdate(() => maintenance);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(replace).not.toHaveBeenCalled();
+    maintenance = false;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops the quick checks once the cached shell matches the server', async () => {
+    document.head.insertAdjacentHTML('beforeend', '<meta name="mobile-app-shell-offline" content="1">');
+    fetchMock.mockImplementation(async () => new Response(html('/assets/app-old.js'), { headers: { 'content-type': 'text/html' } }));
+    stop = startBrowserKioskWebUpdate(() => maintenance);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('does not use the fresh-load shortcut after input or 30 seconds', async () => {
+    document.head.insertAdjacentHTML('beforeend', '<meta name="mobile-app-shell-offline" content="1">');
+    stop = startBrowserKioskWebUpdate(() => maintenance);
+    window.dispatchEvent(new Event('keydown'));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(replace).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(KIOSK_WEB_UPDATE_POLL_MS - 1);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('polls when the page becomes visible', async () => {
+    start();
+    vi.setSystemTime(Date.now() + KIOSK_WEB_UPDATE_POLL_MS);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledTimes(1);
+    visibility.mockRestore();
+  });
+
+  it('never reloads while a file picker is pending, and resumes after change', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<input type="file" id="f" />');
+    start();
+    const file = document.getElementById('f')!;
+    file.dispatchEvent(new Event('click', { bubbles: true }));
+    await poll();
+    expect(replace).not.toHaveBeenCalled();
+    file.dispatchEvent(new Event('change', { bubbles: true }));
+    await poll();
+    expect(replace).toHaveBeenCalledTimes(1);
   });
 });
