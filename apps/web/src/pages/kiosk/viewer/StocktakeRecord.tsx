@@ -149,7 +149,7 @@ export function StocktakeRecord({ target, siblings, targets, placements, shelves
       <div className="flex flex-col gap-[22px]">
         <h3 className="text-[44px] font-black leading-tight"><StocktakePartName target={target} tablet /></h3>
         <p className={label}>棚 <b className="ml-3.5 text-[40px] text-inv-amber">{target.shelfName ?? '—'}</b></p>
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert" className="text-[26px] font-black">{error}</p>}
         <div className="flex justify-end gap-3.5">
           <button type="button" disabled={busy} onClick={() => setDeleteOpen(false)} className={dialogButton}>やめる</button>
           <button type="button" disabled={busy} onClick={flow.remove} className={dialogButton + ' text-inv-red'}>消す</button>
@@ -164,7 +164,7 @@ export function StocktakeRecord({ target, siblings, targets, placements, shelves
         className="!absolute !inset-0 !m-0 !flex !max-h-none !max-w-none !flex-col !gap-[18px] !rounded-none !border-0 !bg-[#050810] !px-5 !pb-[30px] !pt-5 !text-inv-text">
         <video ref={videoRef} autoPlay muted playsInline className="min-h-0 w-full flex-1 rounded-2xl border-2 border-inv-line2 bg-inv-bg object-contain" />
         <PhotoSlots target={target} active={cameraSlot} onPick={slot => { if (!busy) setCameraSlot(slot); }} />
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert" className="text-[26px] font-black">{error}</p>}
         <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4">
           <button type="button" aria-label="撮る" disabled={captureDisabled} onClick={capture}
             className="col-start-2 size-32 rounded-full border-[7px] border-white bg-white/20 disabled:opacity-40" />
