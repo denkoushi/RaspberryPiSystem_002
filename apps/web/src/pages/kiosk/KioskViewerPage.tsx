@@ -36,7 +36,7 @@ const isNative = isHaizenNativeAvailable;
 const ViewerMobileScreens = lazy(() => import('./viewer/ViewerMobileScreens'));
 const ViewerMoreMenu = lazy(() => import('../../features/kiosk/viewer/ViewerMoreMenu'));
 const workTabs = [['verify', '照合'], ['place', '配膳']] as const;
-/** Wait after the shelf list is up, then draw the work screens hidden while idle so the first 照合 opens without loading. */
+/** After the shelf list is up and the screen is left untouched this long, draw the work screens hidden so the first 照合 opens without loading. */
 const WORK_PREWARM_DELAY_MS = 3000;
 
 function ShelfImage({ shelf, retryKey, fill = false }: { shelf: RegisteredShelfEntryDto; retryKey: number; fill?: boolean }) {
@@ -154,14 +154,24 @@ export function KioskViewerPage() {
   useEffect(() => { pushClientKeyToNative(); }, []);
   const hasData = data !== undefined;
   useEffect(() => {
-    if (!hasData || workPrewarmed) return;
+    if (!hasData || workPrewarmed || !isNative()) return;
+    let timer: number | undefined;
     let idle: number | undefined;
-    const timer = window.setTimeout(() => {
-      const start = () => startTransition(() => { setWorkPrewarmed(true); setMobileStarted(true); });
-      if (typeof window.requestIdleCallback === 'function') idle = window.requestIdleCallback(start, { timeout: WORK_PREWARM_DELAY_MS });
-      else start();
-    }, WORK_PREWARM_DELAY_MS);
+    const start = () => startTransition(() => { setWorkPrewarmed(true); setMobileStarted(true); });
+    // Each touch restarts the wait, so the hidden screens are drawn only while the hand is off the screen.
+    const wait = () => {
+      window.clearTimeout(timer);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+      idle = undefined;
+      timer = window.setTimeout(() => {
+        if (typeof window.requestIdleCallback === 'function') idle = window.requestIdleCallback(start, { timeout: 1000 });
+        else start();
+      }, WORK_PREWARM_DELAY_MS);
+    };
+    wait();
+    window.addEventListener('pointerdown', wait, true);
     return () => {
+      window.removeEventListener('pointerdown', wait, true);
       window.clearTimeout(timer);
       if (idle !== undefined) window.cancelIdleCallback(idle);
     };
