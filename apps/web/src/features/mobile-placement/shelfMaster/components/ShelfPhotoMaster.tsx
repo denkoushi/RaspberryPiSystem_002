@@ -6,6 +6,7 @@ import { HaizenHeader } from '../../haizen/HaizenHeader';
 import { HaizenIcon } from '../../haizen/HaizenIcon';
 import { HaizenSheet } from '../../haizen/HaizenSheet';
 import { sortShelvesBySetting } from '../../registeredShelves';
+import { shelfPhotoSrc } from '../../shelfPhoto/resizeShelfPhoto';
 import { ShelfPhoto } from '../../shelfPhoto/ShelfPhoto';
 import { ShelfPhotoCamera } from '../../shelfPhoto/ShelfPhotoCamera';
 import { haizenPhoneStyle, hp } from '../../ui/haizenPhoneTokens';
@@ -52,7 +53,7 @@ export function ShelfPhotoMaster({ onMessage }: { onMessage?: (message: string) 
       {queue.records.map((record) => <button key={record.id} type="button" aria-label={`棚 ${record.shelfCodeRaw} ${record.status === 'pending' ? '未送信' : '要確認'}`}
         disabled={record.status === 'pending'} onClick={() => { setCheckingId(record.id); setConfirmDelete(false); }}
         className="flex items-center gap-2.5 rounded-[14px] border border-[var(--hp-line)] bg-[var(--hp-panel)] p-2 text-left">
-        <img alt={`棚 ${record.shelfCodeRaw} の写真`} src={`data:${record.photo.contentType};base64,${record.photo.dataBase64}`} className="h-[72px] w-24 shrink-0 rounded-[10px] object-cover" />
+        <img alt={`棚 ${record.shelfCodeRaw} の写真`} src={shelfPhotoSrc(record.photo)} className="h-[72px] w-24 shrink-0 rounded-[10px] object-cover" />
         <span className="min-w-0"><span className="flex flex-wrap items-center gap-1.5"><b className="font-mono text-xl text-[var(--hp-shelf)]">{record.shelfCodeRaw}</b>
           <span className={`${hp.chip} ${record.status === 'needs_check' ? '!text-[var(--hp-ng)]' : ''}`}>{record.status === 'pending' ? '未送信' : '要確認'}</span></span>
           <span className={`block truncate text-[13px] ${hp.muted}`}>{record.displayLabel}</span></span>
@@ -89,7 +90,7 @@ function ShelfPhotoForm({ shelf, shelves, machinesQuery, devicesQuery, submit, o
           }} />
           <div className="relative aspect-[4/3] max-h-[27dvh] w-full max-w-[280px] shrink-0 self-center">
             <button type="button" disabled={busy} className="relative grid h-full w-full place-items-center overflow-hidden rounded-2xl border-2 border-dashed border-[var(--hp-line)] bg-[var(--hp-panel)] text-[17px] font-bold" onClick={() => setCameraOpen(true)}>
-              {photo ? <img alt="登録する棚の写真" src={`data:${photo.contentType};base64,${photo.dataBase64}`} className="absolute inset-0 h-full w-full object-cover" />
+              {photo ? <img alt="登録する棚の写真" src={shelfPhotoSrc(photo)} className="absolute inset-0 h-full w-full object-cover" />
                 : shelf?.photoUpdatedAt ? <ShelfPhoto shelf={shelf} className="absolute inset-0 h-full w-full" /> : <span><HaizenIcon name="photo" className="mx-auto mb-1.5 h-10 w-10" />棚の写真を撮る</span>}
               {(photo || shelf?.photoUpdatedAt) && <span className="absolute bottom-2 right-2 rounded-[10px] bg-[var(--hp-bg)] px-3 py-2.5 text-sm">撮り直す</span>}
             </button>

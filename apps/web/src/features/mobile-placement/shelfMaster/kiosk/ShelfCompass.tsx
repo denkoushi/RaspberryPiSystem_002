@@ -1,3 +1,4 @@
+import { shelfPhotoSrc } from '../../shelfPhoto/resizeShelfPhoto';
 import { ShelfPhoto } from '../../shelfPhoto/ShelfPhoto';
 
 import { compassDirections, displayName, shelfPosition } from './shelfKioskModel';
@@ -6,7 +7,7 @@ import type { KioskShelf, Landmark } from './shelfKioskModel';
 import type { ShelfDirection } from '@raspi-system/shelf-layout-core';
 
 export function KioskShelfPhoto({ item, className }: { item: KioskShelf; className?: string }) {
-  return item.record ? <img className={className} alt={`${displayName(item.shelfCodeRaw)} の写真`} src={`data:${item.record.photo.contentType};base64,${item.record.photo.dataBase64}`} /> : item.shelf ? <ShelfPhoto shelf={item.shelf} label={displayName(item.shelfCodeRaw)} className={className} /> : null;
+  return item.record ? <img className={className} alt={`${displayName(item.shelfCodeRaw)} の写真`} src={shelfPhotoSrc(item.record.photo)} /> : item.shelf ? <ShelfPhoto shelf={item.shelf} label={displayName(item.shelfCodeRaw)} className={className} /> : null;
 }
 export function ShelfCompass({ mark, marks, shelves, selectedCode, selectedDirection, devices, heldKey, onShelf, onNew }: { mark?: Landmark; marks: Landmark[]; shelves: KioskShelf[]; selectedCode?: string; selectedDirection?: ShelfDirection | '' | null; devices: { name: string; shelfCodeRaw: string | null }[]; heldKey?: string; onShelf: (shelf: KioskShelf) => void; onNew: (direction: ShelfDirection | '') => void }) {
   const own = shelves.filter((s) => { const pos = shelfPosition(s.shelfCodeRaw, marks); return mark?.other ? !pos : pos?.machine === mark?.name; });

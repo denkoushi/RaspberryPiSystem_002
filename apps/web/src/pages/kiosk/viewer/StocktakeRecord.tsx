@@ -65,7 +65,14 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
   const [countDraft, setCountDraft] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [cameraSlot, setCameraSlot] = useState<PhotoSlot | null>(null);
-  const { shots, pending } = useStocktakePhotoUploads(target.id);
+  const uploads = useStocktakePhotoUploads(target.id);
+  const { pending } = uploads;
+  // A shot stays until the server holds a different photo for that slot (taken on another device).
+  const shots: Shots = Object.fromEntries(Object.entries(uploads.shots).filter(([slot]) => {
+    const savedAt = uploads.saved[Number(slot)];
+    const server = target.photos.find(photo => photo.slot === Number(slot));
+    return !savedAt || !server || server.updatedAt === savedAt;
+  }));
   const { busy, error, picker, scan, clearError } = flow;
   const linked = stocktakeHasPart(target);
   const quantity = target.countedQuantity;
@@ -89,6 +96,7 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
         ...record, updatedAt: saved.updatedAt,
         photos: [...record.photos.filter(photo => photo.slot !== slot), saved.photo]
       } : record));
+      return saved.photo.updatedAt;
     });
   }
 

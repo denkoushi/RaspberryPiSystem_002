@@ -1,6 +1,7 @@
 import { splitArea } from '@raspi-system/shelf-layout-core';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
+import { shelfPhotoSrc } from '../../shelfPhoto/resizeShelfPhoto';
 import { ShelfPhoto } from '../../shelfPhoto/ShelfPhoto';
 import { ShelfPhotoCamera } from '../../shelfPhoto/ShelfPhotoCamera';
 import { buildZero2wPiSelectOptions } from '../zero2wPreset/zero2wPiSelectOptions';
@@ -32,7 +33,7 @@ export function ShelfKioskEditor(props: ShelfPhotoEditorProps & { onCancel?: () 
   const selectedDirection = position ? position.direction ?? '' : e.direction;
   return <form className={`sk-editor ${props.shelf ? '' : 'sk-new'}`} aria-label="棚" onSubmit={(event) => { event.preventDefault(); void e.save(); }}>
     <input ref={e.input} type="file" accept="image/*" capture="environment" aria-label="棚の写真" className="hidden" disabled={e.busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void e.selectPhoto(file); }} />
-    <div className="sk-photo">{e.photo ? <img alt="登録する棚の写真" src={`data:${e.photo.contentType};base64,${e.photo.dataBase64}`} /> : props.shelf ? <ShelfPhoto shelf={props.shelf} label={displayName(props.shelf.shelfCodeRaw)} className="h-full w-full" /> : null}
+    <div className="sk-photo">{e.photo ? <img alt="登録する棚の写真" src={shelfPhotoSrc(e.photo)} /> : props.shelf ? <ShelfPhoto shelf={props.shelf} label={displayName(props.shelf.shelfCodeRaw)} className="h-full w-full" /> : null}
       {e.photo || props.shelf ? <div className="sk-tools">{(e.photo || props.shelf?.photoUpdatedAt) && <button type="button" disabled={e.busy} onClick={() => void e.rotatePhoto()}>回す</button>}<button type="button" disabled={e.busy} onClick={() => e.setCameraOpen(true)}>撮り直す</button></div> : <button type="button" className="sk-shoot" disabled={e.busy} onClick={() => e.setCameraOpen(true)}>写真を撮る</button>}
     </div>
     <input aria-label="この棚の名前" className="sk-name" value={displayName(e.code)} readOnly />

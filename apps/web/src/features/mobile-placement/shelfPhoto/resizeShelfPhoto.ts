@@ -1,5 +1,9 @@
 export type ShelfPhotoData = { contentType: 'image/jpeg'; dataBase64: string };
 
+export function shelfPhotoSrc(photo: { contentType: string; dataBase64: string }) {
+  return `data:${photo.contentType};base64,${photo.dataBase64}`;
+}
+
 export function encodeShelfPhoto(source: CanvasImageSource, width: number, height: number): ShelfPhotoData {
   if (!width || !height) throw new Error('写真を処理できませんでした');
   const scale = Math.min(1, 800 / Math.max(width, height));
@@ -55,7 +59,7 @@ export async function rotateShelfPhoto(photo: ShelfPhotoData): Promise<ShelfPhot
     await new Promise<void>((resolve, reject) => {
       image.onload = () => resolve();
       image.onerror = () => reject(new Error('写真を回せませんでした'));
-      image.src = `data:${photo.contentType};base64,${photo.dataBase64}`;
+      image.src = shelfPhotoSrc(photo);
     });
     const canvas = document.createElement('canvas');
     try {

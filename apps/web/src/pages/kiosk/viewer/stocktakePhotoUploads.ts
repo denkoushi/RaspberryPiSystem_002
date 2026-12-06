@@ -1,16 +1,16 @@
 import { useSyncExternalStore } from 'react';
 
 import { stocktakeErrorMessage } from '../../../api/domains/stocktake';
-
-import type { ShelfPhotoData } from '../../../features/mobile-placement/shelfPhoto/resizeShelfPhoto';
+import { shelfPhotoSrc, type ShelfPhotoData } from '../../../features/mobile-placement/shelfPhoto/resizeShelfPhoto';
 
 // Photos taken on the tablet upload one at a time behind the camera. The queue lives outside React so
 // leaving the record or the stocktake tab neither drops an upload nor hides its failure.
-type Entry = { shots: Partial<Record<number, string>>; pending: number };
+// saved: the server time of each uploaded shot, so a newer photo from another device replaces it.
+type Entry = { shots: Partial<Record<number, string>>; saved: Partial<Record<number, string>>; pending: number };
 type State = { entries: ReadonlyMap<string, Entry>; error?: string };
 
 const keptRecords = 30;
-const empty: Entry = { shots: {}, pending: 0 };
+const empty: Entry = { shots: {}, saved: {}, pending: 0 };
 const listeners = new Set<() => void>();
 let state: State = { entries: new Map() };
 let queue = Promise.resolve();
@@ -45,19 +45,22 @@ export function clearStocktakePhotoError() {
   if (state.error) set({ ...state, error: undefined });
 }
 
-export function uploadStocktakePhoto(id: string, slot: number, photo: ShelfPhotoData, save: () => Promise<void>) {
-  const shot = `data:${photo.contentType};base64,${photo.dataBase64}`;
-  change(id, entry => ({ shots: { ...entry.shots, [slot]: shot }, pending: entry.pending + 1 }));
+export function uploadStocktakePhoto(id: string, slot: number, photo: ShelfPhotoData, save: () => Promise<string>) {
+  const shot = shelfPhotoSrc(photo);
+  change(id, entry => ({ ...entry, shots: { ...entry.shots, [slot]: shot }, saved: { ...entry.saved, [slot]: undefined }, pending: entry.pending + 1 }));
   queue = queue.then(async () => {
     let error: string | undefined;
+    let savedAt: string | undefined;
     try {
       if (navigator.onLine === false) throw new Error('offline');
-      await save();
+      savedAt = await save();
     } catch (failure) {
       error = navigator.onLine === false ? 'オフラインです' : stocktakeErrorMessage(failure, '写真' + slot + 'を保存できません');
     }
+    const latest = (entry: Entry) => entry.shots[slot] === shot;
     change(id, entry => ({
-      shots: error && entry.shots[slot] === shot ? { ...entry.shots, [slot]: undefined } : entry.shots,
+      shots: error && latest(entry) ? { ...entry.shots, [slot]: undefined } : entry.shots,
+      saved: savedAt && latest(entry) ? { ...entry.saved, [slot]: savedAt } : entry.saved,
       pending: entry.pending - 1
     }), error ?? state.error);
   });

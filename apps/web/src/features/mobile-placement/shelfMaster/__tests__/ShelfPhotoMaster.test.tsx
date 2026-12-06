@@ -20,7 +20,7 @@ vi.mock('../../../../api/client', () => ({
   getMobilePlacementHaizenTargetDevices: vi.fn(), putMobilePlacementHaizenTargetPresetShelf: vi.fn(),
   putMobilePlacementShelfPhoto: vi.fn(), patchMobilePlacementShelfMemo: vi.fn(), deleteMobilePlacementShelf: vi.fn()
 }));
-vi.mock('../../shelfPhoto/resizeShelfPhoto', () => ({ resizeShelfPhoto: vi.fn(), encodeShelfPhoto: vi.fn(), rotateShelfPhoto: vi.fn() }));
+vi.mock('../../shelfPhoto/resizeShelfPhoto', async importOriginal => ({ shelfPhotoSrc: (await importOriginal<typeof import('../../shelfPhoto/resizeShelfPhoto')>()).shelfPhotoSrc, resizeShelfPhoto: vi.fn(), encodeShelfPhoto: vi.fn(), rotateShelfPhoto: vi.fn() }));
 const shelves = [
   { shelfCodeRaw: '西-北-01', isStructured: true, displayLabel: '南 上段', photoUpdatedAt: null },
   { shelfCodeRaw: 'DAD-3220 西', isStructured: true, machineName: 'DAD-3220', direction: '西' as const, displayLabel: null, photoUpdatedAt: null }
