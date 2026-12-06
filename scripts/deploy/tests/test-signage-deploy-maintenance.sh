@@ -178,10 +178,11 @@ printf '<svg/>\n' > "${MAINTENANCE_SVG}"
 
 run_case() {
   local mode="$1"
-  local output="${TMP_DIR}/${mode}.out"
+  local keep_cache="${2:-}"
+  local output="${TMP_DIR}/${mode}${keep_cache:+-again}.out"
   : > "${CURL_ARGV_LOG}"
   : > "${ACK_LOG}"
-  rm -rf "${TMP_DIR}/cache"
+  [[ -n "${keep_cache}" ]] || rm -rf "${TMP_DIR}/cache"
   mkdir -p "${TMP_DIR}/cache"
   PATH="${FIXTURE_BIN}:${PATH}" \
     CURL_ARGV_LOG="${CURL_ARGV_LOG}" \
@@ -205,6 +206,16 @@ run_case() {
 run_case unauthorized
 [[ ! -s "${ACK_LOG}" ]]
 grep -Fq 'Image updated successfully' "${TMP_DIR}/unauthorized.out"
+[[ -f "${TMP_DIR}/cache/last-fetch" ]]
+
+# The same image again must leave current.jpg untouched so feh does not reload it,
+# while the fetch stamp still moves for the watchdog.
+touch -d '2000-01-01 00:00:00' "${TMP_DIR}/cache/current.jpg" "${TMP_DIR}/cache/last-fetch"
+run_case unauthorized keep
+grep -Fq 'Image unchanged' "${TMP_DIR}/unauthorized-again.out"
+[[ "$(date -r "${TMP_DIR}/cache/current.jpg" +%Y)" == 2000 ]]
+[[ "$(date -r "${TMP_DIR}/cache/last-fetch" +%Y)" != 2000 ]]
+[[ ! -e "${TMP_DIR}/cache/current.tmp.jpg" ]]
 
 # A valid verifying response preserves the maintenance ACK, but a different
 # immutable artifact source SHA must never produce a ready ACK.
