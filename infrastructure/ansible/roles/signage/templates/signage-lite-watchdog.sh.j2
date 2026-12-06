@@ -4,6 +4,7 @@ set -euo pipefail
 # 画像更新停止を検知して自己修復するwatchdogスクリプト
 CACHE_DIR="/run/signage"
 CURRENT_IMAGE="${CACHE_DIR}/current.jpg"
+FETCH_STAMP="${CACHE_DIR}/last-fetch"
 STALE_THRESHOLD_SECONDS=120  # 2分以上更新されていない場合は停止とみなす
 
 # 画像ファイルが存在しない場合は問題なし（初回起動時など）
@@ -11,8 +12,14 @@ if [[ ! -f "${CURRENT_IMAGE}" ]]; then
   exit 0
 fi
 
-# ファイルの更新時刻を取得
-LAST_MODIFIED=$(stat -c %Y "${CURRENT_IMAGE}" 2>/dev/null || echo 0)
+# 最後に取得できた時刻(同じ画像なら current.jpg は書き換えないので、取得の印と新しい方を使う)
+last_update_time() {
+  local image_time stamp_time
+  image_time=$(stat -c %Y "${CURRENT_IMAGE}" 2>/dev/null || echo 0)
+  stamp_time=$(stat -c %Y "${FETCH_STAMP}" 2>/dev/null || echo 0)
+  if [[ ${stamp_time} -gt ${image_time} ]]; then echo "${stamp_time}"; else echo "${image_time}"; fi
+}
+LAST_MODIFIED=$(last_update_time)
 CURRENT_TIME=$(date +%s)
 AGE_SECONDS=$((CURRENT_TIME - LAST_MODIFIED))
 
@@ -25,7 +32,7 @@ if [[ ${AGE_SECONDS} -gt ${STALE_THRESHOLD_SECONDS} ]]; then
   sleep 5
   
   # 2. まだ古い場合は service を再起動
-  LAST_MODIFIED_AFTER=$(stat -c %Y "${CURRENT_IMAGE}" 2>/dev/null || echo 0)
+  LAST_MODIFIED_AFTER=$(last_update_time)
   AGE_AFTER=$((CURRENT_TIME - LAST_MODIFIED_AFTER))
   if [[ ${AGE_AFTER} -gt ${STALE_THRESHOLD_SECONDS} ]]; then
     echo "$(date): Recovery failed, restarting signage-lite.service..."
