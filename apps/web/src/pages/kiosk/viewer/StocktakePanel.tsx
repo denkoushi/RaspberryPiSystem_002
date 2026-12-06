@@ -121,10 +121,10 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
   const rows = useRef(new Map<string, HTMLElement>());
   const searching = searchOpen && !target && scan === null;
 
-  useEffect(() => {
-    if (searchOpen && target) flow.open(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchOpen, target]);
+  const latest = useRef({ searchOpen, target, flow, onCloseSearch });
+  latest.current = { searchOpen, target, flow, onCloseSearch };
+  useEffect(() => { if (searchOpen && latest.current.target) latest.current.flow.open(null); }, [searchOpen]);
+  useEffect(() => { if (target && latest.current.searchOpen) latest.current.onCloseSearch(); }, [target]);
   useEffect(() => { if (searchOpen && scan !== null) onCloseSearch(); }, [searchOpen, scan, onCloseSearch]);
   useEffect(() => {
     if (!focusId) return;
@@ -139,7 +139,7 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  return <div className="relative flex min-h-0 flex-1 flex-col">
+  return <><div className="relative flex min-h-0 flex-1 flex-col">
     {target ? <StocktakeRecord key={target.id} target={target} siblings={groups.get(stocktakePartKey(target)) ?? []}
       targets={targets} flow={flow} /> : <div className="flex min-h-0 flex-1 flex-col" inert={scan !== null}>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-inv-line px-3 py-2.5">
@@ -174,16 +174,17 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
       title="移動票・現品票を読む" showInstructions={false} onSuccess={flow.scanSlip} onAbort={() => flow.setScan(null)} />
     {mailOpen && mailDomain && <StocktakeMailDialog targets={targets} domain={mailDomain} onClose={() => setMailOpen(false)}
       onSent={() => { setMailOpen(false); setNotice({ text: '送りました', mail: true }); }} />}
+    {notice && <div role="status" className={'pointer-events-none absolute z-20 bg-inv-text font-black text-inv-bg ' + (notice.mail
+      ? 'bottom-[110px] left-1/2 -translate-x-1/2 rounded-[14px] px-[22px] py-3 text-center text-[22px]'
+      : 'bottom-[126px] right-5 rounded-2xl px-6 py-3.5 text-[26px]')}>{notice.text}</div>}
+  </div>
     {searching && <SearchKeyboardOverlay fields={stocktakeSearchFields} index={searchIndex} initialWords={words}
-      onClose={picked => { onWords(picked); onCloseSearch(); }}
+      onClose={onCloseSearch}
       renderHit={({ target: hit }, picked) => <button key={hit.id} type="button" onClick={() => { onWords(picked); onCloseSearch(); setFocusId(hit.id); }}
         className="grid w-full grid-cols-[minmax(0,1fr)_210px] items-center gap-3 border-0 border-b border-inv-line bg-transparent px-4 py-3 text-left text-inv-text">
         <span className="min-w-0"><strong className="block truncate text-2xl font-black"><StocktakePartName target={hit} tablet /></strong>
           <span className="text-lg text-inv-muted">製番 <b className="font-mono text-inv-text">{hit.fseiban || '—'}</b>{'\u3000'}品番 <b className="font-mono text-inv-text">{hit.fhincd || '—'}</b>{'\u3000'}{normalizeMachineName(hit.machineName)}</span></span>
         <span className="text-right text-[22px] font-extrabold text-inv-amber">{hit.shelfName ?? '—'}</span>
       </button>} />}
-    {notice && <div role="status" className={'pointer-events-none absolute z-20 bg-inv-text font-black text-inv-bg ' + (notice.mail
-      ? 'bottom-[110px] left-1/2 -translate-x-1/2 rounded-[14px] px-[22px] py-3 text-center text-[22px]'
-      : 'bottom-[126px] right-5 rounded-2xl px-6 py-3.5 text-[26px]')}>{notice.text}</div>}
-  </div>;
+  </>;
 }

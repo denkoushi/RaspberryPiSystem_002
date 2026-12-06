@@ -409,6 +409,14 @@ describe('KioskViewerPage stocktake', () => {
     expect(screen.queryByRole('group', { name: '探す項目' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ブラケット/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /主軸ハウジング/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '検索を消す' }));
+    fireEvent.click(screen.getByRole('button', { name: '検索' }));
+    fireEvent.click(screen.getByRole('button', { name: '英数' }));
+    fireEvent.click(screen.getByRole('button', { name: 'B' }));
+    fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+    expect(screen.queryByRole('group', { name: '探す項目' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /主軸ハウジング/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '検索' })).toBeInTheDocument();
   });
 
   it('links an unknown part on the tablet and reloads the sibling shelves with a total', async () => {
