@@ -4,7 +4,7 @@ import { Dialog } from '../../../components/ui/Dialog';
 import { isHaizenSpeechAvailable, recognizeSpeechNative, stopSpeechNative } from '../haizenNative';
 import { sortShelvesBySetting } from '../registeredShelves';
 import { ShelfPhoto } from '../shelfPhoto/ShelfPhoto';
-import { haizenPhoneStyle, hp } from '../ui/haizenPhoneTokens';
+import { haizenPhoneStyle, haizenTabletStyle, hp } from '../ui/haizenPhoneTokens';
 
 import { HaizenHeader } from './HaizenHeader';
 import { HaizenShelfPhotoViewer } from './HaizenShelfPhotoViewer';
@@ -19,10 +19,11 @@ type ShelfPhotoListProps = {
   shelfCounts?: Record<string, number>;
   shelves: RegisteredShelfEntryDto[]; previousShelfCodes: string[]; selected: string;
   loading: boolean; error: boolean; onRetry: () => void; onSelect: (code: string) => void;
+  wide?: boolean;
 };
 
 /** Machine chips and the scrollable photo grid; shared by the full-screen picker and the 配膳 tab. */
-export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes, selected, loading, error, onRetry, onSelect, compact = false, onView, disabled = false, onExpand, onScan, children, renderHeader, allShelvesToggle }: ShelfPhotoListProps & {
+export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes, selected, loading, error, onRetry, onSelect, wide = false, compact = false, onView, disabled = false, onExpand, onScan, children, renderHeader, allShelvesToggle }: ShelfPhotoListProps & {
   onScan?: () => void; compact?: boolean; onView?: (shelf: RegisteredShelfEntryDto) => void;
   /** Dims the grid until the 移動票 is read. */ disabled?: boolean;
   /** Shows a button that opens the full-screen picker. */ onExpand?: () => void;
@@ -122,9 +123,9 @@ export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes,
     </div>}
     {children}
     {loading ? <p className={hp.empty}>読込中…</p> : error ? <div role="alert" className={hp.empty}>棚を取得できませんでした <button className={hp.mini} onClick={onRetry}>再試行</button></div>
-      : <div ref={grid} aria-disabled={disabled || undefined} className={`grid min-h-0 flex-1 auto-rows-max content-start gap-2 overflow-y-auto ${disabled ? 'pointer-events-none opacity-35' : ''} ${compact ? 'grid-cols-2 pb-2' : `grid-cols-2 ${pad} ${hp.hermesBottomPadding}`}`}>
+      : <div ref={grid} aria-disabled={disabled || undefined} className={`grid min-h-0 flex-1 auto-rows-max content-start gap-2 overflow-y-auto ${disabled ? 'pointer-events-none opacity-35' : ''} ${wide ? 'grid-cols-3' : 'grid-cols-2'} ${compact ? 'pb-2' : `${pad} ${hp.hermesBottomPadding}`}`}>
         {[...groups].map(([machineName, group]) => <Fragment key={machineName === null ? 'other' : `machine:${machineName}`}>
-          {!compact && !shelfCounts && <h3 className="flex items-baseline gap-2 pt-2 text-base font-bold col-span-2">
+          {!compact && !shelfCounts && <h3 className="col-span-full flex items-baseline gap-2 pt-2 text-base font-bold">
             {machineName ?? 'その他'}<small className={`text-xs ${hp.muted}`}>{group.length}棚</small>
           </h3>}
           {group.map((s) => <HaizenShelfPhotoTile key={s.shelfCodeRaw} shelf={s} compact={compact}
@@ -135,10 +136,10 @@ export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes,
               else onSelect(s.shelfCodeRaw);
             }} />)}
         </Fragment>)}
-        {!filtered.length && <p className={`${hp.empty} col-span-2`}>棚がありません</p>}
+        {!filtered.length && <p className={`${hp.empty} col-span-full`}>棚がありません</p>}
       </div>}
     </div>
-    {compact && <div aria-label="棚の操作" className={`flex shrink-0 items-center gap-1.5 pt-2 ${disabled ? 'opacity-35' : ''}`}>
+    {compact && <div aria-label="棚の操作" className={`flex shrink-0 items-center gap-1.5 ${wide ? 'order-first pb-2' : 'pt-2'} ${disabled ? 'opacity-35' : ''}`}>
       {speechButton}
       {onScan && <button type="button" className={`${hp.iconButton} !h-12 !w-12 font-black`} disabled={disabled} onClick={onScan}>QR</button>}
       <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
@@ -181,18 +182,19 @@ export function HaizenShelfPhotoTile({ shelf: s, compact, selected, previous, co
   </button>;
 }
 
-export function HaizenShelfPhotoPicker({ onClose, onScan, onMaster, ...list }: ShelfPhotoListProps & {
-  onClose: () => void; onScan: () => void; onMaster: () => void;
+export function HaizenShelfPhotoPicker({ onClose, onScan, onMaster, wide, ...list }: ShelfPhotoListProps & {
+  onClose: () => void; onScan: () => void; onMaster?: () => void;
 }) {
   const [viewer, setViewer] = useState<RegisteredShelfEntryDto | null>(null);
-  return <div style={haizenPhoneStyle}><Dialog isOpen onClose={onClose} ariaLabel="棚を選ぶ" overlayZIndex={60}
+  const palette = wide ? haizenTabletStyle : haizenPhoneStyle;
+  return <div style={palette}><Dialog isOpen onClose={onClose} ariaLabel="棚を選ぶ" overlayZIndex={60}
     closeOnEsc={!viewer} trapFocus={!viewer}
-    className="!fixed !inset-0 !m-auto !flex !h-dvh !max-h-none !w-full !max-w-[480px] !flex-col !rounded-none !border-0 !bg-[#0d0f0e] !p-0 !text-[#f2f4f1]">
-    <div style={haizenPhoneStyle} className="flex min-h-0 flex-1 flex-col">
-      <HaizenShelfPhotoList {...list} onView={setViewer} renderHeader={(speechButton) => <HaizenHeader title="棚を選ぶ" onBack={onClose}>
+    className={`!fixed !inset-0 !m-auto !flex !h-dvh !max-h-none !w-full ${wide ? '!max-w-none' : '!max-w-[480px]'} !flex-col !rounded-none !border-0 !bg-[var(--hp-bg)] !p-0 !text-[var(--hp-ink)]`}>
+    <div style={palette} className="flex min-h-0 flex-1 flex-col">
+      <HaizenShelfPhotoList {...list} wide={wide} onView={setViewer} renderHeader={(speechButton) => <HaizenHeader title="棚を選ぶ" onBack={onClose}>
         <div className="ml-auto flex items-center gap-2.5">{speechButton}<button type="button" className={hp.mini} onClick={onScan}>QR</button></div>
       </HaizenHeader>} />
-      <footer className={hp.dock}><button type="button" className={hp.mini} onClick={onMaster}>棚マスタ</button></footer>
+      {onMaster && <footer className={hp.dock}><button type="button" className={hp.mini} onClick={onMaster}>棚マスタ</button></footer>}
     </div>
   </Dialog>{viewer && <HaizenShelfPhotoViewer shelf={viewer} onClose={() => setViewer(null)} />}</div>;
 }
