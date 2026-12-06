@@ -92,7 +92,7 @@ export function usePlanningBoardPageGantt({
   const orderItems = useMemo(() => ganttItems.filter((item) => !item.standardHoursMissing && isVisibleByArrival(item, arrivalFilterEnabled)), [ganttItems, arrivalFilterEnabled]);
   const ganttNow = useMemo(() => new Date(nowMs), [nowMs]);
   const tests = usePlanningBoardTestBars({ data, items: writeQueue.items, enqueue: enqueueWrite, testBarTiming: writeQueue.testBarTiming,
-    disabled: !scopeReady || !rankMutationReady || writeBlocked || writeQueue.pending || Boolean(orderPreview) || pinMode || allocation !== 'alternate',
+    disabled: !scopeReady || !rankMutationReady || writeBlocked || Boolean(orderPreview) || pinMode || allocation !== 'alternate',
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
       setResourceOrderHistory((history) => [...history, { id, scope: historyScope, orders: [], testBarUndo: { item, action, restoreAfterItemId } }].slice(-10)); }
   });
@@ -126,7 +126,7 @@ export function usePlanningBoardPageGantt({
   const enteredOnly = gantt.enteredView?.only ?? false;
   const savedTests = useRef(new Map<string, GrindingPlanningBoardTestBar>()).current;
   const enteredOrder = planningBoardEnteredOrderActions({
-    only: enteredOnly, savedTests, writing: writeQueue.pending, disabled: !updateOverridesAsync || !data?.enteredOrderSupported || !scopeReady || orderActionsBlocked || writeQueue.pending && !(enteredOnly && writeQueue.pendingQuietOnly) || Boolean(orderPreview) ||
+    only: enteredOnly, savedTests, disabled: !updateOverridesAsync || !data?.enteredOrderSupported || !scopeReady || orderActionsBlocked || Boolean(orderPreview) ||
       allocation !== 'alternate' || pinMode,
     tests, currentItems: () => currentItemsRef.current, enqueue: enqueueWrite, save: request => updateOverridesAsync!(request),
     seibanOrder: registeredFseibans, canMoveResource, hasPendingSeiban, notify,

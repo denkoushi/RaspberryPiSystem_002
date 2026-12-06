@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { productionScheduleQueryKeys } from '../queryKeys/productionSchedule';
+import { planningBoardDataQueries, productionScheduleQueryKeys } from '../queryKeys/productionSchedule';
 
 import { useKioskGrindingPlanningBoardLoad, useKioskGrindingPlanningBoardProgressive } from './production-schedule/grinding-planning-board';
 import { useUpdateKioskGrindingPlanningBoardOverrides, useKioskSessakuPieceMutations } from './production-schedule/grinding-planning-board-mutations';
@@ -65,24 +65,20 @@ describe('piece mutations', () => {
     expect(mocks.opCompletion).toHaveBeenCalledWith(pieceId, 20, { ...payload, dueSource: 'scaw' });
   });
 
-  it('invalidates board, candidates, load, chips, arrivals and parent consumers after completion', async () => {
+  it('invalidates board and load after completion', async () => {
     const h = setup(); mocks.completion.mockResolvedValue({ pieces: [] });
     const payload = { pieceId: 'id', intent: 'complete' as const, expectedPieceSetVersion: 4, itemRevision: 'r' };
     await act(async () => { await h.result.current.completion.mutateAsync(payload); });
     expect(mocks.completion).toHaveBeenCalledWith('id', { intent: 'complete', expectedPieceSetVersion: 4, itemRevision: 'r' });
-    expect(h.invalidate).toHaveBeenCalledWith({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll, refetchType: 'none' });
-    expect(h.invalidate).toHaveBeenCalledWith({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll, predicate: expect.any(Function) });
-    expect(h.invalidate).toHaveBeenCalledWith({ queryKey: productionScheduleQueryKeys.scheduleAll });
-    expect(h.invalidate).toHaveBeenCalledWith({ queryKey: productionScheduleQueryKeys.orderUsageAll });
-    expect(h.invalidate).toHaveBeenCalledWith({ queryKey: productionScheduleQueryKeys.historyProgressAll });
-    expect(h.invalidate).toHaveBeenCalledWith({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardDueDetail(null).slice(0, 1) });
-    expect(h.invalidate).toHaveBeenCalledTimes(6);
+    expect(h.invalidate).toHaveBeenCalledWith({ ...planningBoardDataQueries, refetchType: 'none' });
+    expect(h.invalidate).toHaveBeenCalledWith({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });
+    expect(h.invalidate).toHaveBeenCalledTimes(2);
   });
   it('saves operation completion through the same invalidation path without automatic retries', async () => {
     const h = setup(); mocks.opCompletion.mockResolvedValue({ pieces: [] });
     await act(async () => { await h.result.current.opCompletion.mutateAsync({ pieceId: 'piece/id', opNo: 20, intent: 'complete', expectedPieceSetVersion: 4, itemRevision: 'r' }); });
     expect(mocks.opCompletion).toHaveBeenCalledExactlyOnceWith('piece/id', 20, { intent: 'complete', expectedPieceSetVersion: 4, itemRevision: 'r' });
-    expect(h.invalidate).toHaveBeenCalledTimes(6);
+    expect(h.invalidate).toHaveBeenCalledTimes(2);
     mocks.opCompletion.mockRejectedValueOnce(new Error('conflict'));
     await act(async () => { await expect(h.result.current.opCompletion.mutateAsync({ pieceId: 'piece/id', opNo: 20, intent: 'incomplete', expectedPieceSetVersion: 4, itemRevision: 'r' })).rejects.toThrow('conflict'); });
     expect(mocks.opCompletion).toHaveBeenCalledTimes(2);
@@ -103,7 +99,8 @@ describe('piece mutations', () => {
     await act(async () => { await hook.result.current.mutations.split.mutateAsync({ parentItemId: 'parent', quantities: [2, 3], expectedPieceSetVersion: 0, itemRevision: 'r' }); });
     expect(board).not.toHaveBeenCalled();
     expect(load).toHaveBeenCalledTimes(1);
-    for (const key of [keys[0], ...keys.slice(2)]) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(keys[0])?.isInvalidated).toBe(true);
+    for (const key of keys.slice(2)) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
     await act(async () => { await hook.result.current.query.refetch(); });
     await waitFor(() => expect(board).toHaveBeenCalledTimes(1));
   });

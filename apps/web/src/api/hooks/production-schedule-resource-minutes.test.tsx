@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { productionScheduleQueryKeys } from '../queryKeys/productionSchedule';
+
 import { useKioskGrindingPlanningBoardResourceMinutes, useUpdateKioskGrindingPlanningBoardResourceMinutesSource, useUpdateKioskGrindingPlanningBoardResourcePartMinutes } from './production-schedule';
 
 import type { GrindingPlanningBoardResourceMinutesResponse as Settings } from '@raspi-system/shared-types';
@@ -42,7 +44,12 @@ describe('resource minutes hooks', () => {
     await waitFor(() => expect(result.current.isError).toBe(true)); expect(client.getQueryData(key)).toEqual(initial);
   });
   it.each([null, 0, 12.5])('updates/clears %s immediately, invalidates board and load on success', async (perUnitMinutes) => {
-    const { client, wrapper } = setup(); const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const { client, wrapper } = setup();
+    const boardKey = productionScheduleQueryKeys.grindingPlanningBoardSnapshot({ category: 'all' });
+    const loadKey = productionScheduleQueryKeys.grindingPlanningBoardLoad('all');
+    const candidatesKey = productionScheduleQueryKeys.grindingPlanningBoardSeibanCandidates();
+    const chipsKey = productionScheduleQueryKeys.grindingPlanningBoardProcessChips([]);
+    for (const key of [boardKey, loadKey, candidatesKey, chipsKey]) client.setQueryData(key, {});
     let resolve!: (value: Settings) => void;
     mocks.value.mockReturnValue(new Promise((done) => { resolve = done; }));
     const { result } = renderHook(() => useUpdateKioskGrindingPlanningBoardResourcePartMinutes('305', 'P1'), { wrapper });
@@ -51,7 +58,10 @@ describe('resource minutes hooks', () => {
     act(() => result.current.mutate(payload));
     await waitFor(() => expect(client.getQueryData(key)).toEqual(next));
     await act(async () => resolve(next));
-    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['kiosk-grinding-planning-board'] }));
+    await waitFor(() => expect(client.getQueryState(boardKey)?.isInvalidated).toBe(true));
+    expect(client.getQueryState(loadKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(candidatesKey)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(chipsKey)?.isInvalidated).toBe(false);
     expect(client.getQueryData(key)).toEqual(next);
   });
   it.each([400, 409])('refreshes resource minutes after a %s failure and permits a corrected retry', async (status) => {

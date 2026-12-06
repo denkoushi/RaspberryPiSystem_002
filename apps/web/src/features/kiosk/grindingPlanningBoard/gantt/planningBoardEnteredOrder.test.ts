@@ -189,7 +189,7 @@ describe('moving a test bar to the other machine', () => {
     const previewRanks = vi.fn(() => vi.fn());
     const actions = planningBoardEnteredOrderActions({
       only: true, disabled: false, tests: { bars: [testBar], accept: vi.fn(), previewRanks } as never,
-      currentItems: () => items.filter(item => item.kind !== 'test'), savedTests: new Map(), writing: false,
+      currentItems: () => items.filter(item => item.kind !== 'test'), savedTests: new Map(),
       save: vi.fn(), enqueue: write => { writes.push(write); return true; }, seibanOrder: ['S1'],
       canMoveResource: () => true, hasPendingSeiban: () => false, remember, notify: vi.fn()
     });

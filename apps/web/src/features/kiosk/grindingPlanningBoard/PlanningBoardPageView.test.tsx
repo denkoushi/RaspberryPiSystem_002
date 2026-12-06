@@ -41,7 +41,7 @@ describe('PlanningBoardPageView', () => {
     } as unknown as ComponentProps<typeof PlanningBoardPageView>;
     render(<PlanningBoardPageView {...props} />);
     const mount = ganttView.mock.lastCall?.[0] as unknown as { mount: { disabled: boolean; shiftDisabled: boolean; shiftHead: (item: object, at: string) => void } };
-    expect(mount.mount).toEqual(expect.objectContaining({ disabled: true, shiftDisabled: false }));
+    expect(mount.mount).toEqual(expect.objectContaining({ disabled: false, shiftDisabled: false }));
     const item = { itemId: 'a', sourceRowId: 'r', fseiban: 'S', countingStartedAt: '2026-10-14T00:00:00.000Z' };
     mount.mount.shiftHead(item, '2026-10-13T23:50:00.000Z');
     mount.mount.shiftHead({ ...item, countingStartedAt: '2026-10-13T23:50:00.000Z' }, '2026-10-13T23:45:00.000Z');

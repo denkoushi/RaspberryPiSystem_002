@@ -1,5 +1,5 @@
 import { isProductionScheduleGrindingResourceCd } from '@raspi-system/shared-types';
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 import { updateKioskGrindingPlanningBoardMountTiming } from '../../../api/domains/production-schedule/grinding-planning-board';
 
@@ -16,7 +16,6 @@ import type { OrderPreview } from './planningBoardPageModel';
 import type { PlanningBoardAllocation } from './types';
 import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
-import type { SyntheticEvent } from 'react';
 
 type Props = {
   data: Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor'> | undefined;
@@ -54,7 +53,6 @@ type Props = {
   writeQueue: Pick<ReturnType<typeof usePlanningBoardWriteQueue>, 'pending' | 'enqueue'>;
   allocation: PlanningBoardAllocation;
   writeBlocked: boolean;
-  piecesWriting: boolean;
   rankMutationReady: boolean;
   focusedFseiban: string | null;
   focusItems: GrindingPlanningBoardItem[];
@@ -83,7 +81,7 @@ export function PlanningBoardPageView({
   data, chainItems, onChainPartChange, ganttEnabled, focusedSeiban, setFocusedSeiban, colorBySeiban, registeredFseibans, onOpenDrawer, gantt, ganttLayout,
   view, orderPreview, category, resourcesQuery, pinMode, togglePin, selectedItemIds, clearSelection, toggleItem,
   toggleCompletion, mountActions, completionPendingItemIds, onArrivalChange, onFirstProcessArrivalChange, arrivalPending, arrivalError, moveDueByDrag, reorderResourceByDrag, moveResourceInGantt,
-  canMoveResource, interactionLocked, writeQueue, allocation, writeBlocked, piecesWriting, rankMutationReady,
+  canMoveResource, interactionLocked, writeQueue, allocation, writeBlocked, rankMutationReady,
   focusedFseiban, focusItems, machineNames, returnFromFocus, toggleFocusAll, openEditorForItem,
   changeRank, rankDisabled, bulkReady, activeFseibans, itemsBySeiban, paneActionsBySeiban,
   sortedItemsBySeiban, openFseibans, scanFocusKey, visibleItems, moveResourceByDrag, specialDueMode,
@@ -92,7 +90,6 @@ export function PlanningBoardPageView({
   const unitSplitAvailable = (resourceCd: string) => category === 'cutting' && resourceCd !== '未設定'
     && !isProductionScheduleGrindingResourceCd(resourceCd) && data?.resourceCategories?.[resourceCd] !== 'grinding'
     && !(resourcesQuery.data?.resourceItems ?? []).some((item) => item.resourceCd === resourceCd && item.excluded);
-  const writingRef = useRef(piecesWriting);
   const { enqueue } = writeQueue;
   // The server may clamp a move; a move queued behind it then starts from the saved time and keeps its own step.
   const savedShifts = useRef(new Map<string, { requested: string; saved: string }>());
@@ -118,16 +115,6 @@ export function PlanningBoardPageView({
       }
     });
   }, [enqueue]);
-  useLayoutEffect(() => { writingRef.current = piecesWriting; }, [piecesWriting]);
-  // Only write controls in this DOM subtree are gated. Portaled rank choices
-  // use the table's stable handler; dialogs and navigation remain interactive.
-  const guardWriteControl = useCallback((event: SyntheticEvent<HTMLDivElement>) => {
-    if (!writingRef.current || !(event.target instanceof Element) ||
-      !event.currentTarget.contains(event.target) || !event.target.closest('[data-planning-board-piece-write]')) return;
-    if ('key' in event && (event.key === 'Escape' || event.key === 'Tab')) return;
-    event.preventDefault();
-    event.stopPropagation();
-  }, []);
   const dailyHoursByResource = orderPreview?.options.dailyHoursByResource ?? gantt.dailyHoursByResource;
   const runsThroughBreaks = orderPreview?.options.runsThroughBreaks ?? gantt.runsThroughBreaks;
   const drawerDisabled = Boolean(orderPreview);
@@ -162,8 +149,8 @@ export function PlanningBoardPageView({
           onToggleItem={(item, selected) => { gantt.testBarControls?.select(item, selected); if (item.kind !== 'test') toggleItem(item, selected); }}
           onCompleteToggle={(item, intent) => { if (item.kind === 'test') gantt.testBarControls?.complete(item, intent); else void toggleCompletion(item, intent); }} completionPendingItemIds={completionPendingItemIds} onDueDrop={moveDueByDrag}
           mount={mountActions && { ...mountActions, shiftHead,
-            disabled: !bulkReady || writeBlocked || writeQueue.pending || piecesWriting || Boolean(orderPreview),
-            shiftDisabled: !bulkReady || writeBlocked || piecesWriting || Boolean(orderPreview) }}
+            disabled: !bulkReady || writeBlocked || Boolean(orderPreview),
+            shiftDisabled: !bulkReady || writeBlocked || Boolean(orderPreview) }}
           resourceMove={{ onResourceReorder: (item, target, placement) => { if (item.kind === 'test' || target.kind === 'test' || gantt.testBarControls?.bars.some((bar) => !bar.isCompleted && bar.resourceCd === planningBoardItemResource(item))) gantt.testBarControls?.reorder?.(item, target, placement); else reorderResourceByDrag(item, target, placement); },
             onResourceMove: moveResourceInGantt, canMoveResource: (item, resource) => (item as GrindingPlanningBoardBar).kind !== 'test' && data.resources.includes(resource) && canMoveResource(item, resource) }}
           resourceOrderPending={writeQueue.pending}
@@ -251,13 +238,7 @@ export function PlanningBoardPageView({
       ) : null}
     </>
   );
-  return <div data-planning-board-pieces-writing={piecesWriting} aria-busy={piecesWriting || undefined} className="contents
-    [&[data-planning-board-pieces-writing=true]_[data-planning-board-piece-write=rank]]:opacity-55
-    [&[data-planning-board-pieces-writing=true]_[data-planning-board-piece-write=rank]]:cursor-not-allowed
-    [&[data-planning-board-pieces-writing=true]_[data-planning-board-piece-write=completion]]:opacity-60
-    [&[data-planning-board-pieces-writing=true]_[data-planning-board-piece-write=resource]]:!cursor-default"
-    onClickCapture={guardWriteControl} onChangeCapture={guardWriteControl}
-    onPointerDownCapture={guardWriteControl} onKeyDownCapture={guardWriteControl}>
+  return <div className="contents">
     <PlanningBoardSeibanDrawerContext.Provider value={seibanDrawer}>{content}</PlanningBoardSeibanDrawerContext.Provider>
   </div>;
 }

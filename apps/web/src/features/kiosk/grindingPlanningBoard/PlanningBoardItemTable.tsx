@@ -498,7 +498,7 @@ export const PlanningBoardItemTable = memo(function PlanningBoardItemTable({
                   seibanRank={seibanRankByFseiban?.get(item.fseiban)}
                   disabled={disabled}
                   rankDisabled={itemRankDisabled}
-                  resourceDragDisabled={resourceDragDisabled}
+                  resourceDragDisabled={resourceDragDisabled || Boolean(completionPendingItemIds?.has(item.itemId))}
                   onResourcePointerDown={onResourcePointerDown ? rowActions.onResourcePointerDown : undefined}
                 />
               </Fragment>

@@ -53,7 +53,7 @@ const items = [
 function setup({ only = true }: { only?: boolean } = {}) {
   localStorage.setItem('kiosk-planning-board-entered-view', JSON.stringify({ schemaVersion: 1, only }));
   const saved = vi.fn();
-  const actions = planningBoardEnteredOrderActions({ only, disabled: false, writing: false, tests: { bars: [] } as never, savedTests: new Map(),
+  const actions = planningBoardEnteredOrderActions({ only, disabled: false, tests: { bars: [] } as never, savedTests: new Map(),
     currentItems: () => items, enqueue: ((write: { save: (view: unknown) => unknown }) => {
       write.save({ item: (item: unknown) => item, sourceRevision: 'r', laneGuard: () => ({}) });
       return true;

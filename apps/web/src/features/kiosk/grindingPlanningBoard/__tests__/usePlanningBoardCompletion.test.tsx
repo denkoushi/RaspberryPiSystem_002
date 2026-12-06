@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionScheduleQueryKeys } from '../../../../api/queryKeys/productionSchedule';
 import { usePlanningBoardCompletion } from '../usePlanningBoardCompletion';
+import { usePlanningBoardWriteQueue } from '../usePlanningBoardWriteQueue';
 
 import type { GrindingPlanningBoardItem, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 import type { ReactNode } from 'react';
@@ -40,14 +41,19 @@ function setup(items = initialPieces()) {
   const invalidate = vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
   const refetch = vi.fn().mockResolvedValue({});
   const options: Options = {
-    data: board(items), boardQuery: { isPlaceholderData: false, refetch }, category: 'cutting',
+    data: board(items), boardQuery: { isPlaceholderData: false }, category: 'cutting',
     queuedItems: items, applyArrival: (item) => item, status: 'incomplete',
-    interactionLocked: false, bulkReady: true, writePending: false, piecePending: false, piecePendingRef: { current: false },
+    interactionLocked: false, bulkReady: true, writePending: false, runItemWrite: vi.fn(), hasPendingItem: () => false, exclusiveItemIds: new Set(),
     currentItemsRef: { current: items }, completePiece: vi.fn().mockResolvedValue(response()),
     notify: vi.fn(), onCompleted: vi.fn(), onIncomplete: vi.fn()
   };
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  const hook = renderHook((props: Options) => usePlanningBoardCompletion(props), { initialProps: options, wrapper });
+  const hook = renderHook((props: Options) => {
+    const queue = usePlanningBoardWriteQueue({ scope: 'board', items: props.queuedItems as GrindingPlanningBoardItem[],
+      order: [], sourceRevision: 'board-revision', refresh: refetch, onStart: vi.fn(), onSuccess: vi.fn(), onError: vi.fn() });
+    return usePlanningBoardCompletion({ ...props, runItemWrite: queue.runItemWrite,
+      hasPendingItem: props.hasPendingItem });
+  }, { initialProps: options, wrapper });
   return { ...hook, options, refetch, invalidate, wrapper };
 }
 
@@ -81,19 +87,16 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     expect(mocks.rowCompletion).toHaveBeenCalledTimes(1);
   });
 
-  it('blocks only the changing ordinary parent as well as pieces through the refresh phase', async () => {
+  it('blocks only the changing ordinary parent during a write', async () => {
     const rows = [item('parent'), item('unrelated')];
     const h = setup(rows);
-    const piecePendingParentRef = { current: 'parent' };
-    h.options.piecePendingRef.current = true;
-    h.rerender({ ...h.options, piecePending: true, piecePendingParentRef });
+    h.rerender({ ...h.options, exclusiveItemIds: new Set(['parent']), hasPendingItem: (entry) => entry.itemId === 'parent' });
     expect([...h.result.current.completionPendingItemIds]).toEqual(['parent']);
     await act(async () => { await h.result.current.toggleCompletion(rows[0]!, 'complete'); });
     expect(mocks.rowCompletion).not.toHaveBeenCalled();
     await act(async () => { await h.result.current.toggleCompletion(rows[1]!, 'complete'); });
     expect(mocks.rowCompletion).toHaveBeenCalledExactlyOnceWith({ rowId: rows[1]!.sourceRowId, intent: 'complete' });
-    h.options.piecePendingRef.current = false;
-    h.rerender({ ...h.options, piecePendingParentRef });
+    h.rerender(h.options);
     expect(h.result.current.completionPendingItemIds.size).toBe(0);
   });
 
@@ -113,9 +116,9 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     h.rerender(h.options);
     expect(h.result.current.completionPendingItemIds.size).toBe(0);
   });
-  it('keeps piece write pending props scoped to the affected parent; the outer attribute gates unrelated write controls', () => {
+  it('keeps piece write pending props scoped to the affected parent; unrelated pieces stay enabled', () => {
     const h = setup([...initialPieces(), piece('other', { parentItemId: 'other' })]);
-    h.rerender({ ...h.options, piecePending: true, piecePendingParentRef: { current: 'parent' } });
+    h.rerender({ ...h.options, exclusiveItemIds: new Set(['parent', 'piece:a', 'piece:b']) });
     expect([...h.result.current.completionPendingItemIds].sort()).toEqual(['parent', 'piece:a', 'piece:b']);
     h.rerender(h.options);
     expect(h.result.current.completionPendingItemIds.size).toBe(0);
@@ -142,7 +145,7 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     expect(h.result.current.completionPendingItemIds).toBe(pendingIds);
     expect(h.result.current.displayItems).toBe(displayed);
     expect(readKind).not.toHaveBeenCalled();
-    h.rerender({ ...h.options, piecePending: true, bulkReady: false });
+    h.rerender({ ...h.options, bulkReady: false });
     expect(h.result.current.completionPendingItemIds).toBe(pendingIds);
     expect(readKind).not.toHaveBeenCalled();
     h.rerender(h.options);
@@ -379,7 +382,7 @@ describe('piece operation completion', () => {
     expect(h.refetch).toHaveBeenCalledTimes(status === 500 ? 0 : 1);
     expect(h.options.notify).toHaveBeenCalledWith(status === 409 ? 'ほかの変更と重なったため保存しませんでした' : '完了状態を保存できませんでした。時間をおいて再試行してください。', 'error');
   });
-  it.each([{ writePending: true }, { bulkReady: false }, { interactionLocked: true }, { piecePendingRef: { current: true } }])('honors existing write gates: %j', async gates => {
+  it.each([{ writePending: true }, { bulkReady: false }, { interactionLocked: true }, { hasPendingItem: () => true }])('honors existing write gates: %j', async gates => {
     const entry = unit(); const h = setup([entry]); const completePieceOp = vi.fn();
     h.rerender({ ...h.options, completePieceOp, ...gates });
     await act(async () => { await h.result.current.toggleCompletion(entry, 'complete', 10); });
