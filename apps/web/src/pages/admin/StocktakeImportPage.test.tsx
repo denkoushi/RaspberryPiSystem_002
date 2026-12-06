@@ -33,7 +33,7 @@ describe('StocktakeImportPage', () => {
   });
 
   it('only deletes when the administrator confirms', async () => {
-    vi.mocked(api.delete).mockResolvedValue({ data: { deleted: 3 } });
+    vi.mocked(api.delete).mockResolvedValue({ data: { deleted: 3, unlisted: 2 } });
     mount();
     const remove = screen.getByRole('button', { name: '全件削除' });
     fireEvent.click(remove);
@@ -41,7 +41,7 @@ describe('StocktakeImportPage', () => {
     expect(api.delete).not.toHaveBeenCalled();
     fireEvent.click(remove);
     fireEvent.click(within(screen.getByRole('dialog', { name: '全件削除' })).getByRole('button', { name: '全件削除' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('3件を削除しました');
+    expect(await screen.findByRole('status')).toHaveTextContent('削除 3件 対象解除 2件');
     expect(api.delete).toHaveBeenCalledExactlyOnceWith('/admin/stocktake/targets');
   });
 

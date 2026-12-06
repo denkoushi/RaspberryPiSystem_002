@@ -115,6 +115,12 @@ Pi5 の復電後に行う。タブレットから Pi5 に届くか確かめる(T
 - 済みの判定は `packages/slip-match-core/src/stocktake.ts` の `isStocktakeComplete`(API と画面で共通)。
 - 対象を入れる最小の手段: 管理画面 `/admin/stocktake` の CSV 取り込み(列: 機種名・製番・品名・個数・品番。製番と品番で同じ対象を更新)と全件削除。第2弾の Excel 取り込みは、`apps/api/src/services/stocktake/stocktake-import.ts` の行の形に変換して同じ保存処理に渡す。
 
+第2弾:
+- 対象リストの到着前から棚ごとに記録し、現場の個数は `countedQuantity`、対象リストの印は `listed` に保存する。
+- 票の読み取りや生産日程の検索で部品を決める。部品未定の記録はスマホとタブレットから後で紐づける。
+- 同じ製番・品番の棚と個数の合計を表示し、棚と現場の個数を PDF に載せる。
+- CSV 取り込みと対象リストの全件削除では、棚・個数・写真・票がある現場記録を保持する。
+
 ## Concrete Steps
 
 作業場所は `/Users/tsudatakashi/Library/Cursor-SSD/RaspberryPiSystem_002-worktrees/feat--tablet-viewer-and-stocktake`(branch `feat/tablet-viewer-and-stocktake`)。

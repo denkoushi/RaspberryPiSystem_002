@@ -96,16 +96,41 @@ export async function importStocktakeTargets(rows: readonly StocktakeImportRow[]
       let added = 0;
       for (const row of valid) {
         const { fseiban, fhincd, ...metadata } = row;
-        const where = { fseiban_fhincd: { fseiban, fhincd } };
-        const existing = await tx.stocktakeTarget.findUnique({ where, select: { id: true } });
-        await tx.stocktakeTarget.upsert({ where, create: row, update: metadata, select: { id: true } });
-        if (!existing) added++;
+        const data = { ...metadata, fseiban, fhincd, listed: true };
+        const { count } = await tx.stocktakeTarget.updateMany({
+          where: { fseiban: { equals: fseiban, mode: 'insensitive' }, fhincd: { equals: fhincd, mode: 'insensitive' } },
+          data
+        });
+        if (!count) {
+          await tx.stocktakeTarget.create({ data });
+          added++;
+        }
       }
       return { added, updated: valid.length - added, errors };
     }, { isolationLevel: 'Serializable', timeout: 60_000 });
   } catch (error) {
     if (isSerializationFailure(error)) {
       throw new ApiError(409, '別の更新と重なりました。もう一度取り込んでください');
+    }
+    throw error;
+  }
+}
+
+export async function clearStocktakeList() {
+  try {
+    return await prisma.$transaction(async tx => {
+      const { count: deleted } = await tx.stocktakeTarget.deleteMany({
+        where: {
+          shelfCodeRaw: null, countedQuantity: null, transferOrderBarcodeRaw: null, actualSlipRaw: null,
+          photos: { none: {} }
+        }
+      });
+      const { count: unlisted } = await tx.stocktakeTarget.updateMany({ where: { listed: true }, data: { listed: false } });
+      return { deleted, unlisted };
+    }, { isolationLevel: 'Serializable' });
+  } catch (error) {
+    if (isSerializationFailure(error)) {
+      throw new ApiError(409, '別の更新と重なりました。もう一度実行してください');
     }
     throw error;
   }

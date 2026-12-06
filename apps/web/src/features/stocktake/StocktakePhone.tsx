@@ -1,10 +1,11 @@
-import { combineStocktakeSlipMatch, isStocktakeComplete, STOCKTAKE_PHOTO_SLOTS, stocktakeHasPhoto, type StocktakeSlipKind, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { combineStocktakeSlipMatch, isStocktakeComplete, STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakePartKey, type StocktakePart, type StocktakeSlipPart, type StocktakeSlipKind, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import {
-  findStocktakeTarget, putStocktakePhoto, setStocktakeShelf, setStocktakeSlip, stocktakeErrorMessage, stocktakeTargetsQuery
+  createStocktakeTarget, findStocktakePart, putStocktakePhoto, setStocktakeCount, setStocktakePart, setStocktakeShelf,
+  setStocktakeSlip, stocktakeErrorMessage, stocktakeTargetsQuery
 } from '../../api/domains/stocktake';
 import { BARCODE_FORMAT_PRESET_ALL_COMMON, BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../barcode-scan';
 import { haizenShelfName } from '../kiosk/haizen/haizenShelfName';
@@ -16,7 +17,10 @@ import { ShelfPhotoCamera } from '../mobile-placement/shelfPhoto/ShelfPhotoCamer
 import { haizenPhoneStyle, hp } from '../mobile-placement/ui/haizenPhoneTokens';
 import { useRegisteredShelves } from '../mobile-placement/useRegisteredShelves';
 
-import { filterStocktakeTargets, stocktakeFilters, StocktakeMarks, stocktakePartLine, StocktakePhoto } from './stocktakeView';
+import {
+  filterStocktakeTargets, groupStocktakeTargets, stocktakeFilters, StocktakeMarks, StocktakePartCandidates,
+  stocktakePartLine, StocktakePartName, StocktakePlaceTag, StocktakePhoto, stocktakeTotal
+} from './stocktakeView';
 
 import type { StocktakeFilter } from './stocktakeView';
 import type { ShelfPhotoData } from '../mobile-placement/shelfPhoto/resizeShelfPhoto';
@@ -24,7 +28,12 @@ import type { ShelfPhotoData } from '../mobile-placement/shelfPhoto/resizeShelfP
 const panel = 'rounded-[14px] border border-[var(--hp-line)] bg-[var(--hp-panel)]';
 const fieldButton = 'flex h-[60px] w-full items-center gap-2.5 rounded-[14px] border-2 bg-[var(--hp-panel)] px-3.5 text-left font-black disabled:opacity-50';
 const sectionTitle = 'text-[13px] font-extrabold ' + hp.muted;
-const slipLabels = { transfer: '移動票', actual: '現品票', find: '移動票か現品票' };
+const slipLabels = { transfer: '移動票', actual: '現品票', find: '移動票か現品票', link: '移動票か現品票' };
+const shelfRow = panel + ' flex h-12 shrink-0 items-center gap-2.5 rounded-xl px-3 text-left font-extrabold';
+const addShelf = shelfRow + ' justify-center border-dashed ' + hp.muted;
+const dockPrimary = hp.bottomPrimary + ' gap-2 bg-[var(--hp-ink)]';
+const dockSecondary = panel + ' h-[58px] shrink-0 px-4 font-extrabold disabled:opacity-50';
+const quantityControl = 'h-[60px] rounded-[14px] border-2 border-[#fb923c]/55 bg-[var(--hp-panel)] font-black disabled:opacity-35';
 const slipKinds = ['transfer', 'actual'] as const;
 
 function ShelfSheet({ onClose, onSelect }: { onClose: () => void; onSelect: (code: string) => void }) {
@@ -43,6 +52,13 @@ function ShelfSheet({ onClose, onSelect }: { onClose: () => void; onSelect: (cod
   </HaizenSheet>;
 }
 
+function ShelfRecord({ target, onOpen, busy }: { target: StocktakeTargetDto; onOpen: () => void; busy: boolean }) {
+  return <button type="button" className={shelfRow} disabled={busy} onClick={onOpen}>
+    <span className="flex-1 truncate text-[var(--hp-shelf)]">{target.shelfName ?? '棚なし'}</span>
+    <span className="font-mono text-[#fb923c]">{target.countedQuantity == null ? '—' : '×' + target.countedQuantity}</span>
+  </button>;
+}
+
 export function StocktakePhone() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -51,7 +67,10 @@ export function StocktakePhone() {
   const [filter, setFilter] = useState<StocktakeFilter>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [shelfOpen, setShelfOpen] = useState(false);
-  const [scan, setScan] = useState<StocktakeSlipKind | 'find' | null>(null);
+  const [scan, setScan] = useState<StocktakeSlipKind | 'find' | 'link' | null>(null);
+  const [hit, setHit] = useState<(StocktakeSlipPart & { raw: string }) | null>(null);
+  const [partSearch, setPartSearch] = useState<string | null>(null);
+  const [countDraft, setCountDraft] = useState<string | null>(null);
   const [cameraSlots, setCameraSlots] = useState<number[]>([]);
   const [cameraError, setCameraError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -59,6 +78,9 @@ export function StocktakePhone() {
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const targets = query.data?.targets ?? [];
   const target = targets.find(target => target.id === selectedId);
+  const groups = groupStocktakeTargets(targets);
+  const siblings = target ? groups.get(stocktakePartKey(target)) ?? [] : [];
+  const hitTargets = hit ? targets.filter(target => hit.targetIds.includes(target.id)) : [];
   const slipMatch = target ? combineStocktakeSlipMatch(target) : null;
   const completed = query.data?.completed ?? 0;
   const visible = filterStocktakeTargets(targets, filter, search);
@@ -88,9 +110,9 @@ export function StocktakePhone() {
 
   function updateTarget(id: string, update: (target: StocktakeTargetDto) => StocktakeTargetDto) {
     queryClient.setQueryData(stocktakeTargetsQuery.queryKey, old => {
-      if (!old) return old;
-      const targets = old.targets.map(target => target.id === id ? update(target) : target);
-      return { ...old, targets, completed: targets.filter(isStocktakeComplete).length };
+      const current = old?.targets ?? [];
+      const targets = current.map(target => target.id === id ? update(target) : target);
+      return { mailDomain: old?.mailDomain ?? null, targets, completed: targets.filter(isStocktakeComplete).length };
     });
   }
 
@@ -107,34 +129,84 @@ export function StocktakePhone() {
     }, error => showFailure(error, '棚を保存できません'));
   }
 
+  async function recordPart(input: Parameters<typeof createStocktakeTarget>[0], openShelf = false) {
+    const saved = await createStocktakeTarget(input);
+    queryClient.setQueryData(stocktakeTargetsQuery.queryKey, old => {
+      const targets = [...(old?.targets ?? []).filter(target => target.id !== saved.id), saved];
+      return { mailDomain: old?.mailDomain ?? null, targets, completed: targets.filter(isStocktakeComplete).length };
+    });
+    setHit(null);
+    setSelectedId(saved.id);
+    setShelfOpen(openShelf);
+  }
+
+  function addRecord(part?: Pick<StocktakePart, 'fseiban' | 'fhincd'>) {
+    void runOnline(async () => {
+      await recordPart(part ? { fseiban: part.fseiban, fhincd: part.fhincd } : {}, Boolean(part));
+      if (!part) setNotice({ text: '票なしで記録を始めました' });
+    }, error => showFailure(error, '記録を始められません'));
+  }
+
+  async function assignPart(part: StocktakePart, slip?: { kind: StocktakeSlipKind; raw: string }) {
+    if (!target) return;
+    const saved = await setStocktakePart(target.id, part);
+    updateTarget(target.id, () => saved);
+    setPartSearch(null);
+    if (slip) {
+      const withSlip = await setStocktakeSlip(target.id, slip.kind, slip.raw, true);
+      updateTarget(target.id, () => withSlip);
+    }
+    setNotice({ text: groups.has(stocktakePartKey(part))
+      ? '部品を決めました。同じ部品の記録とつながりました' : '部品を決めました' });
+  }
+
   function scanSlip(raw: string) {
     const kind = scan;
     setScan(null);
     if (!kind) return;
-    if (kind === 'find') {
-      void runOnline(async () => {
-        const found = await findStocktakeTarget(raw);
-        if (!targets.some(target => target.id === found.targetId)) {
-          const refreshed = await query.refetch({ throwOnError: true });
-          if (!refreshed.data?.targets.some(target => target.id === found.targetId)) {
-            setNotice({ text: '部品が見つかりません', error: true });
-            return;
+    void runOnline(async () => {
+      if (kind === 'find' || kind === 'link') {
+        const found = await findStocktakePart(raw);
+        const slip = found.kind ? { kind: found.kind, raw } : undefined;
+        if (kind === 'link') {
+          await assignPart(found.part, slip);
+        } else if (found.targetIds.length) {
+          if (found.targetIds.some(id => !targets.some(target => target.id === id))) {
+            await query.refetch({ throwOnError: true });
           }
+          setHit({ ...found, raw });
+        } else {
+          const { fseiban, fhincd } = found.part;
+          await recordPart({ fseiban, fhincd, slip });
+          setNotice({ text: '部品を記録しました' });
         }
-        if (found.kind) {
-          const saved = await setStocktakeSlip(found.targetId, found.kind, raw, true);
-          updateTarget(found.targetId, () => saved);
-        }
-        setSelectedId(found.targetId);
-        setNotice(found.kind ? { text: slipLabels[found.kind] + 'の部品を開きました' } : undefined);
-      }, error => showFailure(error, '票を読み取れません'));
-    } else if (target) {
-      void runOnline(async () => {
+      } else if (target) {
         const saved = await setStocktakeSlip(target.id, kind, raw);
         updateTarget(target.id, () => saved);
         setNotice({ text: '票を保存しました' });
-      }, error => showFailure(error, '票を保存できません'));
-    }
+      }
+    }, error => showFailure(error, '票を読み取れません'));
+  }
+
+  function openHit(id: string) {
+    if (!hit) return;
+    setHit(null);
+    void runOnline(async () => {
+      if (hit.kind) {
+        const saved = await setStocktakeSlip(id, hit.kind, hit.raw, true);
+        updateTarget(id, () => saved);
+      }
+      setSelectedId(id);
+    }, error => showFailure(error, '票を読み取れません'));
+  }
+
+  function saveCount(countedQuantity: number | null) {
+    if (!target) return;
+    void runOnline(async () => {
+      const saved = await setStocktakeCount(target.id, countedQuantity);
+      updateTarget(target.id, () => saved);
+      setCountDraft(null);
+    }, error => showFailure(error, '個数を保存できません'));
   }
 
   function openCamera(slot: number) {
@@ -163,13 +235,6 @@ export function StocktakePhone() {
     });
   }
 
-  function goNext() {
-    const current = targets.findIndex(target => target.id === selectedId);
-    const next = [...targets.slice(current + 1), ...targets.slice(0, current)].find(target => !isStocktakeComplete(target));
-    setSelectedId(next?.id ?? null);
-    setNotice(undefined);
-  }
-
   function goBack() {
     if (busy) return;
     if (target) {
@@ -183,16 +248,20 @@ export function StocktakePhone() {
       <HaizenHeader title="棚卸し" onBack={goBack} />
       {target ? <>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 pb-3.5 pt-1">
-          <section className={panel + ' p-3'}>
-            <h2 className="mb-1.5 break-words text-[22px] font-black">{target.partName}</h2>
+          {stocktakeHasPart(target) ? <section className={panel + ' p-3'}>
+            <h2 className="mb-1.5 break-words text-[22px] font-black"><StocktakePartName target={target} /></h2>
             <dl className="flex flex-wrap gap-x-3.5 gap-y-1">
-              {([['製番', target.fseiban], ['品番', target.fhincd], ['機種名', normalizeMachineName(target.machineName) || null], ['個数', target.quantity]] as const)
+              {([['製番', target.fseiban], ['品番', target.fhincd], ['機種名', normalizeMachineName(target.machineName) || null]] as const)
                 .map(([label, value]) => <div key={label} className="flex min-w-0 items-baseline gap-1.5">
                   <dt className={'shrink-0 text-xs ' + hp.faint}>{label}</dt>
                   <dd className="break-all font-mono text-[15px] font-bold">{value ?? '—'}</dd>
                 </div>)}
             </dl>
-          </section>
+          </section> : <section className="space-y-1.5">
+            <h3 className={sectionTitle}>部品</h3>
+            <button type="button" disabled={busy} onClick={() => { setNotice(undefined); setPartSearch(''); }}
+              className={fieldButton + ' border-[var(--hp-ng)] text-xl text-[var(--hp-ng)]'}>部品を決める</button>
+          </section>}
           <section className="space-y-1.5">
             <h3 className={sectionTitle}>棚</h3>
             <button type="button" disabled={busy} onClick={() => setShelfOpen(true)}
@@ -200,8 +269,23 @@ export function StocktakePhone() {
               <span className={'flex-1 truncate ' + (target.shelfName ? 'text-xl text-[var(--hp-shelf)]' : 'text-[17px] ' + hp.faint)}>
                 {target.shelfName ?? '棚を選ぶ'}
               </span>
-              <HaizenIcon name="scan" className="h-[22px] w-[22px] shrink-0" />
             </button>
+          </section>
+          <section className="space-y-1.5">
+            <h3 className={sectionTitle}>個数</h3>
+            <div className="flex gap-2">
+              <button type="button" aria-label="1つ減らす" disabled={busy || !target.countedQuantity}
+                className={quantityControl + ' w-[60px] shrink-0 text-[30px] text-[#fb923c]'}
+                onClick={() => saveCount((target.countedQuantity ?? 0) - 1)}>−</button>
+              <button type="button" aria-label="個数を入れる" disabled={busy}
+                className={quantityControl + ' flex-1 ' + (target.countedQuantity == null ? 'text-[17px] ' + hp.faint : 'font-mono text-[30px] text-[#fb923c]')}
+                onClick={() => { setNotice(undefined); setCountDraft(String(target.countedQuantity ?? '')); }}>
+                {target.countedQuantity ?? '数を入れる'}
+              </button>
+              <button type="button" aria-label="1つ増やす" disabled={busy || target.countedQuantity === 99999}
+                className={quantityControl + ' w-[60px] shrink-0 text-[30px] text-[#fb923c]'}
+                onClick={() => saveCount((target.countedQuantity ?? 0) + 1)}>＋</button>
+            </div>
           </section>
           <section className="space-y-1.5">
             <h3 className={sectionTitle}>写真</h3>
@@ -236,20 +320,28 @@ export function StocktakePhone() {
               {slipMatch ? '製番・品番が合っています' : '製番か品番が違います'}
             </p>}
           </section>
+          {stocktakeHasPart(target) && <section className="flex flex-col gap-1.5">
+            <h3 className={sectionTitle}>同じ部品の別の棚</h3>
+            {siblings.filter(other => other.id !== target.id).map(other =>
+              <ShelfRecord key={other.id} target={other} busy={busy} onOpen={() => setSelectedId(other.id)} />)}
+            <button type="button" className={addShelf} disabled={busy} onClick={() => addRecord(target)}>＋ 別の棚にもある</button>
+            {siblings.length > 1 && <p className={'text-[13px] font-extrabold ' + hp.muted}>
+              {siblings.length}か所 合計 <b className="text-[#fb923c]">×{stocktakeTotal(siblings)}</b>
+            </p>}
+          </section>}
         </div>
         <div className={hp.dock}>
-          <button type="button" disabled={busy} onClick={goBack} className={panel + ' h-[58px] px-4 font-extrabold'}>一覧</button>
-          <button type="button" disabled={busy} onClick={goNext} className={hp.bottomPrimary + ' bg-[var(--hp-ink)]'}>次の部品</button>
+          <button type="button" disabled={busy} onClick={goBack} className={dockSecondary}>一覧</button>
+          <button type="button" disabled={busy} onClick={() => setScan('find')} className={dockPrimary}>
+            <HaizenIcon name="scan" className="h-6 w-6 shrink-0" />次の票を読む
+          </button>
         </div>
       </> : <>
         <div className="flex shrink-0 gap-2 px-3.5 pb-2 pt-1.5">
-          <input aria-label="探す" className={hp.input + ' flex-1'} placeholder="製番・品番・品名" value={search} onChange={event => setSearch(event.target.value)} />
-          <button type="button" aria-label="票を読んで探す" disabled={busy} onClick={() => setScan('find')} className={hp.iconButton + ' !h-11 !w-11'}>
-            <HaizenIcon name="scan" className="h-5 w-5" />
-          </button>
+          <input aria-label="探す" className={hp.input + ' flex-1'} placeholder="製番・品番・品名・棚" value={search} onChange={event => setSearch(event.target.value)} />
         </div>
         <div className="flex shrink-0 items-center gap-1.5 px-3.5 pb-2">
-          {stocktakeFilters.map(([key, label]) => <button key={key} type="button" className={hp.chip}
+          {stocktakeFilters.map(([key, label]) => <button key={key} type="button" className={hp.chip + ' !px-2 min-[380px]:!px-[13px]'}
             aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
           <span className={'ml-auto whitespace-nowrap text-[13px] tabular-nums ' + hp.faint}>{completed} / {targets.length}</span>
         </div>
@@ -258,17 +350,58 @@ export function StocktakePhone() {
           {query.isPending && <p className={hp.empty}>読込中…</p>}
           {query.data && (visible.length ? visible.map(target => <button key={target.id} type="button" disabled={busy} onClick={() => setSelectedId(target.id)}
               className={panel + ' grid grid-cols-[minmax(0,1fr)_auto] gap-x-2.5 gap-y-1.5 px-3 py-[11px] text-left'}>
-              <strong className="truncate text-lg font-black">{target.partName}</strong>
+              <strong className="truncate text-lg font-black">
+                <StocktakePartName target={target} places={groups.get(stocktakePartKey(target))?.length} />
+              </strong>
               <span className="col-start-2 row-span-2 row-start-1 flex items-center gap-1"><StocktakeMarks target={target} /></span>
               <span className={'truncate font-mono text-[13px] ' + hp.muted}>{stocktakePartLine(target)}</span>
             </button>) : <p className={hp.empty}>ありません</p>)}
         </div>
+        <div className={hp.dock}>
+          <button type="button" disabled={busy || query.isPending} onClick={() => addRecord()} className={dockSecondary}>票なしで記録</button>
+          <button type="button" disabled={busy || query.isPending} onClick={() => setScan('find')} className={dockPrimary}>
+            <HaizenIcon name="scan" className="h-6 w-6 shrink-0" />票を読む
+          </button>
+        </div>
       </>}
-      {notice && !cameraSlots.length && <div role={notice.error ? 'alert' : 'status'}
+      {notice && !cameraSlots.length && !hit && countDraft === null && partSearch === null && <div role={notice.error ? 'alert' : 'status'}
         className={'pointer-events-none absolute inset-x-3 bottom-24 z-10 mx-auto w-fit rounded-2xl px-4 py-2.5 text-center text-[15px] font-black ' +
           (notice.error ? 'bg-[var(--hp-panel2)] text-[var(--hp-ng)]' : 'bg-[var(--hp-ink)] text-[var(--hp-bg)]')}>{notice.text}</div>}
     </div>
     {shelfOpen && <ShelfSheet onClose={() => setShelfOpen(false)} onSelect={selectShelf} />}
+    {hit && <HaizenSheet title={hit.part.partName ?? hit.part.fhincd} onClose={() => { if (!busy) setHit(null); }}>
+      <h2 className="text-[17px] font-black">{hit.part.partName ?? hit.part.fhincd}<StocktakePlaceTag places={hitTargets.length} /></h2>
+      <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto">
+        {hitTargets.map(record => <ShelfRecord key={record.id} target={record} busy={busy} onOpen={() => openHit(record.id)} />)}
+        <button type="button" className={addShelf} disabled={busy} onClick={() => addRecord(hit.part)}>＋ 別の棚で記録する</button>
+      </div>
+      {notice?.error && <p role="alert" className="text-[var(--hp-ng)]">{notice.text}</p>}
+    </HaizenSheet>}
+    {countDraft !== null && <HaizenSheet title="個数" onClose={() => { if (!busy) setCountDraft(null); }}>
+      <form className="flex flex-col gap-2.5" onSubmit={event => {
+        event.preventDefault();
+        saveCount(countDraft === '' ? null : Number(countDraft));
+      }}>
+        <h2 className="text-[17px] font-black">個数</h2>
+        <input type="number" inputMode="numeric" min="0" max="99999" step="1" aria-label="個数"
+          className="h-[72px] rounded-[14px] border-2 border-[#fb923c] bg-[var(--hp-bg)] text-center font-mono text-4xl font-black text-[#fb923c]"
+          value={countDraft} onChange={event => setCountDraft(event.target.value)} onFocus={event => event.target.select()} />
+        {notice?.error && <p role="alert" className="text-[var(--hp-ng)]">{notice.text}</p>}
+        <button type="submit" disabled={busy} className={dockPrimary + ' !flex-none self-end px-6'}>保存</button>
+      </form>
+    </HaizenSheet>}
+    {partSearch !== null && scan === null && <HaizenSheet title="部品を決める" onClose={() => { if (!busy) setPartSearch(null); }}>
+      <h2 className="text-[17px] font-black">部品を決める</h2>
+      <div className="flex gap-2">
+        <input aria-label="部品を探す" placeholder="製番・品番・品名" maxLength={100} value={partSearch}
+          className={hp.input + ' h-12 flex-1'} onChange={event => setPartSearch(event.target.value)} />
+        <button type="button" aria-label="票を読んで決める" disabled={busy} onClick={() => setScan('link')}
+          className={hp.iconButton + ' !h-12 !w-12'}><HaizenIcon name="scan" className="h-5 w-5" /></button>
+      </div>
+      {notice?.error && <p role="alert" className="text-[var(--hp-ng)]">{notice.text}</p>}
+      <StocktakePartCandidates search={partSearch} busy={busy} onSelect={part =>
+        void runOnline(() => assignPart(part), error => showFailure(error, '部品を決められません'))} />
+    </HaizenSheet>}
     <BarcodeScanModal open={scan !== null} formats={BARCODE_FORMAT_PRESET_ALL_COMMON} engine="auto-native" {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
       title={scan ? slipLabels[scan] + 'を読む' : undefined} showInstructions={false} onSuccess={scanSlip} onAbort={() => setScan(null)} />
     {target && cameraSlots.length > 0 && <ShelfPhotoCamera continuous title={'写真' + cameraSlots[0]} captureDisabled={busy} captureError={cameraError}

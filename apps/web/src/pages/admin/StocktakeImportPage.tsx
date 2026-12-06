@@ -42,9 +42,9 @@ export function StocktakeImportPage() {
         {upload.data.errors.map(({ line, reason }) => <li key={line}>{line}行目{'\u3000'}{reason}</li>)}
       </ul>}
     </div>}
-    {remove.data && <p role="status" className="mt-3">{remove.data.deleted}件を削除しました</p>}
+    {remove.data && <p role="status" className="mt-3">削除 {remove.data.deleted}件{'\u3000'}対象解除 {remove.data.unlisted}件</p>}
     <Dialog isOpen={confirm} onClose={() => { if (!remove.isPending) setConfirm(false); }} title="全件削除">
-      <p>対象部品と、登録した棚・写真・票の記録をすべて削除しますか。</p>
+      <p>対象リストを削除しますか。棚・個数・写真・票がある記録は残ります。</p>
       {remove.isError && <p role="alert" className="mt-3 text-red-700">{stocktakeErrorMessage(remove.error, '削除に失敗しました')}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <Button type="button" variant="ghost" disabled={remove.isPending} onClick={() => setConfirm(false)}>やめる</Button>

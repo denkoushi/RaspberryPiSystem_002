@@ -6,10 +6,12 @@ export type StocktakeMailScope = 'all' | 'todo';
 export type StocktakeTargetDto = {
   id: string;
   machineName: string | null;
-  fseiban: string;
-  partName: string;
+  fseiban: string | null;
+  partName: string | null;
   quantity: number | null;
-  fhincd: string;
+  fhincd: string | null;
+  countedQuantity: number | null;
+  listed: boolean;
   sortOrder: number;
   shelfCodeRaw: string | null;
   shelfName: string | null;
@@ -24,6 +26,19 @@ export type StocktakeTargetDto = {
   updatedAt: string;
 };
 
+export type StocktakePart = Pick<StocktakeTargetDto, 'partName' | 'machineName'> & { fseiban: string; fhincd: string };
+export type StocktakeSlipPart = { part: StocktakePart; kind: StocktakeSlipKind | null; targetIds: string[] };
+
+type StocktakePartPair = Pick<StocktakeTargetDto, 'fseiban' | 'fhincd'>;
+
+export function stocktakeHasPart(target: StocktakePartPair): target is Pick<StocktakePart, 'fseiban' | 'fhincd'> {
+  return Boolean(target.fseiban && target.fhincd);
+}
+
+export function stocktakePartKey(target: StocktakePartPair): string | null {
+  return stocktakeHasPart(target) ? target.fseiban.toUpperCase() + '\0' + target.fhincd.toUpperCase() : null;
+}
+
 export function stocktakeHasSlip(target: Pick<StocktakeTargetDto, 'transferOrderBarcodeRaw' | 'actualSlipRaw'>): boolean {
   return Boolean(target.transferOrderBarcodeRaw || target.actualSlipRaw);
 }
@@ -37,7 +52,7 @@ export function combineStocktakeSlipMatch(target: Pick<StocktakeTargetDto,
   return matches.length > 0 && matches.every(match => match === true) ? true : null;
 }
 
-type StocktakeEvidence = Pick<StocktakeTargetDto, 'shelfCodeRaw' | 'transferOrderBarcodeRaw' | 'actualSlipRaw' | 'slipMatch'> & {
+type StocktakeEvidence = Pick<StocktakeTargetDto, 'fseiban' | 'fhincd' | 'shelfCodeRaw' | 'countedQuantity' | 'transferOrderBarcodeRaw' | 'actualSlipRaw' | 'slipMatch'> & {
   photos: readonly { slot: number }[];
 };
 
@@ -46,7 +61,9 @@ export function stocktakeHasPhoto(target: { photos: readonly { slot: number }[] 
 }
 
 export function isStocktakeComplete(target: StocktakeEvidence): boolean {
-  return Boolean(target.shelfCodeRaw)
+  return stocktakeHasPart(target)
+    && Boolean(target.shelfCodeRaw)
+    && target.countedQuantity != null
     && STOCKTAKE_PHOTO_SLOTS.every(slot => stocktakeHasPhoto(target, slot))
     && stocktakeHasSlip(target)
     && target.slipMatch !== false;
