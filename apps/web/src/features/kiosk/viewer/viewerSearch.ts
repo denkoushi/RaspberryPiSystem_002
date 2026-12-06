@@ -18,14 +18,14 @@ export const kanaRows: string[][] = [...kanaTop, functionRow(['゛', '゜', 'ー
 export const alnumRows: string[][] = [cells('1234567890'), cells('ABCDEFGHIJ'), cells('KLMNOPQRST'), [...cells('UVWXYZ-'), '　', '　', '　'],
   Array<string>(10).fill('　'), functionRow([])];
 
-/** Keys of the 棚 keyboard: the characters used in shelf names (digits, A-Z, others), 5 rows of 10 and the function row. */
+/** Keys of the 棚 keyboard: the characters used in shelf names (digits, A-Z, others), at least 5 rows of 10, and the function row. No character is dropped. */
 export function viewerShelfKeyRows(shelves: RegisteredShelfEntryDto[]): string[][] {
   const chars = [...new Set(shelves.flatMap(shelf => cells(normalizeViewerValue(haizenShelfName(shelf)))))];
   const groups = [chars.filter(char => /^[0-9]$/.test(char)).sort(), chars.filter(char => /^[A-Z]$/.test(char)).sort(), chars.filter(char => !/^[0-9A-Z]$/.test(char)).sort()];
   const chunk = (list: string[]) => Array.from({ length: Math.ceil(list.length / 10) }, (_, i) => list.slice(i * 10, i * 10 + 10));
   let rows = groups.flatMap(chunk);
   if (rows.length > 5) rows = chunk(groups.flat());
-  const padded = [...rows.slice(0, 5), ...Array.from({ length: Math.max(0, 5 - rows.length) }, () => [] as string[])];
+  const padded = [...rows, ...Array.from({ length: Math.max(0, 5 - rows.length) }, () => [] as string[])];
   return [...padded.map(row => [...row, ...Array<string>(10 - row.length).fill(BLANK_KEY)]), functionRow([])];
 }
 

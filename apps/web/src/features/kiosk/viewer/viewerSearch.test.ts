@@ -71,5 +71,11 @@ describe('viewer search', () => {
       expect(keyRows[3]).toEqual(Array<string>(10).fill('　'));
       expect(keyRows[5].slice(-2)).toEqual(['クリア', '⌫']);
     });
+    it('keeps every shelf-name character when there are more than 50', () => {
+      const names = Array.from({ length: 60 }, (_, i) => String.fromCodePoint(0x4e00 + i));
+      const keyRows = viewerShelfKeyRows(names.map(name => ({ shelfCodeRaw: name, displayLabel: null, isStructured: false, photoUpdatedAt: null })));
+      expect(keyRows).toHaveLength(7);
+      expect(new Set(keyRows.flat())).toEqual(new Set([...names, '　', 'クリア', '⌫']));
+    });
   });
 });
