@@ -14,7 +14,7 @@ export const haizenTabletColors = {
   bg: invPalette.bg, panel: invPalette.s1, panel2: invPalette.s2, line: invPalette.line,
   ink: invPalette.text, ink2: invPalette.muted, ink3: invPalette.faint,
   slip: invPalette.cyan, actual: invPalette.violet, shelf: invPalette.amber,
-  teal: '#2dd4bf', lime: '#a3e635', ok: invPalette.green, ng: invPalette.red
+  teal: haizenPhoneColors.teal, lime: haizenPhoneColors.lime, ok: invPalette.green, ng: invPalette.red
 } as const satisfies Record<keyof typeof haizenPhoneColors, string>;
 
 // The 58px Hermes trigger sits 22px from the viewport edges; keep 4px clear.
