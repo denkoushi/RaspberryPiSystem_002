@@ -209,12 +209,22 @@ async function stocktakeSlipData(target: Pick<StocktakeTargetDto, 'fseiban' | 'f
     : { actualSlipRaw: raw, actualSlipMatch: match, slipLinkedAt: new Date() };
 }
 
+// 取り込み済みの同じ部品があれば、その一覧の値と並び順を引き継いで隣に並べる
+async function listFieldsForPart(part: PartPair) {
+  const listed = await prisma.stocktakeTarget.findFirst({
+    where: { listed: true, fseiban: { equals: part.fseiban, mode: 'insensitive' }, fhincd: { equals: part.fhincd, mode: 'insensitive' } },
+    select: { machineName: true, partName: true, quantity: true, sortOrder: true }, orderBy: targetOrder
+  });
+  return listed ? { ...listed, listed: true } : { listed: false };
+}
+
 export async function createStocktakeTarget(pair: PartPair | null, slip: Slip | undefined, clientDeviceId: string) {
-  const part = pair ? await requireSchedulePart(pair) : { fseiban: null, fhincd: null };
+  const scheduled = pair ? await requireSchedulePart(pair) : null;
+  const part = scheduled ?? { fseiban: null, fhincd: null };
   const target = await prisma.stocktakeTarget.create({
     data: {
-      ...part, ...(slip ? await stocktakeSlipData(part, slip) : {}),
-      sortOrder: 1_000_000, updatedByClientDeviceId: clientDeviceId
+      sortOrder: 1_000_000, ...part, ...(scheduled ? await listFieldsForPart(scheduled) : {}), ...(slip ? await stocktakeSlipData(part, slip) : {}),
+      updatedByClientDeviceId: clientDeviceId
     },
     include: { photos: photoMetadata }
   });
@@ -239,7 +249,7 @@ export async function setStocktakePart(targetId: string, pair: PartPair, clientD
   ]);
   const { count } = await prisma.stocktakeTarget.updateMany({
     where: { id: targetId, transferOrderBarcodeRaw, actualSlipRaw },
-    data: { ...part, transferSlipMatch, actualSlipMatch, updatedByClientDeviceId: clientDeviceId }
+    data: { ...part, ...await listFieldsForPart(part), transferSlipMatch, actualSlipMatch, updatedByClientDeviceId: clientDeviceId }
   });
   if (!count) throw new ApiError(409, '票が更新されました。もう一度お試しください');
   return updatedTarget(await prisma.stocktakeTarget.findUniqueOrThrow({ where: { id: targetId }, include: { photos: photoMetadata } }));

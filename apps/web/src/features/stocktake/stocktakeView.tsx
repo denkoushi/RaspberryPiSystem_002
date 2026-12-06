@@ -42,15 +42,15 @@ export function stocktakeTotal(targets: StocktakeTargetDto[]) {
 export function StocktakePartName({ target, places = 0, tablet = false }: {
   target: StocktakeTargetDto; places?: number; tablet?: boolean;
 }) {
-  return <>
-    {stocktakeHasPart(target) ? target.partName ?? target.fhincd
-      : <span className={tablet ? 'text-inv-red' : 'text-[var(--hp-ng)]'}>部品未定</span>}
+  return <span className="flex min-w-0 items-center">
+    {stocktakeHasPart(target) ? <span className="truncate">{target.partName ?? target.fhincd}</span>
+      : <span className={'truncate ' + (tablet ? 'text-inv-red' : 'text-[var(--hp-ng)]')}>部品未定</span>}
     {places > 1 && <StocktakePlaceTag places={places} tablet={tablet} />}
-  </>;
+  </span>;
 }
 
 export function StocktakePlaceTag({ places, tablet = false }: { places: number; tablet?: boolean }) {
-  return <span className={'inline-block rounded-full border font-black ' + (tablet
+  return <span className={'inline-block shrink-0 whitespace-nowrap rounded-full border font-black ' + (tablet
     ? 'ml-2 border-inv-amber px-2.5 text-[15px] text-inv-amber'
     : 'ml-1.5 border-[var(--hp-shelf)] px-[7px] align-[3px] text-xs text-[var(--hp-shelf)]')}>{places}か所</span>;
 }

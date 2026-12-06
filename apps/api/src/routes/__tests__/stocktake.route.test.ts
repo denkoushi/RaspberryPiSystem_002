@@ -12,7 +12,7 @@ import { registerErrorHandler } from '../../plugins/error-handler.js';
 import { registerStocktakeRoutes } from '../stocktake/index.js';
 
 const mock = vi.hoisted(() => ({
-  target: { findMany: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+  target: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   photo: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
   shelf: { findUnique: vi.fn(), findMany: vi.fn() },
   transaction: vi.fn(),
@@ -129,6 +129,10 @@ describe('stocktake routes', () => {
     };
     const lookup = ({ where }: TargetQuery) => targets.find(target => matches(target, where));
     mock.target.findUnique.mockImplementation(lookup);
+    mock.target.findFirst.mockImplementation(({ where, select }: TargetQuery & { select?: Record<string, true> }) => {
+      const target = lookup({ where, data: {} });
+      return target && select ? Object.fromEntries(Object.keys(select).map(key => [key, target[key as keyof StocktakeTarget]])) : target;
+    });
     mock.target.findUniqueOrThrow.mockImplementation((query: TargetQuery) => {
       const target = lookup(query);
       if (!target) throw new ApiError(404, '部品が見つかりません');
@@ -261,7 +265,9 @@ describe('stocktake routes', () => {
     mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
     const linked = await create({ ...pair, slip });
     expect(linked.statusCode).toBe(201);
-    expect(linked.json()).toMatchObject({ ...guide, actualSlipRaw: slip.raw, actualSlipMatch: true, quantity: null, listed: false });
+    // 取り込み済みの同じ部品の一覧の値と並び順を引き継ぐ
+    expect(linked.json()).toMatchObject({ ...guide, partName: 'スライドガイド', actualSlipRaw: slip.raw, actualSlipMatch: true,
+      quantity: 4, listed: true, sortOrder: 0 });
     expect(linked.json().id).not.toBe(targetId);
     expect((await create({ fseiban: pair.fseiban })).statusCode).toBe(400);
     const missing = await create(pair);
@@ -322,7 +328,7 @@ describe('stocktake routes', () => {
     expect(saved.json()).toMatchObject({ actualSlipRaw: 'A123456-OTHER', actualSlipMatch: null, slipMatch: null });
     mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
     const linked = await app.inject({ method: 'PUT', url: url + '/part', headers: device, payload: pair });
-    expect(linked.json()).toMatchObject({ ...guide, countedQuantity: 0, transferSlipMatch: true, actualSlipMatch: false, slipMatch: false });
+    expect(linked.json()).toMatchObject({ ...guide, listed: false, countedQuantity: 0, transferSlipMatch: true, actualSlipMatch: false, slipMatch: false });
     expect((await app.inject({ method: 'PUT', url: url + '/part', headers: device, payload: pair })).statusCode).toBe(404);
   });
 
