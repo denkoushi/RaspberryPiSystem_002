@@ -1,3 +1,5 @@
+import { invPalette } from '../../../styles/invPalette';
+
 import type { CSSProperties } from 'react';
 
 export const haizenPhoneColors = {
@@ -7,19 +9,32 @@ export const haizenPhoneColors = {
   teal: '#2dd4bf', lime: '#a3e635', ok: '#34d399', ng: '#f87171'
 } as const;
 
+// The viewer tablet's inv-* palette, for the 照合/配膳 screens shown inside it.
+export const haizenTabletColors = {
+  bg: invPalette.bg, panel: invPalette.s1, panel2: invPalette.s2, line: invPalette.line,
+  ink: invPalette.text, ink2: invPalette.muted, ink3: invPalette.faint,
+  slip: invPalette.cyan, actual: invPalette.violet, shelf: invPalette.amber,
+  teal: haizenPhoneColors.teal, lime: haizenPhoneColors.lime, ok: invPalette.green, ng: invPalette.red
+} as const satisfies Record<keyof typeof haizenPhoneColors, string>;
+
 // The 58px Hermes trigger sits 22px from the viewport edges; keep 4px clear.
 export const hermesGutter = '84px';
 
-export const haizenPhoneStyle = {
-  ...Object.fromEntries(Object.entries(haizenPhoneColors).map(([key, value]) => [`--hp-${key}`, value])),
+const paletteStyle = (palette: Record<string, string>) => ({
+  ...Object.fromEntries(Object.entries(palette).map(([key, value]) => [`--hp-${key}`, value])),
   '--hp-hermes-gutter': hermesGutter,
-} as CSSProperties;
+} as CSSProperties);
 
+export const haizenPhoneStyle = paletteStyle(haizenPhoneColors);
+export const haizenTabletStyle = paletteStyle(haizenTabletColors);
+
+const frameSurface = 'flex flex-col bg-[var(--hp-bg)] text-[var(--hp-ink)] [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[var(--hp-ink)]';
 // Fixed full-screen phone frame; sits below the Tailscale band when it is shown.
-const frame = 'fixed inset-x-0 bottom-0 top-[var(--mobile-top-band,0px)] z-40 flex flex-col bg-[var(--hp-bg)] text-[var(--hp-ink)] [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[var(--hp-ink)]';
+const frame = `fixed inset-x-0 bottom-0 top-[var(--mobile-top-band,0px)] z-40 ${frameSurface}`;
 
 export const hp = {
   frame,
+  embeddedFrame: `relative isolate min-h-0 flex-1 ${frameSurface}`,
   screen: `${frame} overflow-hidden`,
   content: 'relative mx-auto flex min-h-0 w-full max-w-[480px] flex-1 flex-col',
   iconButton: 'grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[var(--hp-line)] bg-[var(--hp-panel)] disabled:opacity-40',
