@@ -7,12 +7,12 @@ import { HaizenSheet } from '../../mobile-placement/haizen/HaizenSheet';
 import { haizenTabNavigationOptions } from '../../mobile-placement/haizen/useHubBackGuard';
 import { MobileOfflineChip } from '../../mobile-placement/local-data/MobileOfflineChip';
 import { useMobileLocalData } from '../../mobile-placement/local-data/useMobileLocalData';
-import { haizenPhoneStyle, hp } from '../../mobile-placement/ui/haizenPhoneTokens';
+import { haizenPhoneStyle, haizenTabletStyle, hp } from '../../mobile-placement/ui/haizenPhoneTokens';
 import { buildPurchaseOrderRowLines } from '../model/buildPurchaseOrderRowLines';
 
 import type { usePurchaseOrderLookup } from '../hooks/usePurchaseOrderLookup';
 
-export function PurchaseOrderLookupPhoneView({ lookup }: { lookup: ReturnType<typeof usePurchaseOrderLookup> }) {
+export function PurchaseOrderLookupPhoneView({ lookup, embedded = false }: { lookup: ReturnType<typeof usePurchaseOrderLookup>; embedded?: boolean }) {
   const navigate = useNavigate();
   const localData = useMobileLocalData('purchase');
   const [manualOpen, setManualOpen] = useState(false);
@@ -20,7 +20,15 @@ export function PurchaseOrderLookupPhoneView({ lookup }: { lookup: ReturnType<ty
   const { orderNo, result, loading, error } = lookup;
   // A new lookup can be pending while the hook retains the previous response.
   const currentResult = result?.purchaseOrderNo === orderNo && !loading && !error ? result : null;
-  return <div style={haizenPhoneStyle} className={hp.screen}>
+  const actions = <>
+    <button type="button" aria-label={result ? '次の注文番号を読む' : '注文番号を読む'} className="flex h-16 min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-[var(--hp-line)] bg-[var(--hp-panel)] p-1 leading-[1.15] text-[var(--hp-lime)]" onClick={() => lookup.setScanOpen(true)}>
+      <HaizenIcon name="scan" /><span className="text-[22px] font-black">注文番号</span>
+    </button>
+    <button type="button" className="flex h-16 w-[92px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl border-2 border-[var(--hp-line)] bg-[var(--hp-panel)] text-sm font-extrabold text-[var(--hp-ink2)]" onClick={() => { setManualNo(orderNo); setManualOpen(true); }}>
+      <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-6 w-6"><rect x="4" y="2" width="16" height="20" rx="3" /><path d="M8 6h8m-8 4h1m3 0h1m3 0h1M8 14h1m3 0h1m3 0h1M8 18h1m3 0h1m3 0h1" /></svg>手入力
+    </button>
+  </>;
+  return <div style={embedded ? haizenTabletStyle : haizenPhoneStyle} className={embedded ? hp.embeddedFrame : hp.screen}>
     <div className={hp.content}>
       <section aria-label="注文番号" className="relative flex items-center justify-between gap-2 mx-3.5 mb-2.5 mt-3.5 shrink-0 rounded-[18px] border border-[var(--hp-line)] bg-[var(--hp-panel)] py-2.5 pl-5 pr-4 before:absolute before:bottom-4 before:left-0 before:top-4 before:w-1 before:rounded-r before:bg-[var(--hp-lime)]">
         <div aria-label={`注文番号 ${orderNo || '未入力'}`} className="min-w-0 whitespace-nowrap font-mono text-[36px] font-bold leading-[1.2] tracking-[.04em] tabular-nums">
@@ -46,19 +54,14 @@ export function PurchaseOrderLookupPhoneView({ lookup }: { lookup: ReturnType<ty
           </dl>;
         })}
       </section>
-      <HaizenBottomNav active="purchase" onSelect={(tab) => {
+      {embedded ? <footer className="mx-auto flex w-full max-w-[340px] shrink-0 gap-2 px-3.5 py-2.5">{actions}</footer> : <HaizenBottomNav active="purchase" onSelect={(tab) => {
         if (tab === 'verify' || tab === 'place') {
           try { localStorage.setItem('haizen-tab', tab); } catch { /* Storage may be disabled on the kiosk. */ }
           navigate('/kiosk/mobile-placement', haizenTabNavigationOptions());
         } else if (tab === 'parts') navigate('/kiosk/mobile-placement/part-search', haizenTabNavigationOptions());
       }} onMenu={() => navigate('/kiosk/mobile-placement', haizenTabNavigationOptions({ openHaizenMenu: true }))}>
-        <button type="button" aria-label={result ? '次の注文番号を読む' : '注文番号を読む'} className="flex h-16 min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-[var(--hp-line)] bg-[var(--hp-panel)] p-1 leading-[1.15] text-[var(--hp-lime)]" onClick={() => lookup.setScanOpen(true)}>
-          <HaizenIcon name="scan" /><span className="text-[22px] font-black">注文番号</span>
-        </button>
-        <button type="button" className="flex h-16 w-[92px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl border-2 border-[var(--hp-line)] bg-[var(--hp-panel)] text-sm font-extrabold text-[var(--hp-ink2)]" onClick={() => { setManualNo(orderNo); setManualOpen(true); }}>
-          <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-6 w-6"><rect x="4" y="2" width="16" height="20" rx="3" /><path d="M8 6h8M8 10h1m3 0h1m3 0h1M8 14h1m3 0h1m3 0h1M8 18h1m3 0h1m3 0h1" /></svg>手入力
-        </button>
-      </HaizenBottomNav>
+        {actions}
+      </HaizenBottomNav>}
     </div>
     {manualOpen && <HaizenSheet title="注文番号を入力" onClose={() => setManualOpen(false)}>
       <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (/^\d{10}$/.test(manualNo)) { lookup.onScanSuccess(manualNo); setManualOpen(false); } }}>

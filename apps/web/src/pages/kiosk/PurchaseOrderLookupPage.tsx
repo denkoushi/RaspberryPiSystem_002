@@ -12,7 +12,7 @@ import {
 } from '../../features/purchase-order-lookup';
 import { PurchaseOrderLookupPhoneView } from '../../features/purchase-order-lookup/components/PurchaseOrderLookupPhoneView';
 
-export function PurchaseOrderLookupPage() {
+export function PurchaseOrderLookupPage({ embedded = false }: { embedded?: boolean }) {
   const mp = usePurchaseOrderLookup();
   const isPhone = useIsPhoneViewport();
   const scanModal = (
@@ -26,9 +26,9 @@ export function PurchaseOrderLookupPage() {
     />
   );
 
-  if (isPhone) {
+  if (isPhone || embedded) {
     return <>
-      <PurchaseOrderLookupPhoneView lookup={mp} />
+      <PurchaseOrderLookupPhoneView lookup={mp} embedded={embedded} />
       {scanModal}
     </>;
   }

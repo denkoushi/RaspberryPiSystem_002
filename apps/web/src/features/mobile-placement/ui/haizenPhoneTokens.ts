@@ -29,12 +29,14 @@ export const haizenTabletStyle = paletteStyle(haizenTabletColors);
 const frameSurface = 'flex flex-col bg-[var(--hp-bg)] text-[var(--hp-ink)] [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[var(--hp-ink)]';
 // Fixed full-screen phone frame; sits below the Tailscale band when it is shown.
 const frame = `fixed inset-x-0 bottom-0 top-[var(--mobile-top-band,0px)] z-40 ${frameSurface}`;
+const content = 'relative mx-auto flex min-h-0 w-full flex-1 flex-col';
 
 export const hp = {
   frame,
   embeddedFrame: `relative isolate min-h-0 flex-1 ${frameSurface}`,
   screen: `${frame} overflow-hidden`,
-  content: 'relative mx-auto flex min-h-0 w-full max-w-[480px] flex-1 flex-col',
+  content: `${content} max-w-[480px]`,
+  embeddedContent: content,
   iconButton: 'grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[var(--hp-line)] bg-[var(--hp-panel)] disabled:opacity-40',
   chip: 'h-9 shrink-0 whitespace-nowrap rounded-full border border-[var(--hp-line)] bg-[var(--hp-panel)] px-[13px] text-[13px] font-bold text-[var(--hp-ink2)] aria-pressed:border-[var(--hp-ink)] aria-pressed:text-[var(--hp-ink)]',
   list: 'flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3.5 pb-2.5 pt-1',

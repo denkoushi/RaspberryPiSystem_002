@@ -1,8 +1,6 @@
 import { useState } from 'react';
-import { MemoryRouter, useInRouterContext } from 'react-router-dom';
 
 import { HaizenHub } from '../../mobile-placement/haizen/HaizenHub';
-import { MobileSyncProvider } from '../../mobile-placement/sync/MobileSyncProvider';
 import { useMobilePlacementPageState } from '../../mobile-placement/useMobilePlacementPageState';
 import { useOrderPlacementBranches } from '../../mobile-placement/useOrderPlacementBranches';
 import { useRegisteredShelves } from '../../mobile-placement/useRegisteredShelves';
@@ -22,16 +20,10 @@ function ViewerWorkHub({ activeTab }: { activeTab: ViewerWorkTab }) {
 }
 
 export default function ViewerWorkScreens({ activeTab }: { activeTab: ViewerWorkTab | null }) {
-  const hasRouter = useInRouterContext();
   // Keep the read slips while the user checks a viewing tab; only hide the work screen.
   const [lastTab, setLastTab] = useState<ViewerWorkTab>(activeTab ?? 'verify');
   if (activeTab && activeTab !== lastTab) setLastTab(activeTab);
-  const work = <div hidden={!activeTab} className={activeTab ? 'flex min-h-0 flex-1 flex-col' : undefined}>
+  return <div hidden={!activeTab} className={activeTab ? 'flex min-h-0 flex-1 flex-col' : undefined}>
     <ViewerWorkHub activeTab={activeTab ?? lastTab} />
   </div>;
-
-  // Keep the outbox running after the user returns to a viewing tab.
-  return <MobileSyncProvider>
-    {hasRouter ? work : <MemoryRouter>{work}</MemoryRouter>}
-  </MobileSyncProvider>;
 }
