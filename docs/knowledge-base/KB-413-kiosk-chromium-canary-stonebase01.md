@@ -123,3 +123,9 @@ Since 2026-10-02 an `inventory.yml` change is classified as a Pi4 kiosk release 
 - StoneBase01 idle after the deploy (`top`, 8 s): heaviest Chromium process about 5 %. The page open at that moment (`/kiosk/assembly/manuals/workshop`) reported no running animations, so the load with the stepped streaks moving was not re-read after the deploy.
 - Device check by the user (reported through the tracker session): the streaks step about once per second, they stop while typing and resume about one second later, and typing is no longer slow. All three OK.
 - Keystroke timing in milliseconds was never taken, before or after. The result rests on the idle-load readings and the user's check. Whether `--disable-renderer-accessibility` wins over `--force-renderer-accessibility` remains unchecked.
+
+## Floating Chat button streaks removed (2026-12-06)
+
+- The aiwa tablet (JA2-TBA1002, MT8168, 4 cores, Android 12, WebView 158) ran the 配膳 app on `/kiosk/mobile-placement` with the camera closed. Read with `adb shell top` and the WebView debugging port: the app process used about 150 to 210 % and its renderer about 105 to 115 % of 400 %. The only running animations were the eight `hermes-matrix-stream` streaks, even at one step per second. Renderer main thread busy 4.4 s of 5 s.
+- With the streaks paused for 5 s: app process 9 %, renderer 3 %, main thread busy 0.08 s of 5 s. The user reported the camera preview as jerky and heavy on this tablet.
+- The user agreed to stop the motion. The streaks now stand still at opacity 0.35 on every screen (the former reduced-motion look); the keyframes and the pause rules are gone.

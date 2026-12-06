@@ -56,11 +56,9 @@
   font-weight: 700;
   line-height: 5.5px;
   text-shadow: 0 0 2.5px rgba(102, 255, 166, 0.92);
-  transform: translateY(-8px);
-  /* Pi4 では毎フレーム動かすと無操作でも描画に 1 コア分近く使う（KB-413）。
-     1 秒に 1 回だけ 1 行ぶん進め、8 本は同じ瞬間に切り替える。 */
-  animation: hermes-matrix-stream 8s step-end infinite;
-  animation-delay: calc(var(--hermes-stream-index) * -1s);
+  /* 動かさない。1 秒に 1 回の切り替えでも、aiwa タブレット(MT8168)の WebView では
+     無操作で CPU 4 コア中 約 3 コアを使い、カメラの読み取りが重くなった（KB-413）。 */
+  opacity: 0.35;
 }
 
 .hermes-floating-trigger__glyph {
@@ -134,54 +132,6 @@
 .hermes-page-context-shortcuts svg {
   width: 15px;
   height: 15px;
-}
-
-@keyframes hermes-matrix-stream {
-  0% {
-    opacity: 0;
-    transform: translateY(-9px);
-  }
-
-  12.5% {
-    opacity: 0.9;
-    transform: translateY(-3px);
-  }
-
-  25% {
-    opacity: 0.8;
-    transform: translateY(3px);
-  }
-
-  37.5% {
-    opacity: 0.62;
-    transform: translateY(9px);
-  }
-
-  50% {
-    opacity: 0.46;
-    transform: translateY(15px);
-  }
-
-  62.5% {
-    opacity: 0.3;
-    transform: translateY(21px);
-  }
-
-  75% {
-    opacity: 0.16;
-    transform: translateY(27px);
-  }
-
-  87.5%,
-  100% {
-    opacity: 0.05;
-    transform: translateY(33px);
-  }
-}
-
-.hermes-floating-trigger--paused .hermes-floating-trigger__stream,
-.hermes-floating-trigger[data-interacting] .hermes-floating-trigger__stream {
-  animation-play-state: paused;
 }
 
 .hermes-chat-panel {
@@ -1178,13 +1128,6 @@
   font-size: 0.72rem;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .hermes-floating-trigger__stream {
-    animation: none;
-    opacity: 0.35;
-    transform: translateY(0);
-  }
-}
 
 .hermes-floating-trigger--inquiry-unread {
   border-color: #ffd9a0;
