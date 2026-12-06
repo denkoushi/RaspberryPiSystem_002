@@ -36,6 +36,8 @@ const isNative = isHaizenNativeAvailable;
 const ViewerMobileScreens = lazy(() => import('./viewer/ViewerMobileScreens'));
 const ViewerMoreMenu = lazy(() => import('../../features/kiosk/viewer/ViewerMoreMenu'));
 const workTabs = [['verify', '照合'], ['place', '配膳']] as const;
+/** After the shelf list is up and the screen is left untouched this long, draw the work screens hidden so the first 照合 opens without loading. */
+const WORK_PREWARM_DELAY_MS = 3000;
 
 function ShelfImage({ shelf, retryKey, fill = false }: { shelf: RegisteredShelfEntryDto; retryKey: number; fill?: boolean }) {
   const [failed, setFailed] = useState(false);
@@ -122,6 +124,7 @@ export function KioskViewerPage() {
   const stocktake = view === 'stocktake';
   const moreTab = view === 'haizen' || view === 'history' || stocktake || view === 'verify' || view === 'place' ? null : view;
   const [mobileStarted, setMobileStarted] = useState(false);
+  const [workPrewarmed, setWorkPrewarmed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const mobileTab = workTab || moreTab;
   const selectMobile = (tab: ViewerWorkTab | ViewerMoreTab) => {
@@ -149,6 +152,30 @@ export function KioskViewerPage() {
   const data = query.data;
   const shelves = useMemo(() => data?.shelves.shelves ?? [], [data?.shelves.shelves]);
   useEffect(() => { pushClientKeyToNative(); }, []);
+  const hasData = data !== undefined;
+  useEffect(() => {
+    if (!hasData || workPrewarmed || !isNative()) return;
+    let timer: number | undefined;
+    let idle: number | undefined;
+    const start = () => startTransition(() => { setWorkPrewarmed(true); setMobileStarted(true); });
+    // Each touch restarts the wait, so the hidden screens are drawn only while the hand is off the screen.
+    const wait = () => {
+      window.clearTimeout(timer);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+      idle = undefined;
+      timer = window.setTimeout(() => {
+        if (typeof window.requestIdleCallback === 'function') idle = window.requestIdleCallback(start, { timeout: 1000 });
+        else start();
+      }, WORK_PREWARM_DELAY_MS);
+    };
+    wait();
+    window.addEventListener('pointerdown', wait, true);
+    return () => {
+      window.removeEventListener('pointerdown', wait, true);
+      window.clearTimeout(timer);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+    };
+  }, [hasData, workPrewarmed]);
   useEffect(() => {
     if (!stocktake) return;
     preopenHeldCameraStream(stocktakeCameraConstraints);
@@ -224,7 +251,7 @@ export function KioskViewerPage() {
         : <span role="status" className="inline-flex h-12 w-16 shrink-0 items-center justify-center rounded-xl bg-inv-red text-xl font-black text-[#2b0606]">圏外</span>}
     </div>
     {mobileStarted && <Suspense fallback={mobileTab && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}>
-      <ViewerMobileScreens workTab={workTab} moreTab={moreTab} />
+      <ViewerMobileScreens workTab={workTab} moreTab={moreTab} prewarmWork={workPrewarmed} />
     </Suspense>}
     {!mobileTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
     {!mobileTab && !stocktake && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
