@@ -352,6 +352,16 @@ describe('shipped mobile Service Worker', () => {
     expect(await (await worker.caches.open(assetName)).match('/assets/old.js')).toBeUndefined();
   });
 
+  it('keeps the saved shell when an idle update reaches an error page', async () => {
+    const worker = setup();
+    await seedShell(worker, true);
+    worker.fetch.mockResolvedValue(new Response('bad gateway', { status: 502, headers: { 'content-type': 'text/html' } }));
+    const { event } = worker.dispatch('fetch', '/kiosk/viewer?__raspi_kiosk_idle_update=next');
+    const response = await event.respondWith.mock.calls[0][0];
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('/assets/old.js');
+  });
+
   it.each(['old.js', 'app.css'])('uses the network when the cached shell is missing %s', async (file) => {
     const worker = setup();
     await seedShell(worker, true);

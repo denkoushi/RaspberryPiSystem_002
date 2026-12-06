@@ -237,6 +237,12 @@ async function navigate(event) {
   }
   // HTTP errors/maintenance responses remain authoritative. Storage failures must
   // not turn a successful online navigation into a stale response or a blank page.
+  // An automatic idle update must never strand the app on an error page: keep the saved shell.
+  if (url.searchParams.has('__raspi_kiosk_idle_update') && !isHtml(response)) {
+    const cache = await caches.open(SHELL_CACHE);
+    const cached = await cache.match(INDEX_URL);
+    if (cached) return cachedShellResponse(cached);
+  }
   return response;
 }
 

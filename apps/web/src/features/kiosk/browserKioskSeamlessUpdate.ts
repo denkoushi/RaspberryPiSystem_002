@@ -99,7 +99,7 @@ export function startBrowserKioskWebUpdate(isMaintenance: () => boolean): () => 
       if (!response.ok || response.redirected) return;
       const serverEntry = extractKioskEntryScript(await response.text(), response.headers.get('content-type'), origin);
       if (stopped || window.location.pathname !== requestPath) return;
-      freshChecked = true;
+      if (serverEntry) freshChecked = true;
       const focused = document.activeElement;
       const decision = decideKioskWebUpdate({
         pathname: window.location.pathname,
