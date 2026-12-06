@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { HaizenHub } from '../../mobile-placement/haizen/HaizenHub';
 import { useMobilePlacementPageState } from '../../mobile-placement/useMobilePlacementPageState';
@@ -10,9 +10,16 @@ import type { HaizenHubSheet } from '../../mobile-placement/haizen/HaizenHub';
 
 export type ViewerWorkTab = Extract<HaizenTab, 'verify' | 'place'>;
 
-function ViewerWorkHub({ activeTab }: { activeTab: ViewerWorkTab }) {
+function ViewerWorkHub({ activeTab, hidden }: { activeTab: ViewerWorkTab; hidden: boolean }) {
   const mp = useMobilePlacementPageState();
   const [sheet, setSheet] = useState<HaizenHubSheet>(null);
+  const { setScanField } = mp;
+  // Leaving for a viewing tab only hides this screen: release the camera and close any open sheet.
+  useEffect(() => {
+    if (!hidden) return;
+    setScanField(null);
+    setSheet(null);
+  }, [hidden, setScanField]);
   const shelves = useRegisteredShelves();
   const branches = useOrderPlacementBranches(mp.orderBarcode);
 
@@ -24,6 +31,6 @@ export default function ViewerWorkScreens({ activeTab }: { activeTab: ViewerWork
   const [lastTab, setLastTab] = useState<ViewerWorkTab>(activeTab ?? 'verify');
   if (activeTab && activeTab !== lastTab) setLastTab(activeTab);
   return <div hidden={!activeTab} className={activeTab ? 'flex min-h-0 flex-1 flex-col' : undefined}>
-    <ViewerWorkHub activeTab={activeTab ?? lastTab} />
+    <ViewerWorkHub activeTab={activeTab ?? lastTab} hidden={!activeTab} />
   </div>;
 }

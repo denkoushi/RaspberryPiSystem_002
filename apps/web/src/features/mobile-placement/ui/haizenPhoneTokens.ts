@@ -1,3 +1,5 @@
+import { invPalette } from '../../../styles/invPalette';
+
 import type { CSSProperties } from 'react';
 
 export const haizenPhoneColors = {
@@ -7,12 +9,12 @@ export const haizenPhoneColors = {
   teal: '#2dd4bf', lime: '#a3e635', ok: '#34d399', ng: '#f87171'
 } as const;
 
-// The viewer tablet's inv-* palette (tailwind.config.ts), for the 照合/配膳 screens shown inside it.
+// The viewer tablet's inv-* palette, for the 照合/配膳 screens shown inside it.
 export const haizenTabletColors = {
-  bg: '#090d14', panel: '#10161f', panel2: '#161e2b', line: '#263145',
-  ink: '#eef2f8', ink2: '#9aa7ba', ink3: '#76839a',
-  slip: '#39d0f0', actual: '#a99bff', shelf: '#f5b544',
-  teal: '#2dd4bf', lime: '#a3e635', ok: '#35d895', ng: '#ff6e6e'
+  bg: invPalette.bg, panel: invPalette.s1, panel2: invPalette.s2, line: invPalette.line,
+  ink: invPalette.text, ink2: invPalette.muted, ink3: invPalette.faint,
+  slip: invPalette.cyan, actual: invPalette.violet, shelf: invPalette.amber,
+  teal: haizenPhoneColors.teal, lime: haizenPhoneColors.lime, ok: invPalette.green, ng: invPalette.red
 } as const satisfies Record<keyof typeof haizenPhoneColors, string>;
 
 // The 58px Hermes trigger sits 22px from the viewport edges; keep 4px clear.

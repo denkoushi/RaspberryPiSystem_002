@@ -1,11 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../api/http';
 
 import { KioskViewerPage } from './KioskViewerPage';
+
+// The work and menu screens load on first press; give the cold import time when the suite runs in parallel.
+configure({ asyncUtilTimeout: 5000 });
 
 vi.mock('../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() }, getResolvedClientKey: () => 'test-key' }));
 vi.mock('../../features/kiosk/haizen/HaizenShelfPhoto', () => ({ HaizenShelfPhoto: ({ shelf }: { shelf: { shelfCodeRaw: string } }) => <div data-testid="web-photo">{shelf.shelfCodeRaw}</div> }));
@@ -213,8 +216,11 @@ it('opens the work screens in place and keeps the two workflows independent', as
   expect(screen.queryByRole('button', { name: '移動票を読む' })).not.toBeInTheDocument();
   fireEvent.click(verify);
   expect(screen.getByRole('button', { name: '移動票を読む' })).toHaveTextContent('1234567890');
+  fireEvent.click(screen.getByRole('button', { name: '移動票を読む' }));
+  expect(screen.getByRole('dialog', { name: '読取' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '照合の記録' }));
   expect(screen.queryByRole('button', { name: '移動票を読む' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('dialog', { name: '読取', hidden: true })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '照合の記録' })).toHaveAttribute('aria-pressed', 'true');
   expect(window.location.pathname).toBe('/kiosk/viewer');
   expect(window.history.length).toBe(historyLength);
