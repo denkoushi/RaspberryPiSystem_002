@@ -189,8 +189,9 @@ export function HaizenShelfPhotoPicker({ onClose, onScan, onMaster, wide, ...lis
   const palette = wide ? haizenTabletStyle : haizenPhoneStyle;
   return <div style={palette}><Dialog isOpen onClose={onClose} ariaLabel="棚を選ぶ" overlayZIndex={60}
     closeOnEsc={!viewer} trapFocus={!viewer}
-    className={`!fixed !inset-0 !m-auto !flex !h-dvh !max-h-none !w-full ${wide ? '!max-w-none' : '!max-w-[480px]'} !flex-col !rounded-none !border-0 !bg-[var(--hp-bg)] !p-0 !text-[var(--hp-ink)]`}>
-    <div style={palette} className="flex min-h-0 flex-1 flex-col">
+    className={`!fixed !inset-0 !m-auto !flex !h-dvh !max-h-none !w-full ${wide ? '!max-w-none' : '!max-w-[480px]'} !flex-col !rounded-none !border-0 !bg-transparent !p-0`}>
+    {/* The panel is portaled out of the outer div, so the palette and its colors live here. */}
+    <div style={palette} className="flex min-h-0 flex-1 flex-col bg-[var(--hp-bg)] text-[var(--hp-ink)]">
       <HaizenShelfPhotoList {...list} wide={wide} onView={setViewer} renderHeader={(speechButton) => <HaizenHeader title="棚を選ぶ" onBack={onClose}>
         <div className="ml-auto flex items-center gap-2.5">{speechButton}<button type="button" className={hp.mini} onClick={onScan}>QR</button></div>
       </HaizenHeader>} />
