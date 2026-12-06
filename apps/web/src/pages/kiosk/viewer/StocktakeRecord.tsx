@@ -1,7 +1,7 @@
 import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
-import { putStocktakePhoto, setStocktakeCount, stocktakeErrorMessage } from '../../../api/domains/stocktake';
+import { putStocktakePhoto, setStocktakeCount } from '../../../api/domains/stocktake';
 import { Dialog } from '../../../components/ui/Dialog';
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
 import { StocktakePartPicker, StocktakeShelfPicker } from '../../../features/kiosk/viewer/StocktakePicker';
@@ -10,6 +10,7 @@ import { ShelfPhotoCamera } from '../../../features/mobile-placement/shelfPhoto/
 import { StocktakeCountForm } from '../../../features/stocktake/StocktakeCountForm';
 import { StocktakePartName, StocktakePhoto } from '../../../features/stocktake/stocktakeView';
 
+import { uploadStocktakePhoto, useStocktakePhotoUploads } from './stocktakePhotoUploads';
 import { useViewerData } from './useViewerData';
 
 import type { useViewerStocktakeRecord } from './useViewerStocktakeRecord';
@@ -22,7 +23,7 @@ const dialogButton = control + ' h-20 px-9 text-[30px]';
 type PhotoSlot = typeof STOCKTAKE_PHOTO_SLOTS[number];
 type RecordFlow = ReturnType<typeof useViewerStocktakeRecord>;
 // Photos taken in this session, shown from memory so the slot fills at once and is not fetched back.
-type Shots = Partial<Record<PhotoSlot, string>>;
+type Shots = Partial<Record<number, string>>;
 
 export function StocktakeDock({ recording, busy, onSecondary, onScan }: {
   recording?: boolean; busy: boolean; onSecondary: () => void; onScan: () => void;
@@ -64,9 +65,7 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
   const [countDraft, setCountDraft] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [cameraSlot, setCameraSlot] = useState<PhotoSlot | null>(null);
-  const [shots, setShots] = useState<Shots>({});
-  const [uploading, setUploading] = useState(0);
-  const uploads = useRef(Promise.resolve());
+  const { shots, pending } = useStocktakePhotoUploads(target.id);
   const { busy, error, picker, scan, clearError } = flow;
   const linked = stocktakeHasPart(target);
   const quantity = target.countedQuantity;
@@ -81,29 +80,15 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
   function capture(photo: ShelfPhotoData) {
     const slot = cameraSlot;
     if (slot === null) return;
-    const shot = `data:${photo.contentType};base64,${photo.dataBase64}`;
-    const taken = { ...shots, [slot]: shot };
-    setShots(taken);
-    clearError();
+    const taken = { ...shots, [slot]: true };
     const nextSlots = [...STOCKTAKE_PHOTO_SLOTS.slice(slot), ...STOCKTAKE_PHOTO_SLOTS.slice(0, slot - 1)];
     setCameraSlot(nextSlots.find(next => !taken[next] && !stocktakeHasPhoto(target, next)) ?? null);
-    // Uploads run one at a time behind the camera so the next photo can be taken right away.
-    setUploading(count => count + 1);
-    uploads.current = uploads.current.then(async () => {
-      try {
-        if (navigator.onLine === false) throw new Error('offline');
-        const saved = await putStocktakePhoto(target.id, slot, photo);
-        await flow.updateTargets(records => records.map(record => record.id === target.id ? {
-          ...record, updatedAt: saved.updatedAt,
-          photos: [...record.photos.filter(photo => photo.slot !== slot), saved.photo]
-        } : record));
-      } catch (failure) {
-        setShots(current => current[slot] === shot ? { ...current, [slot]: undefined } : current);
-        // Kept on the shared flow so the error still shows after the operator leaves this record.
-        flow.fail(navigator.onLine === false ? 'オフラインです' : stocktakeErrorMessage(failure, '写真を保存できません'));
-      } finally {
-        setUploading(count => count - 1);
-      }
+    uploadStocktakePhoto(target.id, slot, photo, async () => {
+      const saved = await putStocktakePhoto(target.id, slot, photo);
+      await flow.updateTargets(records => records.map(record => record.id === target.id ? {
+        ...record, updatedAt: saved.updatedAt,
+        photos: [...record.photos.filter(photo => photo.slot !== slot), saved.photo]
+      } : record));
     });
   }
 
@@ -155,7 +140,7 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
           <button type="button" disabled={busy} onClick={openSibling}
             className={control + ' h-20 border-dashed px-[22px] text-[30px] text-inv-muted'}>＋ 別の棚にもある</button>
         </div>}
-        <button type="button" disabled={busy || uploading > 0} onClick={() => { clearError(); setDeleteOpen(true); }}
+        <button type="button" disabled={busy || pending > 0} onClick={() => { clearError(); setDeleteOpen(true); }}
           className={control + ' h-[76px] self-start px-7 text-[30px] text-inv-red'}>この記録を消す</button>
       </div>
       <StocktakeDock recording busy={busy} onSecondary={() => { clearError(); flow.open(null); }} onScan={() => { clearError(); flow.setScan('next'); }} />

@@ -7,6 +7,7 @@ import { stocktakeTargetsQuery } from '../../../api/domains/stocktake';
 import { api } from '../../../api/http';
 
 import { StocktakePanel } from './StocktakePanel';
+import { resetStocktakePhotoUploads } from './stocktakePhotoUploads';
 
 import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
 import type { StocktakeTargetDto } from '@raspi-system/slip-match-core';
@@ -53,6 +54,7 @@ function mount(targets: StocktakeTargetDto[], placements: HaizenOverviewRow[] = 
 
 beforeEach(() => {
   vi.resetAllMocks();
+  resetStocktakePhotoUploads();
   getUserMedia.mockResolvedValue({ getTracks: () => [{ stop }] });
   vi.stubGlobal('navigator', { onLine: true, mediaDevices: { getUserMedia } });
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
@@ -191,14 +193,14 @@ describe('閲覧タブレットの棚卸記録', () => {
     expect(within(camera).getByRole('button', { name: '写真3を撮る' })).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
     finish({ data: { photo: { slot: 1, updatedAt: now }, updatedAt: now } });
-    expect(await within(camera).findByRole('alert')).toHaveTextContent('写真を保存できません');
+    expect(await within(camera).findByRole('alert')).toHaveTextContent('写真2を保存できません');
     expect(api.put).toHaveBeenNthCalledWith(2, root + '/record/photos/2', expect.anything());
     expect(within(camera).getByRole('button', { name: '写真1を撮り直す' })).toBeInTheDocument();
     expect(within(camera).getByRole('button', { name: '写真2を撮る' })).toBeInTheDocument();
     expect(api.get).not.toHaveBeenCalled();
   });
 
-  it('送信中に一覧へ戻っても、写真の保存に失敗したことを表示する', async () => {
+  it('送信中に一覧へ戻って開き直しても撮った写真が残り、失敗は一覧にも出す', async () => {
     let fail!: (reason: unknown) => void;
     vi.mocked(api.put).mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
     mount([part]);
@@ -209,9 +211,13 @@ describe('閲覧タブレットの棚卸記録', () => {
     click('撮る');
     click('閉じる');
     click('一覧');
+    click(/スライドガイド/);
+    expect(screen.getByRole('img', { name: '写真1' })).toHaveAttribute('src', 'data:image/jpeg;base64,mock-image');
+    expect(screen.getByRole('button', { name: 'この記録を消す' })).toBeDisabled();
+    click('一覧');
     await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
     fail(Object.assign(new AxiosError(), { response: { status: 500 } }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('写真を保存できません');
+    expect(await screen.findByRole('alert')).toHaveTextContent('写真1を保存できません');
     expect(screen.getByRole('button', { name: '票なしで記録' })).toBeInTheDocument();
   });
 
