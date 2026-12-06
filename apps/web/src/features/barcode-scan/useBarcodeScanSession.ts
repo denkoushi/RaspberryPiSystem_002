@@ -12,6 +12,8 @@ import type { BarcodeReaderTimingOptions } from './zxingVideoReader';
 import type { BarcodeFormat, BrowserMultiFormatReader } from '@zxing/library';
 
 
+const NATIVE_DETECT_INTERVAL_MS = 120;
+
 export type UseBarcodeScanSessionOptions = {
   /** false ならカメラ・デコードを行わない */
   active: boolean;
@@ -215,15 +217,16 @@ export function useBarcodeScanSession({
         timeoutIdRef.current = window.setTimeout(finishAbort, idleTimeoutMs);
 
         if (detector) {
-          let frameId: number | undefined;
+          let nextDetectId: number | undefined;
           stopNativeRef.current = () => {
-            if (frameId !== undefined) window.cancelAnimationFrame(frameId);
+            if (nextDetectId !== undefined) window.clearTimeout(nextDetectId);
             video.srcObject = null;
           };
           video.srcObject = stream;
           await video.play();
           const decodeFrame = async () => {
             if (isDisposed()) return;
+            const startedAtMs = performance.now();
             if (video.readyState >= 2) {
               try {
                 const results = await detector.detect(video);
@@ -233,7 +236,10 @@ export function useBarcodeScanSession({
                 // A frame may be temporarily unavailable; try the next frame.
               }
             }
-            if (!isDisposed()) frameId = window.requestAnimationFrame(() => { void decodeFrame(); });
+            if (!isDisposed()) {
+              const wait = Math.max(0, NATIVE_DETECT_INTERVAL_MS - (performance.now() - startedAtMs));
+              nextDetectId = window.setTimeout(() => { void decodeFrame(); }, wait);
+            }
           };
           if (!isDisposed()) void decodeFrame();
         } else {

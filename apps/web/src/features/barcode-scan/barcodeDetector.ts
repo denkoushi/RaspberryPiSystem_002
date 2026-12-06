@@ -32,6 +32,10 @@ const nativeFormatNames: Partial<Record<BarcodeFormat, string>> = {
   [BarcodeFormat.EAN_8]: 'ean_8',
   [BarcodeFormat.UPC_A]: 'upc_a',
   [BarcodeFormat.UPC_E]: 'upc_e',
+  [BarcodeFormat.QR_CODE]: 'qr_code',
+  [BarcodeFormat.DATA_MATRIX]: 'data_matrix',
+  [BarcodeFormat.AZTEC]: 'aztec',
+  [BarcodeFormat.PDF_417]: 'pdf417',
 };
 
 export async function createNativeBarcodeDetector(formats: BarcodeFormat[]): Promise<NativeBarcodeDetector | null> {
@@ -39,8 +43,11 @@ export async function createNativeBarcodeDetector(formats: BarcodeFormat[]): Pro
     const Detector = getBarcodeDetector();
     if (!Detector || formats.length === 0) return null;
     const supported = await Detector.getSupportedFormats();
-    const names = formats.map((format) => nativeFormatNames[format]);
-    if (!names.every((name): name is string => name !== undefined && supported.includes(name))) return null;
+    // 標準読み取りに無い形式(RSS 等)だけは外す。対応表にある形式を端末が読めないときは ZXing に任せる。
+    const names = formats
+      .map((format) => nativeFormatNames[format])
+      .filter((name): name is string => name !== undefined);
+    if (names.length === 0 || !names.every((name) => supported.includes(name))) return null;
     return new Detector({ formats: names });
   } catch {
     return null;
