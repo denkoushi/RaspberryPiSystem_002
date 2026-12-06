@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { stocktakeTargetsQuery } from '../../api/domains/stocktake';
 import { preopenHeldCameraStream, SCAN_CAMERA_HOLD_MS, unpinHeldCameraStream } from '../../features/barcode-scan/heldCameraStream';
@@ -69,6 +69,21 @@ function PartCard({ row, now, focused = false, item }: { row: HaizenOverviewRow;
   return targetable
     ? <button ref={element => { ref.current = element; }} type="button" aria-pressed={on} aria-current={focused || undefined} disabled={!item.canToggle(row)} onClick={() => void item.toggle(row)} className={`${card} w-full disabled:opacity-60`}>{body}</button>
     : <article ref={element => { ref.current = element; }} aria-current={focused || undefined} className={card}>{body}</article>;
+}
+
+/** About one screen of cards; the rest follow right after the first paint so opening a full shelf is not held by them. */
+const FIRST_PART_CARDS = 10;
+
+function ShelfPartCards({ rows, now, focusRowId, item }: { rows: HaizenOverviewRow[]; now: number; focusRowId: string | null; item: StocktakeItemToggle }) {
+  const [all, setAll] = useState(rows.length <= FIRST_PART_CARDS);
+  useEffect(() => {
+    if (all) return;
+    const frame = requestAnimationFrame(() => startTransition(() => setAll(true)));
+    return () => cancelAnimationFrame(frame);
+  }, [all]);
+  // A part picked from search past the first screen shows every card at once, so it can still scroll to the center.
+  const shown = all || rows.findIndex(row => row.id === focusRowId) >= FIRST_PART_CARDS ? rows : rows.slice(0, FIRST_PART_CARDS);
+  return <>{shown.map(row => <PartCard key={row.id} row={row} now={now} focused={row.id === focusRowId} item={item} />)}</>;
 }
 
 function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecord; shelves: RegisteredShelfEntryDto[]; retryKey: number }) {
@@ -232,7 +247,7 @@ export function KioskViewerPage() {
         <span className="absolute bottom-3 right-3 rounded-xl bg-inv-bg/85 px-3.5 py-1.5 text-[22px] font-extrabold">{(rowsByShelf.get(current.shelfCodeRaw) ?? []).length ? `${rowsByShelf.get(current.shelfCodeRaw)!.length}件` : '空き'}</span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
-        {buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], []).map(row => <PartCard key={row.id} row={row} now={now} focused={row.id === focusRowId} item={item} />)}
+        <ShelfPartCards key={current.shelfCodeRaw} rows={buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], [])} now={now} focusRowId={focusRowId} item={item} />
       </div>
     </div>}
     {data && view === 'history' && <div className="flex min-h-0 flex-1 flex-col">

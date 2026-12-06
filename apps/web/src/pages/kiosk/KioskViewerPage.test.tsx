@@ -69,6 +69,14 @@ describe('KioskViewerPage in the app', () => {
     expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(['/mobile-placement/stocktake/targets']);
   });
 
+  it('shows the first screen of parts at once and the rest right after', async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => ({ ...row, id: `r${i}`, manufacturingOrderBarcodeRaw: `M${i}` }));
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...viewer, placements: { rows, truncated: false } }) });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
+    expect(screen.getAllByText('製造オーダー')).toHaveLength(10);
+    await waitFor(() => expect(screen.getAllByText('製造オーダー')).toHaveLength(30));
+  });
   it('shows 圏外 instead of the update time while the tablet is offline, and the time again when back', async () => {
     vi.stubGlobal('navigator', { ...navigator, onLine: false });
     mount();
