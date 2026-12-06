@@ -249,7 +249,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=16m
     init: true
-    mem_limit: 64m
+    mem_limit: 128m
     cpus: "0.25"
     pids_limit: 32
     command: [node, /opt/business-hermes-egress/proxy.mjs]
@@ -334,7 +334,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=16m
     init: true
-    mem_limit: 64m
+    mem_limit: 128m
     cpus: "0.25"
     pids_limit: 32
     command: [node, /opt/business-hermes-egress/proxy.mjs]

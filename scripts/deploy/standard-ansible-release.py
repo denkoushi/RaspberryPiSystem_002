@@ -307,6 +307,13 @@ def gateway_recreate_environment() -> dict[str, str]:
     return {"PI5_GATEWAY_RECREATE": value}
 
 
+def cgroup_memory_environment() -> dict[str, str]:
+    value = os.environ.get("PI5_CGROUP_MEMORY_ENABLE", "")
+    if value not in {"", "true", "false"}:
+        raise UsageError("PI5_CGROUP_MEMORY_ENABLE must be true, false, or empty")
+    return {"PI5_CGROUP_MEMORY_ENABLE": value}
+
+
 def ansible_environment() -> dict[str, str]:
     environment = os.environ.copy()
     environment["ANSIBLE_CONFIG"] = str(ANSIBLE / "ansible.cfg")
@@ -1253,7 +1260,7 @@ def systemd_argv(args: argparse.Namespace, sha: str, run_id: str, relative: str,
     else:
         command.append("--wait")
     for key, value in (hermes_environment or {}).items():
-        if key not in {"PI5_GATEWAY_RECREATE", "HERMES_SEARCH_TRIAL_ENABLED", "HERMES_SEARCH_TRIAL_JEV_ENABLED",
+        if key not in {"PI5_GATEWAY_RECREATE", "PI5_CGROUP_MEMORY_ENABLE", "HERMES_SEARCH_TRIAL_ENABLED", "HERMES_SEARCH_TRIAL_JEV_ENABLED",
                        "HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED",
                        "HERMES_RETRIEVAL_V2_ENABLED",
                        "HERMES_RETRIEVAL_SOURCES",
@@ -1274,6 +1281,8 @@ def systemd_argv(args: argparse.Namespace, sha: str, run_id: str, relative: str,
             raise UsageError("unsupported Hermes release environment")
         if key == "PI5_GATEWAY_RECREATE" and value not in {"", "true", "false"}:
             raise UsageError("PI5_GATEWAY_RECREATE must be true, false, or empty")
+        if key == "PI5_CGROUP_MEMORY_ENABLE" and value not in {"", "true", "false"}:
+            raise UsageError("PI5_CGROUP_MEMORY_ENABLE must be true, false, or empty")
         command.append(f"--setenv={key}={value}")
     command.extend(["--", "/bin/bash", "-lc", remote_script(args, sha, run_id, relative, profiles, remote_root)])
     return command
@@ -1982,6 +1991,7 @@ def remove_deploy_status_run(run_id: str) -> None:
 
 def execute_standard_route(args: argparse.Namespace) -> int:
     gateway_recreate_environment()
+    cgroup_memory_environment()
     torque_cutover = bool(getattr(args, "torque_cutover", False))
     inventory, relative = inventory_path(args.inventory)
     if run(["git", "rev-parse", "HEAD"]).stdout.strip() != args.sha:
@@ -2166,6 +2176,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     cache_source, cache_environment = answer_cache_configuration(args, selection, remote_root, run_id)
     hermes_environment.update(cache_environment)
     hermes_environment.update(gateway_environment)
+    hermes_environment.update(cgroup_memory_environment())
     if getattr(args, "torque_cutover", False):
         validate_torque_cutover_selection(selected, selection)
     # Only Pi5/Pi4 releases consume a signed release set; a Pi3-only release

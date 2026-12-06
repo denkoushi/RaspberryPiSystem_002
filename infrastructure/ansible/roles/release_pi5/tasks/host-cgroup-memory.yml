@@ -1,0 +1,62 @@
+---
+# Docker on the Pi5 reports "no memory limit support" because the kernel boots without the memory
+# cgroup. Opt-in only (PI5_CGROUP_MEMORY_ENABLE=true). This runs after health, so a failure here
+# never rolls back the API; it only reports. Ansible never reboots: the operator does that by hand.
+# The backup goes to /var/backups because the boot partition is FAT and cannot store ':' in names.
+- name: Enable the Pi5 memory cgroup on the kernel command line
+  block:
+    - name: Read the kernel command line
+      ansible.builtin.slurp:
+        src: /boot/firmware/cmdline.txt
+      register: release_pi5_cmdline
+
+    - name: Decide whether cgroup_enable=memory is missing
+      ansible.builtin.set_fact:
+        release_pi5_cmdline_text: "{{ (release_pi5_cmdline.content | b64decode) | trim }}"
+        release_pi5_cmdline_missing: "{{ 'cgroup_enable=memory' not in ((release_pi5_cmdline.content | b64decode) | trim).split() }}"
+
+    - name: Back up and rewrite the kernel command line
+      when: release_pi5_cmdline_missing | bool
+      block:
+        - name: Copy a backup outside the FAT boot partition
+          ansible.builtin.copy:
+            src: /boot/firmware/cmdline.txt
+            dest: "/var/backups/cmdline.txt.{{ now(utc=true).timestamp() | int }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0644'
+          register: release_pi5_cmdline_backup
+
+        - name: Append cgroup_enable=memory as the only change
+          ansible.builtin.copy:
+            dest: /boot/firmware/cmdline.txt
+            content: "{{ release_pi5_cmdline_text }} cgroup_enable=memory\n"
+
+        - name: Read the kernel command line again
+          ansible.builtin.slurp:
+            src: /boot/firmware/cmdline.txt
+          register: release_pi5_cmdline_after
+
+        - name: Check the rewritten kernel command line
+          ansible.builtin.assert:
+            that:
+              - (release_pi5_cmdline_after.content | b64decode).splitlines() | select | list | length == 1
+              - "'root=' in (release_pi5_cmdline_after.content | b64decode)"
+              - (release_pi5_cmdline_after.content | b64decode).split() | select('equalto', 'cgroup_enable=memory') | list | length == 1
+
+        - name: Report that a reboot is needed
+          ansible.builtin.debug:
+            msg: "cgroup_enable=memory was added to /boot/firmware/cmdline.txt (backup: {{ release_pi5_cmdline_backup.dest }}). Reboot the Pi5 by hand for it to take effect; Ansible does not reboot."
+  rescue:
+    - name: Restore the kernel command line backup when one was taken
+      ansible.builtin.copy:
+        src: "{{ release_pi5_cmdline_backup.dest }}"
+        dest: /boot/firmware/cmdline.txt
+        remote_src: true
+      when: release_pi5_cmdline_backup.dest is defined
+      ignore_errors: true
+
+    - name: Report that the memory cgroup was not enabled
+      ansible.builtin.debug:
+        msg: "The Pi5 memory cgroup was not enabled; the Pi5 release itself is unaffected. Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}"

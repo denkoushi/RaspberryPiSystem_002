@@ -11,6 +11,9 @@
 - name: Watch the Pi3 SD card
   ansible.builtin.import_tasks: host-status-agent-storage.yml
 
+- name: Keep the Pi3 Signage swappiness high enough to use its swap
+  ansible.builtin.import_tasks: host-swappiness.yml
+
 # Host policy is post-health and survives application rollback.
 - name: Converge the Pi3 Signage weekly OS security update policy
   block:
