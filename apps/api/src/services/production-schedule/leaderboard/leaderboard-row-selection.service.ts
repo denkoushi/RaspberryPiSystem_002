@@ -569,16 +569,17 @@ export async function fetchLeaderboardShellRowsContinuationChunk(params: {
   });
 }
 
-/** Planning source: enumerate only parent IDs already restricted by the registered seiban/category scope. */
-export async function fetchLeaderboardPlanningScopedParentRowIds(params: {
+/** Enumerate the registered seiban scope and mark the category subset in the same scan. */
+export async function fetchLeaderboardPlanningScopedParentRows(params: {
   leaderboardMaterializedBaseWhere: Prisma.Sql;
   /** When base WHERE is dashboard-only, intersect scoped candidates with this generation's winners. */
   winnerRowIds?: ReadonlySet<string>;
   queryWhere: Prisma.Sql;
+  categoryCondition?: Prisma.Sql;
   completionFilter?: ProductionScheduleCompletionFilter;
   processChangeResidualMode?: ProcessChangeResidualMode;
   processChangeResidualStrongEvidenceKeys?: ReadonlySet<string>;
-}): Promise<string[]> {
+}): Promise<Array<{ id: string; inCategory: boolean }>> {
   const where = buildLeaderboardShellListWhereSql({
     leaderboardMaterializedBaseWhere: params.leaderboardMaterializedBaseWhere,
     queryWhere: params.queryWhere,
@@ -587,15 +588,21 @@ export async function fetchLeaderboardPlanningScopedParentRowIds(params: {
     processChangeResidualStrongEvidenceKeys: params.processChangeResidualStrongEvidenceKeys,
     includeLegacyVisibility: false
   });
-  const rows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-    SELECT "CsvDashboardRow"."id"
+  const rows = await prisma.$queryRaw<Array<{ id: string; inCategory: boolean }>>(Prisma.sql`
+    SELECT "CsvDashboardRow"."id", (TRUE ${params.categoryCondition ?? Prisma.empty}) IS TRUE AS "inCategory"
     FROM "CsvDashboardRow"
     WHERE ${where}
     ORDER BY "CsvDashboardRow"."id" ASC
   `);
-  return rows.map((row) => row.id).filter((id): id is string =>
+  return rows.filter(({ id }) =>
     typeof id === 'string' && id.length > 0 && (params.winnerRowIds === undefined || params.winnerRowIds.has(id))
   );
+}
+
+export async function fetchLeaderboardPlanningScopedParentRowIds(
+  params: Omit<Parameters<typeof fetchLeaderboardPlanningScopedParentRows>[0], 'categoryCondition'>
+): Promise<string[]> {
+  return (await fetchLeaderboardPlanningScopedParentRows(params)).map(({ id }) => id);
 }
 
 /**

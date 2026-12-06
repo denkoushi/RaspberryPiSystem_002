@@ -3,16 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ queryRaw: vi.fn(), seenRuns: vi.fn().mockResolvedValue([]) }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: { csvDashboardIngestRun: { findMany: mocks.seenRuns }, $queryRaw: mocks.queryRaw, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) } } }));
-vi.mock('../production-schedule-query/filters.js', () => ({
-  prepareProductionScheduleDashboardFilters: vi.fn(async (params: { planningFseibans: string[]; resourceCategory?: string }) => ({
-    kind: 'ready',
-    queryWhere: Prisma.sql`AND "CsvDashboardRow"."rowData"->>'FSEIBAN' = ANY(${params.planningFseibans}::text[])
-      ${params.resourceCategory ? Prisma.sql`AND "CsvDashboardRow"."rowData"->>'FSIGENCD' = ${'305'}` : Prisma.empty}`
-  }))
-}));
 vi.mock('../policies/resource-category-policy.service.js', () => ({
-  getResourceCategoryPolicy: vi.fn(async () => ({ cuttingExcludedResourceCds: [] })),
-  normalizeProductionScheduleResourceCd: (value: string) => value
+  getResourceCategoryPolicy: vi.fn(async () => ({ grindingResourceCds: ['305'], cuttingExcludedResourceCds: ['MSZ'] })),
+  normalizeProductionScheduleResourceCd: (value: string) => value.trim().toUpperCase()
 }));
 
 import { readRanks } from '../grinding-planning-board/source.js';
@@ -35,9 +28,12 @@ const row = (id: string, resourceCd: string, productNo: string) => ({
   }
 });
 // b is an older ProductNo for exactly the same logical key as c, not just the same seiban.
-const candidates = [row('a', '100', '1'), row('b', '305', '1'), row('c', '305', '2'), row('d', '305', '3')];
+const candidates = [row('a', '100', '1'), row('b', '305', '1'), row('c', ' 305 ', '2'), row('d', '305', '3'),
+  row('e', '100', '1'), row('f', ' msz ', '1')];
 candidates[3]!.rowData.FHINCD = 'PART-B';
-const winnerIds = ['d', 'a', 'c']; // Intentionally different from SQL ID order.
+candidates[3]!.planningDetail.isExternallyCompleted = true;
+candidates[4]!.rowData.FHINCD = ' mh-1 ';
+const winnerIds = ['d', 'a', 'c', 'e', 'f']; // Intentionally different from SQL ID order.
 
 function asSql(first: Prisma.Sql | TemplateStringsArray, values: unknown[]): Prisma.Sql {
   return Array.isArray(first) ? Prisma.sql(first as TemplateStringsArray, ...values) : first as Prisma.Sql;
@@ -74,17 +70,28 @@ describe('planning source bounded winner scope', () => {
     mocks.seenRuns.mockResolvedValue(Array.from({ length: 4 }, (_, i) => ({ status: 'COMPLETED', messageId: `${i}`, rowSeenRecordedAt: updatedAt, sourceReceivedAt: new Date('2026-11-14T03:00:00Z'), startedAt: updatedAt })));
     const allWinnerIds = [...winnerIds, ...Array.from({ length: 107_000 }, (_, i) => `unrelated-${i}`)];
     const queries: Prisma.Sql[] = [];
+    let manualCompletion = true;
     mocks.queryRaw.mockImplementation(async (first: Prisma.Sql | TemplateStringsArray, ...values: unknown[]) => {
       const query = asSql(first, values);
       queries.push(query);
       if (query.sql.includes('ROW_NUMBER()')) return allWinnerIds.map((id) => ({ id }));
       expect(JSON.stringify(query.values)).not.toContain('unrelated-');
       if (query.sql.includes('ORDER BY "CsvDashboardRow"."id" ASC')) {
-        expect(query.values).toContainEqual(['ORDER-A']);
+        expect(query.values.filter((value) => value === 'ORDER-A')).toEqual(['ORDER-A']);
         expect(query.sql).toContain('SELECT 1 FROM "ProductionScheduleRowSeen" s');
         expect(query.sql).toContain('s."dataHash" = "CsvDashboardRow"."dataHash"');
         expect(query.values).toContainEqual(cutoff);
-        return candidates.filter((r) => !query.values.includes('305') || r.rowData.FSIGENCD === '305');
+        expect(query.sql).toContain(`UPPER(BTRIM("CsvDashboardRow"."rowData"->>'FSIGENCD')) IN (?)`);
+        return candidates.map(({ id, rowData }) => ({ id, inCategory: rowData.FSIGENCD.trim() === '305' }));
+      }
+      if (query.sql.includes('AS "isCompleted"')) {
+        expect(query.values).toContainEqual(['a', 'c', 'd', 'e', 'f']);
+        expect(query.sql).toContain('COALESCE("p"."isCompleted", FALSE) OR COALESCE("ext"."isExternallyCompleted", FALSE)');
+        expect(query.sql).not.toMatch(/ProductionScheduleRowNote|ProductionScheduleOrderSupplement|planningDetail/);
+        return [...candidates].reverse().filter((r) => winnerIds.includes(r.id)).map(({ id, rowData, planningDetail }) => ({
+          id, fseiban: rowData.FSEIBAN, productNo: rowData.ProductNo, fhincd: rowData.FHINCD, resourceCd: rowData.FSIGENCD,
+          isCompleted: (manualCompletion && planningDetail.isCompleted) || planningDetail.isExternallyCompleted
+        }));
       }
       // Hydration still receives explicit IDs only, all already winner-filtered.
       const ids = [...new Set(query.values.filter((v): v is string => typeof v === 'string' && candidates.some((r) => r.id === v)))];
@@ -95,22 +102,30 @@ describe('planning source bounded winner scope', () => {
       });
     });
 
-    const source = await readPlanningSource({ siteKey: 'site-a', category: 'grinding', fseibans: [' ORDER-A ', 'ORDER-A'], leaderboardGenerationToken: 'generation-a' });
+    const params = { siteKey: 'site-a', category: 'grinding' as const, fseibans: [' ORDER-A ', 'ORDER-A'], leaderboardGenerationToken: 'generation-a' };
+    const source = await readPlanningSource(params);
     expect(source.rows).toEqual(candidates.filter((r) => ['c', 'd'].includes(r.id)).map(({ id, rowData, updatedAt }) => ({ id, rowData, updatedAt })));
     expect([...source.details.keys()]).toEqual(['c', 'd']);
     expect(source.details.get('c')).toMatchObject({
       updatedAt, rowNotes: [{ dueDate: new Date('2026-09-20') }],
       orderSupplements: [{ plannedQuantity: 5, plannedEndDate: null }]
     });
-    expect(source.progressRows).toEqual(candidates.filter((r) => winnerIds.includes(r.id)).map((r) => ({
+    expect(source.progressRows).toEqual(candidates.filter((r) => ['a', 'c', 'd'].includes(r.id)).map((r) => ({
       rowId: r.id, fseiban: r.rowData.FSEIBAN, productNo: r.rowData.ProductNo, fhincd: r.rowData.FHINCD,
-      isCompleted: r.planningDetail.isCompleted
+      isCompleted: r.planningDetail.isCompleted || r.planningDetail.isExternallyCompleted
     })));
     expect(queries.filter((q) => q.sql.includes('ROW_NUMBER()'))).toHaveLength(1);
-    expect(queries.filter((q) => q.sql.includes('ORDER BY "CsvDashboardRow"."id" ASC'))).toHaveLength(2);
-    expect(queries.filter((q) => q.sql.includes('ORDER BY array_position'))).toHaveLength(3);
+    expect(queries.filter((q) => q.sql.includes('ORDER BY "CsvDashboardRow"."id" ASC'))).toHaveLength(1);
+    expect(queries.filter((q) => q.sql.includes('ORDER BY array_position'))).toHaveLength(2);
     // Other callers (including load summary) still receive the original complete baseWhere.
     expect(source.baseWhere.values).toContainEqual(allWinnerIds);
+
+    queries.length = 0;
+    expect(await readPlanningSource(params)).toEqual(source);
+    expect(queries).toHaveLength(1); // Scope selection runs again, while both projections hit the cache.
+    manualCompletion = false;
+    const next = await readPlanningSource({ ...params, leaderboardGenerationToken: 'generation-b' });
+    expect(next.progressRows[0]).toMatchObject({ rowId: 'a', isCompleted: false });
   });
 });
 

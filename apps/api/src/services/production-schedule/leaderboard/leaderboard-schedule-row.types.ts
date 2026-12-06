@@ -1,5 +1,14 @@
 import type { Prisma } from '@prisma/client';
 
+export type LeaderboardPlanningProgressRowSql = {
+  id: string;
+  fseiban: string | null;
+  productNo: string | null;
+  fhincd: string | null;
+  resourceCd: string | null;
+  isCompleted: boolean;
+};
+
 /**
  * `listProductionScheduleRows` と同一形状（enrich 前）の行。
  * responseProfile=leaderboard 専用の優先取得で使用する。
