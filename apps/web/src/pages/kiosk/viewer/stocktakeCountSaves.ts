@@ -1,6 +1,6 @@
-import { useSyncExternalStore } from 'react';
-
 import { stocktakeErrorMessage } from '../../../api/domains/stocktake';
+
+import { createViewerStore } from './viewerStore';
 
 import type { StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
@@ -11,18 +11,13 @@ type OnSaved = (saved: StocktakeTargetDto) => Promise<void>;
 type Entry = { count: number | null; inFlight: boolean; put: Put; onSaved: OnSaved };
 type State = { entries: ReadonlyMap<string, Entry>; error?: string };
 
-const listeners = new Set<() => void>();
 const waiters = new Map<string, Array<(saved: boolean) => void>>();
 let epoch = 0;
-let state: State = { entries: new Map() };
+const store = createViewerStore<State>({ entries: new Map() });
+const { set } = store;
 
-function set(next: State) {
-  state = next;
-  listeners.forEach(listener => listener());
-}
-
-function change(id: string, entry: Entry | undefined, error = state.error) {
-  const entries = new Map(state.entries);
+function change(id: string, entry: Entry | undefined, error = store.get().error) {
+  const entries = new Map(store.get().entries);
   if (entry) entries.set(id, entry);
   else entries.delete(id);
   set({ entries, error });
@@ -34,37 +29,32 @@ function settle(id: string, saved: boolean) {
   done.forEach(resolve => resolve(saved));
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
-}
-
 export function useStocktakeCountSave(id?: string) {
-  const current = useSyncExternalStore(subscribe, () => state);
+  const current = store.use();
   const entry = id ? current.entries.get(id) : undefined;
   return { count: entry?.count, saving: !!entry, error: current.error };
 }
 
 export function clearStocktakeCountError() {
-  if (state.error) set({ ...state, error: undefined });
+  if (store.get().error) set({ ...store.get(), error: undefined });
 }
 
 async function drain(id: string) {
   const mine = epoch;
   try {
     for (;;) {
-      const entry = state.entries.get(id)!;
+      const entry = store.get().entries.get(id)!;
       const sent = entry.count;
       const saved = await entry.put(sent);
       if (epoch !== mine) return;
       // Keep each saved value in the cache, so a later failure falls back to what the server holds.
-      await state.entries.get(id)!.onSaved(saved);
+      await store.get().entries.get(id)!.onSaved(saved);
       if (epoch !== mine) return;
-      if (state.entries.get(id)!.count !== sent) continue;
+      if (store.get().entries.get(id)!.count !== sent) continue;
       // The query cache tells its views on the next tick; drop the pressed value only after that, or the old number flashes back.
       await new Promise(resolve => setTimeout(resolve, 0));
       if (epoch !== mine) return;
-      if (state.entries.get(id)!.count !== sent) continue;
+      if (store.get().entries.get(id)!.count !== sent) continue;
       change(id, undefined);
       settle(id, true);
       return;
@@ -78,10 +68,10 @@ async function drain(id: string) {
 
 export function saveStocktakeCount(id: string, count: number | null, put: Put, onSaved: OnSaved) {
   if (navigator.onLine === false) {
-    set({ ...state, error: 'オフラインです' });
+    set({ ...store.get(), error: 'オフラインです' });
     return Promise.resolve(false);
   }
-  const started = state.entries.get(id)?.inFlight;
+  const started = store.get().entries.get(id)?.inFlight;
   change(id, { count, inFlight: true, put, onSaved });
   const result = new Promise<boolean>(resolve => { waiters.set(id, [...waiters.get(id) ?? [], resolve]); });
   if (!started) void drain(id);
