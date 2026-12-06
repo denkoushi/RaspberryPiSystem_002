@@ -16,8 +16,6 @@ import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 import { StocktakeDock, StocktakeRecord } from './StocktakeRecord';
 import { useViewerStocktakeRecord } from './useViewerStocktakeRecord';
 
-import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
-import type { RegisteredShelfEntryDto } from '../../../features/mobile-placement/registeredShelves/types';
 import type { StocktakeFilter } from '../../../features/stocktake/stocktakeView';
 import type { FormEvent } from 'react';
 
@@ -99,11 +97,9 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
   </Dialog>;
 }
 
-export function StocktakePanel({ targets, completed, mailDomain, placements, shelves, search, searchOpen, onSearch, onCloseSearch }: {
+export function StocktakePanel({ targets, completed, mailDomain, search, searchOpen, onSearch, onCloseSearch }: {
   targets: StocktakeTargetDto[];
   completed: number;
-  placements: HaizenOverviewRow[];
-  shelves: RegisteredShelfEntryDto[];
   mailDomain: string | null;
   search: string;
   searchOpen: boolean;
@@ -126,7 +122,7 @@ export function StocktakePanel({ targets, completed, mailDomain, placements, she
 
   return <div className="relative flex min-h-0 flex-1 flex-col">
     {target ? <StocktakeRecord key={target.id} target={target} siblings={groups.get(stocktakePartKey(target)) ?? []}
-      placements={placements} targets={targets} shelves={shelves} flow={flow} /> : <div className="flex min-h-0 flex-1 flex-col" inert={scan !== null}>
+      targets={targets} flow={flow} /> : <div className="flex min-h-0 flex-1 flex-col" inert={scan !== null}>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-inv-line px-3 py-2.5">
         <div role="group" aria-label="絞り込み" className={segment}>
           {stocktakeFilters.map(([key, label]) => <button key={key} type="button" className={chip}

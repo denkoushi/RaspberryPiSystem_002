@@ -10,9 +10,9 @@ import { ShelfPhotoCamera } from '../../../features/mobile-placement/shelfPhoto/
 import { StocktakeCountForm } from '../../../features/stocktake/StocktakeCountForm';
 import { StocktakePartName, StocktakePhoto } from '../../../features/stocktake/stocktakeView';
 
+import { useViewerData } from './useViewerData';
+
 import type { useViewerStocktakeRecord } from './useViewerStocktakeRecord';
-import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
-import type { RegisteredShelfEntryDto } from '../../../features/mobile-placement/registeredShelves/types';
 import type { ShelfPhotoData } from '../../../features/mobile-placement/shelfPhoto/resizeShelfPhoto';
 
 const control = 'shrink-0 rounded-2xl border-2 border-inv-line2 bg-inv-s2 font-black disabled:opacity-50';
@@ -52,10 +52,11 @@ function PhotoSlots({ target, active, onPick }: {
   </div>;
 }
 
-export function StocktakeRecord({ target, siblings, targets, placements, shelves, flow }: {
+export function StocktakeRecord({ target, siblings, targets, flow }: {
   target: StocktakeTargetDto; siblings: StocktakeTargetDto[]; targets: StocktakeTargetDto[];
-  placements: HaizenOverviewRow[]; shelves: RegisteredShelfEntryDto[]; flow: RecordFlow;
+  flow: RecordFlow;
 }) {
+  const { data } = useViewerData(false);
   const [countDraft, setCountDraft] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [cameraSlot, setCameraSlot] = useState<PhotoSlot | null>(null);
@@ -138,8 +139,8 @@ export function StocktakeRecord({ target, siblings, targets, placements, shelves
       </div>
       <StocktakeDock recording busy={busy} onSecondary={() => { clearError(); flow.open(null); }} onScan={() => { clearError(); flow.setScan('next'); }} />
     </div>
-    {picker === 'shelf' && <StocktakeShelfPicker shelves={shelves} current={target.shelfCodeRaw} onPick={flow.pickShelf} onClose={() => flow.setPicker(null)} />}
-    {picker === 'part' && scan === null && <StocktakePartPicker placements={placements} targets={targets} onPick={flow.pickPart}
+    {picker === 'shelf' && <StocktakeShelfPicker shelves={data?.shelves.shelves ?? []} current={target.shelfCodeRaw} onPick={flow.pickShelf} onClose={() => flow.setPicker(null)} />}
+    {picker === 'part' && scan === null && <StocktakePartPicker placements={data?.placements.rows ?? []} targets={targets} onPick={flow.pickPart}
       onScan={() => flow.setScan('link')} onClose={() => flow.setPicker(null)} />}
     {countDraft !== null && <Dialog isOpen ariaLabel="個数" onClose={() => { if (!busy) setCountDraft(null); }} className={dialog} overlayZIndex={65}>
       <StocktakeCountForm tablet draft={countDraft} onChange={setCountDraft} onSave={saveCount} busy={busy} error={error} />

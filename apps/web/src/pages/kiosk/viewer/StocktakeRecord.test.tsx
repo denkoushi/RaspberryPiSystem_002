@@ -43,9 +43,10 @@ const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('butto
 function mount(targets: StocktakeTargetDto[], placements: HaizenOverviewRow[] = []) {
   const client = new QueryClient();
   client.setQueryData(stocktakeTargetsQuery.queryKey, { targets, completed: 0, mailDomain: null });
+  client.setQueryData(['kiosk-viewer', 'server'], { placements: { rows: placements }, shelves: { shelves } });
   function Panel() {
     const query = useQuery({ ...stocktakeTargetsQuery, enabled: false });
-    return <StocktakePanel {...query.data!} placements={placements} shelves={shelves} search="" searchOpen={false} onSearch={() => {}} onCloseSearch={() => {}} />;
+    return <StocktakePanel {...query.data!} search="" searchOpen={false} onSearch={() => {}} onCloseSearch={() => {}} />;
   }
   return render(<QueryClientProvider client={client}><Panel /></QueryClientProvider>);
 }
@@ -108,7 +109,8 @@ describe('閲覧タブレットの棚卸記録', () => {
       branchNo: 1, fseiban: part.fseiban, fhincd: part.fhincd, fhinmei: part.partName, machineName: part.machineName,
       verified: false, dueDate: null, sendOutDate: null, updatedAt: now
     };
-    vi.mocked(api.get).mockResolvedValue({ data: [] });
+    vi.mocked(api.get).mockImplementation(async url => ({ data: url.endsWith('/targets')
+      ? { mailDomain: null, targets: [{ ...unknown, ...part }, { ...part, id: 'duplicate' }], completed: 0 } : [] }));
     vi.mocked(api.put).mockResolvedValue({ data: part });
     mount([unknown, { ...part, id: 'duplicate' }, { ...part, id: 'target-only', fhincd: 'BR-01', partName: 'ブラケット' }], [placement]);
     click(/部品未定.*—/);

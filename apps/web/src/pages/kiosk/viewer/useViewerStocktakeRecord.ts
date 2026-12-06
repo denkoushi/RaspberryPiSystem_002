@@ -1,4 +1,3 @@
-import { isStocktakeComplete } from '@raspi-system/slip-match-core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 
@@ -6,6 +5,7 @@ import {
   createStocktakeTarget, deleteStocktakeTarget, findStocktakePart, setStocktakePart, setStocktakeShelf,
   setStocktakeSlip, stocktakeErrorMessage, stocktakeTargetsQuery
 } from '../../../api/domains/stocktake';
+import { updateStocktakeTargetsCache } from '../../../features/stocktake/stocktakeCache';
 
 import type { StocktakePart, StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
@@ -49,10 +49,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
   async function updateTargets(update: (records: StocktakeTargetDto[]) => StocktakeTargetDto[]) {
     // A polling request may have started while the save was in flight.
     await client.cancelQueries({ queryKey });
-    client.setQueryData(queryKey, old => {
-      const targets = update(old?.targets ?? []);
-      return { mailDomain: old?.mailDomain ?? null, targets, completed: targets.filter(isStocktakeComplete).length };
-    });
+    updateStocktakeTargetsCache(client, update);
   }
 
   function saveTarget(saved: StocktakeTargetDto) {
@@ -88,6 +85,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
         if (slip) {
           await saveTarget(await setStocktakeSlip(target.id, slip.kind, slip.raw, true));
         }
+        await client.fetchQuery({ ...stocktakeTargetsQuery, staleTime: 0 });
         onNotice('部品を決めました');
       } else if (found.targetIds.length) {
         if (found.targetIds.some(id => !targets.some(record => record.id === id))) {
@@ -117,6 +115,8 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     setPicker(null);
     void run('部品を決められません', async () => {
       await saveTarget(await setStocktakePart(target.id, part));
+      // Other shelves of this part may have been recorded on another device.
+      await client.fetchQuery({ ...stocktakeTargetsQuery, staleTime: 0 });
       onNotice('部品を決めました');
     });
   }
