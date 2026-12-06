@@ -1,4 +1,4 @@
-import { combineStocktakeSlipMatch, isStocktakeComplete, STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakePartKey, type StocktakePart, type StocktakeSlipPart, type StocktakeSlipKind, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { combineStocktakeSlipMatch, STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakePartKey, type StocktakePart, type StocktakeSlipPart, type StocktakeSlipKind, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -17,6 +17,8 @@ import { ShelfPhotoCamera } from '../mobile-placement/shelfPhoto/ShelfPhotoCamer
 import { haizenPhoneStyle, hp } from '../mobile-placement/ui/haizenPhoneTokens';
 import { useRegisteredShelves } from '../mobile-placement/useRegisteredShelves';
 
+import { updateStocktakeTargetsCache } from './stocktakeCache';
+import { StocktakeCountForm } from './StocktakeCountForm';
 import {
   filterStocktakeTargets, groupStocktakeTargets, stocktakeFilters, StocktakeMarks, StocktakePartCandidates,
   stocktakePartLine, StocktakePartName, StocktakePlaceTag, StocktakePhoto, stocktakeTotal
@@ -110,11 +112,7 @@ export function StocktakePhone() {
   }
 
   function updateTarget(id: string, update: (target: StocktakeTargetDto) => StocktakeTargetDto) {
-    queryClient.setQueryData(stocktakeTargetsQuery.queryKey, old => {
-      const current = old?.targets ?? [];
-      const targets = current.map(target => target.id === id ? update(target) : target);
-      return { mailDomain: old?.mailDomain ?? null, targets, completed: targets.filter(isStocktakeComplete).length };
-    });
+    updateStocktakeTargetsCache(queryClient, current => current.map(target => target.id === id ? update(target) : target));
   }
 
   const showFailure = (error: unknown, fallback: string) =>
@@ -124,10 +122,7 @@ export function StocktakePhone() {
     if (!target) return;
     void runOnline(async () => {
       await deleteStocktakeTarget(target.id);
-      queryClient.setQueryData(stocktakeTargetsQuery.queryKey, old => {
-        const targets = (old?.targets ?? []).filter(record => record.id !== target.id);
-        return { mailDomain: old?.mailDomain ?? null, targets, completed: targets.filter(isStocktakeComplete).length };
-      });
+      updateStocktakeTargetsCache(queryClient, targets => targets.filter(record => record.id !== target.id));
       void queryClient.invalidateQueries({ queryKey: stocktakeTargetsQuery.queryKey });
       setDeleteOpen(false);
       setSelectedId(null);
@@ -146,10 +141,7 @@ export function StocktakePhone() {
 
   async function recordPart(input: Parameters<typeof createStocktakeTarget>[0], openShelf = false) {
     const saved = await createStocktakeTarget(input);
-    queryClient.setQueryData(stocktakeTargetsQuery.queryKey, old => {
-      const targets = [...(old?.targets ?? []).filter(target => target.id !== saved.id), saved];
-      return { mailDomain: old?.mailDomain ?? null, targets, completed: targets.filter(isStocktakeComplete).length };
-    });
+    updateStocktakeTargetsCache(queryClient, targets => [...targets.filter(target => target.id !== saved.id), saved]);
     void queryClient.invalidateQueries({ queryKey: stocktakeTargetsQuery.queryKey });
     setHit(null);
     setSelectedId(saved.id);
@@ -408,17 +400,8 @@ export function StocktakePhone() {
       {notice?.error && <p role="alert" className="text-[var(--hp-ng)]">{notice.text}</p>}
     </HaizenSheet>}
     {countDraft !== null && <HaizenSheet title="個数" onClose={() => { if (!busy) setCountDraft(null); }}>
-      <form className="flex flex-col gap-2.5" onSubmit={event => {
-        event.preventDefault();
-        saveCount(countDraft === '' ? null : Number(countDraft));
-      }}>
-        <h2 className="text-[17px] font-black">個数</h2>
-        <input type="number" inputMode="numeric" min="0" max="99999" step="1" aria-label="個数"
-          className="h-[72px] rounded-[14px] border-2 border-[#fb923c] bg-[var(--hp-bg)] text-center font-mono text-4xl font-black text-[#fb923c]"
-          value={countDraft} onChange={event => setCountDraft(event.target.value)} onFocus={event => event.target.select()} />
-        {notice?.error && <p role="alert" className="text-[var(--hp-ng)]">{notice.text}</p>}
-        <button type="submit" disabled={busy} className={dockPrimary + ' !flex-none self-end px-6'}>保存</button>
-      </form>
+      <StocktakeCountForm draft={countDraft} onChange={setCountDraft} onSave={saveCount} busy={busy}
+        error={notice?.error ? notice.text : undefined} />
     </HaizenSheet>}
     {partSearch !== null && scan === null && <HaizenSheet title="部品を決める" onClose={() => { if (!busy) setPartSearch(null); }}>
       <h2 className="text-[17px] font-black">部品を決める</h2>

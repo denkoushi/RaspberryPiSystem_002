@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 
-import { getViewerDataFromApp, getViewerDataFromServer } from '../../api/domains/kiosk-viewer';
 import { stocktakeTargetsQuery } from '../../api/domains/stocktake';
 import { buildHaizenDueRows, formatHaizenBranch } from '../../features/kiosk/haizen/haizenDueRows';
 import { formatHaizenClock, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
@@ -17,6 +16,7 @@ import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenN
 import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
 
 import { StocktakePanel } from './viewer/StocktakePanel';
+import { useViewerData } from './viewer/useViewerData';
 
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 import type { HaizenVerifyRecord } from '../../features/kiosk/haizen/haizenRecordTypes';
@@ -30,19 +30,6 @@ const isNative = isHaizenNativeAvailable;
 const ViewerMobileScreens = lazy(() => import('./viewer/ViewerMobileScreens'));
 const ViewerMoreMenu = lazy(() => import('../../features/kiosk/viewer/ViewerMoreMenu'));
 const workTabs = [['verify', '照合'], ['place', '配膳']] as const;
-
-/** In the app the saved file is read; in a plain browser the server is asked once. */
-function useViewerData() {
-  const native = isNative();
-  return useQuery({
-    queryKey: ['kiosk-viewer', native ? 'native' : 'server'],
-    queryFn: native ? getViewerDataFromApp : getViewerDataFromServer,
-    staleTime: native ? 0 : Infinity,
-    refetchInterval: native ? 60_000 : false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false
-  });
-}
 
 function ShelfImage({ shelf, retryKey, fill = false }: { shelf: RegisteredShelfEntryDto; retryKey: number; fill?: boolean }) {
   const [failed, setFailed] = useState(false);

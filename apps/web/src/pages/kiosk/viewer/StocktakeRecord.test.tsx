@@ -1,0 +1,212 @@
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { AxiosError } from 'axios';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { stocktakeTargetsQuery } from '../../../api/domains/stocktake';
+import { api } from '../../../api/http';
+
+import { StocktakePanel } from './StocktakePanel';
+
+import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
+import type { StocktakeTargetDto } from '@raspi-system/slip-match-core';
+
+vi.mock('../../../api/http', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
+vi.mock('../../../components/common/ProtectedImage', () => ({
+  ProtectedImage: ({ path, alt }: { path: string; alt: string }) => <img src={path} alt={alt} />
+}));
+vi.mock('../../../features/barcode-scan', () => ({
+  BARCODE_FORMAT_PRESET_ALL_COMMON: [],
+  KIOSK_STANDARD_BARCODE_SCAN_SESSION: {},
+  BarcodeScanModal: ({ open, onSuccess }: { open: boolean; onSuccess: (raw: string) => void }) =>
+    open ? <button onClick={() => onSuccess('0012345601')}>読み取り成功</button> : null
+}));
+
+const now = '2026-12-05T01:45:00.000Z';
+const part: StocktakeTargetDto = {
+  id: 'record', partName: 'スライドガイド', machineName: 'RS-200', fseiban: 'A123456', fhincd: 'SG-0412',
+  quantity: 4, countedQuantity: 2, listed: true, sortOrder: 0, shelfCodeRaw: 'A-1', shelfName: 'A-1', shelfLinkedAt: now,
+  photos: [], transferOrderBarcodeRaw: null, actualSlipRaw: 'A123456-SG-0412',
+  transferSlipMatch: null, actualSlipMatch: true, slipMatch: true, slipLinkedAt: now, updatedAt: now
+};
+const unknown: StocktakeTargetDto = {
+  ...part, fseiban: null, fhincd: null, partName: null, machineName: null, countedQuantity: null,
+  listed: false, shelfCodeRaw: null, shelfName: null, shelfLinkedAt: null,
+  actualSlipRaw: null, actualSlipMatch: null, slipMatch: null, slipLinkedAt: null
+};
+const shelves = [{ shelfCodeRaw: 'A-1', isStructured: false }, { shelfCodeRaw: 'B-2', isStructured: false }];
+const root = '/mobile-placement/stocktake/targets';
+const getUserMedia = vi.fn();
+const stop = vi.fn();
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+
+function mount(targets: StocktakeTargetDto[], placements: HaizenOverviewRow[] = []) {
+  const client = new QueryClient();
+  client.setQueryData(stocktakeTargetsQuery.queryKey, { targets, completed: 0, mailDomain: null });
+  client.setQueryData(['kiosk-viewer', 'server'], { placements: { rows: placements }, shelves: { shelves } });
+  function Panel() {
+    const query = useQuery({ ...stocktakeTargetsQuery, enabled: false });
+    return <StocktakePanel {...query.data!} search="" searchOpen={false} onSearch={() => {}} onCloseSearch={() => {}} />;
+  }
+  return render(<QueryClientProvider client={client}><Panel /></QueryClientProvider>);
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  getUserMedia.mockResolvedValue({ getTracks: () => [{ stop }] });
+  vi.stubGlobal('navigator', { onLine: true, mediaDevices: { getUserMedia } });
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(960);
+  vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(1280);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,mock-image');
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('閲覧タブレットの棚卸記録', () => {
+  it('票なしで記録を作り、棚のキーボードから即保存する', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: unknown });
+    vi.mocked(api.put).mockResolvedValue({ data: { ...unknown, shelfCodeRaw: 'B-2', shelfName: 'B-2' } });
+    mount([]);
+    click('票なしで記録');
+    const picker = await screen.findByRole('region', { name: '棚を選ぶ' });
+    expect(api.post).toHaveBeenCalledWith(root, {});
+    expect(within(picker).queryByRole('button', { name: 'C', exact: true })).not.toBeInTheDocument();
+    click('B');
+    expect(within(picker).getByRole('button', { name: '1' })).toBeDisabled();
+    expect(within(picker).getByRole('button', { name: '2' })).toBeEnabled();
+    click('B-2');
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(root + '/record/shelf', { shelfCodeRaw: 'B-2' }));
+    expect(screen.getByRole('heading', { name: '部品未定' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '部品を決める' })).toBeEnabled();
+    expect(screen.queryByText('別の棚')).not.toBeInTheDocument();
+  });
+
+  it('一覧から開いた記録では票と照合結果を表示せず、＋−と数字入力を即保存する', async () => {
+    vi.mocked(api.put).mockResolvedValueOnce({ data: { ...part, countedQuantity: 3 } })
+      .mockResolvedValueOnce({ data: part }).mockResolvedValueOnce({ data: { ...part, countedQuantity: 42 } });
+    mount([part]);
+    click(/スライドガイド/);
+    expect(screen.getByRole('heading', { name: 'スライドガイド' })).toBeInTheDocument();
+    expect(screen.queryByText(part.actualSlipRaw!)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^(票|移動票|現品票)$|一致|合っています/)).not.toBeInTheDocument();
+    click('1つ増やす');
+    await waitFor(() => expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('3'));
+    click('1つ減らす');
+    await waitFor(() => expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('2'));
+    click('個数を入れる');
+    fireEvent.change(screen.getByRole('spinbutton', { name: '個数' }), { target: { value: '42' } });
+    click('保存');
+    await waitFor(() => expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('42'));
+    for (const [index, count] of [3, 2, 42].entries()) {
+      expect(api.put).toHaveBeenNthCalledWith(index + 1, root + '/record/count', { countedQuantity: count });
+    }
+  });
+
+  it('品番のタッチキーで候補を絞り、行を押して部品を決める', async () => {
+    const placement: HaizenOverviewRow = {
+      id: 'placement', source: 'branch', shelfCodeRaw: 'A-1', manufacturingOrderBarcodeRaw: '1234567',
+      branchNo: 1, fseiban: part.fseiban, fhincd: part.fhincd, fhinmei: part.partName, machineName: part.machineName,
+      verified: false, dueDate: null, sendOutDate: null, updatedAt: now
+    };
+    vi.mocked(api.get).mockImplementation(async url => ({ data: url.endsWith('/targets')
+      ? { mailDomain: null, targets: [{ ...unknown, ...part }, { ...part, id: 'duplicate' }], completed: 0 } : [] }));
+    vi.mocked(api.put).mockResolvedValue({ data: part });
+    mount([unknown, { ...part, id: 'duplicate' }, { ...part, id: 'target-only', fhincd: 'BR-01', partName: 'ブラケット' }], [placement]);
+    click(/部品未定.*—/);
+    click('部品を決める');
+    const picker = screen.getByRole('region', { name: '部品を決める' });
+    expect(within(picker).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(picker).getByRole('button', { name: '票を読む' })).toBeEnabled();
+    click('品番');
+    click('英数');
+    expect(within(picker).getAllByRole('button', { name: /スライドガイド/ })).toHaveLength(1);
+    expect(within(picker).getByRole('button', { name: /ブラケット/ })).toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalled();
+    click('S');
+    await waitFor(() => expect(within(picker).getByRole('button', { name: 'A' })).toBeDisabled());
+    expect(within(picker).getByRole('button', { name: 'G' })).toBeEnabled();
+    fireEvent.click(within(picker).getByRole('button', { name: /スライドガイド/ }));
+    await screen.findByRole('heading', { name: 'スライドガイド' });
+    expect(api.put).toHaveBeenCalledWith(root + '/record/part', { fseiban: part.fseiban, fhincd: part.fhincd });
+  });
+
+  it('品名のタッチキーで生産日程にだけある部品を探して選べる', async () => {
+    const scheduled = { fseiban: 'Z789012', fhincd: 'GT-03', partName: 'ギヤ', machineName: 'GT-300' };
+    vi.mocked(api.get).mockImplementation(async (_url, config) => ({ data: config?.params.q === 'ギ' ? [scheduled] : [] }));
+    vi.mocked(api.put).mockResolvedValue({ data: { ...unknown, ...scheduled } });
+    mount([unknown]);
+    click(/部品未定.*—/);
+    click('部品を決める');
+    click('品名');
+    expect(screen.getByRole('button', { name: 'き', exact: true })).toBeEnabled();
+    click('き');
+    click('゛');
+    fireEvent.click(await screen.findByRole('button', { name: /ギヤ/ }));
+    await screen.findByRole('heading', { name: 'ギヤ' });
+    expect(api.get).toHaveBeenCalledWith('/mobile-placement/stocktake/parts/search', { params: { q: 'ギ' }, signal: expect.any(AbortSignal) });
+    expect(api.put).toHaveBeenCalledWith(root + '/record/part', { fseiban: scheduled.fseiban, fhincd: scheduled.fhincd });
+  });
+
+  it('撮影中に閉じても写真が残り、空き枠を撮って3枚になると閉じる', async () => {
+    for (const slot of [2, 3, 1]) {
+      vi.mocked(api.put).mockResolvedValueOnce({ data: { photo: { slot, updatedAt: now }, updatedAt: now } });
+    }
+    mount([part]);
+    click(/スライドガイド/);
+    click('写真2を撮る');
+    let camera = screen.getByRole('dialog', { name: '写真を撮る' });
+    expect(within(camera).getByRole('button', { name: '写真2を撮る' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(within(camera).getByRole('button', { name: '撮る' })).toBeEnabled());
+    click('撮る');
+    await waitFor(() => expect(within(camera).getByRole('button', { name: '写真3を撮る' })).toHaveAttribute('aria-pressed', 'true'));
+    click('閉じる');
+    expect(screen.getByRole('button', { name: '写真2を撮り直す' })).toBeInTheDocument();
+    click('写真3を撮る');
+    camera = screen.getByRole('dialog', { name: '写真を撮る' });
+    await waitFor(() => expect(within(camera).getByRole('button', { name: '撮る' })).toBeEnabled());
+    click('撮る');
+    await waitFor(() => expect(within(camera).getByRole('button', { name: '写真1を撮る' })).toHaveAttribute('aria-pressed', 'true'));
+    click('撮る');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.put).toHaveBeenCalledTimes(3);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(stop).toHaveBeenCalledTimes(2);
+  });
+
+  it('既存記録が一覧になければ取り直し、既存の票を上書きせずに開く', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { part, kind: 'actual', targetIds: [part.id] } })
+      .mockResolvedValueOnce({ data: { targets: [part], completed: 0, mailDomain: null } });
+    vi.mocked(api.put).mockResolvedValue({ data: part });
+    mount([]);
+    click('票を読む');
+    click('読み取り成功');
+    await screen.findByRole('heading', { name: 'スライドガイド' });
+    expect(api.get).toHaveBeenNthCalledWith(2, root, { signal: expect.any(AbortSignal) });
+    expect(api.put).toHaveBeenCalledWith(root + '/record/slip', { kind: 'actual', raw: '0012345601', onlyIfEmpty: true });
+  });
+
+  it('部品を決める画面で票の照合に失敗すると、エラーを表示して保存しない', async () => {
+    vi.mocked(api.get).mockRejectedValue(Object.assign(new AxiosError(), { response: { status: 409, data: { message: '票から部品を特定できません' } } }));
+    mount([unknown]);
+    click(/部品未定.*—/);
+    click('部品を決める');
+    click('票を読む');
+    click('読み取り成功');
+    expect(await screen.findByRole('alert')).toHaveTextContent('票から部品を特定できません');
+    expect(api.put).not.toHaveBeenCalled();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('次の票で部品が見つからなければエラーを表示し、新規記録を作らない', async () => {
+    vi.mocked(api.get).mockRejectedValue(Object.assign(new AxiosError(), { response: { status: 404 } }));
+    mount([part]);
+    click(/スライドガイド/);
+    click('次の票を読む');
+    click('読み取り成功');
+    expect(await screen.findByRole('alert')).toHaveTextContent('票を読み取れません');
+    expect(api.post).not.toHaveBeenCalled();
+    expect(api.put).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: 'スライドガイド' })).toBeInTheDocument();
+  });
+});

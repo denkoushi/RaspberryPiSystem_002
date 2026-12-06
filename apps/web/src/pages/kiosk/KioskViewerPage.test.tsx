@@ -342,19 +342,20 @@ describe('KioskViewerPage stocktake', () => {
     await screen.findByRole('button', { name: '棚 ロボドリル北' });
     expect(api.get).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
-    expect(await screen.findByRole('button', { name: /主軸ハウジング/ })).toHaveAttribute('aria-current', 'true');
+    expect(await screen.findByRole('button', { name: /主軸ハウジング/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '棚卸' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('写真3/3')).toHaveClass('bg-inv-green');
     expect(screen.getByText('写真1/3')).toHaveClass('text-inv-green');
     expect(screen.getByText('/ 2 入力済').parentElement).toHaveTextContent('1 / 2 入力済');
-    expect(screen.getAllByRole('img').map(image => image.getAttribute('alt'))).toEqual(['写真1', '写真2', '写真3']);
     expect(api.get).toHaveBeenCalledExactlyOnceWith('/mobile-placement/stocktake/targets', { signal: expect.any(AbortSignal) });
+    fireEvent.click(screen.getByRole('button', { name: /主軸ハウジング/ }));
+    expect(screen.getAllByRole('img').map(image => image.getAttribute('alt'))).toEqual(['写真1', '写真2', '写真3']);
+    fireEvent.click(screen.getByRole('button', { name: '一覧' }));
 
     fireEvent.click(screen.getByRole('button', { name: '入力中' }));
     expect(screen.queryByRole('button', { name: /主軸ハウジング/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /ブラケット/ })).toHaveAttribute('aria-current', 'true');
-    expect(screen.getByText('A123456-SG-0412')).toHaveClass('text-inv-red');
-    expect(screen.getByText('写真3なし')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ブラケット/ })).toBeInTheDocument();
+    expect(screen.getByText('写真1/3')).toHaveClass('text-inv-green');
     fireEvent.click(screen.getByRole('button', { name: 'PDF をメール' }));
     const dialog = within(screen.getByRole('dialog', { name: 'PDF をメールで送る' }));
     expect(dialog.getByText('@example.com')).toBeInTheDocument();
@@ -393,27 +394,28 @@ describe('KioskViewerPage stocktake', () => {
     const saved = { ...unknown, ...part };
     const other = { ...saved, id: 'other', shelfName: '研削A-2', countedQuantity: 4 };
     const base = '/mobile-placement/stocktake';
-    vi.mocked(api.get)
-      .mockResolvedValueOnce({ data: { targets: [unknown, other], completed: 0 } })
-      .mockResolvedValueOnce({ data: [part] })
-      .mockResolvedValueOnce({ data: { targets: [saved, other], completed: 0 } });
+    let targetReads = 0;
+    vi.mocked(api.get).mockImplementation(async url => url === base + '/targets'
+      ? { data: { targets: targetReads++ ? [saved, other] : [unknown, other], completed: 0 } }
+      : { data: [part] });
     vi.mocked(api.put).mockResolvedValueOnce({ data: saved });
 
     mount();
     await screen.findByRole('button', { name: '棚 ロボドリル北' });
     fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
-    await screen.findByRole('heading', { name: '部品未定' });
-    fireEvent.click(screen.getByRole('button', { name: '部品を決める' }));
-    const dialog = within(screen.getByRole('dialog', { name: '部品を決める' }));
-    expect(dialog.getAllByRole('img')).toHaveLength(3);
-    expect(dialog.getByText(/棚.*個数/)).toHaveTextContent('棚 研削A-1 個数 0');
-    fireEvent.change(dialog.getByRole('textbox', { name: '部品を探す' }), { target: { value: 'SG-0412' } });
+    fireEvent.click(await screen.findByRole('button', { name: /部品未定.*—/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '部品を決める' }));
+    const dialog = within(screen.getByRole('region', { name: '部品を決める' }));
+    fireEvent.click(dialog.getByRole('button', { name: '品番' }));
+    fireEvent.click(dialog.getByRole('button', { name: '英数' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'S' }));
     fireEvent.click(await dialog.findByRole('button', { name: /スライドガイド/ }));
     expect(await screen.findByRole('heading', { name: 'スライドガイド' })).toBeInTheDocument();
     expect(api.put).toHaveBeenCalledExactlyOnceWith(base + '/targets/unknown/part', { fseiban: part.fseiban, fhincd: part.fhincd });
     expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === base + '/targets')).toHaveLength(2);
-    expect(screen.getAllByText('2か所')).toHaveLength(2);
-    expect(screen.getByText(/^同じ部品/, { selector: 'p' })).toHaveTextContent(/研削A-1 ×0、研削A-2 ×4.*合計 ×4/);
-    expect(screen.getByRole('status')).toHaveTextContent('部品を決めました。同じ部品の記録とつながりました');
+    expect(await screen.findByRole('button', { name: /研削A-2.*×4/ })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('部品を決めました');
+    fireEvent.click(screen.getByRole('button', { name: '一覧' }));
+    expect(await screen.findAllByText('2か所')).toHaveLength(2);
   });
 });
