@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { mailStocktakePdf, stocktakeErrorMessage } from '../../../api/domains/stocktake';
 import { Dialog } from '../../../components/ui/Dialog';
 import { BARCODE_FORMAT_PRESET_ALL_COMMON, BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../../../features/barcode-scan';
+import { SCAN_CAMERA_HOLD_MS } from '../../../features/barcode-scan/heldCameraStream';
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
 import { alnumRows } from '../../../features/kiosk/viewer/viewerSearch';
 import { keyBase } from '../../../features/kiosk/viewer/ViewerSearchOverlay';
@@ -150,7 +151,7 @@ export function StocktakePanel({ targets, completed, mailDomain, search, searchO
       <StocktakeDock busy={busy} onSecondary={() => flow.beginRecord()} onScan={() => { flow.clearError(); flow.setScan('next'); }} />
       {flow.error && <p role="alert" className="pointer-events-none absolute bottom-[126px] right-5 rounded-2xl bg-inv-text px-6 py-3.5 text-[26px] font-black text-inv-bg">{flow.error}</p>}
     </div>}
-    <BarcodeScanModal tablet open={scan !== null} formats={BARCODE_FORMAT_PRESET_ALL_COMMON} engine="auto-native" {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
+    <BarcodeScanModal tablet open={scan !== null} formats={BARCODE_FORMAT_PRESET_ALL_COMMON} engine="auto-native" holdCameraMs={SCAN_CAMERA_HOLD_MS} {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
       title="移動票・現品票を読む" showInstructions={false} onSuccess={flow.scanSlip} onAbort={() => flow.setScan(null)} />
     {mailOpen && mailDomain && <StocktakeMailDialog targets={targets} domain={mailDomain} onClose={() => setMailOpen(false)}
       onSent={() => { setMailOpen(false); setNotice({ text: '送りました', mail: true }); }} />}

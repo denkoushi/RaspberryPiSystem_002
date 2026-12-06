@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Dialog } from '../../../components/ui/Dialog';
 import { stopCameraStream } from '../../../utils/camera';
+import { stopHeldCameraStream } from '../../barcode-scan/heldCameraStream';
 import { haizenPhoneStyle, hp } from '../ui/haizenPhoneTokens';
 
 import { encodeShelfPhoto } from './resizeShelfPhoto';
@@ -70,6 +71,7 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous 
           }
           if (cancelled) return;
           if (!streamRef.current) {
+            stopHeldCameraStream();
             const stream = await navigator.mediaDevices.getUserMedia({
               audio: false,
               video: { facingMode: 'environment', ...constraints }

@@ -4,6 +4,7 @@ import { getCameraStream, stopCameraStream } from '../../utils/camera';
 
 import { createNativeBarcodeDetector } from './barcodeDetector';
 import { reduceBarcodeStability } from './barcodeReadStability';
+import { openHeldCameraStream, releaseHeldCameraStream } from './heldCameraStream';
 import { captureScanFrame, readScanCamera, resultPointsBox, type ScanFrameCapture, type ScanCropBox } from './scanFrameCapture';
 import { createBrowserMultiFormatReader } from './zxingVideoReader';
 
@@ -22,6 +23,8 @@ export type UseBarcodeScanSessionOptions = {
   readerOptions?: BarcodeReaderTimingOptions;
   engine?: 'zxing' | 'auto-native';
   nativeCameraResolution?: { width: number; height: number };
+  /** 標準読み取りのとき、閉じたあとこの時間カメラを開いたままにして次の読み取りで使い回す */
+  holdCameraMs?: number;
   stabilityConfig?: BarcodeStabilityConfig;
   /** 未検出のままこの時間で打ち切り */
   idleTimeoutMs: number;
@@ -41,6 +44,7 @@ export function useBarcodeScanSession({
   readerOptions,
   engine = 'zxing',
   nativeCameraResolution,
+  holdCameraMs,
   stabilityConfig,
   idleTimeoutMs,
   onSuccess,
@@ -61,6 +65,7 @@ export function useBarcodeScanSession({
   const disposedRef = useRef(true);
   const timeoutIdRef = useRef<ReturnType<typeof window.setTimeout> | undefined>(undefined);
   const acquiredStreamRef = useRef<MediaStream | null>(null);
+  const heldRef = useRef<{ constraints: MediaStreamConstraints; holdMs: number } | null>(null);
 
   onSuccessRef.current = onSuccess;
   onAbortRef.current = onAbort;
@@ -93,10 +98,11 @@ export function useBarcodeScanSession({
 
   const stopAcquiredStream = useCallback(() => {
     const s = acquiredStreamRef.current;
+    const hold = heldRef.current;
     acquiredStreamRef.current = null;
-    if (s) {
-      stopCameraStream(s);
-    }
+    heldRef.current = null;
+    if (s && hold) releaseHeldCameraStream(s, hold.constraints, hold.holdMs);
+    else if (s) stopCameraStream(s);
   }, []);
 
   const requestCancel = useCallback(() => {
@@ -194,21 +200,27 @@ export function useBarcodeScanSession({
           reader?.reset();
           return;
         }
-        const stream = detector
-          ? await navigator.mediaDevices.getUserMedia({
-              audio: false,
-              video: {
-                facingMode: 'environment',
-                width: { ideal: nativeCameraResolution?.width ?? 1280 },
-                height: { ideal: nativeCameraResolution?.height ?? 720 },
-              },
-            })
-          : await getCameraStream();
+        const nativeConstraints: MediaStreamConstraints = {
+          audio: false,
+          video: {
+            facingMode: 'environment',
+            width: { ideal: nativeCameraResolution?.width ?? 1280 },
+            height: { ideal: nativeCameraResolution?.height ?? 720 },
+          },
+        };
+        const hold = detector && holdCameraMs ? { constraints: nativeConstraints, holdMs: holdCameraMs } : null;
+        const stream = hold
+          ? await openHeldCameraStream(nativeConstraints)
+          : detector
+            ? await navigator.mediaDevices.getUserMedia(nativeConstraints)
+            : await getCameraStream();
         if (isDisposed()) {
-          stopCameraStream(stream);
+          if (hold) releaseHeldCameraStream(stream, hold.constraints, hold.holdMs);
+          else stopCameraStream(stream);
           return;
         }
         acquiredStreamRef.current = stream;
+        heldRef.current = hold;
         startedAt = captureEnabled ? performance.now() : 0;
         if (captureEnabled) {
           captureEngine = detector ? 'native' : 'zxing';
@@ -255,6 +267,7 @@ export function useBarcodeScanSession({
           return;
         }
         disposedRef.current = true;
+        heldRef.current = null;
         stopAcquiredStream();
         teardownReader();
         setCameraError(loadingReader ? 'バーコード読取機能を読み込めません' : 'カメラを使えません');
@@ -271,6 +284,7 @@ export function useBarcodeScanSession({
     active,
     engine,
     nativeCameraResolution,
+    holdCameraMs,
     formats,
     idleTimeoutMs,
     readerOptions,
