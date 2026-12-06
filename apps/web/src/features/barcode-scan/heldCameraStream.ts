@@ -15,7 +15,7 @@ let listening = false;
 
 const isLive = (stream: MediaStream) => {
   const tracks = stream.getVideoTracks();
-  return tracks.length > 0 && tracks.every(track => track.readyState === 'live');
+  return tracks.length > 0 && tracks.every(track => track.readyState === 'live' && !track.muted);
 };
 
 export function stopHeldCameraStream(): void {
@@ -33,16 +33,16 @@ const listen = () => {
   window.addEventListener('pagehide', stopHeldCameraStream);
 };
 
-export async function openHeldCameraStream(constraints: MediaStreamConstraints): Promise<MediaStream> {
+export async function openHeldCameraStream(constraints: MediaStreamConstraints): Promise<{ stream: MediaStream; reused: boolean }> {
   const key = JSON.stringify(constraints);
   const current = held;
   if (current && current.key === key && isLive(current.stream)) {
     held = null;
     clearTimeout(current.timer);
-    return current.stream;
+    return { stream: current.stream, reused: true };
   }
   stopHeldCameraStream();
-  return navigator.mediaDevices.getUserMedia(constraints);
+  return { stream: await navigator.mediaDevices.getUserMedia(constraints), reused: false };
 }
 
 export function releaseHeldCameraStream(stream: MediaStream, constraints: MediaStreamConstraints, holdMs: number): void {

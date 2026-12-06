@@ -4,7 +4,7 @@ import { getCameraStream, stopCameraStream } from '../../utils/camera';
 
 import { createNativeBarcodeDetector } from './barcodeDetector';
 import { reduceBarcodeStability } from './barcodeReadStability';
-import { openHeldCameraStream, releaseHeldCameraStream } from './heldCameraStream';
+import { openHeldCameraStream, releaseHeldCameraStream, stopHeldCameraStream } from './heldCameraStream';
 import { captureScanFrame, readScanCamera, resultPointsBox, type ScanFrameCapture, type ScanCropBox } from './scanFrameCapture';
 import { createBrowserMultiFormatReader } from './zxingVideoReader';
 
@@ -14,6 +14,9 @@ import type { BarcodeFormat, BrowserMultiFormatReader } from '@zxing/library';
 
 
 const NATIVE_DETECT_INTERVAL_MS = 120;
+/** 開いたままのカメラを使い回した直後は、前の読み取りと同じ票を読み直さない(まだ画角に残っているため) */
+const HELD_REREAD_GUARD_MS = 1500;
+let lastHeldDecode: string | null = null;
 
 export type UseBarcodeScanSessionOptions = {
   /** false ならカメラ・デコードを行わない */
@@ -152,12 +155,14 @@ export function useBarcodeScanSession({
       } catch { /* Frame collection must never interrupt a scan. */ }
     };
     let stabilityState: BarcodeStabilityState | null = null;
+    let reusedAt: number | null = null;
 
     const finishSuccess = (text: string, cropBox: ScanCropBox | null) => {
       if (isDisposed()) {
         return;
       }
       capture('decoded', text, cropBox);
+      if (heldRef.current) lastHeldDecode = text;
       disposedRef.current = true;
       stopAcquiredStream();
       teardownReader();
@@ -170,6 +175,7 @@ export function useBarcodeScanSession({
       }
       capture('timeout', null, null);
       disposedRef.current = true;
+      heldRef.current = null;
       stopAcquiredStream();
       teardownReader();
       onAbortRef.current();
@@ -179,6 +185,7 @@ export function useBarcodeScanSession({
       if (isDisposed()) return;
       const text = raw?.trim() ?? '';
       if (!text) return;
+      if (reusedAt !== null && text === lastHeldDecode && performance.now() - reusedAt < HELD_REREAD_GUARD_MS) return;
       if (stabilityConfig == null) {
         finishSuccess(text, cropBox);
         return;
@@ -209,16 +216,18 @@ export function useBarcodeScanSession({
           },
         };
         const hold = detector && holdCameraMs ? { constraints: nativeConstraints, holdMs: holdCameraMs } : null;
-        const stream = hold
-          ? await openHeldCameraStream(nativeConstraints)
+        if (!hold) stopHeldCameraStream();
+        const opened = hold ? await openHeldCameraStream(nativeConstraints) : null;
+        const stream = opened
+          ? opened.stream
           : detector
             ? await navigator.mediaDevices.getUserMedia(nativeConstraints)
             : await getCameraStream();
         if (isDisposed()) {
-          if (hold) releaseHeldCameraStream(stream, hold.constraints, hold.holdMs);
-          else stopCameraStream(stream);
+          stopCameraStream(stream);
           return;
         }
+        reusedAt = opened?.reused ? performance.now() : null;
         acquiredStreamRef.current = stream;
         heldRef.current = hold;
         startedAt = captureEnabled ? performance.now() : 0;
