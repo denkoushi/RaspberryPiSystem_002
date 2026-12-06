@@ -11,6 +11,7 @@ vi.mock('../seiban-machine-display-names.service.js', () => ({ resolveSeibanMach
 import { prisma } from '../../../lib/prisma.js';
 import {
   getGrindingPlanningBoardSeibanCandidates,
+  readSeibanRegistrationDates,
   resolveSeibanCandidateDateRange,
   todayJstYmd
 } from '../grinding-planning-board-seiban-candidates.service.js';
@@ -49,19 +50,35 @@ describe('grinding planning board seiban candidate date range', () => {
     } else expect(sql.text).not.toContain('NOT IN');
   });
 
+  it('looks up all registration dates together, with Excel taking priority over the earliest schedule due', async () => {
+    const fseibans = ['EXCEL', 'SCHEDULE', 'UNDATED'];
+    mocks.query.mockResolvedValue(fseibans.map((fseiban, index) => ({
+      fseiban, dueDate: [new Date('2026-12-20'), new Date('2026-12-30'), null][index]
+    })));
+
+    expect(await readSeibanRegistrationDates(prisma, fseibans)).toEqual(new Map([
+      ['EXCEL', '2026-12-20'], ['SCHEDULE', '2026-12-30'], ['UNDATED', null]
+    ]));
+    expect(mocks.query).toHaveBeenCalledTimes(1);
+    const sql = mocks.query.mock.lastCall![0] as Prisma.Sql;
+    expect(sql.values).toContainEqual(fseibans);
+    expect(sql.text).toContain('COALESCE(minutes."partsCompleteDate", "scheduleDue"."dueDate")');
+    expect(sql.text).toContain('MIN(COALESCE("seibanDue"."dueDate", "n"."dueDate", "supplement"."plannedEndDate"))');
+  });
+
   it('uses the JST calendar date, including the UTC boundary', () => {
     expect(todayJstYmd(new Date('2026-09-10T14:59:59.999Z'))).toBe('2026-09-10');
     expect(todayJstYmd(new Date('2026-09-10T15:00:00.000Z'))).toBe('2026-09-11');
   });
 
-  it('clamps month-end when shifting one calendar month', () => {
+  it('clamps month-end for the one-month lookback and three-month lookahead', () => {
     expect(resolveSeibanCandidateDateRange('2024-03-31')).toEqual({
       rangeStart: '2024-02-29',
-      rangeEnd: '2024-04-30'
+      rangeEnd: '2024-06-30'
     });
     expect(resolveSeibanCandidateDateRange('2024-01-31')).toEqual({
       rangeStart: '2023-12-31',
-      rangeEnd: '2024-02-29'
+      rangeEnd: '2024-04-30'
     });
   });
 });

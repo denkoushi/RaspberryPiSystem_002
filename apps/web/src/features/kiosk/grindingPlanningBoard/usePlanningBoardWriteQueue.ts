@@ -27,6 +27,7 @@ export type PlanningBoardWriteContext = {
   item: (original: GrindingPlanningBoardItem) => GrindingPlanningBoardItem;
   sourceRevision: string;
   expectedUncheckedFseibans?: string[];
+  order: string[];
   laneRevisions?: (resources: readonly (string | null)[]) => GrindingPlanningBoardLaneRevisions;
   /** Spread into a save request: the lane category and revisions, or nothing when the board has no lane revisions. */
   laneGuard: (category: GrindingPlanningBoardCategory | undefined, resources: readonly (string | null)[]) => { laneCategory?: GrindingPlanningBoardCategory; laneRevisions?: GrindingPlanningBoardLaneRevisions };
@@ -267,6 +268,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
             })));
             const result = await gate.run(() => next.save({
               sourceRevision: requestRevision,
+              order: current.confirmedOrder?.order ?? next.viewedOrder,
               expectedUncheckedFseibans: advance ? current.confirmedOrder?.uncheckedFseibans ?? next.viewedChecks : undefined,
               item: (original) => current.confirmed.get(original.itemId)?.item ?? original,
               laneRevisions,

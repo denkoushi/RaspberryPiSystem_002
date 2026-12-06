@@ -8,6 +8,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { readMachiningCompletionBySeiban } from '../grinding-planning-board/completion.js';
 import { alignPlanningBoardMountTimingForActiveSites } from '../grinding-planning-board/mount-auto-completion.js';
 import { boardRevision, getOrCreateState, stateOrder, stateUncheckedFseibans } from '../grinding-planning-board/state.js';
+import { insertSeibansByDate } from '../grinding-planning-board/seiban-order.js';
 import { updateGrindingPlanningBoardSeibanOrder } from '../grinding-planning-board/write.js';
 import { getProductionScheduleSearchState, updateProductionScheduleSearchState } from '../production-schedule-search-state.service.js';
 import type { DScheduleMinutesBlock, DScheduleMinutesWarning } from './parse-d-schedule-minutes.js';
@@ -74,9 +75,10 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
       // One date/assignee lookup for all destinations, including manual entries used as insertion anchors.
       const listed = existingBoards.flatMap((board) => Array.isArray(board.seibanOrder)
         ? board.seibanOrder.filter((value): value is string => typeof value === 'string') : []);
+      const firstPartsDates = new Set(ownership.metrics?.firstPartsCompleteDateFseibans);
       const minutes = await prisma.productionScheduleDScheduleMinutes.findMany({
         where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-          fseiban: { in: [...new Set([...eligible, ...listed, ...sharedState.state.history])] } },
+          fseiban: { in: [...new Set([...eligible, ...listed, ...sharedState.state.history, ...firstPartsDates])] } },
         select: { fseiban: true, assignees: true, assigneesKnown: true, partsCompleteDate: true }
       });
       const eligibleSet = new Set(eligible);
@@ -95,7 +97,8 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
         otherAuto: string[],
         read: () => Promise<{ entries: string[]; revision: string; needsWrite?: boolean }>,
         write: (entries: string[], revision: string, saveProgress: (client: Prisma.TransactionClient) => Promise<void>, additions: string[]) => Promise<void>,
-        ownershipUpdate: (owned: string[]) => Partial<RegistrationOwnership>
+        ownershipUpdate: (owned: string[]) => Partial<RegistrationOwnership>,
+        repositionManual = false
       ) => {
         for (let attempt = 0; attempt < 2; attempt++) {
           const current = await read();
@@ -107,31 +110,29 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
           const owned = entries.filter((seiban) => (auto.has(seiban) && (all.has(seiban) || otherFile.has(seiban)))
             || (eligibleSet.has(seiban) && other.has(seiban)));
           const present = new Set(entries);
-          const additions = eligible.filter((seiban) => !present.has(seiban)).sort((a, b) =>
+          const additions = eligible.filter((seiban) => !present.has(seiban));
+          const moves = new Set(repositionManual ? entries.filter((seiban) =>
+            firstPartsDates.has(seiban) && partsDates.get(seiban) != null && !auto.has(seiban) && !other.has(seiban)) : []);
+          const nextEntries = entries.filter((seiban) => !moves.has(seiban));
+          const insertions = [...additions, ...moves].sort((a, b) =>
             (partsDates.get(a) ?? '9999-12-31').localeCompare(partsDates.get(b) ?? '9999-12-31'));
-          for (const seiban of additions) {
-            const date = partsDates.get(seiban);
-            const index = date == null ? -1 : entries.findIndex((existing) => {
-              const existingDate = partsDates.get(existing);
-              return existingDate != null && existingDate > date;
-            });
-            entries.splice(index < 0 ? entries.length : index, 0, seiban);
-            owned.push(seiban);
-          }
+          insertSeibansByDate(nextEntries, insertions, partsDates);
+          const newOwned = insertions.filter((seiban) => !moves.has(seiban));
+          owned.push(...newOwned);
           try {
             const nextOwnership = { ...ownership, ...ownershipUpdate(owned) };
             if (ownership.metrics) {
               nextOwnership.metrics = {
                 ...ownership.metrics,
-                registeredSeibans: [...new Set([...ownership.metrics.registeredSeibans, ...entries.filter((seiban) => !current.entries.includes(seiban))])],
-                unregisteredSeibans: [...new Set([...ownership.metrics.unregisteredSeibans, ...current.entries.filter((seiban) => !entries.includes(seiban))])]
+                registeredSeibans: [...new Set([...ownership.metrics.registeredSeibans, ...nextEntries.filter((seiban) => !current.entries.includes(seiban))])],
+                unregisteredSeibans: [...new Set([...ownership.metrics.unregisteredSeibans, ...current.entries.filter((seiban) => !nextEntries.includes(seiban))])]
               };
             }
             const saveProgress = async (client: Prisma.TransactionClient) => {
               await client.productionScheduleDScheduleMinutesImportRun.update({ where: { id: run.id }, data: { autoRegisteredSeibans: nextOwnership } });
             };
-            if (current.needsWrite || JSON.stringify(entries) !== JSON.stringify(current.entries)) {
-              await write(entries, current.revision, saveProgress, additions);
+            if (current.needsWrite || JSON.stringify(nextEntries) !== JSON.stringify(current.entries)) {
+              await write(nextEntries, current.revision, saveProgress, newOwned);
             } else {
               await saveProgress(prisma);
             }
@@ -149,7 +150,10 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
         const inherited = existingBoardKeys.has(siteKey) ? [] : previousOwnership.searchHistory;
         const otherInherited = existingBoardKeys.has(siteKey) ? [] : otherOwnership.searchHistory;
         // The ownership checkpoint also marks boards already reconciled by this run.
-        const recheckBoard = rechecked.size > 0 && existingBoardKeys.has(siteKey) && !Object.hasOwn(ownership.planningBoards, siteKey);
+        const needsReconciliation = existingBoardKeys.has(siteKey) && !Object.hasOwn(ownership.planningBoards, siteKey);
+        const recheckBoard = needsReconciliation && rechecked.size > 0;
+        const repositionBoard = needsReconciliation && firstPartsDates.size > 0;
+        const checkpointBoard = recheckBoard || repositionBoard;
         await reconcile(previousOwnership.planningBoards[siteKey] ?? inherited, ownership.planningBoards[siteKey] ?? [],
         otherOwnership.planningBoards[siteKey] ?? otherInherited, async () => {
           const state = await getOrCreateState(siteKey, []);
@@ -167,9 +171,9 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
           await updateGrindingPlanningBoardSeibanOrder({
             siteKey, fseibans, sourceRevision, newUncheckedFseibans,
             ...(recheckBoard ? { recheckedFseibans: rechecked } : {})
-          }, recheckBoard ? saveProgress : undefined);
-          if (!recheckBoard) await saveProgress(prisma);
-        }, (owned) => ({ planningBoards: { ...ownership.planningBoards, [siteKey]: owned } }));
+          }, checkpointBoard ? saveProgress : undefined);
+          if (!checkpointBoard) await saveProgress(prisma);
+        }, (owned) => ({ planningBoards: { ...ownership.planningBoards, [siteKey]: owned } }), repositionBoard);
       }
       await reconcile(previousOwnership.searchHistory, ownership.searchHistory, otherOwnership.searchHistory, async () => {
         const state = await getProductionScheduleSearchState('shared');

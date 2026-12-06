@@ -8,6 +8,7 @@ export type DScheduleMinutesMetrics = {
   registeredSeibans: string[];
   unregisteredSeibans: string[];
   machineSectionAssignedFseibans?: string[];
+  firstPartsCompleteDateFseibans?: string[];
 };
 
 export type DScheduleMinutesSummary = {

@@ -82,6 +82,19 @@ describe.skipIf(!local)('apply D schedule minutes on the local test DB', () => {
     expect(authority[0]?.manualUpdatedAt).toEqual(manual.updatedAt);
   });
 
+  it('records only the first saved parts completion date for board relocation', async () => {
+    const previouslyUndated = block({ partsCompleteDate: null });
+    const previouslyDated = block();
+    await apply([previouslyUndated, previouslyDated]);
+    const run = await apply([
+      { ...previouslyUndated, partsCompleteDate: '2026-11-12' },
+      { ...previouslyDated, partsCompleteDate: '2026-11-12' }
+    ], randomUUID(), '2026-11-01');
+    expect(run.autoRegisteredSeibans).toMatchObject({
+      metrics: { firstPartsCompleteDateFseibans: [previouslyUndated.seiban] }
+    });
+  });
+
   it('keeps every latest row byte-for-byte on identical content, including a different email', async () => {
     const main = block();
     const id = randomUUID();

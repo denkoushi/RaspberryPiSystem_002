@@ -150,6 +150,9 @@ export async function applyDScheduleMinutes(input: {
       if (block.partsCompleteDate && !incomingDate) warn('UNREADABLE_DATE');
       const partsCompleteDate = applyParts ? incomingDate ?? previous?.partsCompleteDate ?? null : previous?.partsCompleteDate ?? null;
       const dateChanged = (previous?.partsCompleteDate?.getTime() ?? null) !== (partsCompleteDate?.getTime() ?? null);
+      if (!previous?.partsCompleteDate && partsCompleteDate) {
+        (metrics.firstPartsCompleteDateFseibans ??= []).push(fseiban);
+      }
       if (dateChanged) metrics.dateChanged += 1;
       else metrics.unchanged += 1;
       const dCompanyValues = {

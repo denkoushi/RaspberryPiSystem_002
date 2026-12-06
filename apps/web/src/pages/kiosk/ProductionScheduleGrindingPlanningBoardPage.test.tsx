@@ -3206,7 +3206,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.order).toHaveBeenCalledTimes(1);
     expect(mocks.order.mock.calls[0]?.[0]).toMatchObject({
       sourceRevision: 'board-1',
-      fseibans: ['CAND-1', 'CAND-2', '26-1041', '26-1042']
+      fseibans: ['CAND-1', 'CAND-2'], addByDueDate: true
     });
   });
 
@@ -3280,7 +3280,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(registerButton).not.toBeDisabled();
     fireEvent.click(registerButton);
     await waitFor(() => expect(mocks.order).toHaveBeenCalledWith(expect.objectContaining({
-      fseibans: ['CAND-LIMIT-1', 'CAND-LIMIT-2', ...manyRegistered]
+      fseibans: ['CAND-LIMIT-1', 'CAND-LIMIT-2'], addByDueDate: true
     })));
   });
 
@@ -4258,9 +4258,30 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
 
     await waitFor(() => expect(mocks.order).toHaveBeenCalledWith({
       sourceRevision: 'board-1',
-      fseibans: ['26-1043', '26-1041', '26-1042']
+      fseibans: ['26-1043'], addByDueDate: true
     }));
     await waitFor(() => expect(within(drawer).getAllByRole('button', { name: /26-1043/ }).length).toBeGreaterThan(0));
+  });
+
+  it('登録を即時表示し、登録中に受けた並べ替えは確定した納期順へ適用する', async () => {
+    let finish!: (result: { sourceRevision: string; seibanOrder: string[] }) => void;
+    mocks.order
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce({ sourceRevision: 'board-3', seibanOrder: ['26-1043', '26-1042', '26-1041'] });
+    renderSeibanBoard();
+
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = screen.getByRole('dialog', { name: '製番登録' });
+    fireEvent.change(within(drawer).getByRole('searchbox', { name: '製番を検索' }), { target: { value: '26-1043' } });
+    fireEvent.click(within(drawer).getByRole('button', { name: '登録' }));
+    expect(within(drawer).getByRole('button', { name: /^26-1043 / })).toBeInTheDocument();
+    fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1042を上へ' }));
+    expect(mocks.order).toHaveBeenCalledTimes(1);
+
+    await act(async () => finish({ sourceRevision: 'board-2', seibanOrder: ['26-1043', '26-1041', '26-1042'] }));
+    expect(mocks.order).toHaveBeenLastCalledWith({
+      sourceRevision: 'board-2', fseibans: ['26-1043', '26-1042', '26-1041']
+    });
   });
 
   it('登録成功レスポンスのrevisionで連続登録する', async () => {
@@ -4293,7 +4314,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.change(input, { target: { value: '26-1044' } });
     fireEvent.click(within(drawer).getByRole('button', { name: '登録' }));
     await waitFor(() => expect(mocks.order).toHaveBeenCalledTimes(2));
-    expect(mocks.order.mock.calls[1]?.[0]).toMatchObject({ sourceRevision: 'board-2', fseibans: ['26-1044', '26-1043', '26-1041', '26-1042'] });
+    expect(mocks.order.mock.calls[1]?.[0]).toMatchObject({ sourceRevision: 'board-2', fseibans: ['26-1044'], addByDueDate: true });
   });
 
   it('遅い古いGETを挟んでも連続製番順保存は最新応答revisionを使う', async () => {

@@ -55,8 +55,44 @@ export function todayJstYmd(now: Date = new Date()): string {
 export function resolveSeibanCandidateDateRange(today: string): { rangeStart: string; rangeEnd: string } {
   return {
     rangeStart: shiftCalendarMonth(today, -1),
-    rangeEnd: shiftCalendarMonth(today, 1)
+    rangeEnd: shiftCalendarMonth(today, 3)
   };
+}
+
+const dueExpression = Prisma.sql`COALESCE("seibanDue"."dueDate", "n"."dueDate", "supplement"."plannedEndDate")`;
+const fseibanExpression = Prisma.sql`BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')`;
+const scheduleDueJoins = Prisma.sql`
+    LEFT JOIN "ProductionScheduleRowNote" AS "n"
+      ON "n"."csvDashboardRowId" = "CsvDashboardRow"."id"
+      AND "n"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+    LEFT JOIN "ProductionScheduleOrderSupplement" AS "supplement"
+      ON "supplement"."csvDashboardRowId" = "CsvDashboardRow"."id"
+      AND "supplement"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+    LEFT JOIN "ProductionScheduleSeibanDueDate" AS "seibanDue"
+      ON "seibanDue"."fseiban" = BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')
+      AND "seibanDue"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+`;
+
+export async function readSeibanRegistrationDates(client: Prisma.TransactionClient, fseibans: string[]) {
+  const { winnerRowIds } = await resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma);
+  const baseWhere = buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(
+    PRODUCTION_SCHEDULE_DASHBOARD_ID, [...winnerRowIds], { useCCollation: true }
+  );
+  const rows = await client.$queryRaw<Array<{ fseiban: string; dueDate: Date | null }>>(Prisma.sql`
+    WITH "scheduleDue" AS (
+      SELECT ${fseibanExpression} AS "fseiban", MIN(${dueExpression}) AS "dueDate"
+      FROM "CsvDashboardRow"
+      ${scheduleDueJoins}
+      WHERE ${baseWhere} AND ${fseibanExpression} = ANY(${fseibans}::text[])
+      GROUP BY ${fseibanExpression}
+    )
+    SELECT target."fseiban", COALESCE(minutes."partsCompleteDate", "scheduleDue"."dueDate") AS "dueDate"
+    FROM unnest(${fseibans}::text[]) AS target("fseiban")
+    LEFT JOIN "scheduleDue" USING ("fseiban")
+    LEFT JOIN "ProductionScheduleDScheduleMinutes" AS minutes
+      ON minutes."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND minutes."fseiban" = target."fseiban"
+  `);
+  return new Map(rows.map(({ fseiban, dueDate }) => [fseiban, dueDate == null ? null : ymd(dueDate)]));
 }
 
 export async function getGrindingPlanningBoardSeibanCandidates(params: {
@@ -82,7 +118,6 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
   const categoryCondition = params.category === 'all'
     ? Prisma.sql`AND ${normalizedResource} IS NOT NULL ${excluded.length ? Prisma.sql`AND ${normalizedResource} NOT IN (${Prisma.join(excluded)})` : Prisma.empty}`
     : buildResourceCategoryCondition(params.category, policy);
-  const dueExpression = Prisma.sql`COALESCE("seibanDue"."dueDate", "n"."dueDate", "supplement"."plannedEndDate")`;
   const incompleteHaving = completionFilter === 'incomplete'
     ? Prisma.sql`AND SUM(CASE WHEN ${buildProductionScheduleEffectiveCompletedSql()} THEN 1 ELSE 0 END) < COUNT(*)`
     : Prisma.empty;
@@ -100,15 +135,7 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
     LEFT JOIN "ProductionScheduleExternalCompletion" AS "ext"
       ON "ext"."csvDashboardRowId" = "CsvDashboardRow"."id"
       AND "ext"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-    LEFT JOIN "ProductionScheduleRowNote" AS "n"
-      ON "n"."csvDashboardRowId" = "CsvDashboardRow"."id"
-      AND "n"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-    LEFT JOIN "ProductionScheduleOrderSupplement" AS "supplement"
-      ON "supplement"."csvDashboardRowId" = "CsvDashboardRow"."id"
-      AND "supplement"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-    LEFT JOIN "ProductionScheduleSeibanDueDate" AS "seibanDue"
-      ON "seibanDue"."fseiban" = BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')
-      AND "seibanDue"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+    ${scheduleDueJoins}
     WHERE ${baseWhere}
       AND NULLIF(BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN'), '') IS NOT NULL
       ${categoryCondition}

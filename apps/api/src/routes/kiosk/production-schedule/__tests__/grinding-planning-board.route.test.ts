@@ -507,19 +507,23 @@ describe('grinding planning board route scope', () => {
     }
   });
 
-  it('uses the authenticated site even when the body supplies another site', async () => {
+  it.each(['PUT', 'POST'] as const)('%s uses the authenticated site even when the body supplies another site', async (method) => {
     const requireClientDevice = vi.fn(async () => ({ id: 'device-1', apiKey: 'key-1', name: 'terminal-1', location: 'site-a', statusClientId: null }));
     mocks.updateOrder.mockResolvedValue({ sourceRevision: 'next', seibanOrder: ['ORDER-1'] });
     const app = await createApp(requireClientDevice);
     try {
       const response = await app.inject({
-        method: 'PUT',
+        method,
         url: '/kiosk/production-schedule/grinding-planning-board/seiban-order',
         headers: { 'x-client-key': 'key-1' },
         payload: { sourceRevision: 'client-revision', fseibans: ['ORDER-1'], siteKey: 'foreign-site' }
       });
       expect(response.statusCode).toBe(200);
-      expect(mocks.updateOrder).toHaveBeenCalledWith({ siteKey: 'site-a', sourceRevision: 'client-revision', fseibans: ['ORDER-1'] });
+      expect(mocks.updateOrder).toHaveBeenCalledWith({
+        siteKey: 'site-a', sourceRevision: 'client-revision', fseibans: ['ORDER-1'],
+        ...(method === 'POST' ? { addByDueDate: true } : {})
+      });
+      expect(response.json()).toEqual({ sourceRevision: 'next', seibanOrder: ['ORDER-1'] });
     } finally {
       await app.close();
     }

@@ -1,3 +1,5 @@
+import { readSeibanRegistrationDates } from '../grinding-planning-board-seiban-candidates.service.js';
+import { insertSeibansByDate } from './seiban-order.js';
 import { assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } from './lane-revisions.js';
 import { savedItemsWithLaterBars } from './saved-items.js';
 import { readOverrideLanes, type CheckedLanes } from './override-lanes.js';
@@ -585,19 +587,29 @@ export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPl
 
 export async function updateGrindingPlanningBoardSeibanOrder(params: {
   siteKey: string; sourceRevision: string; fseibans: string[]; expectedUncheckedFseibans?: string[];
-  newUncheckedFseibans?: readonly string[]; recheckedFseibans?: ReadonlySet<string>;
+  newUncheckedFseibans?: readonly string[]; recheckedFseibans?: ReadonlySet<string>; addByDueDate?: boolean;
 }, saveImportProgress?: (client: Prisma.TransactionClient) => Promise<void>): Promise<{ sourceRevision: string; seibanOrder: string[]; uncheckedFseibans: string[] }> {
-  const normalizedOrder = normalizeUniqueFseibans(params.fseibans);
-  const nextOrder = normalizedOrder;
-  const rows = await readWinnerRowsByFseibans(prisma, nextOrder);
+  const requested = normalizeUniqueFseibans(params.fseibans);
+  const rows = await readWinnerRowsByFseibans(prisma, requested);
   const known = new Set(rows.map((row) => valueAsString(asRowData(row.rowData), 'FSEIBAN')).filter(Boolean));
   const existingState = await getOrCreateState(params.siteKey, Array.from(known), prisma);
   const existingOrder = new Set(stateOrder(existingState));
-  if (nextOrder.some((value) => !known.has(value) && !existingOrder.has(value))) throw new ApiError(400, '存在しない製番は登録できません', undefined, 'UNKNOWN_SEIBAN');
+  if (requested.some((value) => !known.has(value) && !existingOrder.has(value))) throw new ApiError(400, '存在しない製番は登録できません', undefined, 'UNKNOWN_SEIBAN');
+  // Read the dates before taking the board lock; entries added meanwhile simply have no date and are skipped.
+  const additionDates = params.addByDueDate && requested.some((fseiban) => !existingOrder.has(fseiban))
+    ? await readSeibanRegistrationDates(prisma, [...new Set([...existingOrder, ...requested])])
+    : null;
   try {
     const state = await prisma.$transaction(async (client) => {
       const current = await lockState(client, params.siteKey);
       await assertSeibanWriteRevision(client, current, params);
+      let nextOrder = requested;
+      if (params.addByDueDate) {
+        nextOrder = stateOrder(current);
+        const present = new Set(nextOrder);
+        const additions = requested.filter((fseiban) => !present.has(fseiban));
+        if (additions.length > 0) insertSeibansByDate(nextOrder, additions, additionDates ?? new Map());
+      }
       const saved = await saveSeibanOrderInTransaction(client, current, nextOrder, params.newUncheckedFseibans, params.recheckedFseibans);
       // Commit the recheck and its retry checkpoint together.
       await saveImportProgress?.(client);

@@ -30,15 +30,19 @@ export function createPlanningBoardSeibanActions({
   registeredFseibans, updateOrder, notify, boardQuery,
   acceptRefreshedState, setOpenFseibans, gate, scheduleSplitRefresh
 }: Options) {
-  const persistOrder = (nextOrder: string[], onAccepted?: () => void, onRejected?: () => void): Promise<boolean> => {
+  const persistOrder = (
+    projectOrder: (order: string[]) => string[], additions?: string[],
+    onAccepted?: () => void, onRejected?: () => void
+  ): Promise<boolean> => {
     if (gate && !gate.attempt()) return Promise.resolve(false);
     if (!data || !scopeReady || writeBlocked || allocation === 'original') return Promise.resolve(false);
     setOrderRegistrationError(null);
     return new Promise((resolve) => {
+      const nextOrder = projectOrder(registeredFseibans);
       const accepted = enqueueWrite({ label: '製番順', itemIds: [], seibans: [...new Set([...registeredFseibans, ...nextOrder])], order: true, guardOrder: true,
-        apply: (display) => ({ ...display, order: nextOrder }),
+        apply: (display) => ({ ...display, order: projectOrder(display.order) }),
         save: async (context) => {
-          const save = () => updateOrder.mutateAsync({ sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), fseibans: nextOrder });
+          const save = () => updateOrder.mutateAsync({ sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), ...(additions ? { fseibans: additions, addByDueDate: true } : { fseibans: projectOrder(context.order) }) });
           const result = await (gate ? gate.run(save) : save());
           return { sourceRevision: result.sourceRevision, order: result.seibanOrder, uncheckedFseibans: result.uncheckedFseibans };
         },
@@ -65,7 +69,7 @@ export function createPlanningBoardSeibanActions({
   const addSeibans = async (fseibans: readonly string[]): Promise<boolean> => {
     const additions = [...new Set(fseibans.map((value) => value.trim()).filter(Boolean))].filter((value) => !registeredFseibans.includes(value));
     if (!additions.length) return true;
-    const saved = await persistOrder([...additions, ...registeredFseibans], () => {
+    const saved = await persistOrder((order) => [...new Set([...order, ...additions])], additions, () => {
       setOpenFseibans((current) => new Set([...additions, ...current]));
     }, () => {
       setOpenFseibans((current) => new Set([...current].filter((value) => !additions.includes(value))));
@@ -80,8 +84,13 @@ export function createPlanningBoardSeibanActions({
   const moveSeiban = (fseiban: string, direction: 'up' | 'down') => {
     const index = registeredFseibans.indexOf(fseiban); const target = direction === 'up' ? index - 1 : index + 1;
     if (index < 0 || target < 0 || target >= registeredFseibans.length) return;
-    const next = [...registeredFseibans]; [next[index], next[target]] = [next[target], next[index]];
-    void persistOrder(next);
+    const neighbor = registeredFseibans[target];
+    void persistOrder((order) => {
+      if (!order.includes(fseiban) || !order.includes(neighbor)) return order;
+      const next = order.filter((value) => value !== fseiban);
+      next.splice(next.indexOf(neighbor) + (direction === 'down' ? 1 : 0), 0, fseiban);
+      return next;
+    });
   };
 
   return { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban };

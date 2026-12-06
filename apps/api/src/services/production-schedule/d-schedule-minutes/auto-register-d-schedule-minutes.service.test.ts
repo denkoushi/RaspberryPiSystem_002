@@ -247,6 +247,40 @@ describe('D schedule automatic registration', () => {
     expect(mocks.boards.A.seibanOrder).toContain('MANUAL-A');
   });
 
+  it('moves only newly dated manual entries, keeps their check state and ownership, and skips a checkpointed board on retry', async () => {
+    mocks.boards.A.seibanOrder = ['PREVIOUSLY-DATED', 'LATE', 'MANUAL-A', 'AUTO'];
+    mocks.boards.A.uncheckedFseibans = ['MANUAL-A'];
+    mocks.history = ['MANUAL-A', 'LATE'];
+    mocks.previous = { autoRegisteredSeibans: { planningBoards: { A: ['AUTO'] }, searchHistory: [] } };
+    mocks.run.autoRegisteredSeibans.metrics = {
+      seibansRead: 4, dateChanged: 2, unchanged: 2, registeredSeibans: [], unregisteredSeibans: [],
+      firstPartsCompleteDateFseibans: ['MANUAL-A', 'AUTO']
+    };
+    const incoming = [
+      block('PREVIOUSLY-DATED', '2026-11-30'), block('LATE', '2026-11-20'),
+      block('MANUAL-A', '2026-11-10'), block('AUTO', '2026-11-01')
+    ];
+    mocks.minutes = incoming.map(({ seiban, partsCompleteDate }) => ({
+      fseiban: seiban, assigneesKnown: false, assignees: [], partsCompleteDate: new Date(partsCompleteDate!)
+    }));
+    mocks.readBoard.mockImplementationOnce(() => mocks.boards.A).mockRejectedValueOnce(new Error('retry'));
+
+    await expect(register(incoming)).rejects.toThrow('retry');
+    expect(mocks.boards.A.seibanOrder).toEqual(['MANUAL-A', 'PREVIOUSLY-DATED', 'LATE', 'AUTO']);
+    expect(mocks.boards.A.uncheckedFseibans).toEqual(['MANUAL-A']);
+    expect(mocks.run.autoRegisteredSeibans.planningBoards.A).toEqual(['AUTO']);
+
+    mocks.boards.A.seibanOrder = ['PREVIOUSLY-DATED', 'LATE', 'AUTO', 'MANUAL-A'];
+    await register(incoming);
+    expect(mocks.boards.A.seibanOrder).toEqual(['PREVIOUSLY-DATED', 'LATE', 'AUTO', 'MANUAL-A']);
+    expect(mocks.history.indexOf('MANUAL-A')).toBeLessThan(mocks.history.indexOf('LATE'));
+
+    mocks.previous = { autoRegisteredSeibans: structuredClone(mocks.run.autoRegisteredSeibans) };
+    mocks.run = { ...mocks.run, status: 'APPLIED', autoRegisteredSeibans: { planningBoards: {}, searchHistory: [], metrics: undefined } };
+    await register(incoming.filter(({ seiban }) => seiban !== 'MANUAL-A'));
+    expect(mocks.boards.A.seibanOrder).toContain('MANUAL-A');
+  });
+
   it('selects dated internal main/aliases in ascending date and block order, including past dates', async () => {
     mocks.run.kind = 'INTERNAL';
     const manual = Array.from({ length: 85 }, (_, i) => `M${i}`);
@@ -285,9 +319,9 @@ describe('D schedule automatic registration', () => {
     mocks.rawRows = ['SUPERSEDED', 'MAIN', 'ALIAS'].map((FSEIBAN) => ({ rowData: { FSEIBAN } }));
     mocks.readWinners.mockResolvedValue(mocks.rawRows.slice(1));
     const writeBoard = mocks.writeBoard.getMockImplementation()!;
-    mocks.writeBoard.mockImplementation((input: { siteKey: string; fseibans: string[] }) => {
-      if (input.fseibans.includes('SUPERSEDED')) throw new ApiError(400, 'UNKNOWN_SEIBAN');
-      return writeBoard(input);
+    mocks.writeBoard.mockImplementation((...args: Parameters<typeof updateGrindingPlanningBoardSeibanOrder>) => {
+      if (args[0].fseibans.includes('SUPERSEDED')) throw new ApiError(400, 'UNKNOWN_SEIBAN');
+      return writeBoard(...args);
     });
     const run = await applyDScheduleMinutes({
       result: { ok: true, assigneeColumnFound: true, meetingDate: '2026-10-30', blocks: [block('SUPERSEDED'), block('MAIN', undefined, ['ALIAS'])], warnings: [] },
@@ -300,7 +334,12 @@ describe('D schedule automatic registration', () => {
     expect(mocks.boards.A.seibanOrder).toEqual(['MANUAL-A', 'MAIN', 'ALIAS']);
     expect(mocks.boards.B.seibanOrder).toEqual(['MANUAL-B', 'MAIN', 'ALIAS']);
     expect(mocks.history).toEqual(['MANUAL-H', 'MAIN', 'ALIAS']);
-    expect(run.autoRegisteredSeibans).toEqual({ planningBoards: { A: ['MAIN', 'ALIAS'], B: ['MAIN', 'ALIAS'] }, searchHistory: ['MAIN', 'ALIAS'], metrics: { seibansRead: 3, dateChanged: 3, unchanged: 0, registeredSeibans: ['MAIN', 'ALIAS'], unregisteredSeibans: [] } });
+    expect(run.autoRegisteredSeibans).toEqual({
+      planningBoards: { A: ['MAIN', 'ALIAS'], B: ['MAIN', 'ALIAS'] },
+      searchHistory: ['MAIN', 'ALIAS'],
+      metrics: { seibansRead: 3, dateChanged: 3, unchanged: 0, registeredSeibans: ['MAIN', 'ALIAS'], unregisteredSeibans: [],
+        firstPartsCompleteDateFseibans: ['SUPERSEDED', 'MAIN', 'ALIAS'] }
+    });
   });
 
   it('unchecks only new known non-machine seibans, retaining both existing check states', async () => {
