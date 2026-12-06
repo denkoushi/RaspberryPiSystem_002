@@ -68,11 +68,21 @@ export function stopSpeechNative(): void {
 
 let pending = false;
 
+// Each isAvailable() call blocks on the app's UI thread (about 4 ms on the tablet), and the
+// viewer asks once per shelf on every render. The answer is fixed for this page: leaving it
+// for another page starts a new script context, so remember it per bridge object.
+let checkedBridge: HaizenNative | undefined;
+let checkedAvailable = false;
+
 export function isHaizenNativeAvailable(): boolean {
   try {
-    return typeof window !== 'undefined' &&
-      typeof window.HaizenNative?.scanFseiban === 'function' &&
-      window.HaizenNative.isAvailable();
+    const bridge = typeof window !== 'undefined' ? window.HaizenNative : undefined;
+    if (!bridge || typeof bridge.scanFseiban !== 'function') return false;
+    if (bridge !== checkedBridge) {
+      checkedAvailable = bridge.isAvailable();
+      checkedBridge = bridge;
+    }
+    return checkedAvailable;
   } catch {
     return false;
   }

@@ -99,6 +99,15 @@ describe('Haizen native bridge', () => {
     expect(isHaizenNativeAvailable()).toBe(false);
   });
 
+  it('asks the app once per bridge because each check blocks the app', () => {
+    const isAvailable = vi.fn(() => true);
+    window.HaizenNative = { isAvailable, scanFseiban: vi.fn() };
+    for (let i = 0; i < 30; i++) expect(isHaizenNativeAvailable()).toBe(true);
+    expect(isAvailable).toHaveBeenCalledTimes(1);
+    window.HaizenNative = { isAvailable: () => false, scanFseiban: vi.fn() };
+    expect(isHaizenNativeAvailable()).toBe(false);
+  });
+
   it('registers the callback before starting and cleans it up on success', async () => {
     window.HaizenNative = {
       isAvailable: () => true,
