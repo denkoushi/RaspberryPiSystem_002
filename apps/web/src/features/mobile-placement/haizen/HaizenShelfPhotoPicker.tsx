@@ -75,7 +75,8 @@ export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes,
     } finally {
       listeningRef.current = false;
       speechActive = false;
-      if (mounted.current) setListening(false);
+      // Also when hidden by a tab switch: the list is kept, so its button must not stay lit.
+      setListening(false);
     }
   };
   const speechButton = speechAvailable && <button type="button" aria-label="声で棚を選ぶ" aria-pressed={listening} disabled={disabled} onClick={speech}

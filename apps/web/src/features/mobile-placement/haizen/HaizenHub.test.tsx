@@ -241,6 +241,18 @@ describe('Haizen hub', () => {
     expect(list.getByRole('button', { name: '棚 50013_540AP 北', exact: true })).toBeDisabled();
     expect(list.getByRole('button', { name: '大きい画面で選ぶ' })).toBeDisabled();
   });
+  it('keeps the shelf tiles of each tab when switching 照合 and 配膳', async () => {
+    mount();
+    const tile = () => within(screen.getByRole('region', { name: '棚の写真' })).getByRole('button', { name: '棚 50013_540AP 北', exact: true });
+    const verifyTile = await waitFor(tile);
+    fireEvent.click(screen.getByRole('tab', { name: '配膳' }));
+    const placeTile = tile();
+    expect(placeTile).not.toBe(verifyTile);
+    fireEvent.click(screen.getByRole('tab', { name: '照合' }));
+    expect(tile()).toBe(verifyTile);
+    fireEvent.click(screen.getByRole('tab', { name: '配膳' }));
+    expect(tile()).toBe(placeTile);
+  });
   it('selects a shelf from the photos on the 配膳 tab and enlarges it on a second tap', async () => {
     mount();
     fireEvent.click(screen.getByRole('button', { name: 'open inputs', exact: true }));
