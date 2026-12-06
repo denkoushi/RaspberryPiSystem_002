@@ -152,3 +152,11 @@ no DB connection or `.env` read is part of this local validation.
 - `POST .../pieces/ops/clear` は「まとめる」(scope=piece: その片の分け目を全部消す)と「全部まとめる」(scope=set: 未完了の全片)。✂ で入れた分け目も含めて消し、一部だけ残すことはしない。工程完了記録があっても実行でき、記録と品番の値の登録は残る。
 - ガントでは同じ台の工程の棒をすき間なしで並べ、台の間を約8px空け、台ごとに途切れる製番色の下線を引く。後の工程ほど白を22%ずつ混ぜる(上限66%)。棒の中に番号は出さない。同じ片の工程が続くときは各工程の段取りを数え、それ以外は直前と同じ品番なら段取りを省く従来の規則のまま。この規則は通常ガント・「今日から」・負荷の振り分けで共通。
 - 対象検証: `piece-op-splits.service.test.ts`、`PlanningBoardUnitOpEditor.test.tsx`、`planningBoardGanttLayout.test.ts`、`PlanningBoardGanttView.test.tsx`。
+
+## 行の詳細の読み込みを1回にまとめる (2026-12-06)
+
+- 症状: 手動の分割 3.0秒・まとめ 5.1秒・工程構成 7.2秒・工程解除 5.0秒。監査の `timing.sourceDetailsMs` が 1.3〜2.5秒で最大(`sourceRowCount` 5000〜8700)。
+- 原因: `readRowDetails`(`grinding-planning-board/source.ts`)が900件ずつに分け、1件ごとに Prisma の関連取得と納期 SQL で `CsvDashboardRow` を2回引いていた。本番 Pi5 で全拠点の登録製番 14,412行が 3.3〜4.2秒。チャンクの回数がそのまま時間になる(900行 約0.1秒/回)。
+- 対応: 納期 SQL に `updatedAt` を足して元行は1回だけ引き、メモ・数量補完・進捗・外部完了はそれぞれの表を `= ANY($1::text[])` で1回ずつ引いて組み立てる。戻り値は同じ。
+- 証拠: 本番の稼働中 API コンテナで旧関数と新しい形を全14,412行で突き合わせ、差分0件。0.7〜0.9秒(トランザクション内 0.9秒)。1・50・900行でも一致。
+- 使う所: 手動の分割・まとめ・工程操作、1台の自動分割、後工程、保存(`write.ts`)、完了(`completion.ts`)。
