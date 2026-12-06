@@ -13,6 +13,7 @@ import {
 
 import { Prisma } from '@prisma/client';
 
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { resolveScheduleRowByProductNo } from '../mobile-placement/mobile-placement-order-lookup.js';
@@ -73,22 +74,43 @@ export async function listStocktakeTargets() {
   return getShelfNames(targets);
 }
 
-export async function deleteStocktakeTarget(targetId: string) {
+export async function deleteStocktakeTarget(targetId: string, ifBlank = false) {
+  if (ifBlank) {
+    return prisma.$transaction(async tx => {
+      // 写真の保存も対象行を更新する。行ロックを取った後の DELETE で最新の写真を確認する。
+      await tx.$queryRaw`SELECT "id" FROM "StocktakeTarget" WHERE "id" = ${targetId} FOR UPDATE`;
+      const { count } = await tx.stocktakeTarget.deleteMany({
+        where: {
+          id: targetId, listed: false, countedQuantity: null,
+          transferOrderBarcodeRaw: null, actualSlipRaw: null, photos: { none: {} }
+        }
+      });
+      if (count) return;
+      const target = await tx.stocktakeTarget.findUnique({ where: { id: targetId }, select: { listed: true } });
+      if (!target) throw new ApiError(404, '記録が見つかりません');
+      throw new ApiError(409, target.listed ? '取り込んだ対象は外せません' : '入力済みの記録は外せません');
+    }, { isolationLevel: 'ReadCommitted' });
+  }
   const { count } = await prisma.stocktakeTarget.deleteMany({ where: { id: targetId } });
   if (!count) throw new ApiError(404, '記録が見つかりません');
 }
 
-export async function setStocktakeShelf(targetId: string, shelfCodeRaw: string | null, clientDeviceId: string) {
-  const shelf = shelfCodeRaw ? await prisma.mobilePlacementShelf.findUnique({
+async function requireStocktakeShelf(shelfCodeRaw: string) {
+  const shelf = await prisma.mobilePlacementShelf.findUnique({
     where: { shelfCodeRaw }, select: { displayLabel: true }
-  }) : null;
-  if (shelfCodeRaw && !shelf) throw new ApiError(404, '棚が見つかりません');
+  });
+  if (!shelf) throw new ApiError(404, '棚が見つかりません');
+  return shelf.displayLabel || shelfCodeRaw;
+}
+
+export async function setStocktakeShelf(targetId: string, shelfCodeRaw: string | null, clientDeviceId: string) {
+  const shelfName = shelfCodeRaw ? await requireStocktakeShelf(shelfCodeRaw) : shelfCodeRaw;
   const target = await prisma.stocktakeTarget.update({
     where: { id: targetId },
     data: { shelfCodeRaw, shelfLinkedAt: shelfCodeRaw ? new Date() : null, updatedByClientDeviceId: clientDeviceId },
     include: { photos: photoMetadata }
   });
-  return toTargetDto(target, shelf?.displayLabel || shelfCodeRaw);
+  return toTargetDto(target, shelfName);
 }
 
 export async function putStocktakePhoto(targetId: string, slot: number, input: { contentType: string; dataBase64: string }, clientDeviceId: string) {
@@ -218,12 +240,19 @@ function partNotFound() {
   return new ApiError(404, '生産日程に見つかりません');
 }
 
+function partPairWhere(pair: PartPair) {
+  return {
+    fseiban: { equals: pair.fseiban.toUpperCase(), mode: 'insensitive' },
+    fhincd: { equals: pair.fhincd.toUpperCase(), mode: 'insensitive' }
+  } as const;
+}
+
 async function requireSchedulePart(pair: PartPair) {
   const [row] = await findSchedulePairs([pair], 1);
   if (row) return toPart(row, await resolveMachineNameForSeiban(row.fseiban));
   // 生産日程に無くても、取り込み済みで部品の決まった記録があればその値を使う
   const imported = await prisma.stocktakeTarget.findFirst({
-    where: { fseiban: { equals: pair.fseiban.toUpperCase(), mode: 'insensitive' }, fhincd: { equals: pair.fhincd.toUpperCase(), mode: 'insensitive' } },
+    where: partPairWhere(pair),
     select: decidedPartSelect, orderBy: targetOrder
   });
   const part = imported && toDecidedPart(imported);
@@ -241,23 +270,49 @@ async function stocktakeSlipData(target: Pick<StocktakeTargetDto, 'fseiban' | 'f
 // 取り込み済みの同じ部品があれば、その一覧の値と並び順を引き継いで隣に並べる
 async function listFieldsForPart(part: PartPair) {
   const listed = await prisma.stocktakeTarget.findFirst({
-    where: { listed: true, fseiban: { equals: part.fseiban, mode: 'insensitive' }, fhincd: { equals: part.fhincd, mode: 'insensitive' } },
+    where: { listed: true, ...partPairWhere(part) },
     select: { machineName: true, partName: true, quantity: true, sortOrder: true }, orderBy: targetOrder
   });
   return listed ? { ...listed, listed: true } : { listed: false };
 }
 
-export async function createStocktakeTarget(pair: PartPair | null, slip: Slip | undefined, clientDeviceId: string) {
+async function newStocktakeTargetData(pair: PartPair | null, slip: Slip | undefined, clientDeviceId: string) {
   const scheduled = pair ? await requireSchedulePart(pair) : null;
   const part = scheduled ?? { fseiban: null, fhincd: null };
+  return {
+    sortOrder: 1_000_000, ...part, ...(scheduled ? await listFieldsForPart(scheduled) : {}), ...(slip ? await stocktakeSlipData(part, slip) : {}),
+    updatedByClientDeviceId: clientDeviceId
+  };
+}
+
+export async function createStocktakeTarget(pair: PartPair | null, slip: Slip | undefined, clientDeviceId: string, shelfCodeRaw?: string) {
+  if (pair && shelfCodeRaw !== undefined) {
+    const shelfName = await requireStocktakeShelf(shelfCodeRaw);
+    const lookup = {
+      where: { ...partPairWhere(pair), shelfCodeRaw }, orderBy: targetOrder, include: { photos: photoMetadata }
+    };
+    const existing = await prisma.stocktakeTarget.findFirst(lookup);
+    if (existing) return { target: toTargetDto(existing, shelfName), created: false };
+
+    const data = await newStocktakeTargetData(pair, slip, clientDeviceId);
+    const lockKey = 'stocktake-target:' + JSON.stringify([pair.fseiban.toUpperCase(), pair.fhincd.toUpperCase(), shelfCodeRaw]);
+    return prisma.$transaction(async tx => {
+      await lockByTextKey(tx, lockKey);
+      const existing = await tx.stocktakeTarget.findFirst(lookup);
+      if (existing) return { target: toTargetDto(existing, shelfName), created: false };
+      const target = await tx.stocktakeTarget.create({
+        data: { ...data, listed: false, shelfCodeRaw, shelfLinkedAt: new Date() },
+        include: { photos: photoMetadata }
+      });
+      return { target: toTargetDto(target, shelfName), created: true };
+    }, { isolationLevel: 'ReadCommitted' });
+  }
+
   const target = await prisma.stocktakeTarget.create({
-    data: {
-      sortOrder: 1_000_000, ...part, ...(scheduled ? await listFieldsForPart(scheduled) : {}), ...(slip ? await stocktakeSlipData(part, slip) : {}),
-      updatedByClientDeviceId: clientDeviceId
-    },
+    data: await newStocktakeTargetData(pair, slip, clientDeviceId),
     include: { photos: photoMetadata }
   });
-  return toTargetDto(target, null);
+  return { target: toTargetDto(target, null), created: true };
 }
 
 export async function setStocktakeCount(targetId: string, countedQuantity: number | null, clientDeviceId: string) {

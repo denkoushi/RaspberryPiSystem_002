@@ -16,6 +16,8 @@ const mock = vi.hoisted(() => ({
   photo: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
   shelf: { findUnique: vi.fn(), findMany: vi.fn() },
   transaction: vi.fn(),
+  executeRaw: vi.fn(),
+  targetRowLock: vi.fn(),
   resolveOrder: vi.fn(),
   scheduleQuery: vi.fn(),
   resolveMachine: vi.fn(),
@@ -129,9 +131,11 @@ describe('stocktake routes', () => {
     };
     const lookup = ({ where }: TargetQuery) => targets.find(target => matches(target, where));
     mock.target.findUnique.mockImplementation(lookup);
-    mock.target.findFirst.mockImplementation(({ where, select }: TargetQuery & { select?: Record<string, true> }) => {
+    mock.target.findFirst.mockImplementation(({ where, select, include }: TargetQuery & { select?: Record<string, true>; include?: { photos: object } }) => {
       const target = lookup({ where, data: {} });
-      return target && select ? Object.fromEntries(Object.keys(select).map(key => [key, target[key as keyof StocktakeTarget]])) : target;
+      if (!target) return target;
+      if (select) return Object.fromEntries(Object.keys(select).map(key => [key, target[key as keyof StocktakeTarget]]));
+      return include?.photos ? attachPhotoMetadata(target) : target;
     });
     mock.target.findUniqueOrThrow.mockImplementation((query: TargetQuery) => {
       const target = lookup(query);
@@ -163,7 +167,9 @@ describe('stocktake routes', () => {
       photos = photos.filter(photo => targets.some(target => target.id === photo.targetId));
       return { count: before - targets.length };
     });
-    mock.transaction.mockImplementation(async transaction => transaction({ stocktakeTarget: mock.target, stocktakeTargetPhoto: mock.photo }));
+    mock.transaction.mockImplementation(async transaction => transaction({
+      stocktakeTarget: mock.target, stocktakeTargetPhoto: mock.photo, $executeRaw: mock.executeRaw, $queryRaw: mock.targetRowLock
+    }));
     mock.shelf.findMany.mockResolvedValue([shelf]);
     mock.shelf.findUnique.mockImplementation(({ where }) => where.shelfCodeRaw === shelf.shelfCodeRaw ? shelf : null);
     mock.resolveOrder.mockImplementation(async raw => raw.trim() === 'MO-20261105-0412'
@@ -256,6 +262,9 @@ describe('stocktake routes', () => {
   const scheduleGuide = { fseiban: 'a123456', fhincd: 'sg-0412', partName: '日程のガイド' };
   const guide = { fseiban: 'A123456', fhincd: 'SG-0412', partName: '日程のガイド', machineName: 'RS-200' };
   const pair = { fseiban: ' a123456 ', fhincd: 'sg-0412' };
+  const postTarget = (payload: object) => app.inject({ method: 'POST', url: targetPath, headers: device, payload });
+  const postShelfTarget = (shelfCodeRaw = shelf.shelfCodeRaw) => postTarget({ ...pair, shelfCodeRaw });
+  const removeIfBlank = () => app.inject({ method: 'DELETE', url: targetPath + '/' + targetId + '?ifBlank=true', headers: device });
 
   it('creates a blank record and a separate record for a scheduled part, with optional slip', async () => {
     const create = (payload: object) => app.inject({ method: 'POST', url: targetPath, headers: device, payload });
@@ -277,6 +286,54 @@ describe('stocktake routes', () => {
     expect(missing.json().message).toBe('生産日程に見つかりません');
     const list = (await app.inject({ url: targetPath, headers: device })).json();
     expect(list.targets[0].id).toBe(targetId);
+  });
+
+  it('creates a field record with the part and shelf in one write', async () => {
+    const reply = await postShelfTarget();
+    expect(reply.statusCode).toBe(201);
+    expect(reply.json()).toMatchObject({ fseiban: 'A123456', fhincd: 'SG-0412', listed: false,
+      shelfCodeRaw: 'A-1', shelfName: '研削A-1', shelfLinkedAt: expect.any(String) });
+    expect(mock.target.create).toHaveBeenCalledTimes(1);
+    expect(mock.target.update).not.toHaveBeenCalled();
+    expect(targets[1].updatedByClientDeviceId).toBe('device-id');
+  });
+
+  it.each([true, false])('returns the existing part on the same shelf with listed=%s', async listed => {
+    Object.assign(targets[0], { fseiban: 'a123456', fhincd: 'sg-0412', listed, shelfCodeRaw: 'A-1', countedQuantity: 0 });
+    mock.shelf.findUnique.mockResolvedValueOnce({ displayLabel: '' });
+    const reply = await postShelfTarget();
+    expect(reply.statusCode).toBe(200);
+    expect(reply.json()).toMatchObject({ id: targetId, listed, countedQuantity: 0, shelfName: 'A-1' });
+    expect(mock.target.create).not.toHaveBeenCalled();
+  });
+
+  it('rechecks for a record created while waiting for the part and shelf lock', async () => {
+    mock.executeRaw.mockImplementationOnce(() => { targets[0].shelfCodeRaw = shelf.shelfCodeRaw; });
+    const reply = await postShelfTarget();
+    expect(reply.statusCode).toBe(200);
+    expect(reply.json().id).toBe(targetId);
+    const [sql, key] = mock.executeRaw.mock.calls[0];
+    expect(sql.join('')).toContain('pg_advisory_xact_lock');
+    expect(key).toBe('stocktake-target:["A123456","SG-0412","A-1"]');
+    expect(mock.target.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unregistered shelf', async () => {
+    const reply = await postShelfTarget('missing');
+    expect(reply.statusCode).toBe(404);
+    expect(reply.json().message).toBe('棚が見つかりません');
+  });
+
+  it('rejects an unknown part for a registered shelf', async () => {
+    const reply = await postTarget({ fseiban: 'Z999999', fhincd: 'NONE-1', shelfCodeRaw: shelf.shelfCodeRaw });
+    expect(reply.statusCode).toBe(404);
+    expect(reply.json().message).toBe('生産日程に見つかりません');
+  });
+
+  it('rejects a shelf without a part pair', async () => {
+    const reply = await postTarget({ shelfCodeRaw: shelf.shelfCodeRaw });
+    expect(reply.statusCode).toBe(400);
+    expect(mock.shelf.findUnique).not.toHaveBeenCalled();
   });
 
   it('returns all existing shelf IDs for a matching part before checking the schedule', async () => {
@@ -428,7 +485,42 @@ describe('stocktake routes', () => {
     expect(mock.photo.findUnique).not.toHaveBeenCalled();
   });
 
-  it('deletes a record with its photos and returns 404 for a missing one', async () => {
+  it('deletes a blank field record with ifBlank and returns 404 for a missing one', async () => {
+    Object.assign(targets[0], { listed: false, shelfCodeRaw: 'A-1' });
+    expect((await removeIfBlank()).statusCode).toBe(204);
+    expect(targets).toHaveLength(0);
+    const reply = await removeIfBlank();
+    expect(reply.statusCode).toBe(404);
+    expect(reply.json().message).toBe('記録が見つかりません');
+  });
+
+  it.each([
+    ['an imported record', { listed: true }],
+    ['a zero count', { countedQuantity: 0 }],
+    ['a transfer slip', { transferOrderBarcodeRaw: 'MO-20261105-0412' }],
+    ['an actual slip', { actualSlipRaw: 'A123456-SG-0412' }]
+  ] as const)('refuses to remove %s with ifBlank', async (_label, fields) => {
+    Object.assign(targets[0], { listed: false }, fields);
+    const reply = await removeIfBlank();
+    expect(reply.statusCode).toBe(409);
+    expect(reply.json().message).toBe(targets[0].listed ? '取り込んだ対象は外せません' : '入力済みの記録は外せません');
+    expect(targets[0].id).toBe(targetId);
+  });
+
+  it('refuses to remove a record when a photo is saved before the delete acquires the row lock', async () => {
+    targets[0].listed = false;
+    mock.targetRowLock.mockImplementationOnce(() => {
+      photos.push({ targetId, slot: 1, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now });
+    });
+    const reply = await removeIfBlank();
+    expect(reply.statusCode).toBe(409);
+    expect(reply.json().message).toBe('入力済みの記録は外せません');
+    expect(mock.targetRowLock.mock.calls[0][0].join('')).toContain('FOR UPDATE');
+    expect(targets[0].id).toBe(targetId);
+    expect(photos).toHaveLength(1);
+  });
+
+  it('deletes an imported record with its photos without ifBlank and returns 404 for a missing one', async () => {
     photos.push({ targetId, slot: 1, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now });
     expect((await app.inject({ method: 'DELETE', url: targetPath + '/' + targetId, headers: device })).statusCode).toBe(204);
     expect((await app.inject({ url: targetPath, headers: device })).json().targets).toEqual([]);
