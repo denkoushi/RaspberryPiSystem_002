@@ -427,7 +427,7 @@
               "targetId": "save-scope-warning",
               "necessity": "required",
               "title": "保存範囲を確認",
-              "description": "保存前に対象資源と警告内容を必ず確認します。"
+              "description": "保存前に保存範囲を確認します。"
             }
           ]
         }

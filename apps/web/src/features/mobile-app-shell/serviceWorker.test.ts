@@ -343,13 +343,23 @@ describe('shipped mobile Service Worker', () => {
     expect(await (await (await worker.caches.open(shellName)).match('/index.html'))?.text()).toBe(html('old'));
   });
 
-  it.each(['__raspi_kiosk_web_release', '__raspi_web_runtime_recovery'])('uses the network for %s even with a complete cache', async (param) => {
+  it.each(['__raspi_kiosk_web_release', '__raspi_web_runtime_recovery', '__raspi_kiosk_idle_update'])('uses the network for %s even with a complete cache', async (param) => {
     const worker = setup();
     await seedShell(worker, true);
     const { event, done } = worker.dispatch('fetch', `/kiosk/mobile-placement?${param}=`);
     expect(await (await event.respondWith.mock.calls[0][0]).text()).toBe(html());
     await done();
     expect(await (await worker.caches.open(assetName)).match('/assets/old.js')).toBeUndefined();
+  });
+
+  it('keeps the saved shell when an idle update reaches an error page', async () => {
+    const worker = setup();
+    await seedShell(worker, true);
+    worker.fetch.mockResolvedValue(new Response('bad gateway', { status: 502, headers: { 'content-type': 'text/html' } }));
+    const { event } = worker.dispatch('fetch', '/kiosk/viewer?__raspi_kiosk_idle_update=next');
+    const response = await event.respondWith.mock.calls[0][0];
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('/assets/old.js');
   });
 
   it.each(['old.js', 'app.css'])('uses the network when the cached shell is missing %s', async (file) => {

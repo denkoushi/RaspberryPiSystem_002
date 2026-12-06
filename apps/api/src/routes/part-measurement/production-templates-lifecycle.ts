@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { apiProcessGroupToPrisma } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
 import { z } from 'zod';
 
 
@@ -36,7 +37,7 @@ export function registerProductionTemplateLifecycleRoutes(app: FastifyInstance, 
       { preHandler: allowWriteKiosk, config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } },
       async (request) => {
         const body = cloneTemplateForScheduleBodySchema.parse(request.body);
-        const processGroup = body.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING';
+        const processGroup = apiProcessGroupToPrisma(body.processGroup);
         const result = await templateService.cloneActiveTemplateToScheduleKey({
           sourceTemplateId: body.sourceTemplateId,
           targetFhincd: body.fhincd,

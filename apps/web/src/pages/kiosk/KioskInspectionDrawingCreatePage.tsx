@@ -6,13 +6,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import {
-  addKioskInspectionDrawingTemplateGroupResources,
+  addKioskInspectionDrawingTemplateResources,
   activatePartMeasurementTemplate,
   changeKioskInspectionDrawingTemplateProcessGroup,
   getKioskInspectionDrawingTemplate,
   getPartMeasurementVisualTemplateOcrStatus,
   getResolvedClientKey,
   existsActivePartMeasurementTemplate,
+  listActivePartMeasurementTemplateResourceCds,
   listInspectionDrawingMeasurementLabelSettings,
   listPartMeasurementDrawingOcrCandidates,
   listPartMeasurementVisualTemplates
@@ -53,7 +54,7 @@ import {
   parseInspectionDrawingProcessGroupFromSearch,
   parseInspectionDrawingVisualTemplateIdFromSearch,
   normalizeUniqueInspectionDrawingResourceCds,
-  resolveInspectionDrawingCreateKeyCollisionForResources,
+  resolveInspectionDrawingCreateKeyCollision,
   resolveInspectionDrawingCreateSaveBlockLabel,
   resolveInspectionDrawingCreateSaveBlockReason,
   resolveInspectionDrawingCreateSaveStatus,
@@ -169,7 +170,6 @@ export function KioskInspectionDrawingCreatePage() {
   const [visualsLoading, setVisualsLoading] = useState(false);
   const [activeKeyExistsByResourceCd, setActiveKeyExistsByResourceCd] = useState<Record<string, boolean>>({});
   const [groupSaveMode, setGroupSaveMode] = useState<'group' | 'single'>('single');
-  const [resourceAddCds, setResourceAddCds] = useState<string[]>([]);
   const [resourceAddBusy, setResourceAddBusy] = useState(false);
   const [measurementLabelSettings, setMeasurementLabelSettings] = useState<
     InspectionDrawingMeasurementLabelSetting[]
@@ -211,11 +211,8 @@ export function KioskInspectionDrawingCreatePage() {
     for (const cd of resourceCds) {
       if (cd.trim()) unique.add(cd.trim());
     }
-    for (const cd of resourceAddCds) {
-      if (cd.trim()) unique.add(cd.trim());
-    }
     return [...unique].sort((a, b) => a.localeCompare(b, 'ja'));
-  }, [resourceAddCds, resourceCd, resourceCds, resourcesQuery.data?.resources]);
+  }, [resourceCd, resourceCds, resourcesQuery.data?.resources]);
   const resourceSelectOptions = useMemo(
     () =>
       resourceOptions.map((cd) => ({
@@ -233,27 +230,30 @@ export function KioskInspectionDrawingCreatePage() {
     [isEditing, resourceCd, resourceCds]
   );
 
-  const keyCollision = useMemo(() => {
-    if (isEditing) return null;
-    const f = fhincd.trim();
-    if (!f || selectedResourceCds.length === 0) return null;
-    return resolveInspectionDrawingCreateKeyCollisionForResources({
-      fhincd: f,
-      processGroup,
-      fkojun,
-      resourceCds: selectedResourceCds,
-      sourceDraft: sourceTemplateDraft,
-      activeExistsByResourceCd: activeKeyExistsByResourceCd
+  const resourceCollisions = useMemo(() => {
+    if (isEditing || !fhincd.trim()) return [];
+    return selectedResourceCds.flatMap((cd) => {
+      const collision = resolveInspectionDrawingCreateKeyCollision({
+        fhincd,
+        processGroup,
+        fkojun,
+        resourceCd: cd,
+        sourceDraft: sourceTemplateDraft,
+        activeExists: activeKeyExistsByResourceCd[cd] === true
+      });
+      return collision ? [{ cd, collision }] : [];
     });
-  }, [
-    activeKeyExistsByResourceCd,
-    fhincd,
-    fkojun,
-    isEditing,
-    processGroup,
-    selectedResourceCds,
-    sourceTemplateDraft
-  ]);
+  }, [activeKeyExistsByResourceCd, fhincd, fkojun, isEditing, processGroup, selectedResourceCds, sourceTemplateDraft]);
+  const keyCollision = resourceCollisions[0]?.collision ?? null;
+  const resourceChips = template?.isActive && template.siblingGroup?.activeResourceCds.length
+    ? template.siblingGroup.activeResourceCds
+    : selectedResourceCds;
+  const loadConflictingResourceCds = useCallback(() => {
+    const part = fhincd.trim();
+    return part
+      ? listActivePartMeasurementTemplateResourceCds({ fhincd: part, processGroup, fkojun })
+      : Promise.resolve([]);
+  }, [fhincd, fkojun, processGroup]);
 
   const keyCollisionMessage = keyCollision
     ? inspectionDrawingCreateKeyCollisionMessage(keyCollision)
@@ -530,7 +530,6 @@ export function KioskInspectionDrawingCreatePage() {
       setResourceCd(loaded.resourceCd);
       setResourceCds([loaded.resourceCd]);
       setGroupSaveMode(loaded.siblingGroupId ? 'group' : 'single');
-      setResourceAddCds([]);
       setProcessGroup(loadedProcessGroup);
       setPoints(loadedPoints);
       setSelectedPointId(loaded.items[0]?.id ?? null);
@@ -577,7 +576,6 @@ export function KioskInspectionDrawingCreatePage() {
     setResourceCd('');
     setResourceCds([]);
     setGroupSaveMode('single');
-    setResourceAddCds([]);
     setProcessGroup('cutting');
     setPoints([]);
     setSelectedPointId(null);
@@ -1159,31 +1157,27 @@ export function KioskInspectionDrawingCreatePage() {
     });
   };
 
-  const handleAddResourcesToGroup = async () => {
-    if (!template?.siblingGroupId) return;
-    const targetResourceCds = normalizeUniqueInspectionDrawingResourceCds(resourceAddCds);
-    if (targetResourceCds.length === 0) {
-      setMessage('追加する資源CDを選択してください。');
+  const handleAddResources = async (added: string[]) => {
+    if (!isEditing) {
+      handleResourceCdsChange([...selectedResourceCds, ...added]);
       return;
     }
+    if (!template?.isActive) return;
     setResourceAddBusy(true);
     setMessage(null);
     try {
-      await addKioskInspectionDrawingTemplateGroupResources(
-        template.siblingGroupId,
-        {
-          resourceCds: targetResourceCds,
-          sourceTemplateId: template.id
-        },
-        clientKey
-      );
-      const reloaded = await getKioskInspectionDrawingTemplate(template.id, clientKey);
-      applyLoadedTemplate(reloaded);
-      setResourceAddCds([]);
+      const { group } = await addKioskInspectionDrawingTemplateResources(template.id, added);
+      setTemplate((current) => current?.id === template.id
+        ? { ...current, siblingGroupId: group.id, siblingGroup: group }
+        : current);
+      if (!template.siblingGroupId) {
+        setGroupSaveMode('group');
+        setSavedSnapshot((current) => current ? { ...current, groupSaveMode: 'group' } : current);
+      }
       setMessage('資源を追加しました。保存済み最新版の内容をコピーしています。');
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } };
-      setMessage(err.response?.data?.message ?? '資源追加に失敗しました。');
+      throw new Error(err.response?.data?.message ?? '資源追加に失敗しました。');
     } finally {
       setResourceAddBusy(false);
     }
@@ -1198,7 +1192,7 @@ export function KioskInspectionDrawingCreatePage() {
     setSelectedPointId(id);
   };
 
-  const saveDisabled = saveBlockReason !== null || !hasUnsavedChanges;
+  const saveDisabled = saveBlockReason !== null || !hasUnsavedChanges || resourceAddBusy;
 
   return (
     <div className={inspectionDrawingCreatePageRootClassName}>
@@ -1219,16 +1213,11 @@ export function KioskInspectionDrawingCreatePage() {
           onFhincdChange: setFhincd,
           fkojun,
           onFkojunChange: setFkojun,
-          resourceCd,
-          onResourceCdChange: setResourceCd,
-          resourceCds: lineageLocked ? undefined : resourceCds,
-          onResourceCdsChange: lineageLocked ? undefined : handleResourceCdsChange,
-          resourceSelectOptions,
-          resourceNameMap,
           processGroup,
+          onProcessGroupChange: setProcessGroup,
           templateProcessGroup: template?.processGroup,
           onLineageLockedProcessGroupChange: lineageLocked ? handleLineageLockedProcessGroupChange : undefined,
-          processGroupChangeDisabled: busy || contentReadOnly,
+          processGroupChangeDisabled: busy || resourceAddBusy || contentReadOnly,
           templateName,
           onTemplateNameChange: handleTemplateNameChange,
           selfInspectionMode,
@@ -1257,9 +1246,56 @@ export function KioskInspectionDrawingCreatePage() {
         }
         toolbar={
           <InspectionDrawingCreateToolbar
-            processGroup={processGroup}
-            onProcessGroupChange={setProcessGroup}
-            showProcessGroup={!lineageLocked}
+            readOnly={readOnly}
+            resources={
+              <>
+                <span aria-hidden className="mx-1.5 h-7 w-px bg-white/20" />
+                <InspectionDrawingResourceCdMultiSelect
+                  key={template?.id ?? 'new'}
+                  values={resourceChips}
+                  options={resourceSelectOptions}
+                  resourceNameMap={resourceNameMap}
+                  conflictingValues={new Set(resourceCollisions.map(({ cd }) => cd))}
+                  loadConflictingResourceCds={loadConflictingResourceCds}
+                  onRemove={isEditing ? undefined : (cd) =>
+                    handleResourceCdsChange(selectedResourceCds.filter((value) => value !== cd))}
+                  onAdd={handleAddResources}
+                  disabled={busy || (isEditing && !template?.isActive)}
+                />
+                {isEditing && template?.siblingGroup ? (
+                  <>
+                    <span aria-hidden className="mx-1.5 h-7 w-px bg-white/20" />
+                    <div role="group" aria-label="保存範囲" className="flex flex-wrap items-center gap-2 text-sm">
+                      <span className="font-semibold text-slate-400" {...inspectionDrawingSopTargetProps('save-scope-warning')}>
+                        保存範囲
+                      </span>
+                      <label className="inline-flex min-h-10 items-center gap-1 rounded-md border border-white/15 px-2"
+                        {...inspectionDrawingSopTargetProps('group-save')}>
+                        <input
+                          type="radio"
+                          name="inspection-drawing-save-scope"
+                          checked={groupSaveMode === 'group'}
+                          disabled={contentReadOnly || resourceAddBusy}
+                          onChange={() => setGroupSaveMode('group')}
+                        />
+                        兄弟テンプレをまとめて改版
+                      </label>
+                      <label className="inline-flex min-h-10 items-center gap-1 rounded-md border border-white/15 px-2"
+                        {...inspectionDrawingSopTargetProps('single-save')}>
+                        <input
+                          type="radio"
+                          name="inspection-drawing-save-scope"
+                          checked={groupSaveMode === 'single'}
+                          disabled={contentReadOnly || resourceAddBusy}
+                          onChange={() => setGroupSaveMode('single')}
+                        />
+                        この資源だけ個別改版
+                      </label>
+                    </div>
+                  </>
+                ) : null}
+              </>
+            }
             mode={mode}
             onModeChange={setMode}
             hasDrawingImage={hasDrawingImage}
@@ -1285,94 +1321,10 @@ export function KioskInspectionDrawingCreatePage() {
         }
       />
 
-      {!isEditing ? (
-        <p className="px-1 text-[0.95rem] font-semibold text-sky-100">
-          {sourceTemplateDraft
-            ? '雛形から新規作成 — 品番・工程・資源CDを変えて別テンプレとして保存します。'
-            : '新規作成 — 品番・工程・資源CDごとに1テンプレートです。'}
-        </p>
-      ) : null}
       {readOnly ? (
         <p className="px-1 text-[1rem] font-semibold text-sky-200">
           履歴版は閲覧のみです。編集するには有効化してください。
         </p>
-      ) : null}
-      {isEditing && template?.siblingGroup ? (
-        <div className="flex flex-wrap items-center gap-2 rounded border border-white/15 bg-slate-900/70 px-2 py-1 text-sm text-white">
-          <span
-            className="font-semibold text-slate-300"
-            {...inspectionDrawingSopTargetProps('save-scope-warning')}
-          >
-            保存範囲
-          </span>
-          <label
-            className="inline-flex min-h-10 items-center gap-1 rounded border border-white/15 px-2"
-            {...inspectionDrawingSopTargetProps('group-save')}
-          >
-            <input
-              type="radio"
-              checked={groupSaveMode === 'group'}
-              disabled={contentReadOnly}
-              onChange={() => setGroupSaveMode('group')}
-            />
-            <span>兄弟テンプレをまとめて改版</span>
-          </label>
-          <label
-            className="inline-flex min-h-10 items-center gap-1 rounded border border-white/15 px-2"
-            {...inspectionDrawingSopTargetProps('single-save')}
-          >
-            <input
-              type="radio"
-              checked={groupSaveMode === 'single'}
-              disabled={contentReadOnly}
-              onChange={() => setGroupSaveMode('single')}
-            />
-            <span>この資源だけ個別改版</span>
-          </label>
-          {groupSaveMode === 'single' ? (
-            <span className="text-amber-200">保存後、この資源はグループから外れます。</span>
-          ) : null}
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
-            {(template.siblingGroup.activeResourceCds.length > 0
-              ? template.siblingGroup.activeResourceCds
-              : [template.resourceCd]
-            ).map((cd) => (
-              <span
-                key={cd}
-                className="rounded border border-cyan-300/40 bg-cyan-950/60 px-1.5 py-0.5 text-xs text-cyan-100"
-                title={formatResourceCdWithJapaneseNames(cd, resourceNameMap)}
-              >
-                {cd}
-              </span>
-            ))}
-          </div>
-          <InspectionDrawingResourceCdMultiSelect
-            values={resourceAddCds}
-            onChange={setResourceAddCds}
-            options={resourceSelectOptions}
-            resourceNameMap={resourceNameMap}
-            disabled={contentReadOnly || resourceAddBusy}
-            label="追加資源"
-          />
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={contentReadOnly || resourceAddBusy || resourceAddCds.length === 0}
-            className="min-h-10 px-3 py-1.5"
-            onClick={() => void handleAddResourcesToGroup()}
-            {...inspectionDrawingSopTargetProps('add-group-resource')}
-          >
-            {resourceAddBusy ? '追加中...' : '資源追加'}
-          </Button>
-        </div>
-      ) : null}
-      {keyCollisionMessage ? (
-        <div
-          role="status"
-          className="rounded border border-amber-400/45 bg-amber-500/10 px-2 py-1.5 text-[0.95rem] font-semibold text-amber-100"
-        >
-          {keyCollisionMessage}
-        </div>
       ) : null}
       {message ? <p className="px-1 text-[1rem] font-semibold text-amber-200">{message}</p> : null}
       {previewError ? <p className="px-1 text-sm text-red-300">{previewError}</p> : null}

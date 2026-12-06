@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { apiProcessGroupToPrisma } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 
@@ -191,7 +192,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
       const session = await selfInspectionService.resolveOrCreateSession({
         templateId: body.templateId,
         productNo: body.productNo,
-        processGroup: body.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING',
+        processGroup: apiProcessGroupToPrisma(body.processGroup),
         resourceCd: body.resourceCd,
         scheduleRowId: body.scheduleRowId,
         fseiban: body.fseiban,
@@ -208,7 +209,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
       return selfInspectionService.listSessions({
         productNo: query.productNo,
         resourceCd: query.resourceCd,
-        processGroup: query.processGroup ? (query.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING') : undefined,
+        processGroup: query.processGroup ? apiProcessGroupToPrisma(query.processGroup) : undefined,
         status: query.status
       });
     });
@@ -218,7 +219,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
       return selfInspectionService.listRecordApprovalSessions({
         productNo: query.productNo,
         resourceCd: query.resourceCd,
-        processGroup: query.processGroup ? (query.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING') : undefined,
+        processGroup: query.processGroup ? apiProcessGroupToPrisma(query.processGroup) : undefined,
         state: query.state,
         scope: query.scope
       });

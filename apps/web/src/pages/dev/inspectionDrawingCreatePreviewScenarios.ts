@@ -32,7 +32,6 @@ export type InspectionDrawingCreatePreviewScenarioConfig = {
   selfInspectionFixedCount: string;
   templateVersion: number;
   templateIsActive: boolean;
-  showProcessGroupInToolbar: boolean;
 };
 
 export function getInspectionDrawingCreatePreviewScenarioConfig(
@@ -57,8 +56,7 @@ export function getInspectionDrawingCreatePreviewScenarioConfig(
         isEditing: true,
         lineageLocked: true,
         selfInspectionMode: 'fixed_count',
-        selfInspectionFixedCount: '3',
-        showProcessGroupInToolbar: false
+        selfInspectionFixedCount: '3'
       };
     case 'create_new':
       return {
@@ -66,8 +64,7 @@ export function getInspectionDrawingCreatePreviewScenarioConfig(
         isEditing: false,
         lineageLocked: false,
         selfInspectionMode: 'first_last',
-        selfInspectionFixedCount: '',
-        showProcessGroupInToolbar: true
+        selfInspectionFixedCount: ''
       };
     case 'revise':
     default:
@@ -76,8 +73,7 @@ export function getInspectionDrawingCreatePreviewScenarioConfig(
         isEditing: true,
         lineageLocked: true,
         selfInspectionMode: 'single',
-        selfInspectionFixedCount: '',
-        showProcessGroupInToolbar: false
+        selfInspectionFixedCount: ''
       };
   }
 }
@@ -90,8 +86,6 @@ export function toPreviewMetadataRowProps(
   | 'lineageLocked'
   | 'fhincd'
   | 'fkojun'
-  | 'resourceCd'
-  | 'resourceSelectOptions'
   | 'processGroup'
   | 'templateProcessGroup'
   | 'templateName'
@@ -104,8 +98,6 @@ export function toPreviewMetadataRowProps(
     lineageLocked: config.lineageLocked,
     fhincd: config.fhincd,
     fkojun: config.fkojun,
-    resourceCd: config.resourceCd,
-    resourceSelectOptions: config.resourceSelectOptions,
     processGroup: config.processGroup,
     templateProcessGroup: config.templateProcessGroup,
     templateName: config.templateName,

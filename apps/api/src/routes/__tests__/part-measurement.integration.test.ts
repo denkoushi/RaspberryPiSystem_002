@@ -1170,6 +1170,53 @@ describe('part-measurement templates API', () => {
     expect(groupRows[0]?.siblingGroup?.activeResourceCds).toEqual(['RES-G1', 'RES-G3', 'RES-G4']);
   });
 
+  it('adds resources to an ungrouped inspection drawing and rolls back on a conflicting active template', async () => {
+    const upload = buildMultipartPng('standalone drawing', MIN_PNG);
+    const up = await app.inject({
+      method: 'POST', url: '/api/part-measurement/visual-templates',
+      headers: { ...createAuthHeader(adminToken), 'content-type': upload.contentType }, payload: upload.body
+    });
+    expect(up.statusCode).toBe(200);
+    const visualTemplateId = up.json().visualTemplate.id as string;
+    const fhincd = `STANDALONE-${Date.now()}`;
+    const headers = createAuthHeader(adminToken);
+    const payload = {
+      fhincd, fkojun: '10', processGroup: 'cutting', resourceCd: 'R1',
+      name: 'standalone template', visualTemplateId, items: validInspectionDrawingItems(),
+      selfInspectionMode: 'fixed_count', selfInspectionFixedCount: 3
+    };
+    const source = await app.inject({ method: 'POST', url: '/api/part-measurement/templates', headers, payload });
+    expect(source.statusCode).toBe(200);
+    const sourceTemplate = source.json().template;
+    const conflict = await app.inject({
+      method: 'POST', url: '/api/part-measurement/templates', headers,
+      payload: { ...payload, resourceCd: 'R3', visualTemplateId: null }
+    });
+    expect(conflict.statusCode).toBe(200);
+
+    const url = `/api/part-measurement/inspection-drawing/templates/${sourceTemplate.id}/resources`;
+    const add = (resourceCds: string[]) => app.inject({ method: 'POST', url, headers, payload: { resourceCds } });
+    expect((await add(['R2', 'R3'])).statusCode).toBe(409);
+    expect(await prisma.partMeasurementTemplateSiblingGroup.count({ where: { fhincd } })).toBe(0);
+    expect(await prisma.partMeasurementTemplate.count({ where: { fhincd, resourceCd: 'R2' } })).toBe(0);
+
+    const added = await add(['R2']);
+    expect(added.statusCode).toBe(200);
+    const { group, templates: [copy] } = added.json();
+    expect(group.activeResourceCds).toEqual(['R1', 'R2']);
+    expect(copy).toMatchObject({
+      resourceCd: 'R2', fkojun: '10', visualTemplateId, name: payload.name,
+      selfInspectionFixedCount: 3, siblingGroupId: group.id
+    });
+    expect(copy.items).toEqual(sourceTemplate.items.map((item: { id: string }) => ({ ...item, id: expect.any(String) })));
+    expect(copy.items[0].id).not.toBe(sourceTemplate.items[0].id);
+    expect(await prisma.partMeasurementTemplate.findUnique({ where: { id: sourceTemplate.id } }))
+      .toMatchObject({ version: sourceTemplate.version, isActive: true, siblingGroupId: group.id });
+    const retry = await add(['R2']);
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json().templates[0].id).toBe(copy.id);
+  });
+
   it('rolls back inspection drawing sibling group create when one resource collides', async () => {
     const upload = buildMultipartPng('conflict drawing', MIN_PNG);
     const up = await app.inject({

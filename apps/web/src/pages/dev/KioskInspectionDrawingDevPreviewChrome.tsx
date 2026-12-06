@@ -3,9 +3,9 @@ import type { ReactNode } from 'react';
 /** キオスク実機相当の最小幅（lg ブレークポイント・ヘッダー1行を再現） */
 export const KIOSK_INSPECTION_DRAWING_DEV_PREVIEW_MIN_WIDTH_CLASS = 'min-w-[1280px]';
 
-/** KioskLayout main px-4 相当の有効幅上限 */
+/** KioskLayout main px-4 相当の有効幅 */
 export const KIOSK_INSPECTION_DRAWING_DEV_PREVIEW_CONTENT_WIDTH_CLASS =
-  'mx-auto w-full max-w-[calc(1280px-2rem)]';
+  'mx-auto w-full px-4';
 
 type Props = {
   /** 本番 pathname（比較用ラベル） */

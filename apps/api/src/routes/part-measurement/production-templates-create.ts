@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { apiProcessGroupToPrisma } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
 
 
 
@@ -29,7 +30,7 @@ export function registerProductionTemplateCreateRoutes(app: FastifyInstance, dep
 
     app.post('/part-measurement/templates', { preHandler: allowWriteKiosk }, async (request) => {
       const body = createTemplateBodySchema.parse(request.body);
-      const processGroup = body.processGroup === 'grinding' ? 'GRINDING' : 'CUTTING';
+      const processGroup = apiProcessGroupToPrisma(body.processGroup);
       const templateScope =
         body.templateScope === 'fhincd_resource'
           ? 'FHINCD_RESOURCE'
