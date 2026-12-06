@@ -28,6 +28,8 @@ export type UseBarcodeScanSessionOptions = {
   nativeCameraResolution?: { width: number; height: number };
   /** 標準読み取りのとき、閉じたあとこの時間カメラを開いたままにして次の読み取りで使い回す */
   holdCameraMs?: number;
+  /** 渡したとき、ネイティブ読み取りのカメラ条件にこれを使う(他の画面とカメラを使い回すため) */
+  cameraConstraints?: () => MediaStreamConstraints;
   stabilityConfig?: BarcodeStabilityConfig;
   /** 未検出のままこの時間で打ち切り */
   idleTimeoutMs: number;
@@ -48,6 +50,7 @@ export function useBarcodeScanSession({
   engine = 'zxing',
   nativeCameraResolution,
   holdCameraMs,
+  cameraConstraints,
   stabilityConfig,
   idleTimeoutMs,
   onSuccess,
@@ -207,7 +210,7 @@ export function useBarcodeScanSession({
           reader?.reset();
           return;
         }
-        const nativeConstraints: MediaStreamConstraints = {
+        const nativeConstraints: MediaStreamConstraints = cameraConstraints?.() ?? {
           audio: false,
           video: {
             facingMode: 'environment',
@@ -294,6 +297,7 @@ export function useBarcodeScanSession({
     engine,
     nativeCameraResolution,
     holdCameraMs,
+    cameraConstraints,
     formats,
     idleTimeoutMs,
     readerOptions,

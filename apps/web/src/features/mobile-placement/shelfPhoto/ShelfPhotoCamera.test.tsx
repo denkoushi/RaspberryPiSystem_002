@@ -2,7 +2,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { preopenHeldCameraStream, stopHeldCameraStream, unpinHeldCameraStream } from '../../barcode-scan/heldCameraStream';
+
 import { ShelfPhotoCamera } from './ShelfPhotoCamera';
+import { shelfPhotoCameraConstraints } from './shelfPhotoCameraConstraints';
 
 import type { ShelfPhotoData } from './resizeShelfPhoto';
 
@@ -242,5 +245,21 @@ describe('ShelfPhotoCamera', () => {
     expect(onSelectFile).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     if (failure === 'play') expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('holdCameraMs を渡すと先に開いたカメラを applyConstraints なしで使い、閉じても止めない', async () => {
+    const liveTrack = { readyState: 'live', muted: false, stop, applyConstraints };
+    const live = { getTracks: () => [liveTrack], getVideoTracks: () => [liveTrack] } as unknown as MediaStream;
+    getUserMedia.mockResolvedValueOnce(live);
+    preopenHeldCameraStream(shelfPhotoCameraConstraints(false));
+    const view = render(<ShelfPhotoCamera holdCameraMs={20_000} onCapture={vi.fn()} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '撮る' })).toBeEnabled());
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(applyConstraints).not.toHaveBeenCalled();
+    view.unmount();
+    expect(stop).not.toHaveBeenCalled();
+    unpinHeldCameraStream(0);
+    stopHeldCameraStream();
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 });

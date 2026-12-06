@@ -8,6 +8,7 @@ import { SCAN_CAMERA_HOLD_MS } from '../../../features/barcode-scan/heldCameraSt
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
 import { alnumRows } from '../../../features/kiosk/viewer/viewerSearch';
 import { keyBase } from '../../../features/kiosk/viewer/ViewerSearchOverlay';
+import { stocktakeCameraConstraints } from '../../../features/mobile-placement/shelfPhoto/shelfPhotoCameraConstraints';
 import {
   filterStocktakeTargets, groupStocktakeTargets, stocktakeFilters, StocktakeMarks,
   stocktakePartLine, StocktakePartName
@@ -151,7 +152,7 @@ export function StocktakePanel({ targets, completed, mailDomain, search, searchO
       <StocktakeDock busy={busy} onSecondary={() => flow.beginRecord()} onScan={() => { flow.clearError(); flow.setScan('next'); }} />
       {flow.error && <p role="alert" className="pointer-events-none absolute bottom-[126px] right-5 rounded-2xl bg-inv-text px-6 py-3.5 text-[26px] font-black text-inv-bg">{flow.error}</p>}
     </div>}
-    <BarcodeScanModal tablet open={scan !== null} formats={BARCODE_FORMAT_PRESET_ALL_COMMON} engine="auto-native" holdCameraMs={SCAN_CAMERA_HOLD_MS} {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
+    <BarcodeScanModal tablet open={scan !== null} formats={BARCODE_FORMAT_PRESET_ALL_COMMON} engine="auto-native" holdCameraMs={SCAN_CAMERA_HOLD_MS} cameraConstraints={stocktakeCameraConstraints} {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
       title="移動票・現品票を読む" showInstructions={false} onSuccess={flow.scanSlip} onAbort={() => flow.setScan(null)} />
     {mailOpen && mailDomain && <StocktakeMailDialog targets={targets} domain={mailDomain} onClose={() => setMailOpen(false)}
       onSent={() => { setMailOpen(false); setNotice({ text: '送りました', mail: true }); }} />}

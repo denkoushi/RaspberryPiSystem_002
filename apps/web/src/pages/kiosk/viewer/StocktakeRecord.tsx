@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { putStocktakePhoto, setStocktakeCount } from '../../../api/domains/stocktake';
 import { Dialog } from '../../../components/ui/Dialog';
+import { SCAN_CAMERA_HOLD_MS } from '../../../features/barcode-scan/heldCameraStream';
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
 import { StocktakePartPicker, StocktakeShelfPicker } from '../../../features/kiosk/viewer/StocktakePicker';
 import { HaizenIcon } from '../../../features/mobile-placement/haizen/HaizenIcon';
@@ -171,7 +172,7 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
         </div>
       </div>
     </Dialog>}
-    {cameraSlot !== null && <ShelfPhotoCamera continuous captureDisabled={busy} captureError={error} onCapture={capture} onClose={() => {
+    {cameraSlot !== null && <ShelfPhotoCamera continuous holdCameraMs={SCAN_CAMERA_HOLD_MS} captureDisabled={busy} captureError={error} onCapture={capture} onClose={() => {
       clearError();
       setCameraSlot(null);
     }} renderCamera={({ videoRef, close, capture, captureDisabled, error }) =>
