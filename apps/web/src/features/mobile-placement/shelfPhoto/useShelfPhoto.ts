@@ -27,6 +27,9 @@ function urlFor(blob: Blob) {
     entries.set(blob, entry);
     // Revoked later unless a mounted photo takes it (a render can be discarded before its effect runs).
     scheduleRevoke(blob, entry);
+  } else if (entry.users === 0) {
+    // Restart the wait so the URL is not revoked between this render and its effect.
+    scheduleRevoke(blob, entry);
   }
   return entry;
 }

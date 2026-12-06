@@ -22,16 +22,17 @@ describe('shelf photos', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
     const hook = renderHook(({ version }) => useShelfPhoto('西-北-01', version), { wrapper, initialProps: { version: 'v1' } });
     await waitFor(() => expect(hook.result.current.url).toBe('blob:first'));
     expect(getMobilePlacementShelfPhoto).toHaveBeenCalledWith('西-北-01', 'v1');
     hook.rerender({ version: 'v2' });
     await waitFor(() => expect(hook.result.current.url).toBe('blob:second'));
-    try {
       expect(revoke).not.toHaveBeenCalled();
       vi.advanceTimersByTime(SHELF_PHOTO_URL_KEEP_MS);
       expect(revoke).toHaveBeenCalledWith('blob:first');
       hook.unmount();
+      expect(revoke).not.toHaveBeenCalledWith('blob:second');
       vi.advanceTimersByTime(SHELF_PHOTO_URL_KEEP_MS);
       expect(revoke).toHaveBeenCalledWith('blob:second');
     } finally { vi.useRealTimers(); }
