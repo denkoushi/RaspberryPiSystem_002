@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getViewerDataFromApp, getViewerDataFromServer } from '../../api/domains/kiosk-viewer';
 import { stocktakeTargetsQuery } from '../../api/domains/stocktake';
@@ -21,10 +21,13 @@ import { StocktakePanel } from './viewer/StocktakePanel';
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 import type { HaizenVerifyRecord } from '../../features/kiosk/haizen/haizenRecordTypes';
 import type { ViewerSearchWords } from '../../features/kiosk/viewer/viewerSearch';
+import type { ViewerWorkTab } from '../../features/kiosk/viewer/ViewerWorkScreens';
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
 
 const NATIVE_BASE = HAIZEN_NATIVE_ROOT;
 const isNative = isHaizenNativeAvailable;
+const ViewerWorkScreens = lazy(() => import('../../features/kiosk/viewer/ViewerWorkScreens'));
+const workTabs = [['verify', '照合'], ['place', '配膳']] as const;
 
 /** In the app the saved file is read; in a plain browser the server is asked once. */
 function useViewerData() {
@@ -97,7 +100,9 @@ function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecor
 export function KioskViewerPage() {
   const query = useViewerData();
   const online = useMobileConnectivity();
-  const [view, setView] = useState<'haizen' | 'verify' | 'stocktake'>('haizen');
+  const [view, setView] = useState<'haizen' | 'history' | 'stocktake' | ViewerWorkTab>('haizen');
+  const workTab = view === 'verify' || view === 'place' ? view : null;
+  const [workStarted, setWorkStarted] = useState(false);
   const stocktake = view === 'stocktake';
   const stocktakeQuery = useQuery({ ...stocktakeTargetsQuery, enabled: stocktake, refetchInterval: 30_000 });
   const [stocktakeTerm, setStocktakeTerm] = useState('');
@@ -159,18 +164,28 @@ export function KioskViewerPage() {
         <button type="button" aria-label="次の棚" disabled={currentIndex < 0 || currentIndex >= visibleShelves.length - 1} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(1)}>›</button>
       </> : <div role="group" aria-label="画面" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2">
         <button type="button" aria-pressed={view === 'haizen'} className={tabClass(view === 'haizen')} onClick={() => { setView('haizen'); setShelfCode(null); }}>配膳の場所</button>
-        <button type="button" aria-pressed={view === 'verify'} className={tabClass(view === 'verify')} onClick={() => { setView('verify'); setShelfCode(null); }}>照合の記録</button>
+        <button type="button" aria-pressed={view === 'history'} className={tabClass(view === 'history')} onClick={() => { setView('history'); setShelfCode(null); }}>照合の記録</button>
         <button type="button" aria-pressed={stocktake} className={tabClass(stocktake)} onClick={() => { setView('stocktake'); setSearchOpen(false); }}>棚卸</button>
       </div>}
+      {!inShelf && <div role="group" aria-label="作業" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2">
+        {workTabs.map(([tab, label]) => <button key={tab} type="button" aria-pressed={view === tab} className={tabClass(view === tab)} onClick={() => {
+          setView(tab);
+          setWorkStarted(true);
+          setSearchOpen(false);
+        }}>{label}</button>)}
+      </div>}
       <span className="flex-1" />
-      <button type="button" onClick={() => setSearchOpen(true)} className="h-12 min-w-0 max-w-[200px] shrink-0 truncate rounded-xl border border-inv-line2 bg-inv-s2 px-4 text-lg font-extrabold text-inv-text">{searchTerm || '検索'}</button>
+      <button type="button" onClick={() => setSearchOpen(true)} className="h-12 min-w-0 max-w-[200px] truncate rounded-xl border border-inv-line2 bg-inv-s2 px-4 text-lg font-extrabold text-inv-text">{searchTerm || '検索'}</button>
       {searchTerm && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => stocktake ? setStocktakeTerm('') : setWords(emptyViewerSearchWords)}>×</button>}
       {online
-        ? <span className="w-16 text-right text-[13px] tabular-nums text-inv-faint">{updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : ''}</span>
+        ? <span className="w-16 shrink-0 text-right text-[13px] tabular-nums text-inv-faint">{updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : ''}</span>
         : <span role="status" className="inline-flex h-12 w-16 shrink-0 items-center justify-center rounded-xl bg-inv-red text-xl font-black text-[#2b0606]">圏外</span>}
     </div>
-    {activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
-    {activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
+    {workStarted && <Suspense fallback={workTab && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}>
+      <ViewerWorkScreens activeTab={workTab} />
+    </Suspense>}
+    {!workTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
+    {!workTab && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
     {stocktake && stocktakeQuery.data && <StocktakePanel {...stocktakeQuery.data} search={stocktakeTerm} searchOpen={searchOpen}
       onSearch={setStocktakeTerm} onCloseSearch={() => setSearchOpen(false)} />}
     {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
@@ -192,7 +207,7 @@ export function KioskViewerPage() {
         {buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], []).map(row => <PartCard key={row.id} row={row} now={now} focused={row.id === focusRowId} />)}
       </div>
     </div>}
-    {data && view === 'verify' && <div className="flex min-h-0 flex-1 flex-col">
+    {data && view === 'history' && <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 gap-2 border-b border-inv-line px-3 py-2.5">
         <div role="group" aria-label="期間" className="inline-flex overflow-hidden rounded-xl border border-inv-line2">
           {([['today', '今日'], ['week', '7日']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={period === value} className={chipClass(period === value, 'w-16')} onClick={() => setPeriod(value)}>{label}</button>)}

@@ -39,24 +39,28 @@ const menuTiles = [
 
 export type HaizenHubSheet = 'menu' | 'shelves' | 'inputs' | 'pending' | 'needs_check' | null;
 
-export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, onShelfMaster, onPhoto }: {
+export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, onShelfMaster, onPhoto, embeddedTab }: {
   mp: HaizenState; shelves: ReturnType<typeof useRegisteredShelves>;
   sheet: HaizenHubSheet; setSheet: (sheet: HaizenHubSheet) => void;
   branches: ReturnType<typeof useOrderPlacementBranches>;
-  onNavigate: (path: string) => void; onShelfMaster: () => void; onPhoto?: () => void;
-}) {
+} & (
+  | { embeddedTab?: never; onNavigate: (path: string) => void; onShelfMaster: () => void; onPhoto?: () => void }
+  | { embeddedTab: 'verify' | 'place'; onNavigate?: never; onShelfMaster?: never; onPhoto?: never }
+)) {
+  const embedded = embeddedTab !== undefined;
   const [params] = useSearchParams();
-  const targetFseiban = params.get('scheduleFseiban') || undefined;
-  const targetProductNo = params.get('scheduleProductNo') || undefined;
+  const targetFseiban = embedded ? undefined : params.get('scheduleFseiban') || undefined;
+  const targetProductNo = embedded ? undefined : params.get('scheduleProductNo') || undefined;
   const schedule = useScheduleSeiban(targetFseiban);
   const queryClient = useQueryClient();
   const targetPart = schedule.data?.parts.find((part) => part.productNo === targetProductNo);
-  const [tab, setTab] = useState<'verify' | 'place'>(() => {
-    if (targetFseiban) return 'verify';
+  const [phoneTab, setPhoneTab] = useState<'verify' | 'place'>(() => {
+    if (embedded || targetFseiban) return 'verify';
     try { return localStorage.getItem('haizen-tab') === 'place' ? 'place' : 'verify'; } catch { return 'verify'; }
   });
+  const tab = embeddedTab ?? phoneTab;
   const switchTab = (next: 'verify' | 'place') => {
-    setTab(next);
+    setPhoneTab(next);
     try { localStorage.setItem('haizen-tab', next); } catch { /* Storage may be disabled on the kiosk. */ }
   };
   const flow = useHaizenWorkflow(mp, tab === 'verify', targetPart?.state === 'verified' && schedule.data
@@ -176,7 +180,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
     if (tab === 'verify' && targetFseiban) void sending.then((result) => {
       if (result.status === 'needs_check') return;
       void queryClient.invalidateQueries({ queryKey: scheduleSeibanQueryKey, refetchType: 'none' });
-      if (targetProductNo) onNavigate(scheduleDetailPath(targetFseiban));
+      if (targetProductNo) onNavigate?.(scheduleDetailPath(targetFseiban));
       else void schedule.refetch();
     }, () => {});
     void sending.then((result) => setPlaceToast(result.status === 'sent' && result.response.action === 'stale'
@@ -229,9 +233,11 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
   const resultTitle = flow.result === 'ok' ? '一致' : flow.result === 'ng' ? '不一致' : flow.result === 'not-found' ? (slipDetails?.reason === 'part_required' ? 'あと1つ' : '未登録') : '照合できませんでした';
   const resultColor = flow.result === 'ok' ? colors.ok : flow.result === 'ng' ? colors.ng : colors.shelf;
 
-  return <div style={haizenPhoneStyle} onPointerDown={unlockHaizenSound} onClickCapture={(e) => { if ((e.target as Element).closest('button')) playHaizenSound('tap'); }} className={hp.frame}>
-    <div className="relative mx-auto flex min-h-0 w-full max-w-[480px] flex-1 flex-col">
-      <main className="relative flex min-h-0 flex-1 flex-col gap-2.5 px-3.5 pt-3.5">
+  const Content = embedded ? 'div' : 'main';
+  const dockWidth = embedded ? ' mx-auto w-full max-w-[480px]' : '';
+  return <div style={haizenPhoneStyle} onPointerDown={unlockHaizenSound} onClickCapture={(e) => { if ((e.target as Element).closest('button')) playHaizenSound('tap'); }} className={embedded ? hp.embeddedFrame : hp.frame}>
+    <div className={embedded ? 'relative flex min-h-0 w-full flex-1 flex-col pb-3' : hp.content}>
+      <Content className="relative flex min-h-0 flex-1 flex-col gap-2.5 px-3.5 pt-3.5">
         {tab === 'verify' ? <>
           {targetFseiban && <section aria-label="照合の狙い" className="shrink-0 rounded-[14px] border border-[var(--hp-line)] bg-[var(--hp-panel)] px-3 py-2">
             <div className="flex items-center justify-between gap-2 font-mono font-bold"><span>{targetFseiban}</span><time dateTime={schedule.data?.partsCompleteDate ?? undefined} style={{ color: scheduleDateColor(schedule.data?.partsCompleteDate ?? null) }}>{formatScheduleDate(schedule.data?.partsCompleteDate ?? null)}</time></div>
@@ -239,7 +245,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
               : <div className={hp.muted}>{schedule.data ? schedule.data.counts.pending + schedule.data.counts.verified : '…'}</div>}
           </section>}
           {targetNotice && <p role="status" className="shrink-0 font-bold text-[var(--hp-shelf)]">{targetNotice}</p>}
-          {localData.offline && <div className="flex shrink-0"><MobileOfflineChip {...localData} /></div>}
+          {!embedded && localData.offline && <div className="flex shrink-0"><MobileOfflineChip {...localData} /></div>}
           {mp.actualSlipImageOcrBusy && <p role="status" className={hp.muted}>写真を読取中…</p>}
           {mp.actualSlipOcrFeedback.message && <p role="status" className={`text-sm ${hp.muted}`}>{mp.actualSlipOcrFeedback.message}</p>}
           {flow.pending ? <p role="status" aria-label="照合中" className={hp.muted}>照合中…</p> : flow.result === 'ok' ? <>
@@ -262,19 +268,19 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
             {flow.result === 'not-found' && <div className="flex shrink-0 gap-2">{onPhoto && <button type="button" className={`${hp.mini} !h-11 flex-1`} onClick={onPhoto}>写真で製番</button>}<button type="button" className={`${hp.mini} !h-11 flex-1`} onClick={() => setSheet('inputs')}>部品番号</button></div>}
           </>}
           <section aria-label="棚の写真" className="flex min-h-0 flex-1 flex-col pt-1">
-            <HaizenShelfPhotoList key={`${mp.transferOrder}:${verifyBranchNo}:${previousShelfCodes.join()}`} compact shelves={verifyShelves} previousShelfCodes={previousShelfCodes} shelfCounts={targetFseiban ? scheduleShelfCounts : undefined}
+            <HaizenShelfPhotoList key={`${mp.transferOrder}:${verifyBranchNo}:${previousShelfCodes.join()}`} compact wide={embedded} shelves={verifyShelves} previousShelfCodes={previousShelfCodes} shelfCounts={targetFseiban ? scheduleShelfCounts : undefined}
               allShelvesToggle={hasLinkedShelves ? { pressed: showAllVerifyShelves, onToggle: () => setShowAllVerifyShelves((show) => !show) } : undefined}
               loading={shelves.isLoading} error={shelves.isError} onRetry={() => void shelves.refetch()} selected={verifyShelfCode} onSelect={setVerifyShelfCode}
               disabled={flow.result !== 'ok' || verifyBranchNo === null} onScan={() => mp.setScanField('shelf')} onExpand={() => setSheet('shelves')} />
           </section>
         </> : <>
-        {(queue.offline || queue.pending.length > 0 || queue.needsCheck.length > 0) && <div aria-label="送信状況" className="flex shrink-0 gap-1.5">
-          {queue.offline && <MobileOfflineChip offline />}
+        {((!embedded && queue.offline) || queue.pending.length > 0 || queue.needsCheck.length > 0) && <div aria-label="送信状況" className="flex shrink-0 gap-1.5">
+          {!embedded && queue.offline && <MobileOfflineChip offline />}
           {queue.pending.length > 0 && <button type="button" className={`${hp.chip} !text-orange-400`} onClick={() => setSheet('pending')}>未送信 {queue.pending.length}</button>}
           {queue.needsCheck.length > 0 && <button type="button" className={`${hp.chip} !text-[var(--hp-ng)]`} onClick={() => { setConfirmDeleteId(null); setSheet('needs_check'); }}>要確認 {queue.needsCheck.length}</button>}
         </div>}
         <section aria-label="棚の写真" className="flex min-h-0 flex-1 flex-col pt-1">
-          <HaizenShelfPhotoList key={`${placeSlip?.number}:${selectedBranchNo}:${branchSelectionVersion}:${previousShelfCodes.join()}`} compact shelves={shelves.data?.shelves ?? []} previousShelfCodes={previousShelfCodes}
+          <HaizenShelfPhotoList key={`${placeSlip?.number}:${selectedBranchNo}:${branchSelectionVersion}:${previousShelfCodes.join()}`} compact wide={embedded} shelves={shelves.data?.shelves ?? []} previousShelfCodes={previousShelfCodes}
             loading={shelves.isLoading} error={shelves.isError} onRetry={() => void shelves.refetch()} selected={mp.shelfCode} onSelect={mp.selectShelf}
             disabled={!hasPlaceSlip || selectedBranchNo === null} onScan={() => mp.setScanField('shelf')} onExpand={() => setSheet('shelves')}>
             {hasPlaceSlip && branches.branchStatus === 'loading' && <p className={`text-[11px] ${hp.muted}`}>分配一覧を読み込み中…</p>}
@@ -284,8 +290,8 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
         {(toast || registerError) && <div role={registerError ? 'alert' : 'status'} className={`absolute bottom-2 left-1/2 z-20 flex max-w-[calc(100%-28px)] -translate-x-1/2 items-center gap-1.5 rounded-2xl bg-[var(--hp-ink)] px-3.5 py-2 text-[14px] font-black ${registerError ? 'text-red-700' : 'text-[var(--hp-bg)]'}`}>
           {!registerError && <HaizenIcon name="check" className="h-[18px] w-[18px] shrink-0" />}<span className="break-words">{registerError || toast}</span>
         </div>}
-      </main>
-      {(tab === 'place' ? hasPlaceSlip : flow.result === 'ok') && <div className="shrink-0 px-3.5 pt-2">
+      </Content>
+      {(tab === 'place' ? hasPlaceSlip : flow.result === 'ok') && <div className={`shrink-0 px-3.5 pt-2${dockWidth}`}>
         <div role="group" aria-label="分配" className="flex h-14 gap-0.5 rounded-2xl border border-[var(--hp-line)] bg-[var(--hp-panel)] p-[3px]">
           {[0, 1, 2, 3, 4, 5].map((branchNo) => <button key={branchNo} type="button" aria-label={branchNo === 0 ? "分配なし" : `分配${branchNo}`} style={{ flex: branchNo === 0 ? 1.7 : 1 }} aria-pressed={activeBranchNo === branchNo}
             disabled={branchNo === 0 ? hasNumbered : hasNone}
@@ -295,7 +301,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
           </button>)}
         </div>
       </div>}
-      <div className="grid shrink-0 h-[80px] grid-cols-3 gap-2 px-3.5 pt-2">
+      <div className={`grid shrink-0 h-[80px] grid-cols-3 gap-2 px-3.5 pt-2${dockWidth}`}>
         <HaizenSlipButton onClear={tab === "place" && placeSlip?.kind === "mo" ? () => { setPlaceSlip(null); setSelectedBranchNo(null); } : undefined} label="移動票" color={colors.slip}
           value={tab === 'verify' ? mp.transferOrder : placeSlip?.kind === 'mo' ? placeSlip.number : ''} onClick={() => mp.setScanField('transferOrder')} />
         <HaizenSlipButton onClear={tab === "place" && placeSlip?.kind === "po" ? () => { setPlaceSlip(null); setSelectedBranchNo(null); } : undefined} label="現品票" color={colors.actual}
@@ -307,17 +313,17 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
           {primaryLabel}
         </button>
       </div>
-      <HaizenBottomNav active={tab} onMenu={() => setSheet('menu')} onSelect={(next) => {
+      {onNavigate && <HaizenBottomNav active={tab} onMenu={() => setSheet('menu')} onSelect={(next) => {
         if (next === 'verify' || next === 'place') switchTab(next);
         else onNavigate(next === 'purchase' ? '/kiosk/purchase-order-lookup' : '/kiosk/mobile-placement/part-search');
-      }} />
+      }} />}
     </div>
-    {sheet === 'shelves' && <HaizenShelfPhotoPicker shelfCounts={tab === 'verify' && targetFseiban ? scheduleShelfCounts : undefined} shelves={shelves.data?.shelves ?? []} previousShelfCodes={previousShelfCodes}
+    {sheet === 'shelves' && <HaizenShelfPhotoPicker wide={embedded} shelfCounts={tab === 'verify' && targetFseiban ? scheduleShelfCounts : undefined} shelves={shelves.data?.shelves ?? []} previousShelfCodes={previousShelfCodes}
       loading={shelves.isLoading} error={shelves.isError} onRetry={() => void shelves.refetch()} selected={activeShelfCode}
       onSelect={(code) => { if (tab === 'verify') setVerifyShelfCode(code); else mp.selectShelf(code); setSheet(null); }} onClose={() => setSheet(null)}
       onScan={() => { setSheet(null); mp.setScanField('shelf'); }} onMaster={onShelfMaster} />}
-    {(sheet === 'menu' || sheet === 'inputs') && <HaizenSheet title={sheet === 'menu' ? 'ほかの画面' : '部品番号・手入力'} onClose={() => setSheet(null)}>
-      {sheet === 'menu' && <div className="grid grid-cols-2 gap-2">
+    {((sheet === 'menu' && onNavigate) || sheet === 'inputs') && <HaizenSheet title={sheet === 'menu' ? 'ほかの画面' : '部品番号・手入力'} onClose={() => setSheet(null)}>
+      {sheet === 'menu' && onNavigate && <div className="grid grid-cols-2 gap-2">
         {menuTiles.map(tile => <button key={tile.path} type="button" aria-label={tile.label} onClick={() => onNavigate(tile.path)}
           className="flex h-[88px] flex-col items-start justify-between rounded-2xl border border-[var(--hp-line)] bg-[var(--hp-bg)] px-3.5 py-3 text-left text-base font-black leading-tight">
           <span style={{ color: tile.color }}><HaizenIcon name={tile.icon} /></span><span>{tile.label}{tile.hint && <small className={`mt-0.5 block text-[11px] font-bold tracking-[.02em] ${hp.faint}`}>{tile.hint}</small>}</span>

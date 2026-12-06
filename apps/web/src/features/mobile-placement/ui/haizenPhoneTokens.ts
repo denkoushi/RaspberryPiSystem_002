@@ -15,11 +15,13 @@ export const haizenPhoneStyle = {
   '--hp-hermes-gutter': hermesGutter,
 } as CSSProperties;
 
+const frameSurface = 'flex flex-col bg-[var(--hp-bg)] text-[var(--hp-ink)] [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[var(--hp-ink)]';
 // Fixed full-screen phone frame; sits below the Tailscale band when it is shown.
-const frame = 'fixed inset-x-0 bottom-0 top-[var(--mobile-top-band,0px)] z-40 flex flex-col bg-[var(--hp-bg)] text-[var(--hp-ink)] [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[var(--hp-ink)]';
+const frame = `fixed inset-x-0 bottom-0 top-[var(--mobile-top-band,0px)] z-40 ${frameSurface}`;
 
 export const hp = {
   frame,
+  embeddedFrame: `relative isolate min-h-0 flex-1 ${frameSurface}`,
   screen: `${frame} overflow-hidden`,
   content: 'relative mx-auto flex min-h-0 w-full max-w-[480px] flex-1 flex-col',
   iconButton: 'grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[var(--hp-line)] bg-[var(--hp-panel)] disabled:opacity-40',

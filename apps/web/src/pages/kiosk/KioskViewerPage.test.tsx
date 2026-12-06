@@ -13,6 +13,16 @@ vi.mock('../../components/common/ProtectedImage', () => ({
   ProtectedImage: ({ path, alt }: { path: string; alt: string }) => <img src={path} alt={alt} />
 }));
 
+vi.mock('../../features/mobile-placement/local-data/mobileLocalDataSync', () => ({ syncMobileLocalData: vi.fn() }));
+vi.mock('../../features/barcode-scan', () => ({
+  KIOSK_STANDARD_BARCODE_SCAN_SESSION: {},
+  BarcodeScanModal: ({ open, onSuccess }: { open: boolean; onSuccess: (value: string) => void }) => open
+    ? <div role="dialog" aria-label="読取">
+      <button type="button" onClick={() => onSuccess('1234567890')}>移動票の読取結果</button>
+      <button type="button" onClick={() => onSuccess('9876543210')}>現品票の読取結果</button>
+    </div> : null
+}));
+
 const now = new Date().toISOString();
 const row = { verified: true, dueDate: null, sendOutDate: null, id: 'r1', source: 'branch', shelfCodeRaw: 'A-1', manufacturingOrderBarcodeRaw: '1234567', branchNo: 0,
   fseiban: 'FS100', fhincd: 'HB-01', fhinmei: 'ベースプレート', machineName: 'MH-500', updatedAt: now };
@@ -139,6 +149,68 @@ describe('KioskViewerPage in a browser', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getAllByTestId('web-photo').length).toBe(2);
   });
+});
+
+it('opens the work screens in place and keeps the two workflows independent', async ({ onTestFinished }) => {
+  window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+  const url = window.location.href;
+  window.history.replaceState(window.history.state, '', '/kiosk/viewer');
+  onTestFinished(() => window.history.replaceState(window.history.state, '', url));
+  const historyLength = window.history.length;
+  vi.mocked(api.get).mockImplementation(async (path) => {
+    if (path === '/mobile-placement/registered-shelves') {
+      return { data: { shelves: viewer.shelves.shelves.map(shelf => ({ ...shelf, photoUpdatedAt: null })) } };
+    }
+    if (path === '/mobile-placement/order-placement-branches') return { data: { branches: [] } };
+    return { data: { machines: [], landmarks: [] } };
+  });
+  vi.mocked(api.post).mockResolvedValue({ data: { ok: false, reason: 'order_not_found' } });
+  mount();
+  await screen.findByRole('button', { name: '棚 ロボドリル北' });
+  expect(api.get).not.toHaveBeenCalled();
+
+  const verify = screen.getByRole('button', { name: '照合', exact: true });
+  const place = screen.getByRole('button', { name: '配膳', exact: true });
+  const scan = (slip: '移動票' | '現品票') => {
+    fireEvent.click(screen.getByRole('button', { name: `${slip}を読む` }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '読取' })).getByRole('button', { name: `${slip}の読取結果` }));
+  };
+  fireEvent.click(verify);
+  const shelves = await screen.findByRole('region', { name: '棚の写真' });
+  expect((await within(shelves).findByRole('button', { name: '棚 ロボドリル北' })).parentElement).toHaveClass('grid-cols-3');
+  expect(verify).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: '配膳の場所' })).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'ほかの画面' })).not.toBeInTheDocument();
+
+  scan('移動票');
+  scan('現品票');
+  await screen.findByRole('status', { name: '未登録' });
+  expect(screen.queryByRole('button', { name: '写真で製番' })).not.toBeInTheDocument();
+
+  fireEvent.click(place);
+  expect(verify).toHaveAttribute('aria-pressed', 'false');
+  expect(place).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByText('1234567890')).not.toBeInTheDocument();
+  scan('現品票');
+  const put = screen.getByRole('button', { name: 'ここに置く' });
+  expect(put.parentElement).toHaveClass('mx-auto', 'max-w-[480px]');
+  expect(screen.getByRole('group', { name: '分配' }).parentElement).toHaveClass('mx-auto', 'max-w-[480px]');
+  const placeShelves = screen.getByRole('region', { name: '棚の写真' });
+  expect(within(placeShelves).getByRole('button', { name: '棚 ロボドリル北' }).parentElement).toHaveClass('grid-cols-3');
+  fireEvent.click(screen.getByRole('button', { name: '分配なし' }));
+  fireEvent.click(within(placeShelves).getByRole('button', { name: '大きい画面で選ぶ' }));
+  const picker = screen.getByRole('dialog', { name: '棚を選ぶ' });
+  expect(within(picker).queryByRole('button', { name: '棚マスタ' })).not.toBeInTheDocument();
+  fireEvent.click(within(picker).getByRole('button', { name: '戻る' }));
+
+  fireEvent.click(verify);
+  expect(screen.getByRole('button', { name: '移動票を読む' })).toHaveTextContent('1234567890');
+  fireEvent.click(screen.getByRole('button', { name: '照合の記録' }));
+  expect(screen.queryByRole('button', { name: '移動票を読む' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '照合の記録' })).toHaveAttribute('aria-pressed', 'true');
+  expect(window.location.pathname).toBe('/kiosk/viewer');
+  expect(window.history.length).toBe(historyLength);
 });
 
 describe('KioskViewerPage stocktake', () => {

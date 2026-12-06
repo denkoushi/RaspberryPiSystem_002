@@ -1,0 +1,32 @@
+import { useState } from 'react';
+import { MemoryRouter, useInRouterContext } from 'react-router-dom';
+
+import { HaizenHub } from '../../mobile-placement/haizen/HaizenHub';
+import { MobileSyncProvider } from '../../mobile-placement/sync/MobileSyncProvider';
+import { useMobilePlacementPageState } from '../../mobile-placement/useMobilePlacementPageState';
+import { useOrderPlacementBranches } from '../../mobile-placement/useOrderPlacementBranches';
+import { useRegisteredShelves } from '../../mobile-placement/useRegisteredShelves';
+
+import type { HaizenTab } from '../../mobile-placement/haizen/HaizenBottomNav';
+import type { HaizenHubSheet } from '../../mobile-placement/haizen/HaizenHub';
+
+export type ViewerWorkTab = Extract<HaizenTab, 'verify' | 'place'>;
+
+function ViewerWorkHub({ activeTab }: { activeTab: ViewerWorkTab }) {
+  const mp = useMobilePlacementPageState();
+  const [sheet, setSheet] = useState<HaizenHubSheet>(null);
+  const shelves = useRegisteredShelves();
+  const branches = useOrderPlacementBranches(mp.orderBarcode);
+
+  return <HaizenHub mp={mp} sheet={sheet} setSheet={setSheet} shelves={shelves} branches={branches} embeddedTab={activeTab} />;
+}
+
+export default function ViewerWorkScreens({ activeTab }: { activeTab: ViewerWorkTab | null }) {
+  const hasRouter = useInRouterContext();
+  const work = activeTab && <ViewerWorkHub activeTab={activeTab} />;
+
+  // Keep the outbox running after the user returns to a viewing tab.
+  return <MobileSyncProvider>
+    {hasRouter ? work : <MemoryRouter>{work}</MemoryRouter>}
+  </MobileSyncProvider>;
+}
