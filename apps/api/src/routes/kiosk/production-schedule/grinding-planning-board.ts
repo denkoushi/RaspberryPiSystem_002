@@ -584,15 +584,22 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     return result;
   });
 
-  app.put('/kiosk/production-schedule/grinding-planning-board/seiban-order', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
-    const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
-    const scope = deps.resolveLocationScopeContext(clientDevice);
-    const body = orderBodySchema.parse(request.body);
-    const previousOrder = new Set(stateOrder(await getOrCreateState(scope.siteKey, [])));
-    const result = await updateGrindingPlanningBoardSeibanOrder({ siteKey: scope.siteKey, ...body });
-    const added = result.seibanOrder.filter((fseiban) => !previousOrder.has(fseiban));
-    await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, added);
-    await afterBoardWrite(scope.siteKey);
-    return result;
+  app.route({
+    method: ['PUT', 'POST'],
+    url: '/kiosk/production-schedule/grinding-planning-board/seiban-order',
+    config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT },
+    handler: async (request) => {
+      const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
+      const scope = deps.resolveLocationScopeContext(clientDevice);
+      const body = orderBodySchema.parse(request.body);
+      const previousOrder = new Set(stateOrder(await getOrCreateState(scope.siteKey, [])));
+      const result = await updateGrindingPlanningBoardSeibanOrder({
+        siteKey: scope.siteKey, ...body, ...(request.method === 'POST' ? { addByDueDate: true } : {})
+      });
+      const added = result.seibanOrder.filter((fseiban) => !previousOrder.has(fseiban));
+      await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, added);
+      await afterBoardWrite(scope.siteKey);
+      return result;
+    }
   });
 }

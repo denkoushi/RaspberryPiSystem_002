@@ -44,7 +44,7 @@ describe('grinding planning board seiban candidates route', () => {
     const requireClientDevice = vi.fn(async () => ({
       id: 'device-1', apiKey: 'key-1', name: 'terminal-1', location: 'site-a', statusClientId: null
     }));
-    mocks.get.mockResolvedValue({ today: '2026-09-11', rangeStart: '2026-08-11', rangeEnd: '2026-10-11', completionFilter: 'incomplete', candidates: [] });
+    mocks.get.mockResolvedValue({ today: '2026-09-11', rangeStart: '2026-08-11', rangeEnd: '2026-12-11', completionFilter: 'incomplete', candidates: [] });
     const app = await createApp(requireClientDevice);
     try {
       const response = await app.inject({
@@ -63,7 +63,7 @@ describe('grinding planning board seiban candidates route', () => {
     const requireClientDevice = vi.fn(async () => ({
       id: 'device-1', apiKey: 'key-1', name: 'terminal-1', location: 'site-a', statusClientId: null
     }));
-    mocks.get.mockResolvedValue({ today: '2026-09-11', rangeStart: '2026-08-11', rangeEnd: '2026-10-11', completionFilter: 'all', candidates: [] });
+    mocks.get.mockResolvedValue({ today: '2026-09-11', rangeStart: '2026-08-11', rangeEnd: '2026-12-11', completionFilter: 'all', candidates: [] });
     const app = await createApp(requireClientDevice);
     try {
       const valid = await app.inject({

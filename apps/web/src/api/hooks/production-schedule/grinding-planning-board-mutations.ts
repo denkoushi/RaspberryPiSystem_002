@@ -44,7 +44,6 @@ import type {
   GrindingPlanningBoardResourceOrderBulkRequest,
   GrindingPlanningBoardPinsRequest,
   GrindingPlanningBoardResourceOrderResponse,
-  GrindingPlanningBoardSeibanOrderRequest,
   GrindingPlanningBoardSeibanChecksRequest,
   GrindingPlanningBoardDueScopeRequest
 } from '@raspi-system/shared-types';
@@ -120,7 +119,7 @@ export function useUpdateKioskGrindingPlanningBoardResourceOrderBulk(options?: {
 export function useUpdateKioskGrindingPlanningBoardSeibanOrder(options?: { invalidateOnSuccess?: boolean }) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: GrindingPlanningBoardSeibanOrderRequest) => updateKioskGrindingPlanningBoardSeibanOrder(payload),
+    mutationFn: updateKioskGrindingPlanningBoardSeibanOrder,
     onSuccess: () => {
       if (options?.invalidateOnSuccess === false) return;
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll });

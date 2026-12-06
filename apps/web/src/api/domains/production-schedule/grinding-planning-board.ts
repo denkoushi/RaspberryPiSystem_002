@@ -189,8 +189,10 @@ export async function updateKioskGrindingPlanningBoardResourceOrderBulk(payload:
   return data;
 }
 
-export async function updateKioskGrindingPlanningBoardSeibanOrder(payload: GrindingPlanningBoardSeibanOrderRequest) {
-  const { data } = await api.put<{ sourceRevision: string; seibanOrder: string[]; uncheckedFseibans: string[] }>(
+export async function updateKioskGrindingPlanningBoardSeibanOrder({
+  addByDueDate, ...payload
+}: GrindingPlanningBoardSeibanOrderRequest & { addByDueDate?: boolean }) {
+  const { data } = await api[addByDueDate ? 'post' : 'put']<{ sourceRevision: string; seibanOrder: string[]; uncheckedFseibans: string[] }>(
     '/kiosk/production-schedule/grinding-planning-board/seiban-order',
     payload
   );

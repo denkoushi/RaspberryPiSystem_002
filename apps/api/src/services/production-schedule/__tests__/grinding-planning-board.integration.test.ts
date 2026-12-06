@@ -1372,7 +1372,7 @@ describeIntegration('grinding planning board service real Postgres integration',
     expect(incomplete).toMatchObject({
       today: '2026-09-11',
       rangeStart: '2026-08-11',
-      rangeEnd: '2026-10-11',
+      rangeEnd: '2026-12-11',
       completionFilter: 'incomplete'
     });
     expect(incomplete.candidates).toEqual([
