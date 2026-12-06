@@ -1,7 +1,8 @@
 ---
 # Upgrade only the rpi-swap package on Pi4 kiosks that still carry a version older than 1.2.4.
-# Post-health host policy: callers report failures without rollback. The swap/zram settings are
-# not touched and nothing reboots.
+# rpi-swap 1.2.1 fails to create swap under a non-UTF-8 locale (stonebase01 runs ja_JP.EUC-JP);
+# 1.2.4 fixes it. Post-health host policy: callers report failures without rollback. The swap/zram
+# settings are not touched and nothing reboots; swap appears after the next manual reboot.
 - name: Read the installed rpi-swap version
   ansible.builtin.command:
     argv: [dpkg-query, '-W', '-f=${Version}', rpi-swap]
@@ -13,24 +14,38 @@
   changed_when: false
   failed_when: false
 
-- name: Upgrade rpi-swap when it is older than 1.2.4
+# Ansible's version test has no Debian comparison, so ask dpkg itself (rc 0 means older).
+- name: Compare the installed rpi-swap version with 1.2.4
+  ansible.builtin.command:
+    argv: [dpkg, --compare-versions, "{{ kiosk_rpi_swap_version.stdout }}", lt, '1.2.4']
+  environment: *kiosk_rpi_swap_env
+  register: kiosk_rpi_swap_older
+  changed_when: false
+  failed_when: kiosk_rpi_swap_older.rc not in [0, 1]
   when:
     - kiosk_rpi_swap_version.rc == 0
     - kiosk_rpi_swap_version.stdout | length > 0
-    - kiosk_rpi_swap_version.stdout is version('1.2.4', '<', version_type='debian')
+
+- name: Upgrade rpi-swap when it is older than 1.2.4
+  when:
+    - kiosk_rpi_swap_older.rc | default(1) == 0
   block:
-    - name: Simulate the upgrade to see which packages would change
+    - name: Simulate the upgrade with the same options as the real one
       ansible.builtin.command:
-        argv: [apt-get, -s, install, --only-upgrade, rpi-swap]
+        argv: [apt-get, -s, --no-install-recommends, install, --only-upgrade, rpi-swap]
       environment: *kiosk_rpi_swap_env
       register: kiosk_rpi_swap_simulation
       changed_when: false
 
-    - name: Refuse to upgrade anything other than rpi-swap
+    # Allowed: upgrading rpi-swap and newly installing packages it needs. Refused: removing any
+    # package or upgrading any installed package other than rpi-swap.
+    - name: Refuse to change any installed package other than rpi-swap
       ansible.builtin.assert:
         that:
-          - kiosk_rpi_swap_simulation.stdout_lines | select('match', '^Inst ') | reject('match', '^Inst rpi-swap ') | list | length == 0
-        fail_msg: "apt would also upgrade other packages; rpi-swap was left as it is."
+          - kiosk_rpi_swap_simulation.stdout_lines | select('match', '^Remv ') | list | length == 0
+          - kiosk_rpi_swap_simulation.stdout_lines | select('match', '^Inst \\S+ \\[') | reject('match', '^Inst rpi-swap ') | list | length == 0
+          - kiosk_rpi_swap_simulation.stdout_lines | select('match', '^Inst rpi-swap ') | list | length == 1
+        fail_msg: "apt would change other installed packages or has no rpi-swap upgrade; rpi-swap was left as it is."
 
     - name: Upgrade only rpi-swap
       ansible.builtin.apt:
@@ -41,3 +56,14 @@
         install_recommends: false
         lock_timeout: 600
       environment: *kiosk_rpi_swap_env
+
+    - name: Read the rpi-swap version after the upgrade
+      ansible.builtin.command:
+        argv: [dpkg-query, '-W', '-f=${Version}', rpi-swap]
+      environment: *kiosk_rpi_swap_env
+      register: kiosk_rpi_swap_after
+      changed_when: false
+
+    - name: Report the upgraded rpi-swap version
+      ansible.builtin.debug:
+        msg: "rpi-swap {{ kiosk_rpi_swap_version.stdout }} -> {{ kiosk_rpi_swap_after.stdout }} on {{ inventory_hostname }}; swap is created at the next reboot."

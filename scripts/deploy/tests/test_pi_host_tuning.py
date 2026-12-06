@@ -54,6 +54,7 @@ def test_signage_swappiness_uses_sysctl_w_only():
     assert "vm.swappiness=100" in body
     assert "sysctl, -w, vm.swappiness=100" in body
     assert "--system" not in body
+    assert "/proc/sys/vm/swappiness" in body
     assert "rescue:" in body
 
 
@@ -65,8 +66,10 @@ def test_kiosk_rpi_swap_upgrade_is_wired_and_limited():
     assert step["rescue"]
     body = _text("kiosk/tasks/rpi-swap-upgrade.yml")
     assert "only_upgrade: true" in body
-    assert "version('1.2.4', '<'" in body
-    assert "apt-get, -s, install, --only-upgrade, rpi-swap" in body
+    assert "dpkg, --compare-versions" in body
+    assert "version_type" not in body
+    assert "apt-get, -s, --no-install-recommends, install, --only-upgrade, rpi-swap" in body
+    assert "^Remv " in body
     assert "ansible.builtin.reboot" not in body
 
 

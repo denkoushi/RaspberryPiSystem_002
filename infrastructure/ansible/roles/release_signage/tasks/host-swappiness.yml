@@ -14,10 +14,16 @@
           vm.swappiness=100
       register: release_signage_swappiness
 
+    # Compare the running value, not the file change, so a failed apply is retried next release.
+    - name: Read the running swappiness
+      ansible.builtin.slurp:
+        src: /proc/sys/vm/swappiness
+      register: release_signage_swappiness_now
+
     - name: Apply the value now without reloading every sysctl file
       ansible.builtin.command:
         argv: [sysctl, -w, vm.swappiness=100]
-      when: release_signage_swappiness.changed
+      when: (release_signage_swappiness_now.content | b64decode | trim) != '100'
       changed_when: true
   rescue:
     - name: Report that swappiness was not applied

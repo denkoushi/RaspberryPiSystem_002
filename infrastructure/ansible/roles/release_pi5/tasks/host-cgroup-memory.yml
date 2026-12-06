@@ -18,6 +18,13 @@
     - name: Back up and rewrite the kernel command line
       when: release_pi5_cmdline_missing | bool
       block:
+        - name: Check the kernel command line before touching it
+          ansible.builtin.assert:
+            that:
+              - (release_pi5_cmdline.content | b64decode).splitlines() | select | list | length == 1
+              - release_pi5_cmdline_text.split() | select('match', '^root=\\S+$') | list | length == 1
+            fail_msg: "cmdline.txt is not a single line with one root= argument; it was left as it is."
+
         - name: Copy a backup outside the FAT boot partition
           ansible.builtin.copy:
             src: /boot/firmware/cmdline.txt
@@ -42,7 +49,8 @@
           ansible.builtin.assert:
             that:
               - (release_pi5_cmdline_after.content | b64decode).splitlines() | select | list | length == 1
-              - "'root=' in (release_pi5_cmdline_after.content | b64decode)"
+              - (release_pi5_cmdline_after.content | b64decode).split() | select('match', '^root=\\S+$') | list | length == 1
+              - (release_pi5_cmdline_after.content | b64decode).split()[:-1] == release_pi5_cmdline_text.split()
               - (release_pi5_cmdline_after.content | b64decode).split() | select('equalto', 'cgroup_enable=memory') | list | length == 1
 
         - name: Report that a reboot is needed
@@ -55,7 +63,13 @@
         dest: /boot/firmware/cmdline.txt
         remote_src: true
       when: release_pi5_cmdline_backup.dest is defined
+      register: release_pi5_cmdline_restore
       ignore_errors: true
+
+    - name: Warn loudly when the restore failed
+      ansible.builtin.debug:
+        msg: "DO NOT REBOOT THE PI5: restoring /boot/firmware/cmdline.txt from {{ release_pi5_cmdline_backup.dest }} failed. Restore it by hand first."
+      when: release_pi5_cmdline_restore is failed
 
     - name: Report that the memory cgroup was not enabled
       ansible.builtin.debug:
