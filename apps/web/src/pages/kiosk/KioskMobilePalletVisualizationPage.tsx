@@ -9,13 +9,13 @@ import {
 import { usePalletVisualizationController } from '../../features/kiosk/pallet-visualization';
 import { PalletVizPhoneView } from '../../features/kiosk/pallet-visualization/PalletVizPhoneView';
 
-export function KioskMobilePalletVisualizationPage() {
+export function KioskMobilePalletVisualizationPage({ embedded = false }: { embedded?: boolean }) {
   const navigate = useNavigate();
   const ctrl = usePalletVisualizationController({
     clientKey: getResolvedClientKey(), enableKeyboardWedge: false, enableSerialBarcodeStream: false,
   });
   return <>
-    <PalletVizPhoneView ctrl={ctrl} onBack={() => navigate('/kiosk/mobile-placement')} />
+    <PalletVizPhoneView ctrl={ctrl} embedded={embedded} onBack={embedded ? undefined : () => navigate('/kiosk/mobile-placement')} />
     <BarcodeScanModal
       open={ctrl.scanOpen}
       formats={BARCODE_FORMAT_PRESET_ONE_DIMENSIONAL_CORE}

@@ -71,3 +71,36 @@
 .sk-screen [role=alert] { color:#ff6e6e; }
 .sk-screen .sk-held { outline:3px dashed #ff6e6e; outline-offset:-3px; }
 .sk-screen .sk-discard { background:#ff6e6e22; border-color:#ff6e6e; }
+
+.sk-embedded { position:relative; gap:0; }
+.sk-embedded .sk-bar { height:64px; gap:12px; padding:0 12px; border-bottom:1px solid var(--sk-line); }
+.sk-embedded .sk-bar h1 { font-size:28px; }
+.sk-embedded .sk-bar span, .sk-embedded .sk-bar b { font-size:18px; }
+.sk-embedded .sk-main {
+  grid-template-columns:minmax(0,230px) minmax(0,1fr);
+  grid-template-rows:536px auto;
+  gap:12px;
+  padding:12px;
+  overflow:auto;
+}
+.sk-embedded .sk-mark { grid-template-columns:minmax(0,1fr) auto; gap:8px; min-height:64px; padding:0 10px; }
+.sk-embedded .sk-mark .sk-mini { display:none; }
+.sk-embedded .sk-mark strong { font-size:18px; }
+.sk-embedded .sk-mark small { font-size:13px; }
+.sk-embedded .sk-compass { gap:8px; }
+.sk-embedded .sk-dir { font-size:22px; }
+.sk-embedded .sk-code { font-size:18px; }
+.sk-embedded .sk-editor { grid-column:1 / -1; }
+.sk-embedded .sk-editor:empty { display:none; }
+.sk-embedded form.sk-editor {
+  display:grid;
+  grid-template-columns:minmax(0,320px) minmax(0,1fr);
+  grid-template-rows:auto 1fr auto;
+  gap:12px 16px;
+}
+.sk-embedded form.sk-editor .sk-photo { grid-row:1 / 4; align-self:start; }
+.sk-embedded .sk-rows { overflow:visible; }
+.sk-embedded .sk-foot { justify-content:space-between; }
+.sk-embedded .sk-foot button { min-height:56px; }
+.sk-embedded .sk-go { flex:0 1 180px; margin-left:auto; }
+.sk-embedded .sk-toast { position:absolute; }

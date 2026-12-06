@@ -1,0 +1,47 @@
+.viewer-more-overlay[role=dialog] {
+  bottom:72px;
+  align-items:flex-end;
+  padding:0;
+  background:#00000099;
+}
+.viewer-more-overlay .viewer-more-panel {
+  max-width:744px;
+  max-height:100%;
+  overflow:auto;
+  margin:0;
+  padding:10px 16px 18px;
+  border:1px solid #263145;
+  border-bottom:0;
+  border-radius:22px 22px 0 0;
+  background:#10161f;
+  color:#eef2f8;
+  box-shadow:none;
+}
+.viewer-more-panel::before {
+  content:'';
+  display:block;
+  width:40px;
+  height:4px;
+  margin:0 auto 10px;
+  border-radius:2px;
+  background:#324059;
+}
+.viewer-more-panel > h2 { margin:0 0 12px; font-size:17px; font-weight:900; }
+.viewer-more-tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-right:-2px; }
+.viewer-more-tiles > button {
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  align-items:flex-start;
+  height:88px;
+  padding:12px 14px;
+  border:1px solid #263145;
+  border-radius:16px;
+  background:#090d14;
+  text-align:left;
+  font-size:17px;
+  font-weight:900;
+  line-height:1.15;
+}
+.viewer-more-mark { width:20px; height:20px; border:2px solid; border-radius:6px; }
+.viewer-more-tiles small { display:block; color:#76839a; font-size:12px; font-weight:700; }

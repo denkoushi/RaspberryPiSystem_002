@@ -20,13 +20,15 @@ import { StocktakePanel } from './viewer/StocktakePanel';
 
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 import type { HaizenVerifyRecord } from '../../features/kiosk/haizen/haizenRecordTypes';
+import type { ViewerMoreTab } from '../../features/kiosk/viewer/ViewerMoreMenu';
 import type { ViewerSearchWords } from '../../features/kiosk/viewer/viewerSearch';
 import type { ViewerWorkTab } from '../../features/kiosk/viewer/ViewerWorkScreens';
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
 
 const NATIVE_BASE = HAIZEN_NATIVE_ROOT;
 const isNative = isHaizenNativeAvailable;
-const ViewerWorkScreens = lazy(() => import('../../features/kiosk/viewer/ViewerWorkScreens'));
+const ViewerMobileScreens = lazy(() => import('./viewer/ViewerMobileScreens'));
+const ViewerMoreMenu = lazy(() => import('../../features/kiosk/viewer/ViewerMoreMenu'));
 const workTabs = [['verify', '照合'], ['place', '配膳']] as const;
 
 /** In the app the saved file is read; in a plain browser the server is asked once. */
@@ -53,7 +55,7 @@ function ShelfImage({ shelf, retryKey, fill = false }: { shelf: RegisteredShelfE
   </div>;
 }
 
-const tabClass = (on: boolean) => `h-12 shrink-0 whitespace-nowrap px-[18px] text-lg font-extrabold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
+const tabClass = (on: boolean) => `h-12 shrink-0 whitespace-nowrap px-3.5 text-lg font-extrabold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
 const chipClass = (on: boolean, width = 'px-3.5') => `h-11 ${width} text-base font-bold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
 const navButton = 'inline-flex h-12 shrink-0 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s2 text-lg font-bold text-inv-text';
 
@@ -100,10 +102,19 @@ function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecor
 export function KioskViewerPage() {
   const query = useViewerData();
   const online = useMobileLinkStatus();
-  const [view, setView] = useState<'haizen' | 'history' | 'stocktake' | ViewerWorkTab>('haizen');
+  const [view, setView] = useState<'haizen' | 'history' | 'stocktake' | ViewerWorkTab | ViewerMoreTab>('haizen');
   const workTab = view === 'verify' || view === 'place' ? view : null;
-  const [workStarted, setWorkStarted] = useState(false);
   const stocktake = view === 'stocktake';
+  const moreTab = view === 'haizen' || view === 'history' || stocktake || view === 'verify' || view === 'place' ? null : view;
+  const [mobileStarted, setMobileStarted] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const mobileTab = workTab || moreTab;
+  const selectMobile = (tab: ViewerWorkTab | ViewerMoreTab) => {
+    setView(tab);
+    setMobileStarted(true);
+    setSearchOpen(false);
+    setMenuOpen(false);
+  };
   const stocktakeQuery = useQuery({ ...stocktakeTargetsQuery, enabled: stocktake, refetchInterval: 30_000 });
   const [stocktakeTerm, setStocktakeTerm] = useState('');
   const [shelfCode, setShelfCode] = useState<string | null>(null);
@@ -136,7 +147,7 @@ export function KioskViewerPage() {
   const visibleShelves = shelves.filter(shelf => !hasWord || matchedShelves.has(shelf.shelfCodeRaw));
   const pickHit = (picked: ViewerSearchWords, code: string, rowId: string) => {
     setWords(picked); setSearchOpen(false);
-    if (workTab) setView('haizen');
+    if (mobileTab) setView('haizen');
     else if (view !== 'haizen') return;
     const found = shelves.some(shelf => shelf.shelfCodeRaw === code);
     setShelfCode(found ? code : null);
@@ -156,6 +167,8 @@ export function KioskViewerPage() {
   const updatedAt = (stocktake ? null : data?.dataUpdatedAt)
     ?? (activeQuery.dataUpdatedAt ? new Date(activeQuery.dataUpdatedAt).toISOString() : null);
   const inShelf = view === 'haizen' && current !== null;
+  const pressed = (tab: typeof view) => !menuOpen && view === tab;
+  const moreSelected = menuOpen || moreTab !== null;
 
   return <section className="relative -m-4 flex min-h-0 flex-1 flex-col overflow-hidden bg-inv-bg text-inv-text [color-scheme:dark] [font-feature-settings:'palt']">
     <div className="order-1 flex h-[72px] shrink-0 items-center gap-2 border-t border-inv-line bg-inv-s1 pl-3 pr-[76px]">
@@ -164,29 +177,28 @@ export function KioskViewerPage() {
         <button type="button" aria-label="前の棚" disabled={currentIndex <= 0} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(-1)}>‹</button>
         <button type="button" aria-label="次の棚" disabled={currentIndex < 0 || currentIndex >= visibleShelves.length - 1} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(1)}>›</button>
       </> : <div role="group" aria-label="画面" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2">
-        <button type="button" aria-pressed={view === 'haizen'} className={tabClass(view === 'haizen')} onClick={() => { setView('haizen'); setShelfCode(null); }}>配膳の場所</button>
-        <button type="button" aria-pressed={view === 'history'} className={tabClass(view === 'history')} onClick={() => { setView('history'); setShelfCode(null); }}>照合の記録</button>
-        <button type="button" aria-pressed={stocktake} className={tabClass(stocktake)} onClick={() => { setView('stocktake'); setSearchOpen(false); }}>棚卸</button>
+        <button type="button" aria-pressed={pressed('haizen')} className={tabClass(pressed('haizen'))} onClick={() => { setView('haizen'); setShelfCode(null); setMenuOpen(false); }}>配膳の場所</button>
+        <button type="button" aria-pressed={pressed('history')} className={tabClass(pressed('history'))} onClick={() => { setView('history'); setShelfCode(null); setMenuOpen(false); }}>照合の記録</button>
+        <button type="button" aria-pressed={pressed('stocktake')} className={tabClass(pressed('stocktake'))} onClick={() => { setView('stocktake'); setSearchOpen(false); setMenuOpen(false); }}>棚卸</button>
       </div>}
       {!inShelf && <div role="group" aria-label="作業" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2">
-        {workTabs.map(([tab, label]) => <button key={tab} type="button" aria-pressed={view === tab} className={tabClass(view === tab)} onClick={() => {
-          setView(tab);
-          setWorkStarted(true);
-          setSearchOpen(false);
-        }}>{label}</button>)}
+        {workTabs.map(([tab, label]) => <button key={tab} type="button" aria-pressed={pressed(tab)} className={tabClass(pressed(tab))} onClick={() => selectMobile(tab)}>{label}</button>)}
       </div>}
+      <button type="button" aria-label="ほかの画面" aria-haspopup="dialog" aria-expanded={menuOpen} aria-pressed={moreSelected}
+        className={`h-12 w-12 shrink-0 rounded-xl border border-inv-line2 text-xl font-black ${moreSelected ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`}
+        onClick={() => { setSearchOpen(false); setMenuOpen(!menuOpen); }}>⋮</button>
       <span className="flex-1" />
-      <button type="button" onClick={() => setSearchOpen(true)} className="h-12 min-w-0 max-w-[200px] truncate rounded-xl border border-inv-line2 bg-inv-s2 px-4 text-lg font-extrabold text-inv-text">{searchTerm || '検索'}</button>
+      <button type="button" onClick={() => { setMenuOpen(false); setSearchOpen(true); }} className="h-12 min-w-0 max-w-[200px] truncate rounded-xl border border-inv-line2 bg-inv-s2 px-4 text-lg font-extrabold text-inv-text">{searchTerm || '検索'}</button>
       {searchTerm && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => stocktake ? setStocktakeTerm('') : setWords(emptyViewerSearchWords)}>×</button>}
       {online
         ? <span className="w-16 shrink-0 text-right text-[13px] tabular-nums text-inv-faint">{updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : ''}</span>
         : <span role="status" className="inline-flex h-12 w-16 shrink-0 items-center justify-center rounded-xl bg-inv-red text-xl font-black text-[#2b0606]">圏外</span>}
     </div>
-    {workStarted && <Suspense fallback={workTab && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}>
-      <ViewerWorkScreens activeTab={workTab} />
+    {mobileStarted && <Suspense fallback={mobileTab && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}>
+      <ViewerMobileScreens workTab={workTab} moreTab={moreTab} />
     </Suspense>}
-    {!workTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
-    {!workTab && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
+    {!mobileTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
+    {!mobileTab && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
     {stocktake && stocktakeQuery.data && <StocktakePanel {...stocktakeQuery.data} search={stocktakeTerm} searchOpen={searchOpen}
       onSearch={setStocktakeTerm} onCloseSearch={() => setSearchOpen(false)} />}
     {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
@@ -233,5 +245,6 @@ export function KioskViewerPage() {
       {selected && <VerifyDetail record={selected} shelves={shelves} retryKey={query.dataUpdatedAt} />}
     </div>}
     {!stocktake && searchOpen && <ViewerSearchOverlay index={searchIndex} shelves={shelves} initialWords={words} onPick={pickHit} onClose={() => setSearchOpen(false)} />}
+    {menuOpen && <Suspense fallback={null}><ViewerMoreMenu onClose={() => setMenuOpen(false)} onSelect={selectMobile} /></Suspense>}
   </section>;
 }

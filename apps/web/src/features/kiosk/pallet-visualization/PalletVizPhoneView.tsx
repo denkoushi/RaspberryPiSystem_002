@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 
 import { HaizenHeader } from '../../mobile-placement/haizen/HaizenHeader';
 import { HaizenIcon } from '../../mobile-placement/haizen/HaizenIcon';
-import { haizenPhoneStyle, hp } from '../../mobile-placement/ui/haizenPhoneTokens';
+import { haizenSurface, hp } from '../../mobile-placement/ui/haizenPhoneTokens';
 
 import type { usePalletVisualizationController } from './usePalletVisualizationController';
 
 type Props = {
   ctrl: ReturnType<typeof usePalletVisualizationController>;
-  onBack: () => void;
+  onBack?: () => void;
+  embedded?: boolean;
 };
 
 /** Display dates without parsing into a timezone-dependent Date. */
@@ -18,7 +19,7 @@ export function phonePalletStartDate(value: string | null | undefined): string |
   return match ? `${Number(match[1])}/${Number(match[2])}` : value.trim();
 }
 
-export function PalletVizPhoneView({ ctrl, onBack }: Props) {
+export function PalletVizPhoneView({ ctrl, onBack, embedded = false }: Props) {
   const [armed, setArmed] = useState<'clear' | 'delete' | null>(null);
   useEffect(() => {
     setArmed(null);
@@ -39,16 +40,17 @@ export function PalletVizPhoneView({ ctrl, onBack }: Props) {
   };
   const error = ctrl.phoneMutationError || (ctrl.boardQuery.isError ? 'パレットを取得できませんでした' : null);
 
-  return <div style={haizenPhoneStyle} className={hp.screen}>
-    <div className={hp.content}>
-      <HaizenHeader title="パレット" onBack={onBack} />
+  const surface = haizenSurface(embedded);
+  return <div style={surface.style} className={surface.className}>
+    <div className={surface.contentClassName}>
+      <HaizenHeader title="パレット" embedded={embedded} onBack={onBack} />
       <div role="group" aria-label="加工機" className="flex shrink-0 gap-1.5 overflow-x-auto px-3.5 pb-2 pt-2">
         {ctrl.machines.map((machine) => <button key={machine.machineCd} type="button"
           className={`${hp.chip} !h-10 font-mono !text-sm aria-pressed:!border-[var(--hp-teal)] aria-pressed:bg-[color-mix(in_srgb,var(--hp-panel)_82%,var(--hp-teal))] aria-pressed:!text-[var(--hp-teal)]`}
           aria-pressed={machine.machineCd === ctrl.selectedMachineCd} disabled={ctrl.busy}
           onClick={() => ctrl.selectMachine(machine.machineCd)}>{machine.machineName}</button>)}
       </div>
-      <div role="group" aria-label="パレット番号" className="grid max-h-[32dvh] shrink-0 grid-cols-5 gap-1.5 overflow-y-auto px-3.5 pb-2.5">
+      <div role="group" aria-label="パレット番号" className={`grid max-h-[32dvh] shrink-0 gap-1.5 overflow-y-auto px-3.5 pb-2.5 ${embedded ? 'grid-cols-8' : 'grid-cols-5'}`}>
         {Array.from({ length: ctrl.currentMachine?.palletCount ?? 0 }, (_, i) => {
           const no = i + 1;
           const count = ctrl.currentMachine?.pallets.find((p) => p.palletNo === no)?.items.length ?? 0;
@@ -73,7 +75,7 @@ export function PalletVizPhoneView({ ctrl, onBack }: Props) {
       </div>
       {ctrl.offlineMessage && <p role="status" className="px-3.5 text-sm">{ctrl.offlineMessage}</p>}
       {error && <p role="alert" className="shrink-0 px-3.5 text-sm text-[var(--hp-ng)]">{error}</p>}
-      <div data-pallet-viz-item-list-scroll className={`${hp.list} ${hp.hermesBottomPadding}`}>
+      <div data-pallet-viz-item-list-scroll className={embedded ? 'grid min-h-0 flex-1 auto-rows-[minmax(76px,auto)] grid-cols-2 content-start gap-2 overflow-y-auto px-3' : `${hp.list} ${hp.hermesBottomPadding}`}>
         {ctrl.listItems.map((item) => {
           const date = phonePalletStartDate(item.plannedStartDateDisplay);
           const meta = [item.fseiban, item.fhincd, date && `着手 ${date}`].filter(Boolean).join(' · ');
@@ -85,14 +87,14 @@ export function PalletVizPhoneView({ ctrl, onBack }: Props) {
             {item.plannedQuantity != null && Number.isFinite(item.plannedQuantity) && <span className="col-start-2 row-start-1 row-end-3 font-mono text-2xl font-bold text-[var(--hp-teal)]"><small className={`mr-px text-xs ${hp.faint}`}>×</small>{item.plannedQuantity}</span>}
           </button>;
         })}
-        {!ctrl.listItems.length && <p className={hp.empty}>{ctrl.boardQuery.isLoading ? '読込中…' : ctrl.currentMachine ? 'まだ載っていません' : '加工機を読み込めません'}</p>}
+        {!ctrl.listItems.length && <p className={`${hp.empty} ${embedded ? 'col-span-2' : ''}`}>{ctrl.boardQuery.isLoading ? '読込中…' : ctrl.currentMachine ? 'まだ載っていません' : '加工機を読み込めません'}</p>}
       </div>
-      <footer className={hp.dock}>
+      <footer className={embedded ? 'flex shrink-0 justify-center gap-2 px-3 py-2.5 [&>button]:!flex-none' : hp.dock}>
         {ctrl.selectedItemId ? <>
           <button type="button" className={`${hp.primary} !h-[58px] !gap-1 !px-2 bg-[var(--hp-teal)] !text-sm`} disabled={ctrl.busy} onClick={() => ctrl.setScanOpen(true)}><HaizenIcon name="scan" className="h-5 w-5" />入れ替え</button>
           <button type="button" className={`${hp.mini} !h-[58px] min-w-0 flex-1 !px-1 !text-[var(--hp-ng)]`} disabled={ctrl.busy || ctrl.hasPendingRequests} onClick={() => confirm('delete')}>{armed === 'delete' ? 'もう一度で外す' : '外す'}</button>
           <button type="button" className={`${hp.mini} !h-[58px] min-w-0 flex-1 !px-1`} disabled={ctrl.busy} onClick={() => ctrl.setSelectedItemId(null)}>やめる</button>
-        </> : <button type="button" className={`${hp.primary} bg-[var(--hp-teal)]`} disabled={ctrl.busy || !ctrl.currentMachine} onClick={() => ctrl.setScanOpen(true)}><HaizenIcon name="scan" />読んで No.{ctrl.palletNo} に載せる</button>}
+        </> : <button type="button" className={`${hp.primary} bg-[var(--hp-teal)] ${embedded ? 'w-full max-w-[340px]' : ''}`} disabled={ctrl.busy || !ctrl.currentMachine} onClick={() => ctrl.setScanOpen(true)}><HaizenIcon name="scan" />読んで No.{ctrl.palletNo} に載せる</button>}
       </footer>
     </div>
   </div>;
