@@ -25,11 +25,13 @@ export type UseBarcodeScanSessionOptions = {
   formats: BarcodeFormat[];
   readerOptions?: BarcodeReaderTimingOptions;
   engine?: 'zxing' | 'auto-native';
-  nativeCameraResolution?: { width: number; height: number };
-  /** 標準読み取りのとき、閉じたあとこの時間カメラを開いたままにして次の読み取りで使い回す */
-  holdCameraMs?: number;
-  /** 渡したとき、ネイティブ読み取りのカメラ条件にこれを使う(他の画面とカメラを使い回すため) */
-  cameraConstraints?: () => MediaStreamConstraints;
+  /** 標準読み取りのカメラの開き方 */
+  camera?: {
+    /** 閉じたあとこの時間カメラを開いたままにして次の読み取りで使い回す */
+    holdMs?: number;
+    /** 渡したとき、カメラ条件にこれを使う(他の画面とカメラを使い回すため) */
+    constraints?: () => MediaStreamConstraints;
+  };
   stabilityConfig?: BarcodeStabilityConfig;
   /** 未検出のままこの時間で打ち切り */
   idleTimeoutMs: number;
@@ -48,9 +50,7 @@ export function useBarcodeScanSession({
   formats,
   readerOptions,
   engine = 'zxing',
-  nativeCameraResolution,
-  holdCameraMs,
-  cameraConstraints,
+  camera: cameraOptions,
   stabilityConfig,
   idleTimeoutMs,
   onSuccess,
@@ -62,6 +62,8 @@ export function useBarcodeScanSession({
   requestCancel: () => void;
 } {
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const holdCameraMs = cameraOptions?.holdMs;
+  const cameraConstraints = cameraOptions?.constraints;
   const onSuccessRef = useRef(onSuccess);
   const onAbortRef = useRef(onAbort);
   const onFrameCapturedRef = useRef(onFrameCaptured);
@@ -214,8 +216,8 @@ export function useBarcodeScanSession({
           audio: false,
           video: {
             facingMode: 'environment',
-            width: { ideal: nativeCameraResolution?.width ?? 1280 },
-            height: { ideal: nativeCameraResolution?.height ?? 720 },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
           },
         };
         const hold = detector && holdCameraMs ? { constraints: nativeConstraints, holdMs: holdCameraMs } : null;
@@ -295,7 +297,6 @@ export function useBarcodeScanSession({
   }, [
     active,
     engine,
-    nativeCameraResolution,
     holdCameraMs,
     cameraConstraints,
     formats,

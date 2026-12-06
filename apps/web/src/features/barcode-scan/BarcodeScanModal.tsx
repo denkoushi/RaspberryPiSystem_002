@@ -18,9 +18,7 @@ export type BarcodeScanModalProps = {
   formats: BarcodeFormat[];
   readerOptions?: BarcodeReaderTimingOptions;
   engine?: UseBarcodeScanSessionOptions['engine'];
-  nativeCameraResolution?: UseBarcodeScanSessionOptions['nativeCameraResolution'];
-  holdCameraMs?: UseBarcodeScanSessionOptions['holdCameraMs'];
-  cameraConstraints?: UseBarcodeScanSessionOptions['cameraConstraints'];
+  camera?: UseBarcodeScanSessionOptions['camera'];
   stabilityConfig?: BarcodeStabilityConfig;
   /** 未検出打ち切り ms（既定 30s） */
   idleTimeoutMs?: number;
@@ -41,9 +39,7 @@ export function BarcodeScanModal({
   formats,
   readerOptions,
   engine,
-  nativeCameraResolution,
-  holdCameraMs,
-  cameraConstraints,
+  camera,
   stabilityConfig,
   idleTimeoutMs = 30_000,
   onFrameCaptured,
@@ -70,9 +66,7 @@ export function BarcodeScanModal({
     formats,
     readerOptions,
     engine,
-    nativeCameraResolution,
-    holdCameraMs,
-    cameraConstraints,
+    camera,
     stabilityConfig,
     idleTimeoutMs,
     onFrameCaptured,
