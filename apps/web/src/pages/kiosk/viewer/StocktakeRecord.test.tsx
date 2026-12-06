@@ -178,7 +178,7 @@ describe('閲覧タブレットの棚卸記録', () => {
       ? { mailDomain: null, targets: [{ ...unknown, ...part }, { ...part, id: 'duplicate' }], completed: 0 } : [] }));
     vi.mocked(api.put).mockResolvedValue({ data: part });
     mount([unknown, { ...part, id: 'duplicate' }, { ...part, id: 'target-only', fhincd: 'BR-01', partName: 'ブラケット' }], [placement]);
-    click(/部品未定.*—/);
+    click(/^部品未定 /);
     click('部品を決める');
     const picker = screen.getByRole('region', { name: '部品を決める' });
     expect(within(picker).queryByRole('textbox')).not.toBeInTheDocument();
@@ -201,7 +201,7 @@ describe('閲覧タブレットの棚卸記録', () => {
     vi.mocked(api.get).mockImplementation(async (_url, config) => ({ data: config?.params.q === 'ギ' ? [scheduled] : [] }));
     vi.mocked(api.put).mockResolvedValue({ data: { ...unknown, ...scheduled } });
     mount([unknown]);
-    click(/部品未定.*—/);
+    click(/^部品未定 /);
     click('部品を決める');
     click('品名');
     expect(screen.getByRole('button', { name: 'き', exact: true })).toBeEnabled();
@@ -299,7 +299,7 @@ describe('閲覧タブレットの棚卸記録', () => {
   it('部品を決める画面で票の照合に失敗すると、エラーを表示して保存しない', async () => {
     vi.mocked(api.get).mockRejectedValue(Object.assign(new AxiosError(), { response: { status: 409, data: { message: '票から部品を特定できません' } } }));
     mount([unknown]);
-    click(/部品未定.*—/);
+    click(/^部品未定 /);
     click('部品を決める');
     click('票を読む');
     click('読み取り成功');
