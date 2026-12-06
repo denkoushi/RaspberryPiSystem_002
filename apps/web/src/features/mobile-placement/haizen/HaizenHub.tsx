@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router-dom';
 
 import { scheduleSeibanQueryKey, useScheduleSeiban } from '../../../api/hooks/schedule-seibans';
 import { BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../../barcode-scan';
+import { SCAN_CAMERA_HOLD_MS } from '../../barcode-scan/heldCameraStream';
 import { MobileOfflineChip } from '../local-data/MobileOfflineChip';
 import { useMobileLocalData } from '../local-data/useMobileLocalData';
 import { saveScanFrame, onScanIdle, type FrameDetails } from '../scan-frames/saveScanFrame';
@@ -357,7 +358,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
       </section>)}
       {(sheet === 'pending' ? queue.pending : queue.needsCheck).length === 0 && <p className={hp.empty}>記録はありません</p>}
     </HaizenSheet>}
-    <BarcodeScanModal onFrameCaptured={captureFrame} open={mp.scanField !== null} formats={mp.scanFormats} engine="auto-native" {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
+    <BarcodeScanModal onFrameCaptured={captureFrame} open={mp.scanField !== null} formats={mp.scanFormats} engine="auto-native" holdCameraMs={SCAN_CAMERA_HOLD_MS} {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
       onSuccess={(text) => {
         if (tab === 'place' && (mp.scanField === 'transferOrder' || mp.scanField === 'placePurchaseOrder')) {
           if (text.trim()) playHaizenSound('decide');
