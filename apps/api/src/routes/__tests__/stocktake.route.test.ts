@@ -15,6 +15,8 @@ const mock = vi.hoisted(() => ({
   target: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   photo: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
   shelf: { findUnique: vi.fn(), findMany: vi.fn() },
+  branchPlacements: vi.fn(),
+  currentPlacements: vi.fn(),
   transaction: vi.fn(),
   executeRaw: vi.fn(),
   targetRowLock: vi.fn(),
@@ -29,7 +31,9 @@ const mock = vi.hoisted(() => ({
 }));
 
 vi.mock('../../lib/prisma.js', () => ({
-  prisma: { stocktakeTarget: mock.target, stocktakeTargetPhoto: mock.photo, mobilePlacementShelf: mock.shelf, $transaction: mock.transaction, $queryRaw: mock.scheduleQuery }
+  prisma: { stocktakeTarget: mock.target, stocktakeTargetPhoto: mock.photo, mobilePlacementShelf: mock.shelf,
+    orderPlacementBranchState: { findMany: mock.branchPlacements }, haizenCurrentPlacement: { findMany: mock.currentPlacements },
+    $transaction: mock.transaction, $queryRaw: mock.scheduleQuery }
 }));
 vi.mock('../../lib/auth.js', () => ({
   authorizeRoles: (...roles: string[]) => async (request: { headers: Record<string, string> }) => {
@@ -132,7 +136,7 @@ describe('stocktake routes', () => {
     const lookup = ({ where }: TargetQuery) => targets.find(target => matches(target, where));
     mock.target.findUnique.mockImplementation(lookup);
     mock.target.findFirst.mockImplementation(({ where, select, include }: TargetQuery & { select?: Record<string, true>; include?: { photos: object } }) => {
-      const target = lookup({ where, data: {} });
+      const target = targets.filter(target => matches(target, where)).sort((a, b) => Number(b.listed) - Number(a.listed))[0];
       if (!target) return target;
       if (select) return Object.fromEntries(Object.keys(select).map(key => [key, target[key as keyof StocktakeTarget]]));
       return include?.photos ? attachPhotoMetadata(target) : target;
@@ -175,6 +179,8 @@ describe('stocktake routes', () => {
     mock.resolveOrder.mockImplementation(async raw => raw.trim() === 'MO-20261105-0412'
       ? { fseiban: 'A123456', fhincd: 'SG-0412' } : null);
     mock.scheduleQuery.mockResolvedValue([]);
+    mock.branchPlacements.mockResolvedValue([]);
+    mock.currentPlacements.mockResolvedValue([]);
     mock.resolveMachine.mockResolvedValue('RS-200');
     mock.seibanProgress.mockResolvedValue([]);
     mock.purchaseLookup.mockResolvedValue([]);
@@ -289,6 +295,7 @@ describe('stocktake routes', () => {
   });
 
   it('creates a field record with the part and shelf in one write', async () => {
+    targets[0].shelfCodeRaw = 'B-2';
     const reply = await postShelfTarget();
     expect(reply.statusCode).toBe(201);
     expect(reply.json()).toMatchObject({ fseiban: 'A123456', fhincd: 'SG-0412', listed: false,
@@ -307,15 +314,40 @@ describe('stocktake routes', () => {
     expect(mock.target.create).not.toHaveBeenCalled();
   });
 
-  it('rechecks for a record created while waiting for the part and shelf lock', async () => {
+  it('rechecks for a record created while waiting for the part lock', async () => {
     mock.executeRaw.mockImplementationOnce(() => { targets[0].shelfCodeRaw = shelf.shelfCodeRaw; });
     const reply = await postShelfTarget();
     expect(reply.statusCode).toBe(200);
     expect(reply.json().id).toBe(targetId);
     const [sql, key] = mock.executeRaw.mock.calls[0];
     expect(sql.join('')).toContain('pg_advisory_xact_lock');
-    expect(key).toBe('stocktake-target:["A123456","SG-0412","A-1"]');
+    expect(key).toBe('stocktake-target:["A123456","SG-0412"]');
     expect(mock.target.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['zero2w', 'purchase_order'])('creates a shelf target for a placed %s part missing from the schedule', async source => {
+    const placements = source === 'zero2w' ? mock.currentPlacements : mock.branchPlacements;
+    placements.mockResolvedValue([{
+      id: 'placed', manufacturingOrderBarcodeRaw: '4501238876', shelfCodeRaw: shelf.shelfCodeRaw,
+      updatedAt: now, ...(source === 'purchase_order' ? { slipKind: source } : {}),
+      scheduleSnapshot: { FSEIBAN: ' Z999999 ', FHINCD: 'none-1', FHINMEI: '配膳済の部品', machineName: 'RS-300', quantity: 6 }
+    }]);
+    const reply = await postTarget({ fseiban: 'Z999999', fhincd: 'NONE-1', shelfCodeRaw: shelf.shelfCodeRaw });
+    expect(reply.statusCode).toBe(201);
+    expect(reply.json()).toMatchObject({ partName: '配膳済の部品', machineName: 'RS-300', quantity: 6, shelfCodeRaw: shelf.shelfCodeRaw });
+    expect(placements).toHaveBeenCalledWith(expect.objectContaining({ where: { shelfCodeRaw: shelf.shelfCodeRaw } }));
+  });
+
+  it('links the imported shelf-less target under the lock without creating a row', async () => {
+    targets.unshift(newTarget(secondId, { listed: false }));
+    const reply = await postShelfTarget();
+    expect(reply.statusCode).toBe(200);
+    expect(reply.json()).toMatchObject({ id: targetId, listed: true, quantity: 4,
+      shelfCodeRaw: shelf.shelfCodeRaw, shelfLinkedAt: expect.any(String) });
+    expect(targets).toHaveLength(2);
+    expect(targets[0].shelfCodeRaw).toBeNull();
+    expect(mock.target.create).not.toHaveBeenCalled();
+    expect(mock.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mock.target.updateMany.mock.invocationCallOrder[0]);
   });
 
   it('rejects an unregistered shelf', async () => {

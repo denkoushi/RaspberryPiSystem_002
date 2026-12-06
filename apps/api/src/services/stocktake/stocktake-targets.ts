@@ -16,6 +16,7 @@ import { Prisma } from '@prisma/client';
 import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
+import { findHaizenStocktakePart } from '../mobile-placement/haizen-overview.service.js';
 import { resolveScheduleRowByProductNo } from '../mobile-placement/mobile-placement-order-lookup.js';
 import { decodeShelfPhoto } from '../mobile-placement/mobile-placement-shelf-photo.service.js';
 import { escapeForIlike } from '../mobile-placement/part-search/part-search-normalize.js';
@@ -247,7 +248,7 @@ function partPairWhere(pair: PartPair) {
   } as const;
 }
 
-async function requireSchedulePart(pair: PartPair) {
+async function findSchedulePart(pair: PartPair) {
   const [row] = await findSchedulePairs([pair], 1);
   if (row) return toPart(row, await resolveMachineNameForSeiban(row.fseiban));
   // 生産日程に無くても、取り込み済みで部品の決まった記録があればその値を使う
@@ -255,7 +256,11 @@ async function requireSchedulePart(pair: PartPair) {
     where: partPairWhere(pair),
     select: decidedPartSelect, orderBy: targetOrder
   });
-  const part = imported && toDecidedPart(imported);
+  return imported && toDecidedPart(imported);
+}
+
+async function requireSchedulePart(pair: PartPair) {
+  const part = await findSchedulePart(pair);
   if (!part) throw partNotFound();
   return part;
 }
@@ -276,8 +281,7 @@ async function listFieldsForPart(part: PartPair) {
   return listed ? { ...listed, listed: true } : { listed: false };
 }
 
-async function newStocktakeTargetData(pair: PartPair | null, slip: Slip | undefined, clientDeviceId: string) {
-  const scheduled = pair ? await requireSchedulePart(pair) : null;
+async function newStocktakeTargetData(scheduled: (StocktakePart & { quantity?: number | null }) | null, slip: Slip | undefined, clientDeviceId: string) {
   const part = scheduled ?? { fseiban: null, fhincd: null };
   return {
     sortOrder: 1_000_000, ...part, ...(scheduled ? await listFieldsForPart(scheduled) : {}), ...(slip ? await stocktakeSlipData(part, slip) : {}),
@@ -294,12 +298,27 @@ export async function createStocktakeTarget(pair: PartPair | null, slip: Slip | 
     const existing = await prisma.stocktakeTarget.findFirst(lookup);
     if (existing) return { target: toTargetDto(existing, shelfName), created: false };
 
-    const data = await newStocktakeTargetData(pair, slip, clientDeviceId);
-    const lockKey = 'stocktake-target:' + JSON.stringify([pair.fseiban.toUpperCase(), pair.fhincd.toUpperCase(), shelfCodeRaw]);
+    const part = await findSchedulePart(pair) ?? await findHaizenStocktakePart(shelfCodeRaw, pair);
+    const data = part && await newStocktakeTargetData(part, slip, clientDeviceId);
+    // 棚なしの行は別の棚からも選ばれるため、部品単位で直列化する。
+    const lockKey = 'stocktake-target:' + JSON.stringify([pair.fseiban.toUpperCase(), pair.fhincd.toUpperCase()]);
     return prisma.$transaction(async tx => {
       await lockByTextKey(tx, lockKey);
       const existing = await tx.stocktakeTarget.findFirst(lookup);
       if (existing) return { target: toTargetDto(existing, shelfName), created: false };
+      const unlinkedWhere = { ...lookup.where, shelfCodeRaw: null };
+      const unlinked = await tx.stocktakeTarget.findFirst({ where: unlinkedWhere, orderBy: targetOrder, select: { id: true } });
+      if (unlinked) {
+        const { count } = await tx.stocktakeTarget.updateMany({
+          where: { ...unlinkedWhere, id: unlinked.id },
+          data: { shelfCodeRaw, shelfLinkedAt: new Date(), updatedByClientDeviceId: clientDeviceId }
+        });
+        if (count) {
+          const target = await tx.stocktakeTarget.findUniqueOrThrow({ where: { id: unlinked.id }, include: { photos: photoMetadata } });
+          return { target: toTargetDto(target, shelfName), created: false };
+        }
+      }
+      if (!data) throw partNotFound();
       const target = await tx.stocktakeTarget.create({
         data: { ...data, listed: false, shelfCodeRaw, shelfLinkedAt: new Date() },
         include: { photos: photoMetadata }
@@ -309,7 +328,7 @@ export async function createStocktakeTarget(pair: PartPair | null, slip: Slip | 
   }
 
   const target = await prisma.stocktakeTarget.create({
-    data: await newStocktakeTargetData(pair, slip, clientDeviceId),
+    data: await newStocktakeTargetData(pair ? await requireSchedulePart(pair) : null, slip, clientDeviceId),
     include: { photos: photoMetadata }
   });
   return { target: toTargetDto(target, null), created: true };

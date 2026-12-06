@@ -107,7 +107,7 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
 
 function TargetButton({ row, item }: { row: HaizenOverviewRow; item: StocktakeItemToggle }) {
   return <button type="button" className={targetButton} aria-pressed={item.isTarget(row)} aria-label={'対象 ' + (row.fhinmei ?? row.fhincd)}
-    disabled={item.pending.has(row.id)} onClick={() => void item.toggle(row)}>対象</button>;
+    disabled={!item.canToggle(row)} onClick={() => void item.toggle(row)}>対象</button>;
 }
 
 export function StocktakePanel({ targets, completed, mailDomain, words, searchOpen, items, shelfName, item, onWords, onCloseSearch }: {
@@ -171,7 +171,8 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
           onClick={() => { setNotice(undefined); setMailOpen(true); }}>PDF をメール</button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {(filter === 'items' ? visibleItems.length : visible.length) === 0 && <p className="m-auto text-[22px] text-inv-faint">ありません</p>}
+        {filter !== 'items' && !item.ready ? <p className="flex-1 p-3 text-inv-muted">読込中…</p>
+          : (filter === 'items' ? visibleItems.length : visible.length) === 0 && <p className="m-auto text-[22px] text-inv-faint">ありません</p>}
         {filter === 'items' && visibleItems.map(({ row }) => <div key={row.id} ref={element => { if (element) rows.current.set(row.id, element); else rows.current.delete(row.id); }}
           className={'grid w-full grid-cols-[minmax(0,1fr)_140px_120px] items-center gap-3 border-b px-3 py-3 '
             + (focusId === row.id ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line')}>
@@ -196,7 +197,7 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
           <StocktakeMarks target={target} tablet />
         </button>)}
       </div>
-      <StocktakeDock busy={busy} onSecondary={() => flow.beginRecord()} onScan={() => { flow.clearError(); flow.setScan('next'); }} />
+      {item.ready && <StocktakeDock busy={busy} onSecondary={() => flow.beginRecord()} onScan={() => { flow.clearError(); flow.setScan('next'); }} />}
       {flow.error && <p role="alert" className="pointer-events-none absolute bottom-[126px] right-5 rounded-2xl bg-inv-text px-6 py-3.5 text-[26px] font-black text-inv-bg">{flow.error}</p>}
     </div>}
     <BarcodeScanModal tablet open={scan !== null} formats={BARCODE_FORMAT_PRESET_ALL_COMMON} engine="auto-native" camera={STOCKTAKE_SCAN_CAMERA} {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}

@@ -60,14 +60,14 @@ function PartCard({ row, now, focused = false, item }: { row: HaizenOverviewRow;
   const on = item.isTarget(row);
   const card = `relative flex flex-col gap-1.5 rounded-[14px] border px-4 py-3 text-left text-inv-text transition-colors duration-700 ${targetable ? 'pr-[156px]' : ''} ${focused ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line bg-inv-s2'}`;
   const body = <>
-    <div className="flex items-baseline gap-3"><h3 className="m-0 flex-1 text-[26px] font-black">{row.fhinmei || '—'}</h3><span className="text-[22px] font-extrabold tabular-nums">{timeSincePlaced(row.updatedAt, now)}</span></div>
-    <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
-      {facts.map(([label, value]) => <div key={label} className="flex items-baseline gap-1.5"><dt className="text-sm text-inv-muted">{label}</dt><dd className="m-0 font-mono text-xl font-bold">{value}</dd></div>)}
-    </dl>
-    {targetable && <span aria-hidden className={`absolute right-4 top-1/2 grid h-14 w-[120px] -translate-y-1/2 place-items-center rounded-xl text-[22px] font-black ${on ? 'bg-inv-text text-inv-bg' : 'border-2 border-dashed border-inv-line2 text-inv-faint'}`}>対象</span>}
+    <span className="flex items-baseline gap-3"><span className="m-0 flex-1 text-[26px] font-black">{row.fhinmei || '—'}</span><span className="text-[22px] font-extrabold tabular-nums">{timeSincePlaced(row.updatedAt, now)}</span></span>
+    <span className="m-0 flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
+      {facts.map(([label, value]) => <span key={label} className="flex items-baseline gap-1.5"><span className="text-sm text-inv-muted">{label}</span>{' '}<span className="m-0 font-mono text-xl font-bold">{value}</span></span>)}
+    </span>
+    {targetable && item.ready && <span aria-hidden className={`absolute right-4 top-1/2 grid h-14 w-[120px] -translate-y-1/2 place-items-center rounded-xl text-[22px] font-black ${on ? 'bg-inv-text text-inv-bg' : 'border-2 border-dashed border-inv-line2 text-inv-faint'}`}>対象</span>}
   </>;
   return targetable
-    ? <button ref={element => { ref.current = element; }} type="button" aria-pressed={on} aria-current={focused || undefined} disabled={item.pending.has(row.id)} onClick={() => void item.toggle(row)} className={`${card} w-full disabled:opacity-60`}>{body}</button>
+    ? <button ref={element => { ref.current = element; }} type="button" aria-pressed={on} aria-current={focused || undefined} disabled={!item.canToggle(row)} onClick={() => void item.toggle(row)} className={`${card} w-full disabled:opacity-60`}>{body}</button>
     : <article ref={element => { ref.current = element; }} aria-current={focused || undefined} className={card}>{body}</article>;
 }
 
@@ -212,8 +212,8 @@ export function KioskViewerPage() {
       <ViewerMobileScreens workTab={workTab} moreTab={moreTab} />
     </Suspense>}
     {!mobileTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
-    {!mobileTab && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
-    {stocktake && stocktakeQuery.data && <StocktakePanel {...stocktakeQuery.data} words={stocktakeWords} searchOpen={searchOpen}
+    {!mobileTab && !stocktake && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
+    {stocktake && (stocktakeQuery.data || stocktakeQuery.isPending) && <StocktakePanel {...(stocktakeQuery.data ?? { targets: [], completed: 0, mailDomain: null })} words={stocktakeWords} searchOpen={searchOpen}
       items={data?.placements.rows ?? []} shelfName={itemShelfName} item={item}
       onWords={setStocktakeWords} onCloseSearch={() => setSearchOpen(false)} />}
     {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">

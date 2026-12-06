@@ -462,12 +462,15 @@ describe('KioskViewerPage stocktake targets', () => {
     shelfCodeRaw: 'A-1', shelfName: 'ロボドリル北', actualSlipRaw: null, transferOrderBarcodeRaw: null, slipMatch: null,
     actualSlipMatch: null, transferSlipMatch: null, photos: []
   };
+  const selectItems = async () => {
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    fireEvent.click(await screen.findByRole('button', { name: '棚の品目' }));
+  };
   const openItems = async () => {
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
     mount();
     await screen.findByRole('button', { name: '棚 ロボドリル北' });
-    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
-    fireEvent.click(await screen.findByRole('button', { name: '棚の品目' }));
+    await selectItems();
   };
 
   it('puts a shelf item on the stocktake list by pressing its 対象 button', async () => {
@@ -475,7 +478,7 @@ describe('KioskViewerPage stocktake targets', () => {
     vi.mocked(api.post).mockResolvedValue({ data: saved });
     await openItems();
     const button = await screen.findByRole('button', { name: '対象 ベースプレート' });
-    expect(button).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'false'));
     fireEvent.click(button);
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
     expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' });
@@ -486,12 +489,63 @@ describe('KioskViewerPage stocktake targets', () => {
     vi.mocked(api.delete).mockResolvedValueOnce({ data: undefined }).mockRejectedValueOnce(Object.assign(new Error('409'), {
       isAxiosError: true, response: { status: 409, data: { message: '入力済みの記録は外せません' } }
     }));
+    vi.mocked(api.post).mockResolvedValue({ data: saved });
     await openItems();
     const button = await screen.findByRole('button', { name: '対象 ベースプレート' });
-    expect(button).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
     fireEvent.click(button);
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'false'));
     expect(api.delete).toHaveBeenCalledExactlyOnceWith(base + '/stock-new', { params: { ifBlank: 'true' } });
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('入力済みの記録は外せません');
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    expect(api.delete).toHaveBeenCalledTimes(2);
+  });
+
+  it('disables the shelf card and 対象 button until the stocktake list arrives', async () => {
+    const targets = Promise.withResolvers<{ data: { targets: typeof saved[]; completed: number; mailDomain: null } }>();
+    vi.mocked(api.get).mockReturnValue(targets.promise);
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
+    const card = await screen.findByRole('button', { name: /ベースプレート/ });
+    expect(card).toBeDisabled();
+    expect(card).not.toHaveAttribute('aria-pressed');
+    expect(within(card).queryByText('対象')).not.toBeInTheDocument();
+    fireEvent.click(card);
+    fireEvent.click(screen.getByRole('button', { name: '‹ 棚の一覧' }));
+    await selectItems();
+    const button = await screen.findByRole('button', { name: '対象 ベースプレート' });
+    expect(button).toBeDisabled();
+    expect(button).not.toHaveAttribute('aria-pressed');
+    fireEvent.click(button);
+    expect(api.post).not.toHaveBeenCalled();
+    expect(api.delete).not.toHaveBeenCalled();
+    targets.resolve({ data: { targets: [saved], completed: 0, mailDomain: null } });
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    expect(button).toBeEnabled();
+  });
+
+  it('puts a matching item on the list directly from 棚の品目 search results', async () => {
+    const other = { ...row, id: 'r2', fhincd: 'XX-02', fhinmei: 'カバー' };
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...viewer, placements: { ...viewer.placements, rows: [row, other] } }) });
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, mailDomain: null } });
+    vi.mocked(api.post).mockResolvedValue({ data: saved });
+    await openItems();
+    fireEvent.click(screen.getByRole('button', { name: '検索' }));
+    const fields = within(screen.getByRole('group', { name: '探す項目' }));
+    fireEvent.click(fields.getByRole('button', { name: '品番' }));
+    fireEvent.click(screen.getByRole('button', { name: '英数' }));
+    for (const key of ['H', 'B']) fireEvent.click(screen.getByRole('button', { name: key }));
+    expect(screen.queryByRole('button', { name: /^カバー/ })).not.toBeInTheDocument();
+    const hit = screen.getByRole('button', { name: /^ベースプレート/ });
+    const button = within(hit.parentElement!).getByRole('button', { name: '対象 ベースプレート' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' });
   });
 
   it('puts a part on the list by tapping its card inside a shelf', async () => {
@@ -501,6 +555,7 @@ describe('KioskViewerPage stocktake targets', () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
     const card = await screen.findByRole('button', { name: /ベースプレート/ });
+    await waitFor(() => expect(card).toBeEnabled());
     fireEvent.click(card);
     await waitFor(() => expect(card).toHaveAttribute('aria-pressed', 'true'));
     expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' });
