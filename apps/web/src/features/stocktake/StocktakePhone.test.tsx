@@ -190,6 +190,7 @@ describe('StocktakePhone', () => {
   it('starts without a slip, saves a count of zero, and links the record using search', async () => {
     mount([]);
     await screen.findByText('ありません');
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [unknown], completed: 0, mailDomain: 'example.com' } });
     vi.mocked(api.post).mockResolvedValueOnce({ data: unknown });
     fireEvent.click(screen.getByRole('button', { name: '票なしで記録' }));
     await screen.findByText('票なしで記録を始めました');
@@ -201,7 +202,7 @@ describe('StocktakePhone', () => {
     fireEvent.click(quantity.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.put).toHaveBeenLastCalledWith(root + '/unknown/count', { countedQuantity: 0 });
-    vi.mocked(api.get).mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [guidePart] });
+    vi.mocked(api.get).mockResolvedValueOnce({ data: [guidePart] });
     fireEvent.click(screen.getByRole('button', { name: '部品を決める' }));
     const link = within(screen.getByRole('dialog', { name: '部品を決める' }));
     fireEvent.change(link.getByRole('textbox'), { target: { value: 'ガイド' } });
@@ -234,7 +235,9 @@ describe('StocktakePhone', () => {
   it.each(['scan', 'detail'] as const)('creates another shelf record from %s and opens the shelf picker', async origin => {
     mount([guide]);
     const row = await screen.findByRole('button', { name: /スライドガイド/ });
-    vi.mocked(api.post).mockResolvedValueOnce({ data: { ...guide, id: 'added', shelfName: null, countedQuantity: null } });
+    const added = { ...guide, id: 'added', shelfName: null, countedQuantity: null };
+    vi.mocked(api.post).mockResolvedValueOnce({ data: added });
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [guide, added], completed: 0, mailDomain: 'example.com' } });
     if (origin === 'scan') {
       scanFromList('transfer', [guide.id]);
       await screen.findByRole('dialog', { name: 'スライドガイド' });
@@ -243,7 +246,9 @@ describe('StocktakePhone', () => {
     }
     fireEvent.click(screen.getByRole('button', { name: origin === 'scan' ? '＋ 別の棚で記録する' : '＋ 別の棚にもある' }));
     expect(await screen.findByRole('dialog', { name: '棚を選ぶ' })).toBeInTheDocument();
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(root, { fseiban: guide.fseiban, fhincd: guide.fhincd });
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(root, {
+      fseiban: guide.fseiban, fhincd: guide.fhincd, ...(origin === 'scan' ? { slip: { kind: 'transfer', raw: barcode } } : {})
+    });
     expect(screen.getByText(/2か所 合計/)).toHaveTextContent('×2');
   });
 

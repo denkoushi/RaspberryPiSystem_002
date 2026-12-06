@@ -270,7 +270,7 @@ describe('stocktake routes', () => {
       quantity: 4, listed: true, sortOrder: 0 });
     expect(linked.json().id).not.toBe(targetId);
     expect((await create({ fseiban: pair.fseiban })).statusCode).toBe(400);
-    const missing = await create(pair);
+    const missing = await create({ fseiban: 'Z999999', fhincd: 'NONE-1' });
     expect(missing.statusCode).toBe(404);
     expect(missing.json().message).toBe('生産日程に見つかりません');
     const list = (await app.inject({ url: targetPath, headers: device })).json();
@@ -329,7 +329,27 @@ describe('stocktake routes', () => {
     mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
     const linked = await app.inject({ method: 'PUT', url: url + '/part', headers: device, payload: pair });
     expect(linked.json()).toMatchObject({ ...guide, listed: false, countedQuantity: 0, transferSlipMatch: true, actualSlipMatch: false, slipMatch: false });
-    expect((await app.inject({ method: 'PUT', url: url + '/part', headers: device, payload: pair })).statusCode).toBe(404);
+    const again = await app.inject({ method: 'PUT', url: url + '/part', headers: device, payload: pair });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().message).toBe('部品か票が更新されました。もう一度お試しください');
+  });
+
+  it('accepts an imported part missing from the schedule for create, link and search', async () => {
+    const create = await app.inject({ method: 'POST', url: targetPath, headers: device, payload: pair });
+    expect(create.statusCode).toBe(201);
+    expect(create.json()).toMatchObject({ fseiban: 'A123456', fhincd: 'SG-0412', partName: 'スライドガイド', machineName: 'RS-200' });
+    Object.assign(targets[1], { fseiban: null, fhincd: null, partName: null });
+    const link = await app.inject({ method: 'PUT', url: targetPath + '/' + targets[1].id + '/part', headers: device, payload: pair });
+    expect(link.statusCode).toBe(200);
+    expect(link.json()).toMatchObject({ fseiban: 'A123456', fhincd: 'SG-0412', partName: 'スライドガイド' });
+    mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+    mock.seibanProgress.mockResolvedValueOnce([{ fseiban: scheduleGuide.fseiban, machineName: 'RS-200' }]);
+    mock.target.findMany.mockResolvedValueOnce([{ fseiban: 'a123456', fhincd: 'sg-0412', partName: 'スライドガイド', machineName: 'RS-200' },
+      { fseiban: 'B1', fhincd: 'ONLY-IMPORTED', partName: null, machineName: null }]);
+    const search = await app.inject({ url: partsPath + '/search?q=a', headers: device });
+    expect(search.json()).toEqual([guide, { fseiban: 'B1', fhincd: 'ONLY-IMPORTED', partName: null, machineName: null }]);
+    const missing = await app.inject({ method: 'POST', url: targetPath, headers: device, payload: { fseiban: 'Z999999', fhincd: 'NONE-1' } });
+    expect(missing.statusCode).toBe(404);
   });
 
   it('stores zero, a maximum count, and a cleared count separately from the list quantity', async () => {

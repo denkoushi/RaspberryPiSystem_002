@@ -45,7 +45,7 @@ async function buildStocktakePdfHtml(targets: StocktakeTargetDto[], dateTime: st
       thumbnails.set(photo.targetId + ':' + photo.slot, image.toString('base64'));
     }
     for (const target of batch) {
-      const fields = [stocktakeHasPart(target) ? target.partName : '部品未定', target.fseiban, target.fhincd,
+      const fields = [stocktakeHasPart(target) ? target.partName ?? target.fhincd : '部品未定', target.fseiban, target.fhincd,
         normalizeMachineNameForSignage(target.machineName), target.shelfName, target.countedQuantity];
       const slips = [target.transferOrderBarcodeRaw, target.actualSlipRaw].filter(Boolean).map(escapeCell).join(' / ');
       const slipCell = target.slipMatch === false ? '<td class="mismatch">' : '<td>';

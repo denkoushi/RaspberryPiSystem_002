@@ -182,6 +182,12 @@ function toPart(row: SchedulePart, machineName: string | null): StocktakePart {
   };
 }
 
+const decidedPartSelect = { fseiban: true, fhincd: true, partName: true, machineName: true } as const;
+
+function toDecidedPart(target: { fseiban: string | null; fhincd: string | null; partName: string | null; machineName: string | null }) {
+  return target.fseiban && target.fhincd ? toPart({ fseiban: target.fseiban, fhincd: target.fhincd, partName: target.partName ?? '' }, target.machineName) : null;
+}
+
 export async function searchStocktakeParts(q: string) {
   const pattern = '%' + escapeForIlike(q) + '%';
   const rows = await findScheduleParts(Prisma.sql`
@@ -189,7 +195,18 @@ export async function searchStocktakeParts(q: string) {
   `, 30);
   const machines = new Map((await fetchSeibanProgressRows(rows.map(row => row.fseiban)))
     .map(row => [row.fseiban, row.machineName?.trim() || null]));
-  return rows.map(row => toPart(row, machines.get(row.fseiban) ?? null));
+  const imported = await prisma.stocktakeTarget.findMany({
+    where: {
+      fseiban: { not: null }, fhincd: { not: null },
+      OR: [{ fseiban: { contains: q, mode: 'insensitive' } }, { fhincd: { contains: q, mode: 'insensitive' } }, { partName: { contains: q, mode: 'insensitive' } }]
+    },
+    select: decidedPartSelect, orderBy: targetOrder, take: 60
+  });
+  const found = new Map<string | null, StocktakePart>();
+  for (const part of [...rows.map(row => toPart(row, machines.get(row.fseiban) ?? null)), ...imported.map(toDecidedPart)]) {
+    if (part && !found.has(stocktakePartKey(part))) found.set(stocktakePartKey(part), part);
+  }
+  return [...found.values()].slice(0, 30);
 }
 
 function partNotFound() {
@@ -198,8 +215,15 @@ function partNotFound() {
 
 async function requireSchedulePart(pair: PartPair) {
   const [row] = await findSchedulePairs([pair], 1);
-  if (!row) throw partNotFound();
-  return toPart(row, await resolveMachineNameForSeiban(row.fseiban));
+  if (row) return toPart(row, await resolveMachineNameForSeiban(row.fseiban));
+  // 生産日程に無くても、取り込み済みで部品の決まった記録があればその値を使う
+  const imported = await prisma.stocktakeTarget.findFirst({
+    where: { fseiban: { equals: pair.fseiban.toUpperCase(), mode: 'insensitive' }, fhincd: { equals: pair.fhincd.toUpperCase(), mode: 'insensitive' } },
+    select: decidedPartSelect, orderBy: targetOrder
+  });
+  const part = imported && toDecidedPart(imported);
+  if (!part) throw partNotFound();
+  return part;
 }
 
 async function stocktakeSlipData(target: Pick<StocktakeTargetDto, 'fseiban' | 'fhincd'>, { kind, raw }: Slip) {
@@ -248,10 +272,10 @@ export async function setStocktakePart(targetId: string, pair: PartPair, clientD
     actualSlipRaw ? resolveSlipPairs(actualSlipRaw, 'actual').then(pairs => matchesSlip(part, pairs)) : null
   ]);
   const { count } = await prisma.stocktakeTarget.updateMany({
-    where: { id: targetId, transferOrderBarcodeRaw, actualSlipRaw },
+    where: { id: targetId, fseiban: null, fhincd: null, transferOrderBarcodeRaw, actualSlipRaw },
     data: { ...part, ...await listFieldsForPart(part), transferSlipMatch, actualSlipMatch, updatedByClientDeviceId: clientDeviceId }
   });
-  if (!count) throw new ApiError(409, '票が更新されました。もう一度お試しください');
+  if (!count) throw new ApiError(409, '部品か票が更新されました。もう一度お試しください');
   return updatedTarget(await prisma.stocktakeTarget.findUniqueOrThrow({ where: { id: targetId }, include: { photos: photoMetadata } }));
 }
 

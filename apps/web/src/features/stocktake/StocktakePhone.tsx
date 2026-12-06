@@ -135,14 +135,15 @@ export function StocktakePhone() {
       const targets = [...(old?.targets ?? []).filter(target => target.id !== saved.id), saved];
       return { mailDomain: old?.mailDomain ?? null, targets, completed: targets.filter(isStocktakeComplete).length };
     });
+    void queryClient.invalidateQueries({ queryKey: stocktakeTargetsQuery.queryKey });
     setHit(null);
     setSelectedId(saved.id);
     setShelfOpen(openShelf);
   }
 
-  function addRecord(part?: Pick<StocktakePart, 'fseiban' | 'fhincd'>) {
+  function addRecord(part?: Pick<StocktakePart, 'fseiban' | 'fhincd'>, slip?: { kind: StocktakeSlipKind; raw: string }) {
     void runOnline(async () => {
-      await recordPart(part ? { fseiban: part.fseiban, fhincd: part.fhincd } : {}, Boolean(part));
+      await recordPart(part ? { fseiban: part.fseiban, fhincd: part.fhincd, slip } : {}, Boolean(part));
       if (!part) setNotice({ text: '票なしで記録を始めました' });
     }, error => showFailure(error, '記録を始められません'));
   }
@@ -326,7 +327,7 @@ export function StocktakePhone() {
               <ShelfRecord key={other.id} target={other} busy={busy} onOpen={() => setSelectedId(other.id)} />)}
             <button type="button" className={addShelf} disabled={busy} onClick={() => addRecord(target)}>＋ 別の棚にもある</button>
             {siblings.length > 1 && <p className={'text-[13px] font-extrabold ' + hp.muted}>
-              {siblings.length}か所 合計 <b className="text-[#fb923c]">×{stocktakeTotal(siblings)}</b>
+              {siblings.length}か所 合計 <b className="text-[#fb923c]">×{stocktakeTotal(siblings) ?? '—'}</b>
             </p>}
           </section>}
         </div>
@@ -373,7 +374,7 @@ export function StocktakePhone() {
       <h2 className="text-[17px] font-black">{hit.part.partName ?? hit.part.fhincd}<StocktakePlaceTag places={hitTargets.length} /></h2>
       <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto">
         {hitTargets.map(record => <ShelfRecord key={record.id} target={record} busy={busy} onOpen={() => openHit(record.id)} />)}
-        <button type="button" className={addShelf} disabled={busy} onClick={() => addRecord(hit.part)}>＋ 別の棚で記録する</button>
+        <button type="button" className={addShelf} disabled={busy} onClick={() => addRecord(hit.part, hit.kind ? { kind: hit.kind, raw: hit.raw } : undefined)}>＋ 別の棚で記録する</button>
       </div>
       {notice?.error && <p role="alert" className="text-[var(--hp-ng)]">{notice.text}</p>}
     </HaizenSheet>}

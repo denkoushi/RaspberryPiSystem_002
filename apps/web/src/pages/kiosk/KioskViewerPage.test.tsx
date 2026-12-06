@@ -198,7 +198,6 @@ describe('KioskViewerPage stocktake', () => {
     const base = '/mobile-placement/stocktake';
     vi.mocked(api.get)
       .mockResolvedValueOnce({ data: { targets: [unknown, other], completed: 0 } })
-      .mockResolvedValueOnce({ data: [] })
       .mockResolvedValueOnce({ data: [part] })
       .mockResolvedValueOnce({ data: { targets: [saved, other], completed: 0 } });
     vi.mocked(api.put).mockResolvedValueOnce({ data: saved });

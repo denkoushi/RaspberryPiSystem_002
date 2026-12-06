@@ -36,7 +36,8 @@ export function groupStocktakeTargets(targets: StocktakeTargetDto[]) {
 }
 
 export function stocktakeTotal(targets: StocktakeTargetDto[]) {
-  return targets.reduce((total, target) => total + (target.countedQuantity ?? 0), 0);
+  const counted = targets.filter(target => target.countedQuantity !== null);
+  return counted.length ? counted.reduce((total, target) => total + (target.countedQuantity ?? 0), 0) : null;
 }
 
 export function StocktakePartName({ target, places = 0, tablet = false }: {
@@ -58,11 +59,12 @@ export function StocktakePlaceTag({ places, tablet = false }: { places: number; 
 export function StocktakePartCandidates({ search, busy, onSelect, tablet = false }: {
   search: string; busy: boolean; onSelect: (part: StocktakePart) => void; tablet?: boolean;
 }) {
-  const matches = useQuery(stocktakePartsQuery(search));
+  const trimmed = search.trim();
+  const matches = useQuery({ ...stocktakePartsQuery(search), enabled: trimmed !== '' });
   return <div className={'flex min-h-0 flex-col overflow-y-auto ' + (tablet ? 'max-h-[420px] gap-2' : 'max-h-[300px] gap-1.5')}>
-    {matches.isError && <p role="alert">部品を表示できません</p>}
-    {matches.data?.length === 0 && <p className="py-2 text-center">ありません</p>}
-    {matches.data?.map(part => <button key={stocktakePartKey(part)} type="button" disabled={busy} onClick={() => onSelect(part)}
+    {trimmed !== '' && matches.isError && <p role="alert">部品を表示できません</p>}
+    {trimmed !== '' && matches.data?.length === 0 && <p className="py-2 text-center">ありません</p>}
+    {trimmed !== '' && matches.data?.map(part => <button key={stocktakePartKey(part)} type="button" disabled={busy} onClick={() => onSelect(part)}
       className={'flex flex-col items-start gap-0.5 rounded-xl border text-left disabled:opacity-50 ' + (tablet
         ? 'border-inv-line2 bg-inv-s2 px-3.5 py-2.5 text-[21px]'
         : 'border-[var(--hp-line)] bg-[var(--hp-bg)] px-3 py-2 text-base')}>

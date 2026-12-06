@@ -44,7 +44,7 @@ function StocktakeDetail({ target, siblings, onLink }: {
       {siblings.length > 1 && <p className="text-[15px]">
         同じ部品 {siblings.map((record, index) => <span key={record.id}>
           {index > 0 && '、'}<b className="break-all text-inv-amber">{record.shelfName ?? '棚なし'}</b> ×{record.countedQuantity ?? '—'}
-        </span>)}{'\u3000'}合計 <b className="text-[#fb923c]">×{stocktakeTotal(siblings)}</b>
+        </span>)}{'\u3000'}合計 <b className="text-[#fb923c]">×{stocktakeTotal(siblings) ?? '—'}</b>
       </p>}
       {([['移動票', target.transferOrderBarcodeRaw, 'border-inv-cyan'], ['現品票', target.actualSlipRaw, 'border-inv-violet']] as const)
         .map(([label, value, color]) => <section key={label} className={'rounded-[10px] border-t-[3px] bg-inv-s2 px-2.5 py-1.5 ' + color}>
@@ -63,6 +63,7 @@ function StocktakeLinkDialog({ target, onClose, onLinked }: {
   const [error, setError] = useState('');
 
   async function link(part: StocktakePart) {
+    if (pending) return;
     setPending(true);
     setError('');
     try {
@@ -137,7 +138,7 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
           <thead><tr>{['品名', '製番', '品番', '機種名', '棚', '個数', '移動票 / 現品票', '写真']
             .map(label => <th key={label} scope="col" className={label === '写真' ? 'w-[88px]' : ''}>{label}</th>)}</tr></thead>
           <tbody>{rows.slice(0, 6).map(target => <tr key={target.id} className="break-all">
-            {[stocktakeHasPart(target) ? target.partName : '部品未定', target.fseiban, target.fhincd,
+            {[stocktakeHasPart(target) ? target.partName ?? target.fhincd : '部品未定', target.fseiban, target.fhincd,
               normalizeMachineName(target.machineName), target.shelfName, target.countedQuantity,
               [target.transferOrderBarcodeRaw, target.actualSlipRaw].filter(Boolean).join(' / ')]
               .map((value, index) => <td key={index}>{value}</td>)}
@@ -191,6 +192,8 @@ export function StocktakePanel({ targets, completed, mailDomain, search, searchO
 
   async function onLinked(saved: StocktakeTargetDto) {
     const hadPart = groups.get(stocktakePartKey(saved))?.some(record => record.id !== saved.id);
+    queryClient.setQueryData(stocktakeTargetsQuery.queryKey, old => old
+      && { ...old, targets: old.targets.map(record => record.id === saved.id ? saved : record) });
     await queryClient.invalidateQueries({ queryKey: stocktakeTargetsQuery.queryKey });
     setSelectedId(saved.id);
     setLinkId(null);
