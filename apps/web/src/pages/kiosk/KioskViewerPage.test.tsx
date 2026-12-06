@@ -79,6 +79,17 @@ describe('KioskViewerPage in the app', () => {
     expect(await screen.findByText(/更新/)).toBeTruthy();
   });
 
+  it('shows 圏外 as soon as Wi-Fi drops even while Tailscale keeps the tablet online', async () => {
+    const connection = Object.assign(new EventTarget(), { type: 'wifi' });
+    vi.stubGlobal('navigator', { ...navigator, onLine: true, connection });
+    mount();
+    expect(await screen.findByText(/更新/)).toBeTruthy();
+    act(() => { connection.type = 'unknown'; connection.dispatchEvent(new Event('change')); });
+    expect(screen.getByRole('status')).toHaveProperty('textContent', '圏外');
+    act(() => { connection.type = 'wifi'; connection.dispatchEvent(new Event('change')); });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('hands the client key to the app on first display', async () => {
     const setClientKey = vi.fn();
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn(), setClientKey };
