@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, memo, Suspense, useState } from 'react';
 import { MemoryRouter, UNSAFE_LocationContext, UNSAFE_RouteContext, useInRouterContext } from 'react-router-dom';
 
 import { MobileSyncProvider } from '../../../features/mobile-placement/sync/MobileSyncProvider';
@@ -24,11 +24,11 @@ const keptTabs = ['purchase', 'parts', 'schedule', 'shelfMaster'] as const;
 type KeptTab = typeof keptTabs[number];
 const isKept = (tab: ViewerMoreTab | null): tab is KeptTab => (keptTabs as readonly (ViewerMoreTab | null)[]).includes(tab);
 
-export default function ViewerMobileScreens({ workTab, moreTab }: { workTab: ViewerWorkTab | null; moreTab: ViewerMoreTab | null }) {
+function ViewerMobileScreens({ workTab, moreTab, prewarmWork = false }: { workTab: ViewerWorkTab | null; moreTab: ViewerMoreTab | null; prewarmWork?: boolean }) {
   const hasRouter = useInRouterContext();
-  const [workStarted, setWorkStarted] = useState(workTab !== null);
+  const [workStarted, setWorkStarted] = useState(workTab !== null || prewarmWork);
   const [kept, setKept] = useState<KeptTab[]>(() => isKept(moreTab) ? [moreTab] : []);
-  if (workTab && !workStarted) setWorkStarted(true);
+  if ((workTab || prewarmWork) && !workStarted) setWorkStarted(true);
   if (isKept(moreTab) && !kept.includes(moreTab)) setKept([...kept, moreTab]);
   const partsStarted = kept.includes('parts');
   const Screen = moreTab && !isKept(moreTab) ? moreScreens[moreTab] : null;
@@ -53,3 +53,6 @@ export default function ViewerMobileScreens({ workTab, moreTab }: { workTab: Vie
     </UNSAFE_RouteContext.Provider>
     : screens}</MobileSyncProvider>;
 }
+
+// The work screens stay drawn while hidden; skip them when only the viewing screens change.
+export default memo(ViewerMobileScreens);

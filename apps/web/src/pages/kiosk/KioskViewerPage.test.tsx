@@ -174,6 +174,24 @@ describe('KioskViewerPage in a browser', () => {
   });
 });
 
+it('draws the 照合 screen hidden a few seconds after the shelf list, so the first press shows it without loading', async () => {
+  window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+  vi.mocked(api.get).mockImplementation(async (path) => {
+    if (path === '/mobile-placement/registered-shelves') return { data: { shelves: viewer.shelves.shelves.map(shelf => ({ ...shelf, photoUpdatedAt: null })) } };
+    if (path === '/mobile-placement/order-placement-branches') return { data: { branches: [] } };
+    return { data: { machines: [], landmarks: [] } };
+  });
+  mount();
+  await screen.findByRole('button', { name: '棚 ロボドリル北' });
+  expect(screen.queryByRole('button', { name: '移動票を読む', hidden: true })).not.toBeInTheDocument();
+  const read = await screen.findByRole('button', { name: '移動票を読む', hidden: true }, { timeout: 8000 });
+  expect(read).not.toBeVisible();
+  expect(screen.getByRole('button', { name: '棚 ロボドリル北' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '照合', exact: true }));
+  expect(screen.queryByText('読込中…')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '移動票を読む' })).toBeVisible();
+}, 15000);
+
 it('opens the work screens in place and keeps the two workflows independent', async ({ onTestFinished }) => {
   window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
   const url = window.location.href;
