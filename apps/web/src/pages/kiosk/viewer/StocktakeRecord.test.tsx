@@ -7,6 +7,7 @@ import { stocktakeTargetsQuery } from '../../../api/domains/stocktake';
 import { api } from '../../../api/http';
 import { stopHeldCameraStream } from '../../../features/barcode-scan/heldCameraStream';
 
+import { resetStocktakeCountSaves } from './stocktakeCountSaves';
 import { StocktakePanel } from './StocktakePanel';
 import { resetStocktakePhotoUploads } from './stocktakePhotoUploads';
 
@@ -56,6 +57,7 @@ function mount(targets: StocktakeTargetDto[], placements: HaizenOverviewRow[] = 
 beforeEach(() => {
   vi.resetAllMocks();
   resetStocktakePhotoUploads();
+  resetStocktakeCountSaves();
   getUserMedia.mockImplementation(async () => {
     const track = { readyState: 'live', muted: false, stop: vi.fn(() => { stop(); track.readyState = 'ended'; }) };
     return { getTracks: () => [track], getVideoTracks: () => [track] };
@@ -67,7 +69,7 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,mock-image');
 });
-afterEach(() => { cleanup(); stopHeldCameraStream(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); resetStocktakeCountSaves(); stopHeldCameraStream(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('閲覧タブレットの棚卸記録', () => {
   it('票なしで記録を作り、棚のキーボードから即保存する', async () => {
@@ -100,6 +102,7 @@ describe('閲覧タブレットの棚卸記録', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('3'));
     click('1つ減らす');
     await waitFor(() => expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('2'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'この記録を消す' })).toBeEnabled());
     click('個数を入れる');
     fireEvent.change(screen.getByRole('spinbutton', { name: '個数' }), { target: { value: '42' } });
     click('保存');
@@ -107,6 +110,45 @@ describe('閲覧タブレットの棚卸記録', () => {
     for (const [index, count] of [3, 2, 42].entries()) {
       expect(api.put).toHaveBeenNthCalledWith(index + 1, root + '/record/count', { countedQuantity: count });
     }
+  });
+
+  it('＋を保存の返りを待たずに続けて押すと数字はすぐ変わり、保存は最新の値でまとめる', async () => {
+    let finish!: (value: unknown) => void;
+    vi.mocked(api.put).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ data: { ...part, countedQuantity: 6 } });
+    mount([part]);
+    click(/スライドガイド/);
+    for (const shown of ['3', '4', '5', '6']) {
+      click('1つ増やす');
+      expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent(shown);
+    }
+    finish({ data: { ...part, countedQuantity: 3 } });
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+    expect(api.put).toHaveBeenNthCalledWith(1, root + '/record/count', { countedQuantity: 3 });
+    expect(api.put).toHaveBeenLastCalledWith(root + '/record/count', { countedQuantity: 6 });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'この記録を消す' })).toBeEnabled());
+    expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('6');
+  });
+
+  it('個数の保存に失敗すると数字はサーバーの値に戻り、エラーを出す', async () => {
+    vi.mocked(api.put).mockRejectedValueOnce(Object.assign(new AxiosError(), { response: { status: 500 } }));
+    mount([part]);
+    click(/スライドガイド/);
+    click('1つ増やす');
+    expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('3');
+    expect(await screen.findByRole('alert')).toHaveTextContent('個数を保存できません');
+    expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('2');
+  });
+
+  it('個数の保存中は「この記録を消す」を押せない', async () => {
+    let finish!: (value: unknown) => void;
+    vi.mocked(api.put).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    mount([part]);
+    click(/スライドガイド/);
+    click('1つ増やす');
+    expect(screen.getByRole('button', { name: 'この記録を消す' })).toBeDisabled();
+    finish({ data: { ...part, countedQuantity: 3 } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'この記録を消す' })).toBeEnabled());
   });
 
   it('品番のタッチキーで候補を絞り、行を押して部品を決める', async () => {

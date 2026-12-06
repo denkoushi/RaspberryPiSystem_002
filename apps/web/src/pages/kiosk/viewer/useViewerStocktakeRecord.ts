@@ -7,6 +7,7 @@ import {
 } from '../../../api/domains/stocktake';
 import { updateStocktakeTargetsCache } from '../../../features/stocktake/stocktakeCache';
 
+import { clearStocktakeCountError, useStocktakeCountSave } from './stocktakeCountSaves';
 import { clearStocktakePhotoError, useStocktakePhotoUploads } from './stocktakePhotoUploads';
 
 import type { StocktakePart, StocktakeTargetDto } from '@raspi-system/slip-match-core';
@@ -23,6 +24,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
   const saving = useRef(false);
   const target = targets.find(record => record.id === selectedId);
   const photoError = useStocktakePhotoUploads().error;
+  const countError = useStocktakeCountSave().error;
 
   function open(id: string | null, nextPicker: typeof picker = null) {
     setSelectedId(id);
@@ -35,6 +37,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     setBusy(true);
     setError(undefined);
     clearStocktakePhotoError();
+    clearStocktakeCountError();
     try {
       if (navigator.onLine === false) {
         setError('オフラインです');
@@ -60,6 +63,12 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     return updateTargets(records => records.some(record => record.id === saved.id)
       ? records.map(record => record.id === saved.id ? saved : record)
       : [...records, saved]);
+  }
+
+  // Only the count: a shelf or part saved meanwhile stays as the cache has it.
+  function mergeCount(saved: StocktakeTargetDto) {
+    return updateTargets(records => records.map(record => record.id === saved.id
+      ? { ...record, countedQuantity: saved.countedQuantity, updatedAt: saved.updatedAt } : record));
   }
 
   async function recordPart(input?: Parameters<typeof createStocktakeTarget>[0]) {
@@ -134,7 +143,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     });
   }
 
-  return { target, picker, setPicker, scan, setScan, scanSlip, busy, error: error ?? photoError,
-    clearError: () => { setError(undefined); clearStocktakePhotoError(); },
-    open, beginRecord, pickShelf, pickPart, run, saveTarget, updateTargets, remove };
+  return { target, picker, setPicker, scan, setScan, scanSlip, busy, error: error ?? photoError ?? countError,
+    clearError: () => { setError(undefined); clearStocktakePhotoError(); clearStocktakeCountError(); },
+    open, beginRecord, pickShelf, pickPart, run, saveTarget, updateTargets, mergeCount, remove };
 }
