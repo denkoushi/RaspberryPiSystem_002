@@ -103,6 +103,17 @@
               ansible.builtin.debug:
                 msg: "Kiosk Wi-Fi self-heal policy was not applied on {{ inventory_hostname }}; the release continues. Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}"
 
+        - name: Converge the Pi4 kiosk rpi-swap package
+          block:
+            - name: Upgrade rpi-swap alone when it is older than 1.2.4
+              ansible.builtin.include_role:
+                name: kiosk
+                tasks_from: rpi-swap-upgrade
+          rescue:
+            - name: Report the unapplied rpi-swap upgrade without failing the release
+              ansible.builtin.debug:
+                msg: "rpi-swap was not upgraded on {{ inventory_hostname }}; the release continues. Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}"
+
         - name: Converge the Pi4 kiosk USB audio input policy
           when: manage_kiosk_browser | default(false) | bool
           block:

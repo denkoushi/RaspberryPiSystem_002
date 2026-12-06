@@ -1,0 +1,31 @@
+---
+# Pi3 has little RAM; swap is only used well with a high swappiness. This runs after health, so a
+# failure here never rolls back the release; it only reports.
+- name: Keep the Pi3 Signage swappiness at 100
+  block:
+    - name: Install the swappiness sysctl drop-in
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/90-raspi-signage-swappiness.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          # Managed by Ansible (roles/release_signage/tasks/host-swappiness.yml).
+          vm.swappiness=100
+      register: release_signage_swappiness
+
+    # Compare the running value, not the file change, so a failed apply is retried next release.
+    - name: Read the running swappiness
+      ansible.builtin.slurp:
+        src: /proc/sys/vm/swappiness
+      register: release_signage_swappiness_now
+
+    - name: Apply the value now without reloading every sysctl file
+      ansible.builtin.command:
+        argv: [sysctl, -w, vm.swappiness=100]
+      when: (release_signage_swappiness_now.content | b64decode | trim) != '100'
+      changed_when: true
+  rescue:
+    - name: Report that swappiness was not applied
+      ansible.builtin.debug:
+        msg: "Signage swappiness was not applied on {{ inventory_hostname }}; the release continues. Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}"

@@ -255,6 +255,14 @@ commitとcleanupの成功後に、同じgatewayイメージと確定済みCaddyf
 
 既成功CIのローカル全再実行、手入力SSH user/host、Mac→Pi4直SSH、アドホック監視loop、新規Deployの二重起動、`pnpm install`・lockfile変更、credentialのコピー・権限変更、scope外のDB/Vault/Pi4 agent操作は、原因調査や復旧であっても禁止する。物理画面のscreenshot/remote-debugging機構はこの標準経路へ追加しない。
 
+## ホストの調整(メモリ cgroup・swap)
+
+- Pi5 のメモリ cgroup(`cgroup_enable=memory`)は、標準デプロイのコマンドに `PI5_CGROUP_MEMORY_ENABLE=true` を付けたときだけ `/boot/firmware/cmdline.txt` に足す。付けなければ何もしない。
+- 書き換える前に `/var/backups/cmdline.txt.<epoch>` へ控えを取る。書いた後の確認に失敗したら、控えを戻して報告だけする(リリースは戻さない)。
+- 再起動は Ansible では行わない。反映されたあとに、操作する人が Pi5 を手で再起動する。
+- 再起動後の確認: `/sys/fs/cgroup/cgroup.controllers` に `memory` が含まれること、`docker stats` に各コンテナの上限が出ること。
+- 同じ反映で、Pi3 のサイネージは `vm.swappiness=100` を設定し、Pi4 のキオスクは `rpi-swap` が 1.2.4 より古いときだけ `rpi-swap` 1つを更新する(他のパッケージが動くなら更新せず報告)。どちらも失敗してもリリースは戻さない。
+
 ## 履歴
 
 旧設計、過去の実績、ADR、ExecPlanは履歴として保持する。現行手順の判断にはこのガイドと、[デプロイ停止・復旧Runbook](../runbooks/deploy-status-recovery.md)だけを使用する。

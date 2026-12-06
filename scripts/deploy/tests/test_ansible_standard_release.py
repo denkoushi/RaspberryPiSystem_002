@@ -3473,7 +3473,7 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         conf_index = names.index(
             "Render the Pi5 status-agent configuration outside the immutable release tree"
         )
-        self.assertEqual(conf_index, names.index("Keep the Pi5 system journal across reboots") + 1)
+        self.assertEqual(conf_index, names.index("Keep the Pi5 system journal across reboots") + 2)
         self.assertEqual(names[conf_index + 1], "Warn before the Pi5 disk fills")
         self.assertEqual(tasks[conf_index + 1]["ansible.builtin.import_tasks"], "host-status-agent-storage.yml")
         self.assertEqual(

@@ -74,6 +74,10 @@
     - name: Keep the Pi5 system journal across reboots
       ansible.builtin.import_tasks: host-journald.yml
 
+    - name: Enable the Pi5 memory cgroup in cmdline.txt only when explicitly requested
+      ansible.builtin.import_tasks: host-cgroup-memory.yml
+      when: lookup('ansible.builtin.env', 'PI5_CGROUP_MEMORY_ENABLE') == 'true'
+
     # Host configuration stays outside the API rollback boundary. A render or
     # heartbeat failure must still fail the release rather than hide a bad key.
     - name: Render the Pi5 status-agent configuration outside the immutable release tree
