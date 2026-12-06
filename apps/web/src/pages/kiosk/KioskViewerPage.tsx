@@ -10,7 +10,7 @@ import { HaizenShelfPhoto } from '../../features/kiosk/haizen/HaizenShelfPhoto';
 import { effectiveVerifyResult, RecheckBadge, verifyResults } from '../../features/kiosk/haizen/haizenVerifyResult';
 import { invCard } from '../../features/kiosk/inventory/inventoryUi';
 import { normalizeMachineName } from '../../features/kiosk/productionSchedule/machineName';
-import { buildViewerSearchIndex, emptyViewerSearchWords, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, viewerSearchFields } from '../../features/kiosk/viewer/viewerSearch';
+import { buildViewerSearchIndex, emptyViewerSearchWords, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, viewerSearchFields, viewerShelfNames, viewerShelfValue } from '../../features/kiosk/viewer/viewerSearch';
 import { ViewerSearchOverlay } from '../../features/kiosk/viewer/ViewerSearchOverlay';
 import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenNative';
 import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
@@ -123,6 +123,7 @@ export function KioskViewerPage() {
     for (const row of data?.placements.rows ?? []) map.set(row.shelfCodeRaw, [...map.get(row.shelfCodeRaw) ?? [], row]);
     return map;
   }, [data?.placements.rows]);
+  const shelfNames = useMemo(() => viewerShelfNames(shelves), [shelves]);
   const searchIndex = useMemo(() => buildViewerSearchIndex(data?.placements.rows ?? [], shelves), [data?.placements.rows, shelves]);
   const matchedShelves = useMemo(() => new Set(searchIndex.filter(entry => matchesViewerSearch(entry, needles)).map(entry => entry.row.shelfCodeRaw)), [searchIndex, needles]);
   const visibleShelves = shelves.filter(shelf => !hasWord || matchedShelves.has(shelf.shelfCodeRaw));
@@ -139,7 +140,7 @@ export function KioskViewerPage() {
 
   const startOfToday = new Date().setHours(0, 0, 0, 0);
   const periodRecords = (data?.verifyRecords.records ?? []).filter(record => (period === 'week' || Date.parse(record.verifiedAt) >= startOfToday) &&
-    (!hasWord || (() => { const placed = shelves.find(shelf => shelf.shelfCodeRaw === record.placedShelfCodeRaw); const shelfValue = placed ? normalizeViewerValue(haizenShelfName(placed)) : record.placedShelfCodeRaw ? normalizeViewerValue(record.placedShelfCodeRaw) : ''; const values = [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo, record.fhinmei, record.machineName].map(value => value ? normalizeViewerValue(value) : ''); const compared = (field: string) => field === 'shelf' ? [shelfValue] : field === 'all' ? [...values, shelfValue] : values; return viewerSearchFields.every(([field]) => !needles[field] || compared(field).some(value => value.includes(needles[field]))); })()));
+    (!hasWord || (() => { const shelfValue = viewerShelfValue(shelfNames, record.placedShelfCodeRaw); const values = [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo, record.fhinmei, record.machineName].map(value => value ? normalizeViewerValue(value) : ''); const compared = (field: string) => field === 'shelf' ? [shelfValue] : field === 'all' ? [...values, shelfValue] : values; return viewerSearchFields.every(([field]) => !needles[field] || compared(field).some(value => value.includes(needles[field]))); })()));
   const records = periodRecords.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
   const selected = records.find(record => record.id === recordId) ?? records[0];
   const activeQuery = stocktake ? stocktakeQuery : query;

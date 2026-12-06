@@ -44,14 +44,22 @@ export const normalizeViewerValue = (value: string): string => normalizeHaizenSe
 
 export type ViewerSearchEntry = { row: HaizenOverviewRow; machine: string; name: string; seiban: string; shelf: string; all: string };
 
+/** Shelf code → the compared shelf name; build once and read with `viewerShelfValue`. */
+export const viewerShelfNames = (shelves: RegisteredShelfEntryDto[]): Map<string, string> =>
+  new Map(shelves.map(shelf => [shelf.shelfCodeRaw, normalizeViewerValue(haizenShelfName(shelf))]));
+
+/** The compared shelf name of a shelf code; an unregistered code is compared as itself. */
+export const viewerShelfValue = (shelfNames: Map<string, string>, code: string | null | undefined): string =>
+  code ? shelfNames.get(code) ?? normalizeViewerValue(code) : '';
+
 /** The compared values of every row, made once so a key press only runs the comparison. */
 export function buildViewerSearchIndex(rows: HaizenOverviewRow[], shelves: RegisteredShelfEntryDto[] = []): ViewerSearchEntry[] {
-  const shelfNames = new Map(shelves.map(shelf => [shelf.shelfCodeRaw, normalizeViewerValue(haizenShelfName(shelf))]));
+  const shelfNames = viewerShelfNames(shelves);
   return rows.map(row => {
     const machine = normalizeViewerValue(searchValue(row, 'machineName'));
     const name = normalizeViewerValue(row.fhinmei ?? '');
     const seiban = normalizeViewerValue(row.fseiban ?? '');
-    const shelf = shelfNames.get(row.shelfCodeRaw) ?? normalizeViewerValue(row.shelfCodeRaw);
+    const shelf = viewerShelfValue(shelfNames, row.shelfCodeRaw);
     const all = [machine, name, seiban, normalizeViewerValue(row.fhincd ?? ''), normalizeViewerValue(row.manufacturingOrderBarcodeRaw ?? ''), shelf].join('\n');
     return { row, machine, name, seiban, shelf, all };
   });
