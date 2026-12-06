@@ -251,7 +251,7 @@ describe('ShelfPhotoCamera', () => {
     const liveTrack = { readyState: 'live', muted: false, stop, applyConstraints };
     const live = { getTracks: () => [liveTrack], getVideoTracks: () => [liveTrack] } as unknown as MediaStream;
     getUserMedia.mockResolvedValueOnce(live);
-    preopenHeldCameraStream(shelfPhotoCameraConstraints(false));
+    preopenHeldCameraStream(() => shelfPhotoCameraConstraints(false));
     const view = render(<ShelfPhotoCamera holdCameraMs={20_000} onCapture={vi.fn()} onClose={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole('button', { name: '撮る' })).toBeEnabled());
     expect(getUserMedia).toHaveBeenCalledTimes(1);

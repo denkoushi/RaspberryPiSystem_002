@@ -13,7 +13,7 @@ type HeldStream = { key: string; stream: MediaStream; timer: ReturnType<typeof s
 let held: HeldStream | null = null;
 let listening = false;
 /** 棚卸の中など、画面を離れるまでカメラを開いておく間の条件(印が無ければ null) */
-let pinned: MediaStreamConstraints | null = null;
+let pinned: (() => MediaStreamConstraints) | null = null;
 let pending: { key: string; done: Promise<void> } | null = null;
 /** 読み取りや写真に渡して使用中のカメラ。使用中に先開きして二重に開かないため */
 let lent: MediaStream | null = null;
@@ -37,16 +37,17 @@ const listen = () => {
   if (listening || typeof window === 'undefined') return;
   listening = true;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') stopHeldCameraStream();
+    if (isHidden()) stopHeldCameraStream();
     else if (pinned) preopenHeldCameraStream(pinned);
   });
   window.addEventListener('pagehide', stopHeldCameraStream);
 };
 
 /** 棚卸の間は閉じた読み取りのあとも止めず、先に開いたカメラを待たせておく。何度呼んでもよい */
-export function preopenHeldCameraStream(constraints: MediaStreamConstraints): void {
+export function preopenHeldCameraStream(makeConstraints: () => MediaStreamConstraints): void {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
-  pinned = constraints;
+  pinned = makeConstraints;
+  const constraints = makeConstraints();
   listen();
   if (lent && isLive(lent)) return;
   const key = JSON.stringify(constraints);

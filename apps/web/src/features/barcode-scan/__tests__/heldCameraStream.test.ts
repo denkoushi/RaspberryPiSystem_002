@@ -79,7 +79,7 @@ describe('heldCameraStream', () => {
   it('先に開いたカメラを読み取りが使い回す', async () => {
     const first = makeStream();
     getUserMedia.mockResolvedValueOnce(first.stream);
-    preopenHeldCameraStream(scan);
+    preopenHeldCameraStream(() => scan);
     expect(await openHeldCameraStream(scan)).toEqual({ stream: first.stream, reused: true });
     expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
@@ -88,8 +88,8 @@ describe('heldCameraStream', () => {
     const first = makeStream();
     let resolve!: (stream: MediaStream) => void;
     getUserMedia.mockReturnValueOnce(new Promise<MediaStream>(r => { resolve = r; }));
-    preopenHeldCameraStream(scan);
-    preopenHeldCameraStream(scan);
+    preopenHeldCameraStream(() => scan);
+    preopenHeldCameraStream(() => scan);
     const opening = openHeldCameraStream(scan);
     resolve(first.stream);
     expect(await opening).toEqual({ stream: first.stream, reused: true });
@@ -99,7 +99,7 @@ describe('heldCameraStream', () => {
   it('印が立っている間は release から20秒たっても止めず、unpin で20秒後に止める', async () => {
     const first = makeStream();
     getUserMedia.mockResolvedValueOnce(first.stream);
-    preopenHeldCameraStream(scan);
+    preopenHeldCameraStream(() => scan);
     const opened = await openHeldCameraStream(scan);
     releaseHeldCameraStream(opened.stream, scan, 20_000);
     vi.advanceTimersByTime(30_000);
@@ -115,7 +115,7 @@ describe('heldCameraStream', () => {
     const first = makeStream();
     let resolve!: (stream: MediaStream) => void;
     getUserMedia.mockReturnValueOnce(new Promise<MediaStream>(r => { resolve = r; }));
-    preopenHeldCameraStream(scan);
+    preopenHeldCameraStream(() => scan);
     unpinHeldCameraStream(20_000);
     resolve(first.stream);
     await vi.advanceTimersByTimeAsync(0);
@@ -126,7 +126,7 @@ describe('heldCameraStream', () => {
     const first = makeStream();
     const second = makeStream();
     getUserMedia.mockResolvedValueOnce(first.stream).mockResolvedValueOnce(second.stream);
-    preopenHeldCameraStream(scan);
+    preopenHeldCameraStream(() => scan);
     await vi.advanceTimersByTimeAsync(0);
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
     document.dispatchEvent(new Event('visibilitychange'));
@@ -142,7 +142,7 @@ describe('heldCameraStream', () => {
     const first = makeStream();
     getUserMedia.mockResolvedValueOnce(first.stream);
     const using = await openHeldCameraStream(scan);
-    preopenHeldCameraStream(scan);
+    preopenHeldCameraStream(() => scan);
     expect(getUserMedia).toHaveBeenCalledTimes(1);
     releaseHeldCameraStream(using.stream, scan, 20_000);
     vi.advanceTimersByTime(20_000);
