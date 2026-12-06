@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 
 import { stocktakeTargetsQuery } from '../../api/domains/stocktake';
+import { preopenHeldCameraStream, SCAN_CAMERA_HOLD_MS, unpinHeldCameraStream } from '../../features/barcode-scan/heldCameraStream';
 import { buildHaizenDueRows, formatHaizenBranch } from '../../features/kiosk/haizen/haizenDueRows';
 import { formatHaizenClock, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
 import { haizenShelfName } from '../../features/kiosk/haizen/haizenShelfName';
@@ -14,6 +15,7 @@ import { ViewerSearchOverlay } from '../../features/kiosk/viewer/ViewerSearchOve
 import { useMobileLinkStatus } from '../../features/mobile-placement/connectivity';
 import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenNative';
 import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
+import { stocktakeCameraConstraints } from '../../features/mobile-placement/shelfPhoto/shelfPhotoCameraConstraints';
 import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeView';
 
 import { StocktakePanel } from './viewer/StocktakePanel';
@@ -117,6 +119,11 @@ export function KioskViewerPage() {
   const shelves = useMemo(() => data?.shelves.shelves ?? [], [data?.shelves.shelves]);
   useEffect(() => { pushClientKeyToNative(); }, []);
   useEffect(() => {
+    if (!stocktake) return;
+    preopenHeldCameraStream(stocktakeCameraConstraints);
+    return () => unpinHeldCameraStream(SCAN_CAMERA_HOLD_MS);
+  }, [stocktake]);
+  useEffect(() => {
     if (!focusRowId) return;
     const timer = window.setTimeout(() => setFocusRowId(null), 3000);
     return () => window.clearTimeout(timer);
@@ -168,7 +175,7 @@ export function KioskViewerPage() {
       </> : <div role="group" aria-label="画面" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2">
         <button type="button" aria-pressed={pressed('haizen')} className={tabClass(pressed('haizen'))} onClick={() => { setView('haizen'); setShelfCode(null); setMenuOpen(false); }}>配膳の場所</button>
         <button type="button" aria-pressed={pressed('history')} className={tabClass(pressed('history'))} onClick={() => { setView('history'); setShelfCode(null); setMenuOpen(false); }}>照合の記録</button>
-        <button type="button" aria-pressed={pressed('stocktake')} className={tabClass(pressed('stocktake'))} onClick={() => { setView('stocktake'); setSearchOpen(false); setMenuOpen(false); }}>棚卸</button>
+        <button type="button" aria-pressed={pressed('stocktake')} className={tabClass(pressed('stocktake'))} onClick={() => { preopenHeldCameraStream(stocktakeCameraConstraints); setView('stocktake'); setSearchOpen(false); setMenuOpen(false); }}>棚卸</button>
       </div>}
       {!inShelf && <div role="group" aria-label="作業" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2">
         {workTabs.map(([tab, label]) => <button key={tab} type="button" aria-pressed={pressed(tab)} className={tabClass(pressed(tab))} onClick={() => selectMobile(tab)}>{label}</button>)}
