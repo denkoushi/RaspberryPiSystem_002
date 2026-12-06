@@ -3,19 +3,28 @@ import {
   extractManufacturingOrder10,
   normalizePurchaseFhinCdForScheduleLookup,
   normalizeSlipToken,
+  stocktakeHasPart,
+  stocktakePartKey,
+  type StocktakePart,
+  type StocktakeSlipPart,
   type StocktakeSlipKind,
   type StocktakeTargetDto
 } from '@raspi-system/slip-match-core';
 
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { resolveScheduleRowByProductNo } from '../mobile-placement/mobile-placement-order-lookup.js';
 import { decodeShelfPhoto } from '../mobile-placement/mobile-placement-shelf-photo.service.js';
+import { escapeForIlike } from '../mobile-placement/part-search/part-search-normalize.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../production-schedule/constants.js';
+import { resolveMachineNameForSeiban } from '../production-schedule/production-schedule-lookup.service.js';
+import { buildMaxProductNoWinnerCondition } from '../production-schedule/row-resolver/index.js';
+import { fetchSeibanProgressRows } from '../production-schedule/seiban-progress.service.js';
 import { findPurchaseOrderLookupRows } from '../purchase-order-lookup/purchase-order-lookup-query.service.js';
 
-const targetOrder = [{ sortOrder: 'asc' }, { fseiban: 'asc' }, { fhincd: 'asc' }] satisfies Prisma.StocktakeTargetOrderByWithRelationInput[];
+const targetOrder = [{ listed: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] satisfies Prisma.StocktakeTargetOrderByWithRelationInput[];
 const photoMetadata = { select: { slot: true, updatedAt: true }, orderBy: { slot: 'asc' } } satisfies Prisma.StocktakeTarget$photosArgs;
 type TargetWithPhotos = Prisma.StocktakeTargetGetPayload<{ include: { photos: typeof photoMetadata } }>;
 
@@ -26,6 +35,8 @@ function toTargetDto(target: TargetWithPhotos, shelfName: string | null): Stockt
     fseiban: target.fseiban,
     partName: target.partName,
     quantity: target.quantity,
+    countedQuantity: target.countedQuantity,
+    listed: target.listed,
     fhincd: target.fhincd,
     sortOrder: target.sortOrder,
     shelfCodeRaw: target.shelfCodeRaw,
@@ -42,6 +53,11 @@ function toTargetDto(target: TargetWithPhotos, shelfName: string | null): Stockt
   };
 }
 
+async function updatedTarget(target: TargetWithPhotos) {
+  const [result] = await getShelfNames([target]);
+  return result;
+}
+
 async function getShelfNames(targets: TargetWithPhotos[]) {
   const codes = [...new Set(targets.flatMap(target => target.shelfCodeRaw ? [target.shelfCodeRaw] : []))];
   const shelves = codes.length ? await prisma.mobilePlacementShelf.findMany({
@@ -55,6 +71,11 @@ async function getShelfNames(targets: TargetWithPhotos[]) {
 export async function listStocktakeTargets() {
   const targets = await prisma.stocktakeTarget.findMany({ orderBy: targetOrder, include: { photos: photoMetadata } });
   return getShelfNames(targets);
+}
+
+export async function deleteStocktakeTarget(targetId: string) {
+  const { count } = await prisma.stocktakeTarget.deleteMany({ where: { id: targetId } });
+  if (!count) throw new ApiError(404, '記録が見つかりません');
 }
 
 export async function setStocktakeShelf(targetId: string, shelfCodeRaw: string | null, clientDeviceId: string) {
@@ -92,7 +113,8 @@ export async function getStocktakePhoto(targetId: string, slot: number) {
   return photo;
 }
 
-type PartPair = { fseiban: string; fhincd: string };
+type PartPair = Pick<StocktakePart, 'fseiban' | 'fhincd'>;
+type Slip = { kind: StocktakeSlipKind; raw: string };
 type SlipPair = PartPair & { purchase?: true };
 const matchToken = (value: string) => normalizeSlipToken(value).toUpperCase();
 
@@ -118,7 +140,7 @@ async function resolveSlipPairs(raw: string, kind: StocktakeSlipKind): Promise<S
   if (order.length !== 10) return pairs;
 
   const purchaseRows = await findPurchaseOrderLookupRows(order);
-  // 枝番付きの品番も棚卸しでは別の対象になるので、数値の末尾を残して照合する。
+  // 枝番付きの品番も棚卸では別の対象になるので、数値の末尾を残して照合する。
   return pairs.concat(purchaseRows.map(row => ({
     fseiban: row.seiban,
     fhincd: normalizePurchaseFhinCdForScheduleLookup(row.purchasePartCodeRaw),
@@ -126,46 +148,185 @@ async function resolveSlipPairs(raw: string, kind: StocktakeSlipKind): Promise<S
   })));
 }
 
-function matchesSlip(target: PartPair, pairs: SlipPair[]): boolean | null {
-  if (!pairs.length) return null;
+function matchesSlip(target: Pick<StocktakeTargetDto, 'fseiban' | 'fhincd'>, pairs: SlipPair[]): boolean | null {
+  if (!stocktakeHasPart(target) || !pairs.length) return null;
   return pairs.some(pair => matchToken(pair.fseiban) === matchToken(target.fseiban)
     && matchToken(pair.fhincd) === matchToken(pair.purchase ? normalizePurchaseFhinCdForScheduleLookup(target.fhincd) : target.fhincd));
 }
 
-export async function setStocktakeSlip(targetId: string, kind: StocktakeSlipKind, raw: string, clientDeviceId: string, onlyIfEmpty = false) {
-  const target = await prisma.stocktakeTarget.findUnique({
-    where: { id: targetId }, select: { fseiban: true, fhincd: true }
-  });
-  if (!target) throw new ApiError(404, '部品が見つかりません');
-  const slipMatch = matchesSlip(target, await resolveSlipPairs(raw, kind));
-  const field = kind === 'transfer' ? 'transferOrderBarcodeRaw' : 'actualSlipRaw';
-  const matchField = kind === 'transfer' ? 'transferSlipMatch' : 'actualSlipMatch';
-  const data = { [field]: raw, [matchField]: slipMatch, slipLinkedAt: new Date(), updatedByClientDeviceId: clientDeviceId };
-  if (onlyIfEmpty) {
-    await prisma.stocktakeTarget.updateMany({ where: { id: targetId, [field]: null }, data });
-  }
-  const updated = onlyIfEmpty
-    ? await prisma.stocktakeTarget.findUniqueOrThrow({ where: { id: targetId }, include: { photos: photoMetadata } })
-    : await prisma.stocktakeTarget.update({ where: { id: targetId }, data, include: { photos: photoMetadata } });
-  const [result] = await getShelfNames([updated]);
-  return result;
+const scheduleSeiban = Prisma.sql`TRIM(r."rowData"->>'FSEIBAN')`;
+const schedulePartCode = Prisma.sql`TRIM(r."rowData"->>'FHINCD')`;
+const schedulePartName = Prisma.sql`TRIM(r."rowData"->>'FHINMEI')`;
+type SchedulePart = Omit<StocktakePart, 'machineName'>;
+
+async function findScheduleParts(condition: Prisma.Sql, limit: number) {
+  return prisma.$queryRaw<SchedulePart[]>`
+    SELECT DISTINCT ON (UPPER(${scheduleSeiban}), UPPER(${schedulePartCode}))
+      ${scheduleSeiban} AS "fseiban", ${schedulePartCode} AS "fhincd", ${schedulePartName} AS "partName"
+    FROM "CsvDashboardRow" r
+    WHERE r."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+      AND ${buildMaxProductNoWinnerCondition('r')}
+      AND ${scheduleSeiban} <> '' AND ${schedulePartCode} <> ''
+      AND (${condition})
+    ORDER BY UPPER(${scheduleSeiban}), UPPER(${schedulePartCode}), r."occurredAt" DESC, r."id"
+    LIMIT ${limit}
+  `;
 }
 
-export async function findStocktakeTargetBySlip(raw: string, kind?: StocktakeSlipKind) {
+function findSchedulePairs(pairs: PartPair[], limit: number) {
+  return findScheduleParts(Prisma.sql`
+    (UPPER(${scheduleSeiban}), UPPER(${schedulePartCode})) IN (${Prisma.join(pairs.map(pair =>
+      Prisma.sql`(${pair.fseiban.toUpperCase()}, ${pair.fhincd.toUpperCase()})`))})
+  `, limit);
+}
+
+function toPart(row: SchedulePart, machineName: string | null): StocktakePart {
+  return {
+    fseiban: row.fseiban.toUpperCase(), fhincd: row.fhincd.toUpperCase(),
+    partName: row.partName || null, machineName
+  };
+}
+
+const decidedPartSelect = { fseiban: true, fhincd: true, partName: true, machineName: true } as const;
+
+function toDecidedPart(target: { fseiban: string | null; fhincd: string | null; partName: string | null; machineName: string | null }) {
+  return target.fseiban && target.fhincd ? toPart({ fseiban: target.fseiban, fhincd: target.fhincd, partName: target.partName ?? '' }, target.machineName) : null;
+}
+
+export async function searchStocktakeParts(q: string) {
+  const pattern = '%' + escapeForIlike(q) + '%';
+  const rows = await findScheduleParts(Prisma.sql`
+    ${scheduleSeiban} ILIKE ${pattern} OR ${schedulePartCode} ILIKE ${pattern} OR ${schedulePartName} ILIKE ${pattern}
+  `, 30);
+  const machines = new Map((await fetchSeibanProgressRows(rows.map(row => row.fseiban)))
+    .map(row => [row.fseiban, row.machineName?.trim() || null]));
+  const imported = await prisma.stocktakeTarget.findMany({
+    where: {
+      fseiban: { not: null }, fhincd: { not: null },
+      OR: [{ fseiban: { contains: q, mode: 'insensitive' } }, { fhincd: { contains: q, mode: 'insensitive' } }, { partName: { contains: q, mode: 'insensitive' } }]
+    },
+    select: decidedPartSelect, orderBy: targetOrder, take: 60
+  });
+  const found = new Map<string | null, StocktakePart>();
+  for (const part of [...rows.map(row => toPart(row, machines.get(row.fseiban) ?? null)), ...imported.map(toDecidedPart)]) {
+    if (part && !found.has(stocktakePartKey(part))) found.set(stocktakePartKey(part), part);
+  }
+  return [...found.values()].slice(0, 30);
+}
+
+function partNotFound() {
+  return new ApiError(404, '生産日程に見つかりません');
+}
+
+async function requireSchedulePart(pair: PartPair) {
+  const [row] = await findSchedulePairs([pair], 1);
+  if (row) return toPart(row, await resolveMachineNameForSeiban(row.fseiban));
+  // 生産日程に無くても、取り込み済みで部品の決まった記録があればその値を使う
+  const imported = await prisma.stocktakeTarget.findFirst({
+    where: { fseiban: { equals: pair.fseiban.toUpperCase(), mode: 'insensitive' }, fhincd: { equals: pair.fhincd.toUpperCase(), mode: 'insensitive' } },
+    select: decidedPartSelect, orderBy: targetOrder
+  });
+  const part = imported && toDecidedPart(imported);
+  if (!part) throw partNotFound();
+  return part;
+}
+
+async function stocktakeSlipData(target: Pick<StocktakeTargetDto, 'fseiban' | 'fhincd'>, { kind, raw }: Slip) {
+  const match = stocktakeHasPart(target) ? matchesSlip(target, await resolveSlipPairs(raw, kind)) : null;
+  return kind === 'transfer'
+    ? { transferOrderBarcodeRaw: raw, transferSlipMatch: match, slipLinkedAt: new Date() }
+    : { actualSlipRaw: raw, actualSlipMatch: match, slipLinkedAt: new Date() };
+}
+
+// 取り込み済みの同じ部品があれば、その一覧の値と並び順を引き継いで隣に並べる
+async function listFieldsForPart(part: PartPair) {
+  const listed = await prisma.stocktakeTarget.findFirst({
+    where: { listed: true, fseiban: { equals: part.fseiban, mode: 'insensitive' }, fhincd: { equals: part.fhincd, mode: 'insensitive' } },
+    select: { machineName: true, partName: true, quantity: true, sortOrder: true }, orderBy: targetOrder
+  });
+  return listed ? { ...listed, listed: true } : { listed: false };
+}
+
+export async function createStocktakeTarget(pair: PartPair | null, slip: Slip | undefined, clientDeviceId: string) {
+  const scheduled = pair ? await requireSchedulePart(pair) : null;
+  const part = scheduled ?? { fseiban: null, fhincd: null };
+  const target = await prisma.stocktakeTarget.create({
+    data: {
+      sortOrder: 1_000_000, ...part, ...(scheduled ? await listFieldsForPart(scheduled) : {}), ...(slip ? await stocktakeSlipData(part, slip) : {}),
+      updatedByClientDeviceId: clientDeviceId
+    },
+    include: { photos: photoMetadata }
+  });
+  return toTargetDto(target, null);
+}
+
+export async function setStocktakeCount(targetId: string, countedQuantity: number | null, clientDeviceId: string) {
+  return updatedTarget(await prisma.stocktakeTarget.update({
+    where: { id: targetId }, data: { countedQuantity, updatedByClientDeviceId: clientDeviceId },
+    include: { photos: photoMetadata }
+  }));
+}
+
+export async function setStocktakePart(targetId: string, pair: PartPair, clientDeviceId: string) {
+  const { transferOrderBarcodeRaw, actualSlipRaw } = await prisma.stocktakeTarget.findUniqueOrThrow({
+    where: { id: targetId }, select: { transferOrderBarcodeRaw: true, actualSlipRaw: true }
+  });
+  const part = await requireSchedulePart(pair);
+  const [transferSlipMatch, actualSlipMatch] = await Promise.all([
+    transferOrderBarcodeRaw ? resolveSlipPairs(transferOrderBarcodeRaw, 'transfer').then(pairs => matchesSlip(part, pairs)) : null,
+    actualSlipRaw ? resolveSlipPairs(actualSlipRaw, 'actual').then(pairs => matchesSlip(part, pairs)) : null
+  ]);
+  const { count } = await prisma.stocktakeTarget.updateMany({
+    where: { id: targetId, fseiban: null, fhincd: null, transferOrderBarcodeRaw, actualSlipRaw },
+    data: { ...part, ...await listFieldsForPart(part), transferSlipMatch, actualSlipMatch, updatedByClientDeviceId: clientDeviceId }
+  });
+  if (!count) throw new ApiError(409, '部品か票が更新されました。もう一度お試しください');
+  return updatedTarget(await prisma.stocktakeTarget.findUniqueOrThrow({ where: { id: targetId }, include: { photos: photoMetadata } }));
+}
+
+export async function setStocktakeSlip(targetId: string, kind: StocktakeSlipKind, raw: string, clientDeviceId: string, onlyIfEmpty = false) {
+  const target = await prisma.stocktakeTarget.findUniqueOrThrow({
+    where: { id: targetId }, select: { fseiban: true, fhincd: true }
+  });
+  const field = kind === 'transfer' ? 'transferOrderBarcodeRaw' : 'actualSlipRaw';
+  const { count } = await prisma.stocktakeTarget.updateMany({
+    where: { id: targetId, fseiban: target.fseiban, fhincd: target.fhincd, ...(onlyIfEmpty ? { [field]: null } : {}) },
+    data: { ...await stocktakeSlipData(target, { kind, raw }), updatedByClientDeviceId: clientDeviceId }
+  });
+  const updated = await prisma.stocktakeTarget.findUniqueOrThrow({ where: { id: targetId }, include: { photos: photoMetadata } });
+  if (!count && !(onlyIfEmpty && updated[field])) {
+    throw new ApiError(409, '部品が更新されました。もう一度お試しください');
+  }
+  return updatedTarget(updated);
+}
+
+export async function findStocktakePartBySlip(raw: string, kind?: StocktakeSlipKind): Promise<StocktakeSlipPart> {
   const kinds: StocktakeSlipKind[] = kind ? [kind] : ['transfer', 'actual'];
   const lookups = await Promise.all(kinds.map(async slipKind => ({ kind: slipKind, pairs: await resolveSlipPairs(raw, slipKind) })));
-  const seibans = [...new Set(lookups.flatMap(({ pairs }) =>
-    pairs.map(pair => matchToken(pair.fseiban)).filter(Boolean)
-  ))];
+  const pairs = lookups.flatMap(lookup => lookup.pairs);
+  const seibans = [...new Set(pairs.map(pair => matchToken(pair.fseiban)).filter(Boolean))];
   const candidates = seibans.length ? await prisma.stocktakeTarget.findMany({
     where: { fseiban: { in: seibans, mode: 'insensitive' } },
-    select: { id: true, fseiban: true, fhincd: true }
+    select: { id: true, fseiban: true, fhincd: true, partName: true, machineName: true },
+    orderBy: targetOrder
   }) : [];
-  const matches = candidates.flatMap(target => {
-    const matched = lookups.filter(lookup => matchesSlip(target, lookup.pairs));
-    return matched.length ? [{ targetId: target.id, kind: matched.length === 1 ? matched[0].kind : null }] : [];
-  });
-  if (!matches.length) throw new ApiError(404, '部品が見つかりません');
-  if (matches.length > 1) throw new ApiError(409, '対象部品を1件に絞れません');
-  return matches[0];
+  const matches = candidates.filter(candidate => lookups.some(lookup => matchesSlip(candidate, lookup.pairs)));
+  if (new Set(matches.map(stocktakePartKey)).size > 1) throw new ApiError(409, '部品を1つに絞れません');
+  const match = matches[0];
+  if (match && stocktakeHasPart(match)) {
+    const part = toPart(match, match.machineName);
+    const matchingKinds = lookups.filter(lookup => matchesSlip(part, lookup.pairs));
+    return { part, kind: matchingKinds.length === 1 ? matchingKinds[0].kind : null, targetIds: matches.map(target => target.id) };
+  }
+
+  const schedule = pairs.length ? await findSchedulePairs(pairs, 2) : [];
+  if (!schedule.length) throw partNotFound();
+  if (schedule.length > 1) throw new ApiError(409, '部品を1つに絞れません');
+  const row = schedule[0];
+  const matchingKinds = lookups.filter(lookup => lookup.pairs.some(pair => stocktakePartKey(pair) === stocktakePartKey(row)));
+  return {
+    part: toPart(row, await resolveMachineNameForSeiban(row.fseiban)),
+    kind: matchingKinds.length === 1 ? matchingKinds[0].kind : null,
+    targetIds: []
+  };
 }

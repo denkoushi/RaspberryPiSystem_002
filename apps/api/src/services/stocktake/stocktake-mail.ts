@@ -1,4 +1,4 @@
-import { isStocktakeComplete, STOCKTAKE_PHOTO_SLOTS, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { isStocktakeComplete, stocktakeHasPart, STOCKTAKE_PHOTO_SLOTS, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import sharp from 'sharp';
 
 import { env } from '../../config/env.js';
@@ -15,10 +15,10 @@ import { escapeHtml } from '../signage/loan-grid/html/html-escape.js';
 
 import { listStocktakeTargets } from './stocktake-targets.js';
 
-const columns = ['品名', '製番', '品番', '機種名', '個数', '棚', '移動票 / 現品票', '写真'];
+const columns = ['品名', '製番', '品番', '機種名', '棚', '個数', '移動票 / 現品票', '写真'];
 const maxPdfBytes = 14_000_000;
 const maxThumbnailBytes = 18_000_000;
-const pdfTooLarge = '件数が多すぎて送れません。未完了だけで送ってください';
+const pdfTooLarge = '件数が多すぎて送れません。入力中だけで送ってください';
 const renderTimeoutMs = 75_000;
 const escapeCell = (value: string | number | null) => escapeHtml(String(value ?? ''));
 
@@ -45,7 +45,8 @@ async function buildStocktakePdfHtml(targets: StocktakeTargetDto[], dateTime: st
       thumbnails.set(photo.targetId + ':' + photo.slot, image.toString('base64'));
     }
     for (const target of batch) {
-      const fields = [target.partName, target.fseiban, target.fhincd, normalizeMachineNameForSignage(target.machineName), target.quantity, target.shelfName];
+      const fields = [stocktakeHasPart(target) ? target.partName ?? target.fhincd : '部品未定', target.fseiban, target.fhincd,
+        normalizeMachineNameForSignage(target.machineName), target.shelfName, target.countedQuantity];
       const slips = [target.transferOrderBarcodeRaw, target.actualSlipRaw].filter(Boolean).map(escapeCell).join(' / ');
       const slipCell = target.slipMatch === false ? '<td class="mismatch">' : '<td>';
       const images = STOCKTAKE_PHOTO_SLOTS.map(slot => {
@@ -70,9 +71,9 @@ td, th { text-align: left; border: 1px solid #999; padding: 3px 4px; overflow-wr
 .photos > * { box-sizing: border-box; width: 30px; height: 40px; object-fit: contain; }
 .photos span { border: 1px dashed #aaa; }
 </style></head><body>
-<h1>棚卸し 対象部品 ${targets.length}件\u3000${dateTime} JST</h1>
+<h1>棚卸 部品 ${targets.length}件\u3000${dateTime} JST</h1>
 <table><colgroup><col><col style="width:10%"><col style="width:12%"><col style="width:10%">
-<col style="width:6%"><col style="width:12%"><col style="width:20%"><col style="width:106px"></colgroup>
+<col style="width:12%"><col style="width:6%"><col style="width:20%"><col style="width:106px"></colgroup>
 <thead><tr>${columns.map(column => '<th>' + column + '</th>').join('')}</tr></thead>
 <tbody>${rows.join('')}</tbody></table></body></html>`;
 }
@@ -91,7 +92,7 @@ async function renderStocktakePdf(html: string) {
       throw new ApiError(504, 'PDF の作成が時間切れになりました');
     }
     logger.error({ err: error }, 'Failed to render a stocktake PDF');
-    throw new ApiError(503, '棚卸しの PDF を作成できませんでした');
+    throw new ApiError(503, '棚卸の PDF を作成できませんでした');
   }
 }
 
@@ -116,9 +117,9 @@ export async function sendStocktakePdf(input: { localPart: string; scope: Stockt
     const to = localPart + '@' + domain;
     const { id } = await procedureManualGmailSender.send({
       to,
-      subject: '棚卸し 対象部品 ' + selected.length + '件',
-      filename: '棚卸し-' + dateTime.slice(0, 10) + '.pdf',
-      text: '棚卸しの対象部品一覧を添付しました。',
+      subject: '棚卸 部品 ' + selected.length + '件',
+      filename: '棚卸-' + dateTime.slice(0, 10) + '.pdf',
+      text: '棚卸の部品一覧を添付しました。',
       pdf
     }, async () => {});
     logger.info({ clientDeviceId, to, count: selected.length, scope }, 'Sent a stocktake PDF');

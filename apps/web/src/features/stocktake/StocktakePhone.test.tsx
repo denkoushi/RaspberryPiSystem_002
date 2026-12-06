@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,9 +8,9 @@ import { api } from '../../api/http';
 
 import { StocktakePhone } from './StocktakePhone';
 
-import type { StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import type { StocktakeSlipKind, StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
-vi.mock('../../api/http', () => ({ api: { get: vi.fn(), put: vi.fn() } }));
+vi.mock('../../api/http', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 vi.mock('../../components/common/ProtectedImage', () => ({
   ProtectedImage: ({ path, alt }: { path: string; alt: string }) => <img src={path} alt={alt} />
 }));
@@ -27,7 +27,7 @@ vi.mock('../barcode-scan', () => ({
 const now = '2026-12-05T01:45:00.000Z';
 const guide: StocktakeTargetDto = {
   id: 'guide', partName: 'スライドガイド', machineName: 'RS-200', fseiban: 'A123456', fhincd: 'SG-0412',
-  quantity: 4, sortOrder: 0, shelfCodeRaw: 'A-1', shelfName: '研削A-1', shelfLinkedAt: now,
+  quantity: 4, countedQuantity: 2, listed: true, sortOrder: 0, shelfCodeRaw: 'A-1', shelfName: '研削A-1', shelfLinkedAt: now,
   photos: [], transferOrderBarcodeRaw: null, actualSlipRaw: 'A123456-SG-0412',
   transferSlipMatch: null, actualSlipMatch: true, slipMatch: true, slipLinkedAt: now, updatedAt: now
 };
@@ -35,8 +35,15 @@ const base: StocktakeTargetDto = {
   ...guide, id: 'base', partName: 'ベースプレート', machineName: 'KX-11', fhincd: 'BP-1203-A', sortOrder: 1,
   shelfCodeRaw: null, shelfName: null, shelfLinkedAt: null, actualSlipRaw: null, actualSlipMatch: null, slipLinkedAt: null, slipMatch: null
 };
+const unknown: StocktakeTargetDto = {
+  ...base, id: 'unknown', fseiban: null, fhincd: null, partName: null, machineName: null,
+  quantity: null, countedQuantity: null, listed: false
+};
 const jpeg = { contentType: 'image/jpeg', dataBase64: 'mock-image' };
-const root = '/mobile-placement/stocktake/targets';
+const path = '/mobile-placement/stocktake';
+const root = path + '/targets';
+const barcode = 'MO-20261105-0412';
+const guidePart = { fseiban: guide.fseiban, fhincd: guide.fhincd, partName: guide.partName, machineName: guide.machineName };
 const getUserMedia = vi.fn();
 const stop = vi.fn();
 
@@ -46,6 +53,12 @@ function mount(targets: StocktakeTargetDto[]) {
   return render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
     <QueryClientProvider client={client}><StocktakePhone /></QueryClientProvider>
   </MemoryRouter>);
+}
+
+function scanFromList(kind: StocktakeSlipKind | null, targetIds: string[]) {
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { part: guidePart, kind, targetIds } });
+  fireEvent.click(screen.getByRole('button', { name: '票を読む' }));
+  fireEvent.click(screen.getByRole('button', { name: '移動票か現品票を読む' }));
 }
 
 function uploadResult(slot: number) {
@@ -96,11 +109,11 @@ describe('StocktakePhone', () => {
     fireEvent.click(screen.getByRole('button', { name: '一覧' }));
     expect(screen.getByText('1 / 2')).toBeInTheDocument();
     expect(screen.getByText('写真3/3')).toHaveClass('bg-[var(--hp-teal)]');
-    fireEvent.click(screen.getByRole('button', { name: '完了' }));
+    fireEvent.click(screen.getByRole('button', { name: '入力済' }));
     expect(screen.queryByRole('button', { name: /ベースプレート/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /スライドガイド/ }));
-    fireEvent.click(screen.getByRole('button', { name: '次の部品' }));
-    expect(screen.getByRole('heading', { name: 'ベースプレート' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '次の票を読む' }));
+    expect(screen.getByRole('button', { name: '移動票か現品票を読む' })).toBeInTheDocument();
   });
 
   it('leaves occupied slots alone and retries a failed upload at the same slot, then retakes just the pressed slot', async () => {
@@ -143,33 +156,126 @@ describe('StocktakePhone', () => {
     fireEvent.click(screen.getByRole('button', { name: '移動票を読む' }));
     expect(await screen.findByText('製番か品番が違います')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '一覧' }));
-    vi.mocked(api.get).mockResolvedValueOnce({ data: { targetId: guide.id, kind: 'transfer' } });
-    fireEvent.click(screen.getByRole('button', { name: '票を読んで探す' }));
-    fireEvent.click(screen.getByRole('button', { name: '移動票か現品票を読む' }));
-    expect(await screen.findByRole('heading', { name: guide.partName })).toBeInTheDocument();
-    expect(api.get).toHaveBeenLastCalledWith(root + '/by-slip', { params: { raw: 'MO-20261105-0412' } });
+    scanFromList('transfer', [guide.id]);
+    const hit = within(await screen.findByRole('dialog', { name: 'スライドガイド' }));
+    fireEvent.click(hit.getByRole('button', { name: '研削A-1 ×2' }));
+    expect(await screen.findByRole('heading', { name: 'スライドガイド' })).toBeInTheDocument();
+    expect(api.get).toHaveBeenLastCalledWith(path + '/parts/by-slip', { params: { raw: 'MO-20261105-0412' } });
     expect(api.put).toHaveBeenLastCalledWith(root + '/guide/slip', { kind: 'transfer', raw: 'MO-20261105-0412', onlyIfEmpty: true });
   });
 
-  it('opens the target without saving when both slip kinds match', async () => {
-    mount([base]);
-    await screen.findByRole('button', { name: /ベースプレート/ });
-    vi.mocked(api.get).mockResolvedValueOnce({ data: { targetId: base.id, kind: null } });
-    fireEvent.click(screen.getByRole('button', { name: '票を読んで探す' }));
-    fireEvent.click(screen.getByRole('button', { name: '移動票か現品票を読む' }));
-    expect(await screen.findByRole('heading', { name: base.partName })).toBeInTheDocument();
+  it('opens the chosen shelf without saving when both slip kinds match', async () => {
+    const other = { ...guide, id: 'other', fseiban: 'a123456', shelfName: '研削A-2', countedQuantity: 3 };
+    mount([guide, other]);
+    expect(await screen.findByRole('button', { name: /研削A-2/ })).toHaveTextContent('2か所');
+    scanFromList(null, [guide.id, other.id]);
+    const hit = within(await screen.findByRole('dialog', { name: 'スライドガイド' }));
+    fireEvent.click(hit.getByRole('button', { name: '研削A-2 ×3' }));
+    expect(await screen.findByRole('heading', { name: 'スライドガイド' })).toBeInTheDocument();
+    expect(screen.getByText(/2か所 合計/)).toHaveTextContent('2か所 合計 ×5');
     expect(api.put).not.toHaveBeenCalled();
   });
 
-  it('stays on the list when saving the slip found by scan fails', async () => {
-    mount([base]);
-    await screen.findByRole('button', { name: /ベースプレート/ });
-    vi.mocked(api.get).mockResolvedValueOnce({ data: { targetId: base.id, kind: 'transfer' } });
+  it('stays on the list when saving the slip for the chosen shelf fails', async () => {
+    mount([guide]);
+    await screen.findByRole('button', { name: /スライドガイド/ });
     vi.mocked(api.put).mockRejectedValueOnce(new Error('save failed'));
-    fireEvent.click(screen.getByRole('button', { name: '票を読んで探す' }));
-    fireEvent.click(screen.getByRole('button', { name: '移動票か現品票を読む' }));
+    scanFromList('transfer', [guide.id]);
+    const hit = within(await screen.findByRole('dialog', { name: 'スライドガイド' }));
+    fireEvent.click(hit.getByRole('button', { name: '研削A-1 ×2' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('票を読み取れません');
     expect(screen.getByRole('textbox', { name: '探す' })).toBeInTheDocument();
+  });
+
+  it('starts without a slip, saves a count of zero, and links the record using search', async () => {
+    mount([]);
+    await screen.findByText('ありません');
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [unknown], completed: 0, mailDomain: 'example.com' } });
+    vi.mocked(api.post).mockResolvedValueOnce({ data: unknown });
+    fireEvent.click(screen.getByRole('button', { name: '票なしで記録' }));
+    await screen.findByText('票なしで記録を始めました');
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(root, {});
+    fireEvent.click(screen.getByRole('button', { name: '個数を入れる' }));
+    const quantity = within(screen.getByRole('dialog', { name: '個数' }));
+    fireEvent.change(quantity.getByRole('spinbutton'), { target: { value: '0' } });
+    vi.mocked(api.put).mockResolvedValueOnce({ data: { ...unknown, countedQuantity: 0 } });
+    fireEvent.click(quantity.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.put).toHaveBeenLastCalledWith(root + '/unknown/count', { countedQuantity: 0 });
+    vi.mocked(api.get).mockResolvedValueOnce({ data: [guidePart] });
+    fireEvent.click(screen.getByRole('button', { name: '部品を決める' }));
+    const link = within(screen.getByRole('dialog', { name: '部品を決める' }));
+    fireEvent.change(link.getByRole('textbox'), { target: { value: 'ガイド' } });
+    vi.mocked(api.put).mockResolvedValueOnce({ data: { ...unknown, ...guidePart, countedQuantity: 0 } });
+    fireEvent.click(await link.findByRole('button', { name: /スライドガイド/ }));
+    expect(await screen.findByText('部品を決めました')).toBeInTheDocument();
+    expect(api.put).toHaveBeenLastCalledWith(root + '/unknown/part', { fseiban: guide.fseiban, fhincd: guide.fhincd });
+    expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('0');
+  });
+
+  it('links an undetermined part via its slip and keeps the read slip', async () => {
+    mount([unknown]);
+    fireEvent.click(await screen.findByRole('button', { name: /部品未定.*棚なし/ }));
+    vi.mocked(api.get).mockImplementation(async url => {
+      if (url === path + '/parts/search') return { data: [] };
+      if (url === path + '/parts/by-slip') return { data: { part: guidePart, kind: 'transfer', targetIds: [] } };
+      throw new Error('Unexpected GET ' + url);
+    });
+    vi.mocked(api.put).mockResolvedValueOnce({ data: { ...unknown, ...guidePart } })
+      .mockResolvedValueOnce({ data: { ...unknown, ...guidePart, transferOrderBarcodeRaw: barcode, transferSlipMatch: true } });
+    fireEvent.click(screen.getByRole('button', { name: '部品を決める' }));
+    fireEvent.click(screen.getByRole('button', { name: '票を読んで決める' }));
+    fireEvent.click(screen.getByRole('button', { name: '移動票か現品票を読む' }));
+    expect(await screen.findByText('部品を決めました')).toBeInTheDocument();
+    expect(api.put).toHaveBeenNthCalledWith(1, root + '/unknown/part', { fseiban: guide.fseiban, fhincd: guide.fhincd });
+    expect(api.put).toHaveBeenNthCalledWith(2, root + '/unknown/slip', { kind: 'transfer', raw: barcode, onlyIfEmpty: true });
+    expect(screen.getByRole('button', { name: '移動票 ' + barcode })).toBeInTheDocument();
+  });
+
+  it('deletes a record from its detail after confirming and returns to the list', async () => {
+    mount([guide, base]);
+    fireEvent.click(await screen.findByRole('button', { name: /スライドガイド/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'この記録を消す' }));
+    const sheet = within(screen.getByRole('dialog', { name: 'この記録を消す' }));
+    expect(sheet.getByText('研削A-1')).toBeInTheDocument();
+    vi.mocked(api.delete).mockResolvedValueOnce({ data: '' });
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [base], completed: 0, mailDomain: 'example.com' } });
+    fireEvent.click(sheet.getByRole('button', { name: '消す' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith(root + '/guide');
+    expect(await screen.findByRole('button', { name: /ベースプレート/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /スライドガイド/ })).not.toBeInTheDocument();
+  });
+
+  it.each(['scan', 'detail'] as const)('creates another shelf record from %s and opens the shelf picker', async origin => {
+    mount([guide]);
+    const row = await screen.findByRole('button', { name: /スライドガイド/ });
+    const added = { ...guide, id: 'added', shelfName: null, countedQuantity: null };
+    vi.mocked(api.post).mockResolvedValueOnce({ data: added });
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [guide, added], completed: 0, mailDomain: 'example.com' } });
+    if (origin === 'scan') {
+      scanFromList('transfer', [guide.id]);
+      await screen.findByRole('dialog', { name: 'スライドガイド' });
+    } else {
+      fireEvent.click(row);
+    }
+    fireEvent.click(screen.getByRole('button', { name: origin === 'scan' ? '＋ 別の棚で記録する' : '＋ 別の棚にもある' }));
+    expect(await screen.findByRole('dialog', { name: '棚を選ぶ' })).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(root, {
+      fseiban: guide.fseiban, fhincd: guide.fhincd, ...(origin === 'scan' ? { slip: { kind: 'transfer', raw: barcode } } : {})
+    });
+    expect(screen.getByText(/2か所 合計/)).toHaveTextContent('×2');
+  });
+
+  it.each(['transfer', null] as const)('creates a record after a scan with kind %s', async kind => {
+    mount([]);
+    await screen.findByText('ありません');
+    vi.mocked(api.post).mockResolvedValueOnce({ data: guide });
+    scanFromList(kind, []);
+    expect(await screen.findByText('部品を記録しました')).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(root, {
+      fseiban: guide.fseiban, fhincd: guide.fhincd, slip: kind ? { kind, raw: barcode } : undefined
+    });
   });
 
   it('does not upload offline and keeps the same slot visible', async () => {

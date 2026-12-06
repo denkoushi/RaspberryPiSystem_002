@@ -5,18 +5,21 @@ import Fastify from 'fastify';
 import sharp from 'sharp';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { StocktakeTarget, StocktakeTargetPhoto } from '@prisma/client';
+import type { Prisma, StocktakeTarget, StocktakeTargetPhoto } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
 import { registerErrorHandler } from '../../plugins/error-handler.js';
 import { registerStocktakeRoutes } from '../stocktake/index.js';
 
 const mock = vi.hoisted(() => ({
-  target: { findMany: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), upsert: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+  target: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   photo: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
   shelf: { findUnique: vi.fn(), findMany: vi.fn() },
   transaction: vi.fn(),
   resolveOrder: vi.fn(),
+  scheduleQuery: vi.fn(),
+  resolveMachine: vi.fn(),
+  seibanProgress: vi.fn(),
   purchaseLookup: vi.fn(),
   convert: vi.fn(),
   assertAvailable: vi.fn(),
@@ -24,7 +27,7 @@ const mock = vi.hoisted(() => ({
 }));
 
 vi.mock('../../lib/prisma.js', () => ({
-  prisma: { stocktakeTarget: mock.target, stocktakeTargetPhoto: mock.photo, mobilePlacementShelf: mock.shelf, $transaction: mock.transaction }
+  prisma: { stocktakeTarget: mock.target, stocktakeTargetPhoto: mock.photo, mobilePlacementShelf: mock.shelf, $transaction: mock.transaction, $queryRaw: mock.scheduleQuery }
 }));
 vi.mock('../../lib/auth.js', () => ({
   authorizeRoles: (...roles: string[]) => async (request: { headers: Record<string, string> }) => {
@@ -42,6 +45,10 @@ vi.mock('../../config/env.js', async importOriginal => {
   return { env: { ...env, ASSEMBLY_PROCEDURE_MAIL_DOMAIN: 'example.com' } };
 });
 vi.mock('../../services/mobile-placement/mobile-placement-order-lookup.js', () => ({ resolveScheduleRowByProductNo: mock.resolveOrder }));
+vi.mock('../../services/production-schedule/production-schedule-lookup.service.js', () => ({
+  resolveMachineNameForSeiban: mock.resolveMachine
+}));
+vi.mock('../../services/production-schedule/seiban-progress.service.js', () => ({ fetchSeibanProgressRows: mock.seibanProgress }));
 vi.mock('../../services/purchase-order-lookup/purchase-order-lookup-query.service.js', () => ({ findPurchaseOrderLookupRows: mock.purchaseLookup }));
 vi.mock('../../services/kiosk-documents/adapters/playwright-html-to-pdf.adapter.js', () => ({
   PlaywrightHtmlToPdfAdapter: class { convert = mock.convert; }
@@ -51,6 +58,7 @@ vi.mock('../../services/assembly/procedure-manual-gmail-send.js', () => ({
 }));
 
 const targetPath = '/mobile-placement/stocktake/targets';
+const partsPath = '/mobile-placement/stocktake/parts';
 const mailPath = '/mobile-placement/stocktake/pdf-mail';
 const adminPath = '/admin/stocktake';
 const device = { 'x-client-key': 'test-key' };
@@ -65,20 +73,24 @@ let jpeg: Buffer;
 function newTarget(id = targetId, fields: Partial<StocktakeTarget> = {}): StocktakeTarget {
   return {
     id, fseiban: 'A123456', fhincd: 'SG-0412', partName: 'スライドガイド', quantity: 4, machineName: 'RS-200',
-    sortOrder: 0, shelfCodeRaw: null, shelfLinkedAt: null, transferOrderBarcodeRaw: null, actualSlipRaw: null,
+    countedQuantity: null, listed: true, sortOrder: 0, shelfCodeRaw: null, shelfLinkedAt: null, transferOrderBarcodeRaw: null, actualSlipRaw: null,
     transferSlipMatch: null, actualSlipMatch: null, slipLinkedAt: null, updatedByClientDeviceId: null, updatedAt: now, createdAt: now, ...fields
   };
 }
 
-type TargetQuery = {
-  where?: {
-    id?: string;
-    fseiban_fhincd?: { fseiban: string; fhincd: string };
-    fseiban?: { in: string[] };
-    transferOrderBarcodeRaw?: null;
-    actualSlipRaw?: null;
-  };
+type PartCodeFilter = { in?: string[]; equals?: string; mode?: 'insensitive' };
+type TargetWhere = Partial<Pick<StocktakeTarget, 'id' | 'shelfCodeRaw' | 'countedQuantity' | 'transferOrderBarcodeRaw' | 'actualSlipRaw' | 'listed'>> & {
+  fseiban?: string | null | PartCodeFilter;
+  fhincd?: string | null | PartCodeFilter;
+  photos?: { none: object };
 };
+type TargetQuery = { where?: TargetWhere; data: Partial<StocktakeTarget> };
+
+function matchesCode(value: string | null, filter: string | null | PartCodeFilter | undefined) {
+  if (typeof filter !== 'object' || filter === null) return filter === undefined || filter === value;
+  const comparable = filter.mode === 'insensitive' ? value?.toUpperCase() : value;
+  return comparable != null && (filter.in?.includes(comparable) ?? filter.equals === comparable);
+}
 
 function csvRequest(csv: string) {
   const boundary = 'vitest-stocktake-csv';
@@ -109,39 +121,56 @@ describe('stocktake routes', () => {
     const attachPhotoMetadata = (target: StocktakeTarget) => ({
       ...target, photos: photos.filter(photo => photo.targetId === target.id).map(({ slot, updatedAt }) => ({ slot, updatedAt }))
     });
-    const lookup = ({ where }: TargetQuery) => targets.find(target => {
-      if (where?.fseiban_fhincd) return where.fseiban_fhincd.fseiban === target.fseiban && where.fseiban_fhincd.fhincd === target.fhincd;
-      return target.id === where?.id;
-    });
+    const matches = (target: StocktakeTarget, where: TargetWhere = {}) => {
+      const { fseiban, fhincd, photos: photoFilter, ...fields } = where;
+      return matchesCode(target.fseiban, fseiban) && matchesCode(target.fhincd, fhincd)
+        && (!photoFilter || photos.every(photo => photo.targetId !== target.id))
+        && Object.entries(fields).every(([key, value]) => target[key as keyof StocktakeTarget] === value);
+    };
+    const lookup = ({ where }: TargetQuery) => targets.find(target => matches(target, where));
     mock.target.findUnique.mockImplementation(lookup);
-    mock.target.findUniqueOrThrow.mockImplementation((query: TargetQuery) => attachPhotoMetadata(lookup(query)!));
-    mock.target.findMany.mockImplementation(({ where }: TargetQuery) => targets
-      .filter(target => !where?.fseiban || where.fseiban.in.includes(target.fseiban.toUpperCase()))
-      .sort((a, b) => a.sortOrder - b.sortOrder).map(attachPhotoMetadata));
-    mock.target.upsert.mockImplementation((query: TargetQuery & { create: Partial<StocktakeTarget>; update: Partial<StocktakeTarget> }) => {
-      const existing = lookup(query);
-      if (existing) return Object.assign(existing, query.update);
-      const added = newTarget(randomUUID(), query.create);
-      targets.push(added);
-      return added;
+    mock.target.findFirst.mockImplementation(({ where, select }: TargetQuery & { select?: Record<string, true> }) => {
+      const target = lookup({ where, data: {} });
+      return target && select ? Object.fromEntries(Object.keys(select).map(key => [key, target[key as keyof StocktakeTarget]])) : target;
     });
-    mock.target.update.mockImplementation((query: TargetQuery & { data: Partial<StocktakeTarget> }) => {
+    mock.target.findUniqueOrThrow.mockImplementation((query: TargetQuery) => {
+      const target = lookup(query);
+      if (!target) throw new ApiError(404, '部品が見つかりません');
+      return attachPhotoMetadata(target);
+    });
+    mock.target.findMany.mockImplementation(({ where }: TargetQuery) => targets
+      .filter(target => matches(target, where))
+      .sort((a, b) => Number(b.listed) - Number(a.listed) || a.sortOrder - b.sortOrder || a.createdAt.getTime() - b.createdAt.getTime())
+      .map(attachPhotoMetadata));
+    mock.target.create.mockImplementation(({ data }: TargetQuery) => {
+      const added = newTarget(randomUUID(), { machineName: null, partName: null, quantity: null, listed: false, ...data });
+      targets.push(added);
+      return attachPhotoMetadata(added);
+    });
+    mock.target.update.mockImplementation((query: TargetQuery) => {
       const target = lookup(query);
       if (!target) throw new ApiError(404, '部品が見つかりません');
       return attachPhotoMetadata(Object.assign(target, query.data));
     });
-    mock.target.updateMany.mockImplementation((query: TargetQuery & { data: Partial<StocktakeTarget> }) => {
-      const target = lookup(query);
-      if (!target || (query.where?.actualSlipRaw === null && target.actualSlipRaw !== null)
-        || (query.where?.transferOrderBarcodeRaw === null && target.transferOrderBarcodeRaw !== null)) return { count: 0 };
-      Object.assign(target, query.data);
-      return { count: 1 };
+    mock.target.updateMany.mockImplementation(({ where, data }: TargetQuery) => {
+      const matched = targets.filter(target => matches(target, where));
+      matched.forEach(target => Object.assign(target, data));
+      return { count: matched.length };
+    });
+    mock.target.deleteMany.mockImplementation(({ where }: TargetQuery) => {
+      const before = targets.length;
+      targets = targets.filter(target => !matches(target, where));
+      photos = photos.filter(photo => targets.some(target => target.id === photo.targetId));
+      return { count: before - targets.length };
     });
     mock.transaction.mockImplementation(async transaction => transaction({ stocktakeTarget: mock.target, stocktakeTargetPhoto: mock.photo }));
     mock.shelf.findMany.mockResolvedValue([shelf]);
     mock.shelf.findUnique.mockImplementation(({ where }) => where.shelfCodeRaw === shelf.shelfCodeRaw ? shelf : null);
     mock.resolveOrder.mockImplementation(async raw => raw.trim() === 'MO-20261105-0412'
       ? { fseiban: 'A123456', fhincd: 'SG-0412' } : null);
+    mock.scheduleQuery.mockResolvedValue([]);
+    mock.resolveMachine.mockResolvedValue('RS-200');
+    mock.seibanProgress.mockResolvedValue([]);
     mock.purchaseLookup.mockResolvedValue([]);
     mock.convert.mockResolvedValue(Buffer.from('%PDF-stocktake'));
     mock.send.mockResolvedValue({ id: 'gmail-message-id' });
@@ -156,6 +185,12 @@ describe('stocktake routes', () => {
   it.each([
     ['GET', targetPath],
     ['GET', targetPath + '/by-slip?raw=code'],
+    ['POST', targetPath],
+    ['DELETE', targetPath + '/' + targetId],
+    ['GET', partsPath + '/by-slip?raw=code'],
+    ['GET', partsPath + '/search?q=code'],
+    ['PUT', targetPath + '/' + targetId + '/part'],
+    ['PUT', targetPath + '/' + targetId + '/count'],
     ['PUT', targetPath + '/' + targetId + '/shelf'],
     ['PUT', targetPath + '/' + targetId + '/slip'],
     ['PUT', photoPath + '1'],
@@ -165,20 +200,32 @@ describe('stocktake routes', () => {
     expect((await app.inject({ method, url })).statusCode).toBe(401);
   });
 
-  it('requires ADMIN for import and delete, and deletes through the stocktake target model', async () => {
+  it('requires ADMIN and preserves records with any field evidence when clearing the list', async () => {
     const request = csvRequest('機種名,製番,品名,個数,品番');
     expect((await app.inject({ ...request, headers: { ...request.headers, ...device, 'x-test-role': 'MANAGER' } })).statusCode).toBe(403);
     expect((await app.inject({ method: 'DELETE', url: adminPath + '/targets', headers: device })).statusCode).toBe(403);
     expect(mock.transaction).not.toHaveBeenCalled();
     expect(mock.target.deleteMany).not.toHaveBeenCalled();
-    mock.target.deleteMany.mockResolvedValueOnce({ count: 3 });
-    expect((await app.inject({ method: 'DELETE', url: adminPath + '/targets', headers: admin })).json()).toEqual({ deleted: 3 });
-    expect(mock.target.deleteMany).toHaveBeenCalledExactlyOnceWith();
+    const preserved = [
+      newTarget(randomUUID(), { shelfCodeRaw: 'A-1' }),
+      newTarget(randomUUID(), { countedQuantity: 0 }),
+      newTarget(randomUUID(), { actualSlipRaw: 'actual' }),
+      newTarget(randomUUID(), { transferOrderBarcodeRaw: 'transfer' }),
+      newTarget(randomUUID()),
+      newTarget(randomUUID(), { countedQuantity: 2, listed: false })
+    ];
+    targets.push(...preserved);
+    photos.push({ targetId: preserved[4].id, slot: 2, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now });
+    expect((await app.inject({ method: 'DELETE', url: adminPath + '/targets', headers: admin })).json()).toEqual({ deleted: 1, unlisted: 5 });
+    expect(targets.map(target => target.id)).toEqual(preserved.map(target => target.id));
+    expect(targets.every(target => !target.listed)).toBe(true);
+    expect(photos).toHaveLength(1);
   });
 
-  it('upserts by both keys in import order, preserving shelf, photos, slip, and device, and reports invalid lines', async () => {
-    Object.assign(targets[0], { shelfCodeRaw: 'A-1', shelfLinkedAt: now, actualSlipRaw: 'A123456-SG-0412',
+  it('updates list fields on all matching shelf records while keeping their counts, shelves, photos and slips', async () => {
+    Object.assign(targets[0], { shelfCodeRaw: 'A-1', shelfLinkedAt: now, countedQuantity: 0, actualSlipRaw: 'A123456-SG-0412',
       slipLinkedAt: now, actualSlipMatch: true, updatedByClientDeviceId: 'device-id' });
+    targets.push(newTarget(secondId, { fseiban: 'a123456', fhincd: 'sg-0412', countedQuantity: 12, listed: false }));
     photos.push({ targetId, slot: 2, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now });
     const request = csvRequest('\uFEFF品番,機種名,品名,個数,製番\r\n" n-05 ",,新しい部品,," a123456 "\r\n' +
       'sg-0412,RS-300,ガイド,5,a123456\r\n\r\nERR,RS-200,不正,1.5,A123456\r\nERR-2,RS-200,欠落\r\n' +
@@ -190,17 +237,12 @@ describe('stocktake routes', () => {
       { line: 5, reason: '個数は整数で入力してください' }, { line: 6, reason: '列数が見出しと一致しません' },
       { line: 7, reason: '同じ製番・品番の行がすでにあります' }
     ] });
-    expect(mock.target.upsert).toHaveBeenLastCalledWith({
-      where: { fseiban_fhincd: { fseiban: 'A123456', fhincd: 'SG-0412' } },
-      create: { fseiban: 'A123456', fhincd: 'SG-0412', machineName: 'RS-300', partName: 'ガイド', quantity: 5, sortOrder: 1 },
-      update: { machineName: 'RS-300', partName: 'ガイド', quantity: 5, sortOrder: 1 },
-      select: { id: true }
-    });
     const list = (await app.inject({ url: targetPath, headers: device })).json();
     expect(list.targets).toMatchObject([
       { fhincd: 'N-05', sortOrder: 0, quantity: null, machineName: null },
-      { id: targetId, partName: 'ガイド', quantity: 5, sortOrder: 1, shelfName: '研削A-1', shelfCodeRaw: 'A-1',
-        photos: [{ slot: 2, updatedAt: now.toISOString() }], actualSlipRaw: 'A123456-SG-0412', slipMatch: true }
+      { id: targetId, partName: 'ガイド', quantity: 5, countedQuantity: 0, listed: true, sortOrder: 1, shelfName: '研削A-1', shelfCodeRaw: 'A-1',
+        photos: [{ slot: 2, updatedAt: now.toISOString() }], actualSlipRaw: 'A123456-SG-0412', slipMatch: true },
+      { id: secondId, fseiban: 'A123456', fhincd: 'SG-0412', partName: 'ガイド', quantity: 5, countedQuantity: 12, listed: true }
     ]);
     expect(list.targets[1].photos[0]).not.toHaveProperty('bytes');
     expect(mock.target.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -209,6 +251,115 @@ describe('stocktake routes', () => {
     expect(targets[0].updatedByClientDeviceId).toBe('device-id');
     expect((await app.inject(csvRequest('品番,機種名,品名,個数,製番\r\nN-05,,新しい部品,,A123456\r\n'))).json())
       .toEqual({ added: 0, updated: 1, errors: [] });
+  });
+
+  const scheduleGuide = { fseiban: 'a123456', fhincd: 'sg-0412', partName: '日程のガイド' };
+  const guide = { fseiban: 'A123456', fhincd: 'SG-0412', partName: '日程のガイド', machineName: 'RS-200' };
+  const pair = { fseiban: ' a123456 ', fhincd: 'sg-0412' };
+
+  it('creates a blank record and a separate record for a scheduled part, with optional slip', async () => {
+    const create = (payload: object) => app.inject({ method: 'POST', url: targetPath, headers: device, payload });
+    const blank = await create({});
+    expect(blank.statusCode).toBe(201);
+    expect(blank.json()).toMatchObject({ fseiban: null, fhincd: null, partName: null, countedQuantity: null, listed: false, sortOrder: 1_000_000 });
+    const slip = { kind: 'actual', raw: 'a123456-sg-0412' };
+    expect((await create({ slip })).json()).toMatchObject({ fseiban: null, actualSlipRaw: slip.raw, actualSlipMatch: null });
+    mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+    const linked = await create({ ...pair, slip });
+    expect(linked.statusCode).toBe(201);
+    // 取り込み済みの同じ部品の一覧の値と並び順を引き継ぐ
+    expect(linked.json()).toMatchObject({ ...guide, partName: 'スライドガイド', actualSlipRaw: slip.raw, actualSlipMatch: true,
+      quantity: 4, listed: true, sortOrder: 0 });
+    expect(linked.json().id).not.toBe(targetId);
+    expect((await create({ fseiban: pair.fseiban })).statusCode).toBe(400);
+    const missing = await create({ fseiban: 'Z999999', fhincd: 'NONE-1' });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json().message).toBe('生産日程に見つかりません');
+    const list = (await app.inject({ url: targetPath, headers: device })).json();
+    expect(list.targets[0].id).toBe(targetId);
+  });
+
+  it('returns all existing shelf IDs for a matching part before checking the schedule', async () => {
+    targets.push(newTarget(secondId, { fseiban: 'a123456', fhincd: 'sg-0412', countedQuantity: 2 }));
+    const raw = encodeURIComponent('a123456-sg-0412');
+    const reply = await app.inject({ url: partsPath + '/by-slip?raw=' + raw + '&kind=actual', headers: device });
+    expect(reply.json()).toEqual({
+      part: { ...guide, partName: 'スライドガイド' }, kind: 'actual', targetIds: [targetId, secondId]
+    });
+    expect(mock.scheduleQuery).not.toHaveBeenCalled();
+    expect((await app.inject({ url: targetPath + '/by-slip?raw=' + raw, headers: device })).json()).toEqual({ targetId, kind: 'actual' });
+  });
+
+  it('only accepts a unique scheduled candidate and rejects unscheduled purchase codes', async () => {
+    targets = [];
+    const find = (raw: string) => app.inject({ url: partsPath + '/by-slip?raw=' + raw, headers: device });
+    mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+    expect((await find('a123456-sg-0412')).json()).toEqual({ part: guide, kind: 'actual', targetIds: [] });
+    const condition = mock.scheduleQuery.mock.calls[0].at(-4) as Prisma.Sql;
+    expect(condition.values).toEqual(['A123456', 'SG-0412', 'A123456-SG', '0412']);
+    mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide, { fseiban: 'A123456-SG', fhincd: '0412', partName: '別部品' }]);
+    const ambiguous = await find('a123456-sg-0412');
+    expect(ambiguous.statusCode).toBe(409);
+    expect(ambiguous.json().message).toBe('部品を1つに絞れません');
+    mock.purchaseLookup.mockResolvedValueOnce([{ seiban: 'X000001', purchasePartCodeRaw: 'PX-1' }]);
+    const missing = await find('1234567890');
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json().message).toBe('生産日程に見つかりません');
+    expect((mock.scheduleQuery.mock.calls[2].at(-4) as Prisma.Sql).values).toEqual(['X000001', 'PX-1']);
+  });
+
+  it('searches all three schedule fields and returns normalized part codes and machine names', async () => {
+    mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+    mock.seibanProgress.mockResolvedValueOnce([{ fseiban: scheduleGuide.fseiban, machineName: 'RS-200' }]);
+    const reply = await app.inject({ url: partsPath + '/search?q=' + encodeURIComponent('  _a%  '), headers: device });
+    expect(reply.json()).toEqual([guide]);
+    const args = mock.scheduleQuery.mock.calls[0];
+    const condition = args.at(-4) as Prisma.Sql;
+    for (const field of ['FSEIBAN', 'FHINCD', 'FHINMEI']) expect(condition.sql).toContain(field);
+    expect(condition.values).toEqual(Array.from({ length: 3 }, () => String.raw`%\_a\%%`));
+    expect(args.at(-1)).toBe(30);
+  });
+
+  it('stores a slip on a blank record and recalculates both results when linking a part', async () => {
+    Object.assign(targets[0], {
+      fseiban: null, fhincd: null, partName: null, countedQuantity: 0, transferOrderBarcodeRaw: 'MO-20261105-0412'
+    });
+    const url = targetPath + '/' + targetId;
+    const saved = await app.inject({ method: 'PUT', url: url + '/slip', headers: device,
+      payload: { kind: 'actual', raw: 'A123456-OTHER' } });
+    expect(saved.json()).toMatchObject({ actualSlipRaw: 'A123456-OTHER', actualSlipMatch: null, slipMatch: null });
+    mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+    const linked = await app.inject({ method: 'PUT', url: url + '/part', headers: device, payload: pair });
+    expect(linked.json()).toMatchObject({ ...guide, listed: false, countedQuantity: 0, transferSlipMatch: true, actualSlipMatch: false, slipMatch: false });
+    const again = await app.inject({ method: 'PUT', url: url + '/part', headers: device, payload: pair });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().message).toBe('部品か票が更新されました。もう一度お試しください');
+  });
+
+  it('accepts an imported part missing from the schedule for create, link and search', async () => {
+    const create = await app.inject({ method: 'POST', url: targetPath, headers: device, payload: pair });
+    expect(create.statusCode).toBe(201);
+    expect(create.json()).toMatchObject({ fseiban: 'A123456', fhincd: 'SG-0412', partName: 'スライドガイド', machineName: 'RS-200' });
+    Object.assign(targets[1], { fseiban: null, fhincd: null, partName: null });
+    const link = await app.inject({ method: 'PUT', url: targetPath + '/' + targets[1].id + '/part', headers: device, payload: pair });
+    expect(link.statusCode).toBe(200);
+    expect(link.json()).toMatchObject({ fseiban: 'A123456', fhincd: 'SG-0412', partName: 'スライドガイド' });
+    mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+    mock.seibanProgress.mockResolvedValueOnce([{ fseiban: scheduleGuide.fseiban, machineName: 'RS-200' }]);
+    mock.target.findMany.mockResolvedValueOnce([{ fseiban: 'a123456', fhincd: 'sg-0412', partName: 'スライドガイド', machineName: 'RS-200' },
+      { fseiban: 'B1', fhincd: 'ONLY-IMPORTED', partName: null, machineName: null }]);
+    const search = await app.inject({ url: partsPath + '/search?q=a', headers: device });
+    expect(search.json()).toEqual([guide, { fseiban: 'B1', fhincd: 'ONLY-IMPORTED', partName: null, machineName: null }]);
+    const missing = await app.inject({ method: 'POST', url: targetPath, headers: device, payload: { fseiban: 'Z999999', fhincd: 'NONE-1' } });
+    expect(missing.statusCode).toBe(404);
+  });
+
+  it('stores zero, a maximum count, and a cleared count separately from the list quantity', async () => {
+    const count = (countedQuantity: unknown) => app.inject({
+      method: 'PUT', url: targetPath + '/' + targetId + '/count', headers: device, payload: { countedQuantity }
+    });
+    for (const value of [0, 99999, null]) expect((await count(value)).json()).toMatchObject({ countedQuantity: value, quantity: 4 });
+    for (const value of [-1, 100000, 0.5, '1']) expect((await count(value)).statusCode).toBe(400);
   });
 
   it('links registered shelves and clears a link with null', async () => {
@@ -277,6 +428,14 @@ describe('stocktake routes', () => {
     expect(mock.photo.findUnique).not.toHaveBeenCalled();
   });
 
+  it('deletes a record with its photos and returns 404 for a missing one', async () => {
+    photos.push({ targetId, slot: 1, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now });
+    expect((await app.inject({ method: 'DELETE', url: targetPath + '/' + targetId, headers: device })).statusCode).toBe(204);
+    expect((await app.inject({ url: targetPath, headers: device })).json().targets).toEqual([]);
+    expect(photos).toHaveLength(0);
+    expect((await app.inject({ method: 'DELETE', url: targetPath + '/' + targetId, headers: device })).statusCode).toBe(404);
+  });
+
   it('writes a binary photo and returns it from the protected GET', async () => {
     mock.photo.upsert.mockResolvedValueOnce({ updatedAt: now });
     const res = await app.inject({ method: 'PUT', url: photoPath + '3', headers: device,
@@ -299,28 +458,34 @@ describe('stocktake routes', () => {
     expect(mock.photo.upsert).not.toHaveBeenCalled();
   });
 
-  it('requires a shelf, all slots and a slip with no mismatch for completion', async () => {
+  it('requires a part, shelf, count, all slots and no slip mismatch for completion', async () => {
     const list = async () => (await app.inject({ url: targetPath, headers: device })).json().completed;
     expect(await list()).toBe(0);
     Object.assign(targets[0], { shelfCodeRaw: 'A-1', actualSlipRaw: 'unresolved' });
     for (const slot of [1, 3]) photos.push({ targetId, slot, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now });
     expect(await list()).toBe(0);
     photos.push({ ...photos[0], slot: 2 });
+    expect(await list()).toBe(0);
+    targets[0].countedQuantity = 0;
     expect(await list()).toBe(1);
+    targets[0].fhincd = null;
+    expect(await list()).toBe(0);
+    targets[0].fhincd = 'SG-0412';
     targets[0].actualSlipMatch = false;
     expect(await list()).toBe(0);
     targets[0].actualSlipRaw = null;
-    expect(await list()).toBe(0);
-    targets[0].transferOrderBarcodeRaw = 'MO-20261105-0412';
     expect(await list()).toBe(1);
+    targets[0].transferOrderBarcodeRaw = 'MO-20261105-0412';
+    targets[0].transferSlipMatch = false;
+    expect(await list()).toBe(0);
     targets[0].shelfCodeRaw = null;
     expect(await list()).toBe(0);
   });
 
   it.each(['all', 'todo'] as const)('sends only the %s PDF scope to the configured domain', async scope => {
-    targets[0] = newTarget(targetId, { partName: '完了部品 & <確認>', shelfCodeRaw: 'A-1', transferOrderBarcodeRaw: 'MO-20261105-0412',
+    targets[0] = newTarget(targetId, { partName: '完了部品 & <確認>', countedQuantity: 0, shelfCodeRaw: 'A-1', transferOrderBarcodeRaw: 'MO-20261105-0412',
       actualSlipRaw: '現品票《確認》', transferSlipMatch: true, actualSlipMatch: true });
-    targets.push(newTarget(secondId, { partName: '未完了部品', fhincd: 'OTHER' }));
+    targets.push(newTarget(secondId, { partName: null, fseiban: null, fhincd: null, countedQuantity: 7 }));
     photos = [1, 2, 3].map(slot => ({ targetId, slot, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now }));
     mock.photo.findMany.mockImplementation(({ where }) => photos.filter(photo => where.targetId.in.includes(photo.targetId)));
 
@@ -329,12 +494,12 @@ describe('stocktake routes', () => {
     expect(result.json()).toEqual({ messageId: 'gmail-message-id' });
     const count = scope === 'all' ? 2 : 1;
     expect(mock.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ to: 'tanaka.test@example.com',
-      subject: '棚卸し 対象部品 ' + count + '件', filename: expect.stringMatching(/^棚卸し-.*\.pdf$/), pdf: Buffer.from('%PDF-stocktake') }),
+      subject: '棚卸 部品 ' + count + '件', filename: expect.stringMatching(/^棚卸-.*\.pdf$/), pdf: Buffer.from('%PDF-stocktake') }),
       expect.any(Function));
     const html: string = mock.convert.mock.lastCall?.[0];
-    expect(html).toContain('対象部品 ' + count + '件');
+    expect(html).toContain('部品 ' + count + '件');
     expect(html).toContain('2026-12-05 10:45 JST');
-    expect(html).toContain('未完了部品');
+    expect(html).toContain('<td>部品未定</td><td></td><td></td><td>RS-200</td><td></td><td>7</td>');
     if (scope === 'all') {
       expect(html).toContain('完了部品 &amp; &lt;確認&gt;');
       expect(html).toContain('MO-20261105-0412 / 現品票《確認》');

@@ -7,13 +7,13 @@ import { env } from '../../config/env.js';
 import { authorizeRoles } from '../../lib/auth.js';
 import { ApiError } from '../../lib/errors.js';
 import { resolveCredentialIdentity } from '../../lib/location-scope-resolver.js';
-import { prisma } from '../../lib/prisma.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 import { SHELF_PHOTO_BASE64_MAX, SHELF_PHOTO_BODY_LIMIT } from '../../services/mobile-placement/mobile-placement-shelf-photo.service.js';
-import { importStocktakeTargets, parseStocktakeCsv } from '../../services/stocktake/stocktake-import.js';
+import { clearStocktakeList, importStocktakeTargets, parseStocktakeCsv } from '../../services/stocktake/stocktake-import.js';
 import { sendStocktakePdf } from '../../services/stocktake/stocktake-mail.js';
 import {
-  findStocktakeTargetBySlip, getStocktakePhoto, listStocktakeTargets, putStocktakePhoto, setStocktakeShelf, setStocktakeSlip
+  createStocktakeTarget, deleteStocktakeTarget, findStocktakePartBySlip, getStocktakePhoto, listStocktakeTargets, putStocktakePhoto,
+  searchStocktakeParts, setStocktakeCount, setStocktakePart, setStocktakeShelf, setStocktakeSlip
 } from '../../services/stocktake/stocktake-targets.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 
@@ -24,6 +24,12 @@ const targetParams = z.object({ targetId: z.uuid() });
 const photoParams = targetParams.extend({ slot: z.enum(['1', '2', '3']).transform(Number) });
 const slipKind = z.enum(['transfer', 'actual']);
 const rawSlip = z.string().max(512).refine(value => value.trim().length > 0 && !value.includes('\0'));
+const slipQuery = z.object({ raw: rawSlip, kind: slipKind.optional() });
+const partCode = z.string().trim().min(1).max(100).refine(value => !value.includes('\0'));
+const partPair = z.object({ fseiban: partCode, fhincd: partCode });
+const createTarget = partPair.partial().extend({ slip: z.object({ kind: slipKind, raw: rawSlip }).optional() })
+  .refine(body => Boolean(body.fseiban) === Boolean(body.fhincd), '製番と品番を入力してください');
+
 
 async function getDeviceId(rawKey: unknown) {
   const { clientDevice } = await requireClientDevice(rawKey);
@@ -39,6 +45,44 @@ export function registerStocktakeRoutes(app: FastifyInstance) {
       completed: targets.filter(isStocktakeComplete).length,
       mailDomain: env.ASSEMBLY_PROCEDURE_MAIL_DOMAIN ?? null
     };
+  });
+
+  app.post(stocktake + '/targets', terminal, async (request, reply) => {
+    const clientDeviceId = await getDeviceId(request.headers['x-client-key']);
+    const { fseiban, fhincd, slip } = createTarget.parse(request.body);
+    const target = await createStocktakeTarget(fseiban && fhincd ? { fseiban, fhincd } : null, slip, clientDeviceId);
+    return reply.code(201).send(target);
+  });
+
+  app.delete(stocktake + '/targets/:targetId', terminal, async (request, reply) => {
+    await requireClientDevice(request.headers['x-client-key']);
+    await deleteStocktakeTarget(targetParams.parse(request.params).targetId);
+    return reply.code(204).send();
+  });
+
+  app.get(stocktake + '/parts/by-slip', terminal, async request => {
+    await requireClientDevice(request.headers['x-client-key']);
+    const { raw, kind } = slipQuery.parse(request.query);
+    return findStocktakePartBySlip(raw, kind);
+  });
+
+  app.get(stocktake + '/parts/search', terminal, async request => {
+    await requireClientDevice(request.headers['x-client-key']);
+    const { q } = z.object({ q: z.string().trim().max(100).refine(value => !value.includes('\0')) }).parse(request.query);
+    return searchStocktakeParts(q);
+  });
+
+  app.put(stocktake + '/targets/:targetId/part', terminal, async request => {
+    const clientDeviceId = await getDeviceId(request.headers['x-client-key']);
+    const { targetId } = targetParams.parse(request.params);
+    return setStocktakePart(targetId, partPair.parse(request.body), clientDeviceId);
+  });
+
+  app.put(stocktake + '/targets/:targetId/count', terminal, async request => {
+    const clientDeviceId = await getDeviceId(request.headers['x-client-key']);
+    const { targetId } = targetParams.parse(request.params);
+    const { countedQuantity } = z.object({ countedQuantity: z.number().int().min(0).max(99999).nullable() }).parse(request.body);
+    return setStocktakeCount(targetId, countedQuantity, clientDeviceId);
   });
 
   app.put(stocktake + '/targets/:targetId/shelf', terminal, async request => {
@@ -74,8 +118,11 @@ export function registerStocktakeRoutes(app: FastifyInstance) {
 
   app.get(stocktake + '/targets/by-slip', terminal, async request => {
     await requireClientDevice(request.headers['x-client-key']);
-    const { raw, kind } = z.object({ raw: rawSlip, kind: slipKind.optional() }).parse(request.query);
-    return findStocktakeTargetBySlip(raw, kind);
+    const { raw, kind } = slipQuery.parse(request.query);
+    const found = await findStocktakePartBySlip(raw, kind);
+    const [targetId] = found.targetIds;
+    if (!targetId) throw new ApiError(404, '部品が見つかりません');
+    return { targetId, kind: found.kind };
   });
 
   app.post(stocktake + '/pdf-mail', terminal, async request => {
@@ -92,8 +139,5 @@ export function registerStocktakeRoutes(app: FastifyInstance) {
     return importStocktakeTargets(parseStocktakeCsv(await file.toBuffer()));
   });
 
-  app.delete(admin + '/targets', adminOnly, async () => {
-    const { count } = await prisma.stocktakeTarget.deleteMany();
-    return { deleted: count };
-  });
+  app.delete(admin + '/targets', adminOnly, clearStocktakeList);
 }

@@ -3,7 +3,7 @@ import { isAxiosError } from 'axios';
 
 import { api } from '../http';
 
-import type { StocktakeMailScope, StocktakeSlipKind, StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import type { StocktakeMailScope, StocktakePart, StocktakeSlipKind, StocktakeSlipPart, StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
 
 const stocktakePath = '/mobile-placement/stocktake';
@@ -33,8 +33,37 @@ export async function setStocktakeSlip(id: string, kind: StocktakeSlipKind, raw:
   return (await api.put<StocktakeTargetDto>(stocktakePath + '/targets/' + id + '/slip', { kind, raw, onlyIfEmpty })).data;
 }
 
-export async function findStocktakeTarget(raw: string) {
-  return (await api.get<{ targetId: string; kind: StocktakeSlipKind | null }>(stocktakePath + '/targets/by-slip', { params: { raw } })).data;
+type PartPair = Pick<StocktakePart, 'fseiban' | 'fhincd'>;
+type Slip = { kind: StocktakeSlipKind; raw: string };
+
+export async function createStocktakeTarget(input: Partial<PartPair> & { slip?: Slip } = {}) {
+  return (await api.post<StocktakeTargetDto>(stocktakePath + '/targets', input)).data;
+}
+
+export async function findStocktakePart(raw: string) {
+  return (await api.get<StocktakeSlipPart>(stocktakePath + '/parts/by-slip', { params: { raw } })).data;
+}
+
+export function stocktakePartsQuery(q: string) {
+  return queryOptions({
+    queryKey: ['stocktake-parts', q.trim()] as const,
+    queryFn: async ({ queryKey: [, q], signal }) =>
+      (await api.get<StocktakePart[]>(stocktakePath + '/parts/search', { params: { q }, signal })).data,
+    networkMode: 'always',
+    retry: false
+  });
+}
+
+export async function setStocktakePart(id: string, { fseiban, fhincd }: PartPair) {
+  return (await api.put<StocktakeTargetDto>(stocktakePath + '/targets/' + id + '/part', { fseiban, fhincd })).data;
+}
+
+export async function deleteStocktakeTarget(id: string) {
+  await api.delete(stocktakePath + '/targets/' + id);
+}
+
+export async function setStocktakeCount(id: string, countedQuantity: number | null) {
+  return (await api.put<StocktakeTargetDto>(stocktakePath + '/targets/' + id + '/count', { countedQuantity })).data;
 }
 
 const photoPath = (id: string, slot: number) => stocktakePath + '/targets/' + id + '/photos/' + slot;
@@ -62,7 +91,7 @@ export async function importStocktakeCsv(file: File) {
 }
 
 export async function deleteStocktakeTargets() {
-  return (await api.delete<{ deleted: number }>(adminPath + '/targets')).data;
+  return (await api.delete<{ deleted: number; unlisted: number }>(adminPath + '/targets')).data;
 }
 
 export function stocktakeErrorMessage(error: unknown, fallback: string) {

@@ -7122,10 +7122,12 @@ model DepartmentMasterEntry {
 model StocktakeTarget {
   id                      String                 @id @default(uuid())
   machineName             String?
-  fseiban                 String
-  partName                String
+  fseiban                 String?
+  partName                String?
   quantity                Int?
-  fhincd                  String
+  countedQuantity         Int?
+  listed                  Boolean                @default(false)
+  fhincd                  String?
   sortOrder               Int
   shelfCodeRaw            String?
   shelfLinkedAt           DateTime?
@@ -7139,7 +7141,7 @@ model StocktakeTarget {
   updatedAt               DateTime               @updatedAt
   photos                  StocktakeTargetPhoto[]
 
-  @@unique([fseiban, fhincd])
+  @@index([fseiban, fhincd])
 }
 
 model StocktakeTargetPhoto {

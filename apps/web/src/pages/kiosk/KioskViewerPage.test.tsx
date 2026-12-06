@@ -6,7 +6,7 @@ import { api } from '../../api/http';
 
 import { KioskViewerPage } from './KioskViewerPage';
 
-vi.mock('../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn() }, getResolvedClientKey: () => 'test-key' }));
+vi.mock('../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() }, getResolvedClientKey: () => 'test-key' }));
 vi.mock('../../features/kiosk/haizen/HaizenShelfPhoto', () => ({ HaizenShelfPhoto: ({ shelf }: { shelf: { shelfCodeRaw: string } }) => <div data-testid="web-photo">{shelf.shelfCodeRaw}</div> }));
 
 vi.mock('../../components/common/ProtectedImage', () => ({
@@ -135,13 +135,13 @@ describe('KioskViewerPage stocktake', () => {
   it('switches between tabs, reads stocktake directly, and uses the same completion rule in the list and mail preview', async () => {
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
     const complete = {
-      id: 'stock-complete', partName: '主軸ハウジング', fseiban: 'B998011', fhincd: 'SH-7781-C', machineName: 'KX-11', quantity: 1,
+      id: 'stock-complete', partName: '主軸ハウジング', fseiban: 'B998011', fhincd: 'SH-7781-C', machineName: 'KX-11', quantity: 99, countedQuantity: 1, listed: true,
       shelfCodeRaw: 'A-1', shelfName: '研削A-1', actualSlipRaw: 'B998011-SH-7781-C', transferOrderBarcodeRaw: null, slipMatch: true,
       actualSlipMatch: true, transferSlipMatch: null,
       photos: [1, 2, 3].map(slot => ({ slot, updatedAt: now }))
     };
     const incomplete = {
-      ...complete, id: 'stock-todo', partName: 'ブラケット', shelfCodeRaw: null, shelfName: null,
+      ...complete, id: 'stock-todo', partName: 'ブラケット', fhincd: 'BR-1', countedQuantity: 7, shelfCodeRaw: null, shelfName: null,
       actualSlipRaw: 'A123456-SG-0412', actualSlipMatch: false, slipMatch: false,
       photos: [{ slot: 1, updatedAt: now }]
     };
@@ -151,16 +151,16 @@ describe('KioskViewerPage stocktake', () => {
     mount();
     await screen.findByRole('button', { name: '棚 ロボドリル北' });
     expect(api.get).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '棚卸し' }));
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
     expect(await screen.findByRole('button', { name: /主軸ハウジング/ })).toHaveAttribute('aria-current', 'true');
-    expect(screen.getByRole('button', { name: '棚卸し' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '棚卸' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('写真3/3')).toHaveClass('bg-inv-green');
     expect(screen.getByText('写真1/3')).toHaveClass('text-inv-green');
-    expect(screen.getByText('/ 2 完了').parentElement).toHaveTextContent('1 / 2 完了');
+    expect(screen.getByText('/ 2 入力済').parentElement).toHaveTextContent('1 / 2 入力済');
     expect(screen.getAllByRole('img').map(image => image.getAttribute('alt'))).toEqual(['写真1', '写真2', '写真3']);
     expect(api.get).toHaveBeenCalledExactlyOnceWith('/mobile-placement/stocktake/targets', { signal: expect.any(AbortSignal) });
 
-    fireEvent.click(screen.getByRole('button', { name: '未完了' }));
+    fireEvent.click(screen.getByRole('button', { name: '入力中' }));
     expect(screen.queryByRole('button', { name: /主軸ハウジング/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ブラケット/ })).toHaveAttribute('aria-current', 'true');
     expect(screen.getByText('A123456-SG-0412')).toHaveClass('text-inv-red');
@@ -168,10 +168,19 @@ describe('KioskViewerPage stocktake', () => {
     fireEvent.click(screen.getByRole('button', { name: 'PDF をメール' }));
     const dialog = within(screen.getByRole('dialog', { name: 'PDF をメールで送る' }));
     expect(dialog.getByText('@example.com')).toBeInTheDocument();
-    fireEvent.click(dialog.getByRole('button', { name: '未完了だけ' }));
-    expect(dialog.getByText(/棚卸し 対象部品 1件/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: '入力中だけ' }));
+    expect(dialog.getByText(/棚卸 部品 1件/)).toBeInTheDocument();
     expect(dialog.queryByText('主軸ハウジング')).not.toBeInTheDocument();
-    fireEvent.change(dialog.getByRole('textbox', { name: '宛先' }), { target: { value: 'tanaka' } });
+    expect(dialog.getByRole('cell', { name: '7' })).toBeInTheDocument();
+    expect(dialog.queryByRole('cell', { name: '99' })).not.toBeInTheDocument();
+    const recipient = dialog.getByRole('textbox', { name: '宛先' });
+    for (const key of ['t', 'a', 'x']) fireEvent.click(dialog.getByRole('button', { name: key }));
+    expect(recipient).toHaveValue('tax');
+    fireEvent.click(dialog.getByRole('button', { name: '1文字消す' }));
+    expect(recipient).toHaveValue('ta');
+    fireEvent.click(dialog.getByRole('button', { name: 'クリア' }));
+    expect(recipient).toHaveValue('');
+    fireEvent.change(recipient, { target: { value: 'tanaka' } });
     fireEvent.click(dialog.getByRole('button', { name: '送る' }));
     expect(await screen.findByRole('status')).toHaveTextContent('送りました');
     expect(api.post).toHaveBeenCalledExactlyOnceWith('/mobile-placement/stocktake/pdf-mail', { localPart: 'tanaka', scope: 'todo' },
@@ -182,5 +191,39 @@ describe('KioskViewerPage stocktake', () => {
     fireEvent.click(screen.getByRole('button', { name: '配膳の場所' }));
     expect(await screen.findByRole('button', { name: '棚 ロボドリル北' })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('links an unknown part on the tablet and reloads the sibling shelves with a total', async () => {
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    const unknown = {
+      id: 'unknown', partName: null, fseiban: null, fhincd: null, machineName: null, shelfName: '研削A-1',
+      shelfCodeRaw: 'A-1', countedQuantity: 0, photos: [1, 2, 3].map(slot => ({ slot, updatedAt: now }))
+    };
+    const part = { fseiban: 'A123456', fhincd: 'SG-0412', partName: 'スライドガイド', machineName: 'RS-200' };
+    const saved = { ...unknown, ...part };
+    const other = { ...saved, id: 'other', shelfName: '研削A-2', countedQuantity: 4 };
+    const base = '/mobile-placement/stocktake';
+    vi.mocked(api.get)
+      .mockResolvedValueOnce({ data: { targets: [unknown, other], completed: 0 } })
+      .mockResolvedValueOnce({ data: [part] })
+      .mockResolvedValueOnce({ data: { targets: [saved, other], completed: 0 } });
+    vi.mocked(api.put).mockResolvedValueOnce({ data: saved });
+
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    await screen.findByRole('heading', { name: '部品未定' });
+    fireEvent.click(screen.getByRole('button', { name: '部品を決める' }));
+    const dialog = within(screen.getByRole('dialog', { name: '部品を決める' }));
+    expect(dialog.getAllByRole('img')).toHaveLength(3);
+    expect(dialog.getByText(/棚.*個数/)).toHaveTextContent('棚 研削A-1 個数 0');
+    fireEvent.change(dialog.getByRole('textbox', { name: '部品を探す' }), { target: { value: 'SG-0412' } });
+    fireEvent.click(await dialog.findByRole('button', { name: /スライドガイド/ }));
+    expect(await screen.findByRole('heading', { name: 'スライドガイド' })).toBeInTheDocument();
+    expect(api.put).toHaveBeenCalledExactlyOnceWith(base + '/targets/unknown/part', { fseiban: part.fseiban, fhincd: part.fhincd });
+    expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === base + '/targets')).toHaveLength(2);
+    expect(screen.getAllByText('2か所')).toHaveLength(2);
+    expect(screen.getByText(/^同じ部品/, { selector: 'p' })).toHaveTextContent(/研削A-1 ×0、研削A-2 ×4.*合計 ×4/);
+    expect(screen.getByRole('status')).toHaveTextContent('部品を決めました。同じ部品の記録とつながりました');
   });
 });
