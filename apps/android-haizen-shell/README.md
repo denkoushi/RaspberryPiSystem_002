@@ -12,8 +12,8 @@ ML KitのLatinモデルはAPKに同梱されます。製番候補の補正・業
 
 ```sh
 ./gradlew testDebugUnitTest
-./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew assemblePhoneDebug
+adb install -r app/build/outputs/apk/phone/debug/app-phone-debug.apk
 adb shell am start -n jp.raspisystem.haizen.shell/.MainActivity
 ```
 
@@ -82,6 +82,15 @@ WebViewのリモートデバッグはdebugビルドだけで有効です。
 既定の接続先は `raspi5-tailscale`、置き場は `/opt/RaspberryPiSystem_002/storage/haizen-app` です。
 第1引数（または `PI5_SSH_HOST`）で接続先、第2引数（または `PI5_APP_DIR`）で置き場を変更できます。
 Pi5 の同じ版以下では公開を拒否します。APK を先に、版情報を最後に配置します。
+
+閲覧アプリは第3引数に `viewer` を指定して公開します（接続先と置き場を既定にする例）。
+
+```sh
+./scripts/publish-to-pi5.sh "" "" viewer
+```
+
+閲覧用の APK と版情報は、指定した置き場の `viewer/` に公開します。版の比較も同じフォルダの `version.json` を使います。
+自動更新を含む閲覧アプリは、最初に一度 `adb install -r` で入れます。
 
 アプリを開くか前面へ戻すと（確認は10分に1回まで）、新しい版なら「新しい版があります」が出ます。
 押すと取得・照合後に Android のインストール画面が開きます。初回はこのアプリからのインストールを許可し、

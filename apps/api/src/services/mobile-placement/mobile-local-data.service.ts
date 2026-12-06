@@ -10,13 +10,17 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../production-schedule/constan
 import { listAllScheduleLookupRows, listKnownScheduleFseibans } from '../production-schedule/production-schedule-lookup.service.js';
 import { enrichPurchaseOrderLookupRows } from '../purchase-order-lookup/purchase-order-lookup-query.service.js';
 
+import { listHaizenOverview } from './haizen-overview.service.js';
+import { listRegisteredShelvesWithFallback } from './mobile-placement-resource-shelves.service.js';
+import { listMobileVerifyRecords } from './mobile-verify-record.service.js';
 import { buildMobilePurchaseEnrichment } from './mobile-purchase-enrichment.service.js';
 
 import { resolvePartSearchMachineNames } from './part-search/part-search-machine-name-fseibans.service.js';
 
 import type { BasePurchaseTuple, DatasetVersion, MobileDataVersions, PurchaseTuple } from '@raspi-system/slip-match-core';
 
-type ServerMobileDataVersions = Omit<MobileDataVersions, 'paged'> & { purchaseEnrichment: DatasetVersion; legacyPurchase: DatasetVersion };
+type ServerMobileDataVersions = Omit<MobileDataVersions, 'paged'> & { purchaseEnrichment: DatasetVersion; legacyPurchase: DatasetVersion; viewer: DatasetVersion };
+const VIEWER_VERIFY_DAYS = '7';
 
 type Stamp = { _count: number; _max: { updatedAt: Date | null; createdAt: Date | null }; checksum?: string };
 function version(stamps: Stamp[]): DatasetVersion {
@@ -29,7 +33,7 @@ function version(stamps: Stamp[]): DatasetVersion {
 
 async function readMobileDataVersions(): Promise<ServerMobileDataVersions> {
   const aggregate = { _count: true, _max: { updatedAt: true, createdAt: true } } as const;
-  const [purchase, schedule, dates, machines, progress, externalCompletion, placements] = await Promise.all([
+  const [purchase, schedule, dates, machines, progress, externalCompletion, placements, shelves, zero2wPlacements, verify] = await Promise.all([
     prisma.purchaseOrderLookupRow.aggregate(aggregate),
     prisma.csvDashboardRow.aggregate({ ...aggregate, where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID } }),
     prisma.productionScheduleOrderSupplement.aggregate({ ...aggregate, where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID } }),
@@ -40,12 +44,36 @@ async function readMobileDataVersions(): Promise<ServerMobileDataVersions> {
       SELECT COUNT(*)::int AS "count", MAX("updatedAt") AS "updatedAt", MAX("createdAt") AS "createdAt",
         MD5(COALESCE(STRING_AGG("id" || ':' || "updatedAt"::text, ',' ORDER BY "id"), '')) AS "checksum"
       FROM "OrderPlacementBranchState"
+    `,
+    // Shelf names, order, resource links and photo versions: none has an updatedAt of its own, so hash the values.
+    prisma.$queryRaw<{ count: number; createdAt: Date | null; photoUpdatedAt: Date | null; checksum: string }[]>`
+      SELECT COUNT(*)::int AS "count", MAX(s."createdAt") AS "createdAt", MAX(p."updatedAt") AS "photoUpdatedAt",
+        MD5(COALESCE(STRING_AGG(s."id" || ':' || s."shelfCodeRaw" || ':' || COALESCE(s."displayLabel", '') || ':' || COALESCE(s."tier"::text, '')
+          || ':' || COALESCE(s."macroZoneId", '') || ':' || COALESCE(s."sortOrder"::text, '') || ':' || COALESCE(p."updatedAt"::text, '')
+          || ':' || COALESCE((SELECT STRING_AGG(r."resourceCd", ',' ORDER BY r."resourceCd") FROM "MobilePlacementResourceShelf" r WHERE r."shelfId" = s."id"), ''),
+          ',' ORDER BY s."id"), '')) AS "checksum"
+      FROM "MobilePlacementShelf" s LEFT JOIN "MobilePlacementShelfPhoto" p ON p."shelfId" = s."id"
+    `,
+    prisma.$queryRaw<{ count: number; updatedAt: Date | null; createdAt: Date | null; checksum: string }[]>`
+      SELECT COUNT(*)::int AS "count", MAX("updatedAt") AS "updatedAt", MAX("createdAt") AS "createdAt",
+        MD5(COALESCE(STRING_AGG("id" || ':' || "updatedAt"::text, ',' ORDER BY "id"), '')) AS "checksum"
+      FROM "HaizenCurrentPlacement"
+    `,
+    prisma.$queryRaw<{ count: number; verifiedAt: Date | null; recheckedAt: Date | null; checksum: string }[]>`
+      SELECT COUNT(*)::int AS "count", MAX("verifiedAt") AS "verifiedAt", MAX("recheckedAt") AS "recheckedAt",
+        MD5(COALESCE(STRING_AGG("id" || ':' || COALESCE("recheckedAt"::text, ''), ',' ORDER BY "id"), '')) AS "checksum"
+      FROM "mobile_slip_verify_records" WHERE "verifiedAt" >= NOW() - INTERVAL '7 days'
     `
   ]);
+  const placementStamp = { _count: placements[0].count,
+    _max: { updatedAt: placements[0].updatedAt, createdAt: placements[0].createdAt }, checksum: placements[0].checksum };
   return { purchase: version([purchase]), purchaseEnrichment: version([schedule, dates, machines, progress, externalCompletion]),
     legacyPurchase: version([purchase, schedule, dates, machines, progress, externalCompletion]), schedule: version([schedule]),
-    placements: version([{ _count: placements[0].count,
-      _max: { updatedAt: placements[0].updatedAt, createdAt: placements[0].createdAt }, checksum: placements[0].checksum }, schedule, machines, progress, externalCompletion, dates]) };
+    placements: version([placementStamp, schedule, machines, progress, externalCompletion, dates]),
+    viewer: version([placementStamp, schedule, machines, progress, externalCompletion, dates,
+      { _count: shelves[0].count, _max: { updatedAt: shelves[0].photoUpdatedAt ?? null, createdAt: shelves[0].createdAt ?? null }, checksum: shelves[0].checksum },
+      { _count: zero2wPlacements[0].count, _max: { updatedAt: zero2wPlacements[0].updatedAt ?? null, createdAt: zero2wPlacements[0].createdAt ?? null }, checksum: zero2wPlacements[0].checksum },
+      { _count: verify[0].count, _max: { updatedAt: verify[0].recheckedAt ?? null, createdAt: verify[0].verifiedAt ?? null }, checksum: verify[0].checksum }]) };
 }
 
 let cachedVersions: { value: ServerMobileDataVersions; expiresAt: number } | undefined;
@@ -69,6 +97,9 @@ export async function getMobileDataVersions(forceRefresh = false): Promise<Serve
 }
 
 export type MobileDataset = keyof ServerMobileDataVersions;
+type ViewerData = { shelves: unknown; placements: unknown; verifyRecords: unknown };
+type MobileBuildResult = { rows: unknown[]; format?: 2; knownFseibans?: unknown } | ViewerData;
+const isViewerData = (data: MobileBuildResult): data is ViewerData => 'verifyRecords' in data;
 export type CachedMobileData = DatasetVersion & { jsonBytes: number; gzip: Buffer; rowCount: number; buildMs: number;
   pages: { gzip: Buffer; jsonBytes: number }[]; pageSize: number };
 export class MobileDataVersionChangedError extends Error {
@@ -98,9 +129,10 @@ export function createMobileDataCache(
       const json = Buffer.from(JSON.stringify({ ...current, ...data }));
       const compressed = await zip(json);
       // Fixed boundaries for this version, regardless of the client's pageSize hint.
-      const pageSize = Math.max(5000, Math.ceil(data.rows.length / 20));
+      const rowCount = isViewerData(data) ? 0 : data.rows.length;
+      const pageSize = Math.max(5000, Math.ceil(rowCount / 20));
       const pages: CachedMobileData['pages'] = [];
-      if (kind !== 'purchaseEnrichment' && kind !== 'legacyPurchase') {
+      if (!isViewerData(data) && kind !== 'purchaseEnrichment' && kind !== 'legacyPurchase') {
         const pageCount = Math.max(1, Math.ceil(data.rows.length / pageSize));
         for (let page = 1; page <= pageCount; page++) {
           const pageJson = Buffer.from(JSON.stringify({ ...current,
@@ -110,7 +142,7 @@ export function createMobileDataCache(
           pages.push({ gzip: await zip(pageJson), jsonBytes: pageJson.length });
         }
       }
-      const result = { ...current, jsonBytes: json.length, gzip: compressed, rowCount: data.rows.length,
+      const result = { ...current, jsonBytes: json.length, gzip: compressed, rowCount,
         pages, pageSize, buildMs: Date.now() - started };
       cache[kind] = result;
       return result;
@@ -120,7 +152,13 @@ export function createMobileDataCache(
   };
 }
 
-async function buildMobileData(kind: MobileDataset) {
+async function buildMobileData(kind: MobileDataset): Promise<MobileBuildResult> {
+  if (kind === 'viewer') {
+    const [shelves, placements, records] = await Promise.all([listRegisteredShelvesWithFallback(), listHaizenOverview(),
+      listMobileVerifyRecords({ days: VIEWER_VERIFY_DAYS })]);
+    // Same shapes as registered-shelves, haizen-overview and verify-records?days=7.
+    return { shelves: { shelves }, placements, verifyRecords: { records } };
+  }
   if (kind === 'purchaseEnrichment') return buildMobilePurchaseEnrichment();
   if (kind === 'placements') {
     // Full snapshots by version: branch deletes have no tombstones, so a since-diff would retain deleted rows.

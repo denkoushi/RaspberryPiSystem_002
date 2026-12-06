@@ -9,7 +9,8 @@ export {
   normalizeMachineNameForPartSearch,
   normalizePartSearchQuery,
   PART_SEARCH_SOKUON_COMPARABLE_REPLACEMENTS,
-  partSearchTermVariantsForIlike
+  partSearchTermVariantsForIlike,
+  toPartSearchComparable
 } from './normalize.js';
 export { buildTokenGroupsForSearch } from './token-groups.js';
 export { matchesPartSearchFields } from './match.js';

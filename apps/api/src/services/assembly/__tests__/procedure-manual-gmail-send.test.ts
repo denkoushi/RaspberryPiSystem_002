@@ -46,6 +46,17 @@ describe('procedure manual Gmail MIME', () => {
     expect(mime).toContain(`\r\nTo: ${mail.to}\r\n`);
   });
 
+  it('encodes a supplied stocktake body and preserves the assembly default', () => {
+    const decodeText = (mime: string) => {
+      const body = mime.match(/Content-Type: text\/plain[^]*?\r\n\r\n([\s\S]+?)\r\n--/)?.[1] ?? '';
+      expect(body.split('\r\n').every(line => line.length <= 76)).toBe(true);
+      return Buffer.from(body, 'base64').toString('utf8');
+    };
+    expect(decodeText(buildProcedureManualMime(mail))).toBe('要領書の控えを添付しました。\r\n');
+    const text = '棚卸しの対象部品一覧を添付しました。';
+    expect(decodeText(buildProcedureManualMime({ ...mail, text }))).toBe(text + '\r\n');
+  });
+
   it.each(['to', 'subject', 'filename'] as const)('rejects raw control characters in %s', (field) => {
     expect(() => buildProcedureManualMime({ ...mail, [field]: 'value\r\nBcc: other@example.com' })).toThrow('Invalid mail header');
   });

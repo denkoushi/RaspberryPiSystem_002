@@ -3,13 +3,12 @@ import { SHELF_DIRECTIONS, composeArea } from '@raspi-system/shelf-layout-core';
 
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
+import { isSerializationFailure } from '../../lib/serialization-failure.js';
 
 import { listMachinesForShelfRegistration } from './machine-master-query.service.js';
 import { parseStructuredShelfCode } from './mobile-placement-registered-shelves.service.js';
 
-export function isSerializationFailure(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034';
-}
+export { isSerializationFailure } from '../../lib/serialization-failure.js';
 
 export async function requireShelfMachines(): Promise<string[]> {
   try {

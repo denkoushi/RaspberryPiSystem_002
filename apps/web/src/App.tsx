@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, type ReactNode } from 'react';
-import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 
 import { useDeployStatus } from './api/hooks';
 import { HermesFloatingChat } from './components/hermes/HermesFloatingChat';
@@ -8,6 +8,7 @@ import { KioskRedirect } from './components/KioskRedirect';
 import { RequireAuth } from './components/RequireAuth';
 import { RouteLoadingScreen } from './components/RouteLoadingScreen';
 import { readProductionBuildConfig } from './config/productionBuildConfig';
+import { AuthProvider } from './contexts/AuthContext';
 import { kioskAssemblyLibraryPath, parseAssemblyProcedureOrderSettingsSearch } from './features/assembly';
 import { KIOSK_ASSEMBLY_ARRIVAL_PATH, KIOSK_ASSEMBLY_CHECK_SHEETS_PATH, KIOSK_ASSEMBLY_CHECK_SHEET_PATH, KIOSK_ASSEMBLY_MANUALS_PATH, KIOSK_ASSEMBLY_MANUALS_WORKSHOP_PATH } from './features/assembly/assemblyRoutes';
 import { kioskLazy } from './features/kiosk/kioskLazyPreload';
@@ -62,6 +63,7 @@ import { KioskSelfInspectionPage } from './pages/kiosk/KioskSelfInspectionPage';
 import { KioskSelfInspectionRecordApprovalPage } from './pages/kiosk/KioskSelfInspectionRecordApprovalPage';
 import { KioskSelfInspectionReductionPage } from './pages/kiosk/KioskSelfInspectionReductionPage';
 import { KioskTagDeskPage } from './pages/kiosk/KioskTagDeskPage';
+import { KioskViewerPage } from './pages/kiosk/KioskViewerPage';
 import { MobilePlacementPage } from './pages/kiosk/MobilePlacementPage';
 import { MobilePlacementPartSearchPage } from './pages/kiosk/MobilePlacementPartSearchPage';
 import { ProductionScheduleDueManagementPage } from './pages/kiosk/ProductionScheduleDueManagementPage';
@@ -90,6 +92,12 @@ const BackupTargetsPage = lazy(() =>
 );
 const ClientsPage = lazy(() =>
   import('./pages/admin/ClientsPage').then((module) => ({ default: module.ClientsPage }))
+);
+const StocktakePhone = lazy(() =>
+  import('./features/stocktake/StocktakePhone').then((module) => ({ default: module.StocktakePhone }))
+);
+const StocktakeImportPage = lazy(() =>
+  import('./pages/admin/StocktakeImportPage').then((module) => ({ default: module.StocktakeImportPage }))
 );
 const CsvImportPage = lazy(() =>
   import('./pages/admin/CsvImportPage').then((module) => ({ default: module.CsvImportPage }))
@@ -271,6 +279,10 @@ function lazyRouteElement(element: ReactNode) {
   return <Suspense fallback={<RouteLoadingScreen />}>{element}</Suspense>;
 }
 
+export function AppRoot() {
+  return <AuthProvider><BrowserRouter><App /></BrowserRouter></AuthProvider>;
+}
+
 function App() {
   const { pathname } = useLocation();
   useEffect(() => registerMobileAppShell(pathname), [pathname]);
@@ -314,12 +326,14 @@ function App() {
             path="/kiosk/production-schedule/planning-board"
             element={<ProductionScheduleGrindingPlanningBoardPage />}
           />
+          <Route path="/kiosk/viewer" element={<KioskViewerPage />} />
           <Route element={<MobileSyncProvider><PlacementDeleteSyncJob /><TailscaleOffBand /><Outlet /></MobileSyncProvider>}>
             <Route path="/kiosk/inventory/haizen" element={<KioskHaizenPage />} />
             <Route path="/kiosk/inventory/haizen/verify-history" element={<KioskHaizenVerifyHistoryPage />} />
             <Route path="/kiosk/inventory/haizen/trail" element={<KioskHaizenTrailPage />} />
             <Route path="/kiosk/inventory/haizen/materials" element={<KioskHaizenMaterialPage />} />
             <Route path="/kiosk/mobile-placement" element={<MobilePlacementPage />} />
+            <Route path="/kiosk/mobile-placement/stocktake" element={lazyRouteElement(<StocktakePhone />)} />
             <Route path="/kiosk/mobile-placement/schedule-seibans" element={<HaizenScheduleList />} />
             <Route path="/kiosk/mobile-placement/schedule-seibans/:fseiban" element={<HaizenScheduleDetail />} />
             <Route path="/kiosk/mobile-placement/part-search" element={<MobilePlacementPartSearchPage />} />
@@ -495,6 +509,7 @@ function App() {
         <Route path="kiosk-settings" element={lazyRouteElement(<KioskSettingsPage />)} />
         <Route path="security" element={lazyRouteElement(<SecurityPage />)} />
         <Route path="import" element={lazyRouteElement(<CsvImportPage />)} />
+        <Route path="stocktake" element={lazyRouteElement(<StocktakeImportPage />)} />
         <Route path="backup">
           <Route path="targets" element={lazyRouteElement(<BackupTargetsPage />)} />
           <Route path="config-history" element={lazyRouteElement(<BackupConfigHistoryPage />)} />

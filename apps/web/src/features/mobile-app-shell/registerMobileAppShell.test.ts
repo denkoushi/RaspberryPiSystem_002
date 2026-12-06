@@ -17,6 +17,12 @@ afterEach(() => {
   document.head.querySelector('meta[name="mobile-app-shell-offline"]')?.remove();
 });
 
+it('selects the viewer entry for the exact path with or without a trailing slash', async () => {
+  const { isKioskViewerPath } = await import('./registerMobileAppShell');
+  expect(['/kiosk/viewer', '/kiosk/viewer/', '/kiosk/viewer/other', '/kiosk/viewers', '/kiosk/mobile-placement', '/']
+    .map(isKioskViewerPath)).toEqual([true, true, false, false, false, false]);
+});
+
 describe('mobile app shell registration', () => {
   it('does not register or request persistence in development', async () => {
     vi.stubEnv('DEV', true);
@@ -26,7 +32,7 @@ describe('mobile app shell registration', () => {
     expect(persist).not.toHaveBeenCalled();
   });
 
-  it.each(['/kiosk/mobile-placement', '/kiosk/mobile-placement/part-search', '/kiosk/purchase-order-lookup', '/kiosk/purchase-order-lookup/'])('registers only once on %s', async (path) => {
+  it.each(['/kiosk/mobile-placement', '/kiosk/mobile-placement/part-search', '/kiosk/viewer', '/kiosk/viewer/', '/kiosk/purchase-order-lookup', '/kiosk/purchase-order-lookup/'])('registers only once on %s', async (path) => {
     const { registerMobileAppShell } = await import('./registerMobileAppShell');
     registerMobileAppShell(path);
     registerMobileAppShell(path);

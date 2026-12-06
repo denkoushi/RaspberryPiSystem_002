@@ -14,6 +14,11 @@ RUN apt-get update && apt-get install -y --only-upgrade --no-install-recommends 
     && zlib_version="$(dpkg-query -W -f='${Version}' zlib1g)" \
     && dpkg --compare-versions "$zlib_version" ge '1:1.3.dfsg+really1.3.1-1+deb13u1' \
       || { echo "zlib1g is below the required fixed version: $zlib_version" >&2; exit 1; } \
+    && for package in libssl3t64 openssl openssl-provider-legacy; do \
+      version="$(dpkg-query -W -f='${Version}' "$package")"; \
+      dpkg --compare-versions "$version" ge '3.5.10-1~deb13u1' \
+        || { echo "$package remains below the CVE-2026-107494/CVE-2026-124709 fixed version: $version" >&2; exit 1; }; \
+    done \
     && rm -rf /var/lib/apt/lists/*
 RUN python -m pip uninstall --yes pip setuptools wheel
 RUN useradd --uid 10001 --create-home cache && mkdir /data && chown cache:cache /data

@@ -6,16 +6,16 @@ import { scheduleKioskPreload, startBrowserKioskWebUpdate } from './browserKiosk
 import { startKioskLazyPreload } from './kioskLazyPreload';
 import { isKioskPath } from './kioskSeamlessUpdate';
 
-export function useKioskSeamlessWebUpdate(pathname: string, isMaintenance: boolean) {
+export function useKioskSeamlessWebUpdate(pathname: string, isMaintenance: boolean, preload = true) {
   const maintenanceRef = useRef(isMaintenance);
   maintenanceRef.current = isMaintenance;
   const isKiosk = isKioskPath(pathname);
   const { isDevelopment } = readProductionBuildConfig();
 
   useEffect(() => {
-    if (!isKiosk || isDevelopment || isMaintenance) return;
+    if (!preload || !isKiosk || isDevelopment || isMaintenance) return;
     return startKioskLazyPreload(window.location.pathname, isDevelopment, scheduleKioskPreload);
-  }, [isKiosk, isDevelopment, isMaintenance]);
+  }, [isKiosk, isDevelopment, isMaintenance, preload]);
 
   useEffect(() => {
     if (!isKiosk || isDevelopment) return;

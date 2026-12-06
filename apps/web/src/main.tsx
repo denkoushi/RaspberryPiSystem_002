@@ -1,15 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { BrowserRouter } from 'react-router-dom';
 
 import '@digital-go-jp/design-tokens/dist/tokens.css';
 
 import { postClientLogs } from './api/domains/clients';
-import App from './App';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
-import { AuthProvider } from './contexts/AuthContext';
 import { initializeKioskErrorTelemetry } from './features/kiosk/errorTelemetry';
+import { isKioskViewerPath } from './features/mobile-app-shell/registerMobileAppShell';
 import './index.css';
 
 initializeKioskErrorTelemetry(postClientLogs);
@@ -25,17 +23,23 @@ const queryClient = new QueryClient({
 const root = document.getElementById('root');
 
 if (root) {
-  ReactDOM.createRoot(root).render(
+  const loadRoot = isKioskViewerPath(window.location.pathname)
+    ? import('./viewer/ViewerRoot').then(({ ViewerRoot }) => ViewerRoot)
+    : import('./App').then(({ AppRoot }) => AppRoot);
+  const reactRoot = ReactDOM.createRoot(root);
+  const renderRoot = (Root: React.ComponentType) => reactRoot.render(
     <AppErrorBoundary>
       <React.StrictMode>
         <QueryClientProvider client={queryClient}>
-          <AuthProvider>
-            <BrowserRouter>
-              <App />
-            </BrowserRouter>
-          </AuthProvider>
+          <Root />
         </QueryClientProvider>
       </React.StrictMode>
     </AppErrorBoundary>
   );
+  void loadRoot.then(renderRoot, (error: unknown) => {
+    function FailedRoot(): never {
+      throw error;
+    }
+    renderRoot(FailedRoot);
+  });
 }

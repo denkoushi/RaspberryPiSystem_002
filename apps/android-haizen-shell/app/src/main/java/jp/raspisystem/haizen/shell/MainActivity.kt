@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
@@ -88,6 +89,8 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         webView = WebView(this)
+        // Match the viewer page background while the page loads.
+        if (BuildConfig.HAIZEN_VIEWER) webView.setBackgroundColor(Color.rgb(9, 13, 20))
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -181,11 +184,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (::appUpdater.isInitialized) appUpdater.onResume()
+        if (BuildConfig.HAIZEN_VIEWER) LocalDataPrefetchWorker.fetchOnce(this)
     }
 
     private fun localDataResponse(request: WebResourceRequest): WebResourceResponse? {
         if (request.method != "GET" || !trusted(request.url.toString())) return null
         val path = request.url.encodedPath ?: return null
+        val photoPrefix = "/__haizen-native/shelf-photo/"
+        if (path.startsWith(photoPrefix)) return shelfPhotoResponse(Uri.decode(path.removePrefix(photoPrefix)))
         val prefix = "/__haizen-native/local-data/"
         if (!path.startsWith(prefix)) return null
         val key = path.removePrefix(prefix)
@@ -197,6 +203,19 @@ class MainActivity : ComponentActivity() {
         } catch (_: FileNotFoundException) {
             WebResourceResponse("application/json", "utf-8", 404, "Not Found", headers,
                 ByteArrayInputStream(byteArrayOf()))
+        }
+    }
+
+    private fun shelfPhotoResponse(code: String): WebResourceResponse {
+        val headers = mapOf("Cache-Control" to "no-store")
+        if (!ShelfPhotoRules.isValidShelfCode(code)) {
+            return WebResourceResponse("image/jpeg", null, 404, "Not Found", headers, ByteArrayInputStream(byteArrayOf()))
+        }
+        return try {
+            WebResourceResponse("image/jpeg", null, 200, "OK", headers,
+                FileInputStream(File(filesDir, "local-data/shelf-photos/${ShelfPhotoRules.fileName(code)}")))
+        } catch (_: FileNotFoundException) {
+            WebResourceResponse("image/jpeg", null, 404, "Not Found", headers, ByteArrayInputStream(byteArrayOf()))
         }
     }
 
@@ -305,7 +324,9 @@ class MainActivity : ComponentActivity() {
                 scanning = true
                 scanGeneration = pageGeneration
                 try {
-                    scanLauncher.launch(Intent(this@MainActivity, ScanActivity::class.java))
+                    val intent = ScanIntent.create(this@MainActivity)
+                        ?: throw ActivityNotFoundException("Scanning is not available in this app")
+                    scanLauncher.launch(intent)
                 } catch (_: ActivityNotFoundException) {
                     scanning = false
                     deliverResult("__haizenNativeScanResult", JSONObject().put("status", "cancelled"))

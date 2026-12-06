@@ -1,36 +1,19 @@
-import { getResolvedClientKey } from '../../../api/http';
 import { isHaizenNativeAvailable } from '../haizenNative';
 import { mobileLocalDataStore } from '../local-data/mobileLocalDataStore';
+import { HAIZEN_NATIVE_ROOT, readNativeJson } from '../nativeLocalData';
 
 import { notifySyncListeners, runSyncOperation } from './syncScheduler';
 
 import type { MobileLocalDataStore } from '../local-data/mobileLocalDataStore';
+
+export { HAIZEN_NATIVE_ROOT, pushClientKeyToNative, readNativeJson } from '../nativeLocalData';
 
 type Replacement = Parameters<MobileLocalDataStore['replace']>[0];
 type Kind = keyof Replacement;
 type Versions = Awaited<ReturnType<MobileLocalDataStore['versions']>>;
 // Add one entry when the store gains a dataset. The type check keeps this list exhaustive.
 const supportedKinds = { purchase: true, purchaseEnrichment: true, schedule: true, placements: true } satisfies Record<Kind, true>;
-const base = '/__haizen-native/local-data';
-
-export function pushClientKeyToNative(): void {
-  try {
-    if (typeof window !== 'undefined' && typeof window.HaizenNative?.setClientKey === 'function') {
-      window.HaizenNative.setClientKey(getResolvedClientKey());
-    }
-  } catch { /* Older shells and unavailable storage must not interrupt the page. */ }
-}
-
-// The timeout also covers reading the body, so snapshots get the web downloader's budget.
-async function readNativeJson<T>(path: string, timeoutMs: number): Promise<T> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(path, { cache: 'no-store', signal: controller.signal });
-    if (!response.ok) throw new Error('Native local data unavailable');
-    return await response.json() as T;
-  } finally { clearTimeout(timeout); }
-}
+const base = `${HAIZEN_NATIVE_ROOT}/local-data`;
 
 export async function importNativeLocalData(store: MobileLocalDataStore = mobileLocalDataStore): Promise<void> {
   if (!isHaizenNativeAvailable()) return;

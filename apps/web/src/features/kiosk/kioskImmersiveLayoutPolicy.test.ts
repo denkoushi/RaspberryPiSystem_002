@@ -35,6 +35,7 @@ describe('usesKioskImmersiveLayout', () => {
     ['/kiosk/inventory/haizen'],
     ['/kiosk/inventory/haizen/'],
     ['/kiosk/inventory/haizen/verify-history'],
+    ['/kiosk/viewer'],
     ['/kiosk/inventory/'],
     ['/kiosk/inventory/settings'],
     ['/kiosk/inventory/dashboard'],

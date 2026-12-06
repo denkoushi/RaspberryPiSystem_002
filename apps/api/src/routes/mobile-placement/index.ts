@@ -28,11 +28,10 @@ import {
 } from '../../services/mobile-placement/order-placement-branch.service.js';
 import {
   deleteMobilePlacementShelf,
-  listRegisteredShelvesFromShelfMaster,
   registerMobilePlacementShelf,
   replaceShelfOrder
 } from '../../services/mobile-placement/mobile-placement-shelf-master.service.js';
-import { getResourceShelfAssignments, replaceResourceShelves } from '../../services/mobile-placement/mobile-placement-resource-shelves.service.js';
+import { getResourceShelfAssignments, listRegisteredShelvesWithFallback, replaceResourceShelves } from '../../services/mobile-placement/mobile-placement-resource-shelves.service.js';
 import {
   applyHaizenScan,
   deleteHaizenCurrentPlacement,
@@ -42,7 +41,7 @@ import {
   updateHaizenPresetShelf,
   updateHaizenPresetShelfForTarget
 } from '../../services/mobile-placement/haizen-placement.service.js';
-import { getShelfPhoto, putShelfPhoto, updateShelfMemo } from '../../services/mobile-placement/mobile-placement-shelf-photo.service.js';
+import { getShelfPhoto, putShelfPhoto, SHELF_PHOTO_BASE64_MAX, SHELF_PHOTO_BODY_LIMIT, updateShelfMemo } from '../../services/mobile-placement/mobile-placement-shelf-photo.service.js';
 import { verifySlipMatch } from '../../services/mobile-placement/mobile-placement-verify-slip.service.js';
 import { suggestPartPlacementSearch } from '../../services/mobile-placement/part-search/part-search.service.js';
 import { getClientCapabilities } from '../../services/mobile-placement/client-capabilities.service.js';
@@ -183,14 +182,9 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
    */
   app.get('/mobile-placement/registered-shelves', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     await requireClientDevice(request.headers['x-client-key']);
-    try {
-      const { shelves } = await getResourceShelfAssignments();
-      return { shelves };
-    } catch (error) {
-      // Shelf choice must keep working even if the resource links cannot be read.
-      request.log.warn({ err: error }, 'resource shelf links unavailable');
-      return { shelves: await listRegisteredShelvesFromShelfMaster() };
-    }
+    // Shelf choice must keep working even if the resource links cannot be read.
+    const shelves = await listRegisteredShelvesWithFallback((error) => request.log.warn({ err: error }, 'resource shelf links unavailable'));
+    return { shelves };
   });
 
   app.get('/mobile-placement/resource-shelves', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
@@ -373,12 +367,12 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
     return { shelf: result.shelf };
   });
 
-  app.put('/mobile-placement/shelves/:shelfCodeRaw/photo', { bodyLimit: 1_500_000, config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+  app.put('/mobile-placement/shelves/:shelfCodeRaw/photo', { bodyLimit: SHELF_PHOTO_BODY_LIMIT, config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await requireClientDevice(request.headers['x-client-key']);
     const { shelfCodeRaw } = z.object({ shelfCodeRaw: z.string().min(1) }).parse(request.params);
     const body = z.object({
       contentType: z.enum(['image/jpeg', 'image/webp', 'image/png']),
-      dataBase64: z.string().min(1).max(1_398_104)
+      dataBase64: z.string().min(1).max(SHELF_PHOTO_BASE64_MAX)
     }).parse(request.body);
     return putShelfPhoto(shelfCodeRaw, body, resolveCredentialIdentity(clientDevice).clientDeviceId);
   });

@@ -54,6 +54,16 @@ export async function getResourceShelfAssignments() {
   return { resources, shelves: shelves.map((shelf) => ({ ...shelf, resourceCds: resourceCdsByShelf.get(shelf.shelfCodeRaw) ?? [] })) };
 }
 
+/** Same shelf list as GET /mobile-placement/registered-shelves, falling back to the shelf master alone. */
+export async function listRegisteredShelvesWithFallback(onFallback?: (error: unknown) => void) {
+  try {
+    return (await getResourceShelfAssignments()).shelves;
+  } catch (error) {
+    onFallback?.(error);
+    return listRegisteredShelvesFromShelfMaster();
+  }
+}
+
 export async function replaceResourceShelves(resourceCd: string, shelfCodes: string[]) {
   const { machines } = await listResourceMastersWithFactory();
   if (!machines.some((machine) => machine.resourceCd === resourceCd)) {
