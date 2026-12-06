@@ -1,10 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../api/http';
 
 import { KioskViewerPage } from './KioskViewerPage';
+
+// The work and menu screens load on first press; give the cold import time when the suite runs in parallel.
+configure({ asyncUtilTimeout: 5000 });
 
 vi.mock('../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() }, getResolvedClientKey: () => 'test-key' }));
 vi.mock('../../features/kiosk/haizen/HaizenShelfPhoto', () => ({ HaizenShelfPhoto: ({ shelf }: { shelf: { shelfCodeRaw: string } }) => <div data-testid="web-photo">{shelf.shelfCodeRaw}</div> }));
@@ -14,8 +18,8 @@ vi.mock('../../components/common/ProtectedImage', () => ({
 }));
 
 vi.mock('../../features/mobile-placement/local-data/mobileLocalDataSync', () => ({ syncMobileLocalData: vi.fn() }));
-vi.mock('../../features/barcode-scan', () => ({
-  KIOSK_STANDARD_BARCODE_SCAN_SESSION: {},
+vi.mock('../../features/barcode-scan', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../features/barcode-scan')>(),
   BarcodeScanModal: ({ open, onSuccess }: { open: boolean; onSuccess: (value: string) => void }) => open
     ? <div role="dialog" aria-label="読取">
       <button type="button" onClick={() => onSuccess('1234567890')}>移動票の読取結果</button>
@@ -181,7 +185,7 @@ it('opens the work screens in place and keeps the two workflows independent', as
   expect(verify).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('button', { name: '配膳の場所' })).toHaveAttribute('aria-pressed', 'false');
   expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'ほかの画面' })).not.toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: 'ほかの画面' })).toHaveLength(1);
 
   scan('移動票');
   scan('現品票');
@@ -206,6 +210,12 @@ it('opens the work screens in place and keeps the two workflows independent', as
 
   fireEvent.click(verify);
   expect(screen.getByRole('button', { name: '移動票を読む' })).toHaveTextContent('1234567890');
+  fireEvent.click(screen.getByRole('button', { name: 'ほかの画面' }));
+  fireEvent.click(within(await screen.findByRole('dialog', { name: 'ほかの画面' })).getByRole('button', { name: '購買' }));
+  await screen.findByRole('button', { name: '注文番号を読む' });
+  expect(screen.queryByRole('button', { name: '移動票を読む' })).not.toBeInTheDocument();
+  fireEvent.click(verify);
+  expect(screen.getByRole('button', { name: '移動票を読む' })).toHaveTextContent('1234567890');
   fireEvent.click(screen.getByRole('button', { name: '移動票を読む' }));
   expect(screen.getByRole('dialog', { name: '読取' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '照合の記録' }));
@@ -220,6 +230,84 @@ it('opens the work screens in place and keeps the two workflows independent', as
   expect(screen.getByRole('button', { name: '移動票を読む' })).toHaveTextContent('1234567890');
   fireEvent.click(place);
   expect(screen.getByRole('button', { name: '現品票を読む' })).toHaveTextContent('9876543210');
+});
+
+it('opens all six screens from the menu and keeps schedule navigation inside the viewer', async () => {
+  window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+  const schedule = {
+    fseiban: 'FS100', partsCompleteDate: '2026-12-08', sendOutDate: null, machineName: 'MH-500',
+    counts: { shelf: 1, verified: 0, pending: 0, done: 0 }, aliasFseibans: [], outsourceMarks: [], parts: [],
+  };
+  vi.mocked(api.get).mockImplementation(async path => ({ data: {
+    '/mobile-placement/schedule-seibans': { seibans: [schedule] },
+    '/mobile-placement/schedule-seibans/FS100': schedule,
+    '/kiosk/pallet-visualization/board': { machines: [{ machineCd: 'M1', machineName: 'MH-500', palletCount: 16, pallets: [] }] },
+    '/mobile-placement/haizen-current': { rows: [{ ...row, resolutionNote: 'RESOLVED' }] },
+    '/mobile-placement/registered-shelves': { shelves: [] },
+    '/mobile-placement/shelf-machines': { machines: ['MH-500'], landmarks: [] },
+    '/mobile-placement/haizen-target-devices': { devices: [] },
+  }[path] }));
+  function AppRoute() {
+    const location = useLocation();
+    return <><span data-testid="viewer-path">{location.pathname}</span><KioskViewerPage /></>;
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/kiosk/viewer']}><Routes>
+    <Route path="/kiosk/viewer" element={<AppRoute />} />
+  </Routes></MemoryRouter></QueryClientProvider>);
+  await screen.findByRole('button', { name: '棚 ロボドリル北' });
+
+  const more = screen.getByRole('button', { name: 'ほかの画面' });
+  const openMenu = () => {
+    fireEvent.click(more);
+    return screen.findByRole('dialog', { name: 'ほかの画面' });
+  };
+  const select = async (name: string) => {
+    fireEvent.click(within(await openMenu()).getByRole('button', { name }));
+    expect(more).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('dialog', { name: 'ほかの画面' })).not.toBeInTheDocument();
+  };
+  const menu = await openMenu();
+  expect(within(menu).getAllByRole('button')).toHaveLength(6);
+  expect(more).toHaveAttribute('aria-pressed', 'true');
+  expect(api.get).not.toHaveBeenCalled();
+  fireEvent.mouseDown(menu);
+  expect(more).toHaveAttribute('aria-pressed', 'false');
+
+  await select('購買');
+  await screen.findByRole('button', { name: '注文番号を読む' });
+  expect(screen.getByRole('button', { name: '手入力' })).toBeInTheDocument();
+  expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+  await select('部品');
+  await screen.findByRole('textbox', { name: '検索文字' });
+  expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+  await select('日程');
+  expect(await screen.findByRole('heading', { name: '日程' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '戻る' })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: /FS100/ }));
+  expect(await screen.findByRole('heading', { name: 'FS100' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '戻る' }));
+  expect(screen.getByRole('heading', { name: '日程' })).toBeInTheDocument();
+  await select('パレット');
+  expect(await screen.findByRole('button', { name: 'パレット 16・0件' })).toBeInTheDocument();
+  expect(screen.getByRole('group', { name: 'パレット番号' })).toHaveClass('grid-cols-8');
+  await select('Zero2W 配膳');
+  expect(await screen.findByText('日程一致')).toBeInTheDocument();
+  await select('棚マスタ');
+  const compass = await screen.findByRole('region', { name: '方角' });
+  fireEvent.click(await within(compass).findByRole('button', { name: 'MH-500 北西 に棚を追加' }));
+  expect(screen.getByRole('form', { name: '棚' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '配膳へ戻る' })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '配膳の場所' }));
+  expect(screen.getByRole('button', { name: '棚 ロボドリル北' })).toBeInTheDocument();
+  expect(more).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByTestId('viewer-path')).toHaveTextContent('/kiosk/viewer');
+  expect(screen.queryByRole('form', { name: '棚' })).not.toBeInTheDocument();
+
+  // A shelf being added is still there after checking another screen.
+  await select('棚マスタ');
+  expect(screen.getByRole('form', { name: '棚' })).toBeInTheDocument();
 });
 
 describe('KioskViewerPage stocktake', () => {
