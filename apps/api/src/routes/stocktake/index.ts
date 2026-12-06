@@ -27,8 +27,13 @@ const rawSlip = z.string().max(512).refine(value => value.trim().length > 0 && !
 const slipQuery = z.object({ raw: rawSlip, kind: slipKind.optional() });
 const partCode = z.string().trim().min(1).max(100).refine(value => !value.includes('\0'));
 const partPair = z.object({ fseiban: partCode, fhincd: partCode });
-const createTarget = partPair.partial().extend({ slip: z.object({ kind: slipKind, raw: rawSlip }).optional() })
-  .refine(body => Boolean(body.fseiban) === Boolean(body.fhincd), '製番と品番を入力してください');
+const shelfCode = z.string().min(1).max(255);
+const createTarget = partPair.partial().extend({
+  slip: z.object({ kind: slipKind, raw: rawSlip }).optional(),
+  shelfCodeRaw: shelfCode.optional()
+}).refine(body => Boolean(body.fseiban) === Boolean(body.fhincd) && (!body.shelfCodeRaw || Boolean(body.fseiban)),
+  '製番と品番を入力してください');
+const deleteTargetQuery = z.object({ ifBlank: z.literal('true').optional() });
 
 
 async function getDeviceId(rawKey: unknown) {
@@ -49,14 +54,15 @@ export function registerStocktakeRoutes(app: FastifyInstance) {
 
   app.post(stocktake + '/targets', terminal, async (request, reply) => {
     const clientDeviceId = await getDeviceId(request.headers['x-client-key']);
-    const { fseiban, fhincd, slip } = createTarget.parse(request.body);
-    const target = await createStocktakeTarget(fseiban && fhincd ? { fseiban, fhincd } : null, slip, clientDeviceId);
-    return reply.code(201).send(target);
+    const { fseiban, fhincd, slip, shelfCodeRaw } = createTarget.parse(request.body);
+    const { target, created } = await createStocktakeTarget(fseiban && fhincd ? { fseiban, fhincd } : null, slip, clientDeviceId, shelfCodeRaw);
+    return reply.code(created ? 201 : 200).send(target);
   });
 
   app.delete(stocktake + '/targets/:targetId', terminal, async (request, reply) => {
     await requireClientDevice(request.headers['x-client-key']);
-    await deleteStocktakeTarget(targetParams.parse(request.params).targetId);
+    const { ifBlank } = deleteTargetQuery.parse(request.query);
+    await deleteStocktakeTarget(targetParams.parse(request.params).targetId, ifBlank === 'true');
     return reply.code(204).send();
   });
 
@@ -88,7 +94,7 @@ export function registerStocktakeRoutes(app: FastifyInstance) {
   app.put(stocktake + '/targets/:targetId/shelf', terminal, async request => {
     const clientDeviceId = await getDeviceId(request.headers['x-client-key']);
     const { targetId } = targetParams.parse(request.params);
-    const { shelfCodeRaw } = z.object({ shelfCodeRaw: z.string().min(1).max(255).nullable() }).parse(request.body);
+    const { shelfCodeRaw } = z.object({ shelfCodeRaw: shelfCode.nullable() }).parse(request.body);
     return setStocktakeShelf(targetId, shelfCodeRaw, clientDeviceId);
   });
 

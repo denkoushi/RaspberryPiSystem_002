@@ -40,6 +40,10 @@ export async function createStocktakeTarget(input: Partial<PartPair> & { slip?: 
   return (await api.post<StocktakeTargetDto>(stocktakePath + '/targets', input)).data;
 }
 
+export async function addStocktakeTargetAtShelf(input: PartPair & { shelfCodeRaw: string }) {
+  return (await api.post<StocktakeTargetDto>(stocktakePath + '/targets', input)).data;
+}
+
 export async function findStocktakePart(raw: string) {
   return (await api.get<StocktakeSlipPart>(stocktakePath + '/parts/by-slip', { params: { raw } })).data;
 }
@@ -60,6 +64,10 @@ export async function setStocktakePart(id: string, { fseiban, fhincd }: PartPair
 
 export async function deleteStocktakeTarget(id: string) {
   await api.delete(stocktakePath + '/targets/' + id);
+}
+
+export async function deleteStocktakeTargetIfBlank(id: string) {
+  await api.delete(stocktakePath + '/targets/' + id, { params: { ifBlank: 'true' } });
 }
 
 export async function setStocktakeCount(id: string, countedQuantity: number | null) {

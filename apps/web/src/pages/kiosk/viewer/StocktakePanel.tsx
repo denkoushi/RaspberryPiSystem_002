@@ -6,11 +6,12 @@ import { Dialog } from '../../../components/ui/Dialog';
 import { BARCODE_FORMAT_PRESET_ALL_COMMON, BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../../../features/barcode-scan';
 import { SCAN_CAMERA_HOLD_MS } from '../../../features/barcode-scan/heldCameraStream';
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
-import { alnumRows } from '../../../features/kiosk/viewer/viewerSearch';
+import { alnumRows, matchesViewerSearch, normalizeViewerWords } from '../../../features/kiosk/viewer/viewerSearch';
 import { keyBase, SearchKeyboardOverlay } from '../../../features/kiosk/viewer/ViewerSearchOverlay';
 import { stocktakeCameraConstraints } from '../../../features/mobile-placement/shelfPhoto/shelfPhotoCameraConstraints';
+import { buildStocktakeItemSearchIndex } from '../../../features/stocktake/stocktakeItemTarget';
 import {
-  buildStocktakeSearchIndex, filterStocktakeTargets, groupStocktakeTargets, stocktakeFilters, StocktakeMarks,
+  buildStocktakeSearchIndex, filterStocktakeTargets, groupStocktakeTargets, stocktakeViewerFilters, StocktakeMarks,
   stocktakePartLine, StocktakePartName, stocktakeSearchFields
 } from '../../../features/stocktake/stocktakeView';
 import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
@@ -18,7 +19,9 @@ import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 import { StocktakeDock, StocktakeRecord } from './StocktakeRecord';
 import { useViewerStocktakeRecord } from './useViewerStocktakeRecord';
 
-import type { StocktakeFilter, StocktakeSearchWords } from '../../../features/stocktake/stocktakeView';
+import type { StocktakeItemToggle } from './useStocktakeItemToggle';
+import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
+import type { StocktakeSearchWords, StocktakeViewerFilter } from '../../../features/stocktake/stocktakeView';
 import type { FormEvent } from 'react';
 
 const segment = 'inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2';
@@ -26,6 +29,8 @@ const chip = 'h-11 whitespace-nowrap bg-inv-s2 px-3.5 text-base font-bold text-i
 const button = 'rounded-xl border border-inv-line2 bg-inv-s2 px-4 font-extrabold text-inv-text disabled:opacity-50';
 const mailKeys = [...alnumRows.flat().filter(key => /^[0-9A-Z-]$/.test(key)).map(key => key.toLowerCase()), '.', '_', 'クリア', '⌫'];
 const STOCKTAKE_SCAN_CAMERA = { holdMs: SCAN_CAMERA_HOLD_MS, constraints: stocktakeCameraConstraints };
+const targetButton = 'h-14 w-[120px] shrink-0 rounded-xl border-2 text-[22px] font-black disabled:opacity-50 '
+  + 'border-dashed border-inv-line2 text-inv-faint aria-pressed:border-0 aria-pressed:bg-inv-text aria-pressed:text-inv-bg';
 const dialog = '!rounded-[18px] !border-inv-line2 !bg-inv-s1 !text-inv-text [color-scheme:dark]';
 
 function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
@@ -100,23 +105,37 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
   </Dialog>;
 }
 
-export function StocktakePanel({ targets, completed, mailDomain, words, searchOpen, onWords, onCloseSearch }: {
+function TargetButton({ row, item }: { row: HaizenOverviewRow; item: StocktakeItemToggle }) {
+  return <button type="button" className={targetButton} aria-pressed={item.isTarget(row)} aria-label={'対象 ' + (row.fhinmei ?? row.fhincd)}
+    disabled={!item.canToggle(row)} onClick={() => void item.toggle(row)}>対象</button>;
+}
+
+export function StocktakePanel({ targets, completed, mailDomain, words, searchOpen, items, shelfName, item, onWords, onCloseSearch }: {
   targets: StocktakeTargetDto[];
   completed: number;
   mailDomain: string | null;
   words: StocktakeSearchWords;
   searchOpen: boolean;
+  items: HaizenOverviewRow[];
+  shelfName: (code: string) => string;
+  item: StocktakeItemToggle;
   onWords: (words: StocktakeSearchWords) => void;
   onCloseSearch: () => void;
 }) {
-  const [filter, setFilter] = useState<StocktakeFilter>('all');
+  const [filter, setFilter] = useState<StocktakeViewerFilter>('all');
   const [mailOpen, setMailOpen] = useState(false);
   const [notice, setNotice] = useState<{ text: string; mail?: boolean }>();
   const flow = useViewerStocktakeRecord(targets, text => setNotice({ text }));
   const { target, scan, busy } = flow;
   const groups = groupStocktakeTargets(targets);
-  const visible = filterStocktakeTargets(targets, filter, words);
-  const searchIndex = useMemo(() => buildStocktakeSearchIndex(filterStocktakeTargets(targets, filter)), [targets, filter]);
+  const listFilter = filter === 'items' ? 'all' : filter;
+  const visible = filterStocktakeTargets(targets, listFilter, words);
+  const searchIndex = useMemo(() => buildStocktakeSearchIndex(filterStocktakeTargets(targets, listFilter)), [targets, listFilter]);
+  const itemIndex = useMemo(() => buildStocktakeItemSearchIndex(items, shelfName), [items, shelfName]);
+  const visibleItems = useMemo(() => {
+    const needles = normalizeViewerWords(words);
+    return itemIndex.filter(entry => matchesViewerSearch(entry, needles));
+  }, [itemIndex, words]);
   const [focusId, setFocusId] = useState<string | null>(null);
   const rows = useRef(new Map<string, HTMLElement>());
   const searching = searchOpen && !target && scan === null;
@@ -144,7 +163,7 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
       targets={targets} flow={flow} /> : <div className="flex min-h-0 flex-1 flex-col" inert={scan !== null}>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-inv-line px-3 py-2.5">
         <div role="group" aria-label="絞り込み" className={segment}>
-          {stocktakeFilters.map(([key, label]) => <button key={key} type="button" className={chip}
+          {stocktakeViewerFilters.map(([key, label]) => <button key={key} type="button" className={chip}
             aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
         </div>
         <span className="ml-1 text-xl font-black tabular-nums">{completed}<small className="text-[15px] font-bold text-inv-muted"> / {targets.length} 入力済</small></span>
@@ -152,8 +171,19 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
           onClick={() => { setNotice(undefined); setMailOpen(true); }}>PDF をメール</button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {visible.length === 0 && <p className="m-auto text-[22px] text-inv-faint">ありません</p>}
-        {visible.map(target => <button key={target.id} type="button" disabled={busy} ref={element => { if (element) rows.current.set(target.id, element); else rows.current.delete(target.id); }}
+        {filter !== 'items' && !item.ready ? <p className="flex-1 p-3 text-inv-muted">読込中…</p>
+          : (filter === 'items' ? visibleItems.length : visible.length) === 0 && <p className="m-auto text-[22px] text-inv-faint">ありません</p>}
+        {filter === 'items' && visibleItems.map(({ row }) => <div key={row.id} ref={element => { if (element) rows.current.set(row.id, element); else rows.current.delete(row.id); }}
+          className={'grid w-full grid-cols-[minmax(0,1fr)_140px_120px] items-center gap-3 border-b px-3 py-3 '
+            + (focusId === row.id ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line')}>
+          <span className="min-w-0">
+            <strong className="block truncate text-[22px] font-black">{row.fhinmei || '—'}</strong>
+            <span className="block truncate font-mono text-[17px] text-inv-muted">{[row.fseiban, row.fhincd, normalizeMachineName(row.machineName)].filter(Boolean).join('\u3000')}</span>
+          </span>
+          <span className="truncate text-right text-[19px] font-extrabold text-inv-amber">{shelfName(row.shelfCodeRaw)}</span>
+          <TargetButton row={row} item={item} />
+        </div>)}
+        {filter !== 'items' && visible.map(target => <button key={target.id} type="button" disabled={busy} ref={element => { if (element) rows.current.set(target.id, element); else rows.current.delete(target.id); }}
           onClick={() => { flow.clearError(); flow.open(target.id); }}
           className={'grid w-full grid-cols-[minmax(0,1fr)_minmax(0,140px)_minmax(48px,76px)_minmax(52px,84px)_minmax(72px,96px)_minmax(48px,76px)] items-center gap-2.5 border-b px-3 py-3 text-left '
             + (focusId === target.id ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line')}>
@@ -167,7 +197,7 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
           <StocktakeMarks target={target} tablet />
         </button>)}
       </div>
-      <StocktakeDock busy={busy} onSecondary={() => flow.beginRecord()} onScan={() => { flow.clearError(); flow.setScan('next'); }} />
+      {item.ready && <StocktakeDock busy={busy} onSecondary={() => flow.beginRecord()} onScan={() => { flow.clearError(); flow.setScan('next'); }} />}
       {flow.error && <p role="alert" className="pointer-events-none absolute bottom-[126px] right-5 rounded-2xl bg-inv-text px-6 py-3.5 text-[26px] font-black text-inv-bg">{flow.error}</p>}
     </div>}
     <BarcodeScanModal tablet open={scan !== null} formats={BARCODE_FORMAT_PRESET_ALL_COMMON} engine="auto-native" camera={STOCKTAKE_SCAN_CAMERA} {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
@@ -178,7 +208,17 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
       ? 'bottom-[110px] left-1/2 -translate-x-1/2 rounded-[14px] px-[22px] py-3 text-center text-[22px]'
       : 'bottom-[126px] right-5 rounded-2xl px-6 py-3.5 text-[26px]')}>{notice.text}</div>}
   </div>
-    {searching && <SearchKeyboardOverlay fields={stocktakeSearchFields} index={searchIndex} initialWords={words}
+    {searching && filter === 'items' && <SearchKeyboardOverlay fields={stocktakeSearchFields} index={itemIndex} initialWords={words}
+      onClose={onCloseSearch}
+      renderHit={({ row }, picked) => <div key={row.id} className="grid w-full grid-cols-[minmax(0,1fr)_150px_120px] items-center gap-3 border-0 border-b border-inv-line px-4 py-3 text-inv-text">
+        <button type="button" onClick={() => { onWords(picked); onCloseSearch(); setFocusId(row.id); }} className="min-w-0 border-0 bg-transparent p-0 text-left text-inv-text">
+          <strong className="block truncate text-[30px] font-black">{row.fhinmei || '—'}</strong>
+          <span className="block truncate text-[22px] font-bold text-inv-muted">製番 <b className="font-mono text-inv-text">{row.fseiban}</b>{'\u3000'}品番 <b className="font-mono text-inv-text">{row.fhincd}</b>{'\u3000'}{normalizeMachineName(row.machineName)}</span>
+        </button>
+        <span className="truncate text-right text-[22px] font-extrabold text-inv-amber">{shelfName(row.shelfCodeRaw)}</span>
+        <TargetButton row={row} item={item} />
+      </div>} />}
+    {searching && filter !== 'items' && <SearchKeyboardOverlay fields={stocktakeSearchFields} index={searchIndex} initialWords={words}
       onClose={onCloseSearch}
       renderHit={({ target: hit }, picked) => <button key={hit.id} type="button" onClick={() => { onWords(picked); onCloseSearch(); setFocusId(hit.id); }}
         className="grid w-full grid-cols-[minmax(0,1fr)_210px] items-center gap-3 border-0 border-b border-inv-line bg-transparent px-4 py-3 text-left text-inv-text">

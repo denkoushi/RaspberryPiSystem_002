@@ -1,5 +1,8 @@
+import { stocktakePartKey } from '@raspi-system/slip-match-core';
+
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../production-schedule/constants.js';
+import { resolveMachineNameForSeiban } from '../production-schedule/production-schedule-lookup.service.js';
 import { readScheduleSourceExcludedFseibans } from '../production-schedule/grinding-planning-board/schedule-source.js';
 import { readInitialBoardOrder, stateOrder } from '../production-schedule/grinding-planning-board/state.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../production-schedule/seiban-machine-display-names.service.js';
@@ -10,6 +13,7 @@ import { readScheduleDates } from './schedule-dates.js';
 
 import type { Prisma } from '@prisma/client';
 import type { GrindingPlanningBoardScheduleSource } from '@raspi-system/shared-types';
+import type { StocktakePart } from '@raspi-system/slip-match-core';
 
 export const HAIZEN_OVERVIEW_LIMIT = 3000;
 
@@ -37,25 +41,50 @@ function snapshotText(snapshot: Prisma.JsonValue | null, field: string): string 
   return typeof value === 'string' ? value.trim() || null : null;
 }
 
-/** Current placements from Android branches and Zero2W order-only scans. */
-export async function listHaizenOverview() {
+async function readActiveHaizenPlacements(shelfCodeRaw?: string) {
+  const where = shelfCodeRaw === undefined ? undefined : { shelfCodeRaw };
   const [branches, zero2w] = await Promise.all([prisma.orderPlacementBranchState.findMany({
+    where,
     orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
     select: {
       id: true, slipKind: true, manufacturingOrderBarcodeRaw: true, branchNo: true,
       shelfCodeRaw: true, scheduleSnapshot: true, updatedAt: true
     }
   }), prisma.haizenCurrentPlacement.findMany({
+    where,
     orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
     select: {
       id: true, manufacturingOrderBarcodeRaw: true,
       shelfCodeRaw: true, scheduleSnapshot: true, updatedAt: true
     }
   })]);
-  const placements = (await filterActivePlacements([
+  return (await filterActivePlacements([
     ...branches.map(row => ({ ...row, source: 'branch' as const })),
     ...zero2w.map(row => ({ ...row, source: 'zero2w' as const, branchNo: null, slipKind: undefined }))
   ])).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || a.id.localeCompare(b.id) || a.source.localeCompare(b.source));
+}
+
+export async function findHaizenStocktakePart(shelfCodeRaw: string, pair: Pick<StocktakePart, 'fseiban' | 'fhincd'>) {
+  const key = stocktakePartKey(pair);
+  const placement = (await readActiveHaizenPlacements(shelfCodeRaw)).find(({ scheduleSnapshot }) => stocktakePartKey({
+    fseiban: snapshotText(scheduleSnapshot, 'FSEIBAN'), fhincd: snapshotText(scheduleSnapshot, 'FHINCD')
+  }) === key);
+  if (!placement) return null;
+  const { scheduleSnapshot } = placement;
+  const quantity = scheduleSnapshot && typeof scheduleSnapshot === 'object' && !Array.isArray(scheduleSnapshot)
+    ? scheduleSnapshot.quantity : null;
+  return {
+    fseiban: pair.fseiban.toUpperCase(), fhincd: pair.fhincd.toUpperCase(),
+    partName: snapshotText(scheduleSnapshot, 'FHINMEI'),
+    machineName: snapshotText(scheduleSnapshot, 'machineName')
+      ?? await resolveMachineNameForSeiban(snapshotText(scheduleSnapshot, 'FSEIBAN') ?? pair.fseiban),
+    quantity: typeof quantity === 'number' && Number.isInteger(quantity) && quantity >= 0 && quantity <= 2_147_483_647 ? quantity : null
+  };
+}
+
+/** Current placements from Android branches and Zero2W order-only scans. */
+export async function listHaizenOverview() {
+  const placements = await readActiveHaizenPlacements();
   const visiblePlacements = placements.slice(0, HAIZEN_OVERVIEW_LIMIT);
   const manufacturingOrders = [...new Set(visiblePlacements.filter(row => row.slipKind !== 'purchase_order').map(row => normalizeSlipToken(row.manufacturingOrderBarcodeRaw)))];
   const purchaseOrders = [...new Set(visiblePlacements.filter(row => row.slipKind === 'purchase_order').map(row => normalizeSlipToken(row.manufacturingOrderBarcodeRaw)))];

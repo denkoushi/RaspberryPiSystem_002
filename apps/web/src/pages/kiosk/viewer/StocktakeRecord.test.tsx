@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stocktakeTargetsQuery } from '../../../api/domains/stocktake';
 import { api } from '../../../api/http';
 import { stopHeldCameraStream } from '../../../features/barcode-scan/heldCameraStream';
+import { emptyStocktakeSearchWords } from '../../../features/stocktake/stocktakeView';
 
 import { StocktakePanel } from './StocktakePanel';
 import { resetStocktakePhotoUploads } from './stocktakePhotoUploads';
+import { useStocktakeItemToggle } from './useStocktakeItemToggle';
 
 import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
 import type { StocktakeTargetDto } from '@raspi-system/slip-match-core';
@@ -48,7 +50,8 @@ function mount(targets: StocktakeTargetDto[], placements: HaizenOverviewRow[] = 
   client.setQueryData(['kiosk-viewer', 'server'], { placements: { rows: placements }, shelves: { shelves } });
   function Panel() {
     const query = useQuery({ ...stocktakeTargetsQuery, enabled: false });
-    return <StocktakePanel {...query.data!} search="" searchOpen={false} onSearch={() => {}} onCloseSearch={() => {}} />;
+    const item = useStocktakeItemToggle(query.data?.targets, () => {});
+    return <StocktakePanel {...query.data!} words={emptyStocktakeSearchWords} searchOpen={false} items={[]} shelfName={code => code} item={item} onWords={() => {}} onCloseSearch={() => {}} />;
   }
   return render(<QueryClientProvider client={client}><Panel /></QueryClientProvider>);
 }
