@@ -140,6 +140,24 @@ import { readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '.
 let databaseGeneration = 0;
 let overrideResourceFingerprint = 'empty-overrides';
 
+function mockPlanningSourceQuery(sql: unknown, rows: ReadonlyArray<{
+  id: string;
+  rowData: Omit<typeof mocks.sourceRow.rowData, 'FSIGENCD'> & { FSIGENCD: string | null };
+}>) {
+  const query = (sql as { sql?: string }).sql;
+  if (query?.includes('AS "inCategory"')) return rows.map(({ id }) => ({ id, inCategory: true }));
+  if (query?.includes('AS "isCompleted"')) {
+    return rows.map(({ id, rowData }) => ({
+      id,
+      fseiban: rowData.FSEIBAN,
+      productNo: rowData.ProductNo,
+      fhincd: rowData.FHINCD,
+      resourceCd: rowData.FSIGENCD,
+      isCompleted: false
+    }));
+  }
+}
+
 function configurePersistence(): void {
   // Each test models an independent database generation for the in-process cache.
   databaseGeneration += 1;
@@ -234,6 +252,8 @@ function configurePersistence(): void {
       return [{ fingerprint: JSON.stringify([...sets].sort((a, b) => a.id.localeCompare(b.id))) }];
     }
     if (query.includes('ProductionScheduleGrindingPlanningBoardTestBar')) return [];
+    const planningRows = mockPlanningSourceQuery(strings, [sourceRow]);
+    if (planningRows) return planningRows;
     // readRowDetails reads each table once; serve it from the csvDashboardRow.findMany detail fixture.
     const rowDetails = async () => (await prisma.csvDashboardRow.findMany()) as Array<typeof details>;
     if (query.includes('AS "manualUpdatedAt"')) return (await rowDetails()).map(({ id, updatedAt, manualUpdatedAt, excelDueDate, excelChangedAt }) => ({ id, updatedAt, manualUpdatedAt, excelDueDate, excelChangedAt }));
@@ -899,7 +919,7 @@ describe('grinding planning board service orchestration', () => {
         itemCount: 1n, unknownItemCount: 0n, requiredMinutesSum: 30
       }));
       if (JSON.stringify(sql).includes('ProductionScheduleGrindingPlanningBoardOverride')) return [];
-      return rows;
+      return mockPlanningSourceQuery(sql, rows) ?? rows;
     });
     const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
     const params = { siteKey: 'site-a', category: 'all' as const, view: 'resource' as const, snapshotStore };
@@ -1248,7 +1268,7 @@ describe('grinding planning board service orchestration', () => {
       const rows = ['ORDER-A', 'ORDER-B', 'ORDER-C'].map((fseiban, index) => ({ ...mocks.sourceRow, id: `source-${index}`, rowData: { ...mocks.sourceRow.rowData, FSEIBAN: fseiban } }));
       const details = await mocks.prisma.csvDashboardRow.findMany();
       mocks.prisma.csvDashboardRow.findMany.mockResolvedValue(rows.map((row) => ({ ...details[0], id: row.id })));
-      mocks.prisma.$queryRaw.mockResolvedValue(rows);
+      mocks.prisma.$queryRaw.mockImplementation(async (sql: unknown) => mockPlanningSourceQuery(sql, rows) ?? rows);
       const snapshotStore = createStore();
       const params = { ...request, snapshotStore, fseibans, includeLoad: false };
       await getGrindingPlanningBoard(params);

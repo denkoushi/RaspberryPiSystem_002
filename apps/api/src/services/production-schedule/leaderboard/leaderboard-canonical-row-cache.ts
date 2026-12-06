@@ -1,4 +1,4 @@
-import type { LeaderboardScheduleRowSql } from './leaderboard-schedule-row.types.js';
+import type { LeaderboardPlanningProgressRowSql, LeaderboardScheduleRowSql } from './leaderboard-schedule-row.types.js';
 
 export type LeaderboardCanonicalRowCoverage = 'identity' | 'planning' | 'rank';
 
@@ -18,6 +18,7 @@ type CacheBucket = {
   expiresAtMs: number;
   touchedAtMs: number;
   rows: Map<string, CacheEntry>;
+  progressRows?: Map<string, LeaderboardPlanningProgressRowSql>;
 };
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
@@ -165,6 +166,32 @@ export function putLeaderboardCanonicalRows(params: {
       if (removed >= excess) break;
     }
   }
+}
+
+/** Share the canonical generation/TTL, with only the fields used by planning progress. */
+export async function loadLeaderboardCanonicalProgressRows(params: {
+  key: LeaderboardCanonicalRowCacheKey;
+  rowIds: readonly string[];
+  load: (missingIds: readonly string[]) => Promise<readonly LeaderboardPlanningProgressRowSql[]>;
+}): Promise<LeaderboardPlanningProgressRowSql[]> {
+  const rowIds = normalizeRowIds(params.rowIds);
+  const cached = bucketFor(params.key, false)?.progressRows;
+  const missingIds = rowIds.filter((id) => !cached?.has(id));
+  const loaded = missingIds.length ? await params.load(missingIds) : [];
+  const byId = new Map(loaded.map((row) => [row.id, row]));
+  const rows = rowIds.map((id) => byId.get(id) ?? cached?.get(id))
+    .filter((row): row is LeaderboardPlanningProgressRowSql => row !== undefined);
+  if (loaded.length) {
+    const bucket = bucketFor(params.key, true)!;
+    const cache = bucket.progressRows ??= new Map();
+    for (const row of loaded) cache.set(row.id, row);
+    let excess = cache.size - MAX_ROWS_PER_BUCKET;
+    for (const id of cache.keys()) {
+      if (excess-- <= 0) break;
+      cache.delete(id);
+    }
+  }
+  return rows;
 }
 
 /** Exact missing-scope dedupe for concurrent consumers of the same canonical rows. */
