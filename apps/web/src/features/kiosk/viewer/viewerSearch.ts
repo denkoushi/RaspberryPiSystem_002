@@ -6,9 +6,10 @@ import { haizenShelfName } from '../haizen/haizenShelfName';
 import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
 import type { RegisteredShelfEntryDto } from '../../mobile-placement/registeredShelves/types';
 
-export type ViewerSearchField = 'all' | 'machine' | 'name' | 'seiban';
-export const viewerSearchFields: [ViewerSearchField, string][] = [['all', 'すべて'], ['machine', '機種名'], ['name', '部品名'], ['seiban', '製番']];
+export type ViewerSearchField = 'all' | 'machine' | 'name' | 'seiban' | 'shelf';
+export const viewerSearchFields: [ViewerSearchField, string][] = [['all', 'すべて'], ['machine', '機種名'], ['name', '部品名'], ['seiban', '製番'], ['shelf', '棚']];
 
+const BLANK_KEY = '　';
 const cells = (text: string) => text.split('');
 const kanaTop = ['あかさたなはまやらわ', 'いきしちにひみ　り　', 'うくすつぬふむゆる　', 'えけせてねへめ　れん', 'おこそとのほもよろ　'].map(cells);
 const functionRow = (head: string[]) => [...head, ...Array<string>(8 - head.length).fill('　'), 'クリア', '⌫'];
@@ -16,6 +17,17 @@ const functionRow = (head: string[]) => [...head, ...Array<string>(8 - head.leng
 export const kanaRows: string[][] = [...kanaTop, functionRow(['゛', '゜', 'ー'])];
 export const alnumRows: string[][] = [cells('1234567890'), cells('ABCDEFGHIJ'), cells('KLMNOPQRST'), [...cells('UVWXYZ-'), '　', '　', '　'],
   Array<string>(10).fill('　'), functionRow([])];
+
+/** Keys of the 棚 keyboard: the characters used in shelf names (digits, A-Z, others), at least 5 rows of 10, and the function row. No character is dropped. */
+export function viewerShelfKeyRows(shelves: RegisteredShelfEntryDto[]): string[][] {
+  const chars = [...new Set(shelves.flatMap(shelf => cells(normalizeViewerValue(haizenShelfName(shelf)))))];
+  const groups = [chars.filter(char => /^[0-9]$/.test(char)).sort(), chars.filter(char => /^[A-Z]$/.test(char)).sort(), chars.filter(char => !/^[0-9A-Z]$/.test(char)).sort()];
+  const chunk = (list: string[]) => Array.from({ length: Math.ceil(list.length / 10) }, (_, i) => list.slice(i * 10, i * 10 + 10));
+  let rows = groups.flatMap(chunk);
+  if (rows.length > 5) rows = chunk(groups.flat());
+  const padded = [...rows, ...Array.from({ length: Math.max(0, 5 - rows.length) }, () => [] as string[])];
+  return [...padded.map(row => [...row, ...Array<string>(10 - row.length).fill(BLANK_KEY)]), functionRow([])];
+}
 
 export const dakuten: Record<string, string> = { か: 'が', き: 'ぎ', く: 'ぐ', け: 'げ', こ: 'ご', さ: 'ざ', し: 'じ', す: 'ず', せ: 'ぜ', そ: 'ぞ', た: 'だ', ち: 'ぢ', つ: 'づ', て: 'で', と: 'ど', は: 'ば', ひ: 'び', ふ: 'ぶ', へ: 'べ', ほ: 'ぼ' };
 export const handakuten: Record<string, string> = { は: 'ぱ', ひ: 'ぴ', ふ: 'ぷ', へ: 'ぺ', ほ: 'ぽ' };
@@ -30,34 +42,42 @@ export function pressViewerKey(draft: string, key: string): string {
 
 export const normalizeViewerValue = (value: string): string => normalizeHaizenSearch(toPartSearchComparable(value));
 
-export type ViewerSearchEntry = { row: HaizenOverviewRow; machine: string; name: string; seiban: string; all: string };
+export type ViewerSearchEntry = { row: HaizenOverviewRow; machine: string; name: string; seiban: string; shelf: string; all: string };
+
+/** Shelf code → the compared shelf name; build once and read with `viewerShelfValue`. */
+export const viewerShelfNames = (shelves: RegisteredShelfEntryDto[]): Map<string, string> =>
+  new Map(shelves.map(shelf => [shelf.shelfCodeRaw, normalizeViewerValue(haizenShelfName(shelf))]));
+
+/** The compared shelf name of a shelf code; an unregistered code is compared as itself. */
+export const viewerShelfValue = (shelfNames: Map<string, string>, code: string | null | undefined): string =>
+  code ? shelfNames.get(code) ?? normalizeViewerValue(code) : '';
 
 /** The compared values of every row, made once so a key press only runs the comparison. */
 export function buildViewerSearchIndex(rows: HaizenOverviewRow[], shelves: RegisteredShelfEntryDto[] = []): ViewerSearchEntry[] {
-  const shelfNames = new Map(shelves.map(shelf => [shelf.shelfCodeRaw, normalizeViewerValue(haizenShelfName(shelf))]));
+  const shelfNames = viewerShelfNames(shelves);
   return rows.map(row => {
     const machine = normalizeViewerValue(searchValue(row, 'machineName'));
     const name = normalizeViewerValue(row.fhinmei ?? '');
     const seiban = normalizeViewerValue(row.fseiban ?? '');
-    const all = [machine, name, seiban, normalizeViewerValue(row.fhincd ?? ''), normalizeViewerValue(row.manufacturingOrderBarcodeRaw ?? ''),
-      shelfNames.get(row.shelfCodeRaw) ?? normalizeViewerValue(row.shelfCodeRaw)].join('\n');
-    return { row, machine, name, seiban, all };
+    const shelf = viewerShelfValue(shelfNames, row.shelfCodeRaw);
+    const all = [machine, name, seiban, normalizeViewerValue(row.fhincd ?? ''), normalizeViewerValue(row.manufacturingOrderBarcodeRaw ?? ''), shelf].join('\n');
+    return { row, machine, name, seiban, shelf, all };
   });
 }
 
 export type ViewerSearchWords = Record<ViewerSearchField, string>;
-export const emptyViewerSearchWords: ViewerSearchWords = { all: '', machine: '', name: '', seiban: '' };
+export const emptyViewerSearchWords: ViewerSearchWords = { all: '', machine: '', name: '', seiban: '', shelf: '' };
 
 /** Normalizes every word once, so a key press does not normalize per entry. */
 export const normalizeViewerWords = (words: ViewerSearchWords): ViewerSearchWords =>
-  ({ all: normalizeViewerValue(words.all), machine: normalizeViewerValue(words.machine), name: normalizeViewerValue(words.name), seiban: normalizeViewerValue(words.seiban) });
+  ({ all: normalizeViewerValue(words.all), machine: normalizeViewerValue(words.machine), name: normalizeViewerValue(words.name), seiban: normalizeViewerValue(words.seiban), shelf: normalizeViewerValue(words.shelf) });
 
 /** `needles` are already normalized; every non-empty one must be in its own field. */
 export function matchesViewerSearch(entry: ViewerSearchEntry, needles: ViewerSearchWords): boolean {
   return viewerSearchFields.every(([field]) => !needles[field] || entry[field].includes(needles[field]));
 }
 
-/** Characters that can follow the word of `field` in an entry that still matches the other three words. */
+/** Characters that can follow the word of `field` in an entry that still matches the other words. */
 export function viewerNextChars(index: ViewerSearchEntry[], words: ViewerSearchWords, field: ViewerSearchField): Set<string> {
   const needles = normalizeViewerWords(words);
   const own = needles[field];

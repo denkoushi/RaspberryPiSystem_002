@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildViewerSearchIndex, emptyViewerSearchWords, matchesViewerSearch, normalizeViewerWords, pressViewerKey, viewerNextChars } from './viewerSearch';
+import { buildViewerSearchIndex, emptyViewerSearchWords, matchesViewerSearch, normalizeViewerWords, pressViewerKey, viewerNextChars, viewerShelfKeyRows } from './viewerSearch';
 
 import type { ViewerSearchWords } from './viewerSearch';
 import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
@@ -47,5 +47,35 @@ describe('viewer search', () => {
     expect(pressViewerKey('は', '゜')).toBe('ぱ');
     expect(pressViewerKey('あ', '゛')).toBe('あ');
     expect(pressViewerKey('あ', 'か')).toBe('あか');
+  });
+  describe('shelf field', () => {
+    const shelf = (code: string, displayLabel: string) => ({ shelfCodeRaw: code, displayLabel, isStructured: false, photoUpdatedAt: null });
+    const shelves = [shelf('A-1', '西-北-02'), shelf('B-1', 'B-07')];
+    const rows = [{ ...make('シャフト', 'B20811', 'KV-80'), shelfCodeRaw: 'A-1' }, { ...make('ベースプレート', 'A12345', 'MH-500'), shelfCodeRaw: 'B-1' }, { ...make('シャフト2', 'C1', 'KV-80'), shelfCodeRaw: 'B-1' }];
+    const index = buildViewerSearchIndex(rows, shelves);
+    it('ANDs a shelf word with a name word', () => {
+      const hits = index.filter(entry => matchesViewerSearch(entry, w({ shelf: 'b07', name: 'しゃふと' })));
+      expect(hits.map(entry => entry.row.fhinmei)).toEqual(['シャフト2']);
+    });
+    it('gives the next characters of shelf names', () => {
+      expect(viewerNextChars(index, emptyViewerSearchWords, 'shelf')).toEqual(new Set(['西', '北', '0', '2', 'B', '7']));
+      expect(viewerNextChars(index, { ...emptyViewerSearchWords, shelf: '西' }, 'shelf')).toEqual(new Set(['北']));
+    });
+    it('builds 6 rows of 10 keys grouped as digits, letters, others', () => {
+      const keyRows = viewerShelfKeyRows(shelves);
+      expect(keyRows).toHaveLength(6);
+      expect(keyRows.every(row => row.length === 10)).toBe(true);
+      expect(keyRows[0]).toEqual(['0', '2', '7', ...Array<string>(7).fill('　')]);
+      expect(keyRows[1]).toEqual(['B', ...Array<string>(9).fill('　')]);
+      expect(keyRows[2]).toEqual(['北', '西', ...Array<string>(8).fill('　')]);
+      expect(keyRows[3]).toEqual(Array<string>(10).fill('　'));
+      expect(keyRows[5].slice(-2)).toEqual(['クリア', '⌫']);
+    });
+    it('keeps every shelf-name character when there are more than 50', () => {
+      const names = Array.from({ length: 60 }, (_, i) => String.fromCodePoint(0x4e00 + i));
+      const keyRows = viewerShelfKeyRows(names.map(name => ({ shelfCodeRaw: name, displayLabel: null, isStructured: false, photoUpdatedAt: null })));
+      expect(keyRows).toHaveLength(7);
+      expect(new Set(keyRows.flat())).toEqual(new Set([...names, '　', 'クリア', '⌫']));
+    });
   });
 });
