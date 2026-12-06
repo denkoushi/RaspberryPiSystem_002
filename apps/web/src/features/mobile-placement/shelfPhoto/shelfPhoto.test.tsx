@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getMobilePlacementShelfPhoto } from '../../../api/client';
 
 import { resizeShelfPhoto } from './resizeShelfPhoto';
-import { useShelfPhoto } from './useShelfPhoto';
+import { SHELF_PHOTO_URL_KEEP_MS, useShelfPhoto } from './useShelfPhoto';
 
 import type { ReactNode } from 'react';
 
@@ -21,15 +21,38 @@ describe('shelf photos', () => {
     vi.mocked(getMobilePlacementShelfPhoto).mockResolvedValueOnce(first).mockResolvedValueOnce(second);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const hook = renderHook(({ version }) => useShelfPhoto('西-北-01', version), { wrapper, initialProps: { version: 'v1' } });
     await waitFor(() => expect(hook.result.current.url).toBe('blob:first'));
     expect(getMobilePlacementShelfPhoto).toHaveBeenCalledWith('西-北-01', 'v1');
     hook.rerender({ version: 'v2' });
     await waitFor(() => expect(hook.result.current.url).toBe('blob:second'));
-    expect(revoke).toHaveBeenCalledWith('blob:first');
-    hook.unmount();
-    expect(revoke).toHaveBeenCalledWith('blob:second');
+    try {
+      expect(revoke).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(SHELF_PHOTO_URL_KEEP_MS);
+      expect(revoke).toHaveBeenCalledWith('blob:first');
+      hook.unmount();
+      vi.advanceTimersByTime(SHELF_PHOTO_URL_KEEP_MS);
+      expect(revoke).toHaveBeenCalledWith('blob:second');
+    } finally { vi.useRealTimers(); }
     expect(client.getQueryData(['mobile-placement', 'shelf-photo', '西-北-01', 'v1'])).toBe(first);
+  });
+  it('gives a remounted photo the same URL in its first render', async () => {
+    const create = vi.fn().mockReturnValueOnce('blob:kept');
+    const revoke = vi.fn();
+    vi.stubGlobal('URL', { createObjectURL: create, revokeObjectURL: revoke });
+    vi.mocked(getMobilePlacementShelfPhoto).mockResolvedValueOnce(new Blob(['kept']));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const first = renderHook(() => useShelfPhoto('西-北-02', 'v1'), { wrapper });
+    await waitFor(() => expect(first.result.current.url).toBe('blob:kept'));
+    first.unmount();
+    const urls: (string | undefined)[] = [];
+    const second = renderHook(() => { const photo = useShelfPhoto('西-北-02', 'v1'); urls.push(photo.url); return photo; }, { wrapper });
+    expect(urls[0]).toBe('blob:kept');
+    expect(create).toHaveBeenCalledTimes(1);
+    second.unmount();
+    expect(revoke).not.toHaveBeenCalled();
   });
   it.each(['missing', 'rejected'])('uses Image when bitmap is %s, resizes the longest side to 800px and encodes JPEG at quality 0.8', async (bitmapMode) => {
     vi.stubGlobal('createImageBitmap', bitmapMode === 'missing' ? undefined : vi.fn().mockRejectedValue(new Error('unsupported')));
