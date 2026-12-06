@@ -44,11 +44,11 @@ describe('planningBoardGanttLayout', () => {
     expect(after.get('c')).toEqual(before.get('c'));
   });
 
-  it('treats a mounted bar as the head when an unentered bar is ahead of it', () => {
+  it('treats an unentered mounted bar as the head when unentered unmarked work is ahead of it', () => {
     const now = new Date('2026-10-14T09:00:00+09:00');
     const countingStart = new Date('2026-10-14T08:50:00+09:00');
     const ahead = item({ alternateRank: 1, entered: false });
-    const mounted = item({ itemId: 'b', fhincd: 'P2', alternateRank: 2, requiredMinutes: 30, entered: true,
+    const mounted = item({ itemId: 'b', fhincd: 'P2', alternateRank: 2, requiredMinutes: 30, entered: false,
       mountedResourceCd: '305', countingStartedAt: countingStart.toISOString() });
     const scheduled = new Map(bars(layout([ahead, mounted], { mode: 'forward', view: 'resource', now })).map((bar) => [bar.item.itemId, bar]));
     expect(scheduled.get('b')).toMatchObject({ mountedHead: true, start: jstDay(countingStart) });

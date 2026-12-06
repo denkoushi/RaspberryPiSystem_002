@@ -187,13 +187,24 @@ it.each(['not head', 'stale expectation', 'concurrent change'] as const)('reject
   expect(mocks.testTable.updateMany).toHaveBeenCalledTimes(reason === 'concurrent change' ? 1 : 0);
 });
 
-it('skips unentered unmarked work ahead of a mount when choosing the head', async () => {
-  const [, target] = items = [bar('unentered', 1, { entered: false }), bar('mounted', 2)];
+it('does not wait behind unentered unmarked work for an unentered mount', async () => {
+  const [ahead, target] = items = [bar('unentered', 1, { entered: false }), bar('mounted', 2, { entered: false })];
   mounts = [mount(target!)];
   await tick(date(1));
   expect(mounts[0]?.countingStartedAt).toEqual(date(1));
   await tick(date(100));
   expect(target!.isCompleted).toBe(true);
+  expect(ahead!.isCompleted).toBe(false);
+});
+
+it('does not wait behind unentered unmarked work for a mounted test bar', async () => {
+  const target = mountedTest({ countingStartedAt: null });
+  items = [bar('unentered', 1, { entered: false })];
+  mountedTests = [target];
+  await tick(date(60));
+  expect(target.countingStartedAt).toEqual(date(60));
+  await tick(date(80));
+  expect(target.completedAt).toEqual(date(80));
   expect(items[0]!.isCompleted).toBe(false);
 });
 
@@ -290,7 +301,7 @@ it('aligns only sites with active mounts or active test mounts and continues aft
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, mountedAt: { not: null }, deletedAt: null, completedAt: null },
     select: { siteKey: true }, distinct: ['siteKey']
   });
-  expect(mocks.findMany.mock.calls.slice(1).map(([{ where }]) => where.siteKey)).toEqual(['row-only', 'test-only']);
+  expect(mocks.findMany.mock.calls.slice(1).filter(([{ where }]) => !where.resourceCd).map(([{ where }]) => where.siteKey)).toEqual(['row-only', 'test-only']);
   expect(mocks.project).toHaveBeenCalledTimes(2);
   expect(mocks.warn).toHaveBeenCalledExactlyOnceWith({ err: error, siteKey: 'row-only' }, expect.any(String));
   expect(mocks.row).not.toHaveBeenCalled();

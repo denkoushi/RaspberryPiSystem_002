@@ -184,9 +184,9 @@ export type GrindingPlanningBoardBar = GrindingPlanningBoardItem | GrindingPlann
 export const isEnteredPlanningBoardBar = (item: GrindingPlanningBoardBar): boolean =>
   item.kind === 'test' || item.entered === true;
 
-/** 並びのうち最初の「数える対象の棒」(投入済み、またはこの機械に段取マークがある棒)。未投入で段取マークも無い棒は飛ばす。 */
-export const firstCountingPlanningBoardBar = <T extends GrindingPlanningBoardBar>(lane: readonly T[], resourceCd: string): T | undefined =>
-  lane.find((item) => isEnteredPlanningBoardBar(item) || item.mountedResourceCd === resourceCd);
+/** 並びのうち最初の「数える対象の棒」(投入済み・任意のガント、またはこの機械に段取マークがある棒)。未投入で段取マークも無い棒は飛ばす。 */
+export const firstCountingPlanningBoardBar = <T extends GrindingPlanningBoardBar>(lane: readonly T[], isMounted: (item: T) => boolean): T | undefined =>
+  lane.find((item) => isEnteredPlanningBoardBar(item) || isMounted(item));
 
 export const laneHasEnteredPiece = (lane: readonly GrindingPlanningBoardBar[]): boolean =>
   lane.some((item) => item.kind !== 'test' && isEnteredPlanningBoardBar(item));
