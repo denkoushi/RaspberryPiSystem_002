@@ -11,6 +11,7 @@ import { ShelfPhotoCamera } from '../../../features/mobile-placement/shelfPhoto/
 import { StocktakeCountForm } from '../../../features/stocktake/StocktakeCountForm';
 import { StocktakePartName, StocktakePhoto } from '../../../features/stocktake/stocktakeView';
 
+import { saveStocktakeCount, useStocktakeCountSave } from './stocktakeCountSaves';
 import { uploadStocktakePhoto, useStocktakePhotoUploads } from './stocktakePhotoUploads';
 import { useViewerData } from './useViewerData';
 
@@ -76,13 +77,16 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
   }));
   const { busy, error, picker, scan, clearError } = flow;
   const linked = stocktakeHasPart(target);
-  const quantity = target.countedQuantity;
+  const countSave = useStocktakeCountSave(target.id);
+  const quantity = countSave.count !== undefined ? countSave.count : target.countedQuantity;
 
   function saveCount(count: number | null) {
-    void flow.run('個数を保存できません', async () => {
-      await flow.saveTarget(await setStocktakeCount(target.id, count));
-      setCountDraft(null);
-    });
+    return saveStocktakeCount(target.id, count, next => setStocktakeCount(target.id, next), flow.mergeCount);
+  }
+
+  async function saveCountFromDialog(count: number | null) {
+    clearError();
+    if (await saveCount(count)) setCountDraft(null);
   }
 
   function capture(photo: ShelfPhotoData) {
@@ -127,13 +131,13 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
           <span className={label + ' ml-1'}>個数</span>
           <div className="flex shrink-0 gap-2">
             <button type="button" aria-label="1つ減らす" className={control + ' h-24 w-[74px] text-[46px]'}
-              disabled={busy || !quantity} onClick={() => saveCount((quantity ?? 0) - 1)}>−</button>
+              disabled={busy || !quantity} onClick={() => { clearError(); void saveCount((quantity ?? 0) - 1); }}>−</button>
             <button type="button" aria-label="個数を入れる" disabled={busy} onClick={() => { clearError(); setCountDraft(String(quantity ?? '')); }}
               className={control + ' h-24 w-[90px] font-mono tabular-nums ' + (quantity == null ? 'text-[28px] text-inv-muted' : quantity >= 1000 ? 'text-[26px]' : 'text-[46px]')}>
               {quantity ?? '入力'}
             </button>
             <button type="button" aria-label="1つ増やす" className={control + ' h-24 w-[74px] text-[46px]'}
-              disabled={busy || quantity === 99999} onClick={() => saveCount((quantity ?? 0) + 1)}>＋</button>
+              disabled={busy || quantity === 99999} onClick={() => { clearError(); void saveCount((quantity ?? 0) + 1); }}>＋</button>
           </div>
         </div>
         <PhotoSlots target={target} shots={shots} onPick={slot => { if (!busy) { clearError(); setCameraSlot(slot); } }} />
@@ -149,7 +153,7 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
           <button type="button" disabled={busy} onClick={openSibling}
             className={control + ' h-20 border-dashed px-[22px] text-[30px] text-inv-muted'}>＋ 別の棚にもある</button>
         </div>}
-        <button type="button" disabled={busy || pending > 0} onClick={() => { clearError(); setDeleteOpen(true); }}
+        <button type="button" disabled={busy || pending > 0 || countSave.saving} onClick={() => { clearError(); setDeleteOpen(true); }}
           className={control + ' h-[76px] self-start px-7 text-[30px] text-inv-red'}>この記録を消す</button>
       </div>
       <StocktakeDock recording busy={busy} onSecondary={() => { clearError(); flow.open(null); }} onScan={() => { clearError(); flow.setScan('next'); }} />
@@ -158,7 +162,7 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
     {picker === 'part' && scan === null && <StocktakePartPicker placements={data?.placements.rows ?? []} targets={targets} onPick={flow.pickPart}
       onScan={() => flow.setScan('link')} onClose={() => flow.setPicker(null)} />}
     {countDraft !== null && <Dialog isOpen ariaLabel="個数" onClose={() => { if (!busy) setCountDraft(null); }} className={dialog} overlayZIndex={65}>
-      <StocktakeCountForm tablet draft={countDraft} onChange={setCountDraft} onSave={saveCount} busy={busy} error={error} />
+      <StocktakeCountForm tablet draft={countDraft} onChange={setCountDraft} onSave={count => void saveCountFromDialog(count)} busy={busy || countSave.saving} error={error} />
     </Dialog>}
     {deleteOpen && <Dialog isOpen ariaLabel="この記録を消す" onClose={() => { if (!busy) setDeleteOpen(false); }}
       className={dialog + ' !max-w-[680px]'} overlayZIndex={65}>
