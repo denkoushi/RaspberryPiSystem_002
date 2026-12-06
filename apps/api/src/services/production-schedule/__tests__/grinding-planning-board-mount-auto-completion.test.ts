@@ -187,6 +187,16 @@ it.each(['not head', 'stale expectation', 'concurrent change'] as const)('reject
   expect(mocks.testTable.updateMany).toHaveBeenCalledTimes(reason === 'concurrent change' ? 1 : 0);
 });
 
+it('skips unentered unmarked work ahead of a mount when choosing the head', async () => {
+  const [, target] = items = [bar('unentered', 1, { entered: false }), bar('mounted', 2)];
+  mounts = [mount(target!)];
+  await tick(date(1));
+  expect(mounts[0]?.countingStartedAt).toEqual(date(1));
+  await tick(date(100));
+  expect(target!.isCompleted).toBe(true);
+  expect(items[0]!.isCompleted).toBe(false);
+});
+
 it('waits behind unmarked work and test bars, then counts and completes one mount at a time', async () => {
   const [previous, first, second] = items = [bar('previous', 1), bar('first', 3), bar('second', 4)];
   tests = [{ kind: 'test', resourceCd: '1', alternateRank: 2 }] as GrindingPlanningBoardTestBar[];

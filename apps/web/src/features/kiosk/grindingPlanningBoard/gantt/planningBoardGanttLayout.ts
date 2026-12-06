@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, ganttRequiredMinutes, isUnitPiece, planningBoardMountMinutes, planningBoardUnitSetupMinutes, requiredMinutesUnknown, unitSetupMinutesByResource } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, firstCountingPlanningBoardBar, ganttRequiredMinutes, isUnitPiece, planningBoardMountMinutes, planningBoardUnitSetupMinutes, requiredMinutesUnknown, unitSetupMinutesByResource } from '@raspi-system/shared-types';
 
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
@@ -407,7 +407,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     // The physical machine runs on wall-clock time, including breaks. Until the server completes it,
     // the head stays visible up to the next working moment instead of falling behind "now".
     const wallClock = countingStart !== undefined && countingMinutes != null;
-    const mountedHead = allLanes.get(resource)?.[0] === item && item.mountedResourceCd === resource;
+    const mountedHead = firstCountingPlanningBoardBar(allLanes.get(resource) ?? [], resource) === item && item.mountedResourceCd === resource;
     let timing;
     if (wallClock) {
       const end = Math.max(countingStart + countingMinutes / 1440, cursor);
@@ -429,8 +429,9 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       ...(!wallClock && ready > cursor + 1e-10 ? { waitFrom: cursor, predecessorEnd: ready } : {}) });
     cursors.set(resource, Math.max(now, timing.end));
   };
-  for (const [resource, [head]] of lanes) {
-    if (!head || head.mountedResourceCd !== resource || !head.countingStartedAt) continue;
+  for (const [resource, queue] of lanes) {
+    const head = firstCountingPlanningBoardBar(allLanes.get(resource) ?? [], resource);
+    if (!head || !queue.includes(head) || head.mountedResourceCd !== resource || !head.countingStartedAt) continue;
     const start = jstDay(new Date(head.countingStartedAt));
     if (Number.isFinite(start)) place(head, resource, start);
   }
