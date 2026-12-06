@@ -44,6 +44,18 @@ describe('planningBoardGanttLayout', () => {
     expect(after.get('c')).toEqual(before.get('c'));
   });
 
+  it('treats an unentered mounted bar as the head when unentered unmarked work is ahead of it', () => {
+    const now = new Date('2026-10-14T09:00:00+09:00');
+    const countingStart = new Date('2026-10-14T08:50:00+09:00');
+    const ahead = item({ alternateRank: 1, entered: false });
+    const mounted = item({ itemId: 'b', fhincd: 'P2', alternateRank: 2, requiredMinutes: 30, entered: false,
+      mountedResourceCd: '305', countingStartedAt: countingStart.toISOString() });
+    const scheduled = new Map(bars(layout([ahead, mounted], { mode: 'forward', view: 'resource', now })).map((bar) => [bar.item.itemId, bar]));
+    expect(scheduled.get('b')).toMatchObject({ mountedHead: true, start: jstDay(countingStart) });
+    expect(scheduled.get('a')?.mountedHead).toBeUndefined();
+    expect(scheduled.get('a')!.start).toBeGreaterThanOrEqual(scheduled.get('b')!.end - 1e-9);
+  });
+
   it('keeps an elapsed or unknown mounted head at now and starts the next work no earlier than now', () => {
     const now = new Date('2026-10-14T09:00:00+09:00');
     const countingStart = new Date('2026-10-14T08:00:00+09:00');

@@ -1,6 +1,6 @@
 import type { Prisma, ProductionScheduleGrindingPlanningBoardMount, ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
 import {
-  earliestPlanningBoardCountingStart, planningBoardMountMinutes, unitSetupMinutesByResource,
+  earliestPlanningBoardCountingStart, firstCountingPlanningBoardBar, planningBoardMountMinutes, unitSetupMinutesByResource,
   type GrindingPlanningBoardBar, type GrindingPlanningBoardItem, type GrindingPlanningBoardMountTimingRequest, type GrindingPlanningBoardMountTimingResponse
 } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
@@ -29,7 +29,12 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
   const heads = new Map<string, { item: GrindingPlanningBoardBar; minutes: number | null }>();
   if (!resourceCds.length) return heads;
   const overrides = await readOverrides(tx, siteKey);
-  // Every bar of the machine's lane, entered or not, in the order the gantt shows.
+  // Every bar of the machine's lane, entered or not, in the order the gantt shows. The head is the first bar that counts
+  // (entered, a test bar, or mounted on this machine); unentered bars without a mount ahead of it are skipped.
+  // The projection carries no mounts for normal bars, so read them here.
+  const mountedKeys = new Set((await tx.productionScheduleGrindingPlanningBoardMount.findMany({
+    where: { ...activeMounts, siteKey, resourceCd: { in: resourceCds } }, select: { itemKey: true, resourceCd: true }
+  })).map(({ itemKey, resourceCd }) => `${resourceCd}\0${itemKey}`));
   const inboundKeys = [];
   for (const resource of resourceCds) inboundKeys.push(...await readLaneCandidateKeys(tx, siteKey, [resource], []));
   // Hidden seibans are not on the gantt, so they never hold a mounted bar back.
@@ -48,7 +53,8 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
   const items = [...byItemId.values()].filter((item) => isCategoryResource(item.originalResourceCd, 'cutting', policy));
   const setup = unitSetupMinutesByResource(resourceMinutes);
   for (const resource of resourceCds) {
-    const [item] = mixedPlanningLane(items, testBars, order, resource);
+    const item = firstCountingPlanningBoardBar(mixedPlanningLane(items, testBars, order, resource),
+      (bar) => bar.kind === 'test' ? bar.mountedResourceCd === resource : mountedKeys.has(`${resource}\0${bar.itemId}`));
     if (!item || item.kind === 'test' && !isCategoryResource(resource, 'cutting', policy)) continue;
     heads.set(resource, { item, minutes: item.kind === 'test' ? item.minutes : planningBoardMountMinutes(item, setup.get(resource)) });
   }
