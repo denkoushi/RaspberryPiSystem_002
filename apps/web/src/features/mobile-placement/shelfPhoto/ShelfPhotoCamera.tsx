@@ -2,15 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Dialog } from '../../../components/ui/Dialog';
 import { stopCameraStream } from '../../../utils/camera';
-import { stopHeldCameraStream } from '../../barcode-scan/heldCameraStream';
+import { openHeldCameraStream, releaseHeldCameraStream, stopHeldCameraStream } from '../../barcode-scan/heldCameraStream';
 import { haizenPhoneStyle, hp } from '../ui/haizenPhoneTokens';
 
 import { encodeShelfPhoto } from './resizeShelfPhoto';
+import { isPortraitScreen, shelfPhotoCameraConstraints } from './shelfPhotoCameraConstraints';
 
 import type { ShelfPhotoData } from './resizeShelfPhoto';
 import type { ReactNode, RefObject } from 'react';
 
-export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous = false, captureDisabled = false, captureError, title, renderCamera }: {
+export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous = false, captureDisabled = false, captureError, title, holdCameraMs, renderCamera }: {
   onCapture: (photo: ShelfPhotoData) => void;
   onClose: () => void;
   onSelectFile?: () => void;
@@ -18,6 +19,8 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous 
   captureDisabled?: boolean;
   captureError?: string;
   title?: string;
+  /** 渡したとき、閉じてもカメラを止めずにこの時間開いたままにし、先に開いたカメラも使う */
+  holdCameraMs?: number;
   renderCamera?: (camera: {
     videoRef: RefObject<HTMLVideoElement | null>;
     close: () => void;
@@ -28,7 +31,7 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous 
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const cancelRef = useRef<() => void>(() => {});
+  const cancelRef = useRef<(forceStop?: boolean) => void>(() => {});
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const stop = useCallback(() => {
@@ -41,11 +44,22 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous 
     let cancelled = false;
     const video = videoRef.current;
     const media = window.matchMedia?.('(orientation: portrait)');
-    const isPortrait = () => media?.matches ?? window.innerHeight > window.innerWidth;
+    const isPortrait = isPortraitScreen;
     let desiredPortrait = isPortrait();
+    let streamPortrait = desiredPortrait;
     let appliedPortrait: boolean | null = null;
     let updating = false;
-    const cancel = () => { cancelled = true; stop(); };
+    const cancel = (forceStop = false) => {
+      cancelled = true;
+      const stream = streamRef.current;
+      if (holdCameraMs && stream && !forceStop) {
+        streamRef.current = null;
+        if (video) video.srcObject = null;
+        releaseHeldCameraStream(stream, shelfPhotoCameraConstraints(streamPortrait), holdCameraMs);
+        return;
+      }
+      stop();
+    };
     cancelRef.current = cancel;
 
     const update = async () => {
@@ -56,14 +70,13 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous 
         if (!navigator.mediaDevices?.getUserMedia || !video) throw new Error('camera unavailable');
         while (!cancelled && appliedPortrait !== desiredPortrait) {
           const portrait = desiredPortrait;
-          const constraints = {
-            width: { ideal: portrait ? 960 : 1280 },
-            height: { ideal: portrait ? 1280 : 960 },
-            aspectRatio: { ideal: portrait ? 3 / 4 : 4 / 3 }
-          };
+          const cameraConstraints = shelfPhotoCameraConstraints(portrait);
+          const constraints: MediaTrackConstraints = { ...(cameraConstraints.video as MediaTrackConstraints) };
+          delete constraints.facingMode;
           if (streamRef.current) {
             try {
               await streamRef.current.getVideoTracks()[0].applyConstraints(constraints);
+              streamPortrait = portrait;
             } catch {
               if (cancelled) return;
               stop();
@@ -71,12 +84,16 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous 
           }
           if (cancelled) return;
           if (!streamRef.current) {
-            stopHeldCameraStream();
-            const stream = await navigator.mediaDevices.getUserMedia({
-              audio: false,
-              video: { facingMode: 'environment', ...constraints }
-            });
-            if (cancelled) { stopCameraStream(stream); return; }
+            if (!holdCameraMs) stopHeldCameraStream();
+            const stream = holdCameraMs
+              ? (await openHeldCameraStream(cameraConstraints)).stream
+              : await navigator.mediaDevices.getUserMedia(cameraConstraints);
+            if (cancelled) {
+              if (holdCameraMs) releaseHeldCameraStream(stream, cameraConstraints, holdCameraMs);
+              else stopCameraStream(stream);
+              return;
+            }
+            streamPortrait = portrait;
             streamRef.current = stream;
             video.srcObject = stream;
             await video.play();
@@ -86,7 +103,7 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous 
         if (!cancelled) setReady(true);
       } catch {
         if (cancelled) return;
-        cancel();
+        cancel(true);
         setError('カメラを使えません');
       } finally {
         updating = false;
@@ -107,7 +124,7 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous 
       window.removeEventListener('resize', onOrientationChange);
       cancel();
     };
-  }, [stop]);
+  }, [stop, holdCameraMs]);
 
   const close = () => { cancelRef.current(); onClose(); };
   const capture = () => {
@@ -118,7 +135,7 @@ export function ShelfPhotoCamera({ onCapture, onClose, onSelectFile, continuous 
       if (!continuous) cancelRef.current();
       onCapture(photo);
     } catch {
-      cancelRef.current();
+      cancelRef.current(true);
       setReady(false);
       setError('写真を撮れませんでした');
     }

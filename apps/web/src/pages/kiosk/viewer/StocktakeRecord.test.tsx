@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { stocktakeTargetsQuery } from '../../../api/domains/stocktake';
 import { api } from '../../../api/http';
+import { stopHeldCameraStream } from '../../../features/barcode-scan/heldCameraStream';
 
 import { StocktakePanel } from './StocktakePanel';
 import { resetStocktakePhotoUploads } from './stocktakePhotoUploads';
@@ -55,7 +56,10 @@ function mount(targets: StocktakeTargetDto[], placements: HaizenOverviewRow[] = 
 beforeEach(() => {
   vi.resetAllMocks();
   resetStocktakePhotoUploads();
-  getUserMedia.mockResolvedValue({ getTracks: () => [{ stop }] });
+  getUserMedia.mockImplementation(async () => {
+    const track = { readyState: 'live', muted: false, stop: vi.fn(() => { stop(); track.readyState = 'ended'; }) };
+    return { getTracks: () => [track], getVideoTracks: () => [track] };
+  });
   vi.stubGlobal('navigator', { onLine: true, mediaDevices: { getUserMedia } });
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
   vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(960);
@@ -63,7 +67,7 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,mock-image');
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); stopHeldCameraStream(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('閲覧タブレットの棚卸記録', () => {
   it('票なしで記録を作り、棚のキーボードから即保存する', async () => {
@@ -172,8 +176,8 @@ describe('閲覧タブレットの棚卸記録', () => {
     click('撮る');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.put).toHaveBeenCalledTimes(3);
-    expect(getUserMedia).toHaveBeenCalledTimes(2);
-    expect(stop).toHaveBeenCalledTimes(2);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(stop).not.toHaveBeenCalled();
   });
 
   it('送信を待たずに次の写真を撮れ、撮った写真はその場で枠に出し、失敗した枠だけ空に戻す', async () => {
