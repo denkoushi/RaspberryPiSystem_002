@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { apiProcessGroupToPrisma } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
 import type { MultipartFile } from '@fastify/multipart';
 import { z } from 'zod';
 import { ApiError } from '../../lib/errors.js';
@@ -39,8 +40,7 @@ import {
   serializeSheet,
   tryGetClientDeviceId,
   selfInspectionFieldsFromBody,
-  type PartMeasurementRouteDeps,
-  toPrismaProcessGroup
+  type PartMeasurementRouteDeps
 } from './shared.js';
 import { listInspectionDrawingFhincdCandidates } from '../../services/part-measurement/inspection-drawing-fhincd-candidates.service.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
@@ -59,7 +59,7 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
       { preHandler: allowWriteKiosk },
       async (request) => {
         const body = createInspectionDrawingTemplateGroupBodySchema.parse(request.body);
-        const processGroup = toPrismaProcessGroup(body.processGroup);
+        const processGroup = apiProcessGroupToPrisma(body.processGroup);
         const selfInspection = selfInspectionFieldsFromBody(body);
         const result = await templateService.createInspectionDrawingTemplateSiblingGroup({
           fhincd: body.fhincd,
@@ -231,7 +231,7 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
       async (request) => {
         const params = z.object({ id: z.string().guid() }).parse(request.params);
         const body = changeInspectionDrawingTemplateProcessGroupBodySchema.parse(request.body);
-        const processGroup = toPrismaProcessGroup(body.processGroup);
+        const processGroup = apiProcessGroupToPrisma(body.processGroup);
         const template = await templateService.changeInspectionDrawingTemplateProcessGroup(
           params.id,
           processGroup
@@ -313,7 +313,7 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
             filename
           });
 
-          const prismaProcessGroup = toPrismaProcessGroup(body.referenceProcessGroup);
+          const prismaProcessGroup = apiProcessGroupToPrisma(body.referenceProcessGroup);
           const clientDeviceId = await tryGetClientDeviceId(request.headers);
           try {
             const { template, sheet } = await createInspectionDrawingEvaluationSetup(
@@ -350,7 +350,7 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
         if (!body.visualTemplateId) {
           throw new ApiError(400, 'visualTemplateId または multipart（file）が必要です');
         }
-        const referenceProcessGroup = toPrismaProcessGroup(body.referenceProcessGroup);
+        const referenceProcessGroup = apiProcessGroupToPrisma(body.referenceProcessGroup);
         const clientDeviceId = await tryGetClientDeviceId(request.headers);
         const { template, sheet } = await createInspectionDrawingEvaluationSetup(
           {
