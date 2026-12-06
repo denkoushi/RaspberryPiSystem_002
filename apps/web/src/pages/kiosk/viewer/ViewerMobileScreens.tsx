@@ -18,17 +18,30 @@ const moreScreens = {
   shelfMaster: lazy(() => import('../KioskMobileShelfMasterPage').then(m => ({ default: m.KioskMobileShelfMasterPage }))),
 };
 
+// Screens with input in progress stay mounted while hidden, like the work screens.
+// Pallet and Zero2W keep polling while shown, so they mount only when open.
+const keptTabs = ['purchase', 'parts', 'schedule', 'shelfMaster'] as const;
+type KeptTab = typeof keptTabs[number];
+const isKept = (tab: ViewerMoreTab | null): tab is KeptTab => (keptTabs as readonly (ViewerMoreTab | null)[]).includes(tab);
+
 export default function ViewerMobileScreens({ workTab, moreTab }: { workTab: ViewerWorkTab | null; moreTab: ViewerMoreTab | null }) {
   const hasRouter = useInRouterContext();
   const [workStarted, setWorkStarted] = useState(workTab !== null);
-  const [partsStarted, setPartsStarted] = useState(moreTab === 'parts');
+  const [kept, setKept] = useState<KeptTab[]>(() => isKept(moreTab) ? [moreTab] : []);
   if (workTab && !workStarted) setWorkStarted(true);
-  if (moreTab === 'parts' && !partsStarted) setPartsStarted(true);
-  const Screen = moreTab && moreScreens[moreTab];
+  if (isKept(moreTab) && !kept.includes(moreTab)) setKept([...kept, moreTab]);
+  const partsStarted = kept.includes('parts');
+  const Screen = moreTab && !isKept(moreTab) ? moreScreens[moreTab] : null;
   const loading = <p className="flex-1 p-3 text-inv-muted">読込中…</p>;
   const screens = <MemoryRouter>
     {partsStarted && <Suspense fallback={null}><PlacementDeleteSyncJob /></Suspense>}
     {workStarted && <Suspense fallback={workTab && loading}><ViewerWorkScreens activeTab={workTab} /></Suspense>}
+    {kept.map(tab => {
+      const Kept = moreScreens[tab];
+      return <div key={tab} hidden={moreTab !== tab} className={moreTab === tab ? 'flex min-h-0 flex-1 flex-col' : undefined}>
+        <Suspense fallback={loading}><Kept embedded /></Suspense>
+      </div>;
+    })}
     {Screen && <Suspense fallback={loading}><Screen embedded /></Suspense>}
   </MemoryRouter>;
 

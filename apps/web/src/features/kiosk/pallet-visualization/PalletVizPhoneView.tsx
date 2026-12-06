@@ -74,7 +74,7 @@ export function PalletVizPhoneView({ ctrl, onBack, embedded = false }: Props) {
       </div>
       {ctrl.offlineMessage && <p role="status" className="px-3.5 text-sm">{ctrl.offlineMessage}</p>}
       {error && <p role="alert" className="shrink-0 px-3.5 text-sm text-[var(--hp-ng)]">{error}</p>}
-      <div data-pallet-viz-item-list-scroll className={embedded ? 'grid min-h-0 flex-1 auto-rows-[76px] grid-cols-2 content-start gap-2 overflow-y-auto px-3' : `${hp.list} ${hp.hermesBottomPadding}`}>
+      <div data-pallet-viz-item-list-scroll className={embedded ? 'grid min-h-0 flex-1 auto-rows-[minmax(76px,auto)] grid-cols-2 content-start gap-2 overflow-y-auto px-3' : `${hp.list} ${hp.hermesBottomPadding}`}>
         {ctrl.listItems.map((item) => {
           const date = phonePalletStartDate(item.plannedStartDateDisplay);
           const meta = [item.fseiban, item.fhincd, date && `着手 ${date}`].filter(Boolean).join(' · ');

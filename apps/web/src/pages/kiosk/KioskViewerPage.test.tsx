@@ -303,6 +303,11 @@ it('opens all six screens from the menu and keeps schedule navigation inside the
   expect(screen.getByRole('button', { name: '棚 ロボドリル北' })).toBeInTheDocument();
   expect(more).toHaveAttribute('aria-pressed', 'false');
   expect(screen.getByTestId('viewer-path')).toHaveTextContent('/kiosk/viewer');
+  expect(screen.queryByRole('form', { name: '棚' })).not.toBeInTheDocument();
+
+  // A shelf being added is still there after checking another screen.
+  await select('棚マスタ');
+  expect(screen.getByRole('form', { name: '棚' })).toBeInTheDocument();
 });
 
 describe('KioskViewerPage stocktake', () => {
