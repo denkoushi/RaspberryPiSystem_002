@@ -234,6 +234,13 @@ function configurePersistence(): void {
       return [{ fingerprint: JSON.stringify([...sets].sort((a, b) => a.id.localeCompare(b.id))) }];
     }
     if (query.includes('ProductionScheduleGrindingPlanningBoardTestBar')) return [];
+    // readRowDetails reads each table once; serve it from the csvDashboardRow.findMany detail fixture.
+    const rowDetails = async () => (await prisma.csvDashboardRow.findMany()) as Array<typeof details>;
+    if (query.includes('AS "manualUpdatedAt"')) return (await rowDetails()).map(({ id, updatedAt, manualUpdatedAt, excelDueDate, excelChangedAt }) => ({ id, updatedAt, manualUpdatedAt, excelDueDate, excelChangedAt }));
+    if (query.includes('FROM "ProductionScheduleRowNote"')) return (await rowDetails()).flatMap((detail) => detail.rowNotes.map((note) => ({ ...note, csvDashboardRowId: detail.id })));
+    if (query.includes('FROM "ProductionScheduleOrderSupplement"')) return (await rowDetails()).flatMap((detail) => detail.orderSupplements.map((supplement) => ({ ...supplement, csvDashboardRowId: detail.id })));
+    if (query.includes('FROM "ProductionScheduleProgress"')) return (await rowDetails()).flatMap((detail) => detail.productionScheduleProgress ? [{ ...detail.productionScheduleProgress, csvDashboardRowId: detail.id }] : []);
+    if (query.includes('FROM "ProductionScheduleExternalCompletion"')) return (await rowDetails()).flatMap((detail) => detail.productionScheduleExternalCompletion ? [{ ...detail.productionScheduleExternalCompletion, csvDashboardRowId: detail.id }] : []);
     if (query.includes('ProductionScheduleGrindingPlanningBoardState')) return [state];
     if (query.includes('ProductionScheduleGrindingPlanningBoardOverride') && !query.includes('effectiveItems')) return [];
     if (query.includes('effectiveItems')) return [{
