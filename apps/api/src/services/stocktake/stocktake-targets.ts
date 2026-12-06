@@ -73,6 +73,11 @@ export async function listStocktakeTargets() {
   return getShelfNames(targets);
 }
 
+export async function deleteStocktakeTarget(targetId: string) {
+  const { count } = await prisma.stocktakeTarget.deleteMany({ where: { id: targetId } });
+  if (!count) throw new ApiError(404, '記録が見つかりません');
+}
+
 export async function setStocktakeShelf(targetId: string, shelfCodeRaw: string | null, clientDeviceId: string) {
   const shelf = shelfCodeRaw ? await prisma.mobilePlacementShelf.findUnique({
     where: { shelfCodeRaw }, select: { displayLabel: true }

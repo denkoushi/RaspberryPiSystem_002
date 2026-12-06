@@ -12,7 +12,7 @@ import { SHELF_PHOTO_BASE64_MAX, SHELF_PHOTO_BODY_LIMIT } from '../../services/m
 import { clearStocktakeList, importStocktakeTargets, parseStocktakeCsv } from '../../services/stocktake/stocktake-import.js';
 import { sendStocktakePdf } from '../../services/stocktake/stocktake-mail.js';
 import {
-  createStocktakeTarget, findStocktakePartBySlip, getStocktakePhoto, listStocktakeTargets, putStocktakePhoto,
+  createStocktakeTarget, deleteStocktakeTarget, findStocktakePartBySlip, getStocktakePhoto, listStocktakeTargets, putStocktakePhoto,
   searchStocktakeParts, setStocktakeCount, setStocktakePart, setStocktakeShelf, setStocktakeSlip
 } from '../../services/stocktake/stocktake-targets.js';
 import { requireClientDevice } from '../kiosk/shared.js';
@@ -52,6 +52,12 @@ export function registerStocktakeRoutes(app: FastifyInstance) {
     const { fseiban, fhincd, slip } = createTarget.parse(request.body);
     const target = await createStocktakeTarget(fseiban && fhincd ? { fseiban, fhincd } : null, slip, clientDeviceId);
     return reply.code(201).send(target);
+  });
+
+  app.delete(stocktake + '/targets/:targetId', terminal, async (request, reply) => {
+    await requireClientDevice(request.headers['x-client-key']);
+    await deleteStocktakeTarget(targetParams.parse(request.params).targetId);
+    return reply.code(204).send();
   });
 
   app.get(stocktake + '/parts/by-slip', terminal, async request => {

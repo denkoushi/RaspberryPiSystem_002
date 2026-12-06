@@ -58,6 +58,10 @@ export async function setStocktakePart(id: string, { fseiban, fhincd }: PartPair
   return (await api.put<StocktakeTargetDto>(stocktakePath + '/targets/' + id + '/part', { fseiban, fhincd })).data;
 }
 
+export async function deleteStocktakeTarget(id: string) {
+  await api.delete(stocktakePath + '/targets/' + id);
+}
+
 export async function setStocktakeCount(id: string, countedQuantity: number | null) {
   return (await api.put<StocktakeTargetDto>(stocktakePath + '/targets/' + id + '/count', { countedQuantity })).data;
 }

@@ -10,7 +10,7 @@ import { StocktakePhone } from './StocktakePhone';
 
 import type { StocktakeSlipKind, StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
-vi.mock('../../api/http', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }));
+vi.mock('../../api/http', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 vi.mock('../../components/common/ProtectedImage', () => ({
   ProtectedImage: ({ path, alt }: { path: string; alt: string }) => <img src={path} alt={alt} />
 }));
@@ -230,6 +230,21 @@ describe('StocktakePhone', () => {
     expect(api.put).toHaveBeenNthCalledWith(1, root + '/unknown/part', { fseiban: guide.fseiban, fhincd: guide.fhincd });
     expect(api.put).toHaveBeenNthCalledWith(2, root + '/unknown/slip', { kind: 'transfer', raw: barcode, onlyIfEmpty: true });
     expect(screen.getByRole('button', { name: '移動票 ' + barcode })).toBeInTheDocument();
+  });
+
+  it('deletes a record from its detail after confirming and returns to the list', async () => {
+    mount([guide, base]);
+    fireEvent.click(await screen.findByRole('button', { name: /スライドガイド/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'この記録を消す' }));
+    const sheet = within(screen.getByRole('dialog', { name: 'この記録を消す' }));
+    expect(sheet.getByText('研削A-1')).toBeInTheDocument();
+    vi.mocked(api.delete).mockResolvedValueOnce({ data: '' });
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [base], completed: 0, mailDomain: 'example.com' } });
+    fireEvent.click(sheet.getByRole('button', { name: '消す' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith(root + '/guide');
+    expect(await screen.findByRole('button', { name: /ベースプレート/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /スライドガイド/ })).not.toBeInTheDocument();
   });
 
   it.each(['scan', 'detail'] as const)('creates another shelf record from %s and opens the shelf picker', async origin => {

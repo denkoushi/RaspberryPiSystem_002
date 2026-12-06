@@ -160,6 +160,7 @@ describe('stocktake routes', () => {
     mock.target.deleteMany.mockImplementation(({ where }: TargetQuery) => {
       const before = targets.length;
       targets = targets.filter(target => !matches(target, where));
+      photos = photos.filter(photo => targets.some(target => target.id === photo.targetId));
       return { count: before - targets.length };
     });
     mock.transaction.mockImplementation(async transaction => transaction({ stocktakeTarget: mock.target, stocktakeTargetPhoto: mock.photo }));
@@ -185,6 +186,7 @@ describe('stocktake routes', () => {
     ['GET', targetPath],
     ['GET', targetPath + '/by-slip?raw=code'],
     ['POST', targetPath],
+    ['DELETE', targetPath + '/' + targetId],
     ['GET', partsPath + '/by-slip?raw=code'],
     ['GET', partsPath + '/search?q=code'],
     ['PUT', targetPath + '/' + targetId + '/part'],
@@ -424,6 +426,14 @@ describe('stocktake routes', () => {
       payload: { contentType: 'image/jpeg', dataBase64: jpeg.toString('base64') } })).statusCode).toBe(400);
     expect(mock.transaction).not.toHaveBeenCalled();
     expect(mock.photo.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('deletes a record with its photos and returns 404 for a missing one', async () => {
+    photos.push({ targetId, slot: 1, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now });
+    expect((await app.inject({ method: 'DELETE', url: targetPath + '/' + targetId, headers: device })).statusCode).toBe(204);
+    expect((await app.inject({ url: targetPath, headers: device })).json().targets).toEqual([]);
+    expect(photos).toHaveLength(0);
+    expect((await app.inject({ method: 'DELETE', url: targetPath + '/' + targetId, headers: device })).statusCode).toBe(404);
   });
 
   it('writes a binary photo and returns it from the protected GET', async () => {

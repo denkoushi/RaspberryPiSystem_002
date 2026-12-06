@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import {
-  createStocktakeTarget, findStocktakePart, putStocktakePhoto, setStocktakeCount, setStocktakePart, setStocktakeShelf,
+  createStocktakeTarget, deleteStocktakeTarget, findStocktakePart, putStocktakePhoto, setStocktakeCount, setStocktakePart, setStocktakeShelf,
   setStocktakeSlip, stocktakeErrorMessage, stocktakeTargetsQuery
 } from '../../api/domains/stocktake';
 import { BARCODE_FORMAT_PRESET_ALL_COMMON, BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../barcode-scan';
@@ -73,6 +73,7 @@ export function StocktakePhone() {
   const [countDraft, setCountDraft] = useState<string | null>(null);
   const [cameraSlots, setCameraSlots] = useState<number[]>([]);
   const [cameraError, setCameraError] = useState<string>();
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
@@ -118,6 +119,20 @@ export function StocktakePhone() {
 
   const showFailure = (error: unknown, fallback: string) =>
     setNotice({ text: navigator.onLine ? stocktakeErrorMessage(error, fallback) : 'オフラインです', error: true });
+
+  function removeTarget() {
+    if (!target) return;
+    void runOnline(async () => {
+      await deleteStocktakeTarget(target.id);
+      queryClient.setQueryData(stocktakeTargetsQuery.queryKey, old => {
+        const targets = (old?.targets ?? []).filter(record => record.id !== target.id);
+        return { mailDomain: old?.mailDomain ?? null, targets, completed: targets.filter(isStocktakeComplete).length };
+      });
+      void queryClient.invalidateQueries({ queryKey: stocktakeTargetsQuery.queryKey });
+      setDeleteOpen(false);
+      setSelectedId(null);
+    }, error => showFailure(error, '記録を消せません'));
+  }
 
   function selectShelf(code: string) {
     if (!target) return;
@@ -330,6 +345,8 @@ export function StocktakePhone() {
               {siblings.length}か所 合計 <b className="text-[#fb923c]">×{stocktakeTotal(siblings) ?? '—'}</b>
             </p>}
           </section>}
+          <button type="button" className={addShelf + ' !border-solid border-[var(--hp-ng)] text-[var(--hp-ng)]'} disabled={busy}
+            onClick={() => { setNotice(undefined); setDeleteOpen(true); }}>この記録を消す</button>
         </div>
         <div className={hp.dock}>
           <button type="button" disabled={busy} onClick={goBack} className={dockSecondary}>一覧</button>
@@ -370,6 +387,18 @@ export function StocktakePhone() {
           (notice.error ? 'bg-[var(--hp-panel2)] text-[var(--hp-ng)]' : 'bg-[var(--hp-ink)] text-[var(--hp-bg)]')}>{notice.text}</div>}
     </div>
     {shelfOpen && <ShelfSheet onClose={() => setShelfOpen(false)} onSelect={selectShelf} />}
+    {deleteOpen && target && <HaizenSheet title="この記録を消す" onClose={() => { if (!busy) setDeleteOpen(false); }}>
+      <div className="flex flex-col gap-2.5">
+        <h2 className="break-words text-[17px] font-black">{stocktakeHasPart(target) ? target.partName ?? target.fhincd : '部品未定'}</h2>
+        <p className="font-extrabold text-[var(--hp-shelf)]">{target.shelfName ?? '—'}</p>
+        {notice?.error && <p role="alert" className="text-[var(--hp-ng)]">{notice.text}</p>}
+        <div className="flex gap-2">
+          <button type="button" disabled={busy} onClick={() => setDeleteOpen(false)} className={dockSecondary + ' flex-1'}>やめる</button>
+          <button type="button" disabled={busy} onClick={removeTarget}
+            className={dockSecondary + ' flex-1 border-[var(--hp-ng)] text-[var(--hp-ng)]'}>消す</button>
+        </div>
+      </div>
+    </HaizenSheet>}
     {hit && <HaizenSheet title={hit.part.partName ?? hit.part.fhincd} onClose={() => { if (!busy) setHit(null); }}>
       <h2 className="text-[17px] font-black">{hit.part.partName ?? hit.part.fhincd}<StocktakePlaceTag places={hitTargets.length} /></h2>
       <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto">

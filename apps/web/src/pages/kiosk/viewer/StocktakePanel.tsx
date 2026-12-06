@@ -2,7 +2,7 @@ import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakePa
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
-import { mailStocktakePdf, setStocktakePart, stocktakeErrorMessage, stocktakeTargetsQuery } from '../../../api/domains/stocktake';
+import { deleteStocktakeTarget, mailStocktakePdf, setStocktakePart, stocktakeErrorMessage, stocktakeTargetsQuery } from '../../../api/domains/stocktake';
 import { Dialog } from '../../../components/ui/Dialog';
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
 import {
@@ -25,8 +25,8 @@ function ShelfAndCount({ target }: { target: StocktakeTargetDto }) {
     {'\u3000'}個数 <b className="text-[#fb923c]">{target.countedQuantity ?? '—'}</b></>;
 }
 
-function StocktakeDetail({ target, siblings, onLink }: {
-  target: StocktakeTargetDto; siblings: StocktakeTargetDto[]; onLink: () => void;
+function StocktakeDetail({ target, siblings, onLink, onDelete }: {
+  target: StocktakeTargetDto; siblings: StocktakeTargetDto[]; onLink: () => void; onDelete: () => void;
 }) {
   return <div className="grid h-[330px] max-h-[36dvh] shrink-0 grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,0.8fr)] gap-2.5 border-t-2 border-inv-line2 bg-inv-s1 p-3">
     {STOCKTAKE_PHOTO_SLOTS.map(slot => <div key={slot} className="grid min-h-0 min-w-0 place-items-center overflow-hidden rounded-[10px] bg-inv-s3 text-inv-faint">
@@ -51,8 +51,46 @@ function StocktakeDetail({ target, siblings, onLink }: {
           <h4 className="text-[13px] text-inv-muted">{label}</h4>
           <p className={'break-all font-mono text-lg font-extrabold' + (value && target.slipMatch === false ? ' text-inv-red' : '')}>{value ?? '—'}</p>
         </section>)}
+      <button type="button" onClick={onDelete}
+        className="min-h-[52px] shrink-0 self-start rounded-xl border-2 border-inv-red bg-inv-s2 px-3 text-lg font-black text-inv-red">
+        この記録を消す
+      </button>
     </div>
   </div>;
+}
+
+function StocktakeDeleteDialog({ target, onClose, onDeleted }: {
+  target: StocktakeTargetDto; onClose: () => void; onDeleted: () => Promise<void>;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+
+  async function remove() {
+    if (pending) return;
+    setPending(true);
+    setError('');
+    try {
+      await deleteStocktakeTarget(target.id);
+      await onDeleted();
+    } catch (failure) {
+      setError(stocktakeErrorMessage(failure, '記録を消せません'));
+      setPending(false);
+    }
+  }
+
+  return <Dialog isOpen onClose={() => { if (!pending) onClose(); }} ariaLabel="この記録を消す" size="lg"
+    className={dialog + ' w-full max-w-[620px] !p-[22px]'} overlayZIndex={65}>
+    <div className="flex flex-col gap-3.5" aria-busy={pending}>
+      <h2 className="break-words text-2xl font-black">{stocktakeHasPart(target) ? target.partName ?? target.fhincd : '部品未定'}</h2>
+      <p className="text-lg text-inv-muted">棚 <b className="break-all text-inv-amber">{target.shelfName ?? '—'}</b></p>
+      {error && <p role="alert" className="text-inv-red">{error}</p>}
+      <div className="flex justify-end gap-2.5">
+        <button type="button" className={button + ' h-14 px-6 text-xl'} onClick={onClose} disabled={pending}>やめる</button>
+        <button type="button" className="h-14 rounded-xl border-2 border-inv-red bg-inv-s2 px-6 text-xl font-black text-inv-red disabled:opacity-50"
+          onClick={() => void remove()} disabled={pending}>消す</button>
+      </div>
+    </div>
+  </Dialog>;
 }
 
 function StocktakeLinkDialog({ target, onClose, onLinked }: {
@@ -178,9 +216,11 @@ export function StocktakePanel({ targets, completed, mailDomain, search, searchO
   const [mailOpen, setMailOpen] = useState(false);
   const queryClient = useQueryClient();
   const [linkId, setLinkId] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const groups = groupStocktakeTargets(targets);
   const linkTarget = targets.find(target => target.id === linkId);
+  const deleteTarget = targets.find(target => target.id === deleteId);
   const visible = filterStocktakeTargets(targets, filter, search);
   const selected = visible.find(target => target.id === selectedId) ?? visible[0];
 
@@ -198,6 +238,15 @@ export function StocktakePanel({ targets, completed, mailDomain, search, searchO
     setSelectedId(saved.id);
     setLinkId(null);
     setNotice(hadPart ? '部品を決めました。同じ部品の記録とつながりました' : '部品を決めました');
+  }
+
+  async function onDeleted() {
+    if (!deleteTarget) return;
+    queryClient.setQueryData(stocktakeTargetsQuery.queryKey, old => old
+      && { ...old, targets: old.targets.filter(record => record.id !== deleteTarget.id) });
+    await queryClient.invalidateQueries({ queryKey: stocktakeTargetsQuery.queryKey });
+    setSelectedId(null);
+    setDeleteId(null);
   }
 
   return <div className="flex min-h-0 flex-1 flex-col">
@@ -225,7 +274,8 @@ export function StocktakePanel({ targets, completed, mailDomain, search, searchO
       </button>)}
     </div>
     {selected && <StocktakeDetail target={selected} siblings={groups.get(stocktakePartKey(selected)) ?? []}
-      onLink={() => { setNotice(''); setLinkId(selected.id); }} />}
+      onLink={() => { setNotice(''); setLinkId(selected.id); }} onDelete={() => { setNotice(''); setDeleteId(selected.id); }} />}
+    {deleteTarget && <StocktakeDeleteDialog key={deleteTarget.id} target={deleteTarget} onClose={() => setDeleteId(null)} onDeleted={onDeleted} />}
     {linkTarget && <StocktakeLinkDialog key={linkTarget.id} target={linkTarget} onClose={() => setLinkId(null)} onLinked={onLinked} />}
     {mailOpen && mailDomain && <StocktakeMailDialog targets={targets} domain={mailDomain} onClose={() => setMailOpen(false)}
       onSent={() => { setMailOpen(false); setNotice('送りました'); }} />}
