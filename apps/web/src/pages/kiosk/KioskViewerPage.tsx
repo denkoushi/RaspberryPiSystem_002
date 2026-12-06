@@ -139,7 +139,7 @@ export function KioskViewerPage() {
 
   const startOfToday = new Date().setHours(0, 0, 0, 0);
   const periodRecords = (data?.verifyRecords.records ?? []).filter(record => (period === 'week' || Date.parse(record.verifiedAt) >= startOfToday) &&
-    (!hasWord || (() => { const values = [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo, record.fhinmei, record.machineName].map(value => value ? normalizeViewerValue(value) : ''); return viewerSearchFields.every(([field]) => !needles[field] || values.some(value => value.includes(needles[field]))); })()));
+    (!hasWord || (() => { const placed = shelves.find(shelf => shelf.shelfCodeRaw === record.placedShelfCodeRaw); const shelfValue = placed ? normalizeViewerValue(haizenShelfName(placed)) : record.placedShelfCodeRaw ? normalizeViewerValue(record.placedShelfCodeRaw) : ''; const values = [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo, record.fhinmei, record.machineName].map(value => value ? normalizeViewerValue(value) : ''); values.push(shelfValue); return viewerSearchFields.every(([field]) => !needles[field] || (field === 'shelf' ? shelfValue.includes(needles[field]) : values.some(value => value.includes(needles[field])))); })()));
   const records = periodRecords.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
   const selected = records.find(record => record.id === recordId) ?? records[0];
   const activeQuery = stocktake ? stocktakeQuery : query;

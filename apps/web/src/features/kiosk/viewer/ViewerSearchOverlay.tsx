@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { haizenShelfName } from '../haizen/haizenShelfName';
 import { normalizeMachineName } from '../productionSchedule/machineName';
 
-import { alnumRows, dakuten, emptyViewerSearchWords, handakuten, kanaRows, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, pressViewerKey, viewerNextChars, viewerSearchFields } from './viewerSearch';
+import { alnumRows, dakuten, emptyViewerSearchWords, handakuten, kanaRows, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, pressViewerKey, viewerNextChars, viewerSearchFields, viewerShelfKeyRows } from './viewerSearch';
 
 import type { ViewerSearchEntry, ViewerSearchField, ViewerSearchWords } from './viewerSearch';
 import type { RegisteredShelfEntryDto } from '../../mobile-placement/registeredShelves/types';
@@ -44,7 +44,8 @@ export function ViewerSearchOverlay({ index, shelves, initialWords, onPick, onCl
     if (key === 'クリア') { setWords(emptyViewerSearchWords); setActive('all'); return; }
     setWords(current => ({ ...current, [active]: key === '⌫' ? current[active].slice(0, -1) : pressViewerKey(current[active], key) }));
   };
-  const keys = (kana ? kanaRows : alnumRows).flat();
+  const shelfKeys = useMemo(() => viewerShelfKeyRows(shelves), [shelves]);
+  const keys = (active === 'shelf' ? shelfKeys : kana ? kanaRows : alnumRows).flat();
   return <div className="absolute inset-0 z-10 flex flex-col bg-[#050810]">
     <div className="min-h-0 flex-1 overflow-y-auto border-b border-inv-line">
       {hits.slice(0, MAX_SHOWN_HITS).map(({ row }) => {
@@ -56,7 +57,7 @@ export function ViewerSearchOverlay({ index, shelves, initialWords, onPick, onCl
     </div>
     <div className="flex shrink-0 flex-col gap-2 bg-[#0b1019] px-3 pb-3.5 pt-2.5">
       <div className="flex items-center gap-2">
-        <div role="group" aria-label="探す項目" className="grid min-w-0 flex-1 grid-cols-4 gap-1.5">
+        <div role="group" aria-label="探す項目" className="grid min-w-0 flex-1 grid-cols-5 gap-1.5">
           {viewerSearchFields.map(([field, label]) => {
             const on = active === field;
             const labelColor = on ? 'text-[#c4baff]' : 'text-inv-muted';
@@ -68,7 +69,7 @@ export function ViewerSearchOverlay({ index, shelves, initialWords, onPick, onCl
             </button>;
           })}
         </div>
-        <button type="button" className="h-14 w-[76px] shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 text-xl font-extrabold text-inv-text" onClick={() => setKana(value => !value)}>{kana ? '英数' : 'かな'}</button>
+        <button type="button" className="h-14 w-[76px] shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 text-xl font-extrabold text-inv-text disabled:border-[#141a24] disabled:bg-transparent disabled:text-[#3a4558]" disabled={active === 'shelf'} onClick={() => setKana(value => !value)}>{kana ? '英数' : 'かな'}</button>
         <button type="button" aria-label="やめる" className="h-14 w-[60px] shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 text-[30px] font-bold text-inv-text" onClick={onClose}>×</button>
       </div>
       <div className="grid grid-cols-10 gap-1.5">
