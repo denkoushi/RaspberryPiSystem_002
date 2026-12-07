@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -40,6 +41,7 @@ function session(
         persistenceStatus: 'CONFIRMED',
         values: [
           {
+            templateItemId: 'item-1',
             judgementResult: null,
             reviewStatus: 'NOT_REQUIRED',
             finalReviewStatus: null,
@@ -80,6 +82,7 @@ describe('self-inspection-machine-board-active', () => {
             persistenceStatus: 'DRAFT',
             values: [
               {
+                templateItemId: 'item-1',
                 judgementResult: 'FAIL',
                 reviewStatus: 'PENDING',
                 finalReviewStatus: null,
@@ -113,6 +116,7 @@ describe('self-inspection-machine-board-active', () => {
               persistenceStatus: 'CONFIRMED',
               values: [
                 {
+                  templateItemId: 'item-1',
                   judgementResult: 'PASS',
                   reviewStatus: 'PENDING',
                   finalReviewStatus: 'APPROVED',
@@ -145,6 +149,7 @@ describe('self-inspection-machine-board-active', () => {
             persistenceStatus: 'CONFIRMED',
             values: [
               {
+                templateItemId: 'item-1',
                 judgementResult: 'PASS',
                 reviewStatus: 'PENDING',
                 finalReviewStatus: 'APPROVED',
@@ -158,8 +163,9 @@ describe('self-inspection-machine-board-active', () => {
             values: [
               {
                 templateItemId: 'item-1',
-                inspectorValue: 130.18,
+                inspectorValue: new Prisma.Decimal(130.18),
                 inspectorJudgementResult: null,
+                finalJudgementStatus: null,
               },
             ],
           },
@@ -168,6 +174,36 @@ describe('self-inspection-machine-board-active', () => {
     ]);
 
     expect(aggregateSelfInspectionMachineBoardCards(rows)[0]?.outcome).toBe('pending');
+  });
+
+  it('counts only inspector OK/NG failures on the active board', () => {
+    const activeSession = session();
+    const rows = mapSelfInspectionMachineBoardActiveSessionsToAggregationRows([
+      {
+        ...activeSession,
+        template: { ...activeSession.template, items: [{ id: 'item-1' }, { id: 'item-2' }] },
+        inspectorEntries: [{
+          entryIndex: 0,
+          values: [
+            {
+              templateItemId: 'item-1',
+              inspectorValue: new Prisma.Decimal(132),
+              inspectorJudgementResult: null,
+              finalJudgementStatus: null,
+            },
+            {
+              templateItemId: 'item-2',
+              inspectorValue: null,
+              inspectorJudgementResult: 'FAIL',
+              finalJudgementStatus: null,
+            },
+          ],
+        }],
+      },
+    ]);
+
+    expect(rows[0]?.outcome).toMatchObject({ rejectedCount: 1 });
+    expect(aggregateSelfInspectionMachineBoardCards(rows)[0]?.outcome).toBe('rejected');
   });
 
   it('sorts active cards by newest updatedAt with a stable card-key tie-break', () => {
