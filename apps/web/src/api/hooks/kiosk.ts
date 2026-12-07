@@ -21,6 +21,7 @@ import { kioskQueryKeys } from '../queryKeys/kiosk';
 
 import type { KioskConfig, KioskInquiryDetail, KioskInquiryReadAllPayload, KioskInquirySummary } from '../domains/kiosk';
 import type { KioskInitialRouteId, KioskReorderableHeaderTabId } from '@raspi-system/shared-types';
+import type { UseQueryOptions } from '@tanstack/react-query';
 
 export function useKioskEmployees(clientKey?: string) {
   return useQuery({
@@ -82,13 +83,14 @@ export function useUpdateKioskPortalCards(clientKey: string) {
   });
 }
 
-export function useKioskConfig() {
+export function useKioskConfig(options: Pick<UseQueryOptions<KioskConfig>, 'notifyOnChangeProps'> = {}) {
   return useQuery({
     queryKey: kioskQueryKeys.configAll,
     queryFn: getKioskConfig,
     staleTime: 0, // キャッシュを無効化して常に最新データを取得（設定変更時に即座に反映されるように）
     refetchInterval: 60000, // 60秒ごとにポーリング（温度表示用、Pi3/Pi4のリソースを浪費しない）
-    refetchOnWindowFocus: true // ウィンドウフォーカス時にリフェッチ（設定変更時に即座に反映されるように）
+    refetchOnWindowFocus: true, // ウィンドウフォーカス時にリフェッチ（設定変更時に即座に反映されるように）
+    ...options
   });
 }
 

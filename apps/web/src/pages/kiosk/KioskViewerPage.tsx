@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import { Suspense, lazy, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { viewerStocktakeTargetsQuery } from '../../api/domains/stocktake';
+import { viewerStocktakeTargetsQuery, type TargetList } from '../../api/domains/stocktake';
 import { preopenHeldCameraStream, SCAN_CAMERA_HOLD_MS, unpinHeldCameraStream } from '../../features/barcode-scan/heldCameraStream';
 import { buildHaizenDueRows, formatHaizenBranch } from '../../features/kiosk/haizen/haizenDueRows';
 import { formatHaizenClock, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
@@ -23,7 +23,7 @@ import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features
 import { StocktakePanel } from './viewer/StocktakePanel';
 import { useStocktakeEnabled } from './viewer/useStocktakeEnabled';
 import { useStocktakeItemToggle, type StocktakeItemToggle } from './viewer/useStocktakeItemToggle';
-import { useViewerData } from './viewer/useViewerData';
+import { useViewerData, useViewerDataUpdatedAt } from './viewer/useViewerData';
 
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 import type { HaizenVerifyRecord } from '../../features/kiosk/haizen/haizenRecordTypes';
@@ -36,18 +36,30 @@ import type { StocktakeSearchWords } from '../../features/stocktake/stocktakeVie
 const isNative = isHaizenNativeAvailable;
 const ViewerMobileScreens = lazy(() => import('./viewer/ViewerMobileScreens'));
 const ViewerMoreMenu = lazy(() => import('../../features/kiosk/viewer/ViewerMoreMenu'));
+const ViewerStocktakePanel = memo(StocktakePanel);
+const emptyStocktake: TargetList = { targets: [], completed: 0, mailDomain: null };
+const emptyPlacements: HaizenOverviewRow[] = [];
 const workTabs = [['verify', '照合'], ['place', '配膳']] as const;
 /** After the shelf list is up and the screen is left untouched this long, draw the work screens hidden so the first 照合 opens without loading. */
 const WORK_PREWARM_DELAY_MS = 3000;
 
-function ShelfImage({ shelf, retryKey, fill = false }: { shelf: RegisteredShelfEntryDto; retryKey: number; fill?: boolean }) {
+function RetryShelfPhoto({ setFailed }: { setFailed: (failed: boolean) => void }) {
+  const updatedAt = useViewerDataUpdatedAt();
+  const failedAt = useRef(updatedAt);
+  useEffect(() => {
+    if (updatedAt !== failedAt.current) setFailed(false);
+  }, [updatedAt, setFailed]);
+  return null;
+}
+
+function ShelfImage({ shelf, fill = false }: { shelf: RegisteredShelfEntryDto; fill?: boolean }) {
   const [failed, setFailed] = useState(false);
-  useEffect(() => { setFailed(false); }, [retryKey]);
+  useEffect(() => { setFailed(false); }, [shelf.photoUpdatedAt]);
   if (!isNative()) return <HaizenShelfPhoto shelf={shelf} fill={fill} />;
   return <div className={`${fill ? 'h-full' : 'aspect-[4/3]'} w-full bg-inv-s3`}>
     {shelf.photoUpdatedAt && !failed
       ? <img loading="lazy" decoding="async" src={nativeShelfPhotoUrl(shelf.shelfCodeRaw, shelf.photoUpdatedAt)} alt={`棚 ${shelf.shelfCodeRaw} の外観写真`} className="h-full w-full object-cover" onError={() => setFailed(true)} />
-      : <span className="grid h-full place-items-center text-base text-inv-muted">{shelf.photoUpdatedAt ? '写真を表示できません' : '写真なし'}</span>}
+      : <span className="grid h-full place-items-center text-base text-inv-muted">{shelf.photoUpdatedAt ? '写真を表示できません' : '写真なし'}{failed && <RetryShelfPhoto setFailed={setFailed} />}</span>}
   </div>;
 }
 
@@ -89,14 +101,14 @@ function ShelfPartCards({ rows, now, focusRowId, item, enabled }: { rows: Haizen
   return <>{shown.map(row => <PartCard key={row.id} row={row} now={now} focused={row.id === focusRowId} item={item} enabled={enabled} />)}</>;
 }
 
-function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecord; shelves: RegisteredShelfEntryDto[]; retryKey: number }) {
+function VerifyDetail({ record, shelves }: { record: HaizenVerifyRecord; shelves: RegisteredShelfEntryDto[] }) {
   const view = verifyResults[record.result];
   const code = record.placedShelfCodeRaw;
   const shelf = code ? shelves.find(entry => entry.shelfCodeRaw === code) ?? { shelfCodeRaw: code, isStructured: false, photoUpdatedAt: null } : null;
   const when = `${timeSincePlaced(record.verifiedAt, Date.now())} ・ ${record.deviceName}`;
   return <div className="grid h-[300px] shrink-0 grid-cols-[400px_minmax(0,1fr)] grid-rows-[300px] border-t-2 border-inv-line2 bg-inv-s1">
     <div className="relative h-[300px] w-[400px] overflow-hidden bg-inv-s3">
-      {shelf && <><ShelfImage key={shelf.shelfCodeRaw} shelf={shelf} retryKey={retryKey} fill /><span className="absolute bottom-2.5 left-2.5 rounded-[10px] bg-inv-bg/85 px-3 py-1 text-[26px] font-black text-inv-amber">{haizenShelfName(shelf)}</span></>}
+      {shelf && <><ShelfImage key={shelf.shelfCodeRaw} shelf={shelf} fill /><span className="absolute bottom-2.5 left-2.5 rounded-[10px] bg-inv-bg/85 px-3 py-1 text-[26px] font-black text-inv-amber">{haizenShelfName(shelf)}</span></>}
     </div>
     <div className="flex min-w-0 flex-col gap-2 overflow-hidden px-3.5 py-2.5">
       <div className="flex items-center gap-2.5">
@@ -116,6 +128,107 @@ function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecor
     </div>
   </div>;
 }
+
+function ReadClock({ updatedAt }: { updatedAt: number | string | null | undefined }) {
+  return updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : null;
+}
+
+function ViewerReadClock() {
+  return <ReadClock updatedAt={useViewerDataUpdatedAt()} />;
+}
+
+const ShelfList = memo(function ShelfList({ shelves, rowsByShelf, targetsByShelf, onSelect }: {
+  shelves: RegisteredShelfEntryDto[];
+  rowsByShelf: Map<string, HaizenOverviewRow[]>;
+  targetsByShelf: Map<string, number> | undefined;
+  onSelect: (code: string) => void;
+}) {
+  return <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
+    {shelves.map(shelf => {
+      const count = rowsByShelf.get(shelf.shelfCodeRaw)?.length ?? 0;
+      const targets = targetsByShelf?.get(shelf.shelfCodeRaw.toUpperCase()) ?? 0;
+      return <button key={shelf.shelfCodeRaw} type="button" aria-label={`棚 ${haizenShelfName(shelf)}`} onClick={() => onSelect(shelf.shelfCodeRaw)} className="flex flex-col overflow-hidden rounded-[14px] border border-inv-line bg-inv-s1 p-0 text-left text-inv-text">
+        <div className="relative w-full"><ShelfImage key={shelf.shelfCodeRaw} shelf={shelf} /><span className="absolute left-2 top-2 flex gap-2 text-[26px] font-black">
+          <span className={`rounded-[10px] px-3 py-1 ${count ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-bg/85 text-inv-muted'}`}>{count ? `${count}件` : '空き'}</span>
+          {targetsByShelf && <span className={`rounded-[10px] px-3 py-1 ${targets ? 'bg-inv-text text-inv-bg' : 'bg-inv-bg/85 text-inv-muted'}`}>対象{targets}件</span>}
+        </span></div>
+        <span className="px-3 py-2.5 text-[22px] font-extrabold">{haizenShelfName(shelf)}</span>
+      </button>;
+    })}
+  </div>;
+});
+
+const ShelfDetails = memo(function ShelfDetails({ current, rowsByShelf, focusRowId, item, enabled }: {
+  current: RegisteredShelfEntryDto;
+  rowsByShelf: Map<string, HaizenOverviewRow[]>;
+  focusRowId: string | null;
+  item: StocktakeItemToggle;
+  enabled: boolean | undefined;
+}) {
+  useViewerDataUpdatedAt(); // Keep the relative times current on successful reads.
+  const now = Date.now();
+  return <div className="flex min-h-0 flex-1 flex-col">
+    <div className="relative h-[340px] w-full shrink-0 border-b-2 border-inv-line2">
+      <ShelfImage key={current.shelfCodeRaw} shelf={current} fill />
+      <span className="absolute bottom-3 left-3 rounded-xl bg-inv-bg/85 px-3.5 py-1 text-[28px] font-black">{haizenShelfName(current)}</span>
+      <span className="absolute bottom-3 right-3 rounded-xl bg-inv-bg/85 px-3.5 py-1.5 text-[22px] font-extrabold">{(rowsByShelf.get(current.shelfCodeRaw) ?? []).length ? `${rowsByShelf.get(current.shelfCodeRaw)!.length}件` : '空き'}</span>
+    </div>
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
+      <ShelfPartCards key={current.shelfCodeRaw} rows={buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], [])} now={now} focusRowId={focusRowId} item={item} enabled={enabled} />
+    </div>
+  </div>;
+});
+
+type VerifyPeriod = 'today' | 'week';
+type VerifyResultFilter = 'all' | HaizenVerifyRecord['result'];
+
+const VerifyHistory = memo(function VerifyHistory({
+  shelves, data, shelfNames, needles, hasWord, period, setPeriod, result, setResult, recordId, setRecordId
+}: {
+  shelves: RegisteredShelfEntryDto[];
+  data: HaizenVerifyRecord[];
+  shelfNames: ReturnType<typeof viewerShelfNames>;
+  needles: ViewerSearchWords;
+  hasWord: boolean;
+  period: VerifyPeriod;
+  setPeriod: (period: VerifyPeriod) => void;
+  result: VerifyResultFilter;
+  setResult: (result: VerifyResultFilter) => void;
+  recordId: string | null;
+  setRecordId: (id: string) => void;
+}) {
+  useViewerDataUpdatedAt(); // Keep the relative times and the day boundary current.
+  const now = Date.now();
+  const startOfToday = new Date().setHours(0, 0, 0, 0);
+  const periodRecords = data.filter(record => (period === 'week' || Date.parse(record.verifiedAt) >= startOfToday) &&
+    (!hasWord || (() => { const shelfValue = viewerShelfValue(shelfNames, record.placedShelfCodeRaw); const values = [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo, record.fhinmei, record.machineName].map(value => value ? normalizeViewerValue(value) : ''); const compared = (field: string) => field === 'shelf' ? [shelfValue] : field === 'all' ? [...values, shelfValue] : values; return viewerSearchFields.every(([field]) => !needles[field] || compared(field).some(value => value.includes(needles[field]))); })()));
+  const records = periodRecords.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
+  const selected = records.find(record => record.id === recordId) ?? records[0];
+  return <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex shrink-0 gap-2 border-b border-inv-line px-3 py-2.5">
+      <div role="group" aria-label="期間" className="inline-flex overflow-hidden rounded-xl border border-inv-line2">
+        {([['today', '今日'], ['week', '7日']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={period === value} className={chipClass(period === value, 'w-16')} onClick={() => setPeriod(value)}>{label}</button>)}
+      </div>
+      <div role="group" aria-label="結果" className="inline-flex overflow-hidden rounded-xl border border-inv-line2">
+        {(['all', 'match', 'mismatch', 'not_found', 'error'] as const).map(value => <button key={value} type="button" aria-pressed={result === value} className={chipClass(result === value)} onClick={() => setResult(value)}>{value === 'all' ? '全部' : value === 'error' ? '照合できず' : verifyResults[value].label} {periodRecords.filter(record => value === 'all' || effectiveVerifyResult(record) === value).length}</button>)}
+      </div>
+    </div>
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      {records.length === 0 ? <p className="py-12 text-center text-inv-muted">記録はありません</p> : records.map(record => {
+        const status = verifyResults[record.result];
+        const code = record.placedShelfCodeRaw;
+        const shelf = code ? shelves.find(entry => entry.shelfCodeRaw === code) : undefined;
+        return <button key={record.id} type="button" aria-label={`${status.label} ${record.transfer.orderNo}`} onClick={() => setRecordId(record.id)} className={`grid w-full grid-cols-[48px_92px_minmax(0,1fr)_150px] items-center gap-2.5 border-b border-inv-line px-3 py-2.5 text-left text-inv-text ${record.id === selected?.id ? 'bg-inv-cyan/10' : ''}`}>
+          <span className="relative"><span className={`flex h-10 w-10 items-center justify-center rounded-full text-[22px] font-extrabold ${status.color} ${status.background}`}>{status.mark}</span><RecheckBadge outcome={record.recheckOutcome} size="sm" /></span>
+          <span className="text-xl font-extrabold tabular-nums">{timeSincePlaced(record.verifiedAt, now)}</span>
+          <span className="min-w-0"><span className="block truncate text-[22px] font-black">{record.fhinmei || '—'}</span><span className="font-mono text-[17px] text-inv-muted">{record.transfer.orderNo}</span></span>
+          <span className="text-right text-[19px] font-extrabold text-inv-amber">{shelf ? haizenShelfName(shelf) : code || '—'}</span>
+        </button>;
+      })}
+    </div>
+    {selected && <VerifyDetail record={selected} shelves={shelves} />}
+  </div>;
+});
 
 export function KioskViewerPage() {
   const query = useViewerData();
@@ -147,9 +260,10 @@ export function KioskViewerPage() {
   const [stocktakeWords, setStocktakeWords] = useState<StocktakeSearchWords>(emptyStocktakeSearchWords);
   const [words, setWords] = useState<ViewerSearchWords>(emptyViewerSearchWords);
   const [searchOpen, setSearchOpen] = useState(false);
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
   const [focusRowId, setFocusRowId] = useState<string | null>(null);
-  const [period, setPeriod] = useState<'today' | 'week'>('week');
-  const [result, setResult] = useState<'all' | HaizenVerifyRecord['result']>('all');
+  const [period, setPeriod] = useState<VerifyPeriod>('week');
+  const [result, setResult] = useState<VerifyResultFilter>('all');
   const [recordId, setRecordId] = useState<string | null>(null);
   const data = query.data;
   const shelves = useMemo(() => data?.shelves.shelves ?? [], [data?.shelves.shelves]);
@@ -190,7 +304,6 @@ export function KioskViewerPage() {
   }, [focusRowId]);
   const needles = useMemo(() => normalizeViewerWords(words), [words]);
   const hasWord = viewerSearchFields.some(([field]) => needles[field]);
-  const now = Date.now();
 
   const rowsByShelf = useMemo(() => {
     const map = new Map<string, HaizenOverviewRow[]>();
@@ -212,7 +325,7 @@ export function KioskViewerPage() {
     }
     return counts;
   }, [stocktakeTargets]);
-  const visibleShelves = shelves.filter(shelf => !hasWord || matchedShelves.has(shelf.shelfCodeRaw));
+  const visibleShelves = useMemo(() => hasWord ? shelves.filter(shelf => matchedShelves.has(shelf.shelfCodeRaw)) : shelves, [shelves, hasWord, matchedShelves]);
   const pickHit = (picked: ViewerSearchWords, code: string, rowId: string) => {
     setWords(picked); setSearchOpen(false);
     if (mobileTab) setView('haizen');
@@ -225,15 +338,9 @@ export function KioskViewerPage() {
   const currentIndex = current ? visibleShelves.indexOf(current) : -1;
   const goShelf = (offset: number) => { const next = visibleShelves[currentIndex + offset]; if (next) setShelfCode(next.shelfCodeRaw); };
 
-  const startOfToday = new Date().setHours(0, 0, 0, 0);
-  const periodRecords = (data?.verifyRecords.records ?? []).filter(record => (period === 'week' || Date.parse(record.verifiedAt) >= startOfToday) &&
-    (!hasWord || (() => { const shelfValue = viewerShelfValue(shelfNames, record.placedShelfCodeRaw); const values = [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo, record.fhinmei, record.machineName].map(value => value ? normalizeViewerValue(value) : ''); const compared = (field: string) => field === 'shelf' ? [shelfValue] : field === 'all' ? [...values, shelfValue] : values; return viewerSearchFields.every(([field]) => !needles[field] || compared(field).some(value => value.includes(needles[field]))); })()));
-  const records = periodRecords.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
-  const selected = records.find(record => record.id === recordId) ?? records[0];
   const activeQuery = stocktake ? stocktakeQuery : query;
   const searchTerm = (stocktake ? stocktakeSearchFields.map(([field]) => stocktakeWords[field]) : viewerSearchFields.map(([field]) => words[field])).filter(Boolean).join('・');
-  const updatedAt = (stocktake ? null : data?.dataUpdatedAt)
-    ?? (activeQuery.dataUpdatedAt ? new Date(activeQuery.dataUpdatedAt).toISOString() : null);
+  const updatedAt = stocktake ? stocktakeQuery.dataUpdatedAt : data?.dataUpdatedAt;
   const inShelf = view === 'haizen' && current !== null;
   const pressed = (tab: typeof view) => !menuOpen && view === tab;
   const moreSelected = menuOpen || moreTab !== null;
@@ -259,7 +366,7 @@ export function KioskViewerPage() {
       <button type="button" onClick={() => { setMenuOpen(false); setSearchOpen(true); }} className="h-12 min-w-0 max-w-[200px] truncate rounded-xl border border-inv-line2 bg-inv-s2 px-4 text-lg font-extrabold text-inv-text">{searchTerm || '検索'}</button>
       {searchTerm && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => stocktake ? setStocktakeWords(emptyStocktakeSearchWords) : setWords(emptyViewerSearchWords)}>×</button>}
       {online
-        ? <span className="w-16 shrink-0 text-right text-[13px] tabular-nums text-inv-faint">{updatedAt ? <>{formatHaizenClock(updatedAt)}<br />更新</> : ''}</span>
+        ? <span className="w-16 shrink-0 text-right text-[13px] tabular-nums text-inv-faint">{!stocktake && updatedAt == null ? <ViewerReadClock /> : <ReadClock updatedAt={updatedAt} />}</span>
         : <span role="status" className="inline-flex h-12 w-16 shrink-0 items-center justify-center rounded-xl bg-inv-red text-xl font-black text-[#2b0606]">圏外</span>}
     </div>
     {mobileStarted && <Suspense fallback={mobileTab && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}>
@@ -267,56 +374,13 @@ export function KioskViewerPage() {
     </Suspense>}
     {!mobileTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
     {!mobileTab && !stocktake && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
-    {stocktake && (stocktakeQuery.data || stocktakeQuery.isPending) && <StocktakePanel {...(stocktakeQuery.data ?? { targets: [], completed: 0, mailDomain: null })} enabled={stocktakeEnabled.enabled} onToggleEnabled={() => void stocktakeEnabled.toggle()} words={stocktakeWords} searchOpen={searchOpen}
-      items={data?.placements.rows ?? []} shelfName={itemShelfName} item={item}
-      onWords={setStocktakeWords} onCloseSearch={() => setSearchOpen(false)} />}
-    {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
-      {visibleShelves.map(shelf => {
-        const count = rowsByShelf.get(shelf.shelfCodeRaw)?.length ?? 0;
-        const targets = targetsByShelf?.get(shelf.shelfCodeRaw.toUpperCase()) ?? 0;
-        return <button key={shelf.shelfCodeRaw} type="button" aria-label={`棚 ${haizenShelfName(shelf)}`} onClick={() => setShelfCode(shelf.shelfCodeRaw)} className="flex flex-col overflow-hidden rounded-[14px] border border-inv-line bg-inv-s1 p-0 text-left text-inv-text">
-          <div className="relative w-full"><ShelfImage key={shelf.shelfCodeRaw} shelf={shelf} retryKey={query.dataUpdatedAt} /><span className="absolute left-2 top-2 flex gap-2 text-[26px] font-black">
-            <span className={`rounded-[10px] px-3 py-1 ${count ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-bg/85 text-inv-muted'}`}>{count ? `${count}件` : '空き'}</span>
-            {targetsByShelf && <span className={`rounded-[10px] px-3 py-1 ${targets ? 'bg-inv-text text-inv-bg' : 'bg-inv-bg/85 text-inv-muted'}`}>対象{targets}件</span>}
-          </span></div>
-          <span className="px-3 py-2.5 text-[22px] font-extrabold">{haizenShelfName(shelf)}</span>
-        </button>;
-      })}
-    </div>}
-    {data && inShelf && current && <div className="flex min-h-0 flex-1 flex-col">
-      <div className="relative h-[340px] w-full shrink-0 border-b-2 border-inv-line2">
-        <ShelfImage key={current.shelfCodeRaw} shelf={current} retryKey={query.dataUpdatedAt} fill />
-        <span className="absolute bottom-3 left-3 rounded-xl bg-inv-bg/85 px-3.5 py-1 text-[28px] font-black">{haizenShelfName(current)}</span>
-        <span className="absolute bottom-3 right-3 rounded-xl bg-inv-bg/85 px-3.5 py-1.5 text-[22px] font-extrabold">{(rowsByShelf.get(current.shelfCodeRaw) ?? []).length ? `${rowsByShelf.get(current.shelfCodeRaw)!.length}件` : '空き'}</span>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
-        <ShelfPartCards key={current.shelfCodeRaw} rows={buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], [])} now={now} focusRowId={focusRowId} item={item} enabled={stocktakeEnabled.enabled} />
-      </div>
-    </div>}
-    {data && view === 'history' && <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 gap-2 border-b border-inv-line px-3 py-2.5">
-        <div role="group" aria-label="期間" className="inline-flex overflow-hidden rounded-xl border border-inv-line2">
-          {([['today', '今日'], ['week', '7日']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={period === value} className={chipClass(period === value, 'w-16')} onClick={() => setPeriod(value)}>{label}</button>)}
-        </div>
-        <div role="group" aria-label="結果" className="inline-flex overflow-hidden rounded-xl border border-inv-line2">
-          {(['all', 'match', 'mismatch', 'not_found', 'error'] as const).map(value => <button key={value} type="button" aria-pressed={result === value} className={chipClass(result === value)} onClick={() => setResult(value)}>{value === 'all' ? '全部' : value === 'error' ? '照合できず' : verifyResults[value].label} {periodRecords.filter(record => value === 'all' || effectiveVerifyResult(record) === value).length}</button>)}
-        </div>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {records.length === 0 ? <p className="py-12 text-center text-inv-muted">記録はありません</p> : records.map(record => {
-          const status = verifyResults[record.result];
-          const code = record.placedShelfCodeRaw;
-          const shelf = code ? shelves.find(entry => entry.shelfCodeRaw === code) : undefined;
-          return <button key={record.id} type="button" aria-label={`${status.label} ${record.transfer.orderNo}`} onClick={() => setRecordId(record.id)} className={`grid w-full grid-cols-[48px_92px_minmax(0,1fr)_150px] items-center gap-2.5 border-b border-inv-line px-3 py-2.5 text-left text-inv-text ${record.id === selected?.id ? 'bg-inv-cyan/10' : ''}`}>
-            <span className="relative"><span className={`flex h-10 w-10 items-center justify-center rounded-full text-[22px] font-extrabold ${status.color} ${status.background}`}>{status.mark}</span><RecheckBadge outcome={record.recheckOutcome} size="sm" /></span>
-            <span className="text-xl font-extrabold tabular-nums">{timeSincePlaced(record.verifiedAt, now)}</span>
-            <span className="min-w-0"><span className="block truncate text-[22px] font-black">{record.fhinmei || '—'}</span><span className="font-mono text-[17px] text-inv-muted">{record.transfer.orderNo}</span></span>
-            <span className="text-right text-[19px] font-extrabold text-inv-amber">{shelf ? haizenShelfName(shelf) : code || '—'}</span>
-          </button>;
-        })}
-      </div>
-      {selected && <VerifyDetail record={selected} shelves={shelves} retryKey={query.dataUpdatedAt} />}
-    </div>}
+    {stocktake && (stocktakeQuery.data || stocktakeQuery.isPending) && <ViewerStocktakePanel {...(stocktakeQuery.data ?? emptyStocktake)} enabled={stocktakeEnabled.enabled} onToggleEnabled={stocktakeEnabled.toggle} words={stocktakeWords} searchOpen={searchOpen}
+      items={data?.placements.rows ?? emptyPlacements} shelfName={itemShelfName} item={item}
+      onWords={setStocktakeWords} onCloseSearch={closeSearch} />}
+    {data && view === 'haizen' && !inShelf && <ShelfList shelves={visibleShelves} rowsByShelf={rowsByShelf} targetsByShelf={targetsByShelf} onSelect={setShelfCode} />}
+    {data && inShelf && current && <ShelfDetails current={current} rowsByShelf={rowsByShelf} focusRowId={focusRowId} item={item} enabled={stocktakeEnabled.enabled} />}
+    {data && view === 'history' && <VerifyHistory shelves={shelves} data={data.verifyRecords.records} shelfNames={shelfNames} needles={needles} hasWord={hasWord}
+      period={period} setPeriod={setPeriod} result={result} setResult={setResult} recordId={recordId} setRecordId={setRecordId} />}
     {!stocktake && searchOpen && <ViewerSearchOverlay index={searchIndex} shelves={shelves} initialWords={words} onPick={pickHit} onClose={() => setSearchOpen(false)} />}
     {targetError && <p role="alert" className="pointer-events-none absolute bottom-[126px] right-5 z-20 rounded-2xl bg-inv-text px-6 py-3.5 text-[26px] font-black text-inv-bg">{targetError}</p>}
     {menuOpen && <Suspense fallback={null}><ViewerMoreMenu onClose={() => setMenuOpen(false)} onSelect={selectMobile} /></Suspense>}
