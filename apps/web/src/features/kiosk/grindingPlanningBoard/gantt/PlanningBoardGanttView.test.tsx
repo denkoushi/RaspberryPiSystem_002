@@ -2374,7 +2374,7 @@ describe('forward PlanningBoardGanttView', () => {
     expect(bar.style.transform).toBe('');
     expect(bar).toHaveClass('touch-pan-y');
     expect(screen.getByTestId('planning-gantt-drag-ghost')).toHaveTextContent('305 移動する部品');
-    expect(within(lane).getByTestId('planning-gantt-insertion')).toHaveStyle({ left: target.style.left });
+    expect(within(lane).getByTestId('planning-gantt-insertion')).toHaveStyle({ transform: `translate3d(${target.style.left}, 0, 0)` });
     expect(screen.getAllByTestId('planning-gantt-insertion')).toHaveLength(1);
     expect(bar.closest('[data-gantt-lane]')).not.toContainElement(screen.getByTestId('planning-gantt-insertion'));
     fireEvent.pointerMove(bar, { clientX: x, clientY: y + 1 });
@@ -2400,7 +2400,7 @@ describe('forward PlanningBoardGanttView', () => {
     if (destination === 'cancel') fireEvent.pointerCancel(bar);
     else if (destination === 'blur') fireEvent.blur(window);
     if (destination !== 'empty') expect(screen.queryByTestId('planning-gantt-insertion')).not.toBeInTheDocument();
-    else expect(screen.getByTestId('planning-gantt-insertion')).toHaveStyle({ left: '0px' });
+    else expect(screen.getByTestId('planning-gantt-insertion')).toHaveStyle({ transform: 'translate3d(0px, 0, 0)' });
     fireEvent.pointerUp(bar, { clientX: 100, clientY: 120 });
     if (destination === 'empty') expect(onResourceMove).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'a' }), '306', null, 'after');
     else expect(onResourceMove).not.toHaveBeenCalled();
@@ -3356,7 +3356,7 @@ describe('forward PlanningBoardGanttView', () => {
       fireEvent.pointerDown(bar, { button: 0, clientX: 70, clientY: 70 });
       fireEvent.pointerMove(bar, { clientX: x, clientY: 210 });
       expect(hit).toHaveBeenLastCalledWith(x, 210);
-      expect(screen.getByTestId('planning-gantt-insertion')).toHaveStyle({ left: target.style.left });
+      expect(screen.getByTestId('planning-gantt-insertion')).toHaveStyle({ transform: `translate3d(${target.style.left}, 0, 0)` });
       const ghost = screen.getByTestId('planning-gantt-drag-ghost');
       const [ghostX, ghostY] = /translate3d\(([-\d.]+)px, ([-\d.]+)px/.exec(ghost.style.transform)!.slice(1).map(Number);
       expect(ghostX).toBeCloseTo(x / 0.7 + 12);

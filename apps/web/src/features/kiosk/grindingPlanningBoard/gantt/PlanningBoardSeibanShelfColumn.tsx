@@ -1,10 +1,11 @@
 import clsx from 'clsx';
-import { Fragment, memo, useEffect, useId, useState } from 'react';
+import { Fragment, memo, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
 import { pageZoom } from '../pageZoom';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
 
+import { isForwardDragActive, subscribeForwardDragActivity } from './planningBoardForwardDrop';
 import { dayLabel, dateToDay } from './planningBoardGanttLayout';
 import { GANTT_IMPORT_HATCH } from './PlanningBoardGanttRow';
 import { operationSplitColor } from './planningBoardSeibanColor';
@@ -43,6 +44,7 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
   column, enteredOnly, remaining, focused, highlightedItemId, selected, showPlaceButton, placeSelected, onFocus, toggle, clickTile, onToggleCompletion, completionDisabled, startDrag, moveDrag, endDrag, clearDrag, cancelDrag
 }: Props) {
   const tooltipId = useId();
+  const pauseBlink = useSyncExternalStore(subscribeForwardDragActivity, () => Boolean(column.blinking && isForwardDragActive()));
   const [tip, setTip] = useState<{ itemId: string; left: number; bottom: number } | null>(null);
   useEffect(() => {
     if (!tip) return;
@@ -122,6 +124,7 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
                     connected.length > 1 ? 'w-[30px]' : 'w-11', visible.length > 1 && 'first:rounded-r-none last:rounded-l-none [&:not(:first-child):not(:last-child)]:rounded-none',
                     !tile.placed && !done && 'border-2 border-dashed', tile.placed && !done && tile.item.waitingForPair && 'opacity-[.45]',
                     tile.blinking && 'before:pointer-events-none before:absolute before:-inset-[3px] before:rounded-[7px] before:border-2 before:border-[#22c55e] before:shadow-[0_0_4px_#22c55e80] motion-safe:before:animate-day-goal-beacon',
+                    tile.blinking && pauseBlink && 'before:![animation-play-state:paused]',
                     frame.selected && 'z-[1] ring-[3px] ring-white',
                     frame.highlighted && 'after:pointer-events-none after:absolute after:-inset-[5px] after:rounded-[7px] after:border-2 after:border-white')}
                   style={done ? { background: tile.item.completionSource === 'import' ? GANTT_IMPORT_HATCH : '#475569', color: '#cbd5e1' } : { background: tile.placed ? tile.late ? '#fb7185' : color : 'transparent',

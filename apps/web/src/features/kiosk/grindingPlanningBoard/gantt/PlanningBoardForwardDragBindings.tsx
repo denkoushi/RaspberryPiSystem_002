@@ -18,7 +18,7 @@ export const PlanningBoardForwardLaneFrame = memo(function PlanningBoardForwardL
   laneResource: string | null | undefined;
   children: ReactNode;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'style'>) {
-  const active = useSyncExternalStore(store.subscribe, () => Boolean(resource && effectivePreview(store, fallback)));
+  const showOverlays = useSyncExternalStore(store.subscribe, () => Boolean(resource && effectivePreview(store, fallback)));
   const dimmed = useSyncExternalStore(store.subscribe, () => {
     const preview = effectivePreview(store, fallback);
     return Boolean(preview && resource && !preview.allowed.has(resource));
@@ -29,9 +29,9 @@ export const PlanningBoardForwardLaneFrame = memo(function PlanningBoardForwardL
   });
   // Dim and outline on their own compositor layers: changing a lane's own opacity or outline repaints the whole
   // lane, which costs hundreds of milliseconds of GPU raster per lane crossing on a 4K kiosk. The layers exist only
-  // while a bar is moving, so idle lanes keep no extra GPU tiles. A dimmed lane is isolated, as its old opacity made it,
+  // while a drag or shelf preview is active, so idle lanes keep no extra GPU tiles. A dimmed lane is isolated,
   // so chain links drawn above the lanes stay bright; the outline sits under bars, labels and links like the old outline.
-  return <div {...rest} className={dimmed ? 'relative isolate' : 'relative'}>{children}{active && <>
+  return <div {...rest} className={dimmed ? 'relative isolate' : 'relative'}>{children}{showOverlays && <>
     <div aria-hidden="true" data-gantt-lane-dim={dimmed ? '' : undefined} className="pointer-events-none absolute inset-0 z-[25] bg-slate-900"
       style={{ opacity: dimmed ? 0.7 : 0, willChange: 'opacity' }} />
     <div aria-hidden="true" data-gantt-lane-outline={outlined ? '' : undefined} className="pointer-events-none absolute inset-0 z-[5] ring-[3px] ring-inset ring-emerald-300"
@@ -39,9 +39,9 @@ export const PlanningBoardForwardLaneFrame = memo(function PlanningBoardForwardL
   </>}</div>;
 });
 
-/** A Gantt row that reads only its own dragged id and insertion position, so other rows stay memoized while the drop target moves. */
+/** Pin the source row in the virtual window while its bar is held. */
 export const PlanningBoardForwardRowBinding = memo(function PlanningBoardForwardRowBinding({ store, fallback, resource, folded, ...rowProps }:
-  Omit<RowProps, 'draggedItemId' | 'insertionLeft' | 'replacementItemId'> & {
+  Omit<RowProps, 'draggedItemId' | 'dragStore' | 'selectionPreview' | 'laneResource'> & {
     store: ForwardDragStore;
     fallback: ForwardDragPreview | null;
     resource: string | null | undefined;
@@ -51,16 +51,10 @@ export const PlanningBoardForwardRowBinding = memo(function PlanningBoardForward
   const barIds = useMemo(() => new Set(row.bars.map((bar) => bar.item.itemId)), [row.bars]);
   const draggedItemId = useSyncExternalStore(store.subscribe, () => {
     const id = effectivePreview(store, fallback)?.bar.item.itemId;
-    return id !== undefined && barIds.has(id) ? id : null;
+    return id != null && barIds.has(id) ? id : null;
   });
-  const insertionLeft = useSyncExternalStore(store.subscribe, () => {
-    const drop = effectivePreview(store, fallback)?.drop;
-    return drop && !drop.replace && drop.resource === resource && (!folded || drop.rowKey === row.key) ? drop.left : null;
-  });
-  const replacementItemId = useSyncExternalStore(store.subscribe, () => {
-    const drop = effectivePreview(store, fallback)?.drop;
-    const id = drop?.bar?.item.itemId;
-    return drop?.replace && id && drop.resource === resource && (!folded || drop.rowKey === row.key) ? id : null;
-  });
-  return <PlanningBoardForwardGanttRow {...rowProps} replacementItemId={replacementItemId} draggedItemId={draggedItemId} insertionLeft={insertionLeft} />;
+  const selectionPreview = fallback && (barIds.has(fallback.bar.item.itemId)
+    || (fallback.drop?.resource === resource && (!folded || fallback.drop?.rowKey === row.key))) ? fallback : null;
+  return <PlanningBoardForwardGanttRow {...rowProps} draggedItemId={draggedItemId} laneResource={resource}
+    dragStore={store} selectionPreview={selectionPreview} />;
 });

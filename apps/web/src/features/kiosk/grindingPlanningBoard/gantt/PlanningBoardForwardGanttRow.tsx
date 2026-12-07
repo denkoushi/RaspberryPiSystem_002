@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { cloneElement, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { PlacementLocationBadge } from '../../../../components/kiosk/PlacementLocationBadge';
 import { normalizeFullMachineName, normalizeMachineName } from '../../productionSchedule/machineName';
@@ -10,7 +10,7 @@ import { barTextMetrics, layoutBarText } from './planningBoardBarTextLayout';
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
 import { CHIP_LINE_HEIGHT, CHIP_STRIP_FIT, layoutChipStrips, layoutForwardRowChips } from './planningBoardChipStrips';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
-import { allowedForwardDropResources, beginForwardDropCache, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar } from './planningBoardForwardDrop';
+import { allowedForwardDropResources, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar, resolveForwardDrop, scheduleForwardDrop } from './planningBoardForwardDrop';
 import { FOLDED_BAR_TOP, FOLDED_ROW_BASE_HEIGHT, NORMAL_BAR_TOP, NORMAL_ROW_BASE_HEIGHT, operationSplitGap } from './planningBoardGanttGeometry';
 import { dateToDay, workingPeriods } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH } from './PlanningBoardGanttRow';
@@ -33,8 +33,9 @@ import type { SingleRowTicks } from './planningBoardSingleResourceTicks';
 import type { ForwardDragLane, SingleResourceWindow } from './planningBoardSingleResourceWindows';
 import type { GanttWindow } from './usePlanningBoardGanttWindow';
 import type { PlanningBoardBarTap } from './usePlanningBoardMountDoubleTap';
+import type { ForwardDragStore } from './usePlanningBoardSharedDrag';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceOrderPlacement } from '@raspi-system/shared-types';
-import type { PointerEvent, ReactNode } from 'react';
+import type { ComponentProps, PointerEvent, ReactElement, ReactNode } from 'react';
 
 export type ForwardReorder = (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: GrindingPlanningBoardResourceOrderPlacement) => void;
 export type ForwardMove = (item: GrindingPlanningBoardItem, resource: string, target: GrindingPlanningBoardItem | null, placement: GrindingPlanningBoardResourceOrderPlacement) => void;
@@ -81,8 +82,9 @@ type Props = {
   canMoveResource?: (item: GrindingPlanningBoardItem, resource: string) => boolean;
   lanes: { readonly current: readonly ForwardDragLane[] };
   draggedItemId: string | null;
-  insertionLeft: number | null;
-  replacementItemId?: string | null;
+  dragStore: ForwardDragStore;
+  selectionPreview: ForwardDragPreview | null;
+  laneResource: string | null | undefined;
   onDragPreview: (preview: ForwardDragPreview | null) => void;
   pinMode?: boolean;
   onTogglePin?: (item: GrindingPlanningBoardItem) => void;
@@ -97,13 +99,67 @@ export const GANTT_FILL_MAX_TEXT_SCALE = 1.4;
 
 const EDGE_SCROLL_DELAY_MS = 500;
 
+type RowDragOverlay = {
+  store: ForwardDragStore;
+  fallback: ForwardDragPreview | null;
+  rowKey: string | undefined;
+  resource: string | null | undefined;
+};
+
+function rowDrop({ store, fallback, resource, rowKey }: RowDragOverlay) {
+  const drop = (store.get() ?? fallback)?.drop;
+  return drop && drop.resource === resource && (rowKey === undefined || drop.rowKey === rowKey) ? drop : null;
+}
+
+function ForwardInsertionLine(props: RowDragOverlay) {
+  const left = useSyncExternalStore(props.store.subscribe, () => {
+    const drop = rowDrop(props);
+    return drop && !drop.replace ? drop.left : null;
+  });
+  if (left === null) return null;
+  return <span aria-hidden="true" data-testid="planning-gantt-insertion"
+    className="pointer-events-none absolute inset-y-2 left-0 z-10 w-1 bg-emerald-300"
+    style={{ transform: `translate3d(${left}px, 0, 0)`, willChange: 'transform' }} />;
+}
+
+function ForwardBarLayer({ itemId, children, ...props }: RowDragOverlay & {
+  itemId: string;
+  children: ReactElement<ComponentProps<'button'>>;
+}) {
+  const { store, fallback } = props;
+  const appearance = useSyncExternalStore(store.subscribe, () => {
+    const drop = rowDrop(props);
+    const dragged = (store.get() ?? fallback)?.bar.item.itemId === itemId;
+    if (drop?.replace && drop.bar?.item.itemId === itemId) return dragged ? 'both' : 'replacement';
+    return dragged ? 'dragged' : null;
+  });
+  if (!appearance) return children;
+  const dragged = appearance === 'dragged' || appearance === 'both';
+  const replacement = appearance === 'replacement' || appearance === 'both';
+  const sourceBackground = children.props.style?.background
+    ? { background: 'rgb(15 23 42)' } : { backgroundColor: 'rgb(15 23 42)' };
+  // Keep the existing button and its pointer capture. Only this bar's layer paints the drag styling.
+  return cloneElement(children, {
+    className: clsx(children.props.className, dragged && '[&>*]:opacity-30'),
+    style: {
+      ...children.props.style, willChange: 'transform',
+      ...(dragged && { ...sourceBackground, color: 'rgb(148 163 184)', zIndex: 9 }),
+      ...((replacement || dragged) && {
+        outline: replacement ? '4px solid white' : '3px dashed rgb(251 191 36)',
+        outlineOffset: replacement ? -4 : -3
+      })
+    }
+  });
+}
+
 export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, fillRowHeight, showResourceChips, foldedRowDisplay, insertionMarkers, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, fontStep = GANTT_FONT_DEFAULT, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
-  lanes, draggedItemId, insertionLeft, replacementItemId, onDragPreview, focusedPartKey, chainPositions, onFocusChain, onBarTap, onHeadShiftStart }: Props) {
+  lanes, draggedItemId, dragStore, selectionPreview, laneResource, onDragPreview, focusedPartKey, chainPositions, onFocusChain, onBarTap, onHeadShiftStart }: Props) {
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
   const { gate, frozen } = usePlanningBoardOffline();
   const entryDrag = useContext(PlanningBoardEnteredDragContext);
   const nonconformityMarks = useContext(PlanningBoardNonconformityMarksContext);
+  const overlay = { store: dragStore, fallback: selectionPreview, rowKey: foldedWindow ? row.key : undefined, resource: laneResource };
   const rowRef = useCallback((element: HTMLDivElement | null) => registerRow?.(row.key, element), [registerRow, row.key]);
   const [heldItemId, setHeldItemId] = useState<string | null>(null);
   const currentDay = today ?? Math.floor(now);
@@ -203,9 +259,12 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
         if (delta && !overOtherPane && bounds.height > 0) {
           const previous = viewport.scrollTop;
           viewport.scrollTop += delta;
-          if (viewport.scrollTop !== previous) invalidateForwardDropCache();
-          if (viewport.scrollTop !== previous) onDragPreview({ rowKey: row.key, bar: pending.bar, x, y, allowed: pending.allowed,
-            drop: findDrop(x, y, pending) });
+          if (viewport.scrollTop !== previous) {
+            invalidateForwardDropCache();
+            const allowed = pending.allowed;
+            scheduleForwardDrop(() => onDragPreview({ rowKey: row.key, bar: pending.bar, ...dragPointer.current, allowed,
+              drop: findDrop(dragPointer.current.x, dragPointer.current.y, pending) }));
+          }
         }
       }
       frame = requestAnimationFrame(scroll);
@@ -213,7 +272,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
     frame = requestAnimationFrame(scroll);
     return () => cancelAnimationFrame(frame);
   }, [foldedWindow, heldItemId, row.key, findDrop, onDragPreview]);
-  const move = (event: PointerEvent<HTMLButtonElement>) => {
+  const move = (event: PointerEvent<HTMLButtonElement>, finishing = false) => {
     const pending = drag.current;
     if (!pending || pending.pointerId !== event.pointerId) return;
     dragPointer.current = { x: event.clientX, y: event.clientY };
@@ -231,9 +290,14 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
     if (distance >= 8 && !dragDisabled && resourceView && !gate.canWrite()) { gate.attempt(); clear(); return; }
     if (!pending.moved && distance >= 8) { pending.moved = true; onCloseQueue(); }
     if (pending.moved && !disabled && !dragDisabled && !pinMode && resourceView) {
-      beginForwardDropCache();
-      pending.allowed ??= allowedForwardDropResources(pending.bar, lanes.current, canMoveResource);
-      onDragPreview({ rowKey: row.key, bar: pending.bar, x: event.clientX, y: event.clientY, allowed: pending.allowed, drop: findDrop(event.clientX, event.clientY, pending) });
+      const starting = !pending.allowed;
+      const allowed = pending.allowed ??= allowedForwardDropResources(pending.bar, lanes.current, canMoveResource);
+      if (finishing) return;
+      const resolve = () => {
+        const { x, y } = dragPointer.current;
+        onDragPreview({ rowKey: row.key, bar: pending.bar, x, y, allowed, drop: findDrop(x, y, pending) });
+      };
+      resolveForwardDrop(starting, resolve);
     }
   };
   const chipLayout = useMemo(() => showResourceChips
@@ -300,7 +364,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
         return <div key={bar.item.itemId}>
           {segments.map((segment, index) => {
             const segmentWidth = bar.unknown && !foldedWindow ? 70 : Math.max(2, (segment.end - segment.start) * dayWidth - operationSplitGap(bar, index === segments.length - 1));
-            return <div key={index}><button type="button" data-testid={`planning-gantt-bar-${bar.item.itemId}${index ? `-segment-${index}` : ''}`} data-gantt-bar-item={bar.item.itemId}
+            return <div key={index}><ForwardBarLayer {...overlay} itemId={bar.item.itemId}><button type="button" data-testid={`planning-gantt-bar-${bar.item.itemId}${index ? `-segment-${index}` : ''}`} data-gantt-bar-item={bar.item.itemId}
               data-seiban-unfocused={focusedSeiban === null && !sendOutFocused ? 'bar' : undefined}
               data-gantt-pinned={normal?.orderPinned ? 'true' : undefined}
               data-gantt-late={bar.tone === 'late' && index === 0 ? 'true' : undefined}
@@ -315,19 +379,16 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 bar.unknown && (seibanColors ? 'border border-dashed border-slate-200' : 'border border-dashed border-slate-200 bg-slate-800 text-slate-200'),
                 selected ? clsx('outline outline-2 outline-offset-1', test && entryDrag?.only ? 'outline-yellow-300' : 'outline-emerald-300') : inChain && 'outline outline-2 outline-offset-1 outline-white',
                 sendOutFocused ? 'ring-[3px] ring-white ring-offset-2 ring-offset-slate-950' : focusedSeiban !== null ? focusedSeiban === normal?.fseiban ? 'ring-[3px] ring-white ring-offset-2 ring-offset-slate-950' : 'opacity-20 saturate-[.3]' : focusedPartKey !== null && !inChain ? 'opacity-30' : undefined,
-                draggedItemId === bar.item.itemId && '[&>*]:opacity-30',
                 normal?.quantityWarning && '!outline !outline-2 !-outline-offset-2 !outline-red-500',
                 split && opIndex > 0 && 'border-l border-slate-950/60',
                 index > 0 && 'border-l-2 border-dashed border-slate-950')}
               style={{ top: (foldedWindow ? FOLDED_BAR_TOP : NORMAL_BAR_TOP) * verticalScale, height: 70 * verticalScale, fontSize: barFont.fontSize, lineHeight: `${barFont.lineHeight}px`, boxShadow: normal?.orderPinned ? `${sendOutFocused || focusedSeiban === normal?.fseiban ? 'var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), ' : ''}inset 0 0 0 3px rgb(251 191 36)` : undefined, left: (segment.start - start) * dayWidth, width: segmentWidth,
                 borderRadius: split && !bar.item.itemId.startsWith('piece:') ? 0 : undefined,
                 clipPath: !split && bar.item.kind === 'piece' && segmentWidth >= PIECE_NOTCH_MIN_WIDTH ? pieceNotchClipPath({ left: index === 0, right: index === segments.length - 1 }) : undefined,
-                backgroundColor: draggedItemId === bar.item.itemId ? 'rgb(15 23 42)' : test ? '#c4b5fd' : undefined,
-                ...(split && !bar.unknown && bar.tone !== 'completed' && draggedItemId !== bar.item.itemId ? { background: splitColor } : {}),
-                color: draggedItemId === bar.item.itemId ? 'rgb(148 163 184)' : test ? '#1e1b4b' : undefined,
-                outline: replacementItemId === bar.item.itemId ? '4px solid white' : draggedItemId === bar.item.itemId ? '3px dashed rgb(251 191 36)' : undefined,
-                outlineOffset: replacementItemId === bar.item.itemId ? -4 : draggedItemId === bar.item.itemId ? -3 : undefined,
-                zIndex: draggedItemId === bar.item.itemId ? 9 : inChain ? 8 : selected ? 4 : 2 }}
+                backgroundColor: test ? '#c4b5fd' : undefined,
+                ...(split && !bar.unknown && bar.tone !== 'completed' ? { background: splitColor } : {}),
+                color: test ? '#1e1b4b' : undefined,
+                zIndex: inChain ? 8 : selected ? 4 : 2 }}
               onPointerEnter={(event) => { if (!normal?.standardHoursMissing && event.pointerType === 'mouse' && !drag.current) onShowQueue(bar, event.currentTarget); }}
               onPointerLeave={(event) => { if (event.pointerType === 'mouse') onLeaveQueue(); }}
               data-gantt-head-shift={suppressHeadMenu ? '' : undefined}
@@ -355,9 +416,10 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
               onPointerUp={(event) => {
                 const pending = drag.current;
                 if (!pending || pending.pointerId !== event.pointerId) return;
-                move(event);
+                move(event, true);
+                if (drag.current !== pending) return;
                 invalidateForwardDropCache();
-                const drop = findDrop(event.clientX, event.clientY, pending);
+                const drop = pending.allowed ? findDrop(event.clientX, event.clientY, pending) : null;
                 suppressClick.current = pending.tapCancelled || pending.longPressed;
                 clear();
                 if (pending.moved && !disabled && !dragDisabled && !pinMode && resourceView && gate.attempt()) {
@@ -386,7 +448,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                   {!split && text.details.map((line, lineIndex) => <span key={lineIndex} className="block whitespace-nowrap font-normal">{line}</span>)}
                 </span>;
               })()}
-            </button>{split && <span aria-hidden="true" data-gantt-unit-underline data-seiban-unfocused={focusedSeiban === null ? 'underline' : undefined} className={clsx('pointer-events-none absolute h-[3px] rounded', focusedSeiban !== null && focusedSeiban !== normal?.fseiban ? 'opacity-20' : focusedPartKey !== null && !inChain ? 'opacity-30' : undefined)}
+            </button></ForwardBarLayer>{split && <span aria-hidden="true" data-gantt-unit-underline data-seiban-unfocused={focusedSeiban === null ? 'underline' : undefined} className={clsx('pointer-events-none absolute h-[3px] rounded', focusedSeiban !== null && focusedSeiban !== normal?.fseiban ? 'opacity-20' : focusedPartKey !== null && !inChain ? 'opacity-30' : undefined)}
               style={{ top: (foldedWindow ? 95 : NORMAL_BAR_TOP + 73) * verticalScale, left: (segment.start - start) * dayWidth, width: segmentWidth, background: operationSplitColor(color, 0) }} />}</div>;
           })}
           {segments[0] && normal && nonconformityMarks.has(planningBoardNonconformityMarkKey(row.key, normal.itemId))
@@ -399,7 +461,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
             style={{ left: Math.max(0, ((foldedWindow?.working && dateToDay(bar.due) + 1 <= foldedWindow.end ? singleResourceWindowTime(foldedWindow, dateToDay(bar.due) + 1) : dateToDay(bar.due) + 1) - start) * dayWidth) }}>▲</span>}
         </div>;
       })}
-      {insertionLeft !== null && <span data-testid="planning-gantt-insertion" className="pointer-events-none absolute inset-y-2 z-10 w-1 bg-emerald-300" style={{ left: insertionLeft }} />}
+      <ForwardInsertionLine {...overlay} />
     </div></>}
   </div>;
 });

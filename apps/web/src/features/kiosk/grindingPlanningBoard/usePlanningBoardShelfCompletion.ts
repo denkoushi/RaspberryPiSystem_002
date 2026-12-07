@@ -1,5 +1,5 @@
 import { GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT } from '@raspi-system/shared-types';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { dismissKioskGrindingPlanningBoardMountBlinks, getKioskGrindingPlanningBoardSnapshot } from '../../../api/domains/production-schedule/grinding-planning-board';
@@ -7,6 +7,7 @@ import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSc
 import { LEADER_BOARD_SCHEDULE_REFETCH_MS } from '../leaderOrderBoard/performance/leaderBoardRefetchPolicy';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { dragDeferredInterval } from './offline/planningBoardOfflineQueries';
 import { planningBoardCompletedQueryParams, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../api/domains/production-schedule/grinding-planning-board';
@@ -95,11 +96,11 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   const { promoted } = stored;
   const readySeibans = useReadySeibans(scope, displayItems, displayReady && enabled);
   const seibans = readySeibans ?? NO_SEIBANS;
-  const canRead = enabled && readySeibans !== undefined && (cutting || seibans.length > 0);
+  const canRead = enabled && readySeibans !== undefined && (cutting || seibans.length > 0) && (!cutting || !frozen);
   const query = useQuery({
     queryKey: [...planningBoardShelfCompletedKey, scope, seibans],
     queryFn: () => readShelfCompleted(params, seibans),
-    enabled: canRead && (!cutting || !frozen), refetchInterval: LEADER_BOARD_SCHEDULE_REFETCH_MS,
+    enabled: canRead,
     placeholderData: (previous, previousQuery) => previousQuery?.queryKey[planningBoardShelfCompletedKey.length] === scope ? previous : undefined
   });
   const queried = query.data?.items;
@@ -180,7 +181,13 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
     for (const item of targets) await toggleCompletion(item, 'complete');
   }, [toggleCompletion]);
   const { refetch } = query;
-  const refresh = useCallback(() => { if (canRead && (!cutting || !frozen)) void refetch(); }, [canRead, cutting, frozen, refetch]);
+  useEffect(() => {
+    if (!canRead) return;
+    return dragDeferredInterval(() => {
+      if (focusManager.isFocused()) void refetch({ cancelRefetch: false });
+    }, LEADER_BOARD_SCHEDULE_REFETCH_MS);
+  }, [canRead, refetch]);
+  const refresh = useCallback(() => { if (canRead) void refetch(); }, [canRead, refetch]);
   const beacons = useMemo(() => ({ ids, promoted, dismiss, dismissAll: () => dismiss() }), [ids, promoted, dismiss]);
   return useMemo(() => ({ items, onToggle, onComplete, pendingIds, disabled, refresh, beacons }),
     [items, onToggle, onComplete, pendingIds, disabled, refresh, beacons]);

@@ -38,6 +38,20 @@ type DropCache = {
   page: readonly [number, number];
 };
 
+// The first hit initializes the drag. After that only the latest move is resolved per frame.
+let dropFrame: number | null = null;
+let pendingDrop: (() => void) | undefined;
+export function scheduleForwardDrop(resolve: () => void) {
+  pendingDrop = resolve;
+  if (dropFrame !== null) return;
+  dropFrame = requestAnimationFrame(() => {
+    dropFrame = null;
+    const update = pendingDrop;
+    pendingDrop = undefined;
+    update?.();
+  });
+}
+
 // Geometry cache for one drag. Hit testing the whole DOM on every pointer move is the slow part,
 // so lane and overlay rectangles are measured once and the drop is computed by arithmetic.
 let cacheActive = false;
@@ -50,7 +64,7 @@ const markDirty = () => { cacheDirty = true; };
 let observer: ResizeObserver | null = null;
 const observed = new Set<Element>();
 const geometryListeners = new Set<() => void>();
-const onLayoutChange = () => { markDirty(); geometryListeners.forEach((listener) => listener()); };
+export const notifyForwardDropGeometry = () => { markDirty(); geometryListeners.forEach((listener) => listener()); };
 /** Fires when a drag-time layout change (not scroll or window resize) may have moved the lanes. */
 export function subscribeForwardDropGeometry(listener: () => void) {
   geometryListeners.add(listener);
@@ -58,7 +72,7 @@ export function subscribeForwardDropGeometry(listener: () => void) {
 }
 function observeLayout(elements: readonly Element[]) {
   if (!cacheActive || typeof ResizeObserver === 'undefined') return;
-  observer ??= new ResizeObserver(onLayoutChange);
+  observer ??= new ResizeObserver(notifyForwardDropGeometry);
   const wanted = new Set(elements);
   observed.forEach((element) => { if (!wanted.has(element)) { observer!.unobserve(element); observed.delete(element); } });
   wanted.forEach((element) => { if (!observed.has(element)) { observer!.observe(element); observed.add(element); } });
@@ -81,9 +95,19 @@ export function beginForwardDropCache() {
   window.addEventListener('resize', markDirty);
   activityListeners.forEach((listener) => listener());
 }
+// Every drag source uses this: the first move of a drag starts the cache and resolves at once,
+// later moves are coalesced to one resolve per frame.
+export function resolveForwardDrop(starting: boolean, resolve: () => void) {
+  if (starting) { beginForwardDropCache(); resolve(); }
+  else scheduleForwardDrop(resolve);
+}
 export function endForwardDropCache() {
   if (!cacheActive) return;
   cacheActive = false;
+  if (dropFrame !== null) cancelAnimationFrame(dropFrame);
+  dropFrame = null;
+  pendingDrop = undefined;
+  sortedBars.clear();
   cache = null;
   cacheUnusable = false;
   observer?.disconnect();
@@ -130,7 +154,11 @@ function currentDropCache(board: Element, laneList: readonly ForwardDragLane[]):
   const stale = cacheDirty || !cache || cache.board !== board || cache.laneList !== laneList
     || cache.page[0] !== window.scrollX || cache.page[1] !== window.scrollY
     || cache.scrolls.some(([element, left, top]) => element.scrollLeft !== left || element.scrollTop !== top);
-  if (stale) { cache = buildDropCache(board, laneList); cacheDirty = false; }
+  if (stale) {
+    if (cache?.laneList !== laneList) sortedBars.clear();
+    cache = buildDropCache(board, laneList);
+    cacheDirty = false;
+  }
   return cacheUnusable ? null : cache;
 }
 
@@ -168,6 +196,10 @@ export function findForwardDrop(clientX: number, clientY: number, source: GanttB
   return forwardDropInLane((clientX - trackLeft) / pageZoom(), source, targetLane, lanes, start, dayWidth, moving, entryMode);
 }
 
+const sortedBars = new Map<ForwardDragLane, {
+  source: GanttBar; start: number; dayWidth: number; moving?: ReadonlySet<string>; laneBars: readonly GanttBar[]; bars: GanttBar[];
+}>();
+
 export function forwardDropInLane(x: number, source: GanttBar, targetLane: ForwardDragLane,
   lanes: readonly ForwardDragLane[], start: number, dayWidth: number, moving?: ReadonlySet<string>, entryMode?: 'all' | 'only'
 ): ForwardDragPreview['drop'] {
@@ -181,7 +213,12 @@ export function forwardDropInLane(x: number, source: GanttBar, targetLane: Forwa
     if (source.item.kind === 'test') return true;
     return entryMode === 'only' || Boolean(source.item.entered) || bar.item.kind === 'test' || Boolean(bar.item.entered);
   };
-  const others = targetLane.bars.filter((bar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId)).sort((a, b) => centre(a) - centre(b));
+  const cached = cacheActive ? sortedBars.get(targetLane) : undefined;
+  const others = cached && cached.source === source && cached.start === start && cached.dayWidth === dayWidth && cached.moving === moving
+    && cached.laneBars === targetLane.bars
+    ? cached.bars
+    : targetLane.bars.filter((bar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId)).sort((a, b) => centre(a) - centre(b));
+  if (cacheActive && others !== cached?.bars) sortedBars.set(targetLane, { source, start, dayWidth, moving, laneBars: targetLane.bars, bars: others });
   if (!others.length) {
     if (rowKey) {
       const index = lanes.indexOf(targetLane);
