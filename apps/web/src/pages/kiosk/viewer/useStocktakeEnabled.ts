@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
 
 import { setStocktakeEnabled, stocktakeErrorMessage, stocktakeTargetsQuery, type TargetList } from '../../../api/domains/stocktake';
+import { isLocalLinkOffline } from '../../../features/mobile-placement/connectivity';
 
 const queryKey = stocktakeTargetsQuery.queryKey;
 
@@ -40,7 +41,7 @@ export function useStocktakeEnabled(data: TargetList | undefined, onError: (text
 
   async function toggle() {
     if (enabled === undefined) return;
-    if (navigator.onLine === false) { onError('オフラインです'); return; }
+    if (isLocalLinkOffline()) { onError('オフラインです'); return; }
     await client.cancelQueries({ queryKey });
     const before = shown();
     write(!before);

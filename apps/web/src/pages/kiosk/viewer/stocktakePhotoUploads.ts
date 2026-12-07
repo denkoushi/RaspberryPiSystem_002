@@ -1,4 +1,5 @@
 import { stocktakeErrorMessage } from '../../../api/domains/stocktake';
+import { isLocalLinkOffline } from '../../../features/mobile-placement/connectivity';
 import { shelfPhotoSrc, type ShelfPhotoData } from '../../../features/mobile-placement/shelfPhoto/resizeShelfPhoto';
 
 import { createViewerStore } from './viewerStore';
@@ -42,10 +43,10 @@ export function uploadStocktakePhoto(id: string, slot: number, photo: ShelfPhoto
     let error: string | undefined;
     let savedAt: string | undefined;
     try {
-      if (navigator.onLine === false) throw new Error('offline');
+      if (isLocalLinkOffline()) throw new Error('offline');
       savedAt = await save();
     } catch (failure) {
-      error = navigator.onLine === false ? 'オフラインです' : stocktakeErrorMessage(failure, '写真' + slot + 'を保存できません');
+      error = isLocalLinkOffline() ? 'オフラインです' : stocktakeErrorMessage(failure, '写真' + slot + 'を保存できません');
     }
     const latest = (entry: Entry) => entry.shots[slot] === shot;
     change(id, entry => ({
