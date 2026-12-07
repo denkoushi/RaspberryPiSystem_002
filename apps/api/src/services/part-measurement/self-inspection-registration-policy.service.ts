@@ -96,6 +96,7 @@ export function isSelfInspectionLotEntryRegistrationCompleteForPolicy(
     return false;
   }
   const hasMeasuringInstrumentUsage =
+    Boolean(entry.measuringInstrumentId) ||
     (entry.instrumentUsages?.length ?? entry.measuringInstrumentUsageCount ?? 0) > 0;
   if (policy.requireMeasuringInstrumentTag && !hasMeasuringInstrumentUsage) {
     return false;

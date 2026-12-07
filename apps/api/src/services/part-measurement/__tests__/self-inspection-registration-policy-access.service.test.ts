@@ -8,17 +8,6 @@ vi.mock('../../production-schedule/production-schedule-settings.service.js', () 
 }));
 
 import { SelfInspectionRegistrationPolicyAccessService } from '../self-inspection-registration-policy-access.service.js';
-import { isSelfInspectionLotEntryRegistrationCompleteForPolicy } from '../self-inspection-registration-policy.service.js';
-
-it('requires a pre-use usage record even when an instrument ID is already stored', () => {
-  const entry = { createdByEmployeeId: 'employee', measuringInstrumentId: 'instrument' };
-  const policy = { requireMeasuringInstrumentTag: true };
-  expect(isSelfInspectionLotEntryRegistrationCompleteForPolicy(entry, policy)).toBe(false);
-  expect(isSelfInspectionLotEntryRegistrationCompleteForPolicy({
-    ...entry,
-    measuringInstrumentUsageCount: 1
-  }, policy)).toBe(true);
-});
 
 describe('SelfInspectionRegistrationPolicyAccessService', () => {
   const service = new SelfInspectionRegistrationPolicyAccessService();

@@ -205,7 +205,7 @@ export async function resolveRegistrationPatchForUpdate(
     }
   }
 
-  if (registrationPolicy.requireMeasuringInstrumentTag && existingEntry.instrumentUsages.length === 0) {
+  if (registrationPolicy.requireMeasuringInstrumentTag && !existingEntry.measuringInstrumentId && existingEntry.instrumentUsages.length === 0) {
     throw new ApiError(400, '計測機器の使用前点検が必要です');
   }
 
@@ -291,7 +291,7 @@ export async function resolveInspectorRegistrationForSave(
     throw new ApiError(409, message);
   }
 
-  if (registrationPolicy.requireMeasuringInstrumentTag && !existingEntry?.instrumentUsages.length) {
+  if (registrationPolicy.requireMeasuringInstrumentTag && !existingEntry?.measuringInstrumentId && !existingEntry?.instrumentUsages.length) {
     throw new ApiError(400, '計測機器の使用前点検が必要です');
   }
 

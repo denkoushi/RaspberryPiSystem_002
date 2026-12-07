@@ -506,8 +506,8 @@ export function KioskInstrumentBorrowPage() {
         setMessage('計測機器を選択中です。少し待ってから再スキャンしてください。');
         return;
       }
-      if (!canSubmitInspection) return;
       scanReadAtRef.current = nfcEvent.timestamp;
+      if (!canSubmitInspection) return;
       void handleSubmit(undefined, nfcEvent.uid);
     }
   }, [nfcEvent, instrumentTagUid, employeeTagUid, isNg, isSubmitting, hasInstrument, canSubmitInspection, handleSubmit, instrumentSource, resolvedClientId, resolvedClientKey]);
