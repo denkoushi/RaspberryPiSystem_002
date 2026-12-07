@@ -42,6 +42,7 @@ export type ReductionItemInfo = {
 
 export type ReductionSessionRow = {
   id: string;
+  templateId: string;
   fhincd: string;
   fhinmei: string;
   processGroup: ReductionProcessGroup;
@@ -67,6 +68,7 @@ export type ReductionActiveTemplateRow = {
   version: number;
   level: SelfInspectionReductionLevel;
   createdAt: Date;
+  items: ReductionItemInfo[];
 };
 
 export type ReductionChangePointRow = {
@@ -165,6 +167,7 @@ type ItemAccumulator = {
   limits: ToleranceLimits;
   points: ReductionItemMeasurements['points'];
   pairs: ReductionItemMeasurements['pairs'];
+  outOfToleranceCount: number;
 };
 
 export type ReductionItemMeasurements = {
@@ -178,11 +181,11 @@ export type ReductionItemMeasurements = {
 };
 
 /** 1回の検査に同じ名前で違う番号の箇所があれば、その名前は番号ごとに分ける。版で番号が変わっただけのものは分けない。 */
-function findItemKeysSplitByMarker(sessions: readonly ReductionSessionRow[]): Set<string> {
+function findItemKeysSplitByMarker(itemGroups: ReadonlyArray<readonly ReductionItemInfo[]>): Set<string> {
   const split = new Set<string>();
-  for (const session of sessions) {
+  for (const items of itemGroups) {
     const markerByKey = new Map<string, string | null>();
-    for (const { item } of session.operatorValues) {
+    for (const item of items) {
       const key = stableTemplateItemKey(item);
       if (!markerByKey.has(key)) markerByKey.set(key, item.displayMarker);
       else if (markerByKey.get(key) !== item.displayMarker) split.add(key);
@@ -193,68 +196,78 @@ function findItemKeysSplitByMarker(sessions: readonly ReductionSessionRow[]): Se
 
 /**
  * 期間内の完了ロットを測定箇所ごとに束ねる。sessions は完了時刻の古い順であること。
- * 版をまたいで同じ項目を束ね、公差が変わったら最新の公差で測った値だけ使う。
+ * 現行版の項目があれば未測定の箇所も含める。過去期間の集計では同じ項目を版をまたいで束ねる。
  */
-export function aggregateReductionMeasurements(sessions: readonly ReductionSessionRow[]): {
+export function aggregateReductionMeasurements(
+  sessions: readonly ReductionSessionRow[],
+  activeItems?: readonly ReductionItemInfo[]
+): {
   items: ReductionItemMeasurements[];
   lotPasses: boolean[];
   outOfToleranceCount: number;
   judgementFailCount: number;
 } {
-  const splitKeys = findItemKeysSplitByMarker(sessions);
+  const itemGroups = activeItems ? [activeItems] : sessions.map((session) => session.operatorValues.map(({ item }) => item));
+  const splitKeys = findItemKeysSplitByMarker(itemGroups);
   const keyOf = (item: ReductionItemInfo): string => {
     const key = stableTemplateItemKey(item);
     return splitKeys.has(key) ? `${key}#${item.displayMarker ?? ''}` : key;
   };
 
-  const latestLimitsByKey = new Map<string, { item: ReductionItemInfo; limits: ToleranceLimits }>();
-  for (const session of sessions) {
-    for (const row of session.operatorValues) {
-      const limits = limitsOf(row.item);
+  const accumulators = new Map<string, ItemAccumulator>();
+  const activeItemsById = activeItems ? new Map<string, ItemAccumulator>() : null;
+  for (const items of itemGroups) {
+    for (const item of items) {
+      const limits = limitsOf(item);
       if (!limits) continue;
-      latestLimitsByKey.set(keyOf(row.item), { item: row.item, limits });
+      const baseKey = keyOf(item);
+      const key = activeItemsById && accumulators.has(baseKey) ? `${baseKey}#${item.templateItemId}` : baseKey;
+      const acc = { key, item, limits, points: [], pairs: [], outOfToleranceCount: 0 };
+      accumulators.set(key, acc);
+      activeItemsById?.set(item.templateItemId, acc);
     }
   }
 
-  const accumulators = new Map<string, ItemAccumulator>();
   const lotPasses: boolean[] = [];
   let outOfToleranceCount = 0;
   let judgementFailCount = 0;
 
   for (const [lot, session] of sessions.entries()) {
     let pass = true;
-    const keyByTemplateItemId = new Map<string, string>();
+    const itemsById = activeItemsById ?? new Map<string, ItemAccumulator>();
     for (const row of session.operatorValues) {
       if (row.judgement === 'FAIL') {
         pass = false;
         judgementFailCount += 1;
       }
-      const limits = limitsOf(row.item);
-      if (!limits || row.value == null) continue;
+      const acc = activeItemsById ? itemsById.get(row.item.templateItemId) : accumulators.get(keyOf(row.item));
+      const limits = activeItemsById ? acc?.limits : limitsOf(row.item);
+      if (!limits || !acc) continue;
+      const matchesLimits = acc.limits.lower === limits.lower && acc.limits.upper === limits.upper;
+      if (!activeItemsById && matchesLimits) itemsById.set(row.item.templateItemId, acc);
+      if (row.value == null) continue;
       if (isOutOfTolerance(row.value, limits)) {
         pass = false;
         outOfToleranceCount += 1;
+        if (matchesLimits) acc.outOfToleranceCount += 1;
       }
-      const key = keyOf(row.item);
-      const latestForKey = latestLimitsByKey.get(key)!;
-      if (latestForKey.limits.lower !== limits.lower || latestForKey.limits.upper !== limits.upper) continue;
-      keyByTemplateItemId.set(row.item.templateItemId, key);
-      let acc = accumulators.get(key);
-      if (!acc) {
-        acc = { key, item: latestForKey.item, limits, points: [], pairs: [] };
-        accumulators.set(key, acc);
-      }
-      acc.points.push({ value: row.value, measuredAt: row.measuredAt, lot });
+      if (matchesLimits) acc.points.push({ value: row.value, measuredAt: row.measuredAt, lot });
     }
     for (const pair of session.inspectorPairs) {
-      const key = keyByTemplateItemId.get(pair.templateItemId);
-      if (!key || pair.operator == null || pair.inspector == null) continue;
-      accumulators.get(key)!.pairs.push({ operator: pair.operator, inspector: pair.inspector });
+      const acc = itemsById.get(pair.templateItemId);
+      if (!acc || pair.inspector == null) continue;
+      if (isOutOfTolerance(pair.inspector, acc.limits)) {
+        pass = false;
+        outOfToleranceCount += 1;
+        acc.outOfToleranceCount += 1;
+      }
+      if (pair.operator != null) acc.pairs.push({ operator: pair.operator, inspector: pair.inspector });
     }
     lotPasses.push(pass);
   }
 
   const items = [...accumulators.values()]
+    .filter((acc) => activeItems || acc.points.length > 0)
     .sort((a, b) => a.item.sortOrder - b.item.sortOrder)
     .map((acc): ReductionItemMeasurements => {
       const points = [...acc.points].sort((a, b) => a.measuredAt.getTime() - b.measuredAt.getTime());
@@ -275,7 +288,7 @@ export function aggregateReductionMeasurements(sessions: readonly ReductionSessi
           standardDeviation: sampleStandardDeviation(values),
           cpk: computeCpk(values, { ...acc.limits, nominal: acc.item.nominal }),
           drift: detectDrift(values, acc.limits),
-          outOfToleranceCount: values.filter((value) => isOutOfTolerance(value, acc.limits)).length
+          outOfToleranceCount: acc.outOfToleranceCount
         },
         splitByMarker: splitKeys.has(stableTemplateItemKey(acc.item)),
         gapRatio: measurementGapRatio(acc.pairs, acc.limits),
@@ -301,10 +314,13 @@ export function buildReductionPartInsight(input: {
   nonconformityCount: number;
   periodDays: number;
 }): ReductionPartInsightDto {
-  const { sessions } = input;
-  const latest = sessions[sessions.length - 1]!;
+  const { activeTemplate } = input;
+  const sessions = activeTemplate
+    ? input.sessions.filter((session) => session.templateId === activeTemplate.id)
+    : input.sessions;
+  const latest = sessions.at(-1) ?? input.sessions.at(-1)!;
   const { items: measurements, lotPasses, outOfToleranceCount, judgementFailCount } =
-    aggregateReductionMeasurements(sessions);
+    aggregateReductionMeasurements(sessions, activeTemplate?.items);
   const items: ReductionItemDto[] = measurements.map(({ item, points }) => ({
     ...item,
     values: points
@@ -352,7 +368,7 @@ export function buildReductionPartInsight(input: {
   const previous = input.previousSessions?.length
     ? buildReductionPartInsight({
         sessions: input.previousSessions,
-        activeTemplate: null,
+        activeTemplate,
         changePoints: [],
         latestDecision: null,
         nonconformityCount: 0,
@@ -380,7 +396,7 @@ export function buildReductionPartInsight(input: {
     items,
     worstItemKey: worst?.key ?? null,
     judgementFailCount,
-    previousPeriod: previous
+    previousPeriod: previous?.lotCount
       ? {
           worstCpk: previous.metrics.worstCpk,
           sampleCount: previous.metrics.sampleCount,

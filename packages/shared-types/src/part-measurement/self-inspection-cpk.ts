@@ -24,14 +24,18 @@ export function isUpperOnlyTolerance(limits: ToleranceLimits & { nominal: number
   return limits.lower === 0 && limits.nominal === limits.upper;
 }
 
-/** 小さいほどよい公差は上側だけで計算する。値がすべて同じときは、ばらつきが分からないので計算しない。 */
+/** 小さいほどよい公差は上側だけで計算する。2件以上がすべて同じ公差内の値なら、上限を返す。 */
 export function computeCpk(
   values: readonly number[],
   limits: ToleranceLimits & { nominal: number | null }
 ): number | null {
-  const m = mean(values);
-  const sd = sampleStandardDeviation(values);
-  if (m == null || sd == null || values.every((value) => value === values[0])) return null;
+  const first = values[0];
+  if (values.length < 2 || first == null) return null;
+  if (values.every((value) => value === first)) {
+    return first >= limits.lower && first <= limits.upper ? SELF_INSPECTION_CPK_CAP : null;
+  }
+  const m = mean(values)!;
+  const sd = sampleStandardDeviation(values)!;
   const nearest = isUpperOnlyTolerance(limits) ? limits.upper - m : Math.min(limits.upper - m, m - limits.lower);
   return Math.min(nearest / (3 * sd), SELF_INSPECTION_CPK_CAP);
 }

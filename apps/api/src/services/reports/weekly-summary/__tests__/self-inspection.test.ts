@@ -27,6 +27,7 @@ const item = (marker: string, overrides: Partial<ReductionItemInfo> = {}): Reduc
 
 const session = (day: string, measured: Array<[ReductionItemInfo, number]>): ReductionSessionRow => ({
   id: day,
+  templateId: 'template-1',
   fhincd: 'MD000000001',
   fhinmei: 'サドル',
   processGroup: 'CUTTING',
@@ -99,6 +100,6 @@ describe('buildSelfInspectionPartSummary', () => {
   });
 
   it('Cpk を計算できる箇所が無ければ、判定を決めた箇所も無い', () => {
-    expect(summarize([session('2026-11-30', [[item('1'), 10], [item('1'), 10]])]).worstItemName).toBeNull();
+    expect(summarize([session('2026-11-30', [[item('1'), 10]])]).worstItemName).toBeNull();
   });
 });

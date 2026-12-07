@@ -12,6 +12,7 @@ import {
   type ReductionActiveTemplateRow,
   type ReductionChangePointRow,
   type ReductionDecisionRow,
+  type ReductionItemInfo,
   type ReductionPartInsightDto,
   type ReductionProcessGroup,
   type ReductionSessionRow
@@ -54,6 +55,35 @@ const templateLevelSelect = {
   selfInspectionSampleSize: true
 } as const;
 
+const templateItemSelect = {
+  id: true,
+  sortOrder: true,
+  datumSurface: true,
+  measurementPoint: true,
+  measurementLabel: true,
+  displayMarker: true,
+  unit: true,
+  decimalPlaces: true,
+  nominalValue: true,
+  lowerLimit: true,
+  upperLimit: true,
+  depthMode: true,
+  valueKind: true
+} satisfies Prisma.PartMeasurementTemplateItemSelect;
+
+function toItemInfo(
+  row: Prisma.PartMeasurementTemplateItemGetPayload<{ select: typeof templateItemSelect }>
+): ReductionItemInfo {
+  const { id, nominalValue, lowerLimit, upperLimit, ...item } = row;
+  return {
+    ...item,
+    templateItemId: id,
+    nominal: toNumber(nominalValue),
+    lower: toNumber(lowerLimit),
+    upper: toNumber(upperLimit)
+  };
+}
+
 /** 完了時刻の古い順。 */
 async function loadSessions(
   since: Date,
@@ -77,6 +107,7 @@ async function loadSessions(
       machineName: true,
       plannedQuantity: true,
       completedAt: true,
+      templateId: true,
       template: { select: templateLevelSelect },
       entries: {
         where: { persistenceStatus: 'CONFIRMED' },
@@ -86,23 +117,7 @@ async function loadSessions(
             select: {
               value: true,
               judgementResult: true,
-              templateItem: {
-                select: {
-                  id: true,
-                  sortOrder: true,
-                  datumSurface: true,
-                  measurementPoint: true,
-                  measurementLabel: true,
-                  displayMarker: true,
-                  unit: true,
-                  decimalPlaces: true,
-                  nominalValue: true,
-                  lowerLimit: true,
-                  upperLimit: true,
-                  depthMode: true,
-                  valueKind: true
-                }
-              }
+              templateItem: { select: templateItemSelect }
             }
           }
         }
@@ -117,6 +132,7 @@ async function loadSessions(
 
   return rows.map((row) => ({
     id: row.id,
+    templateId: row.templateId,
     fhincd: row.fhincd,
     fhinmei: row.fhinmei,
     processGroup: row.processGroup as ReductionProcessGroup,
@@ -127,21 +143,7 @@ async function loadSessions(
     level: toLevel(row.template),
     operatorValues: row.entries.flatMap((entry) =>
       entry.values.map((value) => ({
-        item: {
-          templateItemId: value.templateItem.id,
-          sortOrder: value.templateItem.sortOrder,
-          datumSurface: value.templateItem.datumSurface,
-          measurementPoint: value.templateItem.measurementPoint,
-          measurementLabel: value.templateItem.measurementLabel,
-          displayMarker: value.templateItem.displayMarker,
-          unit: value.templateItem.unit,
-          decimalPlaces: value.templateItem.decimalPlaces,
-          nominal: toNumber(value.templateItem.nominalValue),
-          lower: toNumber(value.templateItem.lowerLimit),
-          upper: toNumber(value.templateItem.upperLimit),
-          depthMode: value.templateItem.depthMode,
-          valueKind: value.templateItem.valueKind
-        },
+        item: toItemInfo(value.templateItem),
         value: toNumber(value.value),
         judgement: value.judgementResult,
         measuredAt: entry.createdAt
@@ -168,6 +170,7 @@ async function loadActiveTemplates(fhincds: string[]): Promise<Map<string, Reduc
       resourceCd: true,
       version: true,
       createdAt: true,
+      items: { select: templateItemSelect },
       ...templateLevelSelect
     }
   });
@@ -182,7 +185,8 @@ async function loadActiveTemplates(fhincds: string[]): Promise<Map<string, Reduc
       resourceCd: row.resourceCd,
       version: row.version,
       level: toLevel(row),
-      createdAt: row.createdAt
+      createdAt: row.createdAt,
+      items: row.items.map(toItemInfo)
     });
   }
   return map;

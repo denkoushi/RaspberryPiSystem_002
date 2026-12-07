@@ -1,8 +1,9 @@
-import { computeCpk, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY, judgeSelfInspectionReduction } from '@raspi-system/shared-types';
+import { computeCpk, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY, judgeSelfInspectionReduction, SELF_INSPECTION_CPK_CAP } from '@raspi-system/shared-types';
 import { describe, expect, it } from 'vitest';
 
 import {
   buildReductionPartInsight,
+  type ReductionActiveTemplateRow,
   medianSecondsPerPiece,
   type ReductionItemInfo,
   type ReductionSessionRow
@@ -66,6 +67,7 @@ function session(index: number, values: number[], templateItem = item('item-v1')
   const completedAt = new Date(Date.UTC(2026, 8, 1 + index));
   return {
     id: `s${index}`,
+    templateId: 'v1',
     fhincd: 'MD00412163',
     fhinmei: 'シャフト',
     processGroup: 'CUTTING',
@@ -108,10 +110,10 @@ describe('buildReductionPartInsight', () => {
     expect(insight.lotsPerMonth).toBe(1);
   });
 
-  it('marks lots with out-of-spec values as failed and breaks the streak', () => {
+  it('marks lots with out-of-spec operator values as failed and breaks the streak', () => {
     const insight = buildReductionPartInsight({
       ...base,
-      sessions: [session(0, [10]), session(1, [10.2]), session(2, [10])]
+      sessions: [session(0, [10]), { ...session(1, [10.2]), inspectorPairs: [] }, session(2, [10])]
     });
     expect(insight.recentLots.map((lot) => lot.pass)).toEqual([true, false, true]);
     expect(insight.metrics).toMatchObject({ consecutivePassLots: 1, outOfToleranceCount: 1 });
@@ -147,10 +149,67 @@ describe('buildReductionPartInsight', () => {
     expect(insight.items[0]!.valueCount).toBe(2);
   });
 
-  it('すべて同じ値の箇所だけのときは、合格にせず判定を保留する', () => {
+  it('U20: 公差内で同じ値が続く点を安定と判定する', () => {
     const { metrics } = buildReductionPartInsight({ ...base, sessions: [session(0, Array<number>(40).fill(10))] });
-    expect(metrics.worstCpk).toBeNull();
-    expect(judgeSelfInspectionReduction(metrics, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY).checks.cpk).toBe('hold');
+    expect(metrics.worstCpk).toBe(SELF_INSPECTION_CPK_CAP);
+    expect(judgeSelfInspectionReduction(metrics, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY).checks.cpk).toBe('ok');
+  });
+
+  const currentPoint = item('item-v2', { lower: 9.95, upper: 10.05 });
+  const newPoint = item('new-point', { measurementLabel: '厚さ', measurementPoint: '厚さ', sortOrder: 1 });
+  const activeTemplate: ReductionActiveTemplateRow = {
+    id: 'v2',
+    fhincd: 'MD00412163',
+    processGroup: 'CUTTING',
+    resourceCd: '581',
+    version: 2,
+    level: { mode: 'full', fixedCount: null },
+    createdAt: new Date('2026-08-31'),
+    items: [currentPoint]
+  };
+
+  it('U22: 検査員値が公差外なら作業者値が公差内でもロットが不合格になる', () => {
+    const first = { ...session(0, [10], currentPoint), templateId: 'v2' };
+    const inspected = { ...session(1, [10.049, 10.04], currentPoint), templateId: 'v2' };
+    inspected.inspectorPairs[0]!.inspector = 10.051;
+    const insight = buildReductionPartInsight({ ...base, activeTemplate, sessions: [first, inspected] });
+    expect(insight.metrics).toMatchObject({ outOfToleranceCount: 1, consecutivePassLots: 0, sampleCount: 3 });
+    expect(insight.recentLots.map((lot) => lot.pass)).toEqual([true, false]);
+    expect(insight.items[0]!.outOfToleranceCount).toBe(1);
+  });
+
+  it('U23: 旧版の完了が後でも現行版の公差と測定値を使う', () => {
+    const current = { ...session(0, [10, 10.01], currentPoint), templateId: 'v2' };
+    const old = session(1, [10.08, 10.09]);
+    const insight = buildReductionPartInsight({ ...base, activeTemplate, sessions: [current, old] });
+    expect(insight.items[0]).toMatchObject({ lower: 9.95, upper: 10.05, valueCount: 2 });
+    expect(insight.items[0]!.mean).toBeCloseTo(10.005);
+    expect(insight.lotCount).toBe(1);
+  });
+
+  it('U24: 現行版のロットがない場合は旧版のサンプルで判定しない', () => {
+    const old = session(0, Array.from({ length: 40 }, (_, i) => i % 2 ? 10 : 10.01));
+    const insight = buildReductionPartInsight({ ...base, activeTemplate, sessions: [old] });
+    expect(insight.metrics).toMatchObject({ sampleCount: 0, consecutivePassLots: 0, worstCpk: null });
+    expect(insight.lotCount).toBe(0);
+    expect(insight.items[0]).toMatchObject({ valueCount: 0 });
+  });
+
+  it.each([0, 1])('U24: 新設の点が %i 件なら、他の点が必要件数に達していても保留する', (count) => {
+    const current = {
+      ...session(0, Array.from({ length: 40 }, (_, i) => i % 2 ? 10 : 10.01), currentPoint),
+      templateId: 'v2'
+    };
+    current.operatorValues.push(...session(0, Array<number>(count).fill(10), newPoint).operatorValues);
+    const insight = buildReductionPartInsight({
+      ...base,
+      activeTemplate: { ...activeTemplate, items: [...activeTemplate.items, newPoint] },
+      sessions: [current]
+    });
+    expect(insight.items.map((point) => point.valueCount)).toEqual([40, count]);
+    expect(insight.metrics.sampleCount).toBe(count);
+    const policy = { ...DEFAULT_SELF_INSPECTION_REDUCTION_POLICY, requiredConsecutiveLots: 1 };
+    expect(judgeSelfInspectionReduction(insight.metrics, policy).target).toBeNull();
   });
 
   it('summarizes the previous period only when its sessions are given', () => {
@@ -214,7 +273,8 @@ describe('buildReductionPartInsight', () => {
       resourceCd: '581',
       version: 3,
       level: { mode: 'full' as const, fixedCount: null },
-      createdAt: new Date(Date.UTC(2026, 8, 1))
+      createdAt: new Date(Date.UTC(2026, 8, 1)),
+      items: [item('item-v1')]
     };
     const waiting = buildReductionPartInsight({
       ...base,
