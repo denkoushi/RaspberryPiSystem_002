@@ -131,7 +131,8 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
   const { target, scan, busy } = flow;
   const groups = groupStocktakeTargets(targets);
   const listFilter = filter === 'items' ? 'all' : filter;
-  const visible = filterStocktakeTargets(targets, listFilter, words);
+  const matched = filterStocktakeTargets(targets, listFilter, words);
+  const visible = [...matched.filter(target => !stocktakeHasPart(target)), ...matched.filter(stocktakeHasPart)];
   const searchIndex = useMemo(() => buildStocktakeSearchIndex(filterStocktakeTargets(targets, listFilter)), [targets, listFilter]);
   const itemIndex = useMemo(() => buildStocktakeItemSearchIndex(items, shelfName), [items, shelfName]);
   const visibleItems = useMemo(() => {

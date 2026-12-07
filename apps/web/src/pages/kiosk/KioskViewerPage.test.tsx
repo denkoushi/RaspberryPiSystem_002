@@ -449,6 +449,19 @@ describe('KioskViewerPage stocktake', () => {
     expect(screen.getByRole('button', { name: '検索' })).toBeInTheDocument();
   });
 
+  it('lists the records without a part first on the tablet', async () => {
+    const known = { id: 'known', partName: 'スライドガイド', fseiban: 'A123456', fhincd: 'SG-0412', machineName: 'RS-200', shelfName: '研削A-2', shelfCodeRaw: 'A-2', countedQuantity: 4, photos: [] };
+    const unknown = { ...known, id: 'unknown', partName: null, fseiban: null, fhincd: null, machineName: null, shelfName: '研削A-1', shelfCodeRaw: 'A-1' };
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [known, unknown], completed: 0 } });
+
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    const first = await screen.findByRole('button', { name: /^部品未定 / });
+    expect(first.compareDocumentPosition(screen.getByRole('button', { name: /^スライドガイド / })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('links an unknown part on the tablet and reloads the sibling shelves with a total', async () => {
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
     const unknown = {
