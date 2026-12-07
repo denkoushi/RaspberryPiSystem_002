@@ -12,13 +12,15 @@ import { usePlanningBoardProcessChips } from '../planningBoardProcessChips';
 import { ganttResourceLabel } from './ganttResourceLabel';
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
 import { fitChips } from './planningBoardChipStrips';
-import { beginForwardDropCache, findForwardDrop, forwardDropBoard, invalidateForwardDropCache } from './planningBoardForwardDrop';
+import { findForwardDrop, forwardDropBoard, invalidateForwardDropCache, notifyForwardDropGeometry, resolveForwardDrop } from './planningBoardForwardDrop';
 import { canReorderForwardBars, forwardDueLabel, forwardQueueWindow, forwardStartLabel } from './planningBoardForwardQueue';
 import { planningBoardPartKey } from './planningBoardGanttLayout';
+import { useDraggedItemId } from './usePlanningBoardSharedDrag';
 
 import type { ForwardDragPreview, ForwardMove, ForwardReorder } from './PlanningBoardForwardGanttRow';
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
 import type { ForwardDragLane } from './planningBoardSingleResourceWindows';
+import type { ForwardDragStore } from './usePlanningBoardSharedDrag';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardResourceOrderPlacement } from '@raspi-system/shared-types';
 import type { PointerEvent, RefObject } from 'react';
 
@@ -50,6 +52,7 @@ type Props = {
   focusedSeiban?: string | null;
   onDragPreview: (preview: ForwardDragPreview | null) => void;
   draggedItemId: string | null;
+  dragStore?: ForwardDragStore;
   onResourceMove?: ForwardMove;
   canMoveResource?: (item: GrindingPlanningBoardItem, resource: string) => boolean;
   layout: GanttLayout;
@@ -66,7 +69,7 @@ type Props = {
 };
 
 export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, Props>(function PlanningBoardForwardQueuePopover({
-  viewport, lanes, start, dayWidth, focusedSeiban = null, onDragPreview, draggedItemId, onResourceMove, canMoveResource,
+  viewport, lanes, start, dayWidth, focusedSeiban = null, onDragPreview, draggedItemId: fallbackDraggedId, dragStore, onResourceMove, canMoveResource,
   layout, scale, resourceNameMap, disabled, dragDisabled, resourceView, onResourceReorder, onArrivalChange, onFirstProcessArrivalChange, arrivalPending, arrivalError
 }, ref) {
   const { gate, frozen } = usePlanningBoardOffline();
@@ -86,7 +89,9 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
   const scroll = useRef<HTMLDivElement>(null);
   const longPress = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [position, setPosition] = useState({ left: 8, top: 8 });
+  const draggedItemId = useDraggedItemId(dragStore, fallbackDraggedId);
   const [drop, setDrop] = useState<Drop | null>(null);
+  useLayoutEffect(() => { if (drag.current) notifyForwardDropGeometry(); }, [drop]);
   const panel = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const drag = useRef<Drag | null>(null);
@@ -222,7 +227,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
   }, [autoScrolling, findDrop, onDragPreview]);
   if (!open || !openBar) return null;
   const cards = forwardQueueWindow(layout, openBar);
-  const move = (event: PointerEvent<HTMLDivElement>) => {
+  const move = (event: PointerEvent<HTMLDivElement>, finishing = false) => {
     const pending = drag.current;
     if (!pending || pending.pointerId !== event.pointerId) return null;
     dragPointer.current = { x: event.clientX, y: event.clientY };
@@ -231,20 +236,28 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
       if (distance > 0) clearDrag();
       return null;
     }
-    if (distance >= 8) { pending.moved = true; setAutoScrolling(true); }
+    const starting = !pending.moved;
+    if (distance >= 8) pending.moved = true;
     if (!pending.moved) return null;
-    const rect = panel.current?.getBoundingClientRect();
-    const hits = document.elementsFromPoint?.(event.clientX, event.clientY) ?? [];
-    const inside = hits.some((element) => panel.current?.contains(element)) || Boolean(rect && rect.width > 0 &&
-      event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom);
-    const inQueue = inside;
-    const next = inQueue ? findDrop(event.clientX, pending.bar) : null;
-    setDrop(next);
-    if (!inQueue) beginForwardDropCache();
-    const ganttDrop = inQueue ? null : findForwardDrop(event.clientX, event.clientY, pending.bar, pending.allowed,
-      forwardDropBoard(viewport.current), lanes.current, start, dayWidth);
-    onDragPreview({ source: 'queue', bar: pending.bar, x: event.clientX, y: event.clientY, allowed: pending.allowed, drop: ganttDrop });
-    return { queue: next, gantt: ganttDrop };
+    if (starting && !finishing) setAutoScrolling(true);
+    const { clientX: x, clientY: y } = event;
+    const resolve = () => {
+      const rect = panel.current?.getBoundingClientRect();
+      const hits = document.elementsFromPoint?.(x, y) ?? [];
+      const inQueue = hits.some((element) => panel.current?.contains(element)) || Boolean(rect && rect.width > 0 &&
+        x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
+      const queue = inQueue ? findDrop(x, pending.bar) : null;
+      const gantt = inQueue ? null : findForwardDrop(x, y, pending.bar, pending.allowed,
+        forwardDropBoard(viewport.current), lanes.current, start, dayWidth);
+      if (!finishing) {
+        setDrop(queue);
+        onDragPreview({ source: 'queue', bar: pending.bar, x, y, allowed: pending.allowed, drop: gantt });
+      }
+      return { queue, gantt };
+    };
+    if (finishing) return resolve();
+    resolveForwardDrop(starting, resolve);
+    return null;
   };
   const resourceLabel = ganttResourceLabel(openBar.resource, resourceNameMap[openBar.resource]);
   return createPortal(<div ref={panel} data-forward-queue data-pinned={isPinned} role="region" aria-label={`${resourceLabel} の次にやる順`}
@@ -287,7 +300,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
           const pending = drag.current;
           if (!pending || pending.pointerId !== event.pointerId) return;
           invalidateForwardDropCache();
-          const target = move(event);
+          const target = move(event, true);
           clearDrag();
           if (target && !gate.attempt()) return;
           if (target?.queue) onResourceReorder?.(pending.bar.item, target.queue.bar.item, target.queue.placement);

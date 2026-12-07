@@ -9,15 +9,17 @@ import {
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { pageZoom } from '../pageZoom';
 
-import { allowedForwardDropResources, beginForwardDropCache, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar } from './planningBoardForwardDrop';
+import { allowedForwardDropResources, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar, resolveForwardDrop } from './planningBoardForwardDrop';
 import { dateToDay, dayLabel } from './planningBoardGanttLayout';
+import { useDraggedItemId } from './usePlanningBoardSharedDrag';
 
 import type { PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { PlanningBoardGanttResourceMove } from './planningBoardGanttViewTypes';
 import type { SendOutRow } from './planningBoardLateStars';
 import type { ForwardDragLane } from './planningBoardSingleResourceWindows';
-import type { MouseEvent, PointerEvent, RefObject } from 'react';
+import type { ForwardDragStore } from './usePlanningBoardSharedDrag';
+import type { MouseEvent, RefObject } from 'react';
 
 export function PlanningBoardSendOutButton({ label, count, open, onToggle }: {
   label: string; count: number; open: boolean; onToggle: (event: MouseEvent<HTMLButtonElement>) => void;
@@ -44,7 +46,7 @@ const columns = ['', '処理日', '予定', '製番', '機種名', '製造オー
 
 export type SendOutPopupPosition = { left: number; top: number };
 
-export function PlanningBoardSendOutPopup({ label, resource, rows, today, chipsByPart, lastPosition, drag, draggedItemId, onPreview, onFocus, onClose }: {
+export function PlanningBoardSendOutPopup({ label, resource, rows, today, chipsByPart, lastPosition, drag, draggedItemId: fallbackDraggedId, dragStore, onPreview, onFocus, onClose }: {
   label: string;
   resource: string;
   rows: readonly SendOutRow[];
@@ -53,6 +55,7 @@ export function PlanningBoardSendOutPopup({ label, resource, rows, today, chipsB
   lastPosition: { current: SendOutPopupPosition | undefined };
   drag?: DragOptions;
   draggedItemId?: string;
+  dragStore?: ForwardDragStore;
   onPreview: (preview: ForwardDragPreview | null) => void;
   onFocus: (bar: SendOutRow['bar']) => void;
   onClose: () => void;
@@ -75,6 +78,7 @@ export function PlanningBoardSendOutPopup({ label, resource, rows, today, chipsB
     lastPosition.current = next;
     setPosition(next);
   }, [rows, lastPosition]);
+  const draggedItemId = useDraggedItemId(dragStore, fallbackDraggedId);
   const headerDrag = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const pending = useRef<Pending | null>(null);
   const suppressClick = useRef(false);
@@ -106,8 +110,8 @@ export function PlanningBoardSendOutPopup({ label, resource, rows, today, chipsB
     document.addEventListener('keydown', escape, true);
     return () => document.removeEventListener('keydown', escape, true);
   }, [cancel, onClose]);
-  const dropAt = (event: PointerEvent, bar: SendOutRow['bar'], allowed: ReadonlySet<string>) => drag
-    ? findForwardDrop(event.clientX, event.clientY, bar, allowed, forwardDropBoard(drag.viewport.current),
+  const dropAt = (x: number, y: number, bar: SendOutRow['bar'], allowed: ReadonlySet<string>) => drag
+    ? findForwardDrop(x, y, bar, allowed, forwardDropBoard(drag.viewport.current),
       drag.lanes.current, drag.start, drag.dayWidth) : null;
 
   return createPortal(<section ref={panel} role="region" aria-labelledby={titleId} data-planning-send-out
@@ -163,22 +167,24 @@ export function PlanningBoardSendOutPopup({ label, resource, rows, today, chipsB
             onPointerMove={(event) => {
               const current = pending.current;
               if (!drag || !current || current.id !== item.itemId || current.pointerId !== event.pointerId) return;
-              if (!current.allowed) {
+              const starting = !current.allowed;
+              if (starting) {
                 if (Math.hypot(event.clientX - current.x, event.clientY - current.y) < 6) return;
                 suppressClick.current = true;
                 if (!gate.canWrite()) { gate.attempt(); cancel(); return; }
                 drag.onStart();
                 current.allowed = allowedForwardDropResources(bar, drag.lanes.current, drag.canMoveResource);
-                beginForwardDropCache();
               }
-              onPreview({ bar, rowKey, x: event.clientX, y: event.clientY, allowed: current.allowed,
-                drop: dropAt(event, bar, current.allowed) });
+              const { clientX: x, clientY: y } = event;
+              const allowed = current.allowed!;
+              const resolve = () => onPreview({ bar, rowKey, x, y, allowed, drop: dropAt(x, y, bar, allowed) });
+              resolveForwardDrop(starting, resolve);
             }}
             onPointerUp={(event) => {
               const current = pending.current;
               if (!current || current.pointerId !== event.pointerId) return;
               if (current.allowed) invalidateForwardDropCache();
-              const drop = current.allowed && current.id === item.itemId ? dropAt(event, bar, current.allowed) : null;
+              const drop = current.allowed && current.id === item.itemId ? dropAt(event.clientX, event.clientY, bar, current.allowed) : null;
               cancel();
               if (drop && drag && gate.attempt()) placeForwardBar(bar, drop, drag.onResourceReorder, drag.onResourceMove);
             }}
