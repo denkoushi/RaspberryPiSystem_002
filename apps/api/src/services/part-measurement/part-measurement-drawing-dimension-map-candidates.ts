@@ -42,6 +42,10 @@ type WantedKind = 'depth' | 'hole' | 'gdt' | 'len';
 
 const HOLE_LABELS = new Set(['穴径', '内径']);
 const DEPTH_LABEL_PATTERN = /深さ|深サ/;
+const H7_TOLERANCES = [
+  [3, 0.010], [6, 0.012], [10, 0.015], [18, 0.018], [30, 0.021], [50, 0.025], [80, 0.030],
+  [120, 0.035], [180, 0.040], [250, 0.046], [315, 0.052], [400, 0.057], [500, 0.063]
+];
 
 export function resolveWantedDimensionKind(
   measurementLabel: string | null | undefined,
@@ -83,6 +87,25 @@ function formatSignedTolerance(value: number): string {
   return value > 0 ? `+${text}` : `-${text}`;
 }
 
+export function suggestExplicitTolerances(
+  dimension: PartMeasurementDrawingDimension,
+  value: number
+): { upper: string | null; lower: string | null } | null {
+  if (dimension.upperTolerance !== null && dimension.lowerTolerance !== null) {
+    return {
+      upper: formatSignedTolerance(dimension.upperTolerance),
+      lower: formatSignedTolerance(dimension.lowerTolerance)
+    };
+  }
+  if (dimension.upperTolerance !== null || dimension.lowerTolerance !== null) return null;
+
+  const fit = dimension.text.normalize('NFKC').trim().match(/\d+(?:\.\d+)?\s*([A-Za-z](?:\d+|$))(?=$|[^A-Za-z0-9])/u)?.[1];
+  if (!fit) return null;
+  const it7 = fit === 'H7' ? H7_TOLERANCES.find(([max]) => value <= max)?.[1] : null;
+  // A stated fit without a table entry still prevents use of general tolerances.
+  return it7 == null ? { upper: null, lower: null } : { upper: formatSignedTolerance(it7), lower: '0' };
+}
+
 /**
  * 上下限の案。図面に明記された公差があればそれを使い、無ければ普通公差表（中級）から導く。
  * 深さは社内ルール（下限は基準値、上限は +0・+3・+5 のいずれか）の境目が未整理なので下限だけ出す。
@@ -99,12 +122,8 @@ export function suggestTolerances(
   if (wanted === 'gdt' || dimension.kind === 'gdt') {
     return { upper: '0', lower: formatSignedTolerance(-value) };
   }
-  if (dimension.upperTolerance !== null && dimension.lowerTolerance !== null) {
-    return {
-      upper: formatSignedTolerance(dimension.upperTolerance),
-      lower: formatSignedTolerance(dimension.lowerTolerance)
-    };
-  }
+  const explicit = suggestExplicitTolerances(dimension, value);
+  if (explicit) return explicit;
   const general = resolveInspectionDrawingGeneralToleranceForNominal(value);
   if (general === null) return { upper: null, lower: null };
   return { upper: `+${general}`, lower: `-${general}` };

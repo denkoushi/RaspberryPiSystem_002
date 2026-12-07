@@ -105,6 +105,18 @@ describe('rankPartMeasurementDrawingDimensionMapCandidates', () => {
     const result = rankPartMeasurementDrawingDimensionMapCandidates({ image, dimensions }, { xRatio: 0.5, yRatio: 0.5 });
     expect(result[0].valueText).toBe('12.5');
   });
+
+  it.each([
+    { text: 'φ50 H7', lower: '0', upper: '+0.025' },
+    { text: 'φ50 G6', lower: null, upper: null }
+  ])('uses fit tolerances for $text without falling back to general tolerances', ({ text, lower, upper }) => {
+    const dimensions = [dim({ text, nominal: 50, kind: 'hole', xRatio: 0.5, yRatio: 0.5 })];
+    const [result] = rankPartMeasurementDrawingDimensionMapCandidates(
+      { image, dimensions },
+      { xRatio: 0.5, yRatio: 0.5, measurementLabel: '穴径' }
+    );
+    expect(result).toMatchObject({ valueText: '50', suggestedLowerTolerance: lower, suggestedUpperTolerance: upper });
+  });
 });
 
 describe('suggestTolerances', () => {

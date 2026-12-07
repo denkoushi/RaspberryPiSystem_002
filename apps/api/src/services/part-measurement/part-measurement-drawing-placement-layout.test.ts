@@ -28,6 +28,22 @@ describe('transferItemsByLayout', () => {
     expect(result.candidates[0].distance).toBeCloseTo(Math.hypot(0.3, 0.3));
   });
 
+  it.each([
+    { text: 'φ50+0.1/-0.2', lowerTolerance: -0.2, upperTolerance: 0.1, lowerLimit: 49.8, upperLimit: 50.1 },
+    { text: 'φ50 H7', lowerTolerance: null, upperTolerance: null, lowerLimit: 50, upperLimit: 50.025 }
+  ])('uses the chosen target tolerance for $text', ({ text, lowerTolerance, upperTolerance, lowerLimit, upperLimit }) => {
+    const [result] = transferItemsByLayout({
+      ...input(),
+      sourceItems: [{ ...item, measurementLabel: '穴径', nominalValue: 50, lowerLimit: 49.5, upperLimit: 50.5 }],
+      sourceMap: map([dim('φ50', 0.3, 0.3), dim('R20', 0.35, 0.3), dim('R30', 0.3, 0.35)]),
+      targetMap: map([
+        { ...dim(text, 0.6, 0.6), kind: 'hole', nominal: 50, lowerTolerance, upperTolerance },
+        dim('R20', 0.65, 0.6), dim('R30', 0.6, 0.65)
+      ])
+    });
+    expect(result).toMatchObject({ status: 'PROPOSED', dimension: { text }, nominalValue: 50, lowerLimit, upperLimit });
+  });
+
   it('rejects tied duplicate values without layout support', () => {
     const [result] = transferItemsByLayout({ ...input(), sourceMap: map([dim('10', 0.3, 0.3)]) });
     expect(result.status).toBe('UNPLACED');
@@ -37,7 +53,8 @@ describe('transferItemsByLayout', () => {
 
   it('leaves values missing from the target unplaced', () => {
     expect(transferItemsByLayout({ ...input(), targetMap: map([dim('11', 0.3, 0.3)]) })[0])
-      .toMatchObject({ status: 'UNPLACED', dimension: null, markerXRatio: null, markerYRatio: null, candidates: [] });
+      .toMatchObject({ status: 'UNPLACED', lowerLimit: 9.5, upperLimit: 10.5, dimension: null,
+        markerXRatio: null, markerYRatio: null, candidates: [] });
   });
 
   it('requires four points for a single-character value', () => {
