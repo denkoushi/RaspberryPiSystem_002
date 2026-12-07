@@ -117,7 +117,6 @@
     cd "{{ repo_path }}" && docker compose -f infrastructure/docker/docker-compose.client.yml restart nfc-agent
   args:
     executable: /bin/bash
-  register: nfc_agent_restart_after_pcsc_result
   when:
     - terminal_release_mode | default('full') == 'full'
     - pcsc_runtime_install_result.changed or pcscd_service_result.changed
