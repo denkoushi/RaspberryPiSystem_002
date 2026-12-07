@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
-import { isSerializationFailure } from '../../../lib/serialization-failure.js';
+import { rethrowWriteConflict } from '../../../lib/serialization-failure.js';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { STATIC_GRINDING_RESOURCE_CDS } from '../policies/resource-category-policy.service.js';
@@ -61,10 +61,7 @@ export async function createPlanningPair(siteKey: string, pair: Omit<PlanningPai
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (error) {
-    if (isSerializationFailure(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-      throw new ApiError(409, '組が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_PAIRS');
-    }
-    throw error;
+    rethrowWriteConflict(error, 'STALE_PLANNING_PAIRS', '組が更新されています。再読み込みしてください', { uniqueViolation: true });
   }
 }
 

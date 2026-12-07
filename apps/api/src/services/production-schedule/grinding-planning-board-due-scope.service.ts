@@ -9,7 +9,7 @@ import type {
 } from '@raspi-system/shared-types';
 
 import { ApiError } from '../../lib/errors.js';
-import { isSerializationFailure } from '../../lib/serialization-failure.js';
+import { rethrowWriteConflict } from '../../lib/serialization-failure.js';
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { isUnassignedProductionSeiban } from './row-resolver/constants.js';
@@ -435,8 +435,7 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
       for (const target of targets) await writeTargetOverride(client, params.siteKey, target, currentMap);
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
   } catch (error) {
-    if (isSerializationFailure(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_DUE_SCOPE');
-    throw error;
+    rethrowWriteConflict(error, 'STALE_PLANNING_DUE_SCOPE', undefined, { uniqueViolation: true });
   }
   const after = await readSnapshotParts({ client: prisma, siteKey: params.siteKey, fseiban });
   return { success: true, sourceGenerationToken: after.sourceGenerationToken, scopeRevision: after.scopeRevision };
