@@ -135,7 +135,7 @@ export function KioskViewerPage() {
     setMenuOpen(false);
   };
   const [shelfCode, setShelfCode] = useState<string | null>(null);
-  const stocktakeQuery = useQuery({ ...stocktakeTargetsQuery, enabled: stocktake || (view === 'haizen' && shelfCode !== null), refetchInterval: 30_000 });
+  const stocktakeQuery = useQuery({ ...stocktakeTargetsQuery, enabled: stocktake || view === 'haizen', refetchInterval: 30_000 });
   const [targetError, setTargetError] = useState<string>();
   const item = useStocktakeItemToggle(stocktakeQuery.data?.targets, setTargetError);
   const stocktakeEnabled = useStocktakeEnabled(stocktakeQuery.data, setTargetError);
@@ -202,6 +202,16 @@ export function KioskViewerPage() {
   const itemShelfName = useCallback((code: string) => itemShelfNames.get(code) ?? code, [itemShelfNames]);
   const searchIndex = useMemo(() => buildViewerSearchIndex(data?.placements.rows ?? [], shelves), [data?.placements.rows, shelves]);
   const matchedShelves = useMemo(() => new Set(searchIndex.filter(entry => matchesViewerSearch(entry, needles)).map(entry => entry.row.shelfCodeRaw)), [searchIndex, needles]);
+  const stocktakeTargets = stocktakeEnabled.enabled ? stocktakeQuery.data?.targets : undefined;
+  const targetsByShelf = useMemo(() => {
+    if (!stocktakeTargets) return undefined;
+    const counts = new Map<string, number>();
+    for (const target of stocktakeTargets) {
+      const code = target.shelfCodeRaw?.toUpperCase();
+      if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
+    }
+    return counts;
+  }, [stocktakeTargets]);
   const visibleShelves = shelves.filter(shelf => !hasWord || matchedShelves.has(shelf.shelfCodeRaw));
   const pickHit = (picked: ViewerSearchWords, code: string, rowId: string) => {
     setWords(picked); setSearchOpen(false);
@@ -263,8 +273,12 @@ export function KioskViewerPage() {
     {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
       {visibleShelves.map(shelf => {
         const count = rowsByShelf.get(shelf.shelfCodeRaw)?.length ?? 0;
+        const targets = targetsByShelf?.get(shelf.shelfCodeRaw.toUpperCase()) ?? 0;
         return <button key={shelf.shelfCodeRaw} type="button" aria-label={`棚 ${haizenShelfName(shelf)}`} onClick={() => setShelfCode(shelf.shelfCodeRaw)} className="flex flex-col overflow-hidden rounded-[14px] border border-inv-line bg-inv-s1 p-0 text-left text-inv-text">
-          <div className="relative w-full"><ShelfImage key={shelf.shelfCodeRaw} shelf={shelf} retryKey={query.dataUpdatedAt} /><span className={`absolute left-2 top-2 rounded-[10px] px-3 py-1 text-[26px] font-black ${count ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-bg/85 text-inv-muted'}`}>{count ? `${count}件` : '空き'}</span></div>
+          <div className="relative w-full"><ShelfImage key={shelf.shelfCodeRaw} shelf={shelf} retryKey={query.dataUpdatedAt} /><span className="absolute left-2 top-2 flex gap-2 text-[26px] font-black">
+            <span className={`rounded-[10px] px-3 py-1 ${count ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-bg/85 text-inv-muted'}`}>{count ? `${count}件` : '空き'}</span>
+            {targetsByShelf && <span className={`rounded-[10px] px-3 py-1 ${targets ? 'bg-inv-text text-inv-bg' : 'bg-inv-bg/85 text-inv-muted'}`}>対象{targets}件</span>}
+          </span></div>
           <span className="px-3 py-2.5 text-[22px] font-extrabold">{haizenShelfName(shelf)}</span>
         </button>;
       })}
