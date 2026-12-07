@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Profiler } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { NATIVE_VIEWER_DATA_KEY } from '../../api/domains/kiosk-viewer';
 import { api } from '../../api/http';
 import * as haizenVerifyResult from '../../features/kiosk/haizen/haizenVerifyResult';
 
@@ -12,7 +14,13 @@ import { KioskViewerPage } from './KioskViewerPage';
 configure({ asyncUtilTimeout: 5000 });
 
 vi.mock('../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() }, getResolvedClientKey: () => 'test-key' }));
-vi.mock('../../features/kiosk/haizen/HaizenShelfPhoto', () => ({ HaizenShelfPhoto: ({ shelf }: { shelf: { shelfCodeRaw: string } }) => <div data-testid="web-photo">{shelf.shelfCodeRaw}</div> }));
+const webPhotoRender = vi.hoisted(() => vi.fn());
+vi.mock('../../features/kiosk/haizen/HaizenShelfPhoto', () => ({
+  HaizenShelfPhoto: ({ shelf }: { shelf: { shelfCodeRaw: string } }) => {
+    webPhotoRender();
+    return <div data-testid="web-photo">{shelf.shelfCodeRaw}</div>;
+  }
+}));
 
 vi.mock('../../components/common/ProtectedImage', () => ({
   ProtectedImage: ({ path, alt }: { path: string; alt: string }) => <img src={path} alt={alt} />
@@ -40,11 +48,12 @@ const viewer = { dataUpdatedAt: now,
 
 const mount = (Page = KioskViewerPage) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Page /></QueryClientProvider>);
 const fetchMock = vi.fn();
+const nativeResponse = (data: unknown) => ({ ok: true, text: async () => JSON.stringify(data) });
 
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal('fetch', fetchMock);
-  fetchMock.mockResolvedValue({ ok: true, json: async () => viewer });
+  fetchMock.mockResolvedValue(nativeResponse(viewer));
 });
 afterEach(() => { cleanup(); delete window.HaizenNative; vi.unstubAllGlobals(); });
 
@@ -53,6 +62,48 @@ const serverGets = () => vi.mocked(api.get).mock.calls.filter(([url]) => url !==
 
 describe('KioskViewerPage in the app', () => {
   beforeEach(() => { window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() }; });
+
+  it('keeps the viewer reference and skips rendering on an unchanged reread', async () => {
+    const snapshot = { ...viewer, version: 'snapshot-1' };
+    const text = JSON.stringify(snapshot);
+    fetchMock.mockResolvedValue(nativeResponse(snapshot));
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, enabled: false } });
+    const client = new QueryClient();
+    const onRender = vi.fn();
+    const parse = vi.spyOn(JSON, 'parse');
+    const reread = () => act(async () => {
+      await client.refetchQueries({ queryKey: NATIVE_VIEWER_DATA_KEY });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    try {
+      render(<QueryClientProvider client={client}><Profiler id="viewer" onRender={onRender}><KioskViewerPage /></Profiler></QueryClientProvider>);
+      await screen.findByRole('button', { name: '棚 ロボドリル北' });
+      const original = client.getQueryData(NATIVE_VIEWER_DATA_KEY);
+      const renders = onRender.mock.calls.length;
+      await reread();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(parse.mock.calls.filter(([input]) => input === text)).toHaveLength(1);
+      expect(client.getQueryData(NATIVE_VIEWER_DATA_KEY)).toBe(original);
+      expect(onRender).toHaveBeenCalledTimes(renders);
+
+      // Byte differences alone still preserve the query's reference via structural sharing.
+      fetchMock.mockResolvedValueOnce({ ok: true, text: async () => text + '\n' });
+      await reread();
+      expect(client.getQueryData(NATIVE_VIEWER_DATA_KEY)).toBe(original);
+      expect(onRender).toHaveBeenCalledTimes(renders);
+
+      const [shelf, ...otherShelves] = snapshot.shelves.shelves;
+      fetchMock.mockResolvedValueOnce(nativeResponse({
+        ...snapshot, version: 'snapshot-2',
+        shelves: { shelves: [{ ...shelf, displayLabel: 'ロボドリル南' }, ...otherShelves] }
+      }));
+      await reread();
+      expect(client.getQueryData(NATIVE_VIEWER_DATA_KEY)).not.toBe(original);
+      expect(screen.getByRole('button', { name: '棚 ロボドリル南' })).toBeInTheDocument();
+    } finally {
+      parse.mockRestore();
+    }
+  });
 
   it('shows shelves, a shelf with its parts and the saved photo, then the verify records, without calling the api', async () => {
     mount();
@@ -105,7 +156,7 @@ describe('KioskViewerPage in the app', () => {
 
   it('shows the first screen of parts at once and the rest right after', async () => {
     const rows = Array.from({ length: 30 }, (_, i) => ({ ...row, id: `r${i}`, manufacturingOrderBarcodeRaw: `M${i}` }));
-    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...viewer, placements: { rows, truncated: false } }) });
+    fetchMock.mockResolvedValue(nativeResponse({ ...viewer, placements: { rows, truncated: false } }));
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
     expect(screen.getAllByText('製造オーダー')).toHaveLength(10);
@@ -119,7 +170,7 @@ describe('KioskViewerPage in the app', () => {
       ...record, id: 'v2', verifiedAt: new Date(Date.parse(now) - 2 * 86_400_000).toISOString(),
       recheckOutcome: 'match', placedShelfCodeRaw: 'Z-9', transfer: { ...record.transfer, orderNo: '7654322' }
     };
-    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...viewer, verifyRecords: { records: [older, record] } }) });
+    fetchMock.mockResolvedValue(nativeResponse({ ...viewer, verifyRecords: { records: [older, record] } }));
     mount();
     await screen.findByRole('button', { name: '棚 ロボドリル北' });
     fireEvent.click(screen.getByRole('button', { name: '照合の記録' }));
@@ -233,6 +284,20 @@ describe('KioskViewerPage in the app', () => {
 });
 
 describe('KioskViewerPage in a browser', () => {
+  it('keeps the shelf tiles rendered when opening and closing the menu', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: viewer });
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    webPhotoRender.mockClear();
+
+    const more = screen.getByRole('button', { name: 'ほかの画面' });
+    fireEvent.click(more);
+    const menu = await screen.findByRole('dialog', { name: 'ほかの画面' });
+    fireEvent.mouseDown(menu);
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    expect(webPhotoRender).not.toHaveBeenCalled();
+  });
+
   it('preloads stocktake after showing the shelf list and opens it without a loading message', async ({ onTestFinished }) => {
     vi.resetModules();
     const stocktakeModuleLoaded = vi.fn();
@@ -692,7 +757,7 @@ describe('KioskViewerPage stocktake targets', () => {
 
   it('puts a matching item on the list directly from 棚の品目 search results', async () => {
     const other = { ...row, id: 'r2', fhincd: 'XX-02', fhinmei: 'カバー' };
-    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...viewer, placements: { ...viewer.placements, rows: [row, other] } }) });
+    fetchMock.mockResolvedValue(nativeResponse({ ...viewer, placements: { ...viewer.placements, rows: [row, other] } }));
     vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, mailDomain: null } });
     vi.mocked(api.post).mockResolvedValue({ data: saved });
     await openItems();
