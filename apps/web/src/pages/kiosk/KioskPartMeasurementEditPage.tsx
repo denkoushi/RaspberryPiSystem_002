@@ -61,8 +61,10 @@ export function KioskPartMeasurementEditPage() {
   }, []);
   const autosavePausedRef = useRef(new Set<string>());
   const pendingSavesRef = useRef(new Map<string, Promise<void>>());
+  const saveGenerationRef = useRef(new Map<string, number>()); // 手動保存が並んだら、未送信の自動保存は送らない
   const [busy, setBusy] = useState(false);
-  const [lockPrompt, setLockPrompt] = useState(false);
+  // 他端末が編集中(409)の間は入力を止める。'hidden' は確認を閉じただけで、引き継ぐまで入力できない。
+  const [lockPrompt, setLockPrompt] = useState<'open' | 'hidden' | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
 
@@ -80,7 +82,7 @@ export function KioskPartMeasurementEditPage() {
     setSession(null);
     setCancelOpen(false);
     setCancelReason('');
-    setLockPrompt(false);
+    setLockPrompt(null);
     return () => { activeViewRef.current = null; };
   }, [editView, takeScheduledSave]);
 
@@ -171,7 +173,7 @@ export function KioskPartMeasurementEditPage() {
       } catch (e: unknown) {
         const err = e as { response?: { status?: number; data?: { errorCode?: string } } };
         if (isCurrentView() && err.response?.status === 409 && err.response?.data?.errorCode === 'PART_MEASUREMENT_EDIT_LOCKED') {
-          setLockPrompt(true);
+          setLockPrompt('open');
         }
         throw e;
       }
@@ -188,9 +190,10 @@ export function KioskPartMeasurementEditPage() {
     const n = parseInt(quantity, 10);
     if (items.length === 0 || !Number.isFinite(n) || n < 0) return;
 
+    const generation = saveGenerationRef.current.get(sheet.id) ?? 0;
     const send = () => {
       void queueSave(sheet.id, async () => {
-        if (autosavePausedRef.current.has(sheet.id)) return;
+        if (autosavePausedRef.current.has(sheet.id) || (saveGenerationRef.current.get(sheet.id) ?? 0) !== generation) return;
         try {
           await flushPatchSheet(sheet.id, n, cells, items);
           if (isCurrentView()) setMessageState((prev) => prev?.autosave ? null : prev);
@@ -224,7 +227,7 @@ export function KioskPartMeasurementEditPage() {
       } catch (e: unknown) {
         if (!isCurrentView()) return;
         const err = e as { response?: { data?: { message?: string }; status?: number; errorCode?: string } };
-        if (err.response?.status === 409) setLockPrompt(true);
+        if (err.response?.status === 409) setLockPrompt('open');
         setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
       }
     })();
@@ -302,6 +305,7 @@ export function KioskPartMeasurementEditPage() {
     setMessage(null);
     try {
       takeScheduledSave();
+      saveGenerationRef.current.set(sheet.id, (saveGenerationRef.current.get(sheet.id) ?? 0) + 1);
       await queueSave(sheet.id, () => flushPatchSheet(sheet.id, n, cellValues, items));
       if (isCurrentView()) setMessage('保存しました。');
     } catch (e: unknown) {
@@ -355,7 +359,7 @@ export function KioskPartMeasurementEditPage() {
       setSheet(updated);
       if (nextSession) setSession(nextSession);
       syncCellsFromSheet(updated);
-      setLockPrompt(false);
+      setLockPrompt(null);
       setMessage('編集ロックを引き継ぎました。');
     } catch (e: unknown) {
       if (!isCurrentView()) return;
@@ -389,8 +393,7 @@ export function KioskPartMeasurementEditPage() {
     }
   };
 
-  const readOnly =
-    sheet?.status === 'FINALIZED' || sheet?.status === 'CANCELLED' || sheet?.status === 'INVALIDATED';
+  const readOnly = lockPrompt !== null || ['FINALIZED', 'CANCELLED', 'INVALIDATED'].includes(sheet?.status ?? '');
 
   const canAppendAnotherTemplate = Boolean(session && !session.completedAt);
 
@@ -424,11 +427,11 @@ export function KioskPartMeasurementEditPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 text-white">
-      {lockPrompt ? (
+      {lockPrompt === 'open' ? (
         <Card title="別端末が編集中">
           <p className="mb-2 text-sm text-slate-700">この端末で編集を引き継ぎますか？</p>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="secondary" className="min-h-11" onClick={() => setLockPrompt(false)}>
+            <Button type="button" variant="secondary" className="min-h-11" onClick={() => setLockPrompt('hidden')}>
               閉じる
             </Button>
             <Button type="button" variant="primary" className="min-h-11" onClick={() => void handleTransferLock()} disabled={busy}>

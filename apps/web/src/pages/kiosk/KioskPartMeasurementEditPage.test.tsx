@@ -336,7 +336,7 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     }), 'test-client');
   });
 
-  it('U42 writes manual saves after queued autosaves and consumes the debounce timer', async () => {
+  it('U42 sends the manual save after the in-flight autosave and drops the not-yet-sent one', async () => {
     vi.useFakeTimers();
     const draft = buildDraftSheet();
     mocks.getSheet.mockResolvedValue({ sheet: draft, session: null });
@@ -355,7 +355,7 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     const beforeFirstResponse = savedValues();
     await finishSave(draft);
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
-    expect(savedValues()).toEqual(['11', '12', '13']);
+    expect(savedValues()).toEqual(['11', '13']);
     expect(beforeFirstResponse).toEqual(['11']);
     expect(screen.getByText('保存しました。')).toBeInTheDocument();
   });
