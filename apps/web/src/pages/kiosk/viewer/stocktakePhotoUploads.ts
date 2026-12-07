@@ -1,7 +1,7 @@
-import { useSyncExternalStore } from 'react';
-
 import { stocktakeErrorMessage } from '../../../api/domains/stocktake';
 import { shelfPhotoSrc, type ShelfPhotoData } from '../../../features/mobile-placement/shelfPhoto/resizeShelfPhoto';
+
+import { createViewerStore } from './viewerStore';
 
 // Photos taken on the tablet upload one at a time behind the camera. The queue lives outside React so
 // leaving the record or the stocktake tab neither drops an upload nor hides its failure.
@@ -11,19 +11,14 @@ type State = { entries: ReadonlyMap<string, Entry>; error?: string };
 
 const keptRecords = 30;
 const empty: Entry = { shots: {}, saved: {}, pending: 0 };
-const listeners = new Set<() => void>();
-let state: State = { entries: new Map() };
+const store = createViewerStore<State>({ entries: new Map() });
+const { set } = store;
 let queue = Promise.resolve();
 
-function set(next: State) {
-  state = next;
-  listeners.forEach(listener => listener());
-}
-
-function change(id: string, update: (entry: Entry) => Entry, error = state.error) {
-  const entries = new Map(state.entries);
+function change(id: string, update: (entry: Entry) => Entry, error = store.get().error) {
+  const entries = new Map(store.get().entries);
   entries.delete(id);
-  entries.set(id, update(state.entries.get(id) ?? empty));
+  entries.set(id, update(store.get().entries.get(id) ?? empty));
   for (const [key, entry] of entries) {
     if (entries.size <= keptRecords) break;
     if (!entry.pending) entries.delete(key);
@@ -31,18 +26,13 @@ function change(id: string, update: (entry: Entry) => Entry, error = state.error
   set({ entries, error });
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
-}
-
 export function useStocktakePhotoUploads(id?: string) {
-  const current = useSyncExternalStore(subscribe, () => state);
+  const current = store.use();
   return { ...(id && current.entries.get(id)) || empty, error: current.error };
 }
 
 export function clearStocktakePhotoError() {
-  if (state.error) set({ ...state, error: undefined });
+  if (store.get().error) set({ ...store.get(), error: undefined });
 }
 
 export function uploadStocktakePhoto(id: string, slot: number, photo: ShelfPhotoData, save: () => Promise<string>) {
@@ -62,7 +52,7 @@ export function uploadStocktakePhoto(id: string, slot: number, photo: ShelfPhoto
       shots: error && latest(entry) ? { ...entry.shots, [slot]: undefined } : entry.shots,
       saved: savedAt && latest(entry) ? { ...entry.saved, [slot]: savedAt } : entry.saved,
       pending: entry.pending - 1
-    }), error ?? state.error);
+    }), error ?? store.get().error);
   });
 }
 

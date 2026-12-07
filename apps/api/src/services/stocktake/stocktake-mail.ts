@@ -107,12 +107,23 @@ export async function sendStocktakePdf(input: { localPart: string; scope: Stockt
   if (sending || rendering) throw new ApiError(409, '送信中です');
   sending = true;
   try {
+    const timingsMs: Record<string, number> = {};
+    let mark = performance.now();
+    const lap = (stage: string) => {
+      const now = performance.now();
+      timingsMs[stage] = Math.round(now - mark);
+      mark = now;
+    };
     await procedureManualGmailSender.assertAvailable();
+    lap('gmailCheck');
     const dateTime = formatProcedureManualMailTime(new Date());
     const targets = await listStocktakeTargets();
     const selected = scope === 'todo' ? targets.filter(target => !isStocktakeComplete(target)) : targets;
+    lap('targets');
     const html = await buildStocktakePdfHtml(selected, dateTime);
+    lap('photos');
     const pdf = await renderStocktakePdf(html);
+    lap('render');
     if (pdf.length > maxPdfBytes) throw new ApiError(413, pdfTooLarge);
     const to = localPart + '@' + domain;
     const { id } = await procedureManualGmailSender.send({
@@ -122,7 +133,8 @@ export async function sendStocktakePdf(input: { localPart: string; scope: Stockt
       text: '棚卸の部品一覧を添付しました。',
       pdf
     }, async () => {});
-    logger.info({ clientDeviceId, to, count: selected.length, scope }, 'Sent a stocktake PDF');
+    lap('gmailSend');
+    logger.info({ clientDeviceId, to, count: selected.length, scope, pdfBytes: pdf.length, timingsMs }, 'Sent a stocktake PDF');
     return { messageId: id };
   } finally {
     sending = false;

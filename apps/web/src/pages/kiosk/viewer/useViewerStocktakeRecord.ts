@@ -8,6 +8,7 @@ import {
 import { updateStocktakeTargetsCache } from '../../../features/stocktake/stocktakeCache';
 
 import { clearStocktakeCountError, useStocktakeCountSave } from './stocktakeCountSaves';
+import { clearStocktakeMailError, useStocktakeMailSend } from './stocktakeMailSend';
 import { clearStocktakePhotoError, useStocktakePhotoUploads } from './stocktakePhotoUploads';
 
 import type { StocktakePart, StocktakeTargetDto } from '@raspi-system/slip-match-core';
@@ -25,6 +26,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
   const target = targets.find(record => record.id === selectedId);
   const photoError = useStocktakePhotoUploads().error;
   const countError = useStocktakeCountSave().error;
+  const mailError = useStocktakeMailSend().error;
 
   function open(id: string | null, nextPicker: typeof picker = null) {
     setSelectedId(id);
@@ -143,7 +145,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     });
   }
 
-  return { target, picker, setPicker, scan, setScan, scanSlip, busy, error: error ?? photoError ?? countError,
-    clearError: () => { setError(undefined); clearStocktakePhotoError(); clearStocktakeCountError(); },
+  return { target, picker, setPicker, scan, setScan, scanSlip, busy, error: error ?? photoError ?? countError ?? mailError,
+    clearError: () => { setError(undefined); clearStocktakePhotoError(); clearStocktakeCountError(); clearStocktakeMailError(); },
     open, beginRecord, pickShelf, pickPart, run, saveTarget, updateTargets, mergeCount, remove };
 }

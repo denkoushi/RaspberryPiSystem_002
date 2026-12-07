@@ -1,7 +1,6 @@
 import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakePartKey, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { mailStocktakePdf, stocktakeErrorMessage } from '../../../api/domains/stocktake';
 import { Dialog } from '../../../components/ui/Dialog';
 import { BARCODE_FORMAT_PRESET_ALL_COMMON, BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../../../features/barcode-scan';
 import { SCAN_CAMERA_HOLD_MS } from '../../../features/barcode-scan/heldCameraStream';
@@ -16,6 +15,7 @@ import {
 } from '../../../features/stocktake/stocktakeView';
 import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 
+import { startStocktakeMail, useStocktakeMailSend } from './stocktakeMailSend';
 import { StocktakeDock, StocktakeRecord } from './StocktakeRecord';
 import { useViewerStocktakeRecord } from './useViewerStocktakeRecord';
 
@@ -33,38 +33,27 @@ const targetButton = 'h-14 w-[120px] shrink-0 rounded-xl border-2 text-[22px] fo
   + 'border-dashed border-inv-line2 text-inv-faint aria-pressed:border-0 aria-pressed:bg-inv-text aria-pressed:text-inv-bg';
 const dialog = '!rounded-[18px] !border-inv-line2 !bg-inv-s1 !text-inv-text [color-scheme:dark]';
 
-function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
-  targets: StocktakeTargetDto[]; domain: string; onClose: () => void; onSent: () => void;
+function StocktakeMailDialog({ targets, domain, onClose }: {
+  targets: StocktakeTargetDto[]; domain: string; onClose: () => void;
 }) {
   const [scope, setScope] = useState<StocktakeMailScope>('all');
   const [localPart, setLocalPart] = useState('');
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
   const [previewTime] = useState(() => formatTokyoDateTime(new Date()));
   const rows = filterStocktakeTargets(targets, scope);
 
-  async function send(event: FormEvent) {
+  function send(event: FormEvent) {
     event.preventDefault();
-    if (pending) return;
-    setPending(true);
-    setError('');
-    try {
-      await mailStocktakePdf(localPart.trim(), scope);
-      onSent();
-    } catch (error) {
-      setError(stocktakeErrorMessage(error, '送信できませんでした'));
-    } finally {
-      setPending(false);
-    }
+    startStocktakeMail(localPart.trim(), scope);
+    onClose();
   }
 
-  return <Dialog isOpen onClose={() => { if (!pending) onClose(); }} ariaLabel="PDF をメールで送る" size="lg"
+  return <Dialog isOpen onClose={onClose} ariaLabel="PDF をメールで送る" size="lg"
     className={dialog + ' w-full max-w-[620px] !p-[22px]'} overlayZIndex={65}>
-    <form onSubmit={send} className="flex flex-col gap-3.5" aria-busy={pending}>
+    <form onSubmit={send} className="flex flex-col gap-3.5">
       <h2 className="text-2xl font-black">PDF をメールで送る</h2>
       <div className="flex flex-wrap gap-2">
         {([['all', '全部'], ['todo', '入力中だけ']] as const).map(([key, label]) => <button type="button"
-          key={key} aria-pressed={scope === key} disabled={pending} onClick={() => setScope(key)}
+          key={key} aria-pressed={scope === key} onClick={() => setScope(key)}
           className={button + ' h-[52px] text-lg aria-pressed:border-inv-cyan aria-pressed:bg-inv-cyan aria-pressed:text-inv-cyan-ink'}>{label}</button>)}
       </div>
       <div className="max-h-[300px] overflow-auto rounded-md [@media(max-height:900px)]:max-h-[150px] bg-white p-3 text-[11px] text-[#111] [color-scheme:light]">
@@ -84,22 +73,21 @@ function StocktakeMailDialog({ targets, domain, onClose, onSent }: {
       </div>
       <label className="flex flex-wrap items-baseline gap-2 text-lg text-inv-muted">
         宛先
-        <input required maxLength={64} disabled={pending} autoCapitalize="none" spellCheck={false} inputMode="none" value={localPart}
+        <input required maxLength={64} autoCapitalize="none" spellCheck={false} inputMode="none" value={localPart}
           aria-label="宛先" onChange={event => setLocalPart(event.target.value)}
           className="min-w-0 max-w-52 flex-1 border-b-2 border-inv-line2 bg-inv-bg px-2 py-1 font-mono font-bold text-inv-text" />
         <strong className="break-all font-mono text-inv-text">@{domain}</strong>
       </label>
       <div className="grid grid-cols-10 gap-1.5">
-        {mailKeys.map(key => <button key={key} type="button" disabled={pending}
+        {mailKeys.map(key => <button key={key} type="button"
           aria-label={key === '⌫' ? '1文字消す' : undefined}
           onClick={() => setLocalPart(value => key === 'クリア' ? '' : key === '⌫' ? value.slice(0, -1) : (value + key).slice(0, 64))}
           className={`${keyBase} ${key.length > 1 || key === '⌫' ? 'text-lg' : 'text-2xl'} text-inv-text`}>{key}</button>)}
       </div>
-      {error && <p role="alert" className="text-inv-red">{error}</p>}
       <div className="flex justify-end gap-2.5">
-        <button type="button" className={button + ' h-14 px-6 text-xl'} onClick={onClose} disabled={pending}>やめる</button>
+        <button type="button" className={button + ' h-14 px-6 text-xl'} onClick={onClose}>やめる</button>
         <button className="h-14 rounded-xl bg-inv-cyan px-6 text-xl font-black text-inv-cyan-ink disabled:opacity-50"
-          type="submit" disabled={pending || !localPart.trim()}>送る</button>
+          type="submit" disabled={!localPart.trim()}>送る</button>
       </div>
     </form>
   </Dialog>;
@@ -125,6 +113,8 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
   const [filter, setFilter] = useState<StocktakeViewerFilter>('all');
   const [mailOpen, setMailOpen] = useState(false);
   const [notice, setNotice] = useState<{ text: string; mail?: boolean }>();
+  const mail = useStocktakeMailSend();
+  const sentSeen = useRef(mail.sent);
   const flow = useViewerStocktakeRecord(targets, text => setNotice({ text }));
   const { target, scan, busy } = flow;
   const groups = groupStocktakeTargets(targets);
@@ -153,6 +143,12 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
   }, [focusId]);
 
   useEffect(() => {
+    if (mail.sent === sentSeen.current) return;
+    sentSeen.current = mail.sent;
+    setNotice({ text: '送りました', mail: true });
+  }, [mail.sent]);
+
+  useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(undefined), 1500);
     return () => window.clearTimeout(timer);
@@ -167,8 +163,8 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
             aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
         </div>
         <span className="ml-1 text-xl font-black tabular-nums">{completed}<small className="text-[15px] font-bold text-inv-muted"> / {targets.length} 入力済</small></span>
-        <button type="button" className={button + ' ml-auto h-12 text-lg'} disabled={!mailDomain}
-          onClick={() => { setNotice(undefined); setMailOpen(true); }}>PDF をメール</button>
+        <button type="button" className={button + ' ml-auto h-12 text-lg'} disabled={!mailDomain || mail.sending}
+          onClick={() => { setNotice(undefined); setMailOpen(true); }}>{mail.sending ? '送信中…' : 'PDF をメール'}</button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {filter !== 'items' && !item.ready ? <p className="flex-1 p-3 text-inv-muted">読込中…</p>
@@ -202,8 +198,7 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
     </div>}
     <BarcodeScanModal tablet open={scan !== null} formats={BARCODE_FORMAT_PRESET_ALL_COMMON} engine="auto-native" camera={STOCKTAKE_SCAN_CAMERA} {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
       title="移動票・現品票を読む" showInstructions={false} onSuccess={flow.scanSlip} onAbort={() => flow.setScan(null)} />
-    {mailOpen && mailDomain && <StocktakeMailDialog targets={targets} domain={mailDomain} onClose={() => setMailOpen(false)}
-      onSent={() => { setMailOpen(false); setNotice({ text: '送りました', mail: true }); }} />}
+    {mailOpen && mailDomain && <StocktakeMailDialog targets={targets} domain={mailDomain} onClose={() => setMailOpen(false)} />}
     {notice && <div role="status" className={'pointer-events-none absolute z-20 bg-inv-text font-black text-inv-bg ' + (notice.mail
       ? 'bottom-[110px] left-1/2 -translate-x-1/2 rounded-[14px] px-[22px] py-3 text-center text-[22px]'
       : 'bottom-[126px] right-5 rounded-2xl px-6 py-3.5 text-[26px]')}>{notice.text}</div>}
