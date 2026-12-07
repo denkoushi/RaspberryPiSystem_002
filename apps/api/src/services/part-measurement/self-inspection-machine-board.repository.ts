@@ -14,10 +14,15 @@ import {
   isConfirmed
 } from './self-inspection/entry-persistence-status.js';
 import {
+  buildInspectorMeasurementCompletion,
+  templateConfigFromTemplate,
+} from './self-inspection/shared.js';
+import {
   MAX_DETAIL_MEASUREMENT_POINTS,
   MAX_HEATSTRIP_ENTRY_COLUMNS,
 } from '../signage/self-inspection-machine-board/layout-contracts.js';
 import type { SelfInspectionMachineBoardOutcomeInput } from './self-inspection-machine-board-outcome.js';
+import { countMachineBoardRejections, machineBoardInspectorEntrySelect } from './self-inspection-machine-board-rejections.js';
 
 export type { SignageMachineBoardScheduleRow, SignageMachineBoardScheduleFetchResult } from '../production-schedule/production-schedule-query.service.js';
 
@@ -253,18 +258,12 @@ function isPendingOutcomeValue(value: {
   return finalStatus.length > 0 ? finalStatus === 'PENDING' : value.reviewStatus === 'PENDING';
 }
 
-function isRejectedOutcomeValue(value: {
-  finalReviewStatus: string | null;
-}): boolean {
-  return ['REJECTED', 'FAIL', 'NG'].includes(normalizeOutcomeColumn(value.finalReviewStatus));
-}
-
 /**
  * ボードのカード判定に必要な列だけを取得する軽量 repository。
  *
  * セッションの候補が複数ある場合は、通常の詳細取得と同じ
  * `pickSessionForScheduleRow` を通す。全 entry の存在は仕掛中判定へ使う一方、
- * 進捗・判定列は CONFIRMED entry だけを集計する。
+ * 作業者の進捗・判定列は CONFIRMED entry だけを集計する。
  */
 export async function fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRowIds(
   scheduleRowIds: string[]
@@ -283,11 +282,23 @@ export async function fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRow
       expectedEntryCount: true,
       completedAt: true,
       updatedAt: true,
+      inspectorRemeasurementRequiredAt: true,
+      recordApproval: { select: { id: true } },
+      template: {
+        select: {
+          selfInspectionMode: true,
+          selfInspectionFixedCount: true,
+          selfInspectionSampleSize: true,
+          items: { select: { id: true } },
+        },
+      },
       entries: {
         select: {
+          entryIndex: true,
           persistenceStatus: true,
           values: {
             select: {
+              templateItemId: true,
               judgementResult: true,
               reviewStatus: true,
               finalReviewStatus: true,
@@ -295,6 +306,7 @@ export async function fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRow
           },
         },
       },
+      inspectorEntries: { select: machineBoardInspectorEntrySelect },
     },
   });
 
@@ -321,7 +333,20 @@ export async function fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRow
     const values = confirmedEntries.flatMap((entry) => entry.values);
     const pendingReviewCount = values.filter(isPendingOutcomeValue).length;
     const directFailCount = values.filter((value) => value.judgementResult === 'FAIL').length;
-    const rejectedCount = values.filter(isRejectedOutcomeValue).length;
+    const rejectedCount = countMachineBoardRejections(confirmedEntries, session.inspectorEntries);
+    const inspectorMeasurementState =
+      session.inspectorRemeasurementRequiredAt && !session.recordApproval && !session.completedAt
+        ? buildInspectorMeasurementCompletion({
+            inspectorRemeasurementRequiredAt: session.inspectorRemeasurementRequiredAt,
+            template: {
+              ...templateConfigFromTemplate(session.template),
+              itemIds: session.template.items.map((item) => item.id),
+            },
+            plannedQuantity: session.plannedQuantity,
+            operatorEntries: session.entries,
+            inspectorEntries: session.inspectorEntries,
+          }).state
+        : 'not_required';
     result.set(scheduleRowId, {
       scheduleRowId,
       sessionId: session.id,
@@ -334,6 +359,9 @@ export async function fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRow
       pendingReviewCount,
       directFailCount,
       rejectedCount,
+      finalizationPending: inspectorMeasurementState === 'complete',
+      inspectorMeasurementInProgress:
+        inspectorMeasurementState === 'pending' || inspectorMeasurementState === 'in_progress',
       judgementResults: values.map((value) => value.judgementResult),
       reviewStatuses: values.map((value) => value.reviewStatus),
       finalReviewStatuses: values.map((value) => value.finalReviewStatus),

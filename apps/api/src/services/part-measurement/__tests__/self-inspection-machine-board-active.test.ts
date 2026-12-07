@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -7,6 +8,12 @@ import {
 } from '../self-inspection-machine-board-active.js';
 import { aggregateSelfInspectionMachineBoardCards } from '../self-inspection-machine-board-aggregation.js';
 import type { SelfInspectionMachineBoardActiveSession } from '../self-inspection-machine-board-active.repository.js';
+
+const tolerance = {
+  lowerLimit: new Prisma.Decimal(130),
+  upperLimit: new Prisma.Decimal(131),
+  depthMode: 'MEASURED',
+} as const;
 
 function session(
   overrides: Partial<SelfInspectionMachineBoardActiveSession> = {}
@@ -40,6 +47,7 @@ function session(
         persistenceStatus: 'CONFIRMED',
         values: [
           {
+            templateItemId: 'item-1',
             judgementResult: null,
             reviewStatus: 'NOT_REQUIRED',
             finalReviewStatus: null,
@@ -80,6 +88,7 @@ describe('self-inspection-machine-board-active', () => {
             persistenceStatus: 'DRAFT',
             values: [
               {
+                templateItemId: 'item-1',
                 judgementResult: 'FAIL',
                 reviewStatus: 'PENDING',
                 finalReviewStatus: null,
@@ -113,6 +122,7 @@ describe('self-inspection-machine-board-active', () => {
               persistenceStatus: 'CONFIRMED',
               values: [
                 {
+                  templateItemId: 'item-1',
                   judgementResult: 'PASS',
                   reviewStatus: 'PENDING',
                   finalReviewStatus: 'APPROVED',
@@ -145,6 +155,7 @@ describe('self-inspection-machine-board-active', () => {
             persistenceStatus: 'CONFIRMED',
             values: [
               {
+                templateItemId: 'item-1',
                 judgementResult: 'PASS',
                 reviewStatus: 'PENDING',
                 finalReviewStatus: 'APPROVED',
@@ -158,8 +169,9 @@ describe('self-inspection-machine-board-active', () => {
             values: [
               {
                 templateItemId: 'item-1',
-                inspectorValue: 130.18,
+                inspectorValue: new Prisma.Decimal(130.18),
                 inspectorJudgementResult: null,
+                templateItem: tolerance,
               },
             ],
           },
@@ -168,6 +180,36 @@ describe('self-inspection-machine-board-active', () => {
     ]);
 
     expect(aggregateSelfInspectionMachineBoardCards(rows)[0]?.outcome).toBe('pending');
+  });
+
+  it('counts inspector NG and out-of-tolerance measurements on the active board', () => {
+    const activeSession = session();
+    const rows = mapSelfInspectionMachineBoardActiveSessionsToAggregationRows([
+      {
+        ...activeSession,
+        template: { ...activeSession.template, items: [{ id: 'item-1' }, { id: 'item-2' }] },
+        inspectorEntries: [{
+          entryIndex: 0,
+          values: [
+            {
+              templateItemId: 'item-1',
+              inspectorValue: new Prisma.Decimal(132),
+              inspectorJudgementResult: null,
+              templateItem: tolerance,
+            },
+            {
+              templateItemId: 'item-2',
+              inspectorValue: null,
+              inspectorJudgementResult: 'FAIL',
+              templateItem: { lowerLimit: null, upperLimit: null, depthMode: 'MEASURED' },
+            },
+          ],
+        }],
+      },
+    ]);
+
+    expect(rows[0]?.outcome).toMatchObject({ rejectedCount: 2 });
+    expect(aggregateSelfInspectionMachineBoardCards(rows)[0]?.outcome).toBe('rejected');
   });
 
   it('sorts active cards by newest updatedAt with a stable card-key tie-break', () => {

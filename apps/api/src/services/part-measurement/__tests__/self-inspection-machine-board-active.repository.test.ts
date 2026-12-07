@@ -76,6 +76,18 @@ describe('self-inspection-machine-board-active.repository', () => {
         take: SELF_INSPECTION_MACHINE_BOARD_ACTIVE_SESSION_LIMIT + 1,
       })
     );
+    expect(findMany.mock.calls[0]?.[0].select).toMatchObject({
+      entries: { select: { values: { select: { templateItemId: true } } } },
+      inspectorEntries: {
+        select: {
+          values: {
+            select: {
+              templateItem: { select: { lowerLimit: true, upperLimit: true, depthMode: true } },
+            },
+          },
+        },
+      },
+    });
   });
 
   it('caps caller limit at 200 and returns false when the DB result fits', async () => {
