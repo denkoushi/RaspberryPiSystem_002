@@ -111,12 +111,10 @@ export async function resetSelfInspectionSession(
         orderBy: { version: 'desc' },
         include: partMeasurementTemplateFullInclude
       });
-    // 新規開始と同じ順: 日程行の工順に一致する専用版 → 共通版(工順なし)
+    // 日程行の工順に一致する専用版があればそれを使い、無いときだけ共通版(工順なし)にする
     const dedicatedTemplate = scheduleFkojun ? await findActiveTemplate([{ fkojun: scheduleFkojun }]) : null;
     const activeTemplate =
-      dedicatedTemplate && hasInspectionDrawingTemplateForReset(dedicatedTemplate)
-        ? dedicatedTemplate
-        : await findActiveTemplate([{ fkojun: '' }, { fkojun: null }]);
+      dedicatedTemplate ?? (await findActiveTemplate([{ fkojun: '' }, { fkojun: null }]));
     if (!activeTemplate || !hasInspectionDrawingTemplateForReset(activeTemplate)) {
       throw new ApiError(400, '有効な自主検査図面テンプレートがないためリセットできません');
     }
