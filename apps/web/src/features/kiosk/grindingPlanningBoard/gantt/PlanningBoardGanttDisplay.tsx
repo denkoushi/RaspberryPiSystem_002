@@ -43,7 +43,7 @@ type Props = PlanningBoardGanttProps & {
 const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function TwoMachineGantt(props, ref) {
   const candidates = props.resourceLanes ?? props.layout.groups.map(group => group.resource!).filter(Boolean);
   const resources = useMemo(() => planningBoardPair(props.singleResourceCd, props.resourceLanes)!, [props.singleResourceCd, props.resourceLanes]);
-  const [dragPreview, setDragPreview, dragPointer, subscribeDragPreview, dragStore] = usePlanningBoardDragPreview();
+  const [dragPreview, setDragPreview, dragPointer, subscribeDragPreview, dragStore] = usePlanningBoardDragPreview(false);
   const paneDragLanes = useRef(new Map<string, readonly ForwardDragLane[]>());
   const dragLanes = useRef<readonly ForwardDragLane[]>([]);
   const registerDragLanes = useCallback((resource: string, lanes: readonly ForwardDragLane[] | null) => {

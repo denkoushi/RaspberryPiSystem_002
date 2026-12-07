@@ -8,7 +8,7 @@ import { comparePlanningBoardBarOrder, comparePlanningBoardItemPosition } from '
 import { usePersistedPlanningBoardTopHidden } from '../usePersistedPlanningBoardTopHidden';
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
-import { invalidateForwardDropCache } from './planningBoardForwardDrop';
+import { beginForwardDropCache, invalidateForwardDropCache, scheduleForwardDrop } from './planningBoardForwardDrop';
 import { canReorderForwardBars } from './planningBoardForwardQueue';
 import { PlanningBoardSeibanDrawerButton, PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
@@ -341,11 +341,15 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     if (!current || current.pointerId !== event.pointerId || !getDrop || !onDragPreview) return;
     if (!current.active && Math.hypot(event.clientX - current.x, event.clientY - current.y) < 8) return;
     if (!current.active && !gate.attempt()) { suppressClick.current = true; clearDrag(); return; }
+    const starting = !current.active;
     current.active = true;
     suppressClick.current = true;
     event.preventDefault();
-    onDragPreview({ source: 'shelf', bar: current.source, x: event.clientX, y: event.clientY, allowed: current.allowed,
-      drop: getDrop(event.clientX, event.clientY, current.source, current.allowed, current.moving, entryMode) });
+    const { clientX: x, clientY: y } = event;
+    const resolve = () => onDragPreview({ source: 'shelf', bar: current.source, x, y, allowed: current.allowed,
+      drop: getDrop(x, y, current.source, current.allowed, current.moving, entryMode) });
+    if (starting) { beginForwardDropCache(); resolve(); }
+    else scheduleForwardDrop(resolve);
   };
   const endDrag = (event: PointerEvent<HTMLButtonElement>) => {
     const current = drag.current;

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { api, getResolvedClientKey } from '../../../../api/client';
 import { useKioskGrindingPlanningBoardProgressive, useKioskGrindingPlanningBoardLoad, useKioskProductionScheduleResources, useKioskGrindingPlanningBoardDueDetail, useKioskGrindingPlanningBoardProcessChips } from '../../../../api/hooks';
+import { isForwardDragActive, subscribeForwardDragActivity } from '../gantt/planningBoardForwardDrop';
 import { collectPlanningBoardProcessChipParts } from '../planningBoardProcessChipData';
 
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
+
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { MachineSignalResourceUptime } from '../../../../api/domains/machine-signal';
@@ -20,6 +22,26 @@ import type {
 const base = '/kiosk/production-schedule/grinding-planning-board';
 type Resources = { resources: string[]; resourceItems: { resourceCd: string; excluded: boolean }[]; resourceNameMap: Record<string, string[]> };
 type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string };
+
+function dragDeferredInterval(run: () => void, intervalMs: number, immediate = false) {
+  let deferred = false;
+  let stopped = false;
+  const tick = () => {
+    if (stopped) return;
+    if (isForwardDragActive()) { deferred = true; return; }
+    deferred = false;
+    run();
+  };
+  const unsubscribe = subscribeForwardDragActivity(() => {
+    if (deferred && !isForwardDragActive()) {
+      // Let pointerup hand off the reorder or move before starting background reads.
+      queueMicrotask(() => { if (deferred) tick(); });
+    }
+  });
+  if (immediate) tick();
+  const timer = setInterval(tick, intervalMs);
+  return () => { stopped = true; clearInterval(timer); unsubscribe(); };
+}
 
 /** This page's reads own their cancellation, generation and success reporting; no shared interceptors. */
 function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortSignal) => Promise<T>, enabled = true, refetchIntervalMs: number | false = 300_000) {
@@ -70,10 +92,11 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     if (!enabled || offline.frozen) return;
     if (previousScope.current !== scopeKey || !result.data) void refetch();
     previousScope.current = scopeKey;
-    if (refetchIntervalMs === false) return;
-    const timer = setInterval(() => { void refetch({ cancelRefetch: key !== 'board' }); }, refetchIntervalMs);
-    return () => clearInterval(timer);
-  }, [key, scopeKey, enabled, offline.frozen, refetch, result.data, refetchIntervalMs]);
+  }, [scopeKey, enabled, offline.frozen, refetch, result.data]);
+  useEffect(() => {
+    if (!enabled || offline.frozen || refetchIntervalMs === false) return;
+    return dragDeferredInterval(() => { void refetch({ cancelRefetch: key !== 'board' }); }, refetchIntervalMs);
+  }, [key, enabled, offline.frozen, refetch, refetchIntervalMs]);
   const frozenResult = useFrozenValue(result);
   const visibleFetching = useFrozenValue(fetching);
   return { ...frozenResult, refetch, isFetching: visibleFetching, isLoading: !frozenResult.data && !frozenResult.isError,
@@ -228,9 +251,8 @@ function usePlanningBoardArrivalRefresh(paused: boolean, board: {
         // Keep the last revision so the next poll can retry.
       } finally { pending = undefined; }
     };
-    void poll();
-    const timer = setInterval(() => { void poll(); }, 15_000);
-    return () => { clearInterval(timer); pending?.abort(); unsubscribe(); };
+    const stop = dragDeferredInterval(() => { void poll(); }, 15_000, true);
+    return () => { stop(); pending?.abort(); unsubscribe(); };
   }, [paused, frozen, online, gate, subscribeFreeze]);
 }
 

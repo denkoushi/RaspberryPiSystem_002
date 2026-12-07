@@ -1411,7 +1411,7 @@ describe('two-machine forward dragging', () => {
     begin(source, target);
     const insertion = screen.getByTestId('planning-gantt-insertion');
     expect(insertion.closest('[data-gantt-window-row]')).toBe(target.closest('[data-gantt-window-row]'));
-    expect(insertion.style.left).toBe(target.style.left);
+    expect(insertion.style.transform).toBe(`translate3d(${target.style.left}, 0, 0)`);
     expect(target.closest('[data-gantt-lane-resource]')!.querySelector(':scope > [data-gantt-lane-outline]')).toHaveStyle({ opacity: '1' });
     const arrow = screen.getByTestId('planning-gantt-drag-arrow').querySelector('path[stroke]')!;
     expect(arrow).toHaveAttribute('stroke', 'rgb(52 211 153)');
@@ -1495,7 +1495,7 @@ describe('two-machine forward dragging', () => {
     begin(source, target, 10000);
     const insertion = screen.getByTestId('planning-gantt-insertion');
     expect(insertion.closest('[data-gantt-window-row]')).toBe(target.closest('[data-gantt-window-row]'));
-    expect(parseFloat(insertion.style.left)).toBeCloseTo(parseFloat(target.style.left) + parseFloat(target.style.width) + 2);
+    expect(parseFloat(insertion.style.transform.slice('translate3d('.length))).toBeCloseTo(parseFloat(target.style.left) + parseFloat(target.style.width) + 2);
     end(source, 10000);
     expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(items[0], '022', items[1], 'after');
   });

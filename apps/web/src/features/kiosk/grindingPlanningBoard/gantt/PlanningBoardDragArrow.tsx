@@ -1,12 +1,14 @@
-import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
+import { normalizeFullMachineName } from '../../productionSchedule/machineName';
 import { pageZoom } from '../pageZoom';
 
 import { subscribeForwardDropGeometry } from './planningBoardForwardDrop';
+import { ghostMaxWidth, ghostTransform } from './usePlanningBoardSharedDrag';
 
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
-import type { ForwardDragStore } from './usePlanningBoardSharedDrag';
+import type { ForwardDragStore, SharedForwardDrag } from './usePlanningBoardSharedDrag';
 import type { RefObject } from 'react';
 
 const noopSubscribe = () => () => undefined;
@@ -45,8 +47,7 @@ export function PlanningBoardDragArrow({ preview, viewport, subscribe, store }: 
     };
     measure();
     // Auto-scroll may move the marker while the logical drop target stays unchanged.
-    // The queue panel keeps its own insertion marker, so queue drags (and callers without a store) still follow every frame.
-    if (preview.source === 'shelf-selection' || (store && preview.source !== 'queue')) {
+    if (preview.source === 'shelf-selection' || store) {
       window.addEventListener('scroll', measure, true);
       window.addEventListener('resize', measure);
       const unsubscribe = subscribeForwardDropGeometry(measure);
@@ -65,4 +66,46 @@ export function PlanningBoardDragArrow({ preview, viewport, subscribe, store }: 
     <defs><marker id="planning-forward-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="rgb(52 211 153)" /></marker></defs>
     <path d={`M${x} ${y} Q${(x + tx) / 2} ${Math.min(y, ty) - 35} ${tx} ${ty}`} fill="none" stroke="rgb(52 211 153)" strokeWidth="3" markerEnd="url(#planning-forward-arrow)" />
   </svg>, document.body);
+}
+
+
+type DragEffectsProps = {
+  store: ForwardDragStore;
+  subscribe: (listener: () => void) => () => void;
+  viewport: RefObject<HTMLDivElement | null>;
+};
+
+export const PlanningBoardDragEffects = memo(function PlanningBoardDragEffects({ store, subscribe, viewport, fallback, resource, sharedLanes }: DragEffectsProps & {
+  fallback: ForwardDragPreview | null;
+  resource: string | null | undefined;
+  sharedLanes?: SharedForwardDrag['lanes'];
+}) {
+  const active = useSyncExternalStore(store.subscribe, store.origin);
+  const preview = active ?? fallback;
+  if (!preview || (sharedLanes && (active
+    ? (active.source === 'shelf' ? sharedLanes.current[0]?.resource !== resource : active.bar.resource !== resource)
+    : fallback?.drop?.resource !== resource))) return null;
+  return <>
+    <PlanningBoardDragArrow preview={preview} viewport={viewport} subscribe={subscribe} store={store} />
+    {active && <PlanningBoardDragGhost preview={active} store={store} subscribe={subscribe} />}
+  </>;
+});
+
+function PlanningBoardDragGhost({ preview, store, subscribe }: Omit<DragEffectsProps, 'viewport'> & { preview: ForwardDragPreview }) {
+  const element = useRef<HTMLDivElement>(null);
+  const [maxWidth] = useState(() => ghostMaxWidth(store.prepared()?.x ?? preview.x));
+  useLayoutEffect(() => {
+    const move = () => {
+      const position = store.get();
+      if (element.current && position) element.current.style.transform = ghostTransform(position.x, position.y);
+    };
+    move();
+    return subscribe(move);
+  }, [store, subscribe]);
+  return createPortal(<div ref={element} data-testid="planning-gantt-drag-ghost"
+    className="pointer-events-none fixed left-0 top-0 z-[110] rounded shadow-2xl border-2 border-amber-400 bg-slate-950 px-2 py-1 text-[13px] text-slate-100"
+    style={{ maxWidth, willChange: 'transform' }}>
+    <strong className="font-mono">{preview.bar.resource}</strong> {preview.bar.item.kind === 'test'
+      ? normalizeFullMachineName(preview.bar.item.name) : preview.bar.item.fhinmei || preview.bar.item.fhincd}
+  </div>, document.body);
 }
