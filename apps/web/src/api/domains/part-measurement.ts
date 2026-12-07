@@ -704,7 +704,7 @@ export async function recordSelfInspectionInstrumentPreUseInspection(
   entryIndex: number,
   body: {
     instrumentTagUid: string;
-    employeeTagUid?: string;
+    employeeTagUid?: string | null;
     measurementActorAuthenticationId: string;
   },
   clientKey?: string
@@ -734,7 +734,7 @@ export async function recordSelfInspectionInspectorInstrumentPreUseInspection(
   entryIndex: number,
   body: {
     instrumentTagUid: string;
-    employeeTagUid?: string;
+    employeeTagUid?: string | null;
     measurementActorAuthenticationId: string;
   },
   clientKey?: string
