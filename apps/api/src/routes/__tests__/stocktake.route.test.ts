@@ -24,6 +24,7 @@ const mock = vi.hoisted(() => ({
   scheduleQuery: vi.fn(),
   resolveMachine: vi.fn(),
   seibanProgress: vi.fn(),
+  machineNames: vi.fn(),
   purchaseLookup: vi.fn(),
   convert: vi.fn(),
   assertAvailable: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock('../../services/production-schedule/production-schedule-lookup.service.j
   resolveMachineNameForSeiban: mock.resolveMachine
 }));
 vi.mock('../../services/production-schedule/seiban-progress.service.js', () => ({ fetchSeibanProgressRows: mock.seibanProgress }));
+vi.mock('../../services/production-schedule/seiban-machine-display-names.service.js', () => ({ resolveSeibanMachineDisplayNamesBatched: mock.machineNames }));
 vi.mock('../../services/purchase-order-lookup/purchase-order-lookup-query.service.js', () => ({ findPurchaseOrderLookupRows: mock.purchaseLookup }));
 vi.mock('../../services/kiosk-documents/adapters/playwright-html-to-pdf.adapter.js', () => ({
   PlaywrightHtmlToPdfAdapter: class { convert = mock.convert; }
@@ -411,12 +413,13 @@ describe('stocktake routes', () => {
 
   it('lists every schedule part and imported part with machine names and no limit', async () => {
     mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
-    mock.seibanProgress.mockResolvedValueOnce([{ fseiban: scheduleGuide.fseiban, machineName: 'RS-200' }]);
+    mock.machineNames.mockResolvedValueOnce({ machineNames: { [scheduleGuide.fseiban]: 'RS-200' } });
     mock.target.findMany.mockResolvedValueOnce([{ fseiban: 'a123456', fhincd: 'sg-0412', partName: 'スライドガイド', machineName: 'RS-200' },
       { fseiban: 'B1', fhincd: 'ONLY-IMPORTED', partName: null, machineName: null }]);
     const reply = await app.inject({ url: partsPath, headers: device });
     expect(reply.json()).toEqual([guide, { fseiban: 'B1', fhincd: 'ONLY-IMPORTED', partName: null, machineName: null }]);
     expect(mock.scheduleQuery.mock.calls[0].at(-1)).toBeNull();
+    expect(mock.seibanProgress).not.toHaveBeenCalled();
   });
 
   it('stores a slip on a blank record and recalculates both results when linking a part', async () => {

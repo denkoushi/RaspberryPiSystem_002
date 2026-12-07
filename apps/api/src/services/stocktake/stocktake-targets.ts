@@ -23,6 +23,8 @@ import { escapeForIlike } from '../mobile-placement/part-search/part-search-norm
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../production-schedule/constants.js';
 import { resolveMachineNameForSeiban } from '../production-schedule/production-schedule-lookup.service.js';
 import { buildMaxProductNoWinnerCondition } from '../production-schedule/row-resolver/index.js';
+import { resolveSeibanMachineDisplayNamesBatched } from '../production-schedule/seiban-machine-display-names.service.js';
+import { isMissingSeibanMachineName } from '../production-schedule/seiban-machine-name-state.js';
 import { fetchSeibanProgressRows } from '../production-schedule/seiban-progress.service.js';
 import { findPurchaseOrderLookupRows } from '../purchase-order-lookup/purchase-order-lookup-query.service.js';
 
@@ -218,8 +220,9 @@ function toDecidedPart(target: { fseiban: string | null; fhincd: string | null; 
 
 export async function listStocktakeParts() {
   const rows = await findScheduleParts(Prisma.sql`TRUE`);
-  const machines = new Map((await fetchSeibanProgressRows([...new Set(rows.map(row => row.fseiban))]))
-    .map(row => [row.fseiban, row.machineName?.trim() || null]));
+  // Machine names only: the progress aggregation is too heavy for every seiban in the schedule.
+  const { machineNames } = await resolveSeibanMachineDisplayNamesBatched([...new Set(rows.map(row => row.fseiban))]);
+  const machines = new Map(Object.entries(machineNames).map(([fseiban, name]) => [fseiban, isMissingSeibanMachineName(name) ? null : name?.trim() || null]));
   const imported = await prisma.stocktakeTarget.findMany({
     where: { fseiban: { not: null }, fhincd: { not: null } }, select: decidedPartSelect, orderBy: targetOrder
   });

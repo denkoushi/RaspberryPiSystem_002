@@ -63,7 +63,7 @@ export const stocktakeAllPartsQuery = queryOptions({
   queryFn: async ({ signal }) => (await api.get<StocktakePart[]>(stocktakePath + '/parts', { signal })).data,
   networkMode: 'always',
   retry: false,
-  staleTime: 30 * 60 * 1000,
+  staleTime: 5 * 60 * 1000,
   gcTime: 30 * 60 * 1000
 });
 

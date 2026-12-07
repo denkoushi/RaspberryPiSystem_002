@@ -69,6 +69,9 @@ function indexPart(part: StocktakePart) {
   return { part, machine, name, seiban, hinban, all: [machine, name, seiban, hinban].join('\n') };
 }
 
+// A stable combine keeps the results array the same between renders, so the memos below hold.
+const keepResults = <T,>(results: T) => results;
+
 // The full part list stays in the query cache, so reopening the picker reuses its normalized entries.
 const indexedParts = new WeakMap<StocktakePart, ReturnType<typeof indexPart>>();
 function indexPartOnce(part: StocktakePart) {
@@ -109,7 +112,7 @@ export function StocktakePartPicker({ placements, targets, onPick, onScan, onClo
   const search = active === 'machine' ? '' : word || words.all || words.name || words.seiban || words.hinban;
   // The API matches literal substrings, so kana keys need both spellings.
   const queries = search && !allParts ? [...new Set([search, hiraganaToKatakana(search)])].map(stocktakePartsQuery) : [];
-  const matches = useQueries({ queries });
+  const matches = useQueries({ queries, combine: keepResults });
   const canSearchMore = !allParts && active !== 'machine' && (!word || matches.some(result =>
     !result.isSuccess || result.isFetching || result.data.length >= stocktakePartsSearchLimit));
   const needle = normalizeViewerValue(word);
