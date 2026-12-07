@@ -20,6 +20,7 @@ import { hasStocktakePart } from '../../features/stocktake/stocktakeItemTarget';
 import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeView';
 
 import { StocktakePanel } from './viewer/StocktakePanel';
+import { useStocktakeEnabled } from './viewer/useStocktakeEnabled';
 import { useStocktakeItemToggle, type StocktakeItemToggle } from './viewer/useStocktakeItemToggle';
 import { useViewerData } from './viewer/useViewerData';
 
@@ -54,11 +55,11 @@ const tabClass = (on: boolean) => `h-12 shrink-0 whitespace-nowrap px-3.5 text-l
 const chipClass = (on: boolean, width = 'px-3.5') => `h-11 ${width} text-base font-bold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
 const navButton = 'inline-flex h-12 shrink-0 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s2 text-lg font-bold text-inv-text';
 
-function PartCard({ row, now, focused = false, item }: { row: HaizenOverviewRow; now: number; focused?: boolean; item: StocktakeItemToggle }) {
+function PartCard({ row, now, focused = false, item, enabled }: { row: HaizenOverviewRow; now: number; focused?: boolean; item: StocktakeItemToggle; enabled: boolean | undefined }) {
   const ref = useRef<HTMLElement | null>(null);
   useEffect(() => { if (focused) ref.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); }, [focused]);
   const facts: [string, string][] = [['製番', row.fseiban || '—'], ['品番', row.fhincd || '—'], ['製造オーダー', row.manufacturingOrderBarcodeRaw], ['機種名', normalizeMachineName(row.machineName) || '—'], ['分配', formatHaizenBranch(row.branchNo)]];
-  const targetable = hasStocktakePart(row);
+  const targetable = hasStocktakePart(row) && enabled !== false;
   const on = item.isTarget(row);
   const card = `relative flex flex-col gap-1.5 rounded-[14px] border px-4 py-3 text-left text-inv-text transition-colors duration-700 ${targetable ? 'pr-[156px]' : ''} ${focused ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line bg-inv-s2'}`;
   const body = <>
@@ -76,7 +77,7 @@ function PartCard({ row, now, focused = false, item }: { row: HaizenOverviewRow;
 /** About one screen of cards; the rest follow right after the first paint so opening a full shelf is not held by them. */
 const FIRST_PART_CARDS = 10;
 
-function ShelfPartCards({ rows, now, focusRowId, item }: { rows: HaizenOverviewRow[]; now: number; focusRowId: string | null; item: StocktakeItemToggle }) {
+function ShelfPartCards({ rows, now, focusRowId, item, enabled }: { rows: HaizenOverviewRow[]; now: number; focusRowId: string | null; item: StocktakeItemToggle; enabled: boolean | undefined }) {
   const [all, setAll] = useState(rows.length <= FIRST_PART_CARDS);
   useEffect(() => {
     if (all) return;
@@ -85,7 +86,7 @@ function ShelfPartCards({ rows, now, focusRowId, item }: { rows: HaizenOverviewR
   }, [all]);
   // A part picked from search past the first screen shows every card at once, so it can still scroll to the center.
   const shown = all || rows.findIndex(row => row.id === focusRowId) >= FIRST_PART_CARDS ? rows : rows.slice(0, FIRST_PART_CARDS);
-  return <>{shown.map(row => <PartCard key={row.id} row={row} now={now} focused={row.id === focusRowId} item={item} />)}</>;
+  return <>{shown.map(row => <PartCard key={row.id} row={row} now={now} focused={row.id === focusRowId} item={item} enabled={enabled} />)}</>;
 }
 
 function VerifyDetail({ record, shelves, retryKey }: { record: HaizenVerifyRecord; shelves: RegisteredShelfEntryDto[]; retryKey: number }) {
@@ -137,6 +138,7 @@ export function KioskViewerPage() {
   const stocktakeQuery = useQuery({ ...stocktakeTargetsQuery, enabled: stocktake || (view === 'haizen' && shelfCode !== null), refetchInterval: 30_000 });
   const [targetError, setTargetError] = useState<string>();
   const item = useStocktakeItemToggle(stocktakeQuery.data?.targets, setTargetError);
+  const stocktakeEnabled = useStocktakeEnabled(stocktakeQuery.data, setTargetError);
   useEffect(() => {
     if (!targetError) return;
     const timer = window.setTimeout(() => setTargetError(undefined), 1500);
@@ -255,7 +257,7 @@ export function KioskViewerPage() {
     </Suspense>}
     {!mobileTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
     {!mobileTab && !stocktake && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
-    {stocktake && (stocktakeQuery.data || stocktakeQuery.isPending) && <StocktakePanel {...(stocktakeQuery.data ?? { targets: [], completed: 0, mailDomain: null })} words={stocktakeWords} searchOpen={searchOpen}
+    {stocktake && (stocktakeQuery.data || stocktakeQuery.isPending) && <StocktakePanel {...(stocktakeQuery.data ?? { targets: [], completed: 0, mailDomain: null })} enabled={stocktakeEnabled.enabled} onToggleEnabled={() => void stocktakeEnabled.toggle()} words={stocktakeWords} searchOpen={searchOpen}
       items={data?.placements.rows ?? []} shelfName={itemShelfName} item={item}
       onWords={setStocktakeWords} onCloseSearch={() => setSearchOpen(false)} />}
     {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
@@ -274,7 +276,7 @@ export function KioskViewerPage() {
         <span className="absolute bottom-3 right-3 rounded-xl bg-inv-bg/85 px-3.5 py-1.5 text-[22px] font-extrabold">{(rowsByShelf.get(current.shelfCodeRaw) ?? []).length ? `${rowsByShelf.get(current.shelfCodeRaw)!.length}件` : '空き'}</span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
-        <ShelfPartCards key={current.shelfCodeRaw} rows={buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], [])} now={now} focusRowId={focusRowId} item={item} />
+        <ShelfPartCards key={current.shelfCodeRaw} rows={buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], [])} now={now} focusRowId={focusRowId} item={item} enabled={stocktakeEnabled.enabled} />
       </div>
     </div>}
     {data && view === 'history' && <div className="flex min-h-0 flex-1 flex-col">

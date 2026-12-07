@@ -7,6 +7,6 @@ import type { QueryClient } from '@tanstack/react-query';
 export function updateStocktakeTargetsCache(client: QueryClient, update: (targets: StocktakeTargetDto[]) => StocktakeTargetDto[]) {
   client.setQueryData(stocktakeTargetsQuery.queryKey, old => {
     const targets = update(old?.targets ?? []);
-    return { mailDomain: old?.mailDomain ?? null, targets, completed: targets.filter(isStocktakeComplete).length };
+    return { ...old, mailDomain: old?.mailDomain ?? null, targets, completed: targets.filter(isStocktakeComplete).length };
   });
 }

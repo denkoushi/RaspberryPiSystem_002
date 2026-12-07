@@ -26,7 +26,8 @@ import type { FormEvent } from 'react';
 
 const segment = 'inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2';
 const chip = 'h-11 whitespace-nowrap bg-inv-s2 px-3.5 text-base font-bold text-inv-muted aria-pressed:bg-inv-cyan aria-pressed:text-inv-cyan-ink';
-const button = 'rounded-xl border border-inv-line2 bg-inv-s2 px-4 font-extrabold text-inv-text disabled:opacity-50';
+const buttonBase = 'rounded-xl border border-inv-line2 bg-inv-s2 px-4 font-extrabold disabled:opacity-50';
+const button = buttonBase + ' text-inv-text';
 const mailKeys = [...alnumRows.flat().filter(key => /^[0-9A-Z-]$/.test(key)).map(key => key.toLowerCase()), '.', '_', 'クリア', '⌫'];
 const STOCKTAKE_SCAN_CAMERA = { holdMs: SCAN_CAMERA_HOLD_MS, constraints: stocktakeCameraConstraints };
 const targetButton = 'h-14 w-[120px] shrink-0 rounded-xl border-2 text-[22px] font-black disabled:opacity-50 '
@@ -110,15 +111,17 @@ function TargetButton({ row, item }: { row: HaizenOverviewRow; item: StocktakeIt
     disabled={!item.canToggle(row)} onClick={() => void item.toggle(row)}>対象</button>;
 }
 
-export function StocktakePanel({ targets, completed, mailDomain, words, searchOpen, items, shelfName, item, onWords, onCloseSearch }: {
+export function StocktakePanel({ targets, completed, mailDomain, enabled, words, searchOpen, items, shelfName, item, onToggleEnabled, onWords, onCloseSearch }: {
   targets: StocktakeTargetDto[];
   completed: number;
   mailDomain: string | null;
+  enabled: boolean | undefined;
   words: StocktakeSearchWords;
   searchOpen: boolean;
   items: HaizenOverviewRow[];
   shelfName: (code: string) => string;
   item: StocktakeItemToggle;
+  onToggleEnabled: () => void;
   onWords: (words: StocktakeSearchWords) => void;
   onCloseSearch: () => void;
 }) {
@@ -175,21 +178,24 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
             aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
         </div>
         <span className="ml-1 text-xl font-black tabular-nums">{completed}<small className="text-[15px] font-bold text-inv-muted"> / {targets.length} 入力済</small></span>
-        <button type="button" className={button + ' ml-auto h-12 text-lg'} disabled={!mailDomain || mail.sending}
+        <button type="button" aria-pressed={enabled === true} disabled={enabled === undefined} onClick={onToggleEnabled}
+          className={buttonBase + ' ml-auto h-12 text-lg text-inv-muted aria-pressed:border-inv-cyan aria-pressed:bg-inv-cyan aria-pressed:text-inv-cyan-ink'}>有効</button>
+        <button type="button" className={button + ' h-12 text-lg'} disabled={!mailDomain || mail.sending}
           onClick={() => { setNotice(undefined); setMailOpen(true); }}>{mail.sending ? '送信中…' : 'PDF をメール'}</button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {filter !== 'items' && !item.ready ? <p className="flex-1 p-3 text-inv-muted">読込中…</p>
           : (filter === 'items' ? visibleItems.length : visible.length) === 0 && <p className="m-auto text-[22px] text-inv-faint">ありません</p>}
         {filter === 'items' && visibleItems.map(({ row }) => <div key={row.id} ref={element => { if (element) rows.current.set(row.id, element); else rows.current.delete(row.id); }}
-          className={'grid w-full grid-cols-[minmax(0,1fr)_auto_120px] items-center gap-3 border-b px-3 py-3 '
+          className={'grid w-full items-center gap-3 border-b px-3 py-3 '
+            + (enabled === false ? 'grid-cols-[minmax(0,1fr)_auto] ' : 'grid-cols-[minmax(0,1fr)_auto_120px] ')
             + (focusId === row.id ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line')}>
           <span className="min-w-0">
             <strong className="block truncate text-[22px] font-black">{row.fhinmei || '—'}</strong>
             <span className="block truncate font-mono text-[17px] text-inv-muted">{[row.fseiban, row.fhincd, normalizeMachineName(row.machineName)].filter(Boolean).join('\u3000')}</span>
           </span>
           <span className="whitespace-nowrap text-right text-[19px] font-extrabold text-inv-amber">{shelfName(row.shelfCodeRaw)}</span>
-          <TargetButton row={row} item={item} />
+          {enabled !== false && <TargetButton row={row} item={item} />}
         </div>)}
         {filter !== 'items' && visible.map(target => <button key={target.id} type="button" disabled={busy} ref={element => { if (element) rows.current.set(target.id, element); else rows.current.delete(target.id); }}
           onClick={() => { flow.clearError(); flow.open(target.id); }}

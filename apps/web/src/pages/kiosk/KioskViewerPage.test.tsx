@@ -590,4 +590,47 @@ describe('KioskViewerPage stocktake targets', () => {
     await waitFor(() => expect(card).toHaveAttribute('aria-pressed', 'true'));
     expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' });
   });
+
+  it('hides every 対象 button while the stocktake is disabled', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, mailDomain: null, enabled: false } });
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
+    await waitFor(() => expect(screen.getByText('ベースプレート').closest('article')).not.toBeNull());
+    expect(screen.queryByRole('button', { name: /ベースプレート/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('対象')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '‹ 棚の一覧' }));
+    await selectItems();
+    await screen.findByText('ベースプレート');
+    expect(screen.queryByRole('button', { name: /^対象/ })).not.toBeInTheDocument();
+  });
+
+  const openStocktake = async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, mailDomain: null } });
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    const toggle = await screen.findByRole('button', { name: '有効' });
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'));
+    return toggle;
+  };
+
+  it('flips 有効 at once and saves it in the background', async () => {
+    vi.mocked(api.put).mockResolvedValueOnce({ data: { enabled: false } });
+    const toggle = await openStocktake();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'false'));
+    expect(api.put).toHaveBeenCalledExactlyOnceWith(base.replace('/targets', '/enabled'), { enabled: false });
+  });
+
+  it('puts 有効 back and shows the message when saving fails', async () => {
+    vi.mocked(api.put).mockRejectedValueOnce(Object.assign(new Error('500'), {
+      isAxiosError: true, response: { status: 500, data: { message: '保存できません' } }
+    }));
+    const toggle = await openStocktake();
+    fireEvent.click(toggle);
+    expect(await screen.findByRole('alert')).toHaveTextContent('保存できません');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  });
 });
