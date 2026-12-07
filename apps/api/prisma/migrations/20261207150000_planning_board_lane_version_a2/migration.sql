@@ -197,6 +197,14 @@ END;
 $$;
 COMMIT;
 
+-- The CSV and progress flush joins overrides by item key.
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '5s';
+CREATE INDEX IF NOT EXISTS "PSGrindingPlanningOverride_dashboard_item_idx"
+    ON "ProductionScheduleGrindingPlanningBoardOverride" ("csvDashboardId", "itemKey");
+COMMIT;
+
 -- Commit each source table's DDL before waiting for another table.
 BEGIN;
 SET LOCAL lock_timeout = '2s';

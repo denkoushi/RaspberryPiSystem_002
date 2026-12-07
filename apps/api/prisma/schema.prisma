@@ -2322,6 +2322,7 @@ model ProductionScheduleGrindingPlanningBoardOverride {
   csvDashboard CsvDashboard @relation(fields: [csvDashboardId], references: [id], onDelete: Cascade)
 
   @@unique([csvDashboardId, siteKey, itemKey], map: "PSGrindingPlanningOverride_dashboard_site_item_key")
+  @@index([csvDashboardId, itemKey], map: "PSGrindingPlanningOverride_dashboard_item_idx")
   @@index([csvDashboardId, siteKey], map: "PSGrindingPlanningOverride_dashboard_site_idx")
   @@index([csvDashboardId, siteKey, overrideResourceCd], map: "PSGrindingPlanningOverride_resource_idx")
 }
