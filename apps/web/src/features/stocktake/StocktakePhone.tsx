@@ -21,7 +21,7 @@ import { updateStocktakeTargetsCache } from './stocktakeCache';
 import { StocktakeCountForm } from './StocktakeCountForm';
 import {
   filterStocktakeTargets, groupStocktakeTargets, stocktakeFilters, StocktakeMarks, StocktakePartCandidates,
-  StocktakePartName, StocktakePlaceTag, StocktakePhoto, stocktakeTotal
+  StocktakePartName, StocktakePlaceTag, StocktakePhoto, stocktakeTotal, stocktakeUnlinkedFirst
 } from './stocktakeView';
 
 import type { StocktakeFilter } from './stocktakeView';
@@ -87,7 +87,7 @@ export function StocktakePhone() {
   const slipMatch = target ? combineStocktakeSlipMatch(target) : null;
   const completed = query.data?.completed ?? 0;
   const matched = filterStocktakeTargets(targets, filter, search);
-  const visible = [...matched.filter(target => !stocktakeHasPart(target)), ...matched.filter(stocktakeHasPart)];
+  const visible = stocktakeUnlinkedFirst(matched);
   const recordScroll = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

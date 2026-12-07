@@ -45,6 +45,11 @@ export function filterStocktakeTargets(targets: StocktakeTargetDto[], filter: St
   );
 }
 
+/** Records whose part is not decided yet come first; the rest keep their order. */
+export function stocktakeUnlinkedFirst(targets: StocktakeTargetDto[]) {
+  return [...targets.filter(target => !stocktakeHasPart(target)), ...targets.filter(stocktakeHasPart)];
+}
+
 export function groupStocktakeTargets(targets: StocktakeTargetDto[]) {
   const groups = new Map<string | null, StocktakeTargetDto[]>();
   for (const target of targets) {
