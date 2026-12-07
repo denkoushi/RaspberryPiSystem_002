@@ -129,7 +129,7 @@ function buildScopeRevision(params: {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
-async function readSnapshotParts(params: { client: DbClient; siteKey: string; fseiban: string; sourceGenerationToken?: string }): Promise<{ excelDue: ExcelDue | null; sourceGenerationToken: string; scopeRevision: string; scopes: ScopeRow[]; overrides: ProductionScheduleGrindingPlanningBoardOverride[]; pieceSets: Map<string, SessakuPieceSet>; rows: TargetRow[]; baseDueByRowId: Map<string, TargetBaseDue>; originalProcessing: Map<string, Date>; originalSeiban: { dueDate: Date | null; updatedAt: Date } | null }> {
+async function readSnapshotParts(params: { client: DbClient; siteKey: string; fseiban: string; sourceGenerationToken?: string }) {
   const sourceGenerationToken = params.sourceGenerationToken ?? await readLeaderboardShellSnapshotGenerationToken();
   const [excelDue, state, scopes, rows, originalProcessing, originalSeiban] = await Promise.all([
     readExcelDue(params.client, params.fseiban),
@@ -175,6 +175,9 @@ async function readSnapshotParts(params: { client: DbClient; siteKey: string; fs
     overrides,
     rows,
     pieceSets,
+    noteMap,
+    supplementMap,
+    processingMappings,
     baseDueByRowId: new Map(metadata.map((row) => [row.rowId, { dueDate: row.dueDate, plannedEndDate: row.plannedEndDate }])),
     originalProcessing: new Map(originalProcessing.map((row) => [row.processingType, row.dueDate] as const)),
     originalSeiban
@@ -310,24 +313,14 @@ export async function getGrindingPlanningBoardDueScope(params: { siteKey: string
 // dueSetAt is null when the request clears the due: clearing returns the card to the Excel date.
 type TargetWrite = { itemKey: string; parentKey: string; nextDueDate?: Date | null; dueDateCleared?: boolean | null; resetRank: boolean; dueOverrideActive: boolean; dueSetAt: Date | null };
 
-async function readWriteTargets(params: { client: Prisma.TransactionClient; siteKey: string; fseiban: string; scope: GrindingPlanningBoardDueScope; dueDate: Date | null; scopesAfter: readonly ScopeRow[]; originalProcessing: ReadonlyMap<string, Date>; originalSeibanDue: Date | null }): Promise<TargetWrite[]> {
-  const rows = await readTargetRows(params.client, params.fseiban);
-  const rowIds = rows.map((row) => row.id);
-  const [excelDue, notes, processingTypes, supplements] = await Promise.all([
-    readExcelDue(params.client, params.fseiban),
-    params.client.productionScheduleRowNote.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, csvDashboardRowId: { in: rowIds } }, select: { csvDashboardRowId: true, dueDate: true, processingType: true, updatedAt: true } }),
-    params.client.productionSchedulePartProcessingType.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fhincd: { in: rows.map((row) => rowValue(asRowData(row.rowData), 'FHINCD')) } }, select: { fhincd: true, processingType: true } }),
-    params.client.productionScheduleOrderSupplement.findMany({ where: { csvDashboardRowId: { in: rowIds } }, select: { csvDashboardRowId: true, plannedEndDate: true } })
-  ]);
-  const pieceSets = await readSessakuPieceSets(params.client, rows);
-  const overrides = await readTargetOverrideRows(params.client, params.siteKey, rows, pieceSets);
+function buildWriteTargets(params: { before: Awaited<ReturnType<typeof readSnapshotParts>>; scope: GrindingPlanningBoardDueScope; dueDate: Date | null; scopesAfter: readonly ScopeRow[] }): TargetWrite[] {
+  const { rows, excelDue, pieceSets, overrides, noteMap, supplementMap, processingMappings, originalProcessing, originalSeiban } = params.before;
+  const originalSeibanDue = originalSeiban?.dueDate ?? null;
   const overrideMap = new Map(overrides.map((row) => [row.itemKey, row]));
-  const noteMap = new Map(notes.map((note) => [note.csvDashboardRowId, note]));
-  const supplementMap = new Map(supplements.map((supplement) => [supplement.csvDashboardRowId, supplement]));
-  const processingMap = new Map(processingTypes.map((row) => [row.fhincd, row.processingType]));
+  const processingMap = new Map(processingMappings.map((row) => [row.fhincd, row.processingType]));
   const planningProcessing = new Map(params.scopesAfter.filter((scope) => scope.scopeKind === 'processing').map((scope) => [scope.processingType ?? '', scope]));
   const planningSeiban = params.scopesAfter.find((scope) => scope.scopeKind === 'seiban');
-  const processingClearFallsBackToCsv = params.scope.kind === 'processing' && params.dueDate == null && planningSeiban?.dueDate == null && params.originalSeibanDue == null;
+  const processingClearFallsBackToCsv = params.scope.kind === 'processing' && params.dueDate == null && planningSeiban?.dueDate == null && originalSeibanDue == null;
   let matchedProcessing = false;
   const targetDueForRow = (row: TargetRow): Date | null | undefined => {
     const data = asRowData(row.rowData);
@@ -348,12 +341,12 @@ async function readWriteTargets(params: { client: Prisma.TransactionClient; site
       if (processingType && planning?.dueDate != null) {
         return undefined;
       }
-      if (processingType && planning === undefined && params.originalProcessing.has(processingType)) return undefined;
+      if (processingType && planning === undefined && originalProcessing.has(processingType)) return undefined;
     }
     if (params.scope.kind === 'processing') {
-      return params.dueDate ?? planningSeiban?.dueDate ?? params.originalSeibanDue ?? noteMap.get(row.id)?.dueDate ?? supplementMap.get(row.id)?.plannedEndDate ?? null;
+      return params.dueDate ?? planningSeiban?.dueDate ?? originalSeibanDue ?? noteMap.get(row.id)?.dueDate ?? supplementMap.get(row.id)?.plannedEndDate ?? null;
     }
-    return params.dueDate ?? noteMap.get(row.id)?.dueDate ?? supplementMap.get(row.id)?.plannedEndDate ?? params.originalSeibanDue ?? null;
+    return params.dueDate ?? noteMap.get(row.id)?.dueDate ?? supplementMap.get(row.id)?.plannedEndDate ?? originalSeibanDue ?? null;
   };
   const writes: TargetWrite[] = [];
   const dueSetAt = params.dueDate != null ? new Date() : null;
@@ -410,18 +403,17 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
   try {
     await prisma.$transaction(async (client) => {
       const rowsToLock = await readTargetRows(client, fseiban);
-      const setsToLock = [...(await readSessakuPieceSets(client, rowsToLock)).values()].filter((set) => set.pieces.length);
-      await acquireSessakuPieceLogicalLocks(client, setsToLock);
+      const lockedKeys = new Map(rowsToLock.map((row) => [row.id, sessakuPieceKeyFromRow(row.rowData)]));
+      await acquireSessakuPieceLogicalLocks(client, [...lockedKeys.values()], { onlyPartsWithSets: true });
       await lockState(client, params.siteKey);
       for (const row of rowsToLock) await acquireProductionScheduleParentRowLockInTransaction(client, row.id);
       const before = await readSnapshotParts({ client, siteKey: params.siteKey, fseiban, sourceGenerationToken: await readLeaderboardShellSnapshotGenerationToken() });
-      if (before.sourceGenerationToken !== params.request.sourceGenerationToken || before.scopeRevision !== params.request.scopeRevision) throw new ApiError(409, '表示時点の納期設定が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_DUE_SCOPE');
-      const originalProcessingRows = await client.productionScheduleSeibanProcessingDueDate.findMany({
-        where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban },
-        select: { processingType: true, dueDate: true }
-      });
-      const originalProcessing = new Map(originalProcessingRows.map((row) => [row.processingType, row.dueDate] as const));
-      const originalSeiban = await client.productionScheduleSeibanDueDate.findUnique({ where: { csvDashboardId_fseiban: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban } }, select: { dueDate: true } });
+      // Use the same revision-checked inputs for every override under READ COMMITTED.
+      if (before.sourceGenerationToken !== params.request.sourceGenerationToken || before.scopeRevision !== params.request.scopeRevision
+        || before.rows.some((row) => {
+          const locked = lockedKeys.get(row.id);
+          return !locked || encodeSessakuPieceKey(locked) !== encodeSessakuPieceKey(sessakuPieceKeyFromRow(row.rowData));
+        })) throw new ApiError(409, '表示時点の納期設定が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_DUE_SCOPE');
       const key = scopeKey(scope);
       const scopesAfter = before.scopes
         .filter((row) => !(scope.kind === 'seiban' && dueDate == null && row.scopeKind === 'processing'))
@@ -429,9 +421,8 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
       const existing = scopesAfter.find((row) => row.scopeKey === key);
       if (existing) existing.dueDate = dueDate;
       else scopesAfter.push({ id: '', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, fseiban, scopeKey: key, scopeKind: scope.kind, processingType: scope.kind === 'processing' ? scope.processingType : null, dueDate, version: 1, createdAt: new Date(0), updatedAt: new Date(0) });
-      const targets = await readWriteTargets({ client, siteKey: params.siteKey, fseiban, scope, dueDate, scopesAfter, originalProcessing, originalSeibanDue: originalSeiban?.dueDate ?? null });
-      const currentOverrides = await readTargetOverrideRows(client, params.siteKey, rowsToLock, before.pieceSets);
-      const currentMap = new Map(currentOverrides.map((row) => [row.itemKey, row]));
+      const targets = buildWriteTargets({ before, scope, dueDate, scopesAfter });
+      const currentMap = new Map(before.overrides.map((row) => [row.itemKey, row]));
       await client.productionScheduleGrindingPlanningBoardDueScope.upsert({
         where: { csvDashboardId_siteKey_fseiban_scopeKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, fseiban, scopeKey: key } },
         create: { id: randomUUID(), csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, fseiban, scopeKey: key, scopeKind: scope.kind, processingType: scope.kind === 'processing' ? scope.processingType : null, dueDate },
@@ -441,7 +432,7 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
         await client.productionScheduleGrindingPlanningBoardDueScope.deleteMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, fseiban, scopeKind: 'processing' } });
       }
       for (const target of targets) await writeTargetOverride(client, params.siteKey, target, currentMap);
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30000, maxWait: 15000 });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_DUE_SCOPE');
     throw error;
