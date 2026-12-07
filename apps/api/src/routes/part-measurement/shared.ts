@@ -448,12 +448,11 @@ export const selfInspectionUpdateInspectorEntryBodySchema = z.object({
 
 export const selfInspectionInspectorJudgementsBodySchema = z.object({
   measurementActorAuthenticationId: z.string().guid(),
-  judgements: z.array(
-    z.object({
-      templateItemId: z.string().guid(),
-      judgementStatus: z.enum(['FINAL_OK', 'FINAL_NG'])
-    })
-  ).min(1).max(200)
+  judgements: z.array(z.object({
+    templateItemId: z.string().guid(),
+    inspectorMeasurementValueId: z.string().guid(),
+    judgementStatus: z.enum(['FINAL_OK', 'FINAL_NG'])
+  })).min(1).max(200)
 });
 
 export const selfInspectionInstrumentPreUseInspectionBodySchema = z.object({

@@ -4090,6 +4090,7 @@ describe('part-measurement templates API', () => {
     ]);
 
     const inspectorEntryIds: string[] = [];
+    const inspectorMeasurementValueIds: string[] = [];
     for (const [entryIndex, value] of ['10.1', '10.2'].entries()) {
       const inspectorEntryRes = await app.inject({
         method: 'POST',
@@ -4105,6 +4106,7 @@ describe('part-measurement templates API', () => {
       expect(inspectorEntryRes.json().entry.values[0]?.operatorReviewStatus).toBe('PENDING');
       expect(inspectorEntryRes.json().entry.values[0]?.judgementStatus).toBe('NOT_EVALUATED');
       inspectorEntryIds.push(inspectorEntryRes.json().entry.id as string);
+      inspectorMeasurementValueIds.push(inspectorEntryRes.json().entry.values[0].id as string);
     }
 
     const listedForRecordConfirmationRes = await app.inject({
@@ -4176,7 +4178,7 @@ describe('part-measurement templates API', () => {
       payload: {
         measurementActorAuthenticationId: inspectorAuthenticationId,
         judgements: [
-          { templateItemId: templateItem.id, judgementStatus: 'FINAL_OK' }
+          { templateItemId: templateItem.id, inspectorMeasurementValueId: inspectorMeasurementValueIds[0], judgementStatus: 'FINAL_OK' }
         ]
       }
     });
@@ -4213,7 +4215,7 @@ describe('part-measurement templates API', () => {
       payload: {
         measurementActorAuthenticationId: inspectorAuthenticationId,
         judgements: [
-          { templateItemId: templateItem.id, judgementStatus: 'FINAL_NG' }
+          { templateItemId: templateItem.id, inspectorMeasurementValueId: inspectorMeasurementValueIds[1], judgementStatus: 'FINAL_NG' }
         ]
       }
     });

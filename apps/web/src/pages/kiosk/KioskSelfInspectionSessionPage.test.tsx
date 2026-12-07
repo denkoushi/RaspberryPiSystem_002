@@ -437,12 +437,67 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     await settle();
     expect(apiMocks.saveJudgements).toHaveBeenCalledExactlyOnceWith('session-1', 'entry-1', {
       measurementActorAuthenticationId: 'auth-1',
-      judgements: [{ templateItemId: 'diameter', judgementStatus: 'FINAL_OK' }]
+      judgements: [{ templateItemId: 'diameter', inspectorMeasurementValueId: 'value-0', judgementStatus: 'FINAL_OK' }]
     });
     expect(screen.getByRole('button', { name: '最終判定を確定して完了' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: '最終判定を確定して完了' }));
     await settle();
     expect(apiMocks.complete).toHaveBeenCalledExactlyOnceWith('session-1');
     expect(screen.getByRole('heading', { name: '自主検査一覧' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['judgement', false], ['complete', false], ['judgement', true], ['complete', true]
+  ] as const)('saves an inspector correction before %s (save failure: %s)', async (action, fails) => {
+    const entry = buildEntry();
+    const isJudgement = action === 'judgement';
+    if (isJudgement) {
+      entry.values[0] = {
+        ...entry.values[0], operatorReviewStatus: 'PENDING',
+        operatorValueSnapshot: '10.20', judgementStatus: 'NOT_EVALUATED'
+      };
+    }
+    serverSession = {
+      ...buildSession(entry), decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT',
+      inspectorMeasurementState: 'complete', pendingReviewCount: isJudgement ? 1 : 0,
+      inspectorSlotStates: [{ entryIndex: 0, operatorState: 'confirmed', inspectorState: 'complete' }]
+    };
+    const corrected = { ...entry, values: [{ ...entry.values[0], id: 'corrected-value', value: '10.05' }, entry.values[1]] };
+    apiMocks.updateInspectorEntry.mockImplementation(async () => {
+      if (fails) throw new Error('save failed');
+      serverSession = { ...serverSession, focusedEntry: corrected };
+      return corrected;
+    });
+    apiMocks.saveJudgements.mockResolvedValue(corrected);
+    apiMocks.complete.mockImplementation(async () => serverSession);
+
+    await openAuthenticated('inspector');
+    enterMeasurements('10.05');
+    if (isJudgement) fireEvent.click(screen.getByRole('button', { name: '最終OK' }));
+    expect(apiMocks.updateInspectorEntry).not.toHaveBeenCalled();
+    const button = screen.getByRole('button', { name: isJudgement ? '最終判定を保存' : '最終判定を確定して完了' });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    await settle();
+
+    expect(apiMocks.updateInspectorEntry).toHaveBeenCalledExactlyOnceWith('session-1', 'entry-1', {
+      entryIndex: 0, measurementActorAuthenticationId: 'auth-1', measuringInstrumentTagUid: null,
+      ifUnmodifiedSince: timestamp, values: measurementValues('10.05')
+    });
+    if (fails) {
+      expect(apiMocks.saveJudgements).not.toHaveBeenCalled();
+      expect(apiMocks.complete).not.toHaveBeenCalled();
+      expect(screen.getByText('入力の保存に失敗しました。')).toBeInTheDocument();
+    } else if (isJudgement) {
+      expect(apiMocks.updateInspectorEntry).toHaveBeenCalledBefore(apiMocks.saveJudgements);
+      expect(apiMocks.saveJudgements).toHaveBeenCalledExactlyOnceWith('session-1', 'entry-1', {
+        measurementActorAuthenticationId: 'auth-1',
+        judgements: [{ templateItemId: 'diameter', inspectorMeasurementValueId: 'corrected-value', judgementStatus: 'FINAL_OK' }]
+      });
+    } else {
+      expect(apiMocks.updateInspectorEntry).toHaveBeenCalledBefore(apiMocks.complete);
+      expect(apiMocks.complete).toHaveBeenCalledExactlyOnceWith('session-1');
+      expect(screen.getByRole('heading', { name: '自主検査一覧' })).toBeInTheDocument();
+    }
   });
 });
