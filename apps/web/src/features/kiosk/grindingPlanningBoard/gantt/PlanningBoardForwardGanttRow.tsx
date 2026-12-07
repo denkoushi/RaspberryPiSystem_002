@@ -10,7 +10,7 @@ import { barTextMetrics, layoutBarText } from './planningBoardBarTextLayout';
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
 import { CHIP_LINE_HEIGHT, CHIP_STRIP_FIT, layoutChipStrips, layoutForwardRowChips } from './planningBoardChipStrips';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
-import { allowedForwardDropResources, beginForwardDropCache, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar, scheduleForwardDrop } from './planningBoardForwardDrop';
+import { allowedForwardDropResources, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar, resolveForwardDrop, scheduleForwardDrop } from './planningBoardForwardDrop';
 import { FOLDED_BAR_TOP, FOLDED_ROW_BASE_HEIGHT, NORMAL_BAR_TOP, NORMAL_ROW_BASE_HEIGHT, operationSplitGap } from './planningBoardGanttGeometry';
 import { dateToDay, workingPeriods } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH } from './PlanningBoardGanttRow';
@@ -297,8 +297,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
         const { x, y } = dragPointer.current;
         onDragPreview({ rowKey: row.key, bar: pending.bar, x, y, allowed, drop: findDrop(x, y, pending) });
       };
-      if (starting) { beginForwardDropCache(); resolve(); }
-      else scheduleForwardDrop(resolve);
+      resolveForwardDrop(starting, resolve);
     }
   };
   const chipLayout = useMemo(() => showResourceChips

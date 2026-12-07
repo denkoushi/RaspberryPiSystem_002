@@ -95,6 +95,12 @@ export function beginForwardDropCache() {
   window.addEventListener('resize', markDirty);
   activityListeners.forEach((listener) => listener());
 }
+// Every drag source uses this: the first move of a drag starts the cache and resolves at once,
+// later moves are coalesced to one resolve per frame.
+export function resolveForwardDrop(starting: boolean, resolve: () => void) {
+  if (starting) { beginForwardDropCache(); resolve(); }
+  else scheduleForwardDrop(resolve);
+}
 export function endForwardDropCache() {
   if (!cacheActive) return;
   cacheActive = false;
@@ -191,7 +197,7 @@ export function findForwardDrop(clientX: number, clientY: number, source: GanttB
 }
 
 const sortedBars = new Map<ForwardDragLane, {
-  source: GanttBar; start: number; dayWidth: number; moving?: ReadonlySet<string>; bars: GanttBar[];
+  source: GanttBar; start: number; dayWidth: number; moving?: ReadonlySet<string>; laneBars: readonly GanttBar[]; bars: GanttBar[];
 }>();
 
 export function forwardDropInLane(x: number, source: GanttBar, targetLane: ForwardDragLane,
@@ -209,9 +215,10 @@ export function forwardDropInLane(x: number, source: GanttBar, targetLane: Forwa
   };
   const cached = cacheActive ? sortedBars.get(targetLane) : undefined;
   const others = cached && cached.source === source && cached.start === start && cached.dayWidth === dayWidth && cached.moving === moving
+    && cached.laneBars === targetLane.bars
     ? cached.bars
     : targetLane.bars.filter((bar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId)).sort((a, b) => centre(a) - centre(b));
-  if (cacheActive && others !== cached?.bars) sortedBars.set(targetLane, { source, start, dayWidth, moving, bars: others });
+  if (cacheActive && others !== cached?.bars) sortedBars.set(targetLane, { source, start, dayWidth, moving, laneBars: targetLane.bars, bars: others });
   if (!others.length) {
     if (rowKey) {
       const index = lanes.indexOf(targetLane);

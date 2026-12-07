@@ -9,7 +9,7 @@ import {
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { pageZoom } from '../pageZoom';
 
-import { allowedForwardDropResources, beginForwardDropCache, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar, scheduleForwardDrop } from './planningBoardForwardDrop';
+import { allowedForwardDropResources, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar, resolveForwardDrop } from './planningBoardForwardDrop';
 import { dateToDay, dayLabel } from './planningBoardGanttLayout';
 
 import type { PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
@@ -174,13 +174,11 @@ export function PlanningBoardSendOutPopup({ label, resource, rows, today, chipsB
                 if (!gate.canWrite()) { gate.attempt(); cancel(); return; }
                 drag.onStart();
                 current.allowed = allowedForwardDropResources(bar, drag.lanes.current, drag.canMoveResource);
-                beginForwardDropCache();
               }
               const { clientX: x, clientY: y } = event;
               const allowed = current.allowed!;
               const resolve = () => onPreview({ bar, rowKey, x, y, allowed, drop: dropAt(x, y, bar, allowed) });
-              if (starting) resolve();
-              else scheduleForwardDrop(resolve);
+              resolveForwardDrop(starting, resolve);
             }}
             onPointerUp={(event) => {
               const current = pending.current;

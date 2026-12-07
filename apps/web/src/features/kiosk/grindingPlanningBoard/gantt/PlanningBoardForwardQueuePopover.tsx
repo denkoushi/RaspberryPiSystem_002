@@ -12,7 +12,7 @@ import { usePlanningBoardProcessChips } from '../planningBoardProcessChips';
 import { ganttResourceLabel } from './ganttResourceLabel';
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
 import { fitChips } from './planningBoardChipStrips';
-import { beginForwardDropCache, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, notifyForwardDropGeometry, scheduleForwardDrop } from './planningBoardForwardDrop';
+import { findForwardDrop, forwardDropBoard, invalidateForwardDropCache, notifyForwardDropGeometry, resolveForwardDrop } from './planningBoardForwardDrop';
 import { canReorderForwardBars, forwardDueLabel, forwardQueueWindow, forwardStartLabel } from './planningBoardForwardQueue';
 import { planningBoardPartKey } from './planningBoardGanttLayout';
 
@@ -255,11 +255,8 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
       }
       return { queue, gantt };
     };
-    if (starting || finishing) {
-      if (!finishing) beginForwardDropCache();
-      return resolve();
-    }
-    scheduleForwardDrop(resolve);
+    if (finishing) return resolve();
+    resolveForwardDrop(starting, resolve);
     return null;
   };
   const resourceLabel = ganttResourceLabel(openBar.resource, resourceNameMap[openBar.resource]);

@@ -8,7 +8,7 @@ import { comparePlanningBoardBarOrder, comparePlanningBoardItemPosition } from '
 import { usePersistedPlanningBoardTopHidden } from '../usePersistedPlanningBoardTopHidden';
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
-import { beginForwardDropCache, invalidateForwardDropCache, scheduleForwardDrop } from './planningBoardForwardDrop';
+import { invalidateForwardDropCache, resolveForwardDrop } from './planningBoardForwardDrop';
 import { canReorderForwardBars } from './planningBoardForwardQueue';
 import { PlanningBoardSeibanDrawerButton, PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
@@ -348,8 +348,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     const { clientX: x, clientY: y } = event;
     const resolve = () => onDragPreview({ source: 'shelf', bar: current.source, x, y, allowed: current.allowed,
       drop: getDrop(x, y, current.source, current.allowed, current.moving, entryMode) });
-    if (starting) { beginForwardDropCache(); resolve(); }
-    else scheduleForwardDrop(resolve);
+    resolveForwardDrop(starting, resolve);
   };
   const endDrag = (event: PointerEvent<HTMLButtonElement>) => {
     const current = drag.current;
