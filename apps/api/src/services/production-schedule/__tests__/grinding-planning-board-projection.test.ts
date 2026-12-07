@@ -120,6 +120,13 @@ describe('grinding-planning-board-projection', () => {
     piece.isCompleted = true;
     expect(project().items.filter((item) => item.pieceId === piece.id).every((item) => item.isCompleted)).toBe(true);
   });
+  it('sorts a row with no effective due date by its original due date, like the screen', () => {
+    const [base] = projectGrindingPlanningBoard(baseParams()).items;
+    const dated = { ...base, itemId: 'row-a', originalDueDate: '2026-09-20', effectiveDueDate: '2026-09-15', alternateRank: null };
+    const blank = { ...base, itemId: 'row-b', originalDueDate: '2026-09-01', effectiveDueDate: null, alternateRank: null };
+    expect(sortGrindingPlanningBoardProjectionItems([dated, blank], ['S-001'], 'seiban', 'alternate').map((item) => item.itemId)).toEqual(['row-b', 'row-a']);
+  });
+
   it('links a later process to the last operation bar of its source piece', () => {
     const row = sourceRow();
     const later = sourceRow({ FKOJUN: '30' }, 'later-row');

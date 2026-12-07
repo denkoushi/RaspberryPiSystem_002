@@ -58,7 +58,7 @@ describe('resolveLeaderboardShellSnapshotGenerationToken', () => {
     expect(token.rowsRevision).toBe('10');
     expect(Object.keys(token)).toEqual([
       'payloadVersion', 'rowsRevision', 'fkojunstStatusMailRowsRevision', 'orderAssignmentUpdatedAt',
-      'globalRowRankUpdatedAt', 'rowNoteUpdatedAt',
+      'globalRowRankUpdatedAt', 'rowNoteCount', 'rowNoteUpdatedAt',
       'progressCount', 'progressUpdatedAt', 'externalCompletionCount', 'externalCompletionUpdatedAt',
       'fkstUpdatedAt', 'fkmailUpdatedAt', 'orderSupplementCount', 'orderSupplementUpdatedAt',
       'seibanDueDateUpdatedAt', 'seibanProcessingDueDateUpdatedAt',
@@ -87,12 +87,14 @@ describe('resolveLeaderboardShellSnapshotGenerationToken', () => {
   });
 
   it.each([
+    ['rowNoteCount', 'rowNoteUpdatedAt', 'ProductionScheduleRowNote'],
     ['progressCount', 'progressUpdatedAt', 'ProductionScheduleProgress'],
     ['externalCompletionCount', 'externalCompletionUpdatedAt', 'ProductionScheduleExternalCompletion'],
     ['orderSupplementCount', 'orderSupplementUpdatedAt', 'ProductionScheduleOrderSupplement']
   ])('invalidates when only %s changes after a deletion', async (countKey, updatedAtKey, table) => {
     const row = {
       rowsRevision: 1n,
+      rowNoteCount: 0n,
       progressCount: 0n,
       externalCompletionCount: 0n,
       orderSupplementCount: 0n,
