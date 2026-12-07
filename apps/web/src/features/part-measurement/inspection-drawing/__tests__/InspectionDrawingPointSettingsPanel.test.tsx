@@ -371,7 +371,8 @@ describe('InspectionDrawingPointSettingsPanel', () => {
     expect(onChange).toHaveBeenCalledWith({
       nominalRaw: '0.003',
       lowerToleranceRaw: '-0.003',
-      upperToleranceRaw: '0'
+      upperToleranceRaw: '0',
+      legacyAbsoluteBounds: undefined
     });
   });
 
@@ -547,6 +548,21 @@ describe('InspectionDrawingPointSettingsPanel', () => {
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: '穴ピッチ' } });
 
     expect(onChange).toHaveBeenCalledWith({ name: '穴ピッチ', depthMode: 'measured' });
+  });
+
+  it('replaces legacy bounds when the name changes to a geometric label', () => {
+    let edited: InspectionDrawingPoint = {
+      ...point, nominalRaw: '0.03', lowerToleranceRaw: '', upperToleranceRaw: '',
+      legacyAbsoluteBounds: { lowerLimit: 0, upperLimit: 0.05 }
+    };
+    const onChange = (patch: Partial<InspectionDrawingPoint>) => { edited = mergeInspectionDrawingPointPatch(edited, patch); };
+    const { rerender } = render(<InspectionDrawingPointSettingsPanel point={edited} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '平面度' } });
+    rerender(<InspectionDrawingPointSettingsPanel point={edited} onChange={onChange} />);
+
+    expect(screen.getByText('合格範囲 0〜0.03')).toBeInTheDocument();
+    expect(edited.legacyAbsoluteBounds).toBeUndefined();
+    expect(drawingPointToTemplateItemInput(edited, 0)).toMatchObject({ lowerLimit: 0, upperLimit: 0.03 });
   });
 
   it('disables supplement controls when disabled', () => {

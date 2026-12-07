@@ -1,6 +1,6 @@
 import { isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
 
-import { isLegacyAbsoluteOnlyPoint } from './markerNumbering';
+import { getLegacyAbsoluteBounds } from './markerNumbering';
 
 import type { InspectionDrawingPoint } from './types';
 
@@ -24,9 +24,10 @@ export function formatInspectionDrawingToleranceDisplay(
   if (isInspectionDrawingThroughDepthMode(point.depthMode)) {
     return '通し';
   }
-  if (isLegacyAbsoluteOnlyPoint(point) && point.legacyAbsoluteBounds) {
-    const { lowerLimit, upperLimit } = point.legacyAbsoluteBounds;
-    const reason = options.includeLegacyReason ? '（基準値未設定）' : '';
+  const legacyBounds = getLegacyAbsoluteBounds(point);
+  if (legacyBounds) {
+    const { lowerLimit, upperLimit } = legacyBounds;
+    const reason = options.includeLegacyReason && !point.nominalRaw.trim() ? '（基準値未設定）' : '';
     return `合格範囲 ${lowerLimit}〜${upperLimit}${reason}`;
   }
 

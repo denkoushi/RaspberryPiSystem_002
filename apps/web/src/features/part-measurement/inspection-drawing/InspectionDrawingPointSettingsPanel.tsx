@@ -211,7 +211,7 @@ export function InspectionDrawingPointSettingsPanel({
     onChange({
       name,
       depthMode: nextDepthMode,
-      ...(nextKind === 'geometric' && !point.legacyAbsoluteBounds
+      ...(nextKind === 'geometric'
         ? buildGeometricTolerancePointPatch(point.nominalRaw)
         : {})
     });

@@ -41,18 +41,21 @@ describe('inspectionDrawingToleranceDisplay', () => {
     expect(formatInspectionDrawingToleranceDisplay(pointFixture())).toBe('基準 10 / -0.05〜+0.05');
   });
 
-  it('keeps legacy absolute-only points as pass range display', () => {
+  it.each([
+    ['', '合格範囲 9.95〜10.05（基準値未設定）'],
+    ['10', '合格範囲 9.95〜10.05']
+  ])('shows active legacy limits with nominal %j', (nominalRaw, expected) => {
     expect(
       formatInspectionDrawingToleranceDisplay(
         pointFixture({
-          nominalRaw: '',
+          nominalRaw,
           lowerToleranceRaw: '',
           upperToleranceRaw: '',
           legacyAbsoluteBounds: { lowerLimit: 9.95, upperLimit: 10.05 }
         }),
         { includeLegacyReason: true }
       )
-    ).toBe('合格範囲 9.95〜10.05（基準値未設定）');
+    ).toBe(expected);
   });
 
   it('formats through depth mode as 通し', () => {

@@ -1,3 +1,5 @@
+import { isInspectionDrawingDepthLabel, isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
+
 import { nextAvailableMarkerNo, templateItemToDrawingPoint } from './markerNumbering';
 
 import type { InspectionDrawingPoint } from './types';
@@ -14,7 +16,7 @@ export function proposalToDrawingPoint(
   const hasAnchor = proposal?.anchorXRatio != null && proposal.anchorYRatio != null;
   const anchorX = hasAnchor ? proposal.anchorXRatio! : xRatio;
   const anchorY = hasAnchor ? proposal.anchorYRatio! : yRatio;
-  return templateItemToDrawingPoint({
+  const point = templateItemToDrawingPoint({
     ...row,
     id: crypto.randomUUID(),
     sortOrder: markerNo - 1,
@@ -33,6 +35,12 @@ export function proposalToDrawingPoint(
     calloutTipYRatio: proposal && !proposal.markerAtRatio ? String(anchorY) : null,
     calloutDims: []
   });
+  if (point.valueKind === 'numeric' && isInspectionDrawingDepthLabel(point.name) &&
+      !isInspectionDrawingThroughDepthMode(point.depthMode) &&
+      row.lowerLimit === row.nominalValue && row.upperLimit === null) {
+    point.lowerToleranceRaw = '0';
+  }
+  return point;
 }
 
 /** Baseline twin proposals (same label and nominal in another view) stay visible when the existing point is farther than this (ratio units). */

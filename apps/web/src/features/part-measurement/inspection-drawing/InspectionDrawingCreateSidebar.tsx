@@ -3,6 +3,7 @@ import {
   resolveInspectionDrawingGeneralToleranceForNominal
 } from '@raspi-system/shared-types';
 
+import { hasInspectionDrawingFit } from './hasInspectionDrawingFit';
 import { InspectionDrawingPointSidebar } from './InspectionDrawingPointSidebar';
 import { InspectionDrawingProposalPanel } from './InspectionDrawingProposalPanel';
 import { buildGeometricTolerancePointPatch, pointUsesGeometricTolerance } from './markerNumbering';
@@ -24,12 +25,12 @@ export function InspectionDrawingCreateSidebar({ placement, busy, onApplyOcrPoin
       {...props}
       onApplyOcrCandidate={(valueText, candidate) => {
         if (!selectedPoint) return;
-        if (selectedPoint.legacyAbsoluteBounds) {
-          onApplyOcrPointPatch(selectedPoint.id, { nominalRaw: valueText });
-          return;
-        }
         if (pointUsesGeometricTolerance(selectedPoint, { measurementLabelSettings })) {
           onApplyOcrPointPatch(selectedPoint.id, buildGeometricTolerancePointPatch(valueText));
+          return;
+        }
+        if (selectedPoint.legacyAbsoluteBounds) {
+          onApplyOcrPointPatch(selectedPoint.id, { nominalRaw: valueText });
           return;
         }
         const patch: Partial<InspectionDrawingPoint> = { nominalRaw: valueText };
@@ -39,12 +40,12 @@ export function InspectionDrawingCreateSidebar({ placement, busy, onApplyOcrPoin
         if (toleranceEmpty) {
           const upper = candidate?.suggestedUpperTolerance ?? null;
           const lower = candidate?.suggestedLowerTolerance ?? null;
-          if (isInspectionDrawingDepthLabel(selectedPoint.name)) {
-            patch.lowerToleranceRaw = '0';
-          } else if (candidate?.source === 'dimensionMap' && (upper !== null || lower !== null)) {
+          if (candidate?.source === 'dimensionMap' && (upper !== null || lower !== null)) {
             if (upper !== null) patch.upperToleranceRaw = upper;
             if (lower !== null) patch.lowerToleranceRaw = lower;
-          } else {
+          } else if (isInspectionDrawingDepthLabel(selectedPoint.name)) {
+            patch.lowerToleranceRaw = '0';
+          } else if (!candidate || !hasInspectionDrawingFit(candidate.dimensionText ?? candidate.rawText)) {
             const general = resolveInspectionDrawingGeneralToleranceForNominal(Number(valueText));
             if (general !== null) {
               patch.upperToleranceRaw = `+${general}`;

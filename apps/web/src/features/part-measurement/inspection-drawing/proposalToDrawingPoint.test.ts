@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createInspectionDrawingPoint, templateItemToDrawingPoint } from './markerNumbering';
+import { createInspectionDrawingPoint, templateItemToDrawingPoint, toleranceBoundsFromPoint } from './markerNumbering';
 import { filterExistingPlacementRows, numberPlacementProposals, proposalToDrawingPoint } from './proposalToDrawingPoint';
 
 import type { DrawingPlacementProposal } from '../../../api/domains/part-measurement-placement';
@@ -36,6 +36,14 @@ describe('proposalToDrawingPoint', () => {
     if (row.valueKind === 'numeric' && row.depthMode === 'measured' && row.lowerLimit !== null) {
       expect(point).toMatchObject({ nominalRaw: '56', lowerToleranceRaw: '-0.02', upperToleranceRaw: '0.03' });
     }
+  });
+
+  it('keeps a depth proposal with only a nominal lower limit usable for trial input', () => {
+    const point = proposalToDrawingPoint({
+      ...proposal, measurementLabel: '深さ', lowerLimit: proposal.nominalValue, upperLimit: null
+    }, [], 0.3, 0.4);
+    expect(point).toMatchObject({ lowerToleranceRaw: '0', upperToleranceRaw: '' });
+    expect(toleranceBoundsFromPoint(point)).toEqual({ nominal: 56, lowerLimit: 56, upperLimit: null });
   });
 
   it('keeps the offset marker position and uses the anchor as the callout tip for baseline proposals', () => {

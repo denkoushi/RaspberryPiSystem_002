@@ -147,9 +147,13 @@ function toleranceFieldsEdited(pt: InspectionDrawingPoint): boolean {
   return pt.lowerToleranceRaw.trim() !== '' || pt.upperToleranceRaw.trim() !== '';
 }
 
-/** 表示用: DB 上 nominal なしで絶対上下限のみ維持する legacy 行 */
-export function isLegacyAbsoluteOnlyPoint(pt: InspectionDrawingPoint): boolean {
-  return Boolean(pt.legacyAbsoluteBounds && !pt.nominalRaw.trim() && !toleranceFieldsEdited(pt));
+export function getLegacyAbsoluteBounds(
+  pt: InspectionDrawingPoint,
+  options: InspectionDrawingPointToleranceOptions = {}
+): InspectionDrawingPoint['legacyAbsoluteBounds'] {
+  if (toleranceFieldsEdited(pt) || pointUsesGeometricTolerance(pt, options) ||
+      isInspectionDrawingThroughDepthMode(pt.depthMode)) return undefined;
+  return pt.legacyAbsoluteBounds;
 }
 
 export type InspectionDrawingPointToleranceOptions = {
@@ -191,19 +195,21 @@ function parseGeometricUpperLimitRaw(raw: string): number | { error: string } {
 
 export function buildGeometricTolerancePointPatch(
   upperLimitRaw: string
-): Pick<InspectionDrawingPoint, 'nominalRaw' | 'lowerToleranceRaw' | 'upperToleranceRaw'> {
+): Pick<InspectionDrawingPoint, 'nominalRaw' | 'lowerToleranceRaw' | 'upperToleranceRaw' | 'legacyAbsoluteBounds'> {
   const parsed = parseGeometricUpperLimitRaw(upperLimitRaw);
   if (typeof parsed === 'object' && 'error' in parsed) {
     return {
       nominalRaw: upperLimitRaw,
       lowerToleranceRaw: '',
-      upperToleranceRaw: ''
+      upperToleranceRaw: '',
+      legacyAbsoluteBounds: undefined
     };
   }
   return {
     nominalRaw: upperLimitRaw,
     lowerToleranceRaw: formatToleranceRawNumber(parsed === 0 ? 0 : -parsed),
-    upperToleranceRaw: '0'
+    upperToleranceRaw: '0',
+    legacyAbsoluteBounds: undefined
   };
 }
 
@@ -246,12 +252,12 @@ export function resolvePointToleranceBoundsForSave(
       upperLimit: INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT
     };
   }
-  if (pt.legacyAbsoluteBounds && !toleranceFieldsEdited(pt)) {
+  const legacyBounds = getLegacyAbsoluteBounds(pt, options);
+  if (legacyBounds) {
     if (!pt.nominalRaw.trim()) {
       return {
         kind: 'legacyAbsoluteOnly',
-        lowerLimit: pt.legacyAbsoluteBounds.lowerLimit,
-        upperLimit: pt.legacyAbsoluteBounds.upperLimit
+        ...legacyBounds
       };
     }
     const nominalParsed = parseOptionalNumber(pt.nominalRaw);
@@ -261,8 +267,7 @@ export function resolvePointToleranceBoundsForSave(
     return {
       kind: 'absolute',
       nominal: nominalParsed,
-      lowerLimit: pt.legacyAbsoluteBounds.lowerLimit,
-      upperLimit: pt.legacyAbsoluteBounds.upperLimit
+      ...legacyBounds
     };
   }
 
@@ -449,6 +454,10 @@ export function resolveInspectionDrawingPointSaveError(
   if (isInspectionDrawingJudgementPoint(pt)) return null;
   const bounds = toleranceBoundsFromPoint(pt, options);
   if ('error' in bounds) return bounds.error;
+  const legacyBounds = getLegacyAbsoluteBounds(pt, options);
+  if (legacyBounds && (bounds.nominal < legacyBounds.lowerLimit || bounds.nominal > legacyBounds.upperLimit)) {
+    return '基準値が合格範囲外です';
+  }
   return bounds.upperLimit === null ? MISSING_UPPER_LIMIT_SAVE_ERROR : null;
 }
 
@@ -458,7 +467,7 @@ export function mergeInspectionDrawingPointPatch(
   patch: Partial<InspectionDrawingPoint>
 ): InspectionDrawingPoint {
   const next: InspectionDrawingPoint = { ...point, ...patch };
-  if (!point.legacyAbsoluteBounds) {
+  if (!point.legacyAbsoluteBounds || !next.legacyAbsoluteBounds) {
     return next;
   }
 

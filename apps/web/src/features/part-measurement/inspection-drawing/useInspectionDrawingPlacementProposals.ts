@@ -8,6 +8,7 @@ import {
   postInspectionDrawingPlacementDecisions
 } from '../../../api/domains/part-measurement-placement';
 
+import { hasInspectionDrawingFit } from './hasInspectionDrawingFit';
 import { filterExistingPlacementRows, numberPlacementProposals, proposalToDrawingPoint } from './proposalToDrawingPoint';
 
 import type { PartMeasurementDrawingOcrCandidateDto, PartMeasurementProcessGroup } from '../types';
@@ -30,7 +31,9 @@ function ocrCandidateLimits(candidate: PartMeasurementDrawingOcrCandidateDto, no
     return { lowerLimit: lower, upperLimit: upper };
   }
   if (isInspectionDrawingDepthLabel(label)) return { lowerLimit: nominalValue, upperLimit: null };
-  const general = resolveInspectionDrawingGeneralToleranceForNominal(nominalValue);
+  const general = hasInspectionDrawingFit(candidate.dimensionText ?? candidate.rawText)
+    ? null
+    : resolveInspectionDrawingGeneralToleranceForNominal(nominalValue);
   return general === null
     ? { lowerLimit: null, upperLimit: null }
     : { lowerLimit: offset(`-${general}`), upperLimit: offset(general) };

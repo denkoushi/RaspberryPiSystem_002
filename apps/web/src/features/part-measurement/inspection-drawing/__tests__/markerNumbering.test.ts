@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createInspectionDrawingPoint,
   drawingPointToTemplateItemInput,
-  isLegacyAbsoluteOnlyPoint,
+  getLegacyAbsoluteBounds,
   mergeInspectionDrawingPointPatch,
   nextAvailableMarkerNo,
   parseDisplayMarkerAsMarkerNo,
@@ -253,8 +253,20 @@ describe('markerNumbering', () => {
       lowerLimit: '100.95',
       upperLimit: '101.05'
     });
-    expect(isLegacyAbsoluteOnlyPoint(pt)).toBe(true);
-    expect(pt.legacyAbsoluteBounds).toEqual({ lowerLimit: 100.95, upperLimit: 101.05 });
+    expect(getLegacyAbsoluteBounds(pt)).toEqual({ lowerLimit: 100.95, upperLimit: 101.05 });
+  });
+
+  it.each([
+    ['9.94', '基準値が合格範囲外です'],
+    ['9.95', null],
+    ['10.05', null],
+    ['10.06', '基準値が合格範囲外です']
+  ])('checks nominal %s against legacy absolute bounds before saving', (nominalRaw, error) => {
+    const point = {
+      ...createInspectionDrawingPoint(0.2, 0.4, 1), name: '外径', nominalRaw,
+      legacyAbsoluteBounds: { lowerLimit: 9.95, upperLimit: 10.05 }
+    };
+    expect(resolveInspectionDrawingPointSaveError(point)).toBe(error);
   });
 
   it('seeds both offsets when migrating legacy with one-sided edit', () => {
