@@ -1,10 +1,11 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 
 import { pageZoom } from '../pageZoom';
 import { usePersistedPlanningBoardDayGoal } from '../usePersistedPlanningBoardDayGoal';
 
 import { attachDayGoal, dayGoalAxisTime, dayGoalClockTime, dayGoalDuration, initialDayGoal, MINUTES_PER_DAY, resolveDayGoal, type DayGoal } from './planningBoardDayGoal';
+import { isForwardDragActive, subscribeForwardDragActivity } from './planningBoardForwardDrop';
 import { FOLDED_BAR_TOP, NORMAL_BAR_TOP } from './planningBoardGanttGeometry';
 
 import type { GanttRow } from './planningBoardGanttLayout';
@@ -194,6 +195,7 @@ function PlanningBoardDayGoalMark({ target: { pane, row, time }, verticalScale, 
   target: Destination; verticalScale: number; labelAbove: boolean; duration: string | null;
   onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
 }) {
+  const dragActive = useSyncExternalStore(subscribeForwardDragActivity, isForwardDragActive);
   const axisTime = dayGoalAxisTime(time, row.window);
   const x = (axisTime - (row.window?.start ?? pane.start)) * pane.dayWidth;
   // Keep the marker reachable when its saved time is outside the currently displayed axis.
@@ -214,7 +216,8 @@ function PlanningBoardDayGoalMark({ target: { pane, row, time }, verticalScale, 
     {duration
       ? <span style={{ top: triangleTop }} className={`pointer-events-none absolute ${tagSide} whitespace-nowrap rounded bg-red-500 px-2 py-1 text-lg font-extrabold leading-tight tabular-nums text-white`}>{duration}</span>
       // The first row has the sticky time axis above it, so its beacon sits beside the mark instead.
-      : <span data-day-goal-beacon style={labelAbove ? { bottom: 42 - triangleTop } : { top: triangleTop }}
+      : <span data-day-goal-beacon style={{ ...(labelAbove ? { bottom: 42 - triangleTop } : { top: triangleTop }),
+        animationPlayState: dragActive ? 'paused' : undefined }}
         className={`pointer-events-none absolute ${labelAbove ? 'left-1/2 -translate-x-1/2' : tagSide} animate-day-goal-beacon whitespace-nowrap rounded bg-slate-950/80 px-1.5 text-base font-extrabold leading-tight text-red-400 [text-shadow:0_0_6px_#ef4444]`}>
         17:00ここまで</span>}
   </button>;

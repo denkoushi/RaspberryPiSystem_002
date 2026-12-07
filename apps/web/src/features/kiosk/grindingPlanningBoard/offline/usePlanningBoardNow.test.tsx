@@ -23,10 +23,10 @@ describe('usePlanningBoardNow', () => {
   it('holds the value while dragging and applies the latest one after the drop', () => {
     const now = renderHook(() => usePlanningBoardNow());
     const drag = renderHook(() => usePlanningBoardDragPreview());
-    act(() => drag.result.current[1](preview));
+    act(() => drag.result.current.setPreview(preview));
     act(() => { vi.advanceTimersByTime(30_000); });
     expect(now.result.current).toBe(START);
-    act(() => drag.result.current[1](null));
+    act(() => drag.result.current.setPreview(null));
     expect(now.result.current).toBe(START + 30_000);
     act(() => { vi.advanceTimersByTime(30_000); });
     expect(now.result.current).toBe(START + 60_000);
@@ -35,7 +35,7 @@ describe('usePlanningBoardNow', () => {
   it('skips at most one tick, so a drag whose end is never reported cannot stop the clock', () => {
     const now = renderHook(() => usePlanningBoardNow());
     const drag = renderHook(() => usePlanningBoardDragPreview());
-    act(() => drag.result.current[1](preview));
+    act(() => drag.result.current.setPreview(preview));
     act(() => { vi.advanceTimersByTime(30_000); });
     expect(now.result.current).toBe(START);
     act(() => { vi.advanceTimersByTime(30_000); });
@@ -45,7 +45,7 @@ describe('usePlanningBoardNow', () => {
   it('applies the latest value when the drag owner unmounts mid-drag', () => {
     const now = renderHook(() => usePlanningBoardNow());
     const drag = renderHook(() => usePlanningBoardDragPreview());
-    act(() => drag.result.current[1](preview));
+    act(() => drag.result.current.setPreview(preview));
     act(() => { vi.advanceTimersByTime(30_000); });
     expect(now.result.current).toBe(START);
     drag.unmount();
