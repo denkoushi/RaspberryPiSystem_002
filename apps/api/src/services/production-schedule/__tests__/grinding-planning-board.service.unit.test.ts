@@ -2096,7 +2096,7 @@ describe('bulk grinding resource order service', () => {
     expect(jitSql.join(' ')).toBe('SET LOCAL jit = off');
     expect(advisorySql.join(' ')).toContain('pg_advisory_xact_lock');
     expect(lockIds).toEqual(['source-row-1', 'source-row-2'].map((id) => createHash('sha256').update(id).digest().readBigInt64BE(0)));
-    expect($transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'RepeatableRead', timeout: 30000, maxWait: 15000 });
+    expect($transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'ReadCommitted', timeout: 30000, maxWait: 15000 });
     const winnerQueries = mocks.prisma.$queryRaw.mock.calls.filter(([query]) => JSON.stringify(query).includes('rowData'));
     expect(winnerQueries).toHaveLength(1); // one FSEIBAN-scoped winner read; no dashboard-wide winner materialization
     expect(winnerQueries[0]![0]).toMatchObject({ values: expect.arrayContaining([['ORDER-A']]) });
@@ -2151,7 +2151,7 @@ describe('bulk grinding resource order service', () => {
       create: expect.objectContaining({ orderPinned: true, overrideResourceCd: null, overrideDueDate: null, dueDateCleared: null, alternateRank: null, specialDueKind: null, specialDueExpiresAt: null }),
       update: expect.objectContaining({ orderPinned: true, version: { increment: 1 } })
     });
-    expect(mocks.prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'RepeatableRead', timeout: 30000, maxWait: 15000 });
+    expect(mocks.prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'ReadCommitted', timeout: 30000, maxWait: 15000 });
   });
   it('does not create an override for an already unpinned item', async () => {
     await updateGrindingPlanningBoardPins({ ...request(), pinned: false });
@@ -2183,10 +2183,10 @@ describe('bulk grinding resource order service', () => {
     await expect(updateGrindingPlanningBoardPins(payload)).rejects.toMatchObject({ statusCode: failure === 'duplicate' ? 400 : 409 });
     expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
   });
-  it('assigns ordinary row ranks in one legacy RepeatableRead transaction and returns ordered revisions', async () => {
+  it('assigns ordinary row ranks in one ReadCommitted transaction and returns ordered revisions', async () => {
     const payload = request();
     const result = await updateGrindingPlanningBoardResourceOrderBulk(payload);
-    expect(mocks.prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'RepeatableRead', timeout: 30000, maxWait: 15000 });
+    expect(mocks.prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'ReadCommitted', timeout: 30000, maxWait: 15000 });
     expect(result.sourceRevision).toBe(revision);
     expect(result.items.map((item) => item.itemId)).toEqual(payload.items.map((item) => item.itemId));
     expect(result.items.map((item) => item.alternateRank)).toEqual([1, 2]);
