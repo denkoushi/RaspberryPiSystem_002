@@ -161,7 +161,7 @@ export function KioskInspectionDrawingVisualUploadModal({
             <img
               src={localPreviewUrl}
               alt="選択中の図面プレビュー"
-              className="mx-auto max-h-48 w-auto object-contain"
+              className="mx-auto max-h-48 w-auto object-contain [image-orientation:none]"
             />
           </div>
         ) : null}

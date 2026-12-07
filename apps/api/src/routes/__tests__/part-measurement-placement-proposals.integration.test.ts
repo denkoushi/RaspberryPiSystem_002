@@ -173,8 +173,8 @@ describe('placement proposals API / Postgres', () => {
     expect(grinding.status).toBe('no-sibling');
     expect(grinding.proposals).toEqual([]);
     expect((await app.inject({ method: 'GET', url: `${url()}?processGroup=invalid`, headers })).statusCode).toBe(400);
-    const runs = await prisma.partMeasurementDrawingPlacementRun.findMany({ where: { visualTemplateId: targetId, placementVersion: { startsWith: 'transfer-v2:' } } });
-    expect(runs.map((run) => run.placementVersion).sort()).toEqual(['transfer-v2:CUTTING', 'transfer-v2:GRINDING']);
+    const runs = await prisma.partMeasurementDrawingPlacementRun.findMany({ where: { visualTemplateId: targetId, placementVersion: { startsWith: 'transfer-v3:' } } });
+    expect(runs.map((run) => run.placementVersion).sort()).toEqual(['transfer-v3:CUTTING', 'transfer-v3:GRINDING']);
   });
 
   it('transfers and filters the grinding process independently of cutting', async () => {
@@ -255,7 +255,7 @@ describe('placement proposals API / Postgres', () => {
     const service = getPartMeasurementDrawingPlacementService();
     await service.backfill(1000);
     const runs = await prisma.partMeasurementDrawingPlacementRun.findMany({ where: { visualTemplateId: targetId } });
-    expect(runs.map((run) => run.placementVersion).sort()).toEqual(['transfer-v2:CUTTING', 'transfer-v2:GRINDING']);
+    expect(runs.map((run) => run.placementVersion).sort()).toEqual(['transfer-v3:CUTTING', 'transfer-v3:GRINDING']);
     image = Buffer.from('no match image');
     await completedMap(targetId);
     await prisma.partMeasurementDrawingSiblingMatch.updateMany({
@@ -267,7 +267,7 @@ describe('placement proposals API / Postgres', () => {
       where: { visualTemplateId: targetId, drawingImageFingerprint: fingerprint() }
     });
     expect(empty).toHaveLength(1);
-    expect(empty[0]).toMatchObject({ placementVersion: 'transfer-v2:CUTTING', sourceTemplateId: null });
+    expect(empty[0]).toMatchObject({ placementVersion: 'transfer-v3:CUTTING', sourceTemplateId: null });
   });
 
   it('creates CUTTING layout runs on request and backfills them per process without redoing them', async () => {
@@ -282,7 +282,7 @@ describe('placement proposals API / Postgres', () => {
     await service.backfill(1000);
     await service.backfill(1000);
     const runs = await prisma.partMeasurementDrawingPlacementRun.findMany({ where: { visualTemplateId: targetId } });
-    expect(runs.map((run) => run.placementVersion).sort()).toEqual(['layout-v1:CUTTING', 'transfer-v2:GRINDING']);
+    expect(runs.map((run) => run.placementVersion).sort()).toEqual(['layout-v2:CUTTING', 'transfer-v3:GRINDING']);
   });
 
   it('retries a PENDING sibling match before an older never-visited drawing with batch limit 1', async () => {

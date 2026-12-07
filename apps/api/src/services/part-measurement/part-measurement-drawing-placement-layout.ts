@@ -1,5 +1,6 @@
 import {
   placementItemAlreadyExists,
+  resolvePlacementLimits,
   type DimensionMap,
   type PlacementDimension,
   type PlacementExistingItem,
@@ -23,14 +24,14 @@ const VALUE_TOLERANCE = 1e-4;
 const HOLE_NOTE = /M\d|深/;
 
 type Point = [number, number];
-type TextPoint = { dimension: PlacementDimension; text: string; p: Point };
+type TextPoint = { dimension: DimensionMap['dimensions'][number]; text: string; p: Point };
 type Affine = [number[], number[]];
 const norm = (text: string) => text.replace(/[()（）※*＊\s]/g, '');
 const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const heightRatio = (map: DimensionMap) => map.image.width > 0 && map.image.height > 0
   ? map.image.height / map.image.width : 1;
-const points = (map: DimensionMap): TextPoint[] => map.dimensions.map(({ text, xRatio, yRatio, kind }) => ({
-  dimension: { text, xRatio, yRatio, kind }, text: norm(text), p: [xRatio, yRatio * heightRatio(map)]
+const points = (map: DimensionMap): TextPoint[] => map.dimensions.map((dimension) => ({
+  dimension, text: norm(dimension.text), p: [dimension.xRatio, dimension.yRatio * heightRatio(map)]
 }));
 
 // Keep value matching independent of layout scoring so stricter kind/value rules can replace it.
@@ -150,20 +151,24 @@ export function transferItemsByLayout(input: {
       const d = distance(text.p, pp ?? sc?.p ?? marker);
       const score = sourceMissing ? 0 : support(sc, text) + (text.text === sc.text ? 2 : 0) +
         (pp ? (d < PREDICTION_NEAR_DISTANCE ? 3 : d < PREDICTION_FAR_DISTANCE ? 1 : 0) : 0);
-      return { ...text.dimension, distance: d, score };
+      return { dimension: text.dimension, distance: d, score };
     }).sort((a, b) => b.score - a.score);
     const best = candidates[0];
-    const minimum = best && Array.from(norm(best.text)).length === 1 ? SINGLE_CHARACTER_MIN_SCORE : MIN_SCORE;
+    const minimum = best && Array.from(norm(best.dimension.text)).length === 1 ? SINGLE_CHARACTER_MIN_SCORE : MIN_SCORE;
     const reason = sourceMissing ? 'source-missing' : !best ? 'no-candidate' :
       best.score < minimum || best.score === (candidates[1]?.score ?? -1) ? 'ambiguous' : null;
-    const chosen = reason === null ? best : null;
+    const chosen = reason === null ? best.dimension : null;
     return {
-      item, nominalValue: item.nominalValue, lowerLimit: item.lowerLimit, upperLimit: item.upperLimit,
+      item, nominalValue: item.nominalValue,
+      ...resolvePlacementLimits(item, chosen),
       status: chosen ? 'PROPOSED' : 'UNPLACED',
       dimension: chosen ? { text: chosen.text, xRatio: chosen.xRatio, yRatio: chosen.yRatio, kind: chosen.kind } : null,
       markerXRatio: chosen ? Math.min(0.99, Math.max(0.01, chosen.xRatio)) : null,
       markerYRatio: chosen ? Math.min(0.99, Math.max(0.01, chosen.yRatio)) : null,
-      candidates: reason && reason !== 'no-candidate' ? candidates.map((candidate) => ({ ...candidate, rejectionReason: reason })) : candidates
+      candidates: candidates.map(({ dimension: { text, xRatio, yRatio, kind }, distance, score }) => ({
+        text, xRatio, yRatio, kind, distance, score,
+        ...(reason && reason !== 'no-candidate' ? { rejectionReason: reason } : {})
+      }))
     };
   });
 }
