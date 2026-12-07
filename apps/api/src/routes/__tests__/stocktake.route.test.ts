@@ -484,10 +484,30 @@ describe('stocktake routes', () => {
       mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
       const res = await linkPart();
       expect(res.statusCode).toBe(409);
-      expect(res.json().message).toBe('同じ棚にこの部品の記録がすでにあります');
+      expect(res.json().message).toBe('同じ棚にこの部品の記録があります。どちらかを消してください');
       expect(targets).toHaveLength(2);
       expect(targets[1].fseiban).toBeNull();
       expect(mock.target.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('merges a blank shelf-less imported record into a record on a shelf', async () => {
+      Object.assign(targets[0], { shelfCodeRaw: null, sortOrder: 7 });
+      targets.push(unassigned());
+      mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+      const res = await linkPart();
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ id: secondId, listed: true, quantity: 4, shelfCodeRaw: 'A-1' });
+      expect(targets.map(target => target.id)).toEqual([secondId]);
+      expect(mock.targetRowLock.mock.calls[0][0].join('')).toContain('FOR UPDATE');
+    });
+
+    it('rejects deciding the part when the record on the same shelf only has a photo', async () => {
+      Object.assign(targets[0], { shelfCodeRaw: shelf.shelfCodeRaw });
+      photos.push({ targetId: targets[0].id, slot: 1, contentType: 'image/jpeg', bytes: Buffer.from('x'), byteSize: 1, updatedAt: new Date() });
+      targets.push(unassigned());
+      mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+      expect((await linkPart()).statusCode).toBe(409);
+      expect(targets).toHaveLength(2);
     });
 
     it('rejects moving a record to a shelf with an entered record of the same part, and merges a blank one', async () => {
@@ -497,7 +517,7 @@ describe('stocktake routes', () => {
       targets.push(newTarget(secondId, { listed: false, quantity: null, partName: null, machineName: null, shelfCodeRaw: 'B-2' }));
       const rejected = await move();
       expect(rejected.statusCode).toBe(409);
-      expect(rejected.json().message).toBe('同じ棚にこの部品の記録がすでにあります');
+      expect(rejected.json().message).toBe('同じ棚にこの部品の記録があります。どちらかを消してください');
       expect(targets).toHaveLength(2);
       expect(targets[1].shelfCodeRaw).toBe('B-2');
 

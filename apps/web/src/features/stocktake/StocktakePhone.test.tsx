@@ -202,6 +202,8 @@ describe('StocktakePhone', () => {
     fireEvent.click(quantity.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.put).toHaveBeenLastCalledWith(root + '/unknown/count', { countedQuantity: 0 });
+    // The list is fetched again after the part is decided, since a blank record may have been merged away.
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [{ ...unknown, ...guidePart, countedQuantity: 0 }], completed: 0, mailDomain: 'example.com' } });
     vi.mocked(api.get).mockResolvedValueOnce({ data: [guidePart] });
     fireEvent.click(screen.getByRole('button', { name: '部品を決める' }));
     const link = within(screen.getByRole('dialog', { name: '部品を決める' }));

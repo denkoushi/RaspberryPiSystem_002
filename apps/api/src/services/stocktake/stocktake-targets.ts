@@ -290,7 +290,7 @@ async function listFieldsForPart(part: PartPair, db: Pick<Prisma.TransactionClie
 }
 
 const stocktakePartLockKey = (pair: PartPair) => 'stocktake-target:' + JSON.stringify([pair.fseiban.toUpperCase(), pair.fhincd.toUpperCase()]);
-const duplicatePartError = () => new ApiError(409, '同じ棚にこの部品の記録がすでにあります');
+const duplicatePartError = () => new ApiError(409, '同じ棚にこの部品の記録があります。どちらかを消してください');
 
 // 同じ部品・同じ棚(棚なしを含む)の空の行を、この記録に合流させる。入力ありの行が同じ棚にあれば 409。
 // 部品ロックを取ったトランザクションの中で呼ぶ。合流した行があれば、その一覧の値を返す。
@@ -306,6 +306,8 @@ async function mergeSamePartRows(tx: Prisma.TransactionClient, targetId: string,
   if (!blanks.length) return null;
   const fields = await listFieldsForPart(part, tx);
   for (const { id } of blanks) {
+    // 写真の保存は部品ロックを取らないので、行ロックの後の DELETE で最新の写真を確認する。
+    await tx.$queryRaw`SELECT "id" FROM "StocktakeTarget" WHERE "id" = ${id} FOR UPDATE`;
     const { count } = await tx.stocktakeTarget.deleteMany({
       where: { id, countedQuantity: null, transferOrderBarcodeRaw: null, actualSlipRaw: null, photos: { none: {} } }
     });
