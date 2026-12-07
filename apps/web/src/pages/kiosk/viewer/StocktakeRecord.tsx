@@ -125,8 +125,8 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
         <div className="flex shrink-0 items-center gap-3">
           <span className={label}>棚</span>
           <button type="button" aria-label="棚を選ぶ" disabled={busy} onClick={() => { clearError(); flow.setPicker('shelf'); }}
-            className="h-24 min-w-0 flex-1 truncate rounded-2xl border-[3px] border-inv-line2 bg-inv-s2 px-[22px] text-left font-black disabled:opacity-50">
-            <span className={target.shelfName ? 'text-[46px] text-inv-amber' : 'text-[30px] text-inv-muted'}>{target.shelfName ?? '選ぶ'}</span>
+            className="min-h-24 min-w-0 flex-1 break-words rounded-2xl border-[3px] border-inv-line2 bg-inv-s2 px-[22px] py-1 text-left font-black leading-[1.2] disabled:opacity-50">
+            <span className={target.shelfName ? 'text-[34px] text-inv-amber' : 'text-[30px] text-inv-muted'}>{target.shelfName ?? '選ぶ'}</span>
           </button>
           <span className={label + ' ml-1'}>個数</span>
           <div className="flex shrink-0 gap-2">
