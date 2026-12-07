@@ -5,7 +5,6 @@ import {
   INSPECTION_DRAWING_DEPTH_MODE_THROUGH,
   isInspectionDrawingDepthLabel,
   isInspectionDrawingThroughDepthMode,
-  resolveInspectionDrawingGeneralToleranceForNominal,
   resolveInspectionDrawingToleranceKindForLabel,
   type InspectionDrawingMeasurementLabelSetting
 } from '@raspi-system/shared-types';
@@ -15,6 +14,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from '../../../components/ui/Button';
 import { Input } from '../../../components/ui/Input';
 
+import { resolveInspectionDrawingCandidateTolerance } from './inspectionDrawingCandidateTolerance';
 import {
   inspectionDrawingBoundedSelectClassName,
   inspectionDrawingBoundedSelectShellClassName,
@@ -259,18 +259,12 @@ export function InspectionDrawingPointSettingsPanel({
     const nominalRaw = point.nominalRaw.trim().replace(/,/g, '');
     const nominal = Number(nominalRaw);
     if (!nominalRaw || !Number.isFinite(nominal)) return;
-    if (showDepthMode) {
-      onChange({ lowerToleranceRaw: '0' });
-      return;
-    }
-    const generalTolerance = resolveInspectionDrawingGeneralToleranceForNominal(nominal);
-    if (generalTolerance === null) {
-      return;
-    }
-    onChange({
-      upperToleranceRaw: `+${generalTolerance}`,
-      lowerToleranceRaw: `-${generalTolerance}`
-    });
+    // 管用ねじの判定は深さとして扱わない(showDepthMode と同じ)。
+    const tolerance = resolveInspectionDrawingCandidateTolerance(null, nominal, isPipeThreadJudgement ? '' : point.name);
+    const patch: Partial<InspectionDrawingPoint> = {};
+    if (tolerance.upperTolerance !== null) patch.upperToleranceRaw = tolerance.upperTolerance;
+    if (tolerance.lowerTolerance !== null) patch.lowerToleranceRaw = tolerance.lowerTolerance;
+    if (Object.keys(patch).length > 0) onChange(patch);
   };
   const handleUpperLimitChange = (value: string) => {
     onChange(buildGeometricTolerancePointPatch(value));
