@@ -127,12 +127,11 @@ describe('buildTemplateItemsPayload', () => {
     }
   );
 
-  it('必須3項目が空でも編集対象外の値がある行はエラーを返す', () => {
+  it('既存の行の必須3項目をすべて空にすると、その行を改版から外す', () => {
     const { items } = mapTemplateDtoToAdminFormFields(template);
     const clearedRow = { ...items[0], datumSurface: '', measurementPoint: '', measurementLabel: '' };
 
-    expect(buildTemplateItemsPayload([filledRow, clearedRow]))
-      .toEqual({ error: '2行目の基準面・測定部位・測定項目名を入力してください。' });
+    expect(buildTemplateItemsPayload([filledRow, clearedRow])).toStrictEqual([filledRow]);
   });
 
   it('必須3項目が空で編集対象外の値もない行を読み飛ばす', () => {

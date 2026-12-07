@@ -109,12 +109,8 @@ export function buildTemplateItemsPayload(
     const measurementPoint = it.measurementPoint.trim();
     const measurementLabel = it.measurementLabel.trim();
     const preservedFields = it.preservedFields;
-    if (!datumSurface && !measurementPoint && !measurementLabel) {
-      const hasPreservedValues = preservedFields && Object.values(preservedFields).some(
-        (value) => value != null && (!Array.isArray(value) || value.length > 0)
-      );
-      if (!hasPreservedValues) continue;
-    }
+    // 3項目とも空の行は外す(管理画面で既存の測定項目を減らす唯一の操作)。
+    if (!datumSurface && !measurementPoint && !measurementLabel) continue;
     if (!datumSurface || !measurementPoint || !measurementLabel) {
       return { error: `${index + 1}行目の基準面・測定部位・測定項目名を入力してください。` };
     }
