@@ -1,4 +1,6 @@
 export const STOCKTAKE_PHOTO_SLOTS = [1, 2, 3] as const;
+// One mail carries this many targets; more are split over several mails.
+export const STOCKTAKE_TARGETS_PER_MAIL = 60;
 
 export type StocktakeSlipKind = 'transfer' | 'actual';
 export type StocktakeMailScope = 'all' | 'todo';

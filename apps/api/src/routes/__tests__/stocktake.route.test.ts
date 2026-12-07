@@ -638,17 +638,17 @@ describe('stocktake routes', () => {
     }
   });
 
-  it('splits more than 80 targets into numbered mails', async () => {
+  it('splits more than 60 targets into numbered mails', async () => {
     targets.length = 0;
-    for (let index = 0; index < 81; index++) targets.push(newTarget(randomUUID(), { countedQuantity: index }));
+    for (let index = 0; index < 61; index++) targets.push(newTarget(randomUUID(), { countedQuantity: index }));
     mock.photo.findMany.mockResolvedValue([]);
     vi.setSystemTime(now);
     const result = await app.inject({ method: 'POST', url: mailPath, headers: device, payload: { localPart: 'tanaka.test', scope: 'all' } });
     expect(result.statusCode).toBe(200);
     expect(mock.send.mock.calls.map(call => [call[0].subject, call[0].filename])).toEqual([
-      ['棚卸 部品 81件 (1/2)', '棚卸-2026-12-05-1.pdf'], ['棚卸 部品 81件 (2/2)', '棚卸-2026-12-05-2.pdf']]);
-    expect(mock.convert.mock.calls[0][0]).toContain('棚卸 部品 81件 (1/2)\u3000');
-    expect(mock.convert.mock.calls[0][0].match(/class="item"/g)).toHaveLength(80);
+      ['棚卸 部品 61件 (1/2)', '棚卸-2026-12-05-1.pdf'], ['棚卸 部品 61件 (2/2)', '棚卸-2026-12-05-2.pdf']]);
+    expect(mock.convert.mock.calls[0][0]).toContain('棚卸 部品 61件 (1/2)\u3000');
+    expect(mock.convert.mock.calls[0][0].match(/class="item"/g)).toHaveLength(60);
     expect(mock.convert.mock.calls[1][0].match(/class="item"/g)).toHaveLength(1);
   });
 
