@@ -99,7 +99,12 @@ export function KioskPartMeasurementTemplatePickPage() {
           },
           clientKey
         );
-        templateId = cloned.id;
+        if (cloned.reusedExistingActive) {
+          setMessage(`日程キーには「${cloned.template.name}」が既に登録されています。テンプレートを選び直してください。`);
+          void candidatesQuery.refetch();
+          return;
+        }
+        templateId = cloned.template.id;
       }
       const { sheet } = await createPartMeasurementSheet(
         {
