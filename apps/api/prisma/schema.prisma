@@ -1626,6 +1626,7 @@ model CsvDashboard {
   grindingPlanningBoardTestBarPartNames ProductionScheduleGrindingPlanningBoardTestBarPartName[]
   grindingPlanningBoardPairs ProductionScheduleGrindingPlanningBoardPair[]
   grindingPlanningBoardStates    ProductionScheduleGrindingPlanningBoardState[]
+  grindingPlanningBoardLaneVersions ProductionScheduleGrindingPlanningBoardLaneVersion[]
   grindingPlanningBoardOverrides ProductionScheduleGrindingPlanningBoardOverride[]
   grindingPlanningBoardDueScopes ProductionScheduleGrindingPlanningBoardDueScope[]
   grindingPlanningBoardArrivals ProductionScheduleGrindingPlanningBoardArrival[]
@@ -2181,6 +2182,18 @@ model ProductionScheduleGrindingPlanningBoardState {
 
   @@unique([csvDashboardId, siteKey], map: "PSGrindingPlanningState_dashboard_site_key")
   @@index([csvDashboardId, updatedAt], map: "PSGrindingPlanningState_dashboard_updated_idx")
+}
+
+model ProductionScheduleGrindingPlanningBoardLaneVersion {
+  csvDashboardId String
+  siteKey        String
+  resourceCd     String
+  version        BigInt   @default(0)
+  updatedAt      DateTime @default(now()) @updatedAt
+
+  csvDashboard CsvDashboard @relation(fields: [csvDashboardId], references: [id], onDelete: Cascade, map: "PSPlanningLaneVersion_dashboard_fkey")
+
+  @@id([csvDashboardId, siteKey, resourceCd], map: "PSPlanningLaneVersion_pkey")
 }
 
 model ProductionScheduleSameModelResourceGroup {
