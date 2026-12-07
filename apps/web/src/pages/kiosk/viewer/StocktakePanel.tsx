@@ -1,4 +1,4 @@
-import { STOCKTAKE_PHOTO_SLOTS, STOCKTAKE_TARGETS_PER_MAIL, stocktakeHasPart, stocktakeHasPhoto, stocktakeHasSlip, stocktakePartKey, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakeHasSlip, stocktakeMailLabel, stocktakeMailParts, stocktakePartKey, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Dialog } from '../../../components/ui/Dialog';
@@ -57,13 +57,13 @@ function StocktakeMailDialog({ targets, domain, onClose }: {
           className={button + ' h-[52px] text-lg aria-pressed:border-inv-cyan aria-pressed:bg-inv-cyan aria-pressed:text-inv-cyan-ink'}>{label}</button>)}
       </div>
       <div className="max-h-[300px] overflow-auto rounded-md [@media(max-height:900px)]:max-h-[150px] bg-white p-3 text-[11px] text-[#111] [color-scheme:light]">
-        <strong>棚卸 部品 {rows.length}件{rows.length > STOCKTAKE_TARGETS_PER_MAIL ? ` (1/${Math.ceil(rows.length / STOCKTAKE_TARGETS_PER_MAIL)})` : ''}{'\u3000'}{previewTime}</strong>
+        <strong>{stocktakeMailLabel(rows.length, 1, stocktakeMailParts(rows.length))}{'\u3000'}{previewTime}</strong>
         {rows.slice(0, 4).map(target => {
           const slips = [target.transferOrderBarcodeRaw, target.actualSlipRaw].filter(Boolean).join(' / ');
           return <div key={target.id} className="mt-2 border-t-2 border-[#111] pt-1.5">
             <div className="flex items-baseline gap-3 font-bold">
               <span className="min-w-0 flex-1 truncate text-[17px]">{stocktakeHasPart(target) ? target.partName ?? target.fhincd : '部品未定'}</span>
-              <span className="shrink-0 text-[15px]">{target.shelfName ?? '—'}</span>
+              <span className="shrink-0 text-[15px]">{target.shelfName || '—'}</span>
               <span className="w-14 shrink-0 text-right"><small className="text-[10px] font-normal text-[#555]">個数 </small><span className="text-[26px] leading-none">{target.countedQuantity ?? ''}</span></span>
             </div>
             <div className="flex flex-wrap gap-x-4 text-[13px] font-bold">

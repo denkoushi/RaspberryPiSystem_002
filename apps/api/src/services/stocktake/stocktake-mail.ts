@@ -1,4 +1,4 @@
-import { isStocktakeComplete, stocktakeHasPart, STOCKTAKE_PHOTO_SLOTS, STOCKTAKE_TARGETS_PER_MAIL, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { isStocktakeComplete, stocktakeHasPart, STOCKTAKE_PHOTO_SLOTS, STOCKTAKE_TARGETS_PER_MAIL, stocktakeMailLabel, stocktakeMailParts, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import sharp from 'sharp';
 
 import { env } from '../../config/env.js';
@@ -124,11 +124,11 @@ export async function sendStocktakePdf(input: { localPart: string; scope: Stockt
     const selected = scope === 'todo' ? targets.filter(target => !isStocktakeComplete(target)) : targets;
     lap('targets');
     const to = localPart + '@' + domain;
-    const parts = Math.max(1, Math.ceil(selected.length / STOCKTAKE_TARGETS_PER_MAIL));
+    const parts = stocktakeMailParts(selected.length);
     let lastId = '';
     for (let part = 1; part <= parts; part++) {
       const chunk = selected.slice((part - 1) * STOCKTAKE_TARGETS_PER_MAIL, part * STOCKTAKE_TARGETS_PER_MAIL);
-      const label = '棚卸 部品 ' + selected.length + '件' + (parts > 1 ? ' (' + part + '/' + parts + ')' : '');
+      const label = stocktakeMailLabel(selected.length, part, parts);
       const html = await buildStocktakePdfHtml(chunk, label + '\u3000' + dateTime + ' JST');
       lap('photos');
       const pdf = await renderStocktakePdf(html);

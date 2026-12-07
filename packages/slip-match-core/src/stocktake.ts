@@ -2,6 +2,14 @@ export const STOCKTAKE_PHOTO_SLOTS = [1, 2, 3] as const;
 // One mail carries this many targets; more are split over several mails.
 export const STOCKTAKE_TARGETS_PER_MAIL = 60;
 
+export function stocktakeMailParts(count: number) {
+  return Math.max(1, Math.ceil(count / STOCKTAKE_TARGETS_PER_MAIL));
+}
+
+export function stocktakeMailLabel(count: number, part: number, parts: number) {
+  return '棚卸 部品 ' + count + '件' + (parts > 1 ? ' (' + part + '/' + parts + ')' : '');
+}
+
 export type StocktakeSlipKind = 'transfer' | 'actual';
 export type StocktakeMailScope = 'all' | 'todo';
 
