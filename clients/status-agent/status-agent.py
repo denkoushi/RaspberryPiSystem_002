@@ -97,6 +97,7 @@ def parse_config_file(path: Path) -> Dict[str, str]:
 
 
 def storage_health_state_path(config: Dict[str, str]) -> Path:
+    """Return where the last storage health check time is kept."""
     raw = config.get("STORAGE_HEALTH_STATE_FILE") or str(DEFAULT_STORAGE_HEALTH_STATE_FILE)
     return Path(raw).expanduser()
 
