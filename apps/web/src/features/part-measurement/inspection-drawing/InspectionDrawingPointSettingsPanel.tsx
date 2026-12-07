@@ -211,7 +211,7 @@ export function InspectionDrawingPointSettingsPanel({
     onChange({
       name,
       depthMode: nextDepthMode,
-      ...(nextKind === 'geometric'
+      ...(nextKind === 'geometric' && !point.legacyAbsoluteBounds
         ? buildGeometricTolerancePointPatch(point.nominalRaw)
         : {})
     });
@@ -254,14 +254,19 @@ export function InspectionDrawingPointSettingsPanel({
     onChange({ depthMode: next });
   };
   const handleNominalBlur = () => {
-    if (toleranceKind !== 'dimension') {
+    if (toleranceKind !== 'dimension' || isThrough) {
       return;
     }
-    if (point.upperToleranceRaw.trim() !== '' || point.lowerToleranceRaw.trim() !== '') {
+    if (point.legacyAbsoluteBounds || point.upperToleranceRaw.trim() || point.lowerToleranceRaw.trim()) {
       return;
     }
-    const nominal = Number(point.nominalRaw.trim().replace(/,/g, ''));
-    if (!Number.isFinite(nominal)) {
+    const nominalRaw = point.nominalRaw.trim().replace(/,/g, '');
+    const nominal = Number(nominalRaw);
+    if (!nominalRaw || !Number.isFinite(nominal)) {
+      return;
+    }
+    if (showDepthMode) {
+      onChange({ lowerToleranceRaw: '0' });
       return;
     }
     const generalTolerance = resolveInspectionDrawingGeneralToleranceForNominal(nominal);

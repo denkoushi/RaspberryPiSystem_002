@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { makeSelfInspectionTemplateItemForTest } from '../../__tests__/selfInspectionSessionTestFixtures';
+import { drawingPointToTemplateItemInput, resolveInspectionDrawingPointSaveError } from '../markerNumbering';
 import {
   MEASUREMENT_POINT_INPUT_STATUS_LABEL,
   resolveMeasurementPointInputStatus
@@ -34,6 +35,22 @@ describe('resolveMeasurementPointInputStatus', () => {
 
   it('returns ng for out-of-tolerance value', () => {
     expect(resolveMeasurementPointInputStatus(makePoint({ id: 'p1', testValue: '9' }))).toBe('ng');
+  });
+
+  it('uses the same configured dimension limits as saving a 平面度 point', () => {
+    const point = makePoint({ id: 'p1', name: '平面度' });
+    const options = { measurementLabelSettings: [{ label: '平面度', toleranceKind: 'dimension' as const }] };
+    expect(drawingPointToTemplateItemInput(point, 0, options)).toMatchObject({ lowerLimit: 9.9, upperLimit: 10.1 });
+    expect(resolveMeasurementPointInputStatus({ ...point, testValue: '9' }, options)).toBe('ng');
+    expect(resolveMeasurementPointInputStatus({ ...point, testValue: '10.1' }, options)).toBe('ok');
+  });
+
+  it('tests a depth with no upper limit while keeping the existing save requirement', () => {
+    const point = makePoint({ id: 'p1', name: '深さ', lowerToleranceRaw: '0', upperToleranceRaw: '' });
+    expect(resolveMeasurementPointInputStatus({ ...point, testValue: '9.99' })).toBe('ng');
+    expect(resolveMeasurementPointInputStatus({ ...point, testValue: '10' })).toBe('ok');
+    expect(resolveMeasurementPointInputStatus({ ...point, testValue: '20' })).toBe('ok');
+    expect(resolveInspectionDrawingPointSaveError(point)).toBe('上限公差を入力してください');
   });
 
   it('returns invalid for non-numeric value', () => {

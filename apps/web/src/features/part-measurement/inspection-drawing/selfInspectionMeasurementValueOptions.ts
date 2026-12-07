@@ -49,6 +49,7 @@ export function buildSelfInspectionMeasurementValueOptions(
     return { mode: 'free_only', reason: bounds.error };
   }
 
+  if (bounds.upperLimit === null) return { mode: 'free_only' };
   const lower = Math.min(bounds.lowerLimit, bounds.upperLimit);
   const upper = Math.max(bounds.lowerLimit, bounds.upperLimit);
   const places = inferStepDecimalPlaces(point, lower, upper);

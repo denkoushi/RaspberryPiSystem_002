@@ -1,5 +1,5 @@
 import { parseMeasurementNumber, statusForPoint } from './evaluateMeasurement';
-import { toleranceBoundsFromPoint } from './markerNumbering';
+import { toleranceBoundsFromPoint, type InspectionDrawingPointToleranceOptions } from './markerNumbering';
 
 import type { InspectionDrawingPoint } from './types';
 
@@ -20,7 +20,8 @@ export const MEASUREMENT_POINT_INPUT_STATUS_LABEL: Record<MeasurementPointInputS
 };
 
 export function resolveMeasurementPointInputStatus(
-  point: InspectionDrawingPoint
+  point: InspectionDrawingPoint,
+  options?: InspectionDrawingPointToleranceOptions
 ): MeasurementPointInputStatus {
   if (point.valueKind === 'judgement') {
     if (point.testValue.trim() === '') return 'empty';
@@ -28,7 +29,7 @@ export function resolveMeasurementPointInputStatus(
     if (point.testValue === 'FAIL') return 'ng';
     return 'invalid';
   }
-  const bounds = toleranceBoundsFromPoint(point);
+  const bounds = toleranceBoundsFromPoint(point, options);
   if ('error' in bounds) return 'tolerance_error';
   const parsed = parseMeasurementNumber(point.testValue);
   if (parsed === null) {

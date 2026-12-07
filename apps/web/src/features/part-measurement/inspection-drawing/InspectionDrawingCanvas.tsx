@@ -25,11 +25,12 @@ import { formatInspectionDrawingPointDisplayName } from './measurementPointSuppl
 import { useZoomedCanvasLayout } from './useZoomedCanvasLayout';
 
 import type { DrawingProposalMarker } from './proposalToDrawingPoint';
+import type { InspectionDrawingPointToleranceOptions } from './markerNumbering';
 import type { InspectionDrawingPoint } from './types';
 
 type Mode = 'place' | 'callout' | 'dimX' | 'dimY' | 'test';
 
-type Props = {
+type Props = InspectionDrawingPointToleranceOptions & {
   imageUrl: string;
   points: InspectionDrawingPoint[];
   mode: Mode;
@@ -97,7 +98,8 @@ export function InspectionDrawingCanvas({
   zoom = INSPECTION_DRAWING_ZOOM_DEFAULT,
   fitGeneration = 0,
   focusRequest = null,
-  onUserScroll
+  onUserScroll,
+  measurementLabelSettings
 }: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const appliedFocusRequestIdRef = useRef<number | null>(null);
@@ -563,7 +565,7 @@ export function InspectionDrawingCanvas({
           }) : null}
           {image
             ? points.map((pt) => {
-                const status = resolveMeasurementPointInputStatus(pt);
+                const status = resolveMeasurementPointInputStatus(pt, { measurementLabelSettings });
                 const left = image.offsetX + pt.xRatio * image.width;
                 const top = image.offsetY + pt.yRatio * image.height;
                 const isInputTarget = pt.id === selectedPointId;

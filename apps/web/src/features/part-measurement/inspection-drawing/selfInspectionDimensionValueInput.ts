@@ -66,6 +66,7 @@ export function buildSelfInspectionDimensionTenthsOptions(
     return { mode: 'free_only', reason: bounds.error };
   }
 
+  if (bounds.upperLimit === null) return { mode: 'free_only' };
   const lower = Math.min(bounds.lowerLimit, bounds.upperLimit);
   const upper = Math.max(bounds.lowerLimit, bounds.upperLimit);
   const unitsPerTenth = resolveSelfInspectionDimensionKeypadDigitCount(point) === 2 ? 100 : 10;

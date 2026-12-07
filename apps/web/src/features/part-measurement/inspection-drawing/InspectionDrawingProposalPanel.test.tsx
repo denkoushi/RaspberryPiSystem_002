@@ -15,7 +15,7 @@ const row: DrawingProposalMarker = {
 };
 const unplaced = { ...row, id: 'unplaced-1', reason: 'no-candidate' as const };
 
-function renderPanel({ empty = false, disabled = false } = {}) {
+function renderPanel({ empty = false, disabled = false, reading = false } = {}) {
   const approve = vi.fn();
   const reject = vi.fn();
   const approveAll = vi.fn();
@@ -32,6 +32,7 @@ function renderPanel({ empty = false, disabled = false } = {}) {
         placement={{
           proposals, unplaced: empty ? [] : [unplaced], sourceDrawingName: '兄弟図面.png',
           tab, setTab, selectedProposalId: null, armedId, approve, approveAll, selectProposal,
+          isReading: (id) => reading && id === row.id,
           reject: (proposal) => {
             reject(proposal);
             setProposals((previous) => previous.filter((candidate) => candidate.id !== proposal.id));
@@ -87,6 +88,13 @@ describe('InspectionDrawingProposalPanel', () => {
     expect(screen.queryByRole('group', { name: '測定点の種類' })).not.toBeInTheDocument();
   });
 
+  it('disables individual and bulk approval while reading a moved proposal', () => {
+    renderPanel({ reading: true });
+    expect(screen.getByRole('button', { name: 'AI案 4 を承認' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'まとめて承認（1）' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'AI案 4 を却下' })).toBeEnabled();
+  });
+
   it('disables decision and placement actions during a save', () => {
     const { approve, reject } = renderPanel({ disabled: true });
     const approveButton = screen.getByRole('button', { name: 'AI案 4 を承認' });
@@ -119,7 +127,7 @@ describe('InspectionDrawingProposalPanel', () => {
             placement={{
               proposals: [row, lower], unplaced: [], sourceDrawingName: null,
               tab, setTab, selectedProposalId, armedId: null, approve: vi.fn(), approveAll: vi.fn(),
-              selectProposal, reject: vi.fn(), arm: vi.fn()
+              selectProposal, isReading: () => false, reject: vi.fn(), arm: vi.fn()
             }}
           >
             <div>既存の確定点パネル</div>

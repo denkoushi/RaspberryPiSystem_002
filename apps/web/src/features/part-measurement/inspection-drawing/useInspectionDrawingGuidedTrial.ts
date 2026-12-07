@@ -9,9 +9,10 @@ import {
   type GuidedTrialValueCommitPayload
 } from './inspectionDrawingGuidedTrial';
 
+import type { InspectionDrawingPointToleranceOptions } from './markerNumbering';
 import type { InspectionDrawingPoint } from './types';
 
-type Args = {
+type Args = InspectionDrawingPointToleranceOptions & {
   enabled: boolean;
   points: InspectionDrawingPoint[];
   onPointsChange: (points: InspectionDrawingPoint[]) => void;
@@ -26,7 +27,8 @@ export function useInspectionDrawingGuidedTrial({
   onPointsChange,
   onSelectPointId,
   hasDrawingReady,
-  onZoomLevel
+  onZoomLevel,
+  measurementLabelSettings
 }: Args) {
   const [focusRequest, setFocusRequest] = useState<GuidedTrialFocusRequest | null>(null);
   const [hint, setHint] = useState<string | null>(null);
@@ -69,14 +71,14 @@ export function useInspectionDrawingGuidedTrial({
 
   useEffect(() => {
     if (!trialReady || primedRef.current) return;
-    const target = resolveGuidedTrialInitialTarget(points, nextRequestId());
+    const target = resolveGuidedTrialInitialTarget(points, nextRequestId(), { measurementLabelSettings });
     primedRef.current = true;
     if (target) {
       applyFocusTarget(target);
     } else {
       setHint('すべての測定点が OK です。');
     }
-  }, [applyFocusTarget, nextRequestId, points, trialReady]);
+  }, [applyFocusTarget, measurementLabelSettings, nextRequestId, points, trialReady]);
 
   const handleManualSelect = useCallback(
     (pointId: string) => {
@@ -88,14 +90,14 @@ export function useInspectionDrawingGuidedTrial({
 
   const resumeTrial = useCallback(() => {
     if (!trialReady) return;
-    const target = resolveGuidedTrialResumeTarget(points, nextRequestId());
+    const target = resolveGuidedTrialResumeTarget(points, nextRequestId(), { measurementLabelSettings });
     if (!target) {
       setHint('再開できる未完了の測定点がありません。');
       setFocusRequest(null);
       return;
     }
     applyFocusTarget(target);
-  }, [applyFocusTarget, nextRequestId, points, trialReady]);
+  }, [applyFocusTarget, measurementLabelSettings, nextRequestId, points, trialReady]);
 
   const handleCommitValue = useCallback(
     (commit: GuidedTrialValueCommitPayload) => {
@@ -103,6 +105,7 @@ export function useInspectionDrawingGuidedTrial({
       const result = applyGuidedTrialValue({
         points,
         commit,
+        measurementLabelSettings,
         nextFocusRequestId: nextRequestId()
       });
       onPointsChange(result.points);
@@ -121,7 +124,7 @@ export function useInspectionDrawingGuidedTrial({
       }
       applyFocusTarget(result.next);
     },
-    [applyFocusTarget, nextRequestId, onPointsChange, points, trialReady]
+    [applyFocusTarget, measurementLabelSettings, nextRequestId, onPointsChange, points, trialReady]
   );
 
   const focusRequestForCanvas = useMemo(

@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { InspectionDrawingCreateSidebar } from './InspectionDrawingCreateSidebar';
-import { createInspectionDrawingPoint } from './markerNumbering';
+import { createInspectionDrawingPoint, toleranceBoundsFromPoint } from './markerNumbering';
 
 import type { InspectionDrawingPointSidebar } from './InspectionDrawingPointSidebar';
 import type { InspectionDrawingPoint } from './types';
@@ -28,7 +28,7 @@ vi.mock('./InspectionDrawingPointSidebar', () => ({
 
 const placement: ComponentProps<typeof InspectionDrawingCreateSidebar>['placement'] = {
   proposals: [], unplaced: [], sourceDrawingName: null, selectedProposalId: null, armedId: null,
-  tab: 'proposals', setTab: vi.fn(), selectProposal: vi.fn(), moveProposal: vi.fn(), approve: vi.fn(),
+  tab: 'proposals', isReading: () => false, setTab: vi.fn(), selectProposal: vi.fn(), moveProposal: vi.fn(), approve: vi.fn(),
   approveAll: vi.fn(), reject: vi.fn(), arm: vi.fn(), placeArmed: vi.fn(), flushApprovals: vi.fn()
 };
 
@@ -71,10 +71,17 @@ describe('InspectionDrawingCreateSidebar existing behavior', () => {
     expect(onApplyOcrPointPatch).toHaveBeenCalledWith(point.id, { nominalRaw: '56' });
   });
 
-  it('keeps the depth lower bound', () => {
+  it.each(['OCR値', '寸法マップ値'])('defaults a depth from %s to its nominal lower limit and no upper limit', (button) => {
     const { point, onApplyOcrPointPatch } = renderSidebar({ name: '深さ' });
-    fireEvent.click(screen.getByText('OCR値'));
-    expect(onApplyOcrPointPatch).toHaveBeenCalledWith(point.id, { nominalRaw: '56', lowerToleranceRaw: '0' });
+    fireEvent.click(screen.getByText(button));
+    const edited = { ...point, ...onApplyOcrPointPatch.mock.lastCall?.[1] };
+    expect(toleranceBoundsFromPoint(edited)).toMatchObject({ lowerLimit: 56, upperLimit: null });
+  });
+
+  it('preserves legacy absolute limits when applying a dimension-map candidate', () => {
+    const { point, onApplyOcrPointPatch } = renderSidebar({ legacyAbsoluteBounds: { lowerLimit: 55.99, upperLimit: 56.01 } });
+    fireEvent.click(screen.getByText('寸法マップ値'));
+    expect(onApplyOcrPointPatch).toHaveBeenCalledWith(point.id, { nominalRaw: '56' });
   });
 
   it('keeps the geometric-tolerance conversion', () => {

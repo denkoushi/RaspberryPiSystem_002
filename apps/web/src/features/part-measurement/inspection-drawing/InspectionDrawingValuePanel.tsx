@@ -24,6 +24,7 @@ import {
 } from './selfInspectionDimensionValueInput';
 import { buildSelfInspectionMeasurementValueOptions } from './selfInspectionMeasurementValueOptions';
 
+import type { InspectionDrawingPointToleranceOptions } from './markerNumbering';
 import type { InspectionDrawingPoint } from './types';
 
 export type InspectionDrawingValueInputMode = 'free_only' | 'self_inspection_options';
@@ -34,7 +35,7 @@ export type InspectionDrawingValueCommitPayload = {
   source: 'dropdown' | 'hundredths_button' | 'enter' | 'blur' | 'blur_without_guide';
 };
 
-type Props = {
+type Props = InspectionDrawingPointToleranceOptions & {
   point: InspectionDrawingPoint | null;
   readOnly?: boolean;
   onValueChange: (value: string) => void;
@@ -74,7 +75,8 @@ export function InspectionDrawingValuePanel({
   onCommitValue,
   valueCommitScopeKey = '',
   hundredthsKeypadLayout = 'standard',
-  showInputStatus = true
+  showInputStatus = true,
+  measurementLabelSettings
 }: Props) {
   const lastBlurCommitRef = useRef<{
     scopeKey: string;
@@ -187,8 +189,8 @@ export function InspectionDrawingValuePanel({
     );
   }
 
-  const bounds = toleranceBoundsFromPoint(point);
-  const inputStatus = resolveMeasurementPointInputStatus(point);
+  const bounds = toleranceBoundsFromPoint(point, { measurementLabelSettings });
+  const inputStatus = resolveMeasurementPointInputStatus(point, { measurementLabelSettings });
 
   const isSelfInspectionOptions = valueInputMode === 'self_inspection_options';
   const showDropdown =

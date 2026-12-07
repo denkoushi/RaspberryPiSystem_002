@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { InspectionDrawingPointSettingsPanel } from '../InspectionDrawingPointSettingsPanel';
 
+import { drawingPointToTemplateItemInput, mergeInspectionDrawingPointPatch, toleranceBoundsFromPoint } from '../markerNumbering';
+
 import type { InspectionDrawingPoint } from '../types';
 
 const point: InspectionDrawingPoint = {
@@ -452,6 +454,31 @@ describe('InspectionDrawingPointSettingsPanel', () => {
     fireEvent.blur(screen.getByLabelText('基準値'));
 
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps legacy absolute limits through nominal blur until a tolerance is edited', () => {
+    let edited: InspectionDrawingPoint = {
+      ...point, nominalRaw: '10', lowerToleranceRaw: '', upperToleranceRaw: '',
+      legacyAbsoluteBounds: { lowerLimit: 9.99, upperLimit: 10.02 }
+    };
+    render(<InspectionDrawingPointSettingsPanel point={edited} onChange={(patch) => {
+      edited = mergeInspectionDrawingPointPatch(edited, patch);
+    }} />);
+
+    fireEvent.blur(screen.getByLabelText('基準値'));
+    expect(drawingPointToTemplateItemInput(edited, 0)).toMatchObject({ lowerLimit: 9.99, upperLimit: 10.02 });
+    fireEvent.change(screen.getByLabelText('下限公差'), { target: { value: '-0.05' } });
+    expect(drawingPointToTemplateItemInput(edited, 0)).toMatchObject({ lowerLimit: 9.95, upperLimit: 10.02 });
+  });
+
+  it('defaults a manually entered depth to its nominal lower limit and no upper limit', () => {
+    const depth = { ...point, name: 'キリ穴深さ', lowerToleranceRaw: '', upperToleranceRaw: '' };
+    const onChange = vi.fn();
+    render(<InspectionDrawingPointSettingsPanel point={depth} onChange={onChange} />);
+
+    fireEvent.blur(screen.getByLabelText('基準値'));
+    const edited = { ...depth, ...onChange.mock.lastCall?.[0] };
+    expect(toleranceBoundsFromPoint(edited)).toMatchObject({ lowerLimit: 10, upperLimit: null });
   });
 
   it('does not auto-fill general tolerances for geometric labels on nominal blur', () => {
