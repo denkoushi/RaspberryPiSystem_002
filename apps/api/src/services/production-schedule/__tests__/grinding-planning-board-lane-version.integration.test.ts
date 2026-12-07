@@ -49,7 +49,10 @@ async function createRow(tx: Prisma.TransactionClient, csvDashboardId: string, r
   return { sourceRowId: row.id, itemKey: buildGrindingPlanningBoardRowItemId(rowData) };
 }
 
-async function fixture(tx: Prisma.TransactionClient, csvDashboardId: string = randomUUID()) {
+async function fixture(tx: Prisma.TransactionClient, csvDashboardId?: string) {
+  // The production dashboard id is fixed, and other suites in the same worker DB may have left it behind.
+  if (csvDashboardId) await tx.csvDashboard.deleteMany({ where: { id: csvDashboardId } });
+  csvDashboardId ??= randomUUID();
   await tx.csvDashboard.create({
     data: { id: csvDashboardId, name: 'Lane version test', columnDefinitions: [], templateConfig: {} }
   });
