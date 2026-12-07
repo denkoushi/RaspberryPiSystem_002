@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { isRetryableDueDateTransactionError, runDueDateTransaction } from '../due-date-transaction.js';
+import { runDueDateTransaction } from '../due-date-transaction.js';
 
 const mocks = vi.hoisted(() => ({ transaction: vi.fn() }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: { $transaction: mocks.transaction } }));
@@ -26,7 +26,6 @@ beforeEach(() => vi.resetAllMocks());
 
 describe('due-date transaction retries', () => {
   it.each(cases)('$name: retry=$retry', async ({ error, retry }) => {
-    expect(isRetryableDueDateTransactionError(error)).toBe(retry);
     const work = vi.fn();
     mocks.transaction.mockRejectedValueOnce(error).mockResolvedValue('saved');
     if (retry) {
@@ -73,8 +72,10 @@ describe('due-date transaction retries', () => {
     }
   });
 
-  it('returns 409 after exactly six raw SQL serialization failures', async () => {
-    mocks.transaction.mockRejectedValue(known('P2010', { driverAdapterError: { cause: { originalCode: '40001' } } }));
+  it('returns 409 after exactly six COMMIT serialization failures', async () => {
+    mocks.transaction.mockRejectedValue(Object.assign(new Error('commit failed'), {
+      name: 'DriverAdapterError', cause: { originalCode: '40001' }
+    }));
     await expect(runDueDateTransaction(vi.fn())).rejects.toMatchObject({ statusCode: 409, message: '他の端末で同時に更新されました。もう一度お試しください' });
     expect(mocks.transaction).toHaveBeenCalledTimes(6);
   });

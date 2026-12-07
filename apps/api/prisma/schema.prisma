@@ -2196,6 +2196,12 @@ model ProductionScheduleGrindingPlanningBoardLaneVersion {
   @@id([csvDashboardId, siteKey, resourceCd], map: "PSPlanningLaneVersion_pkey")
 }
 
+/// One row arms the deferred lane-version flush for the writing transaction.
+model PlanningBoardLaneChange {
+  id    BigInt  @id @default(autoincrement())
+  flush Boolean
+}
+
 model ProductionScheduleSameModelResourceGroup {
   id        String   @id @default(uuid())
   siteKey   String   @db.VarChar(100)
