@@ -9,6 +9,11 @@ describe('auto unit split database contention', () => {
       expect(isAutoUnitSplitBusyError(error)).toBe(true);
     }
   });
+  it.each(['55P03', '57014'])('reads SQLSTATE %s from a raw adapter error raised at COMMIT', (code) => {
+    const error = Object.assign(new Error('commit failed'), { name: 'DriverAdapterError', cause: { originalCode: code } });
+    expect(sessakuPieceSqlState(error)).toBe(code);
+    expect(isAutoUnitSplitBusyError(error)).toBe(true);
+  });
   it.each(['P2028', 'P2024'])('treats transaction timeout/pool wait %s as busy', (code) => {
     expect(isAutoUnitSplitBusyError({ code })).toBe(true);
   });

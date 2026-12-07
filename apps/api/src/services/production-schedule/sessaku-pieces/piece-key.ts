@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
+import { isSerializationFailure } from '../../../lib/serialization-failure.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildMaxProductNoWinnerCondition } from '../row-resolver/index.js';
 import { buildGrindingPlanningBoardRowItemIdFromKey } from '../grinding-planning-board-projection.js';
@@ -153,11 +154,11 @@ export async function resolveSessakuPieceItemKeys(client: SessakuPieceClient, it
   return resolved;
 }
 export function sessakuPieceConflict(error: unknown, options: { preserveSerializationFailure?: boolean } = {}): never {
-  if (options.preserveSerializationFailure && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') throw error;
+  if (options.preserveSerializationFailure && isSerializationFailure(error)) throw error;
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
     throw new ApiError(409, '片が参照されています。再読み込みしてください', undefined, 'PIECE_REFERENCED');
   }
-  if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
+  if (isSerializationFailure(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
     throw new ApiError(409, '片が更新されています。再読み込みしてください', undefined, 'STALE_SESSAKU_PIECES');
   }
   throw error;
