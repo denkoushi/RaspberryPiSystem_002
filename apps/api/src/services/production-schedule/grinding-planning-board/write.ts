@@ -15,6 +15,7 @@ import { acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, sessakuPieceKey
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
 import type { GrindingPlanningBoardSeibanChecksRequest, GrindingPlanningBoardSeibanChecksResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardRankRequest, GrindingPlanningBoardRankResponse, GrindingPlanningBoardOverridesRequest, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceMoveRequest, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardResourceCapacityResponse } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
+import { isSerializationFailure } from '../../../lib/serialization-failure.js';
 import { prisma } from '../../../lib/prisma.js';
 import { getResourceCategoryPolicy, isProductionScheduleGrindingResourceCd, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
@@ -296,7 +297,7 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
       items: result.items, laneRevisions: result.laneRevisions, previousLaneRevisions: result.previousLaneRevisions, ...(result.testBars ? { testBars: result.testBars } : {})
     };
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
+    if (isSerializationFailure(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
     throw error;
   }
 }
@@ -320,7 +321,7 @@ export async function updateGrindingPlanningBoardRank(params: GrindingPlanningBo
       };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
+    if (isSerializationFailure(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
     throw error;
   }
 }
@@ -422,7 +423,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
     if (result === null) return reorderPlanningTestBarLane(params);
     return { sourceRevision: boardRevision(result.state), items: result.items, laneRevisions: result.laneRevisions };
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
+    if (isSerializationFailure(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
     throw error;
   }
 }
@@ -540,7 +541,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
     return result ?? reorderPlanningTestBarLane(params);
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
+    if (isSerializationFailure(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
     throw error;
   }
 }
@@ -579,7 +580,7 @@ export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPl
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
     return { sourceRevision: boardRevision(state), uncheckedFseibans: stateUncheckedFseibans(state) };
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
+    if (isSerializationFailure(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
     throw error;
   }
 }
@@ -617,7 +618,7 @@ export async function updateGrindingPlanningBoardSeibanOrder(params: {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
     return { sourceRevision: boardRevision(state), seibanOrder: stateOrder(state), uncheckedFseibans: await readStateUncheckedFseibans(state, prisma) };
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
+    if (isSerializationFailure(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
     throw error;
   }
 }

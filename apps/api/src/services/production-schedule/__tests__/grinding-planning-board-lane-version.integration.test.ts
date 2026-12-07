@@ -46,8 +46,7 @@ async function createRow(tx: Prisma.TransactionClient, csvDashboardId: string, r
   return { sourceRowId: row.id, itemKey: buildGrindingPlanningBoardRowItemId(rowData) };
 }
 
-async function fixture(tx: Prisma.TransactionClient) {
-  const csvDashboardId = randomUUID();
+async function fixture(tx: Prisma.TransactionClient, csvDashboardId: string = randomUUID()) {
   await tx.csvDashboard.create({
     data: { id: csvDashboardId, name: 'Lane version test', columnDefinitions: [], templateConfig: {} }
   });
@@ -68,12 +67,12 @@ async function fixture(tx: Prisma.TransactionClient) {
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 type Mutation = () => Promise<unknown>;
 
-async function withFixture(run: (fixture: Fixture) => Promise<void>, timeout?: number): Promise<void> {
+async function withFixture(run: (fixture: Fixture) => Promise<void>, timeout?: number, csvDashboardId?: string): Promise<void> {
   if (!db) throw new Error('An isolated test database is required');
   const rollback = new Error('Roll back test fixture');
   try {
     await db.$transaction(async (tx) => {
-      await run(await fixture(tx));
+      await run(await fixture(tx, csvDashboardId));
       throw rollback;
     }, { timeout });
   } catch (error) {
@@ -88,14 +87,24 @@ async function versions({ tx, csvDashboardId }: Fixture): Promise<Record<string,
 
 /** Compare the full snapshot, including the other site, other lanes, and the reserved row. */
 async function expectBump(f: Fixture, keys: readonly string[], mutate: Mutation) {
-  const expected = await versions(f);
+  await flushLaneChanges(f.tx);
+  const before = await versions(f);
+  const expected = { ...before };
   for (const key of new Set(keys)) expected[key] += 1n;
   await mutate();
+  expect(await versions(f)).toEqual(before);
+  // Exercise the deferred trigger while the disposable fixture can still roll back.
+  await flushLaneChanges(f.tx);
   expect(await versions(f)).toEqual(expected);
 }
 
-async function withTwoConnections(run: (f: Fixture, a: pg.Client, b: pg.Client) => Promise<void>) {
-  const f = await db!.$transaction(fixture);
+async function flushLaneChanges(tx: Prisma.TransactionClient) {
+  await tx.$executeRaw`SET CONSTRAINTS public.planning_board_lane_flush IMMEDIATE`;
+  await tx.$executeRaw`SET CONSTRAINTS public.planning_board_lane_flush DEFERRED`;
+}
+
+async function withTwoConnections(run: (f: Fixture, a: pg.Client, b: pg.Client) => Promise<void>, csvDashboardId?: string) {
+  const f = await db!.$transaction((tx) => fixture(tx, csvDashboardId));
   const a = new pg.Client({ connectionString: testDatabaseUrl });
   const b = new pg.Client({ connectionString: testDatabaseUrl });
   try {
@@ -343,6 +352,7 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
         (id, "csvDashboardId", "siteKey", sequence, "resourceCd", minutes, "alternateRank", "updatedAt")
       VALUES (${randomUUID()}, ${csvDashboardId}, 'restore', 1, 'RESTORED', 5, 1, now())
     `;
+    await flushLaneChanges(tx);
     const [lane] = await tx.$queryRaw<Array<{ version: bigint }>>`
       SELECT version FROM public."ProductionScheduleGrindingPlanningBoardLaneVersion"
       WHERE "csvDashboardId" = ${csvDashboardId} AND "siteKey" = 'restore'
@@ -378,9 +388,8 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     expect(BigInt(await read())).toBe(before + 2n);
   }));
 
-  it('serializes opposite Override and Mount writes across sites without a deadlock', () => withTwoConnections(async (f, a, b) => {
+  it('commits opposite Override and Mount writes across sites without a deadlock', () => withTwoConnections(async (f, a, b) => {
     const next = await createRow(db!, f.csvDashboardId, { ...sourceData, FSIGENCD: 'NEXT' });
-    const { rows: [{ pid }] } = await b.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
     for (const client of [a, b]) {
       await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
       await client.query("SET LOCAL statement_timeout = '4s'");
@@ -393,20 +402,11 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
       INSERT INTO "ProductionScheduleGrindingPlanningBoardMount" ("sourceRowId", "itemKey", "siteKey", "resourceCd")
       VALUES ($1, $2, $3, $4)`, [row.sourceRowId, row.itemKey, site, resource]);
     await override(a, primarySite, f.row.itemKey);
-    const second = override(b, otherSite, next.itemKey).then(async () => {
-      await mount(b, otherSite, f.row, 'MAIN');
-      await b.query('COMMIT');
-    }).then(() => undefined, (error: unknown) => ({ error }));
-    let failure: { error: unknown } | undefined;
-    try {
-      await waitForBlockedWriter(a, pid);
-      await mount(a, primarySite, next, 'NEXT');
-      await a.query('COMMIT');
-    } finally {
-      await a.query('ROLLBACK');
-      failure = await second;
-    }
-    if (failure) throw failure.error;
+    await override(b, otherSite, next.itemKey);
+    await mount(a, primarySite, next, 'NEXT');
+    await mount(b, otherSite, f.row, 'MAIN');
+    const commits = await Promise.all([a.query('COMMIT'), b.query('COMMIT')]);
+    expect(commits.map(({ command }) => command)).toEqual(['COMMIT', 'COMMIT']);
     expect(await versions({ ...f, tx: db! })).toMatchObject({
       [`${primarySite}/MAIN`]: 2n, [`${otherSite}/NEXT`]: 2n,
       [`${primarySite}/NEXT`]: 1n, [`${otherSite}/MAIN`]: 1n
@@ -462,52 +462,38 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     await expectBump(f, laneKeys(lanes, [primarySite, otherSite]), () => tx.productionScheduleSessakuPiece.delete({ where: { id: piece.id } }));
   }));
 
-  it('direct SQL deduplicates a multi-row write and rolls back its bump with the data', async () => {
-    const client = new pg.Client({ connectionString: testDatabaseUrl });
-    await client.connect();
-    try {
-      await client.query('BEGIN');
-      const dashboard = randomUUID();
-      await client.query(`
-        INSERT INTO "CsvDashboard" (id, name, "columnDefinitions", "templateConfig", "updatedAt")
-        VALUES ($1, 'Lane SQL test', '[]', '{}', now())
-      `, [dashboard]);
-      await client.query(`
-        INSERT INTO "ProductionScheduleGrindingPlanningBoardLaneVersion" ("csvDashboardId", "siteKey", "resourceCd")
-        VALUES ($1, 'site', 'MAIN'), ($1, 'site', 'OTHER'), ($1, '', '')
-      `, [dashboard]);
-      const read = async () => (await client.query<{ resourceCd: string; version: string }>(`
-        SELECT "resourceCd", version::text FROM "ProductionScheduleGrindingPlanningBoardLaneVersion"
-        WHERE "csvDashboardId" = $1 ORDER BY "resourceCd"
-      `, [dashboard])).rows;
-      await client.query('SAVEPOINT before_bars');
-      await client.query(`
+  it('direct SQL deduplicates lane bumps at commit and discards rolled-back writes', () =>
+    withTwoConnections(async (f, client) => {
+      const { csvDashboardId } = f;
+      const read = () => versions({ ...f, tx: db! });
+      const before = await read();
+      const insert = () => client.query(`
         INSERT INTO "ProductionScheduleGrindingPlanningBoardTestBar"
             (id, "csvDashboardId", "siteKey", sequence, "resourceCd", minutes, "alternateRank", "updatedAt")
-        VALUES ($2, $1, 'site', 1, 'MAIN', 5, 1, now()),
-               ($3, $1, 'site', 2, 'main', 5, 2, now()),
-               ($4, $1, 'site', 3, 'UNREGISTERED', 5, 3, now())
-      `, [dashboard, randomUUID(), randomUUID(), randomUUID()]);
-      expect(await read()).toEqual([
-        { resourceCd: '', version: '0' }, { resourceCd: 'MAIN', version: '1' }, { resourceCd: 'OTHER', version: '0' }
-      ]);
+        VALUES ($2, $1, $5, 1, 'MAIN', 5, 1, now()),
+               ($3, $1, $5, 2, 'main', 5, 2, now()),
+               ($4, $1, $5, 3, 'UNREGISTERED', 5, 3, now())
+      `, [csvDashboardId, randomUUID(), randomUUID(), randomUUID(), primarySite]);
+      await client.query('BEGIN');
+      await client.query('SAVEPOINT before_bars');
+      await insert();
+      await client.query('ROLLBACK TO SAVEPOINT before_bars');
+      expect((await client.query(
+        'SELECT 1 FROM "ProductionScheduleGrindingPlanningBoardTestBar" WHERE "csvDashboardId" = $1', [csvDashboardId]
+      )).rowCount).toBe(0);
+      expect((await client.query('COMMIT')).command).toBe('COMMIT');
+      expect(await read()).toEqual(before);
+      await client.query('BEGIN');
+      await insert();
       await client.query(`
         UPDATE "ProductionScheduleGrindingPlanningBoardTestBar"
         SET minutes = minutes + 1 WHERE "csvDashboardId" = $1
-      `, [dashboard]);
-      expect(await read()).toEqual([
-        { resourceCd: '', version: '0' }, { resourceCd: 'MAIN', version: '2' }, { resourceCd: 'OTHER', version: '0' }
-      ]);
-      await client.query('ROLLBACK TO SAVEPOINT before_bars');
-      expect(await read()).toEqual([
-        { resourceCd: '', version: '0' }, { resourceCd: 'MAIN', version: '0' }, { resourceCd: 'OTHER', version: '0' }
-      ]);
-      const bars = await client.query('SELECT 1 FROM "ProductionScheduleGrindingPlanningBoardTestBar" WHERE "csvDashboardId" = $1', [dashboard]);
-      expect(bars.rowCount).toBe(0);
-    } finally {
-      await client.end();
-    }
-  });
+      `, [csvDashboardId]);
+      expect(await read()).toEqual(before);
+      expect((await client.query('COMMIT')).command).toBe('COMMIT');
+      expect(await read()).toEqual({ ...before, [laneKeys(['MAIN'])[0]]: before[laneKeys(['MAIN'])[0]] + 1n });
+    })
+  );
 
   it('normalizes resource codes the same way as the projection', () => withFixture(async ({ tx }) => {
     for (const value of ['　abC\t ', ' 021 ', '　\t', '\uFEFFx\u2029', ' Ａß ', '', null]) {

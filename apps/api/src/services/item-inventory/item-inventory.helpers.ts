@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
+import { isSerializationFailure } from '../../lib/serialization-failure.js';
 import { normalizeInventoryUnit } from './inventory-area.js';
 
 export const UNIT_NAME_MAX_LENGTH = 20;
@@ -90,7 +91,7 @@ export async function runSerializable<T>(db: PrismaClient, work: (tx: Prisma.Tra
     try {
       return await db.$transaction(work, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2034' || attempt === 2) throw error;
+      if (!isSerializationFailure(error) || attempt === 2) throw error;
     }
   }
   throw new Error('unreachable');

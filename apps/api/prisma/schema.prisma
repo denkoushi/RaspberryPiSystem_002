@@ -2196,6 +2196,12 @@ model ProductionScheduleGrindingPlanningBoardLaneVersion {
   @@id([csvDashboardId, siteKey, resourceCd], map: "PSPlanningLaneVersion_pkey")
 }
 
+/// One row arms the deferred lane-version flush for the writing transaction.
+model PlanningBoardLaneChange {
+  id    BigInt  @id @default(autoincrement())
+  flush Boolean
+}
+
 model ProductionScheduleSameModelResourceGroup {
   id        String   @id @default(uuid())
   siteKey   String   @db.VarChar(100)
@@ -2316,6 +2322,7 @@ model ProductionScheduleGrindingPlanningBoardOverride {
   csvDashboard CsvDashboard @relation(fields: [csvDashboardId], references: [id], onDelete: Cascade)
 
   @@unique([csvDashboardId, siteKey, itemKey], map: "PSGrindingPlanningOverride_dashboard_site_item_key")
+  @@index([csvDashboardId, itemKey], map: "PSGrindingPlanningOverride_dashboard_item_idx")
   @@index([csvDashboardId, siteKey], map: "PSGrindingPlanningOverride_dashboard_site_idx")
   @@index([csvDashboardId, siteKey, overrideResourceCd], map: "PSGrindingPlanningOverride_resource_idx")
 }
