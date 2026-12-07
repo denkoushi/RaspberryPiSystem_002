@@ -398,10 +398,3 @@ BEGIN
 END;
 $$;
 COMMIT;
-
-BEGIN;
-SET LOCAL lock_timeout = '2s';
-SET LOCAL statement_timeout = '5s';
-CREATE INDEX IF NOT EXISTS "PSGrindingPlanningOverride_dashboard_item_idx"
-    ON "ProductionScheduleGrindingPlanningBoardOverride" ("csvDashboardId", "itemKey");
-COMMIT;
