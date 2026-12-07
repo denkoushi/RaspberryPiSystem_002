@@ -11,7 +11,7 @@ import { stocktakeCameraConstraints } from '../../../features/mobile-placement/s
 import { buildStocktakeItemSearchIndex } from '../../../features/stocktake/stocktakeItemTarget';
 import {
   buildStocktakeSearchIndex, filterStocktakeTargets, groupStocktakeTargets, stocktakeViewerFilters, StocktakePartName,
-  stocktakeSearchFields
+  stocktakeSearchFields, stocktakeUnlinkedFirst
 } from '../../../features/stocktake/stocktakeView';
 import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 
@@ -139,7 +139,7 @@ export function StocktakePanel({ targets, completed, mailDomain, enabled, words,
   const groups = groupStocktakeTargets(targets);
   const listFilter = filter === 'items' ? 'all' : filter;
   const matched = filterStocktakeTargets(targets, listFilter, words);
-  const visible = [...matched.filter(target => !stocktakeHasPart(target)), ...matched.filter(stocktakeHasPart)];
+  const visible = stocktakeUnlinkedFirst(matched);
   const searchIndex = useMemo(() => buildStocktakeSearchIndex(filterStocktakeTargets(targets, listFilter)), [targets, listFilter]);
   const itemIndex = useMemo(() => buildStocktakeItemSearchIndex(items, shelfName), [items, shelfName]);
   const visibleItems = useMemo(() => {
