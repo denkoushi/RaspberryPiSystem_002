@@ -3,7 +3,9 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { dismissKioskGrindingPlanningBoardMountBlinks, getKioskGrindingPlanningBoardSnapshot } from '../../../api/domains/production-schedule/grinding-planning-board';
+import { LEADER_BOARD_SCHEDULE_REFETCH_MS } from '../leaderOrderBoard/performance/leaderBoardRefetchPolicy';
 
+import { beginForwardDropCache, endForwardDropCache } from './gantt/planningBoardForwardDrop';
 import { usePlanningBoardShelfCompletion } from './usePlanningBoardShelfCompletion';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -47,6 +49,23 @@ function renderShelf(shown: GrindingPlanningBoardItem[]) {
   }) => usePlanningBoardShelfCompletion({ ...params, category }, display, hidden, toggle, pending, false, true),
   { wrapper, initialProps: { display: shown } });
 }
+
+it('defers shelf polling during a drag and catches up once after release', async () => {
+  vi.useFakeTimers();
+  const shelf = renderShelf([]);
+  try {
+    act(beginForwardDropCache);
+    await act(() => vi.advanceTimersByTimeAsync(2 * LEADER_BOARD_SCHEDULE_REFETCH_MS));
+    expect(request).toHaveBeenCalledTimes(1);
+    act(endForwardDropCache);
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    shelf.unmount();
+    endForwardDropCache();
+    vi.useRealTimers();
+  }
+});
 
 it('shows the same server blinks on both terminals with no visible seibans and shares a dismissal after reread', async () => {
   const a = finished('pieceops:piece-1:3');

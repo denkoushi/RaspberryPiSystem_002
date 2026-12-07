@@ -124,45 +124,64 @@ it('skips acknowledged rows with fresh equal contexts and uses the latest callba
   expect(screen.getByTestId('planning-gantt-bar-a')).toHaveAttribute('aria-label', expect.stringContaining('変更後'));
 });
 
-it('renders only the source and lanes whose insertion marker changes during a drag', async () => {
+it('batches hit tests without rendering target rows, and uses the release position before the next frame', async () => {
   class TestPointerEvent extends MouseEvent {
     readonly pointerId = 1;
   }
   vi.stubGlobal('PointerEvent', TestPointerEvent);
   const originalHitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
   let hit: Element[] = [];
-  Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => hit });
+  const hitTest = vi.fn(() => hit);
+  Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: hitTest });
   try {
     const items = [item('a', '305'), item('b', '306'), item('c', '307')];
+    const onResourceMove = vi.fn();
     const capacity = { dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() };
     render(<PlanningBoardGanttView layout={buildPlanningBoardGanttLayout({ items, resources: ['305', '306', '307'],
       allocation: 'alternate', view: 'resource', dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05',
       now: new Date('2026-11-05T08:00:00+09:00'), scale: 2, mode: 'forward' })}
       scale={2} capacity={capacity} resourceNameMap={{}}
       onToggleItem={vi.fn()} onDueDrop={vi.fn()} disabled={false} dragDisabled={false}
-      selectedItemIds={new Set()} resourceView focusedSeiban={null} onFocusedSeibanChange={vi.fn()} resourceMove={{ canMoveResource: () => true }} />);
+      selectedItemIds={new Set()} resourceView focusedSeiban={null} onFocusedSeibanChange={vi.fn()} resourceMove={{ canMoveResource: () => true, onResourceMove }} />);
     const source = screen.getByTestId('planning-gantt-bar-a');
     hit = [screen.getByTestId('planning-gantt-bar-b')];
     renders.length = 0;
     fireEvent.pointerDown(source, { button: 0, clientX: 100, clientY: 10 });
     fireEvent.pointerMove(source, { clientX: 120, clientY: 30 });
-    expect(renders).toEqual(['305', '306']);
+    expect(renders).toEqual(['305']);
     expect(source).toHaveStyle({ outline: '3px dashed rgb(251 191 36)', zIndex: '9' });
     renders.length = 0;
+    expect(screen.getByTestId('planning-gantt-drag-ghost').style.maxWidth).toBe('calc(100% - 132px)');
+    hitTest.mockClear();
     for (let i = 0; i < 20; i++) fireEvent.pointerMove(source, { clientX: 121 + i, clientY: 31 + i });
+    expect(hitTest).not.toHaveBeenCalled();
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+    expect(hitTest).toHaveBeenCalledExactlyOnceWith(140, 50);
     expect(renders).toEqual([]);
     expect(screen.getByTestId('planning-gantt-drag-ghost').style.transform).toBe('translate3d(152px, 62px, 0) scale(1.05)');
+    expect(screen.getByTestId('planning-gantt-drag-ghost').style.maxWidth).toBe('calc(100% - 152px)');
     hit = [screen.getByTestId('planning-gantt-bar-c')];
     fireEvent.pointerMove(source, { clientX: 122, clientY: 32 });
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
-    expect(renders).toEqual(['306', '307']);
+    expect(renders).toEqual([]);
     expect(screen.getAllByTestId('planning-gantt-insertion')).toHaveLength(1);
     expect(screen.getByTestId('planning-forward-lane-307')).toContainElement(screen.getByTestId('planning-gantt-insertion'));
     renders.length = 0;
     fireEvent.pointerCancel(source);
-    expect(renders).toEqual(['305', '307']);
+    expect(renders).toEqual(['305']);
     expect(source.style.opacity).toBe('');
+    expect(screen.queryByTestId('planning-gantt-insertion')).not.toBeInTheDocument();
+    fireEvent.pointerDown(source, { button: 0, clientX: 100, clientY: 10 });
+    fireEvent.pointerMove(source, { clientX: 120, clientY: 30 });
+    fireEvent.pointerMove(source, { clientX: 128, clientY: 40 });
+    hit = [screen.getByTestId('planning-gantt-bar-b')];
+    hitTest.mockClear();
+    fireEvent.pointerUp(source, { clientX: 132, clientY: 43 });
+    expect(hitTest).toHaveBeenCalledExactlyOnceWith(132, 43);
+    expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: 'a' }), '306',
+      expect.objectContaining({ itemId: 'b' }), expect.any(String));
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+    expect(hitTest).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('planning-gantt-insertion')).not.toBeInTheDocument();
   } finally {
     vi.unstubAllGlobals();
@@ -253,16 +272,16 @@ it('keeps the partner pane and unrelated date rows memoized on selection and equ
   expect(renders[0]).toContain('305:single:');
 });
 
-it('batches move previews and publishes only a changed insertion target, cancelling pending moves on end', async () => {
+it('publishes only a changed insertion target and clears it on end', async () => {
   const layout = buildPlanningBoardGanttLayout({ items: [item('a', '305'), item('b', '306')], resources: ['305', '306'],
     allocation: 'alternate', view: 'resource', dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', scale: 2, mode: 'forward' });
   const bar = layout.groups[0]!.rows[0]!.bars[0]!;
   const target = layout.groups[1]!.rows[0]!.bars[0]!;
   let renderCount = 0;
   const hook = renderHook(() => { renderCount++; return usePlanningBoardDragPreview(); });
-  const setPreview = hook.result.current[1];
+  const { setPreview, store } = hook.result.current;
   let notified = 0;
-  hook.result.current[4].subscribe(() => { notified++; });
+  store.subscribe(() => { notified++; });
   const preview = { bar, x: 100, y: 100, allowed: new Set(['305', '306']),
     drop: { resource: '306', bar: target, placement: 'before' as const, left: 10 } };
   act(() => setPreview(preview));
@@ -275,11 +294,11 @@ it('batches move previews and publishes only a changed insertion target, cancell
   await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
   // A changed drop target reaches rows through the store; the host never re-renders for it.
   expect(renderCount).toBe(started);
-  expect(hook.result.current[4].get()?.drop?.left).toBe(39);
+  expect(store.get()?.drop?.left).toBe(39);
   expect(notified).toBeGreaterThan(0);
   act(() => { setPreview(preview); setPreview(null); });
   await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
-  expect(hook.result.current[0]).toBeNull();
+  expect(store.origin()).toBeNull();
 });
 
 

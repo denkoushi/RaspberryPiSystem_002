@@ -163,7 +163,7 @@ describe('forward drop hit-test cache', () => {
   it('keeps the shared cache when an unused local drag hook unmounts mid-drag', () => {
     const owner = renderHook(() => usePlanningBoardDragPreview());
     const idle = renderHook(() => usePlanningBoardDragPreview());
-    act(() => owner.result.current[1]({ bar: source, x: 60, y: 10, allowed, drop: null }));
+    act(() => owner.result.current.setPreview({ bar: source, x: 60, y: 10, allowed, drop: null }));
     expect(drop(60, 10)?.resource).toBe('306');
     place(laneA, { left: 0, top: -100, right: 400, bottom: 0 });
     place(laneB, { left: 0, top: 0, right: 400, bottom: 400 });
