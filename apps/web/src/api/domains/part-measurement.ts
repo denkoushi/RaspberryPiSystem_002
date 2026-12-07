@@ -681,6 +681,7 @@ export async function saveSelfInspectionInspectorJudgements(
   sessionId: string,
   entryId: string,
   body: {
+    measurementActorAuthenticationId: string;
     judgements: Array<{
       templateItemId: string;
       judgementStatus: 'FINAL_OK' | 'FINAL_NG';
@@ -703,6 +704,7 @@ export async function recordSelfInspectionInstrumentPreUseInspection(
   entryIndex: number,
   body: {
     instrumentTagUid: string;
+    employeeTagUid?: string | null;
     measurementActorAuthenticationId: string;
   },
   clientKey?: string
@@ -732,6 +734,7 @@ export async function recordSelfInspectionInspectorInstrumentPreUseInspection(
   entryIndex: number,
   body: {
     instrumentTagUid: string;
+    employeeTagUid?: string | null;
     measurementActorAuthenticationId: string;
   },
   clientKey?: string

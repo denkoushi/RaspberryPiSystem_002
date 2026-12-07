@@ -238,6 +238,101 @@ describe('self-inspection actor NFC authentication and pipe judgement', () => {
     expect(limited.statusCode).toBe(429);
   });
 
+  async function createFinalJudgementFixture() {
+    const kiosk = await createTestClientDevice();
+    const operator = await createTestEmployee({ displayName: '初回作業者A' });
+    const editor = await createTestEmployee({ displayName: '訂正作業者B' });
+    const inspector = await createTestEmployee({ displayName: '再測定検査員C' });
+    const judge = await createTestEmployee({ displayName: '最終判定検査員D' });
+    const { session, templateItem } = await createSession();
+    await prisma.selfInspectionSession.update({
+      where: { id: session.id },
+      data: { decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT' }
+    });
+    const auth = (employeeTagUid: string, measurementMode: 'operator' | 'inspector') =>
+      authenticate({ sessionId: session.id, clientKey: kiosk.apiKey, employeeTagUid, measurementMode });
+    const request = (method: 'POST' | 'PATCH', path: string, payload: object) =>
+      app.inject({
+        method,
+        url: `/api/part-measurement/self-inspection/sessions/${session.id}/${path}`,
+        headers: { 'x-client-key': kiosk.apiKey },
+        payload
+      });
+    const created = await request('POST', 'entries', {
+      entryIndex: 0,
+      measurementActorAuthenticationId: await auth(operator.nfcTagUid, 'operator'),
+      values: [{ templateItemId: templateItem.id, value: '10.50', outOfToleranceAcknowledged: true }]
+    });
+    expect(created.statusCode).toBe(200);
+    const operatorEntry = created.json().entry;
+    const corrected = await request('PATCH', `entries/${operatorEntry.id}`, {
+      ifUnmodifiedSince: operatorEntry.updatedAt,
+      measurementActorAuthenticationId: await auth(editor.nfcTagUid, 'operator'),
+      values: [{ templateItemId: templateItem.id, value: '10.60', outOfToleranceAcknowledged: true }]
+    });
+    expect(corrected.statusCode).toBe(200);
+    expect(corrected.json().entry.createdByEmployeeId).toBe(operator.id);
+    const save = async (employeeTagUid: string, existing?: { id: string; updatedAt: string }) =>
+      request(existing ? 'PATCH' : 'POST', existing ? `inspector-entries/${existing.id}` : 'inspector-entries', {
+        entryIndex: 0,
+        measurementActorAuthenticationId: await auth(employeeTagUid, 'inspector'),
+        ifUnmodifiedSince: existing?.updatedAt,
+        values: [{ templateItemId: templateItem.id, value: '10.05' }]
+      });
+    const createInspectorEntry = async () => {
+      const saved = await save(inspector.nfcTagUid);
+      expect(saved.statusCode).toBe(200);
+      return saved.json().entry as { id: string; updatedAt: string };
+    };
+    return { session, templateItem, operator, editor, inspector, judge, auth, request, save, createInspectorEntry };
+  }
+
+  it('rejects inspector registration by an operator who corrected the entry', async () => {
+    const { editor, save } = await createFinalJudgementFixture();
+    const response = await save(editor.nfcTagUid);
+    expect(response.statusCode).toBe(409);
+    expect(response.json().message).toContain('オペレータ本人');
+  });
+
+  it.each(['operator', 'editor', 'judge'] as const)('rejects an inspector entry edit by %s', async (actor) => {
+    const fixture = await createFinalJudgementFixture();
+    const entry = await fixture.createInspectorEntry();
+    const response = await fixture.save(fixture[actor].nfcTagUid, entry);
+    expect(response.statusCode).toBe(409);
+    expect(response.json().message).toContain(actor === 'judge' ? fixture.inspector.displayName : 'オペレータ本人');
+  });
+
+  it.each([
+    [null, 400],
+    ['operator', 409],
+    ['editor', 409],
+    ['judge', 200]
+  ] as const)('requires an independent final judgement actor (%s)', async (actor, status) => {
+    const fixture = await createFinalJudgementFixture();
+    const entry = await fixture.createInspectorEntry();
+    const authenticationId = actor ? await fixture.auth(fixture[actor].nfcTagUid, 'inspector') : undefined;
+    const response = await fixture.request('PATCH', `inspector-entries/${entry.id}/judgements`, {
+      measurementActorAuthenticationId: authenticationId,
+      judgements: [{ templateItemId: fixture.templateItem.id, judgementStatus: 'FINAL_OK' }]
+    });
+    expect(response.statusCode).toBe(status);
+    const value = await prisma.selfInspectionMeasurementValue.findFirstOrThrow({
+      where: { entry: { sessionId: fixture.session.id, entryIndex: 0 } }
+    });
+    if (actor === 'judge') {
+      expect(value).toMatchObject({
+        approvedByUserId: fixture.judge.id,
+        approvedByUsername: fixture.judge.displayName
+      });
+      expect(await prisma.selfInspectionMeasurementOperation.count({
+        where: { sessionId: fixture.session.id, authenticationId, entryIndex: 0, mode: 'INSPECTOR' }
+      })).toBe(1);
+    } else {
+      expect(value.finalReviewStatus).toBeNull();
+      if (actor) expect(response.json().message).toContain('オペレータ本人');
+    }
+  });
+
   it('stores pipe-thread NG as a direct OK/NG judgement and permits inspector remeasurement', async () => {
     const kiosk = await createTestClientDevice();
     const operator = await createTestEmployee({ displayName: '管用測定者' });

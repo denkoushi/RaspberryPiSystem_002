@@ -344,7 +344,10 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
     app.patch('/part-measurement/self-inspection/sessions/:id/inspector-entries/:entryId/judgements', { preHandler: allowWriteKiosk }, async (request) => {
       const params = selfInspectionEntryIdParamsSchema.parse(request.params);
       const body = selfInspectionInspectorJudgementsBodySchema.parse(request.body);
-      const entry = await selfInspectionService.saveInspectorJudgements(params.id, params.entryId, body);
+      const entry = await selfInspectionService.saveInspectorJudgements(params.id, params.entryId, {
+        ...body,
+        clientDeviceId: await tryGetClientDeviceId(request.headers)
+      });
       return { entry };
     });
 
@@ -369,8 +372,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
         const body = selfInspectionInstrumentPreUseInspectionBodySchema.parse(request.body);
         const clientDeviceId = await tryGetClientDeviceId(request.headers);
         return selfInspectionService.recordInstrumentPreUseInspection(params.id, params.entryIndex, {
-          instrumentTagUid: body.instrumentTagUid,
-          measurementActorAuthenticationId: body.measurementActorAuthenticationId,
+          ...body,
           clientDeviceId
         });
       }
@@ -384,8 +386,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
         const body = selfInspectionInstrumentPreUseInspectionBodySchema.parse(request.body);
         const clientDeviceId = await tryGetClientDeviceId(request.headers);
         return selfInspectionService.recordInspectorInstrumentPreUseInspection(params.id, params.entryIndex, {
-          instrumentTagUid: body.instrumentTagUid,
-          measurementActorAuthenticationId: body.measurementActorAuthenticationId,
+          ...body,
           clientDeviceId
         });
       }

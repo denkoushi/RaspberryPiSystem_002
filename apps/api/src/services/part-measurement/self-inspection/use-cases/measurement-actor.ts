@@ -1,3 +1,4 @@
+import { ApiError } from '../../../../lib/errors.js';
 import { prisma } from '../../../../lib/prisma.js';
 import type { MeasuringInstrumentLoanEventService } from '../../../measuring-instruments/measuring-instrument-loan-event.service.js';
 import { saveInspectorEntry, saveInspectorJudgements } from '../inspector-entry.js';
@@ -46,14 +47,16 @@ export async function updateInspectorEntry(
 export async function saveInspectorEntryJudgements(
   sessionId: string,
   entryId: string,
-  input: {
-    judgements: Array<{
-      templateItemId: string;
-      judgementStatus: 'FINAL_OK' | 'FINAL_NG';
-    }>;
-  }
+  input: Parameters<typeof saveInspectorJudgements>[2]
 ) {
   return saveInspectorJudgements(sessionId, entryId, input);
+}
+
+function assertPreUseEmployeeTagMatches(scannedUid: string | null | undefined, authenticatedUid: string) {
+  const uid = scannedUid?.trim();
+  if (uid && uid !== authenticatedUid) {
+    throw new ApiError(409, '認証した人と異なる社員NFCタグです');
+  }
 }
 
 export async function recordInspectorInstrumentPreUseInspection(
@@ -62,6 +65,7 @@ export async function recordInspectorInstrumentPreUseInspection(
   entryIndexInput: number,
   input: {
     instrumentTagUid: string;
+    employeeTagUid?: string | null;
     measurementActorAuthenticationId: string;
     clientDeviceId?: string | null;
   }
@@ -74,6 +78,7 @@ export async function recordInspectorInstrumentPreUseInspection(
       clientDeviceId: input.clientDeviceId
     })
   );
+  assertPreUseEmployeeTagMatches(input.employeeTagUid, actor.employeeNfcTagUidSnapshot);
   return recordInspectorInstrumentPreUseInspectionOp(
     loanEventService,
     sessionId,
@@ -92,6 +97,7 @@ export async function recordInstrumentPreUseInspection(
   entryIndexInput: number,
   input: {
     instrumentTagUid: string;
+    employeeTagUid?: string | null;
     measurementActorAuthenticationId: string;
     clientDeviceId?: string | null;
   }
@@ -104,6 +110,7 @@ export async function recordInstrumentPreUseInspection(
       clientDeviceId: input.clientDeviceId
     })
   );
+  assertPreUseEmployeeTagMatches(input.employeeTagUid, actor.employeeNfcTagUidSnapshot);
   return recordInstrumentPreUseInspectionOp(loanEventService, sessionId, entryIndexInput, {
     ...input,
     employeeTagUid: actor.employeeNfcTagUidSnapshot,

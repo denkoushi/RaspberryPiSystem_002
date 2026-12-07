@@ -283,7 +283,6 @@ export async function resolveInspectorEmployeeRequired(
 }
 
 export async function resolveInspectorRegistrationForSave(
-  db: Prisma.TransactionClient,
   existingEntry: {
     inspectorEmployeeId: string | null;
     inspectorEmployeeCodeSnapshot: string | null;
@@ -294,17 +293,14 @@ export async function resolveInspectorRegistrationForSave(
     measuringInstrumentNameSnapshot: string | null;
     measuringInstrumentTagUidSnapshot: string | null;
   } | null,
-  operatorEntry: {
-    createdByEmployeeId: string | null;
-    createdByEmployeeNameSnapshot: string | null;
+  actor: {
+    employeeId: string;
+    employeeCodeSnapshot: string;
+    employeeNameSnapshot: string;
+    employeeNfcTagUidSnapshot: string;
   },
   input: {
-    employeeTagUid?: string | null;
     measuringInstrumentTagUid?: string | null;
-    inspectorEmployeeId?: string | null;
-    inspectorEmployeeCodeSnapshot?: string | null;
-    inspectorEmployeeNameSnapshot?: string | null;
-    inspectorEmployeeNfcTagUidSnapshot?: string | null;
   },
   registrationPolicy: SelfInspectionRegistrationRequirementPolicy
 ) {
@@ -318,34 +314,25 @@ export async function resolveInspectorRegistrationForSave(
   let measuringInstrumentNameSnapshot = existingEntry?.measuringInstrumentNameSnapshot ?? null;
   let measuringInstrumentTagUidSnapshot = existingEntry?.measuringInstrumentTagUidSnapshot ?? null;
 
-  const pendingEmployeeTag = !inspectorEmployeeId ? (input.employeeTagUid ?? '').trim() : '';
   const pendingInstrumentTag = !measuringInstrumentId ? (input.measuringInstrumentTagUid ?? '').trim() : '';
   await assertSelfInspectionEntryRegistrationTagUids({
-    employeeTagUid: pendingEmployeeTag || null,
+    employeeTagUid: null,
     measuringInstrumentTagUid: pendingInstrumentTag || null
   });
 
   if (!inspectorEmployeeId) {
-    const employee = input.inspectorEmployeeId
-      ? {
-          id: input.inspectorEmployeeId,
-          employeeCode: input.inspectorEmployeeCodeSnapshot ?? '',
-          displayName: input.inspectorEmployeeNameSnapshot ?? '',
-          nfcTagUid: input.inspectorEmployeeNfcTagUidSnapshot ?? ''
-        }
-      : await resolveInspectorEmployeeRequired(db, input.employeeTagUid);
-    if (!employee.id || !employee.employeeCode || !employee.displayName || !employee.nfcTagUid) {
+    if (!actor.employeeCodeSnapshot || !actor.employeeNameSnapshot || !actor.employeeNfcTagUidSnapshot) {
       throw new ApiError(403, '有効な検査員NFC認証が必要です');
     }
-    if (operatorEntry.createdByEmployeeId && operatorEntry.createdByEmployeeId === employee.id) {
-      throw new ApiError(409, '検査員はオペレータ本人とは別の社員を登録してください');
-    }
-    inspectorEmployeeId = employee.id;
-    inspectorEmployeeCodeSnapshot = employee.employeeCode;
-    inspectorEmployeeNameSnapshot = employee.displayName;
-    inspectorEmployeeNfcTagUidSnapshot = employee.nfcTagUid;
-  } else if (operatorEntry.createdByEmployeeId && operatorEntry.createdByEmployeeId === inspectorEmployeeId) {
-    throw new ApiError(409, '検査員はオペレータ本人とは別の社員を登録してください');
+    inspectorEmployeeId = actor.employeeId;
+    inspectorEmployeeCodeSnapshot = actor.employeeCodeSnapshot;
+    inspectorEmployeeNameSnapshot = actor.employeeNameSnapshot;
+    inspectorEmployeeNfcTagUidSnapshot = actor.employeeNfcTagUidSnapshot;
+  } else if (inspectorEmployeeId !== actor.employeeId) {
+    const message = inspectorEmployeeNameSnapshot
+      ? `この件の検査員は${inspectorEmployeeNameSnapshot}さんです`
+      : 'この件を登録した検査員の社員タグを使用してください';
+    throw new ApiError(409, message);
   }
 
   if (!measuringInstrumentId) {
