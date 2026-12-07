@@ -28,6 +28,11 @@ release_signage_stop_services:
   - signage-lite-watchdog.service
   - signage-cec-reclaim.service
   - signage-lite.service
+# Units added after the first Pi3 artifact. Only these may be absent (first deploy, rollback
+# to an older release); every other unit still fails loudly when missing.
+release_signage_optional_units:
+  - signage-cec-reclaim.timer
+  - signage-cec-reclaim.service
 release_signage_payloads:
   - {path: bin/raspi-signage-status-agent.pyz, dest: /usr/local/bin/raspi-signage-status-agent.pyz}
   - {path: bin/signage-display.sh, dest: /usr/local/bin/signage-display.sh}

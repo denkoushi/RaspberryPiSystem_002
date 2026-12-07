@@ -1458,7 +1458,7 @@ const textX = x + textAreaX;
 
 **目的**: Pi3 サイネージ（`raspberrypi3`）の接続先は ASTEX 4K Android TV の HDMI1。リモコンで他の入力に切り替えられても、Pi の入力へ戻す。
 
-**仕組み**: `signage-cec-reclaim.timer` が5分おき（起動3分後から）に `/usr/local/bin/signage-cec-reclaim.sh` を実行し、`cec-ctl`（v4l-utils）で image-view-on と active-source を送る。
+**仕組み**: `signage-cec-reclaim.timer` が5分おき（起動3分後から）に `/usr/local/bin/signage-cec-reclaim.sh` を実行し、`cec-ctl`（v4l-utils）で active-source を送る。`cec-ctl` は標準の反映(release_signage)では入れない。raspberrypi3 には 2026-12-08 時点で v4l-utils が入っており、KMS(`vc4-kms-v3d`)で `/dev/cec0` があることを確認済み。端末を作り直すときは v4l-utils を入れる。
 
 **動かさない条件**（いずれも何もせず正常終了）:
 - JST 07:30〜09:30 は朝礼で別入力を使うため送らない（`TZ=Asia/Tokyo` で判定）。

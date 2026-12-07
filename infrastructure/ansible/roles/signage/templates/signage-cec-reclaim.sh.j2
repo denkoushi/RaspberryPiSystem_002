@@ -44,8 +44,7 @@ if ! grep -q 'pwr-state: on' <<<"${POWER_OUT}"; then
   exit 0
 fi
 
-if cec --to 0 --image-view-on >/dev/null 2>&1 \
-  && cec --active-source "phys-addr=${PHYS_ADDR}" >/dev/null 2>&1; then
+if cec --active-source "phys-addr=${PHYS_ADDR}" >/dev/null 2>&1; then
   log "sent active-source ${PHYS_ADDR}"
 else
   log "send failed"
