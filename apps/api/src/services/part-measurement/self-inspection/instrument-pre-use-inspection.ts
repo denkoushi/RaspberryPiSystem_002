@@ -1,28 +1,20 @@
-import { MeasuringInstrumentStatus, TransactionAction } from '@prisma/client';
+import { MeasuringInstrumentStatus, TransactionAction, type Prisma } from '@prisma/client';
 
 import { ApiError } from '../../../lib/errors.js';
 import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
-import type { MeasuringInstrumentLoanEventService } from '../../measuring-instruments/measuring-instrument-loan-event.service.js';
 import { createActiveLoan } from '../../loan/loan-concurrency.js';
+import { assertEntryIndexAllowed, inferEntrySlotKindForIndex } from '../self-inspection-config.js';
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from '../self-inspection-machine-board-cache-invalidation.js';
 import { assertMeasuringInstrumentAvailableForSelfInspection } from '../self-inspection-measuring-instrument-eligibility.js';
 import { assertSelfInspectionEntryRegistrationTagUids } from '../self-inspection-registration-tag-validation.js';
-import {
-  assertEntryIndexAllowed,
-  inferEntrySlotKindForIndex
-} from '../self-inspection-config.js';
-import { templateConfigFromTemplate } from './shared.js';
-import {
-  assertSessionEntryCountWritable,
-  loadSessionForMutation,
-  lockSessionRow
-} from './mutation-guards.js';
-import { assertOperatorEntryNotLockedByInspector } from './operator-entry-inspector-lock.js';
-import { assertInspectorIsNotOperator } from './operator-side-employee.js';
+import { SELF_INSPECTION_ENTRY_PERSISTENCE_DRAFT } from './entry-persistence-status.js';
 import { resolveInspectorEmployeeRequired } from './entry-registration.js';
 import { assertOperatorEntryConfirmedForInspector } from './inspector-entry-eligibility.js';
 import { appendMeasurementOperation } from './measurement-actor-authentication.js';
+import { assertSessionEntryCountWritable, loadSessionForMutation, lockSessionRow } from './mutation-guards.js';
+import { assertOperatorEntryNotLockedByInspector } from './operator-entry-inspector-lock.js';
+import { assertInspectorIsNotOperator } from './operator-side-employee.js';
 import {
   loadInspectorEntryForSerialization,
   loadLotEntryForSerialization,
@@ -30,7 +22,26 @@ import {
   serializeInstrumentUsage,
   serializeLotEntry
 } from './serialization.js';
+import { templateConfigFromTemplate } from './shared.js';
 
+import type { MeasuringInstrumentLoanEventService } from '../../measuring-instruments/measuring-instrument-loan-event.service.js';
+
+async function resolvePreUseInspectionItemIds(
+  tx: Prisma.TransactionClient,
+  genreId: string | null,
+  submittedItemIds: string[] = []
+) {
+  if (!genreId) {
+    throw new ApiError(409, '計測機器ジャンルが未設定のため使用前点検できません');
+  }
+  const items = await tx.inspectionItem.findMany({ where: { genreId }, select: { id: true } });
+  if (items.length === 0) return [];
+  const submittedIds = new Set(submittedItemIds);
+  if (submittedIds.size !== items.length || items.some(({ id }) => !submittedIds.has(id))) {
+    throw new ApiError(400, '使用前点検の全項目を送信してください');
+  }
+  return [...submittedIds];
+}
 
 export async function recordInspectorInstrumentPreUseInspection(
   loanEventService: MeasuringInstrumentLoanEventService,
@@ -39,6 +50,7 @@ export async function recordInspectorInstrumentPreUseInspection(
   input: {
     instrumentTagUid: string;
     employeeTagUid: string;
+    inspectionItemIds?: string[];
     measurementActorAuthenticationId: string;
     clientDeviceId?: string | null;
   }
@@ -166,6 +178,7 @@ export async function recordInspectorInstrumentPreUseInspection(
       });
     }
 
+    const inspectionItemIds = await resolvePreUseInspectionItemIds(tx, instrument.genreId, input.inspectionItemIds);
     const existingUsage = entry.instrumentUsages.find(
       (usage) => usage.measuringInstrumentId === instrument.id
     );
@@ -250,21 +263,13 @@ export async function recordInspectorInstrumentPreUseInspection(
       });
     }
 
-    if (!instrument.genreId) {
-      throw new ApiError(409, '計測機器ジャンルが未設定のため使用前点検できません');
-    }
-    const inspectionItems = await tx.inspectionItem.findMany({
-      where: { genreId: instrument.genreId },
-      orderBy: { order: 'asc' },
-      select: { id: true }
-    });
-    if (inspectionItems.length > 0) {
+    if (inspectionItemIds.length > 0) {
       await tx.inspectionRecord.createMany({
-        data: inspectionItems.map((item) => ({
+        data: inspectionItemIds.map((inspectionItemId) => ({
           measuringInstrumentId: instrument.id,
           loanId: loan.id,
           employeeId: employee.id,
-          inspectionItemId: item.id,
+          inspectionItemId,
           result: 'PASS',
           inspectedAt
         }))
@@ -356,6 +361,7 @@ export async function recordInstrumentPreUseInspection(
   input: {
     instrumentTagUid: string;
     employeeTagUid: string;
+    inspectionItemIds?: string[];
     measurementActorAuthenticationId: string;
     clientDeviceId?: string | null;
   }
@@ -427,6 +433,7 @@ export async function recordInstrumentPreUseInspection(
           sessionId,
           entryIndex,
           entrySlotKind: slotKind,
+          persistenceStatus: SELF_INSPECTION_ENTRY_PERSISTENCE_DRAFT,
           createdByEmployeeId: employee.id,
           createdByEmployeeNameSnapshot: employee.displayName
         },
@@ -449,6 +456,7 @@ export async function recordInstrumentPreUseInspection(
       });
     }
 
+    const inspectionItemIds = await resolvePreUseInspectionItemIds(tx, instrument.genreId, input.inspectionItemIds);
     const existingUsage = entry.instrumentUsages.find(
       (usage) => usage.measuringInstrumentId === instrument.id
     );
@@ -533,21 +541,13 @@ export async function recordInstrumentPreUseInspection(
       });
     }
 
-    if (!instrument.genreId) {
-      throw new ApiError(409, '計測機器ジャンルが未設定のため使用前点検できません');
-    }
-    const inspectionItems = await tx.inspectionItem.findMany({
-      where: { genreId: instrument.genreId },
-      orderBy: { order: 'asc' },
-      select: { id: true }
-    });
-    if (inspectionItems.length > 0) {
+    if (inspectionItemIds.length > 0) {
       await tx.inspectionRecord.createMany({
-        data: inspectionItems.map((item) => ({
+        data: inspectionItemIds.map((inspectionItemId) => ({
           measuringInstrumentId: instrument.id,
           loanId: loan.id,
           employeeId: employee.id,
-          inspectionItemId: item.id,
+          inspectionItemId,
           result: 'PASS',
           inspectedAt
         }))

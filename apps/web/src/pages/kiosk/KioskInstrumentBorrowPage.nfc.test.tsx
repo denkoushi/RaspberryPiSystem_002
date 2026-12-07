@@ -100,15 +100,58 @@ describe('KioskInstrumentBorrowPage NFC', () => {
     ['operator', recordPreUseInspectionMock],
     ['inspector', recordInspectorPreUseInspectionMock]
   ] as const)('sends the scanned employee tag for %s pre-use inspection', async (mode, record) => {
+    getMeasuringInstrumentInspectionProfileMock.mockResolvedValueOnce({
+      genre: { id: 'g1', imageUrlPrimary: 'https://example.com/a.png' },
+      inspectionItems: [{ id: 'insp-1', name: '外観確認' }]
+    });
     const { rerender } = render(<Harness nfc={null} mode={mode} />);
-    await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('inst-1'));
+    await screen.findByText('外観確認');
 
     rerender(<Harness nfc={{ uid: 'employee-nfc-uid-99', timestamp: new Date().toISOString() }} mode={mode} />);
 
     await waitFor(() => expect(record).toHaveBeenCalledExactlyOnceWith('session-1', 2, {
       instrumentTagUid: 'inst-rfid-1',
       employeeTagUid: 'employee-nfc-uid-99',
-      measurementActorAuthenticationId: 'auth-1'
+      measurementActorAuthenticationId: 'auth-1',
+      inspectionItemIds: ['insp-1']
+    }, undefined));
+  });
+
+  it.each(['operator', 'inspector'] as const)(
+    'disables registration after a retryable inspection profile error (%s)',
+    async (mode) => {
+      getMeasuringInstrumentInspectionProfileMock.mockRejectedValueOnce({
+        isAxiosError: true,
+        response: { status: 503 }
+      });
+      const { rerender } = render(<Harness nfc={null} mode={mode} />);
+      await screen.findByText('点検項目/ジャンル設定の取得に失敗しました。計測機器を確認してください。');
+      expect(screen.getByRole('button', { name: '持出登録' })).toBeDisabled();
+
+      rerender(<Harness nfc={{ uid: 'employee-nfc', timestamp: new Date().toISOString() }} mode={mode} />);
+      expect(borrowMeasuringInstrumentMock).not.toHaveBeenCalled();
+      expect(recordPreUseInspectionMock).not.toHaveBeenCalled();
+      expect(recordInspectorPreUseInspectionMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it('allows a regular borrow after a retryable inspection profile error', async () => {
+    getMeasuringInstrumentInspectionProfileMock.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 503 }
+    });
+    const { rerender } = render(<Harness nfc={null} />);
+    await screen.findByText('点検項目/ジャンル設定の取得に失敗しました。計測機器を確認してください。');
+    expect(screen.getByRole('button', { name: '持出登録' })).toBeEnabled();
+
+    const timestamp = new Date().toISOString();
+    rerender(<Harness nfc={{ uid: 'employee-nfc', timestamp }} />);
+    await waitFor(() => expect(borrowMeasuringInstrumentMock).toHaveBeenCalledExactlyOnceWith({
+      instrumentTagUid: 'inst-rfid-1',
+      employeeTagUid: 'employee-nfc',
+      inspectionItemIds: [],
+      eventKey: expect.any(String),
+      readAt: timestamp
     }, undefined));
   });
 

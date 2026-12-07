@@ -37,7 +37,6 @@ type InstrumentSource = 'select' | 'tag' | null;
 export function KioskInstrumentBorrowPage() {
   const { message: outboxMessage, submit } = useLoanOfflineQueue();
   const scanReadAtRef = useRef<string | undefined>(undefined);
-  const [profileUnavailable, setProfileUnavailable] = useState(false);
   const { data: instruments, isLoading: isLoadingInstruments } = useMeasuringInstruments();
   const { data: kioskConfig } = useKioskConfig();
   const [searchParams] = useSearchParams();
@@ -69,7 +68,10 @@ export function KioskInstrumentBorrowPage() {
   const [inspectionItems, setInspectionItems] = useState<InspectionItem[]>([]);
   const [inspectionLoading, setInspectionLoading] = useState(false);
   const [genreImageUrls, setGenreImageUrls] = useState<string[]>([]);
-  const [genreReady, setGenreReady] = useState(false);
+  const [readyInspectionInstrumentId, setReadyInspectionInstrumentId] = useState<string | null>(null);
+  const [profileUnavailable, setProfileUnavailable] = useState(false);
+  const canSubmitInspection = readyInspectionInstrumentId === selectedInstrumentId ||
+    (!selfInspectionSessionId && profileUnavailable);
 
   const [instrumentTagUid, setInstrumentTagUid] = useState('');
   const [resolvedInstrumentTagUid, setResolvedInstrumentTagUid] = useState('');
@@ -185,11 +187,13 @@ export function KioskInstrumentBorrowPage() {
 
   // 選択された計測機器に紐づく点検項目を取得
   useEffect(() => {
+    let cancelled = false;
     const fetchInspectionItems = async () => {
+      setReadyInspectionInstrumentId(null);
       if (!selectedInstrumentId) {
         setInspectionItems([]);
         setGenreImageUrls([]);
-        setGenreReady(false);
+        setInspectionLoading(false);
         setIsNg(false);
         return;
       }
@@ -197,16 +201,16 @@ export function KioskInstrumentBorrowPage() {
       setInspectionLoading(true);
       setInspectionItems([]);
       setGenreImageUrls([]);
-      setGenreReady(false);
       setIsNg(false);
       try {
         const profile = await getMeasuringInstrumentInspectionProfile(selectedInstrumentId);
+        if (cancelled) return;
         setInspectionItems(profile.inspectionItems);
         const images = [profile.genre?.imageUrlPrimary, profile.genre?.imageUrlSecondary].filter(
           (image): image is string => typeof image === 'string' && image.length > 0
         );
         setGenreImageUrls(images);
-        setGenreReady(Boolean(profile.genre) && images.length > 0);
+        setReadyInspectionInstrumentId(profile.genre && images.length > 0 ? selectedInstrumentId : null);
         if (!profile.genre) {
           setMessage('計測機器ジャンルが未設定のため、持出できません。管理コンソールで設定してください。');
         } else if (images.length === 0) {
@@ -216,15 +220,16 @@ export function KioskInstrumentBorrowPage() {
         }
         setIsNg(false); // 計測機器変更時にNGフラグをリセット
       } catch (error) {
+        if (cancelled) return;
         console.error(error);
-        setGenreReady(false);
         setProfileUnavailable(isRetryableLoanError(error));
         setMessage('点検項目/ジャンル設定の取得に失敗しました。計測機器を確認してください。');
       } finally {
-        setInspectionLoading(false);
+        if (!cancelled) setInspectionLoading(false);
       }
     };
     fetchInspectionItems();
+    return () => { cancelled = true; };
   }, [selectedInstrumentId]);
 
   // 計測機器選択後、氏名タグ入力欄にフォーカス（タグ解決後も再度フォーカス）
@@ -249,7 +254,7 @@ export function KioskInstrumentBorrowPage() {
       setMessage('氏名タグUIDを入力してください。');
       return;
     }
-    if (!genreReady && !profileUnavailable) {
+    if (!canSubmitInspection) {
       setMessage('計測機器ジャンルまたは点検画像が未設定のため、持出できません。管理コンソールで設定してください。');
       return;
     }
@@ -323,7 +328,7 @@ export function KioskInstrumentBorrowPage() {
       setMessage('氏名タグUIDを入力してください。');
       return;
     }
-    if (!genreReady && !profileUnavailable) {
+    if (!canSubmitInspection) {
       setMessage('計測機器ジャンルまたは点検画像が未設定のため、持出できません。管理コンソールで設定してください。');
       return;
     }
@@ -365,14 +370,16 @@ export function KioskInstrumentBorrowPage() {
           selfInspectionMode === 'inspector'
             ? recordSelfInspectionInspectorInstrumentPreUseInspection
             : recordSelfInspectionInstrumentPreUseInspection;
+        const preUsePayload = {
+          instrumentTagUid: tagUid,
+          employeeTagUid: effectiveEmployeeUid,
+          measurementActorAuthenticationId,
+          inspectionItemIds: inspectionItems.map(item => item.id)
+        };
         await recordPreUseInspection(
           selfInspectionSessionId,
           Math.floor(selfInspectionEntryIndex),
-          {
-            instrumentTagUid: tagUid,
-            employeeTagUid: effectiveEmployeeUid,
-            measurementActorAuthenticationId
-          },
+          preUsePayload,
           resolvedClientKey
         );
         setMessage('使用前点検済');
@@ -439,8 +446,7 @@ export function KioskInstrumentBorrowPage() {
     employeeTagUid,
     isNg,
     inspectionItems,
-    genreReady,
-    profileUnavailable,
+    canSubmitInspection,
     submit,
     hasInstrument,
     resolvedInstrumentTagUid,
@@ -500,10 +506,11 @@ export function KioskInstrumentBorrowPage() {
         setMessage('計測機器を選択中です。少し待ってから再スキャンしてください。');
         return;
       }
+      if (!canSubmitInspection) return;
       scanReadAtRef.current = nfcEvent.timestamp;
       void handleSubmit(undefined, nfcEvent.uid);
     }
-  }, [nfcEvent, instrumentTagUid, employeeTagUid, isNg, isSubmitting, hasInstrument, handleSubmit, instrumentSource, resolvedClientId, resolvedClientKey]);
+  }, [nfcEvent, instrumentTagUid, employeeTagUid, isNg, isSubmitting, hasInstrument, canSubmitInspection, handleSubmit, instrumentSource, resolvedClientId, resolvedClientKey]);
 
   const resetForm = () => {
     setSelectedInstrumentId('');
@@ -520,6 +527,7 @@ export function KioskInstrumentBorrowPage() {
     if (
       !employeeTagUid.trim() ||
       !hasInstrument ||
+      !canSubmitInspection ||
       isNg ||
       isSubmitting
     ) {
@@ -530,7 +538,7 @@ export function KioskInstrumentBorrowPage() {
       handleSubmit();
     }, 500);
     return () => clearTimeout(timeoutId);
-  }, [employeeTagUid, hasInstrument, isNg, isSubmitting, handleSubmit, resolvedInstrumentTagUid]);
+  }, [employeeTagUid, hasInstrument, canSubmitInspection, isNg, isSubmitting, handleSubmit, resolvedInstrumentTagUid]);
 
   return (
     <div className="flex h-dvh min-h-0 flex-col gap-6 p-6">
@@ -547,7 +555,7 @@ export function KioskInstrumentBorrowPage() {
                     variant="secondary"
                     className={clsx('rounded-lg px-[18px] py-2 text-sm', isNg && 'bg-red-500 text-white hover:bg-red-600')}
                     onClick={handleNg}
-                    disabled={isSubmitting || !hasInstrument || !employeeTagUid.trim() || (!genreReady && !profileUnavailable)}
+                    disabled={isSubmitting || !hasInstrument || !employeeTagUid.trim() || !canSubmitInspection}
                   >
                     NGにする
                   </Button>
@@ -622,7 +630,7 @@ export function KioskInstrumentBorrowPage() {
 
               {inspectionItems.length === 0 && (
                 <div>
-                  <Button type="submit" disabled={isSubmitting || (!genreReady && !profileUnavailable)} onClick={handleSubmit}>
+                  <Button type="submit" disabled={isSubmitting || !canSubmitInspection} onClick={handleSubmit}>
                     {isSubmitting ? '送信中…' : '持出登録'}
                   </Button>
                 </div>

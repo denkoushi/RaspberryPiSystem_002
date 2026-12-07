@@ -20,8 +20,9 @@ type RegistrationPolicyDb = Pick<Prisma.TransactionClient, 'selfInspectionRegist
 
 type EntryRegistrationFields = {
   createdByEmployeeId: string | null;
-  measuringInstrumentId: string | null;
+  measuringInstrumentId?: string | null;
   measuringInstrumentUsageCount?: number | null;
+  instrumentUsages?: readonly unknown[];
 };
 
 function defaultSelfInspectionRegistrationPolicy(): SelfInspectionRegistrationPolicy {
@@ -95,8 +96,7 @@ export function isSelfInspectionLotEntryRegistrationCompleteForPolicy(
     return false;
   }
   const hasMeasuringInstrumentUsage =
-    Boolean(entry.measuringInstrumentId) ||
-    (entry.measuringInstrumentUsageCount != null && entry.measuringInstrumentUsageCount > 0);
+    (entry.instrumentUsages?.length ?? entry.measuringInstrumentUsageCount ?? 0) > 0;
   if (policy.requireMeasuringInstrumentTag && !hasMeasuringInstrumentUsage) {
     return false;
   }

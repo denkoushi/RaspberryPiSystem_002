@@ -395,13 +395,11 @@ export function useSelfInspectionNfcRegistration(options: {
   useEffect(() => {
     contextGenerationRef.current += 1;
     dispatch({ type: 'reset_context', clearDrafts: true });
-    lastProcessedNfcKeyRef.current = null;
   }, [session?.id]);
 
   useEffect(() => {
     contextGenerationRef.current += 1;
     dispatch({ type: 'reset_context' });
-    lastProcessedNfcKeyRef.current = null;
   }, [selectedEntryIndex]);
 
   useEffect(() => {
@@ -451,11 +449,13 @@ export function useSelfInspectionNfcRegistration(options: {
 
   useEffect(() => {
     if (!enabled || !nfcEvent?.uid) return;
-    const eventKey = `${nfcEvent.uid}:${nfcEvent.timestamp ?? ''}:${selectedEntryIndex}`;
+    const eventKey = nfcEvent.eventId != null
+      ? String(nfcEvent.eventId)
+      : `${nfcEvent.uid}:${nfcEvent.timestamp ?? ''}`;
     if (lastProcessedNfcKeyRef.current === eventKey) return;
     lastProcessedNfcKeyRef.current = eventKey;
     void applyResolvedUid(nfcEvent.uid);
-  }, [applyResolvedUid, enabled, nfcEvent, selectedEntryIndex]);
+  }, [applyResolvedUid, enabled, nfcEvent]);
 
   const status = deriveStatus(draft, errorStatus, registrationPolicy);
 

@@ -1,9 +1,46 @@
-import { describe, expect, it } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   INITIAL_NFC_REGISTRATION_STATE,
-  reduceSelfInspectionNfcRegistrationState
+  reduceSelfInspectionNfcRegistrationState,
+  useSelfInspectionNfcRegistration
 } from '../useSelfInspectionNfcRegistration';
+
+const resolveTag = vi.hoisted(() => vi.fn());
+
+vi.mock('../../../api/client', () => ({
+  resolveSelfInspectionNfcTagUid: resolveTag
+}));
+
+it('routes a retained instrument scan only to its original entry', async () => {
+  const instrument = { id: 'inst-1', name: 'ノギス', managementNumber: 'M-1', tagUid: 'tag-1' };
+  resolveTag.mockResolvedValue({ kind: 'instrument', instrument });
+  const recordPreUse = vi.fn();
+  const event = { uid: instrument.tagUid, timestamp: '2026-12-08T00:00:00Z', eventId: 1 };
+  const { rerender } = renderHook(
+    ({ entryIndex, nfcEvent }) => useSelfInspectionNfcRegistration({
+      session: undefined,
+      selectedEntryIndex: entryIndex,
+      nfcEvent,
+      enabled: true,
+      requireMeasuringInstrumentTag: true,
+      onInstrumentTagResolved: (resolved) => {
+        recordPreUse(entryIndex, resolved);
+        return true;
+      }
+    }),
+    { initialProps: { entryIndex: 0, nfcEvent: event } }
+  );
+  await waitFor(() => expect(recordPreUse).toHaveBeenCalledExactlyOnceWith(0, instrument));
+
+  await act(async () => rerender({ entryIndex: 1, nfcEvent: event }));
+  expect(recordPreUse).toHaveBeenCalledTimes(1);
+
+  rerender({ entryIndex: 1, nfcEvent: { ...event, eventId: 2, timestamp: '2026-12-08T00:00:01Z' } });
+  await waitFor(() => expect(recordPreUse).toHaveBeenLastCalledWith(1, instrument));
+  expect(recordPreUse).toHaveBeenCalledTimes(2);
+});
 
 const emptySaved = {
   employeeTagUid: null,
