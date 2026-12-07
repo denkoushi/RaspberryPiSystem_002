@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 
+import { ApiError } from './errors.js';
+
 export function getSqlState(error: unknown, { includeNativeCode = true }: { includeNativeCode?: boolean } = {}): string | undefined {
   if (error instanceof Error && error.name === 'DriverAdapterError') {
     return (error as { cause?: { originalCode?: string } }).cause?.originalCode;
@@ -20,4 +22,14 @@ export function isSerializationFailure(error: unknown): boolean {
   }
   const sqlState = getSqlState(error);
   return sqlState === '40001' || sqlState === '40P01';
+}
+
+/** Turns a write conflict (and optionally a unique violation) into the caller's 409; rethrows anything else. */
+export function rethrowWriteConflict(
+  error: unknown, code: string, message = '同時更新がありました。再読み込みしてください', { uniqueViolation = false } = {}
+): never {
+  if (isSerializationFailure(error) || (uniqueViolation && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
+    throw new ApiError(409, message, undefined, code);
+  }
+  throw error;
 }
