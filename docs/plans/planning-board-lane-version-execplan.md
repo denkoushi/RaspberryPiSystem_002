@@ -97,6 +97,8 @@ CSV 側、SQL migration、ルートなど別ディレクトリはリポジトリ
 | 区分・資源マスター・不足標準工数・製番機種名。 `production-schedule-settings.service.ts:79`、`apps/api/src/scripts/import-resource-groupcd.ts:92`、`missing-standard-hours-process.ts:71–73`、`seiban-machine-name-supplement-sync.pipeline.ts:141,149,179`。 | ResourceCategoryConfig は影響サイトの全列、ResourceMaster は対象資源、MissingStandardHoursProcess / SeibanMachineNameSupplement は旧新製番の対象列。 |
 
 `read.ts:425–458` で後付けする置場・照合表示などの参照情報と、時計だけで変わる経過時間・表示期限は、保存する列の状態と別の表示更新とする。
+列の版の対象外とする表示: 完了済みの行の完了時刻だけの変化(`Progress.updatedAt`)と、LSLH の★・送り先(状態メールのダッシュボード側)。保存の照合に使わないため。
+
 入荷、取付、完了、特納期の DB 書き込みは上表どおり含める。実装時に上表へない読み取り依存を見つけたら、保存や棒の投影に使うか確認し、トリガーか除外理由とテストを同じ PR に入れる。
 網羅の単位は `State.version` の有無より細かい。たとえばテスト加工の通常操作は State も進めるが、自動完了・計時や一部の並べ替えは TestBar の直接変更でも起きる。
 

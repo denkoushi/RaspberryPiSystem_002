@@ -51,7 +51,15 @@ async function createRow(tx: Prisma.TransactionClient, csvDashboardId: string, r
 
 async function fixture(tx: Prisma.TransactionClient, csvDashboardId?: string) {
   // The production dashboard id is fixed, and other suites in the same worker DB may have left it behind.
-  if (csvDashboardId) await tx.csvDashboard.deleteMany({ where: { id: csvDashboardId } });
+  // Delete someone else's dashboard (and its rows) only in a CI per-worker database.
+  if (csvDashboardId) {
+    const existing = await tx.csvDashboard.findUnique({ where: { id: csvDashboardId }, select: { name: true } });
+    const disposable = /^\/borrow_return_w[1-9]\d*$/.test(new URL(testDatabaseUrl!).pathname);
+    if (existing && existing.name !== 'Lane version test' && !disposable) {
+      throw new Error(`Refusing to delete existing dashboard ${csvDashboardId}; use a disposable TEST_DATABASE_URL`);
+    }
+    await tx.csvDashboard.deleteMany({ where: { id: csvDashboardId } });
+  }
   csvDashboardId ??= randomUUID();
   await tx.csvDashboard.create({
     data: { id: csvDashboardId, name: 'Lane version test', columnDefinitions: [], templateConfig: {} }
@@ -784,7 +792,16 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
             data: { ...scope, dueDate: day, processingType: 'ALUMITE' }
           })
         };
-        await expectA2Bump(f, [...laneKeys(['MAIN', 'NEXT'], bothSites), ...laneKeys(['LATER'])], writers[writer]);
+        await expectA2Bump(f, [...laneKeys(['MAIN', 'NEXT'], bothSites), ...laneKeys(['LATER'])], writers[writer], true);
+        if (writer !== 'KindMembership') return;
+        // Re-importing the same membership from a newer run only moves the run pointer.
+        const newer = await tx.productionScheduleDScheduleMinutesImportRun.create({
+          data: { gmailMessageId: randomUUID(), subject: 'minutes', filename: 'minutes.xlsx', meetingDate: nextDay,
+            receivedAt: nextDay, originalFilePath: '/minutes.xlsx', status: 'COMPLETED', warnings: [], autoRegisteredSeibans: {} }
+        });
+        await expectA2Bump(f, [], () => tx.productionScheduleDScheduleMinutesKindMembership.updateMany({
+          where: scope, data: { lastSourceRunId: newer.id, lastMeetingDate: nextDay }
+        }));
       })
     );
 

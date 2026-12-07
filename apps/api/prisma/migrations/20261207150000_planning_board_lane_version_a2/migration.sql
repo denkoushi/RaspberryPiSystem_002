@@ -132,6 +132,11 @@ BEGIN
         RETURN NULL;
     END IF;
 
+    IF TG_TABLE_NAME = 'ProductionScheduleDScheduleMinutesKindMembership' THEN
+        -- Re-importing the same membership only moves the run pointer; the board reads seiban and kind.
+        ignored := ignored || ARRAY['lastSourceRunId', 'lastMeetingDate'];
+    END IF;
+
     IF kind IN ('rank', 'due') THEN
         -- Here updatedAt decides the preferred rank or the winning manual due date.
         ignored := array_remove(ignored, 'updatedAt');
@@ -203,6 +208,15 @@ SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '5s';
 CREATE INDEX IF NOT EXISTS "PSGrindingPlanningOverride_dashboard_item_idx"
     ON "ProductionScheduleGrindingPlanningBoardOverride" ("csvDashboardId", "itemKey");
+COMMIT;
+
+-- The flush finds a seiban's source rows with planning_board_lane_trim; without
+-- this index a one-row completion or due-date save scans every schedule row.
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '120s';
+CREATE INDEX IF NOT EXISTS "CsvDashboardRow_dashboard_lane_trim_fseiban_idx"
+    ON "CsvDashboardRow" ("csvDashboardId", planning_board_lane_trim("rowData"->>'FSEIBAN'));
 COMMIT;
 
 -- Commit each source table's DDL before waiting for another table.
