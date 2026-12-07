@@ -218,6 +218,15 @@ function toDecidedPart(target: { fseiban: string | null; fhincd: string | null; 
   return target.fseiban && target.fhincd ? toPart({ fseiban: target.fseiban, fhincd: target.fhincd, partName: target.partName ?? '' }, target.machineName) : null;
 }
 
+/** Schedule parts first, then imported decided parts, one per part pair. */
+function mergeStocktakeParts(rows: SchedulePart[], machines: Map<string, string | null>, imported: Parameters<typeof toDecidedPart>[0][]) {
+  const found = new Map<string | null, StocktakePart>();
+  for (const part of [...rows.map(row => toPart(row, machines.get(row.fseiban) ?? null)), ...imported.map(toDecidedPart)]) {
+    if (part && !found.has(stocktakePartKey(part))) found.set(stocktakePartKey(part), part);
+  }
+  return [...found.values()];
+}
+
 export async function listStocktakeParts() {
   const rows = await findScheduleParts(Prisma.sql`TRUE`);
   // Machine names only: the progress aggregation is too heavy for every seiban in the schedule.
@@ -226,11 +235,7 @@ export async function listStocktakeParts() {
   const imported = await prisma.stocktakeTarget.findMany({
     where: { fseiban: { not: null }, fhincd: { not: null } }, select: decidedPartSelect, orderBy: targetOrder
   });
-  const found = new Map<string | null, StocktakePart>();
-  for (const part of [...rows.map(row => toPart(row, machines.get(row.fseiban) ?? null)), ...imported.map(toDecidedPart)]) {
-    if (part && !found.has(stocktakePartKey(part))) found.set(stocktakePartKey(part), part);
-  }
-  return [...found.values()];
+  return mergeStocktakeParts(rows, machines, imported);
 }
 
 export async function searchStocktakeParts(q: string) {
@@ -247,11 +252,7 @@ export async function searchStocktakeParts(q: string) {
     },
     select: decidedPartSelect, orderBy: targetOrder, take: 60
   });
-  const found = new Map<string | null, StocktakePart>();
-  for (const part of [...rows.map(row => toPart(row, machines.get(row.fseiban) ?? null)), ...imported.map(toDecidedPart)]) {
-    if (part && !found.has(stocktakePartKey(part))) found.set(stocktakePartKey(part), part);
-  }
-  return [...found.values()].slice(0, 30);
+  return mergeStocktakeParts(rows, machines, imported).slice(0, 30);
 }
 
 function partNotFound() {
