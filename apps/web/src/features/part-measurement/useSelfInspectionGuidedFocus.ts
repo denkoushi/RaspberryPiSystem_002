@@ -7,13 +7,13 @@ import {
   createGuidedFocusTarget,
   findFirstGuidedPointId,
   findNextPointIdInMarkerOrder,
-  resolvePointInputStatus,
   resolveResumeGuidedFocusTarget,
   type SelfInspectionGuideMode,
   type SelfInspectionGuidedFocusRequest,
   shouldAdvanceGuideOnCommit,
   type SelfInspectionValueCommitPayload
 } from './selfInspectionGuidedFocus';
+import { resolveSelfInspectionTemplateItemInputStatus } from './selfInspectionTemplateItemInputStatus';
 
 import type { InspectionDrawingPoint } from './inspection-drawing/types';
 import type { SelfInspectionSessionDetailDto } from './types';
@@ -133,9 +133,9 @@ export function useSelfInspectionGuidedFocus({
         clearConsumeNextBlurGuideAdvance();
         const allComplete =
           points.length > 0 &&
-          points.every((pt) => {
-            const status = resolvePointInputStatus(pt);
-            return status === 'ok' || (status === 'ng' && activeOutOfToleranceAcknowledgedByPointId[pt.id] === true);
+          session.template.items.every((item) => {
+            const status = resolveSelfInspectionTemplateItemInputStatus(item, activeDraft[item.id] ?? '');
+            return status === 'ok' || (status === 'ng' && activeOutOfToleranceAcknowledgedByPointId[item.id] === true);
           });
         setGuideMode('manual');
         setFocusRequest(null);
@@ -332,8 +332,6 @@ export function useSelfInspectionGuidedFocus({
         onSelectPointId(result.pointId);
         if (result.inputStatus === 'ng') {
           setGuideHint('公差外のため次の測定点へ進めません。');
-        } else if (result.inputStatus === 'tolerance_error') {
-          setGuideHint('基準・公差が未設定のため確定できません。');
         } else if (result.inputStatus === 'invalid') {
           setGuideHint('測定値を確認してください。');
         }

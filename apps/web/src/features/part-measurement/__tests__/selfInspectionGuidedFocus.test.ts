@@ -8,7 +8,6 @@ import {
   findFirstGuidedPointId,
   findFirstPendingPointId,
   findNextGuidedPointIdAfter,
-  resolvePointInputStatus,
   resolveResumeGuidedFocusTarget,
   resolveSelfInspectionGuidedZoom,
   shouldAdvanceGuideOnCommit,
@@ -217,7 +216,7 @@ describe('selfInspectionGuidedFocus', () => {
     expect(result.kind).toBe('stay');
   });
 
-  it('resolvePointInputStatus reports tolerance_error when bounds missing', () => {
+  it('guided commit stays on an unacknowledged NG when bounds are missing', () => {
     const item = makeItem({
       id: 'p1',
       sortOrder: 0,
@@ -225,8 +224,14 @@ describe('selfInspectionGuidedFocus', () => {
       lowerLimit: null,
       upperLimit: null
     });
-    const point = templateItemToDrawingPoint(item, '10');
-    expect(resolvePointInputStatus(point)).toBe('tolerance_error');
+    const result = applySelfInspectionGuidedCommit({
+      session: makeSession([item]),
+      entryIndex: 0,
+      currentDraft: {},
+      commit: { pointId: item.id, entryIndex: 0, value: '10', source: 'enter' },
+      nextFocusRequestId: 1
+    });
+    expect(result).toMatchObject({ kind: 'stay', inputStatus: 'ng' });
   });
 
   it('findNextGuidedPointIdAfter skips OK points', () => {

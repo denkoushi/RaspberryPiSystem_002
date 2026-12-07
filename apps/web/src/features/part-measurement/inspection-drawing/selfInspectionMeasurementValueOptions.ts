@@ -9,6 +9,11 @@ export type MeasurementValueOptionResult =
   | { mode: 'free_only'; reason?: string }
   | { mode: 'dropdown_and_free'; options: string[]; stepLabel: string };
 
+export type SelfInspectionValueOptionBounds = {
+  lowerLimit: number | null;
+  upperLimit: number | null;
+};
+
 export { decimalPlacesInRaw } from './toleranceFields';
 
 function inferStepDecimalPlaces(point: InspectionDrawingPoint, lower: number, upper: number): number {
@@ -43,14 +48,15 @@ function formatScaledValue(scaled: number, places: number): string {
 /** 合格範囲内の測定値候補（整数スケール・decimal-safe） */
 export function buildSelfInspectionMeasurementValueOptions(
   point: InspectionDrawingPoint,
-  toleranceOptions: InspectionDrawingPointToleranceOptions = {}
+  toleranceOptions: InspectionDrawingPointToleranceOptions = {},
+  savedBounds?: SelfInspectionValueOptionBounds
 ): MeasurementValueOptionResult {
-  const bounds = toleranceBoundsFromPoint(point, toleranceOptions);
+  const bounds = savedBounds ?? toleranceBoundsFromPoint(point, toleranceOptions);
   if ('error' in bounds) {
     return { mode: 'free_only', reason: bounds.error };
   }
 
-  if (bounds.upperLimit === null) return { mode: 'free_only' };
+  if (bounds.lowerLimit === null || bounds.upperLimit === null) return { mode: 'free_only' };
   const lower = Math.min(bounds.lowerLimit, bounds.upperLimit);
   const upper = Math.max(bounds.lowerLimit, bounds.upperLimit);
   const places = inferStepDecimalPlaces(point, lower, upper);

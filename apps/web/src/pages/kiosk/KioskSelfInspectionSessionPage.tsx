@@ -25,7 +25,6 @@ import {
   InspectionDrawingValuePanel,
   inspectionDrawingCanvasColumnClassName,
   normalizeInspectionDrawingProcessGroup,
-  resolveMeasurementPointInputStatus,
   templateItemToDrawingPoint,
   useInspectionDrawingZoom
 } from '../../features/part-measurement/inspection-drawing';
@@ -78,6 +77,7 @@ import { resolveSelfInspectionRequiredEntryCount } from '../../features/part-mea
 import { SelfInspectionSessionHeader } from '../../features/part-measurement/SelfInspectionSessionHeader';
 import { resolveSelfInspectionSessionNotice } from '../../features/part-measurement/selfInspectionSessionNotice';
 import { consumeSelfInspectionSeededEntry } from '../../features/part-measurement/selfInspectionSessionPlaceholder';
+import { resolveSelfInspectionTemplateItemInputStatus } from '../../features/part-measurement/selfInspectionTemplateItemInputStatus';
 import { shouldAutosaveSelfInspectionDraftEntry } from '../../features/part-measurement/shouldAutosaveSelfInspectionDraftEntry';
 import { usePartMeasurementDrawingBlobUrl, resolveKioskDrawingDisplayWidth } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useSelfInspectionGuidedFocus } from '../../features/part-measurement/useSelfInspectionGuidedFocus';
@@ -668,11 +668,16 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
     const values = draftValuesByEntryIndex[selectedEntryIndex] ?? {};
     return {
       entryIndex: selectedEntryIndex,
-      points: session.template.items.map((item) => templateItemToDrawingPoint(item, values[item.id] ?? ''))
+      values,
+      points: session.template.items.map((item) => templateItemToDrawingPoint(item, values[item.id] ?? '')),
+      inputStatusByPointId: Object.fromEntries(session.template.items.map((item) =>
+        [item.id, resolveSelfInspectionTemplateItemInputStatus(item, values[item.id] ?? '')]))
     };
   }, [draftValuesByEntryIndex, selectedEntryIndex, session]);
 
   const selectedPoint = activeDraft?.points.find((point) => point.id === selectedPointId) ?? activeDraft?.points[0] ?? null;
+  const templateItems = session?.template.items;
+  const selectedItem = templateItems?.find((item) => item.id === selectedPoint?.id) ?? null;
   const acknowledgedByPointId = useMemo(
     () => outOfToleranceAcknowledgedByEntryIndex[selectedEntryIndex] ?? {},
     [outOfToleranceAcknowledgedByEntryIndex, selectedEntryIndex]
@@ -680,18 +685,20 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
   const selectedOutOfToleranceState = useMemo(
     () =>
       resolveSelfInspectionOutOfToleranceUiState(
-        selectedPoint,
+        selectedItem,
+        selectedPoint?.testValue ?? '',
         acknowledgedByPointId
       ),
-    [acknowledgedByPointId, selectedPoint]
+    [acknowledgedByPointId, selectedItem, selectedPoint?.testValue]
   );
   const measurementStatusOverrides = useMemo(
     () =>
       buildSelfInspectionMeasurementStatusOverrides(
-        activeDraft?.points ?? [],
+        templateItems ?? [],
+        activeDraft?.values ?? {},
         acknowledgedByPointId
       ),
-    [acknowledgedByPointId, activeDraft?.points]
+    [acknowledgedByPointId, activeDraft?.values, templateItems]
   );
   const selectedSavedEntry = useMemo(
     () => session?.entries.find((entry) => entry.entryIndex === selectedEntryIndex) ?? null,
@@ -1084,8 +1091,7 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
       if (!session || isCompletingSession) return;
       const item = session.template.items.find((templateItem) => templateItem.id === panelCommit.pointId);
       if (!item) return;
-      const committedPoint = templateItemToDrawingPoint(item, panelCommit.value);
-      const status = resolveMeasurementPointInputStatus(committedPoint);
+      const status = resolveSelfInspectionTemplateItemInputStatus(item, panelCommit.value);
       const acknowledged =
         outOfToleranceAcknowledgedByEntryIndex[selectedEntryIndex]?.[panelCommit.pointId] === true;
       if (status === 'ng' && item.valueKind !== 'judgement' && !acknowledged) {
@@ -1276,6 +1282,7 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
             <InspectionDrawingCanvas
               imageUrl={drawingBlobUrl}
               points={activeDraft?.points ?? []}
+              inputStatusByPointId={activeDraft?.inputStatusByPointId}
               mode="test"
               selectedPointId={selectedPoint?.id ?? null}
               onSelectPoint={sessionEmployeeGateReady ? handleSelectPointManual : () => undefined}
@@ -1376,6 +1383,7 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
           <div className="shrink-0">
             <InspectionDrawingValuePanel
               point={selectedPoint}
+              savedTemplateItem={selectedItem ?? undefined}
               valueInputMode="self_inspection_options"
               hundredthsKeypadLayout="singleRowCompact"
               showInputStatus={false}
@@ -1495,6 +1503,7 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
           >
             <InspectionDrawingPointSummaryList
               points={activeDraft?.points ?? []}
+              inputStatusByPointId={activeDraft?.inputStatusByPointId}
               selectedPointId={selectedPoint?.id ?? null}
               disabled={isSessionInputLocked}
               showMeasurementStatus

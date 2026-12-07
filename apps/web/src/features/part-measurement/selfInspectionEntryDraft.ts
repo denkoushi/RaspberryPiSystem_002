@@ -1,6 +1,5 @@
-import { statusForPoint, templateItemToDrawingPoint } from './inspection-drawing';
-import { toleranceBoundsFromPoint } from './inspection-drawing/markerNumbering';
 import { listSelfInspectionEntrySlots } from './selfInspectionEntrySlots';
+import { resolveSelfInspectionTemplateItemInputStatus } from './selfInspectionTemplateItemInputStatus';
 
 import type { SelfInspectionSessionDetailDto } from './types';
 
@@ -66,15 +65,9 @@ export function selfInspectionEntryDraftHasNg(
   session: SelfInspectionSessionDetailDto,
   draft: Record<string, string>
 ): boolean {
-  return session.template.items.some((item) => {
-    const point = templateItemToDrawingPoint(item, draft[item.id] ?? '');
-    if (item.valueKind === 'judgement') {
-      return point.testValue === 'FAIL';
-    }
-    const bounds = toleranceBoundsFromPoint(point);
-    if ('error' in bounds) return true;
-    return statusForPoint(point.testValue, bounds.lowerLimit, bounds.upperLimit) === 'ng';
-  });
+  return session.template.items.some(
+    (item) => resolveSelfInspectionTemplateItemInputStatus(item, draft[item.id] ?? '') === 'ng'
+  );
 }
 
 export const SELF_INSPECTION_ENTRY_INDEX_PAGE_SIZE = 48;
