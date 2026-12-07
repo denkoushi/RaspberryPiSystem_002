@@ -158,7 +158,6 @@ export class SelfInspectionPaperReportIssueService {
           '削除済みの自主検査アイテムは紙帳票を再発行できません'
         );
       }
-      const workflow = initialSelfInspectionWorkflow();
       const session = await tx.selfInspectionSession.upsert({
         where: { sessionBusinessKey },
         create: {
@@ -177,7 +176,7 @@ export class SelfInspectionPaperReportIssueService {
           expectedEntryCount,
           clientDeviceId: input.clientDeviceId ?? null,
           startedAt: now,
-          ...workflow
+          ...initialSelfInspectionWorkflow()
         },
         update: {},
         include: {
@@ -193,17 +192,6 @@ export class SelfInspectionPaperReportIssueService {
           409,
           '既存の自主検査セッションのテンプレートと印刷テンプレートが異なります。リセット後に再発行してください。'
         );
-      }
-      if (session.decisionWorkflow === null || session.recordApprovalWorkflowStartedAt === null) {
-        await tx.selfInspectionSession.update({
-          where: { id: session.id },
-          data: {
-            ...(session.decisionWorkflow === null ? { decisionWorkflow: workflow.decisionWorkflow } : {}),
-            ...(session.recordApprovalWorkflowStartedAt === null
-              ? { recordApprovalWorkflowStartedAt: workflow.recordApprovalWorkflowStartedAt }
-              : {})
-          }
-        });
       }
 
       await tx.selfInspectionPaperReport.updateMany({

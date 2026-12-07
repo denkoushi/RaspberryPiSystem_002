@@ -159,27 +159,15 @@ describe('SelfInspectionPaperReportIssueService', () => {
   });
 
   it.each([
-    { decisionWorkflow: 'LEGACY_RECORD_APPROVAL', recordApprovalWorkflowStartedAt: new Date('2026-01-01'), patch: null },
-    { decisionWorkflow: null, recordApprovalWorkflowStartedAt: new Date('2026-01-01'), patch: {
-      decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT'
-    } },
-    { decisionWorkflow: 'LEGACY_RECORD_APPROVAL', recordApprovalWorkflowStartedAt: null, patch: {
-      recordApprovalWorkflowStartedAt: expect.any(Date)
-    } }
-  ])('fills only missing workflow fields on reissue (%j)', async ({ patch, ...workflow }) => {
+    { decisionWorkflow: 'LEGACY_RECORD_APPROVAL', recordApprovalWorkflowStartedAt: new Date('2026-01-01') },
+    { decisionWorkflow: null, recordApprovalWorkflowStartedAt: null }
+  ])('leaves the workflow of an existing session unchanged on reissue (%j)', async (workflow) => {
     tx.selfInspectionSession.upsert.mockResolvedValueOnce({ ...session, ...workflow });
 
     await new SelfInspectionPaperReportIssueService().issue(issueInput);
 
     expect(tx.selfInspectionSession.upsert.mock.calls[0]?.[0].update).toEqual({});
-    if (patch) {
-      expect(tx.selfInspectionSession.update).toHaveBeenCalledExactlyOnceWith({
-        where: { id: session.id },
-        data: patch
-      });
-    } else {
-      expect(tx.selfInspectionSession.update).not.toHaveBeenCalled();
-    }
+    expect(tx.selfInspectionSession.update).not.toHaveBeenCalled();
   });
 });
 
