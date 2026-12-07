@@ -1,4 +1,4 @@
-import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakePartKey, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakeHasSlip, stocktakePartKey, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Dialog } from '../../../components/ui/Dialog';
@@ -10,8 +10,8 @@ import { keyBase, SearchKeyboardOverlay } from '../../../features/kiosk/viewer/V
 import { stocktakeCameraConstraints } from '../../../features/mobile-placement/shelfPhoto/shelfPhotoCameraConstraints';
 import { buildStocktakeItemSearchIndex } from '../../../features/stocktake/stocktakeItemTarget';
 import {
-  buildStocktakeSearchIndex, filterStocktakeTargets, groupStocktakeTargets, stocktakeViewerFilters, StocktakeMarks,
-  stocktakePartLine, StocktakePartName, stocktakeSearchFields
+  buildStocktakeSearchIndex, filterStocktakeTargets, groupStocktakeTargets, stocktakeViewerFilters, StocktakePartName,
+  stocktakeSearchFields
 } from '../../../features/stocktake/stocktakeView';
 import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 
@@ -93,6 +93,18 @@ function StocktakeMailDialog({ targets, domain, onClose }: {
   </Dialog>;
 }
 
+function StocktakeTodo({ target }: { target: StocktakeTargetDto }) {
+  const photos = target.photos.length;
+  const marks: [string, boolean][] = [
+    [target.countedQuantity == null ? '個数' : '×' + target.countedQuantity, target.countedQuantity != null],
+    ['写真' + photos + '/' + STOCKTAKE_PHOTO_SLOTS.length, photos === STOCKTAKE_PHOTO_SLOTS.length],
+    ['票', stocktakeHasSlip(target)]
+  ];
+  return <span className="grid justify-items-end gap-0.5 whitespace-nowrap text-[19px] leading-[1.3]">
+    {marks.map(([label, done]) => <span key={label} className={done ? 'font-extrabold text-inv-muted' : 'font-black text-inv-red'}>{label}</span>)}
+  </span>;
+}
+
 function TargetButton({ row, item }: { row: HaizenOverviewRow; item: StocktakeItemToggle }) {
   return <button type="button" className={targetButton} aria-pressed={item.isTarget(row)} aria-label={'対象 ' + (row.fhinmei ?? row.fhincd)}
     disabled={!item.canToggle(row)} onClick={() => void item.toggle(row)}>対象</button>;
@@ -170,27 +182,34 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
         {filter !== 'items' && !item.ready ? <p className="flex-1 p-3 text-inv-muted">読込中…</p>
           : (filter === 'items' ? visibleItems.length : visible.length) === 0 && <p className="m-auto text-[22px] text-inv-faint">ありません</p>}
         {filter === 'items' && visibleItems.map(({ row }) => <div key={row.id} ref={element => { if (element) rows.current.set(row.id, element); else rows.current.delete(row.id); }}
-          className={'grid w-full grid-cols-[minmax(0,1fr)_140px_120px] items-center gap-3 border-b px-3 py-3 '
+          className={'grid w-full grid-cols-[minmax(0,1fr)_auto_120px] items-center gap-3 border-b px-3 py-3 '
             + (focusId === row.id ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line')}>
           <span className="min-w-0">
             <strong className="block truncate text-[22px] font-black">{row.fhinmei || '—'}</strong>
             <span className="block truncate font-mono text-[17px] text-inv-muted">{[row.fseiban, row.fhincd, normalizeMachineName(row.machineName)].filter(Boolean).join('\u3000')}</span>
           </span>
-          <span className="truncate text-right text-[19px] font-extrabold text-inv-amber">{shelfName(row.shelfCodeRaw)}</span>
+          <span className="whitespace-nowrap text-right text-[19px] font-extrabold text-inv-amber">{shelfName(row.shelfCodeRaw)}</span>
           <TargetButton row={row} item={item} />
         </div>)}
         {filter !== 'items' && visible.map(target => <button key={target.id} type="button" disabled={busy} ref={element => { if (element) rows.current.set(target.id, element); else rows.current.delete(target.id); }}
           onClick={() => { flow.clearError(); flow.open(target.id); }}
-          className={'grid w-full grid-cols-[minmax(0,1fr)_minmax(0,140px)_minmax(48px,76px)_minmax(52px,84px)_minmax(72px,96px)_minmax(48px,76px)] items-center gap-2.5 border-b px-3 py-3 text-left '
+          className={'grid w-full grid-cols-[minmax(0,1fr)_92px] items-center gap-4 border-b py-3 pl-4 pr-3.5 text-left '
             + (focusId === target.id ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line')}>
           <span className="min-w-0">
-            <strong className="block truncate text-[22px] font-black">
-              <StocktakePartName target={target} places={groups.get(stocktakePartKey(target))?.length} tablet />
-            </strong>
-            <span className="block truncate font-mono text-[17px] text-inv-muted">{stocktakePartLine(target, true)}</span>
+            <span className="flex items-baseline gap-4">
+              <strong className="min-w-0 flex-1 truncate text-2xl font-black">
+                <StocktakePartName target={target} places={groups.get(stocktakePartKey(target))?.length} tablet />
+              </strong>
+              <span className={'shrink-0 whitespace-nowrap rounded-lg px-2.5 text-[22px] font-extrabold '
+                + (target.shelfCodeRaw ? 'bg-inv-s3' : 'border border-inv-line2 text-inv-red')}>{target.shelfCodeRaw ? target.shelfName ?? target.shelfCodeRaw : '棚なし'}</span>
+            </span>
+            <span className="mt-1.5 flex items-center gap-3.5 whitespace-nowrap text-[22px] font-bold">
+              {target.fseiban && <span className="font-mono">{target.fseiban}</span>}
+              {target.fhincd && <span className="rounded-lg border border-inv-line2 px-2 font-mono">{target.fhincd}</span>}
+              <span className="min-w-0 truncate text-inv-muted">{normalizeMachineName(target.machineName)}</span>
+            </span>
           </span>
-          <span className="truncate text-right text-[19px] font-extrabold text-inv-amber">{target.shelfName ?? '—'}</span>
-          <StocktakeMarks target={target} tablet />
+          <StocktakeTodo target={target} />
         </button>)}
       </div>
       {item.ready && <StocktakeDock busy={busy} onSecondary={() => flow.beginRecord()} onScan={() => { flow.clearError(); flow.setScan('next'); }} />}
@@ -205,12 +224,12 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
   </div>
     {searching && filter === 'items' && <SearchKeyboardOverlay fields={stocktakeSearchFields} index={itemIndex} initialWords={words}
       onClose={onCloseSearch}
-      renderHit={({ row }, picked) => <div key={row.id} className="grid w-full grid-cols-[minmax(0,1fr)_150px_120px] items-center gap-3 border-0 border-b border-inv-line px-4 py-3 text-inv-text">
+      renderHit={({ row }, picked) => <div key={row.id} className="grid w-full grid-cols-[minmax(0,1fr)_auto_120px] items-center gap-3 border-0 border-b border-inv-line px-4 py-3 text-inv-text">
         <button type="button" onClick={() => { onWords(picked); onCloseSearch(); setFocusId(row.id); }} className="min-w-0 border-0 bg-transparent p-0 text-left text-inv-text">
           <strong className="block truncate text-[30px] font-black">{row.fhinmei || '—'}</strong>
           <span className="block truncate text-[22px] font-bold text-inv-muted">製番 <b className="font-mono text-inv-text">{row.fseiban}</b>{'\u3000'}品番 <b className="font-mono text-inv-text">{row.fhincd}</b>{'\u3000'}{normalizeMachineName(row.machineName)}</span>
         </button>
-        <span className="truncate text-right text-[22px] font-extrabold text-inv-amber">{shelfName(row.shelfCodeRaw)}</span>
+        <span className="whitespace-nowrap text-right text-[22px] font-extrabold text-inv-amber">{shelfName(row.shelfCodeRaw)}</span>
         <TargetButton row={row} item={item} />
       </div>} />}
     {searching && filter !== 'items' && <SearchKeyboardOverlay fields={stocktakeSearchFields} index={searchIndex} initialWords={words}

@@ -370,8 +370,12 @@ describe('KioskViewerPage stocktake', () => {
     fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
     expect(await screen.findByRole('button', { name: /主軸ハウジング/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '棚卸' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText('写真3/3')).toHaveClass('bg-inv-green');
-    expect(screen.getByText('写真1/3')).toHaveClass('text-inv-green');
+    expect(screen.getByText('写真3/3')).toHaveClass('text-inv-muted');
+    expect(screen.getByText('写真1/3')).toHaveClass('text-inv-red');
+    expect(screen.getAllByText('KX-11')).toHaveLength(2);
+    expect(screen.getByText('研削A-1')).not.toHaveClass('text-inv-red');
+    expect(screen.getByText('棚なし')).toHaveClass('text-inv-red');
+    expect(screen.getByText('×1')).toHaveClass('text-inv-muted');
     expect(screen.getByText('/ 2 入力済').parentElement).toHaveTextContent('1 / 2 入力済');
     expect(api.get).toHaveBeenCalledExactlyOnceWith('/mobile-placement/stocktake/targets', { signal: expect.any(AbortSignal) });
     fireEvent.click(screen.getByRole('button', { name: /主軸ハウジング/ }));
@@ -381,7 +385,7 @@ describe('KioskViewerPage stocktake', () => {
     fireEvent.click(screen.getByRole('button', { name: '入力中' }));
     expect(screen.queryByRole('button', { name: /主軸ハウジング/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ブラケット/ })).toBeInTheDocument();
-    expect(screen.getByText('写真1/3')).toHaveClass('text-inv-green');
+    expect(screen.getByText('写真1/3')).toHaveClass('text-inv-red');
     fireEvent.click(screen.getByRole('button', { name: 'PDF をメール' }));
     const dialog = within(screen.getByRole('dialog', { name: 'PDF をメールで送る' }));
     expect(dialog.getByText('@example.com')).toBeInTheDocument();
@@ -464,7 +468,7 @@ describe('KioskViewerPage stocktake', () => {
     mount();
     await screen.findByRole('button', { name: '棚 ロボドリル北' });
     fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
-    fireEvent.click(await screen.findByRole('button', { name: /部品未定.*—/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^部品未定 / }));
     fireEvent.click(await screen.findByRole('button', { name: '部品を決める' }));
     const dialog = within(screen.getByRole('region', { name: '部品を決める' }));
     fireEvent.click(dialog.getByRole('button', { name: '品番' }));
