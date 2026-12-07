@@ -7,6 +7,7 @@ import { assertMeasuringInstrumentAvailableForSelfInspection } from '../self-ins
 import { assertSelfInspectionEntryRegistrationTagUids } from '../self-inspection-registration-tag-validation.js';
 import { normalizeText } from './shared.js';
 
+import { hasSelfInspectionEntryMeasuringInstrument } from '../self-inspection-registration-policy.service.js';
 import type { SelfInspectionRegistrationRequirementPolicy } from '../self-inspection-registration-policy.service.js';
 
 export async function resolveEntryActor(employeeTagUid?: string | null): Promise<{
@@ -205,7 +206,7 @@ export async function resolveRegistrationPatchForUpdate(
     }
   }
 
-  if (registrationPolicy.requireMeasuringInstrumentTag && !existingEntry.measuringInstrumentId && existingEntry.instrumentUsages.length === 0) {
+  if (registrationPolicy.requireMeasuringInstrumentTag && !hasSelfInspectionEntryMeasuringInstrument(existingEntry)) {
     throw new ApiError(400, '計測機器の使用前点検が必要です');
   }
 
@@ -291,7 +292,10 @@ export async function resolveInspectorRegistrationForSave(
     throw new ApiError(409, message);
   }
 
-  if (registrationPolicy.requireMeasuringInstrumentTag && !existingEntry?.measuringInstrumentId && !existingEntry?.instrumentUsages.length) {
+  if (
+    registrationPolicy.requireMeasuringInstrumentTag &&
+    !(existingEntry && hasSelfInspectionEntryMeasuringInstrument(existingEntry))
+  ) {
     throw new ApiError(400, '計測機器の使用前点検が必要です');
   }
 

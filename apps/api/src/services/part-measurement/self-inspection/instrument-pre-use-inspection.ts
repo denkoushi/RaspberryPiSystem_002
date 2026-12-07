@@ -178,7 +178,6 @@ export async function recordInspectorInstrumentPreUseInspection(
       });
     }
 
-    const inspectionItemIds = await resolvePreUseInspectionItemIds(tx, instrument.genreId, input.inspectionItemIds);
     const existingUsage = entry.instrumentUsages.find(
       (usage) => usage.measuringInstrumentId === instrument.id
     );
@@ -199,6 +198,7 @@ export async function recordInspectorInstrumentPreUseInspection(
         reusedExistingUsage: true
       };
     }
+    const inspectionItemIds = await resolvePreUseInspectionItemIds(tx, instrument.genreId, input.inspectionItemIds);
 
     const existingLoan = await tx.loan.findFirst({
       where: {
@@ -456,7 +456,6 @@ export async function recordInstrumentPreUseInspection(
       });
     }
 
-    const inspectionItemIds = await resolvePreUseInspectionItemIds(tx, instrument.genreId, input.inspectionItemIds);
     const existingUsage = entry.instrumentUsages.find(
       (usage) => usage.measuringInstrumentId === instrument.id
     );
@@ -477,6 +476,7 @@ export async function recordInstrumentPreUseInspection(
         reusedExistingUsage: true
       };
     }
+    const inspectionItemIds = await resolvePreUseInspectionItemIds(tx, instrument.genreId, input.inspectionItemIds);
 
     const existingLoan = await tx.loan.findFirst({
       where: {
