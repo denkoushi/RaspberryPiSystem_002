@@ -57,6 +57,30 @@ function buildDraftSheet(): PartMeasurementSheetDto {
   };
 }
 
+function mockTwoDraftSheets() {
+  const first = buildDraftSheet();
+  const second = {
+    ...first, id: 'sheet-2', fhincd: 'FH002',
+    results: first.results.map(result => ({ ...result, value: '20' })),
+  };
+  const session = {
+    id: first.sessionId, productNo: first.productNo, processGroup: 'cutting', resourceCd: 'R001', completedAt: null,
+    sheets: [first, second].map((sheet, index) => ({
+      id: sheet.id, status: sheet.status, templateId: sheet.templateId,
+      templateName: `測定表${index + 1}`, updatedAt: sheet.updatedAt,
+    })),
+  };
+  mocks.getSheet.mockImplementation(async (id: string) => ({ sheet: id === first.id ? first : second, session }));
+  return { first, second, session };
+}
+
+function deferSave() {
+  let resolve!: (value: { sheet: PartMeasurementSheetDto }) => void;
+  const response = new Promise<{ sheet: PartMeasurementSheetDto }>(done => { resolve = done; });
+  mocks.patchSheet.mockReturnValueOnce(response);
+  return (sheet: PartMeasurementSheetDto) => act(async () => { resolve({ sheet }); });
+}
+
 function ContextObserver({ onChange }: { onChange: (context: HermesPageContext | null) => void }) {
   const { pageContext } = useHermesPageContext();
   const navigate = useNavigate();
@@ -238,6 +262,120 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
       expect(mocks.transferLock).not.toHaveBeenCalled();
     } else {
       expect(mocks.transferLock).toHaveBeenCalledWith('sheet-1', { confirm: true }, 'test-client');
+    }
+  });
+
+  it('U38 saves the latest quantity and values after taking over the lock', async () => {
+    const draft = buildDraftSheet();
+    const latest = { ...draft, quantity: 1, results: [{ ...draft.results[0], value: '15' }] };
+    mocks.getSheet.mockResolvedValue({ sheet: draft, session: null });
+    mocks.patchSheet.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PART_MEASUREMENT_EDIT_LOCKED' } } })
+      .mockResolvedValue({ sheet: latest, session: null });
+    mocks.transferLock.mockResolvedValue({ sheet: latest, session: null });
+    render(pageTree());
+    fireEvent.click(await screen.findByRole('button', { name: '手動保存' }));
+    fireEvent.click(await screen.findByRole('button', { name: '引き継ぐ' }));
+    await screen.findByText('編集ロックを引き継ぎました。');
+    fireEvent.click(screen.getByRole('button', { name: '手動保存' }));
+    await screen.findByText('保存しました。');
+    expect(mocks.patchSheet).toHaveBeenLastCalledWith('sheet-1', { quantity: 1, results: [
+      { pieceIndex: 0, templateItemId: 'item-1', value: '15' },
+    ] }, 'test-client');
+    expect(screen.getByDisplayValue('15')).toBeInTheDocument();
+  });
+
+  it('U40 closes cancellation and clears its reason when selecting another sheet', async () => {
+    mockTwoDraftSheets();
+    render(pageTree());
+    fireEvent.click(await screen.findByRole('button', { name: '下書き取消' }));
+    fireEvent.change(screen.getByLabelText('取消理由（必須）'), { target: { value: '測定表1の誤登録' } });
+    fireEvent.click(screen.getByRole('button', { name: /測定表2/ }));
+    await screen.findAllByDisplayValue('20');
+    expect(screen.queryByRole('button', { name: '取消する' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '下書き取消' }));
+    expect(screen.getByLabelText('取消理由（必須）')).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: '取消する' }));
+    expect(mocks.cancelSheet).not.toHaveBeenCalled();
+  });
+
+  it('U41 keeps the new sheet active after a delayed save from the previous sheet', async () => {
+    vi.useFakeTimers();
+    const { first, second, session } = mockTwoDraftSheets();
+    const finishSave = deferSave();
+    mocks.patchSheet.mockResolvedValue({ sheet: second, session });
+    await act(async () => { render(pageTree()); });
+    fireEvent.change(screen.getAllByDisplayValue('10')[0], { target: { value: '11' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(mocks.patchSheet).toHaveBeenCalledOnce();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /測定表2/ })); });
+    expect(screen.getAllByDisplayValue('20')).toHaveLength(2);
+    await finishSave(first);
+    expect(screen.getByTestId('page-context')).toHaveTextContent('FH002');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '手動保存' })); });
+    expect(mocks.patchSheet).toHaveBeenLastCalledWith(second.id, expect.objectContaining({
+      results: expect.arrayContaining([expect.objectContaining({ pieceIndex: 0, value: '20' })]),
+    }), 'test-client');
+  });
+
+  it('U41 saves the previous sheet’s debounced edit when editing the next sheet', async () => {
+    vi.useFakeTimers();
+    const { first, second, session } = mockTwoDraftSheets();
+    const finishSave = deferSave();
+    mocks.patchSheet.mockResolvedValue({ sheet: second, session });
+    await act(async () => { render(pageTree()); });
+    fireEvent.change(screen.getAllByDisplayValue('10')[0], { target: { value: '11' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /測定表2/ })); });
+    fireEvent.change(screen.getAllByDisplayValue('20')[0], { target: { value: '21' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(mocks.patchSheet).toHaveBeenNthCalledWith(1, first.id, expect.objectContaining({
+      results: expect.arrayContaining([expect.objectContaining({ pieceIndex: 0, value: '11' })]),
+    }), 'test-client');
+    await finishSave(first);
+    expect(mocks.patchSheet).toHaveBeenLastCalledWith(second.id, expect.objectContaining({
+      results: expect.arrayContaining([expect.objectContaining({ pieceIndex: 0, value: '21' })]),
+    }), 'test-client');
+  });
+
+  it('U42 sends the manual save after the in-flight autosave and drops the not-yet-sent one', async () => {
+    vi.useFakeTimers();
+    const draft = buildDraftSheet();
+    mocks.getSheet.mockResolvedValue({ sheet: draft, session: null });
+    const finishSave = deferSave();
+    mocks.patchSheet.mockResolvedValue({ sheet: draft, session: null });
+    await act(async () => { render(pageTree()); });
+    const cell = screen.getAllByDisplayValue('10')[0];
+    fireEvent.change(cell, { target: { value: '11' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    fireEvent.change(cell, { target: { value: '12' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    fireEvent.change(cell, { target: { value: '13' } });
+    fireEvent.click(screen.getByRole('button', { name: '手動保存' }));
+    await act(async () => {});
+    const savedValues = () => mocks.patchSheet.mock.calls.map(([, body]) => body.results[0].value);
+    const beforeFirstResponse = savedValues();
+    await finishSave(draft);
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(savedValues()).toEqual(['11', '13']);
+    expect(beforeFirstResponse).toEqual(['11']);
+    expect(screen.getByText('保存しました。')).toBeInTheDocument();
+  });
+
+  it.each([2, 3])('U43 copies only into a fully blank row (quantity %i)', async quantity => {
+    const draft = buildDraftSheet();
+    const [item] = draft.template!.items;
+    draft.template!.items.push({ ...item, id: 'item-2', sortOrder: 1 });
+    draft.quantity = quantity;
+    draft.results[1].value = '22';
+    draft.results.push({ id: 'result-extra', pieceIndex: 0, templateItemId: 'item-2', value: '17' });
+    mocks.getSheet.mockResolvedValue({ sheet: draft, session: null });
+    render(pageTree());
+    fireEvent.click(await screen.findByRole('button', { name: '行→' }));
+    const [, , partialRow, emptyRow] = screen.getAllByRole('row');
+    expect(within(partialRow).getByDisplayValue('22')).toBeInTheDocument();
+    expect(within(partialRow).getByDisplayValue('')).toBeInTheDocument();
+    if (emptyRow) {
+      expect(within(emptyRow).getByDisplayValue('10')).toBeInTheDocument();
+      expect(within(emptyRow).getByDisplayValue('17')).toBeInTheDocument();
     }
   });
 

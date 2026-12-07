@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 
 import {
@@ -25,6 +25,8 @@ import { KIOSK_PART_MEASUREMENT_VALUE_INPUT_CLASSNAME } from '../../features/par
 import { usePartMeasurementDrawingBlobUrl } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useNfcStream } from '../../hooks/useNfcStream';
 
+import { enqueueKeyedSave } from './partMeasurementSaveQueue';
+
 import type { PartMeasurementSessionSummaryDto, PartMeasurementSheetDto } from '../../features/part-measurement/types';
 
 const AUTOSAVE_MS = 600;
@@ -42,9 +44,13 @@ export function KioskPartMeasurementEditPage() {
   const isActiveRoute = useMatch('/kiosk/part-measurement/edit/:sheetId');
   const nfcEvent = useNfcStream(Boolean(isActiveRoute));
   const lastNfcKeyRef = useRef<string | null>(null);
-  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduledSaveRef = useRef<{ timer: ReturnType<typeof setTimeout>; send: () => void } | null>(null);
+  const editView = useMemo(() => ({ sheetId }), [sheetId]);
+  const activeViewRef = useRef<typeof editView | null>(null);
+  const isCurrentView = useCallback(() => activeViewRef.current === editView, [editView]);
 
-  const [sheet, setSheet] = useState<PartMeasurementSheetDto | null>(null);
+  const [loadedSheet, setSheet] = useState<PartMeasurementSheetDto | null>(null);
+  const sheet = loadedSheet?.id === sheetId ? loadedSheet : null;
   const [session, setSession] = useState<PartMeasurementSessionSummaryDto | null>(null);
   const [quantityInput, setQuantityInput] = useState('');
   const [cellValues, setCellValues] = useState<Record<string, string>>({});
@@ -53,12 +59,34 @@ export function KioskPartMeasurementEditPage() {
   const setMessage = useCallback((text: string | null) => {
     setMessageState(text === null ? null : { text, autosave: false });
   }, []);
-  const finalizingRef = useRef(false);
-  const pendingAutosaveRef = useRef<Promise<void> | null>(null);
+  const autosavePausedRef = useRef(new Set<string>());
+  const pendingSavesRef = useRef(new Map<string, Promise<void>>());
+  const saveGenerationRef = useRef(new Map<string, number>()); // 手動保存が並んだら、未送信の自動保存は送らない
   const [busy, setBusy] = useState(false);
-  const [lockPrompt, setLockPrompt] = useState(false);
+  // 他端末が編集中(409)の間は入力を止める。'hidden' は確認を閉じただけで、引き継ぐまで入力できない。
+  const [lockPrompt, setLockPrompt] = useState<'open' | 'hidden' | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
+
+  const takeScheduledSave = useCallback(() => {
+    const scheduled = scheduledSaveRef.current;
+    if (scheduled) clearTimeout(scheduled.timer);
+    scheduledSaveRef.current = null;
+    return scheduled;
+  }, []);
+
+  useLayoutEffect(() => {
+    activeViewRef.current = editView;
+    takeScheduledSave()?.send();
+    setSheet(null);
+    setSession(null);
+    setCancelOpen(false);
+    setCancelReason('');
+    setLockPrompt(null);
+    return () => { activeViewRef.current = null; };
+  }, [editView, takeScheduledSave]);
+
+  useEffect(() => () => void takeScheduledSave(), [takeScheduledSave]);
 
   useEffect(() => {
     const value = sheet?.fhincd?.trim();
@@ -86,17 +114,21 @@ export function KioskPartMeasurementEditPage() {
     setBusy(true);
     setMessage(null);
     try {
+      await pendingSavesRef.current.get(sheetId);
+      if (!isCurrentView()) return;
       const { sheet: s, session: sess } = await getPartMeasurementSheet(sheetId, clientKey);
+      if (!isCurrentView() || s.id !== sheetId) return;
       setSheet(s);
       setSession(sess);
       syncCellsFromSheet(s);
     } catch (e: unknown) {
+      if (!isCurrentView()) return;
       const err = e as { response?: { data?: { message?: string } } };
       setMessage(err.response?.data?.message ?? '読み込みに失敗しました。');
     } finally {
-      setBusy(false);
+      if (isCurrentView()) setBusy(false);
     }
-  }, [sheetId, clientKey, syncCellsFromSheet, setMessage]);
+  }, [sheetId, clientKey, syncCellsFromSheet, setMessage, isCurrentView]);
 
   useEffect(() => {
     void load();
@@ -135,45 +167,46 @@ export function KioskPartMeasurementEditPage() {
           { quantity: qty, results: results.length > 0 ? results : undefined },
           clientKey
         );
+        if (!isCurrentView() || updated.id !== sheetId) return;
         setSheet(updated);
         if (nextSession) setSession(nextSession);
       } catch (e: unknown) {
         const err = e as { response?: { status?: number; data?: { errorCode?: string } } };
-        if (err.response?.status === 409 && err.response?.data?.errorCode === 'PART_MEASUREMENT_EDIT_LOCKED') {
-          setLockPrompt(true);
-          throw e;
+        if (isCurrentView() && err.response?.status === 409 && err.response?.data?.errorCode === 'PART_MEASUREMENT_EDIT_LOCKED') {
+          setLockPrompt('open');
         }
         throw e;
       }
     },
-    [buildResultsPayload, clientKey]
+    [buildResultsPayload, clientKey, isCurrentView, sheetId]
   );
 
+  const queueSave = <T,>(id: string, save: () => Promise<T>) => enqueueKeyedSave(pendingSavesRef.current, id, save);
+
   const scheduleSave = (quantity: string, cells: Record<string, string>) => {
-    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-    if (!sheet || sheet.status !== 'DRAFT' || finalizingRef.current) return;
+    if (!sheet || sheet.status !== 'DRAFT' || autosavePausedRef.current.has(sheet.id)) return;
+    takeScheduledSave();
     const items = sheet.template?.items ?? [];
     const n = parseInt(quantity, 10);
     if (items.length === 0 || !Number.isFinite(n) || n < 0) return;
 
-    autosaveTimerRef.current = setTimeout(() => {
-      if (finalizingRef.current) return;
-      pendingAutosaveRef.current = (pendingAutosaveRef.current ?? Promise.resolve()).then(() => {
-        if (finalizingRef.current) return;
-        return flushPatchSheet(sheet.id, n, cells, items);
-      }).then(() => {
-        if (!finalizingRef.current) setMessageState((prev) => prev?.autosave ? null : prev);
-      }).catch((e: unknown) => {
-        if (finalizingRef.current) return;
-        const err = e as { response?: { data?: { message?: string } } };
-        setMessageState({ text: err.response?.data?.message ?? '保存に失敗しました。', autosave: true });
+    const generation = saveGenerationRef.current.get(sheet.id) ?? 0;
+    const send = () => {
+      void queueSave(sheet.id, async () => {
+        if (autosavePausedRef.current.has(sheet.id) || (saveGenerationRef.current.get(sheet.id) ?? 0) !== generation) return;
+        try {
+          await flushPatchSheet(sheet.id, n, cells, items);
+          if (isCurrentView()) setMessageState((prev) => prev?.autosave ? null : prev);
+        } catch (e: unknown) {
+          if (!isCurrentView() || autosavePausedRef.current.has(sheet.id)) return;
+          const err = e as { response?: { data?: { message?: string } } };
+          setMessageState({ text: err.response?.data?.message ?? '保存に失敗しました。', autosave: true });
+        }
       });
-    }, AUTOSAVE_MS);
+    };
+    const timer = setTimeout(() => { takeScheduledSave()?.send(); }, AUTOSAVE_MS);
+    scheduledSaveRef.current = { timer, send };
   };
-
-  useEffect(() => () => {
-    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-  }, []);
 
   useEffect(() => {
     if (!nfcEvent || !sheet || sheet.status !== 'DRAFT') return;
@@ -187,16 +220,18 @@ export function KioskPartMeasurementEditPage() {
           { employeeTagUid: nfcEvent.uid },
           clientKey
         );
+        if (!isCurrentView() || updated.id !== sheetId) return;
         setSheet(updated);
         if (nextSession) setSession(nextSession);
         setMessage(null);
       } catch (e: unknown) {
+        if (!isCurrentView()) return;
         const err = e as { response?: { data?: { message?: string }; status?: number; errorCode?: string } };
-        if (err.response?.status === 409) setLockPrompt(true);
+        if (err.response?.status === 409) setLockPrompt('open');
         setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
       }
     })();
-  }, [nfcEvent, sheet, clientKey, setMessage]);
+  }, [nfcEvent, sheet, clientKey, setMessage, isCurrentView, sheetId]);
 
   const templateItems = sheet?.template?.items ?? [];
   const drawingPath = sheet?.template?.visualTemplate?.drawingImageRelativePath;
@@ -224,7 +259,7 @@ export function KioskPartMeasurementEditPage() {
 
   const firstEmptyPieceIndex = () => {
     for (let p = 0; p < pieceCount; p += 1) {
-      if (!isRowComplete(p)) return p;
+      if (templateItems.every((it) => !cellValues[resultKey(p, it.id)]?.trim())) return p;
     }
     return -1;
   };
@@ -232,16 +267,9 @@ export function KioskPartMeasurementEditPage() {
   const copyRowFrom = (fromPiece: number) => {
     if (!isRowComplete(fromPiece)) return;
     const to = firstEmptyPieceIndex();
-    if (to < 0) {
-      setMessage('空の行がありません。');
-      return;
-    }
+    if (to < 0) return;
     const next = { ...cellValues };
-    for (const it of templateItems) {
-      const kFrom = resultKey(fromPiece, it.id);
-      const kTo = resultKey(to, it.id);
-      next[kTo] = cellValues[kFrom] ?? '';
-    }
+    for (const it of templateItems) next[resultKey(to, it.id)] = cellValues[resultKey(fromPiece, it.id)] ?? '';
     setCellValues(next);
     scheduleSave(quantityInput, next);
     setMessage(null);
@@ -276,61 +304,70 @@ export function KioskPartMeasurementEditPage() {
     setBusy(true);
     setMessage(null);
     try {
-      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-      await flushPatchSheet(sheet.id, n, cellValues, items);
-      setMessage('保存しました。');
+      takeScheduledSave();
+      saveGenerationRef.current.set(sheet.id, (saveGenerationRef.current.get(sheet.id) ?? 0) + 1);
+      await queueSave(sheet.id, () => flushPatchSheet(sheet.id, n, cellValues, items));
+      if (isCurrentView()) setMessage('保存しました。');
     } catch (e: unknown) {
+      if (!isCurrentView()) return;
       const err = e as { response?: { data?: { message?: string } } };
       setMessage(err.response?.data?.message ?? '保存に失敗しました。');
     } finally {
-      setBusy(false);
+      if (isCurrentView()) setBusy(false);
     }
   };
 
   const handleFinalize = async () => {
-    if (!sheet || sheet.status !== 'DRAFT' || finalizingRef.current) return;
-    finalizingRef.current = true;
-    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    if (!sheet || sheet.status !== 'DRAFT' || autosavePausedRef.current.has(sheet.id)) return;
+    autosavePausedRef.current.add(sheet.id);
+    takeScheduledSave();
     setBusy(true);
     setMessage(null);
     try {
-      await pendingAutosaveRef.current;
       const n = parseInt(quantityInput, 10);
       const items = sheet.template?.items ?? [];
-      if (Number.isFinite(n) && n >= 1 && items.length > 0) {
-        await flushPatchSheet(sheet.id, n, cellValues, items);
-      }
-      const { sheet: finalized, session: nextSession } = await finalizePartMeasurementSheet(sheet.id, clientKey);
+      const { sheet: finalized, session: nextSession } = await queueSave(sheet.id, async () => {
+        if (Number.isFinite(n) && n >= 1 && items.length > 0) {
+          await flushPatchSheet(sheet.id, n, cellValues, items);
+        }
+        return finalizePartMeasurementSheet(sheet.id, clientKey);
+      });
+      if (!isCurrentView() || finalized.id !== sheetId) return;
       setSheet(finalized);
       if (nextSession) setSession(nextSession);
       setMessage('確定しました。');
     } catch (e: unknown) {
+      if (!isCurrentView()) return;
       const err = e as { response?: { data?: { message?: string } } };
       setMessage(err.response?.data?.message ?? '確定に失敗しました。');
     } finally {
-      finalizingRef.current = false;
-      setBusy(false);
+      autosavePausedRef.current.delete(sheet.id);
+      if (isCurrentView()) setBusy(false);
     }
   };
 
   const handleTransferLock = async () => {
-    if (!sheetId) return;
+    if (!sheetId || autosavePausedRef.current.has(sheetId)) return;
+    autosavePausedRef.current.add(sheetId);
+    takeScheduledSave();
     setBusy(true);
     try {
-      const { sheet: updated, session: nextSession } = await transferPartMeasurementEditLock(
-        sheetId,
-        { confirm: true },
-        clientKey
+      const { sheet: updated, session: nextSession } = await queueSave(sheetId, () =>
+        transferPartMeasurementEditLock(sheetId, { confirm: true }, clientKey)
       );
+      if (!isCurrentView() || updated.id !== sheetId) return;
       setSheet(updated);
       if (nextSession) setSession(nextSession);
-      setLockPrompt(false);
+      syncCellsFromSheet(updated);
+      setLockPrompt(null);
       setMessage('編集ロックを引き継ぎました。');
     } catch (e: unknown) {
+      if (!isCurrentView()) return;
       const err = e as { response?: { data?: { message?: string } } };
       setMessage(err.response?.data?.message ?? '引き継ぎに失敗しました。');
     } finally {
-      setBusy(false);
+      autosavePausedRef.current.delete(sheetId);
+      if (isCurrentView()) setBusy(false);
     }
   };
 
@@ -344,18 +381,19 @@ export function KioskPartMeasurementEditPage() {
     setBusy(true);
     try {
       await cancelPartMeasurementSheet(sheetId, r, clientKey);
+      if (!isCurrentView()) return;
       setCancelOpen(false);
       void navigate('/kiosk/part-measurement');
     } catch (e: unknown) {
+      if (!isCurrentView()) return;
       const err = e as { response?: { data?: { message?: string } } };
       setMessage(err.response?.data?.message ?? '取消に失敗しました。');
     } finally {
-      setBusy(false);
+      if (isCurrentView()) setBusy(false);
     }
   };
 
-  const readOnly =
-    sheet?.status === 'FINALIZED' || sheet?.status === 'CANCELLED' || sheet?.status === 'INVALIDATED';
+  const readOnly = lockPrompt !== null || ['FINALIZED', 'CANCELLED', 'INVALIDATED'].includes(sheet?.status ?? '');
 
   const canAppendAnotherTemplate = Boolean(session && !session.completedAt);
 
@@ -389,11 +427,11 @@ export function KioskPartMeasurementEditPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 text-white">
-      {lockPrompt ? (
+      {lockPrompt === 'open' ? (
         <Card title="別端末が編集中">
           <p className="mb-2 text-sm text-slate-700">この端末で編集を引き継ぎますか？</p>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="secondary" className="min-h-11" onClick={() => setLockPrompt(false)}>
+            <Button type="button" variant="secondary" className="min-h-11" onClick={() => setLockPrompt('hidden')}>
               閉じる
             </Button>
             <Button type="button" variant="primary" className="min-h-11" onClick={() => void handleTransferLock()} disabled={busy}>
