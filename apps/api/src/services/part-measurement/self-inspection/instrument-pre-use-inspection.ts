@@ -198,6 +198,7 @@ export async function recordInspectorInstrumentPreUseInspection(
         reusedExistingUsage: true
       };
     }
+    // 同じトランザクション内なので、ここで 400 になれば上で作った件も巻き戻る
     const inspectionItemIds = await resolvePreUseInspectionItemIds(tx, instrument.genreId, input.inspectionItemIds);
 
     const existingLoan = await tx.loan.findFirst({
@@ -476,6 +477,7 @@ export async function recordInstrumentPreUseInspection(
         reusedExistingUsage: true
       };
     }
+    // 同じトランザクション内なので、ここで 400 になれば上で作った件も巻き戻る
     const inspectionItemIds = await resolvePreUseInspectionItemIds(tx, instrument.genreId, input.inspectionItemIds);
 
     const existingLoan = await tx.loan.findFirst({
