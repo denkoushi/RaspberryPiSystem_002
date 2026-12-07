@@ -130,18 +130,30 @@ export function KioskSelfInspectionReductionPage() {
   const [settingsMessage, setSettingsMessage] = useState<string | null>(null);
 
   const decisionMutation = useRecordSelfInspectionLevelDecision();
+  const approvalRequestRef = useRef<{
+    rowId: string;
+    request: Omit<Parameters<typeof decisionMutation.mutateAsync>[0], 'approverEmployeeTagUid'>;
+  } | null>(null);
   const changePointMutation = useRecordSelfInspectionChangePoint();
   const updatePolicyMutation = useUpdateSelfInspectionReductionPolicy();
   const addApproverMutation = useAddSelfInspectionReductionApprover();
   const removeApproverMutation = useRemoveSelfInspectionReductionApprover();
 
   const disarm = useCallback(() => {
+    approvalRequestRef.current = null;
     setNfcPurpose(null);
     lastNfcKeyRef.current = null;
   }, []);
 
   const isActiveRoute = location.pathname.startsWith(KIOSK_SELF_INSPECTION_REDUCTION_PATH);
   const nfcEvent = useNfcStream(isActiveRoute && nfcPurpose != null && !nfcBusy);
+
+  useEffect(() => {
+    const approval = approvalRequestRef.current?.request;
+    if (approval && (approval.periodDays !== periodDays || approval.cpkThreshold !== policy.cpkThreshold)) {
+      disarm();
+    }
+  }, [disarm, periodDays, policy.cpkThreshold]);
 
   useEffect(() => {
     if (!nfcPurpose || nfcBusy || !nfcEvent?.uid) return;
@@ -153,16 +165,10 @@ export function KioskSelfInspectionReductionPage() {
     setNfcBusy(true);
 
     let task: Promise<unknown>;
-    if (purpose === 'approve' && selectedRow?.judgement.target) {
-      const { part, judgement } = selectedRow;
+    const approval = approvalRequestRef.current;
+    if (purpose === 'approve' && approval && selectedRow?.id === approval.rowId) {
       task = decisionMutation
-        .mutateAsync({
-          ...part.key,
-          direction: judgement.verdict === 'restore' ? 'restore' : 'reduce',
-          periodDays,
-          cpkThreshold: policy.cpkThreshold,
-          approverEmployeeTagUid: uid
-        })
+        .mutateAsync({ ...approval.request, approverEmployeeTagUid: uid })
         .then((decision) => {
           setApprovalMessage(`承認を記録しました：${decision.fromLabel} → ${decision.toLabel}（${decision.approverName}）`);
           disarm();
@@ -200,8 +206,6 @@ export function KioskSelfInspectionReductionPage() {
     nfcBusy,
     nfcEvent,
     nfcPurpose,
-    periodDays,
-    policy.cpkThreshold,
     selectedRow
   ]);
 
@@ -374,6 +378,18 @@ export function KioskSelfInspectionReductionPage() {
             pending: decisionMutation.isPending,
             message: approvalMessage,
             onStart: () => {
+              const target = selectedRow?.judgement.target;
+              if (!selectedRow || !target) return;
+              approvalRequestRef.current = {
+                rowId: selectedRow.id,
+                request: {
+                  ...selectedRow.part.key,
+                  direction: selectedRow.judgement.verdict === 'restore' ? 'restore' : 'reduce',
+                  expectedTarget: target,
+                  periodDays,
+                  cpkThreshold: policy.cpkThreshold
+                }
+              };
               setApprovalMessage(null);
               lastNfcKeyRef.current = null;
               setNfcPurpose('approve');

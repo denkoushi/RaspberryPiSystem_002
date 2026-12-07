@@ -82,10 +82,13 @@ describe('judgeSelfInspectionReduction', () => {
     expect(result.checks.cpk).toBe('hold');
   });
 
-  it('restores one heavier level on out-of-spec values or downstream nonconformities', () => {
+  it('restores on out-of-spec values even with a short sample, on nonconformities, or on low Cpk with enough data', () => {
     const level = { mode: 'first_last' as const, fixedCount: null };
     expect(
-      judgeSelfInspectionReduction({ ...capable, level, outOfToleranceCount: 1 }, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY)
+      judgeSelfInspectionReduction(
+        { ...capable, level, outOfToleranceCount: 1, sampleCount: 1 },
+        DEFAULT_SELF_INSPECTION_REDUCTION_POLICY
+      )
     ).toMatchObject({ verdict: 'restore', target: { mode: 'fixed_count', fixedCount: 5 } });
     expect(
       judgeSelfInspectionReduction({ ...capable, nonconformityCount: 1 }, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY).verdict
@@ -93,6 +96,15 @@ describe('judgeSelfInspectionReduction', () => {
     expect(
       judgeSelfInspectionReduction({ ...capable, worstCpk: 0.9 }, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY).verdict
     ).toBe('restore');
+  });
+
+  it('U24: 必要件数に届くまでは削減を提案しない', () => {
+    const level = { mode: 'first_last' as const, fixedCount: null };
+    const result = judgeSelfInspectionReduction(
+      { ...capable, level, sampleCount: 0 },
+      DEFAULT_SELF_INSPECTION_REDUCTION_POLICY
+    );
+    expect(result).toMatchObject({ verdict: 'almost', checks: { sample: 'hold', quality: 'ok' }, target: null });
   });
 
   it('counts the streak from the latest change point only when the setting is on', () => {

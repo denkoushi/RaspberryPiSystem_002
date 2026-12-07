@@ -6,12 +6,13 @@ import { prisma } from '../../../lib/prisma.js';
 import { resolveTemplateFixedCount, serializeSelfInspectionMode } from '../self-inspection-config.js';
 
 import {
-  buildReductionPartInsight,
+  buildReductionPart,
   medianSecondsPerPiece,
   partKeyString,
   type ReductionActiveTemplateRow,
   type ReductionChangePointRow,
   type ReductionDecisionRow,
+  type ReductionItemInfo,
   type ReductionPartInsightDto,
   type ReductionProcessGroup,
   type ReductionSessionRow
@@ -54,6 +55,35 @@ const templateLevelSelect = {
   selfInspectionSampleSize: true
 } as const;
 
+const templateItemSelect = {
+  id: true,
+  sortOrder: true,
+  datumSurface: true,
+  measurementPoint: true,
+  measurementLabel: true,
+  displayMarker: true,
+  unit: true,
+  decimalPlaces: true,
+  nominalValue: true,
+  lowerLimit: true,
+  upperLimit: true,
+  depthMode: true,
+  valueKind: true
+} satisfies Prisma.PartMeasurementTemplateItemSelect;
+
+function toItemInfo(
+  row: Prisma.PartMeasurementTemplateItemGetPayload<{ select: typeof templateItemSelect }>
+): ReductionItemInfo {
+  const { id, nominalValue, lowerLimit, upperLimit, ...item } = row;
+  return {
+    ...item,
+    templateItemId: id,
+    nominal: toNumber(nominalValue),
+    lower: toNumber(lowerLimit),
+    upper: toNumber(upperLimit)
+  };
+}
+
 /** 完了時刻の古い順。 */
 async function loadSessions(
   since: Date,
@@ -77,6 +107,7 @@ async function loadSessions(
       machineName: true,
       plannedQuantity: true,
       completedAt: true,
+      templateId: true,
       template: { select: templateLevelSelect },
       entries: {
         where: { persistenceStatus: 'CONFIRMED' },
@@ -86,30 +117,14 @@ async function loadSessions(
             select: {
               value: true,
               judgementResult: true,
-              templateItem: {
-                select: {
-                  id: true,
-                  sortOrder: true,
-                  datumSurface: true,
-                  measurementPoint: true,
-                  measurementLabel: true,
-                  displayMarker: true,
-                  unit: true,
-                  decimalPlaces: true,
-                  nominalValue: true,
-                  lowerLimit: true,
-                  upperLimit: true,
-                  depthMode: true,
-                  valueKind: true
-                }
-              }
+              templateItem: { select: templateItemSelect }
             }
           }
         }
       },
       inspectorEntries: {
         select: {
-          values: { select: { templateItemId: true, operatorValueSnapshot: true, inspectorValue: true } }
+          values: { select: { templateItemId: true, operatorValueSnapshot: true, inspectorValue: true, inspectorJudgementResult: true } }
         }
       }
     }
@@ -117,6 +132,7 @@ async function loadSessions(
 
   return rows.map((row) => ({
     id: row.id,
+    templateId: row.templateId,
     fhincd: row.fhincd,
     fhinmei: row.fhinmei,
     processGroup: row.processGroup as ReductionProcessGroup,
@@ -127,21 +143,7 @@ async function loadSessions(
     level: toLevel(row.template),
     operatorValues: row.entries.flatMap((entry) =>
       entry.values.map((value) => ({
-        item: {
-          templateItemId: value.templateItem.id,
-          sortOrder: value.templateItem.sortOrder,
-          datumSurface: value.templateItem.datumSurface,
-          measurementPoint: value.templateItem.measurementPoint,
-          measurementLabel: value.templateItem.measurementLabel,
-          displayMarker: value.templateItem.displayMarker,
-          unit: value.templateItem.unit,
-          decimalPlaces: value.templateItem.decimalPlaces,
-          nominal: toNumber(value.templateItem.nominalValue),
-          lower: toNumber(value.templateItem.lowerLimit),
-          upper: toNumber(value.templateItem.upperLimit),
-          depthMode: value.templateItem.depthMode,
-          valueKind: value.templateItem.valueKind
-        },
+        item: toItemInfo(value.templateItem),
         value: toNumber(value.value),
         judgement: value.judgementResult,
         measuredAt: entry.createdAt
@@ -151,13 +153,14 @@ async function loadSessions(
       entry.values.map((value) => ({
         templateItemId: value.templateItemId,
         operator: toNumber(value.operatorValueSnapshot),
-        inspector: toNumber(value.inspectorValue)
+        inspector: toNumber(value.inspectorValue),
+        judgement: value.inspectorJudgementResult
       }))
     )
   }));
 }
 
-async function loadActiveTemplates(fhincds: string[]): Promise<Map<string, ReductionActiveTemplateRow>> {
+async function loadActiveTemplates(fhincds: string[]): Promise<Map<string, ReductionActiveTemplateRow[]>> {
   const rows = await prisma.partMeasurementTemplate.findMany({
     where: { fhincd: { in: fhincds }, isActive: true, templateScope: 'THREE_KEY', processGroup: { in: PROCESS_GROUPS } },
     orderBy: { version: 'desc' },
@@ -168,22 +171,25 @@ async function loadActiveTemplates(fhincds: string[]): Promise<Map<string, Reduc
       resourceCd: true,
       version: true,
       createdAt: true,
+      items: { select: templateItemSelect },
       ...templateLevelSelect
     }
   });
-  const map = new Map<string, ReductionActiveTemplateRow>();
+  const map = new Map<string, ReductionActiveTemplateRow[]>();
   for (const row of rows) {
     const key = partKeyString(row);
-    if (map.has(key)) continue;
-    map.set(key, {
+    const list = map.get(key) ?? [];
+    list.push({
       id: row.id,
       fhincd: row.fhincd,
       processGroup: row.processGroup as ReductionProcessGroup,
       resourceCd: row.resourceCd,
       version: row.version,
       level: toLevel(row),
-      createdAt: row.createdAt
+      createdAt: row.createdAt,
+      items: row.items.map(toItemInfo)
     });
+    map.set(key, list);
   }
   return map;
 }
@@ -270,7 +276,7 @@ export async function loadReductionParts(input: {
   until?: Date;
   periodDays: number;
   key?: ReductionPartKeyFilter;
-}): Promise<Array<{ sessions: ReductionSessionRow[]; insight: ReductionPartInsightDto }>> {
+}): Promise<Array<ReturnType<typeof buildReductionPart>>> {
   const { since, until, periodDays, key } = input;
   const sessions = await loadSessions(since, key, until);
   const fhincds = [...new Set(sessions.map((session) => session.fhincd))];
@@ -287,18 +293,17 @@ export async function loadReductionParts(input: {
   const previousSessionsByKey = groupSessionsByKey(previousSessions);
 
   return [...groupSessionsByKey(sessions).entries()]
-    .map(([partKey, partSessions]) => ({
-      sessions: partSessions,
-      insight: buildReductionPartInsight({
+    .map(([partKey, partSessions]) =>
+      buildReductionPart({
         sessions: partSessions,
         previousSessions: previousSessionsByKey.get(partKey),
-        activeTemplate: templates.get(partKey) ?? null,
+        activeTemplates: templates.get(partKey) ?? [],
         changePoints: changePoints.get(partKey) ?? [],
         latestDecision: decisions.get(partKey) ?? null,
         nonconformityCount: nonconformities.get(partSessions[0]!.fhincd) ?? 0,
         periodDays
       })
-    }))
+    )
     .sort(
       ({ insight: a }, { insight: b }) =>
         a.key.fhincd.localeCompare(b.key.fhincd, 'ja') ||
