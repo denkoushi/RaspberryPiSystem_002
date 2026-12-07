@@ -134,7 +134,7 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
               disabled={busy || !quantity} onClick={() => { clearError(); void saveCount((quantity ?? 0) - 1); }}>−</button>
             <button type="button" aria-label="個数を入れる" disabled={busy} onClick={() => { clearError(); setCountDraft(String(quantity ?? '')); }}
               className={control + ' h-24 w-[90px] font-mono tabular-nums ' + (quantity == null ? 'text-[28px] text-inv-muted' : quantity >= 1000 ? 'text-[26px]' : 'text-[46px]')}>
-              {quantity ?? '入力'}
+              {quantity ?? '未入力'}
             </button>
             <button type="button" aria-label="1つ増やす" className={control + ' h-24 w-[74px] text-[46px]'}
               disabled={busy || quantity === 99999} onClick={() => { clearError(); void saveCount((quantity ?? 0) + 1); }}>＋</button>
