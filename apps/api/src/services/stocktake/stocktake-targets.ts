@@ -23,6 +23,8 @@ import { escapeForIlike } from '../mobile-placement/part-search/part-search-norm
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../production-schedule/constants.js';
 import { resolveMachineNameForSeiban } from '../production-schedule/production-schedule-lookup.service.js';
 import { buildMaxProductNoWinnerCondition } from '../production-schedule/row-resolver/index.js';
+import { resolveSeibanMachineDisplayNamesBatched } from '../production-schedule/seiban-machine-display-names.service.js';
+import { isMissingSeibanMachineName } from '../production-schedule/seiban-machine-name-state.js';
 import { fetchSeibanProgressRows } from '../production-schedule/seiban-progress.service.js';
 import { findPurchaseOrderLookupRows } from '../purchase-order-lookup/purchase-order-lookup-query.service.js';
 
@@ -182,7 +184,7 @@ const schedulePartCode = Prisma.sql`TRIM(r."rowData"->>'FHINCD')`;
 const schedulePartName = Prisma.sql`TRIM(r."rowData"->>'FHINMEI')`;
 type SchedulePart = Omit<StocktakePart, 'machineName'>;
 
-async function findScheduleParts(condition: Prisma.Sql, limit: number) {
+async function findScheduleParts(condition: Prisma.Sql, limit?: number) {
   return prisma.$queryRaw<SchedulePart[]>`
     SELECT DISTINCT ON (UPPER(${scheduleSeiban}), UPPER(${schedulePartCode}))
       ${scheduleSeiban} AS "fseiban", ${schedulePartCode} AS "fhincd", ${schedulePartName} AS "partName"
@@ -192,7 +194,7 @@ async function findScheduleParts(condition: Prisma.Sql, limit: number) {
       AND ${scheduleSeiban} <> '' AND ${schedulePartCode} <> ''
       AND (${condition})
     ORDER BY UPPER(${scheduleSeiban}), UPPER(${schedulePartCode}), r."occurredAt" DESC, r."id"
-    LIMIT ${limit}
+    LIMIT ${limit ?? null}
   `;
 }
 
@@ -216,6 +218,26 @@ function toDecidedPart(target: { fseiban: string | null; fhincd: string | null; 
   return target.fseiban && target.fhincd ? toPart({ fseiban: target.fseiban, fhincd: target.fhincd, partName: target.partName ?? '' }, target.machineName) : null;
 }
 
+/** Schedule parts first, then imported decided parts, one per part pair. */
+function mergeStocktakeParts(rows: SchedulePart[], machines: Map<string, string | null>, imported: Parameters<typeof toDecidedPart>[0][]) {
+  const found = new Map<string | null, StocktakePart>();
+  for (const part of [...rows.map(row => toPart(row, machines.get(row.fseiban) ?? null)), ...imported.map(toDecidedPart)]) {
+    if (part && !found.has(stocktakePartKey(part))) found.set(stocktakePartKey(part), part);
+  }
+  return [...found.values()];
+}
+
+export async function listStocktakeParts() {
+  const rows = await findScheduleParts(Prisma.sql`TRUE`);
+  // Machine names only: the progress aggregation is too heavy for every seiban in the schedule.
+  const { machineNames } = await resolveSeibanMachineDisplayNamesBatched([...new Set(rows.map(row => row.fseiban))]);
+  const machines = new Map(Object.entries(machineNames).map(([fseiban, name]) => [fseiban, isMissingSeibanMachineName(name) ? null : name?.trim() || null]));
+  const imported = await prisma.stocktakeTarget.findMany({
+    where: { fseiban: { not: null }, fhincd: { not: null } }, select: decidedPartSelect, orderBy: targetOrder
+  });
+  return mergeStocktakeParts(rows, machines, imported);
+}
+
 export async function searchStocktakeParts(q: string) {
   const pattern = '%' + escapeForIlike(q) + '%';
   const rows = await findScheduleParts(Prisma.sql`
@@ -230,11 +252,7 @@ export async function searchStocktakeParts(q: string) {
     },
     select: decidedPartSelect, orderBy: targetOrder, take: 60
   });
-  const found = new Map<string | null, StocktakePart>();
-  for (const part of [...rows.map(row => toPart(row, machines.get(row.fseiban) ?? null)), ...imported.map(toDecidedPart)]) {
-    if (part && !found.has(stocktakePartKey(part))) found.set(stocktakePartKey(part), part);
-  }
-  return [...found.values()].slice(0, 30);
+  return mergeStocktakeParts(rows, machines, imported).slice(0, 30);
 }
 
 function partNotFound() {

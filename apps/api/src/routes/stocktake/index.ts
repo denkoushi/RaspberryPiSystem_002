@@ -14,7 +14,7 @@ import { sendStocktakePdf } from '../../services/stocktake/stocktake-mail.js';
 import { getStocktakeEnabled, setStocktakeEnabled } from '../../services/stocktake/stocktake-setting.js';
 import {
   createStocktakeTarget, deleteStocktakeTarget, findStocktakePartBySlip, getStocktakePhoto, listStocktakeTargets, putStocktakePhoto,
-  searchStocktakeParts, setStocktakeCount, setStocktakePart, setStocktakeShelf, setStocktakeSlip
+  listStocktakeParts, searchStocktakeParts, setStocktakeCount, setStocktakePart, setStocktakeShelf, setStocktakeSlip
 } from '../../services/stocktake/stocktake-targets.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 
@@ -78,6 +78,11 @@ export function registerStocktakeRoutes(app: FastifyInstance) {
     await requireClientDevice(request.headers['x-client-key']);
     const { raw, kind } = slipQuery.parse(request.query);
     return findStocktakePartBySlip(raw, kind);
+  });
+
+  app.get(stocktake + '/parts', terminal, async request => {
+    await requireClientDevice(request.headers['x-client-key']);
+    return listStocktakeParts();
   });
 
   app.get(stocktake + '/parts/search', terminal, async request => {

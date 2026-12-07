@@ -1,7 +1,8 @@
 import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { putStocktakePhoto, setStocktakeCount } from '../../../api/domains/stocktake';
+import { putStocktakePhoto, setStocktakeCount, stocktakeAllPartsQuery } from '../../../api/domains/stocktake';
 import { Dialog } from '../../../components/ui/Dialog';
 import { SCAN_CAMERA_HOLD_MS } from '../../../features/barcode-scan/heldCameraStream';
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
@@ -64,6 +65,8 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
   flow: RecordFlow;
 }) {
   const { data } = useViewerData(false);
+  // Fetch the part list before the picker opens, so its keys narrow from the first press.
+  useQuery({ ...stocktakeAllPartsQuery, enabled: !stocktakeHasPart(target) });
   const [countDraft, setCountDraft] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [cameraSlot, setCameraSlot] = useState<PhotoSlot | null>(null);

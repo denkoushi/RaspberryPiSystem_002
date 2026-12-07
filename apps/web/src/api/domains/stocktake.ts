@@ -63,6 +63,15 @@ export function stocktakePartsQuery(q: string) {
   });
 }
 
+export const stocktakeAllPartsQuery = queryOptions({
+  queryKey: ['stocktake-parts-all'] as const,
+  queryFn: async ({ signal }) => (await api.get<StocktakePart[]>(stocktakePath + '/parts', { signal })).data,
+  networkMode: 'always',
+  retry: false,
+  staleTime: 5 * 60 * 1000,
+  gcTime: 30 * 60 * 1000
+});
+
 export async function setStocktakePart(id: string, { fseiban, fhincd }: PartPair) {
   return (await api.put<StocktakeTargetDto>(stocktakePath + '/targets/' + id + '/part', { fseiban, fhincd })).data;
 }
