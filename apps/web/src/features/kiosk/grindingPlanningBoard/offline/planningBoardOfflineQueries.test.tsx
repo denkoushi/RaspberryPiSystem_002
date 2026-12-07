@@ -144,6 +144,9 @@ it('defers both periodic reads during a drag and catches each up once', async ()
     await advance(36_000);
     expect([boardCalls(), revisionCalls()]).toEqual(initial);
     await act(async () => endForwardDropCache());
+    await advance(299);
+    expect([boardCalls(), revisionCalls()]).toEqual(initial);
+    await advance(1);
     expect([boardCalls(), revisionCalls()]).toEqual([2, 3]);
     await advance(1_000);
     expect([boardCalls(), revisionCalls()]).toEqual([2, 3]);

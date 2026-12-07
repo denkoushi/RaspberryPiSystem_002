@@ -151,7 +151,7 @@ it('batches hit tests without rendering target rows, and uses the release positi
     expect(renders).toEqual(['305']);
     expect(source).toHaveStyle({ outline: '3px dashed rgb(251 191 36)', zIndex: '9' });
     renders.length = 0;
-    const maxWidth = screen.getByTestId('planning-gantt-drag-ghost').style.maxWidth;
+    expect(screen.getByTestId('planning-gantt-drag-ghost').style.maxWidth).toBe('calc(100% - 132px)');
     hitTest.mockClear();
     for (let i = 0; i < 20; i++) fireEvent.pointerMove(source, { clientX: 121 + i, clientY: 31 + i });
     expect(hitTest).not.toHaveBeenCalled();
@@ -159,7 +159,7 @@ it('batches hit tests without rendering target rows, and uses the release positi
     expect(hitTest).toHaveBeenCalledExactlyOnceWith(140, 50);
     expect(renders).toEqual([]);
     expect(screen.getByTestId('planning-gantt-drag-ghost').style.transform).toBe('translate3d(152px, 62px, 0) scale(1.05)');
-    expect(screen.getByTestId('planning-gantt-drag-ghost').style.maxWidth).toBe(maxWidth);
+    expect(screen.getByTestId('planning-gantt-drag-ghost').style.maxWidth).toBe('calc(100% - 152px)');
     hit = [screen.getByTestId('planning-gantt-bar-c')];
     fireEvent.pointerMove(source, { clientX: 122, clientY: 32 });
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
@@ -279,9 +279,9 @@ it('publishes only a changed insertion target and clears it on end', async () =>
   const target = layout.groups[1]!.rows[0]!.bars[0]!;
   let renderCount = 0;
   const hook = renderHook(() => { renderCount++; return usePlanningBoardDragPreview(); });
-  const setPreview = hook.result.current[1];
+  const { setPreview, store } = hook.result.current;
   let notified = 0;
-  hook.result.current[4].subscribe(() => { notified++; });
+  store.subscribe(() => { notified++; });
   const preview = { bar, x: 100, y: 100, allowed: new Set(['305', '306']),
     drop: { resource: '306', bar: target, placement: 'before' as const, left: 10 } };
   act(() => setPreview(preview));
@@ -294,11 +294,11 @@ it('publishes only a changed insertion target and clears it on end', async () =>
   await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
   // A changed drop target reaches rows through the store; the host never re-renders for it.
   expect(renderCount).toBe(started);
-  expect(hook.result.current[4].get()?.drop?.left).toBe(39);
+  expect(store.get()?.drop?.left).toBe(39);
   expect(notified).toBeGreaterThan(0);
   act(() => { setPreview(preview); setPreview(null); });
   await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
-  expect(hook.result.current[0]).toBeNull();
+  expect(store.origin()).toBeNull();
 });
 
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { pageZoom } from '../pageZoom';
 
@@ -13,18 +13,11 @@ export type ForwardDragStore = {
   subscribe: (listener: () => void) => () => void;
   version: () => number;
   origin: () => ForwardDragPreview | null;
-  prepared: () => { id: string; x: number } | null;
-  prepare: (id: string, x: number) => void;
 };
 
-const noopSubscribe = () => () => undefined;
-const emptyPreview = () => null;
-
-export function usePlanningBoardDragPreview(watchHost = true) {
+export function usePlanningBoardDragPreview() {
   const current = useRef<ForwardDragPreview | null>(null);
   const origin = useRef<ForwardDragPreview | null>(null);
-  const prepared = useRef<{ id: string; x: number } | null>(null);
-  const pointer = useRef({ x: 0, y: 0 });
   const listeners = useRef(new Set<() => void>());
   const subscribe = useCallback((listener: () => void) => {
     listeners.current.add(listener);
@@ -37,24 +30,17 @@ export function usePlanningBoardDragPreview(watchHost = true) {
     get: () => current.current,
     subscribe: (listener) => { storeListeners.current.add(listener); return () => { storeListeners.current.delete(listener); }; },
     version: () => version.current,
-    origin: () => origin.current,
-    prepared: () => prepared.current,
-    prepare: (id, x) => { prepared.current = { id, x }; notify(); }
+    origin: () => origin.current
   }).current;
-  const preview = useSyncExternalStore(watchHost ? store.subscribe : noopSubscribe, watchHost ? store.origin : emptyPreview);
   const setPreview = useCallback((next: ForwardDragPreview | null) => {
     const previous = current.current;
     current.current = next;
     if (!next) {
-      const wasPrepared = prepared.current !== null;
-      prepared.current = null;
       origin.current = null;
-      if (previous) endForwardDropCache();
-      if (previous || wasPrepared) { version.current += 1; notify(); }
+      if (previous) { endForwardDropCache(); version.current += 1; notify(); }
       return;
     }
     if (!previous) beginForwardDropCache();
-    pointer.current = { x: next.x, y: next.y };
     const sameDrag = previous?.bar === next.bar && previous.source === next.source && previous.rowKey === next.rowKey;
     const sameDrop = previous?.drop?.resource === next.drop?.resource && previous?.drop?.rowKey === next.drop?.rowKey
       && previous?.drop?.bar?.item.itemId === next.drop?.bar?.item.itemId
@@ -64,7 +50,7 @@ export function usePlanningBoardDragPreview(watchHost = true) {
     listeners.current.forEach(listener => listener());
   }, [notify]);
   useEffect(() => () => { if (current.current !== null) endForwardDropCache(); }, []);
-  return [preview, setPreview, pointer, subscribe, store] as const;
+  return { setPreview, subscribe, store };
 }
 
 /** The ghost sits 12px right of and below the pointer, in page (unzoomed) pixels. */
@@ -77,16 +63,14 @@ export function ghostMaxWidth(x: number) {
   return `calc(100% - ${ghostOffset(x)}px)`;
 }
 
-/** The ghost follows the pointer by transform so moving it never invalidates layout. */
+/** Position the ghost by transform. */
 export function ghostTransform(x: number, y: number) {
   return `translate3d(${ghostOffset(x)}px, ${ghostOffset(y)}px, 0) scale(1.05)`;
 }
 
 /** Drag state shared by the two panes of the two-machine view so a bar can move between them. */
 export type SharedForwardDrag = {
-  preview: ForwardDragPreview | null;
   selectionPreview: ForwardDragPreview | null;
-  pointer: { readonly current: { x: number; y: number } };
   subscribe: (listener: () => void) => () => void;
   store: ForwardDragStore;
   setPreview: (preview: ForwardDragPreview | null) => void;
@@ -96,8 +80,7 @@ export type SharedForwardDrag = {
 
 export function usePlanningBoardSharedDrag(sharedDrag: SharedForwardDrag | undefined, resource: string | undefined | null,
   dragLanes: readonly ForwardDragLane[]) {
-  const [localPreview, setLocalPreview, localPointer, localSubscribe, localStore] = usePlanningBoardDragPreview(false);
-  const dragPreview = sharedDrag ? sharedDrag.preview : localPreview;
+  const local = usePlanningBoardDragPreview();
   const latestDragLanes = useRef(dragLanes);
   useLayoutEffect(() => { latestDragLanes.current = dragLanes; }, [dragLanes]);
   const registerLanes = sharedDrag?.registerLanes;
@@ -107,13 +90,9 @@ export function usePlanningBoardSharedDrag(sharedDrag: SharedForwardDrag | undef
     return () => registerLanes(resource, null);
   }, [registerLanes, resource, dragLanes]);
   return {
-    dragPreview,
-    dragPointer: sharedDrag?.pointer ?? localPointer,
-    subscribePreview: sharedDrag?.subscribe ?? localSubscribe,
-    dragStore: sharedDrag?.store ?? localStore,
-    setDragPreview: sharedDrag?.setPreview ?? setLocalPreview,
-    dragLanes: sharedDrag?.lanes ?? latestDragLanes,
-    // Only the pane the bar came from draws the ghost and arrow, so they appear once.
-    ownsDragPreview: !sharedDrag || (dragPreview?.source === 'shelf' ? sharedDrag.lanes.current[0]?.resource === resource : dragPreview?.bar.resource === resource)
+    subscribePreview: sharedDrag?.subscribe ?? local.subscribe,
+    dragStore: sharedDrag?.store ?? local.store,
+    setDragPreview: sharedDrag?.setPreview ?? local.setPreview,
+    dragLanes: sharedDrag?.lanes ?? latestDragLanes
   };
 }

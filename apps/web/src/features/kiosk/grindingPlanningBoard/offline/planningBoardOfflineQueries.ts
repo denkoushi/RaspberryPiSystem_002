@@ -23,24 +23,26 @@ const base = '/kiosk/production-schedule/grinding-planning-board';
 type Resources = { resources: string[]; resourceItems: { resourceCd: string; excluded: boolean }[]; resourceNameMap: Record<string, string[]> };
 type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string };
 
-function dragDeferredInterval(run: () => void, intervalMs: number, immediate = false) {
+export function dragDeferredInterval(run: () => void, intervalMs: number, immediate = false) {
   let deferred = false;
-  let stopped = false;
+  let catchUp: ReturnType<typeof setTimeout> | undefined;
   const tick = () => {
-    if (stopped) return;
+    if (catchUp !== undefined) return;
     if (isForwardDragActive()) { deferred = true; return; }
     deferred = false;
     run();
   };
   const unsubscribe = subscribeForwardDragActivity(() => {
+    clearTimeout(catchUp);
+    catchUp = undefined;
     if (deferred && !isForwardDragActive()) {
-      // Let pointerup hand off the reorder or move before starting background reads.
-      queueMicrotask(() => { if (deferred) tick(); });
+      // Give the reorder or move a head start before reading in the background.
+      catchUp = setTimeout(() => { catchUp = undefined; tick(); }, 300);
     }
   });
   if (immediate) tick();
   const timer = setInterval(tick, intervalMs);
-  return () => { stopped = true; clearInterval(timer); unsubscribe(); };
+  return () => { clearTimeout(catchUp); clearInterval(timer); unsubscribe(); };
 }
 
 /** This page's reads own their cancellation, generation and success reporting; no shared interceptors. */

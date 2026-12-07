@@ -1613,6 +1613,7 @@ describe('two-machine forward dragging', () => {
     fireEvent.pointerDown(source, { button: 0, clientX: 100, clientY: 100 });
     fireEvent.pointerMove(source, { clientX: 107, clientY: 100 });
     expect(screen.queryByTestId('planning-gantt-drag-ghost')).toBeNull();
+    expect(document.querySelector('[data-gantt-lane-resource] > [style*="will-change: opacity"]')).toBeNull();
     fireEvent.pointerMove(source, { clientX: 108, clientY: 100 });
     expect(screen.getByTestId('planning-gantt-drag-ghost')).toBeInTheDocument();
     fireEvent.pointerCancel(source);

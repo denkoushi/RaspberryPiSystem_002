@@ -93,18 +93,25 @@ export const PlanningBoardDragEffects = memo(function PlanningBoardDragEffects({
 
 function PlanningBoardDragGhost({ preview, store, subscribe }: Omit<DragEffectsProps, 'viewport'> & { preview: ForwardDragPreview }) {
   const element = useRef<HTMLDivElement>(null);
-  const [maxWidth] = useState(() => ghostMaxWidth(store.prepared()?.x ?? preview.x));
   useLayoutEffect(() => {
+    let maxWidth: string | undefined;
     const move = () => {
       const position = store.get();
-      if (element.current && position) element.current.style.transform = ghostTransform(position.x, position.y);
+      if (!element.current || !position) return;
+      const { style } = element.current;
+      style.transform = ghostTransform(position.x, position.y);
+      const nextWidth = ghostMaxWidth(position.x);
+      if (nextWidth !== maxWidth) {
+        style.maxWidth = nextWidth;
+        maxWidth = nextWidth;
+      }
     };
     move();
     return subscribe(move);
   }, [store, subscribe]);
   return createPortal(<div ref={element} data-testid="planning-gantt-drag-ghost"
     className="pointer-events-none fixed left-0 top-0 z-[110] rounded shadow-2xl border-2 border-amber-400 bg-slate-950 px-2 py-1 text-[13px] text-slate-100"
-    style={{ maxWidth, willChange: 'transform' }}>
+    style={{ willChange: 'transform' }}>
     <strong className="font-mono">{preview.bar.resource}</strong> {preview.bar.item.kind === 'test'
       ? normalizeFullMachineName(preview.bar.item.name) : preview.bar.item.fhinmei || preview.bar.item.fhincd}
   </div>, document.body);

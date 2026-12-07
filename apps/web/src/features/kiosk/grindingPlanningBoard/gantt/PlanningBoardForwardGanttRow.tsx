@@ -116,9 +116,10 @@ function ForwardInsertionLine(props: RowDragOverlay) {
     const drop = rowDrop(props);
     return drop && !drop.replace ? drop.left : null;
   });
-  return <span aria-hidden="true" data-testid={left === null ? undefined : 'planning-gantt-insertion'}
+  if (left === null) return null;
+  return <span aria-hidden="true" data-testid="planning-gantt-insertion"
     className="pointer-events-none absolute inset-y-2 left-0 z-10 w-1 bg-emerald-300"
-    style={{ transform: `translate3d(${left ?? 0}px, 0, 0)`, opacity: left === null ? 0 : 1, willChange: 'transform' }} />;
+    style={{ transform: `translate3d(${left}px, 0, 0)`, willChange: 'transform' }} />;
 }
 
 function ForwardBarLayer({ itemId, children, ...props }: RowDragOverlay & {
@@ -130,8 +131,7 @@ function ForwardBarLayer({ itemId, children, ...props }: RowDragOverlay & {
     const drop = rowDrop(props);
     const dragged = (store.get() ?? fallback)?.bar.item.itemId === itemId;
     if (drop?.replace && drop.bar?.item.itemId === itemId) return dragged ? 'both' : 'replacement';
-    if (dragged) return 'dragged';
-    return store.prepared()?.id === itemId ? 'held' : null;
+    return dragged ? 'dragged' : null;
   });
   if (!appearance) return children;
   const dragged = appearance === 'dragged' || appearance === 'both';
@@ -405,7 +405,6 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 setHeldItemId(bar.item.itemId);
                 suppressClick.current = false;
                 drag.current = { bar, x: event.clientX, y: event.clientY, tapCancelled: false, longPressed: false, selected, pointerId: event.pointerId, element: event.currentTarget, moved: false, ids: entryDrag?.idsFor(bar.item.itemId) };
-                if (!dragDisabled && !pinMode && resourceView && gate.canWrite()) dragStore.prepare(bar.item.itemId, event.clientX);
                 if (!pinMode && !entryDrag?.only) longPressTimer.current = setTimeout(() => {
                   const pending = drag.current;
                   if (!pending || pending.tapCancelled) return;
