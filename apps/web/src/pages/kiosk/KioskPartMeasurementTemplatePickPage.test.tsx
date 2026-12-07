@@ -38,7 +38,7 @@ it('shows the existing template and waits for a new choice when the clone reuses
 
   fireEvent.click(await screen.findByRole('button', { name: 'このテンプレで続ける' }));
 
-  expect(await screen.findByText(/「登録済みA」が既に登録されています/)).toBeInTheDocument();
+  expect(await screen.findByText(/登録済みのテンプレート「登録済みA」があるため/)).toBeInTheDocument();
   expect(http.post).toHaveBeenCalledTimes(1);
   expect(http.post).toHaveBeenCalledWith(
     '/part-measurement/templates/clone-for-schedule-key',
