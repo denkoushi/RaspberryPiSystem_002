@@ -7,14 +7,8 @@ import { api } from '../../api/http';
 
 import { KioskViewerPage } from './KioskViewerPage';
 
-// The work, menu and stocktake screens load on first press; allow time for cold imports.
+// Allow time for cold screen imports and idle prewarming.
 configure({ asyncUtilTimeout: 5000 });
-
-const stocktakeModule = vi.hoisted(() => ({ loaded: false }));
-vi.mock('./viewer/StocktakePanel', async (importOriginal) => {
-  stocktakeModule.loaded = true;
-  return importOriginal<typeof import('./viewer/StocktakePanel')>();
-});
 
 vi.mock('../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() }, getResolvedClientKey: () => 'test-key' }));
 vi.mock('../../features/kiosk/haizen/HaizenShelfPhoto', () => ({ HaizenShelfPhoto: ({ shelf }: { shelf: { shelfCodeRaw: string } }) => <div data-testid="web-photo">{shelf.shelfCodeRaw}</div> }));
@@ -43,7 +37,7 @@ const viewer = { dataUpdatedAt: now,
   shelves: { shelves: [{ shelfCodeRaw: 'A-1', displayLabel: 'ロボドリル北', isStructured: false, photoUpdatedAt: '2026-12-01T00:00:00Z' }, { shelfCodeRaw: 'B-2', displayLabel: null, isStructured: false, photoUpdatedAt: null }] },
   placements: { rows: [row], truncated: false }, verifyRecords: { records: [record] } };
 
-const mount = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><KioskViewerPage /></QueryClientProvider>);
+const mount = (Page = KioskViewerPage) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Page /></QueryClientProvider>);
 const fetchMock = vi.fn();
 
 beforeEach(() => {
@@ -58,24 +52,6 @@ const serverGets = () => vi.mocked(api.get).mock.calls.filter(([url]) => url !==
 
 describe('KioskViewerPage in the app', () => {
   beforeEach(() => { window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() }; });
-
-  it('shows the shelf target count before loading the stocktake panel on first press', async () => {
-    const target = { ...row, partName: row.fhinmei, shelfName: 'ロボドリル北', countedQuantity: 3, photos: [] };
-    vi.mocked(api.get).mockResolvedValue({ data: { targets: [target], completed: 1, mailDomain: null } });
-
-    mount();
-    const shelf = await screen.findByRole('button', { name: '棚 ロボドリル北' });
-    expect(await within(shelf).findByText('対象1件')).toBeInTheDocument();
-    expect(stocktakeModule.loaded).toBe(false);
-
-    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
-    expect(screen.getByText('読込中…')).toBeInTheDocument();
-    const stocktakeRow = await screen.findByRole('button', { name: /ベースプレート/ });
-    expect(stocktakeModule.loaded).toBe(true);
-    expect(within(stocktakeRow).getByText('×3')).toBeInTheDocument();
-    expect(screen.getByText('/ 1 入力済').parentElement).toHaveTextContent('1 / 1 入力済');
-    expect(api.get).toHaveBeenCalledTimes(1);
-  });
 
   it('shows shelves, a shelf with its parts and the saved photo, then the verify records, without calling the api', async () => {
     mount();
@@ -191,6 +167,37 @@ describe('KioskViewerPage in the app', () => {
 });
 
 describe('KioskViewerPage in a browser', () => {
+  it('preloads stocktake after showing the shelf list and opens it without a loading message', async ({ onTestFinished }) => {
+    vi.resetModules();
+    const stocktakeModuleLoaded = vi.fn();
+    vi.doMock('./viewer/StocktakePanel', async (importOriginal) => {
+      const panel = await importOriginal<typeof import('./viewer/StocktakePanel')>();
+      stocktakeModuleLoaded();
+      return panel;
+    });
+    onTestFinished(() => { vi.doUnmock('./viewer/StocktakePanel'); });
+    const { KioskViewerPage: FreshViewerPage } = await import('./KioskViewerPage');
+    const target = { ...row, partName: row.fhinmei, shelfName: 'ロボドリル北', countedQuantity: 3, photos: [] };
+    vi.mocked(api.get).mockImplementation(async (path) => ({
+      data: path === '/mobile-placement/stocktake/targets' ? { targets: [target], completed: 1, mailDomain: null } : viewer,
+    }));
+
+    mount(FreshViewerPage);
+    const shelf = await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    expect(await within(shelf).findByText('対象1件')).toBeInTheDocument();
+    expect(stocktakeModuleLoaded).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(stocktakeModuleLoaded).toHaveBeenCalled(), { timeout: 8000 });
+    await vi.dynamicImportSettled();
+    expect(shelf).toBeVisible();
+    expect(screen.queryByText('/ 1 入力済')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    expect(screen.queryByText('読込中…')).not.toBeInTheDocument();
+    const stocktakeRow = screen.getByRole('button', { name: /ベースプレート/ });
+    expect(within(stocktakeRow).getByText('×3')).toBeInTheDocument();
+    expect(screen.getByText('/ 1 入力済').parentElement).toHaveTextContent('1 / 1 入力済');
+  }, 15000);
+
   it('reads the server once through the api client and shows the shelf photo component', async () => {
     vi.mocked(api.get).mockResolvedValue({ data: viewer });
     mount();
