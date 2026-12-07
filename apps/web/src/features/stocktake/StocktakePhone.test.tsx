@@ -195,6 +195,10 @@ describe('StocktakePhone', () => {
     fireEvent.click(screen.getByRole('button', { name: '票なしで記録' }));
     await screen.findByText('票なしで記録を始めました');
     expect(api.post).toHaveBeenCalledExactlyOnceWith(root, {});
+    // Like the tablet, a new record opens the shelf picker first.
+    const shelfPicker = await screen.findByRole('dialog', { name: '棚を選ぶ' });
+    fireEvent.keyDown(shelfPicker, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '棚を選ぶ' })).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: '個数を入れる' }));
     const quantity = within(screen.getByRole('dialog', { name: '個数' }));
     fireEvent.change(quantity.getByRole('spinbutton'), { target: { value: '0' } });
