@@ -188,12 +188,7 @@ export class SelfInspectionService {
   async saveInspectorJudgements(
     sessionId: string,
     entryId: string,
-    input: {
-      judgements: Array<{
-        templateItemId: string;
-        judgementStatus: 'FINAL_OK' | 'FINAL_NG';
-      }>;
-    }
+    input: Parameters<typeof saveInspectorEntryJudgements>[2]
   ) {
     return saveInspectorEntryJudgements(sessionId, entryId, input);
   }
@@ -203,6 +198,7 @@ export class SelfInspectionService {
     entryIndexInput: number,
     input: {
       instrumentTagUid: string;
+      employeeTagUid?: string | null;
       measurementActorAuthenticationId: string;
       clientDeviceId?: string | null;
     }
@@ -220,6 +216,7 @@ export class SelfInspectionService {
     entryIndexInput: number,
     input: {
       instrumentTagUid: string;
+      employeeTagUid?: string | null;
       measurementActorAuthenticationId: string;
       clientDeviceId?: string | null;
     }

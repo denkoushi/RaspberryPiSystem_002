@@ -23,6 +23,7 @@ import {
   appendMeasurementOperation,
   requireMeasurementActorAuthentication
 } from './measurement-actor-authentication.js';
+import { assertInspectorIsNotOperator } from './operator-side-employee.js';
 import {
   loadInspectorEntryForSerialization,
   serializeInspectorEntry
@@ -91,6 +92,7 @@ export async function saveInspectorEntry(
     if (!operatorEntry.createdByEmployeeId) {
       throw new ApiError(409, 'オペレータの測定者が未登録のため検査員再測定できません');
     }
+    await assertInspectorIsNotOperator(tx, operatorEntry, actor.employeeId);
     const operatorValuesByItemId = new Map(
       operatorEntry.values.map((value) => [value.templateItemId, value])
     );
@@ -134,16 +136,9 @@ export async function saveInspectorEntry(
       []
     );
     const registration = await resolveInspectorRegistrationForSave(
-      tx,
       existingEntry,
-      operatorEntry,
-      {
-        ...input,
-        inspectorEmployeeId: actor.employeeId,
-        inspectorEmployeeCodeSnapshot: actor.employeeCodeSnapshot,
-        inspectorEmployeeNameSnapshot: actor.employeeNameSnapshot,
-        inspectorEmployeeNfcTagUidSnapshot: actor.employeeNfcTagUidSnapshot
-      },
+      actor,
+      input,
       registrationPolicy
     );
     const clientDevice = input.clientDeviceId
@@ -226,6 +221,8 @@ export async function saveInspectorJudgements(
   sessionId: string,
   entryId: string,
   input: {
+    measurementActorAuthenticationId: string;
+    clientDeviceId?: string | null;
     judgements: Array<{
       templateItemId: string;
       judgementStatus: 'FINAL_OK' | 'FINAL_NG';
@@ -235,6 +232,12 @@ export async function saveInspectorJudgements(
   const result = await prisma.$transaction(async (tx) => {
     await lockSessionRow(tx, sessionId);
     const session = await loadSessionForMutation(tx, sessionId);
+    const actor = await requireMeasurementActorAuthentication(tx, {
+      sessionId,
+      authenticationId: input.measurementActorAuthenticationId,
+      mode: 'INSPECTOR',
+      clientDeviceId: input.clientDeviceId
+    });
     assertSessionEntryCountWritable(session);
     if (session.decisionWorkflow !== 'INSPECTOR_FINAL_JUDGEMENT') {
       throw new ApiError(409, 'この自主検査は従来の記録承認フローです');
@@ -259,9 +262,10 @@ export async function saveInspectorJudgements(
           entryIndex: entry.entryIndex
         }
       },
-      select: { entryIndex: true, persistenceStatus: true }
+      select: { sessionId: true, entryIndex: true, persistenceStatus: true, createdByEmployeeId: true }
     });
     assertOperatorEntryConfirmedForInspector(operatorEntry);
+    await assertInspectorIsNotOperator(tx, operatorEntry, actor.employeeId);
 
     const pendingValues = entry.values.filter(
       (value) => value.operatorMeasurementValue?.reviewStatus === 'PENDING'
@@ -313,17 +317,22 @@ export async function saveInspectorJudgements(
               approvedAt:
                 judgement.judgementStatus === 'FINAL_OK' ? judgedAt : null,
               approvedByUserId:
-                judgement.judgementStatus === 'FINAL_OK' ? entry.inspectorEmployeeId : null,
+                judgement.judgementStatus === 'FINAL_OK' ? actor.employeeId : null,
               approvedByUsername:
-                judgement.judgementStatus === 'FINAL_OK'
-                  ? entry.inspectorEmployeeNameSnapshot
-                  : null,
+                judgement.judgementStatus === 'FINAL_OK' ? actor.employeeNameSnapshot : null,
               approvalComment: null
             }
           });
         }
       })
     );
+    await appendMeasurementOperation(tx, {
+      sessionId,
+      authenticationId: actor.id,
+      mode: 'INSPECTOR',
+      entryIndex: entry.entryIndex,
+      operationKind: 'ENTRY_CONFIRMED'
+    });
     await tx.selfInspectionSession.update({ where: { id: sessionId }, data: { updatedAt: judgedAt } });
     return loadInspectorEntryForSerialization(tx, entry.id);
   });

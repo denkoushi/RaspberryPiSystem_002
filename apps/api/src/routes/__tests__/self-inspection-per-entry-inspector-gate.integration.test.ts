@@ -351,11 +351,18 @@ describe('self-inspection per-entry inspector gate', () => {
       }
     });
 
+    const authenticationId = await authenticate({
+      sessionId: session.id,
+      clientKey: kiosk.apiKey,
+      employeeTagUid: inspector.nfcTagUid,
+      measurementMode: 'inspector'
+    });
     const response = await app.inject({
       method: 'PATCH',
       url: `/api/part-measurement/self-inspection/sessions/${session.id}/inspector-entries/${inspectorEntry.id}/judgements`,
       headers: { 'x-client-key': kiosk.apiKey },
       payload: {
+        measurementActorAuthenticationId: authenticationId,
         judgements: [{ templateItemId: templateItem.id, judgementStatus: 'FINAL_OK' }]
       }
     });

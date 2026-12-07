@@ -436,6 +436,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     fireEvent.click(screen.getByRole('button', { name: '最終判定を保存' }));
     await settle();
     expect(apiMocks.saveJudgements).toHaveBeenCalledExactlyOnceWith('session-1', 'entry-1', {
+      measurementActorAuthenticationId: 'auth-1',
       judgements: [{ templateItemId: 'diameter', judgementStatus: 'FINAL_OK' }]
     });
     expect(screen.getByRole('button', { name: '最終判定を確定して完了' })).toBeEnabled();

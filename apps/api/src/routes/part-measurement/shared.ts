@@ -447,6 +447,7 @@ export const selfInspectionUpdateInspectorEntryBodySchema = z.object({
 });
 
 export const selfInspectionInspectorJudgementsBodySchema = z.object({
+  measurementActorAuthenticationId: z.string().guid(),
   judgements: z.array(
     z.object({
       templateItemId: z.string().guid(),
@@ -457,6 +458,7 @@ export const selfInspectionInspectorJudgementsBodySchema = z.object({
 
 export const selfInspectionInstrumentPreUseInspectionBodySchema = z.object({
   instrumentTagUid: z.string().min(1).max(200),
+  employeeTagUid: z.string().trim().max(200).optional().nullable(),
   measurementActorAuthenticationId: z.string().guid()
 });
 

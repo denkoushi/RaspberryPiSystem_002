@@ -1050,12 +1050,17 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
 
   const saveInspectorJudgements = async () => {
     if (!session || !selectedInspectorEntry || selectedInspectorSlotBlocked || !canSaveInspectorJudgements) return;
+    if (!activeMeasurementActorAuthentication) {
+      setActionError(selfInspectionActionReasonMessage('missing_employee_registration'));
+      return;
+    }
     setActionError(null);
     try {
       await saveInspectorJudgementsMutation.mutateAsync({
         sessionId: session.id,
         entryId: selectedInspectorEntry.id,
         body: {
+          measurementActorAuthenticationId: activeMeasurementActorAuthentication.id,
           judgements: pendingInspectorJudgementValues.map((value) => ({
             templateItemId: value.templateItemId,
             judgementStatus:

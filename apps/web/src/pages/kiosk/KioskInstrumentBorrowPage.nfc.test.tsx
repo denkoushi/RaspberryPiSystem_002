@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const borrowMeasuringInstrumentMock = vi.fn();
 const getMeasuringInstrumentInspectionProfileMock = vi.fn();
+const recordPreUseInspectionMock = vi.fn().mockResolvedValue(undefined);
+const recordInspectorPreUseInspectionMock = vi.fn().mockResolvedValue(undefined);
 
 /** useNfcStream のモックが参照する可変状態（factory より前に hoisted） */
 const nfcStreamState = vi.hoisted(() => ({
@@ -30,6 +32,8 @@ vi.mock('../../api/client', async (importOriginal) => {
     ...actual,
     getResolvedClientKey: () => undefined,
     borrowMeasuringInstrument: (...args: unknown[]) => borrowMeasuringInstrumentMock(...args),
+    recordSelfInspectionInstrumentPreUseInspection: (...args: unknown[]) => recordPreUseInspectionMock(...args),
+    recordSelfInspectionInspectorInstrumentPreUseInspection: (...args: unknown[]) => recordInspectorPreUseInspectionMock(...args),
     getMeasuringInstrumentByTagUid: vi.fn().mockResolvedValue({
       id: 'inst-1',
       name: 'ノギス',
@@ -46,13 +50,23 @@ vi.mock('../../api/client', async (importOriginal) => {
 
 import { KioskInstrumentBorrowPage } from './KioskInstrumentBorrowPage';
 
-function Harness({ nfc }: { nfc: { uid: string; timestamp: string } | null }) {
+function Harness({
+  nfc,
+  mode
+}: {
+  nfc: { uid: string; timestamp: string } | null;
+  mode?: 'operator' | 'inspector';
+}) {
   nfcStreamState.event = nfc;
+  const selfInspectionQuery = mode
+    ? `&selfInspectionSessionId=session-1&selfInspectionEntryIndex=2&selfInspectionMode=${mode}&measurementActorAuthenticationId=auth-1`
+    : '';
   return (
-    <MemoryRouter initialEntries={['/kiosk/instruments/borrow?tagUid=inst-rfid-1']}>
+    <MemoryRouter initialEntries={[`/kiosk/instruments/borrow?tagUid=inst-rfid-1${selfInspectionQuery}`]}>
       <Routes>
         <Route path="/kiosk/instruments/borrow" element={<KioskInstrumentBorrowPage />} />
         <Route path="/kiosk/tag" element={<div>kiosk-tag</div>} />
+        <Route path="/kiosk/part-measurement/self-inspection/*" element={<div>self-inspection</div>} />
       </Routes>
     </MemoryRouter>
   );
@@ -80,6 +94,22 @@ describe('KioskInstrumentBorrowPage NFC', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  it.each([
+    ['operator', recordPreUseInspectionMock],
+    ['inspector', recordInspectorPreUseInspectionMock]
+  ] as const)('sends the scanned employee tag for %s pre-use inspection', async (mode, record) => {
+    const { rerender } = render(<Harness nfc={null} mode={mode} />);
+    await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('inst-1'));
+
+    rerender(<Harness nfc={{ uid: 'employee-nfc-uid-99', timestamp: new Date().toISOString() }} mode={mode} />);
+
+    await waitFor(() => expect(record).toHaveBeenCalledExactlyOnceWith('session-1', 2, {
+      instrumentTagUid: 'inst-rfid-1',
+      employeeTagUid: 'employee-nfc-uid-99',
+      measurementActorAuthenticationId: 'auth-1'
+    }, undefined));
   });
 
   it('2枚目の氏名NFCで borrow にイベントUIDが渡る（setState直後の handleSubmit で空UIDにならない）', async () => {

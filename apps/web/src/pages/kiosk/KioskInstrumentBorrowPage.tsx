@@ -370,6 +370,7 @@ export function KioskInstrumentBorrowPage() {
           Math.floor(selfInspectionEntryIndex),
           {
             instrumentTagUid: tagUid,
+            employeeTagUid: effectiveEmployeeUid,
             measurementActorAuthenticationId
           },
           resolvedClientKey

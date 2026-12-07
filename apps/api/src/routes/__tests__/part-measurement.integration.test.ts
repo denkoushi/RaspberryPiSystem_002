@@ -4174,6 +4174,7 @@ describe('part-measurement templates API', () => {
       url: `/api/part-measurement/self-inspection/sessions/${session.id}/inspector-entries/${inspectorEntryIds[0]}/judgements`,
       headers: { 'x-client-key': kioskClient.apiKey },
       payload: {
+        measurementActorAuthenticationId: inspectorAuthenticationId,
         judgements: [
           { templateItemId: templateItem.id, judgementStatus: 'FINAL_OK' }
         ]
@@ -4210,6 +4211,7 @@ describe('part-measurement templates API', () => {
       url: `/api/part-measurement/self-inspection/sessions/${session.id}/inspector-entries/${inspectorEntryIds[1]}/judgements`,
       headers: { 'x-client-key': kioskClient.apiKey },
       payload: {
+        measurementActorAuthenticationId: inspectorAuthenticationId,
         judgements: [
           { templateItemId: templateItem.id, judgementStatus: 'FINAL_NG' }
         ]
@@ -4280,16 +4282,25 @@ describe('part-measurement templates API', () => {
       inspectorValuesAfterBlockedCompletion.map((value) => value.finalJudgementStatus)
     ).toEqual(['FINAL_OK', 'FINAL_NG']);
 
-    for (const entryIndex of [0, 1]) {
-      const registrationRes = await app.inject({
+    const registerInspectorInstrument = (entryIndex: number, employeeTagUid: string) =>
+      app.inject({
         method: 'POST',
         url: `/api/part-measurement/self-inspection/sessions/${session.id}/inspector-entries/${entryIndex}/instrument-usages/pre-use-inspection`,
         headers: { 'x-client-key': kioskClient.apiKey },
         payload: {
           instrumentTagUid: inspectorInstrument.rfidTagUid,
+          employeeTagUid,
           measurementActorAuthenticationId: inspectorAuthenticationId
         }
       });
+    const wrongInspectorTag = await registerInspectorInstrument(0, operator.nfcTagUid);
+    expect(wrongInspectorTag.statusCode).toBe(409);
+    expect(await prisma.loan.count({ where: { measuringInstrumentId: inspectorInstrument.instrument.id } })).toBe(0);
+    expect(await prisma.selfInspectionMeasurementOperation.count({
+      where: { sessionId: session.id, authenticationId: inspectorAuthenticationId, operationKind: 'INSTRUMENT_PRE_USE' }
+    })).toBe(0);
+    for (const entryIndex of [0, 1]) {
+      const registrationRes = await registerInspectorInstrument(entryIndex, inspector.nfcTagUid);
       expect(registrationRes.statusCode).toBe(200);
     }
 
@@ -4409,15 +4420,24 @@ describe('part-measurement templates API', () => {
       clientKey: kioskClient.apiKey
     });
 
-    const firstRes = await app.inject({
+    const registerFirstInstrument = (employeeTagUid: string) => app.inject({
       method: 'POST',
       url: `/api/part-measurement/self-inspection/sessions/${session.id}/entries/0/instrument-usages/pre-use-inspection`,
       headers: { 'x-client-key': kioskClient.apiKey },
       payload: {
         instrumentTagUid: firstInstrument.rfidTagUid,
+        employeeTagUid,
         measurementActorAuthenticationId
       }
     });
+    const otherEmployee = await createTestEmployee();
+    const wrongOperatorTag = await registerFirstInstrument(otherEmployee.nfcTagUid);
+    expect(wrongOperatorTag.statusCode).toBe(409);
+    expect(await prisma.loan.count({ where: { measuringInstrumentId: firstInstrument.instrument.id } })).toBe(0);
+    expect(await prisma.selfInspectionMeasurementOperation.count({
+      where: { sessionId: session.id, operationKind: 'INSTRUMENT_PRE_USE' }
+    })).toBe(0);
+    const firstRes = await registerFirstInstrument(employee.nfcTagUid);
     expect(firstRes.statusCode).toBe(200);
     const firstBody = firstRes.json();
     const firstLoanId = firstBody.usage.loanId as string;
@@ -4449,6 +4469,7 @@ describe('part-measurement templates API', () => {
       headers: { 'x-client-key': kioskClient.apiKey },
       payload: {
         instrumentTagUid: secondInstrument.rfidTagUid,
+        employeeTagUid: '',
         measurementActorAuthenticationId
       }
     });

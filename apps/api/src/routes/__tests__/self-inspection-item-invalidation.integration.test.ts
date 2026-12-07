@@ -626,6 +626,7 @@ describe('self-inspection item invalidation API', () => {
         method: 'PATCH' as const,
         url: `/api/part-measurement/self-inspection/sessions/${fixture.session!.id}/inspector-entries/${randomUUID()}/judgements`,
         payload: {
+          measurementActorAuthenticationId: authenticationId,
           judgements: [
             {
               templateItemId: fixture.template.items[0].id,
