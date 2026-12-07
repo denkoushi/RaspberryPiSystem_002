@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../api/http';
+import * as haizenVerifyResult from '../../features/kiosk/haizen/haizenVerifyResult';
 
 import { KioskViewerPage } from './KioskViewerPage';
 
@@ -80,6 +81,40 @@ describe('KioskViewerPage in the app', () => {
     expect(screen.getAllByText('製造オーダー')).toHaveLength(10);
     await waitFor(() => expect(screen.getAllByText('製造オーダー')).toHaveLength(30));
   });
+
+  it('reuses history filtering when selecting a row and updates it when the result changes', async ({ onTestFinished }) => {
+    const effectiveResult = vi.spyOn(haizenVerifyResult, 'effectiveVerifyResult');
+    onTestFinished(() => { effectiveResult.mockRestore(); });
+    const older = {
+      ...record, id: 'v2', verifiedAt: new Date(Date.parse(now) - 2 * 86_400_000).toISOString(),
+      recheckOutcome: 'match', placedShelfCodeRaw: 'Z-9', transfer: { ...record.transfer, orderNo: '7654322' }
+    };
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...viewer, verifyRecords: { records: [older, record] } }) });
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(screen.getByRole('button', { name: '照合の記録' }));
+    const rows = screen.getAllByRole('button', { name: /^不一致 765432/ });
+    expect(rows.map(row => row.getAttribute('aria-label'))).toEqual(['不一致 7654321', '不一致 7654322']);
+    expect(rows[0]).toHaveTextContent('ロボドリル北');
+    expect(rows[1]).toHaveTextContent('Z-9');
+
+    const mismatch = screen.getByRole('button', { name: '不一致 1' });
+    fireEvent.click(mismatch);
+    expect(screen.queryByRole('button', { name: '不一致 7654322' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '全部 2' }));
+    const resultCalls = effectiveResult.mock.calls.length;
+    const olderRow = screen.getByRole('button', { name: '不一致 7654322' });
+    fireEvent.click(olderRow);
+    expect(olderRow).toHaveClass('bg-inv-cyan/10');
+    expect(resultCalls).toBeGreaterThan(0);
+    expect(effectiveResult).toHaveBeenCalledTimes(resultCalls);
+
+    fireEvent.click(screen.getByRole('button', { name: '一致 1' }));
+    expect(screen.getAllByRole('button', { name: /^不一致 765432/ })).toEqual([olderRow]);
+    fireEvent.click(screen.getByRole('button', { name: '今日' }));
+    expect(screen.getByText('記録はありません')).toBeInTheDocument();
+  });
+
   it('shows 圏外 instead of the update time while the tablet is offline, and the time again when back', async () => {
     vi.stubGlobal('navigator', { ...navigator, onLine: false });
     mount();
@@ -191,17 +226,20 @@ it('draws the 照合 screen hidden a few seconds after the shelf list, so the fi
   expect(read).not.toBeVisible();
   expect(screen.getByRole('button', { name: '棚 ロボドリル北' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '照合', exact: true }));
-  expect(screen.queryByText('読込中…')).not.toBeInTheDocument();
+  expect(screen.queryByText('読込中…', { selector: 'p.flex-1.p-3' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '移動票を読む' })).toBeVisible();
 }, 15000);
 
 it('opens the work screens in place and keeps the two workflows independent', async ({ onTestFinished }) => {
+  const renderHub = vi.spyOn(await import('../../features/mobile-placement/haizen/HaizenHub'), 'HaizenHub');
+  onTestFinished(() => { renderHub.mockRestore(); });
   window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
   const url = window.location.href;
   window.history.replaceState(window.history.state, '', '/kiosk/viewer');
   onTestFinished(() => window.history.replaceState(window.history.state, '', url));
   const historyLength = window.history.length;
   vi.mocked(api.get).mockImplementation(async (path) => {
+    if (path === '/mobile-placement/stocktake/targets') return { data: { targets: [], completed: 0 } };
     if (path === '/mobile-placement/registered-shelves') {
       return { data: { shelves: viewer.shelves.shelves.map(shelf => ({ ...shelf, photoUpdatedAt: null })) } };
     }
@@ -227,6 +265,14 @@ it('opens the work screens in place and keeps the two workflows independent', as
   expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: 'ほかの画面' })).toHaveLength(1);
 
+  const renders = renderHub.mock.calls.length;
+  expect(renders).toBeGreaterThan(0);
+  for (const tab of ['照合の記録', '配膳の場所', '棚卸', '照合']) {
+    fireEvent.click(screen.getByRole('button', { name: tab, exact: true }));
+  }
+  expect(renderHub).toHaveBeenCalledTimes(renders);
+  expect(screen.getByRole('button', { name: '移動票を読む' })).toBeVisible();
+
   scan('移動票');
   scan('現品票');
   await screen.findByRole('status', { name: '未登録' });
@@ -246,7 +292,9 @@ it('opens the work screens in place and keeps the two workflows independent', as
   fireEvent.click(within(placeShelves).getByRole('button', { name: '大きい画面で選ぶ' }));
   const picker = screen.getByRole('dialog', { name: '棚を選ぶ' });
   expect(within(picker).queryByRole('button', { name: '棚マスタ' })).not.toBeInTheDocument();
-  fireEvent.click(within(picker).getByRole('button', { name: '戻る' }));
+  fireEvent.click(screen.getByRole('button', { name: '照合の記録' }));
+  fireEvent.click(place);
+  expect(screen.queryByRole('dialog', { name: '棚を選ぶ', hidden: true })).not.toBeInTheDocument();
 
   fireEvent.click(verify);
   expect(screen.getByRole('button', { name: '移動票を読む' })).toHaveTextContent('1234567890');
