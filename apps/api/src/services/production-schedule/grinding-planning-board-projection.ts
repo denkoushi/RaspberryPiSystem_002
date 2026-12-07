@@ -211,8 +211,8 @@ export function sortGrindingPlanningBoardProjectionItems(
       (orderMap.get(left.fseiban) ?? Number.MAX_SAFE_INTEGER) -
       (orderMap.get(right.fseiban) ?? Number.MAX_SAFE_INTEGER);
     if (seiban !== 0) return seiban;
-    const leftDue = allocation === 'original' ? left.originalDueDate : left.effectiveDueDate;
-    const rightDue = allocation === 'original' ? right.originalDueDate : right.effectiveDueDate;
+    const leftDue = allocation === 'original' ? left.originalDueDate : (left.effectiveDueDate ?? left.originalDueDate);
+    const rightDue = allocation === 'original' ? right.originalDueDate : (right.effectiveDueDate ?? right.originalDueDate);
     const due = (leftDue ?? '9999-12-31').localeCompare(rightDue ?? '9999-12-31');
     if (due !== 0) return due;
     const rank = compareNullableRank(
