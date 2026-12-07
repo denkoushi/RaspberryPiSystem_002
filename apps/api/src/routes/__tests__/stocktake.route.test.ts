@@ -208,7 +208,8 @@ describe('stocktake routes', () => {
     ['PUT', targetPath + '/' + targetId + '/slip'],
     ['PUT', photoPath + '1'],
     ['GET', photoPath + '1'],
-    ['POST', mailPath]
+    ['POST', mailPath],
+    ['PUT', '/mobile-placement/stocktake/enabled']
   ] as const)('requires a device key for %s %s', async (method, url) => {
     expect((await app.inject({ method, url })).statusCode).toBe(401);
   });

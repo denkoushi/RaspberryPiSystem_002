@@ -52,7 +52,7 @@ function mount(targets: StocktakeTargetDto[], placements: HaizenOverviewRow[] = 
   function Panel() {
     const query = useQuery({ ...stocktakeTargetsQuery, enabled: false });
     const item = useStocktakeItemToggle(query.data?.targets, () => {});
-    return <StocktakePanel {...query.data!} words={emptyStocktakeSearchWords} searchOpen={false} items={[]} shelfName={code => code} item={item} onWords={() => {}} onCloseSearch={() => {}} />;
+    return <StocktakePanel {...query.data!} words={emptyStocktakeSearchWords} searchOpen={false} items={[]} shelfName={code => code} item={item} enabled onToggleEnabled={() => {}} onWords={() => {}} onCloseSearch={() => {}} />;
   }
   return render(<QueryClientProvider client={client}><Panel /></QueryClientProvider>);
 }

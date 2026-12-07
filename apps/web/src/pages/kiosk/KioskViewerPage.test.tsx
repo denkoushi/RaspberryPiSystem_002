@@ -603,6 +603,11 @@ describe('KioskViewerPage stocktake targets', () => {
     await selectItems();
     await screen.findByText('ベースプレート');
     expect(screen.queryByRole('button', { name: /^対象/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '検索' }));
+    fireEvent.click(screen.getByRole('button', { name: '英数' }));
+    for (const key of ['H', 'B']) fireEvent.click(screen.getByRole('button', { name: key }));
+    await screen.findByRole('button', { name: /^ベースプレート/ });
+    expect(screen.queryByRole('button', { name: /^対象/ })).not.toBeInTheDocument();
   });
 
   const openStocktake = async () => {

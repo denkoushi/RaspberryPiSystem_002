@@ -230,13 +230,14 @@ export function StocktakePanel({ targets, completed, mailDomain, enabled, words,
   </div>
     {searching && filter === 'items' && <SearchKeyboardOverlay fields={stocktakeSearchFields} index={itemIndex} initialWords={words}
       onClose={onCloseSearch}
-      renderHit={({ row }, picked) => <div key={row.id} className="grid w-full grid-cols-[minmax(0,1fr)_auto_120px] items-center gap-3 border-0 border-b border-inv-line px-4 py-3 text-inv-text">
+      renderHit={({ row }, picked) => <div key={row.id} className={'grid w-full items-center gap-3 border-0 border-b border-inv-line px-4 py-3 text-inv-text '
+        + (enabled === false ? 'grid-cols-[minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto_120px]')}>
         <button type="button" onClick={() => { onWords(picked); onCloseSearch(); setFocusId(row.id); }} className="min-w-0 border-0 bg-transparent p-0 text-left text-inv-text">
           <strong className="block truncate text-[30px] font-black">{row.fhinmei || '—'}</strong>
           <span className="block truncate text-[22px] font-bold text-inv-muted">製番 <b className="font-mono text-inv-text">{row.fseiban}</b>{'\u3000'}品番 <b className="font-mono text-inv-text">{row.fhincd}</b>{'\u3000'}{normalizeMachineName(row.machineName)}</span>
         </button>
         <span className="whitespace-nowrap text-right text-[22px] font-extrabold text-inv-amber">{shelfName(row.shelfCodeRaw)}</span>
-        <TargetButton row={row} item={item} />
+        {enabled !== false && <TargetButton row={row} item={item} />}
       </div>} />}
     {searching && filter !== 'items' && <SearchKeyboardOverlay fields={stocktakeSearchFields} index={searchIndex} initialWords={words}
       onClose={onCloseSearch}
