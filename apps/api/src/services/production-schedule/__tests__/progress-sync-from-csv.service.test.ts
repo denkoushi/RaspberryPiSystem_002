@@ -11,6 +11,7 @@ vi.mock('../../../lib/prisma.js', () => ({
     $transaction: vi.fn(), $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([]),
     csvDashboardRow: { findMany: vi.fn() },
     productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
+    productionScheduleOrderAssignment: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleProgress: { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn() },
     dueManagementOutcomeEvent: { create: vi.fn() }
   }
@@ -43,7 +44,7 @@ describe('ProgressSyncFromCsvService', () => {
     ] as never);
     await service.sync({ candidates: [candidate] });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
     if (expected === null) expect(prisma.productionScheduleProgress.upsert).not.toHaveBeenCalled();
     else expect(prisma.productionScheduleProgress.upsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       where: { csvDashboardRowId: candidate.rowId }, create: expect.objectContaining({ isCompleted: expected }), update: expect.objectContaining({ isCompleted: expected })
@@ -114,8 +115,10 @@ describe('ProgressSyncFromCsvService', () => {
   });
   it('takes no mail critical lock for ordinary rows', async () => {
     await service.sync({ candidates: [candidate] });
-    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
-    expect(String(vi.mocked(prisma.$executeRaw).mock.calls[0][0])).not.toContain('fkojunst-status-mail-critical');
+    const locks = vi.mocked(prisma.$executeRaw).mock.calls.map(([query]) => String(query));
+    expect(locks).toHaveLength(2);
+    expect(locks[0]).toContain('logical_locks');
+    expect(locks[1]).toContain('FOR NO KEY UPDATE');
   });
   it('restarts with critical before logical locks when a first split appeared while waiting', async () => {
     vi.mocked(prisma.productionScheduleSessakuPieceSet.findMany).mockResolvedValueOnce([]).mockResolvedValue([
@@ -125,8 +128,11 @@ describe('ProgressSyncFromCsvService', () => {
     expect(prisma.$transaction).toHaveBeenCalledTimes(2);
     const locks = vi.mocked(prisma.$executeRaw).mock.calls.map((args) => String(args[0]));
     expect(locks[0]).not.toContain('fkojunst-status-mail-critical');
-    expect(locks[1]).toContain('fkojunst-status-mail-critical');
-    expect(locks[2]).toContain('logical_locks');
+    expect(locks[1]).toContain('FOR NO KEY UPDATE');
+    expect(locks[2]).toContain('fkojunst-status-mail-critical');
+    expect(locks[3]).toContain('logical_locks');
+    expect(locks[4]).toContain('sessaku-piece-board-states');
+    expect(locks[5]).toContain('FOR NO KEY UPDATE');
     expect(synchronizeSessakuPieceSources).toHaveBeenCalledTimes(1);
     expect(prisma.productionScheduleProgress.upsert).not.toHaveBeenCalled();
   });

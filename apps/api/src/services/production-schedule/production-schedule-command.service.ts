@@ -6,11 +6,13 @@ import type { SessakuPieceSet } from './sessaku-pieces/piece-key.js';
 import { syncWholePiecesOperationCompletions } from './sessaku-pieces/piece-operation-definitions.js';
 import { readOverrides } from './grinding-planning-board/source.js';
 import { lockState } from './grinding-planning-board/state.js';
+import { lockPlanningSourceRows } from './grinding-planning-board/source-row-lock.js';
 import type { MountCompletionGuard } from './grinding-planning-board/shared.js';
-import { runDueDateTransaction } from './due-date-transaction.js';
+import { acquireProductionScheduleSeibanDueDateLock, runDueDateTransaction } from './due-date-transaction.js';
 import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, findSessakuPieceWinner, sessakuPieceParentItemId, readSessakuPieceSet, sessakuPieceKeyFromRow, supportsSessakuPieceRelations } from './sessaku-pieces/piece-key.js';
 import { reconcileSessakuPieceQuantities } from './sessaku-pieces/piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './sessaku-pieces/piece-completion.js';
+import { readLaterProcesses } from './sessaku-pieces/piece-later-processes.js';
 import { performance } from 'node:perf_hooks';
 
 import { prisma } from '../../lib/prisma.js';
@@ -19,7 +21,7 @@ import { resolveSiteKeyForScopeKey } from '../../lib/site-directory.js';
 import { COMPLETED_PROGRESS_VALUE, PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from '../part-measurement/self-inspection-machine-board-cache-invalidation.js';
 import { dueManagementLearningEventRepository } from './due-management-learning-event.repository.js';
-import { releaseOrderAssignmentAtLocation } from './order-assignment/order-assignment-release.repository.js';
+import { prelockOrderAssignmentReleaseSlots, releaseOrderAssignmentAtLocation } from './order-assignment/order-assignment-release.repository.js';
 import { getProductionScheduleProcessingTypeOptions } from './production-schedule-settings.service.js';
 import { sharedScheduleFieldsRepository } from './shared-schedule-fields.repository.js';
 import { assignProductionScheduleOrderInTransaction } from './production-schedule-auto-rank.service.js';
@@ -162,6 +164,12 @@ export async function driveProductionScheduleRowCompletion(params: {
       }) : [];
       if (set?.pieces.length || set?.sourcePieceSetId || related.length) await acquireSessakuPieceBoardStateLocks(tx);
       else if (params.verifyMount) await lockState(tx, locationKey);
+      const completionRowIds = [row.id];
+      if (set?.pieces.length && related.some((pieceSet) => pieceSet.id !== set.id)) {
+        const later = await readLaterProcesses(tx, key, set, false);
+        completionRowIds.push(...later.flatMap(({ rowId }) => rowId ? [rowId] : []));
+        await lockPlanningSourceRows(tx, [...new Set(completionRowIds)].sort());
+      }
       await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
       const [lockedRow] = await tx.$queryRaw<Array<{ supersededAt: Date | null }>>`
         SELECT "id", "supersededAt" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR UPDATE
@@ -191,6 +199,7 @@ export async function driveProductionScheduleRowCompletion(params: {
         const external = await tx.productionScheduleExternalCompletion.findUnique({ where: { csvDashboardRowId: row.id } });
         if (external?.isExternallyCompleted && !nextIsCompleted) throw new ApiError(409, '外部完了は取消できません', undefined, 'EXTERNALLY_COMPLETED_ITEM');
         if (external?.isExternallyCompleted) { unchanged = true; nextIsCompleted = true; return; }
+        await prelockOrderAssignmentReleaseSlots(tx, completionRowIds);
         const siteKey = resolveSiteKeyForScopeKey(locationKey);
         const parentId = sessakuPieceParentItemId(key);
         pieceAudit = { action: nextIsCompleted ? 'complete' : 'uncomplete', siteKey, parentItemId: parentId, fseiban: key.fseiban,
@@ -218,6 +227,17 @@ export async function driveProductionScheduleRowCompletion(params: {
         return;
       }
       if (unchanged) return;
+      // Release the order slot before changing Progress and clearing the mount.
+      if (currentAssignment) {
+        const tDeleteStart = performance.now();
+        const releaseResult = await releaseOrderAssignmentAtLocation(tx, {
+          csvDashboardRowId: row.id,
+          location: locationKey
+        });
+        txDeleteAssignmentMs = performance.now() - tDeleteStart;
+        txShiftAssignmentsMs = txDeleteAssignmentMs;
+        txShiftAssignmentsCount = releaseResult.shiftCount;
+      }
       const tUpdateRowStart = performance.now();
       await tx.productionScheduleProgress.upsert({
         where: { csvDashboardRowId: row.id },
@@ -229,17 +249,6 @@ export async function driveProductionScheduleRowCompletion(params: {
         update: { isCompleted: nextIsCompleted }
       });
       txUpdateRowMs = performance.now() - tUpdateRowStart;
-
-      if (currentAssignment) {
-        const tDeleteStart = performance.now();
-        const releaseResult = await releaseOrderAssignmentAtLocation(tx, {
-          csvDashboardRowId: row.id,
-          location: locationKey
-        });
-        txDeleteAssignmentMs = performance.now() - tDeleteStart;
-        txShiftAssignmentsMs = txDeleteAssignmentMs;
-        txShiftAssignmentsCount = releaseResult.shiftCount;
-      }
     }, { timeout: 30000, maxWait: 15000 });
   const txMs = performance.now() - txStart;
   // Match piece APIs: audit persistence is best effort and outside the committed business transaction.
@@ -374,6 +383,8 @@ export async function upsertProductionScheduleDueDate(params: {
       throw new ApiError(400, '納期日はYYYY-MM-DD形式で入力してください');
     }
     const dueDate = dueDateValue ? new Date(`${dueDateValue}T00:00:00.000Z`) : null;
+    const { fseiban } = sessakuPieceKeyFromRow(row.rowData);
+    await acquireProductionScheduleSeibanDueDateLock(tx, fseiban);
     await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
     // Read Committed sees the preceding lock holder's commit in this new statement.
     const existing = await sharedScheduleFieldsRepository.findRowNoteByRowId(row.id, tx);
