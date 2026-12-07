@@ -109,7 +109,7 @@ function StocktakeTodo({ target }: { target: StocktakeTargetDto }) {
   const photos = target.photos.length;
   const marks: [string, boolean][] = [
     [target.countedQuantity == null ? '個数' : '×' + target.countedQuantity, target.countedQuantity != null],
-    ['写真' + photos + '/3', photos === 3],
+    ['写真' + photos + '/' + STOCKTAKE_PHOTO_SLOTS.length, photos === STOCKTAKE_PHOTO_SLOTS.length],
     ['票', stocktakeHasSlip(target)]
   ];
   return <span className="grid justify-items-end gap-0.5 whitespace-nowrap text-[19px] leading-[1.3]">
@@ -205,7 +205,7 @@ export function StocktakePanel({ targets, completed, mailDomain, words, searchOp
                 <StocktakePartName target={target} places={groups.get(stocktakePartKey(target))?.length} tablet />
               </strong>
               <span className={'shrink-0 whitespace-nowrap rounded-lg px-2.5 text-[22px] font-extrabold '
-                + (target.shelfCodeRaw ? 'bg-inv-s3' : 'border border-inv-line2 text-inv-red')}>{target.shelfCodeRaw ? target.shelfName : '棚なし'}</span>
+                + (target.shelfCodeRaw ? 'bg-inv-s3' : 'border border-inv-line2 text-inv-red')}>{target.shelfCodeRaw ? target.shelfName ?? target.shelfCodeRaw : '棚なし'}</span>
             </span>
             <span className="mt-1.5 flex items-center gap-3.5 whitespace-nowrap text-[22px] font-bold">
               {target.fseiban && <span className="font-mono">{target.fseiban}</span>}
