@@ -24,8 +24,8 @@ import { resolveMeasurementPointInputStatus } from './measurementPointInputStatu
 import { formatInspectionDrawingPointDisplayName } from './measurementPointSupplement';
 import { useZoomedCanvasLayout } from './useZoomedCanvasLayout';
 
-import type { DrawingProposalMarker } from './proposalToDrawingPoint';
 import type { InspectionDrawingPointToleranceOptions } from './markerNumbering';
+import type { DrawingProposalMarker } from './proposalToDrawingPoint';
 import type { InspectionDrawingPoint } from './types';
 
 type Mode = 'place' | 'callout' | 'dimX' | 'dimY' | 'test';

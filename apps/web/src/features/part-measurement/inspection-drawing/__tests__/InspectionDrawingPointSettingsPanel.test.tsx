@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { InspectionDrawingPointSettingsPanel } from '../InspectionDrawingPointSettingsPanel';
-
 import { drawingPointToTemplateItemInput, mergeInspectionDrawingPointPatch, toleranceBoundsFromPoint } from '../markerNumbering';
 
 import type { InspectionDrawingPoint } from '../types';

@@ -1,9 +1,4 @@
-import {
-  isInspectionDrawingDepthLabel,
-  resolveInspectionDrawingGeneralToleranceForNominal
-} from '@raspi-system/shared-types';
-
-import { hasInspectionDrawingFit } from './hasInspectionDrawingFit';
+import { resolveInspectionDrawingCandidateTolerance } from './inspectionDrawingCandidateTolerance';
 import { InspectionDrawingPointSidebar } from './InspectionDrawingPointSidebar';
 import { InspectionDrawingProposalPanel } from './InspectionDrawingProposalPanel';
 import { buildGeometricTolerancePointPatch, pointUsesGeometricTolerance } from './markerNumbering';
@@ -38,20 +33,9 @@ export function InspectionDrawingCreateSidebar({ placement, busy, onApplyOcrPoin
         const toleranceEmpty =
           selectedPoint.upperToleranceRaw.trim() === '' && selectedPoint.lowerToleranceRaw.trim() === '';
         if (toleranceEmpty) {
-          const upper = candidate?.suggestedUpperTolerance ?? null;
-          const lower = candidate?.suggestedLowerTolerance ?? null;
-          if (candidate?.source === 'dimensionMap' && (upper !== null || lower !== null)) {
-            if (upper !== null) patch.upperToleranceRaw = upper;
-            if (lower !== null) patch.lowerToleranceRaw = lower;
-          } else if (isInspectionDrawingDepthLabel(selectedPoint.name)) {
-            patch.lowerToleranceRaw = '0';
-          } else if (!candidate || !hasInspectionDrawingFit(candidate.dimensionText ?? candidate.rawText)) {
-            const general = resolveInspectionDrawingGeneralToleranceForNominal(Number(valueText));
-            if (general !== null) {
-              patch.upperToleranceRaw = `+${general}`;
-              patch.lowerToleranceRaw = `-${general}`;
-            }
-          }
+          const tolerance = resolveInspectionDrawingCandidateTolerance(candidate, Number(valueText), selectedPoint.name);
+          if (tolerance.upperTolerance !== null) patch.upperToleranceRaw = tolerance.upperTolerance;
+          if (tolerance.lowerTolerance !== null) patch.lowerToleranceRaw = tolerance.lowerTolerance;
         }
         onApplyOcrPointPatch(selectedPoint.id, patch);
       }}

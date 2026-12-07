@@ -1,4 +1,3 @@
-import { isInspectionDrawingDepthLabel, resolveInspectionDrawingGeneralToleranceForNominal } from '@raspi-system/shared-types';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
@@ -8,7 +7,7 @@ import {
   postInspectionDrawingPlacementDecisions
 } from '../../../api/domains/part-measurement-placement';
 
-import { hasInspectionDrawingFit } from './hasInspectionDrawingFit';
+import { resolveInspectionDrawingCandidateTolerance } from './inspectionDrawingCandidateTolerance';
 import { filterExistingPlacementRows, numberPlacementProposals, proposalToDrawingPoint } from './proposalToDrawingPoint';
 
 import type { PartMeasurementDrawingOcrCandidateDto, PartMeasurementProcessGroup } from '../types';
@@ -20,23 +19,11 @@ export type DrawingProposalTab = 'proposals' | 'unplaced' | 'confirmed';
 type ProposalOverride = { reading?: boolean } & Pick<DrawingPlacementProposal, 'anchorXRatio' | 'anchorYRatio'> &
   Partial<Pick<DrawingPlacementProposal, 'nominalValue' | 'lowerLimit' | 'upperLimit' | 'dimensionText'>>;
 
-// 寸法図の明記公差 → 深さは下限を基準値にする → 普通公差 → 読めなければ上下限なし。
 function ocrCandidateLimits(candidate: PartMeasurementDrawingOcrCandidateDto, nominalValue: number, label: string) {
-  const round = (value: number) => Math.round(value * 1e6) / 1e6;
-  const offset = (raw: string | null | undefined) =>
-    raw != null && raw.trim() && Number.isFinite(Number(raw)) ? round(nominalValue + Number(raw)) : null;
-  const lower = offset(candidate.suggestedLowerTolerance);
-  const upper = offset(candidate.suggestedUpperTolerance);
-  if (candidate.source === 'dimensionMap' && (lower !== null || upper !== null)) {
-    return { lowerLimit: lower, upperLimit: upper };
-  }
-  if (isInspectionDrawingDepthLabel(label)) return { lowerLimit: nominalValue, upperLimit: null };
-  const general = hasInspectionDrawingFit(candidate.dimensionText ?? candidate.rawText)
-    ? null
-    : resolveInspectionDrawingGeneralToleranceForNominal(nominalValue);
-  return general === null
-    ? { lowerLimit: null, upperLimit: null }
-    : { lowerLimit: offset(`-${general}`), upperLimit: offset(general) };
+  const offset = (raw: string | null) =>
+    raw !== null && Number.isFinite(Number(raw)) ? Math.round((nominalValue + Number(raw)) * 1e6) / 1e6 : null;
+  const tolerance = resolveInspectionDrawingCandidateTolerance(candidate, nominalValue, label);
+  return { lowerLimit: offset(tolerance.lowerTolerance), upperLimit: offset(tolerance.upperTolerance) };
 }
 
 function emptySession(visualTemplateId: string | null, processGroup: PartMeasurementProcessGroup) {
