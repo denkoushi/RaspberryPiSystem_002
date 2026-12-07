@@ -257,7 +257,8 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
     // Parent-row advisory/row locks and target item revisions provide the
     // write-conflict guarantee here. ReadCommitted avoids a PostgreSQL SSI
     // predicate lock on the small override table turning independent items
-    // into a false serialization conflict.
+    // into a false serialization conflict. RepeatableRead would also freeze the
+    // snapshot before lockState waits, so a lane check could pass on stale overrides.
     const result = await prisma.$transaction(async (client) => {
       const applied = await applyOverridesInTransaction({ dueSource: params.dueSource, pieceKeys, client, siteKey: params.siteKey, sourceRevision: params.sourceRevision, laneRevisions: params.laneRevisions, laneCategory: params.laneCategory, testRanks, entryOrder: params.entryOrder, requests, sourceRowIds, policy, workCalendarModeByResource });
       if (testRanks.length) {
@@ -289,9 +290,7 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
       const previousLaneRevisions = applied.lanes && !params.entryOrder ? savedPlanningLaneRevisions(applied.lanes.current,
         applied.lanes.current.byItemId.values(), applied.lanes.testBars, applied.lanes.resources, params.laneCategory) : undefined;
       return { state, items, testBars, laneRevisions, previousLaneRevisions };
-    }, { isolationLevel: pieceKeys.length || requests.some((request) =>
-      request.mountedResourceCd !== undefined || request.resourceCd !== undefined || request.entered === false)
-      ? Prisma.TransactionIsolationLevel.ReadCommitted : Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30000, maxWait: 15000 });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
     return {
       sourceRevision: boardRevision(result.state),
       items: result.items, laneRevisions: result.laneRevisions, previousLaneRevisions: result.previousLaneRevisions, ...(result.testBars ? { testBars: result.testBars } : {})
@@ -319,7 +318,7 @@ export async function updateGrindingPlanningBoardRank(params: GrindingPlanningBo
         itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, alternateRank: item.alternateRank,
         ...(laterItems.length ? { laterItems } : {})
       };
-    }, { isolationLevel: pieceKeys.length ? Prisma.TransactionIsolationLevel.ReadCommitted : Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30000, maxWait: 15000 });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
     throw error;
@@ -418,7 +417,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
       return { state: lockedState,
         laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, projectedItems.values(), testBars, [resource], params.laneCategory),
         items: savedItemsWithLaterBars(projectedItems, ordered.filter((item) => !excluded.has(item.fseiban)).map((item) => item.itemId)) };
-    }, { isolationLevel: pieceKeys.length ? Prisma.TransactionIsolationLevel.ReadCommitted : Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30000, maxWait: 15000 });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
     // Release the board locks before entering the mixed-lane transaction.
     if (result === null) return reorderPlanningTestBarLane(params);
     return { sourceRevision: boardRevision(result.state), items: result.items, laneRevisions: result.laneRevisions };
@@ -538,7 +537,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
       return { sourceRevision: boardRevision(state),
         laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, projected.values(), testBars, resources, params.laneCategory),
         items: savedItemsWithLaterBars(projected, itemIds) };
-    }, { isolationLevel: pieceKeys.length || move ? Prisma.TransactionIsolationLevel.ReadCommitted : Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30000, maxWait: 15000 });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
     return result ?? reorderPlanningTestBarLane(params);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
