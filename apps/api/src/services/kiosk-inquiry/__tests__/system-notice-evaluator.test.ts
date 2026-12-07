@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ backup: vi.fn(), statuses: vi.fn(), device: vi.fn(), devices: vi.fn(), deliver: vi.fn(), expire: vi.fn(), resolveUnmonitored: vi.fn(), resolveQuiet: vi.fn(), warn: vi.fn() }));
+const mocks = vi.hoisted(() => ({ backup: vi.fn(), statuses: vi.fn(), device: vi.fn(), devices: vi.fn(), deliver: vi.fn(), expire: vi.fn(), resolveUnmonitored: vi.fn(), resolveQuiet: vi.fn(), resolveStorage: vi.fn(), warn: vi.fn() }));
 vi.mock('../dgx-backup-notice.js', () => ({ evaluateDgxBackupNotice: mocks.backup }));
 vi.mock('../../../lib/logger.js', () => ({ logger: { warn: mocks.warn } }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   clientStatus: { findMany: mocks.statuses }, clientDevice: { findFirst: mocks.device, findMany: mocks.devices }
 } }));
-vi.mock('../system-notice.service.js', () => ({ deliverSystemNotice: mocks.deliver, resolveInactiveFileNotices: mocks.expire, resolveUnmonitoredTerminalNotices: mocks.resolveUnmonitored, resolveQuietKioskUiErrorNotices: mocks.resolveQuiet }));
+vi.mock('../system-notice.service.js', () => ({ deliverSystemNotice: mocks.deliver, resolveInactiveFileNotices: mocks.expire, resolveUnmonitoredTerminalNotices: mocks.resolveUnmonitored, resolveQuietKioskUiErrorNotices: mocks.resolveQuiet, resolveQuietStorageNotices: mocks.resolveStorage }));
 import { evaluateSystemNotices, getSystemNoticeEvaluator, TERMINAL_INACTIVE_MS, TERMINAL_STALE_MS } from '../system-notice-evaluator.js';
 const now = new Date('2026-10-13T00:00:00Z');
 const status = { clientId: 'raspi4-stone', lastSeen: now, diskUsage: 30, temperature: 40 };
@@ -31,6 +31,19 @@ describe('system notice evaluator', () => {
   it('resolves quiet kiosk errors on each evaluation', async () => {
     await evaluateSystemNotices(now);
     expect(mocks.resolveQuiet).toHaveBeenCalledWith(now);
+  });
+  it('resolves quiet storage notices on each evaluation', async () => {
+    await evaluateSystemNotices(now);
+    expect(mocks.resolveStorage).toHaveBeenCalledWith(now);
+  });
+  it('logs quiet storage resolution failures and continues other evaluations', async () => {
+    const err = new Error('unavailable');
+    mocks.resolveStorage.mockRejectedValueOnce(err);
+    await evaluateSystemNotices(now);
+    expect(mocks.warn).toHaveBeenCalledWith({ err }, '[SystemNotice] Quiet storage notice resolution failed');
+    expect(mocks.resolveUnmonitored).toHaveBeenCalled();
+    expect(mocks.deliver).toHaveBeenCalled();
+    expect(mocks.expire).toHaveBeenCalledWith(now);
   });
   it('logs quiet resolution failures and continues other evaluations', async () => {
     const err = new Error('unavailable');

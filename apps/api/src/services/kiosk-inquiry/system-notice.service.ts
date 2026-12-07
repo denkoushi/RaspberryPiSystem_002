@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 
 import { prisma } from '../../lib/prisma.js';
 import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-heartbeat-alert-policy.js';
-import { KIOSK_ALERT_COOLDOWN_MS } from '../clients/client-telemetry-alert-policy.js';
+import { KIOSK_ALERT_COOLDOWN_MS, KIOSK_NETWORK_ALERT_COOLDOWN_MS } from '../clients/client-telemetry-alert-policy.js';
 
 export const SYSTEM_NOTICE_REPEAT_MS = 24 * 60 * 60 * 1000;
 export const FILE_NOTICE_EXPIRY_MS = 48 * 60 * 60 * 1000;
@@ -10,6 +10,10 @@ export const FILE_NOTICE_EXPIRY_MS = 48 * 60 * 60 * 1000;
 const fileNoticeExpiryMsByType = new Map([['storage-backup-pi4-sd-failed', 14 * 24 * 60 * 60 * 1000]]);
 export const fileNoticeExpiryMs = (type: string) => fileNoticeExpiryMsByType.get(type) ?? FILE_NOTICE_EXPIRY_MS;
 export const KIOSK_NOTICE_QUIET_MS = KIOSK_ALERT_COOLDOWN_MS;
+// Must stay longer than the 24h re-post interval so an active signal is never closed between posts.
+export const STORAGE_NOTICE_QUIET_MS = 48 * 60 * 60 * 1000;
+// Silence from a terminal that stopped reporting is not a recovery.
+const STORAGE_NOTICE_FRESH_REPORT_MS = 15 * 60 * 1000;
 export const FILE_NOTICE_PREFIX = 'file:';
 export type SystemNotice = { key: string; title: string; body: string; state: 'open' | 'recovered'; repeatMs?: number; once?: boolean };
 
@@ -78,7 +82,6 @@ export async function resolveInactiveFileNotices(now = new Date(), type?: string
 }
 
 export async function resolveQuietKioskUiErrorNotices(now = new Date()): Promise<void> {
-  const cutoff = new Date(now.getTime() - KIOSK_NOTICE_QUIET_MS);
   const threads = await prisma.kioskInquiryThread.findMany({
     where: { kind: 'SYSTEM_NOTICE', noticeResolvedAt: null },
     select: { id: true, noticeKey: true }
@@ -92,9 +95,12 @@ export async function resolveQuietKioskUiErrorNotices(now = new Date()): Promise
     } catch {
       continue;
     }
-    if (!Array.isArray(parts) || parts.length !== 3 || parts[0] !== 'kiosk_ui_error'
+    if (!Array.isArray(parts) || (parts.length !== 3 && !(parts.length === 4 && parts[3] === 'network'))
+      || parts[0] !== 'kiosk_ui_error'
       || typeof parts[1] !== 'string' || !parts[1] || typeof parts[2] !== 'string' || !parts[2]) continue;
     const [, clientId, deviceId] = parts;
+    const network = parts.length === 4;
+    const cutoff = new Date(now.getTime() - (network ? KIOSK_NETWORK_ALERT_COOLDOWN_MS : KIOSK_NOTICE_QUIET_MS));
     await prisma.$transaction(async (tx) => {
       await lockNotice(tx, key);
       const recent = await tx.clientLog.findFirst({
@@ -103,7 +109,53 @@ export async function resolveQuietKioskUiErrorNotices(now = new Date()): Promise
           level: 'ERROR', createdAt: { gte: cutoff },
           AND: [
             { context: { path: ['category'], equals: 'kiosk_ui_error' } },
-            ...(deviceId === clientId ? [] : [{ context: { path: ['clientDeviceId'], equals: deviceId } }])
+            ...(deviceId === clientId ? [] : [{ context: { path: ['clientDeviceId'], equals: deviceId } }]),
+            ...(network ? [{ OR: [
+              { context: { path: ['kind'], equals: 'api_timeout' } },
+              { context: { path: ['kind'], equals: 'api_network' } }
+            ] }] : [])
+          ]
+        }, select: { id: true }
+      });
+      if (!recent) {
+        await tx.kioskInquiryThread.updateMany({
+          where: { id: thread.id, noticeResolvedAt: null }, data: { noticeResolvedAt: now }
+        });
+      }
+    });
+  }
+}
+
+export async function resolveQuietStorageNotices(now = new Date()): Promise<void> {
+  const cutoff = new Date(now.getTime() - STORAGE_NOTICE_QUIET_MS);
+  const freshAfter = new Date(now.getTime() - STORAGE_NOTICE_FRESH_REPORT_MS);
+  const threads = await prisma.kioskInquiryThread.findMany({
+    where: { kind: 'SYSTEM_NOTICE', noticeResolvedAt: null },
+    select: { id: true, noticeKey: true }
+  });
+  for (const thread of threads) {
+    const key = thread.noticeKey;
+    if (!key) continue;
+    let parts: unknown;
+    try {
+      parts = JSON.parse(key);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parts) || parts.length !== 3 || parts[0] !== 'storage_health'
+      || typeof parts[1] !== 'string' || !parts[1] || typeof parts[2] !== 'string' || !parts[2]
+      || parts[2] === 'unknown_signal') continue;
+    const [, clientId, signal] = parts;
+    await prisma.$transaction(async (tx) => {
+      await lockNotice(tx, key);
+      const status = await tx.clientStatus.findUnique({ where: { clientId }, select: { lastSeen: true } });
+      if (!status || status.lastSeen < freshAfter) return;
+      const recent = await tx.clientLog.findFirst({
+        where: {
+          clientId, level: { in: ['WARN', 'ERROR'] }, createdAt: { gte: cutoff },
+          AND: [
+            { context: { path: ['category'], equals: 'storage_health' } },
+            { context: { path: ['signal'], equals: signal } }
           ]
         }, select: { id: true }
       });
