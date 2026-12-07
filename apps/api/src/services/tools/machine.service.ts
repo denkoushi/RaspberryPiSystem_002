@@ -447,16 +447,7 @@ export class MachineService {
       }
 
       const existingInspectionAt = extractInspectionAt(existing.rowData);
-      if (!existingInspectionAt) {
-        deduplicatedRows.set(dedupKey, {
-          id: row.id,
-          occurredAt: row.occurredAt,
-          rowData: row.rowData,
-        });
-        duplicateRowIds.add(existing.id);
-        continue;
-      }
-      const existingAt = existingInspectionAt.getTime();
+      const existingAt = existingInspectionAt!.getTime();
       if (currentAt >= existingAt) {
         duplicateRowIds.add(existing.id);
         deduplicatedRows.set(dedupKey, {
