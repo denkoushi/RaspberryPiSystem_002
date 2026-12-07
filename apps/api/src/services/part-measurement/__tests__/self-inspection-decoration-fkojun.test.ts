@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const findMany = vi.hoisted(() => vi.fn());
+vi.mock('../../../lib/prisma.js', () => ({ prisma: { partMeasurementTemplate: { findMany } } }));
 
 import {
   buildLeaderboardDecorations,
+  ensureSelfInspectionTemplatesForRows,
   type SelfInspectionDecorationCache
 } from '../self-inspection/decoration.js';
 import type { SelfInspectionTemplate } from '../self-inspection/shared.js';
@@ -27,6 +31,7 @@ function template(id: string, fkojun: string, siblingGroupId: string | null): Se
 function decorationCache(templates: SelfInspectionTemplate[]): SelfInspectionDecorationCache {
   return {
     policy: { grindingResourceCds: [], cuttingExcludedResourceCds: [] } as never,
+    searchedTemplateKeys: new Set(),
     templateByKey: new Map(templates.map((value) => [
       `PART-1::CUTTING::${value.fkojun}::R1`, value
     ])),
@@ -87,5 +92,44 @@ describe('self-inspection schedule decoration FKOJUN selection', () => {
 
     expect(result[0]?.selfInspectionTemplateId).toBe('legacy');
     expect(result[0]?.selfInspectionResourceCds).toEqual(['R1']);
+  });
+});
+
+describe('ensureSelfInspectionTemplatesForRows across batches', () => {
+  beforeEach(() => {
+    findMany.mockReset();
+  });
+
+  it('searches the dedicated FKOJUN template even when the blank one was cached by an earlier batch', async () => {
+    const legacy = template('legacy', '', null);
+    const dedicated = template('order-10', '10', null);
+    findMany.mockResolvedValueOnce([legacy]).mockResolvedValueOnce([legacy, dedicated]).mockResolvedValue([]);
+    const cache = decorationCache([]);
+    const blankRow = { ...row, rowData: { ...row.rowData, FKOJUN: '' } };
+
+    await ensureSelfInspectionTemplatesForRows(cache, [blankRow]);
+    await ensureSelfInspectionTemplatesForRows(cache, [row]);
+    const result = await buildLeaderboardDecorations([row], {}, cache);
+
+    expect(findMany).toHaveBeenCalledTimes(2);
+    expect(result[0]?.selfInspectionTemplateId).toBe('order-10');
+
+    await ensureSelfInspectionTemplatesForRows(cache, [row]);
+    await ensureSelfInspectionTemplatesForRows(cache, [{ ...row, id: 'row-2' }]);
+    expect(findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('remembers a searched FKOJUN key with no dedicated template and falls back to the blank one', async () => {
+    const legacy = template('legacy', '', null);
+    findMany.mockResolvedValueOnce([legacy]).mockResolvedValue([]);
+    const cache = decorationCache([]);
+    const row20 = { ...row, rowData: { ...row.rowData, FKOJUN: 20 } };
+
+    await ensureSelfInspectionTemplatesForRows(cache, [row20]);
+    await ensureSelfInspectionTemplatesForRows(cache, [row20]);
+    const result = await buildLeaderboardDecorations([row20], {}, cache);
+
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(result[0]?.selfInspectionTemplateId).toBe('legacy');
   });
 });
