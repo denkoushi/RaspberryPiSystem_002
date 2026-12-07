@@ -79,10 +79,12 @@ export function resetPartMeasurementDrawingDerivativeInFlightForTests(): void {
   derivativeGenerationInFlight.clear();
 }
 
-function derivativeStorageKey(sourceFilename: string, width: DerivativeWidth, needsOrientation: boolean): string {
-  // Derivatives for oriented originals may have been cached with the wrong orientation.
-  const version = needsOrientation ? '-v2' : '';
-  return `part-measurement-drawings-derivatives/w${width}${version}/${sourceFilename}.webp`;
+function derivativeStorageKey(sourceFilename: string, width: DerivativeWidth): string {
+  return `part-measurement-drawings-derivatives/w${width}/${sourceFilename}.webp`;
+}
+
+function derivativeGenerationKey(sourceFullPath: string, width: DerivativeWidth): string {
+  return `${sourceFullPath}:${width}`;
 }
 
 async function generateDerivativeWebp(
@@ -91,7 +93,6 @@ async function generateDerivativeWebp(
   width: DerivativeWidth
 ): Promise<void> {
   const buffer = await sharp(sourceBuffer, { failOn: 'none', limitInputPixels: DRAWING_MAX_PIXELS })
-    .rotate()
     .resize({ width, withoutEnlargement: true })
     .webp({ quality: DERIVATIVE_WEBP_QUALITY })
     .toBuffer();
@@ -106,10 +107,11 @@ async function generateDerivativeWebp(
 async function ensureDerivativeFile(
   sourceFullPath: string,
   sourceBuffer: Buffer,
-  derivativeKey: string,
+  sourceFilename: string,
   width: DerivativeWidth,
   sourceMtimeMs: number
 ): Promise<string> {
+  const derivativeKey = derivativeStorageKey(sourceFilename, width);
   try {
     const derivativeStat = await getFileStorageRuntime().store.stat(derivativeKey);
     if (derivativeStat.mtimeMs >= sourceMtimeMs) {
@@ -122,7 +124,7 @@ async function ensureDerivativeFile(
     }
   }
 
-  const inFlightKey = `${sourceFullPath}:${derivativeKey}`;
+  const inFlightKey = derivativeGenerationKey(sourceFullPath, width);
   const inFlight = derivativeGenerationInFlight.get(inFlightKey);
   if (inFlight) {
     await inFlight;
@@ -246,7 +248,7 @@ export class PartMeasurementDrawingStorage {
       getFileStorageRuntime().store.read(sourceKey, { verifyIntegrity: true }),
     ]);
     const metadata = await sharp(sourceBuffer, { failOn: 'none', limitInputPixels: DRAWING_MAX_PIXELS }).metadata();
-    const sourceWidth = metadata.autoOrient.width;
+    const sourceWidth = metadata.width ?? 0;
 
     if (sourceWidth > 0 && sourceWidth <= width) {
       return { buffer: sourceBuffer, contentType, stat: sourceStat };
@@ -256,7 +258,7 @@ export class PartMeasurementDrawingStorage {
     const derivativeKey = await ensureDerivativeFile(
       fullPath,
       sourceBuffer,
-      derivativeStorageKey(sourceFilename, width, (metadata.orientation ?? 1) > 1),
+      sourceFilename,
       width,
       sourceStat.mtimeMs
     );

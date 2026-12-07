@@ -508,7 +508,7 @@ export function KioskPartMeasurementEditPage() {
                       <img
                         src={drawingBlobUrl}
                         alt="部品測定図面"
-                        className="max-h-full min-h-0 w-full object-contain"
+                        className="max-h-full min-h-0 w-full object-contain [image-orientation:none]"
                       />
                     </div>
                   </div>

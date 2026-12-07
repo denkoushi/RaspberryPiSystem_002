@@ -44,6 +44,21 @@ describe('transferItemsByLayout', () => {
     expect(result).toMatchObject({ status: 'PROPOSED', dimension: { text }, nominalValue: 50, lowerLimit, upperLimit });
   });
 
+  it.each([
+    ['深さ', 15, 'φ10.1+0.1/0深15', 10.1, 0.1, 0],
+    ['深さ', 10, 'φ8H7深10', 8, null, null],
+    ['深さ', 15, '15+0.1/0', 15, 0.1, 0],
+    ['長さ', 0.1, 'φ50+0.1/-0.2', 50, 0.1, -0.2],
+    ['平行度', 0.1, '0.1+0.1/0', 0.1, 0.1, 0]
+  ] as const)('keeps source limits for %s %s matched to %s', (measurementLabel, nominalValue, text, nominal, upperTolerance, lowerTolerance) => {
+    const sourceItem = { ...item, measurementLabel, nominalValue, lowerLimit: nominalValue, upperLimit: nominalValue + 3 };
+    const dimension = { ...dim(text, 0.3, 0.3), nominal, upperTolerance, lowerTolerance };
+    const [result] = transferItemsByLayout({
+      ...input(), sourceItems: [sourceItem], sourceMap: map([dimension]), targetMap: map([dimension])
+    });
+    expect(result).toMatchObject({ status: 'PROPOSED', lowerLimit: sourceItem.lowerLimit, upperLimit: sourceItem.upperLimit });
+  });
+
   it('rejects tied duplicate values without layout support', () => {
     const [result] = transferItemsByLayout({ ...input(), sourceMap: map([dim('10', 0.3, 0.3)]) });
     expect(result.status).toBe('UNPLACED');

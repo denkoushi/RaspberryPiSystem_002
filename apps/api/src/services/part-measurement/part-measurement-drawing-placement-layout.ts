@@ -1,6 +1,6 @@
-import { suggestExplicitTolerances } from './part-measurement-drawing-dimension-map-candidates.js';
 import {
   placementItemAlreadyExists,
+  resolvePlacementLimits,
   type DimensionMap,
   type PlacementDimension,
   type PlacementExistingItem,
@@ -158,12 +158,9 @@ export function transferItemsByLayout(input: {
     const reason = sourceMissing ? 'source-missing' : !best ? 'no-candidate' :
       best.score < minimum || best.score === (candidates[1]?.score ?? -1) ? 'ambiguous' : null;
     const chosen = reason === null ? best.dimension : null;
-    const tolerance = chosen && item.valueKind === 'NUMERIC' ? suggestExplicitTolerances(chosen, item.nominalValue) : null;
-    const limitFromTolerance = (offset: string) => Number((item.nominalValue + Number(offset)).toFixed(6));
     return {
       item, nominalValue: item.nominalValue,
-      lowerLimit: tolerance?.lower != null ? limitFromTolerance(tolerance.lower) : item.lowerLimit,
-      upperLimit: tolerance?.upper != null ? limitFromTolerance(tolerance.upper) : item.upperLimit,
+      ...resolvePlacementLimits(item, chosen),
       status: chosen ? 'PROPOSED' : 'UNPLACED',
       dimension: chosen ? { text: chosen.text, xRatio: chosen.xRatio, yRatio: chosen.yRatio, kind: chosen.kind } : null,
       markerXRatio: chosen ? Math.min(0.99, Math.max(0.01, chosen.xRatio)) : null,

@@ -100,7 +100,7 @@ describe('ensureRun', () => {
     expect(db.partMeasurementDrawingPlacementRun.findUnique).toHaveBeenCalledWith(expect.objectContaining({
       where: { visualTemplateId_drawingImageFingerprint_analysisVersion_placementVersion: {
         visualTemplateId: 'target', drawingImageFingerprint: 'target-hash',
-        analysisVersion: PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION, placementVersion: 'transfer-v2:CUTTING'
+        analysisVersion: PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION, placementVersion: 'transfer-v3:CUTTING'
       } }
     }));
     expect(db.partMeasurementVisualTemplate.findMany).not.toHaveBeenCalled();
@@ -125,14 +125,14 @@ describe('ensureRun', () => {
     expect(db.partMeasurementTemplateItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { template: { visualTemplateId: 'target', isActive: true, processGroup: 'GRINDING' } }
     }));
-    expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data).toMatchObject({ sourceTemplateId: 'template', placementVersion: 'transfer-v2:GRINDING' });
+    expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data).toMatchObject({ sourceTemplateId: 'template', placementVersion: 'transfer-v3:GRINDING' });
   });
 
   it('does not fall back to another process when no template is available', async () => {
     db.partMeasurementTemplate.findMany.mockResolvedValue([]);
     await service.ensureRun('target', { processGroup: 'GRINDING' });
     expect(db.partMeasurementTemplate.findMany).toHaveBeenCalledOnce();
-    expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data).toMatchObject({ sourceTemplateId: null, placementVersion: 'transfer-v2:GRINDING' });
+    expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data).toMatchObject({ sourceTemplateId: null, placementVersion: 'transfer-v3:GRINDING' });
   });
 
   it('persists NO_MATCH without searching templates', async () => {
@@ -178,6 +178,15 @@ describe('ensureRun', () => {
     expect(db.partMeasurementTemplateItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { template: { visualTemplateId: 'target', isActive: true, processGroup: 'CUTTING' } }
     }));
+  });
+
+  it('persists the target limits for a position proposal', async () => {
+    mocks.maps.getCompletedPayload.mockResolvedValueOnce({
+      ...payload, dimensions: [{ ...payload.dimensions[0], text: '10±0.1', lowerTolerance: -0.1, upperTolerance: 0.1 }]
+    });
+    await service.ensureRun('target', { processGroup: 'CUTTING' });
+    expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data.proposals.create[0])
+      .toMatchObject({ status: 'PROPOSED', lowerLimit: 9.9, upperLimit: 10.1 });
   });
 
   it('persists an empty no-sibling run and reuses it', async () => {
@@ -535,7 +544,7 @@ describe('semantic placement', () => {
     mocks.env.INSPECTION_DRAWING_SEMANTIC_PLACEMENT_ENABLED = false;
     await service.ensureRun('target', { processGroup: 'CUTTING' });
     expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data).toMatchObject({
-      placementVersion: 'transfer-v2:CUTTING', rankingMethod: 'position', proposalCount: 0, unplacedCount: 1
+      placementVersion: 'transfer-v3:CUTTING', rankingMethod: 'position', proposalCount: 0, unplacedCount: 1
     });
     expect(mocks.vision.completeMany).not.toHaveBeenCalled();
   });
@@ -552,8 +561,8 @@ describe('semantic placement', () => {
     expect(ensure).toHaveBeenCalledOnce();
     expect(db.$queryRaw.mock.calls[1].slice(1)).toContain('semantic-v1:CUTTING');
     mocks.env.INSPECTION_DRAWING_SEMANTIC_PLACEMENT_ENABLED = false;
-    expect(currentPlacementVersion('CUTTING')).toBe('transfer-v2');
-    expect(placementVersionFor('CUTTING')).toBe('transfer-v2:CUTTING');
+    expect(currentPlacementVersion('CUTTING')).toBe('transfer-v3');
+    expect(placementVersionFor('CUTTING')).toBe('transfer-v3:CUTTING');
   });
 });
 
@@ -611,10 +620,10 @@ describe('layout placement', () => {
     const reorder = vi.fn();
     const reorderProvider = vi.fn();
     await service.ensureRun('target', { processGroup: 'CUTTING', allowInference: false, reorder, reorderProvider });
-    expect(currentPlacementVersion('CUTTING')).toBe('layout-v1');
-    expect(placementVersionFor('CUTTING')).toBe('layout-v1:CUTTING');
+    expect(currentPlacementVersion('CUTTING')).toBe('layout-v2');
+    expect(placementVersionFor('CUTTING')).toBe('layout-v2:CUTTING');
     expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data).toMatchObject({
-      placementVersion: 'layout-v1:CUTTING', rankingMethod: 'layout', proposalCount: 1, unplacedCount: 0,
+      placementVersion: 'layout-v2:CUTTING', rankingMethod: 'layout', proposalCount: 1, unplacedCount: 0,
       proposals: { create: [{ nominalValue: 10, lowerLimit: 9.123456, upperLimit: 10.987654,
         markerXRatio: 0.5, markerYRatio: 0.5 }] }
     });
@@ -641,7 +650,7 @@ describe('layout placement', () => {
     mocks.env.INSPECTION_DRAWING_SEMANTIC_PLACEMENT_ENABLED = semantic;
     await service.ensureRun('target', { processGroup: 'CUTTING' });
     expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data).toMatchObject({
-      placementVersion: `${semantic ? 'semantic-v1' : 'transfer-v2'}:CUTTING`, rankingMethod: semantic ? 'semantic' : 'position'
+      placementVersion: `${semantic ? 'semantic-v1' : 'transfer-v3'}:CUTTING`, rankingMethod: semantic ? 'semantic' : 'position'
     });
     expect(mocks.vision.completeMany).toHaveBeenCalledTimes(semantic ? 1 : 0);
   });
@@ -687,7 +696,7 @@ describe('layout placement', () => {
     db.partMeasurementTemplate.findMany.mockResolvedValue([]);
     await service.ensureRun('target', { processGroup: 'CUTTING', allowInference: false });
     expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data).toMatchObject({
-      placementVersion: 'layout-v1:CUTTING', rankingMethod: 'none', sourceTemplateId: null
+      placementVersion: 'layout-v2:CUTTING', rankingMethod: 'none', sourceTemplateId: null
     });
   });
 
@@ -703,7 +712,7 @@ describe('layout placement', () => {
     await service.backfill(10);
     const [sql, ...values] = db.$queryRaw.mock.calls[1];
     expect(sql.join('')).toContain('CASE p."processGroup"');
-    expect(values).toContain('layout-v1:CUTTING');
+    expect(values).toContain('layout-v2:CUTTING');
     expect(values).toContain('semantic-v1:GRINDING');
   });
 });

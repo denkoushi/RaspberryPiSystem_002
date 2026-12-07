@@ -51,28 +51,24 @@ describe('PartMeasurementDrawingStorage drawing sources', () => {
     expect(stat).toHaveBeenCalledWith(derivativeKey);
   });
 
-  it('resizes an Orientation=6 JPEG after rotation and ignores the old derivative', async () => {
+  it('resizes an Orientation=6 JPEG in its original pixel orientation', async () => {
     const source = await sharp({ create: { width: 1440, height: 1600, channels: 3, background: 'white' } })
       .jpeg().withMetadata({ orientation: 6 }).toBuffer();
     const store = getFileStorageRuntime().store;
     vi.spyOn(store, 'capacity').mockResolvedValue({ availableBytes: 10_000_000, totalBytes: 10_000_000, reserveBytes: 1 });
     const { relativeUrl: url } = await PartMeasurementDrawingStorage.saveDrawing(source, 'image/jpeg');
-    const oldDerivative = await sharp(source).resize({ width: 1280 }).webp().toBuffer();
-    await store.write({
-      key: `part-measurement-drawings-derivatives/w1280/${path.basename(url)}.webp`,
-      data: oldDerivative, mode: 'replace', integrity: false
-    });
-
     const derivative = await PartMeasurementDrawingStorage.readDrawingDerivative(url, 1280);
     expect(derivative.contentType).toBe('image/webp');
-    expect(await sharp(derivative.buffer).metadata()).toMatchObject({ width: 1280, height: 1152 });
+    const metadata = await sharp(derivative.buffer).metadata();
+    expect(metadata).toMatchObject({ width: 1280, height: 1422 });
+    expect(metadata.orientation).toBeUndefined();
 
     const original = await PartMeasurementDrawingStorage.readDrawingDerivative(url, 1920);
     expect(original.contentType).toBe('image/jpeg');
     expect(original.buffer).toEqual(source);
   });
 
-  it('resizes when only the oriented width exceeds the requested width', async () => {
+  it('returns the original when only the oriented width exceeds the requested width', async () => {
     const source = await sharp({ create: { width: 800, height: 1600, channels: 3, background: 'white' } })
       .jpeg().withMetadata({ orientation: 6 }).toBuffer();
     vi.spyOn(getFileStorageRuntime().store, 'capacity')
@@ -80,8 +76,8 @@ describe('PartMeasurementDrawingStorage drawing sources', () => {
     const { relativeUrl: url } = await PartMeasurementDrawingStorage.saveDrawing(source, 'image/jpeg');
 
     const derivative = await PartMeasurementDrawingStorage.readDrawingDerivative(url, 1280);
-    expect(derivative.contentType).toBe('image/webp');
-    expect(await sharp(derivative.buffer).metadata()).toMatchObject({ width: 1280, height: 640 });
+    expect(derivative.contentType).toBe('image/jpeg');
+    expect(derivative.buffer).toEqual(source);
   });
 
   it('serves a derivative for a stored drawing larger than the upload pixel limit', async () => {

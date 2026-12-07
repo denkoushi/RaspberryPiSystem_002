@@ -99,7 +99,10 @@ export function suggestExplicitTolerances(
   }
   if (dimension.upperTolerance !== null || dimension.lowerTolerance !== null) return null;
 
-  const fit = dimension.text.normalize('NFKC').trim().match(/\d+(?:\.\d+)?\s*([A-Za-z](?:\d+|$))(?=$|[^A-Za-z0-9])/u)?.[1];
+  // 「H7」「g6」のような英字+数字、または数値の直後で終わる英字だけ(「φ47H」)をはめあいと見る。x はねじ・面取りの×。
+  const fitMatch = dimension.text.normalize('NFKC').trim()
+    .match(/(?<![A-Za-z0-9.])\d+(?:\.\d+)?(?:\s*(?![xX]\d)([A-Za-z]{1,2}\d{1,2})(?![A-Za-z0-9.])|((?![xX])[A-Za-z]{1,2})$)/u);
+  const fit = fitMatch?.[1] ?? fitMatch?.[2];
   if (!fit) return null;
   const it7 = fit === 'H7' ? H7_TOLERANCES.find(([max]) => value <= max)?.[1] : null;
   // A stated fit without a table entry still prevents use of general tolerances.
