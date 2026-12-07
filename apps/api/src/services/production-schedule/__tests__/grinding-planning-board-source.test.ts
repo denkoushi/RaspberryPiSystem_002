@@ -8,7 +8,7 @@ vi.mock('../policies/resource-category-policy.service.js', () => ({
   normalizeProductionScheduleResourceCd: (value: string) => value.trim().toUpperCase()
 }));
 
-import { readRanks } from '../grinding-planning-board/source.js';
+import { readRanks, readWinnerRowsByFseibans } from '../grinding-planning-board/source.js';
 import { readPlanningSource } from '../grinding-planning-board/planning-source.js';
 import { fetchLeaderboardPlanningScopedParentRowIds } from '../leaderboard/leaderboard-row-selection.service.js';
 import { clearLeaderboardMaterializedWinnerCacheForTests } from '../leaderboard/leaderboard-materialized-winner-cache.js';
@@ -146,5 +146,15 @@ describe('shared site rank records', () => {
     expect([...a.rows].map(([id, row]) => [id, row.orderNumber])).toEqual([['one', 30]]);
     expect([...b.rows].map(([id, row]) => [id, row.orderNumber])).toEqual([['one', 10], ['two', 40]]);
     expect(findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('readWinnerRowsByFseibans', () => {
+  it('drops superseded rows before ranking, like the board winner set, so lane revisions match', async () => {
+    const queryRaw = vi.fn().mockResolvedValue([]);
+    await readWinnerRowsByFseibans({ $queryRaw: queryRaw } as never, ['ORDER-A'], { resourceCds: ['305'], inboundKeys: [] });
+    const sql = (queryRaw.mock.calls[0]![0] as Prisma.Sql).sql;
+    const ranked = sql.slice(sql.indexOf('WITH "ranked"'), sql.indexOf('SELECT "CsvDashboardRow"."id"'));
+    expect(ranked).toContain('"r"."supersededAt" IS NULL');
   });
 });

@@ -42,6 +42,8 @@ async function readWinnerRowsByFseibanFilter(client: DbClient, fseibanFilter: Pr
         ) AS "rn"
       FROM "CsvDashboardRow" AS "r"
       WHERE "r"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+        -- Same visibility as the materialized winner set the board reads; otherwise lane revisions never match.
+        AND "r"."supersededAt" IS NULL
         AND ${fseibanFilter}
     )
     SELECT "CsvDashboardRow"."id", ${rowData} AS "rowData", "updatedAt"
