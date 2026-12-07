@@ -34,6 +34,7 @@ import { resolveNextRequiredSelfInspectionEntryIndex } from '../../features/part
 import { SelfInspectionAutosaveBadge } from '../../features/part-measurement/SelfInspectionAutosaveBadge';
 import {
   buildSelfInspectionEntryDraft,
+  listDirtySelfInspectionEntryIndices,
   selfInspectionEntryPageCountForSession,
   selfInspectionEntryPageForEntryIndex,
   selfInspectionEntrySlotsForPage
@@ -205,8 +206,8 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
   const [outOfToleranceAcknowledgedByEntryIndex, setOutOfToleranceAcknowledgedByEntryIndex] = useState<
     Record<number, Record<string, boolean>>
   >({});
-  const [inspectorJudgementsByEntryIndex, setInspectorJudgementsByEntryIndex] = useState<
-    Record<number, Record<string, 'FINAL_OK' | 'FINAL_NG'>>
+  const [inspectorJudgementsByValueId, setInspectorJudgementsByValueId] = useState<
+    Record<string, 'FINAL_OK' | 'FINAL_NG'>
   >({});
   const [pendingOutOfToleranceCommit, setPendingOutOfToleranceCommit] =
     useState<PendingOutOfToleranceCommit | null>(null);
@@ -712,7 +713,13 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
       ) ?? [],
     [selectedInspectorEntry]
   );
-  const selectedInspectorJudgements = inspectorJudgementsByEntryIndex[selectedEntryIndex] ?? {};
+  const selectedInspectorJudgements = Object.fromEntries(pendingInspectorJudgementValues.map(
+    (value) => [value.templateItemId, inspectorJudgementsByValueId[value.id]]
+  ));
+  const dirtyInspectorEntryIndices = isInspectorMode && session
+    ? listDirtySelfInspectionEntryIndices(session, draftValuesByEntryIndex, savedDraftByEntryIndex) : [];
+  const selectedInspectorDraft = dirtyInspectorEntryIndices.includes(selectedEntryIndex)
+    ? draftValuesByEntryIndex[selectedEntryIndex] : undefined;
   const canSaveInspectorJudgements =
     !selectedInspectorSlotBlocked &&
     pendingInspectorJudgementValues.length > 0 &&
@@ -728,6 +735,7 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
     updateInspectorEntryMutation.isPending ||
     saveInspectorJudgementsMutation.isPending;
   const isCompletingSession = completeSessionMutation.isPending;
+  const inspectorActionsBlocked = isSavingEntry || isCompletingSession || isEntryFreshnessPending || !isSessionIdentityReady;
   const isResettingSession = resetSessionMutation.isPending;
   const resetDisabled =
     !isSessionIdentityReady || isSavingEntry || isCompletingSession || isResettingSession;
@@ -858,6 +866,7 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
   const isSessionInputLocked =
     isSessionReadOnly ||
     isCompletingSession ||
+    (isInspectorMode && isSavingEntry) ||
     isEntryFocusFetching ||
     !sessionEmployeeGateReady ||
     selectedInspectorSlotBlocked;
@@ -885,29 +894,19 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
     }
   };
 
-  const persistEntry = async (
-    entryIndex: number,
-    draft: Record<string, string>
-  ): Promise<SelfInspectionLotEntryDto | null> => {
-    if (!session || !isSessionIdentityReady || isEntryFreshnessPending || persistInFlightRef.current) {
+  const persistEntry = async (entryIndex: number): Promise<SelfInspectionLotEntryDto | null> => {
+    const draft = draftValuesByEntryIndex[entryIndex];
+    if (!session || !sessionActionContext || !draft || !isSessionIdentityReady || isEntryFreshnessPending || persistInFlightRef.current) {
       return null;
     }
+    const existing = session.entries.find((entry) => entry.entryIndex === entryIndex);
+    const isSelectedEntry = entryIndex === selectedEntryIndex;
     const saveState = resolveSelfInspectionSaveActionState({
-      session,
+      ...sessionActionContext,
       selectedEntryIndex: entryIndex,
-      draftValuesByEntryIndex: { ...draftValuesByEntryIndex, [entryIndex]: draft },
-      savedDraftByEntryIndex,
-      isSessionReadOnly,
-      isSavingEntry,
-      isCompletingSession,
-      isDrawingCanvasReady,
-      guideMode,
-      guideActionsEnabled,
-      entryRegistrationReady,
-      entryRegistrationDirty: registrationDirty,
-      requireMeasuringInstrumentTag,
-      sessionEmployeeGateReady,
-      outOfToleranceAcknowledgedByEntryIndex
+      entryRegistrationReady: isSelectedEntry ? entryRegistrationReady
+        : sessionEmployeeGateReady && (!requireMeasuringInstrumentTag || Boolean(existing?.measuringInstrumentId)),
+      entryRegistrationDirty: isSelectedEntry && registrationDirty
     });
     if (!saveState.enabled) {
       const message = selfInspectionActionReasonMessage(saveState.reason);
@@ -927,11 +926,10 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
     const acknowledgedByPointId = outOfToleranceAcknowledgedByEntryIndex[entryIndex] ?? {};
     const payload = {
       measurementActorAuthenticationId: activeMeasurementActorAuthentication.id,
-      measuringInstrumentTagUid: registration.measuringInstrumentTagUid,
+      measuringInstrumentTagUid: isSelectedEntry ? registration.measuringInstrumentTagUid : null,
       values: buildMeasurementValuePayload(session, draft, acknowledgedByPointId)
     };
     try {
-      const existing = session.entries.find((entry) => entry.entryIndex === entryIndex);
       const savedEntry = isInspectorMode
         ? existing
           ? await updateInspectorEntryMutation.mutateAsync({
@@ -989,9 +987,7 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
 
   const persistCurrentEntry = async () => {
     if (!saveActionState.enabled || !activeDraft) return;
-    const draft = draftValuesByEntryIndex[activeDraft.entryIndex];
-    if (!draft) return;
-    const savedEntry = await persistEntry(activeDraft.entryIndex, draft);
+    const savedEntry = await persistEntry(activeDraft.entryIndex);
     if (!savedEntry) return;
 
     const baseSession = latestSessionRef.current ?? session;
@@ -1023,6 +1019,10 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
       return;
     }
     if (isInspectorMode) {
+      if (inspectorActionsBlocked || persistInFlightRef.current) return;
+      for (const entryIndex of dirtyInspectorEntryIndices) {
+        if (!(await persistEntry(entryIndex))) return;
+      }
       setActionError(null);
       try {
         await completeSessionMutation.mutateAsync(session.id);
@@ -1049,20 +1049,23 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
   };
 
   const saveInspectorJudgements = async () => {
-    if (!session || !selectedInspectorEntry || selectedInspectorSlotBlocked || !canSaveInspectorJudgements) return;
+    if (!session || !selectedInspectorEntry || !canSaveInspectorJudgements || inspectorActionsBlocked || persistInFlightRef.current) return;
     if (!activeMeasurementActorAuthentication) {
       setActionError(selfInspectionActionReasonMessage('missing_employee_registration'));
       return;
     }
+    const entry = selectedInspectorDraft ? await persistEntry(selectedEntryIndex) : selectedInspectorEntry;
+    if (!entry) return;
     setActionError(null);
     try {
       await saveInspectorJudgementsMutation.mutateAsync({
         sessionId: session.id,
-        entryId: selectedInspectorEntry.id,
+        entryId: entry.id,
         body: {
           measurementActorAuthenticationId: activeMeasurementActorAuthentication.id,
           judgements: pendingInspectorJudgementValues.map((value) => ({
             templateItemId: value.templateItemId,
+            inspectorMeasurementValueId: entry.values.find((row) => row.templateItemId === value.templateItemId)?.id ?? value.id,
             judgementStatus:
               selectedInspectorJudgements[value.templateItemId] ?? value.judgementStatus!
           }))
@@ -1423,19 +1426,16 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
           <div className="flex shrink-0 flex-col gap-2 rounded border border-white/15 bg-slate-800/70 p-2">
             {isInspectorMode ? (
               <SelfInspectionInspectorJudgementPanel
-                values={pendingInspectorJudgementValues}
+                values={pendingInspectorJudgementValues.map((value) => ({
+                  ...value, value: selectedInspectorDraft?.[value.templateItemId] ?? value.value
+                }))}
                 templateItems={session.template.items}
                 selectedByItemId={selectedInspectorJudgements}
                 isSaving={isSavingEntry}
-                disabled={selectedInspectorSlotBlocked}
+                disabled={selectedInspectorSlotBlocked || inspectorActionsBlocked}
                 onSelect={(templateItemId, status) => {
-                  setInspectorJudgementsByEntryIndex((previous) => ({
-                    ...previous,
-                    [selectedEntryIndex]: {
-                      ...(previous[selectedEntryIndex] ?? {}),
-                      [templateItemId]: status
-                    }
-                  }));
+                  const value = pendingInspectorJudgementValues.find((row) => row.templateItemId === templateItemId);
+                  if (value) setInspectorJudgementsByValueId((previous) => ({ ...previous, [value.id]: status }));
                 }}
                 onSave={() => void saveInspectorJudgements()}
               />
@@ -1469,7 +1469,7 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
               <SelfInspectionKioskButton
                 type="button"
                 size="compact"
-                disabled={!completeActionState.enabled}
+                disabled={!completeActionState.enabled || (isInspectorMode && inspectorActionsBlocked)}
                 highlighted={completeActionState.enabled}
                 title={completeActionHint ?? undefined}
                 onPointerDownCapture={consumeNextBlurGuideAdvance}

@@ -340,7 +340,7 @@ describe('self-inspection per-entry inspector gate', () => {
         inspectorEmployeeNfcTagUidSnapshot: inspector.nfcTagUid
       }
     });
-    await prisma.selfInspectionInspectorMeasurementValue.create({
+    const inspectorValue = await prisma.selfInspectionInspectorMeasurementValue.create({
       data: {
         inspectorEntryId: inspectorEntry.id,
         templateItemId: templateItem.id,
@@ -363,7 +363,7 @@ describe('self-inspection per-entry inspector gate', () => {
       headers: { 'x-client-key': kiosk.apiKey },
       payload: {
         measurementActorAuthenticationId: authenticationId,
-        judgements: [{ templateItemId: templateItem.id, judgementStatus: 'FINAL_OK' }]
+        judgements: [{ templateItemId: templateItem.id, inspectorMeasurementValueId: inspectorValue.id, judgementStatus: 'FINAL_OK' }]
       }
     });
     expect(response.statusCode).toBe(409);

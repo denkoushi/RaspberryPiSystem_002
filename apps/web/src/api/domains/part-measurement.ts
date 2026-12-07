@@ -682,10 +682,11 @@ export async function saveSelfInspectionInspectorJudgements(
   entryId: string,
   body: {
     measurementActorAuthenticationId: string;
-    judgements: Array<{
+    judgements: {
       templateItemId: string;
+      inspectorMeasurementValueId: string;
       judgementStatus: 'FINAL_OK' | 'FINAL_NG';
-    }>;
+    }[];
   },
   clientKey?: string
 ): Promise<SelfInspectionLotEntryDto> {

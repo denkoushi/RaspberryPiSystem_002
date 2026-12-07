@@ -272,17 +272,17 @@ describe('self-inspection actor NFC authentication and pipe judgement', () => {
     });
     expect(corrected.statusCode).toBe(200);
     expect(corrected.json().entry.createdByEmployeeId).toBe(operator.id);
-    const save = async (employeeTagUid: string, existing?: { id: string; updatedAt: string }) =>
+    const save = async (employeeTagUid: string, existing?: { id: string; updatedAt: string }, value = '10.05') =>
       request(existing ? 'PATCH' : 'POST', existing ? `inspector-entries/${existing.id}` : 'inspector-entries', {
         entryIndex: 0,
         measurementActorAuthenticationId: await auth(employeeTagUid, 'inspector'),
         ifUnmodifiedSince: existing?.updatedAt,
-        values: [{ templateItemId: templateItem.id, value: '10.05' }]
+        values: [{ templateItemId: templateItem.id, value }]
       });
     const createInspectorEntry = async () => {
       const saved = await save(inspector.nfcTagUid);
       expect(saved.statusCode).toBe(200);
-      return saved.json().entry as { id: string; updatedAt: string };
+      return saved.json().entry as { id: string; updatedAt: string; values: Array<{ id: string }> };
     };
     return { session, templateItem, operator, editor, inspector, judge, auth, request, save, createInspectorEntry };
   }
@@ -292,6 +292,32 @@ describe('self-inspection actor NFC authentication and pipe judgement', () => {
     const response = await save(editor.nfcTagUid);
     expect(response.statusCode).toBe(409);
     expect(response.json().message).toContain('オペレータ本人');
+  });
+
+  it('rejects stale judgement versions after a correction and accepts the current version', async () => {
+    const fixture = await createFinalJudgementFixture();
+    const viewed = await fixture.createInspectorEntry();
+    const authenticationId = await fixture.auth(fixture.judge.nfcTagUid, 'inspector');
+    const judge = (inspectorMeasurementValueId?: string) =>
+      fixture.request('PATCH', `inspector-entries/${viewed.id}/judgements`, {
+        measurementActorAuthenticationId: authenticationId,
+        judgements: [{ templateItemId: fixture.templateItem.id, inspectorMeasurementValueId, judgementStatus: 'FINAL_OK' }]
+      });
+
+    const correction = await fixture.save(fixture.inspector.nfcTagUid, viewed, '10.06');
+    expect(correction.statusCode).toBe(200);
+    const correctedValue = correction.json().entry.values[0];
+    const stale = await judge(viewed.values[0]!.id);
+    expect(stale.statusCode).toBe(409);
+    expect((await judge()).statusCode).toBe(400);
+    expect(await prisma.selfInspectionInspectorMeasurementValue.findUnique({ where: { id: correctedValue.id } }))
+      .toMatchObject({ finalJudgementStatus: null });
+    expect(await prisma.selfInspectionMeasurementValue.findFirst({
+      where: { entry: { sessionId: fixture.session.id }, templateItemId: fixture.templateItem.id }
+    })).toMatchObject({ finalReviewStatus: null });
+    const saved = await judge(correctedValue.id);
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().entry.values[0]).toMatchObject({ value: '10.06', judgementStatus: 'FINAL_OK' });
   });
 
   it.each(['operator', 'editor', 'judge'] as const)('rejects an inspector entry edit by %s', async (actor) => {
@@ -313,7 +339,7 @@ describe('self-inspection actor NFC authentication and pipe judgement', () => {
     const authenticationId = actor ? await fixture.auth(fixture[actor].nfcTagUid, 'inspector') : undefined;
     const response = await fixture.request('PATCH', `inspector-entries/${entry.id}/judgements`, {
       measurementActorAuthenticationId: authenticationId,
-      judgements: [{ templateItemId: fixture.templateItem.id, judgementStatus: 'FINAL_OK' }]
+      judgements: [{ templateItemId: fixture.templateItem.id, inspectorMeasurementValueId: entry.values[0]!.id, judgementStatus: 'FINAL_OK' }]
     });
     expect(response.statusCode).toBe(status);
     const value = await prisma.selfInspectionMeasurementValue.findFirstOrThrow({

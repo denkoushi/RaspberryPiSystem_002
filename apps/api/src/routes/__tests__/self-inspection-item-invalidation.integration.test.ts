@@ -630,6 +630,7 @@ describe('self-inspection item invalidation API', () => {
           judgements: [
             {
               templateItemId: fixture.template.items[0].id,
+              inspectorMeasurementValueId: randomUUID(),
               judgementStatus: 'FINAL_OK'
             }
           ]

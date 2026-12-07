@@ -225,6 +225,7 @@ export async function saveInspectorJudgements(
     clientDeviceId?: string | null;
     judgements: Array<{
       templateItemId: string;
+      inspectorMeasurementValueId: string;
       judgementStatus: 'FINAL_OK' | 'FINAL_NG';
     }>;
   }
@@ -294,6 +295,9 @@ export async function saveInspectorJudgements(
     }
     if (pendingValues.some((value) => value.inspectorValue == null)) {
       throw new ApiError(409, '検査員の再測定値を保存してから最終判定してください');
+    }
+    if (pendingValues.some((value) => judgementByItemId.get(value.templateItemId)?.inspectorMeasurementValueId !== value.id)) {
+      throw new ApiError(409, '検査員の再測定値が更新されました。最新の値を確認してから最終判定してください');
     }
 
     const judgedAt = new Date();
