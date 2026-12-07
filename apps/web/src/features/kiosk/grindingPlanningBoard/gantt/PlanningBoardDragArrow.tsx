@@ -5,13 +5,12 @@ import { normalizeFullMachineName } from '../../productionSchedule/machineName';
 import { pageZoom } from '../pageZoom';
 
 import { subscribeForwardDropGeometry } from './planningBoardForwardDrop';
-import { ghostMaxWidth, ghostTransform } from './usePlanningBoardSharedDrag';
+import { ghostMaxWidth, ghostTransform, noopSubscribe } from './usePlanningBoardSharedDrag';
 
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { ForwardDragStore, SharedForwardDrag } from './usePlanningBoardSharedDrag';
 import type { RefObject } from 'react';
 
-const noopSubscribe = () => () => undefined;
 const noVersion = () => 0;
 
 export function PlanningBoardDragArrow({ preview, viewport, subscribe, store }: {

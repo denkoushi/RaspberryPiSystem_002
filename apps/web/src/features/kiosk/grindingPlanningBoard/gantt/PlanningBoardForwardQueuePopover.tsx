@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { normalizeFullMachineName, normalizeMachineName } from '../../productionSchedule/machineName';
@@ -15,6 +15,7 @@ import { fitChips } from './planningBoardChipStrips';
 import { findForwardDrop, forwardDropBoard, invalidateForwardDropCache, notifyForwardDropGeometry, resolveForwardDrop } from './planningBoardForwardDrop';
 import { canReorderForwardBars, forwardDueLabel, forwardQueueWindow, forwardStartLabel } from './planningBoardForwardQueue';
 import { planningBoardPartKey } from './planningBoardGanttLayout';
+import { useDraggedItemId } from './usePlanningBoardSharedDrag';
 
 import type { ForwardDragPreview, ForwardMove, ForwardReorder } from './PlanningBoardForwardGanttRow';
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
@@ -88,8 +89,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
   const scroll = useRef<HTMLDivElement>(null);
   const longPress = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [position, setPosition] = useState({ left: 8, top: 8 });
-  const draggedItemId = useSyncExternalStore(dragStore?.subscribe ?? (() => () => undefined),
-    () => dragStore?.get()?.bar.item.itemId ?? fallbackDraggedId);
+  const draggedItemId = useDraggedItemId(dragStore, fallbackDraggedId);
   const [drop, setDrop] = useState<Drop | null>(null);
   useLayoutEffect(() => { if (drag.current) notifyForwardDropGeometry(); }, [drop]);
   const panel = useRef<HTMLDivElement>(null);

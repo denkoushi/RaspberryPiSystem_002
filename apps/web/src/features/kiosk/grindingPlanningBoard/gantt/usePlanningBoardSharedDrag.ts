@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 
 import { pageZoom } from '../pageZoom';
 
@@ -14,6 +14,13 @@ export type ForwardDragStore = {
   version: () => number;
   origin: () => ForwardDragPreview | null;
 };
+
+export const noopSubscribe = () => () => undefined;
+
+/** The id of the card being dragged, read from the store without re-rendering the board. */
+export function useDraggedItemId(store: ForwardDragStore | undefined, fallback?: string | null) {
+  return useSyncExternalStore(store?.subscribe ?? noopSubscribe, () => store?.get()?.bar.item.itemId ?? fallback);
+}
 
 export function usePlanningBoardDragPreview() {
   const current = useRef<ForwardDragPreview | null>(null);

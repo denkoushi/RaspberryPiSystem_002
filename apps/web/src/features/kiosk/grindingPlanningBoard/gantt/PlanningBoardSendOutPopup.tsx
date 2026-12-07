@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { normalizeMachineName } from '../../productionSchedule/machineName';
@@ -11,6 +11,7 @@ import { pageZoom } from '../pageZoom';
 
 import { allowedForwardDropResources, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, placeForwardBar, resolveForwardDrop } from './planningBoardForwardDrop';
 import { dateToDay, dayLabel } from './planningBoardGanttLayout';
+import { useDraggedItemId } from './usePlanningBoardSharedDrag';
 
 import type { PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
@@ -77,8 +78,7 @@ export function PlanningBoardSendOutPopup({ label, resource, rows, today, chipsB
     lastPosition.current = next;
     setPosition(next);
   }, [rows, lastPosition]);
-  const draggedItemId = useSyncExternalStore(dragStore?.subscribe ?? (() => () => undefined),
-    () => dragStore?.get()?.bar.item.itemId ?? fallbackDraggedId);
+  const draggedItemId = useDraggedItemId(dragStore, fallbackDraggedId);
   const headerDrag = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const pending = useRef<Pending | null>(null);
   const suppressClick = useRef(false);
