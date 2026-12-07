@@ -1,7 +1,7 @@
 import type { GrindingPlanningBoardArrivalRequest, GrindingPlanningBoardArrivalResponse, GrindingPlanningBoardFirstProcessArrivalRequest, GrindingPlanningBoardFirstProcessArrivalResponse, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
-import { isSerializationFailure } from '../../../lib/serialization-failure.js';
+import { rethrowWriteConflict } from '../../../lib/serialization-failure.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { acquireProductionScheduleParentRowLockInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
@@ -11,13 +11,6 @@ import { assertItemRevision, planningBoardArrivalDate } from './shared.js';
 import { ensurePlanningBoardState, lockState } from './state.js';
 import { readLivePieceKeys, resolveCurrentProjectionInTransaction } from './write.js';
 import { discoverSourceRows } from './write-source.js';
-
-function rethrowArrivalConflict(error: unknown): never {
-  if (isSerializationFailure(error)) {
-    throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
-  }
-  throw error;
-}
 
 function siblingPieceKeys(items: Iterable<GrindingPlanningBoardItem>, item: GrindingPlanningBoardItem) {
   return [...items].filter((candidate) => candidate.parentItemId === item.parentItemId && candidate.itemId !== item.itemId)
@@ -71,7 +64,7 @@ export async function updateGrindingPlanningBoardArrival(params: GrindingPlannin
       }
     }
     return { itemId: params.itemId, manualArrivalDate: arrivalDate };
-  }, { timeout: 30000, maxWait: 15000 }).catch(rethrowArrivalConflict);
+  }, { timeout: 30000, maxWait: 15000 }).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
 }
 
 export async function updateGrindingPlanningBoardFirstProcessArrival(params: GrindingPlanningBoardFirstProcessArrivalRequest & {
@@ -126,5 +119,5 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
       }
     }
     return { itemId: params.itemId, firstProcessState: params.state };
-  }, { timeout: 30000, maxWait: 15000 }).catch(rethrowArrivalConflict);
+  }, { timeout: 30000, maxWait: 15000 }).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
 }
