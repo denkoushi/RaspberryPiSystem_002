@@ -107,8 +107,8 @@ describe('StocktakePhone', () => {
     expect(stop).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: '一覧' }));
-    expect(screen.getByText('1 / 2')).toBeInTheDocument();
-    expect(screen.getByText('写真3/3')).toHaveClass('bg-[var(--hp-teal)]');
+    expect(screen.getByText(/\/ 2 入力済/)).toBeInTheDocument();
+    expect(screen.getByText('写真3/3')).toHaveClass('text-[var(--hp-ink2)]');
     fireEvent.click(screen.getByRole('button', { name: '入力済' }));
     expect(screen.queryByRole('button', { name: /ベースプレート/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /スライドガイド/ }));
@@ -195,6 +195,10 @@ describe('StocktakePhone', () => {
     fireEvent.click(screen.getByRole('button', { name: '票なしで記録' }));
     await screen.findByText('票なしで記録を始めました');
     expect(api.post).toHaveBeenCalledExactlyOnceWith(root, {});
+    // Like the tablet, a new record opens the shelf picker first.
+    const shelfPicker = await screen.findByRole('dialog', { name: '棚を選ぶ' });
+    fireEvent.keyDown(shelfPicker, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '棚を選ぶ' })).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: '個数を入れる' }));
     const quantity = within(screen.getByRole('dialog', { name: '個数' }));
     fireEvent.change(quantity.getByRole('spinbutton'), { target: { value: '0' } });
@@ -278,6 +282,14 @@ describe('StocktakePhone', () => {
     expect(api.post).toHaveBeenCalledExactlyOnceWith(root, {
       fseiban: guide.fseiban, fhincd: guide.fhincd, slip: kind ? { kind, raw: barcode } : undefined
     });
+  });
+
+  it('opens the shelf picker right after a scan creates a new record', async () => {
+    mount([]);
+    await screen.findByText('ありません');
+    vi.mocked(api.post).mockResolvedValueOnce({ data: guide });
+    scanFromList('transfer', []);
+    expect(await screen.findByRole('dialog', { name: '棚を選ぶ' })).toBeInTheDocument();
   });
 
   it('does not upload offline and keeps the same slot visible', async () => {

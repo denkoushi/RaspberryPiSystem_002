@@ -21,33 +21,33 @@ import { updateStocktakeTargetsCache } from './stocktakeCache';
 import { StocktakeCountForm } from './StocktakeCountForm';
 import {
   filterStocktakeTargets, groupStocktakeTargets, stocktakeFilters, StocktakeMarks, StocktakePartCandidates,
-  stocktakePartLine, StocktakePartName, StocktakePlaceTag, StocktakePhoto, stocktakeTotal
+  StocktakePartName, StocktakePlaceTag, StocktakePhoto, stocktakeTotal, stocktakeUnlinkedFirst
 } from './stocktakeView';
 
 import type { StocktakeFilter } from './stocktakeView';
 import type { ShelfPhotoData } from '../mobile-placement/shelfPhoto/resizeShelfPhoto';
 
 const panel = 'rounded-[14px] border border-[var(--hp-line)] bg-[var(--hp-panel)]';
-const fieldButton = 'flex h-[60px] w-full items-center gap-2.5 rounded-[14px] border-2 bg-[var(--hp-panel)] px-3.5 text-left font-black disabled:opacity-50';
-const sectionTitle = 'text-[13px] font-extrabold ' + hp.muted;
+const grayButton = 'rounded-xl border-2 border-[var(--hp-line)] bg-[var(--hp-panel2)] font-black disabled:opacity-50';
+const dashedButton = 'rounded-xl border-2 border-dashed border-[var(--hp-line)] font-black text-[var(--hp-ink2)] disabled:opacity-50';
+const rowLabel = 'w-11 shrink-0 text-sm font-black ' + hp.muted;
 const slipLabels = { transfer: '移動票', actual: '現品票', find: '移動票か現品票', link: '移動票か現品票' };
-const shelfRow = panel + ' flex h-12 shrink-0 items-center gap-2.5 rounded-xl px-3 text-left font-extrabold';
-const addShelf = shelfRow + ' justify-center border-dashed ' + hp.muted;
-const dockPrimary = hp.bottomPrimary + ' gap-2 bg-[var(--hp-ink)]';
-const dockSecondary = panel + ' h-[58px] shrink-0 px-4 font-extrabold disabled:opacity-50';
-const quantityControl = 'h-[60px] rounded-[14px] border-2 border-[#fb923c]/55 bg-[var(--hp-panel)] font-black disabled:opacity-35';
+const dockPrimary = hp.bottomPrimary + ' gap-1.5 whitespace-nowrap bg-[var(--hp-ink)] !px-2 !text-[17px]';
+const dockSecondary = panel + ' h-[58px] shrink-0 whitespace-nowrap px-3 text-[15px] font-extrabold disabled:opacity-50';
+const sheetButton = grayButton + ' h-14 shrink-0 px-6 text-lg';
 const slipKinds = ['transfer', 'actual'] as const;
 
-function ShelfSheet({ onClose, onSelect }: { onClose: () => void; onSelect: (code: string) => void }) {
+function ShelfSheet({ current, onClose, onSelect }: { current: string | null; onClose: () => void; onSelect: (code: string) => void }) {
   const shelves = useRegisteredShelves();
   return <HaizenSheet title="棚を選ぶ" onClose={onClose}>
     <h2 className="text-[17px] font-black">棚を選ぶ</h2>
     {shelves.isError && <p role="alert" className="text-[var(--hp-ng)]">棚を表示できません</p>}
-    <div className="grid grid-cols-2 gap-2">
+    <div className="flex flex-col">
       {shelves.data?.shelves.map(shelf =>
-        <button key={shelf.shelfCodeRaw} type="button" onClick={() => onSelect(shelf.shelfCodeRaw)}
-          className="min-h-[52px] rounded-xl border border-[var(--hp-line)] bg-[var(--hp-bg)] px-2 text-[17px] font-black text-[var(--hp-shelf)]">
-          {haizenShelfName(shelf)}
+        <button key={shelf.shelfCodeRaw} type="button" onClick={() => onSelect(shelf.shelfCodeRaw)} aria-pressed={shelf.shelfCodeRaw === current}
+          className="grid min-h-14 w-full grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)] items-center gap-3 border-b border-[var(--hp-line)] px-3 py-2 text-left aria-pressed:bg-[var(--hp-panel2)]">
+          <span className={'truncate text-[15px] font-bold ' + hp.muted}>{shelf.machineName ? normalizeMachineName(shelf.machineName) : ''}</span>
+          <span className="break-words text-right text-xl font-black leading-tight text-[var(--hp-shelf)]">{haizenShelfName(shelf)}</span>
         </button>
       )}
     </div>
@@ -55,9 +55,9 @@ function ShelfSheet({ onClose, onSelect }: { onClose: () => void; onSelect: (cod
 }
 
 function ShelfRecord({ target, onOpen, busy }: { target: StocktakeTargetDto; onOpen: () => void; busy: boolean }) {
-  return <button type="button" className={shelfRow} disabled={busy} onClick={onOpen}>
-    <span className="flex-1 truncate text-[var(--hp-shelf)]">{target.shelfName ?? '棚なし'}</span>
-    <span className="font-mono text-[#fb923c]">{target.countedQuantity == null ? '—' : '×' + target.countedQuantity}</span>
+  return <button type="button" className={grayButton + ' flex min-h-10 max-w-full shrink-0 items-center gap-2 self-start px-2.5 py-1 text-left text-sm'} disabled={busy} onClick={onOpen}>
+    <span className="min-w-0 break-words text-[var(--hp-shelf)]">{target.shelfName ?? '棚なし'}</span>
+    <span className="font-mono">{target.countedQuantity == null ? '—' : '×' + target.countedQuantity}</span>
   </button>;
 }
 
@@ -86,7 +86,13 @@ export function StocktakePhone() {
   const hitTargets = hit ? targets.filter(target => hit.targetIds.includes(target.id)) : [];
   const slipMatch = target ? combineStocktakeSlipMatch(target) : null;
   const completed = query.data?.completed ?? 0;
-  const visible = filterStocktakeTargets(targets, filter, search);
+  const matched = filterStocktakeTargets(targets, filter, search);
+  const visible = stocktakeUnlinkedFirst(matched);
+  const recordScroll = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (recordScroll.current) recordScroll.current.scrollTop = 0;
+  }, [selectedId]);
 
   useEffect(() => {
     if (!notice || notice.error) return;
@@ -152,7 +158,7 @@ export function StocktakePhone() {
 
   function addRecord(part?: Pick<StocktakePart, 'fseiban' | 'fhincd'>, slip?: { kind: StocktakeSlipKind; raw: string }) {
     void runOnline(async () => {
-      await recordPart(part ? { fseiban: part.fseiban, fhincd: part.fhincd, slip } : {}, Boolean(part));
+      await recordPart(part ? { fseiban: part.fseiban, fhincd: part.fhincd, slip } : {}, true);
       if (!part) setNotice({ text: '票なしで記録を始めました' });
     }, error => showFailure(error, '記録を始められません'));
   }
@@ -188,7 +194,7 @@ export function StocktakePhone() {
           setHit({ ...found, raw });
         } else {
           const { fseiban, fhincd } = found.part;
-          await recordPart({ fseiban, fhincd, slip });
+          await recordPart({ fseiban, fhincd, slip }, true);
           setNotice({ text: '部品を記録しました' });
         }
       } else if (target) {
@@ -258,89 +264,83 @@ export function StocktakePhone() {
     <div className={hp.content}>
       <HaizenHeader title="棚卸" onBack={goBack} />
       {target ? <>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 pb-3.5 pt-1">
-          {stocktakeHasPart(target) ? <section className={panel + ' p-3'}>
-            <h2 className="mb-1.5 break-words text-[22px] font-black"><StocktakePartName target={target} /></h2>
-            <dl className="flex flex-wrap gap-x-3.5 gap-y-1">
-              {([['製番', target.fseiban], ['品番', target.fhincd], ['機種名', normalizeMachineName(target.machineName) || null]] as const)
-                .map(([label, value]) => <div key={label} className="flex min-w-0 items-baseline gap-1.5">
-                  <dt className={'shrink-0 text-xs ' + hp.faint}>{label}</dt>
-                  <dd className="break-all font-mono text-[15px] font-bold">{value ?? '—'}</dd>
-                </div>)}
-            </dl>
-          </section> : <section className="space-y-1.5">
-            <h3 className={sectionTitle}>部品</h3>
-            <button type="button" disabled={busy} onClick={() => { setNotice(undefined); setPartSearch(''); }}
-              className={fieldButton + ' border-[var(--hp-ng)] text-xl text-[var(--hp-ng)]'}>部品を決める</button>
-          </section>}
-          <section className="space-y-1.5">
-            <h3 className={sectionTitle}>棚</h3>
-            <button type="button" disabled={busy} onClick={() => setShelfOpen(true)}
-              className={fieldButton + ' border-[color-mix(in_srgb,var(--hp-shelf)_55%,var(--hp-line))]'}>
-              <span className={'flex-1 truncate ' + (target.shelfName ? 'text-xl text-[var(--hp-shelf)]' : 'text-[17px] ' + hp.faint)}>
-                {target.shelfName ?? '棚を選ぶ'}
-              </span>
+        <div ref={recordScroll} className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 pb-3 pt-1">
+          <div className="flex shrink-0 items-center gap-3 border-b border-[var(--hp-line)] pb-2.5">
+            <div className="min-w-0 flex-1">
+              <h2 className="break-words text-[23px] font-black leading-[1.15]"><StocktakePartName target={target} /></h2>
+              <p className={'mt-1 flex flex-wrap gap-x-2.5 font-mono text-sm font-bold ' + hp.muted}>
+                {stocktakeHasPart(target) ? [normalizeMachineName(target.machineName), target.fseiban, target.fhincd].filter(Boolean)
+                  .map((value, index) => <span key={index} className="max-w-full break-all">{value}</span>) : '製番・品番なし'}
+              </p>
+            </div>
+            {!stocktakeHasPart(target) && <button type="button" disabled={busy} onClick={() => { setNotice(undefined); setPartSearch(''); }}
+              className={grayButton + ' h-12 shrink-0 border-[var(--hp-line)] bg-transparent px-3 text-[15px]'}>部品を決める</button>}
+          </div>
+          <div className="flex shrink-0 items-center gap-2.5">
+            <span className={rowLabel}>棚</span>
+            <button type="button" aria-label="棚を選ぶ" disabled={busy} onClick={() => setShelfOpen(true)}
+              className={grayButton + ' min-h-[52px] min-w-0 flex-1 break-words px-3 py-1 text-left leading-[1.2]'}>
+              <span className={target.shelfName ? 'text-xl text-[var(--hp-shelf)]' : 'text-lg ' + hp.muted}>{target.shelfName ?? '選ぶ'}</span>
             </button>
-          </section>
-          <section className="space-y-1.5">
-            <h3 className={sectionTitle}>個数</h3>
-            <div className="flex gap-2">
-              <button type="button" aria-label="1つ減らす" disabled={busy || !target.countedQuantity}
-                className={quantityControl + ' w-[60px] shrink-0 text-[30px] text-[#fb923c]'}
-                onClick={() => saveCount((target.countedQuantity ?? 0) - 1)}>−</button>
-              <button type="button" aria-label="個数を入れる" disabled={busy}
-                className={quantityControl + ' flex-1 ' + (target.countedQuantity == null ? 'text-[17px] ' + hp.faint : 'font-mono text-[30px] text-[#fb923c]')}
-                onClick={() => { setNotice(undefined); setCountDraft(String(target.countedQuantity ?? '')); }}>
-                {target.countedQuantity ?? '数を入れる'}
-              </button>
-              <button type="button" aria-label="1つ増やす" disabled={busy || target.countedQuantity === 99999}
-                className={quantityControl + ' w-[60px] shrink-0 text-[30px] text-[#fb923c]'}
-                onClick={() => saveCount((target.countedQuantity ?? 0) + 1)}>＋</button>
-            </div>
-          </section>
-          <section className="space-y-1.5">
-            <h3 className={sectionTitle}>写真</h3>
-            <div className="grid grid-cols-3 gap-2">
-              {STOCKTAKE_PHOTO_SLOTS.map(slot => {
-                const filled = stocktakeHasPhoto(target, slot);
-                return <button key={slot} type="button" disabled={busy} onClick={() => openCamera(slot)}
-                  aria-label={'写真' + slot + (filled ? 'を撮り直す' : 'を撮る')}
-                  className={'relative grid aspect-[3/4] min-h-0 place-items-center overflow-hidden rounded-xl border-2 bg-[var(--hp-panel)] text-[30px] font-light ' +
-                    (filled ? 'border-[var(--hp-teal)]' : 'border-dashed border-[var(--hp-line)] ' + hp.faint)}>
-                  {filled ? <StocktakePhoto target={target} slot={slot} /> : '＋'}
-                  <span className={'absolute left-1.5 top-1 text-[13px] font-black ' + hp.muted}>{slot}</span>
-                </button>;
-              })}
-            </div>
-          </section>
-          <section className="space-y-1.5">
-            <h3 className={sectionTitle}>票</h3>
-            {slipKinds.map(kind => {
-              const raw = kind === 'transfer' ? target.transferOrderBarcodeRaw : target.actualSlipRaw;
-              return <button key={kind} type="button" disabled={busy} onClick={() => setScan(kind)}
-                className={fieldButton + (kind === 'transfer'
-                  ? ' border-[color-mix(in_srgb,var(--hp-slip)_55%,var(--hp-line))]'
-                  : ' border-[color-mix(in_srgb,var(--hp-actual)_55%,var(--hp-line))]')}>
-                <span className={'w-[52px] shrink-0 text-sm ' + (kind === 'transfer' ? 'text-[var(--hp-slip)]' : 'text-[var(--hp-actual)]')}>
-                  {slipLabels[kind]}
-                </span>
-                <span className={'truncate font-mono text-lg ' + (raw ? '' : hp.faint)}>{raw ?? '読み取る'}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2.5">
+            <span className={rowLabel}>個数</span>
+            <button type="button" aria-label="1つ減らす" disabled={busy || !target.countedQuantity}
+              className={grayButton + ' h-[52px] w-[52px] shrink-0 text-[28px]'}
+              onClick={() => saveCount((target.countedQuantity ?? 0) - 1)}>−</button>
+            <button type="button" aria-label="個数を入れる" disabled={busy}
+              className={grayButton + ' h-[52px] w-[88px] shrink-0 font-mono tabular-nums ' + (target.countedQuantity == null ? 'text-base ' + hp.muted : 'text-[26px]')}
+              onClick={() => { setNotice(undefined); setCountDraft(String(target.countedQuantity ?? '')); }}>
+              {target.countedQuantity ?? '未入力'}
+            </button>
+            <button type="button" aria-label="1つ増やす" disabled={busy || target.countedQuantity === 99999}
+              className={grayButton + ' h-[52px] w-[52px] shrink-0 text-[28px]'}
+              onClick={() => saveCount((target.countedQuantity ?? 0) + 1)}>＋</button>
+          </div>
+          <div className="grid max-h-[300px] min-h-[150px] flex-1 basis-[150px] grid-cols-3 gap-2">
+            {STOCKTAKE_PHOTO_SLOTS.map(slot => {
+              const filled = stocktakeHasPhoto(target, slot);
+              return <button key={slot} type="button" disabled={busy} onClick={() => openCamera(slot)}
+                aria-label={'写真' + slot + (filled ? 'を撮り直す' : 'を撮る')}
+                className={'relative grid min-h-0 place-items-center overflow-hidden rounded-xl border-2 border-[var(--hp-line)] bg-[var(--hp-panel2)] ' + hp.muted + (filled ? '' : ' border-dashed')}>
+                {filled ? <StocktakePhoto target={target} slot={slot} /> : <HaizenIcon name="photo" className="size-10" />}
+                <span className={'absolute left-1.5 top-1.5 rounded-lg px-2 py-0.5 text-[22px] font-black leading-none ' +
+                  (filled ? 'bg-[color-mix(in_srgb,var(--hp-bg)_80%,transparent)]' : '')}>{slot}</span>
               </button>;
             })}
+          </div>
+          <div className="flex shrink-0 flex-col gap-1">
+            <div className="flex items-center gap-2.5">
+              <span className={rowLabel}>票</span>
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                {slipKinds.map(kind => {
+                  const raw = kind === 'transfer' ? target.transferOrderBarcodeRaw : target.actualSlipRaw;
+                  return <button key={kind} type="button" disabled={busy} onClick={() => setScan(kind)}
+                    className={grayButton + ' flex h-11 min-w-0 items-center gap-2 px-2.5 text-left'}>
+                    <span className={'shrink-0 text-xs ' + hp.muted}>{slipLabels[kind]}</span>
+                    <span className={'min-w-0 truncate font-mono text-sm ' + (raw ? '' : hp.muted)}>{raw ?? '読み取る'}</span>
+                  </button>;
+                })}
+              </div>
+            </div>
             {slipMatch !== null && <p className={'text-[13px] font-extrabold ' + (slipMatch ? 'text-[var(--hp-ok)]' : 'text-[var(--hp-ng)]')}>
               {slipMatch ? '製番・品番が合っています' : '製番か品番が違います'}
             </p>}
-          </section>
-          {stocktakeHasPart(target) && <section className="flex flex-col gap-1.5">
-            <h3 className={sectionTitle}>同じ部品の別の棚</h3>
-            {siblings.filter(other => other.id !== target.id).map(other =>
-              <ShelfRecord key={other.id} target={other} busy={busy} onOpen={() => setSelectedId(other.id)} />)}
-            <button type="button" className={addShelf} disabled={busy} onClick={() => addRecord(target)}>＋ 別の棚にもある</button>
-            {siblings.length > 1 && <p className={'text-[13px] font-extrabold ' + hp.muted}>
-              {siblings.length}か所 合計 <b className="text-[#fb923c]">×{stocktakeTotal(siblings) ?? '—'}</b>
-            </p>}
-          </section>}
-          <button type="button" className={addShelf + ' !border-solid border-[var(--hp-ng)] text-[var(--hp-ng)]'} disabled={busy}
+          </div>
+          {stocktakeHasPart(target) && <div className="flex shrink-0 items-start gap-2.5">
+            <span className={rowLabel + ' pt-2.5'}>別の棚</span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <div className="flex flex-wrap gap-2">
+                {siblings.filter(other => other.id !== target.id).map(other =>
+                  <ShelfRecord key={other.id} target={other} busy={busy} onOpen={() => setSelectedId(other.id)} />)}
+                <button type="button" className={dashedButton + ' h-10 px-2.5 text-sm'} disabled={busy} onClick={() => addRecord(target)}>＋ 別の棚にもある</button>
+              </div>
+              {siblings.length > 1 && <p className={'text-[13px] font-extrabold ' + hp.muted}>
+                {siblings.length}か所 合計 <b className="text-[var(--hp-ink)]">×{stocktakeTotal(siblings) ?? '—'}</b>
+              </p>}
+            </div>
+          </div>}
+          <button type="button" className={grayButton + ' h-11 shrink-0 self-start px-5 text-[15px] text-[var(--hp-ng)]'} disabled={busy}
             onClick={() => { setNotice(undefined); setDeleteOpen(true); }}>この記録を消す</button>
         </div>
         <div className={hp.dock}>
@@ -353,21 +353,36 @@ export function StocktakePhone() {
         <div className="flex shrink-0 gap-2 px-3.5 pb-2 pt-1.5">
           <input aria-label="探す" className={hp.input + ' flex-1'} placeholder="製番・品番・品名・棚" value={search} onChange={event => setSearch(event.target.value)} />
         </div>
-        <div className="flex shrink-0 items-center gap-1.5 px-3.5 pb-2">
-          {stocktakeFilters.map(([key, label]) => <button key={key} type="button" className={hp.chip + ' !px-2 min-[380px]:!px-[13px]'}
-            aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
-          <span className={'ml-auto whitespace-nowrap text-[13px] tabular-nums ' + hp.faint}>{completed} / {targets.length}</span>
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 pb-2">
+          <div role="group" aria-label="絞り込み" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-[var(--hp-line)]">
+            {stocktakeFilters.map(([key, label]) => <button key={key} type="button"
+              className="h-10 whitespace-nowrap border-r border-[var(--hp-line)] px-2.5 text-sm font-bold text-[var(--hp-ink2)] last:border-r-0 aria-pressed:bg-[var(--hp-ink)] aria-pressed:text-[var(--hp-bg)]"
+              aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
+          </div>
+          <span className="ml-auto whitespace-nowrap text-xl font-black tabular-nums">{completed}<small className={'text-sm font-bold ' + hp.muted}> / {targets.length} 入力済</small></span>
         </div>
         <div className={hp.list}>
           {query.isError && <p role="alert" className="py-4 text-center text-[var(--hp-ng)]">部品を表示できません</p>}
           {query.isPending && <p className={hp.empty}>読込中…</p>}
           {query.data && (visible.length ? visible.map(target => <button key={target.id} type="button" disabled={busy} onClick={() => setSelectedId(target.id)}
-              className={panel + ' grid grid-cols-[minmax(0,1fr)_auto] gap-x-2.5 gap-y-1.5 px-3 py-[11px] text-left'}>
-              <strong className="truncate text-lg font-black">
-                <StocktakePartName target={target} places={groups.get(stocktakePartKey(target))?.length} />
-              </strong>
-              <span className="col-start-2 row-span-2 row-start-1 flex items-center gap-1"><StocktakeMarks target={target} /></span>
-              <span className={'truncate font-mono text-[13px] ' + hp.muted}>{stocktakePartLine(target)}</span>
+              className={panel + ' flex shrink-0 items-center gap-2.5 px-3 py-2.5 text-left'}>
+              <span className="min-w-0 flex-1">
+                <strong className="block truncate text-[17px] font-black">
+                  <StocktakePartName target={target} places={groups.get(stocktakePartKey(target))?.length} />
+                </strong>
+                <span className="mt-1 flex items-center gap-2 whitespace-nowrap text-sm font-bold">
+                  <span className={'min-w-0 max-w-full shrink-0 truncate rounded-lg px-2 font-extrabold ' +
+                    (target.shelfCodeRaw ? 'bg-[var(--hp-panel2)]' : 'border border-[var(--hp-line)] text-[var(--hp-ng)]')}>
+                    {target.shelfCodeRaw ? target.shelfName ?? target.shelfCodeRaw : '棚なし'}
+                  </span>
+                  <span className={'min-w-0 truncate ' + hp.muted}>{normalizeMachineName(target.machineName)}</span>
+                </span>
+                <span className="mt-1 flex items-center gap-2 whitespace-nowrap text-sm font-bold">
+                  {target.fseiban && <span className="shrink-0 font-mono">{target.fseiban}</span>}
+                  {target.fhincd && <span className="min-w-0 truncate rounded-md border border-[var(--hp-line)] px-1.5 font-mono">{target.fhincd}</span>}
+                </span>
+              </span>
+              <StocktakeMarks target={target} />
             </button>) : <p className={hp.empty}>ありません</p>)}
         </div>
         <div className={hp.dock}>
@@ -381,16 +396,15 @@ export function StocktakePhone() {
         className={'pointer-events-none absolute inset-x-3 bottom-24 z-10 mx-auto w-fit rounded-2xl px-4 py-2.5 text-center text-[15px] font-black ' +
           (notice.error ? 'bg-[var(--hp-panel2)] text-[var(--hp-ng)]' : 'bg-[var(--hp-ink)] text-[var(--hp-bg)]')}>{notice.text}</div>}
     </div>
-    {shelfOpen && <ShelfSheet onClose={() => setShelfOpen(false)} onSelect={selectShelf} />}
+    {shelfOpen && <ShelfSheet current={target?.shelfCodeRaw ?? null} onClose={() => setShelfOpen(false)} onSelect={selectShelf} />}
     {deleteOpen && target && <HaizenSheet title="この記録を消す" onClose={() => { if (!busy) setDeleteOpen(false); }}>
       <div className="flex flex-col gap-2.5">
-        <h2 className="break-words text-[17px] font-black">{stocktakeHasPart(target) ? target.partName ?? target.fhincd : '部品未定'}</h2>
-        <p className="font-extrabold text-[var(--hp-shelf)]">{target.shelfName ?? '—'}</p>
+        <h2 className="break-words text-[19px] font-black">{stocktakeHasPart(target) ? target.partName ?? target.fhincd : '部品未定'}</h2>
+        <p className={'text-sm font-black ' + hp.muted}>棚 <b className="ml-2 text-lg text-[var(--hp-shelf)]">{target.shelfName ?? '—'}</b></p>
         {notice?.error && <p role="alert" className="text-[var(--hp-ng)]">{notice.text}</p>}
-        <div className="flex gap-2">
-          <button type="button" disabled={busy} onClick={() => setDeleteOpen(false)} className={dockSecondary + ' flex-1'}>やめる</button>
-          <button type="button" disabled={busy} onClick={removeTarget}
-            className={dockSecondary + ' flex-1 border-[var(--hp-ng)] text-[var(--hp-ng)]'}>消す</button>
+        <div className="flex justify-end gap-2">
+          <button type="button" disabled={busy} onClick={() => setDeleteOpen(false)} className={sheetButton}>やめる</button>
+          <button type="button" disabled={busy} onClick={removeTarget} className={sheetButton + ' text-[var(--hp-ng)]'}>消す</button>
         </div>
       </div>
     </HaizenSheet>}
@@ -398,7 +412,7 @@ export function StocktakePhone() {
       <h2 className="text-[17px] font-black">{hit.part.partName ?? hit.part.fhincd}<StocktakePlaceTag places={hitTargets.length} /></h2>
       <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto">
         {hitTargets.map(record => <ShelfRecord key={record.id} target={record} busy={busy} onOpen={() => openHit(record.id)} />)}
-        <button type="button" className={addShelf} disabled={busy} onClick={() => addRecord(hit.part, hit.kind ? { kind: hit.kind, raw: hit.raw } : undefined)}>＋ 別の棚で記録する</button>
+        <button type="button" className={dashedButton + ' h-12 self-start px-4'} disabled={busy} onClick={() => addRecord(hit.part, hit.kind ? { kind: hit.kind, raw: hit.raw } : undefined)}>＋ 別の棚で記録する</button>
       </div>
       {notice?.error && <p role="alert" className="text-[var(--hp-ng)]">{notice.text}</p>}
     </HaizenSheet>}

@@ -1,6 +1,6 @@
 import { stocktakePartKey, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
-import { stocktakeSearchWords, type StocktakeSearchWords } from './stocktakeView';
+import { stocktakeSearchWords, type StocktakeSearchWords } from './stocktakeSearch';
 
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 

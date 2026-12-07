@@ -18,9 +18,8 @@ import { pushClientKeyToNative } from '../../features/mobile-placement/nativeLoc
 import { nativeShelfPhotoUrl } from '../../features/mobile-placement/shelfPhoto/deviceShelfPhotos';
 import { stocktakeCameraConstraints } from '../../features/mobile-placement/shelfPhoto/shelfPhotoCameraConstraints';
 import { hasStocktakePart } from '../../features/stocktake/stocktakeItemTarget';
-import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeView';
+import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeSearch';
 
-import { StocktakePanel } from './viewer/StocktakePanel';
 import { useStocktakeEnabled } from './viewer/useStocktakeEnabled';
 import { useStocktakeItemToggle, type StocktakeItemToggle } from './viewer/useStocktakeItemToggle';
 import { useViewerData, useViewerDataUpdatedAt } from './viewer/useViewerData';
@@ -31,17 +30,31 @@ import type { ViewerMoreTab } from '../../features/kiosk/viewer/ViewerMoreMenu';
 import type { ViewerSearchWords } from '../../features/kiosk/viewer/viewerSearch';
 import type { ViewerWorkTab } from '../../features/kiosk/viewer/ViewerWorkScreens';
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
-import type { StocktakeSearchWords } from '../../features/stocktake/stocktakeView';
+import type { StocktakeSearchWords } from '../../features/stocktake/stocktakeSearch';
+import type { ComponentProps } from 'react';
 
 const isNative = isHaizenNativeAvailable;
 const ViewerMobileScreens = lazy(() => import('./viewer/ViewerMobileScreens'));
 const ViewerMoreMenu = lazy(() => import('../../features/kiosk/viewer/ViewerMoreMenu'));
+let loadedStocktakePanel: typeof import('./viewer/StocktakePanel').StocktakePanel | undefined;
+const loadStocktakePanel = () => import('./viewer/StocktakePanel').then(({ StocktakePanel }) => {
+  loadedStocktakePanel = StocktakePanel;
+  return { default: StocktakePanel };
+});
+const LazyStocktakePanel = lazy(loadStocktakePanel);
+const workTabs = [['verify', '照合'], ['place', '配膳']] as const;
+/** Wait until the shelf list is up and the screen is left untouched before prewarming screens. */
+const WORK_PREWARM_DELAY_MS = 3000;
+
+function StocktakePanel(props: ComponentProps<typeof LazyStocktakePanel>) {
+  // A resolved import still makes lazy suspend on its first render. Keep the chosen component for this mount.
+  const [Panel] = useState(() => loadedStocktakePanel ?? LazyStocktakePanel);
+  return <Panel {...props} />;
+}
+
 const ViewerStocktakePanel = memo(StocktakePanel);
 const emptyStocktake: TargetList = { targets: [], completed: 0, mailDomain: null };
 const emptyPlacements: HaizenOverviewRow[] = [];
-const workTabs = [['verify', '照合'], ['place', '配膳']] as const;
-/** After the shelf list is up and the screen is left untouched this long, draw the work screens hidden so the first 照合 opens without loading. */
-const WORK_PREWARM_DELAY_MS = 3000;
 
 function RetryShelfPhoto({ setFailed }: { setFailed: (failed: boolean) => void }) {
   const updatedAt = useViewerDataUpdatedAt();
@@ -289,11 +302,17 @@ export function KioskViewerPage() {
   useEffect(() => { pushClientKeyToNative(); }, []);
   const hasData = data !== undefined;
   useEffect(() => {
-    if (!hasData || workPrewarmed || !isNative()) return;
+    if (!hasData || workPrewarmed) return;
     let timer: number | undefined;
     let idle: number | undefined;
-    const start = () => startTransition(() => { setWorkPrewarmed(true); setMobileStarted(true); });
-    // Each touch restarts the wait, so the hidden screens are drawn only while the hand is off the screen.
+    const start = () => {
+      stopWaiting();
+      if (!loadedStocktakePanel) {
+        void loadStocktakePanel().catch(() => { /* A tab press can retry a failed preload. */ });
+      }
+      if (isNative()) startTransition(() => { setWorkPrewarmed(true); setMobileStarted(true); });
+    };
+    // Each touch restarts the wait, so prewarming runs while the hand is off the screen.
     const wait = () => {
       window.clearTimeout(timer);
       if (idle !== undefined) window.cancelIdleCallback(idle);
@@ -303,13 +322,14 @@ export function KioskViewerPage() {
         else start();
       }, WORK_PREWARM_DELAY_MS);
     };
-    wait();
-    window.addEventListener('pointerdown', wait, true);
-    return () => {
+    const stopWaiting = () => {
       window.removeEventListener('pointerdown', wait, true);
       window.clearTimeout(timer);
       if (idle !== undefined) window.cancelIdleCallback(idle);
     };
+    wait();
+    window.addEventListener('pointerdown', wait, true);
+    return stopWaiting;
   }, [hasData, workPrewarmed]);
   useEffect(() => {
     if (!stocktake) return;
@@ -402,9 +422,11 @@ export function KioskViewerPage() {
     </Suspense>}
     {!mobileTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
     {!mobileTab && !stocktake && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
-    {stocktake && (stocktakeQuery.data || stocktakeQuery.isPending) && <ViewerStocktakePanel {...(stocktakeQuery.data ?? emptyStocktake)} enabled={stocktakeEnabled.enabled} onToggleEnabled={stocktakeEnabled.toggle} words={stocktakeWords} searchOpen={searchOpen}
-      items={data?.placements.rows ?? emptyPlacements} shelfName={itemShelfName} item={item}
-      onWords={setStocktakeWords} onCloseSearch={closeSearch} />}
+    {stocktake && (stocktakeQuery.data || stocktakeQuery.isPending) && <Suspense fallback={<p className="flex-1 p-3 text-inv-muted">読込中…</p>}>
+      <ViewerStocktakePanel {...(stocktakeQuery.data ?? emptyStocktake)} enabled={stocktakeEnabled.enabled} onToggleEnabled={stocktakeEnabled.toggle} words={stocktakeWords} searchOpen={searchOpen}
+        items={data?.placements.rows ?? emptyPlacements} shelfName={itemShelfName} item={item}
+        onWords={setStocktakeWords} onCloseSearch={closeSearch} />
+    </Suspense>}
     {data && <ShelfList hidden={!showShelfList} shelves={visibleShelves} rowsByShelf={rowsByShelf} targetsByShelf={targetsByShelf} onSelect={setShelfCode} />}
     {data && inShelf && current && <ShelfDetails current={current} rowsByShelf={rowsByShelf} focusRowId={focusRowId} item={item} enabled={stocktakeEnabled.enabled} />}
     {data && historyStarted && <VerifyHistory hidden={!showHistory} shelvesByCode={shelvesByCode} data={data.verifyRecords.records} shelfNames={shelfNames} needles={needles} hasWord={hasWord}
