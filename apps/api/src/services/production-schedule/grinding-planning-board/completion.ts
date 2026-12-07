@@ -77,7 +77,7 @@ async function pruneBoard(siteKey: string, snapshotOrder: string[]): Promise<voi
         // Seibans added after the snapshot were not judged, so they are never in `completed`.
         if (!order.some((fseiban) => completed.has(fseiban))) return;
         await saveSeibanOrderInTransaction(client, state, order.filter((fseiban) => !completed.has(fseiban)));
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
       return;
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2034' || attempt === 1) throw error;

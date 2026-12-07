@@ -152,7 +152,7 @@ describe('post-ingest completion pruning', () => {
     expect(mocks.state.seibanOrder).toEqual(['B', 'C', 'D', 'E', 'F']);
     expect(mocks.state.uncheckedFseibans).toEqual(['B', 'C']);
     expect(mocks.state.version).toBe(1);
-    expect(mocks.transaction.mock.calls[0][1]).toEqual({ isolationLevel: 'Serializable' });
+    expect(mocks.transaction.mock.calls[0][1]).toEqual({ isolationLevel: 'ReadCommitted' });
   });
   it('keeps a seiban with another unfinished part or missing completion detail', async () => {
     process('1', 'A', '305', true); process('2', 'A', '305', false, false, 'OTHER');
