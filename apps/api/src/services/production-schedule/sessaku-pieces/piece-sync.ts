@@ -93,15 +93,21 @@ export async function publishSessakuPieceProgress(tx: Prisma.TransactionClient, 
   }
 }
 
-export async function prepareSessakuPiecePublication(tx: Prisma.TransactionClient, rows: readonly { rowData: unknown }[]) {
+export async function prepareSessakuPiecePublication(
+  tx: Prisma.TransactionClient, rows: readonly { rowData: unknown }[], rowIds: readonly string[] = []
+) {
   const keys = [...new Map(rows.map((row) => { const key = sessakuPieceKeyFromRow(row.rowData); return [encodeSessakuPieceKey(key), key]; })).values()];
   const sets = await readSessakuPieceSetsByKeys(tx, keys);
   const activeKeys = keys.filter((key) => sets.get(encodeSessakuPieceKey(key))?.pieces.length || sets.get(encodeSessakuPieceKey(key))?.sourcePieceSetId);
-  if (!activeKeys.length) return [];
+  if (!activeKeys.length) {
+    if (rowIds.length) await prelockPlanningSourceWrites(tx, [...rowIds]);
+    return [];
+  }
   await acquireSessakuPieceLogicalLocks(tx, activeKeys);
   const states = await readSessakuPiecePublicationState(tx, activeKeys);
   if (states.length) await acquireSessakuPieceBoardStateLocks(tx);
   const previousIds = states.flatMap(({ previous }) => previous ? [previous.id] : []);
+  if (rowIds.length || previousIds.length) await prelockPlanningSourceWrites(tx, [...rowIds, ...previousIds]);
   if (previousIds.length) await prelockOrderAssignmentReleaseSlots(tx, previousIds);
   return states;
 }

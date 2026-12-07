@@ -217,8 +217,7 @@ export async function refreshSupersededProductionScheduleRows(
 
     const becomingVisible = toClear.filter((row) => !row.resourceDropped).map((row) => row.id);
     const pairs = await lockSupersededOrderCarryOverPairs(tx, toMark, becomingVisible);
-    // Marking a mounted row takes the lane gate via the mount trigger. Lock
-    // later marker chunks and carry-over FK targets before that trigger runs.
+    // Lock later marker chunks and carry-over FK targets in one ordered batch.
     const lockIds = [...new Set([...toMark, ...toClear.map((row) => row.id), ...pairs.map((pair) => pair.targetId)])];
     if (lockIds.length > 0) await prelockPlanningSourceWrites(tx, lockIds);
     if (pairs.length > 0) {

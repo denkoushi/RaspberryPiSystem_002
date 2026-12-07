@@ -226,8 +226,8 @@ describe('production-schedule-command.service', () => {
     if (field === 'processingType') await upsertProductionScheduleProcessingType({ rowId: 'row', locationKey: 'site', processingType: '' });
     if (field === 'dueDate') await upsertProductionScheduleDueDate({ rowId: 'row', locationKey: 'site', dueDateText: '' });
     expect(sharedScheduleFieldsRepository.updateRowNoteFields).toHaveBeenCalledExactlyOnceWith('row', { [field]: field === 'note' ? '' : null }, prisma);
-    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
-    const [sql, rowId] = vi.mocked(prisma.$executeRaw).mock.calls[0];
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(field === 'dueDate' ? 2 : 1);
+    const [sql, rowId] = vi.mocked(prisma.$executeRaw).mock.calls.at(-1)!;
     expect(String(sql)).toContain('DELETE FROM "ProductionScheduleRowNote"');
     expect(String(sql)).toContain('"dueDate" IS NULL');
     expect(String(sql)).toContain('BTRIM("note"');
@@ -246,6 +246,9 @@ describe('production-schedule-command.service', () => {
       vi.mocked(sharedScheduleFieldsRepository.findRowNoteByRowId).mockResolvedValue({ dueDate: beforeDueDate } as never);
     });
     await upsertProductionScheduleDueDate({ rowId: 'row', locationKey: 'site', dueDateText: '2026-11-20' });
+    expect(String(vi.mocked(prisma.$executeRaw).mock.calls[0][0])).toContain('pg_advisory_xact_lock');
+    expect(vi.mocked(prisma.$executeRaw).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(acquireProductionScheduleParentRowLockInTransaction).mock.invocationCallOrder[0]);
     expect(vi.mocked(acquireProductionScheduleParentRowLockInTransaction).mock.invocationCallOrder[0])
       .toBeLessThan(vi.mocked(sharedScheduleFieldsRepository.findRowNoteByRowId).mock.invocationCallOrder[0]);
     expect(prisma.productionScheduleDueDateAuditLog.create).toHaveBeenCalledExactlyOnceWith({ data: expect.objectContaining({

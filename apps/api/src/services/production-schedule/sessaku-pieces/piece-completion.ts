@@ -34,7 +34,7 @@ export async function reconcileSessakuPieceProgress(tx: Prisma.TransactionClient
   const isCompleted = aggregateSessakuPieceCompletion(set.pieces, external?.isExternallyCompleted === true, supplement?.plannedQuantity ?? set.plannedQuantity);
   if (!set.pieces.length && set.sourcePieceSetId && !previous && !isCompleted) return { sourceRowId: winner.id, parentIsCompleted: false };
   if (previous?.isCompleted !== isCompleted) {
-    // A Progress write can clear a mount and take the lane gate.
+    // Release the order slots before changing Progress and clearing the mount.
     const assignments = isCompleted
       ? await tx.productionScheduleOrderAssignment.findMany({ where: { csvDashboardRowId: winner.id }, orderBy: { location: 'asc' } })
       : [];

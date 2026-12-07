@@ -329,8 +329,7 @@ export class CsvDashboardIngestor {
                 await prisma.$transaction(async (tx) => {
                   await acquireFkojunstStatusMailCriticalTransactionLock(tx);
                   const previous = await tx.csvDashboardRow.findMany({ where: { id: { in: rowIds } }, select: { rowData: true } });
-                  const states = await prepareSessakuPiecePublication(tx, [...previous, ...chunk]);
-                  await prelockPlanningSourceWrites(tx, rowIds);
+                  const states = await prepareSessakuPiecePublication(tx, [...previous, ...chunk], rowIds);
                   for (const u of chunk) await tx.csvDashboardRow.update({ where: { id: u.id }, data: {
                     occurredAt: u.occurredAt, rowData: u.rowData, sourceIngestRunId: u.sourceIngestRunId,
                     sourceRowOrdinal: u.sourceRowOrdinal, sourceIngestRunStartedAt: u.sourceIngestRunStartedAt

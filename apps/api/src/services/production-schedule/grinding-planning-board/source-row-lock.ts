@@ -4,7 +4,7 @@ import { ApiError } from '../../../lib/errors.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 
-/** Prelock batches whose source writes can clear a mount and take the lane gate mid-transaction. */
+/** Prelock source rows in a consistent order before a batch can clear mounts or release order slots. */
 export function prelockPlanningSourceWrites(client: Pick<Prisma.TransactionClient, '$executeRaw'>, rowIds: string[]) {
   return client.$executeRaw`
     SELECT "id" FROM "CsvDashboardRow"

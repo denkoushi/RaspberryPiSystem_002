@@ -8,7 +8,7 @@ import { readOverrides } from './grinding-planning-board/source.js';
 import { lockState } from './grinding-planning-board/state.js';
 import { lockPlanningSourceRows } from './grinding-planning-board/source-row-lock.js';
 import type { MountCompletionGuard } from './grinding-planning-board/shared.js';
-import { runDueDateTransaction } from './due-date-transaction.js';
+import { acquireProductionScheduleSeibanDueDateLock, runDueDateTransaction } from './due-date-transaction.js';
 import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, findSessakuPieceWinner, sessakuPieceParentItemId, readSessakuPieceSet, sessakuPieceKeyFromRow, supportsSessakuPieceRelations } from './sessaku-pieces/piece-key.js';
 import { reconcileSessakuPieceQuantities } from './sessaku-pieces/piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './sessaku-pieces/piece-completion.js';
@@ -227,8 +227,7 @@ export async function driveProductionScheduleRowCompletion(params: {
         return;
       }
       if (unchanged) return;
-      // A completion can clear a mount and take the lane gate. Release the
-      // assignment first, before taking the gate and waiting for slot locks.
+      // Release the order slot before changing Progress and clearing the mount.
       if (currentAssignment) {
         const tDeleteStart = performance.now();
         const releaseResult = await releaseOrderAssignmentAtLocation(tx, {
@@ -384,6 +383,8 @@ export async function upsertProductionScheduleDueDate(params: {
       throw new ApiError(400, '納期日はYYYY-MM-DD形式で入力してください');
     }
     const dueDate = dueDateValue ? new Date(`${dueDateValue}T00:00:00.000Z`) : null;
+    const { fseiban } = sessakuPieceKeyFromRow(row.rowData);
+    await acquireProductionScheduleSeibanDueDateLock(tx, fseiban);
     await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
     // Read Committed sees the preceding lock holder's commit in this new statement.
     const existing = await sharedScheduleFieldsRepository.findRowNoteByRowId(row.id, tx);

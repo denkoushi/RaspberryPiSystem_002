@@ -25,8 +25,8 @@ const after = new Date('2026-11-10T00:00:00.000Z');
 const actor = { locationKey: 'site-key', actorClientDeviceId: 'device', actorDeviceName: 'terminal' };
 const cases = [
   { action: 'row', isolationLevel: 'ReadCommitted', run: (date: string) => upsertProductionScheduleDueDate({ ...actor, rowId: 'row', dueDateText: date }), target: { csvDashboardRowId: 'row' } },
-  { action: 'seiban', isolationLevel: 'Serializable', run: (date: string) => upsertProductionScheduleSeibanDueDate({ ...actor, fseiban: 'ORDER', dueDateText: date }), target: { fseiban: 'ORDER' } },
-  { action: 'processing', isolationLevel: 'Serializable', run: (date: string) => upsertProductionScheduleSeibanProcessingDueDate({ ...actor, fseiban: 'ORDER', processingType: 'paint', dueDateText: date }), target: { fseiban: 'ORDER', processingType: 'paint' } }
+  { action: 'seiban', isolationLevel: 'ReadCommitted', run: (date: string) => upsertProductionScheduleSeibanDueDate({ ...actor, fseiban: 'ORDER', dueDateText: date }), target: { fseiban: 'ORDER' } },
+  { action: 'processing', isolationLevel: 'ReadCommitted', run: (date: string) => upsertProductionScheduleSeibanProcessingDueDate({ ...actor, fseiban: 'ORDER', processingType: 'paint', dueDateText: date }), target: { fseiban: 'ORDER', processingType: 'paint' } }
 ];
 let committedAudits: unknown[];
 beforeEach(() => {

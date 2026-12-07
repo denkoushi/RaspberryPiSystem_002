@@ -3,6 +3,7 @@ import { isAutoUnitSplitBusyError, sessakuPieceSqlState } from './piece-db-error
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardResourceCapacityResponse, SessakuPiecesAutoUnitSplitResponse } from '@raspi-system/shared-types';
 import { Prisma } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
+import { isSerializationFailure } from '../../../lib/serialization-failure.js';
 import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
@@ -397,7 +398,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
             if (isAutoUnitSplitBusyError(error) || isAutoUnitSplitYield(error)) throw error;
             if (error instanceof ApiError && error.statusCode >= 500) throw error;
             result.skippedCount += 1;
-            let reloadable = code === 'P2034' || code?.startsWith('STALE_')
+            let reloadable = isSerializationFailure(error) || code?.startsWith('STALE_')
               || ['SOURCE_ITEM_MISSING', 'PIECE_REFERENCED', 'AUTO_UNIT_SPLIT_BUDGET'].includes(code ?? '');
             if (code === 'AUTO_UNIT_SPLIT_BUDGET') {
               if (!targets) deferLot(params.siteKey, parentItemId, code);

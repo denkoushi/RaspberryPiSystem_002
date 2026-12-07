@@ -1,7 +1,8 @@
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { isRetryableDueDateTransactionError, runDueDateTransaction } from '../due-date-transaction.js';
+import { isSerializationFailure } from '../../../lib/serialization-failure.js';
+import { runDueDateTransaction } from '../due-date-transaction.js';
 
 const mocks = vi.hoisted(() => ({ transaction: vi.fn() }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: { $transaction: mocks.transaction } }));
@@ -11,6 +12,15 @@ const known = (code: string, meta?: Record<string, unknown>) =>
 
 const cases = [
   { name: 'P2034', error: known('P2034'), retry: true },
+  ...[
+    { kind: 'TransactionWriteConflict' },
+    { originalCode: '40001' },
+    { originalCode: '40P01' }
+  ].map((cause) => ({
+    name: `DriverAdapterError/${cause.kind ?? cause.originalCode}`,
+    error: Object.assign(new Error('commit failed', { cause }), { name: 'DriverAdapterError' }),
+    retry: true
+  })),
   ...['40001', '40P01'].flatMap((code) => [
     { name: `adapter P2010/${code}`, error: known('P2010', { driverAdapterError: { cause: { originalCode: code } } }), retry: true },
     { name: `native P2010/${code}`, error: known('P2010', { code }), retry: true }
@@ -26,7 +36,7 @@ beforeEach(() => vi.resetAllMocks());
 
 describe('due-date transaction retries', () => {
   it.each(cases)('$name: retry=$retry', async ({ error, retry }) => {
-    expect(isRetryableDueDateTransactionError(error)).toBe(retry);
+    expect(isSerializationFailure(error)).toBe(retry);
     const work = vi.fn();
     mocks.transaction.mockRejectedValueOnce(error).mockResolvedValue('saved');
     if (retry) {
