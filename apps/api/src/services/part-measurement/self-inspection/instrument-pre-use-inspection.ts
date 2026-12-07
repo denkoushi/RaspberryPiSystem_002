@@ -19,6 +19,7 @@ import {
   lockSessionRow
 } from './mutation-guards.js';
 import { assertOperatorEntryNotLockedByInspector } from './operator-entry-inspector-lock.js';
+import { assertInspectorIsNotOperator } from './operator-side-employee.js';
 import { resolveInspectorEmployeeRequired } from './entry-registration.js';
 import { assertOperatorEntryConfirmedForInspector } from './inspector-entry-eligibility.js';
 import { appendMeasurementOperation } from './measurement-actor-authentication.js';
@@ -108,9 +109,11 @@ export async function recordInspectorInstrumentPreUseInspection(
     if (!instrumentTag?.measuringInstrument) {
       throw new ApiError(404, '計測機器が登録されていません');
     }
-    if (operatorEntry.createdByEmployeeId === employee.id) {
-      throw new ApiError(409, '検査員はオペレータ本人とは別の社員を登録してください');
-    }
+    await assertInspectorIsNotOperator(
+      tx,
+      { sessionId, entryIndex, createdByEmployeeId: operatorEntry.createdByEmployeeId },
+      employee.id
+    );
     const instrument = instrumentTag.measuringInstrument;
     assertMeasuringInstrumentAvailableForSelfInspection(instrument);
 
