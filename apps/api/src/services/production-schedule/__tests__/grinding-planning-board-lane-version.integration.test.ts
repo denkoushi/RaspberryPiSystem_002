@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import type { Prisma } from '@prisma/client';
 
+import { ApiError } from '../../../lib/errors.js';
 import { createPrismaClient } from '../../../lib/prisma-client.js';
 import { isSerializationFailure } from '../../../lib/serialization-failure.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
@@ -68,7 +69,7 @@ async function fixture(tx: Prisma.TransactionClient, csvDashboardId?: string) {
     data: [
       { csvDashboardId, siteKey: '', resourceCd: '' },
       ...[primarySite, otherSite].flatMap((siteKey) => lanes.map((resourceCd) => ({ csvDashboardId, siteKey, resourceCd })))
-    ]
+    ], skipDuplicates: true
   });
   return {
     tx,
@@ -146,6 +147,7 @@ async function withTwoConnections(run: (f: Fixture, a: pg.Client, b: pg.Client) 
   } finally {
     await Promise.all([a.end(), b.end()]);
     await db!.productionScheduleGrindingPlanningBoardMount.deleteMany({ where: { sourceRow: { csvDashboardId: f.csvDashboardId } } });
+    await db!.productionScheduleGrindingPlanningBoardCompletionBlink.deleteMany({ where: { sourceRow: { csvDashboardId: f.csvDashboardId } } });
     await db!.csvDashboard.delete({ where: { id: f.csvDashboardId } });
   }
 }
@@ -361,16 +363,22 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     const { id } = await f.tx.productionScheduleGrindingPlanningBoardOverride.create({
       data: { ...f.site, itemKey: f.row.itemKey }
     });
-    await expectBump(f, laneKeys(['MAIN']), async () => {
-      const [result] = await f.tx.$queryRaw<Array<{ 'QUERY PLAN': Array<{ Triggers: Array<{ 'Trigger Name': string; Time: number }> }> }>>`
-        EXPLAIN (ANALYZE, FORMAT JSON) UPDATE "ProductionScheduleGrindingPlanningBoardOverride"
-        SET "orderPinned" = true WHERE id = ${id}
-      `;
-      const trigger = result['QUERY PLAN'][0].Triggers.find((entry) => entry['Trigger Name'] === 'planning_lane_version_update');
-      expect(trigger).toBeDefined();
-      console.info(`Override lane trigger with 60000 unrelated CSV rows: ${trigger!.Time} ms`);
-      expect(trigger!.Time).toBeLessThan(200);
-    });
+    await flushLaneChanges(f.tx);
+    const before = await versions(f);
+    const writeStarted = performance.now();
+    await f.tx.$executeRaw`
+      UPDATE "ProductionScheduleGrindingPlanningBoardOverride" SET "orderPinned" = true WHERE id = ${id}
+    `;
+    const writeMs = performance.now() - writeStarted;
+    expect(await versions(f)).toEqual(before);
+    const flushStarted = performance.now();
+    await f.tx.$executeRaw`SET CONSTRAINTS public.planning_board_lane_flush IMMEDIATE`;
+    const flushMs = performance.now() - flushStarted;
+    console.info(`Override update and lane flush with 60000 unrelated CSV rows: update ${writeMs} ms, flush ${flushMs} ms`);
+    expect(writeMs).toBeLessThan(200);
+    expect(flushMs).toBeLessThan(200);
+    const [lane] = laneKeys(['MAIN']);
+    expect(await versions(f)).toEqual({ ...before, [lane]: before[lane] + 1n });
   }, 20_000));
 
   it('checks lane keys with the empty search path used when restoring a dump', () => withFixture(async ({ tx, csvDashboardId }) => {
@@ -420,6 +428,134 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     await a.query('COMMIT');
     expect(BigInt(await read())).toBe(before + 2n);
   }));
+
+  it('Arrival advances the destination lane after a concurrent Override move commits', () => withTwoConnections(async (f, a, b) => {
+    const { csvDashboardId, site: { siteKey }, row: { itemKey } } = f;
+    await a.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    await a.query(`INSERT INTO "ProductionScheduleGrindingPlanningBoardArrival"
+      (id, "csvDashboardId", "siteKey", "itemKey", "arrivalDate")
+      VALUES ($1, $2, $3, $4, CURRENT_DATE)`, [randomUUID(), csvDashboardId, siteKey, itemKey]);
+    await b.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    await b.query(`INSERT INTO "ProductionScheduleGrindingPlanningBoardOverride"
+      (id, "csvDashboardId", "siteKey", "itemKey", "overrideResourceCd", "updatedAt")
+      VALUES ($1, $2, $3, $4, 'NEXT', now())`, [randomUUID(), csvDashboardId, siteKey, itemKey]);
+    await b.query('COMMIT');
+    const before = await versions({ ...f, tx: db! });
+    await a.query('COMMIT');
+    const main = `${siteKey}/MAIN`, next = `${siteKey}/NEXT`;
+    expect(await versions({ ...f, tx: db! })).toEqual({
+      ...before, [main]: before[main] + 1n, [next]: before[next] + 1n
+    });
+  }));
+
+  it('CompletionBlink dismissal advances the displayed lane at a concurrently registered site', () => withTwoConnections(async (f, a, b) => {
+    const { csvDashboardId, row: { sourceRowId, itemKey } } = f;
+    await db!.productionScheduleProgress.create({ data: { csvDashboardId, csvDashboardRowId: sourceRowId, isCompleted: true } });
+    await db!.productionScheduleGrindingPlanningBoardCompletionBlink.create({
+      data: { sourceRowId, itemKey, resourceCd: 'THIRD' }
+    });
+    await a.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    await a.query(`UPDATE "ProductionScheduleGrindingPlanningBoardCompletionBlink" SET "dismissedAt" = now()
+      WHERE "sourceRowId" = $1 AND "itemKey" = $2`, [sourceRowId, itemKey]);
+    await b.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    await b.query(`UPDATE "ProductionScheduleGrindingPlanningBoardLaneVersion" SET version = version + 1
+      WHERE "csvDashboardId" = $1 AND "siteKey" = '' AND "resourceCd" = ''`, [csvDashboardId]);
+    await b.query(`INSERT INTO "ProductionScheduleGrindingPlanningBoardLaneVersion" ("csvDashboardId", "siteKey", "resourceCd")
+      VALUES ($1, 'new-site', 'MAIN')`, [csvDashboardId]);
+    await b.query('COMMIT');
+    expect((await versions({ ...f, tx: db! }))['new-site/MAIN']).toBe(0n);
+    await a.query('COMMIT');
+    expect((await versions({ ...f, tx: db! }))['new-site/MAIN']).toBe(1n);
+  }));
+
+  it('returns ApiError 409 when the deferred lane flush deadlocks at COMMIT', async () => {
+    const csvDashboardId = PRODUCTION_SCHEDULE_DASHBOARD_ID;
+    const siteKey = `lane-deadlock-${randomUUID()}`;
+    const dbClient = db!;
+    const laneVersions = dbClient.productionScheduleGrindingPlanningBoardLaneVersion;
+    const states = dbClient.productionScheduleGrindingPlanningBoardState;
+    const blocker = new pg.Client({ connectionString: testDatabaseUrl });
+    let saved: Promise<unknown> | undefined;
+    const { count: createdDashboard } = await dbClient.csvDashboard.createMany({
+      data: [{ id: csvDashboardId, name: 'Lane version test', columnDefinitions: [], templateConfig: {} }], skipDuplicates: true
+    });
+    const { count: createdGate } = await laneVersions.createMany({
+      data: [{ csvDashboardId, siteKey: '', resourceCd: '' }], skipDuplicates: true
+    });
+    try {
+      await laneVersions.create({ data: { csvDashboardId, siteKey, resourceCd: 'MAIN' } });
+      const state = await states.create({ data: { csvDashboardId, siteKey, seibanOrder: ['SEIBAN-A'], uncheckedFseibans: [] } });
+      vi.doMock('../../../lib/prisma.js', () => ({ prisma: dbClient }));
+      const { boardRevision } = await import('../grinding-planning-board/state.js');
+      const { updateGrindingPlanningBoardSeibanOrder } = await import('../grinding-planning-board/write.js');
+      await blocker.connect();
+      await blocker.query('BEGIN');
+      await blocker.query("SET LOCAL statement_timeout = '4s'");
+      await blocker.query(`SELECT 1 FROM "ProductionScheduleGrindingPlanningBoardLaneVersion"
+        WHERE "csvDashboardId" = $1 AND "siteKey" = $2 AND "resourceCd" = 'MAIN' FOR NO KEY UPDATE`, [csvDashboardId, siteKey]);
+
+      const writer = Promise.withResolvers<number>();
+      saved = updateGrindingPlanningBoardSeibanOrder({
+        siteKey, sourceRevision: boardRevision(state), fseibans: []
+      }, async (tx) => {
+        const [row] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        writer.resolve(row.pid);
+      }).then(() => undefined, (error: unknown) => error);
+      const pid = await Promise.race([writer.promise, saved.then((error) => { throw error; })]);
+      await waitForBlockedWriter(blocker, pid);
+      expect((await blocker.query('SELECT query FROM pg_stat_activity WHERE pid = $1', [pid])).rows[0].query).toBe('COMMIT');
+      // The service already holds the gate and waits for MAIN. Close the cycle from the later waiter.
+      await blocker.query(`SELECT 1 FROM "ProductionScheduleGrindingPlanningBoardLaneVersion"
+        WHERE "csvDashboardId" = $1 AND "siteKey" = '' AND "resourceCd" = '' FOR NO KEY UPDATE`, [csvDashboardId]);
+      await blocker.query('COMMIT');
+      const error = await saved;
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ORDER' });
+      expect(await states.findUnique({ where: { id: state.id } })).toMatchObject({ version: state.version, seibanOrder: ['SEIBAN-A'] });
+    } finally {
+      await blocker.end();
+      await saved;
+      vi.doUnmock('../../../lib/prisma.js');
+      await states.deleteMany({ where: { csvDashboardId, siteKey } });
+      await laneVersions.deleteMany({ where: { csvDashboardId, siteKey } });
+      if (createdDashboard) await dbClient.csvDashboard.delete({ where: { id: csvDashboardId } });
+      else if (createdGate) await laneVersions.deleteMany({ where: { csvDashboardId, siteKey: '', resourceCd: '' } });
+    }
+  });
+
+  it('a donor due-date change advances the missing-standard-hours process lane', () => withFixture(async (f) => {
+    const { csvDashboardId, row: { sourceRowId }, tx } = f;
+    const productNo = randomUUID().slice(0, 24);
+    await tx.csvDashboardRow.update({ where: { id: sourceRowId }, data: { rowData: { ...sourceData, ProductNo: productNo } } });
+    await createRow(tx, csvDashboardId, { ...sourceData, FSIGENCD: 'NEXT' });
+    const note = await tx.productionScheduleRowNote.create({
+      data: { csvDashboardId, csvDashboardRowId: sourceRowId, note: '', dueDate: day }
+    });
+    await tx.productionScheduleMissingStandardHoursProcess.create({
+      data: { csvDashboardId, csvDashboardRowId: sourceRowId, fsezono: productNo, fkojun: '200', fkoteicd: 'NEXT', statusCode: 'S', sourceUpdatedAt: day }
+    });
+    await expectBump(f, laneKeys(['MAIN', 'NEXT'], [primarySite, otherSite]), async () => {
+      await tx.productionScheduleRowNote.update({ where: { id: note.id }, data: { dueDate: nextDay } });
+      // The shared-source triggers are added in a later migration. Exercise their flush input here.
+      await tx.$executeRaw`SELECT queue_planning_board_lane_changes(jsonb_build_array(jsonb_build_object('row_id', ${sourceRowId}::text)))`;
+    });
+  }, undefined, PRODUCTION_SCHEDULE_DASHBOARD_ID));
+
+  it('a CSV required-minutes change advances the current load swap lane', () => withFixture(async (f) => {
+    const { csvDashboardId, row: { sourceRowId }, tx } = f;
+    const rowData = { ...sourceData, ProductNo: randomUUID().slice(0, 24), FSIGENSHOYORYO: '30' };
+    await tx.csvDashboardRow.update({ where: { id: sourceRowId }, data: { rowData } });
+    await tx.productionScheduleExternalCompletion.create({
+      data: { csvDashboardId, csvDashboardRowId: sourceRowId, loadResourceCdFromFkojunstResourceSwap: 'NEXT' }
+    });
+    await expectBump(f, laneKeys(['MAIN', 'NEXT'], [primarySite, otherSite]), async () => {
+      await tx.csvDashboardRow.update({ where: { id: sourceRowId }, data: { rowData: { ...rowData, FSIGENSHOYORYO: '60' } } });
+      await tx.$executeRaw`
+        SELECT queue_planning_board_lane_changes(jsonb_build_array(jsonb_build_object('key', planning_board_lane_csv_key("rowData"))))
+        FROM "CsvDashboardRow" WHERE id = ${sourceRowId}
+      `;
+    });
+  }, undefined, PRODUCTION_SCHEDULE_DASHBOARD_ID));
 
   it('commits opposite Override and Mount writes across sites without a deadlock', () => withTwoConnections(async (f, a, b) => {
     const next = await createRow(db!, f.csvDashboardId, { ...sourceData, FSIGENCD: 'NEXT' });

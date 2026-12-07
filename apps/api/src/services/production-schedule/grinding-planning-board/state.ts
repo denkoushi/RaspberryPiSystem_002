@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
+import { getSqlState } from '../../../lib/serialization-failure.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { createInMemoryLeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { readGrindingPlanningBoardSnapshotGenerationToken } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
@@ -231,8 +232,7 @@ export async function ensurePlanningBoardState(siteKey: string): Promise<void> {
 /** A raw FOR UPDATE that waited behind a committed writer fails with 40001 under RR/Serializable. */
 function isRawSerializationFailure(error: unknown): boolean {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2010') return false;
-  const cause = (error.meta as { driverAdapterError?: { cause?: { originalCode?: string } } } | undefined)?.driverAdapterError?.cause;
-  return cause?.originalCode === '40001' || /\b40001\b/.test(error.message);
+  return getSqlState(error, { includeNativeCode: false }) === '40001' || /\b40001\b/.test(error.message);
 }
 
 export async function lockState(client: Prisma.TransactionClient, siteKey: string): Promise<PlanningState> {

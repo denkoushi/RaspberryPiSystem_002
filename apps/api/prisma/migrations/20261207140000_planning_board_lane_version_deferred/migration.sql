@@ -22,14 +22,19 @@ BEGIN
     END IF;
 
     IF jsonb_typeof(changes) = 'object' THEN
-        -- Board targets are already resolved. Keep their dashboard and site scopes
+        -- Board entries contain resolved lanes and item keys. Keep their dashboard and site scopes
         -- even if the shared-source queue has fallen back to all production lanes.
         IF changes @> '{"all_lanes":true}' THEN
             PERFORM set_config('planning_board.lane_targets', 'all', true);
         ELSE
-            SELECT jsonb_agg(DISTINCT target) INTO merged
-            FROM jsonb_array_elements(coalesce(lane_targets::jsonb, '[]') || (changes->'lanes')) batch(target);
-            PERFORM set_config('planning_board.lane_targets', merged::text, true);
+            SELECT jsonb_agg(target) INTO merged
+            FROM (
+                SELECT DISTINCT target
+                FROM jsonb_array_elements(coalesce(lane_targets::jsonb, '[]') || (changes->'lanes')) batch(target)
+                LIMIT 21
+            ) targets;
+            PERFORM set_config('planning_board.lane_targets',
+                CASE WHEN jsonb_array_length(merged) <= 20 THEN merged::text ELSE 'all' END, true);
         END IF;
     ELSIF queued IS DISTINCT FROM 'all' THEN
         IF jsonb_array_length(changes) <= 20 AND NOT changes @> '[{"all_lanes":true}]' THEN
@@ -44,6 +49,32 @@ BEGIN
         INSERT INTO "PlanningBoardLaneChange" ("flush") VALUES (true);
     END IF;
 END;
+$$;
+
+CREATE OR REPLACE FUNCTION resolve_planning_board_lane_item(
+    target_dashboard text, target_site text, target_item text, parent_item text, original text, kind text
+)
+RETURNS TABLE(site text, resource text) LANGUAGE sql STABLE
+SET search_path = pg_catalog, public
+AS $$
+    WITH sites AS (
+        SELECT target_site AS site WHERE target_site IS NOT NULL
+        UNION ALL
+        SELECT DISTINCT v."siteKey" FROM "ProductionScheduleGrindingPlanningBoardLaneVersion" v
+        WHERE target_site IS NULL AND v."csvDashboardId" = target_dashboard AND v."resourceCd" <> ''
+    )
+    SELECT s.site, planning_board_lane_resource_cd(r.resource)
+    FROM sites s
+    LEFT JOIN "ProductionScheduleGrindingPlanningBoardOverride" own
+      ON (own."csvDashboardId", own."siteKey", own."itemKey") = (target_dashboard, s.site, target_item)
+    LEFT JOIN "ProductionScheduleGrindingPlanningBoardOverride" parent
+      ON (parent."csvDashboardId", parent."siteKey", parent."itemKey") = (target_dashboard, s.site, parent_item)
+    CROSS JOIN LATERAL (VALUES
+        (CASE WHEN own."itemKey" IS NOT NULL THEN coalesce(own."overrideResourceCd", original)
+              ELSE coalesce(parent."overrideResourceCd", original) END, true),
+        (original, kind IN ('Override', 'DueScope'))
+    ) r(resource, is_target)
+    WHERE r.is_target;
 $$;
 
 CREATE OR REPLACE FUNCTION bump_planning_board_lane_versions()
@@ -203,17 +234,10 @@ BEGIN
         SELECT p.request_id, planning_board_lane_row_item(p.logical_key), q.item, p.logical_key[3]
         FROM pieces p JOIN requests q USING (request_id)
         WHERE TG_OP = 'DELETE' AND q.range_no IS NOT NULL AND p."id" = q.piece_id
-    ), item_sites AS (
-        SELECT i.*, q.dashboard, q.site
-        FROM items i JOIN requests q USING (request_id) WHERE q.site IS NOT NULL
-        UNION
-        SELECT i.*, q.dashboard, sites."siteKey"
+    ), item_keys AS MATERIALIZED (
+        SELECT DISTINCT q.dashboard, q.site, i.item, i.parent_item, i.original, kind AS kind
         FROM items i JOIN requests q USING (request_id)
-        CROSS JOIN LATERAL (
-            SELECT DISTINCT v."siteKey" FROM "ProductionScheduleGrindingPlanningBoardLaneVersion" v
-            WHERE v."csvDashboardId" = q.dashboard AND v."resourceCd" <> ''
-        ) sites
-        WHERE q.site IS NULL
+        LIMIT 21
     ), targets AS (
         SELECT q.dashboard, q.site, NULL::text AS resource
         FROM requests q
@@ -224,31 +248,28 @@ BEGIN
         SELECT q.dashboard, q.site, planning_board_lane_resource_cd(q.resource)
         FROM requests q WHERE kind = 'TestBar' OR q.resource IS NOT NULL
         UNION
-        SELECT i.dashboard, i.site, planning_board_lane_resource_cd(
-            CASE WHEN own."itemKey" IS NOT NULL THEN coalesce(own."overrideResourceCd", i.original)
-                 ELSE coalesce(parent."overrideResourceCd", i.original) END)
-        FROM item_sites i
-        LEFT JOIN "ProductionScheduleGrindingPlanningBoardOverride" own
-          ON (own."csvDashboardId", own."siteKey", own."itemKey") = (i.dashboard, i.site, i.item)
-        LEFT JOIN "ProductionScheduleGrindingPlanningBoardOverride" parent
-          ON (parent."csvDashboardId", parent."siteKey", parent."itemKey") = (i.dashboard, i.site, i.parent_item)
-        UNION
-        SELECT i.dashboard, i.site, planning_board_lane_resource_cd(i.original)
-        FROM item_sites i WHERE kind IN ('Override', 'DueScope')
+        SELECT i.dashboard, t.site, t.resource
+        FROM item_keys i
+        CROSS JOIN LATERAL resolve_planning_board_lane_item(i.dashboard, i.site, i.item, i.parent_item, i.original, i.kind) t
         UNION
         -- An inserted piece override replaces the entire parent override, even with a NULL resource.
-        SELECT i.dashboard, i.site, planning_board_lane_resource_cd(parent."overrideResourceCd")
-        FROM item_sites i JOIN requests q USING (request_id)
+        SELECT q.dashboard, q.site, planning_board_lane_resource_cd(parent."overrideResourceCd")
+        FROM items i JOIN requests q USING (request_id)
         JOIN "ProductionScheduleGrindingPlanningBoardOverride" parent
-          ON (parent."csvDashboardId", parent."siteKey", parent."itemKey") = (i.dashboard, i.site, i.parent_item)
+          ON (parent."csvDashboardId", parent."siteKey", parent."itemKey") = (q.dashboard, q.site, i.parent_item)
         WHERE kind = 'Override' AND i.item = q.item AND i.item <> i.parent_item
           AND parent."overrideResourceCd" IS NOT NULL AND NOT q.is_before
           AND NOT EXISTS (
             SELECT 1 FROM requests previous
             WHERE previous.is_before AND (previous.dashboard, previous.site, previous.item) = (q.dashboard, q.site, q.item)
           )
+    ), batch AS (
+        SELECT to_jsonb(i) AS entry FROM item_keys i
+        UNION ALL
+        SELECT to_jsonb(t) FROM targets t
+        LIMIT 21
     )
-    SELECT jsonb_agg(to_jsonb(t)) INTO changes FROM targets t;
+    SELECT jsonb_agg(entry) INTO changes FROM batch;
 
     IF changes IS NOT NULL THEN
         PERFORM queue_planning_board_lane_changes(jsonb_build_object('lanes', changes));
@@ -322,6 +343,30 @@ BEGIN
           AND planning_board_lane_trim(src."rowData"->>'FSEIBAN') = o.seiban
           AND (planning_board_lane_trim(src."rowData"->>'FHINCD') = o.part OR (o.part = '' AND src."rowData"->>'FHINCD' IS NULL))
           AND planning_board_lane_trim(coalesce(src."rowData"->>'ProductNo', '')) = o.product
+    ), missing_hours AS (
+        -- The process uses its own resource but reads display and due inputs from a donor
+        -- with the same manufacturing order number (ProductNo, stored as fsezono).
+        SELECT p.site, p.location, m."fkoteicd" AS resource
+        FROM parents p JOIN "ProductionScheduleMissingStandardHoursProcess" m
+          ON m."csvDashboardId" = production_dashboard AND m."fsezono" = planning_board_lane_trim(p.key[5])
+    ), load_swaps AS (
+        -- Load swaps belong to CSV rows. Probe all raw rows for the affected logical key.
+        SELECT p.site, p.location, ext."loadResourceCdFromFkojunstResourceSwap" AS resource
+        FROM parents p
+        CROSS JOIN LATERAL (
+            SELECT src."id"
+            FROM "CsvDashboardRow" src
+            WHERE src."csvDashboardId" = production_dashboard
+              AND coalesce(src."rowData"->>'FSEIBAN', '') = p.key[1]
+              AND coalesce(src."rowData"->>'FHINCD', '') = p.key[2]
+              AND coalesce(src."rowData"->>'FSIGENCD', '') = p.key[3]
+              AND coalesce(src."rowData"->>'FKOJUN', '') = p.key[4]
+              AND coalesce(src."rowData"->>'ProductNo', '') = p.key[5]
+            OFFSET 0
+        ) src
+        JOIN "ProductionScheduleExternalCompletion" ext
+          ON ext."csvDashboardRowId" = src."id" AND ext."csvDashboardId" = production_dashboard
+        WHERE ext."loadResourceCdFromFkojunstResourceSwap" IS NOT NULL
     ), piece_sets AS (
         SELECT k.site, k.location, k.key, s."id"
         FROM parents k JOIN "ProductionScheduleSessakuPieceSet" s ON s."csvDashboardId" = production_dashboard
@@ -350,18 +395,31 @@ BEGIN
         UNION
         SELECT site, location, planning_board_lane_resource_cd(key[3]) FROM parents
         UNION
+        SELECT site, location, planning_board_lane_resource_cd(resource) FROM missing_hours
+        UNION
+        SELECT site, location, planning_board_lane_resource_cd(resource) FROM load_swaps
+        UNION
         SELECT o."siteKey", NULL, planning_board_lane_resource_cd(o."overrideResourceCd")
         FROM items i JOIN "ProductionScheduleGrindingPlanningBoardOverride" o
           ON o."csvDashboardId" = production_dashboard AND o."itemKey" = i.item
           AND (i.site IS NULL OR o."siteKey" = i.site OR o."siteKey" = i.location)
         WHERE o."overrideResourceCd" IS NOT NULL
+    ), board_entries AS MATERIALIZED (
+        SELECT * FROM jsonb_to_recordset(board_targets) t(
+            dashboard text, site text, resource text, item text, parent_item text, original text, kind text
+        )
     ), lane_targets_to_flush AS (
         SELECT production_dashboard AS dashboard, site, location, resource FROM targets
         UNION ALL
         SELECT production_dashboard, NULL, NULL, NULL WHERE queued = 'all'
         UNION ALL
-        SELECT t.dashboard, t.site, NULL, t.resource
-        FROM jsonb_to_recordset(board_targets) t(dashboard text, site text, resource text)
+        SELECT t.dashboard, t.site, NULL, t.resource FROM board_entries t WHERE t.kind IS NULL
+        UNION ALL
+        -- Re-read both per-site overrides and the set of registered sites after acquiring the gates.
+        SELECT i.dashboard, t.site, NULL, t.resource
+        FROM board_entries i
+        CROSS JOIN LATERAL resolve_planning_board_lane_item(i.dashboard, i.site, i.item, i.parent_item, i.original, i.kind) t
+        WHERE i.kind IS NOT NULL
     ), locked AS MATERIALIZED (
         SELECT lane."csvDashboardId", lane."siteKey", lane."resourceCd"
         FROM "ProductionScheduleGrindingPlanningBoardLaneVersion" lane

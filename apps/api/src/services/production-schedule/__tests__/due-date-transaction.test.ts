@@ -83,8 +83,10 @@ describe('due-date transaction retries', () => {
     }
   });
 
-  it('returns 409 after exactly six raw SQL serialization failures', async () => {
-    mocks.transaction.mockRejectedValue(known('P2010', { driverAdapterError: { cause: { originalCode: '40001' } } }));
+  it('returns 409 after exactly six COMMIT serialization failures', async () => {
+    mocks.transaction.mockRejectedValue(Object.assign(new Error('commit failed'), {
+      name: 'DriverAdapterError', cause: { originalCode: '40001' }
+    }));
     await expect(runDueDateTransaction(vi.fn())).rejects.toMatchObject({ statusCode: 409, message: '他の端末で同時に更新されました。もう一度お試しください' });
     expect(mocks.transaction).toHaveBeenCalledTimes(6);
   });
