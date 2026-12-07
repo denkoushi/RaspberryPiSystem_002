@@ -491,6 +491,75 @@ describe('stocktake routes', () => {
     expect(targets[0].updatedByClientDeviceId).toBe('device-id');
   });
 
+  describe('same part on the same shelf', () => {
+    const unassigned = () => newTarget(secondId, {
+      fseiban: null, fhincd: null, partName: null, quantity: null, machineName: null, listed: false, shelfCodeRaw: shelf.shelfCodeRaw
+    });
+    const linkPart = () => app.inject({ method: 'PUT', url: targetPath + '/' + secondId + '/part', headers: device, payload: pair });
+
+    it('merges a blank record of the same shelf when deciding the part', async () => {
+      Object.assign(targets[0], { shelfCodeRaw: shelf.shelfCodeRaw, sortOrder: 7 });
+      targets.push(unassigned());
+      mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+      const res = await linkPart();
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ id: secondId, fseiban: 'A123456', fhincd: 'SG-0412', partName: 'スライドガイド', listed: true, quantity: 4, shelfCodeRaw: 'A-1' });
+      expect(targets.map(target => target.id)).toEqual([secondId]);
+      expect(targets[0].sortOrder).toBe(7);
+      expect(mock.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mock.target.deleteMany.mock.invocationCallOrder[0]);
+    });
+
+    it('rejects deciding the part when the same shelf already has an entered record', async () => {
+      Object.assign(targets[0], { shelfCodeRaw: shelf.shelfCodeRaw, countedQuantity: 3 });
+      targets.push(unassigned());
+      mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+      const res = await linkPart();
+      expect(res.statusCode).toBe(409);
+      expect(res.json().message).toBe('同じ棚にこの部品の記録があります。どちらかを消してください');
+      expect(targets).toHaveLength(2);
+      expect(targets[1].fseiban).toBeNull();
+      expect(mock.target.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('merges a blank shelf-less imported record into a record on a shelf', async () => {
+      Object.assign(targets[0], { shelfCodeRaw: null, sortOrder: 7 });
+      targets.push(unassigned());
+      mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+      const res = await linkPart();
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ id: secondId, listed: true, quantity: 4, shelfCodeRaw: 'A-1' });
+      expect(targets.map(target => target.id)).toEqual([secondId]);
+      expect(mock.targetRowLock.mock.calls[0][0].join('')).toContain('FOR UPDATE');
+    });
+
+    it('rejects deciding the part when the record on the same shelf only has a photo', async () => {
+      Object.assign(targets[0], { shelfCodeRaw: shelf.shelfCodeRaw });
+      photos.push({ targetId: targets[0].id, slot: 1, contentType: 'image/jpeg', bytes: Buffer.from('x'), byteSize: 1, updatedAt: new Date() });
+      targets.push(unassigned());
+      mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+      expect((await linkPart()).statusCode).toBe(409);
+      expect(targets).toHaveLength(2);
+    });
+
+    it('rejects moving a record to a shelf with an entered record of the same part, and merges a blank one', async () => {
+      const url = targetPath + '/' + secondId + '/shelf';
+      const move = () => app.inject({ method: 'PUT', url, headers: device, payload: { shelfCodeRaw: shelf.shelfCodeRaw } });
+      Object.assign(targets[0], { shelfCodeRaw: shelf.shelfCodeRaw, countedQuantity: 3 });
+      targets.push(newTarget(secondId, { listed: false, quantity: null, partName: null, machineName: null, shelfCodeRaw: 'B-2' }));
+      const rejected = await move();
+      expect(rejected.statusCode).toBe(409);
+      expect(rejected.json().message).toBe('同じ棚にこの部品の記録があります。どちらかを消してください');
+      expect(targets).toHaveLength(2);
+      expect(targets[1].shelfCodeRaw).toBe('B-2');
+
+      targets[0].countedQuantity = null;
+      const merged = await move();
+      expect(merged.statusCode).toBe(200);
+      expect(merged.json()).toMatchObject({ id: secondId, shelfCodeRaw: 'A-1', listed: true, quantity: 4, partName: 'スライドガイド' });
+      expect(targets.map(target => target.id)).toEqual([secondId]);
+    });
+  });
+
   it.each([
     ['transfer', ' MO-20261105-0412 ', true],
     ['transfer', 'MO-unknown', null],

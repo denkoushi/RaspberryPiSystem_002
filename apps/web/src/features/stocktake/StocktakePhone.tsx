@@ -135,6 +135,8 @@ export function StocktakePhone() {
     void runOnline(async () => {
       const saved = await setStocktakeShelf(target.id, code);
       updateTarget(target.id, () => saved);
+      // A blank record of the same part may have been merged away.
+      void queryClient.invalidateQueries({ queryKey: stocktakeTargetsQuery.queryKey });
       setNotice({ text: '棚を保存しました' });
     }, error => showFailure(error, '棚を保存できません'));
   }
@@ -159,6 +161,7 @@ export function StocktakePhone() {
     if (!target) return;
     const saved = await setStocktakePart(target.id, part);
     updateTarget(target.id, () => saved);
+    void queryClient.invalidateQueries({ queryKey: stocktakeTargetsQuery.queryKey });
     setPartSearch(null);
     if (slip) {
       const withSlip = await setStocktakeSlip(target.id, slip.kind, slip.raw, true);

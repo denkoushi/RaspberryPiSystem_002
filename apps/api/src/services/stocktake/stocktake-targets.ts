@@ -108,11 +108,19 @@ async function requireStocktakeShelf(shelfCodeRaw: string) {
 
 export async function setStocktakeShelf(targetId: string, shelfCodeRaw: string | null, clientDeviceId: string) {
   const shelfName = shelfCodeRaw ? await requireStocktakeShelf(shelfCodeRaw) : shelfCodeRaw;
-  const target = await prisma.stocktakeTarget.update({
-    where: { id: targetId },
-    data: { shelfCodeRaw, shelfLinkedAt: shelfCodeRaw ? new Date() : null, updatedByClientDeviceId: clientDeviceId },
-    include: { photos: photoMetadata }
-  });
+  const data = { shelfCodeRaw, shelfLinkedAt: shelfCodeRaw ? new Date() : null, updatedByClientDeviceId: clientDeviceId };
+  const current = shelfCodeRaw ? await prisma.stocktakeTarget.findUniqueOrThrow({
+    where: { id: targetId }, select: { fseiban: true, fhincd: true }
+  }) : null;
+  if (!current || !stocktakeHasPart(current)) {
+    const target = await prisma.stocktakeTarget.update({ where: { id: targetId }, data, include: { photos: photoMetadata } });
+    return toTargetDto(target, shelfName);
+  }
+  const target = await prisma.$transaction(async tx => {
+    await lockByTextKey(tx, stocktakePartLockKey(current));
+    const merged = await mergeSamePartRows(tx, targetId, current, shelfCodeRaw);
+    return tx.stocktakeTarget.update({ where: { id: targetId }, data: { ...data, ...merged }, include: { photos: photoMetadata } });
+  }, { isolationLevel: 'ReadCommitted' });
   return toTargetDto(target, shelfName);
 }
 
@@ -291,12 +299,39 @@ async function stocktakeSlipData(target: Pick<StocktakeTargetDto, 'fseiban' | 'f
 }
 
 // 取り込み済みの同じ部品があれば、その一覧の値と並び順を引き継いで隣に並べる
-async function listFieldsForPart(part: PartPair) {
-  const listed = await prisma.stocktakeTarget.findFirst({
+async function listFieldsForPart(part: PartPair, db: Pick<Prisma.TransactionClient, 'stocktakeTarget'> = prisma) {
+  const listed = await db.stocktakeTarget.findFirst({
     where: { listed: true, ...partPairWhere(part) },
     select: { machineName: true, partName: true, quantity: true, sortOrder: true }, orderBy: targetOrder
   });
   return listed ? { ...listed, listed: true } : { listed: false };
+}
+
+const stocktakePartLockKey = (pair: PartPair) => 'stocktake-target:' + JSON.stringify([pair.fseiban.toUpperCase(), pair.fhincd.toUpperCase()]);
+const duplicatePartError = () => new ApiError(409, '同じ棚にこの部品の記録があります。どちらかを消してください');
+
+// 同じ部品・同じ棚(棚なしを含む)の空の行を、この記録に合流させる。入力ありの行が同じ棚にあれば 409。
+// 部品ロックを取ったトランザクションの中で呼ぶ。合流した行があれば、その一覧の値を返す。
+async function mergeSamePartRows(tx: Prisma.TransactionClient, targetId: string, part: PartPair, shelfCodeRaw: string | null) {
+  const rows = await tx.stocktakeTarget.findMany({
+    where: partPairWhere(part), orderBy: targetOrder, include: { photos: { select: { slot: true } } }
+  });
+  const others = rows.filter(row => row.id !== targetId && (row.shelfCodeRaw === null || row.shelfCodeRaw === shelfCodeRaw));
+  const isBlank = (row: (typeof rows)[number]) => row.countedQuantity === null && row.transferOrderBarcodeRaw === null
+    && row.actualSlipRaw === null && !row.photos.length;
+  if (shelfCodeRaw !== null && others.some(row => row.shelfCodeRaw === shelfCodeRaw && !isBlank(row))) throw duplicatePartError();
+  const blanks = others.filter(isBlank);
+  if (!blanks.length) return null;
+  const fields = await listFieldsForPart(part, tx);
+  for (const { id } of blanks) {
+    // 写真の保存は部品ロックを取らないので、行ロックの後の DELETE で最新の写真を確認する。
+    await tx.$queryRaw`SELECT "id" FROM "StocktakeTarget" WHERE "id" = ${id} FOR UPDATE`;
+    const { count } = await tx.stocktakeTarget.deleteMany({
+      where: { id, countedQuantity: null, transferOrderBarcodeRaw: null, actualSlipRaw: null, photos: { none: {} } }
+    });
+    if (!count) throw duplicatePartError();
+  }
+  return fields;
 }
 
 async function newStocktakeTargetData(scheduled: (StocktakePart & { quantity?: number | null }) | null, slip: Slip | undefined, clientDeviceId: string) {
@@ -319,7 +354,7 @@ export async function createStocktakeTarget(pair: PartPair | null, slip: Slip | 
     const part = await findSchedulePart(pair) ?? await findHaizenStocktakePart(shelfCodeRaw, pair);
     const data = part && await newStocktakeTargetData(part, slip, clientDeviceId);
     // 棚なしの行は別の棚からも選ばれるため、部品単位で直列化する。
-    const lockKey = 'stocktake-target:' + JSON.stringify([pair.fseiban.toUpperCase(), pair.fhincd.toUpperCase()]);
+    const lockKey = stocktakePartLockKey(pair);
     return prisma.$transaction(async tx => {
       await lockByTextKey(tx, lockKey);
       const existing = await tx.stocktakeTarget.findFirst(lookup);
@@ -368,12 +403,18 @@ export async function setStocktakePart(targetId: string, pair: PartPair, clientD
     transferOrderBarcodeRaw ? resolveSlipPairs(transferOrderBarcodeRaw, 'transfer').then(pairs => matchesSlip(part, pairs)) : null,
     actualSlipRaw ? resolveSlipPairs(actualSlipRaw, 'actual').then(pairs => matchesSlip(part, pairs)) : null
   ]);
-  const { count } = await prisma.stocktakeTarget.updateMany({
-    where: { id: targetId, fseiban: null, fhincd: null, transferOrderBarcodeRaw, actualSlipRaw },
-    data: { ...part, ...await listFieldsForPart(part), transferSlipMatch, actualSlipMatch, updatedByClientDeviceId: clientDeviceId }
-  });
-  if (!count) throw new ApiError(409, '部品か票が更新されました。もう一度お試しください');
-  return updatedTarget(await prisma.stocktakeTarget.findUniqueOrThrow({ where: { id: targetId }, include: { photos: photoMetadata } }));
+  const updated = await prisma.$transaction(async tx => {
+    await lockByTextKey(tx, stocktakePartLockKey(part));
+    const { shelfCodeRaw } = await tx.stocktakeTarget.findUniqueOrThrow({ where: { id: targetId }, select: { shelfCodeRaw: true } });
+    const fields = await mergeSamePartRows(tx, targetId, part, shelfCodeRaw) ?? await listFieldsForPart(part, tx);
+    const { count } = await tx.stocktakeTarget.updateMany({
+      where: { id: targetId, fseiban: null, fhincd: null, transferOrderBarcodeRaw, actualSlipRaw },
+      data: { ...part, ...fields, transferSlipMatch, actualSlipMatch, updatedByClientDeviceId: clientDeviceId }
+    });
+    if (!count) throw new ApiError(409, '部品か票が更新されました。もう一度お試しください');
+    return tx.stocktakeTarget.findUniqueOrThrow({ where: { id: targetId }, include: { photos: photoMetadata } });
+  }, { isolationLevel: 'ReadCommitted' });
+  return updatedTarget(updated);
 }
 
 export async function setStocktakeSlip(targetId: string, kind: StocktakeSlipKind, raw: string, clientDeviceId: string, onlyIfEmpty = false) {

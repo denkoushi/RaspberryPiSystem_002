@@ -122,7 +122,11 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
   function pickShelf(code: string) {
     if (!target) return;
     setPicker(null);
-    void run('棚を保存できません', async () => saveTarget(await setStocktakeShelf(target.id, code)));
+    void run('棚を保存できません', async () => {
+      await saveTarget(await setStocktakeShelf(target.id, code));
+      // A blank record of the same part may have been merged away.
+      await client.fetchQuery({ ...stocktakeTargetsQuery, staleTime: 0 });
+    });
   }
 
   function pickPart(part: StocktakePart) {
