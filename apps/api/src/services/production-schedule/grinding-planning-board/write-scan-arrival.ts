@@ -3,6 +3,7 @@ import { isManufacturingOrderNo } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { resolveLocationScopeContext, type ClientDeviceForScopeResolution } from '../../../lib/location-scope-resolver.js';
 import { prisma } from '../../../lib/prisma.js';
+import { isSerializationFailure } from '../../../lib/serialization-failure.js';
 import { normalizeSlipToken } from '../../mobile-placement/mobile-placement-slip-match.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
@@ -109,5 +110,10 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
       }
     }
     return { resolutionStatus: 'RESOLVED' as const, arrival: { productNo, siteKey, itemId: item.itemId, itemKey: key.itemKey, isFirstProcess: Boolean(arrival?.isFirstProcess) } };
-  }, { timeout: 30000, maxWait: 15000 });
+  }, { timeout: 30000, maxWait: 15000 }).catch((error: unknown) => {
+    if (isSerializationFailure(error)) {
+      throw new ApiError(409, '同時更新がありました。もう一度スキャンしてください', undefined, 'HAIZEN_SCAN_STALE_SOURCE');
+    }
+    throw error;
+  });
 }

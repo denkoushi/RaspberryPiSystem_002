@@ -820,12 +820,14 @@ describe('automatic unit split', () => {
     expect(await autoSplitSessakuUnits({ siteKey: 'runner' })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: true });
     expect(mocks.mark).not.toHaveBeenCalled();
   });
-  it('reports no committed lots when the shared transaction times out on exit', async () => {
+  it.each(['P2028', '40001', '40P01'])('reports no committed lots when the shared transaction fails on exit with %s', async (code) => {
     mocks.items = [item()];
     const transaction = mocks.transaction.getMockImplementation()!;
     mocks.transaction.mockImplementationOnce(async (callback) => {
       await transaction(callback);
-      throw Object.assign(new Error('runner expired'), { code: 'P2028' });
+      throw Object.assign(new Error('commit failed'), code === 'P2028' ? { code } : {
+        name: 'DriverAdapterError', cause: { originalCode: code }
+      });
     });
     expect(await autoSplitSessakuUnits({ siteKey: 'runner-exit' })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: true });
   });

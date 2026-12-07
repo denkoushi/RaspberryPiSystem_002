@@ -126,7 +126,8 @@ export async function autoSplitSessakuUnits(params: AutoUnitSplitParams,
       logger.warn({ event: 'sessaku_piece.auto_unit_split_candidate_timeout', siteKey: params.siteKey }, 'Automatic unit split candidate query timed out');
       return { splitCount: 0, skippedCount: result.skippedCount, hasMore: true };
     }
-    if (isAutoUnitSplitYield(error) || isAutoUnitSplitBusyError(error) || error instanceof ApiError && error.code === 'AUTO_UNIT_SPLIT_BUDGET') return { splitCount: 0, skippedCount: result.skippedCount, hasMore: true };
+    if (isAutoUnitSplitYield(error) || isAutoUnitSplitBusyError(error) || isSerializationFailure(error)
+      || error instanceof ApiError && error.code === 'AUTO_UNIT_SPLIT_BUDGET') return { splitCount: 0, skippedCount: result.skippedCount, hasMore: true };
     throw error;
   } finally {
     if (metrics.yieldReason) params.onYield?.(metrics.yieldReason);

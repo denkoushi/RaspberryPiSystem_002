@@ -1,15 +1,23 @@
 import { Prisma } from '@prisma/client';
 
+export function getSqlState(error: unknown, { includeNativeCode = true }: { includeNativeCode?: boolean } = {}): string | undefined {
+  if (error instanceof Error && error.name === 'DriverAdapterError') {
+    return (error as { cause?: { originalCode?: string } }).cause?.originalCode;
+  }
+  const meta = (error as { meta?: { code?: string; driverAdapterError?: { cause?: { originalCode?: string } } } } | null)?.meta;
+  return meta?.driverAdapterError?.cause?.originalCode ?? (includeNativeCode ? meta?.code : undefined);
+}
+
 export function isSerializationFailure(error: unknown): boolean {
   // A conflict raised at COMMIT (the deferred lane-version bump) arrives as the raw adapter error.
   if (error instanceof Error && error.name === 'DriverAdapterError') {
-    const cause = (error as { cause?: { kind?: string; originalCode?: string } }).cause;
-    return cause?.kind === 'TransactionWriteConflict' || cause?.originalCode === '40001' || cause?.originalCode === '40P01';
+    const cause = (error as { cause?: { kind?: string } }).cause;
+    if (cause?.kind === 'TransactionWriteConflict') return true;
+  } else {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+    if (error.code === 'P2034') return true;
+    if (error.code !== 'P2010') return false;
   }
-  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
-  if (error.code === 'P2034') return true;
-  if (error.code !== 'P2010') return false;
-  const meta = error.meta as { code?: string; driverAdapterError?: { cause?: { originalCode?: string } } } | undefined;
-  const sqlState = meta?.driverAdapterError?.cause?.originalCode ?? meta?.code;
+  const sqlState = getSqlState(error);
   return sqlState === '40001' || sqlState === '40P01';
 }
