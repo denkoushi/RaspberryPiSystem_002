@@ -45,8 +45,8 @@ export function filterStocktakeTargets(targets: StocktakeTargetDto[], filter: St
   );
 }
 
-export function stocktakePartLine(target: StocktakeTargetDto, tablet = false) {
-  return [target.fseiban, target.fhincd, tablet ? normalizeMachineName(target.machineName) : target.shelfName ?? '棚なし']
+export function stocktakePartLine(target: StocktakeTargetDto) {
+  return [target.fseiban, target.fhincd, target.shelfName ?? '棚なし']
     .filter(Boolean).join('\u3000') || '—';
 }
 
@@ -103,25 +103,18 @@ export function StocktakePartCandidates({ search, busy, onSelect, tablet = false
   </div>;
 }
 
-export function StocktakeMarks({ target, tablet = false }: { target: StocktakeTargetDto; tablet?: boolean }) {
+export function StocktakeMarks({ target }: { target: StocktakeTargetDto }) {
   const count = target.photos.length;
-  const base = tablet
-    ? 'grid h-10 place-items-center whitespace-nowrap rounded-[10px] border px-1 text-[17px] font-black'
-    : 'grid h-[30px] min-w-[34px] place-items-center whitespace-nowrap rounded-lg border px-1.5 text-xs font-black';
-  const inactive = tablet ? 'border-inv-line2 text-inv-faint' : 'border-[var(--hp-line)] text-[var(--hp-ink3)]';
-  const shelf = tablet ? 'border-inv-amber bg-inv-amber text-inv-amber-ink' : 'border-[var(--hp-shelf)] bg-[var(--hp-shelf)] text-[#1a1200]';
-  const quantity = 'border-[#fb923c] bg-[#fb923c] text-[#2a1200]';
-  const photos = count === 3
-    ? tablet ? 'border-inv-green bg-inv-green text-inv-green-ink' : 'border-[var(--hp-teal)] bg-[var(--hp-teal)] text-[#032a24]'
-    : count ? tablet ? 'border-inv-green text-inv-green' : 'border-[var(--hp-teal)] text-[var(--hp-teal)]' : inactive;
-  const slip = tablet ? 'border-inv-cyan bg-inv-cyan text-inv-cyan-ink' : 'border-[var(--hp-slip)] bg-[var(--hp-slip)] text-[#03202e]';
+  const base = 'grid h-[30px] min-w-[34px] place-items-center whitespace-nowrap rounded-lg border px-1.5 text-xs font-black';
+  const inactive = 'border-[var(--hp-line)] text-[var(--hp-ink3)]';
+  const photos = count === 3 ? 'border-[var(--hp-teal)] bg-[var(--hp-teal)] text-[#032a24]' : count ? 'border-[var(--hp-teal)] text-[var(--hp-teal)]' : inactive;
   return <>
-    <span className={base + ' ' + (target.shelfCodeRaw ? shelf : inactive)}>棚</span>
-    <span className={base + ' ' + (target.countedQuantity == null ? inactive : quantity)}>
+    <span className={base + ' ' + (target.shelfCodeRaw ? 'border-[var(--hp-shelf)] bg-[var(--hp-shelf)] text-[#1a1200]' : inactive)}>棚</span>
+    <span className={base + ' ' + (target.countedQuantity == null ? inactive : 'border-[#fb923c] bg-[#fb923c] text-[#2a1200]')}>
       {target.countedQuantity == null ? '個数' : '×' + target.countedQuantity}
     </span>
     <span className={base + ' ' + photos}>写真{count}/3</span>
-    <span className={base + ' ' + (stocktakeHasSlip(target) ? slip : inactive)}>票</span>
+    <span className={base + ' ' + (stocktakeHasSlip(target) ? 'border-[var(--hp-slip)] bg-[var(--hp-slip)] text-[#03202e]' : inactive)}>票</span>
   </>;
 }
 
