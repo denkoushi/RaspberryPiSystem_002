@@ -447,7 +447,8 @@ async function installEditorApiMocks(
 }
 
 async function waitForDocumentEditor(page: Page): Promise<void> {
-  await expect(page.getByTestId('assembly-document-editor-layout')).toBeVisible();
+  // CI の vite dev は初回表示で約1300モジュールを読み、5秒を超えることがある。
+  await expect(page.getByTestId('assembly-document-editor-layout')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole('dialog', { name: '暗証番号', exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: '手順書キャンバス' })).toBeVisible();
   await expect(page.getByRole('button', { name: '範囲を選ぶ', exact: true })).toBeEnabled();
