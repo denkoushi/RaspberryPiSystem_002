@@ -28,6 +28,7 @@ import {
 import { selfInspectionModeDisplayLabel } from '../../features/part-measurement/selfInspectionModeDisplayLabel';
 import { buildSelfInspectionTemplateApiBody } from '../../features/part-measurement/selfInspectionTemplateForm';
 
+import type { AdminTemplateFormItemRow } from '../../features/part-measurement/admin/partMeasurementTemplateAdminFormModel';
 import type {
   PartMeasurementProcessGroup,
   PartMeasurementTemplateDto,
@@ -69,7 +70,7 @@ export function PartMeasurementTemplatesPage() {
   const [name, setName] = useState('');
   const [selfInspectionMode, setSelfInspectionMode] = useState<SelfInspectionMode>('full');
   const [selfInspectionFixedCount, setSelfInspectionFixedCount] = useState('');
-  const [items, setItems] = useState([emptyItem()]);
+  const [items, setItems] = useState<AdminTemplateFormItemRow[]>([emptyItem()]);
   const [message, setMessage] = useState<string | null>(null);
   const [visualChoice, setVisualChoice] = useState<'none' | 'pick' | 'upload'>('none');
   const [pickedVisualId, setPickedVisualId] = useState('');
@@ -77,6 +78,7 @@ export function PartMeasurementTemplatesPage() {
   const [newVisualFile, setNewVisualFile] = useState<File | null>(null);
   const [showInactiveTemplates, setShowInactiveTemplates] = useState(false);
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
+  const [originalVisualTemplateId, setOriginalVisualTemplateId] = useState<string | null>(null);
   const [submitBusy, setSubmitBusy] = useState(false);
 
   const listQuery = useQuery({
@@ -104,6 +106,7 @@ export function PartMeasurementTemplatesPage() {
     setNewVisualName('');
     setNewVisualFile(null);
     setEditingTemplateId(null);
+    setOriginalVisualTemplateId(null);
   };
 
   const createMutation = useMutation({
@@ -173,6 +176,7 @@ export function PartMeasurementTemplatesPage() {
     setNewVisualName('');
     setNewVisualFile(null);
     setEditingTemplateId(t.id);
+    setOriginalVisualTemplateId(t.visualTemplateId);
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -188,7 +192,10 @@ export function PartMeasurementTemplatesPage() {
           : `${fhincd.trim()} (${processGroup})`)
       ).slice(0, 200);
 
-      const itemsPayload = buildTemplateItemsPayload(items);
+      const selectedVisualId = visualChoice === 'pick' ? pickedVisualId.trim() : null;
+      const drawingChanged = editingTemplateId !== null &&
+        (visualChoice === 'upload' || selectedVisualId !== originalVisualTemplateId);
+      const itemsPayload = buildTemplateItemsPayload(items, drawingChanged);
       if ('error' in itemsPayload) {
         setMessage(itemsPayload.error);
         return;
@@ -231,12 +238,11 @@ export function PartMeasurementTemplatesPage() {
           if (visualChoice === 'none') {
             visualTemplateId = null;
           } else if (visualChoice === 'pick') {
-            const id = pickedVisualId.trim();
-            if (!id) {
+            if (!selectedVisualId) {
               setMessage('図面テンプレを選択するか、「図面なし」にしてください。');
               return;
             }
-            visualTemplateId = id;
+            visualTemplateId = selectedVisualId;
           } else {
             if (!newVisualFile) {
               setMessage(PART_MEASUREMENT_DRAWING_FILE_REQUIRED_MESSAGE);
