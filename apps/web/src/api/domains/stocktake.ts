@@ -86,7 +86,7 @@ export async function putStocktakePhoto(id: string, slot: number, photo: { conte
 }
 
 export async function mailStocktakePdf(localPart: string, scope: StocktakeMailScope) {
-  await api.post(stocktakePath + '/pdf-mail', { localPart, scope }, { timeout: 240_000 });
+  await api.post(stocktakePath + '/pdf-mail', { localPart, scope }, { timeout: 900_000 });
 }
 
 export async function importStocktakeCsv(file: File) {

@@ -392,8 +392,8 @@ describe('KioskViewerPage stocktake', () => {
     fireEvent.click(dialog.getByRole('button', { name: '入力中だけ' }));
     expect(dialog.getByText(/棚卸 部品 1件/)).toBeInTheDocument();
     expect(dialog.queryByText('主軸ハウジング')).not.toBeInTheDocument();
-    expect(dialog.getByRole('cell', { name: '7' })).toBeInTheDocument();
-    expect(dialog.queryByRole('cell', { name: '99' })).not.toBeInTheDocument();
+    expect(dialog.getByText('7', { selector: 'span.leading-none' })).toBeInTheDocument();
+    expect(dialog.queryByText('99', { selector: 'span.leading-none' })).not.toBeInTheDocument();
     const recipient = dialog.getByRole('textbox', { name: '宛先' });
     for (const key of ['t', 'a', 'x']) fireEvent.click(dialog.getByRole('button', { name: key }));
     expect(recipient).toHaveValue('tax');
@@ -405,7 +405,7 @@ describe('KioskViewerPage stocktake', () => {
     fireEvent.click(dialog.getByRole('button', { name: '送る' }));
     expect(await screen.findByRole('status')).toHaveTextContent('送りました');
     expect(api.post).toHaveBeenCalledExactlyOnceWith('/mobile-placement/stocktake/pdf-mail', { localPart: 'tanaka', scope: 'todo' },
-      { timeout: 240_000 });
+      { timeout: 900_000 });
 
     fireEvent.click(screen.getByRole('button', { name: '照合の記録' }));
     expect(await screen.findByText('9988776')).toBeInTheDocument();

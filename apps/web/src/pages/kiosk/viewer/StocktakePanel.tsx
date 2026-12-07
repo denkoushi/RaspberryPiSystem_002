@@ -1,4 +1,4 @@
-import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakeHasSlip, stocktakePartKey, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakeHasSlip, stocktakeMailLabel, stocktakeMailParts, stocktakePartKey, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Dialog } from '../../../components/ui/Dialog';
@@ -57,19 +57,23 @@ function StocktakeMailDialog({ targets, domain, onClose }: {
           className={button + ' h-[52px] text-lg aria-pressed:border-inv-cyan aria-pressed:bg-inv-cyan aria-pressed:text-inv-cyan-ink'}>{label}</button>)}
       </div>
       <div className="max-h-[300px] overflow-auto rounded-md [@media(max-height:900px)]:max-h-[150px] bg-white p-3 text-[11px] text-[#111] [color-scheme:light]">
-        <strong>棚卸 部品 {rows.length}件{'\u3000'}{previewTime}</strong>
-        <table className="w-full table-fixed border-collapse text-left [&_td]:border [&_td]:border-[#999] [&_td]:px-1 [&_td]:py-0.5 [&_th]:border [&_th]:border-[#999] [&_th]:px-1">
-          <thead><tr>{['品名', '製番', '品番', '機種名', '棚', '個数', '移動票 / 現品票', '写真']
-            .map(label => <th key={label} scope="col" className={label === '写真' ? 'w-[88px]' : ''}>{label}</th>)}</tr></thead>
-          <tbody>{rows.slice(0, 6).map(target => <tr key={target.id} className="break-all">
-            {[stocktakeHasPart(target) ? target.partName ?? target.fhincd : '部品未定', target.fseiban, target.fhincd,
-              normalizeMachineName(target.machineName), target.shelfName, target.countedQuantity,
-              [target.transferOrderBarcodeRaw, target.actualSlipRaw].filter(Boolean).join(' / ')]
-              .map((value, index) => <td key={index}>{value}</td>)}
-            <td><div aria-hidden className="flex gap-0.5">{STOCKTAKE_PHOTO_SLOTS.map(slot => <span key={slot}
-              className={'h-[34px] w-[26px] ' + (stocktakeHasPhoto(target, slot) ? 'bg-[#ccc]' : 'border border-dashed border-[#aaa]')} />)}</div></td>
-          </tr>)}</tbody>
-        </table>
+        <strong>{stocktakeMailLabel(rows.length, 1, stocktakeMailParts(rows.length))}{'\u3000'}{previewTime}</strong>
+        {rows.slice(0, 4).map(target => {
+          const slips = [target.transferOrderBarcodeRaw, target.actualSlipRaw].filter(Boolean).join(' / ');
+          return <div key={target.id} className="mt-2 border-t-2 border-[#111] pt-1.5">
+            <div className="flex items-baseline gap-3 font-bold">
+              <span className="min-w-0 flex-1 truncate text-[17px]">{stocktakeHasPart(target) ? target.partName ?? target.fhincd : '部品未定'}</span>
+              <span className="shrink-0 text-[15px]">{target.shelfName || '—'}</span>
+              <span className="w-14 shrink-0 text-right"><small className="text-[10px] font-normal text-[#555]">個数 </small><span className="text-[26px] leading-none">{target.countedQuantity ?? ''}</span></span>
+            </div>
+            <div className="flex flex-wrap gap-x-4 text-[13px] font-bold">
+              {[target.fseiban || '—', target.fhincd || '—', normalizeMachineName(target.machineName) || '—'].map((value, index) => <span key={index}>{value}</span>)}
+              {slips && <span className={target.slipMatch === false ? 'text-[#b91c1c]' : ''}>{slips}</span>}
+            </div>
+            <div aria-hidden className="mt-1 flex justify-between">{STOCKTAKE_PHOTO_SLOTS.map(slot => <span key={slot}
+              className={'h-[128px] w-[160px] ' + (stocktakeHasPhoto(target, slot) ? 'bg-[#ccc]' : 'border border-dashed border-[#aaa]')} />)}</div>
+          </div>;
+        })}
       </div>
       <label className="flex flex-wrap items-baseline gap-2 text-lg text-inv-muted">
         宛先
