@@ -17,6 +17,7 @@ import {
 import { markSelfInspectionRecordApprovalRequiredAfterMeasurementSave } from './self-inspection-record-approval-saved-gate.js';
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
 import { assertSelfInspectionSessionActive } from './self-inspection-invalidation-errors.js';
+import { assertOperatorEntryNotLockedByInspector } from './self-inspection/operator-entry-inspector-lock.js';
 
 export type ConfirmSelfInspectionPaperOcrReviewInput = {
   values: SelfInspectionPaperConfirmedValueInput[];
@@ -63,6 +64,13 @@ export class SelfInspectionPaperImportService {
       if (review.report.status === 'CANCELLED') {
         throw new ApiError(409, '取消済みの紙帳票です');
       }
+      const { entryIndexFrom, entryIndexTo } = review.page ?? {};
+      if (entryIndexFrom == null || entryIndexTo == null) {
+        throw new ApiError(400, '紙帳票ページの入力件番号範囲がありません');
+      }
+      if (input.values.some(({ entryIndex }) => entryIndex < entryIndexFrom || entryIndex > entryIndexTo)) {
+        throw new ApiError(400, '入力件番号が紙帳票ページの範囲外です');
+      }
 
       await this.lockSessionRow(tx, review.report.sessionId);
       const session = await tx.selfInspectionSession.findUnique({
@@ -87,6 +95,10 @@ export class SelfInspectionPaperImportService {
       const registrationPatch = await this.resolveRegistrationPatch(input);
       const valuesByEntry = groupBy(values, (value) => value.entryIndex);
 
+      for (const entryIndex of valuesByEntry.keys()) {
+        await assertOperatorEntryNotLockedByInspector(tx, session.id, entryIndex);
+      }
+
       for (const [entryIndex, entryValues] of valuesByEntry) {
         const existingEntry = await tx.selfInspectionLotEntry.findUnique({
           where: {
@@ -109,6 +121,7 @@ export class SelfInspectionPaperImportService {
               sessionId: session.id,
               entryIndex,
               entrySlotKind: slotKind,
+              updatedAt: new Date(),
               ...registrationPatch,
               values: {
                 create: entryValues.map((value) => ({
@@ -124,6 +137,7 @@ export class SelfInspectionPaperImportService {
         const existingValueByItem = new Map(
           existingEntry.values.map((value) => [value.templateItemId, value])
         );
+        let measurementChanged = false;
         for (const value of entryValues) {
           const existingValue = existingValueByItem.get(value.templateItemId);
           if (!existingValue) {
@@ -134,6 +148,7 @@ export class SelfInspectionPaperImportService {
                 value: value.value
               }
             });
+            measurementChanged = true;
             continue;
           }
           if (existingValue.value?.equals(value.value)) {
@@ -149,12 +164,17 @@ export class SelfInspectionPaperImportService {
             where: { id: existingValue.id },
             data: { value: value.value }
           });
+          measurementChanged = true;
         }
 
-        if (Object.keys(registrationPatch).length > 0) {
+        if (measurementChanged || Object.keys(registrationPatch).length > 0) {
           await tx.selfInspectionLotEntry.update({
             where: { id: existingEntry.id },
-            data: registrationPatch
+            data: {
+              ...registrationPatch,
+              // 同じミリ秒の更新でも作業者画面の競合判定で検出する。
+              updatedAt: new Date(Math.max(Date.now(), existingEntry.updatedAt.getTime() + 1))
+            }
           });
         }
       }
