@@ -67,9 +67,9 @@ vi.mock('../self-inspection-participant-names.query.js', () => ({
   loadParticipantSummariesBySessionIds: mocks.loadParticipantSummaries
 }));
 
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID, SEIBAN_MACHINE_NAME_UNREGISTERED_LABEL } from '../../production-schedule/constants.js';
 import { listSelfInspectionSessions } from '../self-inspection/use-cases/session-query.js';
 import { resolveOrCreateSelfInspectionSession } from '../self-inspection/use-cases/session-start.js';
-import { PRODUCTION_SCHEDULE_DASHBOARD_ID, SEIBAN_MACHINE_NAME_UNREGISTERED_LABEL } from '../../production-schedule/constants.js';
 
 describe('self-inspection machine-name API wiring', () => {
   beforeEach(() => {
@@ -88,7 +88,9 @@ describe('self-inspection machine-name API wiring', () => {
     }) => [input.productNo, input.processGroup, input.resourceCd, input.scheduleRowId].join('::'));
     mocks.prisma.productionScheduleOrderSupplement.findFirst.mockResolvedValue({ plannedQuantity: 5 });
     mocks.transaction.selfInspectionItemInvalidation.findUnique.mockResolvedValue(null);
-    mocks.transaction.selfInspectionSession.upsert.mockResolvedValue({ id: 'session-1', machineName: '正本機種名' });
+    mocks.transaction.selfInspectionSession.upsert.mockResolvedValue({
+      id: 'session-1', resourceCd: 'R1', machineName: '正本機種名'
+    });
     mocks.serializeSession.mockImplementation(async (session: Record<string, unknown>) => ({
       id: session.id,
       templateId: session.templateId,
@@ -132,7 +134,7 @@ describe('self-inspection machine-name API wiring', () => {
     );
   });
 
-  it('starts on a selected sibling resource while keeping the scheduled resource as the session key', async () => {
+  it('keeps the first sibling session and rejects a start on a different sibling resource', async () => {
     const plannedTemplate = {
       id: 'template-plan', fhincd: 'FH-1', resourceCd: 'R1', processGroup: 'CUTTING',
       fkojun: '10', siblingGroupId: 'group-10', isActive: true, templateScope: 'THREE_KEY'
@@ -162,42 +164,40 @@ describe('self-inspection machine-name API wiring', () => {
       return created;
     });
 
-    const results = [];
-    for (const resourceCd of ['R2', 'R3']) {
-      results.push(await resolveOrCreateSelfInspectionSession({
-        templateId: 'template-plan',
-        productNo: 'PO-1',
-        processGroup: 'CUTTING',
-        resourceCd,
-        scheduleRowId: 'row-1',
-        fseiban: 'FS-1',
-        fhincd: 'FH-1',
-        fhinmei: '品名'
-      }));
-    }
+    const start = (resourceCd: string) => resolveOrCreateSelfInspectionSession({
+      templateId: 'template-plan',
+      productNo: 'PO-1',
+      processGroup: 'CUTTING',
+      resourceCd,
+      scheduleRowId: 'row-1',
+      fseiban: 'FS-1',
+      fhincd: 'FH-1',
+      fhinmei: '品名'
+    });
+    const businessKey = 'PO-1::CUTTING::R1::row-1';
+    const first = await start('R2');
+    expect(first).toMatchObject({
+      id: 'session-R2', templateId: 'template-R2', scheduleResourceCd: 'R1', resourceCd: 'R2'
+    });
+    await expect(start('R3')).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'この日程は資源 R2 で自主検査が始まっています'
+    });
+    await expect(start('R2')).resolves.toEqual(first);
+    expect(persistedByBusinessKey.size).toBe(1);
+    expect(persistedByBusinessKey.get(businessKey)).toMatchObject({ resourceCd: 'R2' });
 
     expect(mocks.verifyScheduleRow).toHaveBeenNthCalledWith(1, 'row-1', {
       productNo: 'PO-1', fseiban: 'FS-1', fhincd: 'FH-1', resourceCd: 'R1'
     });
     const upserts = mocks.transaction.selfInspectionSession.upsert.mock.calls;
-    expect(upserts).toHaveLength(2);
     expect(upserts.map(([args]) => args.where.sessionBusinessKey)).toEqual([
-      'PO-1::CUTTING::R1::row-1',
-      'PO-1::CUTTING::R1::row-1'
+      businessKey, businessKey, businessKey
     ]);
-    expect(upserts.map(([args]) => args.create)).toEqual([
-      expect.objectContaining({ templateId: 'template-R2', scheduleResourceCd: 'R1', resourceCd: 'R2' }),
-      expect.objectContaining({ templateId: 'template-R3', scheduleResourceCd: 'R1', resourceCd: 'R3' })
-    ]);
+    expect(upserts[1]?.[0].create).toMatchObject({
+      templateId: 'template-R3', scheduleResourceCd: 'R1', resourceCd: 'R3'
+    });
     expect(upserts[1]?.[0].update).toEqual({});
-    expect(results).toEqual([
-      expect.objectContaining({
-        id: 'session-R2', templateId: 'template-R2', scheduleResourceCd: 'R1', resourceCd: 'R2'
-      }),
-      expect.objectContaining({
-        id: 'session-R2', templateId: 'template-R2', scheduleResourceCd: 'R1', resourceCd: 'R2'
-      })
-    ]);
   });
 
   it('requires a matching supplement order for unassigned seiban', async () => {

@@ -167,7 +167,7 @@ export async function resolveOrCreateSelfInspectionSession(
     if (invalidation) {
       throw selfInspectionInvalidationConflict('削除済みの自主検査アイテムは再開始できません');
     }
-    return tx.selfInspectionSession.upsert({
+    const startedSession = await tx.selfInspectionSession.upsert({
       where: { sessionBusinessKey },
       create: {
         sessionBusinessKey,
@@ -190,6 +190,10 @@ export async function resolveOrCreateSelfInspectionSession(
       update: {},
       include: sessionInclude
     });
+    if (startedSession.resourceCd !== resourceCd) {
+      throw new ApiError(409, `この日程は資源 ${startedSession.resourceCd} で自主検査が始まっています`);
+    }
+    return startedSession;
   });
 
   return serializeSessionSummaryWithAggregatedParticipantNames(session);

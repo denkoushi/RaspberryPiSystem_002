@@ -12,6 +12,7 @@ import {
   assertEntryIndexAllowed,
   inferEntrySlotKindForIndex
 } from '../../self-inspection-config.js';
+import { assertSelfInspectionEntryRegistrationTagUids } from '../../self-inspection-registration-tag-validation.js';
 import { resolveDraftUpsertExistingDecision } from '../entry-draft-upsert-guard.js';
 import { validateDraftMeasurementPayload } from '../entry-draft-validation.js';
 import {
@@ -38,16 +39,28 @@ import {
   validateMeasurementPayload
 } from '../mutation-guards.js';
 import { assertOperatorEntryNotLockedByInspector } from '../operator-entry-inspector-lock.js';
-import { assertSelfInspectionEntryRegistrationTagUids } from '../../self-inspection-registration-tag-validation.js';
-import {
-  assertEntryUnmodifiedSince,
-  templateConfigFromTemplate,
-  type SelfInspectionMeasurementPayloadValue
-} from '../shared.js';
 import {
   requiredRegistrationLabelForPolicy,
   serializeLotEntry
 } from '../serialization.js';
+import {
+  assertEntryUnmodifiedSince,
+  templateConfigFromTemplate,
+  type NormalizedMeasurementValue,
+  type SelfInspectionMeasurementPayloadValue
+} from '../shared.js';
+
+function buildDraftReviewUpdates(persistenceStatus: string, values: NormalizedMeasurementValue[]) {
+  if (isConfirmed(persistenceStatus)) return undefined;
+  return {
+    updateMany: values
+      .filter((value) => value.reviewStatus === 'PENDING')
+      .map(({ templateItemId, reviewStatus, outOfToleranceAcknowledgedAt }) => ({
+        where: { templateItemId, reviewStatus: 'NOT_REQUIRED' as const, finalReviewStatus: null },
+        data: { reviewStatus, outOfToleranceAcknowledgedAt }
+      }))
+  };
+}
 
 export async function createSelfInspectionEntry(
   sessionId: string,
@@ -102,7 +115,8 @@ export async function createSelfInspectionEntry(
           where: { id: existingAtIndex.id },
           data: {
             ...(backfillData ?? {}),
-            persistenceStatus: SELF_INSPECTION_ENTRY_PERSISTENCE_CONFIRMED
+            persistenceStatus: SELF_INSPECTION_ENTRY_PERSISTENCE_CONFIRMED,
+            values: buildDraftReviewUpdates(existingAtIndex.persistenceStatus, values)
           },
           include: { values: true, instrumentUsages: true }
         });
@@ -182,7 +196,8 @@ export async function createSelfInspectionEntry(
           where: { id: raced.id },
           data: {
             ...(backfillData ?? {}),
-            persistenceStatus: SELF_INSPECTION_ENTRY_PERSISTENCE_CONFIRMED
+            persistenceStatus: SELF_INSPECTION_ENTRY_PERSISTENCE_CONFIRMED,
+            values: buildDraftReviewUpdates(raced.persistenceStatus, values)
           },
           include: { values: true, instrumentUsages: true }
         });
