@@ -1,5 +1,4 @@
 import type { Prisma } from '@prisma/client';
-import { isValueWithinTolerance } from './self-inspection/shared.js';
 
 export const machineBoardInspectorEntrySelect = {
   entryIndex: true,
@@ -8,7 +7,7 @@ export const machineBoardInspectorEntrySelect = {
       templateItemId: true,
       inspectorValue: true,
       inspectorJudgementResult: true,
-      templateItem: { select: { lowerLimit: true, upperLimit: true, depthMode: true } },
+      finalJudgementStatus: true,
     },
   },
 } satisfies Prisma.SelfInspectionInspectorEntrySelect;
@@ -36,9 +35,8 @@ export function countMachineBoardRejections(
   for (const { entryIndex, values } of inspectorEntries) {
     for (const value of values) {
       if (
-        value.inspectorJudgementResult === 'FAIL' ||
-        (value.inspectorValue != null &&
-          !isValueWithinTolerance(value.templateItem, value.inspectorValue))
+        value.inspectorJudgementResult === 'FAIL' &&
+        value.finalJudgementStatus !== 'FINAL_OK'
       ) {
         rejectedPoints.add(`${entryIndex}:${value.templateItemId}`);
       }

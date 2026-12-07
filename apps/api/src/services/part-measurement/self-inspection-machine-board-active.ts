@@ -49,8 +49,12 @@ function resolveMachineName(
   return fallback.length > 0 ? fallback : null;
 }
 
-function toOutcomeInput(
-  session: SelfInspectionMachineBoardActiveSession,
+export function toMachineBoardOutcomeInput(
+  session: Pick<
+    SelfInspectionMachineBoardActiveSession,
+    'entries' | 'inspectorEntries' | 'completedAt' | 'inspectorRemeasurementRequiredAt' |
+    'recordApproval' | 'template' | 'plannedQuantity'
+  >,
   requiredEntryCount: number
 ) {
   const confirmedEntries = session.entries.filter((entry) => isConfirmed(entry.persistenceStatus));
@@ -132,7 +136,7 @@ export function mapSelfInspectionMachineBoardActiveSessionsToAggregationRows(
     ).length;
     const scheduleRowId = normalizeText(session.scheduleRowId) || `active-session:${session.id}`;
     const machineName = resolveMachineName(session, options.machineNameByFseiban);
-    const outcome = toOutcomeInput(session, requiredEntryCount);
+    const outcome = toMachineBoardOutcomeInput(session, requiredEntryCount);
 
     return {
       scheduleRowId,

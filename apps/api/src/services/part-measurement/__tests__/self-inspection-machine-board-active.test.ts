@@ -9,12 +9,6 @@ import {
 import { aggregateSelfInspectionMachineBoardCards } from '../self-inspection-machine-board-aggregation.js';
 import type { SelfInspectionMachineBoardActiveSession } from '../self-inspection-machine-board-active.repository.js';
 
-const tolerance = {
-  lowerLimit: new Prisma.Decimal(130),
-  upperLimit: new Prisma.Decimal(131),
-  depthMode: 'MEASURED',
-} as const;
-
 function session(
   overrides: Partial<SelfInspectionMachineBoardActiveSession> = {}
 ): SelfInspectionMachineBoardActiveSession {
@@ -171,7 +165,7 @@ describe('self-inspection-machine-board-active', () => {
                 templateItemId: 'item-1',
                 inspectorValue: new Prisma.Decimal(130.18),
                 inspectorJudgementResult: null,
-                templateItem: tolerance,
+                finalJudgementStatus: null,
               },
             ],
           },
@@ -182,7 +176,7 @@ describe('self-inspection-machine-board-active', () => {
     expect(aggregateSelfInspectionMachineBoardCards(rows)[0]?.outcome).toBe('pending');
   });
 
-  it('counts inspector NG and out-of-tolerance measurements on the active board', () => {
+  it('counts only inspector OK/NG failures on the active board', () => {
     const activeSession = session();
     const rows = mapSelfInspectionMachineBoardActiveSessionsToAggregationRows([
       {
@@ -195,20 +189,20 @@ describe('self-inspection-machine-board-active', () => {
               templateItemId: 'item-1',
               inspectorValue: new Prisma.Decimal(132),
               inspectorJudgementResult: null,
-              templateItem: tolerance,
+              finalJudgementStatus: null,
             },
             {
               templateItemId: 'item-2',
               inspectorValue: null,
               inspectorJudgementResult: 'FAIL',
-              templateItem: { lowerLimit: null, upperLimit: null, depthMode: 'MEASURED' },
+              finalJudgementStatus: null,
             },
           ],
         }],
       },
     ]);
 
-    expect(rows[0]?.outcome).toMatchObject({ rejectedCount: 2 });
+    expect(rows[0]?.outcome).toMatchObject({ rejectedCount: 1 });
     expect(aggregateSelfInspectionMachineBoardCards(rows)[0]?.outcome).toBe('rejected');
   });
 

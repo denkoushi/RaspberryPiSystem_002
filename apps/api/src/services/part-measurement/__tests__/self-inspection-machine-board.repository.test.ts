@@ -43,7 +43,9 @@ const measuredValue = {
   templateItem: { lowerLimit: new Prisma.Decimal(9), upperLimit: new Prisma.Decimal(11), depthMode: 'MEASURED' },
   inspectorValue: new Prisma.Decimal(10),
   inspectorJudgementResult: null,
+  finalJudgementStatus: null,
 };
+const inspectorFail = { ...measuredValue, inspectorValue: null, inspectorJudgementResult: 'FAIL' };
 
 describe('self-inspection-machine-board.repository', () => {
   beforeEach(() => {
@@ -60,9 +62,10 @@ describe('self-inspection-machine-board.repository', () => {
   });
 
   it.each([
-    ['OK/NG failure', { ...measuredValue, inspectorValue: null, inspectorJudgementResult: 'FAIL' }],
-    ['out-of-tolerance measurement', { ...measuredValue, inspectorValue: new Prisma.Decimal(12) }],
-  ])('U25: rejects a confirmed session with an inspector %s', async (_label, value) => {
+    ['OK/NG failure', inspectorFail, 1, 'rejected'],
+    ['out-of-tolerance measurement', { ...measuredValue, inspectorValue: new Prisma.Decimal(12) }, 0, 'pass'],
+    ['OK/NG failure with FINAL_OK', { ...inspectorFail, finalJudgementStatus: 'FINAL_OK' }, 0, 'pass'],
+  ] as const)('U25: counts inspector rejections for %s', async (_label, value, count, outcome) => {
     findMany.mockResolvedValue([{
       ...session,
       completedAt: savedAt,
@@ -72,14 +75,14 @@ describe('self-inspection-machine-board.repository', () => {
     const records = await fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRowIds(['row-1']);
     const record = records.get('row-1')!;
 
-    expect(resolveSelfInspectionMachineBoardOutcome({ ...record, requiredEntryCount: 1 })).toBe('rejected');
-    expect(record.rejectedCount).toBe(1);
+    expect(resolveSelfInspectionMachineBoardOutcome({ ...record, requiredEntryCount: 1 })).toBe(outcome);
+    expect(record.rejectedCount).toBe(count);
   });
 
   it.each([
     ['in_progress', savedAt, []],
     ['pending', savedAt, [{ entryIndex: 0, values: [measuredValue] }]],
-    ['pass', null, []],
+    ['pending', null, []],
   ] as const)('U26: reports %s at the required operator count', async (status, requiredAt, inspectorEntries) => {
     findMany.mockResolvedValue([{
       ...session,
@@ -104,7 +107,7 @@ describe('self-inspection-machine-board.repository', () => {
       }],
       inspectorEntries: [{
         entryIndex: entry.entryIndex,
-        values: [{ ...measuredValue, inspectorValue: new Prisma.Decimal(12) }],
+        values: [inspectorFail],
       }],
     }]);
 

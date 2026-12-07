@@ -82,7 +82,7 @@ describe('self-inspection-machine-board-active.repository', () => {
         select: {
           values: {
             select: {
-              templateItem: { select: { lowerLimit: true, upperLimit: true, depthMode: true } },
+              finalJudgementStatus: true,
             },
           },
         },
