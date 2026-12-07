@@ -51,6 +51,14 @@
     group: root
     mode: '0755'
 
+- name: Create signage-cec-reclaim service drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/signage-cec-reclaim.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
 - name: Create signage-lite-watchdog service drop-in directory
   ansible.builtin.file:
     path: /etc/systemd/system/signage-lite-watchdog.service.d
@@ -81,6 +89,15 @@
   ansible.builtin.template:
     src: signage-service-runtime.conf.j2
     dest: /etc/systemd/system/signage-lite-watchdog.service.d/10-runtime.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: systemd-reload
+
+- name: Install signage-cec-reclaim service identity drop-in
+  ansible.builtin.template:
+    src: signage-service-runtime.conf.j2
+    dest: /etc/systemd/system/signage-cec-reclaim.service.d/10-runtime.conf
     owner: root
     group: root
     mode: '0644'

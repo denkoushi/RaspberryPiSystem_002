@@ -1,0 +1,12 @@
+[Unit]
+Description=Signage HDMI-CEC input reclaim
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=raspisystem-signage-unconfigured
+SupplementaryGroups=video
+EnvironmentFile=/etc/raspisystem-signage/runtime.env
+ExecStart=/usr/local/bin/signage-cec-reclaim.sh
+StandardOutput=journal
+StandardError=journal

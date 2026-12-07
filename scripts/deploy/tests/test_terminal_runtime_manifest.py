@@ -1512,6 +1512,8 @@ class TerminalRuntimeManifestTest(unittest.TestCase):
             "signage-lite-update.timer",
             "signage-lite-watchdog.service",
             "signage-lite-watchdog.timer",
+            "signage-cec-reclaim.service",
+            "signage-cec-reclaim.timer",
             "signage-daily-reboot.service",
             "signage-daily-reboot.timer",
         ]
@@ -1564,7 +1566,7 @@ class TerminalRuntimeManifestTest(unittest.TestCase):
             restored = self.restore(captured["manifestSha256"])
         self.assertTrue(restored["restored"])
         mutation_count = golden.mutation_ordinal
-        self.assertEqual(mutation_count, 18)
+        self.assertEqual(mutation_count, 21)
         receipt = self.storage / self.run_id / self.host / "restored.json"
         receipt.unlink()
 
@@ -1811,6 +1813,7 @@ class TerminalRuntimeManifestTest(unittest.TestCase):
             "status-agent.service",
             "signage-lite-update.service",
             "signage-lite-watchdog.service",
+            "signage-cec-reclaim.service",
             "signage-daily-reboot.service",
         }
         self.assertEqual(MODULE.TRANSIENT_ONESHOT_UNITS, oneshots)

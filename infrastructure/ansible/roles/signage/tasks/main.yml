@@ -53,6 +53,12 @@
     - terminal_release_mode | default('full') == 'full'
     - signage_lite_client_deps_enabled | default(false) | bool
 
+- name: Install v4l-utils for HDMI-CEC control
+  ansible.builtin.apt:
+    name: v4l-utils
+    state: present
+  when: terminal_release_mode | default('full') == 'full'
+
 - name: Install renderer for the signage maintenance screen
   ansible.builtin.apt:
     name: librsvg2-bin
@@ -167,6 +173,14 @@
     mode: '0644'
   notify: systemd-reload
 
+- name: Deploy signage-cec-reclaim.sh script
+  ansible.builtin.template:
+    src: signage-cec-reclaim.sh.j2
+    dest: /usr/local/bin/signage-cec-reclaim.sh
+    mode: '0755'
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+
 - name: Deploy signage-lite-update.timer
   ansible.builtin.template:
     src: signage-lite-update.timer.j2
@@ -185,6 +199,20 @@
   ansible.builtin.template:
     src: signage-lite-watchdog.timer.j2
     dest: /etc/systemd/system/signage-lite-watchdog.timer
+    mode: '0644'
+  notify: systemd-reload
+
+- name: Deploy signage-cec-reclaim.service
+  ansible.builtin.template:
+    src: signage-cec-reclaim.service.j2
+    dest: /etc/systemd/system/signage-cec-reclaim.service
+    mode: '0644'
+  notify: systemd-reload
+
+- name: Deploy signage-cec-reclaim.timer
+  ansible.builtin.template:
+    src: signage-cec-reclaim.timer.j2
+    dest: /etc/systemd/system/signage-cec-reclaim.timer
     mode: '0644'
   notify: systemd-reload
 
@@ -232,6 +260,12 @@
     enabled: true
   when: terminal_release_mode | default('full') == 'full'
 
+- name: Re-enable signage-cec-reclaim timer (ensure enabled state convergence)
+  ansible.builtin.systemd:
+    name: signage-cec-reclaim.timer
+    enabled: true
+  when: terminal_release_mode | default('full') == 'full'
+
 - name: Re-enable signage-daily-reboot timer (ensure enabled state convergence)
   ansible.builtin.systemd:
     name: signage-daily-reboot.timer
@@ -273,6 +307,12 @@
 - name: Start signage-lite watchdog timer
   ansible.builtin.systemd:
     name: signage-lite-watchdog.timer
+    state: started
+  when: lightdm_stopped is not defined or lightdm_stopped is not changed
+
+- name: Start signage-cec-reclaim timer
+  ansible.builtin.systemd:
+    name: signage-cec-reclaim.timer
     state: started
   when: lightdm_stopped is not defined or lightdm_stopped is not changed
 

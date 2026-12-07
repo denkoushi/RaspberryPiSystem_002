@@ -5,7 +5,7 @@
       - systemctl
       - is-active
       - "{{ item }}"
-  loop: "{{ ['lightdm.service'] + release_signage_services }}"
+  loop: "{{ ['lightdm.service'] + (release_signage_health_units | default(release_signage_services)) }}"
   changed_when: false
   # Keep the slow Pi3 readiness window bounded to roughly one minute,
   # including Ansible connection overhead.
