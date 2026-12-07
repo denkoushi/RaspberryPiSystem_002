@@ -105,10 +105,10 @@ export function InspectionDrawingValuePanel({
       return null;
     }
     if (measurementValueInputKind === 'dimension_hundredths') {
-      return buildSelfInspectionDimensionTenthsOptions(point);
+      return buildSelfInspectionDimensionTenthsOptions(point, { measurementLabelSettings });
     }
-    return buildSelfInspectionMeasurementValueOptions(point);
-  }, [measurementValueInputKind, point, valueInputMode]);
+    return buildSelfInspectionMeasurementValueOptions(point, { measurementLabelSettings });
+  }, [measurementLabelSettings, measurementValueInputKind, point, valueInputMode]);
 
   const emitCommit = (value: string, source: InspectionDrawingValueCommitPayload['source']) => {
     if (!point || !onCommitValue || readOnly) return;

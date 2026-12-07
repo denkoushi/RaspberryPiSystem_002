@@ -1,4 +1,4 @@
-import { toleranceBoundsFromPoint } from './markerNumbering';
+import { toleranceBoundsFromPoint, type InspectionDrawingPointToleranceOptions } from './markerNumbering';
 import { decimalPlacesInRaw } from './toleranceFields';
 
 import type { InspectionDrawingPoint } from './types';
@@ -42,9 +42,10 @@ function formatScaledValue(scaled: number, places: number): string {
 
 /** 合格範囲内の測定値候補（整数スケール・decimal-safe） */
 export function buildSelfInspectionMeasurementValueOptions(
-  point: InspectionDrawingPoint
+  point: InspectionDrawingPoint,
+  toleranceOptions: InspectionDrawingPointToleranceOptions = {}
 ): MeasurementValueOptionResult {
-  const bounds = toleranceBoundsFromPoint(point);
+  const bounds = toleranceBoundsFromPoint(point, toleranceOptions);
   if ('error' in bounds) {
     return { mode: 'free_only', reason: bounds.error };
   }

@@ -1,4 +1,4 @@
-import { toleranceBoundsFromPoint } from './markerNumbering';
+import { toleranceBoundsFromPoint, type InspectionDrawingPointToleranceOptions } from './markerNumbering';
 import { decimalPlacesInRaw } from './selfInspectionMeasurementValueOptions';
 
 import type { InspectionDrawingPoint } from './types';
@@ -59,9 +59,10 @@ export function resolveSelfInspectionDimensionKeypadDigitCount(point: Inspection
 }
 
 export function buildSelfInspectionDimensionTenthsOptions(
-  point: InspectionDrawingPoint
+  point: InspectionDrawingPoint,
+  toleranceOptions: InspectionDrawingPointToleranceOptions = {}
 ): SelfInspectionDimensionTenthsOptionsResult {
-  const bounds = toleranceBoundsFromPoint(point);
+  const bounds = toleranceBoundsFromPoint(point, toleranceOptions);
   if ('error' in bounds) {
     return { mode: 'free_only', reason: bounds.error };
   }

@@ -24,6 +24,18 @@ function pointFixture(overrides: Partial<InspectionDrawingPoint>): InspectionDra
 }
 
 describe('selfInspectionMeasurementValueOptions', () => {
+  it('uses the measurement label settings so geometric labels offer 0 to nominal', () => {
+    const point = pointFixture({ name: '幅', nominalRaw: '0.05', lowerToleranceRaw: '-0.05', upperToleranceRaw: '0.05' });
+    const result = buildSelfInspectionMeasurementValueOptions(point, {
+      measurementLabelSettings: [{ label: '幅', toleranceKind: 'geometric' }]
+    });
+    expect(result.mode).toBe('dropdown_and_free');
+    if (result.mode === 'dropdown_and_free') {
+      expect(result.options[0]).toBe('0.00');
+      expect(result.options[result.options.length - 1]).toBe('0.05');
+    }
+  });
+
   it('builds 0.01 step options for ±0.05', () => {
     const result = buildSelfInspectionMeasurementValueOptions(pointFixture({}));
     expect(result.mode).toBe('dropdown_and_free');
