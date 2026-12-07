@@ -1,5 +1,7 @@
 import { acquireSessakuPieceBoardStateLocks, encodeSessakuPieceKey, findSessakuPieceWinner } from '../sessaku-pieces/piece-key.js';
 import { lockAllSessakuPieceSets, synchronizeSessakuPieceSources } from '../sessaku-pieces/piece-sync.js';
+import { prelockPlanningSourceWrites } from '../grinding-planning-board/source-row-lock.js';
+import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
 import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { buildFkojunstMailStatusCompletedScalarSql } from '../completion/fkojunst-mail-status-completion.policy.js';
@@ -125,7 +127,7 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
     ? Prisma.sql`"completionSources" AS (${existingResourceSwapStatesSql()})`
     : winnerCompletionCtes((await getResourceCategoryPolicy({ siteKey: SHARED_RESOURCE_CATEGORY_LOCATION }, executor)).cuttingExcludedResourceCds);
   const sets = await lockAllSessakuPieceSets(executor, mailCriticalLocked);
-  if (sets.some((set) => set.pieces.length)) await acquireSessakuPieceBoardStateLocks(executor);
+  if (sets.length) await acquireSessakuPieceBoardStateLocks(executor);
   // この transaction は CsvDashboardRow を書き換えないので、片の winner は前後で変わらない。
   const winnerIdBySetKey = new Map<string, string | null>();
   const previous = new Map<string, boolean>();
@@ -134,6 +136,11 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
     const external = winner && await executor.productionScheduleExternalCompletion.findUnique({ where: { csvDashboardRowId: winner.id } });
     winnerIdBySetKey.set(encodeSessakuPieceKey(set), winner?.id ?? null);
     previous.set(encodeSessakuPieceKey(set), external?.isExternallyCompleted === true);
+  }
+  const winnerIds = [...new Set([...winnerIdBySetKey.values()].filter((id): id is string => id !== null))];
+  if (winnerIds.length) {
+    await prelockPlanningSourceWrites(executor, winnerIds);
+    await prelockOrderAssignmentReleaseSlots(executor, winnerIds);
   }
   // 値が変わる行だけを書く。全 winner（約10万行）を毎回書き直すと WAL が膨らみ、
   // 書き込みの遅い時間帯に transaction が timeout する（2026-11-13 の生産日程2通目）。
@@ -197,7 +204,6 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
       OR "ProductionScheduleExternalCompletion"."externallyCompletedFromFkojunstDisappeared" IS DISTINCT FROM EXCLUDED."externallyCompletedFromFkojunstDisappeared"
       OR "ProductionScheduleExternalCompletion"."externallyCompletedFromScheduleCsvDisappeared" IS DISTINCT FROM FALSE
   `;
-  const winnerIds = [...new Set([...winnerIdBySetKey.values()].filter((id): id is string => id !== null))];
   const currentByWinnerId = new Map(
     (winnerIds.length
       ? await executor.productionScheduleExternalCompletion.findMany({

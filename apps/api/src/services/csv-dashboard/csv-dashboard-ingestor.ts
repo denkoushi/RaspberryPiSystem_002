@@ -19,6 +19,7 @@ import {
   PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID
 } from '../production-schedule/constants.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../production-schedule/fkojunst-status-mail-critical-lock.js';
+import { prelockPlanningSourceWrites } from '../production-schedule/grinding-planning-board/source-row-lock.js';
 import { refreshDroppedProductionScheduleResources } from '../production-schedule/dropped-resource-marker.js';
 import { ProductionScheduleCleanupService } from '../production-schedule/retention/index.js';
 import { ProgressSyncFromCsvService } from '../production-schedule/progress-sync-from-csv.service.js';
@@ -323,19 +324,22 @@ export class CsvDashboardIngestor {
             updates.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
             for (let i = 0; i < updates.length; i += chunkSize) {
               const chunk = updates.slice(i, i + chunkSize);
+              const rowIds = chunk.map((update) => update.id);
               if (hasSessakuPieces) {
                 await prisma.$transaction(async (tx) => {
                   await acquireFkojunstStatusMailCriticalTransactionLock(tx);
-                  const previous = await tx.csvDashboardRow.findMany({ where: { id: { in: chunk.map((u) => u.id) } }, select: { rowData: true } });
+                  const previous = await tx.csvDashboardRow.findMany({ where: { id: { in: rowIds } }, select: { rowData: true } });
                   const states = await prepareSessakuPiecePublication(tx, [...previous, ...chunk]);
+                  await prelockPlanningSourceWrites(tx, rowIds);
                   for (const u of chunk) await tx.csvDashboardRow.update({ where: { id: u.id }, data: {
                     occurredAt: u.occurredAt, rowData: u.rowData, sourceIngestRunId: u.sourceIngestRunId,
                     sourceRowOrdinal: u.sourceRowOrdinal, sourceIngestRunStartedAt: u.sourceIngestRunStartedAt
                   } });
                   await publishSessakuPieceProgress(tx, states);
                 }, { timeout: 30000, maxWait: 15000 });
-              } else await prisma.$transaction(
-                chunk.map((u) =>
+              } else await prisma.$transaction([
+                ...(isProductionScheduleDashboard ? [prelockPlanningSourceWrites(prisma, rowIds)] : []),
+                ...chunk.map((u) =>
                   prisma.csvDashboardRow.update({
                     where: { id: u.id },
                     data: {
@@ -347,7 +351,7 @@ export class CsvDashboardIngestor {
                     },
                   })
                 )
-              );
+              ]);
             }
           }
           if (isProductionScheduleDashboard) {
@@ -396,12 +400,6 @@ export class CsvDashboardIngestor {
             await applyFkojunstDeferredRowUpdatesInTransaction(tx, deferredExistingRowUpdates);
           }
 
-          if (isProductionScheduleDashboard && messageId) {
-            // DB更新を省略した行も、今回届いた資源として扱う。
-            // 管理画面の手動アップロード(messageId なし)は絞った CSV のこともあるので照合しない。
-            await refreshDroppedProductionScheduleResources(tx, normalizedRows, ingestRun.startedAt);
-          }
-
           await tx.csvDashboardIngestRun.update({
             where: { id: ingestRun.id },
             data: {
@@ -413,6 +411,13 @@ export class CsvDashboardIngestor {
               completedAt,
             },
           });
+
+          if (isProductionScheduleDashboard && messageId) {
+            // 先に run を更新する。資源の非表示化は Mount の解除を通じて予約行を取る。
+            // DB更新を省略した行も、今回届いた資源として扱う。
+            // 管理画面の手動アップロード(messageId なし)は絞った CSV のこともあるので照合しない。
+            await refreshDroppedProductionScheduleResources(tx, normalizedRows, ingestRun.startedAt);
+          }
 
           if (csvFilePath) {
             await tx.csvDashboard.update({

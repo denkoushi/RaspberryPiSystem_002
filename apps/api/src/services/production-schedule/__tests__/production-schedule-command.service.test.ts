@@ -25,6 +25,7 @@ vi.mock('@prisma/client', async () => {
 });
 
 vi.mock('../order-assignment/order-assignment-release.repository.js', () => ({
+  prelockOrderAssignmentReleaseSlots: vi.fn(),
   releaseOrderAssignmentAtLocation: vi.fn().mockResolvedValue({ shiftCount: 0 })
 }));
 

@@ -14,6 +14,7 @@ import { sessakuPieceCompletionSchema } from './sessaku-pieces.schemas.js';
 import { readLaterProcesses, assertLaterProcessesEditable, nonGrindingLaterProcesses, type LaterProcess } from './piece-later-processes.js';
 import { runSessakuPieceOperation, readLaterPieceAuditSnapshots, collectLaterPiecePropagationAudits, pieceTimingStage, type PieceAuditContext, type PieceOperationTiming } from './piece-audit.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
+import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Prisma } from '@prisma/client';
@@ -385,9 +386,8 @@ async function operate(params: { verifyMount?: MountCompletionGuard; lockOperati
       if (!winner) conflict('SOURCE_ITEM_MISSING');
       if (batch && !batch.rowIds.has(winner.id)) conflict('STALE_SESSAKU_PIECES');
       if (!batch) await timed(params.audit, 'lockWaitMs', async () => {
-        await acquireProductionScheduleParentRowLockInTransaction(tx, winner.id);
-        await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${winner.id} FOR UPDATE`;
-      });
+        await acquireProductionScheduleParentRowLockInTransaction(tx, winner.id); await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${winner.id} FOR UPDATE`;
+        await prelockOrderAssignmentReleaseSlots(tx, [...new Set([...lockedRowIds, winner.id])]); });
       const detail = (await timed(params.audit, 'rowDetailsMs', () => readRowDetails(tx, [winner.id]))).get(winner.id);
       if (params.audit) params.audit.beforeJson = { count: set?.pieces.length ?? 0, quantities: (set?.pieces ?? []).map((p) => p.quantity), pieceIds: (set?.pieces ?? []).map((p) => p.id), completedPieceIds: (set?.pieces ?? []).filter((p) => p.isCompleted).map((p) => p.id), plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null };
       if ((set?.version ?? 0) !== params.expectedPieceSetVersion) conflict();

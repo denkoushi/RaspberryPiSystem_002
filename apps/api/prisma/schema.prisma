@@ -2196,6 +2196,16 @@ model ProductionScheduleGrindingPlanningBoardLaneVersion {
   @@id([csvDashboardId, siteKey, resourceCd], map: "PSPlanningLaneVersion_pkey")
 }
 
+/// Statement batches consumed by a deferred trigger in the writing transaction.
+model PlanningBoardLaneChange {
+  id            BigInt  @id @default(autoincrement())
+  transactionId BigInt
+  flush         Boolean
+  changes       Json
+
+  @@index([transactionId])
+}
+
 model ProductionScheduleSameModelResourceGroup {
   id        String   @id @default(uuid())
   siteKey   String   @db.VarChar(100)

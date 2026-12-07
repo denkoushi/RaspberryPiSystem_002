@@ -4,6 +4,15 @@ import { ApiError } from '../../../lib/errors.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 
+/** Prelock batches whose source writes can clear a mount and take the lane gate mid-transaction. */
+export function prelockPlanningSourceWrites(client: Pick<Prisma.TransactionClient, '$executeRaw'>, rowIds: string[]) {
+  return client.$executeRaw`
+    SELECT "id" FROM "CsvDashboardRow"
+    WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "id" = ANY(${rowIds}::text[])
+    ORDER BY "id" FOR NO KEY UPDATE
+  `;
+}
+
 /** Lock parent rows in sorted order (advisory, then FOR UPDATE); 409 when any row has vanished. */
 export async function lockPlanningSourceRows(client: Prisma.TransactionClient, sortedRowIds: readonly string[]): Promise<void> {
   if (!sortedRowIds.length) return;

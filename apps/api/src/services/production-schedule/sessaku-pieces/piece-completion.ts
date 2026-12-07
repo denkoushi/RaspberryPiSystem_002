@@ -34,16 +34,19 @@ export async function reconcileSessakuPieceProgress(tx: Prisma.TransactionClient
   const isCompleted = aggregateSessakuPieceCompletion(set.pieces, external?.isExternallyCompleted === true, supplement?.plannedQuantity ?? set.plannedQuantity);
   if (!set.pieces.length && set.sourcePieceSetId && !previous && !isCompleted) return { sourceRowId: winner.id, parentIsCompleted: false };
   if (previous?.isCompleted !== isCompleted) {
+    // A Progress write can clear a mount and take the lane gate.
+    const assignments = isCompleted
+      ? await tx.productionScheduleOrderAssignment.findMany({ where: { csvDashboardRowId: winner.id }, orderBy: { location: 'asc' } })
+      : [];
+    for (const assignment of assignments) {
+      await releaseOrderAssignmentAtLocation(tx, { csvDashboardRowId: winner.id, location: assignment.location });
+    }
     await tx.productionScheduleProgress.upsert({
       where: { csvDashboardRowId: winner.id },
       create: { csvDashboardRowId: winner.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, isCompleted },
       update: { isCompleted }
     });
     if (isCompleted) {
-      const assignments = await tx.productionScheduleOrderAssignment.findMany({ where: { csvDashboardRowId: winner.id }, orderBy: { location: 'asc' } });
-      for (const assignment of assignments) {
-        await releaseOrderAssignmentAtLocation(tx, { csvDashboardRowId: winner.id, location: assignment.location });
-      }
       await dueManagementLearningEventRepository.saveOutcomeEvent({
         locationKey: assignments[0]?.location ?? 'shared', eventType: 'manual_complete_set',
         csvDashboardRowId: winner.id, fseiban: key.fseiban, isCompleted: true, occurredAt: new Date(),

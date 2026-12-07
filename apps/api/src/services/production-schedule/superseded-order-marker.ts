@@ -16,6 +16,7 @@ import { chunk } from '../../lib/chunk.js';
 import { toTrimmedString as normalizeToken } from '../../lib/string-normalize.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from './fkojunst-status-mail-critical-lock.js';
+import { prelockPlanningSourceWrites } from './grinding-planning-board/source-row-lock.js';
 import { buildFkojunstMailStatusKey } from './fkojunst-mail-status-key.js';
 import {
   fetchFkojunstStatusMailSourceRowsOrdered,
@@ -216,6 +217,27 @@ export async function refreshSupersededProductionScheduleRows(
 
     const becomingVisible = toClear.filter((row) => !row.resourceDropped).map((row) => row.id);
     const pairs = await lockSupersededOrderCarryOverPairs(tx, toMark, becomingVisible);
+    // Marking a mounted row takes the lane gate via the mount trigger. Lock
+    // later marker chunks and carry-over FK targets before that trigger runs.
+    const lockIds = [...new Set([...toMark, ...toClear.map((row) => row.id), ...pairs.map((pair) => pair.targetId)])];
+    if (lockIds.length > 0) await prelockPlanningSourceWrites(tx, lockIds);
+    if (pairs.length > 0) {
+      // A slot shift or a note edit can lock a child without locking its CSV row.
+      const carryIds = [...new Set(pairs.flatMap((pair) => [pair.oldId, pair.targetId]))];
+      await tx.$executeRaw`
+        WITH assignments AS MATERIALIZED (
+          SELECT "id" FROM "ProductionScheduleOrderAssignment" WHERE "csvDashboardRowId" = ANY(${carryIds}::text[])
+          ORDER BY "id" FOR NO KEY UPDATE
+        ), progress AS MATERIALIZED (
+          SELECT "csvDashboardRowId" FROM "ProductionScheduleProgress" WHERE "csvDashboardRowId" = ANY(${carryIds}::text[])
+          ORDER BY "csvDashboardRowId" FOR NO KEY UPDATE
+        ), notes AS MATERIALIZED (
+          SELECT "id" FROM "ProductionScheduleRowNote" WHERE "csvDashboardRowId" = ANY(${carryIds}::text[])
+          ORDER BY "id" FOR NO KEY UPDATE
+        )
+        SELECT (SELECT count(*) FROM assignments), (SELECT count(*) FROM progress), (SELECT count(*) FROM notes)
+      `;
+    }
     const newlyMarked = new Set(await updateInChunks(tx, toMark, 'mark'));
     const cleared = await updateInChunks(tx, toClear.map((row) => row.id), 'clear');
     const carriedOver = newlyMarked.size > 0
