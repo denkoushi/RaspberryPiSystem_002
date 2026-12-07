@@ -1,7 +1,9 @@
 import { logger } from '../../lib/logger.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from './fkojunst-status-mail-critical-lock.js';
+import { prelockPlanningSourceWrites } from './grinding-planning-board/source-row-lock.js';
+import { prelockOrderAssignmentReleaseSlots } from './order-assignment/order-assignment-release.repository.js';
 import { readLaterPieceAuditSnapshots, collectLaterPiecePropagationAudits, writeLaterPiecePropagationAudits, type LaterPiecePropagationAudit } from './sessaku-pieces/piece-audit.js';
-import { acquireSessakuPieceLogicalLocks, readSessakuPieceSets, encodeSessakuPieceKey, sessakuPieceKeyFromRow } from './sessaku-pieces/piece-key.js';
+import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, readSessakuPieceSets, encodeSessakuPieceKey, sessakuPieceKeyFromRow } from './sessaku-pieces/piece-key.js';
 import { synchronizeSessakuPieceSources } from './sessaku-pieces/piece-sync.js';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
@@ -43,8 +45,11 @@ export class ProgressSyncFromCsvService {
         const keys = batch.map((candidate) => sessakuPieceKeyFromRow(candidate.rowData));
         if (needsCritical) await acquireFkojunstStatusMailCriticalTransactionLock(tx);
         await acquireSessakuPieceLogicalLocks(tx, keys, { onlyPartsWithSets: true });
+        if (needsCritical) await acquireSessakuPieceBoardStateLocks(tx);
+        const rowIds = batch.map((candidate) => candidate.rowId);
+        await prelockPlanningSourceWrites(tx, rowIds);
         const rows = await tx.csvDashboardRow.findMany({
-          where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, id: { in: batch.map((candidate) => candidate.rowId) } },
+          where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, id: { in: rowIds } },
           select: { id: true, rowData: true, occurredAt: true }
         });
         const [sets, progressRows] = await Promise.all([
@@ -57,6 +62,7 @@ export class ProgressSyncFromCsvService {
         // A first split may have committed while this ordinary batch waited for its logical locks.
         // Release those locks before acquiring critical, preserving critical -> logical -> board -> row.
         if (!needsCritical && [...sets.values()].some((set) => set.pieces.length || set.sourcePieceSetId)) throw retryWithCritical;
+        if (needsCritical) await prelockOrderAssignmentReleaseSlots(tx, rowIds);
         const before = await readLaterPieceAuditSnapshots(tx, keys);
         const byId = new Map(rows.map((row) => [row.id, row]));
         const progressById = new Map(progressRows.map((progress) => [progress.csvDashboardRowId, progress]));

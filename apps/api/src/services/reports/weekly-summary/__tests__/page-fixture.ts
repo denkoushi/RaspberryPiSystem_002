@@ -21,7 +21,7 @@ const DAYS = Array.from({ length: 30 }, (_, i) => new Date(Date.UTC(2026, 10, 2 
 
 const makeItem = (i: number, points: number): RawItem => ({
   label: `測定箇所${i + 1}`, lo: 9.9, hi: 10.1, nom: 10, cpk: i % 5 === 4 ? null : 0.8 + (i % 7) * 0.4, oneSided: i % 6 === 5, drift: i % 4 === 3,
-  dp: 3, gap: i % 3 === 0 ? 0.2 : null,
+  dp: 3, oot: 0, gap: i % 3 === 0 ? 0.2 : null,
   pts: Array.from({ length: points }, (_, k) => ({ v: 10 + ((k * 7 + i) % 9 - 4) * 0.01, lot: k })),
 });
 const makePart = (p: number, s: FixtureSize, name: string): RawPart => ({

@@ -1,5 +1,5 @@
 import { deleteEmptyRowNote } from './empty-row-note.js';
-import { runDueDateTransaction } from './due-date-transaction.js';
+import { acquireProductionScheduleSeibanDueDateLock, runDueDateTransaction } from './due-date-transaction.js';
 import type { Prisma } from '@prisma/client';
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from '../part-measurement/self-inspection-machine-board-cache-invalidation.js';
 import { randomUUID } from 'node:crypto';
@@ -105,6 +105,7 @@ export async function upsertProductionScheduleSeibanDueDate(params: {
   }
 
   const result = await runDueDateTransaction(async (tx) => {
+    await acquireProductionScheduleSeibanDueDateLock(tx, trimmedFseiban);
     const before = await sharedScheduleFieldsRepository.findSeibanDueDate(PRODUCTION_SCHEDULE_DASHBOARD_ID, trimmedFseiban, tx);
     const trimmedDueDate = dueDateText.trim();
     const dueDate = trimmedDueDate ? new Date(`${trimmedDueDate}T00:00:00.000Z`) : null;
@@ -134,7 +135,7 @@ export async function upsertProductionScheduleSeibanDueDate(params: {
       }
     });
     return { dueDate, affectedRows: writebackResult.affectedRows };
-  });
+  }, { isolationLevel: 'ReadCommitted' });
   resetSelfInspectionMachineBoardScheduleRowCaches();
   return { ...result, success: true };
 }
@@ -161,6 +162,7 @@ export async function upsertProductionScheduleSeibanProcessingDueDate(params: {
   }
 
   const result = await runDueDateTransaction(async (tx) => {
+    await acquireProductionScheduleSeibanDueDateLock(tx, fseiban);
     const before = await tx.productionScheduleSeibanProcessingDueDate.findUnique({ where: { csvDashboardId_fseiban_processingType: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban, processingType } } });
     const processingTypeExists = await tx.$queryRaw<Array<{ exists: boolean }>>`
       SELECT EXISTS(
@@ -211,7 +213,7 @@ export async function upsertProductionScheduleSeibanProcessingDueDate(params: {
       }
     });
     return { processingType, dueDate: effectiveDueDate, affectedRows: writebackResult.affectedRows };
-  });
+  }, { isolationLevel: 'ReadCommitted' });
   resetSelfInspectionMachineBoardScheduleRowCaches();
   return { ...result, success: true };
 }

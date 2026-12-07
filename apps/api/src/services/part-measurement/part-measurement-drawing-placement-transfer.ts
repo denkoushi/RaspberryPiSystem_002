@@ -1,7 +1,8 @@
 import {
   candidateValue,
   matchesWantedKind,
-  resolveWantedDimensionKind
+  resolveWantedDimensionKind,
+  suggestExplicitTolerances
 } from './part-measurement-drawing-dimension-map-candidates.js';
 import type {
   PartMeasurementDrawingDimension,
@@ -64,6 +65,18 @@ export function placementItemAlreadyExists(item: PlacementExistingItem, existing
   );
 }
 
+export function resolvePlacementLimits(item: PlacementSourceItem, dimension: PartMeasurementDrawingDimension | null) {
+  const wanted = resolveWantedDimensionKind(item.measurementLabel, item.depthMode === 'THROUGH' ? 'through' : 'measured');
+  const tolerance = item.valueKind === 'NUMERIC' && wanted !== 'depth' && wanted !== 'gdt' &&
+    dimension && dimension.kind !== 'gdt' && dimension.nominal === item.nominalValue
+    ? suggestExplicitTolerances(dimension, item.nominalValue) : null;
+  const limitFromTolerance = (offset: string) => Number((item.nominalValue + Number(offset)).toFixed(6));
+  return {
+    lowerLimit: tolerance?.lower != null ? limitFromTolerance(tolerance.lower) : item.lowerLimit,
+    upperLimit: tolerance?.upper != null ? limitFromTolerance(tolerance.upper) : item.upperLimit
+  };
+}
+
 function aspect(map: DimensionMap): number {
   return map.image.width > 0 && map.image.height > 0 ? map.image.width / map.image.height : 1;
 }
@@ -95,7 +108,7 @@ export function sourceItemDimension(map: DimensionMap | null, item: PlacementSou
   return own && itemDistance(map, item, own) <= 0.07 ? own : null;
 }
 
-function candidatesFor(map: DimensionMap, item: PlacementSourceItem): PlacementCandidate[] {
+function candidatesFor(map: DimensionMap, item: PlacementSourceItem): PartMeasurementDrawingDimension[] {
   const wanted = resolveWantedDimensionKind(item.measurementLabel, item.depthMode === 'THROUGH' ? 'through' : 'measured');
   const unique: PartMeasurementDrawingDimension[] = [];
   for (const dimension of valueMatched(map, item, true)) {
@@ -103,9 +116,7 @@ function candidatesFor(map: DimensionMap, item: PlacementSourceItem): PlacementC
       distance(map, other.xRatio, other.yRatio, dimension.xRatio, dimension.yRatio) < 0.01)) continue;
     unique.push(dimension);
   }
-  return unique.map(({ text, xRatio, yRatio, kind }) => ({
-    text, xRatio, yRatio, kind, distance: itemDistance(map, item, { text, xRatio, yRatio, kind })
-  })).sort((a, b) => a.distance - b.distance);
+  return unique;
 }
 
 export async function transferItems(input: {
@@ -118,7 +129,10 @@ export async function transferItems(input: {
   const results: PlacementTransferResult[] = [];
   for (const item of input.sourceItems) {
     if (placementItemAlreadyExists(item, input.existingItems)) continue;
-    let candidates = candidatesFor(input.targetMap, item);
+    const dimensions = candidatesFor(input.targetMap, item);
+    let candidates: PlacementCandidate[] = dimensions.map(({ text, xRatio, yRatio, kind }) => ({
+      text, xRatio, yRatio, kind, distance: itemDistance(input.targetMap, item, { text, xRatio, yRatio, kind })
+    })).sort((a, b) => a.distance - b.distance);
     if (input.reorder && candidates.length > 1) {
       // Sequential so a later image ranking provider does not fan out inference requests.
       // eslint-disable-next-line no-await-in-loop
@@ -140,11 +154,13 @@ export async function transferItems(input: {
       offsetY = item.markerYRatio - own.yRatio;
     }
     const { text, xRatio, yRatio, kind } = chosen;
+    const dimension = dimensions.find((entry) =>
+      entry.text === text && entry.xRatio === xRatio && entry.yRatio === yRatio && entry.kind === kind
+    );
     results.push({
       item,
       nominalValue: item.nominalValue,
-      lowerLimit: item.lowerLimit,
-      upperLimit: item.upperLimit,
+      ...resolvePlacementLimits(item, dimension ?? null),
       status: 'PROPOSED',
       dimension: { text, xRatio, yRatio, kind },
       markerXRatio: Math.min(0.99, Math.max(0.01, xRatio + offsetX)),

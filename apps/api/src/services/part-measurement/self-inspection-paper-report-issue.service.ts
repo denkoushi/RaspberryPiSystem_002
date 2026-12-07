@@ -15,6 +15,7 @@ import {
 } from './self-inspection-invalidation-errors.js';
 import { lockSelfInspectionItemBusinessKey } from './self-inspection-item-lock.repository.js';
 import { SelfInspectionPaperQrCodec } from './self-inspection-paper-qr-codec.js';
+import { initialSelfInspectionWorkflow } from './self-inspection/session-workflow-defaults.js';
 import {
   buildSelfInspectionPaperReportPagePlans,
   assertTemplateSupportsSelfInspectionPaperReport
@@ -174,7 +175,8 @@ export class SelfInspectionPaperReportIssueService {
           plannedQuantity,
           expectedEntryCount,
           clientDeviceId: input.clientDeviceId ?? null,
-          startedAt: now
+          startedAt: now,
+          ...initialSelfInspectionWorkflow()
         },
         update: {},
         include: {

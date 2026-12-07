@@ -8,6 +8,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { readRowDetails, readWinnerRowsByLogicalKeyFseibans } from '../grinding-planning-board/source.js';
 import { acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
+import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
 import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, isGrindingPieceKey,
   sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId, type SessakuPieceLogicalKey, type SessakuPieceSet } from './piece-key.js';
 import { STRING_TRIM_CHARACTERS } from '../grinding-planning-board/shared.js';
@@ -37,6 +38,7 @@ export async function lockOperationDefinitionPieces(tx: Prisma.TransactionClient
   if (rowIds.length) {
     await acquireProductionScheduleParentRowLocksInTransaction(tx, rowIds);
     await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ANY(${rowIds}::text[]) ORDER BY "id" FOR UPDATE`;
+    await prelockOrderAssignmentReleaseSlots(tx, rowIds);
   }
   return keys;
 }

@@ -16,5 +16,5 @@ export function PartMeasurementTemplateCandidateDrawing({ drawingImageRelativePa
   if (!blobUrl) {
     return <div className={className}>読込中…</div>;
   }
-  return <img src={blobUrl} alt={alt} className={className} draggable={false} />;
+  return <img src={blobUrl} alt={alt} className={className} draggable={false} style={{ imageOrientation: 'none' }} />;
 }

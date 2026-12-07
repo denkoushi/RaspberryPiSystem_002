@@ -874,9 +874,10 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       await prisma.csvDashboardRow.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } });
     }
   }
+  // Builds a production-sized fixture; CI runners take 25-45 s where a laptop takes 10-20 s.
   it.each([5, 6])('preserves quantities, dense ranks and writes at 3315 rows / four sites (quantity=%i)', async (total) => {
     await productionScale(total);
-  });
+  }, 90_000);
   it.skipIf(process.env.SESSAKU_SPLIT_MEASURE !== '1').each(['head', 'tail'] as const)(
     'measures candidate SQL and one lot including discovery at 3315 rows / four sites (%s)', async (placement) => {
       await productionScale(6, placement, true);

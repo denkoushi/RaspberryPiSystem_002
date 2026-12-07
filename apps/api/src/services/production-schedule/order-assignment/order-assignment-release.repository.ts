@@ -63,24 +63,24 @@ export async function findStaleOrderAssignmentCandidates(
   `;
 }
 
-async function acquireReleaseShiftSlotLocks(
-  executor: PrismaOrderAssignmentExecutor,
-  params: {
-    location: string;
-    resourceCd: string;
-  }
-): Promise<void> {
-  await acquireUnifiedOrderSlotLocksInTransaction(
-    executor,
-    Array.from(
-      { length: MANUAL_ORDER_SLOT_MAX - MANUAL_ORDER_SLOT_MIN + 1 },
-      (_, index) => MANUAL_ORDER_SLOT_MIN + index
-    ).map((orderNumber) => ({
-      locationKey: params.location,
-      resourceCd: params.resourceCd,
-      orderNumber
-    }))
+function releaseShiftSlots({ location, resourceCd }: { location: string; resourceCd: string }) {
+  return Array.from(
+    { length: MANUAL_ORDER_SLOT_MAX - MANUAL_ORDER_SLOT_MIN + 1 },
+    (_, index) => ({ locationKey: location, resourceCd, orderNumber: MANUAL_ORDER_SLOT_MIN + index })
   );
+}
+
+/** Reserve potential release slots before a piece write can clear a mount. */
+export async function prelockOrderAssignmentReleaseSlots(
+  tx: Pick<PrismaClient, '$executeRaw' | 'productionScheduleOrderAssignment'>,
+  rowIds: string[]
+): Promise<void> {
+  const assignments = await tx.productionScheduleOrderAssignment.findMany({
+    where: { csvDashboardRowId: { in: rowIds } },
+    select: { location: true, resourceCd: true },
+    distinct: ['location', 'resourceCd']
+  });
+  await acquireUnifiedOrderSlotLocksInTransaction(tx, assignments.flatMap(releaseShiftSlots));
 }
 
 async function shiftHigherOrderSlotsAfterRelease(
@@ -146,10 +146,10 @@ async function releaseOrderAssignmentInTransaction(
     return { released: false, resourceCd: null, orderNumber: null, shiftCount: 0 };
   }
 
-  await acquireReleaseShiftSlotLocks(executor, {
+  await acquireUnifiedOrderSlotLocksInTransaction(executor, releaseShiftSlots({
     location: target.location,
     resourceCd: currentAssignment.resourceCd
-  });
+  }));
 
   await executor.productionScheduleOrderAssignment.delete({
     where: {

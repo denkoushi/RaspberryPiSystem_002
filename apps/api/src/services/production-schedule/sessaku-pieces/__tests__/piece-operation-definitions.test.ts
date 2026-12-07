@@ -28,6 +28,7 @@ const tx = {
   productionScheduleGrindingPlanningBoardOverride: { findMany: mocks.overrides, groupBy: mocks.overrideSites },
   productionScheduleSessakuPieceSet: { findMany: vi.fn(), updateMany: vi.fn() },
   productionScheduleSessakuPieceOpCompletion: { deleteMany: vi.fn(), findMany: vi.fn(), createMany: vi.fn() },
+  productionScheduleOrderAssignment: { findMany: vi.fn() },
   site: { findMany: vi.fn() }
 };
 const client = tx as unknown as Prisma.TransactionClient;
@@ -38,6 +39,7 @@ const reconcile = (opNos: number[]) => reconcileOperationDefinitionPieces(client
 
 beforeEach(() => {
   vi.resetAllMocks(); tx.productionScheduleSameModelResourceGroup.findMany.mockResolvedValue([]); external = false; records = [{ pieceId: 'p', opNo: 1 }];
+  tx.productionScheduleOrderAssignment.findMany.mockResolvedValue([]);
   const now = new Date(0);
   set = { id: 'set', ...key, csvDashboardId: 'd', version: 1, nextPosition: 2, plannedQuantity: 1, quantityWarning: null, sourcePieceSetId: null,
     createdAt: now, updatedAt: now, pieces: [{ id: 'p', pieceSetId: 'set', position: 1, quantity: 1, sourcePieceId: null, isCompleted: false,

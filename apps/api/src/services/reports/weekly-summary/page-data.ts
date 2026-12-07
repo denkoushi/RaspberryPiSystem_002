@@ -9,7 +9,6 @@ import {
 
 import {
   driftDifference,
-  isOutOfTolerance,
   REDUCTION_DRIFT_TOLERANCE_RATIO,
 } from '../../part-measurement/self-inspection-reduction/reduction-stats.js';
 import { DAY_MS } from '../../../lib/jst-date.js';
@@ -39,7 +38,7 @@ export type PageItem = {
   n: number; mean: number | null; sd: number | null; oot: number; cp: number | null; shift: number | null;
   min: number | null; max: number | null; far: number;
 };
-type RawItem = Omit<PageItem, 'n' | 'mean' | 'sd' | 'oot' | 'cp' | 'shift' | 'min' | 'max' | 'far'>;
+type RawItem = Omit<PageItem, 'n' | 'mean' | 'sd' | 'cp' | 'shift' | 'min' | 'max' | 'far'>;
 type PartBase = {
   fhincd: string; name: string; resourceCd: string; process: string; machine: string; level: string; target: string | null;
   sampleCount: number; streak: number; oot: number; nonconf: number; worstCpk: number | null; worstItem: string | null;
@@ -84,11 +83,9 @@ function withStats(item: RawItem): PageItem {
   const m = mean(v);
   const width = item.hi - item.lo;
   const sd = n > 1 && v.every((x) => x === v[0]) ? 0 : sampleStandardDeviation(v);
-  const limits = { lower: item.lo, upper: item.hi };
   const drift = driftDifference(v);
   return {
     ...item, n, mean: m, sd,
-    oot: v.filter((x) => isOutOfTolerance(x, limits)).length,
     cp: !item.oneSided && sd != null && sd > 0 ? width / (6 * sd) : null,
     shift: drift != null && width > 0 ? drift / width : null,
     min: n ? v.reduce((a, b) => Math.min(a, b)) : null,
@@ -212,7 +209,7 @@ export function buildWeeklySummaryPageData(
         minSample: self.policy.minimumSampleCount, needStreak: self.policy.requiredConsecutiveLots,
         items: items.map((it) => ({
           label: it.name, lo: it.lower, hi: it.upper, nom: it.nominal, cpk: it.cpk, oneSided: it.oneSided, drift: it.drift,
-          dp: it.decimalPlaces, gap: it.gapRatio, pts: it.points.map((pt) => ({ v: pt.value, lot: pt.lot })),
+          dp: it.decimalPlaces, gap: it.gapRatio, oot: it.outOfToleranceCount, pts: it.points.map((pt) => ({ v: pt.value, lot: pt.lot })),
         })),
       })),
     },

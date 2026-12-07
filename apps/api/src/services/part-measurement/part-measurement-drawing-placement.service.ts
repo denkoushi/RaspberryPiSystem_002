@@ -36,8 +36,8 @@ const BASELINE_KINDS_BY_PROCESS_GROUP: Partial<Record<PartMeasurementProcessGrou
 };
 
 export const currentPlacementVersion = (processGroup: PartMeasurementProcessGroup) =>
-  processGroup === 'CUTTING' && env.INSPECTION_DRAWING_LAYOUT_PLACEMENT_ENABLED ? 'layout-v1' :
-    env.INSPECTION_DRAWING_SEMANTIC_PLACEMENT_ENABLED ? 'semantic-v1' : 'transfer-v2';
+  processGroup === 'CUTTING' && env.INSPECTION_DRAWING_LAYOUT_PLACEMENT_ENABLED ? 'layout-v2' :
+    env.INSPECTION_DRAWING_SEMANTIC_PLACEMENT_ENABLED ? 'semantic-v1' : 'transfer-v3';
 // The process is part of the version so the existing unique run key stays unchanged (expand-only migration).
 export const placementVersionFor = (processGroup: PartMeasurementProcessGroup) =>
   `${currentPlacementVersion(processGroup)}:${processGroup}`;
@@ -165,7 +165,7 @@ export class PartMeasurementDrawingPlacementService {
     processGroup: PartMeasurementProcessGroup; reorder?: PlacementReorder; reorderProvider?: PlacementReorderProvider | null;
     allowInference?: boolean;
   }): Promise<EnsureRunResult> {
-    const layout = currentPlacementVersion(options.processGroup) === 'layout-v1';
+    const layout = currentPlacementVersion(options.processGroup) === 'layout-v2';
     const semantic = !layout && env.INSPECTION_DRAWING_SEMANTIC_PLACEMENT_ENABLED;
     const { drawingImageFingerprint } = await this.drawingOcrService.getCurrentStatus(visualTemplateId);
     const targetMap = await this.dimensionMapService.getCompletedPayload(visualTemplateId, drawingImageFingerprint);
@@ -300,8 +300,8 @@ export class PartMeasurementDrawingPlacementService {
                 measurementPoint: original.measurementPoint,
                 decimalPlaces: original.decimalPlaces,
                 nominalValue: (semantic || layout) ? entry.nominalValue : original.nominalValue!,
-                lowerLimit: (semantic || layout) ? entry.lowerLimit : original.lowerLimit,
-                upperLimit: (semantic || layout) ? entry.upperLimit : original.upperLimit,
+                lowerLimit: (semantic || layout || entry.lowerLimit !== entry.item.lowerLimit) ? entry.lowerLimit : original.lowerLimit,
+                upperLimit: (semantic || layout || entry.upperLimit !== entry.item.upperLimit) ? entry.upperLimit : original.upperLimit,
                 depthMode: entry.item.depthMode,
                 valueKind: entry.item.valueKind,
                 markerXRatio: entry.markerXRatio,

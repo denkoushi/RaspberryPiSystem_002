@@ -23,6 +23,7 @@ import {
   templateConfigFromTemplate
 } from '../shared.js';
 import { serializeSessionSummaryWithAggregatedParticipantNames } from '../serialization.js';
+import { initialSelfInspectionWorkflow } from '../session-workflow-defaults.js';
 
 export type ResolveOrCreateSelfInspectionSessionInput = {
   templateId: string;
@@ -184,8 +185,7 @@ export async function resolveOrCreateSelfInspectionSession(
         expectedEntryCount,
         clientDeviceId: input.clientDeviceId ?? null,
         startedAt: new Date(),
-        decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT',
-        recordApprovalWorkflowStartedAt: new Date()
+        ...initialSelfInspectionWorkflow()
       },
       update: {},
       include: sessionInclude

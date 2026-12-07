@@ -475,7 +475,7 @@ export function InspectionDrawingCanvas({
         <img
           src={imageUrl}
           alt=""
-          className="pointer-events-none absolute inset-0 h-full w-full object-contain opacity-0"
+          className="pointer-events-none absolute inset-0 h-full w-full object-contain opacity-0 [image-orientation:none]"
           onLoad={(ev) => {
             const img = ev.currentTarget;
             setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
@@ -492,7 +492,7 @@ export function InspectionDrawingCanvas({
           <img
             src={imageUrl}
             alt=""
-            className="pointer-events-none absolute"
+            className="pointer-events-none absolute [image-orientation:none]"
             style={
               image
                 ? {

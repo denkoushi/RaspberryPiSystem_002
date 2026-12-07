@@ -142,10 +142,10 @@ describe('transferItems', () => {
   it('lets an async reorder choose a candidate and retains its score', async () => {
     const reorder = vi.fn(async (_item, candidates) => [...candidates].reverse().map((c) => ({ ...c, score: 0.9 })));
     const [result] = await transferItems({
-      ...input(), targetMap: map([dim(), dim({ text: 'second', xRatio: 0.8 })]), reorder
+      ...input(), targetMap: map([dim(), dim({ text: '10±0.1', xRatio: 0.8, upperTolerance: 0.1, lowerTolerance: -0.1 })]), reorder
     });
     expect(reorder).toHaveBeenCalledWith(item, expect.any(Array));
-    expect(result.dimension?.text).toBe('second');
+    expect(result).toMatchObject({ dimension: { text: '10±0.1' }, lowerLimit: 9.9, upperLimit: 10.1 });
     expect(result.candidates[0].score).toBe(0.9);
     expect(result.markerXRatio).toBeCloseTo(0.82);
   });

@@ -148,6 +148,7 @@ export async function recordSelfInspectionChangePoint(
 export async function recordSelfInspectionLevelDecision(
   payload: SelfInspectionReductionPartKey & {
     direction: 'reduce' | 'restore';
+    expectedTarget: SelfInspectionReductionLevel;
     periodDays: SelfInspectionReductionPeriodDays;
     cpkThreshold: number;
     approverEmployeeTagUid: string;

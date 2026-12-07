@@ -339,7 +339,7 @@ function DrawingPage({
         className="relative overflow-hidden bg-white"
         style={{ height: `${INSPECTION_DRAWING_PRINT_DRAWING_AREA_HEIGHT_MM}mm` }}
       >
-        <img src={imageUrl} alt="" className="h-full w-full object-contain" />
+        <img src={imageUrl} alt="" className="h-full w-full object-contain [image-orientation:none]" />
         <InspectionDrawingPrintDimensionLayer points={viewModel.points} width={containerWidth} height={containerHeight}
           imageNaturalWidth={imageNaturalWidth} imageNaturalHeight={imageNaturalHeight} />
         {calloutLines.length > 0 ? (
@@ -601,7 +601,7 @@ export function InspectionDrawingPrintPreview({
       <img
         src={imageUrl}
         alt=""
-        className="pointer-events-none absolute h-0 w-0 opacity-0"
+        className="pointer-events-none absolute h-0 w-0 opacity-0 [image-orientation:none]"
         onLoad={(event) => {
           const img = event.currentTarget;
           setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });

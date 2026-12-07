@@ -41,6 +41,7 @@ function input(cpkThreshold: 1.33 | 1.67) {
   return {
     key,
     direction: 'reduce' as const,
+    expectedTarget: { mode: 'fixed_count' as const, fixedCount: 5 },
     periodDays: 90,
     cpkThreshold,
     approverEmployeeTagUid: '04AA',
@@ -72,6 +73,17 @@ describe('recordSelfInspectionLevelDecision', () => {
   it('refuses an employee who is not an approver', async () => {
     mocks.approverFindMany.mockResolvedValue([{ employeeId: 'emp-2' }]);
     await expect(recordSelfInspectionLevelDecision(input(1.33))).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it.each([
+    { mode: 'fixed_count', fixedCount: 3 },
+    { mode: 'first_last', fixedCount: null }
+  ] as const)('U21: refuses a stale target $mode/$fixedCount even when the direction matches', async (expectedTarget) => {
+    mocks.approverFindMany.mockResolvedValue([{ employeeId: 'emp-1' }]);
+    await expect(recordSelfInspectionLevelDecision({ ...input(1.33), expectedTarget })).rejects.toMatchObject({
+      statusCode: 409
+    });
+    expect(mocks.decisionCreate).not.toHaveBeenCalled();
   });
 
   it('re-judges with the Cpk threshold the user saw', async () => {

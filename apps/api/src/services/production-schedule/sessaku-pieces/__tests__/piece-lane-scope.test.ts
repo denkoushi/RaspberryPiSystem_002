@@ -60,6 +60,8 @@ describe('sessaku affected lane discovery', () => {
     const pieceLookup = vi.fn().mockResolvedValue([{ pieceSet: inboundPiece }]);
     const tx = {
       $queryRaw: vi.fn(),
+      $executeRaw: vi.fn(),
+      productionScheduleOrderAssignment: { findMany: vi.fn().mockResolvedValue([]) },
       productionScheduleSameModelResourceGroup: { findMany: vi.fn().mockResolvedValue([]) },
       productionScheduleGrindingPlanningBoardState: { findMany: vi.fn().mockResolvedValue(states), findUniqueOrThrow: vi.fn().mockResolvedValue(states[0]) },
       productionScheduleGrindingPlanningBoardOverride: { findMany: vi.fn(async (query) => {

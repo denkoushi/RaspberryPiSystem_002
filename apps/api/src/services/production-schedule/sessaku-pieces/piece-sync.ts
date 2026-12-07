@@ -2,6 +2,8 @@ import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-st
 import { ApiError } from '../../../lib/errors.js';
 import { Prisma } from '@prisma/client';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
+import { prelockPlanningSourceWrites } from '../grinding-planning-board/source-row-lock.js';
+import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
 import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, findSessakuPieceWinner, isGrindingPieceKey, readSessakuPieceSet, readSessakuPieceSets, readSessakuPieceSetsByKeys, sessakuPieceKeyFromRow, type SessakuPieceLogicalKey } from './piece-key.js';
 import { reconcileSessakuPieceQuantities } from './piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './piece-completion.js';
@@ -16,7 +18,12 @@ export async function lockSessakuPieceSourceRows(tx: Prisma.TransactionClient, r
   const latestKeys = new Map(latest.map((row) => [row.id, encodeSessakuPieceKey(sessakuPieceKeyFromRow(row.rowData))]));
   if (rows.some((row) => keys.some((key) => encodeSessakuPieceKey(key) === encodeSessakuPieceKey(sessakuPieceKeyFromRow(row.rowData))) && latestKeys.get(row.id) !== encodeSessakuPieceKey(sessakuPieceKeyFromRow(row.rowData)))) throw new ApiError(409, '補助CSVの対象キーを再計画してください', undefined, 'SOURCE_ITEM_MISSING');
   const sets = await readSessakuPieceSets(tx, latest);
-  if ([...sets.values()].some((set) => set.pieces.length || set.sourcePieceSetId)) await acquireSessakuPieceBoardStateLocks(tx);
+  if ([...sets.values()].some((set) => set.pieces.length || set.sourcePieceSetId)) {
+    await acquireSessakuPieceBoardStateLocks(tx);
+    const ids = latest.map((row) => row.id);
+    await prelockPlanningSourceWrites(tx, ids);
+    await prelockOrderAssignmentReleaseSlots(tx, ids);
+  }
   return keys;
 }
 export async function synchronizeSessakuPieceSources(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[], externalChangedKeys: ReadonlySet<string> = new Set()) {
@@ -86,14 +93,22 @@ export async function publishSessakuPieceProgress(tx: Prisma.TransactionClient, 
   }
 }
 
-export async function prepareSessakuPiecePublication(tx: Prisma.TransactionClient, rows: readonly { rowData: unknown }[]) {
+export async function prepareSessakuPiecePublication(
+  tx: Prisma.TransactionClient, rows: readonly { rowData: unknown }[], rowIds: readonly string[] = []
+) {
   const keys = [...new Map(rows.map((row) => { const key = sessakuPieceKeyFromRow(row.rowData); return [encodeSessakuPieceKey(key), key]; })).values()];
   const sets = await readSessakuPieceSetsByKeys(tx, keys);
   const activeKeys = keys.filter((key) => sets.get(encodeSessakuPieceKey(key))?.pieces.length || sets.get(encodeSessakuPieceKey(key))?.sourcePieceSetId);
-  if (!activeKeys.length) return [];
+  if (!activeKeys.length) {
+    if (rowIds.length) await prelockPlanningSourceWrites(tx, [...rowIds]);
+    return [];
+  }
   await acquireSessakuPieceLogicalLocks(tx, activeKeys);
   const states = await readSessakuPiecePublicationState(tx, activeKeys);
   if (states.length) await acquireSessakuPieceBoardStateLocks(tx);
+  const previousIds = states.flatMap(({ previous }) => previous ? [previous.id] : []);
+  if (rowIds.length || previousIds.length) await prelockPlanningSourceWrites(tx, [...rowIds, ...previousIds]);
+  if (previousIds.length) await prelockOrderAssignmentReleaseSlots(tx, previousIds);
   return states;
 }
 

@@ -35,6 +35,8 @@ import { Prisma } from '@prisma/client';
 import { sessakuPieceConflict, sessakuPieceParentItemId } from '../piece-key.js';
 import { ApiError } from '../../../../lib/errors.js';
 
+const serializationConflict = () =>
+  new Prisma.PrismaClientKnownRequestError('serialization', { code: 'P2034', clientVersion: 'test' });
 // Existing deadline edge cases use explicit small limits; production-budget coverage uses the service default.
 const AUTO_UNIT_SPLIT_BUDGET_MS = 3000;
 const AUTO_UNIT_SPLIT_RUNNER_TIMEOUT_MS = 10000;
@@ -176,7 +178,7 @@ describe('automatic unit split', () => {
         .map(row => ({ id: row.sourceRowId, fseiban: 'S', parentId: row.itemId, inputVersion: 'v1' })));
       mocks.split.mockImplementationOnce(async () => {
         vi.mocked(performance.now).mockReturnValue(3000);
-        throw new ApiError(409, 'slow conflict', undefined, code);
+        throw code === 'P2034' ? serializationConflict() : new ApiError(409, 'slow conflict', undefined, code);
       });
       await autoSplitSessakuUnits({ siteKey: `slow-conflict-${code}` });
       mocks.split.mockClear();
@@ -350,7 +352,7 @@ describe('automatic unit split', () => {
     }), expect.any(String));
     expect(mocks.split).not.toHaveBeenCalled();
   });
-  it.each([Object.assign(new Error('serialization'), { code: 'P2034' }),
+  it.each([serializationConflict(),
     new ApiError(409, 'missing', undefined, 'SOURCE_ITEM_MISSING'), new ApiError(409, 'referenced', undefined, 'PIECE_REFERENCED')])(
     'reports zero progress with hasMore and no deferral for a fast %s, so every background round retries the same lot', async (error) => {
       mocks.items = [item()];
@@ -524,7 +526,7 @@ describe('automatic unit split', () => {
       boundedDiscovery(rows);
       const scopes: string[][] = [];
       mocks.batch.mockImplementation(async (_tx, ids, work) => { const selected = await ids(); scopes.push(selected); return work(selected); });
-      mocks.split.mockRejectedValue(new ApiError(409, 'reload', undefined, code));
+      mocks.split.mockRejectedValue(code === 'P2034' ? serializationConflict() : new ApiError(409, 'reload', undefined, code));
       const siteKey = `retry-window-${code}`;
       expect(await autoSplitSessakuUnits({ siteKey })).toEqual({ splitCount: 0, skippedCount: 2, hasMore: true });
       if (code.startsWith('STALE_')) {
@@ -632,7 +634,7 @@ describe('automatic unit split', () => {
       expect(await autoSplitSessakuUnits({ siteKey: 'siblings' })).toEqual({ splitCount: hasCandidate ? 1 : 0, skippedCount: 0, hasMore: false });
     }
   });
-  it.each([Object.assign(new Error('serialization'), { code: 'P2034' })])(
+  it.each([serializationConflict()])(
     'counts transient conflicts and returns hasMore without a permanent marker', async (error) => {
       mocks.items = [item()]; mocks.split.mockRejectedValueOnce(error);
       expect(await autoSplitSessakuUnits({ siteKey: 'site' })).toEqual({ splitCount: 0, skippedCount: 1, hasMore: true });
@@ -686,7 +688,7 @@ describe('automatic unit split', () => {
   it.each(['STALE_SESSAKU_PIECES', 'AUTO_UNIT_SPLIT_ALREADY_TOUCHED', 'AUTO_UNIT_SPLIT_INELIGIBLE', 'PIECE_QUANTITY_CONFLICT', 'P2034'])(
     'continues to the next lot after %s', async (code) => {
       mocks.items = [item(), item({ itemId: 'row:two', fhincd: 'OTHER' })];
-      mocks.split.mockRejectedValueOnce(code === 'P2034' ? Object.assign(new Error('serialization'), { code }) : new ApiError(409, 'changed', undefined, code));
+      mocks.split.mockRejectedValueOnce(code === 'P2034' ? serializationConflict() : new ApiError(409, 'changed', undefined, code));
       expect(await autoSplitSessakuUnits({ siteKey: 'continue' })).toEqual({ splitCount: 1, skippedCount: 1,
         hasMore: code === 'P2034' || code === 'STALE_SESSAKU_PIECES' });
       expect(mocks.split).toHaveBeenCalledTimes(2); expect(mocks.mark).not.toHaveBeenCalled();
@@ -818,12 +820,14 @@ describe('automatic unit split', () => {
     expect(await autoSplitSessakuUnits({ siteKey: 'runner' })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: true });
     expect(mocks.mark).not.toHaveBeenCalled();
   });
-  it('reports no committed lots when the shared transaction times out on exit', async () => {
+  it.each(['P2028', '40001', '40P01'])('reports no committed lots when the shared transaction fails on exit with %s', async (code) => {
     mocks.items = [item()];
     const transaction = mocks.transaction.getMockImplementation()!;
     mocks.transaction.mockImplementationOnce(async (callback) => {
       await transaction(callback);
-      throw Object.assign(new Error('runner expired'), { code: 'P2028' });
+      throw Object.assign(new Error('commit failed'), code === 'P2028' ? { code } : {
+        name: 'DriverAdapterError', cause: { originalCode: code }
+      });
     });
     expect(await autoSplitSessakuUnits({ siteKey: 'runner-exit' })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: true });
   });
@@ -1033,7 +1037,7 @@ describe('automatic unit split', () => {
     'does not remember reloadable %s with unchanged inputVersion', async (code) => {
       mocks.items = [item()];
       mocks.query.mockResolvedValue([{ id: 'source', fseiban: 'S', parentId: 'row:one', inputVersion: 'v1' }]);
-      mocks.split.mockRejectedValueOnce(code === 'P2034' ? Object.assign(new Error('serialization'), { code }) : new ApiError(409, 'reload', undefined, code));
+      mocks.split.mockRejectedValueOnce(code === 'P2034' ? serializationConflict() : new ApiError(409, 'reload', undefined, code));
       const siteKey = `reloadable-${code}`;
       expect(await autoSplitSessakuUnits({ siteKey })).toEqual({ splitCount: 0, skippedCount: 1, hasMore: true });
       expect(await autoSplitSessakuUnits({ siteKey })).toEqual({ splitCount: 1, skippedCount: 0, hasMore: false });

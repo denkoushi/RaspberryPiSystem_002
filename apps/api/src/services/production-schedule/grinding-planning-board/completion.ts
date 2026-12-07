@@ -2,6 +2,7 @@ import { readMissingStandardHoursBoardRows } from '../missing-standard-hours-pro
 import { Prisma } from '@prisma/client';
 
 import { logger } from '../../../lib/logger.js';
+import { isSerializationFailure } from '../../../lib/serialization-failure.js';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
@@ -80,7 +81,7 @@ async function pruneBoard(siteKey: string, snapshotOrder: string[]): Promise<voi
       }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
       return;
     } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2034' || attempt === 1) throw error;
+      if (!isSerializationFailure(error) || attempt === 1) throw error;
     }
   }
 }

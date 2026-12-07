@@ -8,13 +8,10 @@ import {
 } from '@raspi-system/shared-types';
 
 import {
-  aggregateReductionMeasurements,
-  limitsOf,
+  type buildReductionPart,
   type ReductionItemMeasurements,
   type ReductionPartInsightDto,
-  type ReductionSessionRow,
 } from '../../part-measurement/self-inspection-reduction/reduction-insights.aggregate.js';
-import { isOutOfTolerance } from '../../part-measurement/self-inspection-reduction/reduction-stats.js';
 import { normalizeMachineNameForCompare } from '../../production-schedule/machine-name-compare.js';
 
 export type SelfInspectionItemSummary = ReductionItemMeasurements['item'] &
@@ -50,13 +47,12 @@ function circledMarker(marker: string | null): string {
 }
 
 export function buildSelfInspectionPartSummary(
-  part: { sessions: readonly ReductionSessionRow[]; insight: ReductionPartInsightDto },
+  { insight, measurements, lots }: ReturnType<typeof buildReductionPart>,
   policy: SelfInspectionReductionPolicy,
   weekStart: Date,
 ): SelfInspectionPartSummary {
-  const { insight } = part;
   const judgement = judgeSelfInspectionReduction(insight.metrics, policy);
-  const items = aggregateReductionMeasurements(part.sessions).items.map(
+  const items = measurements.map(
     ({ item, splitByMarker, points, pairs, gapRatio }): SelfInspectionItemSummary => ({
       ...item,
       points,
@@ -76,18 +72,12 @@ export function buildSelfInspectionPartSummary(
     streak: judgement.effectiveConsecutivePassLots,
     worstItemName: items.find((item) => item.key === insight.worstItemKey && item.cpk != null)?.name ?? null,
     items,
-    lots: part.sessions.map((session) => {
-      const values = session.operatorValues.flatMap(({ item, value }) => {
-        const limits = limitsOf(item);
-        return limits && value != null ? [{ value, limits }] : [];
-      });
-      return {
-        completedAt: session.completedAt,
-        quantity: session.plannedQuantity,
-        thisWeek: session.completedAt >= weekStart,
-        valueCount: values.length,
-        outOfToleranceCount: values.filter(({ value, limits }) => isOutOfTolerance(value, limits)).length,
-      };
-    }),
+    lots: lots.map(({ completedAt, quantity, valueCount, outOfToleranceCount }) => ({
+      completedAt,
+      quantity,
+      thisWeek: completedAt >= weekStart,
+      valueCount,
+      outOfToleranceCount,
+    })),
   };
 }

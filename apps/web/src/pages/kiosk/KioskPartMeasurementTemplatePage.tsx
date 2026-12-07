@@ -11,6 +11,7 @@ import {
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
+import { buildTemplateItemsPayload } from '../../features/part-measurement/admin/partMeasurementTemplateAdminFormModel';
 import {
   PART_MEASUREMENT_DRAWING_FILE_ACCEPT,
   PART_MEASUREMENT_DRAWING_FILE_LABEL,
@@ -118,20 +119,9 @@ export function KioskPartMeasurementTemplatePage() {
         ? `FHINMEI:${candidateFhinmei.trim().slice(0, 40)}`
         : `${fhincd} (${processGroup})`)
     ).slice(0, 200);
-    const trimmedItems = items
-      .map((it, idx) => ({
-        sortOrder: idx,
-        datumSurface: it.datumSurface.trim(),
-        measurementPoint: it.measurementPoint.trim(),
-        measurementLabel: it.measurementLabel.trim(),
-        displayMarker: it.displayMarker.trim() || null,
-        unit: it.unit.trim() || null,
-        allowNegative: it.allowNegative,
-        decimalPlaces: Math.min(6, Math.max(0, Math.floor(it.decimalPlaces)))
-      }))
-      .filter((it) => it.datumSurface && it.measurementPoint && it.measurementLabel);
-    if (trimmedItems.length === 0) {
-      setMessage('測定項目を1行以上入力してください。');
+    const trimmedItems = buildTemplateItemsPayload(items);
+    if ('error' in trimmedItems) {
+      setMessage(trimmedItems.error);
       return;
     }
     setBusy(true);

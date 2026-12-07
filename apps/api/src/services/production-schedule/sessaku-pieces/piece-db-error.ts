@@ -1,8 +1,6 @@
-/** Prisma native and PG driver-adapter errors expose SQLSTATE in different places. */
-export function sessakuPieceSqlState(error: unknown): string | undefined {
-  const meta = (error as { meta?: { code?: string; driverAdapterError?: { cause?: { originalCode?: string } } } } | null)?.meta;
-  return meta?.driverAdapterError?.cause?.originalCode ?? meta?.code;
-}
+import { getSqlState as sessakuPieceSqlState } from '../../../lib/serialization-failure.js';
+
+export { sessakuPieceSqlState };
 
 export function isAutoUnitSplitBusyError(error: unknown): boolean {
   const code = (error as { code?: string } | null)?.code;
