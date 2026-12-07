@@ -9,10 +9,11 @@ import type { StocktakeMailScope, StocktakePart, StocktakeSlipKind, StocktakeSli
 const stocktakePath = '/mobile-placement/stocktake';
 const adminPath = '/admin/stocktake';
 
-type TargetList = {
+export type TargetList = {
   targets: StocktakeTargetDto[];
   completed: number;
   mailDomain: string | null;
+  enabled?: boolean;
 };
 
 export const stocktakeTargetsQuery = queryOptions({
@@ -24,6 +25,10 @@ export const stocktakeTargetsQuery = queryOptions({
   networkMode: 'always' as const,
   retry: false
 });
+
+export async function setStocktakeEnabled(enabled: boolean) {
+  return (await api.put<{ enabled: boolean }>(stocktakePath + '/enabled', { enabled })).data.enabled;
+}
 
 export async function setStocktakeShelf(id: string, shelfCodeRaw: string) {
   return (await api.put<StocktakeTargetDto>(stocktakePath + '/targets/' + id + '/shelf', { shelfCodeRaw })).data;

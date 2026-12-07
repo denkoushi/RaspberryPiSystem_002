@@ -11,6 +11,7 @@ import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.j
 import { SHELF_PHOTO_BASE64_MAX, SHELF_PHOTO_BODY_LIMIT } from '../../services/mobile-placement/mobile-placement-shelf-photo.service.js';
 import { clearStocktakeList, importStocktakeTargets, parseStocktakeCsv } from '../../services/stocktake/stocktake-import.js';
 import { sendStocktakePdf } from '../../services/stocktake/stocktake-mail.js';
+import { getStocktakeEnabled, setStocktakeEnabled } from '../../services/stocktake/stocktake-setting.js';
 import {
   createStocktakeTarget, deleteStocktakeTarget, findStocktakePartBySlip, getStocktakePhoto, listStocktakeTargets, putStocktakePhoto,
   searchStocktakeParts, setStocktakeCount, setStocktakePart, setStocktakeShelf, setStocktakeSlip
@@ -44,12 +45,19 @@ async function getDeviceId(rawKey: unknown) {
 export function registerStocktakeRoutes(app: FastifyInstance) {
   app.get(stocktake + '/targets', terminal, async request => {
     await requireClientDevice(request.headers['x-client-key']);
-    const targets = await listStocktakeTargets();
+    const [targets, enabled] = await Promise.all([listStocktakeTargets(), getStocktakeEnabled()]);
     return {
+      enabled,
       targets,
       completed: targets.filter(isStocktakeComplete).length,
       mailDomain: env.ASSEMBLY_PROCEDURE_MAIL_DOMAIN ?? null
     };
+  });
+
+  app.put(stocktake + '/enabled', terminal, async request => {
+    await requireClientDevice(request.headers['x-client-key']);
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(request.body);
+    return { enabled: await setStocktakeEnabled(enabled) };
   });
 
   app.post(stocktake + '/targets', terminal, async (request, reply) => {

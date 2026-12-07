@@ -1,0 +1,51 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { useRef } from 'react';
+
+import { setStocktakeEnabled, stocktakeErrorMessage, stocktakeTargetsQuery, type TargetList } from '../../../api/domains/stocktake';
+
+const queryKey = stocktakeTargetsQuery.queryKey;
+
+/** Flips the stocktake on or off at once and saves it in the background, one save at a time, putting it back if saving fails. */
+export function useStocktakeEnabled(data: TargetList | undefined, onError: (text: string) => void) {
+  const client = useQueryClient();
+  const saving = useRef(false);
+  const enabled = data ? data.enabled !== false : undefined;
+
+  const shown = () => client.getQueryData(queryKey)?.enabled !== false;
+  function write(value: boolean) {
+    client.setQueryData(queryKey, old => old && { ...old, enabled: value });
+  }
+
+  // Sends whatever the screen shows until the server holds it, so a second tap while saving is not lost.
+  async function save(saved: boolean) {
+    saving.current = true;
+    try {
+      for (let want = shown(); want !== saved; want = shown()) {
+        try {
+          saved = await setStocktakeEnabled(want);
+        } catch (failure) {
+          await client.cancelQueries({ queryKey });
+          write(saved);
+          onError(stocktakeErrorMessage(failure, '切り替えられませんでした'));
+          return;
+        }
+        // A list read that started before the save may still carry the old value.
+        await client.cancelQueries({ queryKey });
+        if (shown() === want) write(saved);
+      }
+    } finally {
+      saving.current = false;
+    }
+  }
+
+  async function toggle() {
+    if (enabled === undefined) return;
+    if (navigator.onLine === false) { onError('オフラインです'); return; }
+    await client.cancelQueries({ queryKey });
+    const before = shown();
+    write(!before);
+    if (!saving.current) await save(before);
+  }
+
+  return { enabled, toggle };
+}

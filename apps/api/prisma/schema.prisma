@@ -7155,3 +7155,9 @@ model StocktakeTargetPhoto {
 
   @@id([targetId, slot])
 }
+
+model StocktakeSetting {
+  key       String   @id @db.VarChar(40)
+  enabled   Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+}

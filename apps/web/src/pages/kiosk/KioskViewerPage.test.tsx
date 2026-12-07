@@ -47,6 +47,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); delete window.HaizenNative; vi.unstubAllGlobals(); });
 
+/** The stocktake list is read on the shelf list too, for its 対象 counts; every other read is checked on its own. */
+const serverGets = () => vi.mocked(api.get).mock.calls.filter(([url]) => url !== '/mobile-placement/stocktake/targets');
+
 describe('KioskViewerPage in the app', () => {
   beforeEach(() => { window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() }; });
 
@@ -168,7 +171,7 @@ describe('KioskViewerPage in a browser', () => {
     vi.mocked(api.get).mockResolvedValue({ data: viewer });
     mount();
     await waitFor(() => expect(screen.getByRole('button', { name: '棚 ロボドリル北' })).toBeTruthy());
-    expect(api.get).toHaveBeenCalledExactlyOnceWith('/kiosk/mobile-local-data/viewer', { params: { format: 2 } });
+    expect(serverGets()).toEqual([['/kiosk/mobile-local-data/viewer', { params: { format: 2 } }]]);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getAllByTestId('web-photo').length).toBe(2);
   });
@@ -208,7 +211,7 @@ it('opens the work screens in place and keeps the two workflows independent', as
   vi.mocked(api.post).mockResolvedValue({ data: { ok: false, reason: 'order_not_found' } });
   mount();
   await screen.findByRole('button', { name: '棚 ロボドリル北' });
-  expect(api.get).not.toHaveBeenCalled();
+  expect(serverGets()).toEqual([]);
 
   const verify = screen.getByRole('button', { name: '照合', exact: true });
   const place = screen.getByRole('button', { name: '配膳', exact: true });
@@ -307,7 +310,7 @@ it('opens all six screens from the menu and keeps schedule navigation inside the
   const menu = await openMenu();
   expect(within(menu).getAllByRole('button')).toHaveLength(6);
   expect(more).toHaveAttribute('aria-pressed', 'true');
-  expect(api.get).not.toHaveBeenCalled();
+  expect(serverGets()).toEqual([]);
   fireEvent.mouseDown(menu);
   expect(more).toHaveAttribute('aria-pressed', 'false');
 
@@ -366,7 +369,7 @@ describe('KioskViewerPage stocktake', () => {
 
     mount();
     await screen.findByRole('button', { name: '棚 ロボドリル北' });
-    expect(api.get).not.toHaveBeenCalled();
+    expect(serverGets()).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
     expect(await screen.findByRole('button', { name: /主軸ハウジング/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '棚卸' })).toHaveAttribute('aria-pressed', 'true');
@@ -377,7 +380,7 @@ describe('KioskViewerPage stocktake', () => {
     expect(screen.getByText('棚なし')).toHaveClass('text-inv-red');
     expect(screen.getByText('×1')).toHaveClass('text-inv-muted');
     expect(screen.getByText('/ 2 入力済').parentElement).toHaveTextContent('1 / 2 入力済');
-    expect(api.get).toHaveBeenCalledExactlyOnceWith('/mobile-placement/stocktake/targets', { signal: expect.any(AbortSignal) });
+    expect(vi.mocked(api.get).mock.calls).toEqual([['/mobile-placement/stocktake/targets', { signal: expect.any(AbortSignal) }]]);
     fireEvent.click(screen.getByRole('button', { name: /主軸ハウジング/ }));
     expect(screen.getAllByRole('img').map(image => image.getAttribute('alt'))).toEqual(['写真1', '写真2', '写真3']);
     fireEvent.click(screen.getByRole('button', { name: '一覧' }));
@@ -589,5 +592,67 @@ describe('KioskViewerPage stocktake targets', () => {
     fireEvent.click(card);
     await waitFor(() => expect(card).toHaveAttribute('aria-pressed', 'true'));
     expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' });
+  });
+
+  it('counts the stocktake records of each shelf on the shelf list only while the stocktake is enabled', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [saved], completed: 0, mailDomain: null } });
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    const { unmount } = mount();
+    const shelf = await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    expect(await within(shelf).findByText('対象1件')).toHaveClass('bg-inv-text');
+    unmount();
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [saved], completed: 0, mailDomain: null, enabled: false } });
+    mount();
+    const off = await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    expect(within(off).queryByText(/^対象/)).not.toBeInTheDocument();
+  });
+
+  it('hides every 対象 button while the stocktake is disabled', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, mailDomain: null, enabled: false } });
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
+    await waitFor(() => expect(screen.getByText('ベースプレート').closest('article')).not.toBeNull());
+    expect(screen.queryByRole('button', { name: /ベースプレート/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('対象')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '‹ 棚の一覧' }));
+    await selectItems();
+    await screen.findByText('ベースプレート');
+    expect(screen.queryByRole('button', { name: /^対象/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '検索' }));
+    fireEvent.click(screen.getByRole('button', { name: '英数' }));
+    for (const key of ['H', 'B']) fireEvent.click(screen.getByRole('button', { name: key }));
+    await screen.findByRole('button', { name: /^ベースプレート/ });
+    expect(screen.queryByRole('button', { name: /^対象/ })).not.toBeInTheDocument();
+  });
+
+  const openStocktake = async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, mailDomain: null } });
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    const toggle = await screen.findByRole('button', { name: '有効' });
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'));
+    return toggle;
+  };
+
+  it('flips 有効 at once and saves it in the background', async () => {
+    vi.mocked(api.put).mockResolvedValueOnce({ data: { enabled: false } });
+    const toggle = await openStocktake();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'false'));
+    expect(api.put).toHaveBeenCalledExactlyOnceWith(base.replace('/targets', '/enabled'), { enabled: false });
+  });
+
+  it('puts 有効 back and shows the message when saving fails', async () => {
+    vi.mocked(api.put).mockRejectedValueOnce(Object.assign(new Error('500'), {
+      isAxiosError: true, response: { status: 500, data: { message: '保存できません' } }
+    }));
+    const toggle = await openStocktake();
+    fireEvent.click(toggle);
+    expect(await screen.findByRole('alert')).toHaveTextContent('保存できません');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
   });
 });

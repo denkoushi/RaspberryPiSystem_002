@@ -14,6 +14,7 @@ import { registerStocktakeRoutes } from '../stocktake/index.js';
 const mock = vi.hoisted(() => ({
   target: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   photo: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
+  setting: { findUnique: vi.fn(), upsert: vi.fn() },
   shelf: { findUnique: vi.fn(), findMany: vi.fn() },
   branchPlacements: vi.fn(),
   currentPlacements: vi.fn(),
@@ -31,7 +32,7 @@ const mock = vi.hoisted(() => ({
 }));
 
 vi.mock('../../lib/prisma.js', () => ({
-  prisma: { stocktakeTarget: mock.target, stocktakeTargetPhoto: mock.photo, mobilePlacementShelf: mock.shelf,
+  prisma: { stocktakeTarget: mock.target, stocktakeTargetPhoto: mock.photo, stocktakeSetting: mock.setting, mobilePlacementShelf: mock.shelf,
     orderPlacementBranchState: { findMany: mock.branchPlacements }, haizenCurrentPlacement: { findMany: mock.currentPlacements },
     $transaction: mock.transaction, $queryRaw: mock.scheduleQuery }
 }));
@@ -207,9 +208,26 @@ describe('stocktake routes', () => {
     ['PUT', targetPath + '/' + targetId + '/slip'],
     ['PUT', photoPath + '1'],
     ['GET', photoPath + '1'],
-    ['POST', mailPath]
+    ['POST', mailPath],
+    ['PUT', '/mobile-placement/stocktake/enabled']
   ] as const)('requires a device key for %s %s', async (method, url) => {
     expect((await app.inject({ method, url })).statusCode).toBe(401);
+  });
+
+  it('reports the stocktake as enabled without a setting row and disabled when the row says so', async () => {
+    mock.setting.findUnique.mockResolvedValueOnce(null);
+    expect((await app.inject({ url: targetPath, headers: device })).json().enabled).toBe(true);
+    mock.setting.findUnique.mockResolvedValueOnce({ key: 'default', enabled: false, updatedAt: now });
+    expect((await app.inject({ url: targetPath, headers: device })).json().enabled).toBe(false);
+  });
+
+  it('saves the enabled switch and rejects a body that is not a boolean', async () => {
+    mock.setting.upsert.mockResolvedValueOnce({ key: 'default', enabled: false, updatedAt: now });
+    const put = (payload: object) => app.inject({ method: 'PUT', url: '/mobile-placement/stocktake/enabled', headers: device, payload });
+    const saved = await put({ enabled: false });
+    expect(saved.json()).toEqual({ enabled: false });
+    expect(mock.setting.upsert).toHaveBeenCalledExactlyOnceWith({ where: { key: 'default' }, create: { key: 'default', enabled: false }, update: { enabled: false } });
+    expect((await put({ enabled: 'no' })).statusCode).toBe(400);
   });
 
   it('requires ADMIN and preserves records with any field evidence when clearing the list', async () => {
