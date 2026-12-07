@@ -1,9 +1,8 @@
 import {
+  extractInspectionDrawingFit,
   isInspectionDrawingDepthLabel,
   resolveInspectionDrawingGeneralToleranceForNominal
 } from '@raspi-system/shared-types';
-
-import { hasInspectionDrawingFit } from './hasInspectionDrawingFit';
 
 import type { PartMeasurementDrawingOcrCandidateDto } from '../types';
 
@@ -23,7 +22,7 @@ export function resolveInspectionDrawingCandidateTolerance(
     return { upperTolerance: upper, lowerTolerance: lower };
   }
   if (isInspectionDrawingDepthLabel(label)) return { upperTolerance: null, lowerTolerance: '0' };
-  if (candidate && hasInspectionDrawingFit(candidate.dimensionText ?? candidate.rawText)) {
+  if (candidate && extractInspectionDrawingFit(candidate.dimensionText ?? candidate.rawText) !== null) {
     return { upperTolerance: null, lowerTolerance: null };
   }
   const general = resolveInspectionDrawingGeneralToleranceForNominal(nominalValue);
