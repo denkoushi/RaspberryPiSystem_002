@@ -182,7 +182,7 @@ const schedulePartCode = Prisma.sql`TRIM(r."rowData"->>'FHINCD')`;
 const schedulePartName = Prisma.sql`TRIM(r."rowData"->>'FHINMEI')`;
 type SchedulePart = Omit<StocktakePart, 'machineName'>;
 
-async function findScheduleParts(condition: Prisma.Sql, limit: number) {
+async function findScheduleParts(condition: Prisma.Sql, limit?: number) {
   return prisma.$queryRaw<SchedulePart[]>`
     SELECT DISTINCT ON (UPPER(${scheduleSeiban}), UPPER(${schedulePartCode}))
       ${scheduleSeiban} AS "fseiban", ${schedulePartCode} AS "fhincd", ${schedulePartName} AS "partName"
@@ -192,7 +192,7 @@ async function findScheduleParts(condition: Prisma.Sql, limit: number) {
       AND ${scheduleSeiban} <> '' AND ${schedulePartCode} <> ''
       AND (${condition})
     ORDER BY UPPER(${scheduleSeiban}), UPPER(${schedulePartCode}), r."occurredAt" DESC, r."id"
-    LIMIT ${limit}
+    LIMIT ${limit ?? null}
   `;
 }
 
@@ -214,6 +214,20 @@ const decidedPartSelect = { fseiban: true, fhincd: true, partName: true, machine
 
 function toDecidedPart(target: { fseiban: string | null; fhincd: string | null; partName: string | null; machineName: string | null }) {
   return target.fseiban && target.fhincd ? toPart({ fseiban: target.fseiban, fhincd: target.fhincd, partName: target.partName ?? '' }, target.machineName) : null;
+}
+
+export async function listStocktakeParts() {
+  const rows = await findScheduleParts(Prisma.sql`TRUE`);
+  const machines = new Map((await fetchSeibanProgressRows([...new Set(rows.map(row => row.fseiban))]))
+    .map(row => [row.fseiban, row.machineName?.trim() || null]));
+  const imported = await prisma.stocktakeTarget.findMany({
+    where: { fseiban: { not: null }, fhincd: { not: null } }, select: decidedPartSelect, orderBy: targetOrder
+  });
+  const found = new Map<string | null, StocktakePart>();
+  for (const part of [...rows.map(row => toPart(row, machines.get(row.fseiban) ?? null)), ...imported.map(toDecidedPart)]) {
+    if (part && !found.has(stocktakePartKey(part))) found.set(stocktakePartKey(part), part);
+  }
+  return [...found.values()];
 }
 
 export async function searchStocktakeParts(q: string) {

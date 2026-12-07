@@ -187,13 +187,41 @@ describe('閲覧タブレットの棚卸記録', () => {
     click('英数');
     expect(within(picker).getAllByRole('button', { name: /スライドガイド/ })).toHaveLength(1);
     expect(within(picker).getByRole('button', { name: /ブラケット/ })).toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalled();
+    expect(api.get).not.toHaveBeenCalledWith('/mobile-placement/stocktake/parts/search', expect.anything());
     click('S');
     await waitFor(() => expect(within(picker).getByRole('button', { name: 'A' })).toBeDisabled());
     expect(within(picker).getByRole('button', { name: 'G' })).toBeEnabled();
     fireEvent.click(within(picker).getByRole('button', { name: /スライドガイド/ }));
     await screen.findByRole('heading', { name: 'スライドガイド' });
     expect(api.put).toHaveBeenCalledWith(root + '/record/part', { fseiban: part.fseiban, fhincd: part.fhincd });
+  });
+
+  it('生産日程の部品を最初にまとめて取り、品番と製番のタッチキーを候補の次の文字だけに絞る', async () => {
+    const scheduled = [
+      { fseiban: 'Z789012', fhincd: 'GT-03', partName: 'ギヤ', machineName: 'GT-300' },
+      { fseiban: 'Z700001', fhincd: 'BR-55', partName: 'ブラケット', machineName: 'GT-300' }
+    ];
+    vi.mocked(api.get).mockImplementation(async url => ({ data: url === '/mobile-placement/stocktake/parts' ? scheduled : [] }));
+    mount([unknown]);
+    click(/^部品未定 /);
+    click('部品を決める');
+    const picker = screen.getByRole('region', { name: '部品を決める' });
+    click('品番');
+    click('英数');
+    await waitFor(() => expect(within(picker).getByRole('button', { name: 'Q' })).toBeDisabled());
+    expect(within(picker).getByRole('button', { name: 'G' })).toBeEnabled();
+    expect(within(picker).getByRole('button', { name: /ギヤ/ })).toBeInTheDocument();
+    click('G');
+    expect(within(picker).getByRole('button', { name: 'T' })).toBeEnabled();
+    expect(within(picker).getByRole('button', { name: 'R' })).toBeDisabled();
+    expect(api.get).not.toHaveBeenCalledWith('/mobile-placement/stocktake/parts/search', expect.anything());
+    click('クリア');
+    click('製番');
+    click('Z');
+    click('7');
+    click('0');
+    expect(within(picker).getByRole('button', { name: '8' })).toBeDisabled();
+    expect(within(picker).getByRole('button', { name: '0' })).toBeEnabled();
   });
 
   it('品名のタッチキーで生産日程にだけある部品を探して選べる', async () => {

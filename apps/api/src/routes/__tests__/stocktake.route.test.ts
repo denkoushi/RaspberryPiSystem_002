@@ -409,6 +409,16 @@ describe('stocktake routes', () => {
     expect(args.at(-1)).toBe(30);
   });
 
+  it('lists every schedule part and imported part with machine names and no limit', async () => {
+    mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
+    mock.seibanProgress.mockResolvedValueOnce([{ fseiban: scheduleGuide.fseiban, machineName: 'RS-200' }]);
+    mock.target.findMany.mockResolvedValueOnce([{ fseiban: 'a123456', fhincd: 'sg-0412', partName: 'スライドガイド', machineName: 'RS-200' },
+      { fseiban: 'B1', fhincd: 'ONLY-IMPORTED', partName: null, machineName: null }]);
+    const reply = await app.inject({ url: partsPath, headers: device });
+    expect(reply.json()).toEqual([guide, { fseiban: 'B1', fhincd: 'ONLY-IMPORTED', partName: null, machineName: null }]);
+    expect(mock.scheduleQuery.mock.calls[0].at(-1)).toBeNull();
+  });
+
   it('stores a slip on a blank record and recalculates both results when linking a part', async () => {
     Object.assign(targets[0], {
       fseiban: null, fhincd: null, partName: null, countedQuantity: 0, transferOrderBarcodeRaw: 'MO-20261105-0412'
