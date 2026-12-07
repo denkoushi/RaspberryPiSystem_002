@@ -260,24 +260,22 @@ export class PartMeasurementSheetService {
         }));
 
     const session = await this.sessions.findByBusinessKey(pn, prismaGroup, resourceCd);
-    // 有効なテンプレが見つからないとき(入力不足・無効化など)は、品番と工順(一致か空欄)だけで既存の表を探す。
+    // 既存の表は、表のテンプレの工順が日程の工順と一致するか空欄のものを再開する(工順専用の優先は新規作成のテンプレ選びだけ)。
+    // 後から専用版ができても、共通版で作った下書き・確定表を開き直せるようにするため。
     if (session) {
       const sheets = await prisma.partMeasurementSheet.findMany({
         where: { sessionId: session.id },
         orderBy: { updatedAt: 'desc' },
         include: sheetListInclude
       });
-      const matchingSheets = sheets.filter((s) => {
-        if (normalizedFhincd && normalizeFhincd(s.fhincd) !== normalizedFhincd) return false;
-        if (s.template && isInspectionDrawingEvaluationTemplate(s.template)) return false;
-        const sheetFkojun = normalizeFkojun(s.template?.fkojun);
-        if (!template) return !sheetFkojun || sheetFkojun === fkojun;
-        return s.template &&
-          normalizeFhincd(s.template.fhincd) === normalizeFhincd(template.fhincd) &&
-          s.template.processGroup === template.processGroup &&
-          s.template.resourceCd === template.resourceCd &&
-          sheetFkojun === normalizeFkojun(template.fkojun);
-      });
+      const sheetFkojun = (s: (typeof sheets)[number]) => normalizeFkojun(s.template?.fkojun);
+      const matchingSheets = sheets
+        .filter((s) => {
+          if (normalizedFhincd && normalizeFhincd(s.fhincd) !== normalizedFhincd) return false;
+          if (s.template && isInspectionDrawingEvaluationTemplate(s.template)) return false;
+          return !sheetFkojun(s) || sheetFkojun(s) === fkojun;
+        })
+        .sort((a, b) => Number(sheetFkojun(b) === fkojun) - Number(sheetFkojun(a) === fkojun));
       const draft = matchingSheets.find((s) => s.status === 'DRAFT');
       if (draft) {
         return { mode: 'resume_draft' as const, sheet: draft };

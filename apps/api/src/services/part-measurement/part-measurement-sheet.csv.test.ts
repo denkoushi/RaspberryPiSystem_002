@@ -99,21 +99,13 @@ describe('PartMeasurementSheetService', () => {
     expect(db.partMeasurementSheet.create).not.toHaveBeenCalled();
   });
 
-  it('creates a draft with the operation template when a common draft already exists', async () => {
+  it('resumes the common draft even after an operation template is added', async () => {
     const operationTemplate = { ...draft.template, id: 'operation-v1', visualTemplate: null, items: [] };
-    const created = { id: 'created-sheet' };
     db.partMeasurementSheet.findMany.mockResolvedValue([commonDraft]);
     db.partMeasurementTemplate.findFirst.mockResolvedValue(operationTemplate);
-    db.partMeasurementSheet.create.mockResolvedValue(created);
 
-    await expect(service.findOrOpen(schedule)).resolves.toEqual({ mode: 'created_draft', sheet: created });
-    expect(db.partMeasurementTemplate.findFirst).toHaveBeenCalledTimes(2);
-    expect(db.partMeasurementTemplate.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { id: operationTemplate.id, isActive: true }
-    }));
-    expect(db.partMeasurementSheet.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ templateId: operationTemplate.id, sessionId: commonDraft.sessionId })
-    }));
+    await expect(service.findOrOpen(schedule)).resolves.toEqual({ mode: 'resume_draft', sheet: commonDraft });
+    expect(db.partMeasurementSheet.create).not.toHaveBeenCalled();
   });
 
   it('does not return a finalized sheet for a different part', async () => {

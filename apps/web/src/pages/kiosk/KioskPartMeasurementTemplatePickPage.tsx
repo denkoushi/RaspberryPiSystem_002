@@ -100,7 +100,7 @@ export function KioskPartMeasurementTemplatePickPage() {
           clientKey
         );
         if (cloned.reusedExistingActive) {
-          setMessage(`日程キーには「${cloned.template.name}」が既に登録されています。テンプレートを選び直してください。`);
+          setMessage(`この日程キーには登録済みのテンプレート「${cloned.template.name}」があるため、選んだ候補からは作れません。`);
           void candidatesQuery.refetch();
           return;
         }
