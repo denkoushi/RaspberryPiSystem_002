@@ -216,7 +216,7 @@ describe('selfInspectionGuidedFocus', () => {
     expect(result.kind).toBe('stay');
   });
 
-  it('guided commit stays on an unacknowledged NG when bounds are missing', () => {
+  it('guided commit stays with tolerance_error when bounds are missing', () => {
     const item = makeItem({
       id: 'p1',
       sortOrder: 0,
@@ -231,7 +231,7 @@ describe('selfInspectionGuidedFocus', () => {
       commit: { pointId: item.id, entryIndex: 0, value: '10', source: 'enter' },
       nextFocusRequestId: 1
     });
-    expect(result).toMatchObject({ kind: 'stay', inputStatus: 'ng' });
+    expect(result).toMatchObject({ kind: 'stay', inputStatus: 'tolerance_error' });
   });
 
   it('findNextGuidedPointIdAfter skips OK points', () => {

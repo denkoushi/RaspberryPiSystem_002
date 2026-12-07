@@ -17,7 +17,7 @@ describe('resolveSelfInspectionTemplateItemInputStatus', () => {
     [flatness, '10.1', 'ok'],
     [flatness, '9', 'ng'],
     [flatness, '9.9', 'ok'],
-    [{ ...flatness, upperLimit: null }, '10', 'ng'],
+    [{ ...flatness, upperLimit: null }, '10', 'tolerance_error'],
     [{ ...flatness, lowerLimit: '10.1', upperLimit: '9.9' }, '10', 'ok'],
     [judgement, 'PASS', 'ok'],
     [judgement, 'FAIL', 'ng']

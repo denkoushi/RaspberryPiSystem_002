@@ -204,7 +204,7 @@ export function InspectionDrawingValuePanel({
   }
 
   const hasToleranceError = savedTemplateItem
-    ? savedTemplateItem.depthMode !== 'through' && savedTemplateItem.lowerLimit === null && savedTemplateItem.upperLimit === null
+    ? resolveSelfInspectionTemplateItemInputStatus(savedTemplateItem, '') === 'tolerance_error'
     : 'error' in toleranceBoundsFromPoint(point, { measurementLabelSettings });
 
   const isSelfInspectionOptions = valueInputMode === 'self_inspection_options';

@@ -332,6 +332,8 @@ export function useSelfInspectionGuidedFocus({
         onSelectPointId(result.pointId);
         if (result.inputStatus === 'ng') {
           setGuideHint('公差外のため次の測定点へ進めません。');
+        } else if (result.inputStatus === 'tolerance_error') {
+          setGuideHint('基準・公差が未設定のため確定できません。');
         } else if (result.inputStatus === 'invalid') {
           setGuideHint('測定値を確認してください。');
         }

@@ -22,6 +22,7 @@ export type SelfInspectionActionReason =
   | 'incomplete_values'
   | 'invalid_value'
   | 'ng_value'
+  | 'tolerance_error'
   | 'missing_required_entries'
   | 'pending_review'
   | 'record_approval_required'
@@ -76,6 +77,7 @@ export function resolveCurrentEntryDraftSaveBlockReason(
   let hasEmpty = false;
   let hasInvalid = false;
   let hasNg = false;
+  let hasToleranceError = false;
 
   for (const item of session.template.items) {
     const status = resolveSelfInspectionTemplateItemInputStatus(item, draft[item.id] ?? '');
@@ -98,7 +100,12 @@ export function resolveCurrentEntryDraftSaveBlockReason(
       hasNg = true;
       continue;
     }
+    if (status === 'tolerance_error') {
+      hasToleranceError = true;
+    }
   }
+
+  if (hasToleranceError) return 'tolerance_error';
 
   if (hasNg) return 'ng_value';
   if (hasInvalid) return 'invalid_value';
@@ -270,6 +277,8 @@ export function selfInspectionActionReasonMessage(
       return '不正な測定値があります。修正してから保存してください。';
     case 'ng_value':
       return '公差外（NG）の測定値が未確認です。「公差外のまま進む」で確認してください。';
+    case 'tolerance_error':
+      return '基準・公差が未設定の測定点があります。';
     case 'missing_required_entries':
       return '必要な入力件がすべて保存されていません。各入力件を保存してください。';
     case 'pending_review':
