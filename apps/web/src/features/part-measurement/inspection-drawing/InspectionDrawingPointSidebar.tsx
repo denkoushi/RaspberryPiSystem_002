@@ -143,6 +143,7 @@ export function InspectionDrawingPointSidebar({
         {mode === 'test' || mode === 'guidedTrial' ? (
           <InspectionDrawingValuePanel
             point={selectedPoint}
+            measurementLabelSettings={measurementLabelSettings}
             readOnly={contentReadOnly}
             onValueChange={onTestValueChange}
             onCommitValue={mode === 'guidedTrial' ? onCommitTestValue : undefined}

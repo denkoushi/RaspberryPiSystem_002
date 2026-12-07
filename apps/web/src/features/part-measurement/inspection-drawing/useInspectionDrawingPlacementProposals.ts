@@ -1,6 +1,5 @@
-import { isInspectionDrawingDepthLabel, resolveInspectionDrawingGeneralToleranceForNominal } from '@raspi-system/shared-types';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { listPartMeasurementDrawingOcrCandidates } from '../../../api/domains/part-measurement';
 import {
@@ -8,6 +7,7 @@ import {
   postInspectionDrawingPlacementDecisions
 } from '../../../api/domains/part-measurement-placement';
 
+import { resolveInspectionDrawingCandidateTolerance } from './inspectionDrawingCandidateTolerance';
 import { filterExistingPlacementRows, numberPlacementProposals, proposalToDrawingPoint } from './proposalToDrawingPoint';
 
 import type { PartMeasurementDrawingOcrCandidateDto, PartMeasurementProcessGroup } from '../types';
@@ -16,24 +16,14 @@ import type { DrawingPlacementProposal, DrawingPlacementUnplaced } from '../../.
 
 export type DrawingProposalTab = 'proposals' | 'unplaced' | 'confirmed';
 
-type ProposalOverride = Pick<DrawingPlacementProposal, 'anchorXRatio' | 'anchorYRatio'> &
+type ProposalOverride = { reading?: boolean } & Pick<DrawingPlacementProposal, 'anchorXRatio' | 'anchorYRatio'> &
   Partial<Pick<DrawingPlacementProposal, 'nominalValue' | 'lowerLimit' | 'upperLimit' | 'dimensionText'>>;
 
-// 寸法図の明記公差 → 深さは下限 0 → 普通公差 → 読めなければ上下限なし（サイドバーの候補適用と同じ順）。
 function ocrCandidateLimits(candidate: PartMeasurementDrawingOcrCandidateDto, nominalValue: number, label: string) {
-  const round = (value: number) => Math.round(value * 1e6) / 1e6;
-  const offset = (raw: string | null | undefined) =>
-    raw != null && raw.trim() && Number.isFinite(Number(raw)) ? round(nominalValue + Number(raw)) : null;
-  const lower = offset(candidate.suggestedLowerTolerance);
-  const upper = offset(candidate.suggestedUpperTolerance);
-  if (candidate.source === 'dimensionMap' && (lower !== null || upper !== null)) {
-    return { lowerLimit: lower, upperLimit: upper };
-  }
-  if (isInspectionDrawingDepthLabel(label)) return { lowerLimit: nominalValue, upperLimit: null };
-  const general = resolveInspectionDrawingGeneralToleranceForNominal(nominalValue);
-  return general === null
-    ? { lowerLimit: null, upperLimit: null }
-    : { lowerLimit: offset(`-${general}`), upperLimit: offset(general) };
+  const offset = (raw: string | null) =>
+    raw !== null && Number.isFinite(Number(raw)) ? Math.round((nominalValue + Number(raw)) * 1e6) / 1e6 : null;
+  const tolerance = resolveInspectionDrawingCandidateTolerance(candidate, nominalValue, label);
+  return { lowerLimit: offset(tolerance.lowerTolerance), upperLimit: offset(tolerance.upperTolerance) };
 }
 
 function emptySession(visualTemplateId: string | null, processGroup: PartMeasurementProcessGroup) {
@@ -62,7 +52,11 @@ export function useInspectionDrawingPlacementProposals({
   onPlaceMode: () => void;
 }) {
   const [session, setSession] = useState(() => emptySession(visualTemplateId, processGroup));
-  useEffect(() => setSession(emptySession(visualTemplateId, processGroup)), [visualTemplateId, processGroup]);
+  const readingRequests = useRef(new Map<string, ProposalOverride>());
+  useEffect(() => {
+    readingRequests.current.clear();
+    setSession(emptySession(visualTemplateId, processGroup));
+  }, [visualTemplateId, processGroup]);
   useEffect(() => {
     if (!enabled) setSession((previous) => ({ ...previous, armedId: null }));
   }, [enabled]);
@@ -89,11 +83,12 @@ export function useInspectionDrawingPlacementProposals({
   );
   const unplaced = filterExistingPlacementRows(visible(data?.unplaced ?? []), points);
 
+  const isReading = (id: string) => Boolean(current.overrides[id]?.reading || readingRequests.current.has(id));
   const setTab = (tab: DrawingProposalTab) =>
-    setSession({ ...current, tab, armedId: null, selectedId: tab === 'proposals' ? current.selectedId : null });
+    setSession((previous) => ({ ...previous, tab, armedId: null, selectedId: tab === 'proposals' ? previous.selectedId : null }));
   const selectProposal = (id: string) => {
     onSelectPoint(null);
-    setSession({ ...current, selectedId: id, tab: 'proposals', armedId: null });
+    setSession((previous) => ({ ...previous, selectedId: id, tab: 'proposals', armedId: null }));
   };
   const moveProposal = (id: string, position: { xRatio: number; yRatio: number }) => {
     const row = proposals.find((proposal) => proposal.id === id);
@@ -111,9 +106,10 @@ export function useInspectionDrawingPlacementProposals({
       return;
     }
     const override: ProposalOverride = {
-      ...current.overrides[id], anchorXRatio: Math.max(0, Math.min(1, position.xRatio)),
+      ...current.overrides[id], reading: true, anchorXRatio: Math.max(0, Math.min(1, position.xRatio)),
       anchorYRatio: Math.max(0, Math.min(1, position.yRatio))
     };
+    readingRequests.current.set(id, override);
     onSelectPoint(null);
     setSession((previous) => ({
       ...previous, overrides: { ...previous.overrides, [id]: override },
@@ -124,22 +120,27 @@ export function useInspectionDrawingPlacementProposals({
       xRatio: override.anchorXRatio!, yRatio: override.anchorYRatio!, markerNo: row.markerNo,
       limit: 5, measurementLabel: row.measurementLabel.trim() || null, depthMode: row.depthMode,
       calloutTipXRatio: null, calloutTipYRatio: null
-    }, clientKey).then((result) => {
-      const candidate = result.candidates[0];
-      if (!candidate || !candidate.valueText.trim()) return;
-      const nominalValue = Number(candidate.valueText);
-      if (!Number.isFinite(nominalValue)) return;
-      setSession((previous) => {
-        if (previous.overrides[id] !== override || previous.dismissed.includes(id)) return previous;
-        const updated = { ...override, nominalValue,
-          dimensionText: candidate.dimensionText ?? candidate.rawText };
-        return { ...previous, overrides: { ...previous.overrides, [id]: {
-          ...updated, ...ocrCandidateLimits(candidate, nominalValue, row.measurementLabel)
-        } } };
+    }, clientKey).then(({ candidates: [candidate] }) => {
+      const value = candidate?.valueText.trim();
+      const nominalValue = value ? Number(value) : NaN;
+      return candidate && Number.isFinite(nominalValue) ? {
+        nominalValue, dimensionText: candidate.dimensionText ?? candidate.rawText,
+        ...ocrCandidateLimits(candidate, nominalValue, row.measurementLabel)
+      } : {};
+    }).catch((error: unknown) => {
+      console.warn('AI案のOCR候補取得に失敗しました。', error);
+      return {};
+    }).then((updated) => {
+      if (readingRequests.current.get(id) !== override) return;
+      setSession((previous) => previous.overrides[id] !== override ? previous : {
+        ...previous,
+        overrides: { ...previous.overrides, [id]: { ...override, ...updated, reading: false } }
       });
-    }).catch((error: unknown) => console.warn('AI案のOCR候補取得に失敗しました。', error));
+      readingRequests.current.delete(id);
+    });
   };
   const approveRows = (rows: DrawingPlacementProposal[]) => {
+    if (rows.some((row) => isReading(row.id))) return;
     const next = [...points];
     const pending = { ...current.pending };
     const dismissed = [...current.dismissed];
@@ -161,17 +162,17 @@ export function useInspectionDrawingPlacementProposals({
     if (next.length === points.length) return;
     onPointsChange(next);
     onSelectPoint(next[next.length - 1].id);
-    setSession({ ...current, pending, dismissed, selectedId: null, armedId: null });
+    setSession((previous) => ({ ...previous, pending, dismissed, selectedId: null, armedId: null }));
   };
   const reject = (row: DrawingPlacementProposal) => {
     if (!enabled || !visualTemplateId) return;
-    setSession({ ...current, dismissed: [...current.dismissed, row.id], selectedId: null });
+    setSession((previous) => ({ ...previous, dismissed: [...previous.dismissed, row.id], selectedId: null }));
     void postInspectionDrawingPlacementDecisions(visualTemplateId, { rejectedIds: [row.id], processGroup }, clientKey)
       .catch((error: unknown) => console.warn('AI案の却下記録に失敗しました。', error));
   };
   const arm = (row: DrawingPlacementUnplaced) => {
     onPlaceMode();
-    setSession({ ...current, armedId: current.armedId === row.id ? null : row.id, tab: 'unplaced' });
+    setSession((previous) => ({ ...previous, armedId: previous.armedId === row.id ? null : row.id, tab: 'unplaced' }));
   };
   const placeArmed = (x: number, y: number): boolean => {
     const row = unplaced.find((candidate) => candidate.id === current.armedId);
@@ -179,9 +180,9 @@ export function useInspectionDrawingPlacementProposals({
     const point = proposalToDrawingPoint(row, points, x, y);
     onPointsChange([...points, point]);
     onSelectPoint(point.id);
-    setSession({
-      ...current, dismissed: [...current.dismissed, row.id], armedId: null, tab: 'confirmed'
-    });
+    setSession((previous) => ({
+      ...previous, dismissed: [...previous.dismissed, row.id], armedId: null, tab: 'confirmed'
+    }));
     return true;
   };
   // Only call after the template save succeeds, using the exact points sent to that save.
@@ -203,7 +204,7 @@ export function useInspectionDrawingPlacementProposals({
   return {
     proposals, unplaced, sourceDrawingName: data?.sourceDrawingName ?? null,
     selectedProposalId: current.selectedId, armedId: current.armedId, tab: current.tab,
-    setTab, selectProposal, moveProposal, approve: (row: DrawingPlacementProposal) => approveRows([row]),
+    setTab, selectProposal, moveProposal, isReading, approve: (row: DrawingPlacementProposal) => approveRows([row]),
     approveAll: () => approveRows(proposals), reject, arm, placeArmed, flushApprovals
   };
 }

@@ -351,6 +351,7 @@ export function KioskInspectionDrawingCreatePage() {
 
   const guidedTrial = useInspectionDrawingGuidedTrial({
     enabled: mode === 'guidedTrial',
+    measurementLabelSettings,
     points,
     onPointsChange: setPoints,
     onSelectPointId: setSelectedPointId,
@@ -485,6 +486,7 @@ export function KioskInspectionDrawingCreatePage() {
   useInspectionDrawingUnsavedChangesGuard(!contentReadOnly && !busy && hasUnsavedChanges);
 
   const drawingReplacePendingRef = useRef(false);
+  const originalDrawingPointsRef = useRef<{ points: InspectionDrawingPoint[]; selectedPointId: string | null } | null>(null);
   const prevSourceTemplateIdRef = useRef<string | null>(null);
   const prevVisualFromSearchRef = useRef<{
     visualTemplateId: string;
@@ -522,6 +524,7 @@ export function KioskInspectionDrawingCreatePage() {
         loaded.selfInspectionFixedCount,
         loaded.selfInspectionSampleSize
       );
+      originalDrawingPointsRef.current = null;
       setTemplate(loaded);
       setTemplateName(loaded.name);
       setTemplateNameAutoMode(false);
@@ -889,11 +892,22 @@ export function KioskInspectionDrawingCreatePage() {
   }, [hasLocalRenderablePreview, saveFile]);
 
   useEffect(() => {
+    if (isEditing && template && visualSource !== 'upload' && selectedVisualTemplateId === template.visualTemplateId) {
+      originalDrawingPointsRef.current = { points, selectedPointId };
+    }
+  }, [isEditing, points, selectedPointId, selectedVisualTemplateId, template, visualSource]);
+
+  useEffect(() => {
     if (!previewError) return;
     drawingReplacePendingRef.current = false;
     if (!isEditing || !template) return;
 
     resetLocalPreview();
+    const original = originalDrawingPointsRef.current;
+    setPoints(original?.points ?? template.items.map((item) => templateItemToDrawingPoint(item)));
+    setSelectedPointId(original ? original.selectedPointId : template.items[0]?.id ?? null);
+    setOcrCandidatesByPointId({});
+    setMarkerSwapUndo(null);
     if (template.visualTemplateId?.trim() && template.visualTemplate) {
       setVisualSource('pickExisting');
       setSelectedVisualTemplateId(template.visualTemplateId);
@@ -1351,6 +1365,7 @@ export function KioskInspectionDrawingCreatePage() {
             <InspectionDrawingCanvas
               imageUrl={canvasImageUrl}
               points={points}
+              measurementLabelSettings={measurementLabelSettings}
               proposalMarkers={placement.proposals}
               selectedProposalId={placement.selectedProposalId}
               onSelectProposal={placement.selectProposal}

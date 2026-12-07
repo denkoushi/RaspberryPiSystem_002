@@ -1,8 +1,4 @@
-import {
-  isInspectionDrawingDepthLabel,
-  resolveInspectionDrawingGeneralToleranceForNominal
-} from '@raspi-system/shared-types';
-
+import { resolveInspectionDrawingCandidateTolerance } from './inspectionDrawingCandidateTolerance';
 import { InspectionDrawingPointSidebar } from './InspectionDrawingPointSidebar';
 import { InspectionDrawingProposalPanel } from './InspectionDrawingProposalPanel';
 import { buildGeometricTolerancePointPatch, pointUsesGeometricTolerance } from './markerNumbering';
@@ -28,25 +24,18 @@ export function InspectionDrawingCreateSidebar({ placement, busy, onApplyOcrPoin
           onApplyOcrPointPatch(selectedPoint.id, buildGeometricTolerancePointPatch(valueText));
           return;
         }
+        if (selectedPoint.legacyAbsoluteBounds) {
+          onApplyOcrPointPatch(selectedPoint.id, { nominalRaw: valueText });
+          return;
+        }
         const patch: Partial<InspectionDrawingPoint> = { nominalRaw: valueText };
-        // 公差欄が両方空のときだけ案を入れる。明記公差 → 普通公差（深さは下限 0）。
+        // 公差欄が両方空のときだけ案を入れる。深さの下限公差 0 は基準値と同じ下限を表す。
         const toleranceEmpty =
           selectedPoint.upperToleranceRaw.trim() === '' && selectedPoint.lowerToleranceRaw.trim() === '';
         if (toleranceEmpty) {
-          const upper = candidate?.suggestedUpperTolerance ?? null;
-          const lower = candidate?.suggestedLowerTolerance ?? null;
-          if (candidate?.source === 'dimensionMap' && (upper !== null || lower !== null)) {
-            if (upper !== null) patch.upperToleranceRaw = upper;
-            if (lower !== null) patch.lowerToleranceRaw = lower;
-          } else if (isInspectionDrawingDepthLabel(selectedPoint.name)) {
-            patch.lowerToleranceRaw = '0';
-          } else {
-            const general = resolveInspectionDrawingGeneralToleranceForNominal(Number(valueText));
-            if (general !== null) {
-              patch.upperToleranceRaw = `+${general}`;
-              patch.lowerToleranceRaw = `-${general}`;
-            }
-          }
+          const tolerance = resolveInspectionDrawingCandidateTolerance(candidate, Number(valueText), selectedPoint.name);
+          if (tolerance.upperTolerance !== null) patch.upperToleranceRaw = tolerance.upperTolerance;
+          if (tolerance.lowerTolerance !== null) patch.lowerToleranceRaw = tolerance.lowerTolerance;
         }
         onApplyOcrPointPatch(selectedPoint.id, patch);
       }}

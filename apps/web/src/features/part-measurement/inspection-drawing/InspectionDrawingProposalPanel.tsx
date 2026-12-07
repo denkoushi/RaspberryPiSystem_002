@@ -8,7 +8,7 @@ import type { ReactNode } from 'react';
 type Props = {
   placement: Pick<InspectionDrawingPlacementProposals,
     'proposals' | 'unplaced' | 'sourceDrawingName' | 'selectedProposalId' | 'armedId' |
-    'tab' | 'setTab' | 'selectProposal' | 'approve' | 'approveAll' | 'reject' | 'arm'>;
+    'tab' | 'setTab' | 'selectProposal' | 'isReading' | 'approve' | 'approveAll' | 'reject' | 'arm'>;
   confirmedCount: number;
   disabled?: boolean;
   children: ReactNode;
@@ -96,7 +96,7 @@ export function InspectionDrawingProposalPanel({ placement, confirmedCount, disa
                     <button
                       type="button"
                       aria-label={`AI案 ${row.markerNo} を承認`}
-                      disabled={disabled}
+                      disabled={disabled || placement.isReading(row.id)}
                       className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-blue-600 text-white disabled:opacity-50"
                       onClick={() => placement.approve(row)}
                     >
@@ -133,7 +133,7 @@ export function InspectionDrawingProposalPanel({ placement, confirmedCount, disa
           {tab === 'proposals' && proposals.length > 0 ? (
             <button
               type="button"
-              disabled={disabled}
+              disabled={disabled || proposals.some((row) => placement.isReading(row.id))}
               className="min-h-11 w-full shrink-0 rounded-lg border-2 border-amber-400 font-bold text-amber-200 disabled:opacity-50"
               onClick={placement.approveAll}
             >

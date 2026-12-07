@@ -107,7 +107,8 @@ for (const viewport of [
       /\/manual(-[^/]+)?\.html$/.test(new URL(response.url()).pathname) && response.ok()
     );
     await page.goto('/kiosk/part-measurement/inspection', { waitUntil: 'domcontentloaded' });
-    await expect(page.getByText('図面71-A61').first()).toBeVisible();
+    // CI の vite dev は初回表示で約1300モジュールを読み、5秒を超えることがある。
+    await expect(page.getByText('図面71-A61').first()).toBeVisible({ timeout: 20_000 });
 
     const openButton = page.getByRole('button', { name: 'この画面の操作手順を開く' });
     await expect(openButton).toBeVisible();

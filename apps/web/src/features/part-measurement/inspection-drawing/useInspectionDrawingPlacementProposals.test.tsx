@@ -128,7 +128,12 @@ describe('useInspectionDrawingPlacementProposals', () => {
     expect(result.current.placement.selectedProposalId).toBe(first.id);
     expect(listPartMeasurementDrawingOcrCandidates).toHaveBeenLastCalledWith('visual-1', expect.objectContaining({ xRatio: 0.4, yRatio: 0.5 }), 'kiosk-key');
     vi.mocked(listPartMeasurementDrawingOcrCandidates).mockResolvedValueOnce({ status: 'completed', candidates: [candidate] });
-    await act(async () => result.current.placement.moveProposal(first.id, { xRatio: 0.6, yRatio: 0.7 }));
+    await act(async () => {
+      result.current.placement.moveProposal(first.id, { xRatio: 0.6, yRatio: 0.7 });
+      result.current.placement.approve(first);
+      result.current.placement.approveAll();
+    });
+    expect(result.current.points).toEqual([]);
     await act(async () => resolveOld({ status: 'completed', candidates: [{ ...candidate, valueText: '99' }] }));
     expect(result.current.placement.proposals[0]).toMatchObject({
       anchorXRatio: 0.6, anchorYRatio: 0.7, nominalValue: 80,
@@ -167,10 +172,25 @@ describe('useInspectionDrawingPlacementProposals', () => {
     expect(result.current.placement.proposals[0].anchorXRatio).toBeNull();
   });
 
+  it('leaves limits empty when rereading a fit without numeric tolerances', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.placement.proposals).toHaveLength(2));
+    vi.mocked(listPartMeasurementDrawingOcrCandidates).mockResolvedValueOnce({ status: 'completed', candidates: [{
+      valueText: '50', rawText: '50', dimensionText: 'φ50 G6', confidence: 1, score: 1, distanceRatio: 0,
+      xRatio: 0.6, yRatio: 0.7, widthRatio: 0.1, heightRatio: 0.1,
+      passKind: 'full', preprocessKind: 'raw', rotation: 0, source: 'dimensionMap',
+      suggestedLowerTolerance: null, suggestedUpperTolerance: null
+    }] });
+    await act(async () => result.current.placement.moveProposal(first.id, { xRatio: 0.6, yRatio: 0.7 }));
+    expect(result.current.placement.proposals[0]).toMatchObject({
+      nominalValue: 50, dimensionText: 'φ50 G6', lowerLimit: null, upperLimit: null
+    });
+  });
+
   it.each(['single', 'all'])('uses moved proposal positions for %s approval and sends final saved point positions', async (kind) => {
     const { result } = setup();
     await waitFor(() => expect(result.current.placement.proposals).toHaveLength(2));
-    act(() => result.current.placement.moveProposal(first.id, { xRatio: 0.6, yRatio: 0.7 }));
+    await act(async () => result.current.placement.moveProposal(first.id, { xRatio: 0.6, yRatio: 0.7 }));
     expect(result.current.placement.proposals[0]).toMatchObject({ markerXRatio: 0.6, markerYRatio: 0.7 });
     expect(result.current.placement.proposals[1]).toMatchObject({ markerXRatio: 0.3, markerYRatio: 0.4 });
     expect(first).toMatchObject({ markerXRatio: 0.3, markerYRatio: 0.4 });

@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { PART_MEASUREMENT_DRAWING_FILE_LABEL } from '../../features/part-measurement/partMeasurementDrawingFileInput';
+
 import { KioskInspectionDrawingCreatePage } from './KioskInspectionDrawingCreatePage';
 
 import type { createPartMeasurementTemplate } from '../../api/client';
@@ -30,6 +32,7 @@ const apiMocks = vi.hoisted(() => ({
   addResources: vi.fn(),
   reviseGroup: vi.fn(),
   placementProposals: vi.fn(),
+  previewDrawing: vi.fn(),
   confirm: vi.fn()
 }));
 
@@ -48,6 +51,7 @@ vi.mock('../../api/client', async () => {
     existsActivePartMeasurementTemplate: apiMocks.activeExists,
     listActivePartMeasurementTemplateResourceCds: apiMocks.activeResourceCds,
     createPartMeasurementTemplate: apiMocks.createTemplate,
+    previewPartMeasurementDrawing: apiMocks.previewDrawing,
     reviseKioskInspectionDrawingTemplate: apiMocks.reviseTemplate,
     createKioskInspectionDrawingTemplateGroup: apiMocks.createGroup,
     reviseKioskInspectionDrawingTemplateGroup: apiMocks.reviseGroup
@@ -415,6 +419,56 @@ describe('KioskInspectionDrawingCreatePage', () => {
     expect(pointList().getByRole('button')).toHaveTextContent('基準 12');
     expect(screen.getByText('未保存あり')).toBeVisible();
     expect(screen.getByRole('button', { name: '保存' })).toBeEnabled();
+  });
+
+  it('uses the configured dimension limits in test input and the guided trial', async () => {
+    apiMocks.labelSettings.mockResolvedValue([{ label: '平面度', toleranceKind: 'dimension' }]);
+    apiMocks.getTemplate.mockResolvedValue({
+      ...template, items: [{ ...template.items[0], measurementPoint: '平面度', measurementLabel: '平面度' }]
+    });
+    await renderPage(editPath);
+
+    fireEvent.click(screen.getByRole('button', { name: 'ガイド試行' }));
+    fireEvent.change(screen.getByLabelText('測定値'), { target: { value: '9' } });
+    fireEvent.blur(screen.getByLabelText('測定値'));
+    expect(screen.getByTestId('inspection-drawing-input-status')).toHaveTextContent('NG');
+    expect(screen.getByText('公差外のため次の測定点へは進みません。')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('測定値'), { target: { value: '10.1' } });
+    fireEvent.blur(screen.getByLabelText('測定値'));
+    expect(screen.getByTestId('inspection-drawing-input-status')).toHaveTextContent('OK');
+    expect(screen.getByText(/ガイド試行: すべての測定点が OK/)).toBeVisible();
+  });
+
+  it('restores the original drawing points when the next replacement fails to convert', async () => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = () => 'blob:replacement';
+      static revokeObjectURL = vi.fn();
+    });
+    apiMocks.previewDrawing.mockRejectedValueOnce(new Error('conversion failed'));
+    apiMocks.reviseTemplate.mockResolvedValue(template);
+    await renderPage(editPath);
+    fireEvent.change(screen.getByRole('textbox', { name: '基準値' }), { target: { value: '12' } });
+
+    const upload = async (file: File) => {
+      fireEvent.click(screen.getByRole('button', { name: '図面ソースを選択' }));
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText(PART_MEASUREMENT_DRAWING_FILE_LABEL), { target: { files: [file] } });
+      });
+    };
+    await upload(new File(['image'], 'replacement.png', { type: 'image/png' }));
+    fireEvent.click(screen.getByRole('button', { name: 'テスト用の測定点配置' }));
+    fireEvent.change(screen.getByRole('combobox', { name: '名称' }), { target: { value: '外径' } });
+
+    await upload(new File(['pdf'], 'broken.pdf', { type: 'application/pdf' }));
+
+    expect(screen.getByText(/前の図面に戻しました/)).toBeVisible();
+    expect(pointList().getAllByRole('button')).toHaveLength(1);
+    expect(pointList().getByRole('button', { name: /穴径/ })).toHaveTextContent('基準 12');
+    await save();
+    expect(apiMocks.reviseTemplate).toHaveBeenCalledExactlyOnceWith('template-1', expect.objectContaining({
+      visualTemplateId: 'visual-1',
+      items: [{ ...expectedItem, nominalValue: 12, lowerLimit: 11.9, upperLimit: 12.1 }]
+    }), 'test-client-key');
   });
 
   it('confirms clearing all points and blocks saving the empty list', async () => {

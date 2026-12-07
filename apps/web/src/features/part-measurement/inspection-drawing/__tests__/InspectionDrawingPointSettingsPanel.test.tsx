@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { InspectionDrawingPointSettingsPanel } from '../InspectionDrawingPointSettingsPanel';
+import { drawingPointToTemplateItemInput, mergeInspectionDrawingPointPatch, toleranceBoundsFromPoint } from '../markerNumbering';
 
 import type { InspectionDrawingPoint } from '../types';
 
@@ -369,7 +370,8 @@ describe('InspectionDrawingPointSettingsPanel', () => {
     expect(onChange).toHaveBeenCalledWith({
       nominalRaw: '0.003',
       lowerToleranceRaw: '-0.003',
-      upperToleranceRaw: '0'
+      upperToleranceRaw: '0',
+      legacyAbsoluteBounds: undefined
     });
   });
 
@@ -454,6 +456,31 @@ describe('InspectionDrawingPointSettingsPanel', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it('keeps legacy absolute limits through nominal blur until a tolerance is edited', () => {
+    let edited: InspectionDrawingPoint = {
+      ...point, nominalRaw: '10', lowerToleranceRaw: '', upperToleranceRaw: '',
+      legacyAbsoluteBounds: { lowerLimit: 9.99, upperLimit: 10.02 }
+    };
+    render(<InspectionDrawingPointSettingsPanel point={edited} onChange={(patch) => {
+      edited = mergeInspectionDrawingPointPatch(edited, patch);
+    }} />);
+
+    fireEvent.blur(screen.getByLabelText('基準値'));
+    expect(drawingPointToTemplateItemInput(edited, 0)).toMatchObject({ lowerLimit: 9.99, upperLimit: 10.02 });
+    fireEvent.change(screen.getByLabelText('下限公差'), { target: { value: '-0.05' } });
+    expect(drawingPointToTemplateItemInput(edited, 0)).toMatchObject({ lowerLimit: 9.95, upperLimit: 10.02 });
+  });
+
+  it('defaults a manually entered depth to its nominal lower limit and no upper limit', () => {
+    const depth = { ...point, name: 'キリ穴深さ', lowerToleranceRaw: '', upperToleranceRaw: '' };
+    const onChange = vi.fn();
+    render(<InspectionDrawingPointSettingsPanel point={depth} onChange={onChange} />);
+
+    fireEvent.blur(screen.getByLabelText('基準値'));
+    const edited = { ...depth, ...onChange.mock.lastCall?.[0] };
+    expect(toleranceBoundsFromPoint(edited)).toMatchObject({ lowerLimit: 10, upperLimit: null });
+  });
+
   it('does not auto-fill general tolerances for geometric labels on nominal blur', () => {
     const onChange = vi.fn();
 
@@ -520,6 +547,21 @@ describe('InspectionDrawingPointSettingsPanel', () => {
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: '穴ピッチ' } });
 
     expect(onChange).toHaveBeenCalledWith({ name: '穴ピッチ', depthMode: 'measured' });
+  });
+
+  it('replaces legacy bounds when the name changes to a geometric label', () => {
+    let edited: InspectionDrawingPoint = {
+      ...point, nominalRaw: '0.03', lowerToleranceRaw: '', upperToleranceRaw: '',
+      legacyAbsoluteBounds: { lowerLimit: 0, upperLimit: 0.05 }
+    };
+    const onChange = (patch: Partial<InspectionDrawingPoint>) => { edited = mergeInspectionDrawingPointPatch(edited, patch); };
+    const { rerender } = render(<InspectionDrawingPointSettingsPanel point={edited} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '平面度' } });
+    rerender(<InspectionDrawingPointSettingsPanel point={edited} onChange={onChange} />);
+
+    expect(screen.getByText('合格範囲 0〜0.03')).toBeInTheDocument();
+    expect(edited.legacyAbsoluteBounds).toBeUndefined();
+    expect(drawingPointToTemplateItemInput(edited, 0)).toMatchObject({ lowerLimit: 0, upperLimit: 0.03 });
   });
 
   it('disables supplement controls when disabled', () => {

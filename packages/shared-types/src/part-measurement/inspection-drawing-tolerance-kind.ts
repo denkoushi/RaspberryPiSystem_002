@@ -189,3 +189,13 @@ export function resolveInspectionDrawingGeneralToleranceForNominal(nominal: numb
   }
   return null;
 }
+
+/**
+ * 寸法の文字列からはめあいの記号を取り出す(無ければ null)。API の候補と画面の判定で共通に使う。
+ * 「H7」「g6」のような英字+数字、または数値の直後で終わる英字だけ(「φ47H」)をはめあいと見る。x はねじ・面取りの×。
+ */
+export function extractInspectionDrawingFit(text: string): string | null {
+  const match = text.normalize('NFKC').trim()
+    .match(/(?<![A-Za-z0-9.])\d+(?:\.\d+)?(?:\s*(?![xX]\d)([A-Za-z]{1,2}\d{1,2})(?![A-Za-z0-9.])|((?![xX])[A-Za-z]{1,2})$)/u);
+  return match?.[1] ?? match?.[2] ?? null;
+}
