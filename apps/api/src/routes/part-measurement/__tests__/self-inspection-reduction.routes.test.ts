@@ -109,7 +109,7 @@ describe('self-inspection reduction routes', () => {
     }
   });
 
-  it('forwards an approval with the part key in database terms', async () => {
+  it('U21: forwards the approval target with the part key in database terms', async () => {
     mocks.recordDecision.mockResolvedValue({ id: 'd1' });
     const app = await createApp();
     try {
@@ -121,6 +121,7 @@ describe('self-inspection reduction routes', () => {
           processGroup: 'grinding',
           resourceCd: '612',
           direction: 'reduce',
+          expectedTarget: { mode: 'fixed_count', fixedCount: 5 },
           periodDays: 90,
           cpkThreshold: 1.67,
           approverEmployeeTagUid: '04AABB'
@@ -130,6 +131,7 @@ describe('self-inspection reduction routes', () => {
       expect(mocks.recordDecision).toHaveBeenCalledWith({
         key: { fhincd: 'MD00412163', processGroup: 'GRINDING', resourceCd: '612' },
         direction: 'reduce',
+        expectedTarget: { mode: 'fixed_count', fixedCount: 5 },
         periodDays: 90,
         cpkThreshold: 1.67,
         approverEmployeeTagUid: '04AABB',

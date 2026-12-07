@@ -42,6 +42,7 @@ export type ReductionItemInfo = {
 
 export type ReductionSessionRow = {
   id: string;
+  templateId: string;
   fhincd: string;
   fhinmei: string;
   processGroup: ReductionProcessGroup;
@@ -56,7 +57,7 @@ export type ReductionSessionRow = {
     judgement: 'PASS' | 'FAIL' | null;
     measuredAt: Date;
   }>;
-  inspectorPairs: Array<{ templateItemId: string; operator: number | null; inspector: number | null }>;
+  inspectorPairs: Array<{ templateItemId: string; operator: number | null; inspector: number | null; judgement: 'PASS' | 'FAIL' | null }>;
 };
 
 export type ReductionActiveTemplateRow = {
@@ -67,6 +68,7 @@ export type ReductionActiveTemplateRow = {
   version: number;
   level: SelfInspectionReductionLevel;
   createdAt: Date;
+  items: ReductionItemInfo[];
 };
 
 export type ReductionChangePointRow = {
@@ -150,7 +152,7 @@ function toDtoProcessGroup(group: ReductionProcessGroup): ReductionProcessGroupD
   return group === 'GRINDING' ? 'grinding' : 'cutting';
 }
 
-export function limitsOf(item: ReductionItemInfo): ToleranceLimits | null {
+function limitsOf(item: ReductionItemInfo): ToleranceLimits | null {
   if (item.valueKind !== 'NUMERIC') return null;
   if (item.depthMode.toUpperCase() === 'THROUGH') return null;
   if (item.lower == null || item.upper == null) return null;
@@ -165,6 +167,7 @@ type ItemAccumulator = {
   limits: ToleranceLimits;
   points: ReductionItemMeasurements['points'];
   pairs: ReductionItemMeasurements['pairs'];
+  outOfToleranceCount: number;
 };
 
 export type ReductionItemMeasurements = {
@@ -178,11 +181,11 @@ export type ReductionItemMeasurements = {
 };
 
 /** 1回の検査に同じ名前で違う番号の箇所があれば、その名前は番号ごとに分ける。版で番号が変わっただけのものは分けない。 */
-function findItemKeysSplitByMarker(sessions: readonly ReductionSessionRow[]): Set<string> {
+function findItemKeysSplitByMarker(itemGroups: ReadonlyArray<readonly ReductionItemInfo[]>): Set<string> {
   const split = new Set<string>();
-  for (const session of sessions) {
+  for (const items of itemGroups) {
     const markerByKey = new Map<string, string | null>();
-    for (const { item } of session.operatorValues) {
+    for (const item of items) {
       const key = stableTemplateItemKey(item);
       if (!markerByKey.has(key)) markerByKey.set(key, item.displayMarker);
       else if (markerByKey.get(key) !== item.displayMarker) split.add(key);
@@ -193,68 +196,90 @@ function findItemKeysSplitByMarker(sessions: readonly ReductionSessionRow[]): Se
 
 /**
  * 期間内の完了ロットを測定箇所ごとに束ねる。sessions は完了時刻の古い順であること。
- * 版をまたいで同じ項目を束ね、公差が変わったら最新の公差で測った値だけ使う。
+ * 現行版の項目があれば未測定の箇所も含める。過去期間の集計では同じ項目を版をまたいで束ねる。
  */
-export function aggregateReductionMeasurements(sessions: readonly ReductionSessionRow[]): {
-  items: ReductionItemMeasurements[];
-  lotPasses: boolean[];
-  outOfToleranceCount: number;
-  judgementFailCount: number;
-} {
-  const splitKeys = findItemKeysSplitByMarker(sessions);
+function aggregateReductionMeasurements(
+  sessions: readonly ReductionSessionRow[],
+  activeTemplates: readonly ReductionActiveTemplateRow[]
+) {
+  const itemGroups = activeTemplates.length
+    ? activeTemplates.map((template) => template.items)
+    : sessions.map((session) => session.operatorValues.map(({ item }) => item));
+  const splitKeys = findItemKeysSplitByMarker(itemGroups);
   const keyOf = (item: ReductionItemInfo): string => {
     const key = stableTemplateItemKey(item);
     return splitKeys.has(key) ? `${key}#${item.displayMarker ?? ''}` : key;
   };
 
-  const latestLimitsByKey = new Map<string, { item: ReductionItemInfo; limits: ToleranceLimits }>();
-  for (const session of sessions) {
-    for (const row of session.operatorValues) {
-      const limits = limitsOf(row.item);
+  const accumulators = new Map<string, ItemAccumulator>();
+  const activeItemsById = activeTemplates.length ? new Map<string, ItemAccumulator>() : null;
+  for (const items of itemGroups) {
+    for (const item of items) {
+      const limits = limitsOf(item);
       if (!limits) continue;
-      latestLimitsByKey.set(keyOf(row.item), { item: row.item, limits });
+      const baseKey = keyOf(item);
+      const key = activeItemsById && accumulators.has(baseKey) ? `${baseKey}#${item.templateItemId}` : baseKey;
+      const acc = { key, item, limits, points: [], pairs: [], outOfToleranceCount: 0 };
+      accumulators.set(key, acc);
+      activeItemsById?.set(item.templateItemId, acc);
     }
   }
 
-  const accumulators = new Map<string, ItemAccumulator>();
-  const lotPasses: boolean[] = [];
   let outOfToleranceCount = 0;
   let judgementFailCount = 0;
 
-  for (const [lot, session] of sessions.entries()) {
+  const lots = sessions.map((session, lot) => {
     let pass = true;
-    const keyByTemplateItemId = new Map<string, string>();
+    let valueCount = 0;
+    const outOfToleranceItems = new Map<string, ItemAccumulator | undefined>();
+    const operatorItemsById = new Map<string, { limits: ToleranceLimits; acc: ItemAccumulator | undefined }>();
     for (const row of session.operatorValues) {
       if (row.judgement === 'FAIL') {
         pass = false;
         judgementFailCount += 1;
       }
-      const limits = limitsOf(row.item);
-      if (!limits || row.value == null) continue;
-      if (isOutOfTolerance(row.value, limits)) {
-        pass = false;
-        outOfToleranceCount += 1;
+      const id = row.item.templateItemId;
+      const acc = activeItemsById ? activeItemsById.get(id) : accumulators.get(keyOf(row.item));
+      const limits = activeItemsById ? acc?.limits : limitsOf(row.item);
+      if (!limits || !acc) continue;
+      const matchesLimits = acc.limits.lower === limits.lower && acc.limits.upper === limits.upper;
+      if (!activeItemsById) operatorItemsById.set(id, { limits, acc: matchesLimits ? acc : undefined });
+      if (row.value == null) continue;
+      if (isOutOfTolerance(row.value, limits)) outOfToleranceItems.set(id, matchesLimits ? acc : undefined);
+      if (matchesLimits) {
+        acc.points.push({ value: row.value, measuredAt: row.measuredAt, lot });
+        valueCount += 1;
       }
-      const key = keyOf(row.item);
-      const latestForKey = latestLimitsByKey.get(key)!;
-      if (latestForKey.limits.lower !== limits.lower || latestForKey.limits.upper !== limits.upper) continue;
-      keyByTemplateItemId.set(row.item.templateItemId, key);
-      let acc = accumulators.get(key);
-      if (!acc) {
-        acc = { key, item: latestForKey.item, limits, points: [], pairs: [] };
-        accumulators.set(key, acc);
-      }
-      acc.points.push({ value: row.value, measuredAt: row.measuredAt, lot });
     }
     for (const pair of session.inspectorPairs) {
-      const key = keyByTemplateItemId.get(pair.templateItemId);
-      if (!key || pair.operator == null || pair.inspector == null) continue;
-      accumulators.get(key)!.pairs.push({ operator: pair.operator, inspector: pair.inspector });
+      if (pair.judgement === 'FAIL') {
+        pass = false;
+        judgementFailCount += 1;
+      }
+      const id = pair.templateItemId;
+      const activeItem = activeItemsById?.get(id);
+      const { limits, acc } = activeItem
+        ? { limits: activeItem.limits, acc: activeItem }
+        : (operatorItemsById.get(id) ?? {});
+      if (!limits || pair.inspector == null) continue;
+      if (isOutOfTolerance(pair.inspector, limits)) outOfToleranceItems.set(id, acc);
+      if (pair.operator != null) acc?.pairs.push({ operator: pair.operator, inspector: pair.inspector });
     }
-    lotPasses.push(pass);
-  }
+    for (const acc of outOfToleranceItems.values()) {
+      if (acc) acc.outOfToleranceCount += 1;
+    }
+    outOfToleranceCount += outOfToleranceItems.size;
+    return {
+      completedAt: session.completedAt,
+      quantity: session.plannedQuantity,
+      pass: pass && outOfToleranceItems.size === 0,
+      valueCount,
+      outOfToleranceCount: outOfToleranceItems.size
+    };
+  });
 
   const items = [...accumulators.values()]
+    .filter((acc) => activeItemsById || acc.points.length > 0)
     .sort((a, b) => a.item.sortOrder - b.item.sortOrder)
     .map((acc): ReductionItemMeasurements => {
       const points = [...acc.points].sort((a, b) => a.measuredAt.getTime() - b.measuredAt.getTime());
@@ -275,7 +300,7 @@ export function aggregateReductionMeasurements(sessions: readonly ReductionSessi
           standardDeviation: sampleStandardDeviation(values),
           cpk: computeCpk(values, { ...acc.limits, nominal: acc.item.nominal }),
           drift: detectDrift(values, acc.limits),
-          outOfToleranceCount: values.filter((value) => isOutOfTolerance(value, acc.limits)).length
+          outOfToleranceCount: acc.outOfToleranceCount
         },
         splitByMarker: splitKeys.has(stableTemplateItemKey(acc.item)),
         gapRatio: measurementGapRatio(acc.pairs, acc.limits),
@@ -284,27 +309,36 @@ export function aggregateReductionMeasurements(sessions: readonly ReductionSessi
       };
     });
 
-  return { items, lotPasses, outOfToleranceCount, judgementFailCount };
+  return { items, lots, outOfToleranceCount, judgementFailCount };
 }
 
 /**
  * 1つの品番×工程×資源について、期間内の完了ロットから指標を作る。
  * sessions は完了時刻の古い順であること。
  */
-export function buildReductionPartInsight(input: {
+export function buildReductionPart(input: {
   sessions: readonly ReductionSessionRow[];
   /** ひとつ前の期間の完了ロット（古い順）。渡さなければ previousPeriod は null。 */
   previousSessions?: readonly ReductionSessionRow[];
-  activeTemplate: ReductionActiveTemplateRow | null;
+  activeTemplates: readonly ReductionActiveTemplateRow[];
   changePoints: readonly ReductionChangePointRow[];
   latestDecision: ReductionDecisionRow | null;
   nonconformityCount: number;
   periodDays: number;
-}): ReductionPartInsightDto {
-  const { sessions } = input;
-  const latest = sessions[sessions.length - 1]!;
-  const { items: measurements, lotPasses, outOfToleranceCount, judgementFailCount } =
-    aggregateReductionMeasurements(sessions);
+}): {
+  insight: ReductionPartInsightDto;
+  measurements: ReductionItemMeasurements[];
+  lots: ReturnType<typeof aggregateReductionMeasurements>['lots'];
+} {
+  const { activeTemplates } = input;
+  const activeTemplate = activeTemplates[0];
+  const activeTemplateIds = new Set(activeTemplates.map(({ id }) => id));
+  const sessions = activeTemplate
+    ? input.sessions.filter((session) => activeTemplateIds.has(session.templateId))
+    : input.sessions;
+  const latest = sessions.at(-1) ?? input.sessions.at(-1)!;
+  const { items: measurements, lots, outOfToleranceCount, judgementFailCount } =
+    aggregateReductionMeasurements(sessions, activeTemplates);
   const items: ReductionItemDto[] = measurements.map(({ item, points }) => ({
     ...item,
     values: points
@@ -325,14 +359,13 @@ export function buildReductionPartInsight(input: {
   const lastChangePoint = changePoints[changePoints.length - 1] ?? null;
   const consecutivePassLotsSinceChangePoint = lastChangePoint
     ? countTrailingPasses(
-        sessions
-          .map((session, index) => ({ session, pass: lotPasses[index]! }))
-          .filter(({ session }) => session.completedAt.getTime() > lastChangePoint.occurredAt.getTime())
+        lots
+          .filter(({ completedAt }) => completedAt.getTime() > lastChangePoint.occurredAt.getTime())
           .map(({ pass }) => pass)
       )
     : null;
 
-  const level = input.activeTemplate?.level ?? latest.level;
+  const level = activeTemplate?.level ?? latest.level;
   const lotSize = Math.max(Math.round(median(sessions.map((session) => session.plannedQuantity)) ?? 1), 1);
 
   const metrics: SelfInspectionReductionMetrics = {
@@ -341,7 +374,7 @@ export function buildReductionPartInsight(input: {
     evaluable: items.length > 0,
     worstCpk: worst?.cpk ?? null,
     sampleCount: items.length ? Math.min(...items.map((item) => item.valueCount)) : 0,
-    consecutivePassLots: countTrailingPasses(lotPasses),
+    consecutivePassLots: countTrailingPasses(lots.map(({ pass }) => pass)),
     consecutivePassLotsSinceChangePoint,
     drift: items.some((item) => item.drift),
     measurementGapRatio: gapRatios.length ? Math.max(...gapRatios) : null,
@@ -350,18 +383,18 @@ export function buildReductionPartInsight(input: {
   };
 
   const previous = input.previousSessions?.length
-    ? buildReductionPartInsight({
+    ? buildReductionPart({
         sessions: input.previousSessions,
-        activeTemplate: null,
+        activeTemplates,
         changePoints: [],
         latestDecision: null,
         nonconformityCount: 0,
         periodDays: input.periodDays
-      })
+      }).insight
     : null;
 
   const decision = input.latestDecision;
-  return {
+  const insight: ReductionPartInsightDto = {
     key: {
       fhincd: latest.fhincd,
       processGroup: toDtoProcessGroup(latest.processGroup),
@@ -369,18 +402,18 @@ export function buildReductionPartInsight(input: {
     },
     fhinmei: latest.fhinmei,
     machineName: latest.machineName,
-    templateId: input.activeTemplate?.id ?? null,
-    templateVersion: input.activeTemplate?.version ?? null,
+    templateId: activeTemplate?.id ?? null,
+    templateVersion: activeTemplate?.version ?? null,
     lotCount: sessions.length,
     lotsPerMonth: (sessions.length / Math.max(input.periodDays, 1)) * 30,
-    recentLots: sessions
-      .map((session, index) => ({ pass: lotPasses[index]!, completedAt: session.completedAt.toISOString() }))
-      .slice(-REDUCTION_RECENT_LOT_LIMIT),
+    recentLots: lots
+      .slice(-REDUCTION_RECENT_LOT_LIMIT)
+      .map(({ pass, completedAt }) => ({ pass, completedAt: completedAt.toISOString() })),
     metrics,
     items,
     worstItemKey: worst?.key ?? null,
     judgementFailCount,
-    previousPeriod: previous
+    previousPeriod: previous?.lotCount
       ? {
           worstCpk: previous.metrics.worstCpk,
           sampleCount: previous.metrics.sampleCount,
@@ -401,10 +434,11 @@ export function buildReductionPartInsight(input: {
           decidedAt: decision.decidedAt.toISOString(),
           approverName: decision.approverName,
           awaitingRevision:
-            !input.activeTemplate || input.activeTemplate.createdAt.getTime() < decision.decidedAt.getTime()
+            !activeTemplate || activeTemplate.createdAt.getTime() < decision.decidedAt.getTime()
         }
       : null
   };
+  return { insight, measurements, lots };
 }
 
 /** 作業者の確定操作の間隔（秒）の中央値。1個あたりの入力時間の目安に使う。 */

@@ -7,6 +7,7 @@ import type {
 } from '@prisma/client';
 
 import { prisma } from '../../lib/prisma.js';
+import { machineBoardInspectorEntrySelect, type MachineBoardInspectorEntry } from './self-inspection-machine-board-rejections.js';
 
 /** キオスク自主検査一覧と同じ、仕掛中セッションの取得上限。 */
 export const SELF_INSPECTION_MACHINE_BOARD_ACTIVE_SESSION_LIMIT = 200;
@@ -40,19 +41,13 @@ export type SelfInspectionMachineBoardActiveSession = {
     entryIndex: number;
     persistenceStatus: SelfInspectionEntryPersistenceStatus;
     values: Array<{
+      templateItemId: string;
       judgementResult: InspectionResult | null;
       reviewStatus: SelfInspectionMeasurementReviewStatus;
       finalReviewStatus: string | null;
     }>;
   }>;
-  inspectorEntries: Array<{
-    entryIndex: number;
-    values: Array<{
-      templateItemId: string;
-      inspectorValue: unknown | null;
-      inspectorJudgementResult: string | null;
-    }>;
-  }>;
+  inspectorEntries: MachineBoardInspectorEntry[];
 };
 
 export type SelfInspectionMachineBoardActiveSessionList = {
@@ -121,6 +116,7 @@ export async function fetchSelfInspectionMachineBoardActiveSessions(input: {
           persistenceStatus: true,
           values: {
             select: {
+              templateItemId: true,
               judgementResult: true,
               reviewStatus: true,
               finalReviewStatus: true,
@@ -130,16 +126,7 @@ export async function fetchSelfInspectionMachineBoardActiveSessions(input: {
       },
       inspectorEntries: {
         orderBy: { entryIndex: 'asc' },
-        select: {
-          entryIndex: true,
-          values: {
-            select: {
-              templateItemId: true,
-              inspectorValue: true,
-              inspectorJudgementResult: true,
-            },
-          },
-        },
+        select: machineBoardInspectorEntrySelect,
       },
     },
   });

@@ -10,14 +10,16 @@ import { prisma } from '../../lib/prisma.js';
 import { pickSessionForScheduleRow } from './self-inspection.service.js';
 import {
   confirmedEntriesCountSelect,
-  confirmedWhere,
-  isConfirmed
+  confirmedWhere
 } from './self-inspection/entry-persistence-status.js';
+import { resolveRequiredEntryCountForCompletion } from './self-inspection/shared.js';
 import {
   MAX_DETAIL_MEASUREMENT_POINTS,
   MAX_HEATSTRIP_ENTRY_COLUMNS,
 } from '../signage/self-inspection-machine-board/layout-contracts.js';
 import type { SelfInspectionMachineBoardOutcomeInput } from './self-inspection-machine-board-outcome.js';
+import { toMachineBoardOutcomeInput } from './self-inspection-machine-board-active.js';
+import { machineBoardInspectorEntrySelect } from './self-inspection-machine-board-rejections.js';
 
 export type { SignageMachineBoardScheduleRow, SignageMachineBoardScheduleFetchResult } from '../production-schedule/production-schedule-query.service.js';
 
@@ -241,30 +243,12 @@ export async function fetchSelfInspectionSessionDetailsByScheduleRowIds(
   return byScheduleRowId;
 }
 
-function normalizeOutcomeColumn(value: string | null | undefined): string {
-  return (value ?? '').trim().toUpperCase();
-}
-
-function isPendingOutcomeValue(value: {
-  reviewStatus: SelfInspectionMeasurementReviewStatus;
-  finalReviewStatus: string | null;
-}): boolean {
-  const finalStatus = normalizeOutcomeColumn(value.finalReviewStatus);
-  return finalStatus.length > 0 ? finalStatus === 'PENDING' : value.reviewStatus === 'PENDING';
-}
-
-function isRejectedOutcomeValue(value: {
-  finalReviewStatus: string | null;
-}): boolean {
-  return ['REJECTED', 'FAIL', 'NG'].includes(normalizeOutcomeColumn(value.finalReviewStatus));
-}
-
 /**
  * ボードのカード判定に必要な列だけを取得する軽量 repository。
  *
  * セッションの候補が複数ある場合は、通常の詳細取得と同じ
  * `pickSessionForScheduleRow` を通す。全 entry の存在は仕掛中判定へ使う一方、
- * 進捗・判定列は CONFIRMED entry だけを集計する。
+ * 作業者の進捗・判定列は CONFIRMED entry だけを集計する。
  */
 export async function fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRowIds(
   scheduleRowIds: string[]
@@ -283,11 +267,23 @@ export async function fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRow
       expectedEntryCount: true,
       completedAt: true,
       updatedAt: true,
+      inspectorRemeasurementRequiredAt: true,
+      recordApproval: { select: { id: true } },
+      template: {
+        select: {
+          selfInspectionMode: true,
+          selfInspectionFixedCount: true,
+          selfInspectionSampleSize: true,
+          items: { select: { id: true } },
+        },
+      },
       entries: {
         select: {
+          entryIndex: true,
           persistenceStatus: true,
           values: {
             select: {
+              templateItemId: true,
               judgementResult: true,
               reviewStatus: true,
               finalReviewStatus: true,
@@ -295,6 +291,7 @@ export async function fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRow
           },
         },
       },
+      inspectorEntries: { select: machineBoardInspectorEntrySelect },
     },
   });
 
@@ -314,34 +311,14 @@ export async function fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRow
     if (!session) {
       continue;
     }
-    const hasAnyLotEntry = session.entries.length > 0;
-    const confirmedEntries = session.entries.filter((entry) =>
-      isConfirmed(entry.persistenceStatus)
-    );
-    const values = confirmedEntries.flatMap((entry) => entry.values);
-    const pendingReviewCount = values.filter(isPendingOutcomeValue).length;
-    const directFailCount = values.filter((value) => value.judgementResult === 'FAIL').length;
-    const rejectedCount = values.filter(isRejectedOutcomeValue).length;
+    const requiredEntryCount = Math.max(1, resolveRequiredEntryCountForCompletion(session));
     result.set(scheduleRowId, {
       scheduleRowId,
       sessionId: session.id,
       plannedQuantity: session.plannedQuantity,
       expectedEntryCount: session.expectedEntryCount,
-      confirmedEntryCount: confirmedEntries.length,
-      completedAt: session.completedAt,
       updatedAt: session.updatedAt,
-      hasAnyLotEntry,
-      pendingReviewCount,
-      directFailCount,
-      rejectedCount,
-      judgementResults: values.map((value) => value.judgementResult),
-      reviewStatuses: values.map((value) => value.reviewStatus),
-      finalReviewStatuses: values.map((value) => value.finalReviewStatus),
-      measurementOutcomes: values.map((value) => ({
-        judgementResult: value.judgementResult,
-        reviewStatus: value.reviewStatus,
-        finalReviewStatus: value.finalReviewStatus,
-      })),
+      ...toMachineBoardOutcomeInput(session, requiredEntryCount),
     });
   }
 

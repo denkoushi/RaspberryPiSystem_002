@@ -9,6 +9,7 @@ import type { SelfInspectionMachineBoardMeasurementOutcome } from './self-inspec
 import type { SelfInspectionMachineBoardAggregationRow } from './self-inspection-machine-board-aggregation.js';
 import type { SelfInspectionMachineBoardCard } from './self-inspection-machine-board.types.js';
 import type { SelfInspectionMachineBoardActiveSession } from './self-inspection-machine-board-active.repository.js';
+import { countMachineBoardRejections } from './self-inspection-machine-board-rejections.js';
 import { resolveSelfInspectionMachineBoardResourceDisplayName } from './self-inspection-machine-board-resource-name.js';
 
 export { resolveSelfInspectionMachineBoardResourceDisplayName } from './self-inspection-machine-board-resource-name.js';
@@ -48,8 +49,12 @@ function resolveMachineName(
   return fallback.length > 0 ? fallback : null;
 }
 
-function toOutcomeInput(
-  session: SelfInspectionMachineBoardActiveSession,
+export function toMachineBoardOutcomeInput(
+  session: Pick<
+    SelfInspectionMachineBoardActiveSession,
+    'entries' | 'inspectorEntries' | 'completedAt' | 'inspectorRemeasurementRequiredAt' |
+    'recordApproval' | 'template' | 'plannedQuantity'
+  >,
   requiredEntryCount: number
 ) {
   const confirmedEntries = session.entries.filter((entry) => isConfirmed(entry.persistenceStatus));
@@ -59,10 +64,7 @@ function toOutcomeInput(
     return finalStatus.length > 0 ? finalStatus === 'PENDING' : value.reviewStatus === 'PENDING';
   }).length;
   const directFailCount = values.filter((value) => value.judgementResult === 'FAIL').length;
-  const rejectedCount = values.filter((value) => {
-    const finalStatus = normalizeText(value.finalReviewStatus).toUpperCase();
-    return finalStatus === 'REJECTED' || finalStatus === 'FAIL' || finalStatus === 'NG';
-  }).length;
+  const rejectedCount = countMachineBoardRejections(confirmedEntries, session.inspectorEntries);
   const measurementOutcomes: SelfInspectionMachineBoardMeasurementOutcome[] = values.map(
     (value) => ({
       judgementResult: value.judgementResult,
@@ -109,8 +111,7 @@ function toOutcomeInput(
  * active session snapshot を既存カード集約の入力へ変換する DB 非依存関数。
  *
  * セッションの `machineName` は開始時 snapshot を優先し、欠損時だけ製番 lookup
- * を使う。DRAFT は active の存在判定へ残し、CONFIRMED entry とその値だけを
- * 進捗・判定列へ渡す。
+ * を使う。DRAFT は active の存在判定へ残し、作業者の進捗・判定は CONFIRMED のみ集計する。
  */
 export function mapSelfInspectionMachineBoardActiveSessionsToAggregationRows(
   sessions: readonly SelfInspectionMachineBoardActiveSession[],
@@ -135,7 +136,7 @@ export function mapSelfInspectionMachineBoardActiveSessionsToAggregationRows(
     ).length;
     const scheduleRowId = normalizeText(session.scheduleRowId) || `active-session:${session.id}`;
     const machineName = resolveMachineName(session, options.machineNameByFseiban);
-    const outcome = toOutcomeInput(session, requiredEntryCount);
+    const outcome = toMachineBoardOutcomeInput(session, requiredEntryCount);
 
     return {
       scheduleRowId,

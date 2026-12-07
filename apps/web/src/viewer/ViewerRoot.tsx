@@ -13,7 +13,7 @@ export function ViewerRoot() {
   const pathname = window.location.pathname;
   const deployStatus = useDeployStatus();
   // The config poll also records this terminal's last-seen time for the admin client list.
-  useKioskConfig();
+  useKioskConfig({ notifyOnChangeProps: [] });
 
   useKioskSessionBootstrap(pathname);
   useEffect(() => registerMobileAppShell(pathname), [pathname]);

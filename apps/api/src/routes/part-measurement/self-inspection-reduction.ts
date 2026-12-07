@@ -82,6 +82,10 @@ const changePointBodySchema = partKeySchema.extend({
 
 const decisionBodySchema = partKeySchema.extend({
   direction: z.enum(['reduce', 'restore']),
+  expectedTarget: z.discriminatedUnion('mode', [
+    z.object({ mode: z.literal('fixed_count'), fixedCount: z.number().int().positive() }),
+    z.object({ mode: z.enum(['full', 'first_last', 'single']), fixedCount: z.null() })
+  ]),
   periodDays: periodDaysSchema,
   cpkThreshold: cpkThresholdSchema,
   approverEmployeeTagUid: tagUidSchema
@@ -179,6 +183,7 @@ export function registerSelfInspectionReductionRoutes(app: FastifyInstance, deps
       const decision = await recordSelfInspectionLevelDecision({
         key: toKey(body),
         direction: body.direction,
+        expectedTarget: body.expectedTarget,
         periodDays: body.periodDays,
         cpkThreshold: body.cpkThreshold,
         approverEmployeeTagUid: body.approverEmployeeTagUid,

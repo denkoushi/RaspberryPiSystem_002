@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useRef } from 'react';
+import { useCallback, useRef } from 'react';
 
 import { setStocktakeEnabled, stocktakeErrorMessage, stocktakeTargetsQuery, type TargetList } from '../../../api/domains/stocktake';
 import { isLocalLinkOffline } from '../../../features/mobile-placement/connectivity';
@@ -12,13 +12,13 @@ export function useStocktakeEnabled(data: TargetList | undefined, onError: (text
   const saving = useRef(false);
   const enabled = data ? data.enabled !== false : undefined;
 
-  const shown = () => client.getQueryData(queryKey)?.enabled !== false;
-  function write(value: boolean) {
+  const shown = useCallback(() => client.getQueryData(queryKey)?.enabled !== false, [client]);
+  const write = useCallback((value: boolean) => {
     client.setQueryData(queryKey, old => old && { ...old, enabled: value });
-  }
+  }, [client]);
 
   // Sends whatever the screen shows until the server holds it, so a second tap while saving is not lost.
-  async function save(saved: boolean) {
+  const save = useCallback(async (saved: boolean) => {
     saving.current = true;
     try {
       for (let want = shown(); want !== saved; want = shown()) {
@@ -37,16 +37,16 @@ export function useStocktakeEnabled(data: TargetList | undefined, onError: (text
     } finally {
       saving.current = false;
     }
-  }
+  }, [client, onError, shown, write]);
 
-  async function toggle() {
+  const toggle = useCallback(async () => {
     if (enabled === undefined) return;
     if (isLocalLinkOffline()) { onError('オフラインです'); return; }
     await client.cancelQueries({ queryKey });
     const before = shown();
     write(!before);
     if (!saving.current) await save(before);
-  }
+  }, [client, enabled, onError, save, shown, write]);
 
   return { enabled, toggle };
 }

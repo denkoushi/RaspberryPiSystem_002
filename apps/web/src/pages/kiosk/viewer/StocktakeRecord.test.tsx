@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stocktakeTargetsQuery } from '../../../api/domains/stocktake';
 import { api } from '../../../api/http';
 import { stopHeldCameraStream } from '../../../features/barcode-scan/heldCameraStream';
-import { emptyStocktakeSearchWords } from '../../../features/stocktake/stocktakeView';
+import { emptyStocktakeSearchWords } from '../../../features/stocktake/stocktakeSearch';
 
 import { resetStocktakeCountSaves } from './stocktakeCountSaves';
 import { StocktakePanel } from './StocktakePanel';

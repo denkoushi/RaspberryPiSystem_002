@@ -3,7 +3,8 @@ import {
   SELF_INSPECTION_REDUCTION_VERDICT_LABELS,
   judgeSelfInspectionReduction,
   selfInspectionReductionLevelLabel,
-  type SelfInspectionReductionCpkThreshold
+  type SelfInspectionReductionCpkThreshold,
+  type SelfInspectionReductionLevel
 } from '@raspi-system/shared-types';
 
 import { ApiError } from '../../../lib/errors.js';
@@ -48,6 +49,7 @@ export async function recordSelfInspectionChangePoint(input: {
 export async function recordSelfInspectionLevelDecision(input: {
   key: ReductionPartKeyFilter;
   direction: 'reduce' | 'restore';
+  expectedTarget: SelfInspectionReductionLevel;
   periodDays: number;
   cpkThreshold: SelfInspectionReductionCpkThreshold;
   approverEmployeeTagUid: string;
@@ -74,6 +76,9 @@ export async function recordSelfInspectionLevelDecision(input: {
   if (!part) {
     throw new ApiError(404, '期間内に完了した自主検査の記録がありません');
   }
+  if (!part.templateId) {
+    throw new ApiError(409, '有効な検査テンプレートがないため承認できません');
+  }
   const judgement = judgeSelfInspectionReduction(part.metrics, policy);
   if (judgement.verdict !== input.direction || !judgement.target) {
     throw new ApiError(
@@ -84,6 +89,9 @@ export async function recordSelfInspectionLevelDecision(input: {
 
   const from = part.metrics.level;
   const to = judgement.target;
+  if (input.expectedTarget.mode !== to.mode || input.expectedTarget.fixedCount !== to.fixedCount) {
+    throw new ApiError(409, '変更先が変わりました。最新の判定を確認してから承認してください');
+  }
   const metricsSnapshot = {
     periodDays: input.periodDays,
     policy,

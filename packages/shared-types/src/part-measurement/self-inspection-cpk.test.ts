@@ -13,8 +13,8 @@ describe('computeCpk', () => {
     expect(computeCpk([10, 10.0001, 10], limits)).toBe(SELF_INSPECTION_CPK_CAP);
   });
 
-  it('値がすべて同じときは Cpk を計算しない', () => {
-    expect(computeCpk([10, 10, 10], limits)).toBeNull();
+  it('U20: 同じ値が続くときは公差内だけ Cpk を上限にする', () => {
+    expect(computeCpk([10, 10, 10], limits)).toBe(SELF_INSPECTION_CPK_CAP);
     expect(computeCpk([0.1, 0.1, 0.1, 0.1, 0.1, 0.1], limits)).toBeNull();
   });
 

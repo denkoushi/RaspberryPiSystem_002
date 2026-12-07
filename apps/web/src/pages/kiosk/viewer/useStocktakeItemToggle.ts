@@ -1,7 +1,7 @@
 import { stocktakePartKey } from '@raspi-system/slip-match-core';
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { addStocktakeTargetAtShelf, deleteStocktakeTargetIfBlank, stocktakeErrorMessage, stocktakeTargetsQuery } from '../../../api/domains/stocktake';
 import { isLocalLinkOffline } from '../../../features/mobile-placement/connectivity';
@@ -20,12 +20,7 @@ export function useStocktakeItemToggle(targets: StocktakeTargetDto[] | undefined
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const running = useRef(new Set<string>());
 
-  async function updateTargets(update: (records: StocktakeTargetDto[]) => StocktakeTargetDto[]) {
-    await client.cancelQueries({ queryKey });
-    updateStocktakeTargetsCache(client, update);
-  }
-
-  async function toggle(row: HaizenOverviewRow) {
+  const toggle = useCallback(async (row: HaizenOverviewRow) => {
     const key = itemKey(row);
     if (!targets || !hasStocktakePart(row) || running.current.has(key)) return;
     running.current.add(key);
@@ -41,10 +36,12 @@ export function useStocktakeItemToggle(targets: StocktakeTargetDto[] | undefined
         } catch (failure) {
           if (!isAxiosError(failure) || failure.response?.status !== 404) throw failure;
         }
-        await updateTargets(records => records.filter(record => record.id !== existing.id));
+        await client.cancelQueries({ queryKey });
+        updateStocktakeTargetsCache(client, records => records.filter(record => record.id !== existing.id));
       } else {
         const saved = await addStocktakeTargetAtShelf({ fseiban: row.fseiban, fhincd: row.fhincd, shelfCodeRaw: row.shelfCodeRaw });
-        await updateTargets(records => records.some(record => record.id === saved.id)
+        await client.cancelQueries({ queryKey });
+        updateStocktakeTargetsCache(client, records => records.some(record => record.id === saved.id)
           ? records.map(record => record.id === saved.id ? saved : record) : [...records, saved]);
       }
     } catch (failure) {
@@ -53,14 +50,14 @@ export function useStocktakeItemToggle(targets: StocktakeTargetDto[] | undefined
       running.current.delete(key);
       setPending(new Set(running.current));
     }
-  }
+  }, [client, onError, targets]);
 
-  return {
+  return useMemo(() => ({
     toggle,
     ready: targets !== undefined,
     canToggle: (row: HaizenOverviewRow) => targets !== undefined && !pending.has(itemKey(row)),
     isTarget: (row: HaizenOverviewRow) => targets && Boolean(findStocktakeTargetOf(targets, row))
-  };
+  }), [pending, targets, toggle]);
 }
 
 export type StocktakeItemToggle = ReturnType<typeof useStocktakeItemToggle>;
