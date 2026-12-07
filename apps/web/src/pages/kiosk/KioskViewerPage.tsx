@@ -121,6 +121,7 @@ export function KioskViewerPage() {
   const query = useViewerData();
   const online = useMobileLinkStatus();
   const [view, setView] = useState<'haizen' | 'history' | 'stocktake' | ViewerWorkTab | ViewerMoreTab>('haizen');
+  const [historyStarted, setHistoryStarted] = useState(false);
   const workTab = view === 'verify' || view === 'place' ? view : null;
   const stocktake = view === 'stocktake';
   const moreTab = view === 'haizen' || view === 'history' || stocktake || view === 'verify' || view === 'place' ? null : view;
@@ -257,6 +258,8 @@ export function KioskViewerPage() {
   const updatedAt = (stocktake ? null : data?.dataUpdatedAt)
     ?? (activeQuery.dataUpdatedAt ? new Date(activeQuery.dataUpdatedAt).toISOString() : null);
   const inShelf = view === 'haizen' && current !== null;
+  const showShelfList = view === 'haizen' && !inShelf;
+  const showHistory = view === 'history';
   const pressed = (tab: typeof view) => !menuOpen && view === tab;
   const moreSelected = menuOpen || moreTab !== null;
 
@@ -268,7 +271,7 @@ export function KioskViewerPage() {
         <button type="button" aria-label="次の棚" disabled={currentIndex < 0 || currentIndex >= visibleShelves.length - 1} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(1)}>›</button>
       </> : <div role="group" aria-label="画面" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2">
         <button type="button" aria-pressed={pressed('haizen')} className={tabClass(pressed('haizen'))} onClick={() => { setView('haizen'); setShelfCode(null); setMenuOpen(false); }}>配膳の場所</button>
-        <button type="button" aria-pressed={pressed('history')} className={tabClass(pressed('history'))} onClick={() => { setView('history'); setShelfCode(null); setMenuOpen(false); }}>照合の記録</button>
+        <button type="button" aria-pressed={pressed('history')} className={tabClass(pressed('history'))} onClick={() => { setView('history'); setHistoryStarted(true); setShelfCode(null); setMenuOpen(false); }}>照合の記録</button>
         <button type="button" aria-pressed={pressed('stocktake')} className={tabClass(pressed('stocktake'))} onClick={() => { preopenHeldCameraStream(stocktakeCameraConstraints); setView('stocktake'); setSearchOpen(false); setMenuOpen(false); }}>棚卸</button>
       </div>}
       {!inShelf && <div role="group" aria-label="作業" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2">
@@ -292,7 +295,7 @@ export function KioskViewerPage() {
     {stocktake && (stocktakeQuery.data || stocktakeQuery.isPending) && <StocktakePanel {...(stocktakeQuery.data ?? { targets: [], completed: 0, mailDomain: null })} enabled={stocktakeEnabled.enabled} onToggleEnabled={() => void stocktakeEnabled.toggle()} words={stocktakeWords} searchOpen={searchOpen}
       items={data?.placements.rows ?? []} shelfName={itemShelfName} item={item}
       onWords={setStocktakeWords} onCloseSearch={() => setSearchOpen(false)} />}
-    {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
+    {data && <div hidden={!showShelfList} className={showShelfList ? 'grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3' : undefined}>
       {visibleShelves.map(shelf => {
         const count = rowsByShelf.get(shelf.shelfCodeRaw)?.length ?? 0;
         const targets = targetsByShelf?.get(shelf.shelfCodeRaw.toUpperCase()) ?? 0;
@@ -315,7 +318,7 @@ export function KioskViewerPage() {
         <ShelfPartCards key={current.shelfCodeRaw} rows={buildHaizenDueRows(rowsByShelf.get(current.shelfCodeRaw) ?? [], [])} now={now} focusRowId={focusRowId} item={item} enabled={stocktakeEnabled.enabled} />
       </div>
     </div>}
-    {data && view === 'history' && <div className="flex min-h-0 flex-1 flex-col">
+    {data && historyStarted && <div hidden={!showHistory} className={showHistory ? 'flex min-h-0 flex-1 flex-col' : undefined}>
       <div className="flex shrink-0 gap-2 border-b border-inv-line px-3 py-2.5">
         <div role="group" aria-label="期間" className="inline-flex overflow-hidden rounded-xl border border-inv-line2">
           {([['today', '今日'], ['week', '7日']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={period === value} className={chipClass(period === value, 'w-16')} onClick={() => setPeriod(value)}>{label}</button>)}

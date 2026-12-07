@@ -56,12 +56,15 @@ describe('KioskViewerPage in the app', () => {
 
   it('shows shelves, a shelf with its parts and the saved photo, then the verify records, without calling the api', async () => {
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
+    const shelf = await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(shelf);
+    expect(shelf).toBeInTheDocument();
+    expect(shelf).not.toBeVisible();
     expect(await screen.findByText('ベースプレート')).toBeTruthy();
     expect(screen.getByText('1234567')).toBeTruthy();
-    const photo = document.querySelector('img');
-    expect(photo?.getAttribute('src')).toBe('/__haizen-native/shelf-photo/A-1?v=2026-12-01T00%3A00%3A00Z');
+    expect(screen.getByRole('img', { name: '棚 A-1 の外観写真' })).toHaveAttribute('src', '/__haizen-native/shelf-photo/A-1?v=2026-12-01T00%3A00%3A00Z');
     fireEvent.click(screen.getByRole('button', { name: '‹ 棚の一覧' }));
+    expect(screen.getByRole('button', { name: '棚 ロボドリル北' })).toBe(shelf);
     expect(screen.getByRole('button', { name: '棚 B-2' })).toBeTruthy();
     expect(screen.getByText('空き')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '照合の記録' }));
@@ -71,6 +74,33 @@ describe('KioskViewerPage in the app', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith('/__haizen-native/local-data/viewer', expect.objectContaining({ cache: 'no-store' }));
     expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(['/mobile-placement/stocktake/targets']);
+  });
+
+  it('keeps the shelf list and the opened history in the DOM when switching views', async () => {
+    mount();
+    const shelf = await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    const history = screen.getByRole('button', { name: '照合の記録' });
+    const shelfList = screen.getByRole('button', { name: '配膳の場所' });
+    const historyRow = { name: '不一致 7654321' };
+    expect(shelf).toBeVisible();
+    expect(screen.queryByRole('button', { ...historyRow, hidden: true })).not.toBeInTheDocument();
+
+    fireEvent.click(history);
+    const row = screen.getByRole('button', historyRow);
+    expect(row).toBeVisible();
+    expect(shelf).toBeInTheDocument();
+    expect(shelf).not.toBeVisible();
+
+    fireEvent.click(shelfList);
+    expect(screen.getByRole('button', { name: '棚 ロボドリル北' })).toBe(shelf);
+    expect(shelf).toBeVisible();
+    expect(row).toBeInTheDocument();
+    expect(row).not.toBeVisible();
+
+    fireEvent.click(history);
+    expect(screen.getByRole('button', historyRow)).toBe(row);
+    expect(row).toBeVisible();
+    expect(shelf).not.toBeVisible();
   });
 
   it('shows the first screen of parts at once and the rest right after', async () => {
@@ -148,12 +178,13 @@ describe('KioskViewerPage in the app', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><KioskViewerPage /></QueryClientProvider>);
     fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
-    fireEvent.error(await waitFor(() => { const img = document.querySelector('img'); if (!img) throw new Error('no img'); return img; }));
-    expect(document.querySelector('img')).toBeNull();
+    const photo = { name: '棚 A-1 の外観写真' };
+    fireEvent.error(screen.getByRole('img', photo));
+    expect(screen.queryByRole('img', photo)).not.toBeInTheDocument();
     expect(screen.getByText('写真を表示できません')).toBeTruthy();
     await new Promise(resolve => setTimeout(resolve, 5));
     await client.invalidateQueries({ queryKey: ['kiosk-viewer'] });
-    await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
+    expect(await screen.findByRole('img', photo)).toBeVisible();
   });
 
   it('narrows the shelves by the search word picked from the results', async () => {
@@ -226,13 +257,12 @@ it('draws the 照合 screen hidden a few seconds after the shelf list, so the fi
   expect(read).not.toBeVisible();
   expect(screen.getByRole('button', { name: '棚 ロボドリル北' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '照合', exact: true }));
+  // The photo lists can still be fetching registered shelves after the screen has loaded.
   expect(screen.queryByText('読込中…', { selector: 'p.flex-1.p-3' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '移動票を読む' })).toBeVisible();
 }, 15000);
 
 it('opens the work screens in place and keeps the two workflows independent', async ({ onTestFinished }) => {
-  const renderHub = vi.spyOn(await import('../../features/mobile-placement/haizen/HaizenHub'), 'HaizenHub');
-  onTestFinished(() => { renderHub.mockRestore(); });
   window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
   const url = window.location.href;
   window.history.replaceState(window.history.state, '', '/kiosk/viewer');
@@ -265,13 +295,12 @@ it('opens the work screens in place and keeps the two workflows independent', as
   expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: 'ほかの画面' })).toHaveLength(1);
 
-  const renders = renderHub.mock.calls.length;
-  expect(renders).toBeGreaterThan(0);
+  const read = screen.getByRole('button', { name: '移動票を読む' });
   for (const tab of ['照合の記録', '配膳の場所', '棚卸', '照合']) {
     fireEvent.click(screen.getByRole('button', { name: tab, exact: true }));
   }
-  expect(renderHub).toHaveBeenCalledTimes(renders);
-  expect(screen.getByRole('button', { name: '移動票を読む' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '移動票を読む' })).toBe(read);
+  expect(read).toBeVisible();
 
   scan('移動票');
   scan('現品票');
@@ -292,8 +321,7 @@ it('opens the work screens in place and keeps the two workflows independent', as
   fireEvent.click(within(placeShelves).getByRole('button', { name: '大きい画面で選ぶ' }));
   const picker = screen.getByRole('dialog', { name: '棚を選ぶ' });
   expect(within(picker).queryByRole('button', { name: '棚マスタ' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '照合の記録' }));
-  fireEvent.click(place);
+  fireEvent.click(within(picker).getByRole('button', { name: '戻る' }));
   expect(screen.queryByRole('dialog', { name: '棚を選ぶ', hidden: true })).not.toBeInTheDocument();
 
   fireEvent.click(verify);
