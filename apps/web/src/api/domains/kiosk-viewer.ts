@@ -12,6 +12,9 @@ export type ViewerData = {
   verifyRecords: { records: HaizenVerifyRecord[] };
 };
 
+/** Query key of the app's saved viewer data; read elsewhere without fetching it. */
+export const NATIVE_VIEWER_DATA_KEY = ['kiosk-viewer', 'native'] as const;
+
 export async function getViewerDataFromApp(): Promise<ViewerData> {
   return readNativeJson<ViewerData>(`${HAIZEN_NATIVE_ROOT}/local-data/viewer`, 10_000);
 }
