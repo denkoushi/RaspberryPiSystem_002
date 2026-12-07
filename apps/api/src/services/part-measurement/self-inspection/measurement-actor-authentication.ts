@@ -2,6 +2,7 @@ import type { Prisma, SelfInspectionMeasurementActorMode } from '@prisma/client'
 
 import { ApiError } from '../../../lib/errors.js';
 import { assertSelfInspectionSessionActive } from '../self-inspection-invalidation-errors.js';
+import { assertActiveEmployee } from '../active-employee.js';
 
 export type MeasurementActorAuthenticationInput = {
   employeeTagUid: string;
@@ -51,9 +52,7 @@ export async function createMeasurementActorAuthentication(
   if (!employee?.nfcTagUid) {
     throw new ApiError(404, '従業員のNFCタグが登録されていません');
   }
-  if (employee.status !== 'ACTIVE') {
-    throw new ApiError(403, '有効な社員のみ自主検査を入力できます');
-  }
+  assertActiveEmployee(employee, '有効な社員のみ自主検査を入力できます');
 
   if (!input.clientDeviceId) {
     throw new ApiError(401, 'キオスク端末の識別が必要です');
@@ -123,9 +122,10 @@ export async function requireMeasurementActorAuthentication(
   if ((authentication.clientDeviceId ?? null) !== (input.clientDeviceId ?? null)) {
     throw new ApiError(403, '別のキオスク端末で認証されたNFCタグは使用できません');
   }
-  if (!authentication.employeeId || authentication.employee?.status !== 'ACTIVE') {
+  if (!authentication.employeeId) {
     throw new ApiError(403, '有効な社員のNFC認証が必要です');
   }
+  assertActiveEmployee(authentication.employee, '有効な社員のNFC認証が必要です');
   return {
     id: authentication.id,
     employeeId: authentication.employeeId,

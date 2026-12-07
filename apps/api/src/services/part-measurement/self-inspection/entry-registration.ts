@@ -6,6 +6,7 @@ import { assertMeasuringInstrumentAvailableForSelfInspection } from '../self-ins
 import { assertSelfInspectionEntryRegistrationTagUids } from '../self-inspection-registration-tag-validation.js';
 import type { SelfInspectionRegistrationRequirementPolicy } from '../self-inspection-registration-policy.service.js';
 import { normalizeText } from './shared.js';
+import { assertActiveEmployee } from '../active-employee.js';
 
 
 export async function resolveEntryActor(employeeTagUid?: string | null): Promise<{
@@ -277,9 +278,7 @@ export async function resolveInspectorEmployeeRequired(
   if (!employee?.nfcTagUid) {
     throw new ApiError(404, '検査員の社員NFCタグが登録されていません');
   }
-  if (employee.status !== 'ACTIVE') {
-    throw new ApiError(403, '有効な社員のみ検査員として測定できます');
-  }
+  assertActiveEmployee(employee, '有効な社員のみ検査員として測定できます');
   return employee;
 }
 

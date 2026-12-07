@@ -23,6 +23,7 @@ import { PartMeasurementSessionService } from './part-measurement-session.servic
 import { lockPartMeasurementSheetRow } from './part-measurement-sheet-lock.repository.js';
 import { fkojunWhere, normalizeFkojun } from './production-three-key-template-read.js';
 import { normalizeFhincd } from './template-candidate-rules.js';
+import { assertActiveEmployee } from './active-employee.js';
 
 const sheetListInclude = {
   template: { include: partMeasurementTemplateFullInclude },
@@ -561,9 +562,7 @@ export class PartMeasurementSheetService {
         if (!emp) {
           throw new ApiError(404, '従業員が登録されていません');
         }
-        if (emp.status !== 'ACTIVE') {
-          throw new ApiError(403, '有効な社員のみ自主検査を入力できます');
-        }
+        assertActiveEmployee(emp, '有効な社員のみ自主検査を入力できます');
         employeeId = emp.id;
         employeeNameSnapshot = emp.displayName;
         touchEmployee = true;
@@ -706,9 +705,7 @@ export class PartMeasurementSheetService {
       if (!sheet.employeeId) {
         throw new ApiError(400, '確定前に作業者（社員）のNFCを読み取ってください');
       }
-      if (sheet.employee?.status !== 'ACTIVE') {
-        throw new ApiError(403, '有効な社員のNFC認証が必要です');
-      }
+      assertActiveEmployee(sheet.employee, '有効な社員のNFC認証が必要です');
       if (sheet.quantity === null || sheet.quantity === undefined || sheet.quantity < 1) {
         throw new ApiError(400, '個数を入力してください');
       }
