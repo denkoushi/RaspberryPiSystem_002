@@ -117,6 +117,10 @@ export function hasLocalLink() {
   return type !== 'none' && type !== 'unknown';
 }
 
+export function isLocalLinkOffline() {
+  return (typeof navigator !== 'undefined' && navigator.onLine === false) || !hasLocalLink();
+}
+
 function subscribeLocalLink(listener: () => void) {
   const connection = mobileConnection();
   connection?.addEventListener('change', listener);

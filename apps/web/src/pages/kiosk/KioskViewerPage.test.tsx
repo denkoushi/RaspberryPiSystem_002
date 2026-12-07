@@ -351,6 +351,15 @@ it('opens all six screens from the menu and keeps schedule navigation inside the
 });
 
 describe('KioskViewerPage stocktake', () => {
+  it('skips the stocktake GET when Tailscale is online without Wi-Fi', async () => {
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    vi.stubGlobal('navigator', { ...navigator, onLine: true, connection: Object.assign(new EventTarget(), { type: 'unknown' }) });
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    expect(await screen.findByText('データを表示できません')).toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
   it('switches between tabs, reads stocktake directly, and uses the same completion rule in the list and mail preview', async () => {
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
     const complete = {
@@ -380,7 +389,7 @@ describe('KioskViewerPage stocktake', () => {
     expect(screen.getByText('棚なし')).toHaveClass('text-inv-red');
     expect(screen.getByText('×1')).toHaveClass('text-inv-muted');
     expect(screen.getByText('/ 2 入力済').parentElement).toHaveTextContent('1 / 2 入力済');
-    expect(vi.mocked(api.get).mock.calls).toEqual([['/mobile-placement/stocktake/targets', { signal: expect.any(AbortSignal) }]]);
+    expect(vi.mocked(api.get).mock.calls).toEqual([['/mobile-placement/stocktake/targets', { signal: expect.any(AbortSignal), timeout: 8_000 }]]);
     fireEvent.click(screen.getByRole('button', { name: /主軸ハウジング/ }));
     expect(screen.getAllByRole('img').map(image => image.getAttribute('alt'))).toEqual(['写真1', '写真2', '写真3']);
     fireEvent.click(screen.getByRole('button', { name: '一覧' }));
@@ -492,7 +501,7 @@ describe('KioskViewerPage stocktake', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'S' }));
     fireEvent.click(await dialog.findByRole('button', { name: /スライドガイド/ }));
     expect(await screen.findByRole('heading', { name: 'スライドガイド' })).toBeInTheDocument();
-    expect(api.put).toHaveBeenCalledExactlyOnceWith(base + '/targets/unknown/part', { fseiban: part.fseiban, fhincd: part.fhincd });
+    expect(api.put).toHaveBeenCalledExactlyOnceWith(base + '/targets/unknown/part', { fseiban: part.fseiban, fhincd: part.fhincd }, { timeout: 10_000 });
     expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === base + '/targets')).toHaveLength(2);
     expect(await screen.findByRole('button', { name: /研削A-2.*×4/ })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('部品を決めました');
@@ -527,7 +536,7 @@ describe('KioskViewerPage stocktake targets', () => {
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'false'));
     fireEvent.click(button);
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' });
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 10_000 });
   });
 
   it('takes an item off with ifBlank when it is pressed again, and shows the refusal', async () => {
@@ -541,7 +550,7 @@ describe('KioskViewerPage stocktake targets', () => {
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
     fireEvent.click(button);
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'false'));
-    expect(api.delete).toHaveBeenCalledExactlyOnceWith(base + '/stock-new', { params: { ifBlank: 'true' } });
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith(base + '/stock-new', { params: { ifBlank: 'true' }, timeout: 10_000 });
     fireEvent.click(button);
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
     fireEvent.click(button);
@@ -591,7 +600,7 @@ describe('KioskViewerPage stocktake targets', () => {
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' });
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 10_000 });
   });
 
   it('puts a part on the list by tapping its card inside a shelf', async () => {
@@ -604,7 +613,7 @@ describe('KioskViewerPage stocktake targets', () => {
     await waitFor(() => expect(card).toBeEnabled());
     fireEvent.click(card);
     await waitFor(() => expect(card).toHaveAttribute('aria-pressed', 'true'));
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' });
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 10_000 });
   });
 
   it('counts the stocktake records of each shelf on the shelf list only while the stocktake is enabled', async () => {
@@ -656,7 +665,7 @@ describe('KioskViewerPage stocktake targets', () => {
     const toggle = await openStocktake();
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'false'));
-    expect(api.put).toHaveBeenCalledExactlyOnceWith(base.replace('/targets', '/enabled'), { enabled: false });
+    expect(api.put).toHaveBeenCalledExactlyOnceWith(base.replace('/targets', '/enabled'), { enabled: false }, { timeout: 10_000 });
   });
 
   it('puts 有効 back and shows the message when saving fails', async () => {

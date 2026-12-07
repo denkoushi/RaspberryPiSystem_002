@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Suspense, lazy, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { stocktakeTargetsQuery } from '../../api/domains/stocktake';
+import { viewerStocktakeTargetsQuery } from '../../api/domains/stocktake';
 import { preopenHeldCameraStream, SCAN_CAMERA_HOLD_MS, unpinHeldCameraStream } from '../../features/barcode-scan/heldCameraStream';
 import { buildHaizenDueRows, formatHaizenBranch } from '../../features/kiosk/haizen/haizenDueRows';
 import { formatHaizenClock, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
@@ -135,7 +135,7 @@ export function KioskViewerPage() {
     setMenuOpen(false);
   };
   const [shelfCode, setShelfCode] = useState<string | null>(null);
-  const stocktakeQuery = useQuery({ ...stocktakeTargetsQuery, enabled: stocktake || view === 'haizen', refetchInterval: 30_000 });
+  const stocktakeQuery = useQuery({ ...viewerStocktakeTargetsQuery, enabled: stocktake || view === 'haizen', refetchInterval: 30_000 });
   const [targetError, setTargetError] = useState<string>();
   const item = useStocktakeItemToggle(stocktakeQuery.data?.targets, setTargetError);
   const stocktakeEnabled = useStocktakeEnabled(stocktakeQuery.data, setTargetError);

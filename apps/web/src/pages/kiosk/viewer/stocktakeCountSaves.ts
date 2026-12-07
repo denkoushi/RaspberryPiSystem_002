@@ -1,4 +1,5 @@
 import { stocktakeErrorMessage } from '../../../api/domains/stocktake';
+import { isLocalLinkOffline } from '../../../features/mobile-placement/connectivity';
 
 import { createViewerStore } from './viewerStore';
 
@@ -67,7 +68,7 @@ async function drain(id: string) {
 }
 
 export function saveStocktakeCount(id: string, count: number | null, put: Put, onSaved: OnSaved) {
-  if (navigator.onLine === false) {
+  if (isLocalLinkOffline()) {
     set({ ...store.get(), error: 'オフラインです' });
     return Promise.resolve(false);
   }

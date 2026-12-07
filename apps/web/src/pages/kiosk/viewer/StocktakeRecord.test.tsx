@@ -81,13 +81,13 @@ describe('閲覧タブレットの棚卸記録', () => {
     mount([]);
     click('票なしで記録');
     const picker = await screen.findByRole('region', { name: '棚を選ぶ' });
-    expect(api.post).toHaveBeenCalledWith(root, {});
+    expect(api.post).toHaveBeenCalledWith(root, {}, { timeout: 10_000 });
     expect(within(picker).queryByRole('button', { name: 'C', exact: true })).not.toBeInTheDocument();
     click('B');
     expect(within(picker).getByRole('button', { name: '1' })).toBeDisabled();
     expect(within(picker).getByRole('button', { name: '2' })).toBeEnabled();
     click('B-2');
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith(root + '/record/shelf', { shelfCodeRaw: 'B-2' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(root + '/record/shelf', { shelfCodeRaw: 'B-2' }, { timeout: 10_000 }));
     expect(screen.getByRole('heading', { name: '部品未定' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '部品を決める' })).toBeEnabled();
     expect(screen.queryByText('別の棚')).not.toBeInTheDocument();
@@ -111,7 +111,7 @@ describe('閲覧タブレットの棚卸記録', () => {
     click('保存');
     await waitFor(() => expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('42'));
     for (const [index, count] of [3, 2, 42].entries()) {
-      expect(api.put).toHaveBeenNthCalledWith(index + 1, root + '/record/count', { countedQuantity: count });
+      expect(api.put).toHaveBeenNthCalledWith(index + 1, root + '/record/count', { countedQuantity: count }, { timeout: 10_000 });
     }
   });
 
@@ -127,10 +127,19 @@ describe('閲覧タブレットの棚卸記録', () => {
     }
     finish({ data: { ...part, countedQuantity: 3 } });
     await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
-    expect(api.put).toHaveBeenNthCalledWith(1, root + '/record/count', { countedQuantity: 3 });
-    expect(api.put).toHaveBeenLastCalledWith(root + '/record/count', { countedQuantity: 6 });
+    expect(api.put).toHaveBeenNthCalledWith(1, root + '/record/count', { countedQuantity: 3 }, { timeout: 10_000 });
+    expect(api.put).toHaveBeenLastCalledWith(root + '/record/count', { countedQuantity: 6 }, { timeout: 10_000 });
     await waitFor(() => expect(screen.getByRole('button', { name: 'この記録を消す' })).toBeEnabled());
     expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('6');
+  });
+
+  it.each(['none', 'unknown'])('リンクが %s なら個数を送らずオフラインを表示する', type => {
+    vi.stubGlobal('navigator', { ...navigator, onLine: true, connection: Object.assign(new EventTarget(), { type }) });
+    mount([part]);
+    click(/スライドガイド/);
+    click('1つ増やす');
+    expect(screen.getByRole('alert')).toHaveTextContent('オフラインです');
+    expect(api.put).not.toHaveBeenCalled();
   });
 
   it('個数の保存に失敗すると数字はサーバーの値に戻り、エラーを出す', async () => {
@@ -193,7 +202,7 @@ describe('閲覧タブレットの棚卸記録', () => {
     expect(within(picker).getByRole('button', { name: 'G' })).toBeEnabled();
     fireEvent.click(within(picker).getByRole('button', { name: /スライドガイド/ }));
     await screen.findByRole('heading', { name: 'スライドガイド' });
-    expect(api.put).toHaveBeenCalledWith(root + '/record/part', { fseiban: part.fseiban, fhincd: part.fhincd });
+    expect(api.put).toHaveBeenCalledWith(root + '/record/part', { fseiban: part.fseiban, fhincd: part.fhincd }, { timeout: 10_000 });
   });
 
   it('生産日程の部品を最初にまとめて取り、品番と製番のタッチキーを候補の次の文字だけに絞る', async () => {
@@ -211,6 +220,7 @@ describe('閲覧タブレットの棚卸記録', () => {
     await waitFor(() => expect(within(picker).getByRole('button', { name: 'Q' })).toBeDisabled());
     expect(within(picker).getByRole('button', { name: 'G' })).toBeEnabled();
     expect(within(picker).getByRole('button', { name: /ギヤ/ })).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/mobile-placement/stocktake/parts', { signal: expect.any(AbortSignal), timeout: 8_000 });
     click('G');
     expect(within(picker).getByRole('button', { name: 'T' })).toBeEnabled();
     expect(within(picker).getByRole('button', { name: 'R' })).toBeDisabled();
@@ -238,7 +248,7 @@ describe('閲覧タブレットの棚卸記録', () => {
     fireEvent.click(await screen.findByRole('button', { name: /ギヤ/ }));
     await screen.findByRole('heading', { name: 'ギヤ' });
     expect(api.get).toHaveBeenCalledWith('/mobile-placement/stocktake/parts/search', { params: { q: 'ギ' }, signal: expect.any(AbortSignal) });
-    expect(api.put).toHaveBeenCalledWith(root + '/record/part', { fseiban: scheduled.fseiban, fhincd: scheduled.fhincd });
+    expect(api.put).toHaveBeenCalledWith(root + '/record/part', { fseiban: scheduled.fseiban, fhincd: scheduled.fhincd }, { timeout: 10_000 });
   });
 
   it('撮影中に閉じても写真が残り、空き枠を撮って3枚になると閉じる', async () => {
@@ -285,7 +295,7 @@ describe('閲覧タブレットの棚卸記録', () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
     finish({ data: { photo: { slot: 1, updatedAt: now }, updatedAt: now } });
     expect(await within(camera).findByRole('alert')).toHaveTextContent('写真2を保存できません');
-    expect(api.put).toHaveBeenNthCalledWith(2, root + '/record/photos/2', expect.anything());
+    expect(api.put).toHaveBeenNthCalledWith(2, root + '/record/photos/2', expect.anything(), { timeout: 30_000 });
     expect(within(camera).getByRole('button', { name: '写真1を撮り直す' })).toBeInTheDocument();
     expect(within(camera).getByRole('button', { name: '写真2を撮る' })).toBeInTheDocument();
     expect(api.get).not.toHaveBeenCalled();
@@ -320,8 +330,9 @@ describe('閲覧タブレットの棚卸記録', () => {
     click('票を読む');
     click('読み取り成功');
     await screen.findByRole('heading', { name: 'スライドガイド' });
-    expect(api.get).toHaveBeenNthCalledWith(2, root, { signal: expect.any(AbortSignal) });
-    expect(api.put).toHaveBeenCalledWith(root + '/record/slip', { kind: 'actual', raw: '0012345601', onlyIfEmpty: true });
+    expect(api.get).toHaveBeenNthCalledWith(1, '/mobile-placement/stocktake/parts/by-slip', { params: { raw: '0012345601' }, timeout: 8_000 });
+    expect(api.get).toHaveBeenNthCalledWith(2, root, { signal: expect.any(AbortSignal), timeout: 8_000 });
+    expect(api.put).toHaveBeenCalledWith(root + '/record/slip', { kind: 'actual', raw: '0012345601', onlyIfEmpty: true }, { timeout: 10_000 });
   });
 
   it('部品を決める画面で票の照合に失敗すると、エラーを表示して保存しない', async () => {

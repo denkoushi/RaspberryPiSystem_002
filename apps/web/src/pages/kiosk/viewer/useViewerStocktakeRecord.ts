@@ -3,8 +3,9 @@ import { useRef, useState } from 'react';
 
 import {
   createStocktakeTarget, deleteStocktakeTarget, findStocktakePart, setStocktakePart, setStocktakeShelf,
-  setStocktakeSlip, stocktakeErrorMessage, stocktakeTargetsQuery
+  setStocktakeSlip, stocktakeErrorMessage, viewerStocktakeRequest, viewerStocktakeTargetsQuery
 } from '../../../api/domains/stocktake';
+import { isLocalLinkOffline } from '../../../features/mobile-placement/connectivity';
 import { updateStocktakeTargetsCache } from '../../../features/stocktake/stocktakeCache';
 
 import { clearStocktakeCountError, useStocktakeCountSave } from './stocktakeCountSaves';
@@ -13,7 +14,7 @@ import { clearStocktakePhotoError, useStocktakePhotoUploads } from './stocktakeP
 
 import type { StocktakePart, StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
-const queryKey = stocktakeTargetsQuery.queryKey;
+const queryKey = viewerStocktakeTargetsQuery.queryKey;
 
 export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice: (text: string) => void) {
   const client = useQueryClient();
@@ -41,7 +42,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     clearStocktakePhotoError();
     clearStocktakeCountError();
     try {
-      if (navigator.onLine === false) {
+      if (isLocalLinkOffline()) {
         setError('オフラインです');
         return;
       }
@@ -74,7 +75,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
   }
 
   async function recordPart(input?: Parameters<typeof createStocktakeTarget>[0]) {
-    const saved = await createStocktakeTarget(input);
+    const saved = await createStocktakeTarget(input, viewerStocktakeRequest());
     await saveTarget(saved);
     open(saved.id, 'shelf');
   }
@@ -92,23 +93,23 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     setScan(null);
     setPicker(null);
     void run('票を読み取れません', async () => {
-      const found = await findStocktakePart(raw);
+      const found = await findStocktakePart(raw, viewerStocktakeRequest('read'));
       const slip = found.kind ? { kind: found.kind, raw } : undefined;
       if (mode === 'link') {
         if (!target) return;
-        await saveTarget(await setStocktakePart(target.id, found.part));
+        await saveTarget(await setStocktakePart(target.id, found.part, viewerStocktakeRequest()));
         if (slip) {
-          await saveTarget(await setStocktakeSlip(target.id, slip.kind, slip.raw, true));
+          await saveTarget(await setStocktakeSlip(target.id, slip.kind, slip.raw, true, viewerStocktakeRequest()));
         }
-        await client.fetchQuery({ ...stocktakeTargetsQuery, staleTime: 0 });
+        await client.fetchQuery({ ...viewerStocktakeTargetsQuery, staleTime: 0 });
         onNotice('部品を決めました');
       } else if (found.targetIds.length) {
         if (found.targetIds.some(id => !targets.some(record => record.id === id))) {
-          await client.fetchQuery({ ...stocktakeTargetsQuery, staleTime: 0 });
+          await client.fetchQuery({ ...viewerStocktakeTargetsQuery, staleTime: 0 });
         }
         const id = found.targetIds[0];
         if (slip) {
-          await saveTarget(await setStocktakeSlip(id, slip.kind, slip.raw, true));
+          await saveTarget(await setStocktakeSlip(id, slip.kind, slip.raw, true, viewerStocktakeRequest()));
         }
         open(id);
         onNotice('記録済みの部品です');
@@ -123,9 +124,9 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     if (!target) return;
     setPicker(null);
     void run('棚を保存できません', async () => {
-      await saveTarget(await setStocktakeShelf(target.id, code));
+      await saveTarget(await setStocktakeShelf(target.id, code, viewerStocktakeRequest()));
       // A blank record of the same part may have been merged away.
-      await client.fetchQuery({ ...stocktakeTargetsQuery, staleTime: 0 });
+      await client.fetchQuery({ ...viewerStocktakeTargetsQuery, staleTime: 0 });
     });
   }
 
@@ -133,9 +134,9 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     if (!target) return;
     setPicker(null);
     void run('部品を決められません', async () => {
-      await saveTarget(await setStocktakePart(target.id, part));
+      await saveTarget(await setStocktakePart(target.id, part, viewerStocktakeRequest()));
       // Other shelves of this part may have been recorded on another device.
-      await client.fetchQuery({ ...stocktakeTargetsQuery, staleTime: 0 });
+      await client.fetchQuery({ ...viewerStocktakeTargetsQuery, staleTime: 0 });
       onNotice('部品を決めました');
     });
   }
@@ -143,7 +144,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
   function remove() {
     if (!target) return;
     void run('記録を消せません', async () => {
-      await deleteStocktakeTarget(target.id);
+      await deleteStocktakeTarget(target.id, viewerStocktakeRequest());
       await updateTargets(records => records.filter(record => record.id !== target.id));
       open(null);
     });

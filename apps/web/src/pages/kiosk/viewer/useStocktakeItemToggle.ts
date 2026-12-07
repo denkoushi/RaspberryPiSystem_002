@@ -4,6 +4,7 @@ import { isAxiosError } from 'axios';
 import { useRef, useState } from 'react';
 
 import { addStocktakeTargetAtShelf, deleteStocktakeTargetIfBlank, stocktakeErrorMessage, stocktakeTargetsQuery } from '../../../api/domains/stocktake';
+import { isLocalLinkOffline } from '../../../features/mobile-placement/connectivity';
 import { updateStocktakeTargetsCache } from '../../../features/stocktake/stocktakeCache';
 import { findStocktakeTargetOf, hasStocktakePart } from '../../../features/stocktake/stocktakeItemTarget';
 
@@ -30,7 +31,7 @@ export function useStocktakeItemToggle(targets: StocktakeTargetDto[] | undefined
     running.current.add(key);
     setPending(new Set(running.current));
     try {
-      if (navigator.onLine === false) { onError('オフラインです'); return; }
+      if (isLocalLinkOffline()) { onError('オフラインです'); return; }
       await client.cancelQueries({ queryKey });
       const known = client.getQueryData(queryKey)?.targets ?? targets;
       const existing = findStocktakeTargetOf(known, row);

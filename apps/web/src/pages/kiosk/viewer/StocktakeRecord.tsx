@@ -2,7 +2,7 @@ import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, type Stockt
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { putStocktakePhoto, setStocktakeCount, stocktakeAllPartsQuery } from '../../../api/domains/stocktake';
+import { putStocktakePhoto, setStocktakeCount, stocktakeAllPartsQuery, viewerStocktakeRequest } from '../../../api/domains/stocktake';
 import { Dialog } from '../../../components/ui/Dialog';
 import { SCAN_CAMERA_HOLD_MS } from '../../../features/barcode-scan/heldCameraStream';
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
@@ -84,7 +84,8 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
   const quantity = countSave.count !== undefined ? countSave.count : target.countedQuantity;
 
   function saveCount(count: number | null) {
-    return saveStocktakeCount(target.id, count, next => setStocktakeCount(target.id, next), flow.mergeCount);
+    return saveStocktakeCount(target.id, count,
+      next => setStocktakeCount(target.id, next, viewerStocktakeRequest()), flow.mergeCount);
   }
 
   async function saveCountFromDialog(count: number | null) {
@@ -99,7 +100,7 @@ export function StocktakeRecord({ target, siblings, targets, flow }: {
     const nextSlots = [...STOCKTAKE_PHOTO_SLOTS.slice(slot), ...STOCKTAKE_PHOTO_SLOTS.slice(0, slot - 1)];
     setCameraSlot(nextSlots.find(next => !taken[next] && !stocktakeHasPhoto(target, next)) ?? null);
     uploadStocktakePhoto(target.id, slot, photo, async () => {
-      const saved = await putStocktakePhoto(target.id, slot, photo);
+      const saved = await putStocktakePhoto(target.id, slot, photo, viewerStocktakeRequest('photo'));
       await flow.updateTargets(records => records.map(record => record.id === target.id ? {
         ...record, updatedAt: saved.updatedAt,
         photos: [...record.photos.filter(photo => photo.slot !== slot), saved.photo]
