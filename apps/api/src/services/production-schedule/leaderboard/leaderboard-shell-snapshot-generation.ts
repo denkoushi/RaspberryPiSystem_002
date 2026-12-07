@@ -10,6 +10,7 @@ type SnapshotMainAndAuxGenerationRow = {
   excelDueCount?: bigint;
   orderAssignmentUpdatedAt: Date | null;
   globalRowRankUpdatedAt: Date | null;
+  rowNoteCount: bigint;
   rowNoteUpdatedAt: Date | null;
   progressCount: bigint;
   progressUpdatedAt: Date | null;
@@ -55,6 +56,9 @@ async function readMainAndAuxGenerationRow(): Promise<SnapshotMainAndAuxGenerati
       (SELECT MAX("updatedAt")
        FROM "ProductionScheduleGlobalRowRank"
        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "globalRowRankUpdatedAt",
+      (SELECT COUNT(*)::bigint
+       FROM "ProductionScheduleRowNote"
+       WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "rowNoteCount",
       (SELECT MAX("updatedAt")
        FROM "ProductionScheduleRowNote"
        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "rowNoteUpdatedAt",
@@ -117,6 +121,7 @@ function buildLeaderboardShellSnapshotGenerationToken(params: {
     fkojunstStatusMailRowsRevision,
     orderAssignmentUpdatedAt: normalizeDate(row?.orderAssignmentUpdatedAt),
     globalRowRankUpdatedAt: normalizeDate(row?.globalRowRankUpdatedAt),
+    rowNoteCount: String(row?.rowNoteCount ?? 0n),
     rowNoteUpdatedAt: normalizeDate(row?.rowNoteUpdatedAt),
     progressCount: String(row?.progressCount ?? 0n),
     progressUpdatedAt: normalizeDate(row?.progressUpdatedAt),

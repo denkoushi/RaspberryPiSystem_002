@@ -220,6 +220,8 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     await expect(tryLegacySplit()).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
   });
   it('preserves a piece-free sibling save across a ReadCommitted split lane rewrite', async () => {
+    // Due dates are validated against today, so keep this one in the future.
+    const futureDue = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const siblingRow = await prisma.csvDashboardRow.create({ data: {
       csvDashboardId: dashboardId, rowData: { ...rowData, FHINCD: 'PART-S' },
       occurredAt: new Date(), dataHash: `${site}-sibling`
@@ -263,7 +265,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       saving = Promise.allSettled([updateGrindingPlanningBoardOverrides({
         siteKey: site, sourceRevision: initial.sourceRevision, items: [{
           itemId: sibling.itemId, itemRevision: sibling.itemRevision,
-          due: { kind: 'date', date: '2026-12-01' }, orderPinned: true, specialDue: 'today'
+          due: { kind: 'date', date: futureDue }, orderPinned: true, specialDue: 'today'
         }]
       })]).then((results) => { saveSettled = true; return results; });
       // Fixed code waits on the state lock; old code commits before the flush.
@@ -292,7 +294,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     });
     if (saveResult!.status === 'fulfilled') {
       expect(persisted?.overrideDueDate?.toISOString(), 'successful sibling save must survive the split lane flush')
-        .toBe('2026-12-01T00:00:00.000Z');
+        .toBe(`${futureDue}T00:00:00.000Z`);
       expect(persisted).toMatchObject({ orderPinned: true, dueDateCleared: false, specialDueKind: 'today' });
       expect(persisted?.specialDueExpiresAt).not.toBeNull();
     } else {

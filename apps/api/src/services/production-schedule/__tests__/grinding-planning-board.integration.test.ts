@@ -1278,6 +1278,60 @@ describeIntegration('grinding planning board service real Postgres integration',
     expect(await db().productionScheduleGrindingPlanningBoardOverride.count({ where: { siteKey: separateFixture.siteKey } })).toBe(2);
   });
 
+  it('rejects a piece-free lane reorder whose lane revision went stale while it waited for the board lock', async () => {
+    const fixture = await createFixture();
+    const rowIds = await addRows(fixture, ['A', 'B', 'C'].map((suffix, index) => ({
+      fseiban: `${fixture.prefix}-${suffix}`, processOrder: String(index + 1), dueDate: `2026-09-${11 + index}`
+    })));
+    const initial = await boardFor(fixture, { view: 'resource', includePieces: true });
+    const [first, second, third] = rowIds.map((id) => boardItem(initial, (item) => item.sourceRowId === id));
+    const resource = first!.effectiveResourceCd!;
+    const laneRevisions = { [resource]: initial.laneRevisions![resource]! };
+    const reorder = (item: GrindingPlanningBoardItem, target: GrindingPlanningBoardItem) => service().updateGrindingPlanningBoardResourceOrder({
+      siteKey: fixture.siteKey, sourceRevision: initial.sourceRevision, laneRevisions,
+      itemId: item.itemId, itemRevision: item.itemRevision,
+      targetItemId: target.itemId, targetItemRevision: target.itemRevision, placement: 'before'
+    });
+    const state = await import('../grinding-planning-board/state.js');
+    const originalLock = state.lockState;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let holderPid = 0;
+    const spy = vi.spyOn(state, 'lockState').mockImplementation(async (client, siteKey) => {
+      const locked = await originalLock(client, siteKey);
+      if (siteKey === fixture.siteKey && !holderPid) {
+        const [backend] = await client.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        holderPid = backend!.pid;
+        await gate;
+      }
+      return locked;
+    });
+    const settled = (promise: Promise<unknown>) => Promise.allSettled([promise]).then(([result]) => result!);
+    const saveA = settled(reorder(third!, first!));
+    let saveB: ReturnType<typeof settled> | undefined;
+    try {
+      await vi.waitFor(() => expect(holderPid).toBeGreaterThan(0), { timeout: 5000 });
+      saveB = settled(reorder(second!, first!));
+      await vi.waitFor(async () => {
+        const [waiting] = await db().$queryRaw<Array<{ blocked: boolean }>>`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity
+            WHERE ${holderPid} = ANY(pg_blocking_pids(pid))
+              AND query LIKE '%ProductionScheduleGrindingPlanningBoardState%'
+          ) AS blocked`;
+        expect(waiting!.blocked).toBe(true);
+      }, { timeout: 5000, interval: 20 });
+    } finally {
+      release();
+      await saveA;
+      spy.mockRestore();
+    }
+    expect((await saveA).status).toBe('fulfilled');
+    const resultB = await saveB!;
+    expect(resultB.status).toBe('rejected');
+    expect((resultB as PromiseRejectedResult).reason).toMatchObject({ statusCode: 409 });
+  });
+
   it('keeps an override on a same-logical-key winner and ignores legacy record changes', async () => {
     const fixture = await createFixture();
     const [oldRow] = await addRows(fixture, [{ fseiban: `${fixture.prefix}-WINNER`, fhincd: 'PART-W', processOrder: '1', productNo: '1' }]);
