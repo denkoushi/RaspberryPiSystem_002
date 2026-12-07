@@ -623,17 +623,33 @@ describe('stocktake routes', () => {
     const html: string = mock.convert.mock.lastCall?.[0];
     expect(html).toContain('部品 ' + count + '件');
     expect(html).toContain('2026-12-05 10:45 JST');
-    expect(html).toContain('<td>部品未定</td><td></td><td></td><td>RS-200</td><td></td><td>7</td>');
+    expect(html).toContain('<div class="name">部品未定</div>');
+    expect(html).toContain('<span>—</span><span>—</span><span>RS-200</span>');
+    expect(html).toContain('<small>個数</small>7</div>');
     if (scope === 'all') {
       expect(html).toContain('完了部品 &amp; &lt;確認&gt;');
       expect(html).toContain('MO-20261105-0412 / 現品票《確認》');
       const embeds = [...html.matchAll(/data:image\/jpeg;base64,([^"]+)/g)];
       expect(embeds).toHaveLength(3);
-      expect(await sharp(Buffer.from(embeds[0][1], 'base64')).metadata()).toMatchObject({ width: 180, height: 240 });
+      expect((await sharp(Buffer.from(embeds[0][1], 'base64')).metadata()).width).toBeLessThanOrEqual(640);
     } else {
       expect(html).not.toContain('完了部品 &amp;');
       expect(html).not.toContain('data:image/');
     }
+  });
+
+  it('splits more than 80 targets into numbered mails', async () => {
+    targets.length = 0;
+    for (let index = 0; index < 81; index++) targets.push(newTarget(randomUUID(), { countedQuantity: index }));
+    mock.photo.findMany.mockResolvedValue([]);
+    vi.setSystemTime(now);
+    const result = await app.inject({ method: 'POST', url: mailPath, headers: device, payload: { localPart: 'tanaka.test', scope: 'all' } });
+    expect(result.statusCode).toBe(200);
+    expect(mock.send.mock.calls.map(call => [call[0].subject, call[0].filename])).toEqual([
+      ['棚卸 部品 81件 (1/2)', '棚卸-2026-12-05-1.pdf'], ['棚卸 部品 81件 (2/2)', '棚卸-2026-12-05-2.pdf']]);
+    expect(mock.convert.mock.calls[0][0]).toContain('棚卸 部品 81件 (1/2)\u3000');
+    expect(mock.convert.mock.calls[0][0].match(/class="item"/g)).toHaveLength(80);
+    expect(mock.convert.mock.calls[1][0].match(/class="item"/g)).toHaveLength(1);
   });
 
   it('rejects an address with its own domain or consecutive dots', async () => {
