@@ -77,7 +77,8 @@ async function readFirst(counterparts: GrindingPlanningBoardItem[], options: {
   const snapshotId = snapshotStore.create({
     siteKey, locationKey: siteKey, generationToken: 'generation', partialOrdering: false,
     filterFingerprint: JSON.stringify({ scheduleSource: 'both', excludedFseibans: [], dueSource: 'excel', siteKey,
-      category, view, fseibans: ['lot'], completionFilter, includeLoad: false, includePieces }),
+      category, view, fseibans: ['lot'], completionFilter, includeLoad: false, includePieces,
+      includeLaneRevisions: includePieces, includeMountedSeibans: false }),
     orderedRowIds: items.filter((row) => completionFilter === 'all' || !row.isCompleted).map((row) => row.itemId),
     payload: { items, pairPieces, load: [], unknownRequiredMinutesCount: 0, seibanProgress: {},
       resources: ['305', '581'], resourceCategories: { '305': 'grinding', '581': 'grinding' } }
