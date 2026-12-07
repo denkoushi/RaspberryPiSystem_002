@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
 
+import { getViewerDataFromApp } from '../../../api/domains/kiosk-viewer';
 import { HaizenHub } from '../../mobile-placement/haizen/HaizenHub';
+import { DeviceShelfPhotoProvider, deviceShelfPhotoVersions } from '../../mobile-placement/shelfPhoto/deviceShelfPhotos';
 import { useMobilePlacementPageState } from '../../mobile-placement/useMobilePlacementPageState';
 import { useOrderPlacementBranches } from '../../mobile-placement/useOrderPlacementBranches';
 import { useRegisteredShelves } from '../../mobile-placement/useRegisteredShelves';
@@ -22,8 +25,13 @@ function ViewerWorkHub({ activeTab, hidden }: { activeTab: ViewerWorkTab; hidden
   }, [hidden, setScanField]);
   const shelves = useRegisteredShelves();
   const branches = useOrderPlacementBranches(mp.orderBarcode);
+  // The viewer page keeps the app's saved data loaded; only read it here, never fetch it.
+  const saved = useQuery({ queryKey: ['kiosk-viewer', 'native'], queryFn: getViewerDataFromApp, enabled: false }).data;
+  const devicePhotos = useMemo(() => saved ? deviceShelfPhotoVersions(saved.shelves.shelves) : null, [saved]);
 
-  return <HaizenHub mp={mp} sheet={sheet} setSheet={setSheet} shelves={shelves} branches={branches} embeddedTab={activeTab} />;
+  return <DeviceShelfPhotoProvider value={devicePhotos}>
+    <HaizenHub mp={mp} sheet={sheet} setSheet={setSheet} shelves={shelves} branches={branches} embeddedTab={activeTab} />
+  </DeviceShelfPhotoProvider>;
 }
 
 export default function ViewerWorkScreens({ activeTab }: { activeTab: ViewerWorkTab | null }) {
