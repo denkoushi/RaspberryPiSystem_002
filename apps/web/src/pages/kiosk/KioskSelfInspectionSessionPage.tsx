@@ -706,6 +706,9 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
     isInspectorMode && session?.focusedEntry?.entryIndex === selectedEntryIndex
       ? session.focusedEntry
       : null;
+  const selectedInspectorEntryJudged = Boolean(selectedInspectorEntry?.values.some(
+    (value) => value.judgementStatus === 'FINAL_OK' || value.judgementStatus === 'FINAL_NG'
+  ));
   const pendingInspectorJudgementValues = useMemo(
     () =>
       selectedInspectorEntry?.values.filter(
@@ -866,7 +869,7 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
   const isSessionInputLocked =
     isSessionReadOnly ||
     isCompletingSession ||
-    (isInspectorMode && isSavingEntry) ||
+    (isInspectorMode && (isSavingEntry || selectedInspectorEntryJudged)) ||
     isEntryFocusFetching ||
     !sessionEmployeeGateReady ||
     selectedInspectorSlotBlocked;
