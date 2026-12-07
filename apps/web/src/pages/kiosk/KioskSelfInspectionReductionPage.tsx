@@ -149,6 +149,13 @@ export function KioskSelfInspectionReductionPage() {
   const nfcEvent = useNfcStream(isActiveRoute && nfcPurpose != null && !nfcBusy);
 
   useEffect(() => {
+    const approval = approvalRequestRef.current?.request;
+    if (approval && (approval.periodDays !== periodDays || approval.cpkThreshold !== policy.cpkThreshold)) {
+      disarm();
+    }
+  }, [disarm, periodDays, policy.cpkThreshold]);
+
+  useEffect(() => {
     if (!nfcPurpose || nfcBusy || !nfcEvent?.uid) return;
     const key = `${nfcEvent.uid}:${nfcEvent.timestamp ?? ''}`;
     if (lastNfcKeyRef.current === key) return;

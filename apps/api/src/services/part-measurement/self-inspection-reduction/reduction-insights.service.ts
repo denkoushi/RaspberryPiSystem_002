@@ -6,7 +6,7 @@ import { prisma } from '../../../lib/prisma.js';
 import { resolveTemplateFixedCount, serializeSelfInspectionMode } from '../self-inspection-config.js';
 
 import {
-  buildReductionPartInsight,
+  buildReductionPart,
   medianSecondsPerPiece,
   partKeyString,
   type ReductionActiveTemplateRow,
@@ -124,7 +124,7 @@ async function loadSessions(
       },
       inspectorEntries: {
         select: {
-          values: { select: { templateItemId: true, operatorValueSnapshot: true, inspectorValue: true } }
+          values: { select: { templateItemId: true, operatorValueSnapshot: true, inspectorValue: true, inspectorJudgementResult: true } }
         }
       }
     }
@@ -153,13 +153,14 @@ async function loadSessions(
       entry.values.map((value) => ({
         templateItemId: value.templateItemId,
         operator: toNumber(value.operatorValueSnapshot),
-        inspector: toNumber(value.inspectorValue)
+        inspector: toNumber(value.inspectorValue),
+        judgement: value.inspectorJudgementResult
       }))
     )
   }));
 }
 
-async function loadActiveTemplates(fhincds: string[]): Promise<Map<string, ReductionActiveTemplateRow>> {
+async function loadActiveTemplates(fhincds: string[]): Promise<Map<string, ReductionActiveTemplateRow[]>> {
   const rows = await prisma.partMeasurementTemplate.findMany({
     where: { fhincd: { in: fhincds }, isActive: true, templateScope: 'THREE_KEY', processGroup: { in: PROCESS_GROUPS } },
     orderBy: { version: 'desc' },
@@ -174,11 +175,11 @@ async function loadActiveTemplates(fhincds: string[]): Promise<Map<string, Reduc
       ...templateLevelSelect
     }
   });
-  const map = new Map<string, ReductionActiveTemplateRow>();
+  const map = new Map<string, ReductionActiveTemplateRow[]>();
   for (const row of rows) {
     const key = partKeyString(row);
-    if (map.has(key)) continue;
-    map.set(key, {
+    const list = map.get(key) ?? [];
+    list.push({
       id: row.id,
       fhincd: row.fhincd,
       processGroup: row.processGroup as ReductionProcessGroup,
@@ -188,6 +189,7 @@ async function loadActiveTemplates(fhincds: string[]): Promise<Map<string, Reduc
       createdAt: row.createdAt,
       items: row.items.map(toItemInfo)
     });
+    map.set(key, list);
   }
   return map;
 }
@@ -274,7 +276,7 @@ export async function loadReductionParts(input: {
   until?: Date;
   periodDays: number;
   key?: ReductionPartKeyFilter;
-}): Promise<Array<{ sessions: ReductionSessionRow[]; insight: ReductionPartInsightDto }>> {
+}): Promise<Array<ReturnType<typeof buildReductionPart>>> {
   const { since, until, periodDays, key } = input;
   const sessions = await loadSessions(since, key, until);
   const fhincds = [...new Set(sessions.map((session) => session.fhincd))];
@@ -291,18 +293,17 @@ export async function loadReductionParts(input: {
   const previousSessionsByKey = groupSessionsByKey(previousSessions);
 
   return [...groupSessionsByKey(sessions).entries()]
-    .map(([partKey, partSessions]) => ({
-      sessions: partSessions,
-      insight: buildReductionPartInsight({
+    .map(([partKey, partSessions]) =>
+      buildReductionPart({
         sessions: partSessions,
         previousSessions: previousSessionsByKey.get(partKey),
-        activeTemplate: templates.get(partKey) ?? null,
+        activeTemplates: templates.get(partKey) ?? [],
         changePoints: changePoints.get(partKey) ?? [],
         latestDecision: decisions.get(partKey) ?? null,
         nonconformityCount: nonconformities.get(partSessions[0]!.fhincd) ?? 0,
         periodDays
       })
-    }))
+    )
     .sort(
       ({ insight: a }, { insight: b }) =>
         a.key.fhincd.localeCompare(b.key.fhincd, 'ja') ||

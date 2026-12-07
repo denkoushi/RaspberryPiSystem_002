@@ -2,7 +2,7 @@ import { computeCpk, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY, judgeSelfInspecti
 import { describe, expect, it } from 'vitest';
 
 import {
-  buildReductionPartInsight,
+  buildReductionPart,
   type ReductionActiveTemplateRow,
   medianSecondsPerPiece,
   type ReductionItemInfo,
@@ -82,12 +82,14 @@ function session(index: number, values: number[], templateItem = item('item-v1')
       judgement: null,
       measuredAt: new Date(completedAt.getTime() - (values.length - i) * 1000)
     })),
-    inspectorPairs: [{ templateItemId: templateItem.templateItemId, operator: values[0] ?? null, inspector: (values[0] ?? 0) + 0.004 }]
+    inspectorPairs: [{ templateItemId: templateItem.templateItemId, operator: values[0] ?? null, inspector: (values[0] ?? 0) + 0.004, judgement: null }]
   };
 }
 
-describe('buildReductionPartInsight', () => {
-  const base = { activeTemplate: null, changePoints: [], latestDecision: null, nonconformityCount: 0, periodDays: 90 };
+const buildInsight = (input: Parameters<typeof buildReductionPart>[0]) => buildReductionPart(input).insight;
+
+describe('buildReductionPart', () => {
+  const base = { activeTemplates: [], changePoints: [], latestDecision: null, nonconformityCount: 0, periodDays: 90 };
 
   it('builds metrics for one part key across template versions', () => {
     const sessions = [
@@ -95,7 +97,7 @@ describe('buildReductionPartInsight', () => {
       session(1, [9.99, 10.0], item('item-v2')),
       session(2, [10.02, 9.98], item('item-v2'))
     ];
-    const insight = buildReductionPartInsight({ ...base, sessions });
+    const insight = buildInsight({ ...base, sessions });
     expect(insight.items).toHaveLength(1);
     expect(insight.items[0]!.valueCount).toBe(6);
     expect(insight.metrics).toMatchObject({
@@ -111,7 +113,7 @@ describe('buildReductionPartInsight', () => {
   });
 
   it('marks lots with out-of-spec operator values as failed and breaks the streak', () => {
-    const insight = buildReductionPartInsight({
+    const insight = buildInsight({
       ...base,
       sessions: [session(0, [10]), { ...session(1, [10.2]), inspectorPairs: [] }, session(2, [10])]
     });
@@ -120,7 +122,7 @@ describe('buildReductionPartInsight', () => {
   });
 
   it('uses only values measured against the latest limits', () => {
-    const insight = buildReductionPartInsight({
+    const insight = buildInsight({
       ...base,
       sessions: [session(0, [10.0]), session(1, [10.0, 10.01], item('item-v2', { lower: 9.95, upper: 10.05 }))]
     });
@@ -132,7 +134,7 @@ describe('buildReductionPartInsight', () => {
     const second = item('p2', { displayMarker: '8' });
     const both = session(0, [10.0, 10.01], first);
     both.operatorValues.push(...session(0, [10.05, 10.06], second).operatorValues);
-    const insight = buildReductionPartInsight({ ...base, sessions: [both, session(1, [10.02], first)] });
+    const insight = buildInsight({ ...base, sessions: [both, session(1, [10.02], first)] });
     expect(insight.items.map(({ marker, valueCount, point }) => ({ marker, valueCount, point }))).toEqual([
       { marker: '7', valueCount: 3, point: '外径' },
       { marker: '8', valueCount: 2, point: '外径' }
@@ -141,7 +143,7 @@ describe('buildReductionPartInsight', () => {
   });
 
   it('版で番号が変わっただけの箇所は分けない', () => {
-    const insight = buildReductionPartInsight({
+    const insight = buildInsight({
       ...base,
       sessions: [session(0, [10.0]), session(1, [10.01], item('item-v2', { displayMarker: '2' }))]
     });
@@ -150,7 +152,7 @@ describe('buildReductionPartInsight', () => {
   });
 
   it('U20: 公差内で同じ値が続く点を安定と判定する', () => {
-    const { metrics } = buildReductionPartInsight({ ...base, sessions: [session(0, Array<number>(40).fill(10))] });
+    const { metrics } = buildInsight({ ...base, sessions: [session(0, Array<number>(40).fill(10))] });
     expect(metrics.worstCpk).toBe(SELF_INSPECTION_CPK_CAP);
     expect(judgeSelfInspectionReduction(metrics, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY).checks.cpk).toBe('ok');
   });
@@ -172,16 +174,24 @@ describe('buildReductionPartInsight', () => {
     const first = { ...session(0, [10], currentPoint), templateId: 'v2' };
     const inspected = { ...session(1, [10.049, 10.04], currentPoint), templateId: 'v2' };
     inspected.inspectorPairs[0]!.inspector = 10.051;
-    const insight = buildReductionPartInsight({ ...base, activeTemplate, sessions: [first, inspected] });
-    expect(insight.metrics).toMatchObject({ outOfToleranceCount: 1, consecutivePassLots: 0, sampleCount: 3 });
-    expect(insight.recentLots.map((lot) => lot.pass)).toEqual([true, false]);
-    expect(insight.items[0]!.outOfToleranceCount).toBe(1);
+    const bothOutside = { ...session(2, [10.06, 10.07], currentPoint), templateId: 'v2' };
+    const booleanFail = { ...session(3, [10], currentPoint), templateId: 'v2' };
+    booleanFail.inspectorPairs.push({ templateItemId: 'boolean', operator: null, inspector: null, judgement: 'FAIL' });
+    const insight = buildInsight({
+      ...base,
+      activeTemplates: [activeTemplate],
+      sessions: [first, inspected, bothOutside, booleanFail]
+    });
+    expect(insight.metrics).toMatchObject({ outOfToleranceCount: 2, consecutivePassLots: 0, sampleCount: 6 });
+    expect(insight.recentLots.map((lot) => lot.pass)).toEqual([true, false, false, false]);
+    expect(insight.items[0]!.outOfToleranceCount).toBe(2);
+    expect(insight.judgementFailCount).toBe(1);
   });
 
   it('U23: 旧版の完了が後でも現行版の公差と測定値を使う', () => {
     const current = { ...session(0, [10, 10.01], currentPoint), templateId: 'v2' };
     const old = session(1, [10.08, 10.09]);
-    const insight = buildReductionPartInsight({ ...base, activeTemplate, sessions: [current, old] });
+    const insight = buildInsight({ ...base, activeTemplates: [activeTemplate], sessions: [current, old] });
     expect(insight.items[0]).toMatchObject({ lower: 9.95, upper: 10.05, valueCount: 2 });
     expect(insight.items[0]!.mean).toBeCloseTo(10.005);
     expect(insight.lotCount).toBe(1);
@@ -189,7 +199,7 @@ describe('buildReductionPartInsight', () => {
 
   it('U24: 現行版のロットがない場合は旧版のサンプルで判定しない', () => {
     const old = session(0, Array.from({ length: 40 }, (_, i) => i % 2 ? 10 : 10.01));
-    const insight = buildReductionPartInsight({ ...base, activeTemplate, sessions: [old] });
+    const insight = buildInsight({ ...base, activeTemplates: [activeTemplate], sessions: [old] });
     expect(insight.metrics).toMatchObject({ sampleCount: 0, consecutivePassLots: 0, worstCpk: null });
     expect(insight.lotCount).toBe(0);
     expect(insight.items[0]).toMatchObject({ valueCount: 0 });
@@ -201,9 +211,9 @@ describe('buildReductionPartInsight', () => {
       templateId: 'v2'
     };
     current.operatorValues.push(...session(0, Array<number>(count).fill(10), newPoint).operatorValues);
-    const insight = buildReductionPartInsight({
+    const insight = buildInsight({
       ...base,
-      activeTemplate: { ...activeTemplate, items: [...activeTemplate.items, newPoint] },
+      activeTemplates: [{ ...activeTemplate, items: [...activeTemplate.items, newPoint] }],
       sessions: [current]
     });
     expect(insight.items.map((point) => point.valueCount)).toEqual([40, count]);
@@ -214,10 +224,10 @@ describe('buildReductionPartInsight', () => {
 
   it('summarizes the previous period only when its sessions are given', () => {
     const sessions = [session(3, [10.0, 10.01, 9.99])];
-    expect(buildReductionPartInsight({ ...base, sessions }).previousPeriod).toBeNull();
-    expect(buildReductionPartInsight({ ...base, sessions, previousSessions: [] }).previousPeriod).toBeNull();
+    expect(buildInsight({ ...base, sessions }).previousPeriod).toBeNull();
+    expect(buildInsight({ ...base, sessions, previousSessions: [] }).previousPeriod).toBeNull();
 
-    const previous = buildReductionPartInsight({
+    const previous = buildInsight({
       ...base,
       sessions,
       previousSessions: [session(0, [10.0, 10.04]), session(1, [9.96, 10.0])]
@@ -227,7 +237,7 @@ describe('buildReductionPartInsight', () => {
   });
 
   it('counts the streak from the latest change point', () => {
-    const insight = buildReductionPartInsight({
+    const insight = buildInsight({
       ...base,
       sessions: [session(0, [10]), session(1, [10]), session(2, [10])],
       changePoints: [
@@ -247,7 +257,7 @@ describe('buildReductionPartInsight', () => {
   });
 
   it('is not evaluable when no numeric item has both limits', () => {
-    const insight = buildReductionPartInsight({
+    const insight = buildInsight({
       ...base,
       sessions: [session(0, [10], item('x', { lower: null }))]
     });
@@ -276,17 +286,17 @@ describe('buildReductionPartInsight', () => {
       createdAt: new Date(Date.UTC(2026, 8, 1)),
       items: [item('item-v1')]
     };
-    const waiting = buildReductionPartInsight({
+    const waiting = buildInsight({
       ...base,
       sessions: [session(0, [10])],
-      activeTemplate: template,
+      activeTemplates: [template],
       latestDecision: decision
     });
     expect(waiting.latestDecision?.awaitingRevision).toBe(true);
-    const revised = buildReductionPartInsight({
+    const revised = buildInsight({
       ...base,
       sessions: [session(0, [10])],
-      activeTemplate: { ...template, createdAt: new Date(Date.UTC(2026, 8, 21)) },
+      activeTemplates: [{ ...template, createdAt: new Date(Date.UTC(2026, 8, 21)) }],
       latestDecision: decision
     });
     expect(revised.latestDecision?.awaitingRevision).toBe(false);
