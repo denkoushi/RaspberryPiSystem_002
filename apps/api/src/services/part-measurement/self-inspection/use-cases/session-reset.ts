@@ -98,20 +98,25 @@ export async function resetSelfInspectionSession(
       throw new ApiError(400, '指示数が補助データにないためリセットできません');
     }
 
-    const activeTemplate = await tx.partMeasurementTemplate.findFirst({
-      where: {
-        fhincd: lockedSession.fhincd.trim(),
-        processGroup: lockedSession.processGroup,
-        resourceCd: lockedSession.resourceCd,
-        OR: normalizeText(lockedSession.template.fkojun)
-          ? [{ fkojun: normalizeText(lockedSession.template.fkojun) }]
-          : [{ fkojun: '' }, { fkojun: null }],
-        isActive: true,
-        templateScope: 'THREE_KEY'
-      },
-      orderBy: { version: 'desc' },
-      include: partMeasurementTemplateFullInclude
-    });
+    const findActiveTemplate = (fkojunWhere: Array<{ fkojun: string | null }>) =>
+      tx.partMeasurementTemplate.findFirst({
+        where: {
+          fhincd: lockedSession.fhincd.trim(),
+          processGroup: lockedSession.processGroup,
+          resourceCd: lockedSession.resourceCd,
+          OR: fkojunWhere,
+          isActive: true,
+          templateScope: 'THREE_KEY'
+        },
+        orderBy: { version: 'desc' },
+        include: partMeasurementTemplateFullInclude
+      });
+    // 新規開始と同じ順: 日程行の工順に一致する専用版 → 共通版(工順なし)
+    const dedicatedTemplate = scheduleFkojun ? await findActiveTemplate([{ fkojun: scheduleFkojun }]) : null;
+    const activeTemplate =
+      dedicatedTemplate && hasInspectionDrawingTemplateForReset(dedicatedTemplate)
+        ? dedicatedTemplate
+        : await findActiveTemplate([{ fkojun: '' }, { fkojun: null }]);
     if (!activeTemplate || !hasInspectionDrawingTemplateForReset(activeTemplate)) {
       throw new ApiError(400, '有効な自主検査図面テンプレートがないためリセットできません');
     }

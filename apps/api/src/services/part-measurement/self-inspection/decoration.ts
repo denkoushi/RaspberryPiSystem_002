@@ -57,6 +57,8 @@ export type SelfInspectionSessionForDecoration = {
 export type SelfInspectionDecorationCache = {
   policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>;
   templateByKey: Map<string, SelfInspectionTemplate>;
+  /** 検索済みの行キー(見つからなかったキーも含む)。同じキーを繰り返し検索しない。 */
+  searchedTemplateKeys: Set<string>;
   resourceCdsBySiblingGroupId: Map<string, string[]>;
   invalidatedScheduleRowIds: Set<string>;
   /** 値 null = 問い合わせ済み・セッションなし（negative cache） */
@@ -127,6 +129,7 @@ export async function createSelfInspectionDecorationCache(scope?: {
   return {
     policy,
     templateByKey,
+    searchedTemplateKeys: new Set(),
     resourceCdsBySiblingGroupId,
     invalidatedScheduleRowIds: new Set(),
     sessionsByScheduleRowId: new Map()
@@ -147,7 +150,10 @@ export async function ensureSelfInspectionTemplatesForRows(
     const processGroup = isProductionScheduleGrindingResourceCd(resourceCd, cache.policy) ? 'GRINDING' : 'CUTTING';
     const key = templateKeyForRow(fhincd, processGroup, resourceCd, fkojun);
     const legacyKey = templateKeyForRow(fhincd, processGroup, resourceCd, '');
-    if (!cache.templateByKey.has(key) && !(fkojun && cache.templateByKey.has(legacyKey)) && !missingKeys.has(key)) {
+    const alreadyResolved = fkojun
+      ? cache.templateByKey.has(key) || cache.searchedTemplateKeys.has(key)
+      : cache.templateByKey.has(key) || cache.searchedTemplateKeys.has(legacyKey);
+    if (!alreadyResolved && !missingKeys.has(key)) {
       missingKeys.set(key, { fhincd, processGroup, resourceCd, fkojun });
     }
   }
@@ -169,6 +175,10 @@ export async function ensureSelfInspectionTemplatesForRows(
     },
     include: partMeasurementTemplateFullInclude
   });
+  for (const [key, missing] of missingKeys) {
+    cache.searchedTemplateKeys.add(key);
+    cache.searchedTemplateKeys.add(templateKeyForRow(missing.fhincd, missing.processGroup, missing.resourceCd, ''));
+  }
   for (const template of templates) {
     if (!hasInspectionDrawingTemplate(template)) {
       continue;
