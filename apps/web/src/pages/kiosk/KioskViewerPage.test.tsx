@@ -7,8 +7,14 @@ import { api } from '../../api/http';
 
 import { KioskViewerPage } from './KioskViewerPage';
 
-// The work and menu screens load on first press; give the cold import time when the suite runs in parallel.
+// The work, menu and stocktake screens load on first press; allow time for cold imports.
 configure({ asyncUtilTimeout: 5000 });
+
+const stocktakeModule = vi.hoisted(() => ({ loaded: false }));
+vi.mock('./viewer/StocktakePanel', async (importOriginal) => {
+  stocktakeModule.loaded = true;
+  return importOriginal<typeof import('./viewer/StocktakePanel')>();
+});
 
 vi.mock('../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() }, getResolvedClientKey: () => 'test-key' }));
 vi.mock('../../features/kiosk/haizen/HaizenShelfPhoto', () => ({ HaizenShelfPhoto: ({ shelf }: { shelf: { shelfCodeRaw: string } }) => <div data-testid="web-photo">{shelf.shelfCodeRaw}</div> }));
@@ -52,6 +58,24 @@ const serverGets = () => vi.mocked(api.get).mock.calls.filter(([url]) => url !==
 
 describe('KioskViewerPage in the app', () => {
   beforeEach(() => { window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() }; });
+
+  it('shows the shelf target count before loading the stocktake panel on first press', async () => {
+    const target = { ...row, partName: row.fhinmei, shelfName: 'ロボドリル北', countedQuantity: 3, photos: [] };
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [target], completed: 1, mailDomain: null } });
+
+    mount();
+    const shelf = await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    expect(await within(shelf).findByText('対象1件')).toBeInTheDocument();
+    expect(stocktakeModule.loaded).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    expect(screen.getByText('読込中…')).toBeInTheDocument();
+    const stocktakeRow = await screen.findByRole('button', { name: /ベースプレート/ });
+    expect(stocktakeModule.loaded).toBe(true);
+    expect(within(stocktakeRow).getByText('×3')).toBeInTheDocument();
+    expect(screen.getByText('/ 1 入力済').parentElement).toHaveTextContent('1 / 1 入力済');
+    expect(api.get).toHaveBeenCalledTimes(1);
+  });
 
   it('shows shelves, a shelf with its parts and the saved photo, then the verify records, without calling the api', async () => {
     mount();

@@ -18,9 +18,8 @@ import { pushClientKeyToNative } from '../../features/mobile-placement/nativeLoc
 import { nativeShelfPhotoUrl } from '../../features/mobile-placement/shelfPhoto/deviceShelfPhotos';
 import { stocktakeCameraConstraints } from '../../features/mobile-placement/shelfPhoto/shelfPhotoCameraConstraints';
 import { hasStocktakePart } from '../../features/stocktake/stocktakeItemTarget';
-import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeView';
+import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeSearch';
 
-import { StocktakePanel } from './viewer/StocktakePanel';
 import { useStocktakeEnabled } from './viewer/useStocktakeEnabled';
 import { useStocktakeItemToggle, type StocktakeItemToggle } from './viewer/useStocktakeItemToggle';
 import { useViewerData } from './viewer/useViewerData';
@@ -31,11 +30,12 @@ import type { ViewerMoreTab } from '../../features/kiosk/viewer/ViewerMoreMenu';
 import type { ViewerSearchWords } from '../../features/kiosk/viewer/viewerSearch';
 import type { ViewerWorkTab } from '../../features/kiosk/viewer/ViewerWorkScreens';
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
-import type { StocktakeSearchWords } from '../../features/stocktake/stocktakeView';
+import type { StocktakeSearchWords } from '../../features/stocktake/stocktakeSearch';
 
 const isNative = isHaizenNativeAvailable;
 const ViewerMobileScreens = lazy(() => import('./viewer/ViewerMobileScreens'));
 const ViewerMoreMenu = lazy(() => import('../../features/kiosk/viewer/ViewerMoreMenu'));
+const StocktakePanel = lazy(() => import('./viewer/StocktakePanel').then(({ StocktakePanel }) => ({ default: StocktakePanel })));
 const workTabs = [['verify', '照合'], ['place', '配膳']] as const;
 /** After the shelf list is up and the screen is left untouched this long, draw the work screens hidden so the first 照合 opens without loading. */
 const WORK_PREWARM_DELAY_MS = 3000;
@@ -267,9 +267,11 @@ export function KioskViewerPage() {
     </Suspense>}
     {!mobileTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
     {!mobileTab && !stocktake && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}
-    {stocktake && (stocktakeQuery.data || stocktakeQuery.isPending) && <StocktakePanel {...(stocktakeQuery.data ?? { targets: [], completed: 0, mailDomain: null })} enabled={stocktakeEnabled.enabled} onToggleEnabled={() => void stocktakeEnabled.toggle()} words={stocktakeWords} searchOpen={searchOpen}
-      items={data?.placements.rows ?? []} shelfName={itemShelfName} item={item}
-      onWords={setStocktakeWords} onCloseSearch={() => setSearchOpen(false)} />}
+    {stocktake && (stocktakeQuery.data || stocktakeQuery.isPending) && <Suspense fallback={<p className="flex-1 p-3 text-inv-muted">読込中…</p>}>
+      <StocktakePanel {...(stocktakeQuery.data ?? { targets: [], completed: 0, mailDomain: null })} enabled={stocktakeEnabled.enabled} onToggleEnabled={() => void stocktakeEnabled.toggle()} words={stocktakeWords} searchOpen={searchOpen}
+        items={data?.placements.rows ?? []} shelfName={itemShelfName} item={item}
+        onWords={setStocktakeWords} onCloseSearch={() => setSearchOpen(false)} />
+    </Suspense>}
     {data && view === 'haizen' && !inShelf && <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto p-3">
       {visibleShelves.map(shelf => {
         const count = rowsByShelf.get(shelf.shelfCodeRaw)?.length ?? 0;
