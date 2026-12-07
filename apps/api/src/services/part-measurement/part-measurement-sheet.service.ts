@@ -21,6 +21,9 @@ import {
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
 import { PartMeasurementSessionService } from './part-measurement-session.service.js';
 import { lockPartMeasurementSheetRow } from './part-measurement-sheet-lock.repository.js';
+import { fkojunWhere, normalizeFkojun } from './production-three-key-template-read.js';
+import { normalizeFhincd } from './template-candidate-rules.js';
+import { assertActiveEmployee } from './active-employee.js';
 
 const sheetListInclude = {
   template: { include: partMeasurementTemplateFullInclude },
@@ -229,59 +232,65 @@ export class PartMeasurementSheetService {
     const prismaGroup = apiProcessGroupToPrisma(group);
     const resourceCd = normalizeResourceCd(input.resourceCd);
     const pn = input.productNo.trim();
-
-    const session = await this.sessions.findByBusinessKey(pn, prismaGroup, resourceCd);
-    if (session) {
-      const sheets = await prisma.partMeasurementSheet.findMany({
-        where: { sessionId: session.id },
-        orderBy: { updatedAt: 'desc' },
-        include: sheetListInclude
-      });
-      const drafts = sheets.filter(
-        (s) => s.status === 'DRAFT' && (!s.template || !isInspectionDrawingEvaluationTemplate(s.template))
-      );
-      if (drafts.length > 0) {
-        return { mode: 'resume_draft' as const, sheet: drafts[0] };
-      }
-      const finalizedSheets = sheets.filter(
-        (s) => s.status === 'FINALIZED' && (!s.template || !isInspectionDrawingEvaluationTemplate(s.template))
-      );
-      if (finalizedSheets.length > 0) {
-        return { mode: 'view_finalized' as const, sheet: finalizedSheets[0] };
-      }
-      // 取消・無効のみなど → 新規テンプレ作成へ
-    }
-
-    const fseiban = input.fseiban?.trim() ?? '';
     const fhincd = input.fhincd?.trim() ?? '';
+    const normalizedFhincd = normalizeFhincd(fhincd);
+    const fkojun = normalizeFkojun(input.fkojun);
+    const fseiban = input.fseiban?.trim() ?? '';
     const fhinmei = input.fhinmei?.trim() ?? '';
-    if (!fseiban || !fhincd || !fhinmei) {
-      return { mode: 'needs_resolve' as const, sheet: null };
-    }
+    const needsResolve = !fseiban || !fhincd || !fhinmei;
 
-    const fkojun = input.fkojun?.trim() || '';
     const templateWhere = {
       fhincd,
       processGroup: prismaGroup,
       resourceCd,
       isActive: true
     };
-    const template =
-      (await prisma.partMeasurementTemplate.findFirst({
-        where: {
-          ...templateWhere,
-          OR: fkojun ? [{ fkojun }, { fkojun: '' }, { fkojun: null }] : [{ fkojun: '' }, { fkojun: null }]
-        },
-        orderBy: { version: 'desc' },
-        include: partMeasurementTemplateFullInclude
-      })) ??
-      (fkojun
-        ? await prisma.partMeasurementTemplate.findFirst({
-        where: { ...templateWhere, OR: [{ fkojun: '' }, { fkojun: null }] },
-            orderBy: { version: 'desc' },
-            include: partMeasurementTemplateFullInclude
-          })
-        : null);
+    const template = needsResolve
+      ? null
+      : (fkojun
+          ? await prisma.partMeasurementTemplate.findFirst({
+              where: { ...templateWhere, ...fkojunWhere(fkojun) },
+              orderBy: { version: 'desc' },
+              include: partMeasurementTemplateFullInclude
+            })
+          : null) ??
+        (await prisma.partMeasurementTemplate.findFirst({
+          where: { ...templateWhere, ...fkojunWhere('') },
+          orderBy: { version: 'desc' },
+          include: partMeasurementTemplateFullInclude
+        }));
+
+    const session = await this.sessions.findByBusinessKey(pn, prismaGroup, resourceCd);
+    // 既存の表は、表のテンプレの工順が日程の工順と一致するか空欄のものを再開する(工順専用の優先は新規作成のテンプレ選びだけ)。
+    // 後から専用版ができても、共通版で作った下書き・確定表を開き直せるようにするため。
+    if (session) {
+      const sheets = await prisma.partMeasurementSheet.findMany({
+        where: { sessionId: session.id },
+        orderBy: { updatedAt: 'desc' },
+        include: sheetListInclude
+      });
+      const sheetFkojun = (s: (typeof sheets)[number]) => normalizeFkojun(s.template?.fkojun);
+      const matchingSheets = sheets
+        .filter((s) => {
+          if (normalizedFhincd && normalizeFhincd(s.fhincd) !== normalizedFhincd) return false;
+          if (s.template && isInspectionDrawingEvaluationTemplate(s.template)) return false;
+          return !sheetFkojun(s) || sheetFkojun(s) === fkojun;
+        })
+        .sort((a, b) => Number(sheetFkojun(b) === fkojun) - Number(sheetFkojun(a) === fkojun));
+      const draft = matchingSheets.find((s) => s.status === 'DRAFT');
+      if (draft) {
+        return { mode: 'resume_draft' as const, sheet: draft };
+      }
+      const finalized = matchingSheets.find((s) => s.status === 'FINALIZED');
+      if (finalized) {
+        return { mode: 'view_finalized' as const, sheet: finalized };
+      }
+    }
+
+    if (needsResolve) {
+      return { mode: 'needs_resolve' as const, sheet: null };
+    }
+
     if (!template) {
       return {
         mode: 'needs_template' as const,
@@ -553,6 +562,7 @@ export class PartMeasurementSheetService {
         if (!emp) {
           throw new ApiError(404, '従業員が登録されていません');
         }
+        assertActiveEmployee(emp, '有効な社員のみ自主検査を入力できます');
         employeeId = emp.id;
         employeeNameSnapshot = emp.displayName;
         touchEmployee = true;
@@ -683,7 +693,10 @@ export class PartMeasurementSheetService {
       await lockPartMeasurementSheetRow(tx, id);
       const sheet = await tx.partMeasurementSheet.findUniqueOrThrow({
         where: { id },
-        include: { template: { include: partMeasurementTemplateFullInclude } }
+        include: {
+          template: { include: partMeasurementTemplateFullInclude },
+          employee: { select: { status: true } }
+        }
       });
       if (sheet.status !== 'DRAFT') {
         throw new ApiError(409, '下書きのみ確定できます', undefined, 'PART_MEASUREMENT_STATE_CONFLICT');
@@ -692,6 +705,7 @@ export class PartMeasurementSheetService {
       if (!sheet.employeeId) {
         throw new ApiError(400, '確定前に作業者（社員）のNFCを読み取ってください');
       }
+      assertActiveEmployee(sheet.employee, '有効な社員のNFC認証が必要です');
       if (sheet.quantity === null || sheet.quantity === undefined || sheet.quantity < 1) {
         throw new ApiError(400, '個数を入力してください');
       }

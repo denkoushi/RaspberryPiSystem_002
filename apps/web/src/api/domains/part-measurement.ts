@@ -1155,7 +1155,7 @@ export async function listPartMeasurementTemplateCandidates(
   return data.candidates;
 }
 
-/** 候補テンプレを日程の FIHNCD+工程+資源CD 用に複製（既存 active があればその ID を返す） */
+/** 候補テンプレを日程キー用に複製し、既存の有効版を再利用したかも返す。 */
 export async function clonePartMeasurementTemplateForScheduleKey(
   body: {
     sourceTemplateId: string;
@@ -1165,7 +1165,7 @@ export async function clonePartMeasurementTemplateForScheduleKey(
     fkojun?: string;
   },
   clientKey?: string
-): Promise<PartMeasurementTemplateDto> {
+) {
   const { data } = await api.post<{
     template: PartMeasurementTemplateDto;
     reusedExistingActive: boolean;
@@ -1173,7 +1173,7 @@ export async function clonePartMeasurementTemplateForScheduleKey(
   }>('/part-measurement/templates/clone-for-schedule-key', body, {
     headers: clientKey ? { 'x-client-key': clientKey } : undefined
   });
-  return data.template;
+  return data;
 }
 
 export async function listPartMeasurementVisualTemplates(

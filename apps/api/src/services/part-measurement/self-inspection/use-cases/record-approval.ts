@@ -28,6 +28,7 @@ import {
   SELF_INSPECTION_RECORD_APPROVAL_SCOPE_COMPLETED_RECORDS,
   type SelfInspectionRecordApprovalScope
 } from '../record-approval-filter.js';
+import { assertActiveEmployee } from '../../active-employee.js';
 
 export async function listSelfInspectionRecordApprovalSessions(query: {
   productNo?: string;
@@ -160,7 +161,7 @@ export async function approveSelfInspectionRecordApproval(
     if (!approver?.nfcTagUid) {
       throw new ApiError(404, '承認者の社員NFCタグが登録されていません');
     }
-    if (approver.status !== 'ACTIVE') throw new ApiError(403, '有効な社員のみ承認できます');
+    assertActiveEmployee(approver, '有効な社員のみ承認できます');
     const approverOperation = await tx.selfInspectionMeasurementOperation.findFirst({
       where: { sessionId, authentication: { employeeId: approver.id } },
       select: { id: true }
