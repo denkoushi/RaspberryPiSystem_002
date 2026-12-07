@@ -15,9 +15,13 @@ export function deviceShelfPhotoVersions(shelves: readonly RegisteredShelfEntryD
   return versions;
 }
 
+export function nativeShelfPhotoUrl(shelfCodeRaw: string, photoUpdatedAt: string) {
+  return `${HAIZEN_NATIVE_ROOT}/shelf-photo/${encodeURIComponent(shelfCodeRaw)}?v=${encodeURIComponent(photoUpdatedAt)}`;
+}
+
 /** The device copy is used only when it is the same version the server lists, so a retaken photo is never shown old. */
 export function useDeviceShelfPhotoUrl(shelf: RegisteredShelfEntryDto) {
   const versions = useContext(DeviceShelfPhotoVersions);
   if (!shelf.photoUpdatedAt || versions?.get(shelf.shelfCodeRaw) !== shelf.photoUpdatedAt) return undefined;
-  return `${HAIZEN_NATIVE_ROOT}/shelf-photo/${encodeURIComponent(shelf.shelfCodeRaw)}?v=${encodeURIComponent(shelf.photoUpdatedAt)}`;
+  return nativeShelfPhotoUrl(shelf.shelfCodeRaw, shelf.photoUpdatedAt);
 }

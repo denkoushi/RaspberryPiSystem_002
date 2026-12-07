@@ -14,7 +14,8 @@ import { buildViewerSearchIndex, emptyViewerSearchWords, matchesViewerSearch, no
 import { ViewerSearchOverlay } from '../../features/kiosk/viewer/ViewerSearchOverlay';
 import { useMobileLinkStatus } from '../../features/mobile-placement/connectivity';
 import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenNative';
-import { HAIZEN_NATIVE_ROOT, pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
+import { pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
+import { nativeShelfPhotoUrl } from '../../features/mobile-placement/shelfPhoto/deviceShelfPhotos';
 import { stocktakeCameraConstraints } from '../../features/mobile-placement/shelfPhoto/shelfPhotoCameraConstraints';
 import { hasStocktakePart } from '../../features/stocktake/stocktakeItemTarget';
 import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeView';
@@ -32,7 +33,6 @@ import type { ViewerWorkTab } from '../../features/kiosk/viewer/ViewerWorkScreen
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
 import type { StocktakeSearchWords } from '../../features/stocktake/stocktakeView';
 
-const NATIVE_BASE = HAIZEN_NATIVE_ROOT;
 const isNative = isHaizenNativeAvailable;
 const ViewerMobileScreens = lazy(() => import('./viewer/ViewerMobileScreens'));
 const ViewerMoreMenu = lazy(() => import('../../features/kiosk/viewer/ViewerMoreMenu'));
@@ -46,7 +46,7 @@ function ShelfImage({ shelf, retryKey, fill = false }: { shelf: RegisteredShelfE
   if (!isNative()) return <HaizenShelfPhoto shelf={shelf} fill={fill} />;
   return <div className={`${fill ? 'h-full' : 'aspect-[4/3]'} w-full bg-inv-s3`}>
     {shelf.photoUpdatedAt && !failed
-      ? <img loading="lazy" decoding="async" src={`${NATIVE_BASE}/shelf-photo/${encodeURIComponent(shelf.shelfCodeRaw)}?v=${encodeURIComponent(shelf.photoUpdatedAt)}`} alt={`棚 ${shelf.shelfCodeRaw} の外観写真`} className="h-full w-full object-cover" onError={() => setFailed(true)} />
+      ? <img loading="lazy" decoding="async" src={nativeShelfPhotoUrl(shelf.shelfCodeRaw, shelf.photoUpdatedAt)} alt={`棚 ${shelf.shelfCodeRaw} の外観写真`} className="h-full w-full object-cover" onError={() => setFailed(true)} />
       : <span className="grid h-full place-items-center text-base text-inv-muted">{shelf.photoUpdatedAt ? '写真を表示できません' : '写真なし'}</span>}
   </div>;
 }
