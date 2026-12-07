@@ -10,7 +10,8 @@ import type { StocktakeMailScope, StocktakePart, StocktakeSlipKind, StocktakeSli
 const stocktakePath = '/mobile-placement/stocktake';
 const adminPath = '/admin/stocktake';
 
-const viewerTimeoutMs = { read: 8_000, write: 10_000, photo: 30_000 };
+// A new record is not retried blindly: a timed-out POST may still have created it, so it waits longer.
+const viewerTimeoutMs = { read: 8_000, write: 10_000, create: 30_000, photo: 30_000 };
 type RequestOptions = { timeout: number };
 class StocktakeOfflineError extends Error {}
 
@@ -56,7 +57,7 @@ export async function createStocktakeTarget(input: Partial<PartPair> & { slip?: 
 }
 
 export async function addStocktakeTargetAtShelf(input: PartPair & { shelfCodeRaw: string }) {
-  return (await api.post<StocktakeTargetDto>(stocktakePath + '/targets', input, viewerStocktakeRequest())).data;
+  return (await api.post<StocktakeTargetDto>(stocktakePath + '/targets', input, viewerStocktakeRequest('create'))).data;
 }
 
 export async function findStocktakePart(raw: string, options?: RequestOptions) {

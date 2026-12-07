@@ -75,7 +75,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
   }
 
   async function recordPart(input?: Parameters<typeof createStocktakeTarget>[0]) {
-    const saved = await createStocktakeTarget(input, viewerStocktakeRequest());
+    const saved = await createStocktakeTarget(input, viewerStocktakeRequest('create'));
     await saveTarget(saved);
     open(saved.id, 'shelf');
   }

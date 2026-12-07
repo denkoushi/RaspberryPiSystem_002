@@ -117,8 +117,9 @@ export function hasLocalLink() {
   return type !== 'none' && type !== 'unknown';
 }
 
+/** Skips a request only when the device surely has no link; 'unknown' still tries, and a short timeout ends it. */
 export function isLocalLinkOffline() {
-  return (typeof navigator !== 'undefined' && navigator.onLine === false) || !hasLocalLink();
+  return (typeof navigator !== 'undefined' && navigator.onLine === false) || mobileConnection()?.type === 'none';
 }
 
 function subscribeLocalLink(listener: () => void) {

@@ -351,9 +351,9 @@ it('opens all six screens from the menu and keeps schedule navigation inside the
 });
 
 describe('KioskViewerPage stocktake', () => {
-  it('skips the stocktake GET when Tailscale is online without Wi-Fi', async () => {
+  it('skips the stocktake GET when Tailscale is online with no link', async () => {
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
-    vi.stubGlobal('navigator', { ...navigator, onLine: true, connection: Object.assign(new EventTarget(), { type: 'unknown' }) });
+    vi.stubGlobal('navigator', { ...navigator, onLine: true, connection: Object.assign(new EventTarget(), { type: 'none' }) });
     mount();
     fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
     expect(await screen.findByText('データを表示できません')).toBeInTheDocument();
@@ -536,7 +536,7 @@ describe('KioskViewerPage stocktake targets', () => {
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'false'));
     fireEvent.click(button);
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 10_000 });
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 30_000 });
   });
 
   it('takes an item off with ifBlank when it is pressed again, and shows the refusal', async () => {
@@ -600,7 +600,7 @@ describe('KioskViewerPage stocktake targets', () => {
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 10_000 });
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 30_000 });
   });
 
   it('puts a part on the list by tapping its card inside a shelf', async () => {
@@ -613,7 +613,7 @@ describe('KioskViewerPage stocktake targets', () => {
     await waitFor(() => expect(card).toBeEnabled());
     fireEvent.click(card);
     await waitFor(() => expect(card).toHaveAttribute('aria-pressed', 'true'));
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 10_000 });
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 30_000 });
   });
 
   it('counts the stocktake records of each shelf on the shelf list only while the stocktake is enabled', async () => {

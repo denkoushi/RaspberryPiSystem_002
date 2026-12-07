@@ -81,7 +81,7 @@ describe('閲覧タブレットの棚卸記録', () => {
     mount([]);
     click('票なしで記録');
     const picker = await screen.findByRole('region', { name: '棚を選ぶ' });
-    expect(api.post).toHaveBeenCalledWith(root, {}, { timeout: 10_000 });
+    expect(api.post).toHaveBeenCalledWith(root, {}, { timeout: 30_000 });
     expect(within(picker).queryByRole('button', { name: 'C', exact: true })).not.toBeInTheDocument();
     click('B');
     expect(within(picker).getByRole('button', { name: '1' })).toBeDisabled();
@@ -133,8 +133,8 @@ describe('閲覧タブレットの棚卸記録', () => {
     expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('6');
   });
 
-  it.each(['none', 'unknown'])('リンクが %s なら個数を送らずオフラインを表示する', type => {
-    vi.stubGlobal('navigator', { ...navigator, onLine: true, connection: Object.assign(new EventTarget(), { type }) });
+  it('リンクが none なら個数を送らずオフラインを表示する', () => {
+    vi.stubGlobal('navigator', { ...navigator, onLine: true, connection: Object.assign(new EventTarget(), { type: 'none' }) });
     mount([part]);
     click(/スライドガイド/);
     click('1つ増やす');
