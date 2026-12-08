@@ -24,6 +24,23 @@ export function isSerializationFailure(error: unknown): boolean {
   return sqlState === '40001' || sqlState === '40P01';
 }
 
+const SERIALIZABLE_RETRY_ATTEMPTS = 6;
+
+/** Runs a transaction again on serialization failure (including a conflict raised at COMMIT) with a short jittered wait. */
+export async function retryOnSerializationFailure<T>(
+  run: () => Promise<T>, onExhausted: (error: unknown) => never
+): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if (!isSerializationFailure(error)) throw error;
+      if (attempt === SERIALIZABLE_RETRY_ATTEMPTS - 1) onExhausted(error);
+      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1) + Math.floor(Math.random() * 10)));
+    }
+  }
+}
+
 /** Turns a write conflict (and optionally a unique violation) into the caller's 409; rethrows anything else. */
 export function rethrowWriteConflict(
   error: unknown, code: string, message = '同時更新がありました。再読み込みしてください', { uniqueViolation = false } = {}

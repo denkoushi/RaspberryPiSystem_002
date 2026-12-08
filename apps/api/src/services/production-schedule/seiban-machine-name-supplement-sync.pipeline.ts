@@ -138,29 +138,47 @@ export async function runSeibanMachineNameSupplementReplacementTransaction(
 ): Promise<SeibanMachineNameSupplementSyncResult> {
   return client.$transaction(
     async (tx) => {
-      const pruneResult = await tx.productionScheduleSeibanMachineNameSupplement.deleteMany({
+      const model = tx.productionScheduleSeibanMachineNameSupplement;
+      const current = await model.findMany({
         where: { sourceCsvDashboardId: PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID },
+        select: { id: true, fseiban: true, machineName: true },
       });
+      const bySeiban = new Map(current.map((row) => [row.fseiban, row]));
+      const additions: typeof params.createInputs = [];
+      const updates: Array<{ id: string; machineName: string }> = [];
+      for (const input of params.createInputs) {
+        const existing = bySeiban.get(input.fseiban);
+        bySeiban.delete(input.fseiban);
+        if (!existing) additions.push(input);
+        else if (existing.machineName !== input.machineName) updates.push({ id: existing.id, machineName: input.machineName });
+      }
 
+      const staleIds = Array.from(bySeiban.values(), ({ id }) => id);
+      let pruned = 0;
+      for (let i = 0; i < staleIds.length; i += CREATE_MANY_CHUNK_SIZE) {
+        const batch = await model.deleteMany({ where: { id: { in: staleIds.slice(i, i + CREATE_MANY_CHUNK_SIZE) } } });
+        pruned += batch.count;
+      }
       let inserted = 0;
-      for (let i = 0; i < params.createInputs.length; i += CREATE_MANY_CHUNK_SIZE) {
-        const chunk = params.createInputs.slice(i, i + CREATE_MANY_CHUNK_SIZE);
-        if (chunk.length === 0) continue;
-        const batch = await tx.productionScheduleSeibanMachineNameSupplement.createMany({ data: chunk });
+      for (let i = 0; i < additions.length; i += CREATE_MANY_CHUNK_SIZE) {
+        const batch = await model.createMany({ data: additions.slice(i, i + CREATE_MANY_CHUNK_SIZE) });
         inserted += batch.count;
       }
 
-      if (inserted !== params.createInputs.length) {
+      if (inserted !== additions.length) {
         throw new Error(
-          `[SeibanMachineNameSupplementSync] insert count mismatch: expected ${params.createInputs.length}, got ${inserted}`
+          `[SeibanMachineNameSupplementSync] insert count mismatch: expected ${additions.length}, got ${inserted}`
         );
+      }
+      for (const { id, machineName } of updates) {
+        await model.update({ where: { id }, data: { machineName } });
       }
 
       return {
         scanned: params.scanned,
         normalized: params.createInputs.length,
-        upserted: inserted,
-        pruned: pruneResult.count,
+        upserted: inserted + updates.length,
+        pruned,
       };
     },
     {
@@ -174,21 +192,5 @@ export async function runSeibanMachineNameSupplementClearTransaction(
   client: PrismaClient,
   scanned: number
 ): Promise<SeibanMachineNameSupplementSyncResult> {
-  return client.$transaction(
-    async (tx) => {
-      const pruneResult = await tx.productionScheduleSeibanMachineNameSupplement.deleteMany({
-        where: { sourceCsvDashboardId: PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID },
-      });
-      return {
-        scanned,
-        normalized: 0,
-        upserted: 0,
-        pruned: pruneResult.count,
-      };
-    },
-    {
-      maxWait: REPLACEMENT_TX_MAX_WAIT_MS,
-      timeout: REPLACEMENT_TX_TIMEOUT_MS,
-    }
-  );
+  return runSeibanMachineNameSupplementReplacementTransaction(client, { scanned, createInputs: [] });
 }

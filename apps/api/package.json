@@ -7,7 +7,7 @@
     "dev": "tsx watch src/main.ts",
     "build": "tsc -p tsconfig.build.json && mkdir -p dist/services/visualization/renderers/pallet-board && cp -R src/services/visualization/renderers/pallet-board/assets dist/services/visualization/renderers/pallet-board/ && cp -R src/services/assembly/procedure-dictation-gold dist/services/assembly/ && mkdir -p dist/services/reports/weekly-summary && cp -R src/services/reports/weekly-summary/assets dist/services/reports/weekly-summary/",
     "start": "node dist/main.js",
-    "lint": "eslint .",
+    "lint": "NODE_OPTIONS=--max-old-space-size=6144 eslint .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage --coverage.provider=v8",
     "design:preview": "tsx scripts/design-preview.ts",
