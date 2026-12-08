@@ -5,6 +5,16 @@ import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@r
 
 // A refresh still showing a superseded timing is older than the save.
 export type KeptMountTiming = { countingStartedAt: string; superseded: ReadonlySet<string> };
+export type ConfirmedPlanningBoardItem = { item: GrindingPlanningBoardItem; stale: Set<string>; proven: Set<string> };
+
+export function keepNewerSavedItems(items: GrindingPlanningBoardItem[], confirmed: ReadonlyMap<string, ConfirmedPlanningBoardItem>) {
+  const retained = new Map<string, ConfirmedPlanningBoardItem>();
+  for (const item of items) {
+    const saved = confirmed.get(item.itemId);
+    if (saved?.proven.has(item.itemRevision) && item.version < saved.item.version) retained.set(item.itemId, saved);
+  }
+  return retained;
+}
 
 export function savedFields(base: GrindingPlanningBoardItem, saved: GrindingPlanningBoardItem): GrindingPlanningBoardItem {
   return { ...base, itemRevision: saved.itemRevision, version: saved.version,

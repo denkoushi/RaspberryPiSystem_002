@@ -5,11 +5,11 @@ import { planningBoardItemResource } from './planningBoardItemResource';
 import { isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { PieceOperationBlockedError, withPieceOpResult } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
-import { acceptSavedLaneRevisions, applySavedMountTiming, savedFields } from './planningBoardWriteProjection';
+import { acceptSavedLaneRevisions, applySavedMountTiming, keepNewerSavedItems, savedFields } from './planningBoardWriteProjection';
 import { guardsLane, laneKey, overlap, readRefreshedBoard, requireViewedLanes, sameBoardView, sharesLane, waitForPlanningBoardRead } from './planningBoardWriteRecovery';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
-import type { KeptMountTiming, SavedLaneRevision } from './planningBoardWriteProjection';
+import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision } from './planningBoardWriteProjection';
 import type { RefreshedPlanningBoard } from './planningBoardWriteRecovery';
 import type { GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
@@ -56,7 +56,7 @@ export type PlanningBoardWrite = {
   guardOrder?: boolean;
   laneBaseline?: GrindingPlanningBoardLaneRevisions;
   laneResources?: readonly (string | null)[];
-  itemWrite?: { id: string; part: string; wait: boolean };
+  itemWrite?: { id: string; part: string; wait: boolean; rowCompletion?: boolean };
   refreshLanes?: boolean;
   refreshPart?: boolean;
   apply: (display: PlanningBoardWriteDisplay) => PlanningBoardWriteDisplay;
@@ -67,7 +67,6 @@ export type PlanningBoardWrite = {
 };
 const NO_ITEM_IDS: ReadonlySet<string> = new Set();
 type QueuedWrite = PlanningBoardWrite & { viewedRevision: string; viewedChecks: string[]; viewedOrder: string[] };
-type Confirmed = { item: GrindingPlanningBoardItem; stale: Set<string>; proven: Set<string> };
 type Options = {
   scope: string;
   items: GrindingPlanningBoardItem[];
@@ -85,7 +84,7 @@ type Options = {
 
 const staleWrite = () => new PieceOperationBlockedError(planningBoardStaleWriteMessage, true);
 
-const createState = (options: Options) => ({ scope: options.scope, writes: [] as QueuedWrite[], confirmed: new Map<string, Confirmed>(),
+const createState = (options: Options) => ({ scope: options.scope, writes: [] as QueuedWrite[], confirmed: new Map<string, ConfirmedPlanningBoardItem>(),
   pieceSets: new Map<string, SessakuPiecesMutationResponse>(),
   mountTimings: new Map<string, KeptMountTiming>(), laneRevisions: new Map<string, SavedLaneRevision>(),
   requiredLanes: new Set<string>(), recovery: undefined as { abort: AbortController; done: Promise<boolean>; blocking: boolean } | undefined,
@@ -133,7 +132,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
 
   const acceptBoard = useCallback((current: typeof state.current, board: RefreshedPlanningBoard) => {
     current.refreshed = { board, viewed: latest.current };
-    current.confirmed.clear(); current.confirmedOrder = null;
+    current.confirmed = keepNewerSavedItems(board.items, current.confirmed);
+    current.confirmedOrder = null;
     current.pieceSets.clear(); current.mountTimings.clear(); current.laneRevisions.clear();
     current.sourceRevision = board.sourceRevision; current.savedRevision = undefined; current.staleRevisions.clear();
     current.blocked = false; current.blockedAt = null; current.awaitingItems.clear(); current.requiredLanes.clear(); current.refreshDependencies = [];
@@ -310,7 +310,12 @@ export function usePlanningBoardWriteQueue(options: Options) {
     const queued = { ...write, viewedRevision: fresh?.sourceRevision ?? latest.current.sourceRevision,
       viewedChecks: fresh?.uncheckedFseibans ?? fresh?.excelNonMachineFseibans ?? latest.current.uncheckedFseibans ?? [],
       viewedOrder: fresh?.registeredFseibans ?? latest.current.order, laneBaseline };
-    if (current.refreshDependencies.some((dependsOnRead) => dependsOnRead(queued))) return false;
+    if (current.refreshDependencies.some((dependsOnRead) => dependsOnRead(queued))) {
+      const error = staleWrite();
+      (write.reportFailure ?? latest.current.onError)(error);
+      write.onFailed?.(error);
+      return false;
+    }
     current.writes.push(queued);
     // Read again after the independent save so an older GET cannot clear its acknowledgement.
     current.recovery?.abort.abort();
@@ -414,7 +419,9 @@ export function usePlanningBoardWriteQueue(options: Options) {
               const lanes = itemRefresh
                 ? new Set([...(next.laneResources ?? []), ...changedRows.map(planningBoardItemResource)].map(laneKey)) : unproven;
               const error = staleWrite();
-              const dependsOnRead = (pending: PlanningBoardWrite) => Boolean(itemRefresh && (overlap(next, pending, true) ||
+              // A regular row's completion and undo only send its stable source row ID.
+              const dependsOnRead = (pending: PlanningBoardWrite) => Boolean(itemRefresh &&
+                !(next.itemWrite?.rowCompletion && pending.itemWrite?.rowCompletion) && (overlap(next, pending, true) ||
                 pending.itemIds.some((id) => affected.has(id)) || (part && pending.itemWrite?.part === part))) ||
                 [...lanes].some((lane) => guardsLane(pending, lane) && (itemRefresh ||
                   pending.laneBaseline?.[lane] !== result.laneRevisions?.[lane]));
@@ -529,7 +536,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
       affectsLoad?: boolean;
       refreshLanes?: boolean;
       refreshPart?: boolean;
-      wait?: boolean;
+      wait?: boolean; rowCompletion?: boolean;
     }): Promise<T> => {
     const parent = item.parentItemId ?? item.itemId;
     const itemIds = new Set([parent, item.itemId]);
@@ -539,7 +546,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
       let saved: T;
       const accepted = enqueue({
         label: '', quiet: true, exclusive: true, itemIds: [...itemIds], seibans: [item.fseiban], affectsLoad: options?.affectsLoad,
-        itemWrite: { id: item.itemId, part: item.fhincd?.trim() ?? '', wait: options?.wait ?? false },
+        itemWrite: { id: item.itemId, part: item.fhincd?.trim() ?? '', wait: options?.wait ?? false, rowCompletion: options?.rowCompletion },
         laneResources: [planningBoardItemResource(item)], refreshLanes: options?.refreshLanes, refreshPart: options?.refreshPart,
         apply: (display) => display,
         save: async (context) => {

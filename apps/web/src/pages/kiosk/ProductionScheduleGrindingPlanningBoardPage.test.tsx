@@ -1060,7 +1060,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       mocks.refetch.mockImplementationOnce(async () => {
         const remaining = target === 'parent' ? fixture().items[0]! : data.items[1]!;
         data = { ...data, snapshotId: 'conflict-refreshed', items: target === 'table' ? [fixture().items[2]!] : [remaining] };
-        return { data };
+        return { data, isError: false };
       });
       renderSeibanBoard();
       const trigger = within(screen.getByTestId('planning-board-item-piece:0')).getByRole('button', { name: /の数量/ });
@@ -1514,7 +1514,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     mocks.order.mockReset();
     mocks.checks.mockReset();
     mocks.checks.mockImplementation(async ({ uncheckedFseibans }) => ({ sourceRevision: 'board-checks', uncheckedFseibans }));
-    mocks.refetch.mockResolvedValue({ data: fixture() });
+    mocks.refetch.mockImplementation(async () => ({ data: mocks.snapshot.mock.results.at(-1)?.value?.data, isError: false }));
     mocks.snapshot.mockReturnValue({ data: fixture(), isLoading: false, isError: false, refetch: mocks.refetch });
     mocks.overrides.mockResolvedValue({ sourceRevision: 'board-2' });
     mocks.resourceMove.mockResolvedValue({ sourceRevision: 'board-2' });
@@ -2255,7 +2255,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '納期順に並べる' })).toBeDisabled();
 
-    mocks.refetch.mockResolvedValueOnce({ data });
+    mocks.refetch.mockResolvedValueOnce({ data, isError: false });
     fireEvent.click(screen.getByRole('button', { name: '最新状態を取得' }));
     await waitFor(() => expect(screen.getByRole('button', { name: '納期順に並べる' })).toBeEnabled());
     expect(mocks.refetch).toHaveBeenCalledTimes(3);
@@ -2409,7 +2409,11 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       version: request.overrideVersion + 1, itemRevision: `move-${request.itemId}-${request.overrideVersion + 1}`
     })) }));
     if (scenario === 'move failure') mocks.resourceMove.mockRejectedValueOnce(new Error('move failed'));
-    if (scenario === 'order failure') mocks.resourceOrderBulk.mockRejectedValueOnce(new Error('order failed'));
+    if (scenario === 'order failure') {
+      mocks.resourceOrderBulk.mockRejectedValueOnce(new Error('order failed'));
+      const moved = { ...data.items[0]!, effectiveResourceCd: '584', alternateRank: null, version: 3, itemRevision: 'override-a-3' };
+      mocks.refetch.mockResolvedValueOnce({ isError: false, data: { ...data, items: [moved, ...data.items.slice(1)] } });
+    }
     render(<ProductionScheduleGrindingPlanningBoardPage />);
     const target = screen.getByTestId('planning-forward-lane-584');
     const dropTarget = scenario === 'order failure' ? screen.getByTestId('planning-gantt-bar-d') : target;
@@ -2437,6 +2441,16 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(screen.getByTestId('planning-forward-lane-305')).toContainElement(screen.getByTestId('planning-gantt-bar-a'));
       return;
     }
+    if (scenario === 'order failure') {
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('資源CDは変更済み、順番は未保存'));
+      expect(mocks.resourceMove).not.toHaveBeenCalled();
+      expect(mocks.overrides).toHaveBeenCalledTimes(1);
+      expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1);
+      expect(mocks.refetch).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeDisabled();
+      expect(screen.getByTestId('planning-forward-lane-584')).toContainElement(screen.getByTestId('planning-gantt-bar-a'));
+      return;
+    }
     await waitFor(() => expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeEnabled());
     if (scenario === 'empty lane') {
       expect(mocks.resourceMove).toHaveBeenCalledExactlyOnceWith({ scheduleSource: 'both', sourceRevision: 'board-1',
@@ -2447,11 +2461,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     } else {
       expect(mocks.resourceMove).not.toHaveBeenCalled();
       expect(mocks.overrides).toHaveBeenCalledTimes(1);
-      if (scenario === 'special band') expect(mocks.resourceOrderBulk).not.toHaveBeenCalled();
-      else {
-        expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1);
-        expect(screen.getByRole('status')).toHaveTextContent('保存できませんでした');
-      }
+      expect(mocks.resourceOrderBulk).not.toHaveBeenCalled();
     }
     fireEvent.click(screen.getByRole('button', { name: '↶ 戻す' }));
     const undoOverrideCount = scenario === 'empty lane' ? 1 : 2;
@@ -2478,6 +2488,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     await act(async () => resolvePin({ sourceRevision: 'board-1', items: [{ ...data.items[0], orderPinned: true, itemRevision: 'pin-saved', version: 3 }] }));
     expect(screen.getByTestId('planning-gantt-bar-a')).toHaveAttribute('data-gantt-pinned', 'true');
     mocks.pins.mockRejectedValueOnce(new Error('failed'));
+    mocks.refetch.mockResolvedValueOnce({ isError: false, data: { ...data,
+      items: [{ ...data.items[0]!, orderPinned: true, itemRevision: 'pin-saved', version: 3 }, ...data.items.slice(1)] } });
     fireEvent.click(screen.getByTestId('planning-gantt-bar-a'));
     await waitFor(() => expect(screen.getByText('保存できませんでした。時間をおいて再試行してください。')).toBeInTheDocument());
     expect(mocks.pins.mock.calls[1]![0]).toMatchObject({ pinned: false, items: [{ itemId: 'a', itemRevision: 'pin-saved', overrideVersion: 3 }] });
