@@ -8,7 +8,8 @@ import {
 } from '../../api/client';
 import {
   drawingPointToTemplateItemInput,
-  kioskInspectionDrawingTemplateEditPath
+  kioskInspectionDrawingTemplateEditPath,
+  templateItemToDrawingPoint
 } from '../../features/part-measurement/inspection-drawing';
 import {
   resolveInspectionDrawingPointSaveError,
@@ -58,12 +59,30 @@ export type InspectionDrawingCreateSaveContext = {
   templateId: string | undefined;
   groupSaveMode: 'group' | 'single';
   placement: ReturnType<typeof useInspectionDrawingPlacementProposals>;
-  applyLoadedTemplate: (t: PartMeasurementTemplateDto) => void;
+  applySavedTemplate: (t: PartMeasurementTemplateDto, sentPoints: InspectionDrawingPoint[]) => void;
   navigate: ReturnType<typeof useNavigate>;
   inspectionReturn: ReturnType<typeof parseKioskInspectionDrawingReturnFromLocation>;
   processGroup: PartMeasurementProcessGroup;
   fkojun: string;
 };
+
+export function mergeSavedInspectionDrawingPoints(
+  items: PartMeasurementTemplateDto['items'],
+  sentPoints: InspectionDrawingPoint[],
+  currentPoints: InspectionDrawingPoint[]
+): InspectionDrawingPoint[] {
+  const savedById = new Map(items.flatMap((item) => {
+    const sent = sentPoints[item.sortOrder];
+    return sent ? [[sent.id, { sent, item }] as const] : [];
+  }));
+  return sortInspectionDrawingPointsByMarkerNo(currentPoints.map((point) => {
+    const saved = savedById.get(point.id);
+    // Keep the editor ID so selection and pending OCR still refer to the same point.
+    return saved?.sent === point
+      ? { ...templateItemToDrawingPoint(saved.item, point.testValue), id: point.id }
+      : point;
+  }));
+}
 
 export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreateSaveContext): Promise<void> {
   const {
@@ -92,7 +111,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
     templateId,
     groupSaveMode,
     placement,
-    applyLoadedTemplate,
+    applySavedTemplate,
     navigate,
     inspectionReturn,
     processGroup,
@@ -198,7 +217,8 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
       return;
     }
 
-    const items = sortInspectionDrawingPointsByMarkerNo(points).map((pt, idx) =>
+    const sentPoints = sortInspectionDrawingPointsByMarkerNo(points);
+    const items = sentPoints.map((pt, idx) =>
       drawingPointToTemplateItemInput(pt, idx, { measurementLabelSettings })
     );
     if (isEditing && templateId) {
@@ -238,7 +258,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
         );
       }
       placement.flushApprovals(points);
-      applyLoadedTemplate(saved);
+      applySavedTemplate(saved, sentPoints);
       setMessage(
         template?.siblingGroupId && groupSaveMode === 'single'
           ? '個別改版として保存しました。この資源は兄弟グループから外れました。'
@@ -270,7 +290,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
         return;
       }
       placement.flushApprovals(points);
-      applyLoadedTemplate(created);
+      applySavedTemplate(created, sentPoints);
       setMessage(`${targetResourceCds.length}件の資源へ保存しました。一覧では1グループとして表示されます。`);
       void navigate(kioskInspectionDrawingTemplateEditPath(created.id), {
         replace: true,
@@ -294,7 +314,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
         clientKey
       );
       placement.flushApprovals(points);
-      applyLoadedTemplate(created);
+      applySavedTemplate(created, sentPoints);
       setMessage('保存しました。一覧から続けて編集できます。');
       void navigate(kioskInspectionDrawingTemplateEditPath(created.id), {
         replace: true,

@@ -35,18 +35,20 @@ function emptySession(visualTemplateId: string | null, processGroup: PartMeasure
     positions: {} as Record<string, { xRatio: number; yRatio: number }>,
     selectedId: null as string | null,
     armedId: null as string | null,
+    analysisPending: false,
     tab: 'proposals' as DrawingProposalTab
   };
 }
 
 export function useInspectionDrawingPlacementProposals({
-  visualTemplateId, processGroup, enabled, clientKey, points, onPointsChange, onSelectPoint, onPlaceMode
+  visualTemplateId, processGroup, enabled, clientKey, points, selectedPointId, onPointsChange, onSelectPoint, onPlaceMode
 }: {
   visualTemplateId: string | null;
   processGroup: PartMeasurementProcessGroup;
   enabled: boolean;
   clientKey?: string;
   points: InspectionDrawingPoint[];
+  selectedPointId: string | null;
   onPointsChange: (points: InspectionDrawingPoint[]) => void;
   onSelectPoint: (id: string | null) => void;
   onPlaceMode: () => void;
@@ -68,10 +70,22 @@ export function useInspectionDrawingPlacementProposals({
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
+    refetchInterval: ({ state }) => state.data?.status === 'map-pending'
+      ? Math.min(5000 * 2 ** (state.dataUpdateCount - 1), 60_000)
+      : false,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false
   });
+  const analysisPending = query.data?.status === 'map-pending';
+  // Choose the tab before committing the first render with AI rows, so the editor stays mounted.
+  if (current === session && current.analysisPending !== analysisPending) {
+    setSession({
+      ...current,
+      analysisPending,
+      tab: query.data?.status === 'ready' && selectedPointId !== null ? 'confirmed' : current.tab
+    });
+  }
   const data = enabled && query.data?.status === 'ready' ? query.data : undefined;
   const visible = <T extends { id: string }>(rows: T[]) =>
     rows.filter((row) => !current.dismissed.includes(row.id));
