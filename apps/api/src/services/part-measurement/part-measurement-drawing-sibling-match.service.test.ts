@@ -44,9 +44,12 @@ beforeEach(async () => {
   mocks.ocr.getCurrentStatus.mockResolvedValue({ drawingImageFingerprint: 'hash' });
   mocks.maps.getCompletedPayload.mockResolvedValue(payload);
   db.partMeasurementDrawingSiblingMatch.findUnique.mockResolvedValue(null);
-  let attempts = 0;
-  db.partMeasurementDrawingSiblingMatch.upsert.mockImplementation(async () => ({ id: 'match', attempts: ++attempts }));
-  db.partMeasurementDrawingSiblingMatch.update.mockImplementation(async ({ data }) => ({ id: 'match', ...data }));
+  db.partMeasurementDrawingSiblingMatch.upsert.mockImplementation(async ({ create }) => ({ id: 'match', ...create }));
+  db.partMeasurementDrawingSiblingMatch.update.mockImplementation(async ({ where, data }) => {
+    const row = { id: where.id, ...data, attempts: where.attempts + (data.attempts?.increment ?? 0) };
+    db.partMeasurementDrawingSiblingMatch.findUnique.mockResolvedValue(row);
+    return row;
+  });
   db.partMeasurementVisualTemplate.findUniqueOrThrow.mockResolvedValue({ id: 'target', name: 'スタンド', drawingImageRelativePath: 'target.png' });
   db.partMeasurementVisualTemplate.findMany.mockResolvedValue([{
     id: 'source', name: '足', drawingImageRelativePath: 'source.png', dimensionMaps: [{ status: 'COMPLETED',
@@ -93,7 +96,14 @@ describe('drawing sibling match', () => {
       // eslint-disable-next-line no-await-in-loop
       expect(await service.match('target')).toMatchObject({ status: 'PENDING', siblings: [], lastError: 'DGX background admission deferred' });
     }
-    expect(db.partMeasurementDrawingSiblingMatch.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ update: { attempts: { increment: 1 } } }));
+    expect(db.partMeasurementDrawingSiblingMatch.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { id: 'match', status: 'PENDING', attempts: 0 },
+      data: expect.not.objectContaining({ attempts: expect.anything() })
+    }));
+    completeMany.mockRejectedValue(new Error('timeout'));
+    expect(await service.match('target')).toMatchObject({ status: 'PENDING', attempts: 1 });
+    expect(await service.match('target')).toMatchObject({ status: 'PENDING', attempts: 2 });
+    expect(await service.match('target')).toMatchObject({ status: 'NO_MATCH', attempts: 3 });
   });
 
   it('keeps a text-only business model PENDING beyond three attempts', async () => {
@@ -131,9 +141,11 @@ describe('drawing sibling match', () => {
     expect(deps.readDrawing).not.toHaveBeenCalled();
   });
 
-  it('finishes without vision when there are no eligible completed maps', async () => {
-    db.partMeasurementVisualTemplate.findMany.mockResolvedValue([{ id: 'source', name: '足', dimensionMaps: [] }]);
-    expect(await service.match('target')).toMatchObject({ status: 'NO_MATCH', method: 'dgx-vision' });
+  it('reselects when a completed candidate map arrives after an empty pool', async () => {
+    db.partMeasurementVisualTemplate.findMany.mockResolvedValueOnce([{ id: 'source', name: '足', dimensionMaps: [] }]);
+    expect(await service.match('target')).toMatchObject({ status: 'PENDING', attempts: 0 });
     expect(completeMany).not.toHaveBeenCalled();
+    expect(await service.match('target')).toMatchObject({ status: 'MATCHED', attempts: 0 });
+    expect(completeMany).toHaveBeenCalledOnce();
   });
 });

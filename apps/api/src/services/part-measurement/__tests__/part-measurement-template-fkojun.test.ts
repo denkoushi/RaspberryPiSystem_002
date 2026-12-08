@@ -94,6 +94,21 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
     expect(result.templates[0]?.fkojun).toBe('10');
   });
 
+  it('saves numeric thread depth when its supplement mentions 管用', async () => {
+    await new PartMeasurementTemplateService().createInspectionDrawingTemplateSiblingGroup({
+      fhincd: 'PART-1', processGroup: 'CUTTING', resourceCds: ['R1'], fkojun: '10',
+      name: '図面', visualTemplateId: 'visual-1',
+      items: [{
+        sortOrder: 0, datumSurface: 'A', measurementLabel: 'ネジ穴深さ',
+        measurementPoint: 'ネジ穴深さ M6 正面 管用 治具を使用', nominalValue: 10,
+        lowerLimit: 10, upperLimit: 11, valueKind: 'numeric'
+      }]
+    });
+    expect(mocks.tx.partMeasurementTemplate.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ items: { create: [expect.objectContaining({ valueKind: 'NUMERIC' })] } })
+    }));
+  });
+
   it('lists distinct resources for the same active production part, process and order', async () => {
     mocks.prisma.partMeasurementTemplate.findMany.mockResolvedValueOnce([{ resourceCd: 'R1' }, { resourceCd: 'R2' }]);
     await expect(listActiveProductionThreeKeyTemplateResourceCds(' part-1 ', 'CUTTING', ' 10 '))

@@ -148,15 +148,17 @@ export async function transferItemsSemantically(input: {
     const { text, xRatio, yRatio, kind } = dimension;
     const wanted = resolveWantedDimensionKind(item.measurementLabel, item.depthMode === 'THROUGH' ? 'through' : 'measured');
     // A depth drawn as its own linear dimension (e.g. a counterbore depth) has no depth field; read its length instead.
-    const value = item.valueKind === 'JUDGEMENT' ? item.nominalValue
+    const preserveValue = item.valueKind === 'JUDGEMENT' ||
+      (item.depthMode === 'THROUGH' && item.nominalValue === null);
+    const value = preserveValue ? item.nominalValue
       : wanted === 'depth' && dimension.depth === null && kind === 'len' ? candidateValue(dimension, 'len')
       : candidateValue(dimension, wanted);
-    const rejectionReason = rejections[i] ?? (value === null || (item.valueKind !== 'JUDGEMENT' && value <= 0) ? 'unreadable-value' : null);
+    const rejectionReason = rejections[i] ?? (!preserveValue && (value === null || value <= 0) ? 'unreadable-value' : null);
     result.candidates = [{ text, xRatio, yRatio, kind, distance: 0, role, target,
       ...(rejectionReason ? { rejectionReason } : {}) }];
-    if (rejectionReason || value === null) return [result];
+    if (rejectionReason) return [result];
     result.nominalValue = value;
-    if (item.valueKind !== 'JUDGEMENT') {
+    if (!preserveValue && value !== null && item.nominalValue !== null) {
       const round = (limit: number) => Number(limit.toFixed(6));
       if (kind === 'gdt' || wanted === 'gdt') {
         result.lowerLimit = 0;

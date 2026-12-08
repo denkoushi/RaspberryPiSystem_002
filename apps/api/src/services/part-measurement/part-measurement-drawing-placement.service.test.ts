@@ -370,7 +370,7 @@ describe('backfill', () => {
     expect(ensure).toHaveBeenCalledWith('a', { processGroup: 'GRINDING', reorderProvider: provider });
     const sql = db.$queryRaw.mock.calls[1][0].join('');
     expect(sql).toContain('r."drawingImageFingerprint" = m."drawingImageFingerprint"');
-    expect(sql).toContain('CASE p."processGroup"');
+    expect(sql).toContain('r."placementVersion" = versions."placementVersion"');
     expect(sql).toContain(`r."rankingMethod" NOT IN ('semantic-failed', 'semantic-failed-chunked') OR EXISTS`);
     expect(sql).not.toContain('semantic-failed-stream');
     expect(sql).toContain('proposal."runId" = r."id" AND proposal."decidedAt" IS NOT NULL');
@@ -463,6 +463,45 @@ describe('semantic placement', () => {
     });
     expect(data.proposals.create[0].lowerLimit).toBeCloseTo(19.8);
     expect(data.proposals.create[0].upperLimit).toBeCloseTo(20.2);
+  });
+
+  it('updates only the depth in the copied thread supplement', async () => {
+    const item = { ...sourceItem(), measurementLabel: 'ネジ穴深さ',
+      measurementPoint: 'ネジ穴深さ M6 正面 深さ 10 治具10', nominalValue: decimal(10) };
+    db.partMeasurementTemplate.findMany.mockResolvedValue([{
+      id: 'template', visualTemplateId: 'source', isActive: true, updatedAt: new Date(), items: [item]
+    }]);
+    mocks.maps.getCompletedPayload.mockResolvedValue({
+      ...payload, dimensions: [{ ...payload.dimensions[0], text: 'M6深12.5', kind: 'thread', nominal: 6, depth: 12.5 }]
+    });
+
+    await service.ensureRun('target', { processGroup: 'CUTTING' });
+
+    expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data.proposals.create).toEqual([
+      expect.objectContaining({ status: 'PROPOSED', nominalValue: 12.5, measurementPoint: 'ネジ穴深さ M6 正面 深さ 12.5 治具10' })
+    ]);
+  });
+
+  it.each([
+    [{ valueKind: 'JUDGEMENT', depthMode: 'MEASURED', measurementLabel: 'ネジ穴深さ', measurementPoint: 'ネジ穴深さ 管用' },
+      { text: 'Rc1/4', kind: 'thread', nominal: null }],
+    [{ valueKind: 'NUMERIC', depthMode: 'THROUGH', measurementLabel: 'キリ穴深さ', measurementPoint: 'キリ穴深さ' },
+      { text: 'φ6', kind: 'hole', nominal: 6 }]
+  ])('copies a point with no nominal (%j)', async (kind, dimension) => {
+    db.partMeasurementTemplate.findMany.mockResolvedValue([{
+      id: 'template', visualTemplateId: 'source', isActive: true, updatedAt: new Date(), items: [{
+        ...sourceItem(), ...kind, nominalValue: null, lowerLimit: null, upperLimit: null
+      }]
+    }]);
+    mocks.maps.getCompletedPayload.mockResolvedValue({
+      ...payload, dimensions: [{ ...payload.dimensions[0], ...dimension }]
+    });
+
+    await service.ensureRun('target', { processGroup: 'CUTTING' });
+
+    expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data.proposals.create).toEqual([
+      expect.objectContaining({ ...kind, status: 'PROPOSED', nominalValue: 0, lowerLimit: null, upperLimit: null })
+    ]);
   });
 
   it('chooses the first valid sibling and its newest template, irrespective of value matches', async () => {
@@ -559,7 +598,8 @@ describe('semantic placement', () => {
     const ensure = vi.spyOn(worker, 'ensureRun').mockRejectedValueOnce(error);
     expect(await worker.backfill(30)).toMatchObject({ deferred: 1, failed: 0, ready: 0 });
     expect(ensure).toHaveBeenCalledOnce();
-    expect(db.$queryRaw.mock.calls[1].slice(1)).toContain('semantic-v1:CUTTING');
+    const [, , , versions] = db.$queryRaw.mock.calls[1];
+    expect(versions.values).toContain('semantic-v1:CUTTING');
     mocks.env.INSPECTION_DRAWING_SEMANTIC_PLACEMENT_ENABLED = false;
     expect(currentPlacementVersion('CUTTING')).toBe('transfer-v3');
     expect(placementVersionFor('CUTTING')).toBe('transfer-v3:CUTTING');
@@ -707,13 +747,17 @@ describe('layout placement', () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
-  it('compares process-specific versions in backfill SQL', async () => {
-    db.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
-    await service.backfill(10);
-    const [sql, ...values] = db.$queryRaw.mock.calls[1];
-    expect(sql.join('')).toContain('CASE p."processGroup"');
-    expect(values).toContain('layout-v2:CUTTING');
-    expect(values).toContain('semantic-v1:GRINDING');
+  it('compares the same candidate process key that ensureRun saves', async () => {
+    const processGroup = 'CANDIDATE_FHINCD_RESOURCE';
+    db.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'target', processGroup }]);
+    expect(await service.backfill(10)).toMatchObject({ ready: 1 });
+    const [sql, , , versions] = db.$queryRaw.mock.calls[1];
+    const { placementVersion } = db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data;
+    expect(sql.join('')).toContain('versions."processGroup" = p."processGroup"');
+    expect(versions.values).toEqual([
+      'CUTTING', 'layout-v2:CUTTING', 'GRINDING', 'semantic-v1:GRINDING',
+      processGroup, placementVersion, 'CANDIDATE_FHINMEI_ONLY', 'semantic-v1:CANDIDATE_FHINMEI_ONLY'
+    ]);
   });
 });
 

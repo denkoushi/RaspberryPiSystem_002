@@ -15,7 +15,7 @@ export type PlacementSourceItem = {
   id: string;
   sortOrder: number;
   measurementLabel: string;
-  nominalValue: number;
+  nominalValue: number | null;
   lowerLimit: number | null;
   upperLimit: number | null;
   depthMode: 'MEASURED' | 'THROUGH';
@@ -39,7 +39,7 @@ export type PlacementReorder = (
 ) => Promise<PlacementCandidate[]>;
 export type PlacementTransferResult = {
   item: PlacementSourceItem;
-  nominalValue: number;
+  nominalValue: number | null;
   lowerLimit: number | null;
   upperLimit: number | null;
   status: 'PROPOSED' | 'UNPLACED';
@@ -60,17 +60,19 @@ export function drawingNameFamily(name: string): string {
 }
 
 export function placementItemAlreadyExists(item: PlacementExistingItem, existing: PlacementExistingItem[]): boolean {
-  return existing.some((other) =>
+  return item.nominalValue !== null && existing.some((other) =>
     other.measurementLabel === item.measurementLabel && other.nominalValue === item.nominalValue
   );
 }
 
 export function resolvePlacementLimits(item: PlacementSourceItem, dimension: PartMeasurementDrawingDimension | null) {
   const wanted = resolveWantedDimensionKind(item.measurementLabel, item.depthMode === 'THROUGH' ? 'through' : 'measured');
+  const nominal = item.nominalValue;
+  if (nominal === null) return { lowerLimit: item.lowerLimit, upperLimit: item.upperLimit };
   const tolerance = item.valueKind === 'NUMERIC' && wanted !== 'depth' && wanted !== 'gdt' &&
-    dimension && dimension.kind !== 'gdt' && dimension.nominal === item.nominalValue
-    ? suggestExplicitTolerances(dimension, item.nominalValue) : null;
-  const limitFromTolerance = (offset: string) => Number((item.nominalValue + Number(offset)).toFixed(6));
+    dimension && dimension.kind !== 'gdt' && dimension.nominal === nominal
+    ? suggestExplicitTolerances(dimension, nominal) : null;
+  const limitFromTolerance = (offset: string) => Number((nominal + Number(offset)).toFixed(6));
   return {
     lowerLimit: tolerance?.lower != null ? limitFromTolerance(tolerance.lower) : item.lowerLimit,
     upperLimit: tolerance?.upper != null ? limitFromTolerance(tolerance.upper) : item.upperLimit
@@ -93,9 +95,11 @@ function itemDistance(map: DimensionMap, item: PlacementSourceItem, dimension: P
 
 function valueMatched(map: DimensionMap, item: PlacementSourceItem, requireKind: boolean): PartMeasurementDrawingDimension[] {
   const wanted = resolveWantedDimensionKind(item.measurementLabel, item.depthMode === 'THROUGH' ? 'through' : 'measured');
+  const nominal = item.nominalValue;
+  if (nominal === null) return [];
   return map.dimensions.filter((dimension) => {
     const value = candidateValue(dimension, wanted);
-    return value !== null && Math.abs(value - item.nominalValue) < 1e-6 &&
+    return value !== null && Math.abs(value - nominal) < 1e-6 &&
       (!requireKind || matchesWantedKind(dimension, wanted));
   });
 }
