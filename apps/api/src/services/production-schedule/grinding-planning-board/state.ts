@@ -3,6 +3,7 @@ import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-
 import { readSessakuPieceGeneration, type SessakuPieceGenerationScope } from '../sessaku-pieces/piece-key.js';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
+import type { GrindingPlanningBoardLaneVersions } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { getSqlState } from '../../../lib/serialization-failure.js';
@@ -97,7 +98,11 @@ export function isPlanningSnapshotPayload(value: unknown): value is PlanningSnap
     Array.isArray(payload.resources);
 }
 
-export async function readPlanningSnapshotGenerationDetails(siteKey: string, pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>): Promise<PlanningSnapshotGenerationDetails & { loadGenerationToken: string }> {
+export async function readPlanningSnapshotGenerationDetails(
+  siteKey: string,
+  pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>,
+  laneVersions?: GrindingPlanningBoardLaneVersions
+): Promise<PlanningSnapshotGenerationDetails & { loadGenerationToken: string }> {
   const [leaderboardGeneration, state, overrides, loadOverrides, resources, machineNames, pieces, minuteSources, partMinutes, capacity, presence, sameModelGroups] = await Promise.all([
     readGrindingPlanningBoardSnapshotGenerationToken(),
     prisma.productionScheduleGrindingPlanningBoardState.findUnique({
@@ -109,10 +114,13 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       _count: { _all: true },
       _max: { updatedAt: true }
     }),
-    prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string }>>(Prisma.sql`
+    prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string; testBarSequence: number | null; partProcessingTypeFingerprint: string }>>(Prisma.sql`
       SELECT md5(COALESCE(string_agg(
         jsonb_build_array("itemKey", "overrideResourceCd")::text, ',' ORDER BY "itemKey" COLLATE "C"
       ), '')) AS "fingerprint",
+      (SELECT COALESCE(SUM(hashtextextended(ROW("fhincd", "processingType")::text, 0)), 0)::text
+        FROM "ProductionSchedulePartProcessingType"
+        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "partProcessingTypeFingerprint",
       (SELECT md5(COALESCE(string_agg(
           jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo", "siteKey", "countingStartedAt")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
         ), '')) FROM "ProductionScheduleGrindingPlanningBoardMount") || ':' ||
@@ -124,6 +132,8 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
           SUM(hashtextextended(ROW("sourceRowId", "itemKey", "createdAt")::text, 0)))::text
         FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink"
         WHERE "dismissedAt" IS NULL) AS "completionBlinkFingerprint",
+      (SELECT MAX("sequence") FROM "ProductionScheduleGrindingPlanningBoardTestBar"
+        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${siteKey}) AS "testBarSequence",
       (SELECT jsonb_build_array(COUNT(*), MAX("updatedAt"), (
           SELECT MAX("completedAt") FROM "CsvDashboardIngestRun"
           WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID}))::text
@@ -167,12 +177,14 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       leaderboardGeneration,
       rowPresenceKey: presence.key,
       missingStandardHoursGeneration: loadOverrides[0]?.missingStandardHoursGeneration ?? '',
+      partProcessingTypeFingerprint: loadOverrides[0]?.partProcessingTypeFingerprint ?? '',
       boardVersion,
       boardUpdatedAt,
       overrideCount: overrides._count._all,
       overrideUpdatedAt: overrides._max.updatedAt?.toISOString() ?? '',
       mountFingerprint: loadOverrides[0]?.mountFingerprint ?? '',
       completionBlinkFingerprint: loadOverrides[0]?.completionBlinkFingerprint ?? '',
+      testBarSequence: loadOverrides[0]?.testBarSequence ?? 0,
       resourceCount: resources._count._all,
       resourceUpdatedAt: resources._max.updatedAt?.toISOString() ?? '',
       machineNameCount: machineNames._count._all,
@@ -186,7 +198,8 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       partMinutesUpdatedAt: partMinutes._max.updatedAt?.toISOString() ?? '',
       capacityCount: capacity._count._all,
       capacityUpdatedAt: capacity._max.updatedAt?.toISOString() ?? '',
-      payloadFormat: 8
+      laneVersions,
+      payloadFormat: 10
     }),
     // Only inputs to the persisted load aggregate, before category filtering.
     loadGenerationToken: JSON.stringify({
@@ -209,12 +222,12 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
   };
 }
 
-export async function readPlanningSnapshotGenerationToken(siteKey: string, pieceScope?: SessakuPieceGenerationScope): Promise<string> {
-  return (await readPlanningSnapshotGenerationDetails(siteKey, pieceScope)).generationToken;
+export async function readPlanningSnapshotGenerationToken(siteKey: string, pieceScope?: SessakuPieceGenerationScope, laneVersions?: GrindingPlanningBoardLaneVersions): Promise<string> {
+  return (await readPlanningSnapshotGenerationDetails(siteKey, pieceScope, laneVersions)).generationToken;
 }
 
-export async function readPlanningLoadGenerationToken(siteKey: string, pieceScope?: SessakuPieceGenerationScope): Promise<string> {
-  return (await readPlanningSnapshotGenerationDetails(siteKey, pieceScope)).loadGenerationToken;
+export async function readPlanningLoadGenerationToken(siteKey: string): Promise<string> {
+  return (await readPlanningSnapshotGenerationDetails(siteKey)).loadGenerationToken;
 }
 
 export function isPlanningStateAlignedWithGeneration(

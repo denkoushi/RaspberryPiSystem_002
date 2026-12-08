@@ -4694,6 +4694,9 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const unlock = new Promise<void>((resolve) => { release = resolve; });
       const attempted = new Promise<void>((resolve) => { competing = resolve; });
       const databaseFailures: unknown[] = [];
+      // Requests that read the board register missing lanes in their own transaction;
+      // register them first so the spy's indexes stay the leader's and follower's.
+      await allBoard();
       const transaction = prisma.$transaction.bind(prisma);
       let count = 0;
       const spy = vi.spyOn(prisma, '$transaction').mockImplementation((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) => {

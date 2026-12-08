@@ -4,22 +4,22 @@ import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingP
 
 import { ApiError } from '../../../lib/errors.js';
 import type { CurrentProjection } from './shared.js';
-import { normalizeGrindingPlanningBoardResourceCd, sortGrindingPlanningBoardProjectionItems } from '../grinding-planning-board-projection.js';
+import { sortGrindingPlanningBoardProjectionItems } from '../grinding-planning-board-projection.js';
+import { normalizePlanningBoardLaneResourceCd } from './lane-versions.js';
 import { isCategoryResource } from './shared.js';
 import { stateOrder } from './state.js';
 
 export const planningBarResource = (item: GrindingPlanningBoardBar) =>
   item.kind === 'test' ? item.resourceCd : item.effectiveResourceCd ?? item.originalResourceCd;
 
-const laneKey = (resource: string | null) => normalizeGrindingPlanningBoardResourceCd(resource) ?? '未設定';
 const hashLane = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const emptyPlanningLaneRevision = hashLane([]);
 
 export function planningLaneRevisions(items: Iterable<GrindingPlanningBoardItem>, tests: readonly GrindingPlanningBoardTestBar[],
   order: readonly string[], resources?: readonly (string | null)[]): GrindingPlanningBoardLaneRevisions {
-  const lanes = new Map(resources?.map((resource) => [laneKey(resource), [] as GrindingPlanningBoardBar[]]));
+  const lanes = new Map(resources?.map((resource) => [normalizePlanningBoardLaneResourceCd(resource), [] as GrindingPlanningBoardBar[]]));
   const add = (item: GrindingPlanningBoardBar) => {
-    const key = laneKey(planningBarResource(item));
+    const key = normalizePlanningBoardLaneResourceCd(planningBarResource(item));
     const lane = lanes.get(key);
     if (lane) lane.push(item);
     else if (!resources) lanes.set(key, [item]);
@@ -52,5 +52,5 @@ export function assertLaneRevisions(expected: GrindingPlanningBoardLaneRevisions
 /** Every resource gets a revision, so an empty lane is still checked. */
 export function boardLaneRevisions(resources: readonly string[], items: Iterable<GrindingPlanningBoardItem>,
   tests: readonly GrindingPlanningBoardTestBar[], order: readonly string[]): GrindingPlanningBoardLaneRevisions {
-  return { ...Object.fromEntries(resources.map((resource) => [laneKey(resource), emptyPlanningLaneRevision])), ...planningLaneRevisions(items, tests, order) };
+  return { ...Object.fromEntries(resources.map((resource) => [normalizePlanningBoardLaneResourceCd(resource), emptyPlanningLaneRevision])), ...planningLaneRevisions(items, tests, order) };
 }
