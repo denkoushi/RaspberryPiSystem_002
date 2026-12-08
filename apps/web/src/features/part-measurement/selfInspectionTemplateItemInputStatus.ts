@@ -1,29 +1,40 @@
-import { isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
+import { INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT, isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
 
 import { evaluateMeasurementValue, parseMeasurementNumber } from './inspection-drawing/evaluateMeasurement';
 import { parseOptionalNumber } from './inspection-drawing/markerNumbering';
+import { resolveJudgementInputStatus, type MeasurementPointInputStatus } from './inspection-drawing/measurementPointInputStatus';
 
-import type { MeasurementPointInputStatus } from './inspection-drawing/measurementPointInputStatus';
 import type { PartMeasurementTemplateItemDto } from './types';
+
+/** 保存済みの項目の上下限。通しの点は上下限を持たないので、決まった値(0)を返す。 */
+export function savedTemplateItemToleranceBounds(
+  item: Pick<PartMeasurementTemplateItemDto, 'depthMode' | 'lowerLimit' | 'upperLimit'>
+): { isThrough: boolean; lowerLimit: number | null; upperLimit: number | null } {
+  if (isInspectionDrawingThroughDepthMode(item.depthMode)) {
+    return {
+      isThrough: true,
+      lowerLimit: INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT,
+      upperLimit: INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT
+    };
+  }
+  return {
+    isThrough: false,
+    lowerLimit: parseOptionalNumber(item.lowerLimit),
+    upperLimit: parseOptionalNumber(item.upperLimit)
+  };
+}
 
 export function resolveSelfInspectionTemplateItemInputStatus(
   item: PartMeasurementTemplateItemDto,
   raw: string
 ): MeasurementPointInputStatus {
-  if (item.valueKind === 'judgement') {
-    if (raw.trim() === '') return 'empty';
-    if (raw === 'PASS') return 'ok';
-    if (raw === 'FAIL') return 'ng';
-    return 'invalid';
-  }
-  const isThrough = isInspectionDrawingThroughDepthMode(item.depthMode);
-  const lower = parseOptionalNumber(item.lowerLimit);
-  const upper = parseOptionalNumber(item.upperLimit);
-  if (!isThrough && (lower === null || upper === null)) return 'tolerance_error';
+  if (item.valueKind === 'judgement') return resolveJudgementInputStatus(raw);
+  const { isThrough, lowerLimit: lower, upperLimit: upper } = savedTemplateItemToleranceBounds(item);
+  if (lower === null || upper === null) return 'tolerance_error';
   if (raw.trim() === '') return 'empty';
 
   const value = parseMeasurementNumber(raw);
   if (value === null) return 'invalid';
-  if (isThrough || lower === null || upper === null) return 'ok';
+  if (isThrough) return 'ok';
   return evaluateMeasurementValue(value, lower, upper) === 'ok' ? 'ok' : 'ng';
 }

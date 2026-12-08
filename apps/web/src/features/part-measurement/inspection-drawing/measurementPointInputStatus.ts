@@ -19,16 +19,19 @@ export const MEASUREMENT_POINT_INPUT_STATUS_LABEL: Record<MeasurementPointInputS
   invalid: '不正'
 };
 
+/** 合否(PASS/FAIL)で入力する項目の状態。検査図面の作成画面と自主検査の画面で共有する。 */
+export function resolveJudgementInputStatus(raw: string): MeasurementPointInputStatus {
+  if (raw.trim() === '') return 'empty';
+  if (raw === 'PASS') return 'ok';
+  if (raw === 'FAIL') return 'ng';
+  return 'invalid';
+}
+
 export function resolveMeasurementPointInputStatus(
   point: InspectionDrawingPoint,
   options?: InspectionDrawingPointToleranceOptions
 ): MeasurementPointInputStatus {
-  if (point.valueKind === 'judgement') {
-    if (point.testValue.trim() === '') return 'empty';
-    if (point.testValue === 'PASS') return 'ok';
-    if (point.testValue === 'FAIL') return 'ng';
-    return 'invalid';
-  }
+  if (point.valueKind === 'judgement') return resolveJudgementInputStatus(point.testValue);
   const bounds = toleranceBoundsFromPoint(point, options);
   if ('error' in bounds) return 'tolerance_error';
   const parsed = parseMeasurementNumber(point.testValue);

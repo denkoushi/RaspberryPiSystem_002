@@ -1,9 +1,8 @@
-import { INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { kioskInputClassName } from '../../../features/kiosk/kioskTheme';
-import { resolveSelfInspectionTemplateItemInputStatus } from '../selfInspectionTemplateItemInputStatus';
+import { resolveSelfInspectionTemplateItemInputStatus, savedTemplateItemToleranceBounds } from '../selfInspectionTemplateItemInputStatus';
 
 import {
   inspectionDrawingBoundedSelectShellClassName,
@@ -11,7 +10,7 @@ import {
   isSelfInspectionSessionChromeFocusTarget
 } from './inspectionDrawingKioskUi';
 import { formatInspectionDrawingToleranceDisplay } from './inspectionDrawingToleranceDisplay';
-import { parseOptionalNumber, toleranceBoundsFromPoint } from './markerNumbering';
+import { toleranceBoundsFromPoint } from './markerNumbering';
 import {
   MEASUREMENT_POINT_INPUT_STATUS_LABEL,
   resolveMeasurementPointInputStatus
@@ -109,12 +108,7 @@ export function InspectionDrawingValuePanel({
     if (!point || valueInputMode !== 'self_inspection_options') {
       return null;
     }
-    const savedBounds = savedTemplateItem && {
-      lowerLimit: savedTemplateItem.depthMode === 'through'
-        ? INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT : parseOptionalNumber(savedTemplateItem.lowerLimit),
-      upperLimit: savedTemplateItem.depthMode === 'through'
-        ? INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT : parseOptionalNumber(savedTemplateItem.upperLimit)
-    };
+    const savedBounds = savedTemplateItem && savedTemplateItemToleranceBounds(savedTemplateItem);
     const buildOptions = measurementValueInputKind === 'dimension_hundredths'
       ? buildSelfInspectionDimensionTenthsOptions
       : buildSelfInspectionMeasurementValueOptions;
