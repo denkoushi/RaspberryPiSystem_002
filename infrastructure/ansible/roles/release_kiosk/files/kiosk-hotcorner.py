@@ -132,6 +132,12 @@ class WaylandCorner:
         window = self.window = Gtk.Window(decorated=False, accept_focus=False)
         window.set_default_size(4, 4)
         window.set_opacity(0)
+        # Measured on labwc 0.20 + gtk-layer-shell 0.9: a window without a
+        # child never attaches a buffer, stays unmapped, and gets no pointer
+        # enter. An empty drawing area makes GTK paint (fully transparent).
+        area = Gtk.DrawingArea()
+        area.set_size_request(4, 4)
+        window.add(area)
         GtkLayerShell.init_for_window(window)
         GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_exclusive_zone(window, -1)
@@ -141,7 +147,7 @@ class WaylandCorner:
         window.connect("enter-notify-event", self.set_inside, True)
         window.connect("leave-notify-event", self.set_inside, False)
         window.connect("destroy", self.mark_closed)
-        window.show()
+        window.show_all()
 
     def set_inside(self, _window, _event, inside):
         self.inside = inside
