@@ -368,14 +368,11 @@ export class LoanReportEvaluationService {
     const balanceViz = { slackPct, pressurePct };
 
     const findings = this.buildFindings({
-      supplyState,
       supplyScore,
-      complianceState,
       complianceScore,
       trendLabel: trend.labels,
       displayReturnRate: complianceScore,
       periodBorrowCount: summary.periodBorrowCount,
-      periodReturnCount: summary.periodReturnCount,
       overdueRate,
       utilization,
       overdueOpenCount: summary.overdueOpenCount,
@@ -468,14 +465,11 @@ export class LoanReportEvaluationService {
   }
 
   private buildFindings(params: {
-    supplyState: string;
     supplyScore: number;
-    complianceState: string;
     complianceScore: number;
     trendLabel: string[];
     displayReturnRate: number;
     periodBorrowCount: number;
-    periodReturnCount: number;
     overdueRate: number;
     utilization: number;
     overdueOpenCount: number;

@@ -5,6 +5,19 @@ import { LoanReportHtmlRenderer } from './loan-report-html-renderer.js';
 import { LoanReportGmailDraftService } from './loan-report-gmail-draft.service.js';
 import { LoanReportGmailSendService } from './loan-report-gmail-send.service.js';
 
+type LoanReportBuildParams = {
+  category: LoanReportCategoryKey;
+  periodFrom: Date;
+  periodTo: Date;
+  monthlyMonths: number;
+  timeZone?: string;
+  site?: string;
+  author?: string;
+  measuringInstrumentId?: string;
+  riggingGearId?: string;
+  itemId?: string;
+};
+
 export class LoanReportService {
   constructor(
     private readonly aggregate = LoanReportAggregateService.createDefault(),
@@ -18,18 +31,7 @@ export class LoanReportService {
     return new LoanReportService();
   }
 
-  async buildPreview(params: {
-    category: LoanReportCategoryKey;
-    periodFrom: Date;
-    periodTo: Date;
-    monthlyMonths: number;
-    timeZone?: string;
-    site?: string;
-    author?: string;
-    measuringInstrumentId?: string;
-    riggingGearId?: string;
-    itemId?: string;
-  }): Promise<LoanReportPreviewPayload> {
+  async buildPreview(params: LoanReportBuildParams): Promise<LoanReportPreviewPayload> {
     const q: LoanReportAggregateQuery = {
       category: params.category,
       periodFrom: params.periodFrom,
@@ -51,20 +53,7 @@ export class LoanReportService {
     return { reportModel, html };
   }
 
-  async createGmailDraft(params: {
-    category: LoanReportCategoryKey;
-    periodFrom: Date;
-    periodTo: Date;
-    monthlyMonths: number;
-    timeZone?: string;
-    site?: string;
-    author?: string;
-    measuringInstrumentId?: string;
-    riggingGearId?: string;
-    itemId?: string;
-    subject: string;
-    to?: string;
-  }): Promise<{ draftId: string; messageId?: string; reportModel: LoanReportPreviewPayload['reportModel'] }> {
+  async createGmailDraft(params: LoanReportBuildParams & { subject: string; to?: string }): Promise<{ draftId: string; messageId?: string; reportModel: LoanReportPreviewPayload['reportModel'] }> {
     const preview = await this.buildPreview(params);
     const draft = await this.gmailDraft.createDraft({
       reportModel: preview.reportModel,
@@ -75,20 +64,7 @@ export class LoanReportService {
     return { ...draft, reportModel: preview.reportModel };
   }
 
-  async sendGmailMessage(params: {
-    category: LoanReportCategoryKey;
-    periodFrom: Date;
-    periodTo: Date;
-    monthlyMonths: number;
-    timeZone?: string;
-    site?: string;
-    author?: string;
-    measuringInstrumentId?: string;
-    riggingGearId?: string;
-    itemId?: string;
-    subject: string;
-    to: string;
-  }): Promise<{ messageId: string; reportModel: LoanReportPreviewPayload['reportModel'] }> {
+  async sendGmailMessage(params: LoanReportBuildParams & { subject: string; to: string }): Promise<{ messageId: string; reportModel: LoanReportPreviewPayload['reportModel'] }> {
     const preview = await this.buildPreview(params);
     const sent = await this.gmailSend.sendMessage({
       reportModel: preview.reportModel,
