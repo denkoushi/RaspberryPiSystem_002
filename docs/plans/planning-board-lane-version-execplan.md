@@ -13,9 +13,9 @@
 ## Progress
 
 - [x] (2026-12-07 JST) 現行の読み取り、書き込み、画面キュー、キャッシュと既存 migration を調べ、設計と確認項目を記載。
-- [ ] A1 / A2 / A3 で版テーブル、ボード内外のトリガー、PostgreSQL の網羅テストを追加。
-- [ ] A2 の migration と統合テストを追加。使い捨て DB での適用、CSV 取り込み時間の前後比較、保存の待ち時間の計測が残る。
-- [x] (2026-12-08 JST) A3 の migration と依存表の照合テストを追加。使い捨て PostgreSQL で列版の結合テスト 77 件が通過。本番相当の取り込み・保存の時間計測は反映後に行う。
+- [x] A1 の版テーブルとボード内のトリガーをマージし、本番に反映。
+- [x] A2 の共有ソースのトリガーと結合テストをマージし、本番に反映。
+- [ ] A3 の残りのソースと依存表の照合テストは PR #3391 でレビュー中。未マージ・本番未適用。
 - [ ] B1 / B2 で DB 版の読み取りと保存を順に公開し、旧キオスクとの互換を確認。
 - [ ] B3 / B4 で画面キューを修正し、DB 版へ切り替え。
 - [ ] C で旧クライアントの利用状況を確認し、ハッシュ照合を撤去。
@@ -42,6 +42,8 @@
 - 2026-12-07 ボード側の列は flush で予約行を取った後に解決し直す（並行する移動で移動先の版の更新が漏れるため）。
 - 2026-12-08 A3。片・工程と設定は拠点・ダッシュボード単位で変更キーを20件まで保持し、A2と同じ遅延 flush で対象列に合流する。片の後工程とペアの相方をたどり、工程別工数は時間の参照資源から配置先を引く。
 - 2026-12-08 A3。不足列の初期登録は候補を集めてから予約行を主キー順に取得し、既存版を保持する。片同期中は予約行を取らず、COMMIT 時の列更新だけに使う。
+- 2026-12-08 A3 レビュー。同期は差分を書き、工数忘れ・品番・相方は実際に影響する列を進める。品番から CSV の論理キーを探す処理は予約行の取得前に行う。
+- 2026-12-08 ユーザー決定。購買の入荷と状態メールの入荷・相方待ち表示は保存照合の対象外とする。保存を止めず、知らせも出さず、表示は次の読み込みで新しくする。
 - 2026-12-08 ユーザー決定。置場・照合表示は列の版の対象外のままとする。保存を止めず、知らせも出さず、表示は次の読み込みで新しくする。
 - 2026-12-08 ユーザー決定（B2 に入れる）。列の版が合わなくても、動かした棒そのものと置き先の前後の棒が変わっていなければ、サーバーが最新の並びに当てて保存し直し、画面に知らせは出さない。409 で止めて読み直してもらうのは、同じ棒か置き先の前後の棒を他端末や取り込みが同時に変えたときだけ。取り込み中は全列の版が進むため、関係ない保存まで止めないための変更。「前後の棒」の定義と、分割・完了・テスト加工が絡む操作の判定は B2 の設計で決め、判定が難しい型は 409 のままとする。
 
@@ -98,9 +100,9 @@ CSV 側、SQL migration、ルートなど別ディレクトリはリポジトリ
 | 旧順位の登録・自動登録・解除。 `production-schedule-auto-rank.service.ts:72,94`、`production-schedule-command.service.ts:492,500`、`order-assignment/order-assignment-release.repository.ts:101,154`。 | ボードが読むのは `source.ts:217–232` の OrderAssignment。旧新の siteKey / location の両方で元・実効列を対象にする。GlobalRowRank / GlobalRank / 一時順位は旧リーダーボード・納期管理側で、ボードの `readRanks` には入らない。 |
 | D日程の取り込み・自動登録。 `d-schedule-minutes/apply-d-schedule-minutes.service.ts:124,185–200`、`d-schedule-minutes/auto-register-d-schedule-minutes.service.ts:174,194`。 | DScheduleMinutes / KindMembership から旧新製番の全対象列。自動登録と計時整列は State / Mount でも検知。 |
 | SCAW 補足、手入力納期の設定・解除。 `order-supplement-sync.pipeline.ts:325,503,548,566`、`shared-schedule-fields.repository.ts:46–53`、`due-date-writeback.service.ts:83–91`、`due-management-command.service.ts:366–374`、`empty-row-note.ts:7`。 | OrderSupplement / RowNote を旧新の親から全サイトへ。製番納期の参照元も `grinding-planning-board-due-scope.service.ts:419–432` に従い SeibanDueDate / SeibanProcessingDueDate の旧新製番で拾う。 |
-| 品番の表面処理区分。 `shared-schedule-fields.repository.ts:111–120` が設定・解除し、`grinding-planning-board-due-scope.service.ts:150,319` が納期適用対象を選ぶ。 | PartProcessingType の旧新品番から、関連製番の列を全サイトで対象にする。 |
+| 品番の表面処理区分。 `shared-schedule-fields.repository.ts:111–120` が設定・解除し、`grinding-planning-board-due-scope.service.ts:150,319` が納期適用対象を選ぶ。 | PartProcessingType の旧新品番に一致する行の列を全サイトで対象にする。 |
 | ペア、同型機グループ、資源の所要時間と工程別内訳、資源能力と設定。 `pairs.ts:58–71`、`same-model-resource-groups.service.ts:121–156`、`grinding-planning-board-resource-minutes.service.ts:100–216`、`grinding-planning-board-resource-capacity.service.ts:54–62`。 | Pair はサイトの対象品番、SameModelResourceGroup / Member は旧新メンバー、Minutes / Capacity は旧新資源。工程別所要時間は参照元資源から実効列へも展開する。 |
-| 区分・資源マスター・不足標準工数・製番機種名。 `production-schedule-settings.service.ts:79`、`apps/api/src/scripts/import-resource-groupcd.ts:92`、`missing-standard-hours-process.ts:71–73`、`seiban-machine-name-supplement-sync.pipeline.ts:141,149,179`。 | ResourceCategoryConfig は影響サイトの全列、ResourceMaster は対象資源、MissingStandardHoursProcess / SeibanMachineNameSupplement は旧新製番の対象列。 |
+| 区分・資源マスター・不足標準工数・製番機種名。 `production-schedule-settings.service.ts:79`、`apps/api/src/scripts/import-resource-groupcd.ts:92`、`missing-standard-hours-process.ts`、`seiban-machine-name-supplement-sync.pipeline.ts`。 | ResourceCategoryConfig は影響サイトの全列、ResourceMaster は資源CDと資源グループの変更、MissingStandardHoursProcess は旧新の `fkoteicd`、SeibanMachineNameSupplement は旧新製番の列を対象にする。 |
 
 `read.ts:425–458` で後付けする置場・照合表示などの参照情報と、時計だけで変わる経過時間・表示期限は、保存する列の状態と別の表示更新とする。
 列の版の対象外とする表示: 完了済みの行の完了時刻だけの変化(`Progress.updatedAt`)と、LSLH の★・送り先(状態メールのダッシュボード側)。保存の照合に使わないため。

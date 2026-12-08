@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
-import { rethrowWriteConflict } from '../../../lib/serialization-failure.js';
+import { isSerializationFailure, rethrowWriteConflict } from '../../../lib/serialization-failure.js';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { STATIC_GRINDING_RESOURCE_CDS } from '../policies/resource-category-policy.service.js';
@@ -13,6 +13,7 @@ type PlanningPair = Prisma.ProductionScheduleGrindingPlanningBoardPairGetPayload
 type PairPart = { partCode: string; partName: string };
 type CountedPairPart = PairPart & { seibanCount: number };
 const PAIR_STATUS_NAME_TERMS = ['足', '脚', 'スタンド'] as const;
+const MAX_PAIR_TRANSACTION_ATTEMPTS = 6;
 
 const grindingRows = () => Prisma.sql`
   WITH grinding_rows AS (
@@ -38,31 +39,38 @@ export async function createPlanningPair(siteKey: string, pair: Omit<PlanningPai
   if (firstPartCode === secondPartCode) throw new ApiError(400, '異なる品番を選んでください', undefined, 'SAME_PLANNING_PAIR_PART');
   const scope = pairScope(siteKey);
   const codes = [firstPartCode, secondPartCode];
-  try {
-    // Serializable protects both columns as one membership check during concurrent inserts.
-    return await prisma.$transaction(async (tx) => {
-      const existing = await tx.productionScheduleGrindingPlanningBoardPair.findFirst({
-        where: { ...scope, OR: [{ firstPartCode: { in: codes } }, { secondPartCode: { in: codes } }] },
-        select: pairSelect
-      });
-      if (existing) {
-        if (codes.includes(existing.firstPartCode) && codes.includes(existing.secondPartCode)) return existing;
-        throw new ApiError(409, 'すでに組に入っている品番です', undefined, 'PLANNING_PAIR_PART_IN_USE');
+  const insertPair = async (tx: Prisma.TransactionClient) => {
+    const existing = await tx.productionScheduleGrindingPlanningBoardPair.findFirst({
+      where: { ...scope, OR: [{ firstPartCode: { in: codes } }, { secondPartCode: { in: codes } }] },
+      select: pairSelect
+    });
+    if (existing) {
+      if (codes.includes(existing.firstPartCode) && codes.includes(existing.secondPartCode)) return existing;
+      throw new ApiError(409, 'すでに組に入っている品番です', undefined, 'PLANNING_PAIR_PART_IN_USE');
+    }
+    const present = await tx.$queryRaw<PairPart[]>(Prisma.sql`
+      ${grindingRows()}
+      SELECT DISTINCT part_code AS "partCode", part_name AS "partName"
+      FROM grinding_rows
+      WHERE (part_code, part_name) IN ((${firstPartCode}, ${firstPartName}), (${secondPartCode}, ${secondPartName}))
+    `);
+    if (present.length !== 2) throw new ApiError(400, '研削の日程にある品番を選んでください', undefined, 'UNKNOWN_PLANNING_PAIR_PART');
+    return tx.productionScheduleGrindingPlanningBoardPair.create({
+      data: { ...scope, ...pair }, select: pairSelect
+    });
+  };
+  // Serializable protects membership in both columns. A deferred lane bump can conflict at COMMIT.
+  for (let attempt = 0; attempt < MAX_PAIR_TRANSACTION_ATTEMPTS; attempt += 1) {
+    try {
+      return await prisma.$transaction(insertPair, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (!isSerializationFailure(error) || attempt === MAX_PAIR_TRANSACTION_ATTEMPTS - 1) {
+        rethrowWriteConflict(error, 'STALE_PLANNING_PAIRS', '組が更新されています。再読み込みしてください', { uniqueViolation: true });
       }
-      const present = await tx.$queryRaw<PairPart[]>(Prisma.sql`
-        ${grindingRows()}
-        SELECT DISTINCT part_code AS "partCode", part_name AS "partName"
-        FROM grinding_rows
-        WHERE (part_code, part_name) IN ((${firstPartCode}, ${firstPartName}), (${secondPartCode}, ${secondPartName}))
-      `);
-      if (present.length !== 2) throw new ApiError(400, '研削の日程にある品番を選んでください', undefined, 'UNKNOWN_PLANNING_PAIR_PART');
-      return tx.productionScheduleGrindingPlanningBoardPair.create({
-        data: { ...scope, ...pair }, select: pairSelect
-      });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-  } catch (error) {
-    rethrowWriteConflict(error, 'STALE_PLANNING_PAIRS', '組が更新されています。再読み込みしてください', { uniqueViolation: true });
+      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1) + Math.floor(Math.random() * 10)));
+    }
   }
+  throw new Error('unreachable');
 }
 
 export async function deletePlanningPair(siteKey: string, id: string) {

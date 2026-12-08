@@ -22,6 +22,8 @@ import {
   normalizeGrindingPlanningBoardResourceCd
 } from '../grinding-planning-board-projection.js';
 import { saveGrindingPlanningBoardResourcePartMinutes } from '../grinding-planning-board-resource-minutes.service.js';
+import { replaceMissingStandardHoursProcesses } from '../missing-standard-hours-process.js';
+import { mapToCreateInputs, runSeibanMachineNameSupplementReplacementTransaction } from '../seiban-machine-name-supplement-sync.pipeline.js';
 import { lockOperationDefinitionPieces } from '../sessaku-pieces/piece-operation-definitions.js';
 import { sessakuPieceKeyFromRow } from '../sessaku-pieces/piece-key.js';
 import { lockSessakuPieceSourceRows, synchronizeSessakuPieceSources } from '../sessaku-pieces/piece-sync.js';
@@ -1278,11 +1280,14 @@ const a3Handler = { handler: 'queue_planning_board_lane_a3_source' };
 // A table needs either the trigger contract or a reason why its changes do not advance a lane.
 const dependencies: Record<string, { handler: string; unversioned?: string } | { excluded: string }> = {
   CsvDashboard: { excluded: 'Source configuration and dashboard identity, with FK cascades on data tables.' },
-  CsvDashboardIngestRun: a2Handler,
+  CsvDashboardIngestRun: {
+    ...a2Handler,
+    unversioned: 'Status-mail publication refreshes arrival and pair-wait display on the next read, without save conflicts or notices.'
+  },
   CsvDashboardRawRevision: { excluded: 'Fetch and cache generation; publication uses IngestRun and RowSeen.' },
   CsvDashboardRow: {
     handler: 'queue_planning_board_csv_row_change',
-    unversioned: 'Status-mail LSLH star and send-out destination are display-only.'
+    unversioned: 'Status-mail arrival, pair-wait, LSLH star and send-out destination are display-only and excluded from save checks.'
   },
   ProductionScheduleRowSeen: { handler: 'queue_planning_board_row_seen_change' },
   ProductionScheduleGrindingPlanningBoardArrival: a1Handler,
@@ -1359,7 +1364,9 @@ const dependencies: Record<string, { handler: string; unversioned?: string } | {
   ProductionScheduleResourceMonthlyCapacity: { excluded: 'Separate load-balancing capacity.' },
   ProductionScheduleResourceWorkCalendar: { excluded: 'Separate load-balancing calendar; board uses its own capacity settings.' },
   ProductionScheduleSessakuPieceAuditLog: { excluded: 'Piece operation audit trail; projection reads the underlying piece tables.' },
-  PurchaseOrderLookupRow: { excluded: 'Purchase order lookup in the ingest dependency graph.' },
+  PurchaseOrderLookupRow: {
+    excluded: 'Purchase arrival and pair-wait are display-only and excluded from save checks. Refresh on the next read without notices.'
+  },
   Site: { excluded: 'Site identity, used for future lane registration and site-scoped writes.' },
   pg_attribute: { excluded: 'Retention reads the FK catalog to avoid deleting referenced source rows.' },
   pg_constraint: { excluded: 'Retention reads the FK catalog to avoid deleting referenced source rows.' },
@@ -1504,6 +1511,9 @@ describeDatabase('A3 planning board lane sources (PostgreSQL)', () => {
     await expectBumpAndRollback(f, affected, () => tx.productionScheduleSessakuPieceSet.update({
       where: { id: piece.pieceSetId }, data: { plannedQuantity: 3 }
     }));
+    await expectBumpAndRollback(f, [], () => tx.productionScheduleSessakuPieceSet.update({
+      where: { id: piece.pieceSetId }, data: { autoUnitSplitHeldAt: day, version: { increment: 1 } }
+    }));
     await expectBumpAndRollback(f, affected, () => tx.productionScheduleSessakuPieceSet.delete({
       where: { id: piece.pieceSetId }
     }));
@@ -1634,6 +1644,27 @@ describeDatabase('A3 planning board lane sources (PostgreSQL)', () => {
     }));
   }));
 
+  it('keeps the unset minutes source separate from a split whose leading source is null', () => withFixture(async (f) => {
+    const { tx, site } = f;
+    const piece = await newPiece(f);
+    await tx.productionScheduleSessakuPieceOpSplit.create({
+      data: { pieceId: piece.id, fromOpNo: 2, sourceResourceCd: 'OTHER', leadingSourceResourceCd: null }
+    });
+    await tx.productionScheduleGrindingPlanningBoardOverride.create({
+      data: { ...site, itemKey: `pieceops:${piece.id}:2`, overrideResourceCd: 'NEXT' }
+    });
+    await expectBumpAndRollback(f, laneKeys(['未設定']), () =>
+      tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.create({
+        data: { ...site, resourceCd: '未設定', source: 'own' }
+      })
+    );
+    await expectBumpAndRollback(f, laneKeys(['MAIN', 'NEXT', 'OTHER']), () =>
+      tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.create({
+        data: { ...site, resourceCd: 'OTHER', source: 'own' }
+      })
+    );
+  }));
+
   it('publishes the minutes writer to split placements in two seibans with the same part', () => withA2Fixture(async (f) => {
     const { tx, site } = f;
     for (const [fseiban, destination] of [[sourceData.FSEIBAN, 'NEXT'], ['SEIBAN-B', 'LATER']]) {
@@ -1659,19 +1690,24 @@ describeDatabase('A3 planning board lane sources (PostgreSQL)', () => {
     });
   }));
 
-  it('expands old/new part processing types to the associated seibans and their lanes', () => withFixture(async (f) => {
+  it('scopes old/new part processing types to matching parts rather than the entire seiban', () => withFixture(async (f) => {
     const { tx, csvDashboardId } = f;
     await createRow(tx, csvDashboardId, { ...sourceData, FSIGENCD: 'NEXT', FHINCD: 'SAME-SEIBAN' });
     await createRow(tx, csvDashboardId, { ...sourceData, FSEIBAN: 'SEIBAN-B', FSIGENCD: 'THIRD', FHINCD: 'OTHER-PART' });
+    await tx.csvDashboardRow.createMany({
+      data: Array.from({ length: 21 }, (_, i) => ({
+        csvDashboardId, occurredAt: day, rowData: { ...sourceData, FSEIBAN: `SAME-PART-${i}`, FSIGENCD: 'LATER' }
+      }))
+    });
     const value = await tx.productionSchedulePartProcessingType.create({
       data: { csvDashboardId, fhincd: sourceData.FHINCD, processingType: 'N' }
     });
-    await expectBumpAndRollback(f, laneKeys(['MAIN', 'NEXT', 'THIRD'], bothSites), () =>
+    await expectBumpAndRollback(f, laneKeys(['MAIN', 'THIRD', 'LATER'], bothSites), () =>
       tx.productionSchedulePartProcessingType.update({ where: { id: value.id }, data: { fhincd: 'OTHER-PART' } })
     );
   }));
 
-  it('scopes Pair edits and arrival changes to the counterpart lane at the same site', () => withFixture(async (f) => {
+  it('scopes Pair edits, arrivals and completion to the counterpart lane at the same site', () => withA2Fixture(async (f) => {
     const { tx, site, row } = f;
     const counterpart = await createRow(tx, f.csvDashboardId, { ...sourceData, FHINCD: 'PAIR', FSIGENCD: 'NEXT' });
     await tx.productionScheduleGrindingPlanningBoardOverride.create({
@@ -1689,6 +1725,37 @@ describeDatabase('A3 planning board lane sources (PostgreSQL)', () => {
         data: { ...site, itemKey: row.itemKey, arrivalDate: day }
       })
     );
+    await expectBumpAndRollback(f, laneKeys(['MAIN', 'NEXT', 'THIRD']), () =>
+      tx.productionScheduleGrindingPlanningBoardFirstProcessArrival.create({
+        data: { ...site, itemKey: row.itemKey, state: 'arrived', recordedAt: day }
+      })
+    );
+    const source = { csvDashboardId: f.csvDashboardId, csvDashboardRowId: row.sourceRowId };
+    const pairedLanes = [...main, ...laneKeys(['NEXT', 'THIRD'])];
+    await createRow(tx, f.csvDashboardId, { ...sourceData, FKOJUN: '200', FSIGENCD: 'LATER' });
+    await createRow(tx, f.csvDashboardId, {
+      ...sourceData, FHINCD: 'PAIR', FKOJUN: '200', FSIGENCD: 'OTHER', ProductNo: '02'
+    });
+    const completionLanes = [...pairedLanes, ...laneKeys(['LATER'], bothSites), ...laneKeys(['OTHER'])];
+    await expectBumpAndRollback(f, completionLanes, () => tx.productionScheduleProgress.create({
+      data: { ...source, isCompleted: true }
+    }));
+    const piece = await newPiece(f);
+    await expectBumpAndRollback(f, pairedLanes, () => tx.productionScheduleSessakuPiece.update({
+      where: { id: piece.id }, data: { isCompleted: true, completedAt: day }
+    }));
+    await expectBumpAndRollback(f, main, () => tx.productionScheduleSessakuPiece.update({
+      where: { id: piece.id }, data: { quantity: 3 }
+    }));
+    await expectBumpAndRollback(f, laneKeys(['MAIN']), () => tx.productionScheduleGrindingPlanningBoardOverride.create({
+      data: { ...site, itemKey: row.itemKey, orderPinned: true }
+    }));
+    await expectBumpAndRollback(f, main, () => tx.productionScheduleRowNote.create({
+      data: { ...source, note: 'memo', dueDate: day }
+    }));
+    await expectBumpAndRollback(f, laneKeys(['MAIN']), () => tx.productionScheduleOrderAssignment.create({
+      data: { ...source, siteKey: site.siteKey, location: site.siteKey, resourceCd: 'MAIN', orderNumber: 1 }
+    }));
   }));
 
   it('scopes category changes to the affected site and resource master changes to old/new codes', () => withFixture(async (f) => {
@@ -1703,18 +1770,29 @@ describeDatabase('A3 planning board lane sources (PostgreSQL)', () => {
     await expectBumpAndRollback(f, laneKeys(['MAIN', 'NEXT'], bothSites), () =>
       tx.productionScheduleResourceMaster.update({ where: { id: value.id }, data: { resourceCd: 'NEXT' } })
     );
+    await expectBumpAndRollback(f, main, () => tx.productionScheduleResourceMaster.update({
+      where: { id: value.id }, data: { resourceGroupCd: 'S-1' }
+    }));
+    await expectBumpAndRollback(f, [], () => tx.productionScheduleResourceMaster.update({
+      where: { id: value.id }, data: { resourceName: randomUUID(), resourceClassCd: 'C', groupCd: 'D' }
+    }));
   }));
 
-  it('captures old/new missing-hours donors and both evidence resources', () => withFixture(async (f) => {
+  it('scopes changes in missing-hours evidence to its resources even when a donor is absent', () => withFixture(async (f) => {
     const { tx, csvDashboardId, row } = f;
     const later = await createRow(tx, csvDashboardId, { ...sourceData, FSEIBAN: 'SEIBAN-B', FSIGENCD: 'NEXT', ProductNo: '02' });
     const evidence = await tx.productionScheduleMissingStandardHoursProcess.create({
       data: { csvDashboardId, csvDashboardRowId: row.sourceRowId, fsezono: '01', fkojun: '200', fkoteicd: 'THIRD',
         statusCode: 'S', sourceUpdatedAt: day }
     });
-    await expectBumpAndRollback(f, laneKeys(['MAIN', 'NEXT', 'THIRD', 'LATER'], bothSites), () =>
+    await expectBumpAndRollback(f, laneKeys(['THIRD', 'LATER'], bothSites), () =>
       tx.productionScheduleMissingStandardHoursProcess.update({ where: { id: evidence.id }, data: {
         csvDashboardRowId: later.sourceRowId, fsezono: '02', fkoteicd: 'LATER'
+      } })
+    );
+    await expectBumpAndRollback(f, laneKeys(['THIRD'], bothSites), () =>
+      tx.productionScheduleMissingStandardHoursProcess.update({ where: { id: evidence.id }, data: {
+        csvDashboardRowId: randomUUID()
       } })
     );
   }));
@@ -1730,10 +1808,16 @@ describeDatabase('A3 planning board lane sources (PostgreSQL)', () => {
       data: { csvDashboardId, csvDashboardRowId: row.sourceRowId, fsezono: '01', fkojun: '200', fkoteicd: 'NEXT',
         statusCode: 'S', sourceUpdatedAt: day }
     });
-    await expectBumpAndRollback(f, laneKeys(['NEXT'], bothSites), () => tx.csvDashboardRow.create({
-      data: { csvDashboardId: supplementId, occurredAt: day,
-        rowData: { ProductNo: '01', FKOJUN: '200', FSIGENCD: 'NEXT', FSEIZANSU: '2' } }
-    }));
+    const match = { ProductNo: '01', FKOJUN: '200', FSIGENCD: 'NEXT', FSEIZANSU: '2' };
+    const unrelated = [
+      ...Array.from({ length: 21 }, (_, i) => ({ ...match, ProductNo: `UNMATCHED-${i}` })),
+      { ...match, FKOJUN: '201' }, { ...match, FSIGENCD: 'THIRD' }, { ...match, FHINCD: 'OTHER-PART' },
+    ];
+    const insert = (rows: (typeof unrelated)[number][]) => tx.csvDashboardRow.createMany({
+      data: rows.map((rowData) => ({ csvDashboardId: supplementId, occurredAt: day, rowData }))
+    });
+    await expectBumpAndRollback(f, [], () => insert(unrelated));
+    await expectBumpAndRollback(f, laneKeys(['NEXT'], bothSites), () => insert([...unrelated, match]));
   }));
 
   it('captures old/new seiban machine names from the configured supplement feed', () => withA2Fixture(async (f) => {
@@ -1747,6 +1831,135 @@ describeDatabase('A3 planning board lane sources (PostgreSQL)', () => {
       tx.productionScheduleSeibanMachineNameSupplement.update({ where: { id: value.id }, data: { fseiban: 'SEIBAN-B' } })
     );
   }));
+
+  it('leaves lane versions unchanged when missing standard hours are synchronized twice', () => withA2Fixture(async (f) => {
+    const { tx, csvDashboardId } = f;
+    await createRow(tx, csvDashboardId, { ...sourceData, FSEIBAN: 'SEIBAN-B', ProductNo: '02', FSIGENCD: 'NEXT' });
+    const sync = () => replaceMissingStandardHoursProcesses(tx, [{
+      sourceRowId: 'status-mail-row', fsezono: '01', fkojun: '200', fkoteicd: 'NEXT', statusCode: 'S',
+      sourceUpdatedAt: day, hasUnparseableDate: false
+    }]);
+    await expectBump(f, laneKeys(['NEXT'], bothSites), sync);
+    const model = tx.productionScheduleMissingStandardHoursProcess;
+    const first = await model.findMany({ where: { csvDashboardId } });
+    expect(first).toHaveLength(1);
+    await expectBump(f, [], sync);
+    expect(await model.findMany({ where: { csvDashboardId } })).toEqual(first);
+  }));
+
+  it('leaves lane versions unchanged when the machine-name supplement is synchronized twice', () =>
+    withTwoConnections(async (f) => {
+      const source = PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID;
+      const model = db!.productionScheduleSeibanMachineNameSupplement;
+      const where = { sourceCsvDashboardId: source };
+      const read = () => versions({ ...f, tx: db! });
+      const createInputs = mapToCreateInputs(new Map([[sourceData.FSEIBAN, '機種 A']]), source);
+      const sync = () => runSeibanMachineNameSupplementReplacementTransaction(db!, { scanned: 1, createInputs });
+      try {
+        await model.deleteMany({ where });
+        const before = await read();
+        expect(await sync()).toEqual({ scanned: 1, normalized: 1, upserted: 1, pruned: 0 });
+        const after = await read();
+        expect(after).toEqual({ ...before, ...Object.fromEntries(main.map((key) => [key, before[key] + 1n])) });
+        const row = await model.findFirstOrThrow({ where });
+        expect(await sync()).toEqual({ scanned: 1, normalized: 1, upserted: 0, pruned: 0 });
+        expect(await read()).toEqual(after);
+        expect(await model.findFirstOrThrow({ where })).toEqual(row);
+      } finally {
+        await model.deleteMany({ where });
+      }
+    }, PRODUCTION_SCHEDULE_DASHBOARD_ID)
+  );
+
+  it('resolves part and pair keys before COMMIT with 60000 unrelated production rows', () =>
+    withTwoConnections(async (f, writer, observer) => {
+      await createRow(db!, f.csvDashboardId, { ...sourceData, FHINCD: 'PAIR', FSIGENCD: 'NEXT' });
+      await writer.query(`
+        INSERT INTO "CsvDashboardRow" (id, "csvDashboardId", "occurredAt", "rowData", "updatedAt")
+        SELECT $1 || '-' || n, $1, now(),
+               jsonb_build_object('FSEIBAN', 'unrelated-' || n, 'FHINCD', 'OTHER-PART', 'FSIGENCD', 'OTHER', 'FKOJUN', '100', 'ProductNo', '01'),
+               now()
+        FROM generate_series(1, 60000) n
+      `, [f.csvDashboardId]);
+      await writer.query('ANALYZE "CsvDashboardRow"');
+      const read = () => versions({ ...f, tx: db! });
+      const writes = [
+        ['PartProcessingType', `
+          INSERT INTO "ProductionSchedulePartProcessingType" (id, "csvDashboardId", fhincd, "processingType", "updatedAt")
+          VALUES ($1, $2, $3, 'N', now())
+        `, [randomUUID(), f.csvDashboardId, sourceData.FHINCD], main],
+        ['Pair', `
+          INSERT INTO "ProductionScheduleGrindingPlanningBoardPair"
+            (id, "csvDashboardId", "siteKey", "firstPartCode", "firstPartName", "secondPartCode", "secondPartName")
+          VALUES ($1, $2, $3, $4, 'A', 'PAIR', 'B')
+        `, [randomUUID(), f.csvDashboardId, primarySite, sourceData.FHINCD], laneKeys(['MAIN', 'NEXT'])]
+      ] as const;
+      for (const [label, sql, values, affected] of writes) {
+        const before = await read();
+        await writer.query('BEGIN');
+        try {
+          const writeStarted = performance.now();
+          await writer.query(sql, [...values]);
+          const writeMs = performance.now() - writeStarted;
+          const { rows: [queued] } = await writer.query<{ size: number }>(`
+            SELECT jsonb_array_length(current_setting('planning_board.lane_a3')::jsonb->0->'keys') AS size
+          `);
+          expect(queued.size).toBe(label === 'Pair' ? 2 : 1);
+          expect(await read()).toEqual(before);
+          // The searching statement has finished and another transaction can still take the gate.
+          const gate = await observer.query(`
+            SELECT 1 FROM "ProductionScheduleGrindingPlanningBoardLaneVersion"
+            WHERE "csvDashboardId" = $1 AND "siteKey" = '' AND "resourceCd" = ''
+            FOR NO KEY UPDATE NOWAIT
+          `, [f.csvDashboardId]);
+          expect(gate.rowCount).toBe(1);
+          const commitStarted = performance.now();
+          await writer.query('COMMIT');
+          const commitMs = performance.now() - commitStarted;
+          console.info(`${label} with 60000 unrelated CSV rows: statement ${writeMs} ms, COMMIT ${commitMs} ms`);
+          expect(commitMs).toBeLessThan(200);
+          expect(await read()).toEqual({ ...before, ...Object.fromEntries(affected.map((key) => [key, before[key] + 1n])) });
+        } finally {
+          await writer.query('ROLLBACK');
+          if (label === 'PartProcessingType') {
+            await db!.productionSchedulePartProcessingType.deleteMany({ where: { id: values[0] } });
+          }
+        }
+      }
+    }, PRODUCTION_SCHEDULE_DASHBOARD_ID)
+  );
+
+  it.each(['lane_changes', 'lane_targets', 'dashboard scope'])('skips piece, operation and split queues after %s covers the lanes',
+    (coveredBy) => withA2Fixture(async (f) => {
+      const { tx, csvDashboardId } = f;
+      const piece = await newPiece(f);
+      await flushLaneChanges(tx);
+      if (coveredBy === 'lane_changes') {
+        await tx.csvDashboardIngestRun.create({ data: { csvDashboardId, status: 'COMPLETED', completedAt: day } });
+      } else if (coveredBy === 'lane_targets') {
+        await tx.$executeRaw`SELECT queue_planning_board_lane_changes('{"all_lanes":true}'::jsonb)`;
+      } else {
+        await tx.$executeRaw`SELECT queue_planning_board_lane_a3(jsonb_build_array(
+          jsonb_build_object('dashboard', ${csvDashboardId}::text, 'kind', 'scope')))`;
+      }
+      const pending = () => tx.$queryRaw<Array<{ shared: string; board: string; a3: string }>>`
+        SELECT current_setting('planning_board.lane_changes', true) AS shared,
+        current_setting('planning_board.lane_targets', true) AS board,
+        current_setting('planning_board.lane_a3', true) AS a3`;
+      const before = await pending();
+      if (coveredBy === 'lane_changes') expect(before[0].shared).toBe('all');
+      else if (coveredBy === 'lane_targets') expect(before[0].board).toBe('all');
+      else expect(JSON.parse(before[0].a3)).toEqual([{ kind: 'scope', site: null, dashboard: csvDashboardId }]);
+      await tx.productionScheduleSessakuPiece.update({
+        where: { id: piece.id }, data: { isCompleted: true, completedAt: day }
+      });
+      await tx.productionScheduleSessakuPieceOpCompletion.create({ data: { pieceId: piece.id, opNo: 1 } });
+      await tx.productionScheduleSessakuPieceOpSplit.create({
+        data: { pieceId: piece.id, fromOpNo: 2, sourceResourceCd: 'MAIN' }
+      });
+      expect(await pending()).toEqual(before);
+    })
+  );
 
   it.each([20, 21])('bounds a multi-row piece sync with %i logical changes', (count) => withFixture(async (f) => {
     const { tx, csvDashboardId } = f;

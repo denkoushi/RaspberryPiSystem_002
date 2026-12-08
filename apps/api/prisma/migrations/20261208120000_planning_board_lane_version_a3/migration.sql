@@ -54,8 +54,8 @@ BEGIN
 END;
 $$;
 
--- Keep at most 20 distinct requests per dashboard/site, with the same overflow
--- rule as A2. A3 and the existing queues arm the same deferred flush.
+-- Keep at most 20 dependency requests per dashboard/site. Supplement requests
+-- already name exact resources and do not use this budget. All queues share one flush.
 CREATE OR REPLACE FUNCTION queue_planning_board_lane_a3(changes jsonb)
 RETURNS void LANGUAGE plpgsql
 SET search_path = pg_catalog, public
@@ -64,12 +64,12 @@ DECLARE
     pending jsonb := nullif(current_setting('planning_board.lane_a3', true), '')::jsonb;
     merged jsonb;
 BEGIN
-    IF changes IS NULL THEN
+    IF changes IS NULL OR current_setting('planning_board.lane_targets', true) = 'all' THEN
         RETURN;
     END IF;
     SELECT jsonb_agg(entry) INTO merged
     FROM (
-        SELECT CASE WHEN count(*) > 20 OR bool_or(entry->>'kind' = 'scope')
+        SELECT CASE WHEN count(*) FILTER (WHERE entry->>'kind' <> 'supplement') > 20 OR bool_or(entry->>'kind' = 'scope')
             THEN jsonb_build_array(jsonb_build_object('dashboard', dashboard, 'site', site, 'kind', 'scope'))
             ELSE jsonb_agg(entry) END AS entries
         FROM (
@@ -101,24 +101,105 @@ DECLARE
     production_dashboard CONSTANT text := '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01';
     machine_name_source CONSTANT text := 'e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a6b';
     kind text := TG_ARGV[0];
+    lane_targets text := nullif(current_setting('planning_board.lane_targets', true), '');
+    covered jsonb;
     ignored text[] := ARRAY['createdAt', 'updatedAt'];
-    old_query text := 'SELECT to_jsonb(r) - $1 AS data FROM old_rows r';
-    new_query text := 'SELECT to_jsonb(r) - $1 AS data FROM new_rows r';
+    source_query text := 'SELECT to_jsonb(r) - $1 AS data FROM %s r';
+    scope_dashboard text;
+    scope_site text := 'NULL::text';
+    scope_join text := '';
+    old_query text;
+    new_query text;
+    source_ctes text := '';
     changes_query text;
+    pair_changes_query text := 'SELECT NULL::text AS id WHERE false';
+    pair_ignored text[];
     changes jsonb;
 BEGIN
+    IF lane_targets = 'all' THEN
+        RETURN NULL;
+    END IF;
+    SELECT jsonb_agg(to_jsonb(s)) INTO covered FROM (
+        SELECT production_dashboard AS dashboard, NULL::text AS site
+        WHERE current_setting('planning_board.lane_changes', true) = 'all'
+        UNION ALL
+        SELECT dashboard, site
+        FROM jsonb_to_recordset(lane_targets::jsonb) t(dashboard text, site text, resource text, kind text)
+        WHERE t.resource IS NULL AND t.kind IS NULL
+        UNION ALL
+        SELECT dashboard, site
+        FROM jsonb_to_recordset(nullif(current_setting('planning_board.lane_a3', true), '')::jsonb)
+            t(dashboard text, site text, kind text)
+        WHERE t.kind = 'scope'
+    ) s;
+    IF covered @> '[{"dashboard":null,"site":null}]' THEN
+        RETURN NULL;
+    END IF;
+
     IF TG_OP = 'TRUNCATE' THEN
-        changes := jsonb_build_array(jsonb_build_object('kind', 'scope', 'dashboard',
-            CASE WHEN kind = 'machine' THEN production_dashboard END));
+        SELECT jsonb_build_array(jsonb_build_object('kind', 'scope', 'dashboard', d.dashboard)) INTO changes
+        FROM (SELECT CASE WHEN kind = 'machine' THEN production_dashboard END AS dashboard) d
+        WHERE NOT EXISTS (
+            SELECT 1 FROM jsonb_to_recordset(covered) t(dashboard text, site text)
+            WHERE (t.dashboard IS NULL OR t.dashboard = d.dashboard) AND t.site IS NULL
+        );
     ELSE
-        IF kind IN ('set', 'history') AND current_setting('planning_board.lane_changes', true) = 'all' THEN
-            old_query := old_query || ' WHERE r."csvDashboardId" <> $3';
-            new_query := new_query || ' WHERE r."csvDashboardId" <> $3';
+        IF kind = 'master' THEN
+            source_query := 'SELECT jsonb_build_object(''resourceCd'', r."resourceCd",
+                ''resourceGroupCd'', r."resourceGroupCd") AS data FROM %s r';
         END IF;
+        IF covered IS NOT NULL THEN
+            -- Filter transition rows by their typed scope before building or comparing JSON.
+            CASE
+                WHEN kind IN ('piece', 'op', 'split') THEN
+                    IF kind = 'piece' THEN
+                        scope_join := ' LEFT JOIN "ProductionScheduleSessakuPieceSet" s ON s."id" = r."pieceSetId"';
+                    ELSE
+                        scope_join := ' LEFT JOIN "ProductionScheduleSessakuPiece" p ON p."id" = r."pieceId"'
+                                   || ' LEFT JOIN "ProductionScheduleSessakuPieceSet" s ON s."id" = p."pieceSetId"';
+                    END IF;
+                    scope_dashboard := 's."csvDashboardId"';
+                WHEN kind = 'op_minutes' THEN
+                    scope_join := ' LEFT JOIN "ProductionScheduleGrindingPlanningBoardResourcePartMinutes" m ON m."id" = r."partMinutesId"';
+                    scope_dashboard := 'm."csvDashboardId"';
+                    scope_site := 'm."siteKey"';
+                WHEN kind IN ('master', 'group', 'member') THEN
+                    scope_dashboard := 'NULL::text';
+                    IF kind <> 'master' THEN scope_site := 'r."siteKey"'; END IF;
+                WHEN kind = 'machine' THEN
+                    scope_dashboard := '$3';
+                ELSE
+                    scope_dashboard := 'r."csvDashboardId"';
+                    CASE
+                        WHEN kind IN ('pair', 'minutes', 'capacity') THEN scope_site := 'r."siteKey"';
+                        WHEN kind = 'category' THEN scope_site := 'nullif(r."location", ''shared'')';
+                        ELSE NULL;
+                    END CASE;
+            END CASE;
+            source_query := source_query || scope_join || format(
+                ' WHERE NOT EXISTS (SELECT 1 FROM jsonb_to_recordset($6) t(dashboard text, site text)
+                    WHERE (t.dashboard IS NULL OR t.dashboard = %s) AND (t.site IS NULL OR t.site = %s))',
+                scope_dashboard, scope_site);
+        END IF;
+        old_query := format(source_query, 'old_rows');
+        new_query := format(source_query, 'new_rows');
         IF kind IN ('set', 'piece', 'op', 'split', 'history') THEN
             -- Source publication can increment a set's write token without changing
             -- its projection. Completion timestamps alone likewise have no effect.
             ignored := ignored || ARRAY['completedAt', 'version', 'nextPosition'];
+        END IF;
+        IF kind = 'set' THEN
+            ignored := ignored || 'autoUnitSplitHeldAt'::text;
+        END IF;
+        IF TG_OP = 'UPDATE' AND kind IN ('set', 'piece') THEN
+            source_ctes := format('old_data AS MATERIALIZED (%s), new_data AS MATERIALIZED (%s),', old_query, new_query);
+            old_query := 'SELECT data FROM old_data';
+            new_query := 'SELECT data FROM new_data';
+            pair_ignored := CASE WHEN kind = 'piece' THEN ARRAY['position', 'quantity']
+                ELSE ARRAY['plannedQuantity', 'quantityWarning'] END;
+            pair_changes_query := 'SELECT coalesce(o.data, n.data)->>''id'' AS id
+                FROM old_data o FULL JOIN new_data n ON o.data->>''id'' = n.data->>''id''
+                WHERE (o.data - $7) IS DISTINCT FROM (n.data - $7)';
         END IF;
         CASE TG_OP
             WHEN 'INSERT' THEN changes_query := new_query;
@@ -128,7 +209,7 @@ BEGIN
         END CASE;
 
         EXECUTE format($query$
-            WITH changed AS (
+            WITH %s changed AS (
                 SELECT c.data,
                     coalesce(c.data->>'csvDashboardId', piece_set."csvDashboardId", minutes."csvDashboardId",
                         CASE WHEN $2 = 'machine' THEN $3 END) AS dashboard,
@@ -146,7 +227,7 @@ BEGIN
                 LEFT JOIN "ProductionScheduleGrindingPlanningBoardResourcePartMinutes" minutes
                     ON minutes."id" = c.data->>'partMinutesId'
                 WHERE $2 <> 'machine' OR c.data->>'sourceCsvDashboardId' = $4
-            ), requests AS (
+            ), pair_changes AS MATERIALIZED (%s), requests AS (
                 SELECT dashboard, site, resource, part, set_id,
                     CASE WHEN $2 IN ('op', 'split') OR ($2 = 'piece' AND ($5 = 'DELETE' OR NOT EXISTS (
                         SELECT 1 FROM "ProductionScheduleSessakuPiece" live WHERE live."id" = changed.piece_id
@@ -155,17 +236,18 @@ BEGIN
                         ARRAY[data->>'fseiban', data->>'fhincd', data->>'fsigencd', data->>'fkojun', data->>'productNo']
                     END AS key,
                     CASE WHEN $2 = 'machine' THEN data->>'fseiban' END AS seiban,
-                    CASE WHEN $2 = 'missing' THEN data->>'csvDashboardRowId' END AS row_id,
                     CASE WHEN $2 = 'pair' THEN ARRAY[data->>'firstPartCode', data->>'secondPartCode'] END AS pair,
                     coalesce(data->>'groupId', CASE WHEN $2 = 'group' THEN data->>'id' END) AS group_id,
-                    CASE WHEN $2 = 'split' THEN data->>'fromOpNo' END AS range_no
+                    CASE WHEN $2 = 'split' THEN data->>'fromOpNo' END AS range_no,
+                    $2 IN ('op', 'split', 'history') OR ($2 IN ('set', 'piece')
+                        AND ($5 <> 'UPDATE' OR EXISTS (SELECT 1 FROM pair_changes pc WHERE pc.id = data->>'id'))) AS pair_change
                 FROM changed
                 WHERE dashboard IS NOT NULL OR $2 IN ('master', 'group', 'member')
                 UNION ALL
                 -- Cascading deletes can run after the set is gone. The set trigger
                 -- supplies the old logical key; the deleted piece still identifies its overrides.
                 SELECT o."csvDashboardId", o."siteKey", o."overrideResourceCd", NULL, NULL, NULL,
-                    NULL, NULL, NULL, NULL, NULL, NULL
+                    NULL, NULL, NULL, NULL, NULL, false
                 FROM changed c
                 JOIN "ProductionScheduleGrindingPlanningBoardOverride" o
                   ON split_part(o."itemKey", ':', 2) = c.piece_id
@@ -184,7 +266,38 @@ BEGIN
                     LIMIT 21
                 ) limited
             ) batch
-        $query$, changes_query) INTO changes USING ignored, kind, production_dashboard, machine_name_source, TG_OP;
+        $query$, source_ctes, changes_query, pair_changes_query) INTO changes
+        USING ignored, kind, production_dashboard, machine_name_source, TG_OP, covered, pair_ignored;
+
+        IF kind IN ('part', 'pair') AND changes IS NOT NULL THEN
+            -- Probe CSV before the deferred flush takes registration gates. Keep logical keys
+            -- so that placements can still be resolved against the fresh snapshot at flush.
+            WITH requests AS (
+                SELECT *
+                FROM jsonb_to_recordset(changes) r(dashboard text, site text, part text, pair text[])
+            ), scopes AS (
+                SELECT dashboard, site, count(*) > 20 AS overflow FROM requests GROUP BY dashboard, site
+            ), parts AS (
+                SELECT DISTINCT r.dashboard, r.site, planning_board_lane_trim(p.code) AS code
+                FROM requests r CROSS JOIN LATERAL unnest(coalesce(r.pair, ARRAY[r.part])) p(code)
+            )
+            SELECT jsonb_agg(entry) INTO changes
+            FROM (
+                SELECT jsonb_build_object('dashboard', s.dashboard, 'site', s.site, 'kind', 'scope') AS entry
+                FROM scopes s WHERE s.overflow
+                UNION ALL
+                SELECT jsonb_build_object('dashboard', s.dashboard, 'site', s.site, 'kind', kind, 'keys', matched.keys)
+                FROM scopes s
+                CROSS JOIN LATERAL (
+                    SELECT jsonb_agg(DISTINCT jsonb_build_object('key', planning_board_lane_csv_key(src."rowData"))) AS keys
+                    FROM "CsvDashboardRow" src
+                    WHERE src."csvDashboardId" = s.dashboard AND planning_board_lane_trim(src."rowData"->>'FHINCD') IN (
+                        SELECT p.code FROM parts p WHERE p.dashboard = s.dashboard AND p.site IS NOT DISTINCT FROM s.site
+                    )
+                ) matched
+                WHERE NOT s.overflow AND matched.keys IS NOT NULL
+            ) resolved;
+        END IF;
     END IF;
 
     PERFORM queue_planning_board_lane_a3(changes);
@@ -199,69 +312,63 @@ AS $$
     WITH RECURSIVE changes AS MATERIALIZED (
         SELECT * FROM jsonb_to_recordset(requests) r(
             dashboard text, site text, resource text, part text, set_id text, piece_id text,
-            key text[], seiban text, row_id text, pair text[], group_id text, range_no text, kind text
+            key text[], keys jsonb, seiban text, group_id text, range_no text, kind text, pair_change boolean
         )
-    ), part_rows AS MATERIALIZED (
-        SELECT c.dashboard, c.site, c.kind, planning_board_lane_csv_key(src."rowData") AS key
-        FROM changes c JOIN "CsvDashboardRow" src ON src."csvDashboardId" = c.dashboard
-          AND CASE WHEN c.kind = 'pair'
-              THEN planning_board_lane_trim(src."rowData"->>'FHINCD') = ANY (c.pair)
-              ELSE planning_board_lane_trim(src."rowData"->>'FHINCD') = planning_board_lane_trim(c.part) END
-        WHERE c.kind IN ('part', 'pair')
-    ), seibans AS (
-        SELECT c.dashboard, c.site, c.seiban FROM changes c WHERE c.seiban IS NOT NULL
-        UNION
-        SELECT p.dashboard, p.site, planning_board_lane_trim(p.key[1]) FROM part_rows p WHERE p.kind = 'part'
-        UNION
-        SELECT c.dashboard, c.site, planning_board_lane_trim(src."rowData"->>'FSEIBAN')
-        FROM changes c JOIN "CsvDashboardRow" src ON src."id" = c.row_id AND src."csvDashboardId" = c.dashboard
+    ), machine_keys AS MATERIALIZED (
+        SELECT DISTINCT c.dashboard, c.site, planning_board_lane_csv_key(src."rowData") AS key
+        FROM changes c
+        CROSS JOIN LATERAL (
+            SELECT r."rowData" FROM "CsvDashboardRow" r WHERE r."csvDashboardId" = c.dashboard
+              AND planning_board_lane_trim(r."rowData"->>'FSEIBAN') = planning_board_lane_trim(c.seiban)
+            OFFSET 0
+        ) src
+        WHERE c.kind = 'machine'
     ), logical_keys AS MATERIALIZED (
-        SELECT c.dashboard, c.site, c.key FROM changes c WHERE c.key IS NOT NULL
+        SELECT c.dashboard, c.site, c.key, c.pair_change FROM changes c WHERE c.key IS NOT NULL
         UNION
-        SELECT p.dashboard, p.site, p.key FROM part_rows p WHERE p.kind = 'pair'
+        SELECT c.dashboard, c.site, k.key, false
+        FROM changes c CROSS JOIN LATERAL jsonb_to_recordset(c.keys) k(key text[])
         UNION
-        SELECT s.dashboard, s.site, planning_board_lane_csv_key(src."rowData")
-        FROM seibans s JOIN "CsvDashboardRow" src ON src."csvDashboardId" = s.dashboard
-          AND planning_board_lane_trim(src."rowData"->>'FSEIBAN') = planning_board_lane_trim(s.seiban)
+        SELECT m.dashboard, m.site, m.key, false FROM machine_keys m
     ), set_seeds AS (
-        SELECT l.dashboard, l.site, s."id"
+        SELECT l.dashboard, l.site, s."id", l.pair_change
         FROM logical_keys l JOIN "ProductionScheduleSessakuPieceSet" s ON s."csvDashboardId" = l.dashboard
           AND (s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo") =
               (l.key[1], l.key[2], l.key[3], l.key[4], l.key[5])
         UNION
-        SELECT c.dashboard, c.site, c.set_id FROM changes c WHERE c.set_id IS NOT NULL AND c.kind NOT IN ('op', 'split')
+        SELECT c.dashboard, c.site, c.set_id, c.pair_change FROM changes c WHERE c.set_id IS NOT NULL AND c.kind NOT IN ('op', 'split')
         UNION
-        SELECT c.dashboard, c.site, child."id" FROM changes c
+        SELECT c.dashboard, c.site, child."id", c.pair_change FROM changes c
         JOIN "ProductionScheduleSessakuPieceSet" child
           ON child."sourcePieceSetId" = c.set_id AND child."csvDashboardId" = c.dashboard
         WHERE c.kind IN ('op', 'split')
     ), related_sets AS (
-        SELECT s.dashboard, s.site, s."id" FROM set_seeds s
+        SELECT s.dashboard, s.site, s."id", s.pair_change FROM set_seeds s
         UNION
-        SELECT parent.dashboard, parent.site, child."id"
+        SELECT parent.dashboard, parent.site, child."id", parent.pair_change
         FROM related_sets parent JOIN "ProductionScheduleSessakuPieceSet" child
           ON child."sourcePieceSetId" = parent."id" AND child."csvDashboardId" = parent.dashboard
     ), related_pieces AS (
-        SELECT s.dashboard, s.site, p."id", p."pieceSetId"
+        SELECT s.dashboard, s.site, p."id", p."pieceSetId", s.pair_change
         FROM related_sets s JOIN "ProductionScheduleSessakuPiece" p ON p."pieceSetId" = s."id"
         UNION
-        SELECT c.dashboard, c.site, c.piece_id, c.set_id FROM changes c WHERE c.piece_id IS NOT NULL
+        SELECT c.dashboard, c.site, c.piece_id, c.set_id, c.pair_change FROM changes c WHERE c.piece_id IS NOT NULL
         UNION
-        SELECT parent.dashboard, parent.site, child."id", child."pieceSetId"
+        SELECT parent.dashboard, parent.site, child."id", child."pieceSetId", parent.pair_change
         FROM related_pieces parent JOIN "ProductionScheduleSessakuPiece" child ON child."sourcePieceId" = parent."id"
         JOIN "ProductionScheduleSessakuPieceSet" s
           ON s."id" = child."pieceSetId" AND s."csvDashboardId" = parent.dashboard
     ), parent_keys AS MATERIALIZED (
-        SELECT l.dashboard, l.site, l.key FROM logical_keys l
+        SELECT l.dashboard, l.site, l.key, l.pair_change FROM logical_keys l
         UNION
-        SELECT seed.dashboard, seed.site, ARRAY[s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo"]
+        SELECT seed.dashboard, seed.site, ARRAY[s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo"], seed.pair_change
         FROM (
-            SELECT t.dashboard, t.site, t."id" FROM related_sets t
+            SELECT t.dashboard, t.site, t."id", t.pair_change FROM related_sets t
             UNION
-            SELECT t.dashboard, t.site, t."pieceSetId" FROM related_pieces t
+            SELECT t.dashboard, t.site, t."pieceSetId", t.pair_change FROM related_pieces t
         ) seed JOIN "ProductionScheduleSessakuPieceSet" s ON s."id" = seed."id"
     ), pairing_keys AS (
-        SELECT p.dashboard, p.site, p.key FROM parent_keys p
+        SELECT p.dashboard, p.site, p.key FROM parent_keys p WHERE p.pair_change
         UNION
         SELECT * FROM jsonb_to_recordset(pair_seeds) AS p(dashboard text, site text, key text[])
     ), counterparts AS MATERIALIZED (
@@ -270,12 +377,15 @@ AS $$
         JOIN "ProductionScheduleGrindingPlanningBoardPair" pair
           ON pair."csvDashboardId" = p.dashboard AND (p.site IS NULL OR pair."siteKey" = p.site)
          AND planning_board_lane_trim(p.key[2]) IN (pair."firstPartCode", pair."secondPartCode")
-        JOIN "CsvDashboardRow" src ON src."csvDashboardId" = p.dashboard
-          AND planning_board_lane_trim(src."rowData"->>'FSEIBAN') = planning_board_lane_trim(p.key[1])
-          AND planning_board_lane_trim(src."rowData"->>'FKOJUN') = planning_board_lane_trim(p.key[4])
-          AND planning_board_lane_trim(src."rowData"->>'FHINCD') =
-              CASE WHEN planning_board_lane_trim(p.key[2]) = pair."firstPartCode"
-                   THEN pair."secondPartCode" ELSE pair."firstPartCode" END
+        CROSS JOIN LATERAL (
+            SELECT r."rowData" FROM "CsvDashboardRow" r WHERE r."csvDashboardId" = p.dashboard
+              AND planning_board_lane_trim(r."rowData"->>'FSEIBAN') = planning_board_lane_trim(p.key[1])
+              AND planning_board_lane_trim(r."rowData"->>'FKOJUN') = planning_board_lane_trim(p.key[4])
+              AND planning_board_lane_trim(r."rowData"->>'FHINCD') =
+                  CASE WHEN planning_board_lane_trim(p.key[2]) = pair."firstPartCode"
+                       THEN pair."secondPartCode" ELSE pair."firstPartCode" END
+            OFFSET 0
+        ) src
     ), all_parents AS MATERIALIZED (
         SELECT p.dashboard, p.site, p.key FROM parent_keys p
         UNION SELECT p.dashboard, p.site, p.key FROM counterparts p
@@ -312,8 +422,9 @@ AS $$
             ARRAY[s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo"] AS key
         FROM changed_resources r
         JOIN "ProductionScheduleSessakuPieceOpSplit" split
-          ON r.resource IN (planning_board_lane_resource_cd(split."sourceResourceCd"),
-                            planning_board_lane_resource_cd(split."leadingSourceResourceCd"))
+          ON r.resource = planning_board_lane_resource_cd(split."sourceResourceCd")
+          OR (split."leadingSourceResourceCd" IS NOT NULL
+              AND r.resource = planning_board_lane_resource_cd(split."leadingSourceResourceCd"))
         JOIN "ProductionScheduleSessakuPiece" p ON p."id" = split."pieceId"
         JOIN "ProductionScheduleSessakuPieceSet" s ON s."id" = p."pieceSetId"
           AND (r.dashboard IS NULL OR s."csvDashboardId" = r.dashboard)
@@ -327,9 +438,6 @@ AS $$
     )
     SELECT c.dashboard, c.site, NULL::text FROM changes c
     WHERE c.kind = 'scope' OR (c.kind = 'category' AND c.site IS NOT NULL)
-       OR (c.kind = 'missing' AND NOT EXISTS (
-        SELECT 1 FROM "CsvDashboardRow" src WHERE src."id" = c.row_id AND src."csvDashboardId" = c.dashboard
-    ))
     UNION
     SELECT c.dashboard, lane."siteKey", NULL FROM changes c
     JOIN "ProductionScheduleGrindingPlanningBoardLaneVersion" lane ON lane."csvDashboardId" = c.dashboard
@@ -343,7 +451,7 @@ AS $$
     SELECT p.dashboard, p.site, planning_board_lane_resource_cd(p.key[3]) FROM all_parents p
     UNION
     SELECT p.dashboard, p.site, planning_board_lane_resource_cd(m."fkoteicd")
-    FROM all_parents p JOIN "ProductionScheduleMissingStandardHoursProcess" m
+    FROM machine_keys p JOIN "ProductionScheduleMissingStandardHoursProcess" m
       ON m."csvDashboardId" = p.dashboard AND m."fsezono" = planning_board_lane_trim(p.key[5])
     UNION
     SELECT p.dashboard, o."siteKey", planning_board_lane_resource_cd(o."overrideResourceCd")
@@ -373,55 +481,64 @@ RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
-    dashboard CONSTANT text := '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01';
+    production_dashboard CONSTANT text := '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01';
     supplement_dashboard CONSTANT text := '8f0b8d6e-4b77-4e7e-8d9a-6c8b2f5d1a31';
+    changed_query text;
     changes jsonb;
+    supplements jsonb;
 BEGIN
-    IF current_setting('planning_board.lane_changes', true) = 'all' THEN
+    IF current_setting('planning_board.lane_changes', true) = 'all'
+        OR current_setting('planning_board.lane_targets', true) = 'all' THEN
+        RETURN NULL;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM jsonb_to_recordset(nullif(current_setting('planning_board.lane_a3', true), '')::jsonb)
+            t(dashboard text, site text, kind text)
+        WHERE t.kind = 'scope' AND t.site IS NULL AND (t.dashboard IS NULL OR t.dashboard = production_dashboard)
+    ) THEN
+        RETURN NULL;
+    END IF;
+    IF TG_OP = 'TRUNCATE' THEN
+        PERFORM queue_planning_board_lane_changes('[{"all_lanes":true}]');
         RETURN NULL;
     END IF;
 
-    -- On the ingest hot path, filter by dashboard and compare typed fields before
-    -- extracting keys. Source-run metadata and audit-only refreshes cannot change
-    -- the schedule winner (its tie-breakers are createdAt and id).
-    IF TG_OP = 'UPDATE' THEN
-        WITH pairs AS (
-            SELECT o."csvDashboardId" AS old_dashboard, o."rowData" AS old_data,
-                   n."csvDashboardId" AS new_dashboard, n."rowData" AS new_data
-            FROM (SELECT * FROM old_rows WHERE "csvDashboardId" IN (dashboard, supplement_dashboard)) o
-            FULL JOIN (SELECT * FROM new_rows WHERE "csvDashboardId" IN (dashboard, supplement_dashboard)) n USING ("id")
+    -- Compare typed fields before extracting keys. Audit-only refreshes
+    -- cannot change the winner, whose tie-breakers are createdAt and id.
+    CASE TG_OP
+        WHEN 'UPDATE' THEN changed_query := $changed$
+            SELECT c.data
+            FROM (SELECT * FROM old_rows WHERE "csvDashboardId" = $1) o
+            FULL JOIN (SELECT * FROM new_rows WHERE "csvDashboardId" = $1) n USING ("id")
+            CROSS JOIN LATERAL (VALUES (o."rowData"), (n."rowData")) c(data)
             WHERE (o."id", o."csvDashboardId", o."rowData", o."dataHash",
                    o."createdAt", o."supersededAt", o."supersededReason")
                   IS DISTINCT FROM
                   (n."id", n."csvDashboardId", n."rowData", n."dataHash",
                    n."createdAt", n."supersededAt", n."supersededReason")
-        )
-        SELECT jsonb_agg(CASE WHEN source_dashboard = dashboard THEN jsonb_build_object('key', key, 'order_part', true)
-                         ELSE jsonb_build_object('supplement_key', key) END)
-        INTO changes
+              AND c.data IS NOT NULL
+        $changed$;
+        WHEN 'INSERT' THEN changed_query := 'SELECT "rowData" FROM new_rows WHERE "csvDashboardId" = $1';
+        WHEN 'DELETE' THEN changed_query := 'SELECT "rowData" FROM old_rows WHERE "csvDashboardId" = $1';
+    END CASE;
+    EXECUTE format($query$
+        SELECT jsonb_agg(jsonb_build_object('key', key, 'order_part', true))
         FROM (
-            SELECT DISTINCT c.board AS source_dashboard, planning_board_lane_csv_key(c.data) AS key
-            FROM pairs p CROSS JOIN LATERAL (VALUES (p.old_dashboard, p.old_data), (p.new_dashboard, p.new_data)) c(board, data)
-            WHERE c.board IS NOT NULL LIMIT 21
-        ) changed;
-    ELSIF TG_OP = 'INSERT' THEN
-        SELECT jsonb_agg(CASE WHEN source_dashboard = dashboard THEN jsonb_build_object('key', key, 'order_part', true)
-                         ELSE jsonb_build_object('supplement_key', key) END)
-        INTO changes FROM (
-            SELECT DISTINCT "csvDashboardId" AS source_dashboard, planning_board_lane_csv_key("rowData") AS key
-            FROM new_rows WHERE "csvDashboardId" IN (dashboard, supplement_dashboard) LIMIT 21
-        ) changed;
-    ELSIF TG_OP = 'DELETE' THEN
-        SELECT jsonb_agg(CASE WHEN source_dashboard = dashboard THEN jsonb_build_object('key', key, 'order_part', true)
-                         ELSE jsonb_build_object('supplement_key', key) END)
-        INTO changes FROM (
-            SELECT DISTINCT "csvDashboardId" AS source_dashboard, planning_board_lane_csv_key("rowData") AS key
-            FROM old_rows WHERE "csvDashboardId" IN (dashboard, supplement_dashboard) LIMIT 21
-        ) changed;
-    ELSE
-        changes := '[{"all_lanes":true}]';
-    END IF;
+            SELECT DISTINCT planning_board_lane_csv_key(c.data) AS key FROM (%s) c(data) LIMIT 21
+        ) production_keys
+    $query$, changed_query) INTO changes USING production_dashboard;
     PERFORM queue_planning_board_lane_changes(changes);
+    IF current_setting('planning_board.lane_changes', true) IS DISTINCT FROM 'all' THEN
+        EXECUTE format($query$
+            SELECT jsonb_agg(DISTINCT jsonb_build_object('dashboard', $2, 'kind', 'supplement',
+                'resource', planning_board_lane_resource_cd(m."fkoteicd")))
+            FROM (%s) c(data) JOIN "ProductionScheduleMissingStandardHoursProcess" m
+              ON (m."csvDashboardId", m."fsezono", m."fkojun", m."fkoteicd") =
+                 ($2, c.data->>'ProductNo', coalesce(c.data->>'FKOJUN', ''), coalesce(c.data->>'FSIGENCD', ''))
+            WHERE coalesce(c.data->>'FSEIBAN', '') = '' AND coalesce(c.data->>'FHINCD', '') = ''
+        $query$, changed_query) INTO supplements USING supplement_dashboard, production_dashboard;
+        PERFORM queue_planning_board_lane_a3(supplements);
+    END IF;
     RETURN NULL;
 END;
 $$;
@@ -448,7 +565,7 @@ BEGIN
     -- fallback also covers detailed A3 requests in that same dashboard.
     SELECT jsonb_agg(entry) INTO a3_details
     FROM jsonb_array_elements(a3_targets) AS batch(entry)
-    WHERE entry->>'kind' <> 'scope'
+    WHERE entry->>'kind' <> 'scope' AND lane_targets IS DISTINCT FROM 'all'
       AND NOT (queued IS NOT DISTINCT FROM 'all' AND entry->>'dashboard' IS NOT DISTINCT FROM production_dashboard);
 
     -- Lock registration gates in dashboard order before locking any lane rows.
@@ -470,7 +587,7 @@ BEGIN
         SELECT c.*
         FROM jsonb_to_recordset(nullif(queued, 'all')::jsonb) c(
             key text[], row_id text, hash text, seiban text, site text, location text,
-            resource text, order_part boolean, piece_set_id text, supplement_key text[]
+            resource text, order_part boolean, piece_set_id text
         )
     ), referenced_rows AS MATERIALIZED (
         SELECT q.site, q.location, q.resource, q.order_part,
@@ -493,17 +610,19 @@ BEGIN
     ), orders AS (
         SELECT DISTINCT planning_board_lane_trim(key[1]) AS seiban, planning_board_lane_trim(key[2]) AS part, planning_board_lane_trim(key[5]) AS product
         FROM seeds WHERE order_part AND key[1] <> ''
-    ), parents AS MATERIALIZED (
-        SELECT site, location, key, piece_set_id FROM seeds
-        UNION
+    ), order_rows AS MATERIALIZED (
         -- Completion and presence also feed the progress counts shown on bars
         -- for other operations of the same part/order. This includes all winner
         -- candidates, including raw ProductNo variants in the same partition.
-        SELECT NULL, NULL, planning_board_lane_csv_key(src."rowData"), NULL
+        SELECT planning_board_lane_csv_key(src."rowData") AS key
         FROM orders o JOIN "CsvDashboardRow" src ON src."csvDashboardId" = production_dashboard
           AND planning_board_lane_trim(src."rowData"->>'FSEIBAN') = o.seiban
           AND (planning_board_lane_trim(src."rowData"->>'FHINCD') = o.part OR (o.part = '' AND src."rowData"->>'FHINCD' IS NULL))
           AND planning_board_lane_trim(coalesce(src."rowData"->>'ProductNo', '')) = o.product
+    ), parents AS MATERIALIZED (
+        SELECT site, location, key, piece_set_id FROM seeds
+        UNION
+        SELECT NULL, NULL, key, NULL FROM order_rows
     ), missing_hours AS (
         -- The process uses its own resource but reads display and due inputs from a donor
         -- with the same manufacturing order number (ProductNo, stored as fsezono).
@@ -558,12 +677,6 @@ BEGIN
         UNION
         SELECT site, location, planning_board_lane_resource_cd(resource) FROM missing_hours
         UNION
-        SELECT NULL, NULL, planning_board_lane_resource_cd(m."fkoteicd")
-        FROM scoped q JOIN "ProductionScheduleMissingStandardHoursProcess" m
-          ON (m."csvDashboardId", m."fsezono", m."fkojun", m."fkoteicd") =
-             (production_dashboard, q.supplement_key[5], q.supplement_key[4], q.supplement_key[3])
-        WHERE q.supplement_key[1:2] = ARRAY['', '']
-        UNION
         SELECT site, location, planning_board_lane_resource_cd(resource) FROM load_swaps
         UNION
         SELECT o."siteKey", NULL, planning_board_lane_resource_cd(o."overrideResourceCd")
@@ -577,10 +690,26 @@ BEGIN
         )
     ), pair_seeds AS (
         SELECT production_dashboard AS dashboard, scope.site, p.key
-        FROM parents p CROSS JOIN LATERAL (VALUES (p.site), (coalesce(p.location, p.site))) scope(site)
+        FROM seeds p CROSS JOIN LATERAL (VALUES (p.site), (coalesce(p.location, p.site))) scope(site)
+        WHERE p.order_part AND p.key IS NOT NULL AND lane_targets IS DISTINCT FROM 'all'
+        UNION
+        -- Completion and presence can also change the arrival state of a later operation.
+        SELECT production_dashboard, NULL, key FROM order_rows WHERE lane_targets IS DISTINCT FROM 'all'
         UNION
         SELECT b.dashboard, b.site, planning_board_lane_decode_row_key(b.parent_item)
-        FROM board_entries b WHERE b.kind IN ('Override', 'Arrival', 'FirstProcessArrival')
+        FROM board_entries b WHERE b.kind IN ('Arrival', 'FirstProcessArrival')
+            AND b.parent_item IS NOT NULL
+            AND NOT (queued IS NOT DISTINCT FROM 'all' AND b.dashboard IS NOT DISTINCT FROM production_dashboard)
+    ), pair_requests AS (
+        SELECT jsonb_agg(to_jsonb(s)) AS seeds
+        FROM pair_seeds s WHERE s.key IS NOT NULL AND EXISTS (
+            SELECT 1 FROM "ProductionScheduleGrindingPlanningBoardPair" pair
+            WHERE pair."csvDashboardId" = s.dashboard AND (s.site IS NULL OR pair."siteKey" = s.site)
+              AND planning_board_lane_trim(s.key[2]) IN (pair."firstPartCode", pair."secondPartCode")
+        )
+    ), a3_inputs AS MATERIALIZED (
+        SELECT a3_details AS details, p.seeds AS pair_seeds
+        FROM pair_requests p WHERE a3_details IS NOT NULL OR p.seeds IS NOT NULL
     ), lane_targets_to_flush AS (
         SELECT production_dashboard AS dashboard, site, location, resource FROM targets
         UNION ALL
@@ -598,12 +727,7 @@ BEGIN
         FROM jsonb_to_recordset(a3_targets) t(dashboard text, site text, kind text) WHERE t.kind = 'scope'
         UNION ALL
         SELECT t.dashboard, t.site, NULL, t.resource
-        FROM resolve_planning_board_lane_a3(
-            a3_details, (SELECT jsonb_agg(to_jsonb(s)) FROM pair_seeds s WHERE s.key IS NOT NULL)
-        ) t
-        WHERE a3_details IS NOT NULL OR EXISTS (
-            SELECT 1 FROM "ProductionScheduleGrindingPlanningBoardPair" WHERE EXISTS (SELECT 1 FROM pair_seeds)
-        )
+        FROM a3_inputs i CROSS JOIN LATERAL resolve_planning_board_lane_a3(i.details, i.pair_seeds) t
     ), locked AS MATERIALIZED (
         SELECT lane."csvDashboardId", lane."siteKey", lane."resourceCd"
         FROM "ProductionScheduleGrindingPlanningBoardLaneVersion" lane
