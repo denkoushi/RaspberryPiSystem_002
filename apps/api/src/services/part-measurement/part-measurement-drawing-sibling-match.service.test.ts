@@ -74,9 +74,17 @@ describe('drawing sibling match', () => {
     expect(db.partMeasurementVisualTemplate.findMany).toHaveBeenCalledOnce();
   });
 
-  it.each([{ score: 0.79, status: 'NO_MATCH' }, { score: 0.8, status: 'MATCHED' }])('applies the shape threshold ($score)', async ({ score, status }) => {
+  it.each([
+    { score: 0.79, status: 'NO_MATCH', method: 'dgx-vision-final-no-match' },
+    { score: 0.8, status: 'MATCHED', method: 'dgx-vision' }
+  ])('applies the shape threshold ($score) and keeps the final result', async ({ score, status, method }) => {
+    db.partMeasurementDrawingSiblingMatch.findUnique.mockResolvedValue({
+      id: 'match', status: 'NO_MATCH', method: 'dgx-vision', siblings: [], lastError: null, attempts: 1
+    });
     completeMany.mockResolvedValue(response(score));
-    expect(await service.match('target')).toMatchObject({ status, method: 'dgx-vision' });
+    expect(await service.match('target')).toMatchObject({ status, method });
+    expect(await service.match('target')).toMatchObject({ status, method });
+    expect(completeMany).toHaveBeenCalledOnce();
   });
 
   it('calls each candidate separately and persists descending scores', async () => {
@@ -136,14 +144,22 @@ describe('drawing sibling match', () => {
   it('does not use names or read images when vision is disabled', async () => {
     deps.enabled.mockReturnValue(false);
     db.partMeasurementVisualTemplate.findUniqueOrThrow.mockResolvedValue({ id: 'target', name: '足(左)' });
-    expect(await service.match('target')).toMatchObject({ status: 'NO_MATCH', method: 'dgx-vision', siblings: [] });
+    expect(await service.match('target')).toMatchObject({ status: 'NO_MATCH', method: 'dgx-vision-final-no-match', siblings: [] });
     expect(completeMany).not.toHaveBeenCalled();
     expect(deps.readDrawing).not.toHaveBeenCalled();
   });
 
-  it('reselects when a completed candidate map arrives after an empty pool', async () => {
+  it.each(['new', 'legacy'])('reselects when a completed candidate map arrives after an empty pool (%s)', async (state) => {
+    if (state === 'legacy') {
+      db.partMeasurementDrawingSiblingMatch.findUnique.mockResolvedValue({
+        id: 'match', status: 'NO_MATCH', method: 'dgx-vision', siblings: [], lastError: null, attempts: 0
+      });
+    }
     db.partMeasurementVisualTemplate.findMany.mockResolvedValueOnce([{ id: 'source', name: '足', dimensionMaps: [] }]);
-    expect(await service.match('target')).toMatchObject({ status: 'PENDING', attempts: 0 });
+    expect(await service.match('target')).toMatchObject({ status: 'PENDING', attempts: 0, siblings: [], lastError: null });
+    expect(db.partMeasurementDrawingSiblingMatch.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: state === 'legacy' ? 'NO_MATCH' : 'PENDING' })
+    }));
     expect(completeMany).not.toHaveBeenCalled();
     expect(await service.match('target')).toMatchObject({ status: 'MATCHED', attempts: 0 });
     expect(completeMany).toHaveBeenCalledOnce();

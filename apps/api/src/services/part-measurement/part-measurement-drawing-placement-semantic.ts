@@ -143,6 +143,7 @@ export async function transferItemsSemantically(input: {
   const rejections = semanticPlacementRejections(assignments);
   return unplacedSemanticItems(input.sourceItems).flatMap((result, i) => {
     const { item } = result;
+    if (item.nominalValue === null && placementItemAlreadyExists(item, input.existingItems)) return [];
     const { dimension, target, role } = assignments[i];
     if (!dimension || !target) return [result];
     const { text, xRatio, yRatio, kind } = dimension;
@@ -182,7 +183,7 @@ export async function transferItemsSemantically(input: {
         }
       }
     }
-    if (placementItemAlreadyExists({ measurementLabel: item.measurementLabel, nominalValue: value }, input.existingItems)) return [];
+    if (value !== null && placementItemAlreadyExists({ ...item, nominalValue: value }, input.existingItems)) return [];
     const own = sourceItemDimension(input.sourceMap, item);
     let offsetX = own ? item.markerXRatio - own.xRatio : 0.02;
     let offsetY = own ? item.markerYRatio - own.yRatio : -0.02;

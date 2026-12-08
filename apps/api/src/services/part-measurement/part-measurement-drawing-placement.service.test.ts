@@ -239,6 +239,26 @@ describe('ensureRun', () => {
 });
 
 describe('listForEditor', () => {
+  it.each([
+    { measurementLabel: 'ネジ穴深さ', valueKind: 'JUDGEMENT', depthMode: 'MEASURED', measurementPoint: 'ネジ穴深さ 管用 正面' },
+    { measurementLabel: 'キリ穴深さ', valueKind: 'NUMERIC', depthMode: 'THROUGH', measurementPoint: 'キリ穴深さ 背面' }
+  ])('hides saved points without nominals in both tabs ($measurementLabel)', async (fields) => {
+    const row = { ...proposal(), ...fields, nominalValue: decimal(0) };
+    db.partMeasurementDrawingPlacementRun.findUnique.mockResolvedValue(run({ proposals: [
+      row,
+      { ...row, id: 'unplaced', status: 'UNPLACED' },
+      { ...row, id: 'other-point', measurementPoint: `${fields.measurementPoint} A` },
+      { ...row, id: 'other-value-kind', valueKind: fields.valueKind === 'NUMERIC' ? 'JUDGEMENT' : 'NUMERIC' },
+      { ...row, id: 'other-depth-mode', depthMode: fields.depthMode === 'MEASURED' ? 'THROUGH' : 'MEASURED' }
+    ] }));
+    db.partMeasurementTemplateItem.findMany.mockResolvedValue([{ ...fields, nominalValue: null }]);
+
+    const result = await service.listForEditor('target', 'CUTTING');
+    expect(result.proposals.map(({ id }) => id)).toEqual(['other-point', 'other-value-kind', 'other-depth-mode']);
+    expect(result.unplaced).toEqual([]);
+    expect(await service.listForEditor('target', 'CUTTING')).toEqual(result);
+  });
+
   it('serializes numeric fields and exposes only pending proposals missing from active items', async () => {
     db.partMeasurementDrawingPlacementRun.findUnique.mockResolvedValue(run({ proposals: [
       proposal(),
@@ -368,6 +388,10 @@ describe('backfill', () => {
       ready: 2, noSibling: 1, mapPending: 0, failed: 1 });
     expect(events).toEqual(['a-start', 'a-end', 'b-start', 'b-end', 'c-start', 'c-end', 'd-start', 'd-end', 'a-run', 'a-run', 'd-run']);
     expect(ensure).toHaveBeenCalledWith('a', { processGroup: 'GRINDING', reorderProvider: provider });
+    const siblingSql = db.$queryRaw.mock.calls[0][0].join('');
+    expect(siblingSql).toContain(`s."status" = 'NO_MATCH' AND s."siblings" = '[]'::jsonb AND s."lastError" IS NULL`);
+    expect(siblingSql).toContain('s."method" <>');
+    expect(db.$queryRaw.mock.calls[0]).toContain('dgx-vision-final-no-match');
     const sql = db.$queryRaw.mock.calls[1][0].join('');
     expect(sql).toContain('r."drawingImageFingerprint" = m."drawingImageFingerprint"');
     expect(sql).toContain('r."placementVersion" = versions."placementVersion"');
@@ -465,20 +489,25 @@ describe('semantic placement', () => {
     expect(data.proposals.create[0].upperLimit).toBeCloseTo(20.2);
   });
 
-  it('updates only the depth in the copied thread supplement', async () => {
+  it.each([
+    { text: 'M6深12.5', nominal: 6, depth: 12.5, expectedCall: 'M6' },
+    { text: 'M8深16', nominal: 8, depth: 16, expectedCall: 'M8' },
+    { text: '2-Ｍ３．５深10', nominal: 3.5, depth: 10, expectedCall: 'M3.5' },
+    { text: 'Rc1/4深16', nominal: null, depth: 16, expectedCall: 'M6' }
+  ])('copies the target depth and readable metric thread call ($text)', async ({ text, nominal, depth, expectedCall }) => {
     const item = { ...sourceItem(), measurementLabel: 'ネジ穴深さ',
       measurementPoint: 'ネジ穴深さ M6 正面 深さ 10 治具10', nominalValue: decimal(10) };
     db.partMeasurementTemplate.findMany.mockResolvedValue([{
       id: 'template', visualTemplateId: 'source', isActive: true, updatedAt: new Date(), items: [item]
     }]);
     mocks.maps.getCompletedPayload.mockResolvedValue({
-      ...payload, dimensions: [{ ...payload.dimensions[0], text: 'M6深12.5', kind: 'thread', nominal: 6, depth: 12.5 }]
+      ...payload, dimensions: [{ ...payload.dimensions[0], text, kind: 'thread', nominal, depth }]
     });
 
     await service.ensureRun('target', { processGroup: 'CUTTING' });
 
     expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data.proposals.create).toEqual([
-      expect.objectContaining({ status: 'PROPOSED', nominalValue: 12.5, measurementPoint: 'ネジ穴深さ M6 正面 深さ 12.5 治具10' })
+      expect.objectContaining({ status: 'PROPOSED', nominalValue: depth, measurementPoint: `ネジ穴深さ ${expectedCall} 正面 深さ ${depth} 治具10` })
     ]);
   });
 
@@ -502,6 +531,10 @@ describe('semantic placement', () => {
     expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data.proposals.create).toEqual([
       expect.objectContaining({ ...kind, status: 'PROPOSED', nominalValue: 0, lowerLimit: null, upperLimit: null })
     ]);
+
+    db.partMeasurementTemplateItem.findMany.mockResolvedValue([{ ...kind, nominalValue: null }]);
+    await service.ensureRun('target', { processGroup: 'CUTTING' });
+    expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[1][0].data.proposals.create).toEqual([]);
   });
 
   it('chooses the first valid sibling and its newest template, irrespective of value matches', async () => {

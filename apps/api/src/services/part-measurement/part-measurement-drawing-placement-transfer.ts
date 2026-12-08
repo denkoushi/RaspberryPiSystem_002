@@ -10,11 +10,18 @@ import type {
 } from './part-measurement-drawing-dimension-map-payload.js';
 
 export type DimensionMap = Pick<PartMeasurementDrawingDimensionMapPayload, 'image' | 'dimensions'>;
-export type PlacementExistingItem = { measurementLabel: string; nominalValue: number | null };
+export type PlacementExistingItem = {
+  measurementLabel: string;
+  nominalValue: number | null;
+  measurementPoint?: string | null;
+  depthMode?: 'MEASURED' | 'THROUGH';
+  valueKind?: 'NUMERIC' | 'JUDGEMENT';
+};
 export type PlacementSourceItem = {
   id: string;
   sortOrder: number;
   measurementLabel: string;
+  measurementPoint?: string | null;
   nominalValue: number | null;
   lowerLimit: number | null;
   upperLimit: number | null;
@@ -60,9 +67,15 @@ export function drawingNameFamily(name: string): string {
 }
 
 export function placementItemAlreadyExists(item: PlacementExistingItem, existing: PlacementExistingItem[]): boolean {
-  return item.nominalValue !== null && existing.some((other) =>
-    other.measurementLabel === item.measurementLabel && other.nominalValue === item.nominalValue
-  );
+  const supplement = (entry: PlacementExistingItem) =>
+    (entry.measurementPoint?.trim() || entry.measurementLabel.trim()).replace(/\s+/g, ' ');
+  return existing.some((other) => {
+    if (other.measurementLabel !== item.measurementLabel || other.nominalValue !== item.nominalValue) return false;
+    if (item.nominalValue !== null) return true;
+    return (item.valueKind === 'JUDGEMENT' || item.depthMode === 'THROUGH') &&
+      other.valueKind === item.valueKind && other.depthMode === item.depthMode &&
+      supplement(other) === supplement(item);
+  });
 }
 
 export function resolvePlacementLimits(item: PlacementSourceItem, dimension: PartMeasurementDrawingDimension | null) {
