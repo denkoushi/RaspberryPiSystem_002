@@ -6,23 +6,9 @@ import {
   resolveSelfInspectionOutOfToleranceUiState
 } from '../selfInspectionOutOfToleranceUiState';
 
-import type { InspectionDrawingPoint } from '../inspection-drawing/types';
+import { makeSelfInspectionTemplateItemForTest } from './selfInspectionSessionTestFixtures';
 
-function makePoint(overrides: Partial<InspectionDrawingPoint> = {}): InspectionDrawingPoint {
-  return {
-    id: 'point-1',
-    markerNo: 1,
-    name: '外径',
-    xRatio: 0.5,
-    yRatio: 0.5,
-    nominalRaw: '10',
-    lowerToleranceRaw: '-1',
-    upperToleranceRaw: '1',
-    testValue: '12',
-    valueKind: 'numeric',
-    ...overrides
-  };
-}
+const item = makeSelfInspectionTemplateItemForTest({ id: 'point-1', sortOrder: 0 });
 
 describe('selfInspectionOutOfToleranceUiState', () => {
   it('restores acknowledgement only from the persisted acknowledgement timestamp', () => {
@@ -38,13 +24,13 @@ describe('selfInspectionOutOfToleranceUiState', () => {
   });
 
   it('distinguishes unacknowledged and acknowledged numeric NG values', () => {
-    expect(resolveSelfInspectionOutOfToleranceUiState(makePoint(), {})).toEqual({
+    expect(resolveSelfInspectionOutOfToleranceUiState(item, '12', {})).toEqual({
       pointId: 'point-1',
       acknowledged: false,
       label: 'NG・未確認'
     });
     expect(
-      resolveSelfInspectionOutOfToleranceUiState(makePoint(), { 'point-1': true })
+      resolveSelfInspectionOutOfToleranceUiState(item, '12', { 'point-1': true })
     ).toEqual({
       pointId: 'point-1',
       acknowledged: true,
@@ -55,7 +41,8 @@ describe('selfInspectionOutOfToleranceUiState', () => {
   it('does not require numeric acknowledgement for judgement FAIL', () => {
     expect(
       resolveSelfInspectionOutOfToleranceUiState(
-        makePoint({ valueKind: 'judgement', testValue: 'FAIL' }),
+        { ...item, valueKind: 'judgement' },
+        'FAIL',
         {}
       )
     ).toBeNull();
@@ -65,15 +52,11 @@ describe('selfInspectionOutOfToleranceUiState', () => {
     expect(
       buildSelfInspectionMeasurementStatusOverrides(
         [
-          makePoint(),
-          makePoint({ id: 'point-2', markerNo: 2, testValue: '10' }),
-          makePoint({
-            id: 'point-3',
-            markerNo: 3,
-            valueKind: 'judgement',
-            testValue: 'FAIL'
-          })
+          item,
+          { ...item, id: 'point-2', sortOrder: 1 },
+          { ...item, id: 'point-3', sortOrder: 2, valueKind: 'judgement' }
         ],
+        { 'point-1': '12', 'point-2': '10', 'point-3': 'FAIL' },
         { 'point-1': true }
       )
     ).toEqual({

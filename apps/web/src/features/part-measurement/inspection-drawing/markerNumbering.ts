@@ -236,6 +236,14 @@ export type ResolvedPointToleranceBounds =
       upperLimit: number;
     };
 
+/** 通しの点は上下限を持たないので、決まった値(0)を上下限として保存・判定する。 */
+export function throughPointToleranceBounds(): { lowerLimit: number; upperLimit: number } {
+  return {
+    lowerLimit: INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT,
+    upperLimit: INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT
+  };
+}
+
 /** 保存・判定用: legacy 絶対値のみのときは 0 基準へ変換しない */
 export function resolvePointToleranceBoundsForSave(
   pt: InspectionDrawingPoint,
@@ -248,8 +256,7 @@ export function resolvePointToleranceBoundsForSave(
     return {
       kind: 'absolute',
       nominal: INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT,
-      lowerLimit: INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT,
-      upperLimit: INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT
+      ...throughPointToleranceBounds()
     };
   }
   const legacyBounds = getLegacyAbsoluteBounds(pt, options);
@@ -384,8 +391,7 @@ export function drawingPointToTemplateItemInput(
       calloutTipYRatio: pt.calloutTipYRatio ?? null,
       calloutDims: pt.calloutTipXRatio != null && pt.calloutTipYRatio != null ? pt.calloutDims ?? [] : [],
       nominalValue: null,
-      lowerLimit: INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT,
-      upperLimit: INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT,
+      ...throughPointToleranceBounds(),
       depthMode,
       valueKind
     };

@@ -1,6 +1,6 @@
-import { resolveMeasurementPointInputStatus } from './inspection-drawing/measurementPointInputStatus';
+import { resolveSelfInspectionTemplateItemInputStatus } from './selfInspectionTemplateItemInputStatus';
 
-import type { InspectionDrawingPoint } from './inspection-drawing/types';
+import type { PartMeasurementTemplateItemDto } from './types';
 
 export type SelfInspectionOutOfToleranceUiState = {
   pointId: string;
@@ -27,35 +27,37 @@ export function buildSelfInspectionOutOfToleranceAcknowledgements(
 }
 
 export function resolveSelfInspectionOutOfToleranceUiState(
-  point: InspectionDrawingPoint | null,
+  item: PartMeasurementTemplateItemDto | null,
+  raw: string,
   acknowledgedByPointId: Record<string, boolean>
 ): SelfInspectionOutOfToleranceUiState | null {
   if (
-    !point ||
-    point.valueKind === 'judgement' ||
-    resolveMeasurementPointInputStatus(point) !== 'ng'
+    !item ||
+    item.valueKind === 'judgement' ||
+    resolveSelfInspectionTemplateItemInputStatus(item, raw) !== 'ng'
   ) {
     return null;
   }
-  const acknowledged = acknowledgedByPointId[point.id] === true;
+  const acknowledged = acknowledgedByPointId[item.id] === true;
   return {
-    pointId: point.id,
+    pointId: item.id,
     acknowledged,
     label: acknowledged ? 'NG・確認済み' : 'NG・未確認'
   };
 }
 
 export function buildSelfInspectionMeasurementStatusOverrides(
-  points: InspectionDrawingPoint[],
+  items: PartMeasurementTemplateItemDto[],
+  values: Record<string, string>,
   acknowledgedByPointId: Record<string, boolean>
 ): Record<string, SelfInspectionMeasurementStatusOverride> {
   return Object.fromEntries(
-    points.flatMap((point) => {
-      const state = resolveSelfInspectionOutOfToleranceUiState(point, acknowledgedByPointId);
+    items.flatMap((item) => {
+      const state = resolveSelfInspectionOutOfToleranceUiState(item, values[item.id] ?? '', acknowledgedByPointId);
       if (!state) return [];
       return [
         [
-          point.id,
+          item.id,
           {
             label: state.label,
             tone: state.acknowledged ? 'warning' : 'danger'
