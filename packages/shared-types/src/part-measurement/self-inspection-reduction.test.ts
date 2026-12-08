@@ -39,9 +39,9 @@ describe('self-inspection reduction ladder', () => {
   });
 
   it('steps back one level at a time and stops at full', () => {
-    expect(heavierSelfInspectionLevel({ mode: 'single', fixedCount: null })?.mode).toBe('first_last');
-    expect(heavierSelfInspectionLevel({ mode: 'fixed_count', fixedCount: 5 })?.mode).toBe('full');
-    expect(heavierSelfInspectionLevel({ mode: 'full', fixedCount: null })).toBeNull();
+    expect(heavierSelfInspectionLevel({ mode: 'single', fixedCount: null }, 40)?.mode).toBe('first_last');
+    expect(heavierSelfInspectionLevel({ mode: 'fixed_count', fixedCount: 5 }, 40)?.mode).toBe('full');
+    expect(heavierSelfInspectionLevel({ mode: 'full', fixedCount: null }, 40)).toBeNull();
   });
 
   it('counts pieces per lot without exceeding the lot size', () => {
@@ -57,6 +57,17 @@ describe('judgeSelfInspectionReduction', () => {
     const result = judgeSelfInspectionReduction(capable, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY);
     expect(result.verdict).toBe('reduce');
     expect(result.target).toEqual({ mode: 'fixed_count', fixedCount: 5 });
+  });
+
+  it.each([
+    ['single', 1, { mode: 'full', fixedCount: null }],
+    ['first_last', 4, { mode: 'full', fixedCount: null }],
+    ['first_last', 5, { mode: 'fixed_count', fixedCount: 5 }]
+  ] as const)('U85: proposes an executable restore target for %s with %i pieces', (mode, lotSize, target) => {
+    const metrics = { ...capable, level: { mode, fixedCount: null }, lotSize, outOfToleranceCount: 1 };
+    expect(judgeSelfInspectionReduction(metrics, DEFAULT_SELF_INSPECTION_REDUCTION_POLICY)).toMatchObject({
+      verdict: 'restore', target
+    });
   });
 
   it('uses the switchable Cpk threshold', () => {

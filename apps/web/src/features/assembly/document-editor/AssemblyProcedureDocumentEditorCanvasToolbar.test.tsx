@@ -7,7 +7,7 @@ import type { ComponentProps } from 'react';
 
 vi.mock('../../../api/hooks/local-llm', () => ({ useLocalLlmAvailability: () => ({ unavailable: false }) }));
 
-function renderToolbar({ workshop = false, locked = false, readOnly = false, isDirty = false, saving = false, canTogglePhotoSharpen = false, photoSharpened = false, cleanView = false, canShowCleanView = false } = {}) {
+function renderToolbar({ workshop = false, locked = false, readOnly = false, isDirty = false, saving = false, canTogglePhotoSharpen = false, photoSharpened = false, cleanView = false, canShowCleanView = false, pageOrientation = 'portrait' as 'portrait' | 'landscape' | null } = {}) {
   const controller = {
     readOnly, isDirty, saving, busy: saving, canSave: true, canPublish: true, canUndo: true, canRedo: true,
     canTogglePhotoSharpen, photoSharpened, togglePhotoSharpen: vi.fn(),
@@ -15,8 +15,9 @@ function renderToolbar({ workshop = false, locked = false, readOnly = false, isD
     save: vi.fn(), navigateBack: vi.fn(), undo: vi.fn(), redo: vi.fn()
   } as unknown as ComponentProps<typeof AssemblyProcedureDocumentEditorCanvasToolbar>['controller'];
   const onToggleCleanView = vi.fn();
-  render(<AssemblyProcedureDocumentEditorCanvasToolbar controller={controller} cleanView={cleanView} canShowCleanView={canShowCleanView} onToggleCleanView={onToggleCleanView} twoPage={false} workshop={workshop} materialCount={0} materialOpen={false} videoOpen={false} onMaterial={vi.fn()} onVideo={vi.fn()} onPublish={vi.fn()} voiceInputEnabled={false} onToggleVoiceInput={vi.fn()} feedbackButton={{ available: false, open: false, toggle: vi.fn() }} nightlyTargetButton={{ on: true, disabled: false, toggle: vi.fn() }} />);
-  return { controller, onToggleCleanView };
+  const onTogglePageOrientation = vi.fn();
+  render(<AssemblyProcedureDocumentEditorCanvasToolbar controller={controller} cleanView={cleanView} canShowCleanView={canShowCleanView} onToggleCleanView={onToggleCleanView} twoPage={false} workshop={workshop} materialCount={0} materialOpen={false} videoOpen={false} onMaterial={vi.fn()} onVideo={vi.fn()} onPublish={vi.fn()} voiceInputEnabled={false} onToggleVoiceInput={vi.fn()} feedbackButton={{ available: false, open: false, toggle: vi.fn() }} nightlyTargetButton={{ on: true, disabled: false, toggle: vi.fn() }} pageOrientation={pageOrientation} onTogglePageOrientation={onTogglePageOrientation} />);
+  return { controller, onToggleCleanView, onTogglePageOrientation };
 }
 
 describe('document editor toolbar navigation', () => {
@@ -97,12 +98,35 @@ describe('photo sharpen button', () => {
   });
 });
 
+describe('page orientation button', () => {
+  it.each([
+    ['portrait', '台紙を横にする', false],
+    ['landscape', '台紙を縦にする', true]
+  ] as const)('shows the opposite orientation for %s and invokes the command', (pageOrientation, name, pressed) => {
+    const { onTogglePageOrientation } = renderToolbar({ pageOrientation });
+    const button = screen.getByRole('button', { name, pressed });
+    const buttons = within(screen.getByRole('navigation', { name: 'エディタ操作' })).getAllByRole('button');
+    const index = buttons.indexOf(button);
+    expect(buttons[index - 1]).toHaveAccessibleName('整える');
+    expect(buttons[index + 1]).toHaveAccessibleName('清書で見る');
+    expect(button).toHaveClass('aria-pressed:bg-[#27313b]');
+    fireEvent.click(button);
+    expect(onTogglePageOrientation).toHaveBeenCalledOnce();
+  });
+
+  it.each([{ readOnly: true }, { saving: true }, { locked: true }, { pageOrientation: null }])('blocks orientation changes for %o', options => {
+    const { onTogglePageOrientation } = renderToolbar(options);
+    const button = screen.getByRole('button', { name: '台紙を横にする' });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onTogglePageOrientation).not.toHaveBeenCalled();
+  });
+});
+
 describe('clean view button', () => {
-  it('sits immediately after layout and is disabled without text', () => {
+  it('is disabled without text', () => {
     const { onToggleCleanView } = renderToolbar();
     const button = screen.getByRole('button', { name: '清書で見る', pressed: false });
-    const buttons = within(screen.getByRole('navigation', { name: 'エディタ操作' })).getAllByRole('button');
-    expect(buttons[buttons.indexOf(button) - 1]).toHaveAccessibleName('整える');
     expect(button).toBeDisabled();
     fireEvent.click(button);
     expect(onToggleCleanView).not.toHaveBeenCalled();
@@ -118,7 +142,7 @@ describe('clean view button', () => {
 
   it('keeps save, publish and back available while disabling edits', () => {
     const { onToggleCleanView } = renderToolbar({ cleanView: true, canShowCleanView: true, isDirty: true, canTogglePhotoSharpen: true });
-    for (const name of ['素材を置く', '動画をつなぐ', '文字を置く', '図形を置く', '範囲を選ぶ', '写真をくっきり', '整える', '音声入力', '元に戻す', 'やり直す']) {
+    for (const name of ['素材を置く', '動画をつなぐ', '文字を置く', '図形を置く', '範囲を選ぶ', '写真をくっきり', '整える', '台紙を横にする', '音声入力', '元に戻す', 'やり直す']) {
       expect(screen.getByRole('button', { name, exact: true })).toBeDisabled();
     }
     for (const name of ['未保存の変更を保存する', '公開する', '一覧へ戻る']) {

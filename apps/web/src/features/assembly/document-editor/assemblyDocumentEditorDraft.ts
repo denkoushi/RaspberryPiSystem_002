@@ -1,4 +1,4 @@
-import { ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX, assemblyProcedureOverlayBBoxCenter, OVERLAY_DEFAULT_FONT_SIZE_RATIO } from '@raspi-system/shared-types';
+import { ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX, assemblyProcedureOverlayBBoxCenter, findAttachedOverlayIds, findAttachedOverlayPatches, isPhoto, OVERLAY_DEFAULT_FONT_SIZE_RATIO } from '@raspi-system/shared-types';
 
 import { OVERLAY_TEXT_PLACEHOLDER } from '../../overlays/overlayDraft';
 
@@ -30,59 +30,7 @@ export type OverlayDraftAction =
   | { type: 'nudge'; id: string; dxRatio: number; dyRatio: number }
   | { type: 'clear' };
 
-function isErasePatch(element: AssemblyProcedureOverlayElement): boolean {
-  return element.kind === 'IMAGE' && element.id.startsWith(ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX);
-}
-
-export function isPhoto(element: AssemblyProcedureOverlayElement): element is Extract<AssemblyProcedureOverlayElement, { kind: 'IMAGE' }> {
-  return element.kind === 'IMAGE' && !isErasePatch(element);
-}
-
-function containsCenter(bbox: AssemblyProcedureOverlayBBox, inner: AssemblyProcedureOverlayBBox): boolean {
-  const { xRatio, yRatio } = assemblyProcedureOverlayBBoxCenter(inner);
-  return xRatio >= bbox.xRatio && xRatio <= bbox.xRatio + bbox.widthRatio
-    && yRatio >= bbox.yRatio && yRatio <= bbox.yRatio + bbox.heightRatio;
-}
-
-// A rewritten text grows downward from the erased line, so its center can leave the patch.
-function anchorsRewriteText(patch: AssemblyProcedureOverlayBBox, text: AssemblyProcedureOverlayBBox): boolean {
-  if (containsCenter(patch, text)) return true;
-  const centerX = text.xRatio + text.widthRatio / 2;
-  return centerX >= patch.xRatio && centerX <= patch.xRatio + patch.widthRatio
-    && text.yRatio >= patch.yRatio && text.yRatio < patch.yRatio + patch.heightRatio;
-}
-
-export function findAttachedOverlayIds(elements: AssemblyProcedureOverlayElement[], parentId: string): string[] {
-  return [...findAttachedOverlayPatches(elements, parentId).keys()];
-}
-
-function findAttachedOverlayPatches(elements: AssemblyProcedureOverlayElement[], parentId: string) {
-  const attachments = new Map<string, AssemblyProcedureOverlayElement>();
-  const parent = elements.find(element => element.id === parentId);
-  if (!parent || !isPhoto(parent)) return attachments;
-
-  // Match the stable back-to-front sort used by OverlayLayer.
-  const page = pageOverlayElements(elements, parent.pageIndex).sort((a, b) => a.zIndex - b.zIndex);
-  const positions = new Map(page.map((element, index) => [element, index]));
-  const isBelow = (a: AssemblyProcedureOverlayElement, b: AssemblyProcedureOverlayElement) =>
-    positions.get(a)! < positions.get(b)!;
-  const patches = page.filter(isErasePatch).reverse();
-  if (!patches.length) return attachments;
-  const photos = page.filter(isPhoto).reverse();
-  const attachedPatches = new Set(patches.filter(patch => isBelow(parent, patch)
-    && photos.find(photo => isBelow(photo, patch) && containsCenter(photo.bbox, patch.bbox)) === parent));
-  if (!attachedPatches.size) return attachments;
-
-  for (const element of page) {
-    if (attachedPatches.has(element)) {
-      attachments.set(element.id, element);
-    } else if (element.kind === 'TEXT' && isBelow(parent, element)) {
-      const patch = patches.find(candidate => isBelow(candidate, element) && anchorsRewriteText(candidate.bbox, element.bbox));
-      if (patch && attachedPatches.has(patch)) attachments.set(element.id, patch);
-    }
-  }
-  return attachments;
-}
+export { findAttachedOverlayIds, isPhoto };
 
 function fitCenteredBox(
   center: ReturnType<typeof assemblyProcedureOverlayBBoxCenter>,

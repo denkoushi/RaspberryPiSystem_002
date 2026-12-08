@@ -7,9 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const execFileMock = vi.hoisted(() => vi.fn());
 
 vi.mock('child_process', () => ({
-  execFile: (file: string, args: string[], options: unknown, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
-    execFileMock(file, args, options);
-    callback(null, '', '');
+  execFile: (file: string, args: string[], options: unknown, callback: (error: Error | null, result: { stdout: string }) => void) => {
+    callback(null, { stdout: execFileMock(file, args, options) ?? '' });
   }
 }));
 
@@ -17,7 +16,7 @@ vi.mock('../logger.js', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() }
 }));
 
-import { convertPdfToImages, PDF_CONVERT_DEFAULT_TIMEOUT_MS } from '../pdf-converter.js';
+import { convertPdfToImages, PDF_CONVERT_DEFAULT_TIMEOUT_MS, readPdfPageLandscape } from '../pdf-converter.js';
 
 describe('convertPdfToImages', () => {
   let tempDir: string | undefined;
@@ -45,5 +44,11 @@ describe('convertPdfToImages', () => {
     const [, args, options] = execFileMock.mock.calls[0];
     expect(args).toEqual(['-jpeg', '-r', '144', '-jpegopt', 'quality=85', '-l', '41', '/tmp/in.pdf', path.join(tempDir, 'page')]);
     expect(options).toEqual({ timeout: 120_000 });
+  });
+
+  it('uses the requested page MediaBox and rotation, even when the crop box has different proportions', async () => {
+    execFileMock.mockReturnValue('Page    2 rot: 90\nPage    2 MediaBox: -10 0 600 800\nPage    2 CropBox: 0 0 600 500\n');
+    await expect(readPdfPageLandscape('/tmp/in.pdf', 1)).resolves.toBe(true);
+    expect(execFileMock.mock.calls[0].slice(0, 2)).toEqual(['pdfinfo', ['-f', '2', '-l', '2', '-box', '/tmp/in.pdf']]);
   });
 });

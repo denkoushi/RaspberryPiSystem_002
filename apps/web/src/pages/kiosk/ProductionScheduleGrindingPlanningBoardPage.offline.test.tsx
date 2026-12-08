@@ -185,9 +185,11 @@ describe('planning board offline page', () => {
     expect(put.mock.calls.map(([, body]) => body)).toEqual([{ intent: 'complete' }, { intent: 'incomplete' }]);
     expect(screen.getByTestId('planning-board-item-a')).toBeVisible();
   });
-  it.each(['complete', 'incomplete'] as const)('queues a rank behind %s until the offline board returns its lane revision', async (intent) => {
+  it.each(['complete', 'incomplete'] as const)('requires a new rank selection after rereading the unproven lane changed by %s', async (intent) => {
     current.items.push({ ...current.items[0]!, itemId: 'b', itemRevision: 'item-b', fhinmei: '部品B' });
-    const put = vi.spyOn(api, 'put').mockResolvedValue(response({ rowData: {} }));
+    const put = vi.spyOn(api, 'put').mockImplementation(async (url) => response(url.endsWith('/rank')
+      ? { sourceRevision: 'revision-2', laneRevisions: { '305': 'lane-3' }, itemRevision: 'ranked-b', overrideVersion: 2, alternateRank: 1 }
+      : { rowData: {} }));
     await mount();
     fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
     const complete = () => fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '完了にする' }));
@@ -201,13 +203,20 @@ describe('planning board offline page', () => {
     else fireEvent.click(screen.getByRole('button', { name: '↶ 戻す' }));
     await advance();
     expect(put).toHaveBeenLastCalledWith(expect.stringContaining('/completion'), { intent });
-    fireEvent.click(screen.getByRole('button', { name: '部品Bの個別指定' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: '順位を選択' })).getByRole('button', { name: '1', exact: true }));
+    const selectRank = () => {
+      fireEvent.click(screen.getByRole('button', { name: '部品Bの個別指定' }));
+      fireEvent.click(within(screen.getByRole('dialog', { name: '順位を選択' })).getByRole('button', { name: '1', exact: true }));
+    };
+    selectRank();
     await advance();
     const ranks = () => put.mock.calls.filter(([url]) => String(url).endsWith('/rank'));
+    expect(screen.getByText('ほかの変更と重なったため保存しませんでした')).toBeVisible();
     expect(ranks()).toHaveLength(0);
     current = { ...current, sourceRevision: 'revision-2', laneRevisions: { '305': 'lane-2' } };
     finish(response(current));
+    await advance();
+    expect(ranks()).toHaveLength(0);
+    selectRank();
     await advance();
     expect(ranks()).toEqual([[expect.stringContaining('/rank'), expect.objectContaining({ laneRevisions: { '305': 'lane-2' } })]]);
   });

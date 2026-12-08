@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { allowedForwardDropResources, beginForwardDropCache, endForwardDropCache, findForwardDrop, forwardDropBoard, forwardDropInLane, invalidateForwardDropCache } from './planningBoardForwardDrop';
+import { allowedForwardDropResources, beginForwardDropCache, endForwardDropCache, findForwardDrop, forwardDropBoard, forwardDropInLane, forwardDropViewportRect, invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 
 import type { GanttBar } from './planningBoardGanttLayout';
@@ -97,6 +97,29 @@ describe('forward drop hit-test cache', () => {
     expect(drop(60, 10)?.resource).toBe('307');
   });
 
+  it('reuses overlay boxes and viewport dimensions between drop hits', () => {
+    viewport.append(overlay);
+    const query = vi.spyOn(document, 'querySelectorAll');
+    const measureOverlay = vi.spyOn(overlay, 'getBoundingClientRect');
+    const measureClientWidth = vi.spyOn(viewport, 'clientWidth', 'get');
+    const measure = vi.spyOn(viewport, 'getBoundingClientRect');
+    beginForwardDropCache();
+    expect(drop(60, 10)?.resource).toBe('306');
+    expect(forwardDropViewportRect(viewport).top).toBe(0);
+    expect(drop(70, 10)?.resource).toBe('306');
+    expect(drop(350, 30)).toBeNull();
+    expect(query.mock.calls.filter(([selector]) => selector.includes('[data-forward-queue]'))).toHaveLength(1);
+    expect(measureOverlay).toHaveBeenCalledTimes(1);
+    expect(measureClientWidth).toHaveBeenCalledTimes(1);
+    expect(measure).toHaveBeenCalledTimes(1);
+    query.mockRestore();
+    rects.set(viewport, { left: 0, top: 50, right: 400, bottom: 350 });
+    window.dispatchEvent(new Event('scroll'));
+    expect(forwardDropViewportRect(viewport).top).toBe(50);
+    expect(drop(60, 10)).toBeNull();
+    expect(measure).toHaveBeenCalledTimes(2);
+  });
+
   it('refreshes when a lane viewport scrolls, even without a scroll event reaching the window', () => {
     beginForwardDropCache();
     expect(drop(60, 10)?.resource).toBe('306');
@@ -142,13 +165,14 @@ describe('forward drop hit-test cache', () => {
     } finally { globalThis.ResizeObserver = original; }
   });
 
-  it('never drops on an overlay that appears after the cache was built', () => {
+  it('never drops on an overlay that appears after the cache was built', async () => {
     beginForwardDropCache();
     expect(drop(60, 10)?.resource).toBe('306');
     const late = div(document.body, { 'data-forward-queue': '' });
     place(late, { left: 0, top: 0, right: 200, bottom: 50 });
     expect(drop(60, 10)).toBeNull();
     late.remove();
+    await Promise.resolve();
     expect(drop(60, 10)?.resource).toBe('306');
   });
 

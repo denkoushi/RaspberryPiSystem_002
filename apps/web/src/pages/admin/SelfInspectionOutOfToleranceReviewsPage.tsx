@@ -68,6 +68,8 @@ export function SelfInspectionOutOfToleranceReviewsPage() {
         <div className="rounded border border-white/10 bg-slate-900/70 p-4 text-white/70">
           読み込み中...
         </div>
+      ) : reviewsQuery.isError && !reviewsQuery.data ? (
+        <p role="alert" className="text-sm text-red-200">取得に失敗しました。</p>
       ) : sessions.length === 0 ? (
         <div className="rounded border border-white/10 bg-slate-900/70 p-4 text-white/70">
           承認待ちの公差外測定値はありません。

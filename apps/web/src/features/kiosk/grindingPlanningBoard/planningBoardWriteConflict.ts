@@ -1,5 +1,7 @@
 import { isAxiosError, type AxiosError } from 'axios';
 
+import { PieceOperationBlockedError } from './planningBoardPieceOps';
+
 export const planningBoardStaleWriteMessage = 'ほかの変更と重なったため保存しませんでした';
 
 export function isPlanningBoardWriteConflict(error: unknown): error is AxiosError<{ errorCode?: string; message?: string }> {
@@ -7,6 +9,7 @@ export function isPlanningBoardWriteConflict(error: unknown): error is AxiosErro
 }
 
 export function planningBoardWriteErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof PieceOperationBlockedError && error.failure) return error.message;
   const conflict = isPlanningBoardWriteConflict(error) ? error.response?.data : undefined;
   if (conflict?.errorCode?.startsWith('STALE_') || conflict?.message?.includes('再読み込みしてください')) return planningBoardStaleWriteMessage;
   return conflict?.message ?? fallback;

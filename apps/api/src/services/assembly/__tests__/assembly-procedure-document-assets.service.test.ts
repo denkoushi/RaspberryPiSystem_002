@@ -9,8 +9,9 @@ const mocks = vi.hoisted(() => ({
     assemblyProcedureOverlayElement: { findMany: vi.fn() },
     assemblyProcedureAsset: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() }
   },
-  pageImage: vi.fn(), warn: vi.fn()
+  pageImage: vi.fn(), warn: vi.fn(), readPdfPageLandscape: vi.fn()
 }));
+vi.mock('../../../lib/pdf-converter.js', () => ({ readPdfPageLandscape: mocks.readPdfPageLandscape }));
 vi.mock('../../../config/env/load-dotenv.js', () => ({}));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.db }));
 vi.mock('../../../lib/assembly-procedure-image-storage.js', () => ({
@@ -56,6 +57,7 @@ beforeEach(async () => {
   storage.delete.mockResolvedValue(undefined);
   storage.save.mockResolvedValue({ assetId: 'crop', storageKey: 'crop.jpg', relativeUrl: '/crop.jpg', contentType: 'image/jpeg', size: 100, sha256: 'hash' });
   pdfTextCandidates.extractCandidates.mockResolvedValue([]);
+  mocks.readPdfPageLandscape.mockResolvedValue(false);
   layoutOcr.runLayoutOcrOnImage.mockResolvedValue({ text: '', engine: 'mock', words: [] });
 });
 
@@ -427,6 +429,22 @@ describe('assembly procedure region assets service', () => {
     expect(layoutOcr.runLayoutOcrOnImage).not.toHaveBeenCalled();
     expect(storage.read).toHaveBeenCalledTimes(1);
     expect(storage.read).toHaveBeenCalledWith({ storageKey: 'source.pdf' });
+  });
+
+  it.each([[200, 'page.jpg'], [100, 'page-landscape.jpg']] as const)('uses image OCR after rotating a %ipx PDF page', async (width, imageRelativePath) => {
+    mocks.db.assemblyProcedureDocument.findUnique.mockResolvedValue({ ...document, revisionMetadata: {
+      ...document.revisionMetadata, sourceAsset: { kind: 'SOURCE', contentType: 'application/pdf', storageKey: 'source.pdf' }
+    } });
+    mocks.db.assemblyProcedureDocumentPage.findUnique.mockResolvedValue({ imageRelativePath });
+    mocks.pageImage.mockResolvedValue({ buffer: await image('white', width, 100) });
+    layoutOcr.runLayoutOcrOnImage.mockResolvedValue({ text: 'image', engine: 'mock', words: [
+      { text: 'image', confidence: 95, bbox: { x0: 60, y0: 45, x1: 70, y1: 55 } }
+    ] });
+    const request = { ...params, overlays: [], bbox: full };
+    await expect(service().findTextCandidates(request)).resolves.toMatchObject([{ text: 'image' }]);
+    await expect(service().createTextRewriteRegion({ ...request, bbox: roi })).resolves.toMatchObject({ text: 'image' });
+    expect(mocks.readPdfPageLandscape).toHaveBeenCalledTimes(2);
+    expect(pdfTextCandidates.extractCandidates).not.toHaveBeenCalled();
   });
 
   it('reads just the selected photo over a blank background when the page has embedded PDF text', async () => {

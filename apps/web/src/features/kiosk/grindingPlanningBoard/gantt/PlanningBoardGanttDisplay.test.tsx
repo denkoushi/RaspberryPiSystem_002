@@ -1461,24 +1461,31 @@ describe('two-machine forward dragging', () => {
     const source = bar('item-0000');
     const upper = source.closest<HTMLElement>('[data-gantt-viewport]')!;
     upper.scrollTop = 0;
-    Object.defineProperty(upper, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect(100, 100, 1000, 60) });
+    const frames = vi.spyOn(window, 'requestAnimationFrame');
+    Object.defineProperty(upper, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect(100, 100, 1000, 140) });
     begin(source, bar('item-0001'));
     act(() => { vi.advanceTimersByTime(200); });
     expect(upper.scrollTop).toBe(0);
     pointAt(source);
-    fireEvent.pointerMove(source, { clientX: 100, clientY: 150 });
+    fireEvent.pointerMove(source, { clientX: 100, clientY: 170 });
+    act(() => { vi.advanceTimersByTime(50); });
+    frames.mockClear();
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(frames).not.toHaveBeenCalled();
+    fireEvent.pointerMove(source, { clientX: 100, clientY: 230 });
     act(() => { vi.advanceTimersByTime(300); });
     expect(upper.scrollTop).toBe(0);
     // Below the pane (the seiban shelf) nothing scrolls, and the wait at the edge starts over.
-    fireEvent.pointerMove(source, { clientX: 100, clientY: 170 });
+    fireEvent.pointerMove(source, { clientX: 100, clientY: 250 });
     act(() => { vi.advanceTimersByTime(1000); });
     expect(upper.scrollTop).toBe(0);
-    fireEvent.pointerMove(source, { clientX: 100, clientY: 150 });
+    fireEvent.pointerMove(source, { clientX: 100, clientY: 230 });
     act(() => { vi.advanceTimersByTime(300); });
     expect(upper.scrollTop).toBe(0);
     act(() => { vi.advanceTimersByTime(400); });
-    expect(upper.scrollTop).toBeGreaterThan(0);
+    expect(upper.scrollTop).toBeGreaterThan(12);
     end(source);
+    frames.mockRestore();
   });
 
   it('moves after a bar using the destination working window start', () => {

@@ -1,16 +1,20 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AssemblyProcedureOverlayLayer, assemblyProcedureOverlayElementLabel } from '../AssemblyProcedureOverlayLayer';
+import { KioskDocumentPageImage } from '../KioskDocumentPageImage';
+import { DEFAULT_PROCEDURE_PAGE_ASPECT } from '../useAssemblyProcedurePageSize';
 
 import { EditorIconButton } from './EditorIconButton';
 
-import type { AssemblyProcedureOverlayAssetDto } from '../types';
+import type { AssemblyProcedureDocumentPageDto, AssemblyProcedureOverlayAssetDto } from '../types';
 import type { AssemblyProcedureOverlayBBox, AssemblyProcedureOverlayElement } from '@raspi-system/shared-types';
 import type { ReactNode, RefObject } from 'react';
 
 type Props = {
   elements: AssemblyProcedureOverlayElement[];
   pageIndex: number;
+  pages?: AssemblyProcedureDocumentPageDto[];
+  pageAspect?: number;
   onDuplicate: (id: string) => void;
   assets?: Record<string, AssemblyProcedureOverlayAssetDto>;
   selectedOverlayId: string | null;
@@ -25,20 +29,22 @@ type Props = {
   materials?: ReactNode;
 };
 
-function previewBounds(bbox: AssemblyProcedureOverlayBBox) {
+function previewBounds(bbox: AssemblyProcedureOverlayBBox, pageAspect: number) {
   const xRatio = Math.max(0, bbox.xRatio - bbox.widthRatio * 0.06);
   const yRatio = Math.max(0, bbox.yRatio - bbox.heightRatio * 0.06);
   const widthRatio = Math.min(1, bbox.xRatio + bbox.widthRatio * 1.06) - xRatio;
   const heightRatio = Math.min(1, bbox.yRatio + bbox.heightRatio * 1.06) - yRatio;
   const crop = { xRatio, yRatio, widthRatio, heightRatio };
-  const ratio = widthRatio / (heightRatio * 1.414);
+  const ratio = widthRatio / heightRatio * pageAspect;
   const width = Math.min(224, 96 * ratio);
   const height = width / ratio;
-  return { crop, width, height };
+  return { crop, width, height, ratio };
 }
 
-export const AssemblyProcedureDocumentEditorPartsPane = memo(function AssemblyProcedureDocumentEditorPartsPane({ elements, pageIndex, onDuplicate, assets, selectedOverlayId, hiddenOverlayIds, onSelect, onBringForward, onSendBackward, onToggleHidden, readOnly, busy, locked = false, materials }: Props) {
+export const AssemblyProcedureDocumentEditorPartsPane = memo(function AssemblyProcedureDocumentEditorPartsPane({ elements, pageIndex, pages, pageAspect = DEFAULT_PROCEDURE_PAGE_ASPECT, onDuplicate, assets, selectedOverlayId, hiddenOverlayIds, onSelect, onBringForward, onSendBackward, onToggleHidden, readOnly, busy, locked = false, materials }: Props) {
   const [source, setSource] = useState<'current' | 'other' | 'material'>('current');
+  const [ratios, setRatios] = useState<Record<string, number>>({});
+  const paths = useMemo(() => new Map(pages?.map(page => [page.pageIndex, page.imageRelativePath])), [pages]);
   const sorted = useMemo(() => elements
     .map((element, index) => ({ element, index }))
     .sort((a, b) => b.element.zIndex - a.element.zIndex || b.index - a.index), [elements]);
@@ -46,6 +52,9 @@ export const AssemblyProcedureDocumentEditorPartsPane = memo(function AssemblyPr
   const otherRows = sorted.filter(({ element }) => element.pageIndex !== pageIndex)
     .sort((a, b) => a.element.pageIndex - b.element.pageIndex);
   const rows = source === 'current' ? currentRows : otherRows;
+  const unmeasuredPaths = source === 'other'
+    ? new Set(otherRows.map(({ element }) => paths.get(element.pageIndex)).filter((path): path is string => Boolean(path && !ratios[path])))
+    : [];
   const selectedRow = useRef<HTMLButtonElement | null>(null);
   const selectedIndex = rows.findIndex(({ element }) => element.id === selectedOverlayId);
   useEffect(() => {
@@ -57,6 +66,10 @@ export const AssemblyProcedureDocumentEditorPartsPane = memo(function AssemblyPr
   const showCurrent = useCallback(() => setSource('current'), []);
 
   return <aside aria-label="部品" className="grid min-h-0 grid-rows-[56px_minmax(0,1fr)_auto] border-r border-[#27313b] bg-[#161c22]">
+    {[...unmeasuredPaths].map(path => <KioskDocumentPageImage key={path} pageUrl={path} className="hidden" errorFallback={<></>}
+      onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
+        if (naturalWidth && naturalHeight) setRatios(current => ({ ...current, [path]: naturalWidth / naturalHeight }));
+      }} />)}
     <div className="flex h-14 items-center gap-1 border-b border-[#27313b] px-2">
       <h2 className="whitespace-nowrap text-base font-black tracking-[0.06em]">部品</h2>
       <div role="group" aria-label="部品の表示元" className="flex w-max gap-0.5 rounded-lg border border-[#344252] p-[3px]">
@@ -71,6 +84,7 @@ export const AssemblyProcedureDocumentEditorPartsPane = memo(function AssemblyPr
         const number = (pageNumbers.get(element.pageIndex) ?? 0) + 1;
         pageNumbers.set(element.pageIndex, number);
         return <PartRow key={element.id} element={element} number={number} pageStart={pageStart}
+          pageAspect={source === 'current' ? pageAspect : ratios[paths.get(element.pageIndex) ?? ''] ?? DEFAULT_PROCEDURE_PAGE_ASPECT}
           source={source} selected={source === 'current' && element.id === selectedOverlayId}
           hidden={hiddenOverlayIds.has(element.id)} selectedRow={selectedRow} assets={assets}
           locked={locked} disabled={source === 'other' && (readOnly || busy)}
@@ -85,10 +99,11 @@ export const AssemblyProcedureDocumentEditorPartsPane = memo(function AssemblyPr
   </aside>;
 });
 
-const PartRow = memo(function PartRow({ element, number, pageStart, source, selected, hidden, selectedRow, assets, locked, disabled, onDuplicate, onSelect, onCopied }: {
+const PartRow = memo(function PartRow({ element, number, pageStart, pageAspect, source, selected, hidden, selectedRow, assets, locked, disabled, onDuplicate, onSelect, onCopied }: {
   element: AssemblyProcedureOverlayElement;
   number: number;
   pageStart: boolean;
+  pageAspect: number;
   source: 'current' | 'other';
   selected: boolean;
   hidden: boolean;
@@ -100,7 +115,7 @@ const PartRow = memo(function PartRow({ element, number, pageStart, source, sele
   onSelect: (id: string) => void;
   onCopied: () => void;
 }) {
-  const { crop, width, height } = previewBounds(element.bbox);
+  const { crop, width, height, ratio } = previewBounds(element.bbox, pageAspect);
   return <>
     {source === 'other' && pageStart ? <h3 className="mb-0.5 mt-1 px-1 font-mono text-[15px] text-[#9fadb9]">p{element.pageIndex + 1}</h3> : null}
     <button
@@ -120,7 +135,7 @@ const PartRow = memo(function PartRow({ element, number, pageStart, source, sele
   >
     <span aria-hidden="true" className="pointer-events-none grid h-24 min-w-0 place-items-center overflow-hidden">
       <span className="grid min-h-6 min-w-6 max-w-full place-items-center bg-white" style={{ width: Math.max(24, width), height: Math.max(24, height) }}>
-        <span className="relative block max-w-full bg-white" style={{ width, aspectRatio: `${crop.widthRatio} / ${crop.heightRatio * 1.414}` }}>
+        <span className="relative block max-w-full bg-white" style={{ width, aspectRatio: ratio }}>
           <AssemblyProcedureOverlayLayer elements={[element]} assets={assets} crop={crop} className="pointer-events-none" />
         </span>
       </span>

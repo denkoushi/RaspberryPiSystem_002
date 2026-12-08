@@ -4,7 +4,8 @@ import {
   sampleStandardDeviation,
   type SelfInspectionReductionLevel,
   type SelfInspectionReductionMetrics,
-  type ToleranceLimits
+  type ToleranceLimits,
+  isSameSelfInspectionLevel
 } from '@raspi-system/shared-types';
 
 import {
@@ -89,6 +90,8 @@ export type ReductionDecisionRow = {
   processGroup: ReductionProcessGroup;
   resourceCd: string;
   direction: 'REDUCE' | 'RESTORE';
+  templateIdSnapshot: string | null;
+  fromLevel: SelfInspectionReductionLevel;
   toLevel: SelfInspectionReductionLevel;
   decidedAt: Date;
   approverName: string;
@@ -138,10 +141,11 @@ export type ReductionPartInsightDto = {
   latestDecision: {
     id: string;
     direction: 'reduce' | 'restore';
+    fromLevel: SelfInspectionReductionLevel;
     toLevel: SelfInspectionReductionLevel;
     decidedAt: string;
     approverName: string;
-    /** 承認後にまだテンプレートが改版されていない。 */
+    /** 承認後に変更元と異なる頻度の版が有効になっていない。 */
     awaitingRevision: boolean;
   } | null;
 };
@@ -434,11 +438,15 @@ export function buildReductionPart(input: {
       ? {
           id: decision.id,
           direction: decision.direction === 'RESTORE' ? 'restore' : 'reduce',
+          fromLevel: decision.fromLevel,
           toLevel: decision.toLevel,
           decidedAt: decision.decidedAt.toISOString(),
           approverName: decision.approverName,
           awaitingRevision:
-            !activeTemplate || activeTemplate.createdAt.getTime() < decision.decidedAt.getTime()
+            !activeTemplate ||
+            activeTemplate.id === decision.templateIdSnapshot ||
+            activeTemplate.createdAt.getTime() < decision.decidedAt.getTime() ||
+            isSameSelfInspectionLevel(activeTemplate.level, decision.fromLevel)
         }
       : null
   };

@@ -4,9 +4,11 @@ import {
   judgeSelfInspectionReduction,
   selfInspectionReductionLevelLabel,
   type SelfInspectionReductionCpkThreshold,
-  type SelfInspectionReductionLevel
+  type SelfInspectionReductionLevel,
+  isSelfInspectionReductionAlreadyApproved
 } from '@raspi-system/shared-types';
 
+import { lockByTextKey } from '../../../lib/advisory-lock.js';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { parseSelfInspectionModeDto } from '../self-inspection-config.js';
@@ -92,6 +94,11 @@ export async function recordSelfInspectionLevelDecision(input: {
   if (input.expectedTarget.mode !== to.mode || input.expectedTarget.fixedCount !== to.fixedCount) {
     throw new ApiError(409, '変更先が変わりました。最新の判定を確認してから承認してください');
   }
+  const previous = part.latestDecision;
+  const alreadyApproved = 'この検査レベルの変更は承認済みです';
+  if (isSelfInspectionReductionAlreadyApproved(previous, input.direction, from, to)) {
+    throw new ApiError(409, alreadyApproved);
+  }
   const metricsSnapshot = {
     periodDays: input.periodDays,
     policy,
@@ -102,26 +109,55 @@ export async function recordSelfInspectionLevelDecision(input: {
     lotCount: part.lotCount
   } satisfies Prisma.InputJsonValue;
 
-  const row = await prisma.selfInspectionLevelDecision.create({
-    data: {
-      fhincd: input.key.fhincd,
-      processGroup: input.key.processGroup,
-      resourceCd: input.key.resourceCd,
-      templateIdSnapshot: part.templateId,
-      templateVersionSnapshot: part.templateVersion,
-      direction: input.direction === 'restore' ? 'RESTORE' : 'REDUCE',
-      fromMode: parseSelfInspectionModeDto(from.mode),
-      fromFixedCount: from.fixedCount,
-      toMode: parseSelfInspectionModeDto(to.mode),
-      toFixedCount: to.fixedCount,
-      cpkThreshold: input.cpkThreshold,
-      metricsSnapshot,
-      approverEmployeeId: employee.id,
-      approverEmployeeCodeSnapshot: employee.employeeCode,
-      approverEmployeeNameSnapshot: employee.displayName,
-      clientDeviceId: input.clientDeviceId
+  const change = {
+    ...input.key,
+    templateIdSnapshot: part.templateId,
+    direction: input.direction === 'restore' ? 'RESTORE' : 'REDUCE',
+    fromMode: parseSelfInspectionModeDto(from.mode),
+    fromFixedCount: from.fixedCount,
+    toMode: parseSelfInspectionModeDto(to.mode),
+    toFixedCount: to.fixedCount
+  } satisfies Prisma.SelfInspectionLevelDecisionWhereInput;
+
+  const row = await prisma.$transaction(async (tx) => {
+    const lockKey = JSON.stringify(['self-inspection-level-decision', input.key.fhincd, input.key.processGroup, input.key.resourceCd]);
+    await lockByTextKey(tx, lockKey);
+    const latest = await tx.selfInspectionLevelDecision.findFirst({
+      where: input.key,
+      orderBy: { decidedAt: 'desc' },
+      select: {
+        templateIdSnapshot: true,
+        direction: true,
+        fromMode: true,
+        fromFixedCount: true,
+        toMode: true,
+        toFixedCount: true
+      }
+    });
+    if (
+      latest?.templateIdSnapshot === change.templateIdSnapshot &&
+      latest.direction === change.direction &&
+      latest.fromMode === change.fromMode &&
+      latest.fromFixedCount === change.fromFixedCount &&
+      latest.toMode === change.toMode &&
+      latest.toFixedCount === change.toFixedCount
+    ) {
+      throw new ApiError(409, alreadyApproved);
     }
-  });
+
+    return tx.selfInspectionLevelDecision.create({
+      data: {
+        ...change,
+        templateVersionSnapshot: part.templateVersion,
+        cpkThreshold: input.cpkThreshold,
+        metricsSnapshot,
+        approverEmployeeId: employee.id,
+        approverEmployeeCodeSnapshot: employee.employeeCode,
+        approverEmployeeNameSnapshot: employee.displayName,
+        clientDeviceId: input.clientDeviceId
+      }
+    });
+  }, { isolationLevel: 'ReadCommitted' });
 
   return {
     id: row.id,

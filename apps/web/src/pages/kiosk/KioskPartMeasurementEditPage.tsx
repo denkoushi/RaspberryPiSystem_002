@@ -2,13 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 
 import {
-  cancelPartMeasurementSheet,
-  downloadPartMeasurementSheetCsv,
   finalizePartMeasurementSheet,
   getPartMeasurementSheet,
   getResolvedClientKey,
-  patchPartMeasurementSheet,
-  transferPartMeasurementEditLock
+  patchPartMeasurementSheet
 } from '../../api/client';
 import { useHermesPageContext } from '../../components/hermes/HermesPageContext';
 import { Button } from '../../components/ui/Button';
@@ -27,6 +24,7 @@ import { usePartMeasurementDrawingBlobUrl } from '../../features/part-measuremen
 import { useNfcStream } from '../../hooks/useNfcStream';
 
 import { enqueueKeyedSave } from './partMeasurementSaveQueue';
+import { usePartMeasurementSheetActions } from './usePartMeasurementSheetActions';
 
 import type { PartMeasurementSessionSummaryDto, PartMeasurementSheetDto } from '../../features/part-measurement/types';
 
@@ -60,11 +58,6 @@ export function KioskPartMeasurementEditPage() {
   const pendingSavesRef = useRef(new Map<string, Promise<void>>());
   const saveGenerationRef = useRef(new Map<string, number>()); // 手動保存が並んだら、未送信の自動保存は送らない
   const [busy, setBusy] = useState(false);
-  // 他端末が編集中(409)の間は入力を止める。'hidden' は確認を閉じただけで、引き継ぐまで入力できない。
-  const [lockPrompt, setLockPrompt] = useState<'open' | 'hidden' | null>(null);
-  const [cancelOpen, setCancelOpen] = useState(false);
-  const [cancelReason, setCancelReason] = useState('');
-
   const takeScheduledSave = useCallback(() => {
     const scheduled = scheduledSaveRef.current;
     if (scheduled) clearTimeout(scheduled.timer);
@@ -77,9 +70,6 @@ export function KioskPartMeasurementEditPage() {
     takeScheduledSave()?.send();
     setSheet(null);
     setSession(null);
-    setCancelOpen(false);
-    setCancelReason('');
-    setLockPrompt(null);
     return () => { activeViewRef.current = null; };
   }, [editView, takeScheduledSave]);
 
@@ -145,6 +135,26 @@ export function KioskPartMeasurementEditPage() {
     }
   }, [sheet, sheetId, navigate]);
 
+  const { cards, lifecycleButton, csvButton, locked, reportLock } = usePartMeasurementSheetActions({
+    sheetId, status: sheet?.status, clientKey, busy, setBusy, setMessage, load,
+    runDraftAction: async (action) => {
+      if (!sheetId || autosavePausedRef.current.has(sheetId)) return;
+      autosavePausedRef.current.add(sheetId);
+      takeScheduledSave();
+      try {
+        await enqueueKeyedSave(pendingSavesRef.current, sheetId, action);
+      } finally {
+        autosavePausedRef.current.delete(sheetId);
+      }
+    },
+    onCancelled: () => { void navigate('/kiosk/part-measurement'); },
+    onSheetUpdated: ({ sheet: updated, session: nextSession }) => {
+      setSheet(updated);
+      if (nextSession) setSession(nextSession);
+      syncCellsFromSheet(updated);
+    }
+  });
+
   const buildResultsPayload = useCallback(
     (qty: number, cells: Record<string, string>, items: { id: string }[]) =>
       editHelpers.buildChangedResultsPayload(qty, cells, items, editView.savedCells),
@@ -166,14 +176,11 @@ export function KioskPartMeasurementEditPage() {
         if (nextSession) setSession(nextSession);
       } catch (e: unknown) {
         editHelpers.forgetUnconfirmedCells(editView.savedCells, results, qty);
-        const err = e as { response?: { status?: number; data?: { errorCode?: string } } };
-        if (isCurrentView() && err.response?.status === 409 && err.response?.data?.errorCode === 'PART_MEASUREMENT_EDIT_LOCKED') {
-          setLockPrompt('open');
-        }
+        reportLock(e);
         throw e;
       }
     },
-    [buildResultsPayload, clientKey, editView, isCurrentView, sheetId, syncSavedCells]
+    [buildResultsPayload, clientKey, editView, isCurrentView, sheetId, syncSavedCells, reportLock]
   );
 
   const queueSave = useCallback(
@@ -222,12 +229,12 @@ export function KioskPartMeasurementEditPage() {
         setMessage(null);
       } catch (e: unknown) {
         if (!isCurrentView()) return;
-        const err = e as { response?: { data?: { message?: string }; status?: number; errorCode?: string } };
-        if (err.response?.status === 409) setLockPrompt('open');
+        const err = e as { response?: { data?: { message?: string } } };
+        reportLock(e, true);
         setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
       }
     })();
-  }, [nfcEvent, sheet, clientKey, setMessage, isCurrentView, sheetId, queueSave]);
+  }, [nfcEvent, sheet, clientKey, setMessage, isCurrentView, sheetId, queueSave, reportLock]);
 
   const templateItems = sheet?.template?.items ?? [];
   const drawingPath = sheet?.template?.visualTemplate?.drawingImageRelativePath;
@@ -342,54 +349,7 @@ export function KioskPartMeasurementEditPage() {
     }
   };
 
-  const handleTransferLock = async () => {
-    if (!sheetId || autosavePausedRef.current.has(sheetId)) return;
-    autosavePausedRef.current.add(sheetId);
-    takeScheduledSave();
-    setBusy(true);
-    try {
-      const { sheet: updated, session: nextSession } = await queueSave(sheetId, () =>
-        transferPartMeasurementEditLock(sheetId, { confirm: true }, clientKey)
-      );
-      if (!isCurrentView() || updated.id !== sheetId) return;
-      setSheet(updated);
-      if (nextSession) setSession(nextSession);
-      syncCellsFromSheet(updated);
-      setLockPrompt(null);
-      setMessage('編集ロックを引き継ぎました。');
-    } catch (e: unknown) {
-      if (!isCurrentView()) return;
-      const err = e as { response?: { data?: { message?: string } } };
-      setMessage(err.response?.data?.message ?? '引き継ぎに失敗しました。');
-    } finally {
-      autosavePausedRef.current.delete(sheetId);
-      if (isCurrentView()) setBusy(false);
-    }
-  };
-
-  const handleCancel = async () => {
-    if (!sheetId) return;
-    const r = cancelReason.trim();
-    if (!r) {
-      setMessage('取消理由を入力してください。');
-      return;
-    }
-    setBusy(true);
-    try {
-      await cancelPartMeasurementSheet(sheetId, r, clientKey);
-      if (!isCurrentView()) return;
-      setCancelOpen(false);
-      void navigate('/kiosk/part-measurement');
-    } catch (e: unknown) {
-      if (!isCurrentView()) return;
-      const err = e as { response?: { data?: { message?: string } } };
-      setMessage(err.response?.data?.message ?? '取消に失敗しました。');
-    } finally {
-      if (isCurrentView()) setBusy(false);
-    }
-  };
-
-  const readOnly = lockPrompt !== null || (sheet != null && autosavePausedRef.current.has(sheet.id)) ||
+  const readOnly = locked || (sheet != null && autosavePausedRef.current.has(sheet.id)) ||
     ['FINALIZED', 'CANCELLED', 'INVALIDATED'].includes(sheet?.status ?? '');
   const scheduleFkojun = (location.state as { fkojun?: string | null } | null)?.fkojun;
 
@@ -424,40 +384,7 @@ export function KioskPartMeasurementEditPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 text-white">
-      {lockPrompt === 'open' ? (
-        <Card title="別端末が編集中">
-          <p className="mb-2 text-sm text-slate-700">この端末で編集を引き継ぎますか？</p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="secondary" className="min-h-11" onClick={() => setLockPrompt('hidden')}>
-              閉じる
-            </Button>
-            <Button type="button" variant="primary" className="min-h-11" onClick={() => void handleTransferLock()} disabled={busy}>
-              引き継ぐ
-            </Button>
-          </div>
-        </Card>
-      ) : null}
-
-      {cancelOpen ? (
-        <Card title="下書きを取消">
-          <label className="grid gap-1 text-sm font-semibold text-slate-700">
-            取消理由（必須）
-            <Input
-              value={cancelReason}
-              onChange={(e) => setCancelReason(e.target.value)}
-              className="text-slate-900"
-            />
-          </label>
-          <div className="mt-2 flex gap-2">
-            <Button type="button" variant="secondary" className="min-h-11" onClick={() => setCancelOpen(false)}>
-              戻る
-            </Button>
-            <Button type="button" variant="primary" className="min-h-11" onClick={() => void handleCancel()} disabled={busy}>
-              取消する
-            </Button>
-          </div>
-        </Card>
-      ) : null}
+      {cards}
 
       {sheet && session ? (
         <KioskPartMeasurementSessionSheetCards
@@ -472,11 +399,7 @@ export function KioskPartMeasurementEditPage() {
       <KioskPartMeasurementEditTopStrip
         actions={
           <>
-            {sheet?.status === 'DRAFT' ? (
-              <Button type="button" variant="ghostOnDark" className="mr-6 min-h-11 !border-[#e5484d] !text-[#e5484d] hover:!bg-[#e5484d]/10" onClick={() => setCancelOpen(true)} disabled={busy}>
-                下書き取消
-              </Button>
-            ) : null}
+            {lifecycleButton}
             <Button type="button" variant="secondary" onClick={() => void navigate('/kiosk/part-measurement')}>
               一覧へ
             </Button>
@@ -495,15 +418,7 @@ export function KioskPartMeasurementEditPage() {
                 手動保存
               </Button>
             ) : null}
-            {sheet?.status === 'FINALIZED' ? (
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => void downloadPartMeasurementSheetCsv(sheet.id, clientKey)}
-              >
-                CSVダウンロード
-              </Button>
-            ) : null}
+            {csvButton}
           </>
         }
         meta={

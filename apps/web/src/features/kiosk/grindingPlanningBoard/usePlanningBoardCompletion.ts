@@ -241,7 +241,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
         const target = latestItem(currentItem);
         showPending(target);
         return setCompletionAsync({ rowId: target.sourceRowId, intent });
-      }, { recover: () => false, refreshLanes: true, wait: true });
+      }, { recover: () => false, refreshLanes: true, wait: true, rowCompletion: true });
       if (generation !== gate.generation()) return;
       setCompletionOverlay((current) => {
         const overlay = current.get(item.itemId);
