@@ -1,7 +1,8 @@
-import { isInspectionDrawingDepthLabel, isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
+import { isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
 
 import { nextAvailableMarkerNo, templateItemToDrawingPoint } from './markerNumbering';
 import { buildInspectionDrawingMeasurementPoint, normalizeInspectionDrawingSupplementText } from './measurementPointSupplement';
+import { formatToleranceRawNumber } from './toleranceFields';
 
 import type { InspectionDrawingPoint } from './types';
 import type { DrawingPlacementProposal, DrawingPlacementRow, DrawingPlacementUnplaced } from '../../../api/domains/part-measurement-placement';
@@ -36,10 +37,13 @@ export function proposalToDrawingPoint(
     calloutTipYRatio: proposal && !proposal.markerAtRatio ? String(anchorY) : null,
     calloutDims: []
   });
-  if (point.valueKind === 'numeric' && isInspectionDrawingDepthLabel(point.name) &&
-      !isInspectionDrawingThroughDepthMode(point.depthMode) &&
-      row.lowerLimit === row.nominalValue && row.upperLimit === null) {
-    point.lowerToleranceRaw = '0';
+  if (point.valueKind === 'numeric' && !isInspectionDrawingThroughDepthMode(point.depthMode)) {
+    if (row.lowerLimit !== null && row.upperLimit === null) {
+      point.lowerToleranceRaw = formatToleranceRawNumber(row.lowerLimit - row.nominalValue);
+    }
+    if (row.upperLimit !== null && row.lowerLimit === null) {
+      point.upperToleranceRaw = formatToleranceRawNumber(row.upperLimit - row.nominalValue);
+    }
   }
   return point;
 }

@@ -76,7 +76,7 @@ export function useInspectionDrawingGuidedTrial({
     if (target) {
       applyFocusTarget(target);
     } else {
-      setHint('すべての測定点が OK です。');
+      setHint('すべての測定点の入力が完了しています。');
     }
   }, [applyFocusTarget, measurementLabelSettings, nextRequestId, points, trialReady]);
 
@@ -118,7 +118,7 @@ export function useInspectionDrawingGuidedTrial({
         return;
       }
       if (!result.next) {
-        setHint('ガイド試行: すべての測定点が OK になりました（保存はされません）。');
+        setHint('ガイド試行が終了しました（保存はされません）。');
         setFocusRequest(null);
         return;
       }
