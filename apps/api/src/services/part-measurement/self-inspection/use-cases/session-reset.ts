@@ -9,6 +9,7 @@ import { partMeasurementTemplateFullInclude } from '../../part-measurement-templ
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from '../../self-inspection-machine-board-cache-invalidation.js';
 import { assertSelfInspectionSessionActive } from '../../self-inspection-invalidation-errors.js';
 import { lockSelfInspectionItemBusinessKey } from '../../self-inspection-item-lock.repository.js';
+import { findByTemplateFkojunPreference, isTemplateFkojunUsableForSchedule } from '../../template-fkojun-preference.js';
 import {
   assertSelfInspectionResetConfirmation,
   buildRestartPayloadFromSessionSnapshot,
@@ -76,10 +77,7 @@ export async function resetSelfInspectionSession(
       resourceCd: lockedSession.scheduleResourceCd || lockedSession.resourceCd
     });
     const scheduleFkojun = normalizeText(String(scheduleRowData.FKOJUN ?? ''));
-    if (
-      normalizeText(lockedSession.template.fkojun) &&
-      normalizeText(lockedSession.template.fkojun) !== scheduleFkojun
-    ) {
+    if (!isTemplateFkojunUsableForSchedule(lockedSession.template.fkojun, scheduleFkojun)) {
       throw new ApiError(400, '自主検査テンプレートの工順が日程行と一致しません');
     }
 
@@ -112,9 +110,9 @@ export async function resetSelfInspectionSession(
         include: partMeasurementTemplateFullInclude
       });
     // 日程行の工順に一致する専用版があればそれを使い、無いときだけ共通版(工順なし)にする
-    const dedicatedTemplate = scheduleFkojun ? await findActiveTemplate([{ fkojun: scheduleFkojun }]) : null;
-    const activeTemplate =
-      dedicatedTemplate ?? (await findActiveTemplate([{ fkojun: '' }, { fkojun: null }]));
+    const activeTemplate = await findByTemplateFkojunPreference(scheduleFkojun, (fk) =>
+      findActiveTemplate(fk ? [{ fkojun: fk }] : [{ fkojun: '' }, { fkojun: null }])
+    );
     if (!activeTemplate || !hasInspectionDrawingTemplateForReset(activeTemplate)) {
       throw new ApiError(400, '有効な自主検査図面テンプレートがないためリセットできません');
     }

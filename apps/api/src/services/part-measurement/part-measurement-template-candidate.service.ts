@@ -5,6 +5,7 @@ import { fkojunWhere, normalizeFkojun } from './production-three-key-template-re
 import { normalizePartMeasurementResourceCd as normalizeResourceCd } from './part-measurement-resource-cd.js';
 import { productionPartMeasurementTemplateWhere } from './part-measurement-template-guards.js';
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
+import { templateFkojunLookupOrder } from './template-fkojun-preference.js';
 import {
   classifyCandidateMatch,
   compareCandidates,
@@ -54,9 +55,7 @@ export class PartMeasurementTemplateCandidateService {
           isActive: true,
           templateScope: 'THREE_KEY',
           fhincd: { equals: fhincdDb, mode: 'insensitive' },
-          OR: scheduleFkojun
-            ? [fkojunWhere(scheduleFkojun), fkojunWhere('')]
-            : [fkojunWhere('')]
+          OR: templateFkojunLookupOrder(scheduleFkojun).map((fk) => fkojunWhere(fk))
         }),
         include: partMeasurementTemplateFullInclude
       }),

@@ -16,6 +16,7 @@ import {
   median,
   stableTemplateItemKey
 } from './reduction-stats.js';
+import { pickByTemplateFkojunPreference } from '../template-fkojun-preference.js';
 
 /** 画面に返す測定値の最大個数（直近分）。統計は期間内の全件で計算する。 */
 export const REDUCTION_RESPONSE_VALUE_LIMIT = 60;
@@ -343,8 +344,9 @@ export function buildReductionPart(input: {
     : input.sessions;
   const latest = sessions.at(-1) ?? input.sessions.at(-1)!;
   // 図面解決と同じく、同じ工順の有効版を優先し、工順未設定はその次に探す。
-  const activeTemplate = activeTemplates.find((template) => template.fkojun === latest.fkojun)
-    ?? activeTemplates.find((template) => template.fkojun === '');
+  const activeTemplate = pickByTemplateFkojunPreference(latest.fkojun, (fk) =>
+    activeTemplates.find((template) => template.fkojun === fk)
+  );
   const { items: measurements, lots, outOfToleranceCount, judgementFailCount } =
     aggregateReductionMeasurements(sessions, activeTemplates);
   const items: ReductionItemDto[] = measurements.map(({ item, points }) => ({

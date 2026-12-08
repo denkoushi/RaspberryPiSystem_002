@@ -17,9 +17,15 @@ type SheetAction = 'cancel' | 'invalidate';
 type SheetResponse = Awaited<ReturnType<typeof transferPartMeasurementEditLock>>;
 type SheetError = { response?: { status?: number; data?: { errorCode?: string } } };
 
+/** 別端末の編集ロックで断られた応答か */
+export function isPartMeasurementEditLockedError(e: unknown): boolean {
+  const response = (e as SheetError | null)?.response;
+  return response?.status === 409 && response.data?.errorCode === 'PART_MEASUREMENT_EDIT_LOCKED';
+}
+
 export function usePartMeasurementSheetActions({
   sheetId, status, clientKey, busy, setBusy, setMessage, runDraftAction, onCancelled, load, onSheetUpdated,
-  production = true
+  onLockTransferred, onLockPromptClosed, production = true
 }: {
   sheetId: string | undefined;
   status: PartMeasurementSheetDto['status'] | undefined;
@@ -31,6 +37,8 @@ export function usePartMeasurementSheetActions({
   onCancelled: () => void;
   load: () => Promise<void>;
   onSheetUpdated: (response: SheetResponse) => void;
+  onLockTransferred?: () => Promise<void>;
+  onLockPromptClosed?: () => void;
   production?: boolean;
 }) {
   const [dialog, setDialog] = useState<{ action: SheetAction; reason: string } | null>(null);
@@ -48,7 +56,7 @@ export function usePartMeasurementSheetActions({
   const reportLock = useCallback((e: unknown, acceptAnyConflict = false) => {
     const response = (e as SheetError | null)?.response;
     if (production && activeView.current === view && response?.status === 409 &&
-        (acceptAnyConflict || response.data?.errorCode === 'PART_MEASUREMENT_EDIT_LOCKED')) {
+        (acceptAnyConflict || isPartMeasurementEditLockedError(e))) {
       setLockPrompt('open');
     }
   }, [production, view]);
@@ -74,6 +82,7 @@ export function usePartMeasurementSheetActions({
       onSheetUpdated(updated);
       setLockPrompt(null);
       setMessage('編集ロックを引き継ぎました。');
+      await onLockTransferred?.();
     }), '引き継ぎに失敗しました。');
   };
 
@@ -134,7 +143,7 @@ export function usePartMeasurementSheetActions({
           <Card title="別端末が編集中">
             <p className="mb-2 text-sm text-slate-700">この端末で編集を引き継ぎますか？</p>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="secondary" className="min-h-11" onClick={() => setLockPrompt('hidden')}>
+              <Button type="button" variant="secondary" className="min-h-11" onClick={() => { setLockPrompt('hidden'); onLockPromptClosed?.(); }}>
                 閉じる
               </Button>
               <Button type="button" variant="primary" className="min-h-11" onClick={transferLock} disabled={busy}>

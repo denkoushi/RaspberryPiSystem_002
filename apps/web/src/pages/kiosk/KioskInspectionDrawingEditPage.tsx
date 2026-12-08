@@ -9,6 +9,7 @@ import {
   patchInspectionDrawingEvaluationSheet,
   patchPartMeasurementSheet
 } from '../../api/client';
+import { getApiErrorMessage } from '../../api/errors';
 import { Button } from '../../components/ui/Button';
 import {
   getInspectionDrawingEditAccess,
@@ -27,7 +28,7 @@ import {
 import { usePartMeasurementDrawingBlobUrl, resolveKioskDrawingDisplayWidth } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useNfcStream } from '../../hooks/useNfcStream';
 
-import { usePartMeasurementSheetActions } from './usePartMeasurementSheetActions';
+import { isPartMeasurementEditLockedError, usePartMeasurementSheetActions } from './usePartMeasurementSheetActions';
 
 import type { InspectionDrawingPoint } from '../../features/part-measurement/inspection-drawing/types';
 import type { PartMeasurementSheetDto } from '../../features/part-measurement/types';
@@ -51,6 +52,7 @@ function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined
   const nfcEnabled = Boolean(isActiveRoute && sheet?.status === 'DRAFT' && editAccess.allowed);
   const nfcEvent = useNfcStream(nfcEnabled);
   const lastNfcKeyRef = useRef<string | null>(null);
+  const lockedTagRef = useRef<{ sheetId: string; uid: string } | null>(null); // 編集ロック中に読んだ社員証。引き継ぎ後に反映する
   const autosaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [points, setPoints] = useState<InspectionDrawingPoint[]>([]);
@@ -131,6 +133,18 @@ function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined
       }
     },
     onCancelled: () => { void navigate(KIOSK_INSPECTION_DRAWING_LIBRARY_PATH); },
+    onLockTransferred: async () => {
+      const tag = lockedTagRef.current;
+      lockedTagRef.current = null;
+      if (!tag || tag.sheetId !== sheetId) return;
+      try {
+        const { sheet: updated } = await patchSheet(tag.sheetId, { employeeTagUid: tag.uid });
+        setSheet(updated);
+      } catch (e: unknown) {
+        setMessage(getApiErrorMessage(e, '社員タグの反映に失敗しました。'));
+      }
+    },
+    onLockPromptClosed: () => { lockedTagRef.current = null; },
     onSheetUpdated: ({ sheet: updated }) => {
       setSheet(updated);
       syncPointsFromSheet(updated);
@@ -180,10 +194,12 @@ function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined
     void (async () => {
       try {
         const { sheet: updated } = await patchSheet(sheet.id, { employeeTagUid: nfcEvent.uid });
+        lockedTagRef.current = null;
         setSheet(updated);
         setMessage(null);
       } catch (e: unknown) {
         const err = e as { response?: { data?: { message?: string } } };
+        if (isPartMeasurementEditLockedError(e)) lockedTagRef.current = { sheetId: sheet.id, uid: nfcEvent.uid };
         reportLock(e);
         setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
       }

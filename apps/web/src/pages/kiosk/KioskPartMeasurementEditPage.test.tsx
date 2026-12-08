@@ -359,6 +359,39 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     expect(screen.getByDisplayValue('15')).toBeInTheDocument();
   });
 
+  it('U205 applies the employee tag read during the lock after taking over', async () => {
+    const draft = buildDraftSheet();
+    const signed = { ...draft, employeeNameSnapshot: 'B さん' };
+    mocks.getSheet.mockResolvedValue({ sheet: draft, session: null });
+    mocks.nfcEvent = { uid: 'tag-b', timestamp: '2026-12-08T00:00:00Z' };
+    mocks.patchSheet.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PART_MEASUREMENT_EDIT_LOCKED' } } })
+      .mockResolvedValue({ sheet: signed, session: null });
+    mocks.transferLock.mockResolvedValue({ sheet: draft, session: null });
+    render(pageTree());
+    fireEvent.click(await screen.findByRole('button', { name: '引き継ぐ' }));
+    await screen.findByText('編集ロックを引き継ぎました。');
+    await waitFor(() => expect(mocks.patchSheet).toHaveBeenCalledTimes(2));
+    expect(mocks.patchSheet).toHaveBeenLastCalledWith('sheet-1', { employeeTagUid: 'tag-b' }, 'test-client');
+    expect(mocks.patchSheet.mock.invocationCallOrder[1]).toBeGreaterThan(mocks.transferLock.mock.invocationCallOrder[0]);
+  });
+
+  it('U205 forgets the employee tag read during the lock when the takeover prompt is closed', async () => {
+    const draft = buildDraftSheet();
+    const locked = { response: { status: 409, data: { errorCode: 'PART_MEASUREMENT_EDIT_LOCKED' } } };
+    mocks.getSheet.mockResolvedValue({ sheet: draft, session: null });
+    mocks.nfcEvent = { uid: 'tag-b', timestamp: '2026-12-08T00:00:00Z' };
+    mocks.patchSheet.mockRejectedValueOnce(locked).mockRejectedValueOnce(locked).mockResolvedValue({ sheet: draft, session: null });
+    mocks.transferLock.mockResolvedValue({ sheet: draft, session: null });
+    render(pageTree());
+    fireEvent.click(await screen.findByRole('button', { name: '閉じる' }));
+    fireEvent.click(screen.getByRole('button', { name: '手動保存' }));
+    fireEvent.click(await screen.findByRole('button', { name: '引き継ぐ' }));
+    await screen.findByText('編集ロックを引き継ぎました。');
+    const tagPatches = mocks.patchSheet.mock.calls.filter(([, body]) => body.employeeTagUid === 'tag-b');
+    expect(tagPatches).toHaveLength(1); // ロック中に断られた1回だけ。引き継ぎ後に送らない
+    expect(mocks.patchSheet).toHaveBeenCalledTimes(2);
+  });
+
   it('U40 closes cancellation and clears its reason when selecting another sheet', async () => {
     mockTwoDraftSheets();
     render(pageTree());
