@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 import { useInventoryTags } from '../../api/hooks/item-inventory';
 import { useNfcStream, type NfcEvent } from '../../hooks/useNfcStream';
+import { getNfcEventKey } from '../nfc/nfcEventKey';
 
 /** Screens that read inventory tags themselves; scanning one there must not jump to the inventory screen. */
 const INVENTORY_ROUTING_OFF_PATHS = new Set(['/kiosk/inventory/settings', '/kiosk/tag-desk']);
@@ -20,7 +21,7 @@ export function InventoryNfcRouter() {
 
   useEffect(() => {
     if (!event?.uid) return;
-    const eventKey = event.eventId != null ? String(event.eventId) : `${event.uid}:${event.timestamp}`;
+    const eventKey = getNfcEventKey(event);
     if (lastRoutedEventKeyRef.current === eventKey) return;
     lastRoutedEventKeyRef.current = eventKey;
     navigate('/kiosk/inventory', {

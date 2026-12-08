@@ -23,7 +23,6 @@ import {
 import {
   buildRegistrationBackfillData,
   entryRegistrationFromRow,
-  resolveMeasuringInstrumentByTag,
   resolveRegistrationForCreateEntry,
   resolveRegistrationPatchForUpdate
 } from '../entry-registration.js';
@@ -356,25 +355,16 @@ export async function upsertSelfInspectionDraftEntry(
 
     let createdByEmployeeId = existingEntry?.createdByEmployeeId ?? null;
     let createdByEmployeeNameSnapshot = existingEntry?.createdByEmployeeNameSnapshot ?? null;
-    let measuringInstrumentId = existingEntry?.measuringInstrumentId ?? null;
-    let measuringInstrumentManagementNumberSnapshot =
+    const measuringInstrumentId = existingEntry?.measuringInstrumentId ?? null;
+    const measuringInstrumentManagementNumberSnapshot =
       existingEntry?.measuringInstrumentManagementNumberSnapshot ?? null;
-    let measuringInstrumentNameSnapshot = existingEntry?.measuringInstrumentNameSnapshot ?? null;
-    let measuringInstrumentTagUidSnapshot = existingEntry?.measuringInstrumentTagUidSnapshot ?? null;
+    const measuringInstrumentNameSnapshot = existingEntry?.measuringInstrumentNameSnapshot ?? null;
+    const measuringInstrumentTagUidSnapshot = existingEntry?.measuringInstrumentTagUidSnapshot ?? null;
 
     if (!createdByEmployeeId) {
       createdByEmployeeId = actor.employeeId;
       createdByEmployeeNameSnapshot = actor.employeeNameSnapshot;
     }
-    if (!measuringInstrumentId && (input.measuringInstrumentTagUid ?? '').trim()) {
-      const instrument = await resolveMeasuringInstrumentByTag(input.measuringInstrumentTagUid);
-      measuringInstrumentId = instrument.measuringInstrumentId;
-      measuringInstrumentManagementNumberSnapshot =
-        instrument.measuringInstrumentManagementNumberSnapshot;
-      measuringInstrumentNameSnapshot = instrument.measuringInstrumentNameSnapshot;
-      measuringInstrumentTagUidSnapshot = instrument.measuringInstrumentTagUidSnapshot;
-    }
-
     if (!existingEntry) {
       const entry = await tx.selfInspectionLotEntry.create({
         data: {

@@ -144,14 +144,15 @@ describe('self-inspection per-entry inspector gate', () => {
     });
     expect(firstOperatorEntry.statusCode).toBe(200);
 
-    const draftEntry = await app.inject({
+    const operatorPreUse = await app.inject({
       method: 'POST',
-      url: `/api/part-measurement/self-inspection/sessions/${session.id}/entries/draft`,
+      url: `/api/part-measurement/self-inspection/sessions/${session.id}/entries/1/instrument-usages/pre-use-inspection`,
       headers: { 'x-client-key': kiosk.apiKey },
-      payload: { entryIndex: 1, measurementActorAuthenticationId: operatorAuth, values }
+      payload: { instrumentTagUid, employeeTagUid: operator.nfcTagUid, measurementActorAuthenticationId: operatorAuth }
     });
-    expect(draftEntry.statusCode).toBe(200);
-    expect(draftEntry.json().entry.persistenceStatus).toBe('draft');
+    expect(operatorPreUse.statusCode).toBe(200);
+    expect(operatorPreUse.json().entry.persistenceStatus).toBe('draft');
+    expect(operatorPreUse.json().entry.values).toHaveLength(0);
 
     const approvalDetailWhileDraft = await app.inject({
       method: 'GET',
@@ -197,7 +198,7 @@ describe('self-inspection per-entry inspector gate', () => {
       })
     ).toBe(0);
     expect(
-      await prisma.loan.count({ where: { measuringInstrumentId: instrument.id } })
+      await prisma.loan.count({ where: { measuringInstrumentId: instrument.id, employeeId: inspector.id } })
     ).toBe(0);
     expect(
       await prisma.inspectionRecord.count({ where: { measuringInstrumentId: instrument.id } })
@@ -226,10 +227,10 @@ describe('self-inspection per-entry inspector gate', () => {
 
     const confirmedSecond = await app.inject({
       method: 'PATCH',
-      url: `/api/part-measurement/self-inspection/sessions/${session.id}/entries/${draftEntry.json().entry.id as string}`,
+      url: `/api/part-measurement/self-inspection/sessions/${session.id}/entries/${operatorPreUse.json().entry.id as string}`,
       headers: { 'x-client-key': kiosk.apiKey },
       payload: {
-        ifUnmodifiedSince: draftEntry.json().entry.updatedAt as string,
+        ifUnmodifiedSince: operatorPreUse.json().entry.updatedAt as string,
         measurementActorAuthenticationId: operatorAuth,
         values
       }

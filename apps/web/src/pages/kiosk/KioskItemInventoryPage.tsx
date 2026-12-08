@@ -52,6 +52,7 @@ import {
 } from '../../features/kiosk/inventory/inventoryUi';
 import { NfcPrompt } from '../../features/kiosk/inventory/NfcPrompt';
 import { useInventoryNfcQueue } from '../../features/kiosk/inventory/useInventoryNfcQueue';
+import { getNfcEventKey } from '../../features/nfc/nfcEventKey';
 
 import type { NfcEvent } from '../../hooks/useNfcStream';
 
@@ -301,7 +302,7 @@ export function KioskItemInventoryPage() {
     const event = routeState?.inventoryNfcEvent;
     if (!event) return;
     if (event.receivedAt !== undefined && event.receivedAt <= failedOperationAt) return;
-    const eventKey = event.eventId != null ? String(event.eventId) : `${event.uid}:${event.timestamp}`;
+    const eventKey = getNfcEventKey(event);
     if (queuedEventKeyRef.current === eventKey) return;
     queuedEventKeyRef.current = eventKey;
     eventQueueRef.current.push(event);

@@ -1,10 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useNfcStream, type NfcEvent } from '../../../../hooks/useNfcStream';
-
-function eventKey(event: NfcEvent): string {
-  return event.eventId != null ? String(event.eventId) : `${event.uid}:${event.timestamp}`;
-}
+import { getNfcEventKey } from '../../../nfc/nfcEventKey';
 
 /**
  * Listens to the NFC reader only while `armed`, and returns the first read that arrives after
@@ -20,7 +17,7 @@ export function useArmedNfcRead(armed: boolean): NfcEvent | null {
   useEffect(() => {
     if (armed && !wasArmedRef.current) {
       // Ignore a read that was already on screen when the worker started waiting.
-      baselineRef.current = event ? eventKey(event) : null;
+      baselineRef.current = event ? getNfcEventKey(event) : null;
       setRead(null);
     }
     if (!armed) setRead(null);
@@ -29,8 +26,8 @@ export function useArmedNfcRead(armed: boolean): NfcEvent | null {
 
   useEffect(() => {
     if (!armed || !event) return;
-    if (eventKey(event) === baselineRef.current) return;
-    baselineRef.current = eventKey(event);
+    if (getNfcEventKey(event) === baselineRef.current) return;
+    baselineRef.current = getNfcEventKey(event);
     setRead(event);
   }, [armed, event]);
 

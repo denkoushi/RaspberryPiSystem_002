@@ -20,8 +20,9 @@ type RegistrationPolicyDb = Pick<Prisma.TransactionClient, 'selfInspectionRegist
 
 type EntryRegistrationFields = {
   createdByEmployeeId: string | null;
-  measuringInstrumentId: string | null;
+  measuringInstrumentId?: string | null;
   measuringInstrumentUsageCount?: number | null;
+  instrumentUsages?: readonly unknown[];
 };
 
 function defaultSelfInspectionRegistrationPolicy(): SelfInspectionRegistrationPolicy {
@@ -87,6 +88,16 @@ export async function updateSelfInspectionRegistrationPolicy(input: {
   };
 }
 
+/** 自主検査の件に計測機器が登録済みか(機器の紐付け、または使用前点検の使用記録) */
+export function hasSelfInspectionEntryMeasuringInstrument(
+  entry: Pick<EntryRegistrationFields, 'measuringInstrumentId' | 'measuringInstrumentUsageCount' | 'instrumentUsages'>
+): boolean {
+  return (
+    Boolean(entry.measuringInstrumentId) ||
+    (entry.instrumentUsages?.length ?? entry.measuringInstrumentUsageCount ?? 0) > 0
+  );
+}
+
 export function isSelfInspectionLotEntryRegistrationCompleteForPolicy(
   entry: EntryRegistrationFields,
   policy: SelfInspectionRegistrationRequirementPolicy
@@ -94,10 +105,7 @@ export function isSelfInspectionLotEntryRegistrationCompleteForPolicy(
   if (!entry.createdByEmployeeId) {
     return false;
   }
-  const hasMeasuringInstrumentUsage =
-    Boolean(entry.measuringInstrumentId) ||
-    (entry.measuringInstrumentUsageCount != null && entry.measuringInstrumentUsageCount > 0);
-  if (policy.requireMeasuringInstrumentTag && !hasMeasuringInstrumentUsage) {
+  if (policy.requireMeasuringInstrumentTag && !hasSelfInspectionEntryMeasuringInstrument(entry)) {
     return false;
   }
   return true;

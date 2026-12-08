@@ -2,12 +2,13 @@ import type { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
+import { assertActiveEmployee } from '../active-employee.js';
 import { assertMeasuringInstrumentAvailableForSelfInspection } from '../self-inspection-measuring-instrument-eligibility.js';
 import { assertSelfInspectionEntryRegistrationTagUids } from '../self-inspection-registration-tag-validation.js';
-import type { SelfInspectionRegistrationRequirementPolicy } from '../self-inspection-registration-policy.service.js';
 import { normalizeText } from './shared.js';
-import { assertActiveEmployee } from '../active-employee.js';
 
+import { hasSelfInspectionEntryMeasuringInstrument } from '../self-inspection-registration-policy.service.js';
+import type { SelfInspectionRegistrationRequirementPolicy } from '../self-inspection-registration-policy.service.js';
 
 export async function resolveEntryActor(employeeTagUid?: string | null): Promise<{
   createdByEmployeeId: string | null;
@@ -108,11 +109,11 @@ export async function resolveRegistrationForCreateEntry(
   const isNew = !existingEntry;
   let createdByEmployeeId = existingEntry?.createdByEmployeeId ?? null;
   let createdByEmployeeNameSnapshot = existingEntry?.createdByEmployeeNameSnapshot ?? null;
-  let measuringInstrumentId = existingEntry?.measuringInstrumentId ?? null;
-  let measuringInstrumentManagementNumberSnapshot =
+  const measuringInstrumentId = existingEntry?.measuringInstrumentId ?? null;
+  const measuringInstrumentManagementNumberSnapshot =
     existingEntry?.measuringInstrumentManagementNumberSnapshot ?? null;
-  let measuringInstrumentNameSnapshot = existingEntry?.measuringInstrumentNameSnapshot ?? null;
-  let measuringInstrumentTagUidSnapshot = existingEntry?.measuringInstrumentTagUidSnapshot ?? null;
+  const measuringInstrumentNameSnapshot = existingEntry?.measuringInstrumentNameSnapshot ?? null;
+  const measuringInstrumentTagUidSnapshot = existingEntry?.measuringInstrumentTagUidSnapshot ?? null;
 
   const pendingEmployeeTag = !createdByEmployeeId ? (input.employeeTagUid ?? '').trim() : '';
   const pendingInstrumentTag = !measuringInstrumentId ? (input.measuringInstrumentTagUid ?? '').trim() : '';
@@ -134,17 +135,8 @@ export async function resolveRegistrationForCreateEntry(
     }
   }
 
-  if (!measuringInstrumentId) {
-    if ((input.measuringInstrumentTagUid ?? '').trim()) {
-      const instrument = await resolveMeasuringInstrumentByTag(input.measuringInstrumentTagUid);
-      measuringInstrumentId = instrument.measuringInstrumentId;
-      measuringInstrumentManagementNumberSnapshot =
-        instrument.measuringInstrumentManagementNumberSnapshot;
-      measuringInstrumentNameSnapshot = instrument.measuringInstrumentNameSnapshot;
-      measuringInstrumentTagUidSnapshot = instrument.measuringInstrumentTagUidSnapshot;
-    } else if (isNew && registrationPolicy.requireMeasuringInstrumentTag) {
-      throw new ApiError(400, '計測機器のNFCタグが必要です');
-    }
+  if (isNew && registrationPolicy.requireMeasuringInstrumentTag) {
+    throw new ApiError(400, '計測機器の使用前点検が必要です');
   }
 
   return {
@@ -158,43 +150,17 @@ export async function resolveRegistrationForCreateEntry(
 }
 
 export function buildRegistrationBackfillData(
-  existingEntry: {
-    createdByEmployeeId: string | null;
-    createdByEmployeeNameSnapshot: string | null;
-    measuringInstrumentId: string | null;
-    measuringInstrumentManagementNumberSnapshot: string | null;
-    measuringInstrumentNameSnapshot: string | null;
-    measuringInstrumentTagUidSnapshot: string | null;
-  },
+  existingEntry: { createdByEmployeeId: string | null },
   resolved: {
     createdByEmployeeId: string | null;
     createdByEmployeeNameSnapshot: string | null;
-    measuringInstrumentId: string | null;
-    measuringInstrumentManagementNumberSnapshot: string | null;
-    measuringInstrumentNameSnapshot: string | null;
-    measuringInstrumentTagUidSnapshot: string | null;
   }
 ) {
-  const data: {
-    createdByEmployeeId?: string;
-    createdByEmployeeNameSnapshot?: string;
-    measuringInstrumentId?: string;
-    measuringInstrumentManagementNumberSnapshot?: string;
-    measuringInstrumentNameSnapshot?: string;
-    measuringInstrumentTagUidSnapshot?: string;
-  } = {};
-  if (!existingEntry.createdByEmployeeId && resolved.createdByEmployeeId) {
-    data.createdByEmployeeId = resolved.createdByEmployeeId;
-    data.createdByEmployeeNameSnapshot = resolved.createdByEmployeeNameSnapshot ?? undefined;
-  }
-  if (!existingEntry.measuringInstrumentId && resolved.measuringInstrumentId) {
-    data.measuringInstrumentId = resolved.measuringInstrumentId;
-    data.measuringInstrumentManagementNumberSnapshot =
-      resolved.measuringInstrumentManagementNumberSnapshot ?? undefined;
-    data.measuringInstrumentNameSnapshot = resolved.measuringInstrumentNameSnapshot ?? undefined;
-    data.measuringInstrumentTagUidSnapshot = resolved.measuringInstrumentTagUidSnapshot ?? undefined;
-  }
-  return Object.keys(data).length > 0 ? data : null;
+  if (existingEntry.createdByEmployeeId || !resolved.createdByEmployeeId) return null;
+  return {
+    createdByEmployeeId: resolved.createdByEmployeeId,
+    createdByEmployeeNameSnapshot: resolved.createdByEmployeeNameSnapshot ?? undefined
+  };
 }
 
 export async function resolveRegistrationPatchForUpdate(
@@ -205,6 +171,7 @@ export async function resolveRegistrationPatchForUpdate(
     measuringInstrumentManagementNumberSnapshot: string | null;
     measuringInstrumentNameSnapshot: string | null;
     measuringInstrumentTagUidSnapshot: string | null;
+    instrumentUsages: readonly unknown[];
   },
   input: {
     employeeTagUid?: string | null;
@@ -217,10 +184,6 @@ export async function resolveRegistrationPatchForUpdate(
   const patch: {
     createdByEmployeeId?: string;
     createdByEmployeeNameSnapshot?: string;
-    measuringInstrumentId?: string;
-    measuringInstrumentManagementNumberSnapshot?: string;
-    measuringInstrumentNameSnapshot?: string;
-    measuringInstrumentTagUidSnapshot?: string;
   } = {};
 
   const pendingEmployeeTag = !existingEntry.createdByEmployeeId ? (input.employeeTagUid ?? '').trim() : '';
@@ -243,15 +206,8 @@ export async function resolveRegistrationPatchForUpdate(
     }
   }
 
-  if (!existingEntry.measuringInstrumentId && (input.measuringInstrumentTagUid ?? '').trim()) {
-    const instrument = await resolveMeasuringInstrumentByTag(input.measuringInstrumentTagUid);
-    patch.measuringInstrumentId = instrument.measuringInstrumentId;
-    patch.measuringInstrumentManagementNumberSnapshot =
-      instrument.measuringInstrumentManagementNumberSnapshot;
-    patch.measuringInstrumentNameSnapshot = instrument.measuringInstrumentNameSnapshot;
-    patch.measuringInstrumentTagUidSnapshot = instrument.measuringInstrumentTagUidSnapshot;
-  } else if (!existingEntry.measuringInstrumentId && registrationPolicy.requireMeasuringInstrumentTag) {
-    await resolveMeasuringInstrumentByTag(input.measuringInstrumentTagUid);
+  if (registrationPolicy.requireMeasuringInstrumentTag && !hasSelfInspectionEntryMeasuringInstrument(existingEntry)) {
+    throw new ApiError(400, '計測機器の使用前点検が必要です');
   }
 
   return patch;
@@ -292,6 +248,7 @@ export async function resolveInspectorRegistrationForSave(
     measuringInstrumentManagementNumberSnapshot: string | null;
     measuringInstrumentNameSnapshot: string | null;
     measuringInstrumentTagUidSnapshot: string | null;
+    instrumentUsages: readonly unknown[];
   } | null,
   actor: {
     employeeId: string;
@@ -308,11 +265,11 @@ export async function resolveInspectorRegistrationForSave(
   let inspectorEmployeeCodeSnapshot = existingEntry?.inspectorEmployeeCodeSnapshot ?? null;
   let inspectorEmployeeNameSnapshot = existingEntry?.inspectorEmployeeNameSnapshot ?? null;
   let inspectorEmployeeNfcTagUidSnapshot = existingEntry?.inspectorEmployeeNfcTagUidSnapshot ?? null;
-  let measuringInstrumentId = existingEntry?.measuringInstrumentId ?? null;
-  let measuringInstrumentManagementNumberSnapshot =
+  const measuringInstrumentId = existingEntry?.measuringInstrumentId ?? null;
+  const measuringInstrumentManagementNumberSnapshot =
     existingEntry?.measuringInstrumentManagementNumberSnapshot ?? null;
-  let measuringInstrumentNameSnapshot = existingEntry?.measuringInstrumentNameSnapshot ?? null;
-  let measuringInstrumentTagUidSnapshot = existingEntry?.measuringInstrumentTagUidSnapshot ?? null;
+  const measuringInstrumentNameSnapshot = existingEntry?.measuringInstrumentNameSnapshot ?? null;
+  const measuringInstrumentTagUidSnapshot = existingEntry?.measuringInstrumentTagUidSnapshot ?? null;
 
   const pendingInstrumentTag = !measuringInstrumentId ? (input.measuringInstrumentTagUid ?? '').trim() : '';
   await assertSelfInspectionEntryRegistrationTagUids({
@@ -335,17 +292,11 @@ export async function resolveInspectorRegistrationForSave(
     throw new ApiError(409, message);
   }
 
-  if (!measuringInstrumentId) {
-    if ((input.measuringInstrumentTagUid ?? '').trim()) {
-      const instrument = await resolveMeasuringInstrumentByTag(input.measuringInstrumentTagUid);
-      measuringInstrumentId = instrument.measuringInstrumentId;
-      measuringInstrumentManagementNumberSnapshot =
-        instrument.measuringInstrumentManagementNumberSnapshot;
-      measuringInstrumentNameSnapshot = instrument.measuringInstrumentNameSnapshot;
-      measuringInstrumentTagUidSnapshot = instrument.measuringInstrumentTagUidSnapshot;
-    } else if (registrationPolicy.requireMeasuringInstrumentTag) {
-      throw new ApiError(400, '計測機器のNFCタグが必要です');
-    }
+  if (
+    registrationPolicy.requireMeasuringInstrumentTag &&
+    !(existingEntry && hasSelfInspectionEntryMeasuringInstrument(existingEntry))
+  ) {
+    throw new ApiError(400, '計測機器の使用前点検が必要です');
   }
 
   return {

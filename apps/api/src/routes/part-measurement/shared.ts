@@ -426,7 +426,8 @@ export const selfInspectionUpdateEntryBodySchema = z.object({
 export const selfInspectionUpsertDraftEntryBodySchema = z.object({
   entryIndex: z.number().int().min(0),
   measurementActorAuthenticationId: z.string().guid(),
-  measuringInstrumentTagUid: z.string().min(1).max(200).optional().nullable(),
+  // 計測機器は使用前点検APIで登録する。既存のキオスクが送るタグは受け取るだけにする。
+  measuringInstrumentTagUid: z.string().min(1).max(200).optional().nullable().transform(() => null),
   ifUnmodifiedSince: z.string().min(1).max(100).optional().nullable(),
   values: z.array(selfInspectionEntryValueSchema).max(200).optional()
 });
@@ -458,7 +459,8 @@ export const selfInspectionInspectorJudgementsBodySchema = z.object({
 export const selfInspectionInstrumentPreUseInspectionBodySchema = z.object({
   instrumentTagUid: z.string().min(1).max(200),
   employeeTagUid: z.string().trim().max(200).optional().nullable(),
-  measurementActorAuthenticationId: z.string().guid()
+  measurementActorAuthenticationId: z.string().guid(),
+  inspectionItemIds: z.array(z.string().guid()).max(100).optional()
 });
 
 export const selfInspectionMeasurementActorAuthenticationBodySchema = z.object({
