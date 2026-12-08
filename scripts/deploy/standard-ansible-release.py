@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from release_artifact_contract import (
+    SIGNAGE_REPOSITORY,
     GHCR_NAMESPACE,
     SOURCE_REPOSITORY,
     PI4_AGENT_SERVICES,
@@ -55,7 +56,6 @@ RELEASE_ARTIFACTS_CONFIG = ANSIBLE / "group_vars/server/release-artifacts.yml"
 UNIT_PREFIX = "raspi-standard-release-"
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 ARTIFACT_HISTORY_CAP = 20
-SIGNAGE_IMAGE_REPOSITORY = f"{GHCR_NAMESPACE}/raspisys-pi3-signage"
 RUN_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$")
 SAFE_BRANCH = re.compile(r"^(?![-./])(?!.*(?:\.\.|//|@\{|\.lock(?:/|$)))[A-Za-z0-9_./-]{1,255}$")
 SAFE_USER = re.compile(r"^[a-z_][a-z0-9_-]{0,30}$")
@@ -634,7 +634,11 @@ def registry_manifest_exists(reference: str, label: str) -> bool:
     if result.returncode == 0:
         return True
     error = result.stderr.strip()
-    if re.fullmatch(r"(?:manifest unknown|not found)(?:: [^\n]*)?", error, re.IGNORECASE):
+    lines = [line.strip() for line in error.splitlines() if line.strip()]
+    if lines and all(
+        re.fullmatch(r"(?:error:\s*)?(?:manifest unknown|not found)(?:: [^\n]*)?", line, re.IGNORECASE)
+        for line in lines
+    ):
         return False
     if error.lower() == f"no such manifest: {reference}".lower():
         # Docker can collapse auth and HTTP errors into "no such manifest".
@@ -716,7 +720,7 @@ def resolve_signage_artifact_sha(
     sha: str, *, torque_cutover: bool = False, first_install: bool = False,
 ) -> tuple[str, dict[str, Any] | None]:
     def exists(candidate: str) -> bool:
-        reference = f"{SIGNAGE_IMAGE_REPOSITORY}:{candidate}"
+        reference = f"{SIGNAGE_REPOSITORY}:{candidate}"
         return registry_manifest_exists(reference, f"signage image for {candidate}")
 
     if exists(sha):
@@ -780,7 +784,7 @@ def image_plan(
                 for service in selected_agents
             ]
     if "pi3" in profiles:
-        result["pi3"] = [f"{SIGNAGE_IMAGE_REPOSITORY}:{signage_artifact_sha or sha}"]
+        result["pi3"] = [f"{SIGNAGE_REPOSITORY}:{signage_artifact_sha or sha}"]
     return result
 
 
@@ -1623,7 +1627,7 @@ def normalize_torque_cutover_plan(
 
 
 def signage_identity(sha: str) -> tuple[str, str]:
-    reference = f"{SIGNAGE_IMAGE_REPOSITORY}:{sha}"
+    reference = f"{SIGNAGE_REPOSITORY}:{sha}"
     run(["docker", "image", "pull", "--platform", "linux/arm/v7", reference])
     digest = run(["docker", "image", "inspect", "--format", '{{index .Config.Labels "io.raspisystem.signage.artifact-sha256"}}', reference]).stdout.strip()
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
