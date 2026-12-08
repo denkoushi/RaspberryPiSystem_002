@@ -36,7 +36,7 @@ import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWi
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, valueAsString } from './shared.js';
-import { attachPlanningBoardCompletionBlinks } from './mount-write.js';
+import { attachPlanningBoardCompletionBlinks, attachPlanningBoardMounts } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
 import { readPlanningSource } from './planning-source.js';
 import { boardRevision, fallbackPlanningSnapshotStore, isPlanningSnapshotPayload, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateUncheckedFseibans, stateOrder } from './state.js';
@@ -65,17 +65,7 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
   ]);
   const input: GrindingPlanningBoardProjectionInput = { missingStandardHoursRows: params.missingStandardHoursRows, resourceCapacity, resourceMinutes: params.resourceMinutes, pieceSets: source.pieceSets, includePieces: params.includePieces, dueSource: params.dueSource, rows, details, ranks, overrides, progressRows: source.progressRows, category: params.category, view: params.view, seibanOrder: stateOrder(params.state), selectedFseibans: params.selectedFseibans, machineNameBySeiban: params.machineNames, isResourceInCategory: (resourceCd, category) => isCategoryResource(resourceCd, category, policy) };
   const projection = projectGrindingPlanningBoard(input);
-  if (mounts.length) {
-    const mountsByItem = new Map(mounts.map((mount) => [`${mount.sourceRowId}:${mount.itemKey}`, mount]));
-    for (const item of projection.items) {
-      const mount = mountsByItem.get(`${item.sourceRowId}:${item.itemId}`);
-      if (mount && !item.isCompleted && mount.resourceCd === item.effectiveResourceCd) {
-        item.mountedResourceCd = mount.resourceCd;
-        if (mount.siteKey === params.siteKey) item.countingStartedAt = mount.countingStartedAt?.toISOString() ?? null;
-        if (mount.palletNo != null) item.mountedPalletNo = mount.palletNo;
-      }
-    }
-  }
+  if (mounts.length) attachPlanningBoardMounts(projection.items, params.siteKey, mounts);
   await attachCompletedAt(params.client, projection.items, source);
   // Even a row-only response needs the counterpart's piece arrivals.
   const splitRows = !params.includePieces && params.category !== 'cutting' && source.pieceSets?.size
@@ -168,8 +158,8 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
     testBars, laneRevisions: includeLaneRevisions ? boardLaneRevisions(resources, projection.allItems, testBars, order) : undefined,
     laneVersions,
     nextTestBarSequence: tests.nextTestBarSequence,
-    items: projection.items.map((item) => ({ ...item, placementRevision: planningBoardPlacementRevision(item) })),
-    pairPieces: projection.pairPieces?.map((item) => ({ ...item, placementRevision: planningBoardPlacementRevision(item) })),
+    items: projection.items.map((item) => ({ ...item, placementRevision: planningBoardPlacementRevision(item, projection.overrides) })),
+    pairPieces: projection.pairPieces?.map((item) => ({ ...item, placementRevision: planningBoardPlacementRevision(item, projection.overrides) })),
     load: loadSummary.load,
     unknownRequiredMinutesCount: loadSummary.unknownRequiredMinutesCount,
     seibanProgress: progressMapToRecord(projection.progress.bySeiban),

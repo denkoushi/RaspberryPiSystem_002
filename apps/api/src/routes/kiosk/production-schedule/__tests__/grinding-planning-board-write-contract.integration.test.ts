@@ -6,6 +6,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PrismaClient } from '@prisma/client';
+import { compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
 import type {
   GrindingPlanningBoardBar,
   GrindingPlanningBoardItem,
@@ -837,15 +838,27 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     const baseVersions = (value: GrindingPlanningBoardResponse) => ({
       sourceRevision: value.sourceRevision, expectedLaneVersions: value.laneVersions, laneCategory: 'cutting'
     });
-    const arrange = (value: GrindingPlanningBoardResponse, moving: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar,
-      opposite: GrindingPlanningBoardBar | null, placement: 'before' | 'after' = 'after') => ({
-      ...baseVersions(value), ...ref(moving), targetItemId: target.itemId, targetItemRevision: target.itemRevision,
-      targetOverrideVersion: target.version, targetPlacementRevision: target.placementRevision,
-      oppositeItemId: opposite?.itemId ?? null, oppositePlacementRevision: opposite?.placementRevision, placement
-    });
     const lane = (value: GrindingPlanningBoardResponse, resource = '1') => value.items.filter(
       (item) => item.effectiveResourceCd === resource && !item.isCompleted
     );
+    const originRef = (value: GrindingPlanningBoardResponse, bar: GrindingPlanningBoardBar) => {
+      const resource = bar.kind === 'test' ? bar.resourceCd : bar.effectiveResourceCd!;
+      const normal = lane(value, resource);
+      const tests = (value.testBars ?? []).filter((test) => test.resourceCd === resource && !test.isCompleted);
+      const ordered: GrindingPlanningBoardBar[] = [...normal, ...tests];
+      const entered = laneHasEnteredPiece(ordered);
+      if (tests.length) ordered.sort((a, b) => compareNullableIsoDate(planningBoardRankBand(a, entered), planningBoardRankBand(b, entered)) ||
+        (a.alternateRank ?? Infinity) - (b.alternateRank ?? Infinity));
+      const index = ordered.findIndex(({ itemId }) => itemId === bar.itemId);
+      expect(index).toBeGreaterThanOrEqual(0);
+      return { ...ref(bar), origin: { previousItemId: ordered[index - 1]?.itemId ?? null, nextItemId: ordered[index + 1]?.itemId ?? null } };
+    };
+    const arrange = (value: GrindingPlanningBoardResponse, moving: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar,
+      opposite: GrindingPlanningBoardBar | null, placement: 'before' | 'after' = 'after') => ({
+      ...baseVersions(value), ...originRef(value, moving), targetItemId: target.itemId, targetItemRevision: target.itemRevision,
+      targetOverrideVersion: target.version, targetPlacementRevision: target.placementRevision,
+      oppositeItemId: opposite?.itemId ?? null, oppositePlacementRevision: opposite?.placementRevision, placement
+    });
     const visibleIds = (value: GrindingPlanningBoardResponse, resource = '1') => lane(value, resource).map(({ itemId }) => itemId);
     const expectLaneConflict = (response: Awaited<ReturnType<typeof request>>, expected: string, actual: string,
       bars: Array<{ itemId: string; reason: string }> = [], resourceCd = '1') => {
@@ -1099,7 +1112,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       expect(change.statusCode, change.body).toBe(200);
       const latest = await board('excel', true);
       expect(itemFor(latest).itemRevision).not.toBe(first.itemRevision);
-      const pinned = await request('PUT', '/overrides', { ...baseVersions(initial), items: [{ ...ref(first), orderPinned: true }] }, 'B');
+      const pinned = await request('PUT', '/overrides', { ...baseVersions(initial), items: [{ ...originRef(initial, first), orderPinned: true }] }, 'B');
       expect(pinned.statusCode, pinned.body).toBe(200);
       expect(pinned.json()).toMatchObject({ rebased: true, items: [expect.objectContaining({ itemId: first.itemId, orderPinned: true })] });
     });
@@ -1139,6 +1152,214 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       const mixed = await request('PUT', '/resource-order', arrange(after, test, itemFor(after, first.sourceRowId), itemFor(after, second.sourceRowId)), 'B');
       expect(mixed.statusCode, mixed.body).toBe(200);
       expect(mixed.json()).toMatchObject({ rebased: true, testBars: [expect.objectContaining({ itemId: test.itemId, alternateRank: 2 })] });
+    });
+
+    it('rejects an old resource move of the same mounted bar and returns the version after timing starts', async () => {
+      const initial = await board('excel', true);
+      const first = itemFor(initial);
+      const mounted = await request('PUT', '/overrides', {
+        ...baseVersions(initial), items: [{ ...ref(first), mountedResourceCd: '1', mountedPalletNo: 12 }]
+      }, 'A');
+      expect(mounted.statusCode, mounted.body).toBe(200);
+      const current = await board('excel', true);
+      expect(itemFor(current)).toMatchObject({ mountedResourceCd: '1', mountedPalletNo: 12, countingStartedAt: expect.any(String) });
+      expect(mounted.json().laneVersions).toEqual({ '1': current.laneVersions!['1'] });
+      const moved = await request('PUT', '/resource-move', { ...baseVersions(initial),
+        move: { ...originRef(initial, first), resourceCd: '2' }, items: [ref(first), ref(lane(initial, '2')[0])] }, 'B');
+      expectLaneConflict(moved, initial.laneVersions!['1'], current.laneVersions!['1'], [{ itemId: first.itemId, reason: 'changed' }]);
+      expect(itemFor(await board('excel', true))).toMatchObject({ effectiveResourceCd: '1', mountedResourceCd: '1' });
+    });
+
+    it('rejects a stale due-date edit while a concurrent transaction updates the same bar', async () => {
+      const initial = await board('excel', true);
+      const first = itemFor(initial);
+      const change = { ...baseVersions(initial), items: [{ ...originRef(initial, first), due: { kind: 'date', date: '2026-11-29' } }] };
+      let pending: ReturnType<typeof request> | undefined;
+      try {
+        await prisma.$transaction(async (tx) => {
+          const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+          await tx.$queryRaw`SELECT id FROM "ProductionScheduleGrindingPlanningBoardState" WHERE "siteKey" = ${site} FOR UPDATE`;
+          await tx.productionScheduleGrindingPlanningBoardOverride.update({
+            where: { csvDashboardId_siteKey_itemKey: { csvDashboardId: dashboardId, siteKey: site, itemKey: first.itemId } },
+            data: { overrideDueDate: new Date('2026-11-27'), overrideDueDateSetAt: new Date(), version: { increment: 1 } }
+          });
+          pending = request('PUT', '/overrides', change, 'B');
+          await vi.waitFor(async () => {
+            const [{ blocked }] = await tx.$queryRaw<Array<{ blocked: boolean }>>`
+              SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))) AS blocked`;
+            expect(blocked).toBe(true);
+          });
+        });
+      } finally {
+        if (pending) await pending;
+      }
+      const after = await board('excel', true);
+      expectLaneConflict(await pending!, initial.laneVersions!['1'], after.laneVersions!['1'], [{ itemId: first.itemId, reason: 'changed' }]);
+      expect(itemFor(after).effectiveDueDate).toBe('2026-11-27');
+    });
+
+    it('rejects a second move of the same bar even when its new destination gap stayed open', async () => {
+      const initial = await board('excel', true);
+      const [first, , third, fourth, fifth, sixth] = lane(initial);
+      const moved = await request('PUT', '/resource-order', arrange(initial, first, fifth, sixth), 'A');
+      expect(moved.statusCode, moved.body).toBe(200);
+      const current = await board('excel', true);
+      const stale = await request('PUT', '/resource-order', arrange(initial, first, third, fourth), 'B');
+      expectLaneConflict(stale, initial.laneVersions!['1'], current.laneVersions!['1'], [{ itemId: first.itemId, reason: 'changed' }]);
+      expect(visibleIds(await board('excel', true))).toEqual(visibleIds(current));
+    });
+
+    it.each([false, true])('rebases an override to the requested resource, including restoring it (%s)', async (restore) => {
+      let initial = await board('excel', true);
+      if (restore) {
+        const moved = await request('PUT', '/overrides', { ...baseVersions(initial), items: [{ ...ref(itemFor(initial)), resourceCd: '2' }] });
+        expect(moved.statusCode, moved.body).toBe(200);
+        initial = await board('excel', true);
+      }
+      const [first, , , fourth, fifth, sixth] = lane(initial);
+      const changed = await request('PUT', '/rank', { ...baseVersions(initial), ...ref(sixth ?? fifth), alternateRank: 99 }, 'A');
+      expect(changed.statusCode, changed.body).toBe(200);
+      const subject = restore ? itemFor(initial) : first;
+      const saved = await request('PUT', '/overrides', { ...baseVersions(initial),
+        items: [{ ...originRef(initial, subject), resourceCd: restore ? null : '2' }] }, 'B');
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(saved.json()).toMatchObject({ rebased: true, items: [{ itemId: subject.itemId, effectiveResourceCd: restore ? '1' : '2' }] });
+    });
+
+    it.each([false, true])('rebases a test-bar insertion at the head, including an empty lane (%s)', async (empty) => {
+      if (empty) await prisma.productionScheduleResourceMaster.create({ data: {
+        resourceCd: '3', resourceName: site, resourceClassCd: 'M02', resourceGroupCd: 'IT'
+      } });
+      const initial = await board('excel', true);
+      const resourceCd = empty ? '3' : '1';
+      if (empty) {
+        await prisma.productionScheduleGrindingPlanningBoardLaneVersion.update({
+          where: { csvDashboardId_siteKey_resourceCd: { csvDashboardId: dashboardId, siteKey: site, resourceCd } },
+          data: { version: { increment: 1 } }
+        });
+      } else {
+        const changed = await request('PUT', '/rank', { ...baseVersions(initial), ...ref(lane(initial).at(-1)!), alternateRank: 99 }, 'A');
+        expect(changed.statusCode, changed.body).toBe(200);
+      }
+      const first = lane(initial, resourceCd)[0];
+      const added = await request('POST', '/test-bars', { ...baseVersions(initial), resourceCd, minutes: 15,
+        beforeItemId: first?.itemId ?? null, beforePlacementRevision: first?.placementRevision }, 'B');
+      expect(added.statusCode, added.body).toBe(200);
+      expect(added.json()).toMatchObject({ rebased: true, testBar: { resourceCd, alternateRank: 1 } });
+    });
+
+    it('rejects a test-bar insertion when its other-band anchor is outside the actual gap', async () => {
+      let initial = await board('excel', true);
+      const [first, second, third] = lane(initial);
+      const entered = await request('PUT', '/overrides', { ...baseVersions(initial), entryOrder: true,
+        items: [first, second].map((bar, index) => ({ ...ref(bar), entered: true, alternateRank: index + 1 })) }, 'A');
+      expect(entered.statusCode, entered.body).toBe(200);
+      initial = await board('excel', true);
+      const anchor = itemFor(initial, third.sourceRowId);
+      const next = lane(initial)[lane(initial).findIndex(({ itemId }) => itemId === anchor.itemId) + 1];
+      const changed = await request('PUT', '/rank', { ...baseVersions(initial), ...ref(lane(initial).at(-1)!), alternateRank: 99 }, 'A');
+      expect(changed.statusCode, changed.body).toBe(200);
+      const stale = await request('POST', '/test-bars', { ...baseVersions(initial), resourceCd: '1', minutes: 15,
+        afterItem: ref(anchor), beforeItemId: next.itemId, beforePlacementRevision: next.placementRevision }, 'B');
+      expectLaneConflict(stale, initial.laneVersions!['1'], changed.json().laneVersions['1'], [{ itemId: anchor.itemId, reason: 'not_adjacent' }]);
+    });
+
+    it('requires an exact lane version for incomplete, entered overrides and entered moves', async () => {
+      let initial = await board('excel', true);
+      const created = await request('POST', '/test-bars', { ...baseVersions(initial), resourceCd: '1', minutes: 20 });
+      expect(created.statusCode, created.body).toBe(200);
+      const test = created.json<GrindingPlanningBoardTestBarMutationResponse>().testBar;
+      const url = `/test-bars/${test.itemId.slice(5)}/completion`;
+      const completed = await request('PUT', url, { ...baseVersions(await board('excel', true)), expectedVersion: test.version, intent: 'complete' });
+      expect(completed.statusCode, completed.body).toBe(200);
+      initial = await board('excel', true);
+      const first = itemFor(initial);
+      const entered = await request('PUT', '/overrides', { ...baseVersions(initial), entryOrder: true,
+        items: [{ ...ref(first), entered: true, alternateRank: 1 }] }, 'A');
+      expect(entered.statusCode, entered.body).toBe(200);
+      const expected = initial.laneVersions!['1'], actual = entered.json().laneVersions['1'];
+      expectLaneConflict(await request('PUT', url, { ...baseVersions(initial), expectedVersion: completed.json().testBar.version, intent: 'incomplete' }, 'B'), expected, actual);
+      for (const entryOrder of [true, undefined]) {
+        expectLaneConflict(await request('PUT', '/overrides', { ...baseVersions(initial), entryOrder,
+          items: [{ ...ref(first), entered: false }] }, 'B'), expected, actual);
+      }
+      initial = await board('excel', true);
+      const changed = await request('PUT', '/rank', { ...baseVersions(initial), ...ref(lane(initial).at(-1)!), alternateRank: 99 }, 'A');
+      expect(changed.statusCode, changed.body).toBe(200);
+      const moving = itemFor(initial);
+      const moved = await request('PUT', '/resource-move', { ...baseVersions(initial), move: { ...originRef(initial, moving), resourceCd: '2' },
+        items: [ref(moving), ref(lane(initial, '2')[0])] }, 'B');
+      expectLaneConflict(moved, initial.laneVersions!['1'], changed.json().laneVersions['1']);
+    });
+
+    it('returns the started test-bar timer and the resulting lane version', async () => {
+      const initial = await board('excel', true);
+      const created = await request('POST', '/test-bars', { ...baseVersions(initial), resourceCd: '1', minutes: 20 });
+      expect(created.statusCode, created.body).toBe(200);
+      const test = created.json<GrindingPlanningBoardTestBarMutationResponse>().testBar;
+      const mounted = await request('PUT', `/test-bars/${test.itemId.slice(5)}/mount`, {
+        ...baseVersions(await board('excel', true)), expectedVersion: test.version, intent: 'mount'
+      });
+      expect(mounted.statusCode, mounted.body).toBe(200);
+      const current = await board('excel', true);
+      const returned = mounted.json<GrindingPlanningBoardTestBarMutationResponse>();
+      expect(returned.laneVersions).toEqual({ '1': current.laneVersions!['1'] });
+      expect(returned.testBar.countingStartedAt).toEqual(expect.any(String));
+      expect(returned.testBars[0]).toEqual(returned.testBar);
+      expect(current.testBars).toContainEqual(returned.testBar);
+    });
+
+    it('keeps a completed bar rank when reordering its neighbours', async () => {
+      let initial = await board('excel', true);
+      const [first, second, third, fourth] = lane(initial);
+      const completed = await app!.inject({ method: 'PUT', url: `/kiosk/production-schedule/${third.sourceRowId}/completion`,
+        headers: { 'x-client-key': 'A' }, payload: { intent: 'complete' } });
+      expect(completed.statusCode, completed.body).toBe(200);
+      initial = await board('excel', true);
+      const moved = await request('PUT', '/resource-order', arrange(initial, first, second, fourth), 'B');
+      expect(moved.statusCode, moved.body).toBe(200);
+      expect(itemFor(await board('excel', true), third.sourceRowId).alternateRank).toBe(third.alternateRank);
+    });
+
+    it('reports missing bars against the submitted lanes for order, move and test-bar edits', async () => {
+      const start = await board('excel', true);
+      const created = await request('POST', '/test-bars', { ...baseVersions(start), resourceCd: '2', minutes: 20 });
+      expect(created.statusCode, created.body).toBe(200);
+      const test = created.json<GrindingPlanningBoardTestBarMutationResponse>().testBar;
+      const initial = await board('excel', true);
+      const [first, second, third] = lane(initial);
+      await prisma.csvDashboardRow.deleteMany({ where: { id: { in: [first.sourceRowId, second.sourceRowId] } } });
+      await prisma.productionScheduleGrindingPlanningBoardTestBar.delete({ where: { id: test.itemId.slice(5) } });
+      const current = await board('excel', true);
+      const order = await request('PUT', '/resource-order', arrange(initial, first, second, third), 'B');
+      expectLaneConflict(order, initial.laneVersions!['1'], current.laneVersions!['1'], [{ itemId: first.itemId, reason: 'missing' }]);
+      const moved = await request('PUT', '/resource-move', { ...baseVersions(initial), move: { ...ref(first), resourceCd: '2' },
+        items: [ref(first), ref(lane(initial, '2')[0])] }, 'B');
+      expectLaneConflict(moved, initial.laneVersions!['1'], current.laneVersions!['1'], [{ itemId: first.itemId, reason: 'missing' }]);
+      const removed = await request('PUT', `/test-bars/${test.itemId.slice(5)}/minutes`, {
+        ...baseVersions(initial), expectedVersion: test.version, minutes: 25
+      }, 'B');
+      expectLaneConflict(removed, initial.laneVersions!['2'], current.laneVersions!['2'], [{ itemId: test.itemId, reason: 'missing' }], '2');
+    });
+
+    it('validates unknown and wrong-category resources before checking lane versions', async () => {
+      await prisma.productionScheduleResourceMaster.create({ data: {
+        resourceCd: '305', resourceName: site, resourceClassCd: 'M02', resourceGroupCd: 'IT'
+      } });
+      const initial = await board('excel', true);
+      const first = itemFor(initial);
+      const body = { ...baseVersions(initial), expectedLaneVersions: { '1': '0' } };
+      for (const [resourceCd, errorCode] of [['UNKNOWN', 'UNKNOWN_RESOURCE'], ['305', 'RESOURCE_CATEGORY_MISMATCH']]) {
+        const overridden = await request('PUT', '/overrides', { ...body, items: [{ ...ref(first), resourceCd }] });
+        const moved = await request('PUT', '/resource-move', { ...body, move: { ...ref(first), resourceCd }, items: [ref(first)] });
+        for (const result of [overridden, moved]) {
+          expect(result.statusCode, result.body).toBe(400);
+          expect(result.json().errorCode).toBe(errorCode);
+        }
+      }
+      const added = await request('POST', '/test-bars', { ...body, resourceCd: 'UNKNOWN', minutes: 20 });
+      expect(added.statusCode, added.body).toBe(400);
+      expect(added.json().errorCode).toBe('INVALID_RESOURCE_CD');
     });
   });
 

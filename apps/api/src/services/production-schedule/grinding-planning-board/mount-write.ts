@@ -1,8 +1,22 @@
-import type { Prisma } from '@prisma/client';
+import type { Prisma, ProductionScheduleGrindingPlanningBoardMount } from '@prisma/client';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { STRING_TRIM_CHARACTERS, type CurrentProjection, type OverrideRequest } from './shared.js';
+
+export function attachPlanningBoardMounts(items: readonly GrindingPlanningBoardItem[], siteKey: string,
+  mounts: readonly Pick<ProductionScheduleGrindingPlanningBoardMount, 'itemKey' | 'sourceRowId' | 'resourceCd' | 'palletNo' | 'siteKey' | 'countingStartedAt'>[]
+): void {
+  const byItem = new Map(mounts.map((mount) => [`${mount.sourceRowId}:${mount.itemKey}`, mount]));
+  for (const item of items) {
+    const mount = byItem.get(`${item.sourceRowId}:${item.itemId}`);
+    if (mount && !item.isCompleted && mount.resourceCd === item.effectiveResourceCd) {
+      item.mountedResourceCd = mount.resourceCd;
+      if (mount.siteKey === siteKey) item.countingStartedAt = mount.countingStartedAt?.toISOString() ?? null;
+      if (mount.palletNo != null) item.mountedPalletNo = mount.palletNo;
+    }
+  }
+}
 
 export async function attachPlanningBoardCompletionBlinks(client: Prisma.TransactionClient, items: readonly GrindingPlanningBoardItem[]): Promise<void> {
   const completed = items.filter((item) => item.isCompleted);

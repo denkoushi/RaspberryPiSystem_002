@@ -534,22 +534,24 @@ describe('grinding planning board service orchestration', () => {
       for (const fields of [
         { kind: 'piece' as const }, { itemId: 'row:other' }, { originalResourceCd: '581' }, { effectiveResourceCd: '581' },
         { isCompleted: true }, { specialDue: { kind: 'today' as const, expiresAt: '2026-12-08T00:00:00Z' } },
-        { entered: true }, { orderPinned: true }, { pieceSetVersion: 1 }
+        { entered: true }, { orderPinned: true }, { pieceSetVersion: 1 },
+        { originalDueDate: '2026-12-08' }, { effectiveDueDate: '2026-12-09' }, { mountedResourceCd: 'ABC' }
       ]) expect(planningBoardPlacementRevision({ ...bar, ...fields })).not.toBe(revision);
       const specialDue = { kind: 'today' as const, expiresAt: '2026-12-08T00:00:00Z' };
       const priority = planningBoardPlacementRevision({ ...bar, specialDue });
       expect(planningBoardPlacementRevision({ ...bar, specialDue: { ...specialDue, kind: 'overnight' } })).not.toBe(priority);
-      expect(planningBoardPlacementRevision({ ...bar, specialDue: { ...specialDue, expiresAt: '2026-12-09T00:00:00Z' } })).toBe(priority);
+      expect(planningBoardPlacementRevision({ ...bar, specialDue: { ...specialDue, expiresAt: '2026-12-09T00:00:00Z' } })).not.toBe(priority);
       expect(planningBoardPlacementRevision({ ...bar, kind: 'piece', pieceSetVersion: 2 }))
         .not.toBe(planningBoardPlacementRevision({ ...bar, kind: 'piece', pieceSetVersion: 1 }));
     });
 
-    it('is invariant to ranks, due dates and row, detail and override revisions', () => {
+    it('is invariant to rank and display-only changes and row, detail and override revisions', () => {
       const bar: GrindingPlanningBoardItem = { ...mocks.projectGrindingPlanningBoard.getMockImplementation()!({} as never).items[0], kind: 'row' };
       const revision = planningBoardPlacementRevision(bar);
-      fc.assert(fc.property(fc.string(), fc.integer(), fc.integer(), fc.nat(), fc.string(), fc.string(),
-        (itemRevision, originalRank, alternateRank, version, originalDueDate, effectiveDueDate) => {
-          const excludedFields = { itemRevision, originalRank, alternateRank, version, originalDueDate, effectiveDueDate };
+      fc.assert(fc.property(fc.string(), fc.integer(), fc.integer(), fc.nat(), fc.boolean(), fc.string(),
+        (itemRevision, originalRank, alternateRank, version, arrived, shelfCodeRaw) => {
+          const excludedFields = { itemRevision, originalRank, alternateRank, version, arrived,
+            placement: { shelves: [{ shelfCodeRaw, label: '棚', placedAt: '2026-12-08' }] } };
           expect(planningBoardPlacementRevision({ ...bar, ...excludedFields })).toBe(revision);
         }));
       fc.assert(fc.property(fc.option(fc.string(), { nil: null }), (resourceCd) => {
@@ -558,13 +560,14 @@ describe('grinding planning board service orchestration', () => {
       }));
     });
 
-    it('uses resource, completion, mounted and deleted state for test bars', async () => {
+    it('uses test-bar identity, name, minutes, resource, completion, mount and deletion', async () => {
       const testBar: GrindingPlanningBoardTestBar = { kind: 'test', itemId: 'test:bar', itemRevision: 'test:bar:1', version: 1, sequence: 1,
         partName: null, name: 'テスト1', resourceCd: '305', minutes: 30, alternateRank: 1, isCompleted: false, completedAt: null, deletedAt: null };
       const revision = planningBoardPlacementRevision(testBar);
       expect(planningBoardPlacementRevision({ ...testBar, resourceCd: '　305\t', alternateRank: 7, version: 2,
-        itemRevision: 'test:bar:2', minutes: 20 })).toBe(revision);
-      for (const fields of [{ resourceCd: '581' }, { isCompleted: true }, { mountedResourceCd: '305' }, { deletedAt: '2026-12-08' }]) {
+        itemRevision: 'test:bar:2' })).toBe(revision);
+      for (const fields of [{ resourceCd: '581' }, { isCompleted: true }, { mountedResourceCd: '305' }, { deletedAt: '2026-12-08' },
+        { itemId: 'test:another' }, { minutes: 20 }, { partName: '部品A' }]) {
         expect(planningBoardPlacementRevision({ ...testBar, ...fields })).not.toBe(revision);
       }
       mocks.prisma.productionScheduleGrindingPlanningBoardTestBar.findMany.mockResolvedValueOnce([{

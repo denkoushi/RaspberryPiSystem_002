@@ -85,11 +85,16 @@ const laneWriteModesMatch = (value: { laneRevisions?: unknown; expectedLaneVersi
   value.laneRevisions === undefined || value.expectedLaneVersions === undefined;
 const laneWriteModeError = { path: ['expectedLaneVersions'], message: '列の期待版とハッシュは同時に指定できません' };
 const placementRevisionSchema = z.string().regex(/^[0-9a-f]{32}$/).optional();
+const originSchema = z.object({
+  previousItemId: z.string().min(1).max(2_000).nullable(),
+  nextItemId: z.string().min(1).max(2_000).nullable()
+}).optional();
 const placementReferenceShape = {
   itemId: z.string().min(1).max(2_000),
   itemRevision: z.string().min(1).max(200),
   overrideVersion: z.number().int().min(0).optional(),
-  placementRevision: placementRevisionSchema
+  placementRevision: placementRevisionSchema,
+  origin: originSchema
 };
 const mountTimeSchema = offsetDateTimeSchema;
 const palletNoSchema = z.number().int().min(1).max(99);
@@ -250,11 +255,13 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
   // Any board write can change which mounted bar heads its machine; start or stop its counting now
   // so the head can be shifted right away instead of after the next scheduler minute.
   const afterBoardWrite = async (siteKey: string, laneWrite?: { request: FastifyRequest; result: GrindingPlanningBoardLaneWriteResult }) => {
+    const savedVersions = laneWrite?.result.laneVersions;
+    const timedVersions = savedVersions ? await alignPlanningBoardMountTiming(siteKey, savedVersions) : await alignPlanningBoardMountTiming(siteKey);
     if (laneWrite?.result?.laneVersions) {
-      const { laneVersions, previousLaneVersions, rebased } = laneWrite.result;
-      laneWrite.request.log.info({ siteKey, laneVersions, previousLaneVersions, rebased: rebased === true }, 'Planning board lanes saved');
+      const { previousLaneVersions, rebased } = laneWrite.result;
+      if (timedVersions) laneWrite.result.laneVersions = timedVersions;
+      laneWrite.request.log.info({ siteKey, laneVersions: laneWrite.result.laneVersions, previousLaneVersions, rebased: rebased === true }, 'Planning board lanes saved');
     }
-    await alignPlanningBoardMountTiming(siteKey);
     void scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
   };
   app.post('/kiosk/production-schedule/grinding-planning-board/process-chips', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request): Promise<GrindingPlanningBoardProcessChipsResponse> => {
@@ -457,6 +464,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         const scope = deps.resolveLocationScopeContext(clientDevice);
         const { id } = z.object({ id: testBarIdSchema }).parse(request.params);
         const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, ...laneGuardShape, expectedVersion: z.number().int().min(1),
+          placementRevision: placementRevisionSchema, origin: originSchema,
           partName: (operation.action === 'rename' ? z.unknown() : z.undefined()).optional(),
           intent: z.enum(['complete', 'incomplete', 'mount', 'unmount']).optional(),
           mountedPalletNo: (operation.action === 'mount' ? palletNoSchema.nullable() : z.undefined()).optional(),
@@ -470,7 +478,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...mutation, action,
           ...(typeof partName === 'string' ? { partName: partName.trim() } : {}) });
         await afterBoardWrite(scope.siteKey, { request, result });
-        if (action === 'mount' && !result.laneVersions) {
+        if (action === 'mount') {
           // Only the timing pass may have changed the saved bar; a later write keeps the response as saved.
           const row = await prisma.productionScheduleGrindingPlanningBoardTestBar.findFirst({
             where: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: scope.siteKey, version: result.testBar.version }

@@ -28,11 +28,18 @@ export type GrindingPlanningBoardDueRequest =
   | { kind: 'date'; date: string }
   | { kind: 'offsetDays'; days: number }
   | { kind: 'restore' };
+/** The visible neighbours of the edited bar before the edit. Null marks a lane boundary. */
+export interface GrindingPlanningBoardOrigin {
+  previousItemId: string | null;
+  nextItemId: string | null;
+}
+
 export interface GrindingPlanningBoardItemReference {
   itemId: string;
   itemRevision: string;
   overrideVersion?: number;
   placementRevision?: string;
+  origin?: GrindingPlanningBoardOrigin;
 }
 export interface GrindingPlanningBoardTestBarPartCandidatesResponse {
   parts: Array<{ partName: string; machineStock: boolean }>;
@@ -79,6 +86,8 @@ export interface GrindingPlanningBoardTestBarMutationRequest {
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   expectedLaneVersions?: GrindingPlanningBoardLaneVersions;
   expectedVersion: number;
+  placementRevision?: string;
+  origin?: GrindingPlanningBoardOrigin;
 }
 export interface GrindingPlanningBoardTestBarMutationResponse extends GrindingPlanningBoardLaneWriteResult {
   sourceRevision: string;
@@ -108,13 +117,9 @@ export interface GrindingPlanningBoardMountTimingResponse {
   countingStartedAt: string;
 }
 
-export interface GrindingPlanningBoardOverrideItemRequest {
+export interface GrindingPlanningBoardOverrideItemRequest extends GrindingPlanningBoardItemReference {
   mountedResourceCd?: string | null;
   mountedPalletNo?: number | null;
-  itemId: string;
-  itemRevision: string;
-  overrideVersion?: number;
-  placementRevision?: string;
   resourceCd?: string | null;
   due?: GrindingPlanningBoardDueRequest;
   entered?: boolean;
@@ -166,17 +171,13 @@ export interface GrindingPlanningBoardRankResponse extends GrindingPlanningBoard
 
 export type GrindingPlanningBoardResourceOrderPlacement = 'before' | 'after';
 
-export interface GrindingPlanningBoardResourceOrderRequest {
+export interface GrindingPlanningBoardResourceOrderRequest extends GrindingPlanningBoardItemReference {
   dueSource?: 'excel' | 'scaw';
   scheduleSource?: GrindingPlanningBoardScheduleSource;
   sourceRevision: string;
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   expectedLaneVersions?: GrindingPlanningBoardLaneVersions;
-  itemId: string;
-  itemRevision: string;
-  overrideVersion?: number;
-  placementRevision?: string;
   targetItemId: string;
   targetItemRevision: string;
   targetPlacementRevision?: string;
