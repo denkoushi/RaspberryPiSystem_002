@@ -47,7 +47,7 @@ function setup(enabled = true) {
     const [points, setPoints] = useState<InspectionDrawingPoint[]>([]);
     const placement = useInspectionDrawingPlacementProposals({
       visualTemplateId: id, processGroup, enabled: editable, clientKey: 'kiosk-key',
-      points, onPointsChange: setPoints, onPlaceMode, onSelectPoint
+      points, selectedPointId: null, onPointsChange: setPoints, onPlaceMode, onSelectPoint
     });
     const save = async () => {
       // Same save contract as the page: only points, then notify after success.
@@ -276,23 +276,27 @@ describe('useInspectionDrawingPlacementProposals', () => {
     expect(result.current.placement.unplaced).toEqual([]);
   });
 
-  it('polls pending analysis every five seconds and stops when proposals are available', async () => {
+  it('backs off pending polls up to sixty seconds and stops on ready', async () => {
     vi.useFakeTimers();
     const fetchProposals = vi.mocked(getInspectionDrawingPlacementProposals);
     const pending = { ...response, status: 'map-pending' as const };
-    fetchProposals.mockResolvedValueOnce(pending).mockResolvedValueOnce(pending);
+    fetchProposals.mockResolvedValue(pending);
     const { result, unmount } = setup();
     try {
-      await act(async () => { await vi.advanceTimersByTimeAsync(4999); });
-      expect(fetchProposals).toHaveBeenCalledTimes(1);
-      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-      expect(fetchProposals).toHaveBeenCalledTimes(2);
+      for (const [index, interval] of [5000, 10_000, 20_000, 40_000, 60_000, 60_000].entries()) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(interval - 1); });
+        expect(fetchProposals).toHaveBeenCalledTimes(index + 1);
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(fetchProposals).toHaveBeenCalledTimes(index + 2);
+      }
       expect(result.current.placement.proposals).toEqual([]);
-      await act(async () => { await vi.advanceTimersByTimeAsync(5001); });
+      fetchProposals.mockResolvedValue(response);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
       expect(result.current.placement.proposals).toHaveLength(2);
-      expect(fetchProposals).toHaveBeenCalledTimes(3);
-      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
-      expect(fetchProposals).toHaveBeenCalledTimes(3);
+      expect(result.current.placement.tab).toBe('proposals');
+      expect(fetchProposals).toHaveBeenCalledTimes(8);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(fetchProposals).toHaveBeenCalledTimes(8);
     } finally {
       unmount();
       vi.useRealTimers();

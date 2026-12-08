@@ -279,7 +279,7 @@ export function KioskInspectionDrawingCreatePage() {
     isEditing, template, sourceDraft: sourceTemplateDraft, visualTemplateId: visualTemplateIdForOcr, processGroup
   });
   const placement = useInspectionDrawingPlacementProposals({
-    visualTemplateId: visualTemplateIdForOcr, processGroup, clientKey, points, onPointsChange: setPoints,
+    visualTemplateId: visualTemplateIdForOcr, processGroup, clientKey, points, selectedPointId: selectedPoint?.id ?? null, onPointsChange: setPoints,
     enabled: Boolean(canvasImageUrl) && !contentReadOnly && mode !== 'guidedTrial' && !showsConfirmedDrawing,
     onSelectPoint: setSelectedPointId, onPlaceMode: () => setMode('place')
   });

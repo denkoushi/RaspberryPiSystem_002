@@ -9,6 +9,7 @@ import { PART_MEASUREMENT_DRAWING_FILE_LABEL } from '../../features/part-measure
 import { KioskInspectionDrawingCreatePage } from './KioskInspectionDrawingCreatePage';
 
 import type { createPartMeasurementTemplate } from '../../api/client';
+import type { DrawingPlacementResponse } from '../../api/domains/part-measurement-placement';
 import type { InspectionDrawingCanvas } from '../../features/part-measurement/inspection-drawing/InspectionDrawingCanvas';
 import type {
   PartMeasurementDrawingOcrStatusDto,
@@ -162,6 +163,15 @@ const ocrStatus: PartMeasurementDrawingOcrStatusDto = {
   updatedAt: visual.updatedAt
 };
 
+const readyPlacement: DrawingPlacementResponse = {
+  status: 'ready', sourceDrawingName: '兄弟図面', proposals: [{
+    id: 'proposal-1', sortOrder: 0, measurementLabel: '外径', measurementPoint: null,
+    nominalValue: 20, lowerLimit: null, upperLimit: null, depthMode: 'measured', valueKind: 'numeric',
+    decimalPlaces: 3, markerXRatio: 0.6, markerYRatio: 0.7,
+    anchorXRatio: null, anchorYRatio: null, dimensionText: null
+  }], unplaced: []
+};
+
 // Explicit expected values: do not derive the oracle using the page's mapper.
 const expectedItem = {
   sortOrder: 0,
@@ -299,6 +309,33 @@ describe('KioskInspectionDrawingCreatePage', () => {
       fireEvent.click(screen.getByRole('button', { name: '研削' }));
     });
     expect(apiMocks.placementProposals).toHaveBeenLastCalledWith('visual-1', 'grinding', 'test-client-key');
+  });
+
+  it('keeps the focused nominal input when pending analysis delivers AI proposals', async () => {
+    apiMocks.placementProposals
+      .mockResolvedValueOnce({ status: 'map-pending', sourceDrawingName: null, proposals: [], unplaced: [] })
+      .mockResolvedValue(readyPlacement);
+    await renderPage(`${createPath}?visualTemplateId=visual-1`);
+    fireEvent.click(screen.getByRole('button', { name: 'テスト用の測定点配置' }));
+    const nominal = screen.getByRole('textbox', { name: '基準値' });
+    act(() => nominal.focus());
+    fireEvent.change(nominal, { target: { value: '12.3' } });
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(5001); });
+
+    expect(screen.getByRole('button', { name: '確定 1' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('textbox', { name: '基準値' })).toBe(nominal);
+    expect(nominal).toHaveValue('12.3');
+    expect(nominal).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'AI案 1' }));
+    expect(screen.getByRole('button', { name: /AI案 .* 外径 を選択/ })).toBeVisible();
+  });
+
+  it('opens the AI tab when proposals are ready on the first request', async () => {
+    apiMocks.placementProposals.mockResolvedValue(readyPlacement);
+    await renderPage(`${createPath}?visualTemplateId=visual-1`);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(screen.getByRole('button', { name: 'AI案 1' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('does not request AI proposals for a saved template', async () => {

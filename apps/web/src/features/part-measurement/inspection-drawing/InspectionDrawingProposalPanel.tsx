@@ -38,7 +38,7 @@ export function InspectionDrawingProposalPanel({ placement, confirmedCount, disa
   useEffect(() => {
     selectedRowRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [selectedProposalId, tab]);
-  if (!proposals.length && !unplaced.length) return <>{children}</>;
+  const hasAiRows = proposals.length > 0 || unplaced.length > 0;
   const tabs: { id: DrawingProposalTab; label: string; count: number }[] = [
     { id: 'proposals', label: 'AI案', count: proposals.length },
     { id: 'unplaced', label: '未配置', count: unplaced.length },
@@ -46,8 +46,8 @@ export function InspectionDrawingProposalPanel({ placement, confirmedCount, disa
   ];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 text-slate-100">
-      <div className="grid shrink-0 grid-cols-3 gap-1 rounded-lg bg-slate-900 p-1" role="group" aria-label="測定点の種類">
+    <div className={hasAiRows ? 'flex min-h-0 flex-1 flex-col gap-3 text-slate-100' : 'contents'}>
+      {hasAiRows && <div className="grid shrink-0 grid-cols-3 gap-1 rounded-lg bg-slate-900 p-1" role="group" aria-label="測定点の種類">
         {tabs.map(({ id, label, count }) => (
           <button
             key={id}
@@ -59,8 +59,8 @@ export function InspectionDrawingProposalPanel({ placement, confirmedCount, disa
             {label} {count}
           </button>
         ))}
-      </div>
-      {tab === 'confirmed' ? children : (
+      </div>}
+      {!hasAiRows || tab === 'confirmed' ? children : (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
           <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto p-1" aria-label={tab === 'proposals' ? 'AI案' : '未配置'}>
             {tab === 'proposals' ? proposals.map((row) => (
