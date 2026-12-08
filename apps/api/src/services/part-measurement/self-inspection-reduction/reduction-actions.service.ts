@@ -4,7 +4,8 @@ import {
   judgeSelfInspectionReduction,
   selfInspectionReductionLevelLabel,
   type SelfInspectionReductionCpkThreshold,
-  type SelfInspectionReductionLevel
+  type SelfInspectionReductionLevel,
+  isSameSelfInspectionLevel
 } from '@raspi-system/shared-types';
 
 import { ApiError } from '../../../lib/errors.js';
@@ -95,8 +96,7 @@ export async function recordSelfInspectionLevelDecision(input: {
   const previous = part.latestDecision;
   const alreadyApproved = 'この検査レベルの変更は承認済みです';
   if (previous?.awaitingRevision && previous.direction === input.direction &&
-      previous.fromLevel.mode === from.mode && previous.fromLevel.fixedCount === from.fixedCount &&
-      previous.toLevel.mode === to.mode && previous.toLevel.fixedCount === to.fixedCount) {
+      isSameSelfInspectionLevel(previous.fromLevel, from) && isSameSelfInspectionLevel(previous.toLevel, to)) {
     throw new ApiError(409, alreadyApproved);
   }
   const metricsSnapshot = {

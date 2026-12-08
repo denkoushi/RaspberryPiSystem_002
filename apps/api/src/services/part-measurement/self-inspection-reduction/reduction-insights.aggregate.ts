@@ -4,7 +4,8 @@ import {
   sampleStandardDeviation,
   type SelfInspectionReductionLevel,
   type SelfInspectionReductionMetrics,
-  type ToleranceLimits
+  type ToleranceLimits,
+  isSameSelfInspectionLevel
 } from '@raspi-system/shared-types';
 
 import {
@@ -441,8 +442,7 @@ export function buildReductionPart(input: {
             !activeTemplate ||
             activeTemplate.id === decision.templateIdSnapshot ||
             activeTemplate.createdAt.getTime() < decision.decidedAt.getTime() ||
-            (activeTemplate.level.mode === decision.fromLevel.mode &&
-              activeTemplate.level.fixedCount === decision.fromLevel.fixedCount)
+            isSameSelfInspectionLevel(activeTemplate.level, decision.fromLevel)
         }
       : null
   };

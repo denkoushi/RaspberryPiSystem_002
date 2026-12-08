@@ -16,6 +16,14 @@ export type SelfInspectionReductionLevel = {
   fixedCount: number | null;
 };
 
+/** 検査頻度(方式と指定数)が同じか。 */
+export function isSameSelfInspectionLevel(
+  a: SelfInspectionReductionLevel | null | undefined,
+  b: SelfInspectionReductionLevel | null | undefined
+): boolean {
+  return a != null && b != null && a.mode === b.mode && a.fixedCount === b.fixedCount;
+}
+
 export const SELF_INSPECTION_REDUCTION_CPK_THRESHOLDS = [1.33, 1.67] as const;
 export type SelfInspectionReductionCpkThreshold = (typeof SELF_INSPECTION_REDUCTION_CPK_THRESHOLDS)[number];
 

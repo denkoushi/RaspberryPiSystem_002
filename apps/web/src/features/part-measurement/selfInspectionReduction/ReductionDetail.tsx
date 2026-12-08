@@ -4,7 +4,8 @@ import {
   selfInspectionReductionLevelRank,
   type SelfInspectionReductionCheckState,
   type SelfInspectionReductionLevel,
-  type SelfInspectionReductionPolicy
+  type SelfInspectionReductionPolicy,
+  isSameSelfInspectionLevel
 } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 
@@ -140,8 +141,7 @@ export function ReductionDetail({
   const target = judgement.target;
   const alreadyApproved =
     decision?.awaitingRevision && decision.direction === judgement.verdict &&
-    decision.fromLevel?.mode === metrics.level.mode && decision.fromLevel.fixedCount === metrics.level.fixedCount &&
-    decision.toLevel.mode === target?.mode && decision.toLevel.fixedCount === target?.fixedCount;
+    isSameSelfInspectionLevel(decision.fromLevel, metrics.level) && isSameSelfInspectionLevel(decision.toLevel, target);
   const canDecide = !alreadyApproved && target != null && (judgement.verdict === 'reduce' || judgement.verdict === 'restore');
 
   return (
