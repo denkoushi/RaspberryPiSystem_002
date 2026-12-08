@@ -31,6 +31,23 @@ function setup(laneRevisions?: Record<string, string>) {
   return { ...hook, save, requests, refresh, onError, failed, change, saved };
 }
 describe('planning board background writes', () => {
+  it('shows a new rank before the read and retains the acknowledged projection when the read catches up', async () => {
+    const h = setup();
+    const before = h.result.current.items;
+    h.refresh.mockImplementation(() => new Promise(() => {}));
+    h.change('a', 2, false);
+    expect(h.result.current.items[0]?.alternateRank).toBe(2);
+    expect(h.result.current.items[1]).toBe(before[1]);
+    expect(h.refresh).not.toHaveBeenCalled();
+
+    await act(async () => { h.requests[0]!.resolve(h.saved('a', 2, 1)); });
+    const acknowledged = h.result.current.items;
+    expect(acknowledged[0]).toMatchObject({ alternateRank: 2, version: 1, itemRevision: 'a-1' });
+    expect(h.refresh).toHaveBeenCalledOnce();
+    h.rerender({ data: structuredClone(acknowledged), scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' });
+    expect(h.result.current.items).toBe(acknowledged);
+  });
+
   it.each(['split', 'merge'] as const)('waits for the affected lane revision after %s and saves on another lane meanwhile', async (operation) => {
     const h = setup({ '305': 'old', '584': 'other' });
     const reads: Array<(result: { isError: boolean }) => void> = [];

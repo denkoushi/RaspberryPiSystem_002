@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { PieceOperationBlockedError, withPieceOpResult } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict } from './planningBoardWriteConflict';
+import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
 import type { GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
@@ -210,6 +211,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
   }, [options.scope, options.items, options.order, options.sourceRevision, options.laneRevisions, revision, changed]);
   useEffect(() => { state.current.resume?.(true); }, [options.items, options.laneRevisions, options.snapshotId]);
 
+  const previousDisplay = useRef<{ scope: string; items: PlanningBoardDisplayItem[] } | undefined>(undefined);
   const display = useMemo(() => {
     const current = state.current;
     if (current.scope !== options.scope) return { items: options.items, order: options.order, uncheckedFseibans: options.uncheckedFseibans ?? [] };
@@ -223,10 +225,15 @@ export function usePlanningBoardWriteQueue(options: Options) {
       uncheckedFseibans: current.confirmedOrder?.uncheckedFseibans ?? options.uncheckedFseibans ?? []
     };
     for (const write of current.writes) result = write.apply(result);
+    if (previousDisplay.current?.scope === options.scope) {
+      // Acknowledgements and the subsequent GET can produce the same projection.
+      result = { ...result, items: sharePlanningBoardItems(previousDisplay.current.items, result.items) };
+    }
     return result;
   // Ref-owned queue mutations invalidate the projection through revision.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options.scope, options.items, options.order, options.uncheckedFseibans, revision]);
+  useLayoutEffect(() => { previousDisplay.current = { scope: options.scope, items: display.items }; }, [options.scope, display.items]);
 
   const testBarTiming = useMemo(() => ({
     project: (bars: GrindingPlanningBoardTestBar[]) => {
