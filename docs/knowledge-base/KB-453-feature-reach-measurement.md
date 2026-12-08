@@ -117,10 +117,10 @@ cycles は輪のファイル数の降順であり、トークン量の順では�
 変更の多さと広さは、上の量の測定とは別に週1回数える(2026-11-16 追加、2026-11-23 に月1回から週1回へ。読むだけで5秒前後で、`pnpm install` も要らない)。起点は測る日の4週間前にし、その日の 00:00 から数える。`REV` に測る時点の main の SHA を渡す(省くと手元の `origin/main` を数え、後で同じ数を再現できない)。結果は下の「変更の多さと広さ」の表に1行足す。
 
 ```sh
-REV=$(git rev-parse origin/main) sh scripts/analysis/feature-reach/change-width.sh <4週間前の日付> apps/web/src/features/kiosk/grindingPlanningBoard apps/api/src/services/production-schedule/grinding-planning-board apps/web/src/features/assembly apps/api/src/services/assembly apps/api/src/services/imports apps/api/src/services/signage apps/api/src/services/business-hermes apps/web/src/features/kiosk/grindingPlanningBoard/gantt/PlanningBoardGanttView.tsx apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx scripts/deploy infrastructure/ansible
+REV=$(git rev-parse origin/main) sh scripts/analysis/feature-reach/change-width.sh <4週間前の日付> apps/web/src/features/kiosk/grindingPlanningBoard apps/api/src/services/production-schedule/grinding-planning-board apps/web/src/features/assembly apps/api/src/services/assembly apps/api/src/services/imports apps/api/src/services/signage apps/api/src/services/business-hermes apps/web/src/features/kiosk/grindingPlanningBoard/gantt/PlanningBoardGanttView.tsx apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx scripts/deploy infrastructure/ansible apps/api/src/services/part-measurement apps/api/src/routes/part-measurement apps/web/src/features/part-measurement apps/api/src/routes/assembly apps/web/src/features/assembly/document-editor
 ```
 
-最後の4つのうち、ガントの画面とページは計画書の段階2bの効き目を見るための列、`scripts/deploy` と `infrastructure/ansible` はデプロイ周り(2026-11-23 追加)である。
+最後の4つのうち、ガントの画面とページは計画書の段階2bの効き目を見るための列、`scripts/deploy` と `infrastructure/ansible` はデプロイ周り(2026-11-23 追加)である。最後の5つは部品測定・自主検査(services、routes、画面)と要領書エディタ(routes、画面。services は組立の列と同じ `apps/api/src/services/assembly`)で、1回の直しが広い領域として 2026-12-08 に追加した。
 
 同じ回に、同じ期間の直しの PR の件名を、数えたパスごとに読み、同じ型の不具合が2回以上あれば表の下に1行書く。件数や割合は比べない。
 
@@ -137,6 +137,7 @@ git log origin/main --since="<4週間前の日付> 00:00" --no-merges --format='
 | 2026-11-16 | `83678cbf` | 2026-10-17 | 102件、5・13 | 43件、8・21 | 26件 8・12 / 38件 11・21 | 24件、10.5・22 | 7件 | 9件 | 45件 6・18 / 42件 11・19 |
 | 2026-11-24 | `902b5b0f` | 2026-10-27 | 123件、4・11 | 46件、9・19 | 53件 7・12 / 48件 8.5・14 | 16件、9・19 | 5件 | 4件 | 55件 6・15 / 35件 15・22 |
 | 2026-12-01 | `5fecd665` | 2026-11-03 | 150件、4・11 | 63件、8・18 | 60件 6・13 / 52件 11・16 | 14件、8.5・12 | 5件 | 4件 | 58件 6.5・15 / 38件 14・22 |
+| 2026-12-08 | `d33050fb` | 2026-11-10 | 179件、4・10 | 81件、8・13 | 63件 6・13 / 44件 11・16 | 4件、4・4 | 1件 | 1件 | 65件 7・13 / 35件 10・18 |
 
 デプロイ周り(2026-11-23 から。数字の意味は上と同じ。3区画以上は、3つ以上の区画にまたがったコミットの数):
 
@@ -145,6 +146,15 @@ git log origin/main --since="<4週間前の日付> 00:00" --no-merges --format='
 | 2026-11-23 | `3d45cb36` | 2026-10-22 | 88件、4・8(3区画以上 29) | 113件、4・8(3区画以上 35) |
 | 2026-11-24 | `902b5b0f` | 2026-10-27 | 79件、4・7(3区画以上 24) | 104件、4・7(3区画以上 30) |
 | 2026-12-01 | `5fecd665` | 2026-11-03 | 76件、3・6(3区画以上 25) | 85件、2・6(3区画以上 25) |
+| 2026-12-08 | `d33050fb` | 2026-11-10 | 54件、3・6(3区画以上 19) | 62件、3・7(3区画以上 21) |
+
+部品測定・自主検査と要領書エディタ(2026-12-08 から。数字の意味は上と同じ。要領書エディタの services は上の表の組立 API の列を見る):
+
+| 測った日 | SHA | 起点 | 部品測定 services | 部品測定 routes | 部品測定 画面 | 要領書エディタ routes | 要領書エディタ 画面 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-08 | `d33050fb` | 2026-11-10 | 23件、8・16(3区画以上 18) | 10件、10・25(3区画以上 10) | 29件、5・8(3区画以上 14) | 24件、13・16(3区画以上 21) | 42件、10・14(3区画以上 19) |
+
+2026-12-08 の部品測定・要領書エディタの同じ型のくり返し: 検査図面での寸法の置き方(#2896、#2929)、測定点一覧のカードの見え方(#3242、#3271)、要領書エディタで写真を動かしても文章が付いてこない(#2943、#2958)。
 
 2026-11-23 の行は、追加を決める前に1か月分で測った参考値。同じ時点の製番ボード画面は126件、4・11(3区画以上 42)だった。
 
@@ -153,6 +163,8 @@ git log origin/main --since="<4週間前の日付> 00:00" --no-merges --format='
 2026-11-24 の同じ型のくり返し: 保存の消失・上書きは #2788 の後に再発なし。標準の反映で届かなかった設定(#2386、#2408、#2429、#2963)、作り直した torque-agent イメージを手で採用し直す(#2431、#2590、#2619、#2681)、Trivy の検査が黙って失敗する(#2322、#2327)、要領書メールの添付名と送信の失敗(#2971、#2972、#2979)。
 
 2026-12-01 の同じ型のくり返し: 保存の消失・上書きは、片の記録と親の記録の選び方で2件出た(#3194 片を動かすと機械と納期が元の値に戻って保存される、#3195 片の着を取り消すと古い除外の記録が戻る)。ほかは、ボードの行が多いと上限で保存できない(#3036、#3141)、要領書エディタで写真を動かしても文章が付いてこない(#2943、#2958)、要領書メールの添付名と送信の失敗(#2971、#2972、#2979)、最小権限モードの準備の不足(#2734、#2736、#2763、#2766)、作り直した torque-agent イメージを手で採用し直す(#2590、#2619、#2681、#3086、#3155、#3166)。
+
+2026-12-08 の同じ型のくり返し(前回の測定 `5fecd665` の後に入った直しで見た): 保存の消失・上書きは、片の記録と親の記録の扱いでまた出た(#3213 分割した片の保存を親の設定と比べて判定する、#3214 片の入荷取消で他の片の入荷日を変えない。前回の #3194、#3195 と同じ型)と、保存の後の読み直し(#3212 先の保存が失敗しても後の保存の後に読み直す)。ほかは、テスト加工の名前のずれ(#3251、#3262)、作り直した torque-agent イメージを手で採用し直す(#3302)。
 
 ## Validation
 
@@ -182,7 +194,7 @@ ADR-20261116 の決定12(修正の前に散らばりを直す)は「気づいた
 ## Open Items
 
 - 担当: 予約タスク(毎週火曜9時)。マージは進捗追跡の会話。週1回の変更の広さを流し、月1回の量の測定もあわせて行う(2026-11-23 決定)。
-- 次の週1回の測定は 2026-12-08、月1回の量の測定は 2026-12-16 以降の最初の火曜。
+- 次の週1回の測定は 2026-12-15、月1回の量の測定は 2026-12-16 以降の最初の火曜(2026-12-22)。
 - 数えるパスの一覧は上の手順で保つ。新しい機能ができたら、その機能のパスを足す。
 - 段階2〜4の残りは計画書を正本とし、ここに複製しない。
 
