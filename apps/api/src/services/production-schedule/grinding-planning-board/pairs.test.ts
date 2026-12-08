@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   $queryRaw: mocks.raw,
   $transaction: mocks.transaction,
+  productionScheduleGrindingPlanningBoardLaneVersion: { findMany: async () => [{ resourceCd: '305', version: 0n }, { resourceCd: '581', version: 0n }] },
   productionScheduleGrindingPlanningBoardPair: { findMany: mocks.pairs },
   productionScheduleGrindingPlanningBoardArrival: { findMany: async () => [] },
   productionScheduleGrindingPlanningBoardFirstProcessArrival: { findMany: async () => [] },
@@ -76,9 +77,9 @@ async function readFirst(counterparts: GrindingPlanningBoardItem[], options: {
     siteKey, locationKey: siteKey, generationToken: 'generation', partialOrdering: false,
     filterFingerprint: JSON.stringify({ scheduleSource: 'both', excludedFseibans: [], dueSource: 'excel', siteKey,
       category, view, fseibans: ['lot'], completionFilter, includeLoad: false, includePieces,
-      includeLaneRevisions: includePieces, includeMountedSeibans: false }),
+      includeLaneRevisions: includePieces, includeMountedSeibans: false, includeLaneVersions: true }),
     orderedRowIds: items.filter((row) => completionFilter === 'all' || !row.isCompleted).map((row) => row.itemId),
-    payload: { items, pairPieces, load: [], unknownRequiredMinutesCount: 0, seibanProgress: {},
+    payload: { items, pairPieces, load: [], unknownRequiredMinutesCount: 0, seibanProgress: {}, laneVersions: { '305': '0', '581': '0' },
       resources: ['305', '581'], resourceCategories: { '305': 'grinding', '581': 'grinding' } }
   });
   return getGrindingPlanningBoard({ siteKey, category, view, snapshotStore,

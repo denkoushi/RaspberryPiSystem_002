@@ -201,6 +201,7 @@ export type PlanningSource = {
 export type PlanningSnapshotPayload = {
   testBars?: GrindingPlanningBoardResponse['testBars'];
   laneRevisions?: GrindingPlanningBoardResponse['laneRevisions'];
+  laneVersions?: GrindingPlanningBoardResponse['laneVersions'];
   nextTestBarSequence?: number;
   items: GrindingPlanningBoardItem[];
   pairPieces?: GrindingPlanningBoardItem[];
