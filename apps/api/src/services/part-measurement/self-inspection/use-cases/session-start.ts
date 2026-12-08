@@ -9,10 +9,6 @@ import { resolveSeibanMachineDisplayNamesBatched } from '../../../production-sch
 import { normalizeSeibanMachineNameForPersistence } from '../../../production-schedule/seiban-machine-name-state.js';
 import { verifyProductionScheduleRowOrThrow } from '../../../production-schedule/verify-production-schedule-row.js';
 import { partMeasurementTemplateFullInclude } from '../../part-measurement-template-include.js';
-import {
-  confirmedEntriesCountSelect,
-  confirmedWhere
-} from '../../self-inspection/entry-persistence-status.js';
 import { lockSelfInspectionItemBusinessKey } from '../../self-inspection-item-lock.repository.js';
 import { selfInspectionInvalidationConflict } from '../../self-inspection-invalidation-errors.js';
 import {
@@ -22,7 +18,10 @@ import {
   resolveExpectedEntryCount,
   templateConfigFromTemplate
 } from '../shared.js';
-import { serializeSessionSummaryWithAggregatedParticipantNames } from '../serialization.js';
+import {
+  listSessionsSummaryInclude,
+  serializeSessionSummaryWithAggregatedParticipantNames
+} from '../serialization.js';
 import { initialSelfInspectionWorkflow } from '../session-workflow-defaults.js';
 
 export type ResolveOrCreateSelfInspectionSessionInput = {
@@ -140,22 +139,9 @@ export async function resolveOrCreateSelfInspectionSession(
   });
 
   const sessionInclude = {
+    ...listSessionsSummaryInclude,
     template: { include: partMeasurementTemplateFullInclude },
-    entries: { where: confirmedWhere, select: { entryIndex: true } },
-    inspectorEntries: {
-      select: {
-        entryIndex: true,
-        values: {
-          select: {
-            templateItemId: true,
-            inspectorValue: true,
-            inspectorJudgementResult: true
-          }
-        }
-      }
-    },
-    recordApproval: { select: { id: true } },
-    _count: { select: confirmedEntriesCountSelect }
+    recordApproval: { select: { id: true } }
   } as const;
 
   const session = await prisma.$transaction(async (tx) => {

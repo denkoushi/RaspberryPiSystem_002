@@ -1,3 +1,4 @@
+import { parseSelfInspectionSlideInterval } from '../signage/selfInspectionMachineBoardConfig';
 import { parseResourceCdListInput } from '../signage/signageScheduleDisplay';
 
 import { parseTimeToMinutes } from './weekTimelineModel';
@@ -86,6 +87,7 @@ export interface ScheduleDraftForValidation {
   leaderOrderResourceCdsText: string;
   selfInspectionTargetMode: 'kiosk_active_sessions' | 'manual_machine_name';
   selfInspectionMachineName: string;
+  selfInspectionSlideIntervalStr: string;
 }
 
 /** 保存前の入力チェック（純関数）。問題がなければ null、あれば最初の 1 件を日本語で返す。 */
@@ -114,6 +116,12 @@ export function validateScheduleDraft(draft: ScheduleDraftForValidation): string
       draft.selfInspectionMachineName.trim() === ''
     ) {
       return '詳しい設定で、自主検査ボードの機種名を入力してください';
+    }
+    if (
+      draft.fullSlotKind === 'self_inspection_machine_board' &&
+      parseSelfInspectionSlideInterval(draft.selfInspectionSlideIntervalStr) === null
+    ) {
+      return 'ページ表示秒は1以上の整数で入力してください';
     }
     return null;
   }

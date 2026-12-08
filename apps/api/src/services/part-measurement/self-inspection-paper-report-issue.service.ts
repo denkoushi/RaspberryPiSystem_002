@@ -253,6 +253,12 @@ export class SelfInspectionPaperReportIssueService {
       throw new ApiError(404, '紙帳票が見つかりません');
     }
     assertSelfInspectionSessionActive(report.session);
+    if (report.status === 'SUPERSEDED') {
+      throw new ApiError(409, '再印刷により無効になった古い紙帳票です');
+    }
+    if (report.status === 'CANCELLED') {
+      throw new ApiError(409, '取消済みの紙帳票です');
+    }
     return report;
   }
 }

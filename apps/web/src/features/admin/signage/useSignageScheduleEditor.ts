@@ -312,6 +312,9 @@ export function useSignageScheduleEditor() {
 
     try {
       const layoutConfig = buildLayoutConfig();
+      if (!layoutConfig && useNewLayout && layoutType === 'FULL' && fullSlotKind === 'self_inspection_machine_board') {
+        return;
+      }
 
       // 後方互換のため、contentTypeとpdfIdも設定（layoutConfigがない場合に使用）
       let contentType = formData.contentType!;

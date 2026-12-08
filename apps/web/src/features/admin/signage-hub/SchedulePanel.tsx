@@ -229,6 +229,7 @@ export function SchedulePanel({ editor }: { editor: Editor }) {
       leaderOrderResourceCdsText: editor.fullLeaderOrderResourceCdsText,
       selfInspectionTargetMode: editor.fullSelfInspectionTargetMode,
       selfInspectionMachineName: editor.fullSelfInspectionMachineName,
+      selfInspectionSlideIntervalStr: editor.fullSelfInspectionSlideIntervalStr,
     });
     setValidationError(error);
     if (!error) void editor.handleSave();

@@ -18,6 +18,7 @@ import {
   selfInspectionInvalidationConflict
 } from './self-inspection-invalidation-errors.js';
 import { lockSelfInspectionItemBusinessKey } from './self-inspection-item-lock.repository.js';
+import { isConfirmed } from './self-inspection/entry-persistence-status.js';
 import { lockSessionRow } from './self-inspection/mutation-guards.js';
 import {
   buildSessionBusinessKey,
@@ -76,7 +77,7 @@ const sessionLifecycleInclude = {
   },
   entries: {
     select: {
-      id: true,
+      persistenceStatus: true,
       values: {
         select: { reviewStatus: true }
       }
@@ -114,11 +115,15 @@ function sourceStateForSession(
 ): SelfInspectionItemInvalidationState {
   if (session.recordApproval) return 'APPROVED';
   if (session.completedAt) return 'COMPLETED';
+  const confirmedEntries = session.entries.filter((entry) => isConfirmed(entry.persistenceStatus));
   if (
-    session.recordApprovalRequiredAt ||
-    session.inspectorRemeasurementRequiredAt ||
-    session.entries.some((entry) =>
-      entry.values.some((value) => value.reviewStatus === 'PENDING')
+    confirmedEntries.length > 0 &&
+    (
+      session.recordApprovalRequiredAt ||
+      session.inspectorRemeasurementRequiredAt ||
+      confirmedEntries.some((entry) =>
+        entry.values.some((value) => value.reviewStatus === 'PENDING')
+      )
     )
   ) {
     return 'REVIEW_PENDING';

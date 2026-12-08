@@ -98,11 +98,10 @@ export function buildSelfInspectionMachineBoardConfig(
     }
   }
 
-  if (fields.fullSelfInspectionSlideIntervalStr.trim() !== '') {
-    const n = Number(fields.fullSelfInspectionSlideIntervalStr);
-    if (Number.isFinite(n) && n > 0) {
-      boardConfig.slideIntervalSeconds = n;
-    }
+  const slideInterval = parseSelfInspectionSlideInterval(fields.fullSelfInspectionSlideIntervalStr);
+  if (slideInterval === null) return null;
+  if (slideInterval !== undefined) {
+    boardConfig.slideIntervalSeconds = slideInterval;
   }
 
   const partsPerPageInput = fields.fullSelfInspectionPartsPerPageStr.trim();
@@ -114,4 +113,10 @@ export function buildSelfInspectionMachineBoardConfig(
     : DEFAULT_SELF_INSPECTION_PARTS_PER_PAGE;
 
   return boardConfig;
+}
+
+export function parseSelfInspectionSlideInterval(value: string): number | null | undefined {
+  if (value.trim() === '') return undefined;
+  const seconds = Number(value);
+  return Number.isInteger(seconds) && seconds >= 1 ? seconds : null;
 }
