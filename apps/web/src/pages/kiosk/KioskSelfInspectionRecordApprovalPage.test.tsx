@@ -114,7 +114,7 @@ function makeDetail(session: ReturnType<typeof makeSession>) {
 function renderPage(
   initialEntry = '/kiosk/part-measurement/self-inspection/record-approvals'
 ) {
-  return render(
+  const page = () => (
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route
@@ -128,6 +128,20 @@ function renderPage(
       </Routes>
     </MemoryRouter>
   );
+  const view = render(page());
+  return { ...view, rerenderPage: () => view.rerender(page()) };
+}
+
+function employeeTag(uid: string) {
+  return {
+    kind: 'employee',
+    employee: { employeeCode: uid, displayName: `承認者${uid}`, nfcTagUid: uid }
+  };
+}
+
+async function scanApproverTag(view: ReturnType<typeof renderPage>, uid: string) {
+  nfcState.event = { uid, timestamp: '2026-08-21T01:00:00.000Z' };
+  await act(async () => view.rerenderPage());
 }
 
 describe('KioskSelfInspectionRecordApprovalPage', () => {
@@ -371,6 +385,106 @@ describe('KioskSelfInspectionRecordApprovalPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
     expect(screen.queryByText('承認者A')).not.toBeInTheDocument();
     expect(nfcState.enabledCalls.at(-1)).toBe(false);
+  });
+
+  it.each(['resolved', 'pending'])('U156: resets approval on search auto-selection with a %s tag lookup', async (lookup) => {
+    const first = makeSession('first', { recordApprovalState: 'approvable' });
+    const second = makeSession('second', { recordApprovalState: 'approvable' });
+    mockUseSelfInspectionRecordApprovals.mockImplementation(({ productNo }) => ({
+      data: { sessions: productNo === second.productNo ? [second] : [first, second] }
+    }));
+    mockUseSelfInspectionRecordApprovalSession.mockImplementation((id) => ({
+      data: id ? makeDetail(id === first.id ? first : second) : null
+    }));
+    const delayed = Promise.withResolvers<ReturnType<typeof employeeTag>>();
+    const resolve = vi.fn(({ uid }: { uid: string }) =>
+      uid === 'A' && lookup === 'pending' ? delayed.promise : Promise.resolve(employeeTag(uid))
+    );
+    mockUseResolveApprover.mockReturnValue({ mutateAsync: resolve });
+
+    const view = renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '承認を開始' }));
+    await scanApproverTag(view, 'A');
+    expect(resolve).toHaveBeenCalledWith({ uid: 'A' });
+    if (lookup === 'resolved') {
+      expect(screen.getByRole('button', { name: '承認して完了' })).toBeEnabled();
+    }
+
+    fireEvent.change(screen.getByLabelText('製造order'), { target: { value: second.productNo } });
+    expect(screen.getByRole('link', { name: '作業者入力へ' })).toHaveAttribute(
+      'href', '/kiosk/part-measurement/self-inspection/sessions/second'
+    );
+    expect(screen.queryByRole('button', { name: '承認して完了' })).not.toBeInTheDocument();
+    expect(nfcState.enabledCalls.at(-1)).toBe(false);
+    nfcState.event = null;
+    fireEvent.click(screen.getByRole('button', { name: '承認を開始' }));
+    await scanApproverTag(view, 'B');
+    if (lookup === 'pending') {
+      await act(async () => delayed.resolve(employeeTag('A')));
+    }
+    expect(screen.getByText('B 承認者B')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /ORDER-second/ }));
+    expect(screen.getByText('B 承認者B')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '承認して完了' })).toBeEnabled();
+  });
+
+  it('U157: blocks approval while resolving the next tag and submits with the new approver', async () => {
+    const session = makeSession('approvable', { recordApprovalState: 'approvable' });
+    mockUseSelfInspectionRecordApprovals.mockReturnValue({ data: { sessions: [session] } });
+    mockUseSelfInspectionRecordApprovalSession.mockReturnValue({ data: makeDetail(session) });
+    const next = Promise.withResolvers<ReturnType<typeof employeeTag>>();
+    const resolve = vi.fn().mockResolvedValueOnce(employeeTag('A')).mockReturnValueOnce(next.promise);
+    mockUseResolveApprover.mockReturnValue({ mutateAsync: resolve });
+    const approve = vi.fn().mockResolvedValue(undefined);
+    mockUseApproveRecordApproval.mockReturnValue({ mutateAsync: approve });
+
+    const view = renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '承認を開始' }));
+    await scanApproverTag(view, 'A');
+    const button = screen.getByRole('button', { name: '承認して完了' });
+    expect(button).toBeEnabled();
+
+    await scanApproverTag(view, 'B');
+    expect(resolve).toHaveBeenLastCalledWith({ uid: 'B' });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(approve).not.toHaveBeenCalled();
+
+    await act(async () => next.resolve(employeeTag('B')));
+    expect(button).toBeEnabled();
+    await act(async () => { fireEvent.click(button); });
+    expect(approve).toHaveBeenCalledExactlyOnceWith({
+      sessionId: session.id, approverEmployeeTagUid: 'B', comment: null
+    });
+  });
+
+  it('keeps the approval result message when the approved record leaves the list', async () => {
+    const first = makeSession('first', { recordApprovalState: 'approvable' });
+    const second = makeSession('second', { recordApprovalState: 'approvable' });
+    let sessions = [first, second];
+    mockUseSelfInspectionRecordApprovals.mockImplementation(() => ({ data: { sessions } }));
+    mockUseSelfInspectionRecordApprovalSession.mockImplementation((id) => ({
+      data: id ? makeDetail(id === first.id ? first : second) : null
+    }));
+    mockUseResolveApprover.mockReturnValue({ mutateAsync: vi.fn().mockResolvedValue(employeeTag('A')) });
+    const approve = vi.fn().mockResolvedValue(undefined);
+    mockUseApproveRecordApproval.mockReturnValue({ mutateAsync: approve });
+
+    const view = renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '承認を開始' }));
+    await scanApproverTag(view, 'A');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '承認して完了' })); });
+    expect(approve).toHaveBeenCalledOnce();
+    // 承認の後で一覧を取り直すと、承認した記録が一覧から消える
+    sessions = [second];
+    view.rerenderPage();
+
+    expect(screen.getByRole('link', { name: '作業者入力へ' })).toHaveAttribute(
+      'href', '/kiosk/part-measurement/self-inspection/sessions/second'
+    );
+    expect(screen.getByText('検査記録を承認し、自主検査を完了しました。')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '承認して完了' })).not.toBeInTheDocument();
   });
 
   it('starts approval without a PIN and displays the same-person approval message', async () => {

@@ -4,6 +4,7 @@ repo_path: "{{ project_root | default('/opt/RaspberryPiSystem_002') }}"
 # Browser launch defaults (host override via inventory)
 kiosk_browser_engine: "chromium"
 kiosk_browser_mode: "app-like"
+kiosk_display_backend: "x11"
 kiosk_browser_chromium_binary: "/usr/bin/chromium-browser"
 kiosk_browser_firefox_binary: "/usr/bin/firefox-esr"
 kiosk_browser_firefox_fallback_binary: "/usr/bin/firefox"

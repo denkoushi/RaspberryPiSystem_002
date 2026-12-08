@@ -29,6 +29,7 @@ import {
   patchSheetBodySchema,
   serializeTemplate,
   serializeSheet,
+  optionalQueryTrueOnlyBooleanSchema,
   sheetResponsePair,
   tryGetClientDeviceId,
   type PartMeasurementRouteDeps
@@ -49,8 +50,8 @@ export const listFinalizedSheetsQuerySchema = z.object({
   resourceCd: z.string().max(120).optional(),
   dateFrom: z.string().optional(),
   dateTo: z.string().optional(),
-  includeCancelled: z.coerce.boolean().optional(),
-  includeInvalidated: z.coerce.boolean().optional()
+  includeCancelled: optionalQueryTrueOnlyBooleanSchema,
+  includeInvalidated: optionalQueryTrueOnlyBooleanSchema
 });
 export const createEvaluationSheetBodySchema = z.object({ templateId: z.string().guid() });
 export const transferSheetEditLockBodySchema = z.object({ confirm: z.boolean().optional().default(false) });

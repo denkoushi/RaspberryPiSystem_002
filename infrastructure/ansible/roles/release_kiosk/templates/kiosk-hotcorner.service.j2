@@ -14,7 +14,7 @@ Environment=DISPLAY=:0
 Environment=XAUTHORITY={{ kiosk_gui_home | default('/home/' ~ ansible_user) }}/.Xauthority
 Environment=XDG_RUNTIME_DIR=/run/user/{{ release_kiosk_user_uid.stdout }}
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ release_kiosk_user_uid.stdout }}/bus
-ExecStart=/usr/bin/python3 /usr/local/bin/kiosk-hotcorner.py
+ExecStart=/usr/bin/python3 /usr/local/bin/kiosk-hotcorner.py{{ ' --wayland' if kiosk_display_backend | default('x11') == 'wayland' else '' }}
 Restart=always
 RestartSec=3
 

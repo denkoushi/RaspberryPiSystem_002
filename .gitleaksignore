@@ -10,3 +10,5 @@ e17e470cbfafbecc0ec02d732a8cb91936b6d3dc:scripts/deploy/tests/test_standard_ansi
 8107c99c0d759f94bff247976809063a5272612d:scripts/deploy/verify-phase12-real.sh:curl-auth-header:219
 a3c7f3955740457fcaa994912d0d9f0f02448552:scripts/deploy/tests/test_ansible_standard_release.py:generic-api-key:112
 4bd1844d408ff8b8331551ecf225f9cad0293f7e:scripts/server/tests/test_security_review_collect.py:private-key:63
+# hermes-trial-settings.json の "key" はスイッチの名前で、秘密値ではない(generic-api-key の誤検知)
+6fa2447cb8f2c0dd7cce094dcf4a17c171a7bd4e:infrastructure/ansible/roles/release_pi5/files/hermes-trial-settings.json:generic-api-key:5

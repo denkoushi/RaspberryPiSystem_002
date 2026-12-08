@@ -23,6 +23,7 @@ import {
   serializeSessionSummaryWithAggregatedParticipantNames
 } from '../serialization.js';
 import { initialSelfInspectionWorkflow } from '../session-workflow-defaults.js';
+import { isTemplateFkojunUsableForSchedule } from '../../template-fkojun-preference.js';
 
 export type ResolveOrCreateSelfInspectionSessionInput = {
   templateId: string;
@@ -84,7 +85,7 @@ export async function resolveOrCreateSelfInspectionSession(
     resourceCd: template.resourceCd
   });
   const scheduleFkojun = normalizeText(String(scheduleRowData.FKOJUN ?? ''));
-  if (normalizeText(template.fkojun) && normalizeText(template.fkojun) !== scheduleFkojun) {
+  if (!isTemplateFkojunUsableForSchedule(template.fkojun, scheduleFkojun)) {
     throw new ApiError(400, '自主検査テンプレートの工順が日程行と一致しません');
   }
   let actualResourceTemplate = template;

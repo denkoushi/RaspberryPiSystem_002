@@ -14,12 +14,12 @@ import {
 import { InspectionDrawingPrintDimensionLayer } from './InspectionDrawingPrintDimensionLayer';
 import {
   buildInspectionDrawingPrintRecordPageQrPayload,
-  formatInspectionDrawingPrintTolerance,
+  formatInspectionDrawingPrintRecordPointLabel,
+  formatInspectionDrawingPrintRecordSpecification,
   type InspectionDrawingPrintMetadata,
   type InspectionDrawingPrintRecordPage,
   type InspectionDrawingPrintViewModel
 } from './inspectionDrawingPrintViewModel';
-import { formatInspectionDrawingPointDisplayName } from './measurementPointSupplement';
 import { computePrintCalloutLines, computePrintMarkerPosition } from './printMarkerLayout';
 
 import type { InspectionDrawingPoint } from './types';
@@ -119,57 +119,27 @@ function SheetFiducials() {
   );
 }
 
-function splitRecordPointLabel(label: string): string[] {
-  const normalized = label.trim();
-  if (!normalized) return ['-'];
-
-  const whitespaceParts = normalized.split(/\s+/).filter(Boolean);
-  if (whitespaceParts.length > 1) {
-    return [whitespaceParts[0], whitespaceParts.slice(1).join(' ')];
-  }
-
-  const characters = Array.from(normalized);
-  if (characters.length > 6) {
-    const splitAt = Math.ceil(characters.length / 2);
-    return [characters.slice(0, splitAt).join(''), characters.slice(splitAt).join('')];
-  }
-
-  return [normalized];
-}
-
-function formatRecordSpecificationLines(point: InspectionDrawingPoint): string[] {
-  const formatted = formatInspectionDrawingPrintTolerance(point);
-  if (formatted.startsWith('合格範囲 ')) {
-    return ['合格範囲', formatted.replace(/^合格範囲\s+/, '')];
-  }
-
-  const [base, tolerance] = formatted.split(' / ');
-  return tolerance ? [base, tolerance] : [formatted];
-}
-
-function MeasurementValueWriteBoxes() {
-  const digitIndexes = [0, 1, 2, 3];
-  const decimalIndexes = [0, 1, 2];
+function MeasurementValueWriteBoxes({ integer, fraction }: InspectionDrawingPrintRecordPage['valueDigits']) {
   const digitBoxClass = 'block h-full min-w-0 border border-slate-500 bg-white';
 
   return (
     <span
       data-testid="inspection-print-measurement-value-boxes"
-      className="grid h-[8.9mm] items-stretch gap-[0.35mm]"
-      style={{ gridTemplateColumns: '4.5mm 21.2mm 1.5mm repeat(3, 5mm)' }}
+      className="grid h-[8.9mm] w-[43.95mm] max-w-full items-stretch gap-[0.35mm]"
+      style={{
+        gridTemplateColumns: `4.5mm repeat(${integer}, minmax(0, 1fr)) 1.5mm repeat(${fraction}, minmax(0, 1fr))`
+      }}
       aria-hidden="true"
     >
       <span className={digitBoxClass} />
-      <span className="grid h-full min-w-0 grid-cols-4 gap-[0.35mm]">
-        {digitIndexes.map((index) => (
-          <span key={index} className={digitBoxClass} />
-        ))}
-      </span>
+      {Array.from({ length: integer }, (_, index) => (
+        <span key={`integer-${index}`} className={digitBoxClass} />
+      ))}
       <span className="flex h-full items-end justify-center pb-[0.5mm] text-[10pt] font-black leading-none text-slate-950">
         .
       </span>
-      {decimalIndexes.map((index) => (
-        <span key={index} className={digitBoxClass} />
+      {Array.from({ length: fraction }, (_, index) => (
+        <span key={`fraction-${index}`} className={digitBoxClass} />
       ))}
     </span>
   );
@@ -207,10 +177,12 @@ function SheetHeader({
 
 function RecordSlot({
   slot,
-  entrySlots
+  entrySlots,
+  valueDigits
 }: {
   slot: InspectionDrawingPrintRecordPage['slots'][number];
   entrySlots: InspectionDrawingPrintRecordPage['entrySlots'];
+  valueDigits: InspectionDrawingPrintRecordPage['valueDigits'];
 }) {
   if (slot.kind === 'empty') {
     return (
@@ -233,10 +205,8 @@ function RecordSlot({
   }
 
   const { point } = slot;
-  const pointLabelLines = splitRecordPointLabel(
-    formatInspectionDrawingPointDisplayName(point, `測定点 ${point.markerNo}`)
-  );
-  const specificationLines = formatRecordSpecificationLines(point);
+  const pointLabel = formatInspectionDrawingPrintRecordPointLabel(point);
+  const specificationLines = formatInspectionDrawingPrintRecordSpecification(slot);
 
   return (
     <tr className="h-[11.5mm] border-t border-slate-900">
@@ -244,9 +214,11 @@ function RecordSlot({
         {point.markerNo}
       </td>
       <td className="border-r border-slate-900 px-[0.75mm] py-[0.55mm] text-[9.8pt] font-black leading-[1.12] break-words">
-        <span className="grid h-full min-w-0 content-center gap-[0.25mm]">
-          {pointLabelLines.map((line, index) => (
-            <span key={`${line}-${index}`} className="min-w-0 overflow-hidden text-clip whitespace-nowrap">
+        <span
+          className={`grid h-full min-w-0 content-center gap-[0.25mm]${pointLabel.clipped ? ' max-h-[10.4mm] overflow-hidden' : ''}`}
+        >
+          {pointLabel.lines.map((line, index) => (
+            <span key={`${line}-${index}`} className="min-w-0 break-all" style={{ fontSize: pointLabel.fontSize }}>
               {line}
             </span>
           ))}
@@ -254,16 +226,13 @@ function RecordSlot({
       </td>
       <td className="border-r border-slate-900 px-[0.45mm] py-0 text-[11.2pt] font-semibold leading-[0.95] break-words">
         <span className="grid h-full min-w-0 content-center gap-0">
-          {specificationLines.map((line, index) => (
+          {specificationLines.map(({ text, fontSize }, index) => (
             <span
-              key={`${line}-${index}`}
-              className={
-                index === 0
-                  ? 'min-w-0 whitespace-nowrap text-clip'
-                  : 'min-w-0 whitespace-nowrap text-clip text-[10.3pt]'
-              }
+              key={`${text}-${index}`}
+              className="min-w-0 whitespace-nowrap"
+              style={{ fontSize }}
             >
-              {line}
+              {text}
             </span>
           ))}
         </span>
@@ -277,7 +246,7 @@ function RecordSlot({
               : 'px-[0.35mm] py-[0.75mm]'
           }
         >
-          <MeasurementValueWriteBoxes />
+          <MeasurementValueWriteBoxes {...valueDigits} />
         </td>
       ))}
     </tr>
@@ -488,7 +457,9 @@ function RecordPage({
               <th rowSpan={2} className="border-r border-slate-900">No</th>
               <th rowSpan={2} className="border-r border-slate-900">測定点</th>
               <th rowSpan={2} className="border-r border-slate-900">規格</th>
-              <th colSpan={page.entrySlots.length}>測定値（符号 / 整数4桁 / 小数3桁）</th>
+              <th colSpan={page.entrySlots.length}>
+                測定値（符号 / 整数{page.valueDigits.integer}桁 / 小数{page.valueDigits.fraction}桁）
+              </th>
             </tr>
             <tr className="h-[5mm] bg-slate-100 text-center text-[6.5pt] font-bold">
               {page.entrySlots.map((entrySlot, index) => (
@@ -511,6 +482,7 @@ function RecordPage({
                 key={slot.kind === 'point' ? slot.point.id : `empty-${index}`}
                 slot={slot}
                 entrySlots={page.entrySlots}
+                valueDigits={page.valueDigits}
               />
             ))}
           </tbody>
@@ -569,7 +541,9 @@ export function InspectionDrawingPrintPreview({
         <div className="inspection-print-toolbar mx-auto mb-3 flex max-w-[297mm] items-center justify-between gap-3">
           <div>
             <p className="text-sm font-bold text-slate-700">A4横 HTML 帳票プレビュー</p>
-            <p className="text-xs text-slate-600">{INSPECTION_DRAWING_PRINT_PREVIEW_DISCLAIMER}</p>
+            {viewModel.metadata.paperReportId === null ? (
+              <p className="text-xs text-slate-600">{INSPECTION_DRAWING_PRINT_PREVIEW_DISCLAIMER}</p>
+            ) : null}
             <p className="text-xs text-slate-600">
               1枚目は丸数字付き図面、2枚目以降は測定値記録欄です。保存済みテンプレートを対象とします。
             </p>
