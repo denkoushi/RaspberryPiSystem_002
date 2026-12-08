@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { moveOverlayPage, removeOverlayPage } from './assemblyDocumentEditorDraft';
+import { removeOverlayPage } from './assemblyDocumentEditorDraft';
 import {
   assemblyDocumentEditorRecoveryKey,
   clearAssemblyDocumentEditorRecovery,
@@ -186,12 +186,13 @@ export function useAssemblyDocumentEditorRecovery(input: {
     next: Pick<AssemblyDocumentEditorRecoveryMatch, 'baseUpdatedAt' | 'editVersion'>,
     transform: (elements: AssemblyProcedureOverlayElement[]) => AssemblyProcedureOverlayElement[],
     currentElements: AssemblyProcedureOverlayElement[],
-    hasUnsavedChanges: boolean
+    hasUnsavedChanges: boolean,
+    placements?: PendingMaterialPlacement[]
   ) => {
     if (pending) {
       rebasePending({ ...pending, ...next, elements: transform(pending.elements) });
     } else if (hasUnsavedChanges) {
-      saveImmediately(next, currentElements);
+      saveImmediately(next, currentElements, placements);
     }
   };
 
@@ -212,25 +213,6 @@ export function useAssemblyDocumentEditorRecovery(input: {
     }
   };
 
-  const movePage = (
-    from: number,
-    to: number,
-    next: Pick<AssemblyDocumentEditorRecoveryMatch, 'baseUpdatedAt' | 'editVersion'>,
-    currentElements: AssemblyProcedureOverlayElement[],
-    placements: PendingMaterialPlacement[],
-    hasUnsavedChanges: boolean
-  ) => {
-    if (pending) {
-      rebasePending({
-        ...pending,
-        ...next,
-        elements: moveOverlayPage(pending.elements, from, to)
-      });
-    } else if (hasUnsavedChanges) {
-      saveImmediately(next, currentElements, placements);
-    }
-  };
-
   const discard = async () => {
     const stored = pending ?? readAssemblyDocumentEditorRecovery(window.localStorage, documentId);
     await onDiscardMaterials?.(stored?.materialPlacements ?? []);
@@ -245,7 +227,6 @@ export function useAssemblyDocumentEditorRecovery(input: {
   return {
     pending,
     deletePage,
-    movePage,
     rebasePages,
     restore,
     discard,

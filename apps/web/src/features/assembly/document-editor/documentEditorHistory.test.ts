@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createOverlayForRange, removeOverlayPage } from './assemblyDocumentEditorDraft';
+import { createOverlayForRange, moveOverlayPage, removeOverlayPage } from './assemblyDocumentEditorDraft';
 import { historyReducer, type OverlayHistory } from './documentEditorHistory';
 
 const bbox = { xRatio: 0.1, yRatio: 0.1, widthRatio: 0.2, heightRatio: 0.2 };
@@ -118,7 +118,7 @@ it('reorders past, present, future and drag snapshots before undo and redo', () 
   const edited = elements.map(element => ({ ...element, zIndex: 1 }));
   const future = elements.map(element => ({ ...element, zIndex: 2 }));
   const initial: OverlayHistory = { past: [elements], present: edited, future: [future], dragStart: elements };
-  const next = historyReducer(initial, { type: 'movePage', from: 2, to: 0 });
+  const next = historyReducer(initial, { type: 'transformPages', transform: items => moveOverlayPage(items, 2, 0) });
   for (const snapshot of [...next.past, next.present, ...next.future, next.dragStart!]) {
     expect(snapshot.map(element => element.pageIndex)).toEqual([1, 2, 0]);
   }
@@ -159,9 +159,9 @@ describe('page operations applied to every history snapshot', () => {
     expect(next.dragStart).toBeNull();
   });
 
-  it('reorientPage applies the same transform to past, present, future and the drag baseline without adding an undo step', () => {
+  it('transformPages applies the same transform to past, present, future and the drag baseline without adding an undo step', () => {
     const transform = (items: typeof elements) => items.map(element => element.pageIndex === 1 ? { ...element, zIndex: 9 } : element);
-    const next = historyReducer({ past: [elements], present: edited, future: [later], dragStart: elements }, { type: 'reorientPage', transform });
+    const next = historyReducer({ past: [elements], present: edited, future: [later], dragStart: elements }, { type: 'transformPages', transform });
     for (const snapshot of [...next.past, next.present, ...next.future, next.dragStart!]) {
       expect(snapshot.map(element => [element.id, element.zIndex === 9])).toEqual([['page-0', false], ['page-1', true], ['page-2', false]]);
     }
@@ -170,9 +170,8 @@ describe('page operations applied to every history snapshot', () => {
   });
 
   it.each([
-    ['movePage', { type: 'movePage', from: 0, to: 0 }],
     ['shiftPages', { type: 'shiftPages', afterPageIndex: 5 }],
-    ['reorientPage', { type: 'reorientPage', transform: (items: typeof elements) => items }]
+    ['transformPages', { type: 'transformPages', transform: (items: typeof elements) => items }]
   ] as const)('%s keeps consecutive duplicate snapshots, unlike deletePage', (_name, action) => {
     const state: OverlayHistory = { past: [elements, elements], present: elements, future: [elements, elements], dragStart: null };
     const next = historyReducer(state, action);
