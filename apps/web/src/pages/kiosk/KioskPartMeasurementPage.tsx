@@ -3,11 +3,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import {
-  createPartMeasurementSheet,
+  findOrOpenPartMeasurementSheet,
   getResolvedClientKey,
   listPartMeasurementDrafts,
   resolvePartMeasurementTicket
 } from '../../api/client';
+import { getApiErrorMessage } from '../../api/errors';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
@@ -22,7 +23,7 @@ import {
   KIOSK_PART_MEASUREMENT_IN_PROGRESS_REFRESH_LABEL
 } from '../../features/part-measurement/kioskPartMeasurementInProgressCopy';
 import { KioskPartMeasurementInProgressDraftList } from '../../features/part-measurement/KioskPartMeasurementInProgressDraftList';
-import { resolveKioskPartMeasurementSheetEditPathAfterCreate } from '../../features/part-measurement/kioskPartMeasurementSheetNavigation';
+import { resolveKioskPartMeasurementSheetEditPath } from '../../features/part-measurement/kioskPartMeasurementSheetNavigation';
 import { normalizeManufacturingOrderScanText } from '../../features/part-measurement/manufacturingOrderScan';
 import {
   loadPartMeasurementProcessGroup,
@@ -55,6 +56,7 @@ export function KioskPartMeasurementPage() {
   const [scanOpen, setScanOpen] = useState(false);
   const [resolveResult, setResolveResult] = useState<ResolveTicketResponse | null>(null);
   const [drafts, setDrafts] = useState<PartMeasurementSheetDto[]>([]);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -81,8 +83,9 @@ export function KioskPartMeasurementPage() {
     try {
       const { sheets } = await listPartMeasurementDrafts({ limit: 50 }, clientKey);
       setDrafts(sheets);
-    } catch {
-      setDrafts([]);
+      setDraftError(null);
+    } catch (e: unknown) {
+      setDraftError(getApiErrorMessage(e, '取得に失敗しました。'));
     }
   }, [clientKey]);
 
@@ -96,55 +99,44 @@ export function KioskPartMeasurementPage() {
     setMessage(null);
   };
 
-  const createSheetFromResolved = async (
+  const openSheetFromResolved = async (
     row: PartMeasurementResolvedCandidate,
-    templateId: string,
+    resolvedGroup: PartMeasurementProcessGroup,
     scannedBarcodeRaw: string
   ) => {
+    const fkojun = row.fkojun == null ? undefined : String(row.fkojun);
     setBusy(true);
     try {
-      const { sheet: created } = await createPartMeasurementSheet(
+      const res = await findOrOpenPartMeasurementSheet(
         {
           productNo: row.productNo,
           fseiban: row.fseiban,
           fhincd: row.fhincd,
           fhinmei: row.fhinmei,
           machineName: row.machineName,
-          resourceCdSnapshot: row.resourceCd,
-          processGroup,
-          templateId,
+          resourceCd: row.resourceCd,
+          processGroup: resolvedGroup,
+          fkojun,
           scannedBarcodeRaw,
           scheduleRowId: row.scheduleRowId
         },
         clientKey
       );
-      await refreshDrafts();
-      void navigate(resolveKioskPartMeasurementSheetEditPathAfterCreate(created), {
-        state: { fkojun: row.fkojun == null ? null : String(row.fkojun) }
-      });
+      if (res.sheet) {
+        void navigate(resolveKioskPartMeasurementSheetEditPath(res.sheet), { state: { fkojun: fkojun ?? null } });
+      } else if (res.mode === 'needs_template') {
+        void navigate('/kiosk/part-measurement/template/pick', {
+          state: { ...res.header, fkojun: fkojun ?? null, scheduleRowId: row.scheduleRowId, scannedBarcodeRaw }
+        });
+      } else {
+        setMessage('記録表を開けませんでした。');
+      }
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } };
-      setMessage(err.response?.data?.message ?? '記録表の作成に失敗しました。');
+      setMessage(err.response?.data?.message ?? '記録表を開けませんでした。');
     } finally {
       setBusy(false);
     }
-  };
-
-  const goTemplatePick = (c: PartMeasurementResolvedCandidate, scannedPn: string) => {
-    void navigate('/kiosk/part-measurement/template/pick', {
-      state: {
-        productNo: c.productNo,
-        fseiban: c.fseiban,
-        fhincd: c.fhincd,
-        fhinmei: c.fhinmei,
-        resourceCd: c.resourceCd,
-        fkojun: c.fkojun == null ? null : String(c.fkojun),
-        processGroup,
-        machineName: c.machineName,
-        scheduleRowId: c.scheduleRowId,
-        scannedBarcodeRaw: scannedPn
-      }
-    });
   };
 
   const handleResolve = async () => {
@@ -175,12 +167,8 @@ export function KioskPartMeasurementPage() {
         setMessage('日程データに該当する製造order番号がありません。');
         return;
       }
-      if (res.selected && res.template) {
-        await createSheetFromResolved(res.selected, res.template.id, raw);
-        return;
-      }
-      if (res.selected && !res.template) {
-        goTemplatePick(res.selected, raw);
+      if (res.selected) {
+        await openSheetFromResolved(res.selected, res.processGroup, raw);
       }
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } };
@@ -188,14 +176,6 @@ export function KioskPartMeasurementPage() {
     } finally {
       setBusy(false);
     }
-  };
-
-  const handlePickCandidate = async (c: PartMeasurementResolvedCandidate) => {
-    if (!resolveResult?.template) {
-      goTemplatePick(c, productNoInput.trim());
-      return;
-    }
-    await createSheetFromResolved(c, resolveResult.template.id, productNoInput.trim());
   };
 
   return (
@@ -241,11 +221,12 @@ export function KioskPartMeasurementPage() {
       </div>
 
       <Card title={KIOSK_PART_MEASUREMENT_IN_PROGRESS_CARD_TITLE}>
-        {drafts.length === 0 ? (
-          <p className="text-sm text-slate-600">{KIOSK_PART_MEASUREMENT_IN_PROGRESS_EMPTY}</p>
-        ) : (
+        {draftError ? <p className="mb-2 text-sm font-semibold text-amber-800">{draftError}</p> : null}
+        {drafts.length > 0 ? (
           <KioskPartMeasurementInProgressDraftList drafts={drafts} />
-        )}
+        ) : !draftError ? (
+          <p className="text-sm text-slate-600">{KIOSK_PART_MEASUREMENT_IN_PROGRESS_EMPTY}</p>
+        ) : null}
       </Card>
 
       <Card title="移動票（製造order番号）">
@@ -286,10 +267,10 @@ export function KioskPartMeasurementPage() {
                 type="button"
                 variant="secondary"
                 className="justify-start text-left"
-                onClick={() => void handlePickCandidate(c)}
+                onClick={() => void openSheetFromResolved(c, resolveResult.processGroup, productNoInput.trim())}
                 disabled={busy}
               >
-                製番 {c.fseiban} / 品番 {c.fhincd} / 資源 {c.resourceCd} / {c.fhinmei || '—'}
+                製番 {c.fseiban} / 品番 {c.fhincd} / 資源 {c.resourceCd} / 工順 {c.fkojun ?? '—'} / {c.fhinmei || '—'}
               </Button>
             ))}
           </div>
