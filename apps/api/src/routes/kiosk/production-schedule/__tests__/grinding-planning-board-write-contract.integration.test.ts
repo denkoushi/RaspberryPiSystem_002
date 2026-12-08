@@ -805,14 +805,21 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     }
 
     it.each([
-      ['rank', 'excel'], ['rank', 'scaw'], ['test bar', 'excel'], ['move in', 'excel'], ['override move', 'excel'], ['reorder', 'excel']
+      ['rank', 'excel'], ['rank', 'scaw'], ['test bar', 'excel'], ['move in', 'excel'], ['override move', 'excel'], ['reorder', 'excel'], ['split', 'excel']
     ] as const)('accepts a %s save (%s due) on a lane that holds a row dropped from the schedule mail', async (change, dueSource) => {
       await withPresenceCutoff(4, async (droppedId) => {
-        const initial = await board(dueSource, true);
+        let initial = await board(dueSource, true);
         expect(initial.items.some((item) => item.sourceRowId === droppedId)).toBe(false);
+        if (change === 'split') {
+          const item = itemFor(initial);
+          const split = await splitPieces({ siteKey: site, parentItemId: item.itemId, itemRevision: item.itemRevision,
+            expectedPieceSetVersion: item.pieceSetVersion ?? 0, quantities: [2, 3] });
+          expect(split.pieces).toHaveLength(2);
+          initial = await board(dueSource, true);
+        }
         const body = { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions, ...(dueSource === 'scaw' ? { dueSource } : {}) };
         const moving = reference(itemFor(initial, rowIds[1]));
-        const saved = change === 'rank' ? await request('PUT', '/rank', { ...body, ...reference(itemFor(initial)), alternateRank: 5 })
+        const saved = change === 'rank' || change === 'split' ? await request('PUT', '/rank', { ...body, ...reference(itemFor(initial)), alternateRank: 5 })
           : change === 'test bar' ? await request('POST', '/test-bars', { ...body, resourceCd: '1', minutes: 20 })
           : change === 'move in' ? await request('PUT', '/resource-move', { ...body, move: { ...moving, resourceCd: '1' }, items: [moving] })
           : change === 'override move' ? await request('PUT', '/overrides', { ...body, items: [{ ...moving, resourceCd: '1' }] })
