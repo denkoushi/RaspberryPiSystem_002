@@ -209,6 +209,29 @@ class KioskGuiSessionTests(unittest.TestCase):
             self.assertEqual('kiosk-hotcorner.py --wayland' in unit, wayland)
             self.assertEqual(all(check(manage_kiosk_browser=True, **backend) for check in guards), wayland)
 
+    def test_wayland_health_reads_chromium_rewritten_cmdline(self):
+        health = next(task for task in load('roles/release_kiosk/tasks/health.yml')
+                      if task['name'] == 'Verify the Wayland Chromium process and IBus bridge')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'bin').mkdir()
+            (root / 'proc').mkdir()
+            for name, body in (('systemctl', 'echo 42'), ('pgrep', 'exit 0')):
+                tool = root / 'bin' / name
+                tool.write_text(f'#!/bin/sh\n{body}\n')
+                tool.chmod(0o755)
+            (root / 'proc' / 'comm').write_text('chromium\n')
+            script = health['ansible.builtin.shell'].replace('/proc/${pid}/', f'{root}/proc/')
+            env = {**os.environ, 'PATH': f"{root / 'bin'}:{os.environ['PATH']}"}
+            for cmdline, ok in (
+                    ('/usr/lib/chromium/chromium --ozone-platform=wayland --app=x', True),
+                    ('/usr/lib/chromium/chromium\0--ozone-platform=wayland\0', True),
+                    ('/usr/lib/chromium/chromium --ozone-platform=x11 --app=x', False),
+                    ('/usr/lib/chromium/chromium --ozone-platform=waylandx', False)):
+                (root / 'proc' / 'cmdline').write_text(cmdline)
+                result = subprocess.run(['bash', '-c', script], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, ok, cmdline)
+
     def test_release_passes_labwc_option_only_on_wayland(self):
         edit = next(t for t in load('roles/release_kiosk/tasks/switch.yml')
                     if t['name'] == 'Apply the validated kiosk labwc configuration')
