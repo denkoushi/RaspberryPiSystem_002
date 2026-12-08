@@ -178,6 +178,17 @@ describe('quiet network kiosk UI error notices', () => {
 describe('quiet storage notices', () => {
   const key = JSON.stringify(['storage_health', 'client', 'disk_full']);
   const fresh = { lastSeen: new Date(now.getTime() - 60_000) };
+  it('keeps evaluating the remaining notices when one fails', async () => {
+    const other = JSON.stringify(['storage_health', 'other', 'disk_full']);
+    db.kioskInquiryThread.findMany.mockResolvedValue([{ id: 'thread', noticeKey: key }, { id: 'thread2', noticeKey: other }]);
+    db.clientStatus.findUnique.mockRejectedValueOnce(new Error('timeout')).mockResolvedValue(fresh);
+    db.clientLog.findFirst.mockResolvedValue(null);
+    await resolveQuietStorageNotices(now);
+    expect(db.kioskInquiryThread.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.kioskInquiryThread.updateMany).toHaveBeenCalledWith({
+      where: { id: 'thread2', noticeResolvedAt: null }, data: { noticeResolvedAt: now }
+    });
+  });
   it.each([false, true])('resolves silently only when no recent log (recent=%s)', async (recent) => {
     db.kioskInquiryThread.findMany.mockResolvedValue([{ id: 'thread', noticeKey: key }]);
     db.clientStatus.findUnique.mockResolvedValue(fresh);

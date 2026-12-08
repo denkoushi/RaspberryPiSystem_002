@@ -1,8 +1,9 @@
 import type { Prisma } from '@prisma/client';
 
+import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-heartbeat-alert-policy.js';
-import { KIOSK_ALERT_COOLDOWN_MS, KIOSK_NETWORK_ALERT_COOLDOWN_MS } from '../clients/client-telemetry-alert-policy.js';
+import { KIOSK_ALERT_COOLDOWN_MS, KIOSK_NETWORK_ALERT_COOLDOWN_MS, KIOSK_NETWORK_ERROR_KINDS } from '../clients/client-telemetry-alert-policy.js';
 
 export const SYSTEM_NOTICE_REPEAT_MS = 24 * 60 * 60 * 1000;
 export const FILE_NOTICE_EXPIRY_MS = 48 * 60 * 60 * 1000;
@@ -101,28 +102,30 @@ export async function resolveQuietKioskUiErrorNotices(now = new Date()): Promise
     const [, clientId, deviceId] = parts;
     const network = parts.length === 4;
     const cutoff = new Date(now.getTime() - (network ? KIOSK_NETWORK_ALERT_COOLDOWN_MS : KIOSK_NOTICE_QUIET_MS));
-    await prisma.$transaction(async (tx) => {
-      await lockNotice(tx, key);
-      const recent = await tx.clientLog.findFirst({
-        where: {
-          ...(deviceId === clientId ? { clientId } : {}),
-          level: 'ERROR', createdAt: { gte: cutoff },
-          AND: [
-            { context: { path: ['category'], equals: 'kiosk_ui_error' } },
-            ...(deviceId === clientId ? [] : [{ context: { path: ['clientDeviceId'], equals: deviceId } }]),
-            ...(network ? [{ OR: [
-              { context: { path: ['kind'], equals: 'api_timeout' } },
-              { context: { path: ['kind'], equals: 'api_network' } }
-            ] }] : [])
-          ]
-        }, select: { id: true }
-      });
-      if (!recent) {
-        await tx.kioskInquiryThread.updateMany({
-          where: { id: thread.id, noticeResolvedAt: null }, data: { noticeResolvedAt: now }
+    // One failing notice must not stop the rest from being evaluated.
+    try {
+      await prisma.$transaction(async (tx) => {
+        await lockNotice(tx, key);
+        const recent = await tx.clientLog.findFirst({
+          where: {
+            ...(deviceId === clientId ? { clientId } : {}),
+            level: 'ERROR', createdAt: { gte: cutoff },
+            AND: [
+              { context: { path: ['category'], equals: 'kiosk_ui_error' } },
+              ...(deviceId === clientId ? [] : [{ context: { path: ['clientDeviceId'], equals: deviceId } }]),
+              ...(network ? [{ OR: KIOSK_NETWORK_ERROR_KINDS.map((kind) => ({ context: { path: ['kind'], equals: kind } })) }] : [])
+            ]
+          }, select: { id: true }
         });
-      }
-    });
+        if (!recent) {
+          await tx.kioskInquiryThread.updateMany({
+            where: { id: thread.id, noticeResolvedAt: null }, data: { noticeResolvedAt: now }
+          });
+        }
+      });
+    } catch (err) {
+      logger.warn({ err, key }, '[SystemNotice] Quiet kiosk UI error notice resolution failed');
+    }
   }
 }
 
@@ -146,25 +149,30 @@ export async function resolveQuietStorageNotices(now = new Date()): Promise<void
       || typeof parts[1] !== 'string' || !parts[1] || typeof parts[2] !== 'string' || !parts[2]
       || parts[2] === 'unknown_signal') continue;
     const [, clientId, signal] = parts;
-    await prisma.$transaction(async (tx) => {
-      await lockNotice(tx, key);
-      const status = await tx.clientStatus.findUnique({ where: { clientId }, select: { lastSeen: true } });
-      if (!status || status.lastSeen < freshAfter) return;
-      const recent = await tx.clientLog.findFirst({
-        where: {
-          clientId, level: { in: ['WARN', 'ERROR'] }, createdAt: { gte: cutoff },
-          AND: [
-            { context: { path: ['category'], equals: 'storage_health' } },
-            { context: { path: ['signal'], equals: signal } }
-          ]
-        }, select: { id: true }
-      });
-      if (!recent) {
-        await tx.kioskInquiryThread.updateMany({
-          where: { id: thread.id, noticeResolvedAt: null }, data: { noticeResolvedAt: now }
+    // One failing notice must not stop the rest from being evaluated.
+    try {
+      await prisma.$transaction(async (tx) => {
+        await lockNotice(tx, key);
+        const status = await tx.clientStatus.findUnique({ where: { clientId }, select: { lastSeen: true } });
+        if (!status || status.lastSeen < freshAfter) return;
+        const recent = await tx.clientLog.findFirst({
+          where: {
+            clientId, level: { in: ['WARN', 'ERROR'] }, createdAt: { gte: cutoff },
+            AND: [
+              { context: { path: ['category'], equals: 'storage_health' } },
+              { context: { path: ['signal'], equals: signal } }
+            ]
+          }, select: { id: true }
         });
-      }
-    });
+        if (!recent) {
+          await tx.kioskInquiryThread.updateMany({
+            where: { id: thread.id, noticeResolvedAt: null }, data: { noticeResolvedAt: now }
+          });
+        }
+      });
+    } catch (err) {
+      logger.warn({ err, key }, '[SystemNotice] Quiet storage notice resolution failed');
+    }
   }
 }
 

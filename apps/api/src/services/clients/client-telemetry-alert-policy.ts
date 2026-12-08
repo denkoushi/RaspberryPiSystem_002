@@ -255,8 +255,9 @@ export function kioskErrorCount(context: Record<string, unknown> | undefined): n
   const count = context?.count;
   return typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : 1;
 }
+export const KIOSK_NETWORK_ERROR_KINDS = ['api_timeout', 'api_network'] as const;
 export function isKioskNetworkError(kind: unknown): boolean {
-  return kind === 'api_timeout' || kind === 'api_network';
+  return (KIOSK_NETWORK_ERROR_KINDS as readonly unknown[]).includes(kind);
 }
 function kioskDecision(clientId: string, entry: ClientTelemetryLogEntry, recentCount: number, now: Date): TelemetryAlertDecision | null {
   const context = entry.context!;
