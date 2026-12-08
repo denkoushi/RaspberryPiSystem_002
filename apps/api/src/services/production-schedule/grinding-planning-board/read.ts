@@ -163,8 +163,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   if (generation !== generationBeforeRead.generationToken) throw new PlanningBoardSnapshotStaleError();
   await assertLaneVersionsUnchanged(context);
   const orderedIds = filtered.map((item) => item.itemId);
-  const testBars = tests.testBars.filter((item) => isCategoryResource(item.resourceCd, params.category, projection.policy))
-    .map((item) => ({ ...item, placementRevision: planningBoardPlacementRevision(item) }));
+  const testBars = tests.testBars.filter((item) => isCategoryResource(item.resourceCd, params.category, projection.policy));
   const payload: PlanningSnapshotPayload = {
     testBars, laneRevisions: includeLaneRevisions ? boardLaneRevisions(resources, projection.allItems, testBars, order) : undefined,
     laneVersions,

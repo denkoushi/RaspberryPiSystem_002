@@ -16,7 +16,7 @@ import { lockPlanningSourceRows, lockPlanningTestBarRows } from './source-row-lo
 import { readLaneCandidateKeys, readMasterResourceCds, readOverrides, readWinnerProgressRows, readWinnerRowsByFseibans } from './source.js';
 import { assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } from './lane-revisions.js';
 import { assertPlanningBoardGap, assertPlanningBoardOrderPlacement, assertPlanningBoardPlacement, lockPlanningBoardLaneWrite,
-  normalizePlanningBoardLaneResourceCd, withPlanningBoardPlacementRevision, type PlanningBoardLaneWrite } from './lane-versions.js';
+  normalizePlanningBoardLaneResourceCd, planningBoardPlacementRevision, withPlanningBoardPlacementRevision, type PlanningBoardLaneWrite } from './lane-versions.js';
 import { assertBoardRevision, boardRevision, ensurePlanningBoardState, lockState, stateOrder } from './state.js';
 import { resolvePieceOverrideBase } from './piece-override-base.js';
 import { projectCurrentItems, resolveCurrentProjectionInTransaction, writeOverrideIfChanged } from './write-items.js';
@@ -31,12 +31,13 @@ async function recordPlanningTestBarPartName(tx: Prisma.TransactionClient, siteK
 export const clearedTestBarMount = { mountedAt: null, countingStartedAt: null, palletNo: null } as const;
 
 export function projectPlanningTestBar(row: ProductionScheduleGrindingPlanningBoardTestBar): GrindingPlanningBoardTestBar {
-  return { kind: 'test', itemId: `test:${row.id}`, itemRevision: `test:${row.id}:${row.version}`, version: row.version,
+  const bar: GrindingPlanningBoardTestBar = { kind: 'test', itemId: `test:${row.id}`, itemRevision: `test:${row.id}:${row.version}`, version: row.version,
     sequence: row.sequence, partName: row.partName, name: row.partName || `テスト${row.sequence}`, resourceCd: normalizeProductionScheduleResourceCd(row.resourceCd), minutes: row.minutes,
     alternateRank: row.alternateRank, isCompleted: row.completedAt != null,
     completedAt: row.completedAt?.toISOString() ?? null, deletedAt: row.deletedAt?.toISOString() ?? null,
     mountedResourceCd: row.mountedAt ? row.resourceCd : null, mountedPalletNo: row.palletNo ?? null,
     countingStartedAt: row.countingStartedAt?.toISOString() ?? null };
+  return { ...bar, placementRevision: planningBoardPlacementRevision(bar) };
 }
 export async function getPlanningTestBarPartCandidates(params: { siteKey: string; resourceCd?: string }): Promise<GrindingPlanningBoardTestBarPartCandidatesResponse> {
   const resourceCd = params.resourceCd == null ? null : normalizeProductionScheduleResourceCd(params.resourceCd);
