@@ -1,3 +1,5 @@
+import { normalizeInspectionDrawingDepthMode } from '@raspi-system/shared-types';
+
 import { mapTemplateFixedCountToFormString } from '../selfInspectionTemplateForm';
 
 import { templateItemToDrawingPoint } from './templateItemMappers';
@@ -97,6 +99,8 @@ export type InspectionDrawingCreateDirtySnapshot = {
     threadNominal: string;
     surfaceSide: string;
     supplementText: string;
+    depthMode: NonNullable<InspectionDrawingPoint['depthMode']>;
+    valueKind: NonNullable<InspectionDrawingPoint['valueKind']>;
     xRatio: number;
     yRatio: number;
     calloutTipXRatio: number | null;
@@ -177,6 +181,8 @@ export function buildInspectionDrawingCreateDirtySnapshot(params: {
       threadNominal: normalizeText(pt.threadNominal ?? ''),
       surfaceSide: normalizeText(pt.surfaceSide ?? ''),
       supplementText: normalizeText(pt.supplementText ?? ''),
+      depthMode: normalizeInspectionDrawingDepthMode(pt.depthMode),
+      valueKind: pt.valueKind ?? 'numeric',
       xRatio: normalizeRatio(pt.xRatio),
       yRatio: normalizeRatio(pt.yRatio),
       calloutTipXRatio: normalizeOptionalRatio(pt.calloutTipXRatio),

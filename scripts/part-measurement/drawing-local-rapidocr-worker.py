@@ -16,6 +16,7 @@ import base64
 import json
 import sys
 import traceback
+from itertools import repeat
 from typing import Any
 
 
@@ -64,16 +65,20 @@ def _word_from_item(item: Any) -> dict[str, Any] | None:
 
 def _normalize_result(result: Any) -> list[dict[str, Any]]:
     words: list[dict[str, Any]] = []
-    # Newer rapidocr may return an object with .result / .txts
-    payload = result
-    if hasattr(result, "result"):
-        payload = getattr(result, "result")
-    if payload is None:
-        return words
-    if isinstance(payload, dict) and "result" in payload:
-        payload = payload["result"]
-    if not isinstance(payload, (list, tuple)):
-        return words
+    if hasattr(result, "boxes") and hasattr(result, "txts"):
+        boxes, texts = result.boxes, result.txts
+        if boxes is None or texts is None:
+            return words
+        if hasattr(boxes, "tolist"):
+            boxes = boxes.tolist()
+        scores = getattr(result, "scores", None)
+        payload = zip(boxes, texts, scores if scores is not None else repeat(None))
+    else:
+        payload = getattr(result, "result", result)
+        if isinstance(payload, dict):
+            payload = payload.get("result")
+        if not isinstance(payload, (list, tuple)):
+            return words
     for item in payload:
         word = _word_from_item(item)
         if word is not None:

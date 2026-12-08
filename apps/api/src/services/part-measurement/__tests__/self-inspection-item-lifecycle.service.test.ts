@@ -26,7 +26,10 @@ const mocks = vi.hoisted(() => {
       siblingGroupId: 'group-1',
       fhincd: 'PART-1',
       processGroup: 'CUTTING',
-      fkojun: '10'
+      fkojun: '10',
+      selfInspectionMode: 'FULL',
+      selfInspectionFixedCount: null,
+      selfInspectionSampleSize: null
     }
   };
   const tx = {
@@ -40,7 +43,8 @@ const mocks = vi.hoisted(() => {
     tx,
     prisma: {
       $transaction: vi.fn(async (callback: (tx: typeof tx) => unknown) => callback(tx)),
-      selfInspectionItemInvalidation: { findUnique: vi.fn() }
+      selfInspectionItemInvalidation: { findUnique: vi.fn() },
+      selfInspectionSession: { findUnique: vi.fn() }
     }
   };
 });
@@ -60,6 +64,7 @@ describe('SelfInspectionItemLifecycleService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.prisma.selfInspectionItemInvalidation.findUnique.mockResolvedValue(null);
+    mocks.prisma.selfInspectionSession.findUnique.mockResolvedValue(mocks.session);
     mocks.tx.selfInspectionSession.findUnique.mockResolvedValue(mocks.session);
     mocks.tx.selfInspectionSession.update.mockResolvedValue(undefined);
     mocks.tx.selfInspectionItemInvalidation.findUnique.mockResolvedValue(null);
@@ -73,6 +78,33 @@ describe('SelfInspectionItemLifecycleService', () => {
       templateScope: 'THREE_KEY'
     });
     mocks.tx.selfInspectionItemInvalidation.create.mockImplementation(async ({ data }) => data);
+  });
+
+  it.each([
+    ['DRAFT', 1, 'IN_PROGRESS'],
+    ['CONFIRMED', 1, 'REVIEW_PENDING'],
+    ['CONFIRMED', 5, 'IN_PROGRESS']
+  ])('records %s of planned %d as %s when the first save activated approval', async (persistenceStatus, plannedQuantity, sourceState) => {
+    const savedSession = {
+      ...mocks.session,
+      plannedQuantity,
+      expectedEntryCount: plannedQuantity,
+      recordApprovalRequiredAt: new Date(),
+      inspectorRemeasurementRequiredAt: new Date(),
+      entries: [{ entryIndex: 0, persistenceStatus, values: [{ reviewStatus: 'NOT_REQUIRED' }] }]
+    };
+    mocks.tx.selfInspectionSession.findUnique.mockResolvedValue(savedSession);
+    const service = new SelfInspectionItemLifecycleService({
+      requireAccessPassword: vi.fn().mockResolvedValue(undefined)
+    } as never);
+
+    await expect(service.invalidate({
+      target: { kind: 'session', sessionId: savedSession.id },
+      requestId: 'request-1',
+      accessPassword: '2520',
+      reason: '対象外',
+      actor: { username: null, clientDeviceId: null, clientDeviceNameSnapshot: null }
+    })).resolves.toMatchObject({ sourceState });
   });
 
   it('accepts a schedule-row target for a session using a selected sibling resource', async () => {

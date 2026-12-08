@@ -76,6 +76,7 @@ export function registerVisualTemplateRoutes(app: FastifyInstance, deps: PartMea
     allowView,
     allowWriteKiosk,
     visualTemplateService,
+    measurementLabelSettingsService,
     drawingOcrService,
     drawingDimensionMapService,
     drawingPlacementService,
@@ -142,19 +143,23 @@ export function registerVisualTemplateRoutes(app: FastifyInstance, deps: PartMea
         const params = z.object({ id: z.string().guid() }).parse(request.params);
         const body = drawingOcrCandidateBodySchema.parse(request.body);
         const limit = body.limit ?? 5;
-        // 夜間に作った寸法マップがあればそれを使う（画像 AI も OCR も呼ばない）。無い図面は従来の OCR 候補。
+        // 寸法が入ったマップを優先し、無い場合は OCR 候補を使う。
         const ocrStatus = await drawingOcrService.getCurrentStatus(params.id);
         const dimensionMap = await drawingDimensionMapService.getCompletedPayload(
           params.id,
           ocrStatus.drawingImageFingerprint
         );
-        if (dimensionMap) {
+        if (dimensionMap && dimensionMap.dimensions.length > 0) {
+          const measurementLabelSettings = body.measurementLabel?.trim()
+            ? await measurementLabelSettingsService.listSettings()
+            : undefined;
           const candidates = rankPartMeasurementDrawingDimensionMapCandidates(dimensionMap, {
             xRatio: body.xRatio,
             yRatio: body.yRatio,
             calloutTipXRatio: body.calloutTipXRatio,
             calloutTipYRatio: body.calloutTipYRatio,
             measurementLabel: body.measurementLabel,
+            measurementLabelSettings,
             depthMode: body.depthMode,
             limit
           });
@@ -168,6 +173,8 @@ export function registerVisualTemplateRoutes(app: FastifyInstance, deps: PartMea
         const result = await drawingOcrService.getCandidates(params.id, {
           xRatio: body.xRatio,
           yRatio: body.yRatio,
+          calloutTipXRatio: body.calloutTipXRatio,
+          calloutTipYRatio: body.calloutTipYRatio,
           markerNo: body.markerNo,
           limit,
           measurementLabel: body.measurementLabel,

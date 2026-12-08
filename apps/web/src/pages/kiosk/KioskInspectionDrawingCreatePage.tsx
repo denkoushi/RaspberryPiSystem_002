@@ -96,7 +96,7 @@ import {
 } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { usePartMeasurementDrawingLocalPreview } from '../../features/part-measurement/usePartMeasurementDrawingLocalPreview';
 
-import { runInspectionDrawingCreateSave } from './kioskInspectionDrawingCreateSave';
+import { mergeSavedInspectionDrawingPoints, runInspectionDrawingCreateSave } from './kioskInspectionDrawingCreateSave';
 import { parseKioskInspectionDrawingReturnFromLocation } from './kioskInspectionDrawingReturnNavigation';
 
 import type {
@@ -279,7 +279,7 @@ export function KioskInspectionDrawingCreatePage() {
     isEditing, template, sourceDraft: sourceTemplateDraft, visualTemplateId: visualTemplateIdForOcr, processGroup
   });
   const placement = useInspectionDrawingPlacementProposals({
-    visualTemplateId: visualTemplateIdForOcr, processGroup, clientKey, points, onPointsChange: setPoints,
+    visualTemplateId: visualTemplateIdForOcr, processGroup, clientKey, points, selectedPointId: selectedPoint?.id ?? null, onPointsChange: setPoints,
     enabled: Boolean(canvasImageUrl) && !contentReadOnly && mode !== 'guidedTrial' && !showsConfirmedDrawing,
     onSelectPoint: setSelectedPointId, onPlaceMode: () => setMode('place')
   });
@@ -483,7 +483,7 @@ export function KioskInspectionDrawingCreatePage() {
     dirty: hasUnsavedChanges
   });
 
-  useInspectionDrawingUnsavedChangesGuard(!contentReadOnly && !busy && hasUnsavedChanges);
+  useInspectionDrawingUnsavedChangesGuard(!contentReadOnly && hasUnsavedChanges);
 
   const drawingReplacePendingRef = useRef(false);
   const originalDrawingPointsRef = useRef<{ points: InspectionDrawingPoint[]; selectedPointId: string | null } | null>(null);
@@ -494,6 +494,7 @@ export function KioskInspectionDrawingCreatePage() {
   } | null>(null);
   const visualSearchRequestSeqRef = useRef(0);
   const ocrCandidateRequestSeqRef = useRef(0);
+  const savedRouteIdRef = useRef<string | null>(null);
 
   const handleTemplateNameChange = useCallback((value: string) => {
     setTemplateName(value);
@@ -516,7 +517,7 @@ export function KioskInspectionDrawingCreatePage() {
   }, [isEditing, suggestedTemplateName, templateNameAutoMode]);
 
   const applyLoadedTemplate = useCallback(
-    (loaded: PartMeasurementTemplateDto) => {
+    (loaded: PartMeasurementTemplateDto, sentPoints?: InspectionDrawingPoint[]) => {
       const loadedProcessGroup = normalizeInspectionDrawingProcessGroup(loaded.processGroup);
       const loadedPoints = loaded.items.map((item) => templateItemToDrawingPoint(item));
       const loadedSelfInspectionFixedCount = mapTemplateFixedCountToFormString(
@@ -534,9 +535,13 @@ export function KioskInspectionDrawingCreatePage() {
       setResourceCds([loaded.resourceCd]);
       setGroupSaveMode(loaded.siblingGroupId ? 'group' : 'single');
       setProcessGroup(loadedProcessGroup);
-      setPoints(loadedPoints);
-      setSelectedPointId(loaded.items[0]?.id ?? null);
-      setOcrCandidatesByPointId({});
+      if (sentPoints) {
+        setPoints((current) => mergeSavedInspectionDrawingPoints(loaded.items, sentPoints, current));
+      } else {
+        setPoints(loadedPoints);
+        setSelectedPointId(loaded.items[0]?.id ?? null);
+        setOcrCandidatesByPointId({});
+      }
       setServerDrawingPath(loaded.visualTemplate?.drawingImageRelativePath ?? null);
       setSelfInspectionMode(loaded.selfInspectionMode);
       setSelfInspectionFixedCount(loadedSelfInspectionFixedCount);
@@ -714,7 +719,9 @@ export function KioskInspectionDrawingCreatePage() {
   );
 
   useEffect(() => {
-    if (!templateId) return;
+    const appliedId = savedRouteIdRef.current;
+    savedRouteIdRef.current = null;
+    if (!templateId || appliedId === templateId) return;
     setBusy(true);
     setMessage(null);
     void (async () => {
@@ -1123,10 +1130,10 @@ export function KioskInspectionDrawingCreatePage() {
         { processGroup: next },
         clientKey
       );
-      applyLoadedTemplate(updated);
-      if (updated.processGroup) {
-        setProcessGroup(updated.processGroup);
-      }
+      const updatedProcessGroup = normalizeInspectionDrawingProcessGroup(updated.processGroup);
+      setTemplate(updated);
+      setProcessGroup(updatedProcessGroup);
+      setSavedSnapshot((current) => current && { ...current, processGroup: updatedProcessGroup });
       setMessage(`工程を${label}へ変更しました。`);
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } };
@@ -1163,7 +1170,10 @@ export function KioskInspectionDrawingCreatePage() {
       templateId,
       groupSaveMode,
       placement,
-      applyLoadedTemplate,
+      applySavedTemplate: (saved, sentPoints) => {
+        if (saved.id !== templateId) savedRouteIdRef.current = saved.id;
+        applyLoadedTemplate(saved, sentPoints);
+      },
       navigate,
       inspectionReturn,
       processGroup,
@@ -1253,9 +1263,7 @@ export function KioskInspectionDrawingCreatePage() {
             visualsLoading={visualsLoading}
             onPickExisting={applyPickExistingVisual}
             onUploadFile={applyUploadVisual}
-            onSearchChange={(query) => {
-              void loadVisualTemplates(query);
-            }}
+            onSearchChange={loadVisualTemplates}
           />
         }
         toolbar={

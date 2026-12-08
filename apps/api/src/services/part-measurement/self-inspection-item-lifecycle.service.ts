@@ -12,12 +12,13 @@ import { isUnassignedProductionSeiban } from '../production-schedule/row-resolve
 import { resolveProductionSchedulePlannedQuantity } from '../production-schedule/self-inspection-schedule-eligibility.js';
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from './self-inspection-machine-board-cache-invalidation.js';
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
-import { tryResolveExpectedEntryCount } from './self-inspection-config.js';
+import { isSessionCompletionReady, tryResolveExpectedEntryCount } from './self-inspection-config.js';
 import { SelfInspectionInvalidationAccessService } from './self-inspection-invalidation-access.service.js';
 import {
   selfInspectionInvalidationConflict
 } from './self-inspection-invalidation-errors.js';
 import { lockSelfInspectionItemBusinessKey } from './self-inspection-item-lock.repository.js';
+import { isConfirmed } from './self-inspection/entry-persistence-status.js';
 import { lockSessionRow } from './self-inspection/mutation-guards.js';
 import {
   buildSessionBusinessKey,
@@ -71,12 +72,16 @@ const sessionLifecycleInclude = {
       siblingGroupId: true,
       fhincd: true,
       processGroup: true,
-      fkojun: true
+      fkojun: true,
+      selfInspectionMode: true,
+      selfInspectionFixedCount: true,
+      selfInspectionSampleSize: true
     }
   },
   entries: {
     select: {
-      id: true,
+      entryIndex: true,
+      persistenceStatus: true,
       values: {
         select: { reviewStatus: true }
       }
@@ -114,11 +119,21 @@ function sourceStateForSession(
 ): SelfInspectionItemInvalidationState {
   if (session.recordApproval) return 'APPROVED';
   if (session.completedAt) return 'COMPLETED';
+  const confirmedEntries = session.entries.filter((entry) => isConfirmed(entry.persistenceStatus));
+  // 稼働中の一覧(resolveStatus)と同じく、必要件数がそろった件だけを承認待ちにする。
+  // 承認フラグは初回保存で立つため、それだけでは承認待ちの根拠にならない。
   if (
-    session.recordApprovalRequiredAt ||
-    session.inspectorRemeasurementRequiredAt ||
-    session.entries.some((entry) =>
-      entry.values.some((value) => value.reviewStatus === 'PENDING')
+    isSessionCompletionReady(
+      templateConfigFromTemplate(session.template),
+      session.plannedQuantity,
+      confirmedEntries.map((entry) => entry.entryIndex)
+    ) &&
+    (
+      session.recordApprovalRequiredAt ||
+      session.inspectorRemeasurementRequiredAt ||
+      confirmedEntries.some((entry) =>
+        entry.values.some((value) => value.reviewStatus === 'PENDING')
+      )
     )
   ) {
     return 'REVIEW_PENDING';

@@ -177,7 +177,18 @@ export class SelfInspectionPaperImportService {
           }
           await tx.selfInspectionMeasurementValue.update({
             where: { id: existingValue.id },
-            data: { value: value.value }
+            // Paper input only accepts in-tolerance values. Reset the review of the old value.
+            data: {
+              value: value.value,
+              judgementResult: null,
+              reviewStatus: 'NOT_REQUIRED',
+              finalReviewStatus: null,
+              outOfToleranceAcknowledgedAt: null,
+              approvedAt: null,
+              approvedByUserId: null,
+              approvedByUsername: null,
+              approvalComment: null
+            }
           });
           measurementChanged = true;
         }

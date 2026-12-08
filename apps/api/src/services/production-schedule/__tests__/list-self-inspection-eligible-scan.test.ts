@@ -199,6 +199,20 @@ describe('listSelfInspectionEligibleProductionScheduleRows scan', () => {
     expect(result.rows[0]?.id).toBe('row-eligible');
   });
 
+  it('looks past a full chunk containing exactly one page of eligible candidates', async () => {
+    vi.mocked(prisma.$queryRaw)
+      .mockResolvedValueOnce([
+        makeDashboardRow('row-eligible'),
+        ...Array.from({ length: 199 }, (_, index) => makeDashboardRow(`row-${index}`))
+      ])
+      .mockResolvedValueOnce([makeDashboardRow('row-ineligible')]);
+
+    const result = await listSelfInspectionEligibleProductionScheduleRows({ ...baseListParams, pageSize: 1 });
+
+    expect(result.rows.map((row) => row.id)).toEqual(['row-eligible']);
+    expect(result.hasMore).toBe(false);
+  });
+
   it('deduplicates the same eligible row when a later chunk would repeat it', async () => {
     let dashboardPageQueries = 0;
 

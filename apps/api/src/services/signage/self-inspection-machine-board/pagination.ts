@@ -3,6 +3,7 @@ import {
   DEFAULT_SELF_INSPECTION_MACHINE_BOARD_PARTS_PER_PAGE,
   MAX_SELF_INSPECTION_MACHINE_BOARD_DETAIL_TOP_N,
   MAX_SELF_INSPECTION_MACHINE_BOARD_PARTS_PER_PAGE,
+  SELF_INSPECTION_MACHINE_BOARD_COLUMNS,
   SELF_INSPECTION_MACHINE_BOARD_MAX_ROWS_PER_PAGE,
   SELF_INSPECTION_MACHINE_BOARD_MIN_RESOURCE_ROW_HEIGHT,
   SELF_INSPECTION_MACHINE_BOARD_PAGE_BODY_HEIGHT,
@@ -17,6 +18,7 @@ import type {
 import {
   computeSelfInspectionMachineBoardCardHeight,
   countSelfInspectionMachineBoardCardResources,
+  flattenSummaryPageParts,
   maxSelfInspectionMachineBoardResourcesPerCard,
 } from './self-inspection-machine-board-layout.js';
 
@@ -209,6 +211,7 @@ export function paginateSelfInspectionMachineBoardParts(args: {
   orderedParts: SelfInspectionMachineBoardPartItem[];
   partsPerPage: number;
   bodyHeight?: number;
+  groupOrder?: 'due_date' | 'input';
 }): MachineBoardPageParts[] {
   const partsPerPage = sanitizeSelfInspectionMachineBoardPartsPerPage(args.partsPerPage);
   if (partsPerPage < 1 || args.orderedParts.length === 0) {
@@ -220,57 +223,35 @@ export function paginateSelfInspectionMachineBoardParts(args: {
   const fragments = args.orderedParts.flatMap((part) =>
     splitSelfInspectionMachineBoardCard(part, maxResourcesPerCard)
   );
-  const maxRowsPerPage = Math.min(
-    SELF_INSPECTION_MACHINE_BOARD_MAX_ROWS_PER_PAGE,
-    Math.max(1, Math.ceil(partsPerPage / 2))
+  const maxCardsPerPage = Math.min(
+    partsPerPage,
+    SELF_INSPECTION_MACHINE_BOARD_MAX_ROWS_PER_PAGE * SELF_INSPECTION_MACHINE_BOARD_COLUMNS
   );
   const pages: MachineBoardPageParts[] = [];
   let page: MachineBoardPageParts = [];
-  let rowHeights: number[] = [];
 
   const flush = (): void => {
     if (page.length > 0) {
       pages.push(page);
     }
     page = [];
-    rowHeights = [];
   };
 
   for (const fragment of fragments) {
-    const height = cardHeightForPage(fragment, bodyHeight);
-    const inRow = page.length % 2;
-    if (inRow === 0) {
-      const rowIndex = rowHeights.length;
-      if (
-        page.length >= partsPerPage ||
-        rowIndex >= maxRowsPerPage ||
-        (rowHeights.reduce((sum, value) => sum + value, 0) + height > bodyHeight && page.length > 0)
-      ) {
-        flush();
-      }
-      page.push(fragment);
-      rowHeights.push(height);
-      continue;
-    }
-
-    const rowIndex = rowHeights.length - 1;
-    const rowHeight = Math.max(rowHeights[rowIndex] ?? 0, height);
-    const usedHeight = rowHeights
-      .slice(0, rowIndex)
-      .reduce((sum, value) => sum + value, 0);
-    if (
-      page.length >= partsPerPage ||
-      usedHeight + rowHeight > bodyHeight
-    ) {
-      // The left card remains on the current page; start the right card on a
-      // fresh page so no card is clipped or discarded.
+    if (page.length >= maxCardsPerPage) {
       flush();
-      page.push(fragment);
-      rowHeights.push(height);
-      continue;
+    }
+    const cards = flattenSummaryPageParts(groupPartsBySeiban([...page, fragment], args.groupOrder));
+    let usedHeight = 0;
+    for (let index = 0; index < cards.length; index += SELF_INSPECTION_MACHINE_BOARD_COLUMNS) {
+      const left = cardHeightForPage(cards[index]!, bodyHeight);
+      const right = cards[index + 1];
+      usedHeight += right ? Math.max(left, cardHeightForPage(right, bodyHeight)) : left;
+    }
+    if (page.length > 0 && usedHeight > bodyHeight) {
+      flush();
     }
     page.push(fragment);
-    rowHeights[rowIndex] = rowHeight;
   }
   flush();
   return pages;
@@ -291,6 +272,7 @@ export function buildFlatMachineBoardPages(args: {
     orderedParts: args.orderedParts,
     partsPerPage: args.partsPerPage,
     bodyHeight: args.bodyHeight,
+    groupOrder: args.groupOrder,
   });
   const summaryPageCount = pageParts.length;
   const summaryPages: SelfInspectionMachineBoardSummaryPage[] = [];

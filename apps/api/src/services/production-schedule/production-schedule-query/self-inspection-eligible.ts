@@ -151,7 +151,7 @@ export async function listSelfInspectionEligibleProductionScheduleRows(
   let hitScanCap = false;
   let scanIterations = 0;
 
-  while (eligibleCollected.length < needThrough && scanIterations < SELF_INSPECTION_SCHEDULE_MAX_SCAN_PAGES) {
+  while (eligibleCollected.length <= needThrough && scanIterations < SELF_INSPECTION_SCHEDULE_MAX_SCAN_PAGES) {
     scanIterations += 1;
     const rawRows = await fetchProductionScheduleDashboardRowsRawPage({
       baseWhere,

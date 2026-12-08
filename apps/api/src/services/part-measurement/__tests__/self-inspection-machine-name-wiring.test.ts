@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => {
       $transaction: vi.fn(async (callback: (tx: typeof transaction) => unknown) => callback(transaction)),
       partMeasurementTemplate: { findFirst: vi.fn() },
       productionScheduleOrderSupplement: { findFirst: vi.fn() },
-      selfInspectionSession: { findMany: vi.fn() }
+      selfInspectionSession: { findMany: vi.fn() },
+      selfInspectionMeasurementValue: { findMany: vi.fn() }
     },
     resolveMachineNames: vi.fn(),
     verifyScheduleRow: vi.fn(),
@@ -34,7 +35,8 @@ vi.mock('../../production-schedule/verify-production-schedule-row.js', () => ({
 vi.mock('../self-inspection-item-lock.repository.js', () => ({
   lockSelfInspectionItemBusinessKey: mocks.lockBusinessKey
 }));
-vi.mock('../self-inspection/shared.js', () => ({
+vi.mock('../self-inspection/shared.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../self-inspection/shared.js')>(),
   buildSessionBusinessKey: mocks.buildSessionBusinessKey,
   hasInspectionDrawingTemplate: vi.fn(() => true),
   normalizeText: (value: string | null | undefined) => (value ?? '').trim(),
@@ -43,16 +45,11 @@ vi.mock('../self-inspection/shared.js', () => ({
     selfInspectionMode: 'FULL',
     selfInspectionFixedCount: null,
     selfInspectionSampleSize: null
-  })),
-  buildInspectorMeasurementCompletion: vi.fn(),
-  enrichSessionEntryCountFields: vi.fn(),
-  resolveStatus: vi.fn(),
-  serializeProcessGroup: vi.fn((value: string) => value === 'GRINDING' ? 'grinding' : 'cutting'),
-  sessionForEntryCountPolicy: vi.fn(),
-  isValueWithinTolerance: vi.fn()
+  }))
 }));
-vi.mock('../self-inspection/serialization.js', () => ({
-  listSessionsSummaryInclude: {},
+vi.mock('../self-inspection/serialization.js', async (importOriginal) => ({
+  listSessionsSummaryInclude:
+    (await importOriginal<typeof import('../self-inspection/serialization.js')>()).listSessionsSummaryInclude,
   loadPendingReviewCountsBySessionIds: mocks.loadPendingReviewCounts,
   serializeDecisionWorkflow: vi.fn(),
   serializeInspectorEntry: vi.fn(),
@@ -198,6 +195,51 @@ describe('self-inspection machine-name API wiring', () => {
       templateId: 'template-R3', scheduleResourceCd: 'R1', resourceCd: 'R3'
     });
     expect(upserts[1]?.[0].update).toEqual({});
+  });
+
+  it.each([
+    ['DRAFT', 0, 'pending'],
+    ['CONFIRMED', 1, 'complete']
+  ])('reports the saved %s entry and inspector progress in the start response', async (
+    persistenceStatus, confirmedCount, inspectorMeasurementState
+  ) => {
+    const { serializeSessionSummaryWithAggregatedParticipantNames } =
+      await vi.importActual<typeof import('../self-inspection/serialization.js')>('../self-inspection/serialization.js');
+    mocks.serializeSession.mockImplementationOnce(serializeSessionSummaryWithAggregatedParticipantNames);
+    mocks.prisma.selfInspectionMeasurementValue.findMany.mockResolvedValueOnce([]);
+    mocks.prisma.productionScheduleOrderSupplement.findFirst.mockResolvedValueOnce({ plannedQuantity: 1 });
+    mocks.transaction.selfInspectionSession.upsert.mockImplementationOnce(async ({ create, include }) => {
+      expect(include.entries).toEqual({ select: { entryIndex: true, persistenceStatus: true } });
+      expect(include._count.select.entries).toEqual({ where: { persistenceStatus: 'CONFIRMED' } });
+      return {
+        ...create,
+        id: 'session-1',
+        updatedAt: new Date(),
+        inspectorRemeasurementRequiredAt: new Date(),
+        template: { name: '自主検査', selfInspectionMode: 'FULL', items: [{ id: 'item-1' }] },
+        entries: [{ entryIndex: 0, persistenceStatus }],
+        inspectorEntries: persistenceStatus === 'DRAFT' ? [] : [{
+          entryIndex: 0,
+          values: [{ templateItemId: 'item-1', inspectorValue: 1, inspectorJudgementResult: null }]
+        }],
+        _count: { entries: confirmedCount }
+      };
+    });
+
+    await expect(resolveOrCreateSelfInspectionSession({
+      templateId: 'template-1',
+      productNo: 'PO-1',
+      processGroup: 'CUTTING',
+      resourceCd: 'R1',
+      scheduleRowId: 'row-1',
+      fseiban: 'FS-1',
+      fhinmei: '品名'
+    })).resolves.toMatchObject({
+      status: 'in_progress',
+      completedEntryCount: confirmedCount,
+      inspectorMeasurementState,
+      inspectorCompletedRequiredEntryCount: confirmedCount
+    });
   });
 
   it('requires a matching supplement order for unassigned seiban', async () => {
