@@ -884,3 +884,23 @@ update-frequency: high
 - kiosk-sop の失敗は、アーティファクトの `playwright-test-results/**/trace.zip` で最後に OPEN のままの呼び出しを見る
 
 **関連**: [KioskSopDialog.tsx](../../apps/web/src/features/kiosk-sop/KioskSopDialog.tsx)、[playwright.kiosk-sop.config.ts](../../playwright.kiosk-sop.config.ts)
+
+---
+
+### [KB-464] 取説の manifest の指紋の1行で、並行する PR が何度も競合する
+
+**発生日**: 2026-12-09
+
+**事象**:
+- キオスク取説の `apps/web/src/generated/kiosk-sop/*/manifest.json` にある `sourceSha256` は、`components/ui/**` や `KioskLayout.tsx` などの広い範囲から計算される。範囲内を触った PR はみな `pnpm kiosk-sop:source-refresh` で同じ1行を書き換える必要があった（pre-commit と CI の `kiosk-sop` ジョブが古い値で止めていた）
+- そのため1件マージするたびに残りの PR が競合した。2026-11-25 以降の main の 373 コミット中 47 件がこの manifest を書き換え、12/08〜09 の夜だけで約10回、手で直した
+
+**対応**:
+- PR とコミット前では `sourceSha256` を確かめない。`.husky/pre-commit` と CI の `source-digest.mjs check` を外し、CI の取説比較（`scripts/ci/kiosk-sop-artifact-contract.mjs`）と `pnpm kiosk-sop:from-ci` でも比べない。取説の画像・HTML・位置の比較はそのまま
+- main で1日1回（03:00 JST）、`.github/workflows/kiosk-sop-source-refresh.yml` が `node scripts/kiosk-sop/source-digest.mjs refresh` を動かし、差分があれば取り直しの PR を作る。書き込みは Torque Adoption と同じ `TORQUE_ADOPTION_TOKEN` を使う（標準の `GITHUB_TOKEN` の PR では必須チェックが動かないため）。開いている取り直し PR があれば新しく作らない。マージは進捗追跡の会話が行う
+- 指紋の計算方法と取説の生成は変えていない
+
+**再発防止**:
+- PR で `pnpm kiosk-sop:source-refresh` を実行してコミットしない（`.cursor/rules/33-frontend-ui-quality.mdc`）
+
+**関連**: [source-digest.mjs](../../scripts/kiosk-sop/source-digest.mjs)、[kiosk-sop-source-refresh.yml](../../.github/workflows/kiosk-sop-source-refresh.yml)

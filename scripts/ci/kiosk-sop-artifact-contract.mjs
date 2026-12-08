@@ -119,12 +119,12 @@ export async function verifyCrossRunnerArtifacts({ expectedRoot, actualRoot, pre
   const expected = await validateArtifactTree(expectedRoot);
   const actual = await validateArtifactTree(actualRoot);
   const errors = [];
+  // sourceSha256 is left out: main refreshes it daily (kiosk-sop-source-refresh.yml).
   const comparableManifestFields = [
     'schemaVersion',
     'generatorVersion',
     'browserVersion',
     'definitionSha256',
-    'sourceSha256',
     'geometry'
   ];
   for (const field of comparableManifestFields) {

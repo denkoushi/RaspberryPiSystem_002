@@ -1348,11 +1348,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Fails in seconds on a stale manifest digest, before the Docker build and generation.
-      - name: Check committed source digests
-        run: |
-          node --test scripts/kiosk-sop/source-digest.test.mjs
-          node scripts/kiosk-sop/source-digest.mjs check
+      # The committed sourceSha256 is not checked here: kiosk-sop-source-refresh.yml
+      # refreshes it on main once a day, so parallel PRs do not conflict on it.
+      - name: Test source digest script
+        run: node --test scripts/kiosk-sop/source-digest.test.mjs
 
       - name: Verify semantic freshness, integrity, geometry, and visual contract
         env:

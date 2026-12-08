@@ -84,11 +84,22 @@ test('accepts the observed scale of bounded antialias raster drift', async () =>
   }
 });
 
-test('fails closed for stale source input and material visual change', async () => {
+test('accepts a different source digest when the generated output matches', async () => {
+  const paths = await fixture();
+  try {
+    await writeTree(paths.actualRoot, { image: pngBuffer(30), embeddedImage: pngBuffer(30), sourceSha256: 'c'.repeat(64) });
+    const report = await verifyCrossRunnerArtifacts(paths);
+    assert.equal(report.classification, 'semantically-current');
+  } finally {
+    await rm(paths.root, { recursive: true, force: true });
+  }
+});
+
+test('fails closed for material visual change but ignores a different source digest', async () => {
   const paths = await fixture();
   try {
     await writeTree(paths.actualRoot, { image: pngBuffer(100), embeddedImage: pngBuffer(100), sourceSha256: 'c'.repeat(64) });
-    await assert.rejects(() => verifyCrossRunnerArtifacts(paths), /sourceSha256.*visual difference exceeds contract/);
+    await assert.rejects(() => verifyCrossRunnerArtifacts(paths), (error) => /visual difference exceeds contract/.test(error.message) && !/sourceSha256/.test(error.message));
     const report = JSON.parse(await readFile(join(paths.diagnosticsRoot, 'visual-report.json'), 'utf8'));
     assert.equal(report.classification, 'content-or-contract-mismatch');
   } finally {

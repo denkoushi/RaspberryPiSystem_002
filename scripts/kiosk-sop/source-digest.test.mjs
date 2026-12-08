@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import { generatorRuntimeInputs, manualSources, refreshSourceDigests, sourceDigest, staleManuals } from './source-digest.mjs';
-
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 async function fixtureRepo() {
   const root = await mkdtemp(join(tmpdir(), 'kiosk-sop-source-digest-'));
@@ -26,10 +23,6 @@ async function fixtureRepo() {
   }
   return root;
 }
-
-test('committed manifests match the current kiosk sources', async () => {
-  assert.deepEqual(await staleManuals(repoRoot), []);
-});
 
 test('a watched source change is stale for its manual only, and refresh rewrites just the digest', async () => {
   const root = await fixtureRepo();
