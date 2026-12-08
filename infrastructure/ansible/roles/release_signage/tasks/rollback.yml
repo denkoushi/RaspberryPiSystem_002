@@ -1,9 +1,6 @@
 ---
-- name: Query which optional Pi3 units are loaded before stopping
-  ansible.builtin.command:
-    argv: "{{ ['systemctl', 'show', '--property=Id,LoadState'] + release_signage_optional_units }}"
-  register: release_signage_stop_load
-  changed_when: false
+- name: Find which optional Pi3 units are loaded
+  ansible.builtin.include_tasks: optional_units.yml
   when: release_signage_services_stopped | default(false) | bool
 
 - name: Stop Pi3 units before restoring the previous release
@@ -12,7 +9,7 @@
     state: stopped
   loop: >-
     {{ (['lightdm.service'] + release_signage_stop_services)
-       | reject('in', release_signage_optional_units | difference(release_signage_stop_load.stdout | default('') | regex_findall('Id=(\\S+)(?=\\nLoadState=loaded)')))
+       | reject('in', release_signage_optional_units | difference(release_signage_loaded_optional_units))
        | list }}
   when: release_signage_services_stopped | default(false) | bool
 
@@ -35,17 +32,14 @@
     daemon_reload: true
   when: release_signage_services_stopped | default(false) | bool
 
-- name: Query which optional restored Pi3 units are loaded
-  ansible.builtin.command:
-    argv: "{{ ['systemctl', 'show', '--property=Id,LoadState'] + release_signage_optional_units }}"
-  register: release_signage_restored_load
-  changed_when: false
+- name: Find which optional Pi3 units are loaded
+  ansible.builtin.include_tasks: optional_units.yml
   when: release_signage_services_stopped | default(false) | bool
 
 - name: Record the loaded restored Pi3 Signage units
   ansible.builtin.set_fact:
     release_signage_restored_units: >-
-      {{ release_signage_services | reject('in', release_signage_optional_units | difference(release_signage_restored_load.stdout | default('') | regex_findall('Id=(\\S+)(?=\\nLoadState=loaded)'))) | list }}
+      {{ release_signage_services | reject('in', release_signage_optional_units | difference(release_signage_loaded_optional_units)) | list }}
   when: release_signage_services_stopped | default(false) | bool
 
 - name: Start the restored Pi3 display manager

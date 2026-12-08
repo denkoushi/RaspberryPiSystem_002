@@ -1,0 +1,14 @@
+---
+# Sets release_signage_loaded_optional_units: the release_signage_optional_units
+# that systemd currently has loaded. Optional units that are not loaded are left
+# out of stop, start and health checks; every other unit stays mandatory.
+- name: Query which optional Pi3 units are loaded
+  ansible.builtin.command:
+    argv: "{{ ['systemctl', 'show', '--property=Id,LoadState'] + release_signage_optional_units }}"
+  register: release_signage_optional_load
+  changed_when: false
+
+- name: Record the loaded optional Pi3 units
+  ansible.builtin.set_fact:
+    release_signage_loaded_optional_units: >-
+      {{ release_signage_optional_load.stdout | regex_findall('Id=(\\S+)(?=\\nLoadState=loaded)') }}

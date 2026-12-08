@@ -86,11 +86,8 @@
   ansible.builtin.set_fact:
     release_signage_services_stopped: true
 
-- name: Query which optional Pi3 units are loaded before stopping
-  ansible.builtin.command:
-    argv: "{{ ['systemctl', 'show', '--property=Id,LoadState'] + release_signage_optional_units }}"
-  register: release_signage_stop_load
-  changed_when: false
+- name: Find which optional Pi3 units are loaded
+  ansible.builtin.include_tasks: optional_units.yml
 
 - name: Stop only the Pi3 display and Signage units before transfer
   ansible.builtin.systemd:
@@ -98,7 +95,7 @@
     state: stopped
   loop: >-
     {{ (['lightdm.service'] + release_signage_stop_services)
-       | reject('in', release_signage_optional_units | difference(release_signage_stop_load.stdout | default('') | regex_findall('Id=(\\S+)(?=\\nLoadState=loaded)')))
+       | reject('in', release_signage_optional_units | difference(release_signage_loaded_optional_units))
        | list }}
 
 - name: Reset the dedicated Pi3 artifact staging root
