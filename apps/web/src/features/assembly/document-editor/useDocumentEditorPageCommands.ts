@@ -122,7 +122,7 @@ export function useDocumentEditorPageCommands(session: Session) {
   const deletePage = useCallback(async (pageIndex: number) => {
     const currentSession = latest.current;
     const {
-      document, readOnly, busyRef, conflict, holderToken, setBusy, inlineDraft, history, materials,
+      document, readOnly, busyRef, conflict, holderToken, setBusy, inlineDraft, history, materials, baselineSnapshot,
       setInlineDraft, dispatch, setBaselineSnapshot, setDocument, setSelectedPageIndex, clearPageSelection, recovery, setMessage
     } = currentSession;
     if (!document || readOnly || busyRef.current || conflict) return;
@@ -140,11 +140,14 @@ export function useDocumentEditorPageCommands(session: Session) {
       setInlineDraft(null);
       if (inlineDraft && inlineDraft.pageIndex !== pageIndex) dispatch({ type: 'update', element: inlineDraft });
       dispatch({ type: 'deletePage', pageIndex });
-      setBaselineSnapshot(current => current === null ? null : overlayDraftSnapshot(removeOverlayPage(JSON.parse(current) as AssemblyProcedureOverlayElement[], pageIndex)));
+      const nextBaseline = baselineSnapshot === null ? null
+        : overlayDraftSnapshot(removeOverlayPage(JSON.parse(baselineSnapshot) as AssemblyProcedureOverlayElement[], pageIndex));
+      setBaselineSnapshot(nextBaseline);
       setDocument(current => ({ ...next, assets: { ...next.assets, ...current?.assets } }));
       setSelectedPageIndex(Math.min(pageIndex, Math.max(...next.pages.map(page => page.pageIndex))));
       clearPageSelection();
-      recovery.deletePage(pageIndex, { baseUpdatedAt: next.updatedAt, editVersion: next.editVersion ?? 0 }, nextElements, placements);
+      recovery.deletePage(pageIndex, { baseUpdatedAt: next.updatedAt, editVersion: next.editVersion ?? 0 }, nextElements,
+        nextBaseline !== null && overlayDraftSnapshot(nextElements) !== nextBaseline, placements);
       setMessage(`${pageIndex + 1}ページ目を削除しました`);
     } catch (error) {
       handlePageCommandError(currentSession, error, 'ページを削除できませんでした。', true);

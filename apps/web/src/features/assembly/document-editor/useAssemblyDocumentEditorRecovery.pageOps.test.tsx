@@ -34,21 +34,21 @@ describe('recovery rebase per page operation', () => {
     const hook = renderRecovery({ dirty: false, offered, offeredPlacements: [placement('removed'), placement('later')] });
     expect(hook.result.current.pending).not.toBeNull();
     // `moved` now lives on page 1 in the live draft; `removed` is gone.
-    act(() => hook.result.current.deletePage(0, next, [text('later', 0), text('moved', 0)], []));
+    act(() => hook.result.current.deletePage(0, next, [text('later', 0), text('moved', 0)], false, []));
     expect(hook.result.current.pending?.elements.map(element => [element.id, element.pageIndex])).toEqual([['later', 0], ['moved', 0]]);
     expect(hook.result.current.pending?.materialPlacements).toEqual([placement('later')]);
     expect(read()?.elements.map(element => element.id)).toEqual(['later', 'moved']);
   });
 
-  it('delete gates on the hook dirty flag: clean saves nothing, dirty saves the passed elements and placements', () => {
-    const clean = renderRecovery({ dirty: false });
-    act(() => clean.result.current.deletePage(0, next, [text('a', 0)], [placement('a')]));
+  it('delete gates on the caller-computed unsaved flag, not the hook dirty flag, and stores the passed placements', () => {
+    const dirtyButEqual = renderRecovery({ dirty: true });
+    act(() => dirtyButEqual.result.current.deletePage(0, next, [text('a', 0)], false, [placement('a')]));
     expect(read()).toBeNull();
-    clean.unmount();
-    const dirty = renderRecovery({ dirty: true });
-    act(() => dirty.result.current.deletePage(0, next, [text('a', 0)], [placement('a')]));
+    dirtyButEqual.unmount();
+    const unsaved = renderRecovery({ dirty: false });
+    act(() => unsaved.result.current.deletePage(0, next, [text('a', 0)], true, [placement('a')]));
     expect(read()).toMatchObject({ elements: [text('a', 0)], materialPlacements: [placement('a')] });
-    expect(dirty.result.current.pending).toBeNull();
+    expect(unsaved.result.current.pending).toBeNull();
   });
 
   it('move gates on the caller-computed unsaved flag, not the hook dirty flag, and stores the passed placements', () => {

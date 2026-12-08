@@ -83,7 +83,7 @@ describe('page deletion recovery lifecycle', () => {
 
   it('does not save a clean editor on page deletion', () => {
     const hook = renderHook(() => useAssemblyDocumentEditorRecovery(base));
-    act(() => hook.result.current.deletePage(1, next, elements, []));
+    act(() => hook.result.current.deletePage(1, next, elements, false, []));
     expect(readAssemblyDocumentEditorRecovery(localStorage, 'doc')).toBeNull();
   });
 
@@ -92,7 +92,7 @@ describe('page deletion recovery lifecycle', () => {
     writeAssemblyDocumentEditorRecovery(localStorage, { version: 1, ...base, savedAt: 'now', elements: [...elements, deleted], materialPlacements: [{ elementId: deleted.id, materialId: 'removed' }, { elementId: elements[0].id, materialId: 'kept' }] });
     const onDiscardMaterials = vi.fn().mockResolvedValue(undefined);
     const hook = renderHook(props => useAssemblyDocumentEditorRecovery({ ...props, onDiscardMaterials }), { initialProps: base });
-    act(() => hook.result.current.deletePage(1, next, [], []));
+    act(() => hook.result.current.deletePage(1, next, [], false, []));
     hook.rerender({ ...base, ...next });
     expect(hook.result.current.pending).toMatchObject({ ...next, elements, materialPlacements: [{ elementId: elements[0].id, materialId: 'kept' }] });
     expect(onDiscardMaterials).toHaveBeenCalledExactlyOnceWith([{ elementId: deleted.id, materialId: 'removed' }]);
@@ -103,7 +103,7 @@ describe('page deletion recovery lifecycle', () => {
     writeAssemblyDocumentEditorRecovery(localStorage, { version: 1, ...base, savedAt: 'now', elements, materialPlacements: [{ elementId: elements[0].id, materialId: 'kept' }] });
     const onDiscardMaterials = vi.fn().mockResolvedValue(undefined);
     const hook = renderHook(() => useAssemblyDocumentEditorRecovery({ ...base, onDiscardMaterials }));
-    act(() => hook.result.current.deletePage(0, next, elements, [{ elementId: elements[0].id, materialId: 'kept' }]));
+    act(() => hook.result.current.deletePage(0, next, elements, false, [{ elementId: elements[0].id, materialId: 'kept' }]));
     expect(hook.result.current.pending?.elements).toEqual(elements);
     expect(hook.result.current.pending?.materialPlacements).toEqual([{ elementId: elements[0].id, materialId: 'kept' }]);
     expect(onDiscardMaterials).toHaveBeenCalledExactlyOnceWith([]);
@@ -114,7 +114,7 @@ describe('page deletion recovery lifecycle', () => {
     try {
       writeAssemblyDocumentEditorRecovery(localStorage, { version: 1, ...base, savedAt: 'now', elements });
       const hook = renderHook(props => useAssemblyDocumentEditorRecovery(props), { initialProps: base });
-      act(() => hook.result.current.deletePage(1, next, elements, []));
+      act(() => hook.result.current.deletePage(1, next, elements, false, []));
       hook.rerender({ ...base, ...next, dirty: true, elements: [{ ...elements[0], text: 'current edit' }] });
       // The old candidate must be unavailable even before the debounce writes.
       expect(hook.result.current.pending).toBeNull();
@@ -133,7 +133,7 @@ describe('page deletion recovery lifecycle', () => {
     const hook = renderHook(props => useAssemblyDocumentEditorRecovery(props), { initialProps: base });
     expect(hook.result.current.pending).not.toBeNull();
     if (afterDeletion) {
-      act(() => hook.result.current.deletePage(1, next, elements, []));
+      act(() => hook.result.current.deletePage(1, next, elements, false, []));
       hook.rerender({ ...base, ...next });
       expect(hook.result.current.pending).not.toBeNull();
     }
@@ -148,7 +148,7 @@ describe('page deletion recovery lifecycle', () => {
   it('does not retain the adjusted candidate for another document with matching version metadata', () => {
     writeAssemblyDocumentEditorRecovery(localStorage, { version: 1, ...base, savedAt: 'now', elements });
     const hook = renderHook(props => useAssemblyDocumentEditorRecovery(props), { initialProps: base });
-    act(() => hook.result.current.deletePage(1, next, elements, []));
+    act(() => hook.result.current.deletePage(1, next, elements, false, []));
     hook.rerender({ ...base, ...next, documentId: 'other' });
     expect(hook.result.current.pending).toBeNull();
   });

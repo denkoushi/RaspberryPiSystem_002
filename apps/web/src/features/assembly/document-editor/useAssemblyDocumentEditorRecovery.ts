@@ -196,7 +196,13 @@ export function useAssemblyDocumentEditorRecovery(input: {
     }
   };
 
-  const deletePage = (pageIndex: number, next: Pick<AssemblyDocumentEditorRecoveryMatch, 'baseUpdatedAt' | 'editVersion'>, currentElements: AssemblyProcedureOverlayElement[], placements: PendingMaterialPlacement[]) => {
+  const deletePage = (
+    pageIndex: number,
+    next: Pick<AssemblyDocumentEditorRecoveryMatch, 'baseUpdatedAt' | 'editVersion'>,
+    currentElements: AssemblyProcedureOverlayElement[],
+    hasUnsavedChanges: boolean,
+    placements: PendingMaterialPlacement[]
+  ) => {
     if (pending) {
       const survivingPages = new Map(currentElements.map(element => [element.id, element.pageIndex]));
       const removedIds = new Set(pending.elements.filter(element => element.pageIndex === pageIndex && !survivingPages.has(element.id)).map(element => element.id));
@@ -208,7 +214,7 @@ export function useAssemblyDocumentEditorRecovery(input: {
       const nextPlacements = pending.materialPlacements?.filter(item => !removedIds.has(item.elementId)) ?? [];
       void onDiscardMaterials?.((pending.materialPlacements ?? []).filter(item => removedIds.has(item.elementId))).catch(() => onStorageError?.());
       rebasePending({ ...pending, ...next, elements: nextElements, materialPlacements: nextPlacements });
-    } else if (dirty) {
+    } else if (hasUnsavedChanges) {
       saveImmediately(next, currentElements, placements);
     }
   };
