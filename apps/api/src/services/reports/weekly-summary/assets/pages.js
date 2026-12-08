@@ -160,9 +160,10 @@ const add=(html,key,per,extra)=>pages.push({html,key,per,...extra});
 
 /* 自主検査サマリー */
 const SUM_SUB=`<div class="sub" style="white-space:nowrap">左の数字は Cpk(測定箇所のうち最も低い値)。${TH} 以上で、他の条件も満たせば検査頻度を減らせる</div>`;
-const sumItems=['増やすべき','現状維持','判定できない','減らすべき'].flatMap(gn=>{
-  const ps=parts.map((p,i)=>[p,i]).filter(x=>freq(x[0])[0]===gn);if(!ps.length)return [];const gc=freq(ps[0][0])[1];
-  const head=`<div class="g2" style="border-color:${gc}"><i class="lb">検査頻度</i><b style="color:${gc}">${gn}</b><span>${ps.length}件</span></div>`;
+const GN={'増やすべき':'検査頻度を増やすべき','現状維持':'検査頻度は現状維持','判定できない':'検査頻度は判定できない','減らすべき':'検査頻度を減らすべき'};
+const sumItems=all=>['増やすべき','現状維持','判定できない','減らすべき'].flatMap(gn=>{
+  const ps=all.filter(x=>freq(x[0])[0]===gn);if(!ps.length)return [];const gc=freq(ps[0][0])[1];
+  const head=`<div class="g2" style="border-color:${gc}"><b style="color:${gc}">${GN[gn]}</b><span>${ps.length}件</span></div>`;
   return [{html:head,h:true},...ps.map(([p,i])=>({head,html:`<div class="r2">
 <div class="c2"><b style="color:${color(p)}">${enough(p)?cpkTxt(p.worstCpk):'—'}</b></div>
 <div class="m2"><div class="n2">${esc(p.name)}</div><div class="i2 b2">${esc(p.fhincd)}<br>${esc(p.machine)}</div></div>
@@ -171,12 +172,16 @@ const sumItems=['増やすべき','現状維持','判定できない','減らす
 <div class="s2"><i class="lb"></i>直近${D.periodDays}日 総測定数 ${total(p)}個</div><div class="s2"><i class="lb"></i>${esc(p.process)} ${esc(RES[p.resourceCd]??p.resourceCd)}</div></div>
 <div class="pg">${PP(i)}</div></div>`}))];
 });
-flow(sumItems,(k,inner)=>`<section class="page">
-<h1>自主検査サマリー</h1>
+/* 切削と研削でページを分ける */
+const PROCS=['切削','研削'],procOf=p=>PROCS.includes(p.process)?p.process:p.process||'';
+[...PROCS,...new Set(parts.map(procOf).filter(x=>!PROCS.includes(x)))].forEach(proc=>{const all=parts.map((p,i)=>[p,i]).filter(x=>procOf(x[0])===proc);if(!all.length)return;
+flow(sumItems(all),(k,inner)=>`<section class="page">
+<h1>自主検査サマリー${proc?` ${esc(proc)}`:''}</h1>
 ${k?'':SUM_SUB}
 ${inner}
 ${foot(LB.selfPeriod)}
-</section>`,s=>s).forEach((h,k)=>add(h,k?null:'自主検査サマリー',LB.selfPeriod));
+</section>`,s=>s).forEach((h,k)=>add(h,k?null:`自主検査サマリー${proc?` ${proc}`:''}`,LB.selfPeriod));
+});
 
 /* 機種別自主検査状況 */
 function covPage(L){
@@ -189,7 +194,7 @@ function covPage(L){
 <tr><th class="pg"></th>${cols.map((c,i)=>`${sp(i)}<th class="pg${g(i)}"><div class="vn">${esc(c.pg)}</div></th>`).join('')}</tr>
 <tr class="nm"><th></th>${cols.map((c,i)=>i>0&&key(i-1)===key(i)?'':`${sp(i)}<th colspan="${cols.filter((_,j)=>key(j)===key(i)).length}" class="${g(i).trim()}"><div class="vn">${esc(c.nm)}${c.h?`<small> ${esc(c.h.slice(-4))}</small>`:''}</div></th>`).join('')}</tr>`;
   const body=rows.map(r=>`<tr class="b"><td class="s">${esc(r.s)}</td>${r.cells.map((c,i)=>`${sp(i)}<td class="c${g(i)}">${mk(c)}</td>`).join('')}</tr>`).join('');
-  const LG=[['done','検査済み'],['wip','検査中'],['miss','加工済み・未検査'],['missm','加工済み(手動)・未検査'],['todo','加工前'],['nd','図面なし・加工済み'],['nt','図面なし・加工前'],['before','図面登録前に加工'],['none','この製番に無い工程']];
+  const LG=[['done','検査済み'],['wip','検査中'],['miss','加工済み・未検査'],['missm','加工済み(手動)・未検査'],['todo','加工前'],['nd','検査図面なし・加工済み'],['nt','検査図面なし・加工前'],['before','検査図面登録前に加工'],['none','この製番に無い工程']];
   return `<section class="page cov">
 <h1>機種別自主検査状況</h1>
 <div class="legend lg">${LG.filter(x=>has(x[0])).map(x=>`<span>${mk(x[0])}${x[1]}</span>`).join('')}</div>
@@ -231,7 +236,7 @@ LAY.details.forEach((L,i)=>{
   const hb=sec.querySelector('.ihead').getBoundingClientRect().bottom-sec.getBoundingClientRect().top;
   const html=detail(p,L,ci,cn,Math.max(20,Math.min(240,Math.floor((1123-hb-52)/n)-9)));
   const f=freq(p);
-  add(html,ci?null:`検査頻度 ${f[0]}`,LB.selfPeriod,{part:L.part,first:!ci,l2:ci?null:{a:p.name,b:`${p.fhincd} ・ ${p.machine}`,c:`${p.process} ${RES[p.resourceCd]??p.resourceCd}`}});
+  add(html,ci?null:GN[f[0]],LB.selfPeriod,{part:L.part,first:!ci,l2:ci?null:{a:p.name,b:`${p.fhincd} ・ ${p.machine}`,c:`${p.process} ${RES[p.resourceCd]??p.resourceCd}`}});
 });
 
 /* 数値データ */
