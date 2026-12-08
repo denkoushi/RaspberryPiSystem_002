@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
+import { shiftProcedurePageIndexes } from './assembly-procedure-document-page-index-rows.js';
 import { hasProcedurePageTemplateReferences } from './assembly-procedure-document-page-references.js';
 import { resolveProcedureCaptionFeedback } from './procedure-caption-feedback.js';
 import { resolveProcedureTextFeedback } from './procedure-text-feedback.js';
@@ -36,15 +37,7 @@ export async function deleteProcedurePageRows(tx: Prisma.TransactionClient, docu
   }
   await tx.assemblyProcedureDocumentPage.delete({ where: { documentId_pageIndex: where } });
   // The composite page FK cascades overlay indexes; do not shift overlays a second time.
-  for (const page of pages.filter(page => page.pageIndex > pageIndex)) {
-    await tx.assemblyProcedureDocumentPage.update({ where: { documentId_pageIndex: { documentId, pageIndex: page.pageIndex } }, data: { pageIndex: page.pageIndex - 1 } });
-  }
-  const links = await tx.procedureVideoLink.findMany({ where: { assemblyProcedureDocumentId: documentId, pageIndex: { gt: pageIndex } }, orderBy: { pageIndex: 'asc' } });
-  for (const link of links) {
-    await tx.procedureVideoLink.update({ where: { id: link.id }, data: { pageIndex: link.pageIndex - 1 } });
-  }
-  await tx.assemblyProcedureCaptionFeedback.updateMany({ where: { documentId, pageIndex: { gt: pageIndex } }, data: { pageIndex: { decrement: 1 } } });
-  await tx.assemblyProcedureTextFeedback.updateMany({ where: { documentId, pageIndex: { gt: pageIndex } }, data: { pageIndex: { decrement: 1 } } });
+  await shiftProcedurePageIndexes(tx, documentId, pageIndex, -1);
   if (pageIndex === pages[0].pageIndex) {
     await tx.assemblyProcedureDocument.update({ where: { id: documentId }, data: { imageRelativePath: pages[1].imageRelativePath } });
   }

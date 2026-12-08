@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
+import { setProcedurePageIndex } from './assembly-procedure-document-page-index-rows.js';
 import { hasProcedurePageTemplateReferences } from './assembly-procedure-document-page-references.js';
 
 export async function moveProcedurePageRows(tx: Prisma.TransactionClient, documentId: string, from: number, to: number): Promise<boolean> {
@@ -22,15 +23,7 @@ export async function moveProcedurePageRows(tx: Prisma.TransactionClient, docume
     tx.assemblyProcedureTextFeedback.aggregate({ where: { documentId }, _max: { pageIndex: true } })
   ]);
   const temporary = Math.max(pages[pages.length - 1].pageIndex, links._max.pageIndex ?? 0, captions._max.pageIndex ?? 0, text._max.pageIndex ?? 0) + 1;
-  const setPageIndex = async (pageIndex: number, nextIndex: number) => {
-    const where = { documentId, pageIndex };
-    const data = { pageIndex: nextIndex };
-    // The composite FK cascades the index to the page's overlays.
-    await tx.assemblyProcedureDocumentPage.update({ where: { documentId_pageIndex: where }, data });
-    await tx.procedureVideoLink.updateMany({ where: { assemblyProcedureDocumentId: documentId, pageIndex }, data });
-    await tx.assemblyProcedureCaptionFeedback.updateMany({ where, data });
-    await tx.assemblyProcedureTextFeedback.updateMany({ where, data });
-  };
+  const setPageIndex = (pageIndex: number, nextIndex: number) => setProcedurePageIndex(tx, documentId, pageIndex, nextIndex);
 
   // Vacate the source slot, then shift each page into the slot just vacated.
   await setPageIndex(from, temporary);
