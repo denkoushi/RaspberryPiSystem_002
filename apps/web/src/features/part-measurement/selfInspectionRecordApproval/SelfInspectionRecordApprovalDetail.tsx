@@ -238,6 +238,15 @@ function InvalidationHistoryDetail({
     (session?.inspectorEntries ?? []).map((entry) => [entry.entryIndex, entry])
   );
 
+  const finalJudgementTimes = (session?.inspectorEntries ?? []).flatMap((entry) =>
+    entry.values.flatMap((value) =>
+      value.finalJudgementStatus && value.judgedAt
+        ? [value.judgedAt]
+        : []
+    )
+  );
+  const latestFinalJudgement = finalJudgementTimes.sort().at(-1);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="rounded border border-rose-300/50 bg-rose-500/15 p-3 text-rose-50">
@@ -313,6 +322,9 @@ function InvalidationHistoryDetail({
                         </td>
                         <td className="px-3 py-2 font-mono text-sky-100">
                           {inspectorValue?.inspectorJudgementResult ?? inspectorValue?.inspectorValue ?? '—'}
+                          {inspectorValue?.finalJudgementStatus
+                            ? ` / ${inspectorJudgementLabel(inspectorValue.finalJudgementStatus)}`
+                            : ''}
                         </td>
                         {valueIndex === 0 ? (
                           <td className="px-3 py-2 align-top text-white/70" rowSpan={entry.values.length}>
@@ -329,8 +341,12 @@ function InvalidationHistoryDetail({
 
           <div className="grid gap-3 lg:grid-cols-2">
             <div className="rounded border border-white/10 bg-slate-950/40 p-3">
-              <h3 className="font-semibold">承認履歴</h3>
-              {session.recordApproval ? (
+              <h3 className="font-semibold">{latestFinalJudgement ? '最終判定' : '承認履歴'}</h3>
+              {latestFinalJudgement ? (
+                <p className="mt-2 text-sm text-white/70">
+                  {formatDateTime(latestFinalJudgement)}
+                </p>
+              ) : session.recordApproval ? (
                 <p className="mt-2 text-sm text-white/70">
                   {formatDateTime(session.recordApproval.approvedAt)} /{' '}
                   {session.recordApproval.approverEmployeeNameSnapshot}

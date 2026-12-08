@@ -61,6 +61,7 @@ export type SelfInspectionReductionPart = {
   latestDecision: {
     id: string;
     direction: 'reduce' | 'restore';
+    fromLevel?: SelfInspectionReductionLevel;
     toLevel: SelfInspectionReductionLevel;
     decidedAt: string;
     approverName: string;

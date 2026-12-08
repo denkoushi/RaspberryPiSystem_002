@@ -458,11 +458,11 @@ export async function listSelfInspectionRecordApprovals(params?: {
 
 export async function getSelfInspectionRecordApprovalSession(
   sessionId: string
-): Promise<SelfInspectionRecordApprovalSessionDetailDto> {
-  const { data } = await api.get<{ session: SelfInspectionRecordApprovalSessionDetailDto }>(
-    `/part-measurement/self-inspection/record-approvals/sessions/${sessionId}`
-  );
-  return data.session;
+): Promise<SelfInspectionRecordApprovalSessionDetailDto | null> {
+  const response = await api.get<{ session: SelfInspectionRecordApprovalSessionDetailDto }>(
+    `/part-measurement/self-inspection/record-approvals/sessions/${sessionId}`,
+    { validateStatus: (status) => status === 200 || status === 404 });
+  return response.status === 404 ? null : response.data.session;
 }
 
 export type SelfInspectionRecordApprovalApproverResolveResult =
