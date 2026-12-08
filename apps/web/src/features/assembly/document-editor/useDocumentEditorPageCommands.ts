@@ -104,7 +104,7 @@ export function useDocumentEditorPageCommands(session: Session) {
       const nextBaseline = overlayDraftSnapshot(savedElements);
       const nextElements = insert(draftElements);
       if (inlineDraft) dispatch({ type: 'update', element: inlineDraft });
-      dispatch({ type: 'shiftPages', afterPageIndex, pageCount, importedElements });
+      dispatch({ type: 'transformPages', transform: insert });
       setInlineDraft(null);
       setBaselineSnapshot(nextBaseline);
       setDocument(current => ({ ...next, assets: { ...current?.assets, ...next.assets } }));

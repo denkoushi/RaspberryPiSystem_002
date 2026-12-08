@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createOverlayForRange, moveOverlayPage, removeOverlayPage } from './assemblyDocumentEditorDraft';
+import { createOverlayForRange, moveOverlayPage, removeOverlayPage, shiftOverlayPages } from './assemblyDocumentEditorDraft';
 import { historyReducer, type OverlayHistory } from './documentEditorHistory';
 
 const bbox = { xRatio: 0.1, yRatio: 0.1, widthRatio: 0.2, heightRatio: 0.2 };
@@ -136,9 +136,9 @@ describe('page operations applied to every history snapshot', () => {
   const later = elements.map(element => ({ ...element, zIndex: 2 }));
   const imported = { ...createOverlayForRange('TEXT', 1, bbox), id: 'imported' };
 
-  it('shiftPages shifts past, present, future and the drag baseline, appending imported elements to the end of each', () => {
+  it('an insert transform shifts past, present, future and the drag baseline, appending imported elements to the end of each', () => {
     const initial: OverlayHistory = { past: [elements], present: edited, future: [later], dragStart: elements };
-    const next = historyReducer(initial, { type: 'shiftPages', afterPageIndex: 0, pageCount: 2, importedElements: [imported] });
+    const next = historyReducer(initial, { type: 'transformPages', transform: items => [...shiftOverlayPages(items, 0, 2), imported] });
     for (const snapshot of [...next.past, next.present, ...next.future, next.dragStart!]) {
       expect(ids(snapshot)).toEqual([['page-0', 0], ['page-1', 3], ['page-2', 4], ['imported', 1]]);
     }
@@ -152,8 +152,8 @@ describe('page operations applied to every history snapshot', () => {
     expect(historyReducer(historyReducer(undone, { type: 'redo' }), { type: 'redo' }).present).toBe(next.future[0]);
   });
 
-  it('shiftPages without imported elements and without a count shifts by one and appends nothing', () => {
-    const next = historyReducer({ past: [], present: elements, future: [], dragStart: null }, { type: 'shiftPages', afterPageIndex: 1 });
+  it('an insert transform without imported elements and without a count shifts by one and appends nothing', () => {
+    const next = historyReducer({ past: [], present: elements, future: [], dragStart: null }, { type: 'transformPages', transform: items => shiftOverlayPages(items, 1) });
     expect(ids(next.present)).toEqual([['page-0', 0], ['page-1', 1], ['page-2', 3]]);
     expect(next.past).toEqual([]);
     expect(next.dragStart).toBeNull();
@@ -170,7 +170,7 @@ describe('page operations applied to every history snapshot', () => {
   });
 
   it.each([
-    ['shiftPages', { type: 'shiftPages', afterPageIndex: 5 }],
+    ['insert transform', { type: 'transformPages', transform: (items: typeof elements) => shiftOverlayPages(items, 5) }],
     ['transformPages', { type: 'transformPages', transform: (items: typeof elements) => items }]
   ] as const)('%s keeps consecutive duplicate snapshots, unlike deletePage', (_name, action) => {
     const state: OverlayHistory = { past: [elements, elements], present: elements, future: [elements, elements], dragStart: null };

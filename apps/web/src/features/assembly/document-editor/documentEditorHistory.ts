@@ -1,4 +1,4 @@
-import { overlayDraftReducer, overlayDraftSnapshot, removeOverlayPage, shiftOverlayPages, type OverlayDraftAction } from './assemblyDocumentEditorDraft';
+import { overlayDraftReducer, overlayDraftSnapshot, removeOverlayPage, type OverlayDraftAction } from './assemblyDocumentEditorDraft';
 import { matchesMaterialPlacement, removeMaterialPlacements, type PendingMaterialPlacement } from './documentEditorMaterialPlacements';
 
 import type { AssemblyProcedureOverlayElement } from '@raspi-system/shared-types';
@@ -6,7 +6,6 @@ import type { AssemblyProcedureOverlayElement } from '@raspi-system/shared-types
 export type MaterialHistoryUpdate = { placement: PendingMaterialPlacement; assetId?: string };
 export type OverlayHistoryAction = OverlayDraftAction
   | { type: 'releaseMaterials'; placements: PendingMaterialPlacement[]; replacement?: AssemblyProcedureOverlayElement; preserveHistory?: boolean }
-  | { type: 'shiftPages'; afterPageIndex: number; pageCount?: number; importedElements?: AssemblyProcedureOverlayElement[] }
   | { type: 'deletePage'; pageIndex: number }
   | { type: 'transformPages'; transform: (elements: AssemblyProcedureOverlayElement[]) => AssemblyProcedureOverlayElement[] }
   | { type: 'undo'; restoredMaterials?: MaterialHistoryUpdate[]; failedMaterials?: PendingMaterialPlacement[] }
@@ -47,13 +46,6 @@ export function historyReducer(state: OverlayHistory, action: OverlayHistoryActi
   if (action.type === 'transformPages') {
     const { transform } = action;
     return { past: state.past.map(transform), present: transform(state.present), future: state.future.map(transform), dragStart: state.dragStart ? transform(state.dragStart) : null };
-  }
-  if (action.type === 'shiftPages') {
-    const shift = (elements: AssemblyProcedureOverlayElement[]) => [
-      ...shiftOverlayPages(elements, action.afterPageIndex, action.pageCount),
-      ...(action.importedElements ?? [])
-    ];
-    return { past: state.past.map(shift), present: shift(state.present), future: state.future.map(shift), dragStart: state.dragStart ? shift(state.dragStart) : null };
   }
   if (action.type === 'beginDrag') return { ...state, dragStart: state.present };
   if (action.type === 'endDrag') {

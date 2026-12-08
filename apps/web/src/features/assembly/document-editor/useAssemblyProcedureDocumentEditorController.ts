@@ -161,8 +161,9 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
       try {
         const next = await addBlankAssemblyProcedurePage({ id: document.id, holderToken: editLease.holderToken, expectedEditVersion: document.editVersion ?? 0, afterPageIndex: selectedPageIndex });
         setDocument(current => ({ ...next, assets: { ...next.assets, ...current?.assets } }));
-        setBaselineSnapshot(current => current === null ? null : overlayDraftSnapshot(shiftOverlayPages(JSON.parse(current) as AssemblyProcedureOverlayElement[], selectedPageIndex)));
-        dispatch({ type: 'shiftPages', afterPageIndex: selectedPageIndex });
+        const insert = (elements: AssemblyProcedureOverlayElement[]) => shiftOverlayPages(elements, selectedPageIndex);
+        setBaselineSnapshot(current => current === null ? null : overlayDraftSnapshot(insert(JSON.parse(current) as AssemblyProcedureOverlayElement[])));
+        dispatch({ type: 'transformPages', transform: insert });
         dispatch({ type: 'splitLayout', pageIndex: selectedPageIndex, elements: proposed, nextPageElements });
         setMessage('2ページに分けました');
         return true;
