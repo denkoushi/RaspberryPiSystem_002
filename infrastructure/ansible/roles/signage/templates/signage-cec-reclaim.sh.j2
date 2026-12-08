@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -u
+
+# HDMI-CEC でテレビの入力をこの Pi の HDMI に戻す。朝礼の時間帯(JST)は何もしない。
+# テレビが電源オフ/スタンバイのときは起こさない。常に exit 0 で終わる。
+CEC_DEV="${SIGNAGE_CEC_DEV:-/dev/cec0}"
+SKIP_START="${SIGNAGE_CEC_SKIP_START:-0730}"
+SKIP_END="${SIGNAGE_CEC_SKIP_END:-0930}"
+NOW_HHMM="${SIGNAGE_CEC_NOW_HHMM:-$(TZ=Asia/Tokyo date +%H%M)}"
+
+log() { echo "signage-cec-reclaim: $*"; }
+
+if [[ "$((10#${NOW_HHMM}))" -ge "$((10#${SKIP_START}))" && "$((10#${NOW_HHMM}))" -lt "$((10#${SKIP_END}))" ]]; then
+  log "skip: morning meeting window"
+  exit 0
+fi
+
+if [[ ! -e "${CEC_DEV}" ]] || ! command -v cec-ctl >/dev/null 2>&1; then
+  log "skip: ${CEC_DEV} or cec-ctl is missing"
+  exit 0
+fi
+
+cec() { timeout 10 cec-ctl -d "${CEC_DEV}" "$@"; }
+
+CEC_INFO=$(cec 2>/dev/null || true)
+# 未登録(Logical Address Mask が 0x0000)のときだけ登録し、情報を取り直す
+if grep -Eq 'Logical Address Mask[[:space:]]*:[[:space:]]*0x0000' <<<"${CEC_INFO}"; then
+  if ! cec --playback --osd-name Signage >/dev/null 2>&1; then
+    log "skip: register failed"
+    exit 0
+  fi
+  CEC_INFO=$(cec 2>/dev/null || true)
+fi
+
+PHYS_ADDR=$(sed -n 's/^[[:space:]]*Physical Address[[:space:]]*:[[:space:]]*\([0-9a-fA-F.]*\).*/\1/p' <<<"${CEC_INFO}" | head -n1)
+if [[ -z "${PHYS_ADDR}" || "${PHYS_ADDR}" == "f.f.f.f" ]]; then
+  log "skip: no physical address"
+  exit 0
+fi
+
+POWER_OUT=$(cec --to 0 --give-device-power-status 2>&1 || true)
+if ! grep -q 'pwr-state: on' <<<"${POWER_OUT}"; then
+  log "skip: tv is not on"
+  exit 0
+fi
+
+if cec --active-source "phys-addr=${PHYS_ADDR}" >/dev/null 2>&1; then
+  log "sent active-source ${PHYS_ADDR}"
+else
+  log "send failed"
+fi
+exit 0

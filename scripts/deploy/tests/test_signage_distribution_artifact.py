@@ -56,7 +56,7 @@ class SignageDistributionArtifactTest(unittest.TestCase):
             self.assertEqual(verified["descriptor"], first_result)
             self.assertEqual(verified["manifest"]["sourceSha"], self.SOURCE_SHA)
             self.assertEqual(verified["manifest"]["artifactKind"], "pi3-signage-release")
-            self.assertEqual(len(verified["manifest"]["files"]), 16)
+            self.assertEqual(len(verified["manifest"]["files"]), 19)
             self.assertFalse(
                 any(record["templated"] for record in verified["manifest"]["files"])
             )
@@ -67,7 +67,7 @@ class SignageDistributionArtifactTest(unittest.TestCase):
                     [member.name for member in members],
                     sorted(member.name for member in members),
                 )
-                self.assertEqual(len(members), 17)
+                self.assertEqual(len(members), 20)
                 for member in members:
                     self.assertTrue(member.isreg())
                     self.assertEqual(member.mtime, 0)
@@ -133,7 +133,7 @@ class SignageDistributionArtifactTest(unittest.TestCase):
 
             self.assertEqual(
                 distribution.validate_tree(candidate),
-                {"artifactKind": "pi3-signage-release", "fileCount": 16},
+                {"artifactKind": "pi3-signage-release", "fileCount": 19},
             )
 
             unexpected = candidate / "unexpected"

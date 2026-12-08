@@ -23,6 +23,8 @@
               'signage-lite-update.timer',
               'signage-lite-watchdog.service',
               'signage-lite-watchdog.timer',
+              'signage-cec-reclaim.service',
+              'signage-cec-reclaim.timer',
               'signage-daily-reboot.service',
               'signage-daily-reboot.timer'
             ]

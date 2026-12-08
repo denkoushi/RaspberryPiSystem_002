@@ -64,6 +64,8 @@ ALLOWED_UNITS = frozenset(
         "signage-lite-update.timer",
         "signage-lite-watchdog.service",
         "signage-lite-watchdog.timer",
+        "signage-cec-reclaim.service",
+        "signage-cec-reclaim.timer",
         "signage-daily-reboot.service",
         "signage-daily-reboot.timer",
         "haizen-agent.service",
@@ -73,6 +75,7 @@ TRANSIENT_ONESHOT_TIMER_BY_UNIT = {
     "status-agent.service": "status-agent.timer",
     "signage-lite-update.service": "signage-lite-update.timer",
     "signage-lite-watchdog.service": "signage-lite-watchdog.timer",
+    "signage-cec-reclaim.service": "signage-cec-reclaim.timer",
     "signage-daily-reboot.service": "signage-daily-reboot.timer",
 }
 TRANSIENT_ONESHOT_UNITS = frozenset(TRANSIENT_ONESHOT_TIMER_BY_UNIT)

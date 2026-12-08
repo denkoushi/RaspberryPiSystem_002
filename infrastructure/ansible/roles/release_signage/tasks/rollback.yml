@@ -1,9 +1,16 @@
 ---
+- name: Find which optional Pi3 units are loaded
+  ansible.builtin.include_tasks: optional_units.yml
+  when: release_signage_services_stopped | default(false) | bool
+
 - name: Stop Pi3 units before restoring the previous release
   ansible.builtin.systemd:
     name: "{{ item }}"
     state: stopped
-  loop: "{{ ['lightdm.service'] + release_signage_stop_services }}"
+  loop: >-
+    {{ (['lightdm.service'] + release_signage_stop_services)
+       | reject('in', release_signage_absent_optional_units)
+       | list }}
   when: release_signage_services_stopped | default(false) | bool
 
 - name: Atomically restore Pi3 current from previous
@@ -25,6 +32,16 @@
     daemon_reload: true
   when: release_signage_services_stopped | default(false) | bool
 
+- name: Find which optional Pi3 units are loaded
+  ansible.builtin.include_tasks: optional_units.yml
+  when: release_signage_services_stopped | default(false) | bool
+
+- name: Record the loaded restored Pi3 Signage units
+  ansible.builtin.set_fact:
+    release_signage_restored_units: >-
+      {{ release_signage_services | reject('in', release_signage_absent_optional_units) | list }}
+  when: release_signage_services_stopped | default(false) | bool
+
 - name: Start the restored Pi3 display manager
   ansible.builtin.systemd:
     name: lightdm.service
@@ -35,11 +52,13 @@
   ansible.builtin.systemd:
     name: "{{ item }}"
     state: started
-  loop: "{{ release_signage_services }}"
+  loop: "{{ release_signage_restored_units }}"
   when: release_signage_services_stopped | default(false) | bool
 
 - name: Verify the complete restored Pi3 runtime
   ansible.builtin.import_tasks: health_checks.yml
+  vars:
+    release_signage_health_units: "{{ release_signage_restored_units }}"
   when: release_signage_services_stopped | default(false) | bool
 
 - name: Record completed Pi3 rollback

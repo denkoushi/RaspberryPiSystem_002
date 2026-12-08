@@ -1452,6 +1452,27 @@ const textX = x + textAreaX;
 
 ---
 
+## KB-460: サイネージのテレビ入力を HDMI-CEC で自動復帰させる
+
+**実装日**: 2026-12-08
+
+**目的**: Pi3 サイネージ（`raspberrypi3`）の接続先は ASTEX 4K Android TV の HDMI1。リモコンで他の入力に切り替えられても、Pi の入力へ戻す。
+
+**仕組み**: `signage-cec-reclaim.timer` が5分おき（起動3分後から）に `/usr/local/bin/signage-cec-reclaim.sh` を実行し、`cec-ctl`（v4l-utils）で active-source を送る。`cec-ctl` は標準の反映(release_signage)では入れない。raspberrypi3 には 2026-12-08 時点で v4l-utils が入っており、KMS(`vc4-kms-v3d`)で `/dev/cec0` があることを確認済み。端末を作り直すときは v4l-utils を入れる。
+
+**動かさない条件**（いずれも何もせず正常終了）:
+- JST 07:30〜09:30 は朝礼で別入力を使うため送らない（`TZ=Asia/Tokyo` で判定）。
+- テレビの電源状態が `on` でないとき（スタンバイ・無応答）。電源オフのテレビは起こさない。
+- `/dev/cec0` か `cec-ctl` が無いとき。
+
+**確認**: `journalctl -u signage-cec-reclaim.service`（`sent active-source 1.0.0.0` が出れば送信済み）
+
+**停止**: `sudo systemctl disable --now signage-cec-reclaim.timer`
+
+**注意**: テレビ側の HDMI-CEC 設定は有効のままにする。無効だと入力は戻らない。
+
+---
+
 ## サイネージ関連の残タスク
 
 ### 1. レイアウト設定機能の完成度向上（優先度: 中）

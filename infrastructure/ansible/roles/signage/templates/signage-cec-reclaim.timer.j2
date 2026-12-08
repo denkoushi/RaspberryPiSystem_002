@@ -1,0 +1,11 @@
+[Unit]
+Description=Signage HDMI-CEC input reclaim timer
+After=network-online.target
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
