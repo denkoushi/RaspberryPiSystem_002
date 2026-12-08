@@ -26,7 +26,8 @@ export function placeForwardBar(bar: GanttBar, drop: NonNullable<ForwardDragPrev
   }
 }
 
-const DROP_OVERLAYS = '[data-later-queue], [data-forward-queue], [data-planning-send-out]';
+const OVERLAY_ATTRIBUTES = ['data-later-queue', 'data-forward-queue', 'data-planning-send-out'];
+const DROP_OVERLAYS = OVERLAY_ATTRIBUTES.map((name) => `[${name}]`).join(', ');
 
 type Box = { left: number; top: number; right: number; bottom: number };
 type CachedLane = { box: Box; resource: string | undefined; rowKey: string | undefined; trackLeft: number | null };
@@ -34,6 +35,7 @@ type DropCache = {
   board: Element;
   laneList: readonly ForwardDragLane[];
   lanes: readonly CachedLane[];
+  overlays: readonly { element: Element; box: Box }[];
   scrolls: readonly (readonly [Element, number, number])[];
   page: readonly [number, number];
 };
@@ -58,10 +60,35 @@ let cacheActive = false;
 let cache: DropCache | null = null;
 let cacheDirty = true;
 let cacheUnusable = false;
-const markDirty = () => { cacheDirty = true; };
+const viewportRects = new Map<HTMLElement, DOMRect>();
+const viewportBoxes = new Map<HTMLElement, Box>();
+let zoom: number | undefined;
+const markDirty = () => { cacheDirty = true; viewportRects.clear(); viewportBoxes.clear(); zoom = undefined; };
+
+export function forwardDropViewportRect(viewport: HTMLElement) {
+  if (!cacheActive) return viewport.getBoundingClientRect();
+  let rect = viewportRects.get(viewport);
+  if (!rect) {
+    rect = viewport.getBoundingClientRect();
+    viewportRects.set(viewport, rect);
+  }
+  return rect;
+}
+
+export function forwardDropZoom() {
+  // Large-screen mode dispatches resize when it changes the root CSS zoom.
+  return cacheActive ? (zoom ??= pageZoom()) : pageZoom();
+}
 
 // Layout can change with no scroll or resize event (row heights, shelf open/close), so observe the elements that hold the lanes.
 let observer: ResizeObserver | null = null;
+let overlayObserver: MutationObserver | null = null;
+function invalidateChangedOverlays(records: MutationRecord[]) {
+  if (records.some((record) => record.type === 'attributes'
+    ? OVERLAY_ATTRIBUTES.includes(record.attributeName!) || (record.target as Element).matches(DROP_OVERLAYS)
+    : [...record.addedNodes, ...record.removedNodes].some((node) =>
+      node instanceof Element && (node.matches(DROP_OVERLAYS) || node.querySelector(DROP_OVERLAYS))))) markDirty();
+}
 const observed = new Set<Element>();
 const geometryListeners = new Set<() => void>();
 export const notifyForwardDropGeometry = () => { markDirty(); geometryListeners.forEach((listener) => listener()); };
@@ -91,6 +118,9 @@ export function beginForwardDropCache() {
   if (cacheActive) return;
   cacheActive = true;
   markDirty();
+  overlayObserver = new MutationObserver(invalidateChangedOverlays);
+  overlayObserver.observe(document.body, { subtree: true, childList: true, attributes: true,
+    attributeFilter: [...OVERLAY_ATTRIBUTES, 'style', 'class', 'hidden'] });
   window.addEventListener('scroll', markDirty, true);
   window.addEventListener('resize', markDirty);
   activityListeners.forEach((listener) => listener());
@@ -110,6 +140,9 @@ export function endForwardDropCache() {
   sortedBars.clear();
   cache = null;
   cacheUnusable = false;
+  markDirty();
+  overlayObserver?.disconnect();
+  overlayObserver = null;
   observer?.disconnect();
   observer = null;
   observed.clear();
@@ -124,11 +157,16 @@ const contains = (box: Box, x: number, y: number) => x >= box.left && x < box.ri
 
 // Only the part a scroll viewport shows can be hit, and its scrollbars are not a drop target.
 function viewportBox(viewport: HTMLElement): Box {
-  const rect = viewport.getBoundingClientRect();
-  const scale = viewport.offsetWidth > 0 ? rect.width / viewport.offsetWidth : 1;
+  const cached = viewportBoxes.get(viewport);
+  if (cached) return cached;
+  const rect = forwardDropViewportRect(viewport);
+  const width = viewport.offsetWidth;
+  const scale = width > 0 ? rect.width / width : 1;
   const left = rect.left + viewport.clientLeft * scale;
   const top = rect.top + viewport.clientTop * scale;
-  return { left, top, right: left + viewport.clientWidth * scale, bottom: top + viewport.clientHeight * scale };
+  const box = { left, top, right: left + viewport.clientWidth * scale, bottom: top + viewport.clientHeight * scale };
+  if (cacheActive) viewportBoxes.set(viewport, box);
+  return box;
 }
 function visibleBox(element: Element): Box {
   const own = element.getBoundingClientRect();
@@ -143,18 +181,22 @@ function buildDropCache(board: Element, laneList: readonly ForwardDragLane[]): D
   const lanes = Array.from(board.querySelectorAll<HTMLElement>('[data-gantt-lane]')).map((element): CachedLane => ({
     box: visibleBox(element), resource: element.dataset.resourceCode, rowKey: element.dataset.ganttWindowRow,
     trackLeft: element.querySelector('[data-gantt-track]')?.getBoundingClientRect().left ?? null }));
-  observeLayout([board, ...viewports, ...viewports.flatMap((viewport) => Array.from(viewport.children))]);
+  const overlays = Array.from(document.querySelectorAll(DROP_OVERLAYS), (element) => ({ element, box: visibleBox(element) }));
+  observeLayout([board, ...viewports, ...viewports.flatMap((viewport) => Array.from(viewport.children)), ...overlays.map(({ element }) => element)]);
   cacheUnusable = !lanes.some((lane) => area(lane.box) > 0);
-  return { board, laneList, lanes, scrolls: viewports.map((element) => [element, element.scrollLeft, element.scrollTop] as const),
+  return { board, laneList, lanes, overlays, scrolls: viewports.map((element) => [element, element.scrollLeft, element.scrollTop] as const),
     page: [window.scrollX, window.scrollY] };
 }
 
 function currentDropCache(board: Element, laneList: readonly ForwardDragLane[]): DropCache | null {
   if (!cacheActive) return null;
+  if (overlayObserver) invalidateChangedOverlays(overlayObserver.takeRecords()); // Also cover same-task drops.
   const stale = cacheDirty || !cache || cache.board !== board || cache.laneList !== laneList
     || cache.page[0] !== window.scrollX || cache.page[1] !== window.scrollY
     || cache.scrolls.some(([element, left, top]) => element.scrollLeft !== left || element.scrollTop !== top);
   if (stale) {
+    // Scroll offsets may change before their event arrives.
+    if (!cacheDirty) markDirty();
     if (cache?.laneList !== laneList) sortedBars.clear();
     cache = buildDropCache(board, laneList);
     cacheDirty = false;
@@ -171,10 +213,8 @@ export function findForwardDrop(clientX: number, clientY: number, source: GanttB
   let rowKey: string | undefined;
   let trackLeft: number | null;
   if (cached) {
-    // Overlays may cover a lane but must never receive a Gantt drop. They can appear at any frame, so they are read live.
-    const overlay = Array.from(document.querySelectorAll<HTMLElement>(DROP_OVERLAYS))
-      .some((element) => contains(visibleBox(element), clientX, clientY));
-    if (overlay) return null;
+    // Overlays may cover a lane but must never receive a Gantt drop.
+    if (cached.overlays.some(({ box }) => contains(box, clientX, clientY))) return null;
     // Later lanes are descendants of earlier ones in document order, so the last match is the innermost.
     const lane = cached.lanes.filter((candidate) => contains(candidate.box, clientX, clientY)).at(-1);
     targetResource = lane?.resource;
@@ -193,7 +233,7 @@ export function findForwardDrop(clientX: number, clientY: number, source: GanttB
   if (!targetResource || !allowed?.has(targetResource) || !entryMode && source.item.kind === 'test' && targetResource !== source.resource) return null;
   const targetLane = lanes.find((candidate) => candidate.resource === targetResource && (!candidate.rowKey || candidate.rowKey === rowKey));
   if (!targetLane || trackLeft === null) return null;
-  return forwardDropInLane((clientX - trackLeft) / pageZoom(), source, targetLane, lanes, start, dayWidth, moving, entryMode);
+  return forwardDropInLane((clientX - trackLeft) / forwardDropZoom(), source, targetLane, lanes, start, dayWidth, moving, entryMode);
 }
 
 const sortedBars = new Map<ForwardDragLane, {
