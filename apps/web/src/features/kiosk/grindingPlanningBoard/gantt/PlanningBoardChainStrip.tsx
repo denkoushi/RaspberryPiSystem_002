@@ -12,6 +12,7 @@ import { PlanningBoardPiecePopover } from '../PlanningBoardPiecePopover';
 import { ganttResourceLabel } from './ganttResourceLabel';
 import { type ChainStripBar, planningBoardPieceQuantity, planningBoardProcessGroupKey } from './planningBoardChainStripBars';
 import { PlanningBoardPalletKeypad } from './PlanningBoardPalletKeypad';
+import { ganttBarBackground } from './planningBoardSeibanColor';
 
 import type { PlanningBoardMount } from './planningBoardGanttViewTypes';
 import type { PlanningBoardChainView } from './usePersistedPlanningBoardChainView';
@@ -30,6 +31,7 @@ type Props = {
   disabled?: boolean;
   pieceDisabled?: boolean;
   bars: ChainStripBar[];
+  seibanColors?: ReadonlyMap<string, string>;
   pieceRanges?: ReadonlyMap<string, string>;
   resourceNameMap: Record<string, string[]>;
   currentItemId: string | null;
@@ -49,7 +51,7 @@ function nonconformityPanelStyle(button: HTMLButtonElement, count: number): CSSP
     ...(bar && bar.left < 600 ? { right: 8 } : { left: 8 }) };
 }
 
-export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, pieceRanges, resourceNameMap, currentItemId, nonconformityResourceCd = bars[0]!.resource, onStep, onClose, chainView, onChainViewToggle, onCompleteToggle, mount, canMount, completionPendingItemIds, disabled, pieceDisabled, palletRequest }: Props) {
+export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, seibanColors, bars, pieceRanges, resourceNameMap, currentItemId, nonconformityResourceCd = bars[0]!.resource, onStep, onClose, chainView, onChainViewToggle, onCompleteToggle, mount, canMount, completionPendingItemIds, disabled, pieceDisabled, palletRequest }: Props) {
   const part = bars[0]!.item;
   const [palletFor, setPalletFor] = useState<string | null>(null);
   const [undoFor, setUndoFor] = useState<string | null>(null);
@@ -99,8 +101,9 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, bars, pi
           pieceIndex > 0 && 'ml-1 before:absolute before:-left-[7px] before:inset-y-1.5 before:w-px before:bg-slate-400')}>
           <div className={clsx('flex shrink-0 items-center gap-1.5',
             press && 'cursor-pointer',
-            current ? 'z-[2] h-[42px] -translate-y-[14px] rounded-md bg-yellow-400 px-2.5 shadow-[0_12px_0_-4px_rgba(15,23,42,.35),0_16px_22px_rgba(0,0,0,.6)]' : 'h-full rounded px-1.5',
+            current ? 'z-[2] h-[42px] -translate-y-[14px] rounded-md px-2.5 shadow-[0_12px_0_-4px_rgba(15,23,42,.35),0_16px_22px_rgba(0,0,0,.6)]' : 'h-full rounded px-1.5',
             item.isCompleted && 'text-slate-500')}
+            style={current ? { background: ganttBarBackground(seibanColors?.get(item.fseiban), bar.tone === 'late', bar.opSplitIndex) } : undefined}
             onClick={press ? (event) => { if (event.target instanceof Element && event.currentTarget.contains(event.target) && !event.target.closest('button')) press(); } : undefined}>
             {!item.isCompleted && <span className="contents text-sm font-bold tabular-nums [&>span>button]:h-[30px] [&>span>button]:min-h-0 [&>span>button]:min-w-0 [&>span>button]:px-1.5 [&>span>button]:text-sm [&>span>button]:font-bold [&>span>button]:text-slate-100">
               <PlanningBoardPiecePopover item={item} variant="gantt" stripQuantity={quantity} selected={selectedItemIds.has(item.itemId)} disabled={pieceDisabled || pending} />

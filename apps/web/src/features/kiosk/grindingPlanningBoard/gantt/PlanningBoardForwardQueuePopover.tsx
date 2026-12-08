@@ -261,7 +261,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
   };
   const resourceLabel = ganttResourceLabel(openBar.resource, resourceNameMap[openBar.resource]);
   return createPortal(<div ref={panel} data-forward-queue data-pinned={isPinned} role="region" aria-label={`${resourceLabel} の次にやる順`}
-    className={clsx(isPinned ? 'border-2 border-amber-400' : 'border border-slate-600', 'fixed z-[100] max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-auto rounded-lg bg-slate-900 p-2 text-slate-100 shadow-xl')}
+    className={clsx(isPinned ? 'border-2 border-amber-400' : 'border border-slate-600', 'fixed z-[100] max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-auto rounded-lg bg-slate-900 p-2 text-slate-100 -translate-x-1 -translate-y-1.5 shadow-[4px_4px_8px_rgba(0,0,0,.9),12px_12px_18px_2px_rgba(255,255,255,.26)]')}
     style={position} onPointerDownCapture={pin} onPointerEnter={(event) => {
       if (pinned.current) return;
       cancelHide();

@@ -22,7 +22,7 @@ import { PlanningBoardNonconformityMark } from './PlanningBoardNonconformityMark
 import { planningBoardNonconformityMarkKey, PlanningBoardNonconformityMarksContext } from './planningBoardNonconformityMarks';
 import { PIECE_NOTCH_MIN_WIDTH, pieceNotchClipPath } from './planningBoardPieceNotch';
 import { PlanningBoardPinIcon } from './PlanningBoardPinIcon';
-import { operationSplitColor } from './planningBoardSeibanColor';
+import { ganttBarBackground, operationSplitColor } from './planningBoardSeibanColor';
 import { singleResourceWindowTime } from './planningBoardSingleResourceWindows';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
 import { GANTT_FONT_DEFAULT } from './usePersistedPlanningBoardGanttFontStep';
@@ -384,7 +384,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
         const color = bar.tone !== 'completed' && normal ? seibanColors?.get(normal.fseiban) : undefined;
         const split = Boolean(normal?.opRange);
         const opIndex = bar.opSplitIndex ?? 0;
-        const splitColor = operationSplitColor(color ?? (bar.tone === 'late' ? 'bg-rose-400' : undefined), opIndex);
+        const splitColor = ganttBarBackground(color, bar.tone === 'late', opIndex);
         const selected = selectedItemIds.has(bar.item.itemId);
         const inChain = focusedPartKey === bar.partKey;
         const sendOutFocused = sendOutFocusId === bar.item.itemId;

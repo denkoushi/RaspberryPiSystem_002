@@ -679,7 +679,7 @@ it('underlines the seiban in the title only while one of its shown tiles has the
   const title = (seiban: string) => within(screen.getByRole('button', { name: seiban })).getByText(seiban);
   const { rerender } = render(<PlanningBoardSeibanShelf {...searchProps} />);
   const expectUnderlined = (...expected: string[]) =>
-    expect(['S1', 'S21', 'S30'].filter(seiban => title(seiban).classList.contains('underline'))).toEqual(expected);
+    expect(['S1', 'S21', 'S30'].filter(seiban => title(seiban).classList.contains('z-[2]'))).toEqual(expected);
   expectUnderlined();
   // Tapping a bar: the frame and the underline move together, then go away.
   rerender(<PlanningBoardSeibanShelf {...searchProps} highlightedItemId="a" />);
@@ -690,10 +690,10 @@ it('underlines the seiban in the title only while one of its shown tiles has the
   expectUnderlined('S21');
   // 残り hides the placed tile, so nothing in S1 has the frame any more.
   rerender(<PlanningBoardSeibanShelf {...searchProps} highlightedItemId="a" />);
-  expect(title('S1')).toHaveClass('underline');
+  expect(title('S1')).toHaveClass('z-[2]');
   fireEvent.click(screen.getByRole('button', { name: '残り' }));
   expect(screen.queryByTestId('planning-shelf-tile-a')).toBeNull();
-  expect(title('S1')).not.toHaveClass('underline');
+  expect(title('S1')).not.toHaveClass('z-[2]');
   fireEvent.click(screen.getByRole('button', { name: 'すべて' }));
   expectUnderlined('S1');
   rerender(<PlanningBoardSeibanShelf {...searchProps} highlightedItemId={null} />);
@@ -708,20 +708,20 @@ it('underlines the seiban of a tile pressed in the pane or selected as an entere
     actions: { canMove: () => true, move: vi.fn(), reorder: vi.fn() } };
   const title = () => within(screen.getByRole('button', { name: 'S1' })).getByText('S1');
   const { rerender } = render(<PlanningBoardSeibanShelf {...props} {...bars} />);
-  expect(title()).not.toHaveClass('underline');
+  expect(title()).not.toHaveClass('z-[2]');
   for (const id of ['b', 'done']) {
     rerender(<PlanningBoardSeibanShelf {...props} {...bars} entered={{ ...only, selectedBars: new Set([id]) }} />);
     expect(screen.getByTestId(`planning-shelf-tile-${id}`)).toHaveClass('ring-white');
-    expect(title()).toHaveClass('underline');
+    expect(title()).toHaveClass('z-[2]');
   }
   rerender(<PlanningBoardSeibanShelf {...props} {...bars} />);
-  expect(title()).not.toHaveClass('underline');
+  expect(title()).not.toHaveClass('z-[2]');
   rerender(<PlanningBoardSeibanShelf {...props} {...bars} columns={columns} entered={undefined} />);
   fireEvent.click(screen.getByTestId('planning-shelf-tile-b'));
-  expect(title().classList.contains('underline')).toBe(screen.getByTestId('planning-shelf-tile-b').classList.contains('ring-white'));
-  expect(title()).toHaveClass('underline');
+  expect(title().classList.contains('z-[2]')).toBe(screen.getByTestId('planning-shelf-tile-b').classList.contains('ring-white'));
+  expect(title()).toHaveClass('z-[2]');
   fireEvent.click(screen.getByTestId('planning-shelf-tile-b'));
-  expect(title()).not.toHaveClass('underline');
+  expect(title()).not.toHaveClass('z-[2]');
 });
 
 it('steps the Gantt text size from 11 and keeps it per terminal', () => {
