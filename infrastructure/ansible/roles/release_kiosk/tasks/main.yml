@@ -103,6 +103,17 @@
               ansible.builtin.debug:
                 msg: "Kiosk Wi-Fi self-heal policy was not applied on {{ inventory_hostname }}; the release continues. Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}"
 
+        - name: Converge the Pi4 kiosk display self-heal policy
+          block:
+            - name: Apply the shared kiosk display self-heal policy
+              ansible.builtin.include_role:
+                name: kiosk
+                tasks_from: display-self-heal
+          rescue:
+            - name: Report the unapplied display self-heal policy without failing the release
+              ansible.builtin.debug:
+                msg: "Kiosk display self-heal policy was not applied on {{ inventory_hostname }}; the release continues. Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}"
+
         - name: Converge the Pi4 kiosk rpi-swap package
           block:
             - name: Upgrade rpi-swap alone when it is older than 1.2.4

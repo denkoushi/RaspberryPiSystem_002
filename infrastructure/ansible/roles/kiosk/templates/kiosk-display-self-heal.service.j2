@@ -1,0 +1,8 @@
+[Unit]
+Description=Re-enable a connected kiosk display output that the compositor left disabled
+
+[Service]
+Type=oneshot
+TimeoutStartSec=60
+User=root
+ExecStart=/usr/local/bin/kiosk-display-self-heal.sh
