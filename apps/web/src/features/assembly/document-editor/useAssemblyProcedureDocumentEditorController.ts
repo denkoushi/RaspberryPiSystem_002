@@ -12,6 +12,7 @@ import {
   isOverlayDraftSaveable,
   overlayDraftReducer,
   overlayDraftSnapshot,
+  rebaseOverlayBaseline,
   shiftOverlayPages,
   splitMeetingText,
   updateOverlayBBox
@@ -164,15 +165,15 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
         setDocument(current => ({ ...next, assets: { ...next.assets, ...current?.assets } }));
         const insert = (elements: AssemblyProcedureOverlayElement[]) => shiftOverlayPages(elements, selectedPageIndex);
         const split = { type: 'splitLayout' as const, pageIndex: selectedPageIndex, elements: proposed, nextPageElements };
-        const nextBaseline = baselineSnapshot === null ? null : overlayDraftSnapshot(insert(JSON.parse(baselineSnapshot) as AssemblyProcedureOverlayElement[]));
         const nextElements = overlayDraftReducer(insert(draftElements), split);
+        const { nextBaseline, hasUnsavedChanges } = rebaseOverlayBaseline(baselineSnapshot, nextElements, insert);
         setBaselineSnapshot(nextBaseline);
         dispatch({ type: 'transformPages', transform: insert });
         dispatch(split);
         setMessage('2ページに分けました');
         // Keep the recovery copy across the version change instead of leaving a window with no stored draft.
         recovery.rebasePages({ baseUpdatedAt: next.updatedAt, editVersion: next.editVersion ?? 0 },
-          insert, nextElements, nextBaseline !== null && overlayDraftSnapshot(nextElements) !== nextBaseline);
+          insert, nextElements, hasUnsavedChanges);
         return true;
       } catch (error) {
         const handled = onEditLeaseError(error);
