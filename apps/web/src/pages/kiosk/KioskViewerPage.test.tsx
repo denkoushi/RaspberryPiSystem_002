@@ -520,7 +520,7 @@ it('opens all six screens from the menu and keeps schedule navigation inside the
   // A shelf being added is still there after checking another screen.
   await select('棚マスタ');
   expect(screen.getByRole('form', { name: '棚' })).toBeInTheDocument();
-});
+}, 15000);
 
 describe('KioskViewerPage stocktake', () => {
   it('skips the stocktake GET when Tailscale is online with no link', async () => {

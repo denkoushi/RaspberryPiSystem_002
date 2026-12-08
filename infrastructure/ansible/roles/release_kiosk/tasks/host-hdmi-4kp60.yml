@@ -1,0 +1,56 @@
+---
+# The grinding kiosk (raspberrypi4, kensakuMain) drives a 50-inch 4K monitor. A Pi4 outputs 3840x2160
+# at 60Hz only from the HDMI0 port with hdmi_enable_4kp60=1; without it the screen ran at 30Hz and the
+# planning board felt slow (2026-12-08). The line was first added by hand; this keeps it on a rebuilt
+# SD card. Opt-in per host with kiosk_hdmi_enable_4kp60: true. Ansible never reboots: the new mode
+# applies at the next boot. Imported as a post_task of the Pi4 play in playbooks/deploy-release-standard.yml,
+# so a failure here never rolls back the kiosk; it only reports.
+# The backup goes to /var/backups because the boot partition is FAT and cannot store ':' in names.
+- name: Enable 4K 60Hz HDMI output on the Pi4 kiosk
+  when: kiosk_hdmi_enable_4kp60 | default(false) | bool
+  block:
+    - name: Read the firmware config
+      ansible.builtin.slurp:
+        src: /boot/firmware/config.txt
+      register: release_kiosk_firmware_config
+
+    - name: Decide whether hdmi_enable_4kp60=1 is missing
+      ansible.builtin.set_fact:
+        release_kiosk_firmware_lines: "{{ (release_kiosk_firmware_config.content | b64decode).splitlines() }}"
+        release_kiosk_4kp60_missing: >-
+          {{ (release_kiosk_firmware_config.content | b64decode).splitlines()
+             | map('trim') | select('equalto', 'hdmi_enable_4kp60=1') | list | length == 0 }}
+
+    - name: Append hdmi_enable_4kp60=1 under [all]
+      when: release_kiosk_4kp60_missing | bool
+      block:
+        # A line appended after a filter such as [pi5] or [cm4] would not apply to this Pi4.
+        - name: Check that the config ends in the [all] section
+          ansible.builtin.assert:
+            that:
+              - (release_kiosk_firmware_lines | map('trim') | select('match', '^\[.*\]$') | list | last | default('[all]')) == '[all]'
+              - release_kiosk_firmware_lines | map('trim') | select('match', '^hdmi_enable_4kp60=') | list | length == 0
+            fail_msg: "config.txt does not end in [all] or already sets hdmi_enable_4kp60 to another value; it was left as it is."
+
+        - name: Copy a backup outside the FAT boot partition
+          ansible.builtin.copy:
+            src: /boot/firmware/config.txt
+            dest: "/var/backups/config.txt.{{ now(utc=true).timestamp() | int }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0644'
+          register: release_kiosk_firmware_backup
+
+        - name: Append the line as the only change
+          ansible.builtin.copy:
+            dest: /boot/firmware/config.txt
+            content: "{{ (release_kiosk_firmware_lines + ['hdmi_enable_4kp60=1']) | join('\n') }}\n"
+
+        - name: Report that a reboot is needed
+          ansible.builtin.debug:
+            msg: "hdmi_enable_4kp60=1 was added to /boot/firmware/config.txt (backup: {{ release_kiosk_firmware_backup.dest }}). It applies at the next boot; Ansible does not reboot."
+  rescue:
+    - name: Report that 4K 60Hz output was not applied
+      ansible.builtin.debug:
+        msg: "hdmi_enable_4kp60=1 was not applied on {{ inventory_hostname }}; the Pi4 release itself is unaffected."

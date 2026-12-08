@@ -23,7 +23,8 @@ describe('resolveSelfInspectionNfcTagUid', () => {
     vi.mocked(prisma.employee.findFirst).mockResolvedValue({
       id: 'emp-1',
       displayName: 'Alice',
-      nfcTagUid: 'UID-1'
+      nfcTagUid: 'UID-1',
+      status: 'ACTIVE'
     } as never);
     vi.mocked(prisma.measuringInstrumentTag.findUnique).mockResolvedValue(null as never);
 
@@ -31,6 +32,21 @@ describe('resolveSelfInspectionNfcTagUid', () => {
       kind: 'employee',
       employee: { id: 'emp-1', displayName: 'Alice', nfcTagUid: 'UID-1' }
     });
+  });
+
+  it('rejects an inactive employee tag', async () => {
+    vi.mocked(prisma.employee.findFirst).mockResolvedValue({
+      id: 'emp-1',
+      displayName: 'Alice',
+      nfcTagUid: 'UID-1',
+      status: 'INACTIVE'
+    } as never);
+    vi.mocked(prisma.measuringInstrumentTag.findUnique).mockResolvedValue(null);
+
+    await expect(resolveSelfInspectionNfcTagUid('UID-1')).rejects.toMatchObject({ statusCode: 403 });
+    expect(prisma.employee.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ status: true })
+    }));
   });
 
   it('returns duplicate when both match', async () => {

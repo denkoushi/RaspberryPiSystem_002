@@ -1,5 +1,6 @@
 import { prisma } from '../../lib/prisma.js';
 
+import { assertActiveEmployee } from './active-employee.js';
 import {
   isMeasuringInstrumentAvailableForSelfInspection
 } from './self-inspection-measuring-instrument-eligibility.js';
@@ -41,7 +42,7 @@ export async function resolveSelfInspectionNfcTagUid(
   const [employee, instrumentTag] = await Promise.all([
     prisma.employee.findFirst({
       where: { nfcTagUid: uid },
-      select: { id: true, displayName: true, nfcTagUid: true }
+      select: { id: true, displayName: true, nfcTagUid: true, status: true }
     }),
     prisma.measuringInstrumentTag.findUnique({
       where: { rfidTagUid: uid },
@@ -61,6 +62,7 @@ export async function resolveSelfInspectionNfcTagUid(
   }
 
   if (hasEmployee && employee) {
+    assertActiveEmployee(employee, '有効な社員のみ自主検査を入力できます');
     return {
       kind: 'employee',
       employee: {
