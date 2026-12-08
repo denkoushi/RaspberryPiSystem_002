@@ -24,6 +24,7 @@ import { partMeasurementTemplateFullInclude } from './part-measurement-template-
 import { PartMeasurementSessionService } from './part-measurement-session.service.js';
 import { lockPartMeasurementSheetRow } from './part-measurement-sheet-lock.repository.js';
 import { fkojunWhere, normalizeFkojun, threeKeyFhincdEqualsFilter } from './production-three-key-template-read.js';
+import { findByTemplateFkojunPreference, isTemplateFkojunUsableForSchedule } from './template-fkojun-preference.js';
 import { normalizeFhincd } from './template-candidate-rules.js';
 import { assertActiveEmployee } from './active-employee.js';
 
@@ -244,18 +245,13 @@ export class PartMeasurementSheetService {
     };
     const template = needsResolve
       ? null
-      : (fkojun
-          ? await prisma.partMeasurementTemplate.findFirst({
-              where: { ...templateWhere, ...fkojunWhere(fkojun) },
-              orderBy: { version: 'desc' },
-              include: partMeasurementTemplateFullInclude
-            })
-          : null) ??
-        (await prisma.partMeasurementTemplate.findFirst({
-          where: { ...templateWhere, ...fkojunWhere('') },
-          orderBy: { version: 'desc' },
-          include: partMeasurementTemplateFullInclude
-        }));
+      : await findByTemplateFkojunPreference(fkojun, (fk) =>
+          prisma.partMeasurementTemplate.findFirst({
+            where: { ...templateWhere, ...fkojunWhere(fk) },
+            orderBy: { version: 'desc' },
+            include: partMeasurementTemplateFullInclude
+          })
+        );
 
     const session = await this.sessions.findByBusinessKey(pn, prismaGroup, resourceCd);
     // 既存の表は、表のテンプレの工順が日程の工順と一致するか空欄のものを再開する(工順専用の優先は新規作成のテンプレ選びだけ)。
@@ -271,7 +267,7 @@ export class PartMeasurementSheetService {
         .filter((s) => {
           if (normalizedFhincd && normalizeFhincd(s.fhincd) !== normalizedFhincd) return false;
           if (s.template && isInspectionDrawingEvaluationTemplate(s.template)) return false;
-          return !sheetFkojun(s) || sheetFkojun(s) === fkojun;
+          return isTemplateFkojunUsableForSchedule(sheetFkojun(s), fkojun);
         })
         .sort((a, b) => Number(sheetFkojun(b) === fkojun) - Number(sheetFkojun(a) === fkojun));
       const draft = matchingSheets.find((s) => s.status === 'DRAFT');

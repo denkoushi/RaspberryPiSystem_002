@@ -20,6 +20,7 @@ import {
 } from './shared.js';
 import { loadPendingReviewCountsBySessionIds } from './serialization.js';
 import { confirmedEntriesCountSelect, isConfirmed } from './entry-persistence-status.js';
+import { pickByTemplateFkojunPreference, templateFkojunLookupOrder } from '../template-fkojun-preference.js';
 
 
 export function pickSessionForScheduleRow<
@@ -168,9 +169,9 @@ export async function ensureSelfInspectionTemplatesForRows(
         fhincd: key.fhincd,
         processGroup: key.processGroup,
         resourceCd: key.resourceCd,
-        OR: key.fkojun
-          ? [{ fkojun: key.fkojun }, { fkojun: '' }, { fkojun: null }]
-          : [{ fkojun: '' }, { fkojun: null }]
+        OR: templateFkojunLookupOrder(key.fkojun).flatMap((fk) =>
+          fk ? [{ fkojun: fk }] : [{ fkojun: '' }, { fkojun: null }]
+        )
       }))
     },
     include: partMeasurementTemplateFullInclude
@@ -406,11 +407,9 @@ export async function buildLeaderboardDecorations(
     const processGroup = isProductionScheduleGrindingResourceCd(resourceCd, activeCache.policy)
       ? 'GRINDING'
       : 'CUTTING';
-    const template =
-      activeCache.templateByKey.get(templateKeyForRow(fhincd, processGroup, resourceCd, fkojun)) ??
-      (fkojun
-        ? activeCache.templateByKey.get(templateKeyForRow(fhincd, processGroup, resourceCd, ''))
-        : undefined);
+    const template = pickByTemplateFkojunPreference(fkojun, (fk) =>
+      activeCache.templateByKey.get(templateKeyForRow(fhincd, processGroup, resourceCd, fk))
+    );
     if (!template || !hasInspectionDrawingTemplate(template)) {
       return emptyLeaderboardSelfInspectionDecoration(row.id);
     }

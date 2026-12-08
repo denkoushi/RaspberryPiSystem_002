@@ -1,0 +1,33 @@
+{
+  "schema": "pi5-hermes-trial-settings/v1",
+  "operator_settings": [
+    {"key": "HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED", "values": ["true", "false"], "off": "false", "maintenance_gate": false, "candidate_check": null, "handled": "explicit"},
+    {"key": "HERMES_RETRIEVAL_V2_ENABLED", "values": ["true", "false"], "off": "false", "maintenance_gate": true, "candidate_check": "optional_value"},
+    {"key": "HERMES_RETRIEVAL_SOURCES", "values": null, "off": null, "maintenance_gate": false, "candidate_check": null},
+    {"key": "HERMES_RETRIEVAL_ENRICHMENT_ENABLED", "values": ["true", "false"], "off": "false", "maintenance_gate": true, "candidate_check": "optional_value"},
+    {"key": "HERMES_RETRIEVAL_ENRICHMENT_MAX_RECORDS", "values": null, "off": null, "maintenance_gate": false, "candidate_check": null},
+    {"key": "HERMES_RETRIEVAL_ENRICHMENT_CONCURRENCY", "values": null, "off": null, "maintenance_gate": false, "candidate_check": null},
+    {"key": "HERMES_RETRIEVAL_ENRICHMENT_WINDOW", "values": null, "off": null, "maintenance_gate": false, "candidate_check": null},
+    {"key": "HERMES_RETRIEVAL_ENRICHMENT_IDS", "values": null, "off": null, "maintenance_gate": false, "candidate_check": null},
+    {"key": "HERMES_RETRIEVAL_CAUSE_ENABLED", "values": ["true", "false"], "off": "false", "maintenance_gate": true, "candidate_check": "optional_value"},
+    {"key": "HERMES_RETRIEVAL_CAUSE_MAX_TEXTS", "values": null, "off": null, "maintenance_gate": false, "candidate_check": null},
+    {"key": "HERMES_FLYWHEEL_ENABLED", "values": ["true", "false"], "off": "false", "maintenance_gate": false, "candidate_check": "optional_value", "write_nonempty": true},
+    {"key": "HERMES_FLYWHEEL_MAX_QUESTIONS", "values": null, "off": null, "maintenance_gate": false, "candidate_check": null},
+    {"key": "HERMES_RETRIEVAL_DENSE_PROVIDER", "values": ["off", "dgx"], "off": "off", "maintenance_gate": true, "candidate_check": "optional_value"},
+    {"key": "HERMES_RETRIEVAL_DENSE_INDEX_ENABLED", "values": ["true", "false"], "off": "false", "maintenance_gate": true, "candidate_check": "optional_value"}
+  ],
+  "fixed_trial_settings": [
+    "HERMES_SEARCH_TRIAL_ENABLED",
+    "HERMES_SEARCH_TRIAL_JEV_ENABLED",
+    "HERMES_SEARCH_RECORD_SOURCE",
+    "HERMES_SEARCH_RECORD_CLASSIFICATION_STORE",
+    "HERMES_JEV_PROVIDER",
+    "TYPESAFE_API_KEY",
+    "HERMES_INFERENCE_ORIGIN",
+    "HERMES_INFERENCE_TOKEN",
+    "HERMES_INFERENCE_EGRESS",
+    "HERMES_SEARCH_ARTIFACT_ROOT",
+    "HERMES_TRIAL_SNAPSHOT_PATH",
+    "HERMES_ORGANIZED_MANIFEST"
+  ]
+}

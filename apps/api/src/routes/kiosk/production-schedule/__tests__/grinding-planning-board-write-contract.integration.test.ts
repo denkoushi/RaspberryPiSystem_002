@@ -711,6 +711,140 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       await exerciseLaneChange('1', change, 409);
     });
 
+    // #3361: a row superseded by an order renumbering is off the board, so it must not count in the saved lane revision either.
+    async function addSupersededRow(productNo: string, supplement = true) {
+      const superseded = await prisma.csvDashboardRow.create({ data: {
+        csvDashboardId: dashboardId, occurredAt: new Date('2026-11-10T00:00:00Z'), dataHash: `${site}-superseded-${productNo}`,
+        supersededAt: new Date('2026-11-11T00:00:00Z'),
+        rowData: { FSEIBAN: seiban, FHINCD: part, FSIGENCD: '1', FKOJUN: '1', ProductNo: productNo, FSIGENSHOYORYO: '100' }
+      } });
+      rowIds.push(superseded.id);
+      if (supplement) await prisma.productionScheduleOrderSupplement.create({ data: {
+        csvDashboardId: dashboardId, csvDashboardRowId: superseded.id, sourceCsvDashboardId: site,
+        productNo, resourceCd: '1', processOrder: '1', plannedQuantity: 5, plannedEndDate: new Date('2026-11-20T00:00:00Z')
+      } });
+      return superseded.id;
+    }
+
+    function expectSavedLane(saved: Awaited<ReturnType<typeof request>>, current: GrindingPlanningBoardResponse) {
+      expect(saved.statusCode, saved.body).toBe(200);
+      const revision = saved.json<{ laneRevisions?: Record<string, string> }>().laneRevisions?.['1'];
+      expect(revision).toEqual(expect.any(String));
+      expect(revision).toBe(current.laneRevisions?.['1']);
+    }
+
+    const laneChanges = [
+      ['rank', 'excel'], ['rank', 'scaw'], ['test bar', 'excel'], ['move in', 'excel'], ['override move', 'excel'], ['reorder', 'excel'], ['split', 'excel']
+    ] as const;
+
+    /** Saves one kind of change on lane 1 while `hiddenId` is off the board, and checks the saved lane revision against a fresh read. */
+    async function saveLaneChange(change: typeof laneChanges[number][0], dueSource: 'excel' | 'scaw', hiddenId: string) {
+      let initial = await board(dueSource, true);
+      expect(initial.items.some((item) => item.sourceRowId === hiddenId)).toBe(false);
+      if (change === 'split') {
+        const item = itemFor(initial);
+        const split = await splitPieces({ siteKey: site, parentItemId: item.itemId, itemRevision: item.itemRevision,
+          expectedPieceSetVersion: item.pieceSetVersion ?? 0, quantities: [2, 3] });
+        expect(split.pieces).toHaveLength(2);
+        initial = await board(dueSource, true);
+      }
+      const body = { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions, ...(dueSource === 'scaw' ? { dueSource } : {}) };
+      const moving = reference(itemFor(initial, rowIds[1]));
+      const saved = change === 'rank' || change === 'split' ? await request('PUT', '/rank', { ...body, ...reference(itemFor(initial)), alternateRank: 5 })
+        : change === 'test bar' ? await request('POST', '/test-bars', { ...body, resourceCd: '1', minutes: 20 })
+        : change === 'move in' ? await request('PUT', '/resource-move', { ...body, move: { ...moving, resourceCd: '1' }, items: [moving] })
+        : change === 'override move' ? await request('PUT', '/overrides', { ...body, items: [{ ...moving, resourceCd: '1' }] })
+        : await request('PUT', '/resource-order/bulk', { ...body, resourceCd: '1', items: [reference(itemFor(initial))] });
+      expectSavedLane(saved, await board(dueSource, true));
+    }
+
+    it.each(laneChanges)('accepts a %s save (%s due) on a lane that holds a superseded order row', async (change, dueSource) => {
+      await saveLaneChange(change, dueSource, await addSupersededRow('9'));
+    });
+
+    it('keeps the live row and accepts a save when a newer superseded row shares its whole row key', async () => {
+      // Counted after ranking instead of before, the superseded row would win the key and hide the live row.
+      // The live row's supplement already holds this order number, so the superseded row gets none.
+      const supersededId = await addSupersededRow('1', false);
+      const initial = await board('excel', true);
+      expect(initial.items.some((item) => item.sourceRowId === supersededId)).toBe(false);
+      const saved = await request('PUT', '/rank', { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions,
+        ...reference(itemFor(initial)), alternateRank: 5 });
+      expectSavedLane(saved, await board('excel', true));
+    });
+
+    it('still rejects a save after another terminal changes a lane that holds a superseded order row', async () => {
+      await addSupersededRow('9');
+      const initial = await board('excel', true);
+      const body = { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions };
+      const changed = await request('PUT', '/rank', { ...body, ...reference(itemFor(initial)), alternateRank: 17 }, 'B');
+      expect(changed.statusCode, changed.body).toBe(200);
+      expectConflict(await request('POST', '/test-bars', { ...body, resourceCd: '1', minutes: 20 }), 'STALE_PLANNING_BOARD_LANE');
+    });
+
+    // The board hides any row (finished or not) that the last complete day of schedule mail no longer carried.
+    // The save side computes that cutoff separately, so both must agree on which rows the lane holds.
+    // 2099-01-01 (JST) always has its 4 mails; 2099-01-02 (JST) gets `messages` of them. Its mails straddle the UTC date
+    // (08:00 and 10:00 JST), so a day split in UTC instead of JST changes the counts. Every time is later than any real ingest.
+    async function withPresenceCutoff(messages: number, run: (droppedId: string) => Promise<void>) {
+      const earlierDay = new Date('2099-01-01T01:00:00Z');
+      const latestDay = [new Date('2099-01-01T23:00:00Z'), new Date('2099-01-02T01:00:00Z')];
+      const latestCutoff = new Date('2099-01-01T15:00:00Z'); // 2099-01-02 00:00 JST
+      const dropped = await prisma.csvDashboardRow.create({ data: {
+        csvDashboardId: dashboardId, occurredAt: new Date('2026-11-10T00:00:00Z'), dataHash: `${site}-dropped`,
+        rowData: { FSEIBAN: seiban, FHINCD: `${part}-dropped`, FSIGENCD: '1', FKOJUN: '1', ProductNo: '7', FSIGENSHOYORYO: '100' }
+      } });
+      rowIds.push(dropped.id);
+      await prisma.productionScheduleOrderSupplement.create({ data: {
+        csvDashboardId: dashboardId, csvDashboardRowId: dropped.id, sourceCsvDashboardId: site,
+        productNo: '7', resourceCd: '1', processOrder: '1', plannedQuantity: 5, plannedEndDate: new Date('2026-11-20T00:00:00Z')
+      } });
+      // Live rows were seen exactly at the latest cutoff, which still counts; the dropped row 1 ms before it.
+      const seen = [[`${site}-0`, latestCutoff], [`${site}-1`, latestCutoff], [`${site}-dropped`, new Date(latestCutoff.getTime() - 1)]] as const;
+      const runs = [
+        ...Array.from({ length: 4 }, (_, index) => ({ id: `earlier-${index}`, at: earlierDay })),
+        ...Array.from({ length: messages }, (_, index) => ({ id: `latest-${index}`, at: latestDay[index % 2]! }))
+      ];
+      try {
+        await prisma.productionScheduleRowSeen.createMany({ data: seen.map(([dataHash, lastSeenAt]) => ({ dataHash, lastSeenAt })) });
+        await prisma.csvDashboardIngestRun.createMany({ data: runs.map(({ id, at }) => ({
+          csvDashboardId: dashboardId, status: 'COMPLETED' as const, messageId: `${site}-mail-${id}`, messageSubject: site,
+          startedAt: at, sourceReceivedAt: at, rowSeenRecordedAt: at, completedAt: at
+        })) });
+        await run(dropped.id);
+      } finally {
+        try {
+          await prisma.csvDashboardIngestRun.deleteMany({ where: { messageSubject: site } });
+        } finally {
+          await prisma.productionScheduleRowSeen.deleteMany({ where: { dataHash: { in: seen.map(([dataHash]) => dataHash) } } });
+        }
+      }
+    }
+
+    it.each(laneChanges)('accepts a %s save (%s due) on a lane that holds a row dropped from the schedule mail', async (change, dueSource) => {
+      await withPresenceCutoff(4, (droppedId) => saveLaneChange(change, dueSource, droppedId));
+    });
+
+    it('falls back to the earlier complete mail day, which still carried the dropped row, while the latest day is incomplete', async () => {
+      await withPresenceCutoff(3, async (droppedId) => {
+        const initial = await board('excel', true);
+        expect(initial.items.some((item) => item.sourceRowId === droppedId)).toBe(true);
+        const saved = await request('PUT', '/rank', { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions,
+          ...reference(itemFor(initial)), alternateRank: 5 });
+        expectSavedLane(saved, await board('excel', true));
+      });
+    });
+
+    it('still rejects a save after another terminal changes a lane that holds a dropped row', async () => {
+      await withPresenceCutoff(4, async () => {
+        const initial = await board('excel', true);
+        const body = { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions };
+        const changed = await request('PUT', '/rank', { ...body, ...reference(itemFor(initial)), alternateRank: 17 }, 'B');
+        expect(changed.statusCode, changed.body).toBe(200);
+        expectConflict(await request('POST', '/test-bars', { ...body, resourceCd: '1', minutes: 20 }), 'STALE_PLANNING_BOARD_LANE');
+      });
+    });
+
     async function exerciseLaneChange(resource: string, change: 'rank' | 'test bar' | 'auto split' | 'move in', status: number) {
       const initial = await board('excel', true);
       const item = itemFor(initial, rowIds[resource === '1' && change !== 'move in' ? 0 : 1]);
