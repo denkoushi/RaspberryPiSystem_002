@@ -5,7 +5,8 @@
       - release_sha is match('^[0-9a-f]{40}$')
       - release_run_id is match('^[A-Za-z0-9][A-Za-z0-9_-]{2,79}$')
       - release_signage_artifact_sha256 is match('^[0-9a-f]{64}$')
-      - release_signage_artifact_path | length > 0 or release_sha in release_signage_artifact_image
+      - release_signage_artifact_sha is match('^[0-9a-f]{40}$')
+      - release_signage_artifact_path | length > 0 or release_signage_artifact_sha in release_signage_artifact_image
       - "'signage' in group_names"
     fail_msg: >-
       Pi3 Signage requires one exact source SHA, a safe run ID, one final tar

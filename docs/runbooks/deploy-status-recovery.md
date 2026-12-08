@@ -41,7 +41,9 @@ planの対象hostとroleを確認し、明示承認後にcanonical entrypointか
 
 ### docs-only headでrelease setがない場合
 
-Pi5のみの通常更新では、headのrelease setが`manifest unknown` / `not found`ならfirst-parentを最大20コミット（headを含む）確認し、累積差分がimage-freeである最寄りのrelease setを使う。planの`releaseSha`はcheckoutするhead、`releaseArtifactSha`は署名検証するimageのSHAであり、fallback時は`releaseArtifactFallback`に理由・候補数・変更pathを表示する。remoteでも祖先関係と累積差分を再検証する。認証・通信エラー、image入力に影響する差分、候補不足は停止する。Pi4/Pi3を含む選択、torque cutover、first-installではfallbackしない。
+Pi5のみの通常更新では、headのrelease setが`manifest unknown` / `not found`ならfirst-parentを最大20コミット（headを含む）確認し、累積差分がimage-freeである最寄りのrelease setを使う。planの`releaseSha`はcheckoutするhead、`releaseArtifactSha`は署名検証するimageのSHAであり、fallback時は`releaseArtifactFallback`に理由・候補数・変更pathを表示する。remoteでも祖先関係と累積差分を再検証する。認証・通信エラー、image入力に影響する差分、候補不足は停止する。Pi4/Pi3を含む選択、torque cutover、first-installではrelease setのfallbackを行わない。
+
+Pi3を含む通常更新でheadのサイネージimageが未公開の場合は、first-parentの最大20コミット（headを含む）で見つかった最寄りの公開済みimageを、累積差分にサイネージの配布物に影響するパスがない場合に限り使用する（planは`signageArtifactSha`と`signageArtifactFallback`を表示し、remoteは祖先関係と累積差分を再検証する）。
 
 ### Pi4初回導入の失敗後
 
