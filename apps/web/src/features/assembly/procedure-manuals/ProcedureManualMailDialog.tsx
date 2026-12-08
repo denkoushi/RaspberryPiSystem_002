@@ -8,7 +8,7 @@ import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 import { useArmedNfcRead } from '../../kiosk/inventory/setup/useArmedNfcRead';
 import { AssemblyProcedureCropView } from '../AssemblyProcedureCropView';
 import { AssemblyProcedureOverlayLayer } from '../AssemblyProcedureOverlayLayer';
-import { useAssemblyProcedurePageSize } from '../useAssemblyProcedurePageSize';
+import { DEFAULT_PROCEDURE_PAGE_ASPECT, useAssemblyProcedurePageSize } from '../useAssemblyProcedurePageSize';
 
 import './procedure-manual-mail.css';
 
@@ -109,7 +109,7 @@ export function ProcedureManualMailDialog({ documentId, revision, firstPage, pag
 
   const preview = sender && (step === 'confirm' || step === 'preview') ? (
     <div className="procedure-mail-paper" role="img" aria-label="PDF のページ"
-      style={{ aspectRatio: pageSize ? pageSize.width / pageSize.height : '210 / 297' }}>
+      style={{ aspectRatio: pageSize ? pageSize.width / pageSize.height : DEFAULT_PROCEDURE_PAGE_ASPECT }}>
       <div className="procedure-mail-band">
         <strong>{revision.name}</strong><span>{revisionLabel} 1 / {pageCount}</span>
       </div>
