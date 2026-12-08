@@ -23,7 +23,7 @@ vi.mock('../grinding-planning-board/source.js', async (original) => ({
   readMasterResourceCds: mocks.master, readWinnerRowsByFseibans: mocks.winnerRows, readOverrides: mocks.overrides,
   readWinnerProgressRows: mocks.progressRows, readRowDetails: mocks.details, readRowCompletionFlags: mocks.completionFlags, readRanks: async () => ({ rows: new Map() })
 }));
-vi.mock('../grinding-planning-board/write.js', () => ({
+vi.mock('../grinding-planning-board/write-items.js', () => ({
   resolveCurrentProjectionInTransaction: mocks.current, writeOverrideIfChanged: mocks.save, projectCurrentItems: mocks.project
 }));
 vi.mock('../grinding-planning-board/shared.js', async (original) => ({
@@ -173,7 +173,7 @@ it('reads row data, overrides and piece sets only for the lane candidates, even 
 
 it('hydrates details only for lane parents, including rows, pieces and operation ranges moved into the lane', async () => {
   const { testBar } = await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 });
-  const { resolveCurrentProjectionInTransaction, projectCurrentItems } = await vi.importActual<typeof import('../grinding-planning-board/write.js')>('../grinding-planning-board/write.js');
+  const { resolveCurrentProjectionInTransaction, projectCurrentItems } = await vi.importActual<typeof import('../grinding-planning-board/write-items.js')>('../grinding-planning-board/write-items.js');
   mocks.current.mockImplementationOnce(resolveCurrentProjectionInTransaction);
   mocks.project.mockImplementationOnce(projectCurrentItems);
   const inside = winner('inside', '761');

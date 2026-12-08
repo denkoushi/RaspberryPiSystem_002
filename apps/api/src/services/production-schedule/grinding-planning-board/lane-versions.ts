@@ -22,13 +22,19 @@ export function normalizePlanningBoardLaneResourceCd(resourceCd: string | null |
   return normalizeGrindingPlanningBoardResourceCd(resourceCd) ?? '未設定';
 }
 
+type LaneVersionRow = { resourceCd: string; version: bigint };
+
+function toVersions(rows: readonly LaneVersionRow[]): GrindingPlanningBoardLaneVersions {
+  return Object.fromEntries(rows.map(({ resourceCd, version }) => [resourceCd, version.toString()]));
+}
+
 export async function readPlanningBoardLaneVersions(siteKey: string, client: Prisma.TransactionClient = prisma): Promise<GrindingPlanningBoardLaneVersions> {
   const rows = await client.productionScheduleGrindingPlanningBoardLaneVersion.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, resourceCd: { not: '' } },
     orderBy: { resourceCd: 'asc' },
     select: { resourceCd: true, version: true }
   });
-  return Object.fromEntries(rows.map(({ resourceCd, version }) => [resourceCd, version.toString()]));
+  return toVersions(rows);
 }
 
 export async function registerPlanningBoardLanes(siteKey: string, resourceCds: readonly string[]): Promise<void> {
@@ -92,7 +98,6 @@ export async function stampPlanningBoardItems(client: Prisma.TransactionClient, 
   return stamped.map((item) => withPlanningBoardPlacementRevision(item, overrides));
 }
 
-type LaneVersionRow = { resourceCd: string; version: bigint };
 type LaneConflict = { siteKey: string; resourceCd: string; expectedVersion: string | null; actualVersion: string | null };
 type BarConflict = { itemId: string; reason: 'changed' | 'different_lane' | 'not_adjacent' | 'missing' };
 
@@ -117,8 +122,6 @@ export async function lockPlanningBoardLaneWrite(client: Prisma.TransactionClien
     ORDER BY "csvDashboardId", "siteKey", "resourceCd"
     FOR NO KEY UPDATE
   `;
-  const toVersions = (versions: LaneVersionRow[]): GrindingPlanningBoardLaneVersions =>
-    Object.fromEntries(versions.map(({ resourceCd, version }) => [resourceCd, version.toString()]));
   const previousLaneVersions = toVersions(rows);
   const conflict = (resourceCd: string, actualVersion: string | null): LaneConflict => ({
     siteKey, resourceCd, actualVersion,
