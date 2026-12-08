@@ -2423,4 +2423,192 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     expect(hook.result.current.conflict).toBe(false);
     expect(hook.result.current.elements).toEqual([]);
   });
+
+  describe('page operation characterization', () => {
+    const asset = (storageKey: string) => ({ assetId: 'dup', relativeUrl: `/${storageKey}.png`, storageKey, sha256: 'a', byteSize: 1, contentType: 'image/png', kind: 'OVERLAY_IMAGE' as const });
+    const threePages = (overlays: Record<number, AssemblyProcedureOverlayElement[]> = {}) =>
+      [0, 1, 2].map(pageIndex => ({ pageIndex, imageRelativePath: `/${pageIndex}.png`, overlays: overlays[pageIndex] ?? [] }));
+    const nextVersion = { editVersion: 1, updatedAt: '2026-08-22T00:00:00.000Z' };
+    const ready = async (document: AssemblyProcedureDocumentDto) => {
+      const hook = renderEditor(document);
+      await authenticate(hook.result);
+      await waitFor(() => expect(hook.result.current.editLeaseMine).toBe(true));
+      return hook;
+    };
+
+    it.each([
+      ['addBlankPage', 'current'], ['movePage', 'current'], ['deletePage', 'current'], ['togglePageOrientation', 'current'], ['importPages', 'next']
+    ] as const)('%s keeps the %s copy when both documents carry the same asset id', async (operation, winner) => {
+      const document = makeDocument({ pages: threePages(), assets: { dup: asset('current') } });
+      const next = { ...document, ...nextVersion, assets: { dup: asset('next') } };
+      const hook = await ready(document);
+      const { result } = hook;
+      await act(async () => {
+        if (operation === 'addBlankPage') { apiMocks.addBlankPage.mockResolvedValue({ ...next, pages: [...next.pages, { pageIndex: 3, imageRelativePath: '/3.png', overlays: [] }] }); await result.current.addBlankPage(); }
+        if (operation === 'movePage') { apiMocks.movePage.mockResolvedValue(next); await result.current.movePage(0, 1); }
+        if (operation === 'deletePage') { apiMocks.deletePage.mockResolvedValue({ ...next, pages: next.pages.slice(0, 2) }); await result.current.deletePage(2); }
+        if (operation === 'togglePageOrientation') { apiMocks.togglePageOrientation.mockResolvedValue({ document: next, from: { width: 1, height: 2 }, to: { width: 2, height: 1 } }); await result.current.togglePageOrientation(0); }
+        if (operation === 'importPages') { apiMocks.importPages.mockResolvedValue({ ...next, pages: [...next.pages, { pageIndex: 3, imageRelativePath: '/3.png', overlays: [] }] }); await result.current.importPages('source', [0], 2); }
+      });
+      expect(result.current.document?.editVersion).toBe(1);
+      expect(result.current.document?.assets?.dup.storageKey).toBe(winner);
+    });
+
+    it.each(['movePage', 'importPages', 'togglePageOrientation'] as const)('%s stores the pending material placement in the recovery copy of an unsaved draft', async operation => {
+      const document = makeDocument({ pages: threePages() });
+      const photo = { ...createOverlayForRange('IMAGE', 0, range), id: 'photo', assetId: 'photo-asset' };
+      const hook = await ready(document);
+      apiMocks.placeMaterial.mockResolvedValue({ element: photo });
+      await act(async () => { await hook.result.current.placeMaterial({ id: 'material-photo' }); });
+      await act(async () => {
+        if (operation === 'movePage') { apiMocks.movePage.mockResolvedValue({ ...document, ...nextVersion }); await hook.result.current.movePage(1, 2); }
+        if (operation === 'importPages') { apiMocks.importPages.mockResolvedValue({ ...document, ...nextVersion, pages: [...document.pages, { pageIndex: 3, imageRelativePath: '/3.png', overlays: [] }] }); await hook.result.current.importPages('source', [0], 2); }
+        if (operation === 'togglePageOrientation') { apiMocks.togglePageOrientation.mockResolvedValue({ document: { ...document, ...nextVersion }, from: { width: 1, height: 2 }, to: { width: 2, height: 1 } }); await hook.result.current.togglePageOrientation(2); }
+      });
+      expect(hook.result.current.isDirty).toBe(true);
+      expect(readAssemblyDocumentEditorRecovery(window.localStorage, document.id)).toMatchObject({
+        editVersion: 1, baseUpdatedAt: nextVersion.updatedAt, elements: [photo],
+        materialPlacements: [expect.objectContaining({ elementId: 'photo', materialId: 'material-photo' })]
+      });
+      expect(hook.result.current.recoveryPending).toBeNull();
+    });
+
+    it('move: commits the inline draft of another page as its own undo step, then walks undo and redo through the moved pages', async () => {
+      const first = { ...createOverlayForRange('TEXT', 0, range), id: 'first', text: '保存済み' };
+      const third = { ...createOverlayForRange('TEXT', 2, range), id: 'third', text: '保存済み' };
+      const document = makeDocument({ pages: threePages({ 0: [first], 2: [third] }) });
+      const hook = await ready(document);
+      act(() => hook.result.current.updateElement({ ...first, text: '編集済み' }));
+      act(() => { hook.result.current.setSelectedPageIndex(1); hook.result.current.onInlineDraftChange({ ...third, kind: 'TEXT', text: '入力中' }); });
+      apiMocks.movePage.mockResolvedValue({ ...document, ...nextVersion });
+      await act(async () => hook.result.current.movePage(0, 1));
+      const pages = () => hook.result.current.elements.map(element => [element.id, element.pageIndex, element.kind === 'TEXT' ? element.text : null]);
+      expect(pages()).toEqual([['first', 1, '編集済み'], ['third', 2, '入力中']]);
+      expect(hook.result.current.selectedPageIndex).toBe(0);
+      expect(hook.result.current.isDirty).toBe(true);
+      expect(hook.result.current.pagePreviewElements).toBeUndefined();
+      act(() => hook.result.current.undo());
+      expect(pages()).toEqual([['first', 1, '編集済み'], ['third', 2, '保存済み']]);
+      expect(hook.result.current.isDirty).toBe(true);
+      act(() => hook.result.current.undo());
+      expect(pages()).toEqual([['first', 1, '保存済み'], ['third', 2, '保存済み']]);
+      expect(hook.result.current.isDirty).toBe(false);
+      expect(hook.result.current.selectedPageIndex).toBe(0);
+      act(() => { hook.result.current.redo(); hook.result.current.redo(); });
+      expect(pages()).toEqual([['first', 1, '編集済み'], ['third', 2, '入力中']]);
+      expect(hook.result.current.isDirty).toBe(true);
+    });
+
+    it('import: commits the inline draft of another page as its own undo step and selects the first imported page', async () => {
+      const first = { ...createOverlayForRange('TEXT', 0, range), id: 'first', text: '保存済み' };
+      const second = { ...createOverlayForRange('TEXT', 1, range), id: 'second', text: '保存済み' };
+      const imported = { ...createOverlayForRange('TEXT', 1, range), id: 'imported', text: '取り込み' };
+      const document = makeDocument({ pages: threePages({ 0: [first], 1: [second] }) });
+      const hook = await ready(document);
+      act(() => hook.result.current.updateElement({ ...first, text: '編集済み' }));
+      act(() => hook.result.current.onInlineDraftChange({ ...second, kind: 'TEXT', text: '入力中' }));
+      apiMocks.importPages.mockResolvedValue({ ...document, ...nextVersion, pages: [
+        document.pages[0], { pageIndex: 1, imageRelativePath: '/source.png', overlays: [imported] },
+        { ...document.pages[1], pageIndex: 2, overlays: [{ ...second, pageIndex: 2 }] }, { ...document.pages[2], pageIndex: 3 }
+      ] });
+      await act(async () => { await hook.result.current.importPages('source', [0], 0); });
+      const pages = () => hook.result.current.elements.map(element => [element.id, element.pageIndex, element.kind === 'TEXT' ? element.text : null]);
+      expect(pages()).toEqual([['first', 0, '編集済み'], ['second', 2, '入力中'], ['imported', 1, '取り込み']]);
+      expect(hook.result.current.selectedPageIndex).toBe(1);
+      expect(hook.result.current.isDirty).toBe(true);
+      act(() => hook.result.current.undo());
+      expect(pages()).toEqual([['first', 0, '編集済み'], ['second', 2, '保存済み'], ['imported', 1, '取り込み']]);
+      act(() => hook.result.current.undo());
+      expect(pages()).toEqual([['first', 0, '保存済み'], ['second', 2, '保存済み'], ['imported', 1, '取り込み']]);
+      expect(hook.result.current.isDirty).toBe(false);
+      act(() => { hook.result.current.redo(); hook.result.current.redo(); });
+      expect(pages()).toEqual([['first', 0, '編集済み'], ['second', 2, '入力中'], ['imported', 1, '取り込み']]);
+      expect(hook.result.current.isDirty).toBe(true);
+    });
+
+    it('delete: drops an inline draft of the deleted page without a history step, yet saves recovery because the hook was dirty', async () => {
+      const first = { ...createOverlayForRange('TEXT', 0, range), id: 'first', text: '保存済み' };
+      const second = { ...createOverlayForRange('TEXT', 1, range), id: 'second', text: '保存済み' };
+      const document = makeDocument({ pages: threePages({ 0: [first], 1: [second] }) });
+      const hook = await ready(document);
+      act(() => hook.result.current.onInlineDraftChange({ ...first, kind: 'TEXT', text: '入力中' }));
+      apiMocks.deletePage.mockResolvedValue({ ...document, ...nextVersion, pages: [{ ...document.pages[1], pageIndex: 0, overlays: [{ ...second, pageIndex: 0 }] }, { ...document.pages[2], pageIndex: 1 }] });
+      await act(async () => hook.result.current.deletePage(0));
+      expect(hook.result.current.elements).toEqual([{ ...second, pageIndex: 0 }]);
+      expect(hook.result.current.pagePreviewElements).toBeUndefined();
+      expect(hook.result.current.canUndo).toBe(false);
+      expect(hook.result.current.canRedo).toBe(false);
+      expect(hook.result.current.isDirty).toBe(false);
+      // The hook-level dirty flag was true while the draft was typed, so a copy is saved although the result is clean.
+      expect(readAssemblyDocumentEditorRecovery(window.localStorage, document.id)).toMatchObject({ editVersion: 1, elements: [{ id: 'second', pageIndex: 0, text: '保存済み' }] });
+    });
+
+    it('orientation: leaves selection alone, never clears the inline draft, and takes only a registered flush into the recovery copy', async () => {
+      const first = { ...createOverlayForRange('TEXT', 0, range), id: 'first', text: '保存済み' };
+      const second = { ...createOverlayForRange('TEXT', 1, range), id: 'second', text: '保存済み' };
+      const document = makeDocument({ pages: threePages({ 0: [first], 1: [second] }) });
+      const hook = await ready(document);
+      act(() => { hook.result.current.setSelectedPageIndex(1); hook.result.current.onInlineDraftChange({ ...second, kind: 'TEXT', text: '入力中' }); });
+      const flushed = { ...second, kind: 'TEXT' as const, text: '確定した文' };
+      act(() => hook.result.current.registerInlineTextFlush(() => flushed));
+      apiMocks.togglePageOrientation.mockResolvedValue({ document: { ...document, ...nextVersion }, from: { width: 100, height: 200 }, to: { width: 200, height: 100 } });
+      await act(async () => hook.result.current.togglePageOrientation(0));
+      expect(hook.result.current.selectedPageIndex).toBe(1);
+      // The inline draft state is not cleared by orientation, and history itself does not take the flushed text.
+      expect(hook.result.current.pagePreviewElements?.find(element => element.id === 'second')).toMatchObject({ text: '入力中' });
+      expect(hook.result.current.elements.find(element => element.id === 'second')).toMatchObject({ text: '保存済み' });
+      expect(hook.result.current.canUndo).toBe(false);
+      expect(readAssemblyDocumentEditorRecovery(window.localStorage, document.id)).toMatchObject({
+        editVersion: 1, elements: [expect.objectContaining({ id: 'first' }), expect.objectContaining({ id: 'second', text: '確定した文' })]
+      });
+    });
+
+    it('blank page: with a clean draft nothing is saved, and an offered recovery copy is discarded by the version change', async () => {
+      const unsaved = { ...createOverlayForRange('TEXT', 0, range), id: 'offered', text: '復元する文' };
+      const document = makeDocument({ pages: threePages() });
+      writeAssemblyDocumentEditorRecovery(window.localStorage, {
+        version: 1, documentId: document.id, baseUpdatedAt: document.updatedAt, editVersion: 0, savedAt: document.updatedAt, elements: [unsaved]
+      });
+      const hook = await ready(document);
+      await waitFor(() => expect(hook.result.current.recoveryPending).not.toBeNull());
+      apiMocks.addBlankPage.mockResolvedValue({ ...document, ...nextVersion, pages: [...document.pages, { pageIndex: 3, imageRelativePath: '/3.png', overlays: [] }] });
+      await act(async () => hook.result.current.addBlankPage());
+      expect(hook.result.current.isDirty).toBe(false);
+      await waitFor(() => expect(hook.result.current.recoveryPending).toBeNull());
+      expect(readAssemblyDocumentEditorRecovery(window.localStorage, document.id)).toBeNull();
+    });
+
+    it('split: shifts baseline and history but not selection, and recovery follows only after the normal write delay', async () => {
+      const text = { ...createOverlayForRange('TEXT', 0, range), id: 'text' };
+      const image = { ...createOverlayForRange('IMAGE', 0, range), id: 'image', assetId: 'photo' };
+      const other = { ...text, id: 'other', pageIndex: 1 };
+      const document = makeDocument({ pages: [
+        { pageIndex: 0, imageRelativePath: '/1.png', overlays: [text, image] }, { pageIndex: 1, imageRelativePath: '/2.png', overlays: [other] }
+      ], assets: { dup: asset('current') } });
+      const hook = await ready(document);
+      await waitFor(() => expect(hook.result.current.layoutSuggestions.canSuggest).toBe(true));
+      vi.useFakeTimers();
+      try {
+        act(() => hook.result.current.updateElement({ ...other, text: '未保存' } as AssemblyProcedureOverlayElement));
+        act(() => { vi.advanceTimersByTime(750); });
+        expect(readAssemblyDocumentEditorRecovery(window.localStorage, document.id)).toMatchObject({ editVersion: 0, elements: expect.arrayContaining([expect.objectContaining({ id: 'other', pageIndex: 1 })]) });
+        const split = { elements: [text], nextPageElements: [{ ...image, pageIndex: 1 }], firstMovedPhotoNumber: 2, changes: ['2ページに分けた'] };
+        apiMocks.suggestLayout.mockResolvedValue({ elements: [text, image], addedElementIds: [], changes: ['x'], overflow: { split } });
+        apiMocks.addBlankPage.mockResolvedValue({ ...document, ...nextVersion, assets: { dup: asset('next') }, pages: [
+          document.pages[0], { pageIndex: 1, imageRelativePath: '/blank.png', overlays: [] }, { ...document.pages[1], pageIndex: 2 }
+        ] });
+        await act(async () => hook.result.current.layoutSuggestions.start());
+        await act(async () => hook.result.current.layoutSuggestions.apply());
+        expect(hook.result.current.selectedPageIndex).toBe(0);
+        expect(hook.result.current.document?.assets?.dup.storageKey).toBe('current');
+        expect(hook.result.current.elements.find(element => element.id === 'other')?.pageIndex).toBe(2);
+        // Nothing rebases the recovery copy at the split: the old-version copy is discarded by the version change
+        // and the shifted draft is written only after the normal delay (a window with no stored copy).
+        expect(readAssemblyDocumentEditorRecovery(window.localStorage, document.id)).toBeNull();
+        expect(hook.result.current.recoveryPending).toBeNull();
+        act(() => { vi.advanceTimersByTime(750); });
+        expect(readAssemblyDocumentEditorRecovery(window.localStorage, document.id)).toMatchObject({ editVersion: 1, elements: expect.arrayContaining([expect.objectContaining({ id: 'other', pageIndex: 2 })]) });
+      } finally { hook.unmount(); vi.useRealTimers(); }
+    });
+  });
 });

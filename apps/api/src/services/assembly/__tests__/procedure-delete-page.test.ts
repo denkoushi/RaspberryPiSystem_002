@@ -110,6 +110,18 @@ describe('delete a procedure page', () => {
     expect(AssemblyTemplateAccessService.prototype.requireAccessPassword).not.toHaveBeenCalled();
     expect(AssemblyProcedureDocumentEditLeaseService.prototype.assertCanWrite).toHaveBeenCalledWith('doc', 'writer', data.tx, 'lease');
   });
+  it('renumbers caption and text feedback rows whose page row no longer exists, and leaves earlier orphans and other documents alone', async () => {
+    data.feedback.push({ ...data.feedback[0], id: 'doc-5', pageIndex: 5 });
+    data.textFeedback.push({ ...data.textFeedback[0], id: 'doc-5', pageIndex: 5 });
+    await deletePage({ pageIndex: 1 });
+    // Pages are 0..2; the row at 5 is beyond the last page and is still decremented.
+    expect(data.feedback.map(row => [row.id, row.pageIndex])).toEqual([['doc-0', 0], ['doc-1', 1], ['doc-2', 1], ['other-1', 1], ['doc-5', 4]]);
+    expect(data.textFeedback.map(row => [row.id, row.pageIndex])).toEqual([['doc-0', 0], ['doc-1', 1], ['doc-2', 1], ['other-1', 1], ['doc-5', 4]]);
+    // Orphan rows are not resolved; only rows on the deleted page are.
+    expect(data.feedback.find(row => row.id === 'doc-5')).toMatchObject({ outcome: 'KEPT', resolvedAt: null });
+    expect(data.tx.assemblyProcedureCaptionFeedback.updateMany).toHaveBeenCalledWith({ where: { documentId: 'doc', pageIndex: { gt: 1 } }, data: { pageIndex: { decrement: 1 } } });
+  });
+
   it('resolves only the latest text feedback per element, breaking createdAt ties by id', async () => {
     const original = data.textFeedback[0];
     const newer = { ...original, id: 'newer-a', createdAt: new Date('2026-02-01') };
