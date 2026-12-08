@@ -27,6 +27,7 @@ export function useKioskOpenPartMeasurementFromScheduleRow() {
     async (row: NormalizedScheduleRow) => {
       const productNo = String(row.data.ProductNo ?? '').trim();
       const resourceCd = String(row.data.FSIGENCD ?? '').trim();
+      const fkojun = String(row.data.FKOJUN ?? '').trim() || null;
       const fhincd = String(row.data.FHINCD ?? '').trim();
       if (!productNo || !resourceCd) return;
       const processGroup: PartMeasurementProcessGroup = isGrindingResourceCd(resourceCd) ? 'grinding' : 'cutting';
@@ -39,7 +40,7 @@ export function useKioskOpenPartMeasurementFromScheduleRow() {
             productNo,
             processGroup,
             resourceCd,
-            fkojun: row.data.FKOJUN == null ? '' : String(row.data.FKOJUN).trim(),
+            fkojun: fkojun ?? undefined,
             scheduleRowId: row.id,
             fseiban: row.data.FSEIBAN ? String(row.data.FSEIBAN).trim() : null,
             fhincd: fhincd || null,
@@ -50,7 +51,7 @@ export function useKioskOpenPartMeasurementFromScheduleRow() {
           clientKey
         );
         if (res.mode === 'resume_draft' || res.mode === 'created_draft' || res.mode === 'view_finalized') {
-          void navigate(resolveKioskPartMeasurementSheetEditPath(res.sheet));
+          void navigate(resolveKioskPartMeasurementSheetEditPath(res.sheet), { state: { fkojun } });
           return;
         }
         if (res.mode === 'needs_template' && res.header) {
@@ -62,7 +63,7 @@ export function useKioskOpenPartMeasurementFromScheduleRow() {
               fhincd: h.fhincd,
               fhinmei: h.fhinmei,
               resourceCd: h.resourceCd,
-              fkojun: row.data.FKOJUN == null ? null : Number(row.data.FKOJUN),
+              fkojun,
               processGroup: h.processGroup,
               machineName: h.machineName,
               scheduleRowId: row.id,

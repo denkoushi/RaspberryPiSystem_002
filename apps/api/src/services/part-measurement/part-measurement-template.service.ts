@@ -18,6 +18,7 @@ import { partMeasurementTemplateFullInclude } from './part-measurement-template-
 import { templateSupportsInspectionDrawing } from './part-measurement-inspection-drawing-policy.js';
 import { prepareStandaloneInspectionDrawingSource } from './inspection-drawing-standalone-group.js';
 import {
+  assertNumericOnlyMeasurementTemplate,
   assertOperableProductionPartMeasurementTemplate,
   isInspectionDrawingEvaluationTemplate,
   productionPartMeasurementTemplateWhere
@@ -1293,6 +1294,7 @@ export class PartMeasurementTemplateService {
       throw new ApiError(404, 'テンプレートが見つからないか無効です');
     }
     assertOperableProductionPartMeasurementTemplate(source);
+    assertNumericOnlyMeasurementTemplate(source);
 
     const targetFhincdNorm = normalizeFhincd(fhincd);
     const sourceFhincdNorm = normalizeFhincd(source.fhincd);

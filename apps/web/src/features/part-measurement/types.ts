@@ -663,7 +663,7 @@ export type KioskPartMeasurementTemplatePickLocationState = {
   fhincd: string;
   fhinmei: string;
   resourceCd: string;
-  fkojun?: number | null;
+  fkojun?: string | null;
   processGroup: PartMeasurementProcessGroup;
   machineName: string | null;
   scheduleRowId?: string | null;

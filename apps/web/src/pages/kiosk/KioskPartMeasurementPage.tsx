@@ -23,6 +23,7 @@ import {
 } from '../../features/part-measurement/kioskPartMeasurementInProgressCopy';
 import { KioskPartMeasurementInProgressDraftList } from '../../features/part-measurement/KioskPartMeasurementInProgressDraftList';
 import { resolveKioskPartMeasurementSheetEditPathAfterCreate } from '../../features/part-measurement/kioskPartMeasurementSheetNavigation';
+import { normalizeManufacturingOrderScanText } from '../../features/part-measurement/manufacturingOrderScan';
 import {
   loadPartMeasurementProcessGroup,
   savePartMeasurementProcessGroup
@@ -98,13 +99,13 @@ export function KioskPartMeasurementPage() {
   const createSheetFromResolved = async (
     row: PartMeasurementResolvedCandidate,
     templateId: string,
-    productNo: string
+    scannedBarcodeRaw: string
   ) => {
     setBusy(true);
     try {
       const { sheet: created } = await createPartMeasurementSheet(
         {
-          productNo,
+          productNo: row.productNo,
           fseiban: row.fseiban,
           fhincd: row.fhincd,
           fhinmei: row.fhinmei,
@@ -112,13 +113,15 @@ export function KioskPartMeasurementPage() {
           resourceCdSnapshot: row.resourceCd,
           processGroup,
           templateId,
-          scannedBarcodeRaw: productNo,
+          scannedBarcodeRaw,
           scheduleRowId: row.scheduleRowId
         },
         clientKey
       );
       await refreshDrafts();
-      void navigate(resolveKioskPartMeasurementSheetEditPathAfterCreate(created));
+      void navigate(resolveKioskPartMeasurementSheetEditPathAfterCreate(created), {
+        state: { fkojun: row.fkojun == null ? null : String(row.fkojun) }
+      });
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } };
       setMessage(err.response?.data?.message ?? '記録表の作成に失敗しました。');
@@ -135,7 +138,7 @@ export function KioskPartMeasurementPage() {
         fhincd: c.fhincd,
         fhinmei: c.fhinmei,
         resourceCd: c.resourceCd,
-        fkojun: c.fkojun,
+        fkojun: c.fkojun == null ? null : String(c.fkojun),
         processGroup,
         machineName: c.machineName,
         scheduleRowId: c.scheduleRowId,
@@ -145,7 +148,8 @@ export function KioskPartMeasurementPage() {
   };
 
   const handleResolve = async () => {
-    const pn = productNoInput.trim();
+    const raw = productNoInput.trim();
+    const pn = normalizeManufacturingOrderScanText(raw) ?? raw;
     if (!pn) {
       setMessage('製造order番号を入力するかバーコードをスキャンしてください。');
       return;
@@ -158,7 +162,7 @@ export function KioskPartMeasurementPage() {
         {
           productNo: pn,
           processGroup,
-          scannedBarcodeRaw: pn,
+          scannedBarcodeRaw: raw,
           resourceCd: resourceCdFilter.trim() || null
         },
         clientKey
@@ -172,11 +176,11 @@ export function KioskPartMeasurementPage() {
         return;
       }
       if (res.selected && res.template) {
-        await createSheetFromResolved(res.selected, res.template.id, pn);
+        await createSheetFromResolved(res.selected, res.template.id, raw);
         return;
       }
       if (res.selected && !res.template) {
-        goTemplatePick(res.selected, pn);
+        goTemplatePick(res.selected, raw);
       }
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } };
@@ -191,7 +195,7 @@ export function KioskPartMeasurementPage() {
       goTemplatePick(c, productNoInput.trim());
       return;
     }
-    await createSheetFromResolved(c, resolveResult.template.id, c.productNo);
+    await createSheetFromResolved(c, resolveResult.template.id, productNoInput.trim());
   };
 
   return (
