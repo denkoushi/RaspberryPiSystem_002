@@ -201,9 +201,9 @@ export function formatInspectionDrawingPrintRecordPointLabel(point: InspectionDr
     const emMm = size * MM_PER_POINT;
     const columns = Math.floor(widthMm / emMm);
     const rows = lengths.reduce((sum, length) => sum + Math.ceil(length / columns), 0);
-    if (rows * emMm * 1.12 <= 9.8) return { lines, fontSize: `${size}pt` };
+    if (rows * emMm * 1.12 <= 9.8) return { lines, fontSize: `${Number(size.toFixed(1))}pt`, clipped: false };
   }
-  return { lines, fontSize: '5pt' };
+  return { lines, fontSize: '5pt', clipped: true };
 }
 
 export function buildInspectionDrawingPrintViewModel(
@@ -365,7 +365,6 @@ export function buildRecordPages(
         const item = itemsById?.get(point.id);
         if (!item || point.depthMode === 'through') return { kind: 'point', point };
 
-        valueDigits.fraction = Math.max(valueDigits.fraction, item.decimalPlaces);
         let needsExactRange = false;
         for (const raw of [item.lowerLimit, item.upperLimit, item.nominalValue]) {
           if (raw == null) continue;
@@ -378,7 +377,7 @@ export function buildRecordPages(
         }
 
         return needsExactRange
-          ? { kind: 'point', point, absoluteRange: `${item.lowerLimit}〜${item.upperLimit}` }
+          ? { kind: 'point', point, absoluteRange: `${item.lowerLimit ?? ''}〜${item.upperLimit ?? ''}` }
           : { kind: 'point', point };
       });
 

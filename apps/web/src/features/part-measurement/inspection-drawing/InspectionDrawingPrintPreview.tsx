@@ -214,7 +214,9 @@ function RecordSlot({
         {point.markerNo}
       </td>
       <td className="border-r border-slate-900 px-[0.75mm] py-[0.55mm] text-[9.8pt] font-black leading-[1.12] break-words">
-        <span className="grid h-full min-w-0 content-center gap-[0.25mm]">
+        <span
+          className={`grid h-full min-w-0 content-center gap-[0.25mm]${pointLabel.clipped ? ' max-h-[10.4mm] overflow-hidden' : ''}`}
+        >
           {pointLabel.lines.map((line, index) => (
             <span key={`${line}-${index}`} className="min-w-0 break-all" style={{ fontSize: pointLabel.fontSize }}>
               {line}

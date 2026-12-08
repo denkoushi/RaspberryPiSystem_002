@@ -28,7 +28,7 @@ it('fits all supported integer and fraction lengths without changing page count'
         expect(viewModel.totalPages).toBe(2);
         expect(viewModel.recordPages[0].valueDigits).toEqual({
           integer: Math.max(4, integer),
-          fraction: Math.max(3, fraction, decimalPlaces)
+          fraction: Math.max(3, fraction)
         });
       }
     )

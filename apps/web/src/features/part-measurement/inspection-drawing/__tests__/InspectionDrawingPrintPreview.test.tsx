@@ -301,7 +301,8 @@ describe('InspectionDrawingPrintPreview', () => {
   it.each([
     { limit: '-12345.1234', decimalPlaces: 3, integer: 5, fraction: 4 },
     { limit: '999999999999.123456', decimalPlaces: 3, integer: 12, fraction: 6 },
-    { limit: '0.00001', decimalPlaces: 6, integer: 4, fraction: 6 }
+    { limit: '0.00001', decimalPlaces: 6, integer: 4, fraction: 5 },
+    { limit: '10.1', decimalPlaces: 6, integer: 4, fraction: 3 }
   ])('fits $limit into the existing columns with a box for each digit', async ({ limit, decimalPlaces, integer, fraction }) => {
     const template = INSPECTION_DRAWING_PREVIEW_PRINT_TEMPLATE;
     const preciseViewModel = buildInspectionDrawingPrintViewModel({
