@@ -128,8 +128,18 @@ export function suggestTolerances(
   }
   const explicit = suggestExplicitTolerances(dimension, value);
   if (explicit) return explicit;
-  if (dimension.upperTolerance !== null) return { upper: formatSignedTolerance(dimension.upperTolerance), lower: '0' };
-  if (dimension.lowerTolerance !== null) return { upper: '0', lower: formatSignedTolerance(dimension.lowerTolerance) };
+  if (dimension.upperTolerance !== null) {
+    return {
+      upper: formatSignedTolerance(dimension.upperTolerance),
+      lower: dimension.upperTolerance >= 0 ? '0' : null
+    };
+  }
+  if (dimension.lowerTolerance !== null) {
+    return {
+      upper: dimension.lowerTolerance <= 0 ? '0' : null,
+      lower: formatSignedTolerance(dimension.lowerTolerance)
+    };
+  }
   const general = resolveInspectionDrawingGeneralToleranceForNominal(value);
   if (general === null) return { upper: null, lower: null };
   return { upper: `+${general}`, lower: `-${general}` };

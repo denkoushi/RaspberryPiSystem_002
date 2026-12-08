@@ -143,7 +143,11 @@ describe('suggestTolerances', () => {
 
   it.each([
     [0.1, null, { upper: '+0.1', lower: '0' }],
-    [null, -0.2, { upper: '0', lower: '-0.2' }]
+    [null, -0.2, { upper: '0', lower: '-0.2' }],
+    [-0.02, null, { upper: '-0.02', lower: null }],
+    [null, 0.02, { upper: null, lower: '+0.02' }],
+    [0, null, { upper: '0', lower: '0' }],
+    [null, 0, { upper: '0', lower: '0' }]
   ] as const)('keeps a one-sided explicit tolerance (%s, %s)', (upperTolerance, lowerTolerance, expected) => {
     const d = dim({ text: '55', nominal: 55, upperTolerance, lowerTolerance, xRatio: 0, yRatio: 0 });
     expect(suggestTolerances(d, 'len', 55)).toEqual(expected);

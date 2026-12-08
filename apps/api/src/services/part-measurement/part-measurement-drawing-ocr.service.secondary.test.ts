@@ -65,7 +65,7 @@ describe('PartMeasurementDrawingOcrService secondary RapidOCR orchestration', ()
     vi.restoreAllMocks();
   });
 
-  it('centers both local passes on the callout tip when primary candidates are weak', async () => {
+  it('centers both local passes on the marker when the tip lies within the depth crop', async () => {
     process.env.PART_MEASUREMENT_DRAWING_OCR_LOCAL_ENABLED = 'true';
     process.env.PART_MEASUREMENT_DRAWING_OCR_RAPIDOCR_ENABLED = 'true';
     process.env.PART_MEASUREMENT_DRAWING_OCR_RAPIDOCR_WEAK_SCORE = '0.01';
@@ -109,17 +109,45 @@ describe('PartMeasurementDrawingOcrService secondary RapidOCR orchestration', ()
     const result = await getMerge(service)('visual-1', basePayload, {
       xRatio: 0.5,
       yRatio: 0.5,
-      calloutTipXRatio: 0.52,
+      calloutTipXRatio: 0.58,
       calloutTipYRatio: 0.5,
       measurementLabel: 'ネジ穴深さ',
       depthMode: 'measured',
       limit: 5
     });
 
-    const center = expect.objectContaining({ xRatio: 0.52, yRatio: 0.5 });
+    const center = expect.objectContaining({ xRatio: 0.5, yRatio: 0.5 });
     expect(primary.runLocalOcr).toHaveBeenCalledExactlyOnceWith(center);
     expect(secondary.runLocalOcr).toHaveBeenCalledExactlyOnceWith(center);
     expect(result.candidates.map((c) => c.valueText)).toContain('8');
+  });
+
+  it('keeps dimensions near the marker and adds dimensions from a distant callout tip', async () => {
+    process.env.PART_MEASUREMENT_DRAWING_OCR_LOCAL_ENABLED = 'true';
+    process.env.PART_MEASUREMENT_DRAWING_OCR_RAPIDOCR_ENABLED = 'false';
+    await stubDrawingRead();
+
+    const runLocalOcr = vi.fn<DrawingLocalOcrPort['runLocalOcr']>(async ({ xRatio, yRatio }) => [{
+      ...basePayload.tokens[0]!,
+      text: xRatio === 0.5 ? '25' : '40',
+      xRatio,
+      yRatio,
+      passId: 'local-0',
+      passKind: 'tile'
+    }]);
+    const engine = { processVisualTemplate: vi.fn() } as unknown as PartMeasurementDrawingOcrEngine;
+    const service = new PartMeasurementDrawingOcrService(engine, { runLocalOcr });
+    const result = await getMerge(service)('visual-1', basePayload, {
+      xRatio: 0.5,
+      yRatio: 0.5,
+      calloutTipXRatio: 0.56,
+      calloutTipYRatio: 0.5
+    });
+
+    expect(runLocalOcr).toHaveBeenCalledTimes(2);
+    expect(runLocalOcr).toHaveBeenNthCalledWith(1, expect.objectContaining({ xRatio: 0.5, yRatio: 0.5 }));
+    expect(runLocalOcr).toHaveBeenNthCalledWith(2, expect.objectContaining({ xRatio: 0.56, yRatio: 0.5 }));
+    expect(result.candidates.map((c) => c.valueText)).toEqual(expect.arrayContaining(['25', '40']));
   });
 
   it('skips secondary when primary candidates are strong', async () => {

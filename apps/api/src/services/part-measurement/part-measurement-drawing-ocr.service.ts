@@ -7,6 +7,7 @@ import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { getImageOcrLayoutPort } from '../ocr/image-ocr-runtime.js';
+import { isWithinLocalOcrCrop } from './drawing-local-ocr-crop.js';
 import type { DrawingLocalOcrPort } from './drawing-local-ocr.port.js';
 import { DrawingLocalOcrRapidOcrAdapter } from './drawing-local-ocr.rapidocr.adapter.js';
 import {
@@ -179,7 +180,7 @@ export class PartMeasurementDrawingOcrService {
     const refreshExisting = options.refreshExisting !== false;
     if (!refreshExisting) {
       const cache = await prisma.partMeasurementDrawingOcrCache.findUnique({ where: uniqueCacheKey });
-      if (cache) return summarizeCache(cache);
+      if (cache) return this.summarizeStatusCheckCache(cache, priority);
     }
     try {
       const cache = await prisma.partMeasurementDrawingOcrCache.upsert({
@@ -194,7 +195,8 @@ export class PartMeasurementDrawingOcrService {
         },
         update: {}
       });
-      if (!refreshExisting || ((cache.status === 'COMPLETED' || cache.status === 'FAILED') && options.resetFailed !== true)) {
+      if (!refreshExisting) return this.summarizeStatusCheckCache(cache, priority);
+      if ((cache.status === 'COMPLETED' || cache.status === 'FAILED') && options.resetFailed !== true) {
         return summarizeCache(cache);
       }
       return summarizeCache(await this.refreshQueuedCache(cache.id, priority, options.resetFailed === true));
@@ -204,7 +206,8 @@ export class PartMeasurementDrawingOcrService {
           where: uniqueCacheKey
         });
         if (existing) {
-          if (!refreshExisting || ((existing.status === 'COMPLETED' || existing.status === 'FAILED') && options.resetFailed !== true)) {
+          if (!refreshExisting) return this.summarizeStatusCheckCache(existing, priority);
+          if ((existing.status === 'COMPLETED' || existing.status === 'FAILED') && options.resetFailed !== true) {
             return summarizeCache(existing);
           }
           return summarizeCache(await this.refreshQueuedCache(existing.id, priority, options.resetFailed === true));
@@ -212,6 +215,23 @@ export class PartMeasurementDrawingOcrService {
       }
       throw error;
     }
+  }
+
+  private async summarizeStatusCheckCache(
+    cache: PartMeasurementDrawingOcrCache,
+    priority: number
+  ): Promise<PartMeasurementDrawingOcrStatusSummary> {
+    if (cache.queuePriority >= priority || cache.status === 'COMPLETED' || cache.status === 'FAILED') {
+      return summarizeCache(cache);
+    }
+    await prisma.$executeRaw`
+      UPDATE "PartMeasurementDrawingOcrCache"
+      SET "queuePriority" = ${priority}
+      WHERE "id" = ${cache.id} AND "queuePriority" < ${priority}
+        AND "status" IN ('PENDING', 'PROCESSING')
+    `;
+    const current = await prisma.partMeasurementDrawingOcrCache.findUnique({ where: { id: cache.id } });
+    return summarizeCache(current ?? cache);
   }
 
   private async refreshQueuedCache(
@@ -354,16 +374,26 @@ export class PartMeasurementDrawingOcrService {
         };
       }
       const drawing = await PartMeasurementDrawingStorage.readDrawing(visual.drawingImageRelativePath);
-      const { calloutTipXRatio, calloutTipYRatio } = input;
-      const center = calloutTipXRatio != null && calloutTipYRatio != null
-        ? { xRatio: calloutTipXRatio, yRatio: calloutTipYRatio }
-        : { xRatio: input.xRatio, yRatio: input.yRatio };
-      const localInput = {
-        imageBytes: drawing.buffer,
-        ...center,
-        depthSearch
+      const { xRatio, yRatio, calloutTipXRatio, calloutTipYRatio } = input;
+      const markerInput = { imageBytes: drawing.buffer, xRatio, yRatio, depthSearch };
+      const { width: imageWidth, height: imageHeight } = payload.image;
+      const tipInput = calloutTipXRatio != null && calloutTipYRatio != null
+        && !isWithinLocalOcrCrop({ xRatio, yRatio, imageWidth, imageHeight, depthSearch }, calloutTipXRatio, calloutTipYRatio)
+        ? { ...markerInput, xRatio: calloutTipXRatio, yRatio: calloutTipYRatio }
+        : undefined;
+
+      const readLocalTokens = async (ocr: DrawingLocalOcrPort) => {
+        const markerTokens = await ocr.runLocalOcr(markerInput);
+        if (!tipInput) return markerTokens;
+        try {
+          const tipTokens = await ocr.runLocalOcr(tipInput);
+          return [...markerTokens, ...tipTokens];
+        } catch (error) {
+          log.warn({ err: error, visualTemplateId }, 'part_measurement_drawing_ocr_local_tip_failed');
+          return markerTokens;
+        }
       };
-      const localTokens = await this.localOcr.runLocalOcr(localInput);
+      const localTokens = await readLocalTokens(this.localOcr);
       if (localTokens.length > 0) {
         primaryPayload = {
           ...payload,
@@ -384,7 +414,7 @@ export class PartMeasurementDrawingOcrService {
       }
 
       try {
-        const secondaryTokens = await this.secondaryLocalOcr.runLocalOcr(localInput);
+        const secondaryTokens = await readLocalTokens(this.secondaryLocalOcr);
         if (secondaryTokens.length === 0) {
           return { payload: primaryPayload, candidates: primaryCandidates };
         }
