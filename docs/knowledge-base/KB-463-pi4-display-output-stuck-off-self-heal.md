@@ -12,7 +12,8 @@
 
 - `/sys/class/drm/card1-HDMI-A-1` は `connected` だが `enabled=disabled`、`dpms=Off`。`wlr-randr` でも `Enabled: no`。
 - labwc の記録（`/home/kiosk-display/.xsession-errors`。時刻は labwc 起動からの経過時間）で、07:31:37 に `drmCrtcGetSequence: Invalid argument`、`connector HDMI-A-1: liftoff_output_apply failed: Operation not permitted` のあと、出力が外れていた。同時刻に wayvnc が `Selected output HDMI-A-1 went away` を記録。カーネルにホットプラグの記録はない。
-- StoneBase では 12/07〜12/09 の朝（7〜10時）に同じ「went away」が6回あり、それまでは自動で戻っていた。戻らなかったのは今回だけで、引き金はモニター側の信号断と考えられるが、書き込みが失敗した理由は特定できていない。
+- StoneBase では 12/07〜12/09 の朝（7〜10時）に同じ「went away」が6回あった。StoneBase は帰宅時に人がモニターの電源を切り、出社時に入れている（2026-12-09 に確認）。電源を入れたときにモニターが接続を一度切ってつなぎ直すのが引き金で、端末側にはその直前に何も起きていない。それまでの5回は1〜2秒でつながり直して自動で戻っていた（直後にパネルの nm-applet が出し直されている）。今回だけ、つなぎ直しの書き込みが失敗して出力がオフのまま残った。失敗した理由は特定できていない。
+- 12/08 の 09:47 までは HDMI-A-2、12/09 は HDMI-A-1 で、その間にケーブルが本体の別の端子へ挿し替えられている。
 - kanshi は空の設定で動いており（`no profile matched`）、外れた出力を戻すものが無かった。
 - 手で戻すとき、`wlr-randr --output HDMI-A-1 --on` と `--mode` 指定は `failed to apply configuration` で失敗し、`--on --preferred` で戻った。
 
