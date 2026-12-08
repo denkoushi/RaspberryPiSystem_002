@@ -10,7 +10,10 @@ import {
   summaryPartsPageCount,
 } from './pagination.js';
 import { buildSelfInspectionMachineBoardSummarySvg } from './self-inspection-machine-board-svg.js';
-import { maxSelfInspectionMachineBoardResourcesPerCard } from './self-inspection-machine-board-layout.js';
+import {
+  flattenSummaryPageParts,
+  maxSelfInspectionMachineBoardResourcesPerCard
+} from './self-inspection-machine-board-layout.js';
 
 type DisplayResource = SelfInspectionMachineBoardResourceProgress & {
   resourceDisplayName?: string;
@@ -236,6 +239,35 @@ describe('self-inspection-machine-board pagination', () => {
 
     expect(grouped.scheduled).toHaveLength(1);
     expect(grouped.unscheduled).toHaveLength(1);
+  });
+
+  it('paginates using the rendered row pairs after grouping by seiban', () => {
+    const parts = ['A', 'C', 'B', 'D'].map((fseiban, index) => ({
+      scheduleRowId: fseiban,
+      fseiban,
+      productNo: fseiban,
+      fhincd: fseiban,
+      fhinmei: fseiban,
+      status: 'in_progress' as const,
+      completedEntryCount: 0,
+      requiredEntryCount: 1,
+      progressLabel: '0/1',
+      dueDate: null,
+      isScheduled: false,
+      resourceCds: Array.from({ length: index < 2 ? 10 : 1 }, (_, i) => `R${i}`),
+    }));
+
+    const pages = buildFlatMachineBoardPages({
+      machineName: 'L300KP',
+      updatedAt: new Date(),
+      orderedParts: parts,
+      detailPages: [],
+      partsPerPage: 6,
+    });
+
+    expect(pages.map((page) => page.kind === 'summary'
+      ? flattenSummaryPageParts(page).map((part) => part.fseiban)
+      : [])).toEqual([['A', 'C'], ['B', 'D']]);
   });
 
   it('preserves active-card input order when requested', () => {

@@ -16,7 +16,7 @@ import {
  * まずこの関数でカード列へ戻す。グループの境界は表示上の見出しではない。
  */
 export function flattenSummaryPageParts(
-  page: SelfInspectionMachineBoardSummaryPage
+  page: Pick<SelfInspectionMachineBoardSummaryPage, 'scheduled' | 'unscheduled'>
 ): SelfInspectionMachineBoardPartItem[] {
   return [...page.scheduled, ...page.unscheduled].flatMap((group) => group.parts);
 }

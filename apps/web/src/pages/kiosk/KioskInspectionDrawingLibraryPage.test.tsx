@@ -121,6 +121,22 @@ describe('KioskInspectionDrawingLibraryPage', () => {
     expect(frame.getAttribute('srcdoc')).toContain('.sheet[data-sheet="library-entry-search"]');
   });
 
+  it.each([null, 'sibling-1'])('groups history by trimmed process order for sibling %s', async (siblingGroupId) => {
+    apiMocks.listTemplates.mockResolvedValue([
+      { ...template, fkojun: '10', siblingGroupId },
+      { ...template, id: 'template-2', fkojun: '20', siblingGroupId },
+      { ...template, id: 'old-10', fkojun: ' 10 ', siblingGroupId, isActive: false }
+    ]);
+    renderPage();
+
+    const historyButtons = await screen.findAllByRole('button', { name: '履歴' });
+    expect(historyButtons).toHaveLength(2);
+    fireEvent.click(historyButtons[0]!);
+    const history = within(screen.getByRole('dialog'));
+    expect(history.getAllByRole('button', { name: '編集' })).toHaveLength(1);
+    expect(history.getByRole('button', { name: '表示' })).toBeVisible();
+  });
+
   it('keeps the retire action visible and uses 無効ON/OFF to show or hide inactive templates', async () => {
     apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
       Promise.resolve(includeInactive ? [template, inactiveTemplate] : [template])

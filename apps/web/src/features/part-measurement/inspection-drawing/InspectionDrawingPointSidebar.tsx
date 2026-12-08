@@ -75,14 +75,14 @@ export function InspectionDrawingPointSidebar({
   const showPlaceCalloutChrome = mode === 'place' || mode === 'callout' || mode === 'dimX' || mode === 'dimY';
   const showSettings = showPlaceCalloutChrome && selectedPoint;
 
-  const modeRow = showPlaceCalloutChrome ? (
+  const modeRow = (
     <InspectionDrawingPlaceCalloutModeRow
       mode={mode}
       onModeChange={onModeChange}
       hasDrawingImage={hasDrawingImage}
       hasMeasurementPoints={hasMeasurementPoints}
       calloutStatus={
-        selectedPoint
+        showSettings
           ? {
               hasCallout: inspectionDrawingPointHasCalloutTip(selectedPoint),
               dims: selectedPoint.calloutDims,
@@ -94,7 +94,7 @@ export function InspectionDrawingPointSidebar({
           : null
       }
     />
-  ) : null;
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -118,7 +118,7 @@ export function InspectionDrawingPointSidebar({
           />
         ) : null}
 
-        {showPlaceCalloutChrome && !selectedPoint ? modeRow : null}
+        {!showSettings ? modeRow : null}
 
         {showPlaceCalloutChrome && !selectedPoint && !showHistoryPlaceHint ? (
           <p className="px-1 text-[0.92rem] text-white/55">

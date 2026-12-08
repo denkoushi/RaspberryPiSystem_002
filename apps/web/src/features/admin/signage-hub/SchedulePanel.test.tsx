@@ -152,6 +152,15 @@ describe('SchedulePanel', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it.each(['0', '数字以外', '1.5'])('blocks saving an invalid machine board interval (%s)', (interval) => {
+    const handleSave = vi.fn();
+    render(<SchedulePanel editor={createEditor({ handleSave, fullSelfInspectionSlideIntervalStr: interval })} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('ページ表示秒は1以上の整数で入力してください');
+    expect(handleSave).not.toHaveBeenCalled();
+  });
+
   it('switches a legacy schedule to the new layout format, but leaves a Chat-made layout untouched', () => {
     const setUseNewLayout = vi.fn();
     const { unmount } = render(<SchedulePanel editor={createEditor({ useNewLayout: false, setUseNewLayout, fullSlotKind: 'loans' })} />);

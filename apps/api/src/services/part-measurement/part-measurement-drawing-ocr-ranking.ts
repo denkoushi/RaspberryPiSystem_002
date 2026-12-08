@@ -23,6 +23,8 @@ export type PartMeasurementDrawingOcrCandidate = {
 export type PartMeasurementDrawingOcrRankInput = {
   xRatio: number;
   yRatio: number;
+  calloutTipXRatio?: number | null;
+  calloutTipYRatio?: number | null;
   markerNo?: number | null;
   limit?: number;
   measurementLabel?: string | null;
@@ -110,6 +112,9 @@ export function isDepthMeasurementLabel(measurementLabel: string | null | undefi
 function extractNumericValues(token: PartMeasurementDrawingOcrToken): string[] {
   const out = new Set<string>();
   if (isStackedDimensionLikeToken(token)) {
+    for (const [value] of token.text.matchAll(NUMERIC_PATTERN)) {
+      if (/[.,]/.test(value)) out.add(value);
+    }
     const digitsOnly = token.text.replace(/\D/g, '');
     for (const value of [digitsOnly.slice(0, 2), digitsOnly.slice(2)]) {
       const normalized = normalizeNumericText(value);
@@ -150,19 +155,17 @@ function shortDimensionBonus(valueText: string): number {
 function scoreCandidate(input: {
   token: PartMeasurementDrawingOcrToken;
   valueText: string;
-  xRatio: number;
-  yRatio: number;
+  distanceRatio: number;
   markerNo?: number | null;
   rawOverlapPenalty?: number;
   depthNoteBonus?: number;
 }): number {
-  const distance = Math.hypot(input.token.xRatio - input.xRatio, input.token.yRatio - input.yRatio);
   const tileBonus = input.token.passKind === 'tile' ? -0.015 : 0;
   const preprocessBonus =
     input.token.preprocessKind === 'boxedFrame' ? -0.025 : input.token.preprocessKind === 'lineSuppressed' ? -0.01 : 0;
   return Math.max(
     0,
-    distance +
+    input.distanceRatio +
       confidencePenalty(input.token.confidence) +
       markerNumberPenalty(input.valueText, input.markerNo) +
       tileBonus +
@@ -176,20 +179,18 @@ function scoreCandidate(input: {
 function buildCandidate(input: {
   token: PartMeasurementDrawingOcrToken;
   valueText: string;
-  xRatio: number;
-  yRatio: number;
+  distanceRatio: number;
   markerNo?: number | null;
   rawOverlapPenalty?: number;
   depthNoteBonus?: number;
 }): PartMeasurementDrawingOcrCandidate {
-  const distance = Math.hypot(input.token.xRatio - input.xRatio, input.token.yRatio - input.yRatio);
   const displayValue = canonicalNumericText(input.valueText) ?? input.valueText;
   return {
     valueText: displayValue,
     rawText: input.token.text,
     confidence: input.token.confidence,
     score: scoreCandidate({ ...input, valueText: displayValue }),
-    distanceRatio: distance,
+    distanceRatio: input.distanceRatio,
     xRatio: input.token.xRatio,
     yRatio: input.token.yRatio,
     widthRatio: input.token.widthRatio,
@@ -253,9 +254,15 @@ export function rankPartMeasurementDrawingOcrCandidates(
   const lineSuppressedTokens = payload.tokens.filter((token) => token.preprocessKind === 'lineSuppressed');
   const preferDepthNotes =
     isDepthMeasurementLabel(input.measurementLabel) && input.depthMode !== 'through';
+  const { calloutTipXRatio, calloutTipYRatio } = input;
 
   for (const token of payload.tokens) {
     const values = extractNumericValues(token);
+    if (values.length === 0) continue;
+    const markerDistance = Math.hypot(token.xRatio - input.xRatio, token.yRatio - input.yRatio);
+    const distanceRatio = calloutTipXRatio != null && calloutTipYRatio != null
+      ? Math.min(markerDistance, Math.hypot(token.xRatio - calloutTipXRatio, token.yRatio - calloutTipYRatio))
+      : markerDistance;
     for (const valueText of values) {
       const key = canonicalNumericText(valueText) ?? valueText;
       const rawOverlapPenalty = hasConflictingLineSuppressedToken(token, valueText, lineSuppressedTokens) ? 0.16 : 0;
@@ -266,8 +273,7 @@ export function rankPartMeasurementDrawingOcrCandidates(
       const candidate = buildCandidate({
         token,
         valueText: key,
-        xRatio: input.xRatio,
-        yRatio: input.yRatio,
+        distanceRatio,
         markerNo: input.markerNo,
         rawOverlapPenalty,
         depthNoteBonus

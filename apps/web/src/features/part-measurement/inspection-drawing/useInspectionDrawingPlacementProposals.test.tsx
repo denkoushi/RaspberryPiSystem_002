@@ -47,7 +47,7 @@ function setup(enabled = true) {
     const [points, setPoints] = useState<InspectionDrawingPoint[]>([]);
     const placement = useInspectionDrawingPlacementProposals({
       visualTemplateId: id, processGroup, enabled: editable, clientKey: 'kiosk-key',
-      points, onPointsChange: setPoints, onPlaceMode, onSelectPoint
+      points, selectedPointId: null, onPointsChange: setPoints, onPlaceMode, onSelectPoint
     });
     const save = async () => {
       // Same save contract as the page: only points, then notify after success.
@@ -291,6 +291,33 @@ describe('useInspectionDrawingPlacementProposals', () => {
     await waitFor(() => expect(getInspectionDrawingPlacementProposals).toHaveBeenCalledOnce());
     expect(result.current.placement.proposals).toEqual([]);
     expect(result.current.placement.unplaced).toEqual([]);
+  });
+
+  it('backs off pending polls up to sixty seconds and stops on ready', async () => {
+    vi.useFakeTimers();
+    const fetchProposals = vi.mocked(getInspectionDrawingPlacementProposals);
+    const pending = { ...response, status: 'map-pending' as const };
+    fetchProposals.mockResolvedValue(pending);
+    const { result, unmount } = setup();
+    try {
+      for (const [index, interval] of [5000, 10_000, 20_000, 40_000, 60_000, 60_000].entries()) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(interval - 1); });
+        expect(fetchProposals).toHaveBeenCalledTimes(index + 1);
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(fetchProposals).toHaveBeenCalledTimes(index + 2);
+      }
+      expect(result.current.placement.proposals).toEqual([]);
+      fetchProposals.mockResolvedValue(response);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+      expect(result.current.placement.proposals).toHaveLength(2);
+      expect(result.current.placement.tab).toBe('proposals');
+      expect(fetchProposals).toHaveBeenCalledTimes(8);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(fetchProposals).toHaveBeenCalledTimes(8);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
   });
 
   it('refetches and resets pending decisions, selection, tabs and armed items when process changes', async () => {

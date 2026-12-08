@@ -23,7 +23,8 @@ import {
   INSPECTION_DRAWING_VISUAL_LIBRARY_LIMIT,
   INSPECTION_DRAWING_VISUAL_SEARCH_DEBOUNCE_MS,
   useInspectionDrawingResourceCdsByVisualId,
-  useInspectionDrawingTemplateLibrary
+  useInspectionDrawingTemplateLibrary,
+  inspectionDrawingLineageGroupKey
 } from '../../features/part-measurement/inspection-drawing';
 
 import { INSPECTION_DRAWING_RETURN_TO_LIBRARY_STATE } from './kioskInspectionDrawingReturnNavigation';
@@ -32,11 +33,6 @@ import type {
   KioskInspectionDrawingTemplateSummaryDto,
   PartMeasurementVisualTemplateDto
 } from '../../features/part-measurement/types';
-
-function lineageGroupKey(template: KioskInspectionDrawingTemplateSummaryDto): string {
-  if (template.siblingGroupId) return `sibling:${template.siblingGroupId}`;
-  return `${template.fhincd}::${template.processGroup ?? 'none'}::${template.resourceCd}`;
-}
 
 /** 一覧行は有効版を代表表示。無効版のみの系譜は最新版を表示 */
 function pickLineageCardRepresentative(
@@ -94,7 +90,7 @@ export function KioskInspectionDrawingLibraryPage() {
   const groupedTemplates = useMemo(() => {
     const map = new Map<string, KioskInspectionDrawingTemplateSummaryDto[]>();
     for (const template of templates) {
-      const key = lineageGroupKey(template);
+      const key = inspectionDrawingLineageGroupKey(template);
       const list = map.get(key) ?? [];
       list.push(template);
       list.sort((a, b) => {
@@ -269,7 +265,7 @@ export function KioskInspectionDrawingLibraryPage() {
               resourceNameMap={resourceNameMap}
               busy={templateLibrary.loading || retireBusy}
               onHistoryClick={setHistoryGroupKey}
-              lineageGroupKey={lineageGroupKey}
+              lineageGroupKey={inspectionDrawingLineageGroupKey}
               onRetireClick={(template) => void handleRetireTemplate(template)}
               printPath={
                 INSPECTION_DRAWING_PRINT_PRODUCTION_ENABLED
