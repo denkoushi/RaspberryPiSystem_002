@@ -4,12 +4,14 @@ import type { GrindingPlanningBoardBar, GrindingPlanningBoardLaneVersions } from
 
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
-import { retryOnSerializationFailure } from '../../../lib/serialization-failure.js';
+import { getSqlState, retryOnSerializationFailure } from '../../../lib/serialization-failure.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { normalizeGrindingPlanningBoardResourceCd } from '../grinding-planning-board-projection.js';
 
-export function planningBoardSnapshotStale(): ApiError {
-  return new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
+export class PlanningBoardSnapshotStaleError extends ApiError {
+  constructor(readonly laneVersionsChanged = false) {
+    super(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
+  }
 }
 
 // Matches planning_board_lane_resource_cd in the A1 migration.
@@ -44,7 +46,13 @@ export async function registerPlanningBoardLanes(siteKey: string, resourceCds: r
       skipDuplicates: true
     });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 3000 }), () => {
-    throw planningBoardSnapshotStale();
+    throw new PlanningBoardSnapshotStaleError();
+  }).catch((error: unknown) => {
+    const code = error instanceof Prisma.PrismaClientKnownRequestError ? error.code : undefined;
+    if ((code && ['P2028', 'P2002', 'P2003', 'P2004', 'P2011'].includes(code)) || getSqlState(error)?.startsWith('23')) {
+      throw new PlanningBoardSnapshotStaleError();
+    }
+    throw error;
   });
 }
 

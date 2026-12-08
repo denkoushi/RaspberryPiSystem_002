@@ -114,10 +114,13 @@ export async function readPlanningSnapshotGenerationDetails(
       _count: { _all: true },
       _max: { updatedAt: true }
     }),
-    prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string; testBarSequence: number | null }>>(Prisma.sql`
+    prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string; testBarSequence: number | null; partProcessingTypeFingerprint: string }>>(Prisma.sql`
       SELECT md5(COALESCE(string_agg(
         jsonb_build_array("itemKey", "overrideResourceCd")::text, ',' ORDER BY "itemKey" COLLATE "C"
       ), '')) AS "fingerprint",
+      (SELECT COALESCE(SUM(hashtextextended(ROW("fhincd", "processingType")::text, 0)), 0)::text
+        FROM "ProductionSchedulePartProcessingType"
+        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "partProcessingTypeFingerprint",
       (SELECT md5(COALESCE(string_agg(
           jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo", "siteKey", "countingStartedAt")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
         ), '')) FROM "ProductionScheduleGrindingPlanningBoardMount") || ':' ||
@@ -174,6 +177,7 @@ export async function readPlanningSnapshotGenerationDetails(
       leaderboardGeneration,
       rowPresenceKey: presence.key,
       missingStandardHoursGeneration: loadOverrides[0]?.missingStandardHoursGeneration ?? '',
+      partProcessingTypeFingerprint: loadOverrides[0]?.partProcessingTypeFingerprint ?? '',
       boardVersion,
       boardUpdatedAt,
       overrideCount: overrides._count._all,
@@ -195,7 +199,7 @@ export async function readPlanningSnapshotGenerationDetails(
       capacityCount: capacity._count._all,
       capacityUpdatedAt: capacity._max.updatedAt?.toISOString() ?? '',
       laneVersions,
-      payloadFormat: 9
+      payloadFormat: 10
     }),
     // Only inputs to the persisted load aggregate, before category filtering.
     loadGenerationToken: JSON.stringify({
@@ -210,12 +214,9 @@ export async function readPlanningSnapshotGenerationDetails(
       minuteSourceUpdatedAt: minuteSources._max.updatedAt?.toISOString() ?? '',
       partMinutesCount: partMinutes._count._all,
       partMinutesUpdatedAt: partMinutes._max.updatedAt?.toISOString() ?? '',
-      laneVersions,
       payloadFormat: 1
     }),
-    // Scope winner and hydration caches to this site's verified lane set.
-    leaderboardGenerationToken: laneVersions === undefined
-      ? leaderboardGeneration : JSON.stringify(['planning-board', leaderboardGeneration, siteKey, laneVersions]),
+    leaderboardGenerationToken: leaderboardGeneration,
     boardVersion,
     boardUpdatedAt
   };
@@ -225,8 +226,8 @@ export async function readPlanningSnapshotGenerationToken(siteKey: string, piece
   return (await readPlanningSnapshotGenerationDetails(siteKey, pieceScope, laneVersions)).generationToken;
 }
 
-export async function readPlanningLoadGenerationToken(siteKey: string, pieceScope?: SessakuPieceGenerationScope, laneVersions?: GrindingPlanningBoardLaneVersions): Promise<string> {
-  return (await readPlanningSnapshotGenerationDetails(siteKey, pieceScope, laneVersions)).loadGenerationToken;
+export async function readPlanningLoadGenerationToken(siteKey: string): Promise<string> {
+  return (await readPlanningSnapshotGenerationDetails(siteKey)).loadGenerationToken;
 }
 
 export function isPlanningStateAlignedWithGeneration(

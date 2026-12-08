@@ -1,5 +1,5 @@
 import { boardLaneRevisions } from './lane-revisions.js';
-import { planningBoardPlacementRevision, planningBoardSnapshotStale } from './lane-versions.js';
+import { planningBoardPlacementRevision, PlanningBoardSnapshotStaleError } from './lane-versions.js';
 import {
   assertLaneVersionsUnchanged, findReusablePlanningPayload, getOrBuildPlanningPayload, includesCutting,
   registerMissingPlanningPayloadLanes, retainPlanningPayload, withPlanningPayloadContext,
@@ -124,9 +124,11 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
     perf.measure('source', () => readPlanningSource({ siteKey: params.siteKey, category: params.category, fseibans: selected, leaderboardGenerationToken: generationBeforeRead.leaderboardGenerationToken })),
     (async () => ({ names: await perf.measure('machineNames', () => resolveSeibanMachineDisplayNamesBatched(order)), missingStandardHoursRows: await perf.measure('missingStandardHours', () => readMissingStandardHoursBoardRows(prisma)) }))()
   ]);
+  await assertLaneVersionsUnchanged(context);
   // The resource-minutes reader already fans out to three reads internally.
   const resourceMinutes = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey });
   const projection = await perf.measure('projection', () => projectCurrentBoard({ missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client: prisma, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names.machineNames)), source }));
+  await assertLaneVersionsUnchanged(context);
   const filtered = completionFilter === 'complete' ? projection.items.filter((item) => item.isCompleted || item.quantityWarning) : completionFilter === 'incomplete' ? projection.items.filter((item) => !item.isCompleted || item.quantityWarning) : projection.items;
   if (includesCutting(params.category)) await attachPlanningBoardCompletionBlinks(prisma, filtered);
   const [resources, tests] = await Promise.all([perf.measure('resources', () => readPlanningResourceCandidates(prisma, params.category, projection.policy)), readPlanningTestBars(prisma, params.siteKey)]);
@@ -134,7 +136,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   if (registration) {
     await registration;
     // Rebuild from a baseline taken after the new keys are visible to source writers.
-    throw planningBoardSnapshotStale();
+    throw new PlanningBoardSnapshotStaleError();
   }
   // includeLoad always aggregates pieces, regardless of the board projection includePieces flag.
   const [loadPresence, loadWinners] = includeLoad ? await Promise.all([readScheduleRowPresence(), resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, { generationToken: source.generationToken })]) : [];
@@ -153,16 +155,12 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
     cache: {
       scheduleSource: params.scheduleSource ?? 'both',
       generationToken: generationBeforeRead.loadGenerationToken,
-      readGenerationToken: async () => {
-        const token = await readPlanningLoadGenerationToken(params.siteKey, pieceScope, laneVersions);
-        await assertLaneVersionsUnchanged(context);
-        return token;
-      },
+      readGenerationToken: () => readPlanningLoadGenerationToken(params.siteKey),
       performance: perf
     }
   })) : { load: [], unknownRequiredMinutesCount: 0 };
   const generation = await perf.measure('generationAfter', () => readPlanningSnapshotGenerationToken(params.siteKey, pieceScope, laneVersions));
-  if (generation !== generationBeforeRead.generationToken) throw planningBoardSnapshotStale();
+  if (generation !== generationBeforeRead.generationToken) throw new PlanningBoardSnapshotStaleError();
   await assertLaneVersionsUnchanged(context);
   const orderedIds = filtered.map((item) => item.itemId);
   const testBars = tests.testBars.filter((item) => isCategoryResource(item.resourceCd, params.category, projection.policy))
@@ -172,7 +170,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
     laneVersions,
     nextTestBarSequence: tests.nextTestBarSequence,
     items: projection.items.map((item) => ({ ...item, placementRevision: planningBoardPlacementRevision(item) })),
-    pairPieces: projection.pairPieces,
+    pairPieces: projection.pairPieces?.map((item) => ({ ...item, placementRevision: planningBoardPlacementRevision(item) })),
     load: loadSummary.load,
     unknownRequiredMinutesCount: loadSummary.unknownRequiredMinutesCount,
     seibanProgress: progressMapToRecord(projection.progress.bySeiban),

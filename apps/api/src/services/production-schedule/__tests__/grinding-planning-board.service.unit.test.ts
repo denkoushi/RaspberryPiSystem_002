@@ -3,6 +3,7 @@ import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-key.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { createHash } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import * as fc from 'fast-check';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
@@ -321,7 +322,48 @@ describe('grinding planning board service orchestration', () => {
       expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(2);
     });
 
-    it('rebuilds winner, identity and planning details after a lane changes during projection', async () => {
+    it('shares one winner query across editable boards and standalone load reads', async () => {
+      const snapshotStore = createStore();
+      await getGrindingPlanningBoardLoad(params);
+      await getGrindingPlanningBoard({ ...params, snapshotStore });
+      await getGrindingPlanningBoard({ ...params, siteKey: 'site-b', snapshotStore });
+      await getGrindingPlanningBoardLoad(params);
+      expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('ROW_NUMBER()'))).toHaveLength(1);
+    });
+
+    it('reuses identity, planning details and progress across lane changes and refreshes due precedence separately', async () => {
+      const request = { ...params, snapshotStore: createStore() };
+      const query = mocks.prisma.$queryRaw.getMockImplementation()!;
+      const excelDueDate = new Date('2026-12-09');
+      let manualUpdatedAt: Date | null = null;
+      let partProcessingTypeFingerprint = '1';
+      mocks.prisma.$queryRaw.mockImplementation(async (sql: unknown) => {
+        const text = Array.isArray(sql) ? sql.join(' ') : (sql as Prisma.Sql).sql;
+        if (text.includes('ORDER BY array_position')) {
+          const rows = await query(sql);
+          return rows.map((row: object) => ({ ...row, excelDueDate, dueDate: new Date('2026-12-10') }));
+        }
+        if (text.includes('AS "manualUpdatedAt"')) return [{ id: mocks.sourceRow.id, manualUpdatedAt }];
+        if (text.includes('AS "partProcessingTypeFingerprint"')) {
+          return [{ fingerprint: overrideResourceFingerprint, partProcessingTypeFingerprint }];
+        }
+        return query(sql);
+      });
+      await getGrindingPlanningBoard(request);
+      expect(mocks.projectGrindingPlanningBoard.mock.lastCall?.[0].details.get(mocks.sourceRow.id).manualUpdatedAt).toBeNull();
+      laneVersions.set('305', 2n);
+      expect((await getGrindingPlanningBoard(request)).laneVersions?.['305']).toBe('2');
+      manualUpdatedAt = new Date('2026-12-08');
+      partProcessingTypeFingerprint = '2';
+      await getGrindingPlanningBoard(request);
+      expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(3);
+      expect(mocks.projectGrindingPlanningBoard.mock.lastCall?.[0].details.get(mocks.sourceRow.id).manualUpdatedAt).toBe(manualUpdatedAt);
+      const queries = mocks.prisma.$queryRaw.mock.calls.map(([sql]) => Array.isArray(sql) ? sql.join(' ') : (sql as Prisma.Sql).sql);
+      expect(queries.filter((sql) => sql.includes('ORDER BY array_position'))).toHaveLength(2);
+      expect(queries.filter((sql) => sql.includes('AS "isCompleted"'))).toHaveLength(1);
+    });
+
+    it('discards the projection and retries when a lane changes during projection', async () => {
       const snapshotStore = createStore();
       const source = vi.spyOn(planningSource, 'readPlanningSource');
       try {
@@ -336,12 +378,38 @@ describe('grinding planning board service orchestration', () => {
         expect(result.items[0]?.itemRevision).toBe('item-revision-a');
         const generations = source.mock.calls.map(([request]) => request.leaderboardGenerationToken);
         expect(generations).toHaveLength(2);
-        expect(new Set(generations).size).toBe(2);
-        expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('ROW_NUMBER()'))).toHaveLength(2);
-        expect(mocks.prisma.csvDashboardRow.findMany).toHaveBeenCalledTimes(4); // identity and planning details for both versions
+        expect(generations).toEqual(['leaderboard-generation-1', 'leaderboard-generation-1']);
+        expect(mocks.prisma.productionScheduleGrindingPlanningBoardTestBar.findMany).toHaveBeenCalledTimes(1);
         expect(await getGrindingPlanningBoard({ ...params, snapshotStore })).toEqual({ ...result, snapshotId: expect.any(String) });
         expect(source).toHaveBeenCalledTimes(2);
       } finally { source.mockRestore(); }
+    });
+
+    it('stops each attempt before projection when a lane keeps changing during source reads', async () => {
+      const readSource = planningSource.readPlanningSource;
+      const source = vi.spyOn(planningSource, 'readPlanningSource').mockImplementation(async (request) => {
+        const result = await readSource(request);
+        laneVersions.set('305', laneVersions.get('305')! + 1n);
+        return result;
+      });
+      try {
+        await expect(getGrindingPlanningBoard({ ...params, snapshotStore: createStore() }))
+          .rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+        expect(source).toHaveBeenCalledTimes(3);
+        expect(mocks.prisma.productionScheduleGrindingPlanningBoardLaneVersion.findMany).toHaveBeenCalledTimes(6);
+        expect(mocks.projectGrindingPlanningBoard).not.toHaveBeenCalled();
+      } finally { source.mockRestore(); }
+    });
+
+    it('maps lane registration timeouts and constraint violations to the retryable GET response', async () => {
+      laneVersions.clear();
+      for (const [code, meta] of [['P2028', undefined], ['P2003', undefined], ['P2010', { code: '23514' }]] as const) {
+        mocks.prisma.$transaction.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('registration failed', {
+          clientVersion: 'test', code, meta
+        }));
+        await expect(getGrindingPlanningBoard({ ...params, snapshotStore: createStore() }))
+          .rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+      }
     });
 
     it('rejects a continuation if the lane changes while enriching manual arrivals', async () => {
@@ -551,6 +619,7 @@ describe('grinding planning board service orchestration', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearLeaderboardMaterializedWinnerCacheForTests();
+    clearLeaderboardCanonicalRowCacheForTests();
     configurePersistence();
     mocks.prisma.productionScheduleDScheduleMinutes.findMany.mockResolvedValue([]);
     mocks.findMaterialArrivalStatusByPart.mockResolvedValue(new Map());
@@ -1027,8 +1096,13 @@ describe('grinding planning board service orchestration', () => {
       expect(withVisible.seibanOrder).toEqual(['VISIBLE', 'MOUNTED']);
       const mountedOnly = await getGrindingPlanningBoard(params);
       expect(mountedOnly.seibanOrder).toEqual(['MOUNTED']);
+      expect(mountedOnly).not.toHaveProperty('laneVersions');
       expect(source).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: ['MOUNTED'] }));
       expect(readBlinkSeibans).toHaveBeenLastCalledWith(expect.stringMatching(/FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink"[\s\S]+b\."dismissedAt" IS NULL/));
+      const grinding = await getGrindingPlanningBoard({ ...params, category: 'grinding' });
+      expect(grinding.laneVersions).toEqual(initialLaneVersions);
+      const incomplete = await getGrindingPlanningBoard({ ...params, completionFilter: 'incomplete' });
+      expect(incomplete.laneVersions).toEqual(initialLaneVersions);
     } finally { source.mockRestore(); }
   });
 
@@ -1196,14 +1270,14 @@ describe('grinding planning board service orchestration', () => {
     expect(mocks.prisma.orderPlacementBranchState.findMany).toHaveBeenCalledTimes(3);
   });
 
-  it('reuses standalone load across board-only writes and checks inline load with lane versions', async () => {
+  it('shares standalone and inline load across board-only writes', async () => {
     const params = { siteKey: 'site-a', category: 'grinding' as const };
     const first = await getGrindingPlanningBoardLoad(params);
     mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({ ...mocks.state, version: 1 });
     expect(await getGrindingPlanningBoardLoad(params)).toEqual(first);
     await getGrindingPlanningBoard({ ...params, view: 'seiban' });
     const calls = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('effectiveItems'));
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(1);
   });
 
   it('accepts board-only generation changes during a load-only read', async () => {
@@ -1271,7 +1345,7 @@ describe('grinding planning board service orchestration', () => {
     expect(mocks.prisma.csvDashboardRow.findMany).not.toHaveBeenCalled();
     expect(mocks.projectGrindingPlanningBoard).not.toHaveBeenCalled();
     const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('));
-    expect(queries.filter((query) => JSON.stringify(query).includes('effectiveItems'))).toHaveLength(1);
+    expect(queries.filter((query) => JSON.stringify(query).includes('effectiveItems'))).toHaveLength(0);
     expect(queries.filter((query) => JSON.stringify(query).includes('ProductionScheduleMissingStandardHoursProcess'))).toHaveLength(1);
     expect(queries.some((query) => JSON.stringify(query).includes('ProductionScheduleGrindingPlanningBoardTestBar'))).toBe(true);
   });
@@ -1310,8 +1384,14 @@ describe('grinding planning board service orchestration', () => {
     expect(cutting.load[0]).toMatchObject({ resourceCd: '581', requiredMinutes: 60 });
     const loadQueries = () => mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('effectiveItems'));
     expect(loadQueries()).toHaveLength(1);
-    overrideResourceFingerprint = 'changed-override-resource';
     laneVersions.set('305', 2n);
+    await getGrindingPlanningBoardLoad(params);
+    await getGrindingPlanningBoard(params);
+    expect(loadQueries()).toHaveLength(1);
+    overrideResourceFingerprint = 'changed-override-resource';
+    mocks.prisma.productionScheduleGrindingPlanningBoardOverride.aggregate.mockResolvedValue({
+      _count: { _all: 1 }, _max: { updatedAt: new Date('2026-12-08') }
+    });
     await getGrindingPlanningBoard(params);
     expect(loadQueries()).toHaveLength(2);
   });
@@ -1334,7 +1414,6 @@ describe('grinding planning board service orchestration', () => {
 
   describe('first-page background rewarm', () => {
     beforeEach(() => {
-      clearLeaderboardCanonicalRowCacheForTests();
       vi.spyOn(planningSource, 'readPlanningSource');
     });
     afterEach(() => vi.mocked(planningSource.readPlanningSource).mockRestore());
@@ -2075,6 +2154,7 @@ describe('bulk grinding resource order service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearLeaderboardMaterializedWinnerCacheForTests();
+    clearLeaderboardCanonicalRowCacheForTests();
     configurePersistence();
     mocks.prisma.productionScheduleDScheduleMinutes.findMany.mockResolvedValue([]);
     const second = { ...mocks.sourceRow, id: 'source-row-2', rowData: { ...mocks.sourceRow.rowData, FHINCD: 'PART-B' } };

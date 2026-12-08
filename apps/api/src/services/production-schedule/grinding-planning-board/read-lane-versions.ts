@@ -4,7 +4,7 @@ import { prisma } from '../../../lib/prisma.js';
 import type { BoardDueSource } from '../d-schedule-minutes/resolve-board-due-date.js';
 import type { GrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
-import { normalizePlanningBoardLaneResourceCd, planningBoardSnapshotStale, readPlanningBoardLaneVersions, registerPlanningBoardLanes } from './lane-versions.js';
+import { normalizePlanningBoardLaneResourceCd, PlanningBoardSnapshotStaleError, readPlanningBoardLaneVersions, registerPlanningBoardLanes } from './lane-versions.js';
 import { readUndismissedMountSeibans } from './mount-write.js';
 import { readScheduleSourceExcludedFseibans } from './schedule-source.js';
 import { uniqueFseibans, type PlanningSnapshotPayload, type ReusablePlanningPayload } from './shared.js';
@@ -20,6 +20,10 @@ type LaneVersions = NonNullable<PlanningSnapshotPayload['laneVersions']>;
 const inFlightPlanningPayloads = new WeakMap<LeaderboardShellSnapshotStore, Map<string, Promise<PlanningPayloadBuild>>>();
 const MAX_PLANNING_LANE_READ_ATTEMPTS = 3;
 
+function includesMountedSeibans(params: PlanningPayloadRequest): boolean {
+  return params.includeMountedSeibans === true && includesCutting(params.category) && params.completionFilter === 'complete';
+}
+
 async function preparePlanningPayload(params: PlanningPayloadRequest, perf: GrindingPlanningBoardPerformance, laneVersions?: LaneVersions) {
   // Capture the state returned by the ensure/read and then compare it with the
   // state fields in the generation token. A final token after the source/load
@@ -29,7 +33,7 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Grin
   const requestedFseibans = params.fseibans && params.fseibans.length > 0 ? uniqueFseibans(params.fseibans) : undefined;
   const completionFilter = params.completionFilter ?? 'all';
   const includeLoad = params.includeLoad !== false;
-  const includeMountedSeibans = params.includeMountedSeibans && includesCutting(params.category) && completionFilter === 'complete';
+  const includeMountedSeibans = includesMountedSeibans(params);
   const mounted = includeMountedSeibans && order.length ? readUndismissedMountSeibans() : []; // An undismissed blink outlives its seiban's column.
   // Capture the other source generations while resolving the selected piece parents,
   // so a schedule-source update during selection still invalidates the final token.
@@ -43,7 +47,7 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Grin
     readPlanningSnapshotGenerationDetails(params.siteKey, selection.then(({ pieceScope }) => pieceScope), laneVersions));
   const { excludedFseibans, selected, pieceScope } = await selection;
   if (!isPlanningStateAlignedWithGeneration(stateForRead, generationBeforeRead)) {
-    throw planningBoardSnapshotStale();
+    throw new PlanningBoardSnapshotStaleError();
   }
   const includeLaneRevisions = !requestedFseibans && !includeMountedSeibans && params.includePieces === true && (params.scheduleSource == null || params.scheduleSource === 'both');
   const filterFingerprint = JSON.stringify({ scheduleSource: params.scheduleSource ?? 'both', excludedFseibans, dueSource: params.dueSource ?? 'excel', siteKey: params.siteKey, category: params.category, view: params.view, fseibans: selected, completionFilter, includeLoad, includePieces: params.includePieces ?? false, includeLaneRevisions, includeMountedSeibans: includeMountedSeibans === true, includeLaneVersions: laneVersions !== undefined });
@@ -65,7 +69,7 @@ async function laneVersionsMatch(siteKey: string, expected: LaneVersions, perf: 
 }
 
 export async function assertLaneVersionsUnchanged({ params, laneVersions, perf }: PlanningPayloadContext): Promise<void> {
-  if (laneVersions && !await laneVersionsMatch(params.siteKey, laneVersions, perf)) throw planningBoardSnapshotStale();
+  if (laneVersions && !await laneVersionsMatch(params.siteKey, laneVersions, perf)) throw new PlanningBoardSnapshotStaleError(true);
 }
 
 export async function withPlanningPayloadContext<T>(
@@ -73,7 +77,7 @@ export async function withPlanningPayloadContext<T>(
   perf: GrindingPlanningBoardPerformance,
   read: (context: PlanningPayloadContext) => Promise<T>
 ): Promise<T> {
-  const editable = !params.fseibans?.some((value) => value.trim()) && !params.includeMountedSeibans;
+  const editable = !params.fseibans?.some((value) => value.trim()) && !includesMountedSeibans(params);
   for (let attempt = 1; ; attempt += 1) {
     const laneVersions = editable ? await perf.measure('laneVersionsBefore', () => readPlanningBoardLaneVersions(params.siteKey)) : undefined;
     try {
@@ -81,8 +85,9 @@ export async function withPlanningPayloadContext<T>(
     } catch (error) {
       // A continuation belongs to its original generation. The existing 409 makes the client restart at page one.
       if (!laneVersions || params.snapshotId || attempt === MAX_PLANNING_LANE_READ_ATTEMPTS ||
-        !(error instanceof ApiError) || error.code !== 'STALE_PLANNING_BOARD_SNAPSHOT' ||
-        await laneVersionsMatch(params.siteKey, laneVersions, perf)) throw error;
+        !(error instanceof ApiError) || error.code !== 'STALE_PLANNING_BOARD_SNAPSHOT') throw error;
+      if (error instanceof PlanningBoardSnapshotStaleError && error.laneVersionsChanged) continue;
+      if (await laneVersionsMatch(params.siteKey, laneVersions, perf)) throw error;
     }
   }
 }
