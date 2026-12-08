@@ -4309,11 +4309,13 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
     def test_pi5_egress_image_guard_allows_only_approved_predecessor_transitions(self) -> None:
         defaults = yaml.safe_load((ANSIBLE / "roles/release_pi5/defaults/main.yml").read_text())
         approved = defaults["release_pi5_business_hermes_egress_replaceable_images"]
-        self.assertEqual(len(approved), 1)
+        self.assertEqual(len(approved), 2)
         self.assertRegex(approved[0], r"^node:20-alpine@sha256:[0-9a-f]{64}$")
+        self.assertRegex(approved[1], r"^node:24-alpine@sha256:[0-9a-f]{64}$")
         environment = Environment(undefined=StrictUndefined)
         environment.filters["bool"] = bool
         current = environment.from_string(defaults["release_pi5_business_hermes_egress_image"]).render()
+        self.assertNotIn(current, approved)
         self.assertRegex(current, r"^node:24-alpine@sha256:[0-9a-f]{64}$")
         prepare = yaml.safe_load(self.task_text("prepare"))
         guard = next(task for task in prepare if task["name"] ==
@@ -4327,6 +4329,7 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
             ("", "", True, True),
             ("existing", current, True, False),
             ("existing", approved[0], True, True),
+            ("existing", approved[1], True, True),
             ("existing", "node:unapproved@sha256:" + "a" * 64, False, False),
         ):
             with self.subTest(container_id=container_id, image=image):
