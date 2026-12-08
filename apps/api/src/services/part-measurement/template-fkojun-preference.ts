@@ -13,7 +13,7 @@ export function isTemplateFkojunUsableForSchedule(
   return !t || t === (scheduleFkojun ?? '').trim();
 }
 
-/** 専用版→共通版の順で同期的に探し、最初に見つかったものを返す(共通版で始めた既存の下書きを再開できるようにするため)。 */
+/** 専用版→共通版の順で同期的に探し、最初に見つかったものを返す。 */
 export function pickByTemplateFkojunPreference<T>(
   scheduleFkojun: string | null | undefined,
   find: (fkojun: string) => T | null | undefined
@@ -25,7 +25,7 @@ export function pickByTemplateFkojunPreference<T>(
   return undefined;
 }
 
-/** 専用版→共通版の順で非同期に探す。専用版が見つかったときは共通版を問い合わせない(共通版で始めた既存の下書きを再開できるようにするため)。 */
+/** 専用版→共通版の順で非同期に探す。専用版が見つかったときは共通版を問い合わせない。 */
 export async function findByTemplateFkojunPreference<T>(
   scheduleFkojun: string | null | undefined,
   find: (fkojun: string) => Promise<T | null>
