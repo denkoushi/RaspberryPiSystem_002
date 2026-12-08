@@ -4,8 +4,7 @@ import {
   isPartMeasurementDrawingPdfFile,
   isPartMeasurementDrawingPreviewConversionFile,
   isPartMeasurementDrawingTiffFile,
-  partMeasurementDrawingPreviewConvertingLabel,
-  partMeasurementDrawingPreviewJpegFile
+  partMeasurementDrawingPreviewConvertingLabel
 } from './partMeasurementDrawingLocalPreview';
 
 describe('partMeasurementDrawingLocalPreview', () => {
@@ -70,21 +69,6 @@ describe('partMeasurementDrawingLocalPreview', () => {
           new File([new Uint8Array([1])], 'a.pdf', { type: 'application/pdf' })
         )
       ).toBe('PDF を変換中…');
-    });
-  });
-
-  describe('partMeasurementDrawingPreviewJpegFile', () => {
-    it('creates jpeg File from blob with pdf name replaced', () => {
-      const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' });
-      const file = partMeasurementDrawingPreviewJpegFile(blob, 'TM1-0001684310.pdf');
-      expect(file.name).toBe('TM1-0001684310.jpg');
-      expect(file.type).toBe('image/jpeg');
-    });
-
-    it('creates jpeg File from blob with tiff name replaced', () => {
-      const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' });
-      const file = partMeasurementDrawingPreviewJpegFile(blob, 'drawing.tiff');
-      expect(file.name).toBe('drawing.jpg');
     });
   });
 });
