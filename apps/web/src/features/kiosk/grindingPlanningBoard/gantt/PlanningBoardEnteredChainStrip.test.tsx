@@ -57,6 +57,7 @@ it('shows the strip only while exactly one bar is selected', () => {
   expect(strip()).not.toBeInTheDocument();
   fireEvent.click(bar(0));
   expect(strip()).toHaveTextContent('100');
+  expect(strip()?.querySelector('[aria-current="step"]')).toHaveAccessibleName(/工順100/);
   expect(strip()).toHaveTextContent('200');
   expect(strip()).not.toHaveTextContent('300');
   fireEvent.click(bar(2));

@@ -40,7 +40,10 @@ describe('chain completed items', () => {
     const { get, client } = setup('incomplete', fseiban);
     expect(get).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('planning-gantt-bar-pending'));
-    await waitFor(() => expect(within(screen.getByTestId('planning-gantt-chain-strip')).getAllByRole('button', { name: /工順/ })).toHaveLength(2));
+    const strip = within(screen.getByTestId('planning-gantt-chain-strip'));
+    expect(await strip.findByText('✓')).toBeInTheDocument();
+    expect(strip.getByText('2個')).toBeInTheDocument();
+    expect(strip.getByRole('button', { name: /工順/ })).toBeInTheDocument();
     expect(get).toHaveBeenCalledTimes(1);
     expect(get).toHaveBeenCalledWith('/kiosk/production-schedule/grinding-planning-board', { params: expect.objectContaining({
       fseibans: fseiban, completionFilter: 'complete', includePieces: true, category: 'grinding', view: 'resource', scheduleSource: 'both', dueSource: 'scaw'
@@ -49,8 +52,8 @@ describe('chain completed items', () => {
     get.mockResolvedValue({ data: { items: [], nextCursor: null } });
     await act(async () => { await client.invalidateQueries({ queryKey: planningBoardChainCompletedKey }); });
     expect(get).toHaveBeenCalledTimes(2);
-    await waitFor(() => expect(within(screen.getByTestId('planning-gantt-chain-strip')).getAllByRole('button', { name: /工順/ })).toHaveLength(1));
-    fireEvent.click(within(screen.getByTestId('planning-gantt-chain-strip')).getByRole('button', { name: '工程のつながりを閉じる' }));
+    await waitFor(() => expect(strip.queryByText('✓')).not.toBeInTheDocument());
+    fireEvent.click(strip.getByRole('button', { name: '工程のつながりを閉じる' }));
     await act(async () => { await client.invalidateQueries({ queryKey: planningBoardChainCompletedKey }); });
     expect(get).toHaveBeenCalledTimes(2);
   });
@@ -64,7 +67,10 @@ describe('chain completed items', () => {
     });
     get.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
     fireEvent.click(screen.getByTestId('planning-gantt-bar-pending'));
-    expect(within(screen.getByTestId('planning-gantt-chain-strip')).getAllByRole('button', { name: /工順/ })).toHaveLength(2);
+    const strip = within(screen.getByTestId('planning-gantt-chain-strip'));
+    expect(strip.getByText('✓')).toBeInTheDocument();
+    expect(strip.getByText('2個')).toBeInTheDocument();
+    expect(strip.getByRole('button', { name: /工順/ })).toBeInTheDocument();
     expect(screen.getByTestId('chain-count')).toHaveTextContent('2');
     await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
     await act(async () => { answer({ data: { items: [], nextCursor: null } }); });

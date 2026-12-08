@@ -11,7 +11,8 @@ const { tx, prisma } = vi.hoisted(() => {
   const tx = {
     $queryRaw: vi.fn(),
     selfInspectionItemInvalidation: { findUnique: vi.fn() },
-    selfInspectionSession: { findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    selfInspectionSession: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    productionScheduleOrderSupplement: { findFirst: vi.fn() },
     selfInspectionLotEntry: {
       findUnique: vi.fn(), findFirst: vi.fn(), findUniqueOrThrow: vi.fn(),
       create: vi.fn(), update: vi.fn(), updateMany: vi.fn()
@@ -30,6 +31,9 @@ const { tx, prisma } = vi.hoisted(() => {
     prisma: {
       $transaction: vi.fn(async (run: (db: typeof tx) => unknown) => run(tx)),
       selfInspectionPaperReport: { findUnique: vi.fn() },
+      csvDashboardRow: { findFirst: vi.fn() },
+      employee: { findFirst: vi.fn() },
+      measuringInstrumentTag: { findUnique: vi.fn() },
       partMeasurementTemplate: { findFirst: vi.fn() },
       productionScheduleOrderSupplement: { findFirst: vi.fn() }
     }
@@ -37,9 +41,6 @@ const { tx, prisma } = vi.hoisted(() => {
 });
 
 vi.mock('../../../lib/prisma.js', () => ({ prisma }));
-vi.mock('../../production-schedule/verify-production-schedule-row.js', () => ({
-  verifyProductionScheduleRowOrThrow: vi.fn().mockResolvedValue({})
-}));
 
 describe('SelfInspectionPaperQrCodec', () => {
   it('encodes a short versioned payload and rejects a bad check', () => {
@@ -142,8 +143,13 @@ const issueInput = {
 describe('SelfInspectionPaperReportIssueService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prisma.csvDashboardRow.findFirst.mockResolvedValue({ rowData: {
+      ProductNo: issueInput.productNo, FSEIBAN: issueInput.fseiban, FHINCD: issueInput.fhincd, FSIGENCD: 'R1'
+    } });
     prisma.partMeasurementTemplate.findFirst.mockResolvedValue(template);
-    prisma.productionScheduleOrderSupplement.findFirst.mockResolvedValue({ plannedQuantity: 6 });
+    tx.productionScheduleOrderSupplement.findFirst.mockResolvedValue({ plannedQuantity: 6 });
+    tx.selfInspectionSession.findUnique.mockResolvedValue(null);
+    tx.selfInspectionSession.create.mockImplementation(async ({ data }) => ({ ...session, ...data }));
     tx.selfInspectionItemInvalidation.findUnique.mockResolvedValue(null);
     tx.selfInspectionPaperReport.create.mockResolvedValue({ id: 'report-1' });
   });
@@ -163,11 +169,9 @@ describe('SelfInspectionPaperReportIssueService', () => {
   });
 
   it('initializes both workflow fields when issuing a report for a new session', async () => {
-    tx.selfInspectionSession.upsert.mockImplementationOnce(async ({ create }) => ({ ...session, ...create }));
-
     await new SelfInspectionPaperReportIssueService().issue(issueInput);
 
-    expect(tx.selfInspectionSession.upsert.mock.calls[0]?.[0].create).toMatchObject({
+    expect(tx.selfInspectionSession.create.mock.calls[0]?.[0].data).toMatchObject({
       decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT',
       recordApprovalWorkflowStartedAt: expect.any(Date)
     });
@@ -177,12 +181,97 @@ describe('SelfInspectionPaperReportIssueService', () => {
     { decisionWorkflow: 'LEGACY_RECORD_APPROVAL', recordApprovalWorkflowStartedAt: new Date('2026-01-01') },
     { decisionWorkflow: null, recordApprovalWorkflowStartedAt: null }
   ])('leaves the workflow of an existing session unchanged on reissue (%j)', async (workflow) => {
-    tx.selfInspectionSession.upsert.mockResolvedValueOnce({ ...session, ...workflow });
+    tx.selfInspectionSession.findUnique.mockResolvedValue({ ...session, ...workflow });
 
     await new SelfInspectionPaperReportIssueService().issue(issueInput);
 
-    expect(tx.selfInspectionSession.upsert.mock.calls[0]?.[0].update).toEqual({});
+    expect(tx.selfInspectionSession.create).not.toHaveBeenCalled();
     expect(tx.selfInspectionSession.update).not.toHaveBeenCalled();
+  });
+
+  it('issues a single inspection slot for an order of 2001', async () => {
+    prisma.partMeasurementTemplate.findFirst.mockResolvedValue({ ...template, selfInspectionMode: 'SINGLE' });
+    tx.productionScheduleOrderSupplement.findFirst.mockResolvedValue({ plannedQuantity: 2001 });
+
+    await new SelfInspectionPaperReportIssueService().issue(issueInput);
+
+    expect(tx.selfInspectionPaperReport.create.mock.calls[0]?.[0].data).toMatchObject({ plannedQuantity: 2001 });
+    expect(tx.selfInspectionPaperReportPage.createMany.mock.calls[0]?.[0].data).toEqual([
+      expect.objectContaining({ entryIndexFrom: 0, entryIndexTo: 0 })
+    ]);
+  });
+
+  it.each(['FULL', 'FIRST_LAST', 'FIXED_COUNT'])('rejects an unimportable paper range in %s mode', async (mode) => {
+    prisma.partMeasurementTemplate.findFirst.mockResolvedValue({
+      ...template, selfInspectionMode: mode, selfInspectionFixedCount: mode === 'FIXED_COUNT' ? 2001 : null
+    });
+    tx.productionScheduleOrderSupplement.findFirst.mockResolvedValue({ plannedQuantity: 2001 });
+
+    await expect(new SelfInspectionPaperReportIssueService().issue(issueInput)).rejects.toMatchObject({ statusCode: 400 });
+    expect(tx.selfInspectionPaperReport.create).not.toHaveBeenCalled();
+  });
+
+  it('reissues from the actual-resource template under the schedule-resource session key', async () => {
+    const actualTemplate = { ...template, id: 'template-2', resourceCd: 'R2' };
+    const existing = { ...session, template: actualTemplate, templateId: actualTemplate.id, resourceCd: 'R2' };
+    prisma.partMeasurementTemplate.findFirst.mockResolvedValue(actualTemplate);
+    tx.selfInspectionSession.findUnique.mockResolvedValue(existing);
+
+    await new SelfInspectionPaperReportIssueService().issue({
+      ...issueInput, templateId: actualTemplate.id, resourceCd: 'R2'
+    });
+
+    expect(tx.selfInspectionSession.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { sessionBusinessKey: 'PO-1::CUTTING::R1::row-1' }
+    }));
+    expect(tx.selfInspectionPaperReport.create.mock.calls[0]?.[0].data).toMatchObject({
+      sessionId: existing.id, templateId: actualTemplate.id
+    });
+    expect(tx.selfInspectionSession.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects starting a session with an unrelated schedule-resource template', async () => {
+    const unrelatedTemplate = { ...template, id: 'template-2', resourceCd: 'R2' };
+    prisma.partMeasurementTemplate.findFirst.mockResolvedValue(unrelatedTemplate);
+
+    await expect(new SelfInspectionPaperReportIssueService().issue({
+      ...issueInput, templateId: unrelatedTemplate.id, resourceCd: 'R2'
+    })).rejects.toMatchObject({ statusCode: 400 });
+
+    expect(tx.selfInspectionSession.create).not.toHaveBeenCalled();
+    expect(tx.selfInspectionPaperReport.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps the schedule-resource key when first issuing for a sibling resource', async () => {
+    const baseTemplate = { ...template, siblingGroupId: 'siblings-1' };
+    const actualTemplate = { ...baseTemplate, id: 'template-2', resourceCd: 'R2' };
+    prisma.partMeasurementTemplate.findFirst
+      .mockResolvedValueOnce(baseTemplate)
+      .mockResolvedValueOnce(actualTemplate);
+
+    await new SelfInspectionPaperReportIssueService().issue({ ...issueInput, resourceCd: 'R2' });
+
+    expect(tx.selfInspectionSession.create.mock.calls[0]?.[0].data).toMatchObject({
+      sessionBusinessKey: 'PO-1::CUTTING::R1::row-1',
+      scheduleResourceCd: 'R1',
+      resourceCd: 'R2',
+      templateId: actualTemplate.id
+    });
+  });
+
+  it.each([10, null])('reissues the saved session range when the supplement quantity becomes %s', async (plannedQuantity) => {
+    tx.productionScheduleOrderSupplement.findFirst.mockResolvedValue({ plannedQuantity });
+    tx.selfInspectionSession.findUnique.mockResolvedValue(session);
+
+    await new SelfInspectionPaperReportIssueService().issue(issueInput);
+
+    expect(tx.selfInspectionSession.create).not.toHaveBeenCalled();
+    expect(tx.selfInspectionSession.update).not.toHaveBeenCalled();
+    expect(tx.selfInspectionPaperReport.create.mock.calls[0]?.[0].data).toMatchObject({ plannedQuantity: 6 });
+    expect(tx.selfInspectionPaperReportPage.createMany.mock.calls[0]?.[0].data).toEqual([
+      expect.objectContaining({ entryIndexFrom: 0, entryIndexTo: 4 }),
+      expect.objectContaining({ entryIndexFrom: 5, entryIndexTo: 5 })
+    ]);
   });
 });
 
@@ -258,6 +347,128 @@ describe('SelfInspectionPaperImportService', () => {
       statusCode: 409,
       code: 'SELF_INSPECTION_OPERATOR_ENTRY_LOCKED_BY_INSPECTOR'
     });
+
+    expectNoImportWrites();
+  });
+
+  it.each([
+    { otherValue: '1.7', promote: true },
+    { otherValue: null, promote: false },
+    { otherValue: '2.7', promote: true },
+    { otherValue: null, valueKind: 'JUDGEMENT', judgementResult: 'PASS', promote: true },
+    { otherValue: null, valueKind: 'JUDGEMENT', judgementResult: 'FAIL', promote: true },
+    { otherValue: '1.7', valueKind: 'JUDGEMENT', promote: false },
+    { otherValue: '0', depthMode: 'THROUGH', promote: true },
+    { otherValue: null, depthMode: 'THROUGH', promote: false }
+  ])('promotes an existing draft when all points are filled (%j)', async ({
+    otherValue, valueKind = 'NUMERIC', judgementResult = null, depthMode = 'MEASURED', promote
+  }) => {
+    const updatedAt = new Date('2026-01-01');
+    tx.selfInspectionSession.findUnique.mockResolvedValue({
+      ...session,
+      template: {
+        ...template,
+        items: [...template.items, { ...template.items[0], id: 'item-2', valueKind, depthMode }]
+      }
+    });
+    tx.selfInspectionLotEntry.findUnique.mockResolvedValue({
+      id: 'entry-1',
+      persistenceStatus: 'DRAFT',
+      updatedAt,
+      values: [
+        { templateItemId: 'item-1', value: new Prisma.Decimal('1.5') },
+        {
+          templateItemId: 'item-2',
+          value: otherValue == null ? null : new Prisma.Decimal(otherValue),
+          judgementResult,
+          reviewStatus: 'NOT_REQUIRED'
+        }
+      ]
+    });
+
+    await new SelfInspectionPaperImportService().confirmReview('review-1', { values: [confirmedValue(0)] });
+
+    if (promote) {
+      expect(tx.selfInspectionLotEntry.update).toHaveBeenCalledWith({
+        where: { id: 'entry-1' },
+        data: expect.objectContaining({ persistenceStatus: 'CONFIRMED', updatedAt: expect.any(Date) })
+      });
+      expect(tx.selfInspectionLotEntry.update.mock.calls[0]?.[0].data.updatedAt.getTime()).toBeGreaterThan(updatedAt.getTime());
+    } else {
+      expect(tx.selfInspectionLotEntry.update).not.toHaveBeenCalled();
+    }
+  });
+
+  it('marks untouched out-of-tolerance values pending when confirming a draft', async () => {
+    tx.selfInspectionSession.findUnique.mockResolvedValue({
+      ...session,
+      template: {
+        ...template,
+        items: [
+          ...template.items,
+          { ...template.items[0], id: 'item-2' },
+          { ...template.items[0], id: 'item-3' }
+        ]
+      }
+    });
+    tx.selfInspectionLotEntry.findUnique.mockResolvedValue({
+      id: 'entry-1',
+      persistenceStatus: 'DRAFT',
+      updatedAt: new Date('2026-01-01'),
+      values: [
+        { templateItemId: 'item-2', value: new Prisma.Decimal('2.7'), reviewStatus: 'NOT_REQUIRED' },
+        { templateItemId: 'item-3', value: new Prisma.Decimal('1.7'), reviewStatus: 'NOT_REQUIRED' }
+      ]
+    });
+
+    await new SelfInspectionPaperImportService().confirmReview('review-1', { values: [confirmedValue(0)] });
+
+    expect(tx.selfInspectionLotEntry.update).toHaveBeenCalledWith({
+      where: { id: 'entry-1' },
+      data: {
+        persistenceStatus: 'CONFIRMED',
+        updatedAt: expect.any(Date),
+        values: {
+          updateMany: {
+            where: { templateItemId: { in: ['item-2'] }, reviewStatus: 'NOT_REQUIRED', finalReviewStatus: null },
+            data: { reviewStatus: 'PENDING', outOfToleranceAcknowledgedAt: expect.any(Date) }
+          }
+        }
+      }
+    });
+  });
+
+  it('creates a confirmed entry with no review required for the imported value', async () => {
+    await new SelfInspectionPaperImportService().confirmReview('review-1', { values: [confirmedValue(0)] });
+
+    expect(tx.selfInspectionLotEntry.create.mock.calls[0]?.[0].data).toMatchObject({
+      persistenceStatus: 'CONFIRMED',
+      values: {
+        create: [{ templateItemId: 'item-1', value: new Prisma.Decimal('1.5'), reviewStatus: 'NOT_REQUIRED' }]
+      }
+    });
+  });
+
+  it('creates a draft when the first paper page fills only part of a new entry', async () => {
+    tx.selfInspectionSession.findUnique.mockResolvedValue({
+      ...session,
+      template: { ...template, items: [...template.items, { ...template.items[0], id: 'item-2' }] }
+    });
+
+    await new SelfInspectionPaperImportService().confirmReview('review-1', { values: [confirmedValue(0)] });
+
+    expect(tx.selfInspectionLotEntry.create.mock.calls[0]?.[0].data).toMatchObject({ persistenceStatus: 'DRAFT' });
+  });
+
+  it('rejects paper confirmation using an inactive employee tag before saving', async () => {
+    prisma.employee.findFirst.mockResolvedValue({
+      id: 'employee-1', displayName: '社員', nfcTagUid: 'inactive-tag', status: 'INACTIVE'
+    });
+    prisma.measuringInstrumentTag.findUnique.mockResolvedValue(null);
+
+    await expect(new SelfInspectionPaperImportService().confirmReview('review-1', {
+      values: [confirmedValue(0)], employeeTagUid: 'inactive-tag'
+    })).rejects.toMatchObject({ statusCode: 403 });
 
     expectNoImportWrites();
   });

@@ -1,4 +1,4 @@
-import { Prisma, type PartMeasurementProcessGroup } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
@@ -16,14 +16,16 @@ import {
 import { lockSelfInspectionItemBusinessKey } from './self-inspection-item-lock.repository.js';
 import { SelfInspectionPaperQrCodec } from './self-inspection-paper-qr-codec.js';
 import { initialSelfInspectionWorkflow } from './self-inspection/session-workflow-defaults.js';
+import { buildSessionBusinessKey, normalizeText } from './self-inspection/shared.js';
 import {
   buildSelfInspectionPaperReportPagePlans,
   assertTemplateSupportsSelfInspectionPaperReport
 } from './self-inspection-paper-report-planner.js';
 import {
+  isFullSelfInspectionPlannedQuantityWithinLimit,
+  SELF_INSPECTION_FULL_MODE_PLANNED_QUANTITY_LIMIT_MESSAGE,
   SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT,
-  tryResolveExpectedEntryCount,
-  type SelfInspectionTemplateConfig
+  tryResolveExpectedEntryCount
 } from './self-inspection-config.js';
 
 const paperReportPrintInclude = {
@@ -84,15 +86,21 @@ export class SelfInspectionPaperReportIssueService {
     const scheduleRowData = await verifyProductionScheduleRowOrThrow(scheduleRowId, {
       productNo,
       fseiban,
-      fhincd,
-      resourceCd: template.resourceCd
+      fhincd
     });
+    const scheduleResourceCd = typeof scheduleRowData.FSIGENCD === 'string'
+      ? normalizeText(scheduleRowData.FSIGENCD)
+      : '';
+    if (!scheduleResourceCd) {
+      throw new ApiError(400, '日程行の資源CDがありません');
+    }
     const scheduleFkojun = normalizeText(String(scheduleRowData.FKOJUN ?? ''));
     if (normalizeText(template.fkojun) && normalizeText(template.fkojun) !== scheduleFkojun) {
       throw new ApiError(400, '自主検査テンプレートの工順が日程行と一致しません');
     }
+    const templateResourceCd = normalizeText(template.resourceCd);
     let actualResourceTemplate = template;
-    if (resourceCd !== normalizeText(template.resourceCd)) {
+    if (resourceCd !== templateResourceCd) {
       if (!template.siblingGroupId) {
         throw new ApiError(400, '選択した資源はこの自主検査テンプレートに登録されていません');
       }
@@ -117,33 +125,11 @@ export class SelfInspectionPaperReportIssueService {
       actualResourceTemplate = sibling;
     }
 
-    const supplement = await prisma.productionScheduleOrderSupplement.findFirst({
-      where: {
-        csvDashboardRowId: scheduleRowId,
-        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-        ...(isUnassignedProductionSeiban(fseiban) ? { productNo } : {})
-      },
-      select: { plannedQuantity: true }
-    });
-    const plannedQuantity = resolveProductionSchedulePlannedQuantity(supplement?.plannedQuantity ?? null);
-    if (plannedQuantity == null) {
-      throw new ApiError(400, '指示数が補助データにないため紙帳票を発行できません');
-    }
-    if (plannedQuantity > SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT) {
-      throw new ApiError(400, `指示数は${SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT}以下である必要があります`);
-    }
-
-    const templateConfig = templateConfigFromTemplate(actualResourceTemplate);
-    const expectedEntryCount = tryResolveExpectedEntryCount(templateConfig, plannedQuantity);
-    if (expectedEntryCount == null) {
-      throw new ApiError(409, '自主検査の必要件数を解決できません');
-    }
-    const pagePlans = buildSelfInspectionPaperReportPagePlans(actualResourceTemplate, plannedQuantity);
     const now = new Date();
     const sessionBusinessKey = buildSessionBusinessKey({
       productNo,
       processGroup: template.processGroup,
-      resourceCd: template.resourceCd,
+      resourceCd: scheduleResourceCd,
       scheduleRowId
     });
 
@@ -158,14 +144,61 @@ export class SelfInspectionPaperReportIssueService {
           '削除済みの自主検査アイテムは紙帳票を再発行できません'
         );
       }
-      const session = await tx.selfInspectionSession.upsert({
-        where: { sessionBusinessKey },
-        create: {
+      const existingSession = await tx.selfInspectionSession.findUnique({
+        where: { sessionBusinessKey }
+      });
+      if (scheduleResourceCd !== templateResourceCd && existingSession?.templateId !== template.id) {
+        throw new ApiError(400, '日程行の資源CDが一致しません');
+      }
+      if (existingSession) {
+        assertSelfInspectionSessionActive(existingSession);
+        if (existingSession.completedAt) {
+          throw new ApiError(409, '完了済みの自主検査は紙帳票を再発行できません');
+        }
+        if (existingSession.templateId !== actualResourceTemplate.id) {
+          throw new ApiError(
+            409,
+            '既存の自主検査セッションのテンプレートと印刷テンプレートが異なります。リセット後に再発行してください。'
+          );
+        }
+      }
+
+      const supplement = existingSession ? null : await tx.productionScheduleOrderSupplement.findFirst({
+        where: {
+          csvDashboardRowId: scheduleRowId,
+          csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+          ...(isUnassignedProductionSeiban(fseiban) ? { productNo } : {})
+        },
+        select: { plannedQuantity: true }
+      });
+      const plannedQuantity = existingSession?.plannedQuantity
+        ?? resolveProductionSchedulePlannedQuantity(supplement?.plannedQuantity);
+      if (plannedQuantity == null) {
+        throw new ApiError(400, '指示数が補助データにないため紙帳票を発行できません');
+      }
+      const mode = actualResourceTemplate.selfInspectionMode;
+      if (mode === 'FULL' && !isFullSelfInspectionPlannedQuantityWithinLimit(plannedQuantity)) {
+        throw new ApiError(400, SELF_INSPECTION_FULL_MODE_PLANNED_QUANTITY_LIMIT_MESSAGE);
+      }
+      // 最終個体の entryIndex は指示数 - 1 で、紙転記 API の上限は 1999。
+      if (mode === 'FIRST_LAST' && plannedQuantity > SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT) {
+        throw new ApiError(400, `最初と最後の紙帳票は指示数が${SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT}以下の場合のみ発行できます`);
+      }
+      const expectedEntryCount = tryResolveExpectedEntryCount(actualResourceTemplate, plannedQuantity);
+      if (expectedEntryCount == null) {
+        throw new ApiError(409, '自主検査の必要件数を解決できません');
+      }
+      if (expectedEntryCount > SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT) {
+        throw new ApiError(400, `検査件数は${SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT}以下である必要があります`);
+      }
+      const pagePlans = buildSelfInspectionPaperReportPagePlans(actualResourceTemplate, plannedQuantity);
+      const session = existingSession ?? await tx.selfInspectionSession.create({
+        data: {
           sessionBusinessKey,
           templateId: actualResourceTemplate.id,
           productNo,
           processGroup: template.processGroup,
-          scheduleResourceCd: template.resourceCd,
+          scheduleResourceCd,
           resourceCd,
           scheduleRowId,
           fseiban,
@@ -177,22 +210,8 @@ export class SelfInspectionPaperReportIssueService {
           clientDeviceId: input.clientDeviceId ?? null,
           startedAt: now,
           ...initialSelfInspectionWorkflow()
-        },
-        update: {},
-        include: {
-          template: true
         }
       });
-      assertSelfInspectionSessionActive(session);
-      if (session.completedAt) {
-        throw new ApiError(409, '完了済みの自主検査は紙帳票を再発行できません');
-      }
-      if (session.templateId !== actualResourceTemplate.id) {
-        throw new ApiError(
-          409,
-          '既存の自主検査セッションのテンプレートと印刷テンプレートが異なります。リセット後に再発行してください。'
-        );
-      }
 
       await tx.selfInspectionPaperReport.updateMany({
         where: {
@@ -261,30 +280,4 @@ export class SelfInspectionPaperReportIssueService {
     }
     return report;
   }
-}
-
-function normalizeText(value: string | null | undefined): string {
-  return (value ?? '').trim();
-}
-
-function templateConfigFromTemplate(template: SelfInspectionTemplateConfig): SelfInspectionTemplateConfig {
-  return {
-    selfInspectionMode: template.selfInspectionMode,
-    selfInspectionFixedCount: template.selfInspectionFixedCount ?? null,
-    selfInspectionSampleSize: template.selfInspectionSampleSize ?? null
-  };
-}
-
-function buildSessionBusinessKey(input: {
-  productNo: string;
-  processGroup: PartMeasurementProcessGroup;
-  resourceCd: string;
-  scheduleRowId: string;
-}): string {
-  return [
-    normalizeText(input.productNo),
-    input.processGroup,
-    normalizeText(input.resourceCd),
-    normalizeText(input.scheduleRowId)
-  ].join('::');
 }

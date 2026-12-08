@@ -139,6 +139,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
     if (partKey && !chainBars.some(bar => bar.resource === chainOwner)) { setPartKey(null); setChainOwner(null); }
   }, [partKey, chainBars, chainOwner]);
   const { selected: enteredSelected, selectedIds: enteredSelectedIds } = entry;
+  const enteredPressedItemId = enteredOnly && enteredSelectedIds.size === 1 ? [...enteredSelectedIds][0]! : null;
   const enteredChainBar = useRef<GanttBar | null>(null);
   const enteredChainOpen = useRef(false);
   useEffect(() => {
@@ -146,7 +147,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
     // A test bar or pin mode takes the strip over; an open one reopens for the selected bar when that ends.
     if (selectedTestResource || props.pinMode) { if (enteredChainOpen.current) enteredChainBar.current = null; return; }
     enteredChainOpen.current = partKey !== null;
-    const id = enteredSelectedIds.size === 1 ? [...enteredSelectedIds][0] : undefined;
+    const id = enteredPressedItemId;
     const previous = enteredChainBar.current;
     const bar = id && paneBars.flat().find(candidate => candidate.item.itemId === id);
     if (bar) {
@@ -163,12 +164,12 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
       enteredChainBar.current = null;
       setPartKey(null);
     }
-  }, [enteredOnly, enteredSelected, enteredSelectedIds, paneBars, resourceMinutesItems, focus, selectedTestResource, props.pinMode, partKey, chainBars, chainOwner]);
+  }, [enteredOnly, enteredSelected, enteredSelectedIds, enteredPressedItemId, paneBars, resourceMinutesItems, focus, selectedTestResource, props.pinMode, partKey, chainBars, chainOwner]);
   usePlanningBoardChainPartChange(chainBars[0]?.item.fseiban ?? null, props.onChainPartChange);
   const hasPieces = useMemo(() => planningBoardHasPieceLinks(chainBars), [chainBars]);
   const effectiveView = hasPieces ? chainView : 'process';
-  const chainContext = useMemo(() => ({ partKey: chainBars.length ? partKey : null, focus, bars: chainBars, view: effectiveView, changeView, register }),
-    [chainBars, partKey, focus, effectiveView, changeView, register]);
+  const chainContext = useMemo(() => ({ partKey: chainBars.length ? partKey : null, focus, bars: chainBars, enteredPressedItemId, view: effectiveView, changeView, register }),
+    [chainBars, partKey, focus, enteredPressedItemId, effectiveView, changeView, register]);
   const visibleSeibans = useMemo(() => planningBoardSeibansWithVisibleBars(paneBars.flat()), [paneBars]);
   const seibanColors = useMemo(() => {
     if (!props.colorBySeiban && !enteredOnly) return undefined;

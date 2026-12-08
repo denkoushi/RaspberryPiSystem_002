@@ -17,7 +17,12 @@ import {
 import { markSelfInspectionRecordApprovalRequiredAfterMeasurementSave } from './self-inspection-record-approval-saved-gate.js';
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
 import { assertSelfInspectionSessionActive } from './self-inspection-invalidation-errors.js';
+import {
+  SELF_INSPECTION_ENTRY_PERSISTENCE_CONFIRMED,
+  SELF_INSPECTION_ENTRY_PERSISTENCE_DRAFT
+} from './self-inspection/entry-persistence-status.js';
 import { assertOperatorEntryNotLockedByInspector } from './self-inspection/operator-entry-inspector-lock.js';
+import { isValueWithinTolerance } from './self-inspection/shared.js';
 
 export type ConfirmSelfInspectionPaperOcrReviewInput = {
   values: SelfInspectionPaperConfirmedValueInput[];
@@ -109,6 +114,15 @@ export class SelfInspectionPaperImportService {
           },
           include: { values: true }
         });
+        const existingValueByItem = new Map(
+          existingEntry?.values.map((value) => [value.templateItemId, value])
+        );
+        const importedItemIds = new Set(entryValues.map((value) => value.templateItemId));
+        const allPointsFilled = session.template.items.every((item) => {
+          const stored = existingValueByItem.get(item.id);
+          if (item.valueKind === 'JUDGEMENT') return stored?.judgementResult != null;
+          return importedItemIds.has(item.id) || stored?.value != null;
+        });
 
         if (!existingEntry) {
           const slotKind = inferEntrySlotKindForIndex(
@@ -121,12 +135,16 @@ export class SelfInspectionPaperImportService {
               sessionId: session.id,
               entryIndex,
               entrySlotKind: slotKind,
+              persistenceStatus: allPointsFilled
+                ? SELF_INSPECTION_ENTRY_PERSISTENCE_CONFIRMED
+                : SELF_INSPECTION_ENTRY_PERSISTENCE_DRAFT,
               updatedAt: new Date(),
               ...registrationPatch,
               values: {
                 create: entryValues.map((value) => ({
                   templateItemId: value.templateItemId,
-                  value: value.value
+                  value: value.value,
+                  reviewStatus: 'NOT_REQUIRED'
                 }))
               }
             }
@@ -134,9 +152,6 @@ export class SelfInspectionPaperImportService {
           continue;
         }
 
-        const existingValueByItem = new Map(
-          existingEntry.values.map((value) => [value.templateItemId, value])
-        );
         let measurementChanged = false;
         for (const value of entryValues) {
           const existingValue = existingValueByItem.get(value.templateItemId);
@@ -178,11 +193,29 @@ export class SelfInspectionPaperImportService {
           measurementChanged = true;
         }
 
-        if (measurementChanged || Object.keys(registrationPatch).length > 0) {
+        const confirmDraft = existingEntry.persistenceStatus === SELF_INSPECTION_ENTRY_PERSISTENCE_DRAFT
+          && allPointsFilled;
+        const pendingReviewItemIds = confirmDraft ? session.template.items.flatMap((item) => {
+          if (item.valueKind === 'JUDGEMENT' || importedItemIds.has(item.id)) return [];
+          const storedValue = existingValueByItem.get(item.id)?.value;
+          return storedValue != null && !isValueWithinTolerance(item, storedValue) ? [item.id] : [];
+        }) : [];
+        if (measurementChanged || confirmDraft || Object.keys(registrationPatch).length > 0) {
           await tx.selfInspectionLotEntry.update({
             where: { id: existingEntry.id },
             data: {
               ...registrationPatch,
+              ...(confirmDraft ? { persistenceStatus: SELF_INSPECTION_ENTRY_PERSISTENCE_CONFIRMED } : {}),
+              values: pendingReviewItemIds.length > 0 ? {
+                updateMany: {
+                  where: {
+                    templateItemId: { in: pendingReviewItemIds },
+                    reviewStatus: 'NOT_REQUIRED',
+                    finalReviewStatus: null
+                  },
+                  data: { reviewStatus: 'PENDING', outOfToleranceAcknowledgedAt: new Date() }
+                }
+              } : undefined,
               // 同じミリ秒の更新でも作業者画面の競合判定で検出する。
               updatedAt: new Date(Math.max(Date.now(), existingEntry.updatedAt.getTime() + 1))
             }
