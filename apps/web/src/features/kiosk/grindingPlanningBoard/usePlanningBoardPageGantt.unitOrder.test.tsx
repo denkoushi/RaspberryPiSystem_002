@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { productionFixture } from './__perf__/fixture';
 import { planningBoardLaneOrder, planningBoardOrderMetrics } from './gantt/planningBoardAutoOrder';
 import { buildForwardPlanningBoardGanttLayout } from './gantt/planningBoardGanttLayout';
-import { applyOptimisticOverride } from './planningBoardPageModel';
+import { applyOptimisticOverride, planningBoardOverrideResources } from './planningBoardPageModel';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 import { usePlanningBoardPageGantt } from './usePlanningBoardPageGantt';
 import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
@@ -14,7 +14,7 @@ import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
 import type { OrderPreview, ResourceOrderHistory, ResourceOrderSnapshot } from './planningBoardPageModel';
 import type { PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
-import type { GrindingPlanningBoardBar, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceMoveRequest, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardBar, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceMoveRequest, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
 type Options = Parameters<typeof usePlanningBoardPageGantt>[0];
 const selection = vi.hoisted(() => ({ resource: '021' as string | null, scale: 14 }));
@@ -53,8 +53,8 @@ function bandFixture() {
     specialDue: index < 3 ? { kind: 'today', expiresAt: index < 2 ? '2026-11-11T10:00:00Z' : '2026-11-12T10:00:00Z' } : null }));
   return { ...input, testBars: [testBar()] };
 }
-function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanningBoardTestBar[] } = fixture(), pending = new Set<string>()) {
-  const calls: { kind: 'order' | 'override' | 'move'; move?: GrindingPlanningBoardResourceMoveRequest['move']; sourceRevision: string; resourceCd?: string;
+function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanningBoardTestBar[]; laneRevisions?: GrindingPlanningBoardLaneRevisions } = fixture(), pending = new Set<string>()) {
+  const calls: { kind: 'order' | 'override' | 'move'; move?: GrindingPlanningBoardResourceMoveRequest['move']; sourceRevision: string; resourceCd?: string; laneRevisions?: GrindingPlanningBoardLaneRevisions;
     items: (GrindingPlanningBoardOverrideItemRequest | GrindingPlanningBoardResourceOrderBulkRequest['items'][number])[];
     resolve: (value: PlanningBoardWriteResult) => void; reject: (error: Error) => void }[] = [];
   const saveOrder = vi.fn((request: GrindingPlanningBoardResourceOrderBulkRequest) => new Promise<PlanningBoardWriteResult>((resolve, reject) => {
@@ -63,16 +63,16 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
   const saveMove = vi.fn((request: GrindingPlanningBoardResourceMoveRequest) => new Promise<PlanningBoardWriteResult>((resolve, reject) => {
     calls.push({ kind: 'move', ...request, resolve, reject });
   }));
-  const saveOverrides = vi.fn((sourceRevision: string, items: GrindingPlanningBoardOverrideItemRequest[]) => new Promise<PlanningBoardWriteResult>((resolve, reject) => {
-    calls.push({ kind: 'override', sourceRevision, items, resolve, reject });
+  const saveOverrides = vi.fn((sourceRevision: string, items: GrindingPlanningBoardOverrideItemRequest[], laneRevisions?: GrindingPlanningBoardLaneRevisions) => new Promise<PlanningBoardWriteResult>((resolve, reject) => {
+    calls.push({ kind: 'override', sourceRevision, items, laneRevisions, resolve, reject });
   }));
   const overrideRef: { current?: Options['enqueueOverrides'] } = {};
   const enqueueOverrides = vi.fn<Options['enqueueOverrides']>((...args) => overrideRef.current!(...args));
-  const notify = vi.fn();
+  const notify = vi.fn(), onSuccess = vi.fn();
   const refresh = vi.fn().mockResolvedValue({ isError: false });
   const hook = renderHook(() => {
     const queue = usePlanningBoardWriteQueue({ scope: 'unit', items: input.items, order: input.seibans,
-      sourceRevision: 'source-0', refresh, onStart: noop, onSuccess: noop, onError: noop });
+      sourceRevision: 'source-0', laneRevisions: input.laneRevisions, refresh, onStart: noop, onSuccess, onError: noop });
     const currentItemsRef = useRef(queue.items);
     currentItemsRef.current = queue.items;
     const [preview, setPreview] = useState<OrderPreview | null>(null);
@@ -84,17 +84,17 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
     overrideRef.current = (originals, requests, label, onFailed, snapshot, orderAction) => {
       const byId = new Map(requests.map(request => [request.itemId, request]));
       return queue.enqueue({ label, itemIds: originals.map(item => item.itemId), seibans: [...new Set(originals.map(item => item.fseiban))],
-        laneBaseline: snapshot?.laneRevisions, order: Boolean(orderAction), onSaved: orderAction?.onSaved, onFailed,
+        laneBaseline: snapshot?.laneRevisions, laneResources: planningBoardOverrideResources(originals, byId), order: Boolean(orderAction), onSaved: orderAction?.onSaved, onFailed,
         apply: display => ({ ...display, items: display.items.map(item => byId.has(item.itemId) ? applyOptimisticOverride(item, byId.get(item.itemId)!) : item) }),
         save: context => saveOverrides(snapshot?.sourceRevision ?? context.sourceRevision, requests.map((request, index) => {
           const item = context.item(originals[index]!);
           return { ...request, itemRevision: item.itemRevision, overrideVersion: item.version };
-        })) });
+        }), context.laneGuard('cutting', planningBoardOverrideResources(originals, byId)).laneRevisions) });
     };
     const page = usePlanningBoardPageGantt({
       focusedFseiban: null, sortedItemsBySeiban: new Map(), view: 'resource', visibleItems: queue.items, ganttItems: queue.items,
       arrivalFilterEnabled: true, nowMs: new Date('2026-11-11T08:00:00+09:00').getTime(), ganttEnabled: true, allocation: 'alternate', category: 'cutting',
-      data: { resources: input.resources, siteKey: 'test', sourceRevision: 'source-0', testBars: input.testBars } as Options['data'], registeredFseibans: input.seibans,
+      data: { resources: input.resources, siteKey: 'test', sourceRevision: 'source-0', testBars: input.testBars, laneRevisions: input.laneRevisions } as Options['data'], registeredFseibans: input.seibans,
       bulkReady: true, rankMutationReady: true, writeBlocked: false, writeQueue: queue, orderPreview: preview,
       resourceOrderHistory: history, historyScope: 'unit', currentItemsRef,
       hasPendingSeiban: (seiban, wholeOnly) => pending.has(seiban) || queue.hasPendingSeiban(seiban, wholeOnly), enqueueWrite: queue.enqueue,
@@ -125,7 +125,7 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
         itemRevision: `saved-${index}-${item.itemId}`, version: (request.overrideVersion ?? 0) + 1 }];
     }) }));
   };
-  return { ...hook, calls, saveOrder, saveMove, saveOverrides, enqueueOverrides, acknowledge, notify };
+  return { ...hook, calls, saveOrder, saveMove, saveOverrides, enqueueOverrides, acknowledge, notify, refresh, onSuccess };
 }
 beforeEach(() => { selection.resource = '021'; selection.scale = 14; vi.clearAllMocks(); });
 
@@ -441,6 +441,49 @@ describe('unit order preview and writes', () => {
     expect(h.result.current.history).toEqual([]);
     expect(h.result.current.page.lastResourceOrder).toBeUndefined();
     h.unmount();
+  });
+
+  it.each(['success', 'second-stage 409', 'external change'] as const)('runs a mixed-lane move through the queue (%s)', async (outcome) => {
+    const input = { ...fixture(2), laneRevisions: { '021': 'source-before', '022': 'target-before' }, testBars: [testBar('022')] };
+    const h = setup(input);
+    const moved = input.items[0]!;
+    act(() => h.result.current.page.moveResourceInGantt(moved, '022', null, 'after'));
+    expect(h.calls[0]).toMatchObject({ kind: 'override', laneRevisions: input.laneRevisions });
+    expect(h.saveOrder).not.toHaveBeenCalled();
+    expect(h.result.current.history).toHaveLength(0);
+
+    const saved = { ...moved, effectiveResourceCd: '022', itemRevision: 'moved-row', version: moved.version + 1 };
+    const read = { isError: false, data: { items: [saved, input.items[1]!], testBars: input.testBars,
+      sourceRevision: 'source-1', laneRevisions: { '021': 'source-after', '022': 'target-after' } } };
+    h.refresh.mockResolvedValue(read);
+    await act(async () => h.calls[0]!.resolve({ ...read.data, items: [saved],
+      previousLaneRevisions: { '021': 'source-before', '022': outcome === 'external change' ? 'target-external' : 'target-before' } }));
+    if (outcome === 'external change') {
+      expect(h.saveOrder).not.toHaveBeenCalled();
+    } else {
+      expect(h.saveOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        resourceCd: '022', laneRevisions: { '022': 'target-after' }, sourceRevision: 'source-1',
+        items: expect.arrayContaining([{ itemId: moved.itemId, itemRevision: 'moved-row', overrideVersion: saved.version },
+          { itemId: input.testBars[0]!.itemId, itemRevision: 'test-r1', overrideVersion: 1 }])
+      }));
+      expect(h.onSuccess).not.toHaveBeenCalled();
+      if (outcome === 'success') {
+        await h.acknowledge(1);
+        expect(h.onSuccess).toHaveBeenCalledExactlyOnceWith('資源CDと順番');
+        expect(h.result.current.history).toHaveLength(1);
+      } else {
+        const conflict = Object.assign(new Error('409'), { isAxiosError: true, response: { status: 409 } });
+        await act(async () => h.calls[1]!.reject(conflict));
+      }
+    }
+    if (outcome !== 'success') {
+      expect(h.notify).toHaveBeenCalledExactlyOnceWith('資源CDは変更済み、順番は未保存', 'error');
+      expect(h.onSuccess).not.toHaveBeenCalled();
+      expect(h.result.current.history).toHaveLength(0);
+      expect(h.result.current.queue.items[0]).toMatchObject({ effectiveResourceCd: '022', itemRevision: 'moved-row' });
+    }
+    expect(h.refresh).toHaveBeenCalledOnce();
+    expect(h.result.current.queue.pending).toBe(false);
   });
 
   it('saves a single resource move atomically and undoes it through restoreResources', async () => {

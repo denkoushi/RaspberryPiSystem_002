@@ -51,30 +51,34 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
   const refreshCandidates = () => {
     void queryClient?.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardTestBarPartCandidates().slice(0, 1) });
   };
-  const [overlay, setOverlay] = useState<{ siteKey: string; stale: Set<string>; revision: string; bars: GrindingPlanningBoardTestBar[]; next: number } | null>(null);
+  const [overlay, setOverlay] = useState<{ siteKey: string; stale: Set<string>; revision: string; bars: GrindingPlanningBoardTestBar[]; next: number; read: NonNullable<typeof testBarTiming>['read'] } | null>(null);
   const [pending, setPending] = useState<Array<{ id: number; siteKey: string; apply: (bars: GrindingPlanningBoardTestBar[]) => GrindingPlanningBoardTestBar[]; next?: number }>>([]);
   useEffect(() => { setPending([]); }, [data?.siteKey]);
   const pendingId = useRef(0);
   const copying = useRef(new Set<string>());
   const clearPending = (id: number) => setPending((writes) => writes.filter((write) => write.id !== id));
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const activeOverlay = overlay && data && overlay.siteKey === data.siteKey && (overlay.stale.has(data.sourceRevision) || overlay.revision === data.sourceRevision || isOlderPlanningBoardRevision(data.sourceRevision, overlay.revision)) ? overlay : null;
-  const latest = useRef({ data, activeOverlay }); latest.current = { data, activeOverlay };
-  const acknowledged = useRef<{ siteKey: string | undefined; result: PlanningBoardWriteResult } | null>(null);
+  const read = testBarTiming?.read;
+  const sourceRevision = read?.board.sourceRevision ?? data?.sourceRevision;
+  const activeOverlay = overlay && data && sourceRevision && overlay.siteKey === data.siteKey && (!read || overlay.read === read) &&
+    (overlay.stale.has(sourceRevision) || overlay.revision === sourceRevision || isOlderPlanningBoardRevision(sourceRevision, overlay.revision)) ? overlay : null;
+  const latest = useRef({ data, activeOverlay, read }); latest.current = { data, activeOverlay, read };
+  const acknowledged = useRef<{ siteKey: string | undefined; result: PlanningBoardWriteResult; read: typeof read } | null>(null);
   const pendingHere = pending.filter((write) => write.siteKey === data?.siteKey);
   // Once the board read has caught up, it can include clock changes with no board revision change.
-  const baseBars = activeOverlay && activeOverlay.revision !== data?.sourceRevision
-    ? activeOverlay.bars : data?.testBars ?? activeOverlay?.bars ?? EMPTY;
+  const baseBars = activeOverlay && (activeOverlay.revision !== sourceRevision || read)
+    ? activeOverlay.bars : read?.board.testBars ?? data?.testBars ?? activeOverlay?.bars ?? EMPTY;
   useEffect(() => { testBarTiming?.reconcile(baseBars); }, [baseBars, testBarTiming]);
   const pendingBars = pendingHere.reduce((bars, write) => write.apply(bars), baseBars);
   const bars = testBarTiming?.project(pendingBars) ?? pendingBars;
-  const nextSequence = Math.max(activeOverlay?.next ?? data?.nextTestBarSequence ?? 1, ...pendingHere.map((write) => write.next ?? 1));
+  const nextSequence = Math.max(activeOverlay?.next ?? read?.board.nextTestBarSequence ?? data?.nextTestBarSequence ?? 1, ...pendingHere.map((write) => write.next ?? 1));
   const accept = (result: PlanningBoardWriteResult) => {
     if (!result.testBars) return;
-    acknowledged.current = { siteKey: latest.current.data?.siteKey, result };
+    acknowledged.current = { siteKey: latest.current.data?.siteKey, result, read: latest.current.read };
     if (offlineEnabled) void refreshRead('load').catch(() => undefined);
-    setOverlay((previous) => ({ siteKey: latest.current.data?.siteKey ?? '', stale: new Set([...previous?.stale ?? [], latest.current.data?.sourceRevision ?? '', previous?.revision ?? '']),
-      revision: result.sourceRevision ?? '', bars: result.testBars!, next: result.nextTestBarSequence ?? previous?.next ?? data?.nextTestBarSequence ?? 1 }));
+    setOverlay((previous) => ({ siteKey: latest.current.data?.siteKey ?? '', stale: new Set([...previous?.stale ?? [], sourceRevision ?? '', previous?.revision ?? '']),
+      revision: result.sourceRevision ?? '', bars: result.testBars!, read: latest.current.read,
+      next: result.nextTestBarSequence ?? latest.current.activeOverlay?.next ?? nextSequence }));
   };
   const mutate = (item: GrindingPlanningBoardTestBar, action: GrindingPlanningBoardTestBarAction, onSaved?: (result: GrindingPlanningBoardTestBarMutationResponse) => void, changes: Pick<GrindingPlanningBoardTestBarMutationRequest, 'restoreAfterItemId' | 'minutes' | 'partName' | 'mountedPalletNo'> = {}) => {
     if (disabled || isPendingPlanningTestBar(item)) return false;
@@ -113,9 +117,9 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
   };
   const currentTestBar = (context: PlanningBoardWriteContext, bar: GrindingPlanningBoardTestBar) => {
     const saved = acknowledged.current;
-    const acknowledgedBars = saved && saved.siteKey === latest.current.data?.siteKey &&
+    const acknowledgedBars = saved && saved.siteKey === latest.current.data?.siteKey && (!latest.current.read || saved.read === latest.current.read) &&
       saved.result.sourceRevision === context.sourceRevision ? saved.result.testBars : undefined;
-    return (acknowledgedBars ?? latest.current.activeOverlay?.bars ?? latest.current.data?.testBars)
+    return (acknowledgedBars ?? latest.current.activeOverlay?.bars ?? latest.current.read?.board.testBars ?? latest.current.data?.testBars)
       ?.find(candidate => candidate.itemId === bar.itemId) ?? bar;
   };
   const prepareCreate = (resourceCd: string, minutes: number, partName: string | null, getAfter: () => GrindingPlanningBoardBar | undefined) =>

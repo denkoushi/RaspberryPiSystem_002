@@ -41,21 +41,25 @@ async function run(list: Spec[]) {
   const seen: { index: number; versions: number[] }[] = [];
   const pending: { settle: () => void }[] = [];
   let inflight = 0, overlapped = false;
+  let readItems = items;
   const hook = renderHook(() => usePlanningBoardWriteQueue({ scope: 'property', items, order: itemIds, sourceRevision: 'board-0',
-    refresh: async () => ({ isError: false }), onStart: () => {}, onSuccess: () => {}, onError: () => {} }));
+    refresh: async () => ({ isError: false, data: { items: readItems, sourceRevision: 'board-0' } }), onStart: () => {}, onSuccess: () => {}, onError: () => {} }));
   const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   try {
     list.forEach((spec, index) => {
+      const viewedItems = hook.result.current.items;
       const write: PlanningBoardWrite = { label: 'w', quiet: true, itemIds: spec.ids, seibans: spec.ids, order: spec.order,
         apply: (display) => display,
         save: (context) => {
           if (++inflight > 1) overlapped = true;
           sent.push(index);
-          seen.push({ index, versions: items.map((item) => context.item(item).version) });
+          seen.push({ index, versions: viewedItems.map((item) => context.item(item).version) });
           return new Promise<PlanningBoardWriteResult>((resolve, reject) => pending.push({ settle: () => {
             inflight--;
             if (!spec.ok) return reject(new Error(`w${index}`));
-            resolve({ sourceRevision: 'board-0', items: spec.ids.map((id) => ({ ...items.find((item) => item.itemId === id)!, version: index + 1, itemRevision: `${id}-${index + 1}` })) });
+            const saved = spec.ids.map((id) => ({ ...items.find((item) => item.itemId === id)!, version: index + 1, itemRevision: `${id}-${index + 1}` }));
+            readItems = readItems.map((item) => saved.find((row) => row.itemId === item.itemId) ?? item);
+            resolve({ sourceRevision: 'board-0', items: saved });
           } }));
         },
         onSaved: () => { calls.saved[index]!++; }, onFailed: () => { calls.failed[index]!++; }, onDiscarded: () => { calls.discarded[index]!++; } };
@@ -82,6 +86,31 @@ describe('usePlanningBoardWriteQueue properties', () => {
       });
       expect(actual.pending).toBe(false);
     }), { numRuns: 100 });
+  });
+
+  it('keeps a queued row guard when a saved response also contains another row', async () => {
+    await fc.assert(fc.asyncProperty(fc.integer({ min: 2, max: 100 }), async (externalVersion) => {
+      let finish!: (result: PlanningBoardWriteResult) => void;
+      const save = vi.fn();
+      const hook = renderHook(() => usePlanningBoardWriteQueue({ scope: 'property', items, order: itemIds, sourceRevision: 'board-0',
+        refresh: async () => ({ isError: false }), onStart: () => {}, onSuccess: () => {}, onError: () => {} }));
+      const rowA = items[0]!, rowB = items[1]!;
+      act(() => {
+        hook.result.current.enqueue({ label: 'a', itemIds: ['a'], seibans: [], apply: (display) => display,
+          save: (context) => {
+            context.item(rowA);
+            return new Promise((resolve) => { finish = resolve; });
+          } });
+        hook.result.current.enqueue({ label: 'both', itemIds: ['a', 'b'], seibans: [], apply: (display) => display,
+          save: async (context) => { save(context.item(rowA).itemRevision, context.item(rowB).itemRevision); return {}; } });
+      });
+      await act(async () => finish({ items: [
+        { ...rowA, version: 1, itemRevision: 'a-local-1' },
+        { ...rowB, version: externalVersion, itemRevision: 'b-external' }
+      ] }));
+      expect(save).toHaveBeenCalledExactlyOnceWith('a-local-1', 'b-0');
+      hook.unmount();
+    }), { numRuns: 20 });
   });
 
   it('never shows a confirmed version older than the last acknowledged one', async () => {

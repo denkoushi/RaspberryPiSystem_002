@@ -19,7 +19,7 @@ import type { GanttLayoutOptions } from './gantt/planningBoardGanttLayout';
 import type { UnitOrderMethod } from './gantt/planningBoardUnitOrder';
 import type { FeedbackKind, OrderPreview, ResourceOrderHistory, ResourceOrderSnapshot } from './planningBoardPageModel';
 import type { PlanningBoardAllocation } from './types';
-import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
+import type { PlanningBoardWriteResult, usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { useUpdateKioskGrindingPlanningBoardOverrides, useUpdateKioskGrindingPlanningBoardPins, useUpdateKioskGrindingPlanningBoardResourceMove, useUpdateKioskGrindingPlanningBoardResourceOrderBulk } from '../../../api/hooks';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardTestBar, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
@@ -65,7 +65,7 @@ type Options = {
   resourceOrderHistoryId: MutableRefObject<number>;
   enqueueOverrides: (
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
-    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: { onSaved: () => void }
+    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: { onSaved: (result?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) => void | false }
   ) => boolean;
   setResourceOrderHistory: Dispatch<SetStateAction<ResourceOrderHistory[]>>;
   rememberResourceOrder: (id: number, snapshot: ResourceOrderSnapshot) => void;
@@ -143,7 +143,7 @@ export function usePlanningBoardPageGantt({
   }, [orderPreview, gantt.scale, gantt.layout, gantt.enteredView?.only]);
   const lastResourceOrder = resourceOrderHistory.filter((entry) => entry.scope === historyScope).at(-1);
   const enqueueResourceOrder = (snapshot: ResourceOrderSnapshot, label: string, onSaved: () => void, baseline?: Partial<Pick<OrderPreview, 'sourceRevision' | 'laneRevisions'>>, onFailed?: () => void,
-    sourceItems = currentItemsRef.current) => {
+    sourceItems = currentItemsRef.current, reportFailure?: () => void) => {
     if (!gate.attempt()) return false;
     const sourceById = new Map<string, GrindingPlanningBoardBar>([...sourceItems, ...tests.bars].map((item) => [item.itemId, item]));
     const items = snapshot.itemIds.map((id) => sourceById.get(id));
@@ -157,7 +157,8 @@ export function usePlanningBoardPageGantt({
       save: (context) => gate.run(() => updateResourceOrderBulkAsync({ ...(scheduleSource == null ? {} : { scheduleSource }), sourceRevision: baseline?.sourceRevision ?? context.sourceRevision, resourceCd: snapshot.resourceCd,
         ...context.laneGuard(category, [snapshot.resourceCd]),
         items: members.map((original) => { const item = original.kind === 'test' ? tests.bars.find((item) => item.itemId === original.itemId) ?? original : context.item(original); return { itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version }; }) })),
-      onSaved: (result) => { tests.accept(result); onSaved(); }, onFailed
+      onSaved: (result) => { tests.accept(result); onSaved(); }, onFailed, reportFailure,
+      onDiscarded: reportFailure
     });
   };
   const handleOrderScan = (productNo: string): string | null => {
@@ -224,10 +225,26 @@ export function usePlanningBoardPageGantt({
       });
       return;
     }
-    if (!enqueueOverrides([item], [request], '資源CD', undefined, undefined, { onSaved: rememberMove })) return;
-    // A resource change clears alternateRank. Queue the complete destination order after its override acknowledgement.
-    if (sameBand) enqueueResourceOrder({ resourceCd: targetResource, itemIds: proposed }, '資源CDと順番', () => {}, undefined, undefined,
-      currentItemsRef.current.map((candidate) => candidate.itemId === item.itemId ? applyOptimisticOverride(candidate, request) : candidate));
+    const order = sameBand ? { resourceCd: targetResource, itemIds: proposed } : null;
+    const members = currentItemsRef.current;
+    let reported = false;
+    const reportPartial = () => {
+      if (reported) return;
+      reported = true;
+      notify('資源CDは変更済み、順番は未保存', 'error');
+    };
+    enqueueOverrides([item], [request], '資源CD', undefined, undefined, { onSaved: (saved, sentLanes) => {
+      if (!order) { rememberMove(); return; }
+      const moved = saved?.items?.find((candidate) => candidate.itemId === item.itemId);
+      const before = sentLanes?.get(targetResource);
+      const after = saved?.laneRevisions?.[targetResource];
+      if (moved && before && before === saved?.previousLaneRevisions?.[targetResource] && after &&
+        enqueueResourceOrder(order, '資源CDと順番', rememberMove, { laneRevisions: { [targetResource]: after } },
+          reportPartial, members.map((candidate) => candidate.itemId === moved.itemId ? moved : candidate), reportPartial)) return;
+      reportPartial();
+      void writeQueue.recoverConflict([targetResource]);
+      return false;
+    } });
   };
   const sortResourceOrdersByDue = () => {
     if (!gate.attempt()) return;

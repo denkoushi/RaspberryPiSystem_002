@@ -20,7 +20,7 @@ type Options = {
   updateOrder: ReturnType<typeof useUpdateKioskGrindingPlanningBoardSeibanOrder>;
   notify: (message: string, kind: FeedbackKind) => void;
   boardQuery: ReturnType<typeof useKioskGrindingPlanningBoardProgressive>;
-  acceptRefreshedState: () => void;
+  acceptRefreshedState: ReturnType<typeof usePlanningBoardWriteQueue>['acceptRefreshedState'];
   setOpenFseibans: Dispatch<SetStateAction<ReadonlySet<string>>>;
   scheduleSplitRefresh: (fseibans: readonly string[]) => void;
 };
@@ -60,10 +60,8 @@ export function createPlanningBoardSeibanActions({
 
   const refreshAfterOrderConflict = async () => {
     notify('最新状態を取得しています…', 'processing');
-    const result = await boardQuery.refetch().catch(() => null);
-    if (!result || result.isError || !result.data) { notify('最新状態を取得できませんでした。再試行してください。', 'error'); return; }
+    if (!await acceptRefreshedState(() => boardQuery.refetch())) { notify('最新状態を取得できませんでした。再試行してください。', 'error'); return; }
     setOrderRegistrationError(null);
-    acceptRefreshedState();
     notify('最新状態を取得しました。', 'success');
   };
   const addSeibans = async (fseibans: readonly string[]): Promise<boolean> => {

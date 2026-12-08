@@ -1,0 +1,54 @@
+import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
+import type { GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
+
+export const PLANNING_BOARD_REFRESH_TIMEOUT_MS = 30_000;
+
+export type RefreshedPlanningBoard = Pick<GrindingPlanningBoardResponse, 'items' | 'sourceRevision'> &
+  Partial<Pick<GrindingPlanningBoardResponse, 'laneRevisions' | 'testBars' | 'nextTestBarSequence' |
+    'registeredFseibans' | 'uncheckedFseibans' | 'excelNonMachineFseibans'>>;
+
+export function readRefreshedBoard(result: unknown, requiredLanes: ReadonlySet<string>) {
+  if (!result || typeof result !== 'object' || !('isError' in result) || result.isError !== false) {
+    throw new Error('Planning board refresh failed');
+  }
+  const board = ('data' in result ? result.data : undefined) as Partial<RefreshedPlanningBoard> | undefined;
+  if (typeof board?.sourceRevision !== 'string' || !board.sourceRevision || !Array.isArray(board.items) ||
+    [...requiredLanes].some((lane) => !board.laneRevisions?.[lane]) ||
+    [...board.items, ...board.testBars ?? []].some((item) => !item.itemRevision || !Number.isSafeInteger(item.version))) {
+    throw new Error('Planning board refresh is missing revisions');
+  }
+  return board as RefreshedPlanningBoard;
+}
+
+export async function waitForPlanningBoardRead(read: () => Promise<unknown>, signal: AbortSignal) {
+  signal.throwIfAborted();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let abort: (() => void) | undefined;
+  const interrupted = new Promise<never>((_, reject) => {
+    abort = () => reject(new Error('Planning board refresh interrupted'));
+    signal.addEventListener('abort', abort, { once: true });
+    timeout = setTimeout(() => reject(new Error('Planning board refresh timed out')), PLANNING_BOARD_REFRESH_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([interrupted, Promise.resolve().then(() => { signal.throwIfAborted(); return read(); })]);
+  } finally {
+    clearTimeout(timeout);
+    if (abort) signal.removeEventListener('abort', abort);
+  }
+}
+
+export const laneKey = (resource: string | null) => resource?.trim().toUpperCase() || '未設定';
+
+export const sharesLane = (a: PlanningBoardWrite, b: PlanningBoardWrite) =>
+  a.laneResources?.some((resource) => b.laneResources?.some((other) => laneKey(resource) === laneKey(other))) ?? false;
+
+export function overlap(a: PlanningBoardWrite, b: PlanningBoardWrite, scopedOrder = false) {
+  return Boolean(a.order && b.order && (!scopedOrder || !a.laneResources?.length || !b.laneResources?.length || sharesLane(a, b))) ||
+    a.itemIds.some((id) => b.itemIds.includes(id)) ||
+    Boolean((a.wholeSeiban || b.wholeSeiban) && a.seibans.some((id) => b.seibans.includes(id)));
+}
+
+type BoardView = Pick<GrindingPlanningBoardResponse, 'items' | 'sourceRevision' | 'laneRevisions'> & { snapshotId?: string };
+export function sameBoardView(a: BoardView, b: BoardView) {
+  return a.items === b.items && a.sourceRevision === b.sourceRevision && a.laneRevisions === b.laneRevisions && a.snapshotId === b.snapshotId;
+}
