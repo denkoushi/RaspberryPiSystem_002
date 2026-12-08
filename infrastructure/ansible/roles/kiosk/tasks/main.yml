@@ -241,3 +241,6 @@
 
 - name: Apply kiosk Wi-Fi self-heal
   ansible.builtin.import_tasks: wifi-self-heal.yml
+
+- name: Apply kiosk display self-heal
+  ansible.builtin.import_tasks: display-self-heal.yml

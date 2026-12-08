@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+trap 'result=$?; if (( result != 0 )); then logger -t kiosk-display-self-heal "Check stopped: command failed rc=$result" || true; fi; exit 0' EXIT
+
+log() { logger -t kiosk-display-self-heal "$*" || true; }
+
+pid=$(pgrep -x labwc | head -n 1 || true)
+[[ -n "$pid" ]] || exit 0
+read -r owner uid < <(stat -c '%U %u' "/proc/$pid") || exit 0
+[[ -n "${owner:-}" && "${uid:-}" =~ ^[0-9]+$ ]] || exit 0
+
+runtime_dir="${RUNTIME_ROOT:-/run/user}/$uid"
+wayland_display=''
+for candidate in "$runtime_dir"/wayland-[0-9]*; do
+    [[ "$candidate" != *.lock && -S "$candidate" ]] || continue
+    wayland_display=$(basename "$candidate")
+    break
+done
+[[ -n "$wayland_display" ]] || exit 0
+
+as_kiosk() {
+    runuser -u "$owner" -- env XDG_RUNTIME_DIR="$runtime_dir" WAYLAND_DISPLAY="$wayland_display" timeout 10 "$@"
+}
+
+if ! outputs_json=$(as_kiosk wlr-randr --json 2>/dev/null); then
+    log "wlr-randr --json failed; skipping check"
+    exit 0
+fi
+disabled=$(python3 -c '
+import json, sys
+for output in json.load(sys.stdin):
+    if output.get("enabled") is False and output.get("name"):
+        print(output["name"])
+' <<< "$outputs_json") || { log "could not parse wlr-randr output; skipping check"; exit 0; }
+
+drm_root=${DRM_SYSFS_ROOT:-/sys/class/drm}
+while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    connected=false
+    for status_file in "$drm_root"/card*-"$name"/status; do
+        [[ -f "$status_file" ]] || continue
+        [[ "$(cat "$status_file")" == connected ]] && connected=true
+    done
+    $connected || continue
+    restored=false
+    for attempt in 1 2 3; do
+        if as_kiosk wlr-randr --output "$name" --on --preferred >/dev/null 2>&1; then
+            log "re-enabled $name on attempt $attempt"
+            restored=true
+            break
+        fi
+        (( attempt == 3 )) || sleep "${RETRY_DELAY_SECONDS:-2}"
+    done
+    $restored || log "could not re-enable $name after 3 attempts"
+done <<< "$disabled"
+exit 0
