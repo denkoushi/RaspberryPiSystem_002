@@ -36,7 +36,7 @@ describe('usePartMeasurementDrawingLocalPreview', () => {
     expect(result.current.previewResolving).toBe(false);
   });
 
-  it('calls preview API for pdf and exposes jpeg save file', async () => {
+  it('uses the converted JPEG for preview and exposes the original PDF for saving', async () => {
     const jpegBlob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' });
     previewPartMeasurementDrawingMock.mockResolvedValue(jpegBlob);
 
@@ -48,15 +48,16 @@ describe('usePartMeasurementDrawingLocalPreview', () => {
     });
 
     expect(result.current.previewResolving).toBe(true);
+    expect(result.current.saveFile).toBeNull();
 
     await waitFor(() => {
       expect(result.current.previewResolving).toBe(false);
     });
 
     expect(previewPartMeasurementDrawingMock).toHaveBeenCalledWith(pdf, 'key', expect.any(AbortSignal));
+    expect(URL.createObjectURL).toHaveBeenCalledWith(jpegBlob);
     expect(result.current.localPreviewUrl).toBe('blob:http://localhost/preview');
-    expect(result.current.saveFile?.type).toBe('image/jpeg');
-    expect(result.current.saveFile?.name).toBe('drawing.jpg');
+    expect(result.current.saveFile).toBe(pdf);
   });
 
   it('ignores stale pdf preview when newer file is selected', async () => {
@@ -83,21 +84,21 @@ describe('usePartMeasurementDrawingLocalPreview', () => {
     });
 
     await waitFor(() => {
-      expect(result.current.saveFile?.name).toBe('b.jpg');
+      expect(result.current.saveFile).toBe(pdfB);
     });
 
     resolveFirst?.(new Blob([new Uint8Array([0])], { type: 'image/jpeg' }));
     await Promise.resolve();
 
-    expect(result.current.saveFile?.name).toBe('b.jpg');
+    expect(result.current.saveFile).toBe(pdfB);
   });
 
-  it('calls preview API for tiff and exposes jpeg save file', async () => {
+  it.each(['image/tiff', ''])('preserves the original TIFF for saving (MIME: %j)', async (type) => {
     const jpegBlob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' });
     previewPartMeasurementDrawingMock.mockResolvedValue(jpegBlob);
 
     const { result } = renderHook(() => usePartMeasurementDrawingLocalPreview('key'));
-    const tiff = new File([new Uint8Array([1])], 'drawing.tif', { type: 'image/tiff' });
+    const tiff = new File([new Uint8Array([1])], 'drawing.tif', { type });
 
     act(() => {
       result.current.selectFile(tiff);
@@ -108,7 +109,8 @@ describe('usePartMeasurementDrawingLocalPreview', () => {
     });
 
     expect(previewPartMeasurementDrawingMock).toHaveBeenCalledWith(tiff, 'key', expect.any(AbortSignal));
-    expect(result.current.saveFile?.name).toBe('drawing.jpg');
+    expect(URL.createObjectURL).toHaveBeenCalledWith(jpegBlob);
+    expect(result.current.saveFile).toBe(tiff);
   });
 
   it('sets preview error on pdf conversion failure', async () => {

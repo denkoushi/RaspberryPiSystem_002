@@ -4,14 +4,13 @@ import { previewPartMeasurementDrawing } from '../../api/client';
 
 import {
   isPartMeasurementDrawingPreviewConversionFile,
-  partMeasurementDrawingPreviewJpegFile,
   revokePartMeasurementDrawingPreviewUrl
 } from './partMeasurementDrawingLocalPreview';
 
 export type UsePartMeasurementDrawingLocalPreviewResult = {
   /** Canvas 表示用の画像 Blob URL（PDF/TIFF 変換後 JPEG または画像そのまま） */
   localPreviewUrl: string | null;
-  /** 保存 API に渡す File（PDF/TIFF は変換済み JPEG） */
+  /** 保存 API に渡す選択ファイルの原本（PDF/TIFF はプレビュー変換成功後に設定） */
   saveFile: File | null;
   /** 変換対象ファイル選択中（PDF/TIFF 変換待ち含む） */
   pendingPreviewFile: File | null;
@@ -109,14 +108,13 @@ export function usePartMeasurementDrawingLocalPreview(
           const jpegBlob = await previewPartMeasurementDrawing(file, clientKey, controller.signal);
           if (requestId !== requestSeqRef.current || controller.signal.aborted) return;
 
-          const jpegFile = partMeasurementDrawingPreviewJpegFile(jpegBlob, file.name);
           const objectUrl = URL.createObjectURL(jpegBlob);
           if (requestId !== requestSeqRef.current || controller.signal.aborted) {
             revokePartMeasurementDrawingPreviewUrl(objectUrl);
             return;
           }
           replaceLocalPreviewUrl(objectUrl);
-          setSaveFile(jpegFile);
+          setSaveFile(file);
           setPreviewError(null);
         } catch (error) {
           if (controller.signal.aborted || requestId !== requestSeqRef.current) return;
