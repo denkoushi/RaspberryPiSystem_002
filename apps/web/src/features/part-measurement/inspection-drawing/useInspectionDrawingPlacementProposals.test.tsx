@@ -276,6 +276,29 @@ describe('useInspectionDrawingPlacementProposals', () => {
     expect(result.current.placement.unplaced).toEqual([]);
   });
 
+  it('polls pending analysis every five seconds and stops when proposals are available', async () => {
+    vi.useFakeTimers();
+    const fetchProposals = vi.mocked(getInspectionDrawingPlacementProposals);
+    const pending = { ...response, status: 'map-pending' as const };
+    fetchProposals.mockResolvedValueOnce(pending).mockResolvedValueOnce(pending);
+    const { result, unmount } = setup();
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(4999); });
+      expect(fetchProposals).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(fetchProposals).toHaveBeenCalledTimes(2);
+      expect(result.current.placement.proposals).toEqual([]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5001); });
+      expect(result.current.placement.proposals).toHaveLength(2);
+      expect(fetchProposals).toHaveBeenCalledTimes(3);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+      expect(fetchProposals).toHaveBeenCalledTimes(3);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it('refetches and resets pending decisions, selection, tabs and armed items when process changes', async () => {
     const { result, rerender } = setup();
     await waitFor(() => expect(result.current.placement.proposals).toHaveLength(2));

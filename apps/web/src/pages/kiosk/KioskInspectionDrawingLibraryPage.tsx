@@ -34,8 +34,9 @@ import type {
 } from '../../features/part-measurement/types';
 
 function lineageGroupKey(template: KioskInspectionDrawingTemplateSummaryDto): string {
-  if (template.siblingGroupId) return `sibling:${template.siblingGroupId}`;
-  return `${template.fhincd}::${template.processGroup ?? 'none'}::${template.resourceCd}`;
+  const fkojun = template.fkojun?.trim() ?? '';
+  if (template.siblingGroupId) return `sibling:${template.siblingGroupId}::${fkojun}`;
+  return `${template.fhincd}::${template.processGroup ?? 'none'}::${template.resourceCd}::${fkojun}`;
 }
 
 /** 一覧行は有効版を代表表示。無効版のみの系譜は最新版を表示 */

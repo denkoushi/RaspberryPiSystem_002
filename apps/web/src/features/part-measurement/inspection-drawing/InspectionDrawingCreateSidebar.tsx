@@ -41,7 +41,7 @@ export function InspectionDrawingCreateSidebar({ placement, busy, onApplyOcrPoin
       }}
     />
   );
-  if (props.contentReadOnly || props.mode === 'guidedTrial') return sidebar;
+  if (props.contentReadOnly || props.mode === 'guidedTrial' || props.mode === 'test') return sidebar;
   return (
     <InspectionDrawingProposalPanel placement={placement} confirmedCount={props.points.length} disabled={busy}>
       {sidebar}

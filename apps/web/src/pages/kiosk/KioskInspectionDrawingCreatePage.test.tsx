@@ -28,6 +28,7 @@ const apiMocks = vi.hoisted(() => ({
   activeResourceCds: vi.fn(),
   createTemplate: vi.fn(),
   reviseTemplate: vi.fn(),
+  changeProcessGroup: vi.fn(),
   createGroup: vi.fn(),
   addResources: vi.fn(),
   reviseGroup: vi.fn(),
@@ -53,6 +54,7 @@ vi.mock('../../api/client', async () => {
     createPartMeasurementTemplate: apiMocks.createTemplate,
     previewPartMeasurementDrawing: apiMocks.previewDrawing,
     reviseKioskInspectionDrawingTemplate: apiMocks.reviseTemplate,
+    changeKioskInspectionDrawingTemplateProcessGroup: apiMocks.changeProcessGroup,
     createKioskInspectionDrawingTemplateGroup: apiMocks.createGroup,
     reviseKioskInspectionDrawingTemplateGroup: apiMocks.reviseGroup
   };
@@ -549,6 +551,62 @@ describe('KioskInspectionDrawingCreatePage', () => {
     expect(screen.getByText('保存しました。履歴から旧版を確認できます。')).toBeVisible();
     expect(screen.getByText('v4 · 有効')).toBeVisible();
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+  });
+
+  it.each(['create', 'revise'] as const)('keeps points added or edited while %s is pending', async (operation) => {
+    let finishSave!: (saved: PartMeasurementTemplateDto) => void;
+    const pendingSave = new Promise<PartMeasurementTemplateDto>((resolve) => { finishSave = resolve; });
+    (operation === 'create' ? apiMocks.createTemplate : apiMocks.reviseTemplate).mockReturnValue(pendingSave);
+    if (operation === 'create') {
+      await fillNewDrawing();
+    } else {
+      await renderPage(editPath);
+      fireEvent.change(screen.getByRole('textbox', { name: 'テンプレ' }), { target: { value: '改版後' } });
+    }
+    await save();
+    fireEvent.change(screen.getByRole('textbox', { name: '基準値' }), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'テスト用の測定点配置' }));
+    const saved = {
+      ...template, id: 'template-saved', version: 4,
+      items: [{ ...template.items[0]!, id: 'saved-point' }]
+    };
+    apiMocks.getTemplate.mockResolvedValue(saved);
+    await act(async () => { finishSave(saved); });
+
+    expect(screen.getByText('v4 · 有効')).toBeVisible();
+    expect(pointList().getAllByRole('button')).toHaveLength(2);
+    expect(pointList().getByRole('button', { name: /No\.1.*穴径/ })).toHaveTextContent('基準 12');
+    fireEvent.click(screen.getByRole('button', { name: '一点削除' }));
+    expect(screen.getByText('未保存あり')).toBeVisible();
+  });
+
+  it('keeps edited points when the process change is saved', async () => {
+    apiMocks.changeProcessGroup.mockResolvedValue({ ...template, processGroup: 'grinding' });
+    await renderPage(editPath);
+    fireEvent.change(screen.getByRole('textbox', { name: '基準値' }), { target: { value: '12' } });
+    const process = screen.getByRole('combobox', { name: '工程' });
+    await act(async () => {
+      fireEvent.change(process, { target: { value: 'grinding' } });
+    });
+
+    expect(process).toHaveValue('grinding');
+    expect(pointList().getByRole('button')).toHaveTextContent('基準 12');
+    expect(screen.getByText('未保存あり')).toBeVisible();
+    fireEvent.change(screen.getByRole('textbox', { name: '基準値' }), { target: { value: '10' } });
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+  });
+
+  it('fetches the visual picker once per debounced query despite loading and result updates', async () => {
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '図面ソースを選択' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(apiMocks.listVisuals).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByRole('textbox', { name: '検索' }), { target: { value: '71' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(apiMocks.listVisuals).toHaveBeenLastCalledWith({ q: '71', limit: expect.any(Number) }, 'test-client-key');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+    expect(apiMocks.listVisuals).toHaveBeenCalledTimes(2);
   });
 
   it('blocks a new template with missing fhincd even when the drawing and item are ready', async () => {

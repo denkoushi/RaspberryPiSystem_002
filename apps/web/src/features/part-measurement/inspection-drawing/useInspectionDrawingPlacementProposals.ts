@@ -68,6 +68,7 @@ export function useInspectionDrawingPlacementProposals({
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
+    refetchInterval: (currentQuery) => currentQuery.state.data?.status === 'map-pending' ? 5000 : false,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false

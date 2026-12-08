@@ -61,11 +61,13 @@ describe('InspectionDrawingPointSidebar', () => {
     expect(onModeChange).toHaveBeenCalledWith('place');
   });
 
-  it('hides settings panel in test mode', () => {
-    render(<InspectionDrawingPointSidebar {...baseProps} mode="test" />);
+  it.each(['test', 'guidedTrial'] as const)('returns to placement from %s', (mode) => {
+    const onModeChange = vi.fn();
+    render(<InspectionDrawingPointSidebar {...baseProps} mode={mode} onModeChange={onModeChange} />);
 
-    expect(screen.queryByRole('group', { name: '測定点の位置調整' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '丸数字' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '名称' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '丸数字' }));
+    expect(onModeChange).toHaveBeenCalledWith('place');
   });
   it('keeps the tip, Y dimension and mode after removing X, then clears all and resets when removing the tip', () => {
     const y = { dir: 'y' as const, baseXRatio: 0.1, baseYRatio: 0.2, offsetRatio: 0.9 };
