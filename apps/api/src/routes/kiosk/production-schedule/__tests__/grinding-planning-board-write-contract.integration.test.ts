@@ -776,10 +776,14 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       expectConflict(await request('POST', '/test-bars', { ...body, resourceCd: '1', minutes: 20 }), 'STALE_PLANNING_BOARD_LANE');
     });
 
-    // The board hides an unfinished row that the last complete day of schedule mail no longer carried.
+    // The board hides any row (finished or not) that the last complete day of schedule mail no longer carried.
     // The save side computes that cutoff separately, so both must agree on which rows the lane holds.
+    // 2099-01-01 (JST) always has its 4 mails; 2099-01-02 (JST) gets `messages` of them. Its mails straddle the UTC date
+    // (08:00 and 10:00 JST), so a day split in UTC instead of JST changes the counts. Every time is later than any real ingest.
     async function withPresenceCutoff(messages: number, run: (droppedId: string) => Promise<void>) {
-      const day = new Date('2099-01-01T01:00:00Z'); // 10:00 JST: later than any real ingest, so it decides the cutoff.
+      const earlierDay = new Date('2099-01-01T01:00:00Z');
+      const latestDay = [new Date('2099-01-01T23:00:00Z'), new Date('2099-01-02T01:00:00Z')];
+      const latestCutoff = new Date('2099-01-01T15:00:00Z'); // 2099-01-02 00:00 JST
       const dropped = await prisma.csvDashboardRow.create({ data: {
         csvDashboardId: dashboardId, occurredAt: new Date('2026-11-10T00:00:00Z'), dataHash: `${site}-dropped`,
         rowData: { FSEIBAN: seiban, FHINCD: `${part}-dropped`, FSIGENCD: '1', FKOJUN: '1', ProductNo: '7', FSIGENSHOYORYO: '100' }
@@ -789,18 +793,25 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
         csvDashboardId: dashboardId, csvDashboardRowId: dropped.id, sourceCsvDashboardId: site,
         productNo: '7', resourceCd: '1', processOrder: '1', plannedQuantity: 5, plannedEndDate: new Date('2026-11-20T00:00:00Z')
       } });
-      // Seen exactly at the cutoff (00:00 JST) still counts as present.
-      const seenHashes = [`${site}-0`, `${site}-1`];
-      await prisma.productionScheduleRowSeen.createMany({ data: seenHashes.map((dataHash) => ({ dataHash, lastSeenAt: new Date('2098-12-31T15:00:00Z') })) });
-      await prisma.csvDashboardIngestRun.createMany({ data: Array.from({ length: messages }, (_, index) => ({
-        csvDashboardId: dashboardId, status: 'COMPLETED' as const, messageId: `${site}-mail-${index}`, messageSubject: site,
-        startedAt: day, sourceReceivedAt: day, rowSeenRecordedAt: day, completedAt: day
-      })) });
+      // Live rows were seen exactly at the latest cutoff, which still counts; the dropped row 1 ms before it.
+      const seen = [[`${site}-0`, latestCutoff], [`${site}-1`, latestCutoff], [`${site}-dropped`, new Date(latestCutoff.getTime() - 1)]] as const;
+      const runs = [
+        ...Array.from({ length: 4 }, (_, index) => ({ id: `earlier-${index}`, at: earlierDay })),
+        ...Array.from({ length: messages }, (_, index) => ({ id: `latest-${index}`, at: latestDay[index % 2]! }))
+      ];
       try {
+        await prisma.productionScheduleRowSeen.createMany({ data: seen.map(([dataHash, lastSeenAt]) => ({ dataHash, lastSeenAt })) });
+        await prisma.csvDashboardIngestRun.createMany({ data: runs.map(({ id, at }) => ({
+          csvDashboardId: dashboardId, status: 'COMPLETED' as const, messageId: `${site}-mail-${id}`, messageSubject: site,
+          startedAt: at, sourceReceivedAt: at, rowSeenRecordedAt: at, completedAt: at
+        })) });
         await run(dropped.id);
       } finally {
-        await prisma.csvDashboardIngestRun.deleteMany({ where: { messageSubject: site } });
-        await prisma.productionScheduleRowSeen.deleteMany({ where: { dataHash: { in: seenHashes } } });
+        try {
+          await prisma.csvDashboardIngestRun.deleteMany({ where: { messageSubject: site } });
+        } finally {
+          await prisma.productionScheduleRowSeen.deleteMany({ where: { dataHash: { in: seen.map(([dataHash]) => dataHash) } } });
+        }
       }
     }
 
@@ -828,7 +839,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       });
     });
 
-    it('shows and counts the dropped row while the last mail day is incomplete', async () => {
+    it('falls back to the earlier complete mail day, which still carried the dropped row, while the latest day is incomplete', async () => {
       await withPresenceCutoff(3, async (droppedId) => {
         const initial = await board('excel', true);
         expect(initial.items.some((item) => item.sourceRowId === droppedId)).toBe(true);
