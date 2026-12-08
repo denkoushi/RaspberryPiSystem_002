@@ -12,6 +12,7 @@ import type { RefObject } from 'react';
 export type ChainPane = ChainLinkGeometry & { viewport: HTMLDivElement; headerHeight: number };
 export const TwoMachineChainContext = createContext<{
   partKey: string | null;
+  enteredPressedItemId: string | null;
   focus: (partKey: string | null, resource: string | null) => void;
   bars: NormalGanttBar[];
   view: PlanningBoardChainView;
