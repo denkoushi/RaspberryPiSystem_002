@@ -5,11 +5,17 @@ import {
   type InspectionDrawingMeasurementLabelSetting,
   type InspectionDrawingToleranceKind
 } from '@raspi-system/shared-types';
+import { randomUUID } from 'node:crypto';
 
-import { prisma } from '../../lib/prisma.js';
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { ApiError } from '../../lib/errors.js';
+import { prisma } from '../../lib/prisma.js';
+
+import type { Prisma } from '@prisma/client';
 
 type DbToleranceKind = 'DIMENSION' | 'GEOMETRIC';
+// An empty label cannot be saved as a setting. Its row records the revision even for an empty list.
+const REVISION_LABEL = '';
 
 function apiToleranceKindFromDb(kind: DbToleranceKind): InspectionDrawingToleranceKind {
   return kind === 'GEOMETRIC' ? 'geometric' : 'dimension';
@@ -29,26 +35,35 @@ function normalizeSetting(setting: InspectionDrawingMeasurementLabelSetting): In
 
 export class InspectionDrawingMeasurementLabelSettingsService {
   async listSettings(): Promise<InspectionDrawingMeasurementLabelSetting[]> {
-    const rows = await prisma.partMeasurementInspectionLabelSetting.findMany({
+    return (await this.readSettings()).settings;
+  }
+
+  async readSettings(db: Prisma.TransactionClient = prisma) {
+    const rows = await db.partMeasurementInspectionLabelSetting.findMany({
       orderBy: { label: 'asc' },
       select: {
+        id: true,
         label: true,
         toleranceKind: true
       }
     });
 
-    return mergeInspectionDrawingMeasurementLabelSettings(
-      buildDefaultInspectionDrawingMeasurementLabelSettings(),
-      rows.map((row) => ({
-        label: row.label,
-        toleranceKind: apiToleranceKindFromDb(row.toleranceKind)
-      }))
-    );
+    const revision = rows.find((row) => row.label === REVISION_LABEL)?.id ?? null;
+    const saved = rows.filter((row) => row.label !== REVISION_LABEL).map((row) => ({
+      label: row.label,
+      toleranceKind: apiToleranceKindFromDb(row.toleranceKind)
+    }));
+    const defaults = buildDefaultInspectionDrawingMeasurementLabelSettings();
+    const defaultOrder = revision === null
+      ? defaults
+      : defaults.filter(({ label }) => saved.some((setting) => setting.label === label));
+    return { revision, settings: mergeInspectionDrawingMeasurementLabelSettings(defaultOrder, saved) };
   }
 
   async replaceSettings(
-    settings: readonly InspectionDrawingMeasurementLabelSetting[]
-  ): Promise<InspectionDrawingMeasurementLabelSetting[]> {
+    settings: readonly InspectionDrawingMeasurementLabelSetting[],
+    expectedRevision: string | null
+  ) {
     const normalized = settings.map(normalizeSetting);
     const seen = new Set<string>();
     for (const setting of normalized) {
@@ -58,14 +73,24 @@ export class InspectionDrawingMeasurementLabelSettingsService {
       seen.add(setting.label);
     }
 
-    await prisma.$transaction(async (tx) => {
-      if (normalized.length === 0) {
-        await tx.partMeasurementInspectionLabelSetting.deleteMany({});
-      } else {
-        await tx.partMeasurementInspectionLabelSetting.deleteMany({
-          where: { label: { notIn: normalized.map((setting) => setting.label) } }
-        });
+    return prisma.$transaction(async (tx) => {
+      await lockByTextKey(tx, 'inspection-drawing-measurement-label-settings');
+      const current = await tx.partMeasurementInspectionLabelSetting.findUnique({
+        where: { label: REVISION_LABEL },
+        select: { id: true }
+      });
+      if ((current?.id ?? null) !== expectedRevision) {
+        throw new ApiError(409, '名称設定が更新されています。再読み込みしてください。');
       }
+      const revision = randomUUID();
+      await tx.partMeasurementInspectionLabelSetting.upsert({
+        where: { label: REVISION_LABEL },
+        create: { id: revision, label: REVISION_LABEL, toleranceKind: 'DIMENSION' },
+        update: { id: revision }
+      });
+      await tx.partMeasurementInspectionLabelSetting.deleteMany({
+        where: { label: { notIn: [REVISION_LABEL, ...normalized.map((setting) => setting.label)] } }
+      });
       for (const setting of normalized) {
         await tx.partMeasurementInspectionLabelSetting.upsert({
           where: { label: setting.label },
@@ -78,8 +103,7 @@ export class InspectionDrawingMeasurementLabelSettingsService {
           }
         });
       }
-    });
-
-    return this.listSettings();
+      return this.readSettings(tx);
+    }, { isolationLevel: 'ReadCommitted' });
   }
 }

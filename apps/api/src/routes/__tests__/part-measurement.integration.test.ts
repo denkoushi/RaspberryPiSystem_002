@@ -390,15 +390,16 @@ describe('part-measurement templates API', () => {
     expect(byLabel.get('幅')).toBe('dimension');
   });
 
-  it('updates inspection drawing label tolerance settings with manager auth and returns them to kiosk clients', async () => {
+  it('keeps removed and renamed inspection drawing labels out of subsequent kiosk reads', async () => {
     const patchResponse = await app.inject({
       method: 'PATCH',
       url: '/api/part-measurement/inspection-drawing/measurement-label-settings',
       headers: { ...createAuthHeader(managerToken), 'content-type': 'application/json' },
       payload: {
+        expectedRevision: null,
         settings: [
           { label: '幅', toleranceKind: 'geometric' },
-          { label: 'カスタム寸法', toleranceKind: 'dimension' }
+          { label: '直角度（仕上げ）', toleranceKind: 'geometric' }
         ]
       }
     });
@@ -415,8 +416,40 @@ describe('part-measurement templates API', () => {
     const settings = getResponse.json().settings as Array<{ label: string; toleranceKind: string }>;
     const byLabel = new Map(settings.map((setting) => [setting.label, setting.toleranceKind]));
     expect(byLabel.get('幅')).toBe('geometric');
-    expect(byLabel.get('カスタム寸法')).toBe('dimension');
-    expect(byLabel.get('直角度')).toBe('geometric');
+    expect(byLabel.get('直角度（仕上げ）')).toBe('geometric');
+    expect(byLabel.has('直角度')).toBe(false);
+
+    const clear = await app.inject({
+      method: 'PATCH',
+      url: '/api/part-measurement/inspection-drawing/measurement-label-settings',
+      headers: createAuthHeader(managerToken),
+      payload: { expectedRevision: patchResponse.json().revision, settings: [] }
+    });
+    expect(clear.statusCode).toBe(200);
+    const afterClear = await app.inject({
+      method: 'GET',
+      url: '/api/part-measurement/inspection-drawing/measurement-label-settings',
+      headers: { 'x-client-key': client.apiKey }
+    });
+    expect(afterClear.json()).toEqual({ settings: [], revision: clear.json().revision });
+  });
+
+  it('rejects the later concurrent inspection drawing label save and keeps the winner’s addition', async () => {
+    const url = '/api/part-measurement/inspection-drawing/measurement-label-settings';
+    const headers = createAuthHeader(managerToken);
+    const original = (await app.inject({ method: 'GET', url, headers })).json();
+    const saves = await Promise.all(['追加A', '追加B'].map((label) => app.inject({
+      method: 'PATCH',
+      url,
+      headers,
+      payload: {
+        expectedRevision: original.revision,
+        settings: [...original.settings, { label, toleranceKind: 'dimension' }]
+      }
+    })));
+    expect(saves.map((response) => response.statusCode).sort()).toEqual([200, 409]);
+    const winner = saves.find((response) => response.statusCode === 200)!;
+    expect((await app.inject({ method: 'GET', url, headers })).json()).toEqual(winner.json());
   });
 
   it('rejects inspection drawing label tolerance updates with only kiosk client key', async () => {

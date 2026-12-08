@@ -5,10 +5,10 @@ import {
   type InspectionDrawingToleranceKind
 } from '@raspi-system/shared-types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import {
-  listInspectionDrawingMeasurementLabelSettings,
+  getInspectionDrawingMeasurementLabelSettings,
   updateInspectionDrawingMeasurementLabelSettings
 } from '../../../api/client';
 import { Button } from '../../../components/ui/Button';
@@ -44,32 +44,34 @@ function validateRows(
 
 export function InspectionDrawingMeasurementLabelSettingsSection() {
   const qc = useQueryClient();
-  const [rows, setRows] = useState<InspectionDrawingMeasurementLabelSetting[]>([]);
+  const [draft, setDraft] = useState<Awaited<ReturnType<typeof getInspectionDrawingMeasurementLabelSettings>> | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   const settingsQuery = useQuery({
     queryKey: QUERY_KEY,
-    queryFn: () => listInspectionDrawingMeasurementLabelSettings()
+    queryFn: () => getInspectionDrawingMeasurementLabelSettings()
   });
-
-  useEffect(() => {
-    if (settingsQuery.data) {
-      setRows(settingsQuery.data);
-    }
-  }, [settingsQuery.data]);
+  const snapshot = draft ?? settingsQuery.data;
+  const rows = snapshot?.settings ?? [];
 
   const saveMutation = useMutation({
-    mutationFn: (settings: InspectionDrawingMeasurementLabelSetting[]) =>
-      updateInspectionDrawingMeasurementLabelSettings({ settings }),
-    onSuccess: (settings) => {
-      setRows(settings);
+    mutationFn: updateInspectionDrawingMeasurementLabelSettings,
+    onSuccess: async (saved) => {
+      await qc.cancelQueries({ queryKey: QUERY_KEY });
+      qc.setQueryData(QUERY_KEY, saved);
+      setDraft(null);
       setMessage('保存しました。');
-      void qc.invalidateQueries({ queryKey: QUERY_KEY });
     },
     onError: (e: Error & { response?: { data?: { message?: string } } }) => {
       setMessage(e.response?.data?.message ?? e.message ?? '保存に失敗しました。');
     }
   });
+  const disabled = saveMutation.isPending || !settingsQuery.isSuccess || !snapshot;
+
+  const setRows = (update: (previous: InspectionDrawingMeasurementLabelSetting[]) => InspectionDrawingMeasurementLabelSetting[]) => {
+    if (disabled || !snapshot) return;
+    setDraft((prev) => ({ revision: snapshot.revision, settings: update(prev?.settings ?? rows) }));
+  };
 
   const updateRow = (
     index: number,
@@ -79,13 +81,14 @@ export function InspectionDrawingMeasurementLabelSettingsSection() {
   };
 
   const handleSave = () => {
+    if (disabled || !snapshot) return;
     setMessage(null);
     const validated = validateRows(rows);
     if (typeof validated === 'string') {
       setMessage(validated);
       return;
     }
-    saveMutation.mutate(validated);
+    saveMutation.mutate({ settings: validated, expectedRevision: snapshot.revision });
   };
 
   return (
@@ -110,6 +113,7 @@ export function InspectionDrawingMeasurementLabelSettingsSection() {
                   <tr key={`inspection-label-setting-${index}`} className="border-b border-slate-100">
                     <td className="py-2 pr-2">
                       <Input
+                        disabled={disabled}
                         value={row.label}
                         onChange={(e) => updateRow(index, { label: e.target.value })}
                         placeholder="名称"
@@ -117,6 +121,7 @@ export function InspectionDrawingMeasurementLabelSettingsSection() {
                     </td>
                     <td className="py-2 pr-2">
                       <select
+                        disabled={disabled}
                         className="w-full rounded-md border-2 border-slate-500 bg-white px-3 py-2 text-slate-900 focus:border-emerald-500 focus:outline-none"
                         value={row.toleranceKind}
                         aria-label={`公差種別 ${row.label || index + 1}`}
@@ -138,6 +143,7 @@ export function InspectionDrawingMeasurementLabelSettingsSection() {
                       <Button
                         type="button"
                         variant="ghost"
+                        disabled={disabled}
                         onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== index))}
                       >
                         削除
@@ -154,6 +160,7 @@ export function InspectionDrawingMeasurementLabelSettingsSection() {
           <Button
             type="button"
             variant="secondary"
+            disabled={disabled}
             onClick={() =>
               setRows((prev) => [
                 ...prev,
@@ -165,7 +172,7 @@ export function InspectionDrawingMeasurementLabelSettingsSection() {
           </Button>
           <Button
             type="button"
-            disabled={saveMutation.isPending || settingsQuery.isLoading}
+            disabled={disabled}
             onClick={handleSave}
           >
             {saveMutation.isPending ? '保存中…' : '保存'}

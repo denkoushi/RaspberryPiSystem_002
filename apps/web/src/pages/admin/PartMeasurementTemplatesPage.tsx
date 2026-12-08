@@ -25,8 +25,9 @@ import {
   PART_MEASUREMENT_DRAWING_FILE_LABEL,
   PART_MEASUREMENT_DRAWING_FILE_REQUIRED_MESSAGE
 } from '../../features/part-measurement/partMeasurementDrawingFileInput';
-import { selfInspectionModeDisplayLabel } from '../../features/part-measurement/selfInspectionModeDisplayLabel';
 import { buildSelfInspectionTemplateApiBody } from '../../features/part-measurement/selfInspectionTemplateForm';
+
+import { PartMeasurementTemplateList } from './PartMeasurementTemplatesPage.helpers';
 
 import type { AdminTemplateFormItemRow } from '../../features/part-measurement/admin/partMeasurementTemplateAdminFormModel';
 import type {
@@ -35,19 +36,6 @@ import type {
   PartMeasurementTemplateScope,
   SelfInspectionMode
 } from '../../features/part-measurement/types';
-
-function templateScopeLabel(s: PartMeasurementTemplateScope): string {
-  switch (s) {
-    case 'three_key':
-      return '正本（3要素）';
-    case 'fhincd_resource':
-      return '候補（2要素）';
-    case 'fhinmei_only':
-      return '候補（1要素・FHINMEI）';
-    default:
-      return s;
-  }
-}
 
 const emptyItem = () => ({
   sortOrder: 0,
@@ -80,6 +68,7 @@ export function PartMeasurementTemplatesPage() {
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
   const [originalVisualTemplateId, setOriginalVisualTemplateId] = useState<string | null>(null);
   const [submitBusy, setSubmitBusy] = useState(false);
+  const [uploadController, setUploadController] = useState<AbortController | null>(null);
 
   const listQuery = useQuery({
     queryKey: partMeasurementTemplatesQueryKeys.templates({ includeInactive: showInactiveTemplates }),
@@ -200,7 +189,6 @@ export function PartMeasurementTemplatesPage() {
         setMessage(itemsPayload.error);
         return;
       }
-      const trimmedItems = itemsPayload;
       const selfInspectionPayload = buildSelfInspectionTemplateApiBody(
         selfInspectionMode,
         selfInspectionFixedCount
@@ -210,79 +198,9 @@ export function PartMeasurementTemplatesPage() {
         return;
       }
 
-      if (editingTemplateId) {
-        if (
-          !window.confirm(
-            '保存すると、これまでの有効版は新しい版に置き換わります（過去に記録済みのデータは変わりません）。続けますか？'
-          )
-        ) {
-          return;
-        }
-
-        if (templateScope === 'fhinmei_only') {
-          const mei = candidateFhinmei.trim();
-          if (mei.length === 0) {
-            setMessage('FHINMEI（候補キー）を入力してください。');
-            return;
-          }
-          if (mei.length < 2) {
-            setMessage('FHINMEI（候補キー）は 2 文字以上にしてください。');
-            return;
-          }
-        }
-
-        setSubmitBusy(true);
-        let uploadedVisualCleanup: { id: string; cleanupToken: string } | null = null;
-        try {
-          let visualTemplateId: string | null | undefined;
-          if (visualChoice === 'none') {
-            visualTemplateId = null;
-          } else if (visualChoice === 'pick') {
-            if (!selectedVisualId) {
-              setMessage('図面テンプレを選択するか、「図面なし」にしてください。');
-              return;
-            }
-            visualTemplateId = selectedVisualId;
-          } else {
-            if (!newVisualFile) {
-              setMessage(PART_MEASUREMENT_DRAWING_FILE_REQUIRED_MESSAGE);
-              return;
-            }
-            const v = await createPartMeasurementVisualTemplate(
-              newVisualName.trim() || templateName,
-              newVisualFile
-            );
-            visualTemplateId = v.visualTemplate.id;
-            uploadedVisualCleanup = {
-              id: v.visualTemplate.id,
-              cleanupToken: v.cleanupToken
-            };
-          }
-
-          await reviseMutation.mutateAsync({
-            templateId: editingTemplateId,
-            body: {
-              name: templateName,
-              items: trimmedItems,
-              visualTemplateId,
-              selfInspectionMode: selfInspectionPayload.selfInspectionMode,
-              selfInspectionFixedCount: selfInspectionPayload.selfInspectionFixedCount,
-              ...(templateScope === 'fhinmei_only' ? { candidateFhinmei: candidateFhinmei.trim() } : {})
-            }
-          });
-        } catch (err: unknown) {
-          if (uploadedVisualCleanup) {
-            await deleteUnusedPartMeasurementVisualTemplate(
-              uploadedVisualCleanup.id,
-              uploadedVisualCleanup.cleanupToken
-            ).catch(() => undefined);
-          } else if (visualChoice === 'upload') {
-            const er = err as { response?: { data?: { message?: string } }; message?: string };
-            setMessage(er.response?.data?.message ?? er.message ?? '図面のアップロードに失敗しました。');
-          }
-        } finally {
-          setSubmitBusy(false);
-        }
+      if (editingTemplateId && !window.confirm(
+        '保存すると、これまでの有効版は新しい版に置き換わります（過去に記録済みのデータは変わりません）。続けますか？'
+      )) {
         return;
       }
 
@@ -298,7 +216,7 @@ export function PartMeasurementTemplatesPage() {
           setMessage('FHINMEI（候補キー）は 2 文字以上にしてください。');
           return;
         }
-      } else {
+      } else if (!editingTemplateId) {
         if (!trimmedFhincd) {
           setMessage('FIHNCD を入力してください。');
           return;
@@ -309,51 +227,68 @@ export function PartMeasurementTemplatesPage() {
         }
       }
 
+      if (editingTemplateId && visualChoice === 'pick' && !selectedVisualId) {
+        setMessage('図面テンプレを選択するか、「図面なし」にしてください。');
+        return;
+      }
+      const controller = visualChoice === 'upload' ? new AbortController() : null;
       setSubmitBusy(true);
+      setUploadController(controller);
       let uploadedVisualCleanup: { id: string; cleanupToken: string } | null = null;
       try {
-        let visualTemplateId: string | null = null;
-        if (visualChoice === 'pick' && pickedVisualId.trim()) {
-          visualTemplateId = pickedVisualId.trim();
-        } else if (visualChoice === 'upload') {
+        let visualTemplateId = selectedVisualId || null;
+        if (controller) {
           if (!newVisualFile) {
             setMessage(PART_MEASUREMENT_DRAWING_FILE_REQUIRED_MESSAGE);
             return;
           }
           const v = await createPartMeasurementVisualTemplate(
             newVisualName.trim() || templateName,
-            newVisualFile
+            newVisualFile,
+            undefined,
+            controller.signal
           );
           visualTemplateId = v.visualTemplate.id;
-          uploadedVisualCleanup = {
-            id: v.visualTemplate.id,
-            cleanupToken: v.cleanupToken
-          };
+          uploadedVisualCleanup = { id: visualTemplateId, cleanupToken: v.cleanupToken };
+          controller.signal.throwIfAborted();
+          setUploadController(null);
         }
 
-        await createMutation.mutateAsync({
-          templateScope,
-          fhincd: templateScope === 'fhinmei_only' ? '' : trimmedFhincd,
-          resourceCd: templateScope === 'fhinmei_only' ? '' : trimmedResourceCd,
-          processGroup,
+        const body = {
           name: templateName,
           visualTemplateId,
-          candidateFhinmei: templateScope === 'fhinmei_only' ? candidateFhinmei.trim() : null,
           selfInspectionMode: selfInspectionPayload.selfInspectionMode,
           selfInspectionFixedCount: selfInspectionPayload.selfInspectionFixedCount,
-          items: trimmedItems
-        });
+          items: itemsPayload
+        };
+        const candidate = templateScope === 'fhinmei_only' ? candidateFhinmei.trim() : null;
+        if (editingTemplateId) {
+          await reviseMutation.mutateAsync({
+            templateId: editingTemplateId,
+            body: { ...body, ...(candidate === null ? {} : { candidateFhinmei: candidate }) }
+          });
+        } else {
+          await createMutation.mutateAsync({
+            ...body,
+            templateScope,
+            fhincd: templateScope === 'fhinmei_only' ? '' : trimmedFhincd,
+            resourceCd: templateScope === 'fhinmei_only' ? '' : trimmedResourceCd,
+            processGroup,
+            candidateFhinmei: candidate
+          });
+        }
       } catch (err: unknown) {
         if (uploadedVisualCleanup) {
           await deleteUnusedPartMeasurementVisualTemplate(
             uploadedVisualCleanup.id,
             uploadedVisualCleanup.cleanupToken
           ).catch(() => undefined);
-        } else if (visualChoice === 'upload') {
+        } else if (controller && !controller.signal.aborted) {
           const er = err as { response?: { data?: { message?: string } }; message?: string };
           setMessage(er.response?.data?.message ?? er.message ?? '図面のアップロードに失敗しました。');
         }
       } finally {
+        setUploadController(null);
         setSubmitBusy(false);
       }
     })();
@@ -658,8 +593,9 @@ export function PartMeasurementTemplatesPage() {
               <Button
                 type="button"
                 variant="secondary"
-                disabled={reviseMutation.isPending || retireMutation.isPending}
+                disabled={(submitBusy && !uploadController) || reviseMutation.isPending || retireMutation.isPending}
                 onClick={() => {
+                  uploadController?.abort();
                   resetNewForm();
                   setMessage(null);
                 }}
@@ -674,93 +610,16 @@ export function PartMeasurementTemplatesPage() {
         </form>
       </Card>
 
-      <Card title="登録済みテンプレート">
-        <label className="mb-4 flex cursor-pointer items-center gap-2 text-sm text-slate-700">
-          <input
-            type="checkbox"
-            checked={showInactiveTemplates}
-            onChange={(e) => setShowInactiveTemplates(e.target.checked)}
-          />
-          無効版も表示（有効版の切り替え用）
-        </label>
-        {listQuery.isLoading ? (
-          <p className="text-sm text-slate-600">読み込み中…</p>
-        ) : listQuery.isError ? (
-          <p className="text-sm text-red-600">取得に失敗しました。</p>
-        ) : (
-          <ul className="space-y-3">
-            {(listQuery.data ?? []).map((t: PartMeasurementTemplateDto) => (
-              <li
-                key={t.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 p-3"
-              >
-                <div>
-                  <p className="font-semibold text-slate-900">
-                    {templateScopeLabel(t.templateScope)} · {t.fhincd} / {t.resourceCd} /{' '}
-                    {t.processGroup ?? '—'} / v{t.version} {t.isActive ? '（有効）' : ''}
-                  </p>
-                  <p className="text-sm text-slate-600">{t.name}</p>
-                  <p className="text-xs text-slate-600">
-                    自主検査:{' '}
-                    {selfInspectionModeDisplayLabel(
-                      t.selfInspectionMode,
-                      t.selfInspectionFixedCount ?? t.selfInspectionSampleSize
-                    )}
-                  </p>
-                  {t.candidateFhinmei ? (
-                    <p className="text-xs text-slate-600">FHINMEI候補: {t.candidateFhinmei}</p>
-                  ) : null}
-                  <p className="text-xs text-slate-500">項目数: {t.items.length}</p>
-                  {t.visualTemplate ? (
-                    <p className="text-xs text-slate-500">図面: {t.visualTemplate.name}</p>
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {t.isActive ? (
-                    <>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={reviseMutation.isPending || retireMutation.isPending}
-                        onClick={() => startEditFromDto(t)}
-                      >
-                        編集
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={reviseMutation.isPending || retireMutation.isPending}
-                        onClick={() => {
-                          if (
-                            !window.confirm(
-                              '最新の有効版を削除します（論理削除）。旧版は自動では有効になりません。よろしいですか？'
-                            )
-                          ) {
-                            return;
-                          }
-                          retireMutation.mutate(t.id);
-                        }}
-                      >
-                        削除
-                      </Button>
-                    </>
-                  ) : null}
-                  {!t.isActive ? (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={activateMutation.isPending || retireMutation.isPending}
-                      onClick={() => activateMutation.mutate(t.id)}
-                    >
-                      有効化
-                    </Button>
-                  ) : null}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      <PartMeasurementTemplateList
+        query={listQuery}
+        showInactive={showInactiveTemplates}
+        setShowInactive={setShowInactiveTemplates}
+        editDisabled={submitBusy || reviseMutation.isPending || retireMutation.isPending}
+        activateDisabled={activateMutation.isPending || retireMutation.isPending}
+        onEdit={startEditFromDto}
+        onRetire={retireMutation.mutate}
+        onActivate={activateMutation.mutate}
+      />
     </div>
   );
 }

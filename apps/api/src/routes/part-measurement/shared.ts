@@ -322,6 +322,7 @@ export const inspectionDrawingMeasurementLabelSettingSchema = z.object({
 });
 
 export const updateInspectionDrawingMeasurementLabelSettingsBodySchema = z.object({
+  expectedRevision: z.string().uuid().nullable(),
   settings: z.array(inspectionDrawingMeasurementLabelSettingSchema).max(300)
 });
 

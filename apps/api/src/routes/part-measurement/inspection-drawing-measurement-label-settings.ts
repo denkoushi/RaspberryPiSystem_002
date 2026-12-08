@@ -14,11 +14,7 @@ export function registerInspectionDrawingMeasurementLabelSettingRoutes(
   app.get(
     '/part-measurement/inspection-drawing/measurement-label-settings',
     { preHandler: allowView },
-    async () => {
-      return {
-        settings: await measurementLabelSettingsService.listSettings()
-      };
-    }
+    async () => measurementLabelSettingsService.readSettings()
   );
 
   app.patch(
@@ -26,9 +22,7 @@ export function registerInspectionDrawingMeasurementLabelSettingRoutes(
     { preHandler: canWrite },
     async (request) => {
       const body = updateInspectionDrawingMeasurementLabelSettingsBodySchema.parse(request.body);
-      return {
-        settings: await measurementLabelSettingsService.replaceSettings(body.settings)
-      };
+      return measurementLabelSettingsService.replaceSettings(body.settings, body.expectedRevision);
     }
   );
 }

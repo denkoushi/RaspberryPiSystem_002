@@ -317,26 +317,27 @@ export async function listKioskInspectionDrawingTemplates(
   return data.templates;
 }
 
-export async function listInspectionDrawingMeasurementLabelSettings(
-  clientKey?: string
-): Promise<InspectionDrawingMeasurementLabelSetting[]> {
-  const { data } = await api.get<{ settings: InspectionDrawingMeasurementLabelSetting[] }>(
-    '/part-measurement/inspection-drawing/measurement-label-settings',
-    {
-      headers: clientKey ? { 'x-client-key': clientKey } : undefined
-    }
-  );
-  return data.settings;
+export async function listInspectionDrawingMeasurementLabelSettings(clientKey?: string) {
+  return (await getInspectionDrawingMeasurementLabelSettings(clientKey)).settings;
+}
+
+type MeasurementLabelSettingsSnapshot = {
+  settings: InspectionDrawingMeasurementLabelSetting[];
+  revision: string | null;
+};
+const measurementLabelSettingsPath = '/part-measurement/inspection-drawing/measurement-label-settings';
+
+export async function getInspectionDrawingMeasurementLabelSettings(clientKey?: string) {
+  const headers = clientKey ? { 'x-client-key': clientKey } : undefined;
+  const { data } = await api.get<MeasurementLabelSettingsSnapshot>(measurementLabelSettingsPath, { headers });
+  return data;
 }
 
 export async function updateInspectionDrawingMeasurementLabelSettings(
-  body: { settings: InspectionDrawingMeasurementLabelSetting[] }
-): Promise<InspectionDrawingMeasurementLabelSetting[]> {
-  const { data } = await api.patch<{ settings: InspectionDrawingMeasurementLabelSetting[] }>(
-    '/part-measurement/inspection-drawing/measurement-label-settings',
-    body
-  );
-  return data.settings;
+  body: { expectedRevision: string | null; settings: InspectionDrawingMeasurementLabelSetting[] }
+) {
+  const { data } = await api.patch<MeasurementLabelSettingsSnapshot>(measurementLabelSettingsPath, body);
+  return data;
 }
 
 export async function resolveOrCreateSelfInspectionSession(
@@ -1294,17 +1295,15 @@ export async function updatePartMeasurementVisualTemplateName(
 export async function createPartMeasurementVisualTemplate(
   name: string,
   file: File,
-  clientKey?: string
+  clientKey?: string,
+  signal?: AbortSignal
 ): Promise<PartMeasurementVisualTemplateCreateResult> {
   const form = new FormData();
   form.append('name', name.trim() || '図面テンプレート');
   form.append('file', file);
+  const headers = clientKey ? { 'x-client-key': clientKey } : undefined;
   const { data } = await api.post<PartMeasurementVisualTemplateCreateResult>(
-    '/part-measurement/visual-templates',
-    form,
-    {
-      headers: clientKey ? { 'x-client-key': clientKey } : undefined
-    }
+    '/part-measurement/visual-templates', form, { headers, signal }
   );
   return data;
 }
