@@ -24,7 +24,7 @@ import { sortGrindingPlanningBoardProjectionItems } from '../grinding-planning-b
 import { buildWorkCalendarModeMap, listLoadBalancingWorkCalendarsResolved } from '../load-balancing/load-balancing-settings.service.js';
 import { DEFAULT_WORK_CALENDAR_MODE, type WorkCalendarMode } from '../load-balancing/work-calendar-policy.js';
 import { isGrindingPlanningBoardSpecialDueKind, resolveGrindingPlanningBoardSpecialDueExpiresAt } from '../grinding-planning-board-special-due.js';
-import { assertItemRevision, MAX_ALTERNATE_RANK, asRowData, isCategoryResource, normalizeUniqueFseibans, resourceOrderLaneCd, resolvePlanningBoardDueRequest, type AppliedOverrides, type CurrentProjection, type OverrideRequest, type PersistedSpecialDue, type PlanningState, valueAsString, ymd } from './shared.js';
+import { assertItemRevision, MAX_ALTERNATE_RANK, asRowData, isCategoryResource, normalizeUniqueFseibans, planningCategoryOf, resourceOrderLaneCd, resolvePlanningBoardDueRequest, type AppliedOverrides, type CurrentProjection, type OverrideRequest, type PersistedSpecialDue, type PlanningState, valueAsString, ymd } from './shared.js';
 import { lockPlanningMountRows, lockPlanningSourceRows } from './source-row-lock.js';
 import { writePlanningBoardMounts } from './mount-write.js';
 import { readWinnerRowsByFseibans, readWinnerRowsByIds } from './source.js';
@@ -275,9 +275,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
       const source = current.byItemId.get(params.itemId);
       const target = current.byItemId.get(params.targetItemId);
       if (lanes && source) await lanes.assertResources([planningBarResource(source)], source.itemId);
-      const sourceCategory: GrindingPlanningBoardCategory = isCategoryResource(source?.originalResourceCd ?? null, 'grinding', policy)
-        ? 'grinding'
-        : 'cutting';
+      const sourceCategory: GrindingPlanningBoardCategory = planningCategoryOf(source?.originalResourceCd ?? null, policy);
       const ordered = sortGrindingPlanningBoardProjectionItems(
         [...current.byItemId.values()].filter((item) => isCategoryResource(item.originalResourceCd, sourceCategory, policy) &&
           planningBarResource(item) === resource && (!lanes || !item.isCompleted)),
@@ -451,7 +449,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
       if (fullPane && hasSourceFilter) {
         const first = fullPane.byItemId.get(itemIds[0]!);
         if (!first) throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
-        const category = isCategoryResource(first.originalResourceCd, 'grinding', policy) ? 'grinding' : 'cutting';
+        const category = planningCategoryOf(first.originalResourceCd, policy);
         const paneItems = [...fullPane.byItemId.values()].map((item) => move?.itemId === item.itemId ? { ...item, effectiveResourceCd: resource,
           alternateRank: item.effectiveResourceCd === resource ? item.alternateRank : null } : item);
         const pane = sortGrindingPlanningBoardProjectionItems(paneItems.filter((item) =>

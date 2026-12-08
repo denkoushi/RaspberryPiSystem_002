@@ -8,7 +8,7 @@ import { assertPlanningBoardGap, assertPlanningBoardOrigin, assertPlanningBoardP
   readBeforePlanningBoardLaneLock, stampPlanningBoardItems, type PlanningBoardLaneWrite } from './lane-versions.js';
 import { savedItemsWithLaterBars } from './saved-items.js';
 import { readScheduleSourceExcludedFseibans } from './schedule-source.js';
-import { isCategoryResource, type CurrentProjection, type OverrideRequest, type PlanningState } from './shared.js';
+import { isCategoryResource, planningCategoryOf, type CurrentProjection, type OverrideRequest, type PlanningState } from './shared.js';
 import { lockPlanningMountRows, lockPlanningTestBarRows } from './source-row-lock.js';
 import { boardRevision, stateOrder } from './state.js';
 import { mixedPlanningLane, readPlanningLanes, readPlanningTestBars, saveLane } from './test-bars.js';
@@ -35,7 +35,7 @@ function overrideLaneResources(current: CurrentProjection, requests: readonly Ov
 export function validatePlanningOverrideResource(current: CurrentProjection, candidate: string, originalResourceCd?: string | null): void {
   if (!current.masterResourceCds.has(candidate)) throw new ApiError(400, '資源マスタに存在しない資源CDです', undefined, 'UNKNOWN_RESOURCE');
   if (originalResourceCd === undefined) return;
-  const category = isCategoryResource(originalResourceCd, 'grinding', current.policy) ? 'grinding' : 'cutting';
+  const category = planningCategoryOf(originalResourceCd, current.policy);
   if (!isCategoryResource(candidate, category, current.policy)) throw new ApiError(400, '同じ工程区分の資源CDを指定してください', undefined, 'RESOURCE_CATEGORY_MISMATCH');
 }
 
@@ -139,7 +139,7 @@ export function latestMoveDestination(lanes: PlanningBoardLaneWrite, params: Gri
   ], excluded);
   if (!moved) return lanes.reject([{ itemId: move.itemId, reason: 'missing' }]);
   if (moved.entered) lanes.requireMatch();
-  const category = isCategoryResource(moved.originalResourceCd, 'grinding', current.policy) ? 'grinding' : 'cutting';
+  const category = planningCategoryOf(moved.originalResourceCd, current.policy);
   assertPlanningBoardOrigin(lanes, moved, move, move.itemRevision === moved.itemRevision,
     mixedPlanningLane([...current.byItemId.values()].filter((item) => isCategoryResource(item.originalResourceCd, category, current.policy)),
       [], stateOrder(current.state), origin).filter((item) => item.kind === 'test' || !excluded.has(item.fseiban)));

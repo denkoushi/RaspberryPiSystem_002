@@ -170,6 +170,10 @@ export function isCategoryResource(resourceCd: string | null, category: Grinding
     (category !== 'grinding' && isProductionScheduleCuttingResourceCd(resourceCd, policy));
 }
 
+export function planningCategoryOf(resourceCd: string | null, policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>): GrindingPlanningBoardCategory {
+  return isCategoryResource(resourceCd, 'grinding', policy) ? 'grinding' : 'cutting';
+}
+
 /** `decodeRowItemId` guarantees a JSON array of strings. */
 export function logicalKeyFseiban(logicalKey: string): string {
   return (JSON.parse(logicalKey) as string[])[0];
