@@ -4,7 +4,7 @@ import { prisma } from '../../../lib/prisma.js';
 import type { BoardDueSource } from '../d-schedule-minutes/resolve-board-due-date.js';
 import type { GrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
-import { normalizePlanningBoardLaneResourceCd, PlanningBoardSnapshotStaleError, readPlanningBoardLaneVersions, registerPlanningBoardLanes } from './lane-versions.js';
+import { normalizePlanningBoardLaneResourceCd, PlanningBoardSnapshotStaleError, readPlanningBoardLaneVersions, registerPlanningBoardLanes, samePlanningBoardLaneVersions } from './lane-versions.js';
 import { readUndismissedMountSeibans } from './mount-write.js';
 import { readScheduleSourceExcludedFseibans } from './schedule-source.js';
 import { uniqueFseibans, type PlanningSnapshotPayload, type ReusablePlanningPayload } from './shared.js';
@@ -65,7 +65,7 @@ export type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPa
 
 async function laneVersionsMatch(siteKey: string, expected: LaneVersions, perf: GrindingPlanningBoardPerformance): Promise<boolean> {
   const current = await perf.measure('laneVersionsAfter', () => readPlanningBoardLaneVersions(siteKey));
-  return JSON.stringify(current) === JSON.stringify(expected);
+  return samePlanningBoardLaneVersions(current, expected);
 }
 
 export async function assertLaneVersionsUnchanged({ params, laneVersions, perf }: PlanningPayloadContext): Promise<void> {

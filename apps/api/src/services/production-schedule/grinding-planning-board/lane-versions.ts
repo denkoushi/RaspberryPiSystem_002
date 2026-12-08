@@ -28,6 +28,11 @@ function toVersions(rows: readonly LaneVersionRow[]): GrindingPlanningBoardLaneV
   return Object.fromEntries(rows.map(({ resourceCd, version }) => [resourceCd, version.toString()]));
 }
 
+export function samePlanningBoardLaneVersions(a: GrindingPlanningBoardLaneVersions, b: GrindingPlanningBoardLaneVersions): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && a[key] === b[key]);
+}
+
 export async function readPlanningBoardLaneVersions(siteKey: string, client: Prisma.TransactionClient = prisma): Promise<GrindingPlanningBoardLaneVersions> {
   const rows = await client.productionScheduleGrindingPlanningBoardLaneVersion.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, resourceCd: { not: '' } },
@@ -185,7 +190,7 @@ export async function readBeforePlanningBoardLaneLock<T>(client: Prisma.Transact
   const projected = await read();
   const lanes = await lockPlanningBoardLaneWrite(client, params, resources, missing(projected));
   const after = await readPlanningBoardLaneVersions(params.siteKey, client);
-  const current = JSON.stringify(before) === JSON.stringify(after) ? projected : await read();
+  const current = samePlanningBoardLaneVersions(before, after) ? projected : await read();
   await lanes?.rejectMissing(missing(current));
   return { current, lanes };
 }
