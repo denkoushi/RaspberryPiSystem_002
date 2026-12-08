@@ -399,9 +399,9 @@ export function useSelfInspectionNfcRegistration(options: {
   }, [session?.id]);
 
   useEffect(() => {
-    contextGenerationRef.current += 1;
     dispatch({ type: 'reset_context' });
-  }, [selectedEntryIndex]);
+    return () => { contextGenerationRef.current += 1; };
+  }, [enabled, selectedEntryIndex]);
 
   useEffect(() => {
     if (!session) return;
@@ -416,7 +416,7 @@ export function useSelfInspectionNfcRegistration(options: {
   const applyResolvedUid = useCallback(
     async (uid: string) => {
       if (!enabled) return;
-      const contextGeneration = contextGenerationRef.current;
+      const contextGeneration = ++contextGenerationRef.current;
       const entryIndex = selectedEntryIndex;
       dispatch({ type: 'resolve_start' });
       try {

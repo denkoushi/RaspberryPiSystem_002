@@ -81,11 +81,12 @@ export function buildSelfInspectionDimensionTenthsOptions(
     };
   }
 
-  const startTenths = Math.floor(lowerUnits / unitsPerTenth);
-  const endTenths = Math.floor(upperUnits / unitsPerTenth);
+  const startTenths = Math.trunc(lowerUnits / unitsPerTenth);
+  const endTenths = Math.trunc(upperUnits / unitsPerTenth);
   const options: string[] = [];
   for (let tenths = startTenths; tenths <= endTenths; tenths += 1) {
-    options.push(formatTenthsValue(tenths));
+    if (tenths === 0 && lowerUnits < 0 && upperUnits > -unitsPerTenth) options.push('-0.0');
+    if (tenths !== 0 || upperUnits >= 0) options.push(formatTenthsValue(tenths));
   }
 
   return { mode: 'dropdown_and_free', options, stepLabel: '0.1' };

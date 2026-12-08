@@ -9,9 +9,9 @@ type SessionForNextEntry = Pick<
 
 /**
  * 保存後の次入力件を決める。
- * 1. 現在以降の未保存 required slot
- * 2. なければ先頭から未保存 required slot
- * 3. なければ null（全件保存済み）
+ * 1. 現在以降の未確定 required slot
+ * 2. なければ先頭から未確定 required slot
+ * 3. なければ null（全件確定済み）
  */
 export function resolveNextRequiredSelfInspectionEntryIndex(
   session: SessionForNextEntry,
@@ -20,7 +20,7 @@ export function resolveNextRequiredSelfInspectionEntryIndex(
   const slots = listSelfInspectionEntrySlots(session);
   if (slots.length === 0) return null;
 
-  const savedIndices = new Set(session.entries.map((entry) => entry.entryIndex));
+  const savedIndices = new Set(session.entries.filter((entry) => entry.persistenceStatus !== 'draft').map((entry) => entry.entryIndex));
   const isUnsaved = (entryIndex: number) => !savedIndices.has(entryIndex);
 
   const currentSlotIndex = slots.findIndex((slot) => slot.entryIndex === currentEntryIndex);

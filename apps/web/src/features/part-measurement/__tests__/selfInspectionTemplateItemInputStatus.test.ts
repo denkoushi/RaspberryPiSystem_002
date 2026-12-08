@@ -15,6 +15,8 @@ describe('resolveSelfInspectionTemplateItemInputStatus', () => {
     [through, '5', 'ok'],
     [through, '', 'empty'],
     [flatness, '10.1', 'ok'],
+    [{ ...flatness, decimalPlaces: 2 }, '10.001', 'invalid'],
+    [flatness, '1,0.0', 'invalid'],
     [flatness, '9', 'ng'],
     [flatness, '9.9', 'ok'],
     [{ ...flatness, upperLimit: null }, '10', 'tolerance_error'],

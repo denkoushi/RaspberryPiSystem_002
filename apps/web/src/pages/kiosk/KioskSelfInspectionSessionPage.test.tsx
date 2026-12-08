@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { selfInspectionQueryKeys } from '../../api/queryKeys/selfInspection';
@@ -142,11 +142,12 @@ const basePath = '/kiosk/part-measurement/self-inspection';
 let serverSession: SelfInspectionSessionDetailDto;
 let queryClient: QueryClient;
 
-function renderPage(path = `${basePath}/sessions/session-1`) {
-  const tree = (
+function pageTree(path = `${basePath}/sessions/session-1`) {
+  return (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
+          <Route path="/kiosk/instruments/borrow" element={<Link to={`${basePath}/sessions/session-1/inspector`}>使用前点検から戻る</Link>} />
           <Route path={basePath} element={<h1>自主検査一覧</h1>} />
           <Route path={`${basePath}/start`} element={<KioskSelfInspectionSessionPage />} />
           <Route path={`${basePath}/sessions/:sessionId`} element={<KioskSelfInspectionSessionPage />} />
@@ -155,7 +156,10 @@ function renderPage(path = `${basePath}/sessions/session-1`) {
       </MemoryRouter>
     </QueryClientProvider>
   );
-  return render(tree);
+}
+
+function renderPage(path?: string) {
+  return render(pageTree(path));
 }
 
 // Flush query/mutation notifications and their React effects, without reaching the 400 ms autosave.
@@ -260,7 +264,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
   });
 
   it('shows a start API error after resolving the URL start parameters', async () => {
-    apiMocks.resolveSession.mockRejectedValue({ response: { data: { message: '開始できません' } } });
+    apiMocks.resolveSession.mockRejectedValue({ isAxiosError: true, response: { data: { message: '開始できません' } } });
     const params = new URLSearchParams({
       templateId: 'template-1', productNo: 'ORDER-100', resourceCd: 'R001',
       fhincd: 'PART-100', fhinmei: '主軸', scheduleRowId: 'schedule-1',
@@ -304,6 +308,103 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     });
     expect(apiMocks.createEntry).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: '入力を保存' })).toBeDisabled();
+  });
+
+  it('flushes an unsent autosave when leaving the session', async () => {
+    await openAuthenticated();
+    enterMeasurements();
+    expect(apiMocks.upsertDraft).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+    await settle();
+    expect(screen.getByRole('heading', { name: '自主検査一覧' })).toBeInTheDocument();
+    expect(apiMocks.upsertDraft).toHaveBeenCalledExactlyOnceWith('session-1', expect.objectContaining({
+      values: measurementValues('10.05')
+    }));
+  });
+
+  it('does not autosave an existing draft just because an employee authenticated', async () => {
+    serverSession = buildSession({ ...buildEntry(), persistenceStatus: 'draft' });
+    await openAuthenticated();
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(apiMocks.upsertDraft).not.toHaveBeenCalled();
+  });
+
+  it('shows an unsynced correction after an autosaved entry is confirmed', async () => {
+    await openAuthenticated();
+    enterMeasurements();
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: '入力を保存' }));
+    await settle();
+    fireEvent.click(within(screen.getByRole('list', { name: '測定点一覧' })).getByRole('button', { name: /外径/ }));
+    enterMeasurements('10.06');
+    expect(screen.getByText('下書き 未同期')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(apiMocks.upsertDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the latest employee when an older authentication responds last', async () => {
+    const authentication = apiMocks.authenticate.getMockImplementation()!;
+    let release!: () => void;
+    apiMocks.authenticate.mockImplementationOnce(async (id, body) => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return authentication(id, body);
+    });
+    apiMocks.authenticate.mockResolvedValueOnce({
+      id: 'auth-2', measurementMode: 'operator', authenticatedAt: timestamp,
+      employee: { id: 'employee-2', employeeCode: 'E002', displayName: '検査 次郎' }
+    });
+    nfc.event = { uid: 'employee-tag', timestamp };
+    const view = renderPage();
+    await settle();
+    nfc.event = { uid: 'employee-tag-2', timestamp };
+    view.rerender(pageTree());
+    await settle();
+    await act(async () => { release(); });
+    await settle();
+    expect(screen.getByText('現在の測定者: 検査 次郎')).toBeInTheDocument();
+    enterMeasurements();
+    fireEvent.click(screen.getByRole('button', { name: '入力を保存' }));
+    await settle();
+    expect(apiMocks.createEntry).toHaveBeenCalledWith('session-1', expect.objectContaining({
+      measurementActorAuthenticationId: 'auth-2'
+    }));
+  });
+
+  it('restores an inspector correction after the instrument inspection detour', async () => {
+    serverSession = {
+      ...buildSession(buildEntry()), decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT',
+      inspectorSlotStates: [{ entryIndex: 0, operatorState: 'confirmed', inspectorState: 'in_progress' }]
+    };
+    nfc.event = { uid: 'employee-tag', timestamp };
+    const path = `${basePath}/sessions/session-1/inspector`;
+    const view = renderPage(path);
+    await settle();
+    enterMeasurements('10.06');
+    apiMocks.resolveTag.mockResolvedValue({
+      kind: 'instrument', instrument: {
+        id: 'instrument-1', tagUid: 'instrument-tag', name: 'マイクロメータ', managementNumber: 'M001'
+      }
+    });
+    nfc.event = { uid: 'instrument-tag', timestamp };
+    view.rerender(pageTree(path));
+    await settle();
+    nfc.event = null;
+    fireEvent.click(screen.getByRole('link', { name: '使用前点検から戻る' }));
+    await settle();
+    expect(within(screen.getByRole('list', { name: '測定点一覧' })).getByRole('button', { name: /外径/ })).toHaveTextContent('10.06');
+    expect(apiMocks.updateInspectorEntry).not.toHaveBeenCalled();
+  });
+
+  it('hides final judgement actions for a legacy inspector session', async () => {
+    const entry = buildEntry();
+    entry.values[0] = { ...entry.values[0], operatorReviewStatus: 'PENDING' };
+    serverSession = {
+      ...buildSession(entry), inspectorMeasurementState: 'complete',
+      inspectorSlotStates: [{ entryIndex: 0, operatorState: 'confirmed', inspectorState: 'in_progress' }]
+    };
+    await openAuthenticated('inspector');
+    expect(screen.queryByRole('button', { name: /最終判定/ })).not.toBeInTheDocument();
   });
 
   it('autosaves against its own last saved draft revision after a background refresh', async () => {
@@ -359,7 +460,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
   });
 
   it.each([
-    { label: 'server response message', error: { response: { data: { message: '別の端末で更新されています' } } }, message: '別の端末で更新されています' },
+    { label: 'server response message', error: { isAxiosError: true, response: { data: { message: '別の端末で更新されています' } } }, message: '別の端末で更新されています' },
     { label: 'fallback without a response message', error: {}, message: '入力の保存に失敗しました。' }
   ])('shows the $label on save failure and preserves the editable draft', async ({ error, message }) => {
     apiMocks.createEntry.mockRejectedValue(error);
@@ -512,7 +613,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     const message = '他端末で更新されています。再読み込みしてください。';
     apiMocks.updateInspectorEntry.mockImplementation(async (_sessionId, _entryId, body) => {
       if (body.ifUnmodifiedSince !== corrected.updatedAt) {
-        throw { response: { status: 409, data: { message } } };
+        throw { isAxiosError: true, response: { status: 409, data: { message } } };
       }
       return corrected;
     });

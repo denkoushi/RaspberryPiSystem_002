@@ -828,6 +828,101 @@ describe('KioskSelfInspectionPage HID scan workflow', () => {
     expect(await screen.findByText('paper print opened')).toBeInTheDocument();
   });
 
+  it('keeps the workflow dialog locked while issuing a paper report', async () => {
+    scheduleRows = [buildScheduleRow()];
+    let finish!: (value: { report: { id: string } }) => void;
+    mockIssueSelfInspectionPaperReport.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    renderPage();
+    await scanHidText('0002178005');
+    fireEvent.click(await screen.findByRole('button', { name: '検査方法を選択' }));
+    const print = screen.getByRole('button', { name: '帳票紙印刷' });
+    fireEvent.click(print);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: '閉じる' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'デジタル入力' })).toBeDisabled();
+    expect(print).toBeDisabled();
+    fireEvent.click(print);
+    expect(mockIssueSelfInspectionPaperReport).toHaveBeenCalledTimes(1);
+    finish({ report: { id: 'paper-report-1' } });
+    expect(await screen.findByText('paper print opened')).toBeInTheDocument();
+  });
+
+  it('can return from the final page after its only candidate is deleted', async () => {
+    scheduleRows = [buildScheduleRow()];
+    mockUseKioskProductionSchedule.mockImplementation(({ page }: { page: number }) => ({
+      data: { rows: scheduleRows, hasMore: page === 1 }
+    }));
+    renderPage();
+    await scanHidText('0002178005');
+    fireEvent.click(await screen.findByRole('button', { name: '次のページ' }));
+    fireEvent.click(screen.getByRole('button', { name: '削除' }));
+    fireEvent.change(screen.getByLabelText('管理パスワード'), { target: { value: '2520' } });
+    fireEvent.change(screen.getByLabelText(/削除理由（必須）/), { target: { value: '対象外' } });
+    fireEvent.click(screen.getByRole('button', { name: '削除する' }));
+    await screen.findByText(/自主検査対象の候補がありません|スキャンした製造order.*候補がありません/);
+    fireEvent.click(screen.getByRole('button', { name: '前のページ' }));
+    expect(lastScheduleParams()?.page).toBe(1);
+  });
+
+  it('filters loaded sessions by employee before taking the newest 200', async () => {
+    wipSessions = Array.from({ length: 200 }, (_, i) => buildWipSession({ id: `session-${i}` }));
+    reviewPendingSessions = [buildWipSession({
+      id: 'old-session', productNo: 'ORDER-OLD', updatedAt: '2025-01-01',
+      participantEmployees: [{ employeeId: 'employee-old', displayName: '山田' }]
+    })];
+    mockResolveSelfInspectionNfcTagUid.mockResolvedValue({
+      kind: 'employee', employee: { id: 'employee-old', displayName: '山田' }
+    });
+    const view = renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '氏名スキャン' }));
+    nfcStreamState.event = { uid: 'uid-old', timestamp: '2026-07-14T01:00:00.000Z' };
+    view.rerender(pageTree());
+    await waitFor(() => expect(metadataForProduct('ORDER-OLD')).toBeInTheDocument());
+    mockResolveSelfInspectionNfcTagUid.mockResolvedValue({ kind: 'employee', employee: { id: 'absent', displayName: '不在' } });
+    fireEvent.click(screen.getByRole('button', { name: '氏名スキャン' }));
+    nfcStreamState.event = { ...nfcStreamState.event, uid: 'uid-absent' };
+    view.rerender(pageTree());
+    expect(await screen.findByText('氏名: 不在')).toBeInTheDocument();
+    expect(screen.queryByText(/氏名「不在」の仕掛中自主検査はありません/)).not.toBeInTheDocument();
+    expect(screen.getByText(/仕掛中は最新 200 件まで表示/)).toBeInTheDocument();
+  });
+
+  it('shows a WIP session under its actual inspection resource even when the schedule search is empty', async () => {
+    wipSessions = [buildWipSession({ resourceCd: '582' })];
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '資源CDの候補を表示' }));
+    fireEvent.click(screen.getByRole('option', { name: /582/ }));
+    await waitFor(() => expect(lastScheduleParams()?.resourceCds).toBe('582'));
+    expect(mockUseSelfInspectionSessions).toHaveBeenCalledWith(expect.objectContaining({ resourceCd: '582' }), expect.anything());
+    expect(screen.getByRole('link', { name: '再開' })).toBeInTheDocument();
+  });
+
+  it('hides actions on old rows during debounce and while the new query shows placeholder data', async () => {
+    scheduleRows = [buildScheduleRow()];
+    mockUseKioskProductionSchedule.mockImplementation(({ q }: { q?: string }) => ({
+      data: { rows: scheduleRows }, isPlaceholderData: q === 'MH002', isFetching: q === 'MH002'
+    }));
+    renderPage();
+    const input = screen.getByRole('combobox', { name: '製造order / 製番 / 品番' });
+    fireEvent.change(input, { target: { value: 'MH001' } });
+    expect(await screen.findByRole('button', { name: '検査方法を選択' })).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'MH002' } });
+    expect(screen.queryByRole('button', { name: '検査方法を選択' })).not.toBeInTheDocument();
+    await waitFor(() => expect(lastScheduleParams()?.q).toBe('MH002'));
+    expect(screen.queryByRole('button', { name: '削除' })).not.toBeInTheDocument();
+  });
+
+  it('does not substitute a learned alias when exact manuals lookup fails', async () => {
+    mockUseProcedureManualsByPart.mockReturnValue({ isError: true, isFetching: false, isSuccess: false });
+    mockGetWorkInstructionPartAlias.mockResolvedValue({ scannedPartNumber: 'UNKNOWN', canonicalPartNumber: 'MH001' });
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '部品番号スキャン' }));
+    await scanHidText('UNKNOWN');
+    expect(await screen.findByRole('alert')).toHaveTextContent(/手順書|要領書/);
+    expect(mockGetWorkInstructionPartAlias).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: '研削' })).not.toBeInTheDocument();
+  });
+
   it('renders the one-line header and builds dropdown options only from rendered WIP rows', async () => {
     wipSessions = [
       buildWipSession(),

@@ -29,8 +29,10 @@ export function resolveSelfInspectionTemplateItemInputStatus(
   if (lower === null || upper === null) return 'tolerance_error';
   if (raw.trim() === '') return 'empty';
 
+  const decimal = raw.trim().match(/^[+-]?(?:\d+(?:\.(\d*))?|\.(\d+))$/);
+  if (!decimal || (decimal[1] ?? decimal[2] ?? '').length > item.decimalPlaces) return 'invalid';
   const value = parseMeasurementNumber(raw);
-  if (value === null) return 'invalid';
+  if (value === null || (value < 0 && !item.allowNegative)) return 'invalid';
   if (isThrough) return 'ok';
   return evaluateMeasurementValue(value, lower, upper) === 'ok' ? 'ok' : 'ng';
 }

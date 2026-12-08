@@ -1,0 +1,440 @@
+import { isAxiosError } from 'axios';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
+import {
+  useLocation,
+  useMatch,
+  useNavigate,
+  useParams,
+  useSearchParams
+} from 'react-router-dom';
+
+import { resolveSelfInspectionNfcTagUid } from '../../api/client';
+import { getApiErrorMessage } from '../../api/errors';
+import {
+  useCompleteSelfInspectionSession,
+  useAuthenticateSelfInspectionMeasurementActor,
+  useCreateSelfInspectionEntry,
+  useCreateSelfInspectionInspectorEntry,
+  useResetSelfInspectionSession,
+  useResolveSelfInspectionSession,
+  useSelfInspectionInspectorMeasurementSession,
+  useSelfInspectionRegistrationPolicy,
+  useSelfInspectionSession,
+  useSaveSelfInspectionInspectorJudgements,
+  useUpdateSelfInspectionEntry,
+  useUpdateSelfInspectionInspectorEntry
+} from '../../api/hooks';
+import { normalizeInspectionDrawingProcessGroup, useInspectionDrawingZoom } from '../../features/part-measurement/inspection-drawing';
+import { selfInspectionEntryPageForEntryIndex } from '../../features/part-measurement/selfInspectionEntryDraft';
+import { inspectorSlotStateForEntry, presentSelfInspectionInspectorSlotState } from '../../features/part-measurement/selfInspectionInspectorSlotState';
+import { kioskSelfInspectionSessionPath } from '../../features/part-measurement/selfInspectionRoutes';
+import { resolveSelfInspectionDrawingPanelPhase } from '../../features/part-measurement/selfInspectionSessionDrawingPanelState';
+import { resolveSelfInspectionRequiredEntryCount } from '../../features/part-measurement/selfInspectionSessionEntryCount';
+import { usePartMeasurementDrawingBlobUrl, resolveKioskDrawingDisplayWidth } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
+import { useSelfInspectionEntryDrafts } from '../../features/part-measurement/useSelfInspectionEntryDrafts';
+import { useSelfInspectionGuidedFocus } from '../../features/part-measurement/useSelfInspectionGuidedFocus';
+import { useSelfInspectionNfcRegistration } from '../../features/part-measurement/useSelfInspectionNfcRegistration';
+import { useSelfInspectionWorkbenchCameraExperiment } from '../../features/part-measurement/useSelfInspectionWorkbenchCameraExperiment';
+import { useNfcStream } from '../../hooks/useNfcStream';
+
+import type { SelfInspectionSessionDetailDto } from '../../features/part-measurement/types';
+
+export function getSelfInspectionApiErrorMessage(error: unknown, fallback: string): string {
+  return isAxiosError(error) && error.response ? getApiErrorMessage(error, fallback) : fallback;
+}
+
+type StartState = {
+  id: string;
+  templateId: string;
+  productNo: string;
+  fseiban: string;
+  resourceCd: string;
+  fhincd: string;
+  fhinmei: string;
+  machineName: string | null;
+  processGroup: 'cutting' | 'grinding';
+};
+
+export type ValuePanelCommit = {
+  pointId: string;
+  value: string;
+  source: 'dropdown' | 'hundredths_button' | 'enter' | 'blur' | 'blur_without_guide';
+};
+
+type PendingOutOfToleranceCommit = ValuePanelCommit & {
+  entryIndex: number;
+};
+
+type ActiveMeasurementActorAuthentication = {
+  id: string;
+  employeeDisplayName: string;
+};
+
+export type SelfInspectionSessionPageProps = {
+  mode?: 'operator' | 'inspector';
+};
+
+export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspectionSessionPageProps) {
+  const isInspectorMode = mode === 'inspector';
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const { sessionId } = useParams();
+  const startState = useMemo(() => {
+    const locationState = (location.state ?? null) as StartState | null;
+    if (locationState) return locationState;
+    const templateId = searchParams.get('templateId')?.trim() ?? '';
+    const productNo = searchParams.get('productNo')?.trim() ?? '';
+    const processGroup = normalizeInspectionDrawingProcessGroup(searchParams.get('processGroup'));
+    const resourceCd = searchParams.get('resourceCd')?.trim() ?? '';
+    const fhincd = searchParams.get('fhincd')?.trim() ?? '';
+    const fhinmei = searchParams.get('fhinmei')?.trim() ?? '';
+    const scheduleRowId = searchParams.get('scheduleRowId')?.trim() ?? '';
+    const fseiban = searchParams.get('fseiban')?.trim() ?? '';
+    const machineName = searchParams.get('machineName')?.trim() ?? '';
+    if (!templateId || !productNo || !resourceCd || !fhincd || !fhinmei || !scheduleRowId || !fseiban) return null;
+    return {
+      id: scheduleRowId,
+      templateId,
+      productNo,
+      fseiban,
+      resourceCd,
+      fhincd,
+      fhinmei,
+      machineName: machineName || null,
+      processGroup
+    } satisfies StartState;
+  }, [location.state, searchParams]);
+  const requestedEntryIndex = useMemo(() => {
+    const raw = searchParams.get('entryIndex');
+    const parsed = raw != null ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+  }, [searchParams]);
+  const resolveMutation = useResolveSelfInspectionSession();
+  const authenticateActorMutation = useAuthenticateSelfInspectionMeasurementActor();
+  const createEntryMutation = useCreateSelfInspectionEntry();
+  const updateEntryMutation = useUpdateSelfInspectionEntry();
+  const createInspectorEntryMutation = useCreateSelfInspectionInspectorEntry();
+  const updateInspectorEntryMutation = useUpdateSelfInspectionInspectorEntry();
+  const saveInspectorJudgementsMutation = useSaveSelfInspectionInspectorJudgements();
+  const completeSessionMutation = useCompleteSelfInspectionSession();
+  const resetSessionMutation = useResetSelfInspectionSession();
+  const [resetPhase, setResetPhase] = useState<null | 'destructive' | 'completed'>(null);
+  const [resolvedSessionId, setResolvedSessionId] = useState<string | null>(sessionId ?? null);
+  const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
+  const [selectedEntryIndex, setSelectedEntryIndex] = useState(requestedEntryIndex);
+  const [entryIndexPage, setEntryIndexPage] = useState(0);
+  const [inspectorJudgementsByValueId, setInspectorJudgementsByValueId] = useState<
+    Record<string, 'FINAL_OK' | 'FINAL_NG'>
+  >({});
+  const [pendingOutOfToleranceCommit, setPendingOutOfToleranceCommit] =
+    useState<PendingOutOfToleranceCommit | null>(null);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [activeMeasurementActorAuthentication, setActiveMeasurementActorAuthentication] =
+    useState<ActiveMeasurementActorAuthentication | null>(null);
+  const resolveAttemptedRef = useRef(false);
+  const beforeInstrumentNavigation = useRef<() => void>(() => undefined);
+  const flushBeforeActorChange = useRef<() => void>(() => undefined);
+  const actorRequestGeneration = useRef(0);
+  const lastActorNfcEventKeyRef = useRef<string | null>(null);
+  const isActiveRoute = useMatch(
+    isInspectorMode
+      ? '/kiosk/part-measurement/self-inspection/sessions/:sessionId/inspector'
+      : '/kiosk/part-measurement/self-inspection/sessions/:sessionId'
+  );
+  const nfcEvent = useNfcStream(Boolean(isActiveRoute));
+
+  useEffect(() => {
+    if (sessionId) {
+      setResolvedSessionId(sessionId);
+    }
+  }, [sessionId]);
+
+  const operatorSessionQuery = useSelfInspectionSession(resolvedSessionId, {
+    enabled: Boolean(resolvedSessionId) && !isInspectorMode,
+    entryIndex: selectedEntryIndex
+  });
+  const inspectorSessionQuery = useSelfInspectionInspectorMeasurementSession(resolvedSessionId, {
+    enabled: Boolean(resolvedSessionId) && isInspectorMode,
+    entryIndex: selectedEntryIndex
+  });
+  const sessionQuery = isInspectorMode ? inspectorSessionQuery : operatorSessionQuery;
+  const registrationPolicyQuery = useSelfInspectionRegistrationPolicy();
+  const requireMeasuringInstrumentTag =
+    registrationPolicyQuery.data?.requireMeasuringInstrumentTag ?? false;
+  const session = sessionQuery.data;
+  const isSessionPlaceholderData = sessionQuery.isPlaceholderData;
+  const isEntryFocusFetching = sessionQuery.isFetching && isSessionPlaceholderData;
+  // 未保存 slot をキャッシュから仮表示中。入力は許可し、書き込みは最新取得の完了まで待つ。
+  const isEntryFreshnessPending = !isInspectorMode && operatorSessionQuery.isSeedPending;
+  const requiredEntryCount = session ? resolveSelfInspectionRequiredEntryCount(session) : 0;
+  const inspectorSlotStates = isInspectorMode ? session?.inspectorSlotStates : undefined;
+  // 個体切替の直後は前の個体の応答が仮表示されるため、作業者の値は出さない。
+  const focusedOperatorValues =
+    isInspectorMode && !isSessionPlaceholderData ? session?.focusedOperatorValues : undefined;
+  const operatorValuesByPointId = useMemo(
+    () =>
+      isInspectorMode
+        ? Object.fromEntries(
+            (focusedOperatorValues ?? []).map((v) => [v.templateItemId, v.judgementResult ?? v.value ?? ''])
+          )
+        : undefined,
+    [isInspectorMode, focusedOperatorValues]
+  );
+  const selectedInspectorSlotState = isInspectorMode
+    ? inspectorSlotStateForEntry(inspectorSlotStates, selectedEntryIndex)
+    : null;
+  const selectedInspectorSlotBlocked =
+    isInspectorMode && selectedInspectorSlotState?.operatorState !== 'confirmed';
+  const selectedInspectorSlotNotice =
+    isInspectorMode && selectedInspectorSlotState
+      ? presentSelfInspectionInspectorSlotState(selectedInspectorSlotState, `${selectedEntryIndex + 1}件目`).label
+      : null;
+  const isSessionIdentityReady = Boolean(session && resolvedSessionId && session.id === resolvedSessionId);
+  const isSessionReadOnly = Boolean(session?.completedAt || session?.entryCountBlockedReason);
+  const measurementActorLabel: '検査員' | '測定者' = isInspectorMode ? '検査員' : '測定者';
+  const handleInstrumentTagResolvedForPreUseInspection = useCallback(
+    (instrument: { tagUid: string }) => {
+      if (!session || isSessionReadOnly || selectedInspectorSlotBlocked) return false;
+      const params = new URLSearchParams({
+        tagUid: instrument.tagUid,
+        selfInspectionSessionId: session.id,
+        selfInspectionEntryIndex: String(selectedEntryIndex),
+        selfInspectionMode: isInspectorMode ? 'inspector' : 'operator',
+        measurementActorAuthenticationId: activeMeasurementActorAuthentication?.id ?? ''
+      });
+      beforeInstrumentNavigation.current();
+      navigate(`/kiosk/instruments/borrow?${params.toString()}`);
+      return true;
+    },
+    [
+      activeMeasurementActorAuthentication?.id,
+      isInspectorMode,
+      isSessionReadOnly,
+      navigate,
+      selectedEntryIndex,
+      selectedInspectorSlotBlocked,
+      session
+    ]
+  );
+  const { registration, registrationDirty, hasUnsavedRegistrationDrafts } =
+    useSelfInspectionNfcRegistration({
+    session,
+    selectedEntryIndex,
+    nfcEvent,
+    enabled: Boolean(isActiveRoute && session && !isSessionReadOnly && activeMeasurementActorAuthentication),
+    requireMeasuringInstrumentTag,
+    ignoreEmployeeTags: true,
+    onInstrumentTagResolved: handleInstrumentTagResolvedForPreUseInspection
+  });
+
+  const sessionEmployeeGateReady = useMemo(() => {
+    return isSessionReadOnly || activeMeasurementActorAuthentication !== null;
+  }, [activeMeasurementActorAuthentication, isSessionReadOnly]);
+
+  useEffect(() => {
+    setActiveMeasurementActorAuthentication(null);
+    lastActorNfcEventKeyRef.current = null;
+    return () => { actorRequestGeneration.current += 1; };
+  }, [isActiveRoute, isInspectorMode, session?.id]);
+
+  useEffect(() => {
+    if (!session || !isActiveRoute || isSessionReadOnly || !nfcEvent?.uid) return;
+    const eventKey = nfcEvent.eventKey ?? `${nfcEvent.eventId ?? ''}:${nfcEvent.uid}:${nfcEvent.timestamp}`;
+    if (lastActorNfcEventKeyRef.current === eventKey) return;
+    lastActorNfcEventKeyRef.current = eventKey;
+    const generation = ++actorRequestGeneration.current;
+    void resolveSelfInspectionNfcTagUid(nfcEvent.uid)
+      .then(async (result) => {
+        if (generation !== actorRequestGeneration.current) return;
+        if (result.kind !== 'employee') {
+          if (!activeMeasurementActorAuthentication) {
+            setActionError(`最初に${measurementActorLabel}の社員NFCタグをスキャンしてください。`);
+          }
+          return;
+        }
+        const authentication = await authenticateActorMutation.mutateAsync({
+          sessionId: session.id,
+          body: {
+            employeeTagUid: result.employee.nfcTagUid,
+            measurementMode: isInspectorMode ? 'inspector' : 'operator'
+          }
+        });
+        if (generation !== actorRequestGeneration.current) return;
+        flushBeforeActorChange.current();
+        setActiveMeasurementActorAuthentication({
+          id: authentication.id,
+          employeeDisplayName: authentication.employee.displayName
+        });
+        setActionError(null);
+      })
+      .catch((error: unknown) => {
+        if (generation !== actorRequestGeneration.current) return;
+        setActionError(getSelfInspectionApiErrorMessage(error, 'NFC認証に失敗しました。'));
+      });
+  }, [
+    activeMeasurementActorAuthentication,
+    authenticateActorMutation,
+    isActiveRoute,
+    isInspectorMode,
+    measurementActorLabel,
+    isSessionReadOnly,
+    nfcEvent,
+    session
+  ]);
+
+  const handleRequestedEntryChange = useCallback((currentSession: SelfInspectionSessionDetailDto, entryIndex: number) => {
+    setEntryIndexPage(selfInspectionEntryPageForEntryIndex(currentSession, entryIndex));
+    setSelectedEntryIndex(entryIndex);
+    setSelectedPointId(null);
+    setPendingOutOfToleranceCommit(null);
+  }, []);
+  const {
+    latestSessionRef,
+    persistInFlightRef,
+    draftValuesByEntryIndex,
+    setDraftValuesByEntryIndex,
+    savedDraftByEntryIndex,
+    outOfToleranceAcknowledgedByEntryIndex,
+    setOutOfToleranceAcknowledgedByEntryIndex,
+    draftAutosaveStatus,
+    draftAutosaveAtLabel,
+    isDraftReadyForGuidedFocus,
+    handleDraftChange,
+    getDraftForSave,
+    recordSavedDraft,
+    flushAutosave,
+    preserveInspectorDraftsForBorrow
+  } = useSelfInspectionEntryDrafts({
+    session,
+    requestedEntryIndex,
+    selectedEntryIndex,
+    isSessionIdentityReady,
+    isInspectorMode,
+    isSessionReadOnly,
+    sessionEmployeeGateReady,
+    isSessionPlaceholderData,
+    isEntryFreshnessPending,
+    activeMeasurementActorAuthentication,
+    measuringInstrumentTagUid: registration.measuringInstrumentTagUid,
+    onRequestedEntryChange: handleRequestedEntryChange,
+    setActionError
+  });
+
+  beforeInstrumentNavigation.current = preserveInspectorDraftsForBorrow;
+  flushBeforeActorChange.current = flushAutosave;
+
+  const { workbenchCameraEnabled, toggleWorkbenchCamera } = useSelfInspectionWorkbenchCameraExperiment({
+    onLog: (cameraMetrics) => {
+      console.debug('[self-inspection workbench camera experiment]', cameraMetrics);
+    }
+  });
+  const { zoom, zoomIn, zoomOut, fitToView, fitGeneration, setZoomLevel } = useInspectionDrawingZoom();
+  const drawingPath = session?.template.visualTemplate?.drawingImageRelativePath ?? null;
+  const { blobUrl: drawingBlobUrl, error: drawingLoadError } = usePartMeasurementDrawingBlobUrl(drawingPath, {
+    displayWidth: resolveKioskDrawingDisplayWidth()
+  });
+  const drawingPanelPhase = resolveSelfInspectionDrawingPanelPhase({
+    drawingPath,
+    blobUrl: drawingBlobUrl,
+    loadError: drawingLoadError
+  });
+  const isDrawingCanvasReady = drawingPanelPhase === 'canvas';
+
+  const {
+    guideMode,
+    focusRequest,
+    guideHint,
+    guideActionsEnabled,
+    resumeGuided,
+    goToNextPointManual,
+    handleFitToView,
+    handleManualZoom,
+    handleUserScroll,
+    handleSelectPointManual,
+    handleUserEntrySelect,
+    prepareAutoAdvanceToEntry,
+    handleCommitValue,
+    consumeNextBlurGuideAdvance,
+    enterManualAfterPersist
+  } = useSelfInspectionGuidedFocus({
+    session,
+    selectedEntryIndex,
+    selectedPointId,
+    draftValuesByEntryIndex,
+    outOfToleranceAcknowledgedByEntryIndex,
+    isSessionReadOnly,
+    isDrawingCanvasReady,
+    isDraftReadyForGuidedFocus,
+    onDraftChange: handleDraftChange,
+    onSelectPointId: setSelectedPointId,
+    onZoomLevel: setZoomLevel,
+    canvasZoom: zoom
+  });
+
+  const startStateKey = startState
+    ? `${startState.templateId}:${startState.productNo}:${startState.resourceCd}:${startState.id}`
+    : null;
+
+  useEffect(() => {
+    resolveAttemptedRef.current = false;
+    setResolveError(null);
+  }, [startStateKey]);
+
+  useEffect(() => {
+    if (isInspectorMode || resolvedSessionId || !startState || resolveAttemptedRef.current) {
+      return;
+    }
+    resolveAttemptedRef.current = true;
+    void resolveMutation
+      .mutateAsync({
+        templateId: startState.templateId,
+        productNo: startState.productNo,
+        processGroup: startState.processGroup,
+        resourceCd: startState.resourceCd,
+        scheduleRowId: startState.id,
+        fseiban: startState.fseiban,
+        fhincd: startState.fhincd,
+        fhinmei: startState.fhinmei,
+        machineName: startState.machineName
+      })
+      .then((nextSession) => {
+        setResolveError(null);
+        navigate(kioskSelfInspectionSessionPath(nextSession.id), { replace: true });
+      })
+      .catch((error: unknown) => {
+        setResolveError(getSelfInspectionApiErrorMessage(error, '自主検査セッションの開始に失敗しました。'));
+      });
+  }, [isInspectorMode, navigate, resolvedSessionId, startState, startStateKey, resolveMutation]);
+
+  return {
+    startState, isInspectorMode, resolvedSessionId,
+    resolveMutation, navigate, session, entryIndexPage, isSessionIdentityReady, inspectorSlotStates,
+    selectedEntryIndex, setSelectedEntryIndex, setEntryIndexPage, setActionError,
+    draftValuesByEntryIndex, selectedPointId, outOfToleranceAcknowledgedByEntryIndex,
+    sessionEmployeeGateReady, selectedInspectorSlotBlocked, requireMeasuringInstrumentTag,
+    registration, inspectorJudgementsByValueId, savedDraftByEntryIndex, createEntryMutation,
+    updateEntryMutation, createInspectorEntryMutation, updateInspectorEntryMutation,
+    saveInspectorJudgementsMutation, completeSessionMutation, isEntryFreshnessPending,
+    resetSessionMutation, isSessionReadOnly, isDrawingCanvasReady, guideMode, guideActionsEnabled,
+    registrationDirty, actionError, guideHint, hasUnsavedRegistrationDrafts, isEntryFocusFetching,
+    setResetPhase, isSessionPlaceholderData, persistInFlightRef, getDraftForSave,
+    activeMeasurementActorAuthentication, recordSavedDraft, latestSessionRef,
+    enterManualAfterPersist, prepareAutoAdvanceToEntry, setPendingOutOfToleranceCommit,
+    handleCommitValue, pendingOutOfToleranceCommit, setOutOfToleranceAcknowledgedByEntryIndex,
+    resolveError, sessionQuery, requiredEntryCount, measurementActorLabel, drawingBlobUrl,
+    handleManualZoom, zoomIn, zoomOut, handleFitToView, fitToView, resumeGuided,
+    workbenchCameraEnabled, toggleWorkbenchCamera, resetPhase, handleSelectPointManual, zoom,
+    fitGeneration, focusRequest, handleUserScroll, drawingPanelPhase, drawingLoadError,
+    selectedInspectorSlotNotice, draftAutosaveStatus, draftAutosaveAtLabel,
+    consumeNextBlurGuideAdvance, flushAutosave, handleUserEntrySelect, setDraftValuesByEntryIndex,
+    setInspectorJudgementsByValueId, goToNextPointManual, operatorValuesByPointId,
+  };
+}
