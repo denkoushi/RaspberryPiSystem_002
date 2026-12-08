@@ -56,7 +56,7 @@ export function usePartMeasurementSheetActions({
   const reportLock = useCallback((e: unknown, acceptAnyConflict = false) => {
     const response = (e as SheetError | null)?.response;
     if (production && activeView.current === view && response?.status === 409 &&
-        (acceptAnyConflict || response.data?.errorCode === 'PART_MEASUREMENT_EDIT_LOCKED')) {
+        (acceptAnyConflict || isPartMeasurementEditLockedError(e))) {
       setLockPrompt('open');
     }
   }, [production, view]);
