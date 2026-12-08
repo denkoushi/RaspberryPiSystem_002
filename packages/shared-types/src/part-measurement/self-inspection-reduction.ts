@@ -24,6 +24,22 @@ export function isSameSelfInspectionLevel(
   return a != null && b != null && a.mode === b.mode && a.fixedCount === b.fixedCount;
 }
 
+/** 直前の承認が改版待ちで、同じ向き・同じ変更元と変更先なら、もう一度承認しない。API と画面で同じ判定を使う。 */
+export function isSelfInspectionReductionAlreadyApproved(
+  decision: {
+    awaitingRevision: boolean;
+    direction: string;
+    fromLevel?: SelfInspectionReductionLevel | null;
+    toLevel?: SelfInspectionReductionLevel | null;
+  } | null | undefined,
+  direction: string,
+  from: SelfInspectionReductionLevel | null | undefined,
+  to: SelfInspectionReductionLevel | null | undefined
+): boolean {
+  return decision?.awaitingRevision === true && decision.direction === direction &&
+    isSameSelfInspectionLevel(decision.fromLevel, from) && isSameSelfInspectionLevel(decision.toLevel, to);
+}
+
 export const SELF_INSPECTION_REDUCTION_CPK_THRESHOLDS = [1.33, 1.67] as const;
 export type SelfInspectionReductionCpkThreshold = (typeof SELF_INSPECTION_REDUCTION_CPK_THRESHOLDS)[number];
 

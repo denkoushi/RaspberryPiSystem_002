@@ -5,7 +5,7 @@ import {
   type SelfInspectionReductionCheckState,
   type SelfInspectionReductionLevel,
   type SelfInspectionReductionPolicy,
-  isSameSelfInspectionLevel
+  isSelfInspectionReductionAlreadyApproved
 } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 
@@ -139,9 +139,7 @@ export function ReductionDetail({
   const streakFromChangePoint = judgement.effectiveConsecutivePassLots !== metrics.consecutivePassLots;
   const decision = part.latestDecision;
   const target = judgement.target;
-  const alreadyApproved =
-    decision?.awaitingRevision && decision.direction === judgement.verdict &&
-    isSameSelfInspectionLevel(decision.fromLevel, metrics.level) && isSameSelfInspectionLevel(decision.toLevel, target);
+  const alreadyApproved = isSelfInspectionReductionAlreadyApproved(decision, judgement.verdict, metrics.level, target);
   const canDecide = !alreadyApproved && target != null && (judgement.verdict === 'reduce' || judgement.verdict === 'restore');
 
   return (

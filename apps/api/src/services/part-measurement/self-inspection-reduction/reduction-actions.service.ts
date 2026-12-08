@@ -5,7 +5,7 @@ import {
   selfInspectionReductionLevelLabel,
   type SelfInspectionReductionCpkThreshold,
   type SelfInspectionReductionLevel,
-  isSameSelfInspectionLevel
+  isSelfInspectionReductionAlreadyApproved
 } from '@raspi-system/shared-types';
 
 import { lockByTextKey } from '../../../lib/advisory-lock.js';
@@ -96,8 +96,7 @@ export async function recordSelfInspectionLevelDecision(input: {
   }
   const previous = part.latestDecision;
   const alreadyApproved = 'この検査レベルの変更は承認済みです';
-  if (previous?.awaitingRevision && previous.direction === input.direction &&
-      isSameSelfInspectionLevel(previous.fromLevel, from) && isSameSelfInspectionLevel(previous.toLevel, to)) {
+  if (isSelfInspectionReductionAlreadyApproved(previous, input.direction, from, to)) {
     throw new ApiError(409, alreadyApproved);
   }
   const metricsSnapshot = {
