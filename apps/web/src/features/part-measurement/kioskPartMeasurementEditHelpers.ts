@@ -1,5 +1,7 @@
 import { resolvePartMeasurementTicket } from '../../api/client';
 
+import { normalizeFhincdForTemplateKey } from './inspection-drawing/inspectionDrawingCreateDraft';
+
 import type {
   KioskPartMeasurementTemplatePickLocationState,
   PartMeasurementSessionSummaryDto,
@@ -68,7 +70,7 @@ export async function buildAppendTemplatePickState(params: {
       clientKey
     );
     const matching = candidates.filter(
-      (row) => row.fseiban === sheet.fseiban && row.fhincd.trim().toUpperCase() === sheet.fhincd.trim().toUpperCase()
+      (row) => row.fseiban === sheet.fseiban && normalizeFhincdForTemplateKey(row.fhincd) === normalizeFhincdForTemplateKey(sheet.fhincd)
     );
     if (new Set(matching.map((row) => row.fkojun)).size > 1) return null;
     if (matching[0]?.fkojun != null) fkojun = String(matching[0].fkojun);
