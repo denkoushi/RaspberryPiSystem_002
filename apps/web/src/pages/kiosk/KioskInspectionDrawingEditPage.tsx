@@ -27,6 +27,8 @@ import {
 import { usePartMeasurementDrawingBlobUrl, resolveKioskDrawingDisplayWidth } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useNfcStream } from '../../hooks/useNfcStream';
 
+import { usePartMeasurementSheetActions } from './usePartMeasurementSheetActions';
+
 import type { InspectionDrawingPoint } from '../../features/part-measurement/inspection-drawing/types';
 import type { PartMeasurementSheetDto } from '../../features/part-measurement/types';
 
@@ -35,6 +37,10 @@ const PIECE_INDEX = 0 as const;
 
 export function KioskInspectionDrawingEditPage() {
   const { sheetId } = useParams<{ sheetId: string }>();
+  return <InspectionDrawingSheetEditor key={sheetId} sheetId={sheetId} />;
+}
+
+function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined }) {
   const navigate = useNavigate();
   const clientKey = getResolvedClientKey();
   const isActiveRoute = useMatch('/kiosk/part-measurement/inspection/edit/:sheetId');
@@ -111,9 +117,29 @@ export function KioskInspectionDrawingEditPage() {
     };
   }, []);
 
+  const { cards, lifecycleButton, csvButton, locked, reportLock } = usePartMeasurementSheetActions({
+    sheetId, status: sheet?.status, clientKey, busy, setBusy, setMessage, load, production: isProduction,
+    runDraftAction: async (action) => {
+      if (finalizingRef.current) return;
+      finalizingRef.current = true;
+      if (autosaveRef.current) clearTimeout(autosaveRef.current);
+      try {
+        await pendingAutosaveRef.current;
+        await action();
+      } finally {
+        finalizingRef.current = false;
+      }
+    },
+    onCancelled: () => { void navigate(KIOSK_INSPECTION_DRAWING_LIBRARY_PATH); },
+    onSheetUpdated: ({ sheet: updated }) => {
+      setSheet(updated);
+      syncPointsFromSheet(updated);
+    }
+  });
+
   const statusReadOnly =
     sheet?.status === 'FINALIZED' || sheet?.status === 'CANCELLED' || sheet?.status === 'INVALIDATED';
-  const readOnly = statusReadOnly || !editAccess.allowed;
+  const readOnly = statusReadOnly || !editAccess.allowed || locked;
 
   const patchSheet = useCallback(
     async (
@@ -158,10 +184,11 @@ export function KioskInspectionDrawingEditPage() {
         setMessage(null);
       } catch (e: unknown) {
         const err = e as { response?: { data?: { message?: string } } };
+        reportLock(e);
         setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
       }
     })();
-  }, [nfcEvent, sheet, readOnly, editAccess.allowed, patchSheet, setMessage]);
+  }, [nfcEvent, sheet, readOnly, editAccess.allowed, patchSheet, setMessage, reportLock]);
 
   const selectedPoint = points.find((p) => p.id === selectedPointId) ?? null;
 
@@ -193,11 +220,12 @@ export function KioskInspectionDrawingEditPage() {
         }).catch((e: unknown) => {
           if (finalizingRef.current) return;
           const err = e as { response?: { data?: { message?: string } } };
+          reportLock(e);
           setMessageState({ text: err.response?.data?.message ?? '保存に失敗しました。', autosave: true });
         });
       }, AUTOSAVE_MS);
     },
-    [flushSave, sheet, readOnly]
+    [flushSave, sheet, readOnly, reportLock]
   );
 
   const updatePointValue = (id: string, testValue: string) => {
@@ -220,6 +248,7 @@ export function KioskInspectionDrawingEditPage() {
       setMessage('確定しました。');
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } };
+      reportLock(e);
       setMessage(err.response?.data?.message ?? '確定に失敗しました。');
     } finally {
       finalizingRef.current = false;
@@ -265,6 +294,7 @@ export function KioskInspectionDrawingEditPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 text-white">
+      {cards}
       {contextBanner}
       <InspectionDrawingCreateHeaderBand
         centerSlot={
@@ -292,10 +322,11 @@ export function KioskInspectionDrawingEditPage() {
         }
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
+            {lifecycleButton}
             <Button type="button" variant="secondary" onClick={() => void navigate(KIOSK_INSPECTION_DRAWING_LIBRARY_PATH)}>
               検査図面一覧
             </Button>
-            {sheet?.status === 'DRAFT' && editAccess.allowed ? (
+            {sheet?.status === 'DRAFT' && !locked ? (
               <Button
                 type="button"
                 variant="primary"
@@ -306,6 +337,7 @@ export function KioskInspectionDrawingEditPage() {
                 確定
               </Button>
             ) : null}
+            {csvButton}
           </div>
         }
       />
