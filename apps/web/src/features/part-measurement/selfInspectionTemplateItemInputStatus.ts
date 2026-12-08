@@ -3,6 +3,7 @@ import { isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types'
 import { evaluateMeasurementValue, parseMeasurementNumber } from './inspection-drawing/evaluateMeasurement';
 import { parseOptionalNumber, throughPointToleranceBounds } from './inspection-drawing/markerNumbering';
 import { resolveJudgementInputStatus, type MeasurementPointInputStatus } from './inspection-drawing/measurementPointInputStatus';
+import { decimalPlacesInRaw } from './inspection-drawing/toleranceFields';
 
 import type { PartMeasurementTemplateItemDto } from './types';
 
@@ -29,8 +30,9 @@ export function resolveSelfInspectionTemplateItemInputStatus(
   if (lower === null || upper === null) return 'tolerance_error';
   if (raw.trim() === '') return 'empty';
 
-  const decimal = raw.trim().match(/^[+-]?(?:\d+(?:\.(\d*))?|\.(\d+))$/);
-  if (!decimal || (decimal[1] ?? decimal[2] ?? '').length > item.decimalPlaces) return 'invalid';
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw.trim()) || decimalPlacesInRaw(raw) > item.decimalPlaces) {
+    return 'invalid';
+  }
   const value = parseMeasurementNumber(raw);
   if (value === null || (value < 0 && !item.allowNegative)) return 'invalid';
   if (isThrough) return 'ok';
