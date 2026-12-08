@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
 import type {
   GrindingPlanningBoardBar,
@@ -20,6 +20,7 @@ import type {
   SessakuPiecesMutationResponse
 } from '@raspi-system/shared-types';
 import type { KioskRouteDeps } from '../shared.js';
+import type { DScheduleMinutesBlock } from '../../../../services/production-schedule/d-schedule-minutes/parse-d-schedule-minutes.js';
 
 import { resolveLocationScopeContext } from '../../../../lib/location-scope-resolver.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID as dashboardId } from '../../../../services/production-schedule/constants.js';
@@ -45,6 +46,7 @@ let createStore: typeof import('../../../../services/production-schedule/leaderb
 let rewarm: typeof import('../../../../services/production-schedule/grinding-planning-board.service.js').scheduleGrindingPlanningBoardRewarm;
 let splitPieces: typeof import('../../../../services/production-schedule/sessaku-pieces/sessaku-pieces.service.js').splitSessakuPieces;
 let autoCompleteMounts: typeof import('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js').runPlanningBoardMountAutoCompletion;
+let autoRegister: typeof import('../../../../services/production-schedule/d-schedule-minutes/auto-register-d-schedule-minutes.service.js').autoRegisterDScheduleMinutes;
 if (hasDedicatedDatabase) {
   process.env.DATABASE_URL = testDatabaseUrl;
   ({ prisma } = await import('../../../../lib/prisma.js'));
@@ -56,6 +58,7 @@ if (hasDedicatedDatabase) {
   ({ scheduleGrindingPlanningBoardRewarm: rewarm } = await import('../../../../services/production-schedule/grinding-planning-board.service.js'));
   ({ splitSessakuPieces: splitPieces } = await import('../../../../services/production-schedule/sessaku-pieces/sessaku-pieces.service.js'));
   ({ runPlanningBoardMountAutoCompletion: autoCompleteMounts } = await import('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js'));
+  ({ autoRegisterDScheduleMinutes: autoRegister } = await import('../../../../services/production-schedule/d-schedule-minutes/auto-register-d-schedule-minutes.service.js'));
 }
 
 const base = '/kiosk/production-schedule/grinding-planning-board';
@@ -642,6 +645,66 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     const after = await board('excel', true, 'B');
     expect(after.sourceRevision).toBe(before.sourceRevision);
     expect(after.items).toEqual(before.items);
+  });
+
+  it('keeps a new Excel seiban with a non-machine assignee checked only while its machining remains', async () => {
+    const done = `${seiban}-DONE`;
+    const where = { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: site } };
+    const historyWhere = { csvDashboardId_location: { csvDashboardId: dashboardId, location: 'shared' } };
+    const savedHistory = await prisma.kioskProductionScheduleSearchState.findUnique({ where: historyWhere });
+    const boardsBefore = new Map((await prisma.productionScheduleGrindingPlanningBoardState.findMany({
+      where: { csvDashboardId: dashboardId, siteKey: { not: site } }, select: { siteKey: true, seibanOrder: true, uncheckedFseibans: true }
+    })).map((board) => [board.siteKey, board]));
+    try {
+      await prisma.productionScheduleGrindingPlanningBoardState.update({ where, data: { seibanOrder: [], uncheckedFseibans: [] } });
+      // A far-future meeting date keeps leftover runs from making this one stale.
+      const run = await prisma.productionScheduleDScheduleMinutesImportRun.update({
+        where: { gmailMessageId_kind: { gmailMessageId: site, kind: 'D_COMPANY' } },
+        data: { status: 'APPLIED', meetingDate: new Date('2099-01-01T00:00:00Z'), autoRegisteredSeibans: { planningBoards: {}, searchHistory: [] } }
+      });
+      await prisma.productionScheduleDScheduleMinutes.update({
+        where: { csvDashboardId_fseiban: { csvDashboardId: dashboardId, fseiban: seiban } }, data: { assignees: ['組立課'], assigneesKnown: true }
+      });
+      // Only a machine row on the schedule: no machining part remains for this seiban.
+      rowIds.push((await prisma.csvDashboardRow.create({ data: {
+        csvDashboardId: dashboardId, occurredAt: new Date('2026-11-10T00:00:00Z'), dataHash: `${site}-done`,
+        rowData: { FSEIBAN: done, FHINCD: `MH-${part}`, FSIGENCD: '1', FKOJUN: '1', ProductNo: '3', FSIGENSHOYORYO: '100' }
+      } })).id);
+      await prisma.productionScheduleDScheduleMinutes.create({ data: {
+        csvDashboardId: dashboardId, fseiban: done, partsCompleteDate: new Date('2026-11-15T00:00:00Z'), assignees: ['組立課'], assigneesKnown: true,
+        excelChangedAt: new Date('2026-11-10T00:00:00Z'), outsourceMarks: [], surfaceSendOutDates: [], sourceRunId: run.id, sourceRow: 2
+      } });
+      const block = (value: string, sourceRow: number): DScheduleMinutesBlock => ({ seiban: value, assignees: ['組立課'], aliasSeibans: [],
+        partsCompleteDate: '2026-11-15', outsourceMarks: [], surfaceSendOutDates: [], memo: null, sourceRow, rawPartsCompleteText: null });
+
+      await autoRegister({ runId: run.id, blocks: [block(seiban, 1), block(done, 2)] });
+
+      const finished = await prisma.productionScheduleDScheduleMinutesImportRun.findUniqueOrThrow({ where: { id: run.id } });
+      expect(finished.status).toBe('SUCCESS');
+      expect(finished.autoRegisteredSeibans).not.toHaveProperty('autoRegistrationSkipped');
+      const state = await prisma.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({ where });
+      expect(state.seibanOrder).toEqual([seiban, done]);
+      expect(state.uncheckedFseibans).toEqual([done]);
+    } finally {
+      await prisma.productionScheduleDScheduleMinutes.deleteMany({ where: { csvDashboardId: dashboardId, fseiban: done } });
+      // Registration also reached every other board and the shared history; restore them as they were.
+      const boards = await prisma.productionScheduleGrindingPlanningBoardState.findMany({ where: { csvDashboardId: dashboardId, siteKey: { not: site } } });
+      for (const other of boards) {
+        const before = boardsBefore.get(other.siteKey);
+        if (!before) {
+          await prisma.productionScheduleGrindingPlanningBoardState.delete({ where: { id: other.id } });
+          continue;
+        }
+        await prisma.productionScheduleGrindingPlanningBoardState.update({ where: { id: other.id }, data: {
+          seibanOrder: before.seibanOrder as Prisma.InputJsonValue, uncheckedFseibans: before.uncheckedFseibans ?? Prisma.DbNull
+        } });
+      }
+      if (savedHistory) {
+        await prisma.kioskProductionScheduleSearchState.update({ where: historyWhere, data: { state: savedHistory.state as object } });
+      } else {
+        await prisma.kioskProductionScheduleSearchState.deleteMany({ where: { csvDashboardId: dashboardId, location: 'shared' } });
+      }
+    }
   });
 
   describe('lane revisions across terminals', () => {

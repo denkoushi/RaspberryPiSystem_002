@@ -113,6 +113,23 @@ describe('useInspectionDrawingPlacementProposals', () => {
     );
   });
 
+  it.each([
+    { lowerLimit: 56, upperLimit: null, lowerToleranceRaw: '0', upperToleranceRaw: '' },
+    { lowerLimit: 55.98, upperLimit: null, lowerToleranceRaw: '-0.02', upperToleranceRaw: '' },
+    { lowerLimit: null, upperLimit: 56.03, lowerToleranceRaw: '', upperToleranceRaw: '0.03' }
+  ])('keeps the specified tolerance on approval ($lowerLimit, $upperLimit)', async ({
+    lowerLimit, upperLimit, lowerToleranceRaw, upperToleranceRaw
+  }) => {
+    const proposal = { ...first, lowerLimit, upperLimit };
+    vi.mocked(getInspectionDrawingPlacementProposals).mockResolvedValue({ ...response, proposals: [proposal] });
+    const { result } = setup();
+    await waitFor(() => expect(result.current.placement.proposals).toHaveLength(1));
+
+    act(() => result.current.placement.approve(proposal));
+
+    expect(result.current.points[0]).toMatchObject({ nominalRaw: '56', lowerToleranceRaw, upperToleranceRaw });
+  });
+
   it('moves the anchor, takes the latest OCR values, and approves the saved position', async () => {
     let resolveOld!: (result: Awaited<ReturnType<typeof listPartMeasurementDrawingOcrCandidates>>) => void;
     vi.mocked(listPartMeasurementDrawingOcrCandidates).mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve; }));

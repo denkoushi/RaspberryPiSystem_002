@@ -203,6 +203,10 @@ export function resolveSelfInspectionCompleteActionState(
     }
   }
 
+  if (context.session.recordApprovalWorkflowStartedAt && !context.session.recordApprovalRequiredAt) {
+    return disabledState('syncing_latest');
+  }
+
   if (context.session.recordApprovalRequiredAt && !context.session.recordApproval) {
     return disabledState('record_approval_required');
   }
