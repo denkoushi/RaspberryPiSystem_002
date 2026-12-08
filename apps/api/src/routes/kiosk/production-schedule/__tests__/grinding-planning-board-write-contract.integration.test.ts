@@ -711,6 +711,40 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       await exerciseLaneChange('1', change, 409);
     });
 
+    // #3361: a row superseded by an order renumbering is off the board, so it must not count in the saved lane revision either.
+    it.each([
+      ['rank', 'excel'], ['rank', 'scaw'], ['test bar', 'excel'], ['move in', 'excel'], ['override move', 'excel'], ['reorder', 'excel'], ['split', 'excel']
+    ] as const)('accepts a %s save (%s due) on a lane that holds a superseded order row', async (change, dueSource) => {
+      const superseded = await prisma.csvDashboardRow.create({ data: {
+        csvDashboardId: dashboardId, occurredAt: new Date('2026-11-10T00:00:00Z'), dataHash: `${site}-superseded`,
+        supersededAt: new Date('2026-11-11T00:00:00Z'),
+        rowData: { FSEIBAN: seiban, FHINCD: part, FSIGENCD: '1', FKOJUN: '1', ProductNo: '9', FSIGENSHOYORYO: '100' }
+      } });
+      rowIds.push(superseded.id);
+      await prisma.productionScheduleOrderSupplement.create({ data: {
+        csvDashboardId: dashboardId, csvDashboardRowId: superseded.id, sourceCsvDashboardId: site,
+        productNo: '9', resourceCd: '1', processOrder: '1', plannedQuantity: 5, plannedEndDate: new Date('2026-11-20T00:00:00Z')
+      } });
+      const initial = await board(dueSource, true);
+      expect(initial.items.some((item) => item.sourceRowId === superseded.id)).toBe(false);
+      if (change === 'split') {
+        const item = itemFor(initial);
+        const split = await splitPieces({ siteKey: site, parentItemId: item.itemId, itemRevision: item.itemRevision,
+          expectedPieceSetVersion: item.pieceSetVersion ?? 0, quantities: [2, 3] });
+        expect(split.pieces).toHaveLength(2);
+        return;
+      }
+      const body = { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions, ...(dueSource === 'scaw' ? { dueSource } : {}) };
+      const moving = reference(itemFor(initial, rowIds[1]));
+      const saved = change === 'rank' ? await request('PUT', '/rank', { ...body, ...reference(itemFor(initial)), alternateRank: 5 })
+        : change === 'test bar' ? await request('POST', '/test-bars', { ...body, resourceCd: '1', minutes: 20 })
+        : change === 'move in' ? await request('PUT', '/resource-move', { ...body, move: { ...moving, resourceCd: '1' }, items: [moving] })
+        : change === 'override move' ? await request('PUT', '/overrides', { ...body, items: [{ ...moving, resourceCd: '1' }] })
+        : await request('PUT', '/resource-order/bulk', { ...body, resourceCd: '1', items: [reference(itemFor(initial))] });
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(saved.json<{ laneRevisions?: Record<string, string> }>().laneRevisions?.['1']).toBe((await board(dueSource, true)).laneRevisions?.['1']);
+    });
+
     async function exerciseLaneChange(resource: string, change: 'rank' | 'test bar' | 'auto split' | 'move in', status: number) {
       const initial = await board('excel', true);
       const item = itemFor(initial, rowIds[resource === '1' && change !== 'move in' ? 0 : 1]);
