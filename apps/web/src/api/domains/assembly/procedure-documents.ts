@@ -5,7 +5,7 @@ import { api } from '../../http';
 import { procedureEditHeaders } from './shared';
 
 import type { AssemblyProcedureDocumentDto, AssemblyProcedureDocumentSummaryDto, AssemblyProcedureOverlayAssetDto, AssemblyProcedureTextCandidateDto, AssemblyProcedureGmailImportResultDto } from '../../../features/assembly/types';
-import type { AssemblyProcedureOverlayElement, OverlayRegionImage, ProcedureDocumentFeedbackRatingRequest, ProcedureLayoutSuggestionRequest } from '@raspi-system/shared-types';
+import type { AssemblyProcedureOverlayElement, AssemblyProcedurePageSize, OverlayRegionImage, ProcedureDocumentFeedbackRatingRequest, ProcedureLayoutSuggestionRequest } from '@raspi-system/shared-types';
 
 export async function suggestAssemblyProcedureLayout(input: ProcedureLayoutSuggestionRequest & { id: string; holderToken?: string | null; signal: AbortSignal }) {
   const { data } = await api.post(
@@ -331,6 +331,15 @@ export async function moveAssemblyProcedurePage({ id, pageIndex, holderToken, ..
     `/assembly/procedure-documents/${encodeURIComponent(id)}/pages/${pageIndex}/move`, body, procedureEditHeaders(holderToken)
   );
   return data.document;
+}
+
+export async function toggleAssemblyProcedurePageOrientation({ id, pageIndex, holderToken, expectedEditVersion }: {
+  id: string; pageIndex: number; holderToken?: string | null; expectedEditVersion: number;
+}) {
+  const { data } = await api.post<{ document: AssemblyProcedureDocumentDto; from: AssemblyProcedurePageSize; to: AssemblyProcedurePageSize }>(
+    `/assembly/procedure-documents/${encodeURIComponent(id)}/pages/${pageIndex}/toggle-orientation`, { expectedEditVersion }, procedureEditHeaders(holderToken)
+  );
+  return data;
 }
 
 export async function setAssemblyProcedureDocumentFeedbackRating(id: string, request: ProcedureDocumentFeedbackRatingRequest) {

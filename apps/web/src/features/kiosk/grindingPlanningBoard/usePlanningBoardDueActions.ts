@@ -34,7 +34,7 @@ type Options = {
   pendingDueScope: PendingDueScopeUpdate | null;
   notify: (message: string, kind: FeedbackKind) => void;
   boardQuery: ReturnType<typeof useKioskGrindingPlanningBoardProgressive>;
-  acceptRefreshedState: () => void;
+  acceptRefreshedState: ReturnType<typeof usePlanningBoardWriteQueue>['acceptRefreshedState'];
   duePickerState: DuePickerState | null;
   writeBlocked: boolean;
   enqueueWrite: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
@@ -95,13 +95,9 @@ export function usePlanningBoardDueActions({
     setDueError('最新状態を取得しています…');
     notify('最新状態を取得しています…', 'processing');
     try {
-      const [detailResult, boardResult] = await Promise.all([dueDetailQuery.refetch(), boardQuery.refetch()]);
-      if (detailResult.isError || boardResult.isError) {
-        setDueError('最新状態を取得できませんでした。再試行してください。');
-        return;
-      }
+      const [detailResult, boardAccepted] = await Promise.all([dueDetailQuery.refetch(), acceptRefreshedState(() => boardQuery.refetch())]);
+      if (detailResult.isError || !boardAccepted) throw new Error('Planning board due refresh failed');
       setDueConflict(false);
-      acceptRefreshedState();
       setDueError(null);
       notify('最新状態を取得しました。対象を選び直して再適用してください。', 'success');
     } catch {

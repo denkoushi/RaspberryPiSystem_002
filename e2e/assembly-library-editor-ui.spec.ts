@@ -8,6 +8,10 @@ const viewports = [
 const procedureImage =
   'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800"%3E%3Crect width="1200" height="800" fill="%23f8fafc"/%3E%3Cpath d="M100 400h1000M600 100v600" stroke="%2364758b" stroke-width="8"/%3E%3C/svg%3E';
 
+// Thumbnails follow the page image's aspect, so the virtualization bound uses A4 portrait pages.
+const portraitProcedureImage =
+  'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="1240" height="1754" viewBox="0 0 1240 1754"%3E%3Crect width="1240" height="1754" fill="%23f8fafc"/%3E%3C/svg%3E';
+
 const paneFitLongMachineName = 'Ｌ３００ＫＰ　長い機種名全角英数字ＡＢＣ１２３'.repeat(4);
 
 function formatAssemblyEditorDisplayName(value: string): string {
@@ -1672,7 +1676,7 @@ test('assembly storyboard keeps at most 30 DOM cards for 300 steps', async ({ pa
     name: '300ページ手順書',
     pages: Array.from({ length: 300 }, (_, pageIndex) => ({
       pageIndex,
-      imageRelativePath: procedureImage
+      imageRelativePath: portraitProcedureImage
     }))
   };
   await page.setViewportSize({ width: 1366, height: 768 });

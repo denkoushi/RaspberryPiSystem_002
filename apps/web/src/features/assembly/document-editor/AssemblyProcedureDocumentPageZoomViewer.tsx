@@ -47,12 +47,12 @@ export function AssemblyProcedureDocumentPageZoomViewer({
           onClick={() => onNavigate(index - 1)}>
           <Chevron />
         </button>
-        <div className={`relative w-[min(calc(92dvh/1.414),100%)] justify-self-center rounded ${order > 0 ? 'outline outline-4 outline-offset-4 outline-[#5fc3e8]' : ''}`}>
-          <AssemblyProcedureDocumentEditorPagePreview page={page} assets={assets} />
+        <AssemblyProcedureDocumentEditorPagePreview page={page} assets={assets} zoom
+          className={`justify-self-center ${order > 0 ? 'outline outline-4 outline-offset-4 outline-[#5fc3e8]' : ''}`}>
           {order > 0 ? (
             <span className="absolute right-3 top-3 grid h-10 min-w-10 place-items-center rounded-full bg-[#5fc3e8] px-1 font-mono text-[22px] font-bold text-[#0a0d10]">{order}</span>
           ) : null}
-        </div>
+        </AssemblyProcedureDocumentEditorPagePreview>
         <button type="button" aria-label="次のページ" disabled={!hasNext} className={navClassName}
           onClick={() => onNavigate(index + 1)}>
           <Chevron next />

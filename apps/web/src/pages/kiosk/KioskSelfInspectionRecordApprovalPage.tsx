@@ -330,6 +330,11 @@ export function KioskSelfInspectionRecordApprovalPage() {
           selectedId={selectedId}
           sessionsLoading={listQuery.isLoading}
           invalidationsLoading={invalidationListQuery.isLoading}
+          loadFailed={
+            filter === 'invalidated'
+              ? invalidationListQuery.isError && !invalidationListQuery.data
+              : listQuery.isError && !listQuery.data
+          }
           truncated={
             filter === 'invalidated'
               ? invalidationListQuery.data?.truncated === true

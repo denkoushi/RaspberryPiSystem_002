@@ -7,6 +7,7 @@ import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } 
 
 import type { OrderPreview } from './planningBoardPageModel';
 import type { usePlanningBoardPageGantt } from './usePlanningBoardPageGantt';
+import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardResponse, GrindingPlanningBoardResourceMoveRequest, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
 vi.mock('../../../api/hooks', () => ({
@@ -175,7 +176,7 @@ describe('gantt atomic resource move', () => {
     let resolve!: (result: GrindingPlanningBoardResourceOrderResponse) => void;
     let reject!: (error: Error) => void;
     const move = vi.fn((_payload: GrindingPlanningBoardResourceMoveRequest) => new Promise<GrindingPlanningBoardResourceOrderResponse>((done, fail) => { resolve = done; reject = fail; }));
-    const enqueueOverrides = vi.fn().mockReturnValue(true);
+    const enqueueOverrides = vi.fn<NonNullable<PageOptions['enqueueOverrides']>>().mockReturnValue(true);
     const h = setup(fixture, { data: data as unknown as GrindingPlanningBoardResponse, enqueueOverrides, updateResourceMoveAsync: move, ...options });
     return { ...h, fixture, move, enqueueOverrides, finish: async (fail = false) => {
       await act(async () => {
@@ -215,12 +216,30 @@ describe('gantt atomic resource move', () => {
     expect(h.enqueueOverrides).toHaveBeenCalledOnce(); expect(h.move).not.toHaveBeenCalled(); expect(h.save).not.toHaveBeenCalled();
     h.unmount();
   });
-  it('keeps the two-stage path for destinations with test bars', () => {
+  it('reports a partial move and rereads when the second stage cannot enter the queue', async () => {
     const { data, test } = mixedLane();
-    const h = moveSetup({ data: { ...data, resources: ['300', '301'], testBars: [{ ...test, resourceCd: '301' }] } });
-    act(() => h.result.current.page.moveResourceInGantt(h.fixture.items[0]!, '301', h.fixture.items[1]!, 'before'));
-    expect(h.enqueueOverrides).toHaveBeenCalledOnce(); expect(h.move).not.toHaveBeenCalled(); expect(h.save).toHaveBeenCalledOnce();
-    expect(h.requests[0].request.items.some((item) => item.itemId === test.itemId)).toBe(true);
+    const notify = vi.fn();
+    const enqueueWrite = vi.fn<(write: PlanningBoardWrite) => boolean>().mockReturnValue(false);
+    const h = moveSetup({ notify, enqueueWrite, data: { ...data, resources: ['300', '301'], testBars: [{ ...test, resourceCd: '301' }] } });
+    const original = h.fixture.items[0]!;
+    act(() => h.result.current.page.moveResourceInGantt(original, '301', h.fixture.items[1]!, 'before'));
+    expect(h.enqueueOverrides).toHaveBeenCalledOnce();
+    expect(h.move).not.toHaveBeenCalled();
+    expect(enqueueWrite).not.toHaveBeenCalled();
+    const moved = { ...original, effectiveResourceCd: '301', version: original.version + 1, itemRevision: 'moved' };
+    const read = { isError: false, data: { ...data, items: [moved, ...h.fixture.items.slice(1)], laneRevisions: { '301': 'after' } } };
+    h.refresh.mockResolvedValue(read);
+    await act(async () => {
+      const continuation = h.enqueueOverrides.mock.calls[0]![5]!.onSaved;
+      expect(continuation({ items: [moved], previousLaneRevisions: { '301': 'before' }, laneRevisions: { '301': 'after' } },
+        new Map([['301', 'before']]))).toBe(false);
+    });
+    expect(enqueueWrite).toHaveBeenCalledOnce();
+    expect(h.save).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledExactlyOnceWith('資源CDは変更済み、順番は未保存', 'error');
+    expect(h.refresh).toHaveBeenCalledOnce();
+    expect(h.result.current.history).toHaveLength(0);
+    expect(h.result.current.queue.items[0]).toMatchObject({ effectiveResourceCd: '301', itemRevision: 'moved' });
     h.unmount();
   });
   it.each(['standardHoursMissing', 'isCompleted'] as const)('blocks a destination member with %s', (field) => {

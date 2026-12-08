@@ -4,8 +4,8 @@ import { createPortal } from 'react-dom';
 import { normalizeFullMachineName } from '../../productionSchedule/machineName';
 import { pageZoom } from '../pageZoom';
 
-import { subscribeForwardDropGeometry } from './planningBoardForwardDrop';
-import { ghostMaxWidth, ghostTransform, noopSubscribe } from './usePlanningBoardSharedDrag';
+import { forwardDropZoom, subscribeForwardDropGeometry } from './planningBoardForwardDrop';
+import { ghostOffset, noopSubscribe } from './usePlanningBoardSharedDrag';
 
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { ForwardDragStore, SharedForwardDrag } from './usePlanningBoardSharedDrag';
@@ -79,7 +79,7 @@ export const PlanningBoardDragEffects = memo(function PlanningBoardDragEffects({
   resource: string | null | undefined;
   sharedLanes?: SharedForwardDrag['lanes'];
 }) {
-  const active = useSyncExternalStore(store.subscribe, store.origin);
+  const active = useSyncExternalStore(store.subscribeOrigin, store.origin);
   const preview = active ?? fallback;
   if (!preview || (sharedLanes && (active
     ? (active.source === 'shelf' ? sharedLanes.current[0]?.resource !== resource : active.bar.resource !== resource)
@@ -92,26 +92,44 @@ export const PlanningBoardDragEffects = memo(function PlanningBoardDragEffects({
 
 function PlanningBoardDragGhost({ preview, store, subscribe }: Omit<DragEffectsProps, 'viewport'> & { preview: ForwardDragPreview }) {
   const element = useRef<HTMLDivElement>(null);
+  const { item, resource } = preview.bar;
+  const label = item.kind === 'test' ? normalizeFullMachineName(item.name) : item.fhinmei || item.fhincd;
   useLayoutEffect(() => {
-    let maxWidth: string | undefined;
+    const ghost = element.current!;
+    const { style } = ghost;
+    let lastX: number | undefined;
+    let lastY: number | undefined;
+    let measuredZoom: number | undefined;
+    let naturalWidth = 0;
+    let viewportWidth = 0;
     const move = () => {
       const position = store.get();
-      if (!element.current || !position) return;
-      const { style } = element.current;
-      style.transform = ghostTransform(position.x, position.y);
-      const nextWidth = ghostMaxWidth(position.x);
-      if (nextWidth !== maxWidth) {
-        style.maxWidth = nextWidth;
-        maxWidth = nextWidth;
+      if (!position) return;
+      const zoom = forwardDropZoom();
+      if (zoom !== measuredZoom) {
+        if (style.maxWidth) style.maxWidth = '';
+        naturalWidth = ghost.getBoundingClientRect().width / (zoom * (style.transform ? 1.05 : 1));
+        viewportWidth = (document.documentElement.clientWidth || window.innerWidth) / zoom;
+        measuredZoom = zoom;
       }
+      const x = ghostOffset(position.x, zoom);
+      const y = ghostOffset(position.y, zoom);
+      if (x !== lastX || y !== lastY) style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.05)`;
+      // A transform doesn't shrink the room to the right like a fixed-position left offset does.
+      const maxWidth = naturalWidth > viewportWidth - x ? `calc(100% - ${x}px)` : '';
+      if (maxWidth !== style.maxWidth) style.maxWidth = maxWidth;
+      lastX = x;
+      lastY = y;
     };
+    const resize = () => { measuredZoom = undefined; move(); };
     move();
-    return subscribe(move);
-  }, [store, subscribe]);
+    const unsubscribe = subscribe(move);
+    window.addEventListener('resize', resize);
+    return () => { unsubscribe(); window.removeEventListener('resize', resize); };
+  }, [store, subscribe, label, resource]);
   return createPortal(<div ref={element} data-testid="planning-gantt-drag-ghost"
     className="pointer-events-none fixed left-0 top-0 z-[110] rounded shadow-2xl border-2 border-amber-400 bg-slate-950 px-2 py-1 text-[13px] text-slate-100"
     style={{ willChange: 'transform' }}>
-    <strong className="font-mono">{preview.bar.resource}</strong> {preview.bar.item.kind === 'test'
-      ? normalizeFullMachineName(preview.bar.item.name) : preview.bar.item.fhinmei || preview.bar.item.fhincd}
+    <strong className="font-mono">{resource}</strong> {label}
   </div>, document.body);
 }

@@ -1,6 +1,7 @@
+import { fitAssemblyProcedureOverlaysToPage } from '@raspi-system/shared-types';
 import { useCallback, useRef } from 'react';
 
-import { addBlankAssemblyProcedurePage, deleteAssemblyProcedurePage, importAssemblyProcedurePages, moveAssemblyProcedurePage } from '../../../api/client';
+import { addBlankAssemblyProcedurePage, deleteAssemblyProcedurePage, importAssemblyProcedurePages, moveAssemblyProcedurePage, toggleAssemblyProcedurePageOrientation } from '../../../api/client';
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 
 import { moveOverlayPage, movePageIndex, overlayDraftSnapshot, removeOverlayPage, shiftOverlayPages } from './assemblyDocumentEditorDraft';
@@ -20,6 +21,7 @@ type Session = {
   history: OverlayHistory;
   draftElements: AssemblyProcedureOverlayElement[];
   inlineDraft: InlineTextElement | null;
+  flushInlineText: () => AssemblyProcedureOverlayElement[] | undefined;
   baselineSnapshot: string | null;
   materials: ReturnType<typeof useDocumentEditorMaterialPlacements>;
   recovery: ReturnType<typeof useAssemblyDocumentEditorRecovery>;
@@ -108,7 +110,7 @@ export function useDocumentEditorPageCommands(session: Session) {
       setDocument(current => ({ ...next, assets: { ...current?.assets, ...next.assets } }));
       setSelectedPageIndex(firstPageIndex);
       clearPageSelection();
-      recovery.importPages({ baseUpdatedAt: next.updatedAt, editVersion: next.editVersion ?? 0 }, insert, nextElements, overlayDraftSnapshot(nextElements) !== nextBaseline);
+      recovery.rebasePages({ baseUpdatedAt: next.updatedAt, editVersion: next.editVersion ?? 0 }, insert, nextElements, overlayDraftSnapshot(nextElements) !== nextBaseline);
       setMessage(`${pageCount}ページを入れました。`);
       return true;
     } catch (error) {
@@ -181,5 +183,48 @@ export function useDocumentEditorPageCommands(session: Session) {
     } finally { setBusy(false); }
   }, []);
 
-  return { addBlankPage, importPages, deletePage, movePage };
+  const togglePageOrientation = useCallback(async (pageIndex: number) => {
+    const currentSession = latest.current;
+    const {
+      document, readOnly, busyRef, conflict, holderToken, setBusy, setMessage, history, baselineSnapshot,
+      flushInlineText, dispatch, setBaselineSnapshot, setDocument, clearPageSelection, recovery
+    } = currentSession;
+    if (!document || readOnly || busyRef.current || conflict) return;
+    const currentElements = flushInlineText() ?? history.present;
+    setBusy(true); setMessage(null);
+    try {
+      const { document: next, from, to } = await toggleAssemblyProcedurePageOrientation({
+        id: document.id, pageIndex, holderToken, expectedEditVersion: document.editVersion ?? 0
+      });
+      const savedElements = selectDocumentOverlayElements(next);
+      const saved = new Map(savedElements.map(element => [element.id, element]));
+      const baseline = new Map((JSON.parse(baselineSnapshot ?? '[]') as AssemblyProcedureOverlayElement[])
+        .map(element => [element.id, element]));
+      const fitPage = (elements: AssemblyProcedureOverlayElement[]) =>
+        fitAssemblyProcedureOverlaysToPage(elements.filter(element => element.pageIndex === pageIndex), from, to);
+      const fittedBaseline = new Map(fitPage(savedElements.flatMap(({ id }) => baseline.get(id) ?? []))
+        .map(element => [element.id, overlayDraftSnapshot([element])]));
+      const transform = (elements: AssemblyProcedureOverlayElement[]) => {
+        const fitted = new Map(fitPage(elements).map(element => [element.id, element]));
+        return elements.map(element => {
+          const moved = fitted.get(element.id);
+          if (!moved) return element;
+          return overlayDraftSnapshot([moved]) === fittedBaseline.get(element.id) ? saved.get(element.id)! : moved;
+        });
+      };
+      const nextElements = transform(currentElements);
+      const nextBaseline = overlayDraftSnapshot(savedElements);
+      dispatch({ type: 'reorientPage', transform });
+      setBaselineSnapshot(nextBaseline);
+      setDocument(current => ({ ...next, assets: { ...next.assets, ...current?.assets } }));
+      clearPageSelection();
+      recovery.rebasePages({ baseUpdatedAt: next.updatedAt, editVersion: next.editVersion ?? 0 },
+        transform, nextElements, overlayDraftSnapshot(nextElements) !== nextBaseline);
+      setMessage('台紙の向きを変更しました。');
+    } catch (error) {
+      handlePageCommandError(currentSession, error, '台紙の向きを変更できませんでした。', true);
+    } finally { setBusy(false); }
+  }, []);
+
+  return { addBlankPage, importPages, deletePage, movePage, togglePageOrientation };
 }

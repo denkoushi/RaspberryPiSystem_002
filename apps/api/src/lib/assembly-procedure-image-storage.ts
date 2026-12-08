@@ -2,6 +2,7 @@ import { validateImageBuffer } from './validated-image.js';
 import { randomUUID } from 'crypto';
 import type { Stats } from 'fs';
 import path from 'path';
+import { SQUARE_LANDSCAPE_PAGE_SUFFIX } from '@raspi-system/shared-types';
 import { getFileStorageRoot } from '../services/file-storage/file-storage-config.js';
 import { getFileStorageRuntime } from '../services/file-storage/file-storage-runtime.js';
 
@@ -56,13 +57,13 @@ export class AssemblyProcedureImageStorage {
     return MAX_BYTES;
   }
 
-  static async saveImage(buffer: Buffer, mimetype: string): Promise<{ relativeUrl: string; contentType: string }> {
+  static async saveImage(buffer: Buffer, mimetype: string, squareLandscape = false): Promise<{ relativeUrl: string; contentType: string }> {
     if (buffer.length > MAX_BYTES) {
       throw new Error(`手順書画像サイズが大きすぎます（最大 ${MAX_BYTES} バイト）`);
     }
     const ext = this.assertMime(mimetype);
     await validateImageBuffer(buffer, mimetype);
-    const filename = `${randomUUID()}${ext}`;
+    const filename = `${randomUUID()}${squareLandscape ? SQUARE_LANDSCAPE_PAGE_SUFFIX : ''}${ext}`;
     await getFileStorageRuntime().store.write({
       key: `assembly-procedure-images/${filename}`,
       data: buffer,

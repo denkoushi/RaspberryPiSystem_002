@@ -25,6 +25,7 @@ type SelfInspectionRecordApprovalListProps = {
   selectedId: string | null;
   sessionsLoading: boolean;
   invalidationsLoading: boolean;
+  loadFailed: boolean;
   truncated: boolean;
   onSelect: (id: string) => void;
 };
@@ -151,6 +152,7 @@ export function SelfInspectionRecordApprovalList({
   selectedId,
   sessionsLoading,
   invalidationsLoading,
+  loadFailed,
   truncated,
   onSelect
 }: SelfInspectionRecordApprovalListProps) {
@@ -172,6 +174,8 @@ export function SelfInspectionRecordApprovalList({
         <div className="py-10 text-center text-white/55">
           {isInvalidated ? '削除履歴を読込中...' : '読込中...'}
         </div>
+      ) : loadFailed ? (
+        <p role="alert" className="py-10 text-center text-sm text-red-200">取得に失敗しました。</p>
       ) : !hasItems ? (
         <div className="py-10 text-center text-white/55">
           {isInvalidated ? '削除済みの自主検査はありません。' : '対象の検査記録はありません。'}

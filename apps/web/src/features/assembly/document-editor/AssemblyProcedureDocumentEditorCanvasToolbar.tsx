@@ -20,6 +20,7 @@ const icons: Record<string, ReactNode> = {
   range: <rect x="4" y="4" width="16" height="16" rx="2" strokeDasharray="3 3" />,
   sharpen: <path d="M12 3l9 9-9 9-9-9zM9 12h6M12 9v6" />,
   layout: <><rect x="4" y="4" width="6" height="5" rx="1" /><rect x="4" y="13" width="6" height="5" rx="1" /><path d="M14 5h6M14 8h6M14 14h6M14 17h6" /></>,
+  orientation: <><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M5 4h12l-2-2m2 2-2 2" /></>,
   clean: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M8.5 8h.1m-.1 4.5h.1m-.1 4.5h.1M11.5 8H16m-4.5 4.5H16m-4.5 4.5H16" /></>,
   twoPage: <><rect x="2.5" y="4" width="8.5" height="16" rx="1" /><rect x="13" y="4" width="8.5" height="16" rx="1" /></>,
   mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>,
@@ -30,7 +31,7 @@ const icons: Record<string, ReactNode> = {
   redo: <><path d="M15 5l5 5-5 5M20 10h-9a6 6 0 00-6 6" /></>
 };
 
-export const AssemblyProcedureDocumentEditorCanvasToolbar = memo(function AssemblyProcedureDocumentEditorCanvasToolbar({ controller: c, workshop, materialCount, materialOpen, videoOpen, onMaterial, onVideo, onPublish, voiceInputEnabled, onToggleVoiceInput, feedbackButton, nightlyTargetButton, cleanView, canShowCleanView, onToggleCleanView, twoPage, onToggleTwoPage }: {
+export const AssemblyProcedureDocumentEditorCanvasToolbar = memo(function AssemblyProcedureDocumentEditorCanvasToolbar({ controller: c, workshop, materialCount, materialOpen, videoOpen, onMaterial, onVideo, onPublish, voiceInputEnabled, onToggleVoiceInput, feedbackButton, nightlyTargetButton, pageOrientation, onTogglePageOrientation, cleanView, canShowCleanView, onToggleCleanView, twoPage, onToggleTwoPage }: {
   controller: Pick<AssemblyProcedureDocumentEditorController,
     'readOnly' | 'busy' | 'canSave' | 'canPublish' | 'canUndo' | 'canRedo' |
     'canTogglePhotoSharpen' | 'photoSharpened' | 'togglePhotoSharpen' |
@@ -43,6 +44,8 @@ export const AssemblyProcedureDocumentEditorCanvasToolbar = memo(function Assemb
       startLayout: AssemblyProcedureDocumentEditorController['layoutSuggestions']['start'];
     };
   workshop: boolean;
+  pageOrientation: 'portrait' | 'landscape' | null;
+  onTogglePageOrientation?: () => void;
   cleanView: boolean;
   canShowCleanView: boolean;
   onToggleCleanView: () => void;
@@ -78,6 +81,9 @@ export const AssemblyProcedureDocumentEditorCanvasToolbar = memo(function Assemb
     {button(c.photoSharpened ? '元の写真に戻す' : '写真をくっきり', 'sharpen', () => void c.togglePhotoSharpen(),
       { disabled: editingDisabled || !c.canTogglePhotoSharpen, pressed: c.photoSharpened })}
     {button('整える', 'layout', () => void c.startLayout(), { disabled: editingDisabled || !c.canSuggest, pressed: c.layoutLocked, color: '!border-[#5fc3e8] !text-[#5fc3e8]' })}
+    {button(pageOrientation === 'landscape' ? '台紙を縦にする' : '台紙を横にする', 'orientation', () => onTogglePageOrientation?.(), {
+      disabled: editingDisabled || c.layoutLocked || pageOrientation === null || !onTogglePageOrientation, pressed: pageOrientation === 'landscape'
+    })}
     {button(cleanView ? '元のページに戻る' : '清書で見る', 'clean', onToggleCleanView, { disabled: !canShowCleanView, pressed: cleanView })}
     {onToggleTwoPage && button('2ページで表示', 'twoPage', onToggleTwoPage, {
       pressed: twoPage, disabled: c.busy || c.saving,

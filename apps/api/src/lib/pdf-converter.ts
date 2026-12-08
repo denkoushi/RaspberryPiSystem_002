@@ -6,6 +6,20 @@ import { logger } from './logger.js';
 
 const execFileAsync = promisify(execFile);
 
+export async function readPdfPageLandscape(pdfPath: string, pageIndex: number): Promise<boolean> {
+  const page = String(pageIndex + 1);
+  const { stdout } = await execFileAsync('pdfinfo', ['-f', page, '-l', page, '-box', pdfPath], {
+    timeout: 10_000, maxBuffer: 64_000, env: { ...process.env, LC_ALL: 'C' }
+  });
+  const box = /^(?:Page\s+\d+\s+)?MediaBox:\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)/m.exec(stdout);
+  const rotation = /^Page\s+(?:\d+\s+)?rot:\s+(-?\d+)/m.exec(stdout);
+  if (!box || !rotation) throw new Error('PDF page size or rotation is unavailable');
+  const [left, top, right, bottom] = box.slice(1).map(Number);
+  const width = right - left;
+  const height = bottom - top;
+  return Number(rotation[1]) % 180 === 0 ? width > height : height > width;
+}
+
 export interface PdfConversionOptions {
   /**
    * 出力ファイルの接頭辞

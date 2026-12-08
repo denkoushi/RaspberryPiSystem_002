@@ -1,3 +1,4 @@
+import { isAssemblyProcedurePageLandscape } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { countProcedureMaterials, findAssemblyProcedureTextCandidates } from '../../../api/client';
@@ -10,6 +11,7 @@ import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 import { useShelfResources } from '../procedure-manuals/procedure-material-shelf-search';
 import { ProcedureMaterialShelfDialog } from '../procedure-manuals/ProcedureMaterialShelfDialog';
 import { ProcedureVideoShelfDialog } from '../procedure-manuals/ProcedureVideoShelfDialog';
+import { useAssemblyProcedurePageSize } from '../useAssemblyProcedurePageSize';
 
 import { AssemblyProcedureCleanView } from './AssemblyProcedureCleanView';
 import { AssemblyProcedureDocumentEditorAuthGate } from './AssemblyProcedureDocumentEditorAuthGate';
@@ -194,6 +196,17 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
     return next;
   }, [controllerElements, controllerPages]);
   const selectedPage = controller.selectedPage;
+  const pageSize = useAssemblyProcedurePageSize(selectedPage?.imageRelativePath);
+  const pageAspect = pageSize ? pageSize.width / pageSize.height : undefined;
+  const pageOrientation = pageSize && selectedPage
+    ? isAssemblyProcedurePageLandscape(pageSize, selectedPage.imageRelativePath) ? 'landscape' : 'portrait'
+    : null;
+  const controllerTogglePageOrientation = controller.togglePageOrientation;
+  const togglePageOrientation = useCallback(() => {
+    if (selectedPage && !overlayInteractionActive.current) {
+      void controllerTogglePageOrientation(selectedPage.pageIndex);
+    }
+  }, [selectedPage, controllerTogglePageOrientation]);
   const pagePosition = pages.findIndex(page => page.pageIndex === selectedPage?.pageIndex);
   const canShowTwoPage = !narrowEditor && !cleanView && pages.length > 1 && pagePosition >= 0;
   const twoPage = canShowTwoPage && twoPageEnabled;
@@ -360,6 +373,8 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
           materials={<DocumentEditorMaterials revision={materialRevision + (controller.materialRevision ?? 0)} disabled={cleanView || controller.readOnly || controller.busy || controller.conflict || !controller.editLeaseMine || controller.layoutSuggestions.locked} drag={materialDrag} />}
           elements={controller.elements}
           pageIndex={selectedPage.pageIndex}
+          pages={controllerPages}
+          pageAspect={pageAspect}
           onDuplicate={controller.duplicateOverlayToCurrentPage}
           assets={controller.document?.assets}
           selectedOverlayId={controller.selectedOverlayId}
@@ -394,6 +409,7 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
             name={controller.document?.name ?? '手順書'}
             pageNumber={selectedPage.pageIndex + 1}
             pageCount={pages.length}
+            pageAspect={pageAspect}
             steps={cleanSteps}
             assets={controller.document?.assets}
           /> : <div className={twoPage ? 'grid h-full grid-cols-2 grid-rows-1 gap-4' : 'contents'}>
@@ -493,6 +509,7 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
         </div> : null}
         </aside>
         <AssemblyProcedureDocumentEditorCanvasToolbar controller={toolbarController} workshop={Boolean(context)} materialCount={materialCount} materialOpen={materialShelfOpen} videoOpen={videoLinkOpen}
+          pageOrientation={pageOrientation} onTogglePageOrientation={controller.conflict ? undefined : togglePageOrientation}
           voiceInputEnabled={voiceInputEnabled} onToggleVoiceInput={toggleVoiceInput}
           feedbackButton={feedbackButton} nightlyTargetButton={nightlyTargetButton}
           cleanView={cleanView} canShowCleanView={canShowCleanView} onToggleCleanView={toggleCleanView}

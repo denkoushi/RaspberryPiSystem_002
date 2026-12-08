@@ -7,7 +7,7 @@ import { comparePlanningBoardChainOrder, isNormalGanttBar, planningBoardPartKey,
 import type { PlanningBoardAllocation } from '../types';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
-export type ChainStripBar = Pick<NormalGanttBar, 'item' | 'resource'>;
+export type ChainStripBar = Pick<NormalGanttBar, 'item' | 'resource'> & Partial<Pick<NormalGanttBar, 'tone' | 'opSplitIndex'>>;
 
 /** 分割した片は親の行、それ以外は自分の行を工程グループのキーにする。 */
 export function planningBoardProcessGroupKey(item: Pick<GrindingPlanningBoardItem, 'kind' | 'parentItemId' | 'itemId'>): string {

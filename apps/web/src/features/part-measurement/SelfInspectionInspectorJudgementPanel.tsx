@@ -1,4 +1,5 @@
 import { SelfInspectionKioskButton } from './SelfInspectionKioskButton';
+import { inspectorJudgementLabel } from './selfInspectionRecordApproval/selfInspectionRecordApprovalViewModel';
 
 export type SelfInspectionFinalJudgement = 'FINAL_OK' | 'FINAL_NG';
 
@@ -78,7 +79,7 @@ export function SelfInspectionInspectorJudgementPanel({
                     disabled={disabled || isSaving}
                     onClick={() => onSelect(value.templateItemId, status)}
                   >
-                    {status === 'FINAL_OK' ? '最終OK' : '最終NG'}
+                    {inspectorJudgementLabel(status)}
                   </SelfInspectionKioskButton>
                 ))}
               </div>

@@ -312,6 +312,8 @@ export type SelfInspectionInvalidationHistoryValueDto = {
   judgementResult?: 'PASS' | 'FAIL' | null;
   inspectorValue?: string | null;
   inspectorJudgementResult?: 'PASS' | 'FAIL' | null;
+  finalJudgementStatus?: 'FINAL_OK' | 'FINAL_NG' | null;
+  judgedAt?: string | null;
   reviewStatus?: SelfInspectionMeasurementReviewStatus;
   templateItem: {
     displayMarker: string | null;
