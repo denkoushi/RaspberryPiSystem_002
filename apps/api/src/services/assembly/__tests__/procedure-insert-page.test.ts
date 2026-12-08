@@ -194,6 +194,49 @@ describe('insert a blank procedure page', () => {
     expect(data.tx.assemblyProcedureDocumentPage.createMany).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { afterPageIndex: 0, count: 1, run: (extra: object) => insert(extra) },
+    { afterPageIndex: 0, count: 2, run: (extra: object) => importPages(extra) }
+  ])('renumbers caption and text feedback rows without a page (count $count), but not rows at or before the insert point', async ({ afterPageIndex, count, run }) => {
+    data.feedback.push({ documentId: 'doc', pageIndex: 5 });
+    data.textFeedback.push({ documentId: 'doc', pageIndex: 5 });
+    await run({ afterPageIndex });
+    // Orphan rows beyond the last page are renumbered like page rows; other documents are untouched.
+    expect(data.feedback.map(row => row.pageIndex)).toEqual([0, 1 + count, 2 + count, 1, 5 + count]);
+    expect(data.textFeedback.map(row => row.pageIndex)).toEqual([0, 1 + count, 2 + count, 1, 5 + count]);
+    expect(data.tx.assemblyProcedureCaptionFeedback.updateMany).toHaveBeenCalledWith({ where: { documentId: 'doc', pageIndex: { gt: afterPageIndex } }, data: { pageIndex: { increment: count } } });
+  });
+
+  it('checks template references for a prepend (afterPageIndex -1) including the page-less bolt and template-level rows', async () => {
+    await importPages({ afterPageIndex: -1 });
+    const later = { assemblyProcedureDocumentId: 'doc', pageIndex: { gt: -1 } };
+    expect(data.tx.assemblyTemplateProcedureStep.count).toHaveBeenCalledWith({ where: later });
+    expect(data.tx.assemblyTemplateBolt.count).toHaveBeenCalledWith({ where: { OR: [
+      later,
+      { assemblyProcedureDocumentId: 'doc', pageIndex: null },
+      { assemblyProcedureDocumentId: null, kioskDocumentId: null, area: { template: { procedureDocumentId: 'doc' } } }
+    ] } });
+    expect(data.tx.assemblyTemplateCheckItem.count).toHaveBeenCalledWith({ where: { OR: [
+      later,
+      { assemblyProcedureDocumentId: null, kioskDocumentId: null, template: { procedureDocumentId: 'doc' } }
+    ] } });
+  });
+
+  it.each(['assemblyTemplateBolt', 'assemblyTemplateCheckItem'] as const)('refuses a prepend when only the %s query matches', async model => {
+    data.tx[model].count.mockResolvedValue(1);
+    await expect(importPages({ afterPageIndex: -1 })).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('テンプレート') });
+    expect(data.tx.assemblyProcedureDocumentPage.update).not.toHaveBeenCalled();
+    expect(data.tx.assemblyProcedureDocumentPage.createMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps the afterPageIndex >= 0 reference check to later page rows only (no page-less or template-level rows)', async () => {
+    await importPages({ afterPageIndex: 1 });
+    const later = { assemblyProcedureDocumentId: 'doc', pageIndex: { gt: 1 } };
+    for (const model of ['assemblyTemplateProcedureStep', 'assemblyTemplateBolt', 'assemblyTemplateCheckItem'] as const) {
+      expect(data.tx[model].count).toHaveBeenCalledExactlyOnceWith({ where: later });
+    }
+  });
+
   it('rejects an import with a stale version, outdated draft or lost lease', async () => {
     await expect(importPages({ expectedEditVersion: 3 })).rejects.toMatchObject({ statusCode: 409, code: 'ASSEMBLY_PROCEDURE_EDIT_CONFLICT' });
     data.revision.isRevisionHead = false;
