@@ -8,6 +8,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
 import { useConfirm } from '../../contexts/ConfirmContext';
+import { getNfcEventKey } from '../../features/nfc/nfcEventKey';
 import { useNfcStream } from '../../hooks/useNfcStream';
 
 import type { Machine } from '../../api/client';
@@ -41,7 +42,7 @@ export function MachinesPage() {
   const [tagError, setTagError] = useState<string | null>(null);
   const nfcEvent = useNfcStream(scanTarget !== null, undefined, { suppressInventoryRouting: true });
   const baselineRef = useRef<string | null>(null);
-  const nfcKey = nfcEvent ? String(nfcEvent.eventId ?? `${nfcEvent.uid}:${nfcEvent.timestamp}`) : null;
+  const nfcKey = nfcEvent ? getNfcEventKey(nfcEvent) : null;
   useEffect(() => {
     if (!scanTarget || !nfcEvent || nfcKey === baselineRef.current) return;
     baselineRef.current = nfcKey;
