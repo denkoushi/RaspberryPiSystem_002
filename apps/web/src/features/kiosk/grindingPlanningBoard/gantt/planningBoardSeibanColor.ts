@@ -22,3 +22,7 @@ export function operationSplitColor(color: string | undefined, index: number) {
   const base = COLOR_HEX[color ?? 'bg-sky-400'] ?? '#38bdf8';
   return index === 0 ? base : `color-mix(in srgb, ${base}, #fff ${Math.min(index * 22, 66)}%)`;
 }
+/** ガントの棒と下の帯「工程のつながり」で同じ背景色を出す。 */
+export function ganttBarBackground(color: string | undefined, late: boolean, index = 0) {
+  return operationSplitColor(color ?? (late ? 'bg-rose-400' : undefined), index);
+}
