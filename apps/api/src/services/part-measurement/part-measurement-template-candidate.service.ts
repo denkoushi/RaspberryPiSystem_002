@@ -1,6 +1,7 @@
 import type { PartMeasurementProcessGroup } from '@prisma/client';
 
 import { prisma } from '../../lib/prisma.js';
+import { fkojunWhere, normalizeFkojun } from './production-three-key-template-read.js';
 import { normalizePartMeasurementResourceCd as normalizeResourceCd } from './part-measurement-resource-cd.js';
 import { productionPartMeasurementTemplateWhere } from './part-measurement-template-guards.js';
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
@@ -42,7 +43,7 @@ export class PartMeasurementTemplateCandidateService {
       return [];
     }
     const scheduleResourceNorm = normalizeResourceCd(input.resourceCd);
-    const scheduleFkojun = input.fkojun?.trim() ?? '';
+    const scheduleFkojun = normalizeFkojun(input.fkojun);
     const fhincdDb = input.fhincd.trim();
     const scheduleProcessGroup = input.processGroup;
     const scheduleFhinmeiNorm = normalizeFhinmeiForMatch(input.fhinmei);
@@ -54,8 +55,8 @@ export class PartMeasurementTemplateCandidateService {
           templateScope: 'THREE_KEY',
           fhincd: { equals: fhincdDb, mode: 'insensitive' },
           OR: scheduleFkojun
-            ? [{ fkojun: scheduleFkojun }, { fkojun: '' }, { fkojun: null }]
-            : [{ fkojun: '' }, { fkojun: null }]
+            ? [fkojunWhere(scheduleFkojun), fkojunWhere('')]
+            : [fkojunWhere('')]
         }),
         include: partMeasurementTemplateFullInclude
       }),
@@ -117,7 +118,7 @@ export class PartMeasurementTemplateCandidateService {
       if (!matchKind) {
         continue;
       }
-      const selectable = isSelectableForSheetCreation(matchKind);
+      const selectable = isSelectableForSheetCreation(template);
       rows.push({
         matchKind,
         selectable,

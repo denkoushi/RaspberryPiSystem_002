@@ -10,13 +10,24 @@ import type { QueryClient } from '@tanstack/react-query';
 export function applySelfInspectionEntrySaveToSessionCache(
   previous: SelfInspectionSessionDetailDto | undefined,
   savedEntry: SelfInspectionLotEntryDto,
-  queryEntryIndex: number | null | undefined
+  queryEntryIndex: number | null | undefined,
+  mode: 'operator' | 'inspector' = 'operator'
 ): SelfInspectionSessionDetailDto | undefined {
   if (!previous) {
     return previous;
   }
 
   const entryIndex = savedEntry.entryIndex;
+  const focusedEntry = queryEntryIndex === entryIndex ? savedEntry : (previous.focusedEntry ?? null);
+  if (mode === 'inspector') {
+    // 検査員の保存応答で更新できるのは検査員 entry のみ。進捗や判定の集計は再取得で更新する。
+    const entries = [
+      ...previous.entries.filter((row) => row.entryIndex !== entryIndex),
+      { ...savedEntry, values: [] }
+    ].sort((left, right) => left.entryIndex - right.entryIndex);
+    return { ...previous, entries, focusedEntry };
+  }
+
   const hasIndex = previous.entries.some((row) => row.entryIndex === entryIndex);
   const entries = hasIndex
     ? previous.entries.map((row) =>
@@ -74,7 +85,6 @@ export function applySelfInspectionEntrySaveToSessionCache(
     (previous.pendingReviewCount ?? 0) - previousFocusedPendingCount + savedPendingCount
   );
 
-  const focusedEntry = queryEntryIndex === entryIndex ? savedEntry : (previous.focusedEntry ?? null);
   const nextSessionForStatus = {
     ...previous,
     entries,
@@ -106,27 +116,38 @@ export function applySelfInspectionEntrySaveToSessionCache(
 export function patchSelfInspectionSessionCachesAfterEntrySave(
   queryClient: QueryClient,
   sessionId: string,
-  savedEntry: SelfInspectionLotEntryDto
-): void {
+  savedEntry: SelfInspectionLotEntryDto,
+  mode: 'operator' | 'inspector' = 'operator'
+): boolean {
   const queries = queryClient.getQueryCache().findAll({
-    queryKey: selfInspectionQueryKeys.sessionEntriesAll(sessionId)
+    queryKey: mode === 'inspector'
+      ? selfInspectionQueryKeys.inspectorSessionEntriesAll(sessionId)
+      : selfInspectionQueryKeys.sessionEntriesAll(sessionId)
   });
 
+  let needsApprovalStateRefresh = false;
   for (const query of queries) {
     // 仮表示中の entry はサーバー取得で置き換えるまで触らない（取得完了を書き込み再開の合図にするため）。
     if (isSelfInspectionSessionSeedPending(query.state)) continue;
     const keyEntryIndex = query.queryKey[2];
     const queryEntryIndex =
       typeof keyEntryIndex === 'number' && Number.isFinite(keyEntryIndex) ? keyEntryIndex : null;
-    queryClient.setQueryData<SelfInspectionSessionDetailDto>(query.queryKey, (previous) =>
-      applySelfInspectionEntrySaveToSessionCache(previous, savedEntry, queryEntryIndex)
-    );
+    queryClient.setQueryData<SelfInspectionSessionDetailDto>(query.queryKey, (previous) => {
+      if (savedEntry.persistenceStatus === 'confirmed' && previous?.recordApprovalWorkflowStartedAt &&
+          !previous.recordApprovalRequiredAt) {
+        needsApprovalStateRefresh = true;
+      }
+      return applySelfInspectionEntrySaveToSessionCache(previous, savedEntry, queryEntryIndex, mode);
+    });
   }
 
   if (queries.length === 0) {
     queryClient.setQueryData<SelfInspectionSessionDetailDto>(
-      selfInspectionQueryKeys.session(sessionId, savedEntry.entryIndex),
-      (previous) => applySelfInspectionEntrySaveToSessionCache(previous, savedEntry, savedEntry.entryIndex)
+      mode === 'inspector'
+        ? selfInspectionQueryKeys.inspectorSession(sessionId, savedEntry.entryIndex)
+        : selfInspectionQueryKeys.session(sessionId, savedEntry.entryIndex),
+      (previous) => applySelfInspectionEntrySaveToSessionCache(previous, savedEntry, savedEntry.entryIndex, mode)
     );
   }
+  return needsApprovalStateRefresh;
 }

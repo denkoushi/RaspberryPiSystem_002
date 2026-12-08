@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
+import { isSelectableForSheetCreation } from './template-candidate-rules.js';
 import { PART_MEASUREMENT_INSPECTION_DRAWING_EVAL_BUCKET_FHINCD } from './part-measurement-constants.js';
 
 const inspectionDrawingEvaluationExclusion: Prisma.PartMeasurementTemplateWhereInput = {
@@ -44,7 +45,14 @@ export function assertOperableProductionPartMeasurementTemplate(template: { fhin
   }
 }
 
-/** 検査図面実験用編集 UI（URL 直打ち）で保存・確定してよい記録表か */
+export function assertNumericOnlyMeasurementTemplate(template: {
+  items: Array<{ valueKind?: string | null }>;
+}): void {
+  if (!isSelectableForSheetCreation(template)) {
+    throw new ApiError(409, 'OK/NG判定を含むテンプレートは通常の数値測定表・紙帳票では使用できません');
+  }
+}
+
 /** 通常の記録表 API（PATCH / finalize 等）で評価用シートを操作しない */
 export function assertProductionPartMeasurementSheet(sheet: {
   template: { fhincd: string } | null;

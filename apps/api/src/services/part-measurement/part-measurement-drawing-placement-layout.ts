@@ -35,8 +35,8 @@ const points = (map: DimensionMap): TextPoint[] => map.dimensions.map((dimension
 }));
 
 // Keep value matching independent of layout scoring so stricter kind/value rules can replace it.
-function containsValue(dimension: PlacementDimension, value: number): boolean {
-  return (dimension.text.replace(/,/g, '.').match(/\d+(?:\.\d+)?/g) ?? [])
+function containsValue(dimension: PlacementDimension, value: number | null): boolean {
+  return value !== null && (dimension.text.replace(/,/g, '.').match(/\d+(?:\.\d+)?/g) ?? [])
     .some((number) => Math.abs(Number(number) - value) < VALUE_TOLERANCE);
 }
 

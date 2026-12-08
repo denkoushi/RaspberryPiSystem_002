@@ -1,6 +1,13 @@
 /** 加工機日常点検の CSV ダッシュボード（固定 ID） */
 export const MACHINE_DAILY_INSPECTION_DASHBOARD_ID = '7d193f27-52f2-4c5f-be96-071a7208ac4a';
 
+export function assertWeeklySummarySendDate(date: string): void {
+  const at = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== date) {
+    throw new Error('--date は YYYY-MM-DD で指定してください');
+  }
+}
+
 export const MACHINE_CLASS_ORDER: readonly string[] = [
   'マシニングセンター',
   'CNC旋盤',

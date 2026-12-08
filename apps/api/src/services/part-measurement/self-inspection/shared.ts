@@ -81,7 +81,13 @@ export function parseDecimal(value: string | number | null | undefined): Prisma.
   }
 }
 
-export function hasInspectionDrawingTemplate(template: SelfInspectionTemplate): boolean {
+export function hasInspectionDrawingTemplate(template: {
+  isActive: boolean;
+  visualTemplate: Pick<NonNullable<SelfInspectionTemplate['visualTemplate']>, 'drawingImageRelativePath'> | null;
+  items: ReadonlyArray<Pick<SelfInspectionTemplate['items'][number],
+    'markerXRatio' | 'markerYRatio' | 'lowerLimit' | 'upperLimit' | 'valueKind'
+  >>;
+}): boolean {
   if (!template.isActive || !template.visualTemplate?.drawingImageRelativePath?.trim()) return false;
   return template.items.length > 0 && template.items.every((item) => {
     if (item.markerXRatio == null || item.markerYRatio == null) return false;
@@ -175,12 +181,15 @@ export function enrichSessionEntryCountFields<
   };
 }
 
-export function assertEntryUnmodifiedSince(ifUnmodifiedSince: string, entryUpdatedAt: Date): void {
-  const clientAt = new Date(ifUnmodifiedSince);
-  if (Number.isNaN(clientAt.getTime())) {
+export function assertEntryUnmodifiedSince(
+  ifUnmodifiedSince: string | null | undefined,
+  entryUpdatedAt: Date | null
+): void {
+  const clientAt = ifUnmodifiedSince == null ? null : new Date(ifUnmodifiedSince);
+  if (clientAt && Number.isNaN(clientAt.getTime())) {
     throw new ApiError(400, 'ifUnmodifiedSince の形式が不正です');
   }
-  if (clientAt.getTime() !== entryUpdatedAt.getTime()) {
+  if (clientAt?.getTime() !== entryUpdatedAt?.getTime()) {
     throw new ApiError(409, '他端末で更新されています。再読み込みしてください。');
   }
 }

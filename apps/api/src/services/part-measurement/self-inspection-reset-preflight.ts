@@ -7,6 +7,8 @@ import {
   type SelfInspectionTemplateConfig
 } from './self-inspection-config.js';
 
+export { hasInspectionDrawingTemplate as hasInspectionDrawingTemplateForReset } from './self-inspection/shared.js';
+
 export const SELF_INSPECTION_RESET_ACTION_TYPE = 'RESET_SESSION';
 
 export type SelfInspectionResetRestartPayload = {
@@ -44,31 +46,6 @@ export type SelfInspectionSessionResetSnapshot = {
   createdAt: string;
   updatedAt: string;
 };
-
-type InspectionDrawingTemplateLike = {
-  isActive: boolean;
-  visualTemplate?: { drawingImageRelativePath?: string | null } | null;
-  items: Array<{
-    markerXRatio: unknown;
-    markerYRatio: unknown;
-    lowerLimit: unknown;
-    upperLimit: unknown;
-  }>;
-};
-
-export function hasInspectionDrawingTemplateForReset(template: InspectionDrawingTemplateLike): boolean {
-  if (!template.isActive || !template.visualTemplate?.drawingImageRelativePath?.trim()) return false;
-  return (
-    template.items.length > 0 &&
-    template.items.every(
-      (item) =>
-        item.markerXRatio != null &&
-        item.markerYRatio != null &&
-        item.lowerLimit != null &&
-        item.upperLimit != null
-    )
-  );
-}
 
 export function assertSelfInspectionResetConfirmation(input: {
   confirmDestructiveReset: boolean;

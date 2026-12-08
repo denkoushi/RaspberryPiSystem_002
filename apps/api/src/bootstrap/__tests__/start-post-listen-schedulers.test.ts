@@ -199,6 +199,7 @@ const EXPECTED_SCHEDULER_NAMES = [
   'csv-import',
   'kiosk-document-gmail',
   'procedure-video',
+  'weekly-summary',
   'kiosk-document-ocr',
   'work-instruction-gmail',
   'gmail-trash-cleanup',

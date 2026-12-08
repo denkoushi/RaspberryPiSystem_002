@@ -1,9 +1,10 @@
+import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   const tx = {
     $executeRaw: vi.fn(),
-    partMeasurementTemplateSiblingGroup: { create: vi.fn() },
+    partMeasurementTemplateSiblingGroup: { create: vi.fn(), updateMany: vi.fn() },
     partMeasurementTemplate: {
       findFirst: vi.fn(),
       findMany: vi.fn(),
@@ -17,7 +18,7 @@ const mocks = vi.hoisted(() => {
     tx,
     prisma: {
       $transaction: vi.fn(async (callback: (arg: typeof tx) => unknown) => callback(tx)),
-      partMeasurementTemplate: { findMany: vi.fn() }
+      partMeasurementTemplate: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), findFirstOrThrow: vi.fn() }
     }
   };
 });
@@ -51,6 +52,18 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
       visualTemplate: null,
       items: []
     }));
+  });
+
+  it('U66 refuses a judgement template before starting the clone transaction', async () => {
+    mocks.prisma.partMeasurementTemplate.findFirst.mockResolvedValueOnce({
+      fhincd: 'SOURCE', items: [{ valueKind: 'JUDGEMENT' }]
+    });
+
+    await expect(new PartMeasurementTemplateService().cloneActiveTemplateToScheduleKey({
+      sourceTemplateId: 'candidate', targetFhincd: 'PART-1', targetProcessGroup: 'CUTTING',
+      targetResourceCd: 'R1', targetFkojun: '10'
+    })).rejects.toMatchObject({ statusCode: 409 });
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('allows the same part and resource for a different FKOJUN while preserving the requested order key', async () => {
@@ -94,6 +107,21 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
     expect(result.templates[0]?.fkojun).toBe('10');
   });
 
+  it('saves numeric thread depth when its supplement mentions 管用', async () => {
+    await new PartMeasurementTemplateService().createInspectionDrawingTemplateSiblingGroup({
+      fhincd: 'PART-1', processGroup: 'CUTTING', resourceCds: ['R1'], fkojun: '10',
+      name: '図面', visualTemplateId: 'visual-1',
+      items: [{
+        sortOrder: 0, datumSurface: 'A', measurementLabel: 'ネジ穴深さ',
+        measurementPoint: 'ネジ穴深さ M6 正面 管用 治具を使用', nominalValue: 10,
+        lowerLimit: 10, upperLimit: 11, valueKind: 'numeric'
+      }]
+    });
+    expect(mocks.tx.partMeasurementTemplate.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ items: { create: [expect.objectContaining({ valueKind: 'NUMERIC' })] } })
+    }));
+  });
+
   it('lists distinct resources for the same active production part, process and order', async () => {
     mocks.prisma.partMeasurementTemplate.findMany.mockResolvedValueOnce([{ resourceCd: 'R1' }, { resourceCd: 'R2' }]);
     await expect(listActiveProductionThreeKeyTemplateResourceCds(' part-1 ', 'CUTTING', ' 10 '))
@@ -112,6 +140,127 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
       select: { resourceCd: true },
       distinct: ['resourceCd'],
       orderBy: { resourceCd: 'asc' }
+    });
+  });
+
+  it.each([
+    ['10', { fkojun: '10' }],
+    [null, { OR: [{ fkojun: '' }, { fkojun: null }] }]
+  ])('U58: 有効版切替は工順 %s の系譜だけを無効化する', async (fkojun, routeFilter) => {
+    const template = {
+      id: 'old-version', fhincd: 'PART-1', processGroup: 'CUTTING', templateScope: 'THREE_KEY',
+      resourceCd: 'R1', fkojun
+    };
+    mocks.prisma.partMeasurementTemplate.findUnique.mockResolvedValueOnce(template);
+    mocks.prisma.partMeasurementTemplate.findUniqueOrThrow.mockResolvedValueOnce(template);
+
+    await new PartMeasurementTemplateService().setActiveVersion(template.id);
+
+    expect(mocks.tx.partMeasurementTemplate.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        fhincd: { equals: 'PART-1', mode: 'insensitive' },
+        processGroup: 'CUTTING', resourceCd: 'R1', AND: [routeFilter]
+      },
+      data: { isActive: false }
+    });
+    expect(mocks.tx.partMeasurementTemplate.update).toHaveBeenCalledWith({
+      where: { id: template.id }, data: { isActive: true }
+    });
+  });
+
+  describe('工程変更', () => {
+    const source = {
+      id: 'source', fhincd: 'PART-1', processGroup: 'CUTTING', resourceCd: 'R1',
+      templateScope: 'THREE_KEY', fkojun: '10', siblingGroupId: 'group-10'
+    } as const;
+    const service = new PartMeasurementTemplateService();
+
+    beforeEach(() => {
+      vi.spyOn(service, 'getKioskInspectionDrawingTemplateById').mockResolvedValue(source as never);
+      mocks.prisma.partMeasurementTemplate.findFirstOrThrow.mockResolvedValue({ ...source, processGroup: 'GRINDING' });
+      mocks.prisma.partMeasurementTemplate.findMany.mockResolvedValue([]);
+      mocks.tx.partMeasurementTemplate.findFirst.mockResolvedValue(null);
+      mocks.tx.partMeasurementTemplate.findMany.mockResolvedValue([]);
+      mocks.tx.partMeasurementTemplate.updateMany.mockResolvedValue({ count: 1 });
+    });
+
+    it('U59: 工順10の移動を工順20の移動先で妨げず、工順10の全版だけを移動する', async () => {
+      const destination = { id: 'unrelated', fkojun: '20' };
+      mocks.tx.partMeasurementTemplate.findFirst.mockImplementationOnce(async ({ where }) =>
+        !where.AND || where.AND.some((filter: { fkojun: string }) => filter.fkojun === destination.fkojun)
+          ? destination
+          : null
+      );
+
+      await service.changeInspectionDrawingTemplateProcessGroup(source.id, 'GRINDING');
+
+      const scope = {
+        fhincd: { equals: 'PART-1', mode: 'insensitive' },
+        templateScope: 'THREE_KEY', resourceCd: { in: ['R1'] }, AND: [{ fkojun: '10' }]
+      };
+      expect(mocks.tx.partMeasurementTemplate.findFirst).toHaveBeenCalledExactlyOnceWith({
+        where: { ...scope, processGroup: 'GRINDING' }, select: { id: true }
+      });
+      expect(mocks.tx.partMeasurementTemplate.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { ...scope, processGroup: 'CUTTING' }, data: { processGroup: 'GRINDING' }
+      });
+    });
+
+    it('U59: 別工順でもDBの版番号制約に抵触した場合は409を返す', async () => {
+      mocks.tx.partMeasurementTemplate.updateMany.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('duplicate', { code: 'P2002', clientVersion: 'test' })
+      );
+
+      await expect(service.changeInspectionDrawingTemplateProcessGroup(source.id, 'GRINDING'))
+        .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('版番号') });
+      expect(mocks.tx.partMeasurementTemplateSiblingGroup.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('U60: 個別改版で抜けた資源の旧版を兄弟資源に含めない', async () => {
+      // R2 は旧版にグループIDが残り、最新版では null になる。
+      mocks.tx.partMeasurementTemplate.findMany.mockResolvedValueOnce([
+        { resourceCd: 'R1', siblingGroupId: 'group-10' },
+        { resourceCd: 'R2', siblingGroupId: null },
+        { resourceCd: 'R3', siblingGroupId: 'group-10' }
+      ]);
+
+      await service.changeInspectionDrawingTemplateProcessGroup(source.id, 'GRINDING');
+
+      expect(mocks.tx.partMeasurementTemplate.findMany).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          fhincd: { equals: 'PART-1', mode: 'insensitive' }, templateScope: 'THREE_KEY',
+          processGroup: 'CUTTING', AND: [{ fkojun: '10' }]
+        },
+        select: { resourceCd: true, siblingGroupId: true },
+        orderBy: { version: 'desc' },
+        distinct: ['resourceCd']
+      });
+      expect(mocks.tx.partMeasurementTemplate.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ resourceCd: { in: ['R1', 'R3'] } })
+      }));
+    });
+
+    it('利用停止した兄弟資源の全版もグループと一緒に工程変更する', async () => {
+      const latestVersions = [
+        { resourceCd: 'R1', siblingGroupId: 'group-10', isActive: true },
+        { resourceCd: 'R3', siblingGroupId: 'group-10', isActive: false }
+      ];
+      mocks.tx.partMeasurementTemplate.findMany.mockImplementationOnce(async ({ where }) =>
+        latestVersions.filter((row) => where.isActive === undefined || row.isActive === where.isActive)
+      );
+
+      await service.changeInspectionDrawingTemplateProcessGroup(source.id, 'GRINDING');
+
+      expect(mocks.tx.partMeasurementTemplate.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          fhincd: { equals: 'PART-1', mode: 'insensitive' }, templateScope: 'THREE_KEY',
+          processGroup: 'CUTTING', resourceCd: { in: ['R1', 'R3'] }, AND: [{ fkojun: '10' }]
+        },
+        data: { processGroup: 'GRINDING' }
+      });
+      expect(mocks.tx.partMeasurementTemplateSiblingGroup.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { id: 'group-10' }, data: { processGroup: 'GRINDING' }
+      });
     });
   });
 
