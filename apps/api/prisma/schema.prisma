@@ -6280,6 +6280,30 @@ model ProcedureManualMailDelivery {
   @@index([documentId, sentAt])
 }
 
+enum WeeklySummaryDeliveryStatus {
+  SENDING
+  SENT
+  FAILED
+}
+
+model WeeklySummaryDelivery {
+  periodEnd      DateTime                    @id @db.Date
+  status         WeeklySummaryDeliveryStatus
+  recipients     String[]
+  gmailMessageId String?
+  pdfSha256      String                      @db.Char(64)
+  jsonSha256     String                      @db.Char(64)
+  pageCount      Int
+  pdfByteSize    Int
+  jsonByteSize   Int
+  attemptCount   Int                         @default(1)
+  lastError      String?
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+
+  @@index([status, updatedAt])
+}
+
 enum ProcedureVideoStatus {
   PENDING
   PROCESSING

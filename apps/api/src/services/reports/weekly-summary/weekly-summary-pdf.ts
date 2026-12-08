@@ -42,6 +42,10 @@ const CHECK_SCRIPT = `(() => {
 
 const PAGE_TYPE = /\/Type\s*\/Page(?![\w])/g;
 
+export function countWeeklySummaryPdfPages(pdf: Buffer): number {
+  return pdf.toString('latin1').match(PAGE_TYPE)?.length ?? 0;
+}
+
 export async function renderWeeklySummaryPdf(browser: Browser, pageData: WeeklySummaryPageData): Promise<Buffer> {
   const context = await browser.newContext({ viewport: { width: 900, height: 1200 }, serviceWorkers: 'block' });
   try {
@@ -63,7 +67,7 @@ export async function renderWeeklySummaryPdf(browser: Browser, pageData: WeeklyS
       const pdf = Buffer.from(
         await page.pdf({ format: 'A4', printBackground: true, margin: { top: '0', right: '0', bottom: '0', left: '0' }, tagged: false, outline: false }),
       );
-      const pdfPages = pdf.toString('latin1').match(PAGE_TYPE)?.length ?? 0;
+      const pdfPages = countWeeklySummaryPdfPages(pdf);
       if (pdfPages !== sections) throw new Error(`週次サマリー: PDF が${pdfPages}ページで、ページ数(${sections})と合わない`);
       return pdf;
     } finally {
