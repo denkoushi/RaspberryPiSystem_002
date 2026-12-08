@@ -168,6 +168,11 @@ export function useKioskGrindingPlanningBoardProgressive(
       const result = await refetch(queryOptions);
       if (result.isError) return result;
       if (currentScopeRef.current !== paramsKey) return { data: undefined, isError: true, error: new Error('一覧の取得が中断されました。') };
+      if (previousSettlement?.paramsKey === paramsKey && !previousSettlement.isError &&
+        previousSettlement.updatedAt === result.dataUpdatedAt && previousSettlement.data && result.data &&
+        previousSettlement.data.snapshotId === result.data.snapshotId && previousSettlement.data.sourceRevision === result.data.sourceRevision) {
+        return previousSettlement;
+      }
       return await new Promise<Settlement>((resolve) => {
         const waiter = (settlement: Settlement) => {
           if (settlement !== previousSettlement && (settlement.paramsKey !== paramsKey || settlement.updatedAt >= result.dataUpdatedAt)) {

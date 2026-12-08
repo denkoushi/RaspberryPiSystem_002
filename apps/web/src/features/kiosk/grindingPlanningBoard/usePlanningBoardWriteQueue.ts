@@ -4,16 +4,18 @@ import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { PieceOperationBlockedError, withPieceOpResult } from './planningBoardPieceOps';
-import { isPlanningBoardWriteConflict } from './planningBoardWriteConflict';
+import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
+import { acceptSavedLaneRevisions, applySavedMountTiming, keepNewerSavedItems, savedFields } from './planningBoardWriteProjection';
+import { guardsLane, laneKey, overlap, readRefreshedBoard, requireViewedLanes, sameBoardView, sharesLane, waitForPlanningBoardRead } from './planningBoardWriteRecovery';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
+import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision } from './planningBoardWriteProjection';
+import type { RefreshedPlanningBoard } from './planningBoardWriteRecovery';
 import type { GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
 export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpecialDue?: 'today' | 'overnight' | null };
 export type PlanningBoardWriteDisplay = { items: PlanningBoardDisplayItem[]; order: string[]; uncheckedFseibans: string[] };
 type MountTiming = { itemId: string; expectedCountingStartedAt: string; countingStartedAt: string };
-// Server values this saved timing replaced; a refresh still showing one of them is older than the save.
-type KeptMountTiming = { countingStartedAt: string; superseded: ReadonlySet<string> };
 export type PlanningBoardWriteResult = {
   mountTiming?: MountTiming;
   previousLaneRevisions?: GrindingPlanningBoardLaneRevisions;
@@ -54,19 +56,17 @@ export type PlanningBoardWrite = {
   guardOrder?: boolean;
   laneBaseline?: GrindingPlanningBoardLaneRevisions;
   laneResources?: readonly (string | null)[];
-  itemWrite?: { id: string; part: string; wait: boolean };
+  itemWrite?: { id: string; part: string; wait: boolean; rowCompletion?: boolean };
   refreshLanes?: boolean;
   refreshPart?: boolean;
   apply: (display: PlanningBoardWriteDisplay) => PlanningBoardWriteDisplay;
   save: (context: PlanningBoardWriteContext) => Promise<PlanningBoardWriteResult>;
-  onSaved?: (result: PlanningBoardWriteResult) => void;
+  onSaved?: (result: PlanningBoardWriteResult, sentLanes: ReadonlyMap<string, string>) => void | false;
   onFailed?: (error: unknown) => void;
   onDiscarded?: () => void;
 };
 const NO_ITEM_IDS: ReadonlySet<string> = new Set();
 type QueuedWrite = PlanningBoardWrite & { viewedRevision: string; viewedChecks: string[]; viewedOrder: string[] };
-type SavedRevision = { revision: string; superseded: Set<string> };
-type Confirmed = { item: GrindingPlanningBoardItem; stale: Set<string> };
 type Options = {
   scope: string;
   items: GrindingPlanningBoardItem[];
@@ -82,82 +82,102 @@ type Options = {
   onError: (error: unknown) => void;
 };
 
-function readRefreshedBoard(result: unknown) {
-  if (!result || typeof result !== 'object') return;
-  if ('isError' in result && result.isError) throw new Error('Refresh failed');
-  const data = 'data' in result ? result.data : null;
-  return data && typeof data === 'object' && 'sourceRevision' in data && typeof data.sourceRevision === 'string'
-    ? data as Pick<Options, 'sourceRevision' | 'items' | 'laneRevisions'> : undefined;
-}
+const staleWrite = () => new PieceOperationBlockedError(planningBoardStaleWriteMessage, true);
 
-const laneKey = (resource: string | null) => resource?.trim().toUpperCase() || '未設定';
+const createState = (options: Options) => ({ scope: options.scope, writes: [] as QueuedWrite[], confirmed: new Map<string, ConfirmedPlanningBoardItem>(),
+  pieceSets: new Map<string, SessakuPiecesMutationResponse>(),
+  mountTimings: new Map<string, KeptMountTiming>(), laneRevisions: new Map<string, SavedLaneRevision>(),
+  requiredLanes: new Set<string>(), recovery: undefined as { abort: AbortController; done: Promise<boolean>; blocking: boolean } | undefined,
+  refreshDependencies: [] as Array<(write: PlanningBoardWrite) => boolean>,
+  refreshed: undefined as { board: RefreshedPlanningBoard; viewed: Options } | undefined,
+  saving: false,
+  confirmedOrder: null as null | { order: string[]; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
+  sourceRevision: options.sourceRevision, savedRevision: undefined as string | undefined, staleRevisions: new Set<string>(),
+  awaitingItems: new Map<string, { items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> }>(),
+  blockedAt: null as null | { items: GrindingPlanningBoardItem[]; sourceRevision: string }, running: false, blocked: false });
 
-function overlap(a: PlanningBoardWrite, b: PlanningBoardWrite, scopedOrder = false): boolean {
-  return Boolean(a.order && b.order && (!scopedOrder || !a.laneResources?.length || !b.laneResources?.length ||
-    a.laneResources.some((resource) => b.laneResources?.some((other) => laneKey(resource) === laneKey(other))))) ||
-    a.itemIds.some((id) => b.itemIds.includes(id)) ||
-    Boolean((a.wholeSeiban || b.wholeSeiban) && a.seibans.some((id) => b.seibans.includes(id)));
-}
-function savedFields(base: GrindingPlanningBoardItem, saved: GrindingPlanningBoardItem): GrindingPlanningBoardItem {
-  return { ...base, itemRevision: saved.itemRevision, version: saved.version,
-    alternateRank: saved.alternateRank, effectiveResourceCd: saved.effectiveResourceCd,
-    effectiveDueDate: saved.effectiveDueDate, specialDue: saved.specialDue, orderPinned: saved.orderPinned,
-    ...(base.mountedResourceCd && (base.mountedResourceCd !== saved.effectiveResourceCd || saved.entered === false && base.entered)
-      ? { mountedResourceCd: null, countingStartedAt: null } : {}),
-    ...(saved.entered === undefined ? {} : { entered: saved.entered }) };
-}
-
-function newerItem(item: GrindingPlanningBoardItem, candidate: GrindingPlanningBoardItem | undefined) {
-  if (!candidate) return item;
-  const pieceVersion = item.pieceSetVersion ?? 0;
-  const candidatePieceVersion = candidate.pieceSetVersion ?? 0;
-  return candidatePieceVersion > pieceVersion || (candidatePieceVersion === pieceVersion && candidate.version > item.version)
-    ? candidate : item;
-}
-
-function applySavedMountTiming<T extends GrindingPlanningBoardItem | GrindingPlanningBoardTestBar>(item: T, timing: KeptMountTiming | undefined): T {
-  return timing && item.countingStartedAt && item.countingStartedAt !== timing.countingStartedAt && timing.superseded.has(item.countingStartedAt)
-    ? { ...item, countingStartedAt: timing.countingStartedAt } : item;
-}
+const viewedRefresh = (current: ReturnType<typeof createState>, viewed: Options) =>
+  current.refreshed && sameBoardView(current.refreshed.viewed, viewed) ? current.refreshed.board : undefined;
 
 /** A single board writer keeps accepted display intents above acknowledged server state. */
 export function usePlanningBoardWriteQueue(options: Options) {
   const { gate } = usePlanningBoardOffline();
   const latest = useRef(options);
   latest.current = options;
-  const createState = () => ({ scope: options.scope, writes: [] as QueuedWrite[], confirmed: new Map<string, Confirmed>(),
-    pieceSets: new Map<string, SessakuPiecesMutationResponse>(),
-    mountTimings: new Map<string, KeptMountTiming>(), laneRevisions: new Map<string, SavedRevision>(),
-    dirtyLanes: new Map<string, symbol>(), dirtyParts: new Map<string, symbol>(),
-    refreshedParts: new Map<string, Map<string, GrindingPlanningBoardItem>>(),
-    refreshing: undefined as symbol | undefined, resume: undefined as ((retry: boolean) => void) | undefined,
-    confirmedOrder: null as null | { order: string[]; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
-    sourceRevision: options.sourceRevision, savedRevision: undefined as string | undefined, staleRevisions: new Set<string>(),
-    awaitingItems: new Map<string, { items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> }>(),
-    blockedAt: null as null | { items: GrindingPlanningBoardItem[]; sourceRevision: string }, running: false, recovering: 0, blocked: false });
-  const state = useRef(createState());
+  const state = useRef(createState(options));
   const mounted = useRef(true);
   const [revision, render] = useState(0);
   const changed = useCallback(() => { if (mounted.current) render((value) => value + 1); }, []);
+  const discard = (current: typeof state.current, error: Error) => {
+    current.recovery?.abort.abort();
+    for (const write of current.writes.slice(current.saving ? 1 : 0).reverse()) write.onFailed?.(error);
+    if (current.saving) current.writes[0]?.onDiscarded?.();
+    current.writes = [];
+  };
   useEffect(() => { mounted.current = true; return () => {
     mounted.current = false;
-    const current = state.current;
-    const saving = current.running && !current.recovering && !current.resume;
-    const unsent = current.writes.slice(saving ? 1 : 0);
-    for (const write of unsent.reverse()) write.onFailed?.(new Error('Board unmounted'));
-    if (saving) current.writes[0]?.onDiscarded?.();
-    current.writes = [];
-    current.resume?.(false);
+    discard(state.current, new Error('Board unmounted'));
   }; }, []);
+  useLayoutEffect(() => {
+    const current = state.current;
+    if (current.scope === options.scope) return;
+    state.current = createState(options);
+    const error = staleWrite();
+    if (current.recovery && current.writes.length) latest.current.onError(error);
+    discard(current, error);
+    changed();
+  // State is reconstructed only when the owning board scope changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [options.scope, changed]);
+
+  const acceptBoard = useCallback((current: typeof state.current, board: RefreshedPlanningBoard) => {
+    current.refreshed = { board, viewed: latest.current };
+    current.confirmed = keepNewerSavedItems(board.items, current.confirmed);
+    current.confirmedOrder = null;
+    current.pieceSets.clear(); current.mountTimings.clear(); current.laneRevisions.clear();
+    current.sourceRevision = board.sourceRevision; current.savedRevision = undefined; current.staleRevisions.clear();
+    current.blocked = false; current.blockedAt = null; current.awaitingItems.clear(); current.requiredLanes.clear(); current.refreshDependencies = [];
+    changed();
+  }, [changed]);
+
+  const recover = useCallback((current: typeof state.current, affectsLoad?: boolean, read = () => latest.current.refresh(affectsLoad), blocking = true) => {
+    if (current.recovery) {
+      if (blocking && !current.recovery.blocking) { current.recovery.blocking = true; changed(); }
+      return current.recovery.done;
+    }
+    const generation = gate.generation();
+    const abort = new AbortController();
+    const isCurrent = () => mounted.current && state.current === current && latest.current.scope === current.scope && generation === gate.generation();
+    const done = (async () => {
+      try {
+        const result = await waitForPlanningBoardRead(read, abort.signal);
+        if (!isCurrent() || abort.signal.aborted) return false;
+        const board = readRefreshedBoard(result, current.requiredLanes);
+        if (isOlderPlanningBoardRevision(board.sourceRevision, current.sourceRevision)) throw staleWrite();
+        acceptBoard(current, board);
+        return true;
+      } catch {
+        if (isCurrent() && !abort.signal.aborted) {
+          current.blockedAt = { items: latest.current.items, sourceRevision: latest.current.sourceRevision };
+          current.blocked = true;
+        }
+        return false;
+      } finally {
+        current.recovery = undefined;
+        if (isCurrent()) changed();
+      }
+    })();
+    current.recovery = { abort, done, blocking };
+    changed();
+    return done;
+  }, [acceptBoard, changed, gate]);
+
+  const refreshed = state.current.refreshed;
+  const read = state.current.scope === options.scope ? viewedRefresh(state.current, options) : undefined;
   useEffect(() => {
     const current = state.current;
-    if (current.scope !== options.scope) {
-      state.current = createState();
-      current.resume?.(false);
-      changed();
-      return;
-    }
-    if ((current.running && !current.resume) || current.recovering || isOlderPlanningBoardRevision(options.sourceRevision, current.sourceRevision)) return;
+    if (current.refreshed && !read) current.refreshed = undefined;
+    if (current.running || current.recovery || read || isOlderPlanningBoardRevision(options.sourceRevision, current.sourceRevision)) return;
     let dirty = false;
     for (const [parent, saved] of current.pieceSets) {
       if (options.items.some((item) => (item.parentItemId ?? item.itemId) === parent &&
@@ -165,11 +185,13 @@ export function usePlanningBoardWriteQueue(options: Options) {
         current.pieceSets.delete(parent); dirty = true;
       }
     }
-    if (current.blocked && current.blockedAt && (current.blockedAt.sourceRevision !== options.sourceRevision || current.blockedAt.items !== options.items)) {
-      current.confirmed.clear(); current.confirmedOrder = null;
-      current.mountTimings.clear(); current.laneRevisions.clear();
+    if (current.blocked && current.blockedAt &&
+      (current.blockedAt.sourceRevision !== options.sourceRevision || current.blockedAt.items !== options.items) &&
+      [...current.requiredLanes].every((lane) => options.laneRevisions?.[lane])) {
+      current.confirmed.clear(); current.confirmedOrder = null; current.pieceSets.clear();
+      current.mountTimings.clear(); current.laneRevisions.clear(); current.awaitingItems.clear();
       current.sourceRevision = options.sourceRevision; current.savedRevision = undefined; current.staleRevisions.clear();
-      current.blocked = false; current.blockedAt = null; dirty = true;
+      current.blocked = false; current.blockedAt = null; current.requiredLanes.clear(); current.refreshDependencies = []; dirty = true;
     }
     for (const [seiban, baseline] of current.awaitingItems) {
       const present = options.items.filter((item) => item.fseiban === seiban);
@@ -179,7 +201,6 @@ export function usePlanningBoardWriteQueue(options: Options) {
           !baseline.items.some((old) => old.itemId === item.itemId && old.itemRevision === item.itemRevision))
         : options.sourceRevision !== baseline.sourceRevision)) {
         current.awaitingItems.delete(seiban); dirty = true;
-        current.resume?.(false);
       }
     }
     for (const item of options.items) {
@@ -207,23 +228,20 @@ export function usePlanningBoardWriteQueue(options: Options) {
       current.sourceRevision = options.sourceRevision; current.savedRevision = undefined; current.staleRevisions.clear();
     }
     if (dirty) changed();
-  // State is reconstructed only when the owning board scope changes.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [options.scope, options.items, options.order, options.sourceRevision, options.laneRevisions, revision, changed]);
-  useEffect(() => { state.current.resume?.(true); }, [options.items, options.laneRevisions, options.snapshotId]);
+  }, [options.scope, options.items, options.order, options.sourceRevision, options.laneRevisions, read, revision, changed]);
 
   const previousDisplay = useRef<{ scope: string; items: PlanningBoardDisplayItem[] } | undefined>(undefined);
   const display = useMemo(() => {
     const current = state.current;
     if (current.scope !== options.scope) return { items: options.items, order: options.order, uncheckedFseibans: options.uncheckedFseibans ?? [] };
     let result: PlanningBoardWriteDisplay = {
-      items: [...current.pieceSets.values()].reduce<PlanningBoardDisplayItem[]>((items, saved) => withPieceOpResult(items, saved), options.items).map((item) => {
+      items: [...current.pieceSets.values()].reduce<PlanningBoardDisplayItem[]>((items, saved) => withPieceOpResult(items, saved), read?.items ?? options.items).map((item) => {
         const saved = current.confirmed.get(item.itemId)?.item;
         const base = saved ? savedFields(item, saved) : item;
         return applySavedMountTiming(base, current.mountTimings.get(item.itemId));
       }),
-      order: current.confirmedOrder?.order ?? options.order,
-      uncheckedFseibans: current.confirmedOrder?.uncheckedFseibans ?? options.uncheckedFseibans ?? []
+      order: current.confirmedOrder?.order ?? read?.registeredFseibans ?? options.order,
+      uncheckedFseibans: current.confirmedOrder?.uncheckedFseibans ?? read?.uncheckedFseibans ?? read?.excelNonMachineFseibans ?? options.uncheckedFseibans ?? []
     };
     for (const write of current.writes) result = write.apply(result);
     if (previousDisplay.current?.scope === options.scope) {
@@ -231,12 +249,12 @@ export function usePlanningBoardWriteQueue(options: Options) {
       result = { ...result, items: sharePlanningBoardItems(previousDisplay.current.items, result.items) };
     }
     return result;
-  // Ref-owned queue mutations invalidate the projection through revision.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [options.scope, options.items, options.order, options.uncheckedFseibans, revision]);
+  }, [options.scope, options.items, options.order, options.uncheckedFseibans, read, revision]);
   useLayoutEffect(() => { previousDisplay.current = { scope: options.scope, items: display.items }; }, [options.scope, display.items]);
 
   const testBarTiming = useMemo(() => ({
+    read: read && refreshed,
     project: (bars: GrindingPlanningBoardTestBar[]) => {
       const current = state.current;
       if (current.scope !== options.scope) return bars;
@@ -254,7 +272,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     },
     reconcile: (bars: GrindingPlanningBoardTestBar[]) => {
       const current = state.current;
-      if (current.scope !== options.scope || current.running || current.recovering) return;
+      if (current.scope !== options.scope || current.running || current.recovery) return;
       let dirty = false;
       for (const [id, timing] of current.mountTimings) {
         if (!id.startsWith('test:')) continue;
@@ -263,93 +281,93 @@ export function usePlanningBoardWriteQueue(options: Options) {
       }
       if (dirty) changed();
     }
-  // Ref-owned timings and writes change with revision.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [options.scope, revision, changed]);
+  }), [options.scope, read, refreshed, revision, changed]);
 
   useEffect(() => gate.subscribeReadOnly(() => {
     const current = state.current;
     for (const write of current.writes) write.onDiscarded?.();
     current.writes = [];
-    state.current = { ...current, writes: [], confirmed: new Map(), pieceSets: new Map(), mountTimings: new Map(), laneRevisions: new Map(), confirmedOrder: null, staleRevisions: new Set(), awaitingItems: new Map(), dirtyLanes: new Map(), dirtyParts: new Map(), refreshedParts: new Map(), refreshing: undefined, resume: undefined, blockedAt: null, running: false, recovering: 0, blocked: false };
-    current.resume?.(false);
-  }), [gate]);
+    current.recovery?.abort.abort();
+    state.current = createState(latest.current);
+    changed();
+  }), [gate, changed]);
 
   const enqueue = useCallback((write: PlanningBoardWrite): boolean => {
     if (!gate.attempt()) return false;
     const generation = gate.generation();
     const current = state.current;
-    if (current.scope !== latest.current.scope || current.blocked || current.recovering ||
+    if (current.scope !== latest.current.scope || current.blocked || current.recovery?.blocking ||
       current.writes.some((pending) => !(write.itemWrite?.wait && pending.itemWrite) &&
         (write.exclusive || pending.exclusive) && overlap(pending, write)) ||
       (!write.itemWrite?.wait && write.seibans.some((id) => current.awaitingItems.has(id)))) return false;
-    current.writes.push({ ...write, viewedRevision: latest.current.sourceRevision, viewedChecks: latest.current.uncheckedFseibans ?? [], viewedOrder: latest.current.order,
-      laneBaseline: write.laneBaseline ?? latest.current.laneRevisions });
+    const fresh = viewedRefresh(current, latest.current);
+    const baseline = write.laneBaseline ?? (fresh ?? latest.current).laneRevisions;
+    const laneBaseline = baseline && Object.fromEntries(Object.entries(baseline).map(([lane, hash]) => {
+      const saved = current.laneRevisions.get(lane);
+      return [lane, !write.laneBaseline && saved?.superseded.has(hash) ? saved.revision : hash];
+    }));
+    const queued = { ...write, viewedRevision: fresh?.sourceRevision ?? latest.current.sourceRevision,
+      viewedChecks: fresh?.uncheckedFseibans ?? fresh?.excelNonMachineFseibans ?? latest.current.uncheckedFseibans ?? [],
+      viewedOrder: fresh?.registeredFseibans ?? latest.current.order, laneBaseline };
+    if (current.refreshDependencies.some((dependsOnRead) => dependsOnRead(queued))) {
+      const error = staleWrite();
+      (write.reportFailure ?? latest.current.onError)(error);
+      write.onFailed?.(error);
+      return false;
+    }
+    current.writes.push(queued);
+    // Read again after the independent save so an older GET cannot clear its acknowledgement.
+    current.recovery?.abort.abort();
     changed();
-    if (current.running) { current.resume?.(true); return true; }
+    if (current.running) return true;
     current.running = true;
     if (!write.quiet) latest.current.onStart(write.label);
     const run = async () => {
       let failed = false;
       let needsRefresh = false;
       let affectsLoad = false;
-      let retryRefresh = true;
       let lastLabel = write.quiet ? null : write.label;
-      const isCurrent = () => mounted.current && current === state.current && generation === gate.generation();
-      const refresh = () => {
-        const lanes = [...current.dirtyLanes];
-        const parts = [...current.dirtyParts];
-        const request = Symbol();
-        current.refreshing = request;
-        void Promise.resolve().then(() => isCurrent() && latest.current.refresh(affectsLoad, current.sourceRevision)).then((result) => {
-          if (!isCurrent() || current.refreshing !== request) return;
-          const board = readRefreshedBoard(result);
-          if (!board || isOlderPlanningBoardRevision(board.sourceRevision, current.sourceRevision)) return;
-          for (const [lane, token] of lanes) {
-            const revision = board.laneRevisions?.[lane];
-            if (!revision || current.dirtyLanes.get(lane) !== token) continue;
-            const previous = current.laneRevisions.get(lane);
-            const superseded = new Set(previous?.superseded);
-            if (previous) superseded.add(previous.revision);
-            for (const baseline of [latest.current.laneRevisions, ...current.writes.map((pending) => pending.laneBaseline)]) {
-              if (baseline?.[lane]) superseded.add(baseline[lane]);
-            }
-            superseded.delete(revision);
-            current.laneRevisions.set(lane, { revision, superseded });
-            current.dirtyLanes.delete(lane);
-          }
-          if (Array.isArray(board.items)) for (const [part, token] of parts) {
-            if (current.dirtyParts.get(part) !== token) continue;
-            current.refreshedParts.set(part, new Map(board.items.filter((item) => item.fhincd?.trim() === part).map((item) => [item.itemId, item])));
-            current.dirtyParts.delete(part);
-          }
-          current.resume?.(false);
-        }).catch(() => {
-          // Keep dependent writes queued until a later refresh succeeds.
-        }).finally(() => { if (current.refreshing === request) current.refreshing = undefined; });
+      const rowProofs = new Map(current.confirmed);
+      const isCurrent = () => mounted.current && current === state.current && current.scope === latest.current.scope && generation === gate.generation();
+      const requireLanes = (keys: Iterable<string>) =>
+        requireViewedLanes(current.requiredLanes, keys, (viewedRefresh(current, latest.current) ?? latest.current).laneRevisions);
+      const cancel = (matches: (pending: QueuedWrite) => boolean, error: unknown) => {
+        const cancelled: QueuedWrite[] = [];
+        current.writes = current.writes.filter((candidate) => {
+          if (!matches(candidate)) return true;
+          cancelled.push(candidate);
+          return false;
+        });
+        for (const candidate of cancelled.reverse()) candidate.onFailed?.(error);
+        return cancelled.length > 0;
       };
-      const waitsForRead = (pending: QueuedWrite) =>
-        Boolean(!pending.itemWrite && pending.laneBaseline && pending.laneResources?.length &&
-          (pending.laneResources.some((resource) => current.dirtyLanes.has(laneKey(resource))) ||
-            pending.itemIds.some((id) => {
-              const saved = current.confirmed.get(id)?.item;
-              return saved && current.dirtyLanes.has(laneKey(planningBoardItemResource(saved)));
-            }))) ||
-        Boolean(pending.itemWrite && (current.dirtyParts.has(pending.itemWrite.part) ||
-          pending.seibans.some((id) => current.awaitingItems.has(id))));
       try {
-        while (isCurrent() && current.writes.length > 0) {
-          const index = current.writes.findIndex((pending, index) => !waitsForRead(pending) &&
+        while (isCurrent()) {
+          if (current.recovery) {
+            await current.recovery.done;
+            needsRefresh = false;
+            continue;
+          }
+          if (!current.writes.length) {
+            if (current.blocked || !current.refreshDependencies.length) break;
+            await recover(current, affectsLoad, undefined, false);
+            needsRefresh = false;
+            continue;
+          }
+          const index = current.writes.findIndex((pending, index) =>
+            !pending.seibans.some((id) => current.awaitingItems.has(id)) &&
             !current.writes.slice(0, index).some((prior) => overlap(prior, pending, true)));
           if (index < 0) {
-            if (needsRefresh || (retryRefresh && !current.refreshing)) refresh();
+            const success = await recover(current, affectsLoad);
+            if (!isCurrent()) return;
             needsRefresh = false;
-            retryRefresh = false;
-            await new Promise<void>((resolve) => { current.resume = (retry) => {
-              current.resume = undefined;
-              retryRefresh = retry;
-              resolve();
-            }; });
+            if (!success) {
+              failed = true;
+              const error = staleWrite();
+              cancel(() => true, error);
+              latest.current.onError(error);
+            }
             continue;
           }
           const [next] = current.writes.splice(index, 1);
@@ -362,48 +380,58 @@ export function usePlanningBoardWriteQueue(options: Options) {
           const advance = ownSave && viewed && ownSave.boardVersion > viewed.boardVersion ? ownSave : undefined;
           const requestRevision = !next.guardOrder ? current.sourceRevision : advance
             ? JSON.stringify({ ...viewed, boardVersion: advance.boardVersion }) : viewedRevision;
-          const { items: requestItems, sourceRevision: readRevision } = latest.current;
+          const requestItems = current.refreshed?.board.items ?? latest.current.items;
+          const readRevision = current.refreshed?.board.sourceRevision ?? latest.current.sourceRevision;
           const sentLanes = new Map<string, string>();
+          const sentItems = new Map<string, GrindingPlanningBoardItem>();
           try {
             const laneRevisions: PlanningBoardWriteContext['laneRevisions'] = next.laneBaseline && ((resources) => Object.fromEntries(resources.flatMap((cd) => {
               const key = laneKey(cd);
-              const viewed = next.laneBaseline![key];
-              if (!viewed) return [];
-              const saved = current.laneRevisions.get(key);
-              const revision = saved?.superseded.has(viewed) ? saved.revision : viewed;
+              const revision = next.laneBaseline![key];
+              if (!revision) return [];
               sentLanes.set(key, revision);
               return [[key, revision]];
             })));
+            current.saving = true;
             const result = await gate.run(() => next.save({
               sourceRevision: requestRevision,
               order: current.confirmedOrder?.order ?? next.viewedOrder,
               expectedUncheckedFseibans: advance ? current.confirmedOrder?.uncheckedFseibans ?? next.viewedChecks : undefined,
-              item: (original) => newerItem(current.confirmed.get(original.itemId)?.item ?? original,
-                current.refreshedParts.get(original.fhincd?.trim() ?? '')?.get(original.itemId)),
+              item: (original) => {
+                const saved = rowProofs.get(original.itemId);
+                const item = saved?.proven.has(original.itemRevision) ? saved.item : original;
+                if (next.itemIds.includes(item.itemId)) sentItems.set(item.itemId, item);
+                return item;
+              },
               laneRevisions,
               laneGuard: (category, resources) => laneRevisions ? { laneCategory: category, laneRevisions: laneRevisions(resources) } : {},
             }));
             if (!isCurrent()) return;
-            if (next.refreshPart && next.itemWrite) current.dirtyParts.set(next.itemWrite.part, Symbol());
-            if (next.refreshLanes && latest.current.laneRevisions) {
+            current.saving = false;
+            current.writes.shift();
+            const unproven = acceptSavedLaneRevisions(current.laneRevisions, current.writes, result, sentLanes);
+            if (next.refreshLanes || next.refreshPart || unproven.size) {
               const affected = new Set([...next.itemIds, ...(result.pieceSet?.affectedItemIds ?? [])]);
-              for (const item of [...requestItems, ...(result.pieceSet?.pieces ?? [])]) {
-                if (affected.has(item.itemId) || affected.has(item.parentItemId ?? '') ||
-                  (next.refreshPart && item.fhincd?.trim() === next.itemWrite?.part)) {
-                  current.dirtyLanes.set(laneKey(planningBoardItemResource(item)), Symbol());
-                }
+              const part = next.refreshPart ? next.itemWrite?.part : undefined;
+              const changedRows = [...requestItems, ...(result.pieceSet?.pieces ?? [])].filter((item) =>
+                affected.has(item.itemId) || affected.has(item.parentItemId ?? '') || Boolean(part && item.fhincd?.trim() === part));
+              const itemRefresh = next.refreshLanes || next.refreshPart;
+              const lanes = itemRefresh
+                ? new Set([...(next.laneResources ?? []), ...changedRows.map(planningBoardItemResource)].map(laneKey)) : unproven;
+              const error = staleWrite();
+              // A regular row's completion and undo only send its stable source row ID.
+              const dependsOnRead = (pending: PlanningBoardWrite) => Boolean(itemRefresh &&
+                !(next.itemWrite?.rowCompletion && pending.itemWrite?.rowCompletion) && (overlap(next, pending, true) ||
+                pending.itemIds.some((id) => affected.has(id)) || (part && pending.itemWrite?.part === part))) ||
+                [...lanes].some((lane) => guardsLane(pending, lane) && (itemRefresh ||
+                  pending.laneBaseline?.[lane] !== result.laneRevisions?.[lane]));
+              const cancelled = cancel(dependsOnRead, error);
+              requireLanes(lanes);
+              if (current.requiredLanes.size || part || cancelled) current.refreshDependencies.push(dependsOnRead);
+              if (cancelled) {
+                failed = true;
+                latest.current.onError(error);
               }
-              for (const resource of next.laneResources ?? []) current.dirtyLanes.set(laneKey(resource), Symbol());
-            }
-            // Incorporate all acknowledged lanes, including lanes outside the request.
-            for (const [key, revision] of Object.entries(result.laneRevisions ?? {})) {
-              const previous = current.laneRevisions.get(key);
-              const baseline = result.previousLaneRevisions?.[key] ?? sentLanes.get(key) ?? previous?.revision ?? next.laneBaseline?.[key];
-              if (baseline === revision) continue;
-              const superseded = new Set(previous && previous.revision === baseline ? previous.superseded : []);
-              if (baseline) superseded.add(baseline);
-              superseded.delete(revision);
-              current.laneRevisions.set(key, { revision, superseded });
             }
             if (result.mountTiming) {
               const timing = result.mountTiming;
@@ -420,6 +448,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
               current.pieceSets.set(saved.parentItemId, saved);
               for (const id of new Set([...next.itemIds, ...(saved.affectedItemIds ?? [])])) {
                 current.confirmed.delete(id);
+                rowProofs.delete(id);
                 current.mountTimings.delete(id);
               }
             }
@@ -434,13 +463,18 @@ export function usePlanningBoardWriteQueue(options: Options) {
             const latestById = new Map(latest.current.items.map((item) => [item.itemId, item]));
             const requestById = requestItems === latest.current.items ? latestById : new Map(requestItems.map((item) => [item.itemId, item]));
             for (const item of result.items ?? []) {
-              const previous = current.confirmed.get(item.itemId);
+              const previous = rowProofs.get(item.itemId);
               const base = latestById.get(item.itemId);
               const stale = new Set(previous?.stale);
               if (previous) stale.add(previous.item.itemRevision);
               const requestItem = requestById.get(item.itemId);
               if (requestItem) stale.add(requestItem.itemRevision);
-              current.confirmed.set(item.itemId, { item: base ? savedFields(base, item) : item, stale });
+              const sent = sentItems.get(item.itemId);
+              const proven = new Set(previous?.item.itemRevision === sent?.itemRevision ? previous?.proven : []);
+              if (sent && item.version > sent.version) proven.add(sent.itemRevision);
+              const acknowledged = { item: base ? savedFields(base, item) : item, stale, proven };
+              current.confirmed.set(item.itemId, acknowledged);
+              if (sent) rowProofs.set(item.itemId, acknowledged);
             }
             if (result.order || result.uncheckedFseibans) {
               const stale = new Set([...current.staleRevisions, ...(current.confirmedOrder?.stale ?? [])]);
@@ -450,56 +484,41 @@ export function usePlanningBoardWriteQueue(options: Options) {
                 uncheckedFseibans: result.uncheckedFseibans ?? current.confirmedOrder?.uncheckedFseibans ?? latest.current.uncheckedFseibans ?? [],
                 sourceRevision: current.sourceRevision, stale };
             }
-            current.writes.shift();
             needsRefresh = true;
-            next.onSaved?.(result);
+            if (next.onSaved?.(result, sentLanes) === false) failed = true;
             changed();
           } catch (error) {
             if (!isCurrent()) return;
+            current.saving = false;
             failed = true;
+            const conflict = isPlanningBoardWriteConflict(error);
             const cancelled = [next];
-            current.writes = current.writes.slice(1).filter((candidate) => {
-              if (!cancelled.some((prior) => overlap(prior, candidate) || Boolean(candidate.laneBaseline && isPlanningBoardWriteConflict(error) &&
-                candidate.laneResources?.some((cd) => prior.laneResources?.includes(cd))))) return true;
-              cancelled.push(candidate); return false;
-            });
-            // Undo the newest accepted UI changes first.
-            for (const cancelledWrite of [...cancelled].reverse()) cancelledWrite.onFailed?.(error);
+            cancel((candidate) => {
+              if (candidate === next) return true;
+              if (!cancelled.some((prior) => overlap(prior, candidate, conflict) || (conflict && sharesLane(prior, candidate)))) return false;
+              cancelled.push(candidate);
+              return true;
+            }, error);
             (next.reportFailure ?? latest.current.onError)(error);
             changed();
             if (next.recoverAfterFailure && !next.recoverAfterFailure(error)) {
               needsRefresh ||= next.refreshAfterFailure?.(error) ?? false;
               continue;
             }
+            requireLanes([...sentLanes.keys(), ...(next.laneResources ?? []).map(laneKey)]);
             needsRefresh = false;
-            current.recovering += 1;
-            try {
-              const refreshed = await latest.current.refresh(affectsLoad);
+            if (!await recover(current, affectsLoad)) {
               if (!isCurrent()) return;
-              const revision = readRefreshedBoard(refreshed)?.sourceRevision ?? latest.current.sourceRevision;
-              if (revision !== current.sourceRevision && !isOlderPlanningBoardRevision(revision, current.sourceRevision) &&
-                !current.staleRevisions.has(revision) && !current.confirmedOrder?.stale.has(revision)) {
-                current.staleRevisions.add(current.sourceRevision);
-                current.sourceRevision = revision;
-                if (current.confirmedOrder && !current.confirmedOrder.stale.has(revision)) current.confirmedOrder = null;
-              }
-            } catch {
-              if (!mounted.current || current !== state.current || generation !== gate.generation()) return;
-              current.blockedAt = { items: latest.current.items, sourceRevision: latest.current.sourceRevision };
-              current.blocked = true;
-              for (const pending of [...current.writes].reverse()) pending.onFailed?.(error);
-              current.writes = [];
-            } finally {
-              if (current === state.current && generation === gate.generation()) {
-                current.recovering -= 1; changed();
-              }
+              // Only lane-guarded, unrelated operations can still be checked safely.
+              cancel((pending) => !conflict || !pending.laneResources?.length || !pending.laneBaseline, error);
             }
-            if (current.blocked) break;
           }
         }
-        if (!mounted.current || current !== state.current || generation !== gate.generation()) return;
-        if (!failed && lastLabel !== null) latest.current.onSuccess(lastLabel);
-        if (needsRefresh) refresh();
+        if (!isCurrent()) return;
+        if (needsRefresh && !current.blocked) {
+          void latest.current.refresh(affectsLoad, current.sourceRevision).catch(() => undefined);
+        }
+        if (isCurrent() && !failed && !current.blocked && lastLabel !== null) latest.current.onSuccess(lastLabel);
       } finally {
         current.running = false;
         if (current === state.current && generation === gate.generation()) changed();
@@ -507,7 +526,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     };
     void run();
     return true;
-  }, [changed, gate]);
+  }, [changed, gate, recover]);
 
   const runItemWrite = useCallback(<T,>(item: GrindingPlanningBoardItem, save: (context: PlanningBoardWriteContext) => Promise<T>,
     options?: {
@@ -517,7 +536,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
       affectsLoad?: boolean;
       refreshLanes?: boolean;
       refreshPart?: boolean;
-      wait?: boolean;
+      wait?: boolean; rowCompletion?: boolean;
     }): Promise<T> => {
     const parent = item.parentItemId ?? item.itemId;
     const itemIds = new Set([parent, item.itemId]);
@@ -527,19 +546,11 @@ export function usePlanningBoardWriteQueue(options: Options) {
       let saved: T;
       const accepted = enqueue({
         label: '', quiet: true, exclusive: true, itemIds: [...itemIds], seibans: [item.fseiban], affectsLoad: options?.affectsLoad,
-        itemWrite: { id: item.itemId, part: item.fhincd?.trim() ?? '', wait: options?.wait ?? false },
+        itemWrite: { id: item.itemId, part: item.fhincd?.trim() ?? '', wait: options?.wait ?? false, rowCompletion: options?.rowCompletion },
         laneResources: [planningBoardItemResource(item)], refreshLanes: options?.refreshLanes, refreshPart: options?.refreshPart,
         apply: (display) => display,
         save: async (context) => {
-          const current = state.current;
-          const pieces = current.pieceSets.get(parent)?.pieces;
-          const fresh = current.refreshedParts.get(item.fhincd?.trim() ?? '');
-          saved = await save({ ...context, item: (original) => {
-            const acknowledged = context.item(original);
-            const replacement = pieces?.find((piece) => piece.itemId === original.itemId) ??
-              (options?.wait || fresh ? latest.current.items.find((candidate) => candidate.itemId === original.itemId) : undefined);
-            return newerItem(acknowledged, replacement);
-          } });
+          saved = await save(context);
           return { pieceSet: options?.pieceSet?.(saved) };
         },
         reportFailure: () => {},
@@ -563,37 +574,26 @@ export function usePlanningBoardWriteQueue(options: Options) {
       write.itemWrite && write.affectsLoad === false ? [write.itemWrite.id] : write.itemIds);
     return ids.length ? new Set(ids) : NO_ITEM_IDS;
   },
-    // Queue state is ref-owned.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [revision]);
-  const acceptRefreshedState = useCallback(() => {
-    if (state.current.running) return;
-    state.current.confirmed.clear(); state.current.confirmedOrder = null;
-    state.current.pieceSets.clear();
-    state.current.mountTimings.clear(); state.current.laneRevisions.clear();
-    state.current.sourceRevision = latest.current.sourceRevision; state.current.savedRevision = undefined;
-    state.current.blocked = false; state.current.blockedAt = null; state.current.staleRevisions.clear(); state.current.awaitingItems.clear();
-    changed();
-  }, [changed]);
-  const recoverConflict = useCallback(async () => {
+  const acceptRefreshedState = useCallback((read?: () => Promise<unknown>) => {
     const current = state.current;
-    const generation = gate.generation();
-    current.recovering += 1;
-    changed();
-    try {
-      readRefreshedBoard(await latest.current.refresh());
-    } catch {
-      if (mounted.current && current === state.current && generation === gate.generation()) {
-        current.blockedAt = { items: latest.current.items, sourceRevision: latest.current.sourceRevision };
-        current.blocked = true;
-      }
-    } finally {
-      if (current === state.current && generation === gate.generation()) { current.recovering -= 1; changed(); }
-    }
-  }, [changed, gate]);
+    if (current.running || current.scope !== latest.current.scope) return false;
+    if (read) return recover(current, undefined, read);
+    if (current.blocked || current.recovery) return false;
+    const viewed = latest.current;
+    acceptBoard(current, { items: viewed.items, registeredFseibans: viewed.order, uncheckedFseibans: viewed.uncheckedFseibans,
+      sourceRevision: viewed.sourceRevision, laneRevisions: viewed.laneRevisions });
+    return true;
+  }, [acceptBoard, recover]);
+  const recoverConflict = useCallback(async (resources: readonly string[] = []) => {
+    const current = state.current;
+    requireViewedLanes(current.requiredLanes, resources.map(laneKey), (viewedRefresh(current, latest.current) ?? latest.current).laneRevisions);
+    await recover(current);
+  }, [recover]);
   const hasPendingSeiban = useCallback((fseiban: string, wholeOnly = false) => state.current.awaitingItems.has(fseiban) || state.current.writes.some((write) =>
     (!wholeOnly || write.wholeSeiban) && write.seibans.includes(fseiban)), []);
   return { ...display, enqueue, runItemWrite, hasPendingItem, exclusiveItemIds, testBarTiming,
-    pending: state.current.running || state.current.recovering > 0,
-    blocked: state.current.blocked || state.current.recovering > 0, hasPendingSeiban, acceptRefreshedState, recoverConflict };
+    pending: state.current.running || Boolean(state.current.recovery),
+    blocked: state.current.blocked || Boolean(state.current.recovery?.blocking), hasPendingSeiban, acceptRefreshedState, recoverConflict };
 }
