@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { isNotFoundQueryError } from '../../api/isNotFoundQueryError';
 import { KIOSK_ANALYTICS_THEME } from '../../components/kiosk/analytics/kioskAnalyticsTheme';
 import { useItemLoanAnalytics } from '../../features/item-analytics/useItemLoanAnalytics';
 import {
@@ -30,7 +31,6 @@ import { type DatasetTab, type ViewModel, mapResponseToViewModel } from '../../f
 import { useMeasuringInstrumentLoanAnalytics } from '../../features/measuring-instrument-analytics/useMeasuringInstrumentLoanAnalytics';
 import { useRiggingLoanAnalytics } from '../../features/rigging-analytics/useRiggingLoanAnalytics';
 
-import { isNotFoundQueryError } from './isNotFoundQueryError';
 
 import type { AssetFilterOption } from '../../components/kiosk/analytics/kioskAnalyticsTypes';
 
