@@ -104,7 +104,7 @@ export function useDocumentEditorPageCommands(session: Session) {
       const nextBaseline = overlayDraftSnapshot(savedElements);
       const nextElements = insert(draftElements);
       if (inlineDraft) dispatch({ type: 'update', element: inlineDraft });
-      dispatch({ type: 'shiftPages', afterPageIndex, pageCount, importedElements });
+      dispatch({ type: 'transformPages', transform: insert });
       setInlineDraft(null);
       setBaselineSnapshot(nextBaseline);
       setDocument(current => ({ ...next, assets: { ...current?.assets, ...next.assets } }));
@@ -164,20 +164,21 @@ export function useDocumentEditorPageCommands(session: Session) {
         id: document.id, pageIndex: from, toPageIndex: to, holderToken,
         expectedEditVersion: document.editVersion ?? 0
       });
-      const nextElements = moveOverlayPage(draftElements, from, to);
+      const transform = (elements: AssemblyProcedureOverlayElement[]) => moveOverlayPage(elements, from, to);
+      const nextElements = transform(draftElements);
       const nextBaseline = baselineSnapshot === null ? null
-        : overlayDraftSnapshot(moveOverlayPage(JSON.parse(baselineSnapshot) as AssemblyProcedureOverlayElement[], from, to));
+        : overlayDraftSnapshot(transform(JSON.parse(baselineSnapshot) as AssemblyProcedureOverlayElement[]));
       const placements = [...materials.pendingMaterials.current.values()];
       if (inlineDraft) dispatch({ type: 'update', element: inlineDraft });
-      dispatch({ type: 'movePage', from, to });
+      dispatch({ type: 'transformPages', transform });
       setInlineDraft(null);
       setBaselineSnapshot(nextBaseline);
       setDocument(current => ({ ...next, assets: { ...next.assets, ...current?.assets } }));
       setSelectedPageIndex(current => movePageIndex(current, from, to));
       clearPageSelection();
       setMessage('ページを並べ替えました。');
-      recovery.movePage(from, to, { baseUpdatedAt: next.updatedAt, editVersion: next.editVersion ?? 0 },
-        nextElements, placements, nextBaseline !== null && overlayDraftSnapshot(nextElements) !== nextBaseline);
+      recovery.rebasePages({ baseUpdatedAt: next.updatedAt, editVersion: next.editVersion ?? 0 },
+        transform, nextElements, nextBaseline !== null && overlayDraftSnapshot(nextElements) !== nextBaseline, placements);
     } catch (error) {
       handlePageCommandError(currentSession, error, 'ページを並べ替えられませんでした。', true);
     } finally { setBusy(false); }
@@ -214,7 +215,7 @@ export function useDocumentEditorPageCommands(session: Session) {
       };
       const nextElements = transform(currentElements);
       const nextBaseline = overlayDraftSnapshot(savedElements);
-      dispatch({ type: 'reorientPage', transform });
+      dispatch({ type: 'transformPages', transform });
       setBaselineSnapshot(nextBaseline);
       setDocument(current => ({ ...next, assets: { ...next.assets, ...current?.assets } }));
       clearPageSelection();

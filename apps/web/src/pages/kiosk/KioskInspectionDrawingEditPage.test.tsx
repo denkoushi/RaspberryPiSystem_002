@@ -5,9 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KioskInspectionDrawingEditPage } from './KioskInspectionDrawingEditPage';
 
 import type { PartMeasurementSheetDto } from '../../features/part-measurement/types';
+import type { NfcEvent } from '../../hooks/useNfcStream';
 
 const mocks = vi.hoisted(() => ({ getSheet: vi.fn(), patchSheet: vi.fn(), finalizeSheet: vi.fn(), patchEvaluation: vi.fn(), finalizeEvaluation: vi.fn(),
-  cancel: vi.fn(), invalidate: vi.fn(), downloadCsv: vi.fn(), transferLock: vi.fn() }));
+  cancel: vi.fn(), invalidate: vi.fn(), downloadCsv: vi.fn(), transferLock: vi.fn(),
+  nfcEvent: null as NfcEvent | null }));
 vi.mock('../../api/client', () => ({
   getResolvedClientKey: () => 'test-client',
   getPartMeasurementSheet: mocks.getSheet,
@@ -20,7 +22,7 @@ vi.mock('../../api/client', () => ({
   downloadPartMeasurementSheetCsv: mocks.downloadCsv,
   transferPartMeasurementEditLock: mocks.transferLock,
 }));
-vi.mock('../../hooks/useNfcStream', () => ({ useNfcStream: () => null }));
+vi.mock('../../hooks/useNfcStream', () => ({ useNfcStream: () => mocks.nfcEvent }));
 vi.mock('../../features/part-measurement/usePartMeasurementDrawingBlobUrl', () => ({
   usePartMeasurementDrawingBlobUrl: () => ({ blobUrl: null, error: null }),
   resolveKioskDrawingDisplayWidth: () => 1000,
@@ -71,6 +73,7 @@ describe('KioskInspectionDrawingEditPage saving', () => {
   afterEach(() => vi.useRealTimers());
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.nfcEvent = null;
     const sheet = buildDraftSheet();
     mocks.getSheet.mockResolvedValue({ sheet });
     mocks.patchSheet.mockResolvedValue({ sheet });
@@ -128,6 +131,19 @@ describe('KioskInspectionDrawingEditPage saving', () => {
     fireEvent.click(screen.getByRole('button', { name: '引き継ぐ' }));
     expect(await screen.findByDisplayValue('10.5')).not.toBeDisabled();
     expect(mocks.transferLock).toHaveBeenCalledWith('sheet-1', { confirm: true }, 'test-client');
+  });
+
+  it('U205 applies the employee tag read during the lock after taking over', async () => {
+    const draft = buildDraftSheet();
+    mocks.nfcEvent = { uid: 'tag-b', timestamp: '2026-12-08T00:00:00Z' };
+    mocks.patchSheet.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PART_MEASUREMENT_EDIT_LOCKED' } } })
+      .mockResolvedValue({ sheet: { ...draft, employeeNameSnapshot: 'B さん' } });
+    mocks.transferLock.mockResolvedValue({ sheet: draft });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '引き継ぐ' }));
+    await waitFor(() => expect(mocks.patchSheet).toHaveBeenCalledTimes(2));
+    expect(mocks.patchSheet).toHaveBeenLastCalledWith('sheet-1', { employeeTagUid: 'tag-b' }, 'test-client');
+    expect(mocks.patchSheet.mock.invocationCallOrder[1]).toBeGreaterThan(mocks.transferLock.mock.invocationCallOrder[0]);
   });
 
   it.each([

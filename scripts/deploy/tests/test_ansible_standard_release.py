@@ -686,7 +686,12 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         preserve = next(item for item in tasks if item["name"] == "Preserve approved search trial settings when the toggle is omitted")
         self.assertTrue(preserve["no_log"])
         self.assertIn("lookup('ansible.builtin.env', 'HERMES_SEARCH_TRIAL_ENABLED') == ''", preserve["when"])
-        preserved = str(next(item for item in tasks if item["name"] == "Select the approved search trial settings to preserve"))
+        select = next(item for item in tasks if item["name"] == "Select the approved search trial settings to preserve")
+        selector = select["ansible.builtin.set_fact"]["release_pi5_search_trial_preserved_lines"]
+        self.assertIn("release_pi5_hermes_trial_catalog.fixed_trial_settings", selector)
+        self.assertIn("release_pi5_hermes_trial_catalog.operator_settings", selector)
+        catalog = json.loads((ANSIBLE / "roles/release_pi5/files/hermes-trial-settings.json").read_text())
+        preserved = catalog["fixed_trial_settings"] + [item["key"] for item in catalog["operator_settings"]]
         for key in (
             "HERMES_SEARCH_TRIAL_ENABLED",
             "HERMES_SEARCH_TRIAL_JEV_ENABLED",
@@ -3654,7 +3659,10 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
                     'if sys.argv[1]=="inspect": print(p.read_text())\n'
                     'else: p.write_text(json.dumps(Path(os.environ["PI5_ENV_FILE"]).read_text().splitlines()))\n')
                 docker.chmod(0o755)
-                variables = {'release_pi5_trial_maintenance': 'on', 'release_pi5_compose_env_source': str(env_file),
+                variables = {
+                    **yaml.safe_load((task_root.parent / "defaults/main.yml").read_text()),
+                    'role_path': str(task_root.parent),
+                    'release_pi5_trial_maintenance': 'on', 'release_pi5_compose_env_source': str(env_file),
                     'release_pi5_trial_maintenance_env_file': str(env_file), 'release_pi5_active_api_id': 'fixture-api',
                     'release_pi5_compose_argv': [str(docker), 'compose'], 'release_pi5_active_slot': 'green',
                     'release_pi5_compose_wait_seconds': 10,
@@ -3766,73 +3774,46 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         self.assertIn("include_tasks: health.yml", run)
 
     def test_record_classification_gate_is_distributed_separately_from_jev_search(self) -> None:
-        launcher = (ROOT / "scripts/deploy/standard-ansible-release.py").read_text(encoding="utf-8")
-        trial_prepare = (ANSIBLE / "roles/release_pi5/tasks/hermes-search-trial.yml").read_text(encoding="utf-8")
-        prepare = (ANSIBLE / "roles/release_pi5/tasks/prepare.yml").read_text(encoding="utf-8")
-        self.assertIn("HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED", launcher)
-        self.assertIn("HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED", trial_prepare)
-        self.assertIn("hermes_search_record_classification_enabled", prepare)
-        self.assertIn("Apply record classification gate when explicitly configured", trial_prepare)
-        self.assertIn("hermes_search_record_classification_enabled in ['true', 'false']", trial_prepare)
-        self.assertIn("HERMES_SEARCH_TRIAL_JEV_ENABLED", launcher)
-        self.assertNotIn(
-            "classification_enabled = os.environ.get(\"HERMES_SEARCH_TRIAL_JEV_ENABLED\"",
-            launcher,
+        role = ANSIBLE / "roles/release_pi5"
+        catalog = json.loads((role / "files/hermes-trial-settings.json").read_text(encoding="utf-8"))
+        settings = {item["key"]: item for item in catalog["operator_settings"]}
+        self.assertEqual(tuple(settings), STANDARD_RELEASE["HERMES_FLAG_SETTINGS"])
+        classification = "HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED"
+        self.assertEqual(settings[classification]["handled"], "explicit")
+        self.assertEqual(settings[classification]["values"], ["true", "false"])
+        self.assertIn("HERMES_SEARCH_TRIAL_JEV_ENABLED", catalog["fixed_trial_settings"])
+        self.assertNotIn("HERMES_SEARCH_TRIAL_JEV_ENABLED", settings)
+
+        trial = yaml.safe_load((role / "tasks/hermes-search-trial.yml").read_text())
+        apply = next(task for task in trial if task["name"] == "Apply record classification gate when explicitly configured")
+        self.assertIn("hermes_search_record_classification_enabled in ['true', 'false']", apply["when"])
+        self.assertEqual(
+            apply["ansible.builtin.lineinfile"]["line"],
+            "HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED={{ hermes_search_record_classification_enabled }}",
         )
-        self.assertIn("HERMES_RETRIEVAL_V2_ENABLED", launcher)
-        self.assertIn("HERMES_RETRIEVAL_V2_ENABLED", trial_prepare)
-        self.assertIn("hermes_retrieval_v2_enabled", prepare)
-        self.assertIn("Apply retrieval v2 gate when explicitly configured", trial_prepare)
-        self.assertIn("hermes_retrieval_v2_enabled in ['true', 'false']", trial_prepare)
-        self.assertIn("HERMES_RETRIEVAL_SOURCES", launcher)
-        self.assertIn("HERMES_RETRIEVAL_SOURCES", trial_prepare)
-        self.assertIn("hermes_retrieval_sources: \"{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_SOURCES') }}\"", prepare)
-        sources_task = next(task for task in yaml.safe_load(trial_prepare)
-                            if task["name"] == "Apply retrieval sources when explicitly configured")
-        condition = sources_task["when"][1]
-        self.assertEqual(condition, "hermes_retrieval_sources | default('') | length > 0")
-        check = Environment(undefined=StrictUndefined).compile_expression(condition)
-        self.assertFalse(check())
-        self.assertFalse(check(hermes_retrieval_sources=""))
-        self.assertTrue(check(hermes_retrieval_sources="nonconformity,knowledge_procedure"))
-        self.assertIn("HERMES_RETRIEVAL_ENRICHMENT_ENABLED", launcher)
-        self.assertIn("HERMES_RETRIEVAL_ENRICHMENT_ENABLED", trial_prepare)
-        self.assertIn("hermes_retrieval_enrichment_enabled", prepare)
-        self.assertIn("Apply retrieval enrichment gate when explicitly configured", trial_prepare)
-        self.assertIn("hermes_retrieval_enrichment_enabled in ['true', 'false']", trial_prepare)
-        chat_prepare = (ANSIBLE / "roles/release_pi5/tasks/business-hermes-chat-prepare.yml").read_text(encoding="utf-8")
-        maintenance = (ANSIBLE / "roles/release_pi5/tasks/hermes-search-trial-maintenance.yml").read_text(encoding="utf-8")
-        self.assertIn("HERMES_RETRIEVAL_ENRICHMENT_ENABLED", chat_prepare)
-        self.assertIn("HERMES_RETRIEVAL_ENRICHMENT_ENABLED", maintenance)
-        self.assertIn("HERMES_RETRIEVAL_ENRICHMENT_IDS", launcher)
-        self.assertIn("HERMES_RETRIEVAL_ENRICHMENT_IDS", trial_prepare)
-        self.assertIn("HERMES_RETRIEVAL_ENRICHMENT_IDS", chat_prepare)
-        self.assertIn("HERMES_RETRIEVAL_ENRICHMENT_IDS", maintenance)
-        mutate = (ANSIBLE / "roles/release_pi5/tasks/hermes-search-trial-maintenance-mutate.yml").read_text(encoding="utf-8")
-        for name in ("HERMES_FLYWHEEL_ENABLED", "HERMES_FLYWHEEL_MAX_QUESTIONS", "HERMES_RETRIEVAL_SOURCES"):
-            self.assertIn(name, launcher)
-            self.assertIn(name, trial_prepare)
-            self.assertIn(name, chat_prepare)
-            self.assertIn(name, maintenance)
-            self.assertIn(name, mutate)
-        self.assertIn("release_pi5_trial_retrieval_sources: \"{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_SOURCES') }}\"", maintenance)
-        self.assertIn("{ key: HERMES_RETRIEVAL_SOURCES, value: \"{{ release_pi5_trial_retrieval_sources | default('') }}\" }", mutate)
-        sources_maintenance_task = next(task for task in yaml.safe_load(mutate)
-                                        if task["name"] == "Apply synthetic question flywheel settings for maintenance")
-        self.assertEqual(sources_maintenance_task["when"], "item.value | length > 0")
-        self.assertIn("hermes_flywheel_enabled", prepare)
-        self.assertIn("Disable the synthetic question flywheel when the search trial is disabled", trial_prepare)
-        self.assertIn("HERMES_RETRIEVAL_DENSE_PROVIDER", launcher)
-        self.assertIn("HERMES_RETRIEVAL_DENSE_PROVIDER", trial_prepare)
-        self.assertIn("hermes_retrieval_dense_provider", prepare)
-        self.assertIn("HERMES_RETRIEVAL_DENSE_INDEX_ENABLED", launcher)
-        self.assertIn("HERMES_RETRIEVAL_DENSE_INDEX_ENABLED", trial_prepare)
-        self.assertIn("HERMES_RETRIEVAL_DENSE_PROVIDER", chat_prepare)
-        self.assertIn("HERMES_RETRIEVAL_DENSE_INDEX_ENABLED", chat_prepare)
-        self.assertIn("HERMES_RETRIEVAL_DENSE_PROVIDER", maintenance)
-        mutate = (ANSIBLE / "roles/release_pi5/tasks/hermes-search-trial-maintenance-mutate.yml").read_text(encoding="utf-8")
-        self.assertIn("HERMES_RETRIEVAL_DENSE_PROVIDER", mutate)
-        self.assertIn("HERMES_RETRIEVAL_DENSE_INDEX_ENABLED", mutate)
+        prepare = yaml.safe_load((role / "tasks/prepare.yml").read_text())
+        include = next(task for task in prepare if task["name"] == "Prepare the explicitly enabled SSD search trial")
+        self.assertEqual(include["vars"]["hermes_search_record_classification_enabled"],
+                         "{{ lookup('ansible.builtin.env', 'HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED') | lower }}")
+
+        operator_loop = "{{ release_pi5_hermes_trial_catalog.operator_settings | rejectattr('handled', 'defined') | list }}"
+        for name, filename in (
+            ("Apply Hermes trial operator settings when explicitly configured", "hermes-search-trial.yml"),
+            ("Apply explicitly configured Hermes operator settings for maintenance", "hermes-search-trial-maintenance-mutate.yml"),
+        ):
+            production = yaml.safe_load((role / "tasks" / filename).read_text())
+            apply_settings = next(task for task in production if task["name"] == name)
+            self.assertEqual(apply_settings["loop"], operator_loop)
+            self.assertIn("lookup('ansible.builtin.env', item.key)", str(apply_settings["vars"]))
+        for key in ("HERMES_RETRIEVAL_V2_ENABLED", "HERMES_RETRIEVAL_ENRICHMENT_ENABLED",
+                    "HERMES_RETRIEVAL_DENSE_PROVIDER", "HERMES_RETRIEVAL_DENSE_INDEX_ENABLED"):
+            self.assertTrue(settings[key]["maintenance_gate"])
+            self.assertEqual(settings[key]["candidate_check"], "optional_value")
+        for key in ("HERMES_RETRIEVAL_SOURCES", "HERMES_RETRIEVAL_ENRICHMENT_IDS", "HERMES_FLYWHEEL_MAX_QUESTIONS"):
+            self.assertIsNone(settings[key]["values"])
+            self.assertIsNone(settings[key]["off"])
+        self.assertTrue(settings["HERMES_FLYWHEEL_ENABLED"]["write_nonempty"])
+        self.assertEqual(settings["HERMES_FLYWHEEL_ENABLED"]["off"], "false")
 
     def test_candidate_retrieval_sources_allow_preservation_and_require_explicit_values(self) -> None:
         prepare = yaml.safe_load(

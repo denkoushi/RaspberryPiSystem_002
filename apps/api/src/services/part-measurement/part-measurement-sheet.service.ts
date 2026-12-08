@@ -3,6 +3,7 @@ import { PartMeasurementSheetStatus, Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 import { escapeCsvCell as esc } from '../../lib/csv.js';
+import { resolveMachineNameForSeiban } from '../production-schedule/production-schedule-lookup.service.js';
 import { EmployeeService } from '../tools/employee.service.js';
 import { apiProcessGroupToPrisma, parseApiProcessGroup } from './part-measurement-process-group.adapter.js';
 import {
@@ -23,6 +24,7 @@ import { partMeasurementTemplateFullInclude } from './part-measurement-template-
 import { PartMeasurementSessionService } from './part-measurement-session.service.js';
 import { lockPartMeasurementSheetRow } from './part-measurement-sheet-lock.repository.js';
 import { fkojunWhere, normalizeFkojun, threeKeyFhincdEqualsFilter } from './production-three-key-template-read.js';
+import { findByTemplateFkojunPreference, isTemplateFkojunUsableForSchedule } from './template-fkojun-preference.js';
 import { normalizeFhincd } from './template-candidate-rules.js';
 import { assertActiveEmployee } from './active-employee.js';
 
@@ -243,18 +245,13 @@ export class PartMeasurementSheetService {
     };
     const template = needsResolve
       ? null
-      : (fkojun
-          ? await prisma.partMeasurementTemplate.findFirst({
-              where: { ...templateWhere, ...fkojunWhere(fkojun) },
-              orderBy: { version: 'desc' },
-              include: partMeasurementTemplateFullInclude
-            })
-          : null) ??
-        (await prisma.partMeasurementTemplate.findFirst({
-          where: { ...templateWhere, ...fkojunWhere('') },
-          orderBy: { version: 'desc' },
-          include: partMeasurementTemplateFullInclude
-        }));
+      : await findByTemplateFkojunPreference(fkojun, (fk) =>
+          prisma.partMeasurementTemplate.findFirst({
+            where: { ...templateWhere, ...fkojunWhere(fk) },
+            orderBy: { version: 'desc' },
+            include: partMeasurementTemplateFullInclude
+          })
+        );
 
     const session = await this.sessions.findByBusinessKey(pn, prismaGroup, resourceCd);
     // 既存の表は、表のテンプレの工順が日程の工順と一致するか空欄のものを再開する(工順専用の優先は新規作成のテンプレ選びだけ)。
@@ -270,7 +267,7 @@ export class PartMeasurementSheetService {
         .filter((s) => {
           if (normalizedFhincd && normalizeFhincd(s.fhincd) !== normalizedFhincd) return false;
           if (s.template && isInspectionDrawingEvaluationTemplate(s.template)) return false;
-          return !sheetFkojun(s) || sheetFkojun(s) === fkojun;
+          return isTemplateFkojunUsableForSchedule(sheetFkojun(s), fkojun);
         })
         .sort((a, b) => Number(sheetFkojun(b) === fkojun) - Number(sheetFkojun(a) === fkojun));
       const draft = matchingSheets.find((s) => s.status === 'DRAFT');
@@ -287,6 +284,8 @@ export class PartMeasurementSheetService {
       return { mode: 'needs_resolve' as const, sheet: null };
     }
 
+    const machineName = input.machineName?.trim() ||
+      (input.scheduleRowId ? await resolveMachineNameForSeiban(fseiban) : null);
     if (!template) {
       return {
         mode: 'needs_template' as const,
@@ -296,7 +295,7 @@ export class PartMeasurementSheetService {
           fseiban,
           fhincd,
           fhinmei,
-          machineName: input.machineName?.trim() || null,
+          machineName,
           resourceCd,
           processGroup: group,
           fkojun
@@ -309,7 +308,7 @@ export class PartMeasurementSheetService {
       fseiban,
       fhincd,
       fhinmei,
-      machineName: input.machineName ?? null,
+      machineName,
       resourceCdSnapshot: resourceCd,
       processGroup: input.processGroup,
       templateId: template.id,
@@ -459,7 +458,7 @@ export class PartMeasurementSheetService {
     const take = Math.min(Math.max(params.limit, 1), 100);
     const rows = await prisma.partMeasurementSheet.findMany({
       where: productionPartMeasurementSheetWhere({ status: 'DRAFT' }),
-      orderBy: [{ updatedAt: 'desc' }],
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       take: take + 1,
       cursor: params.cursor ? { id: params.cursor } : undefined,
       skip: params.cursor ? 1 : 0,
@@ -474,13 +473,11 @@ export class PartMeasurementSheetService {
       }
     });
     let nextCursor: string | null = null;
-    let list = rows;
     if (rows.length > take) {
-      const last = rows.pop();
-      nextCursor = last?.id ?? null;
-      list = rows;
+      rows.pop();
+      nextCursor = rows.at(-1)?.id ?? null;
     }
-    return { sheets: list, nextCursor };
+    return { sheets: rows, nextCursor };
   }
 
   async listFinalized(params: {
@@ -519,7 +516,7 @@ export class PartMeasurementSheetService {
 
     const rows = await prisma.partMeasurementSheet.findMany({
       where: productionPartMeasurementSheetWhere(baseWhere),
-      orderBy: [{ finalizedAt: 'desc' }, { updatedAt: 'desc' }],
+      orderBy: [{ finalizedAt: 'desc' }, { updatedAt: 'desc' }, { id: 'desc' }],
       take: take + 1,
       cursor: params.cursor ? { id: params.cursor } : undefined,
       skip: params.cursor ? 1 : 0,
@@ -534,13 +531,11 @@ export class PartMeasurementSheetService {
       }
     });
     let nextCursor: string | null = null;
-    let list = rows;
     if (rows.length > take) {
-      const last = rows.pop();
-      nextCursor = last?.id ?? null;
-      list = rows;
+      rows.pop();
+      nextCursor = rows.at(-1)?.id ?? null;
     }
-    return { sheets: list, nextCursor };
+    return { sheets: rows, nextCursor };
   }
 
   async patch(id: string, input: PatchSheetInput, clientDeviceId?: string | null) {

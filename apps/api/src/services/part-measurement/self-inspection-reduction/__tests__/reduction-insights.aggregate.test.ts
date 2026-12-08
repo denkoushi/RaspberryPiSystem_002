@@ -172,6 +172,15 @@ describe('buildReductionPart', () => {
     items: [currentPoint]
   };
 
+  it('同じ工順の有効版を共通版より先に使い、無ければ共通版を使う', () => {
+    const dedicated = { ...activeTemplate, id: 'v3', fkojun: '10', version: 3 };
+    const activeTemplates = [activeTemplate, dedicated];
+    const onDedicated = { ...session(0, [10], currentPoint), templateId: 'v3', fkojun: '10' };
+    expect(buildInsight({ ...base, activeTemplates, sessions: [onDedicated] }).templateId).toBe('v3');
+    const onOtherRouting = { ...session(0, [10], currentPoint), templateId: 'v2', fkojun: '20' };
+    expect(buildInsight({ ...base, activeTemplates, sessions: [onOtherRouting] }).templateId).toBe('v2');
+  });
+
   it('U22: 検査員値が公差外なら作業者値が公差内でもロットが不合格になる', () => {
     const first = { ...session(0, [10], currentPoint), templateId: 'v2' };
     const inspected = { ...session(1, [10.049, 10.04], currentPoint), templateId: 'v2' };

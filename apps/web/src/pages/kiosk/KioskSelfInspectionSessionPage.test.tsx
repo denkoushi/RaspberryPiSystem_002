@@ -286,15 +286,17 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     expect(screen.getByText('図面がありません。')).toBeInTheDocument();
   });
 
-  it('continues displaying loading when the initial session request fails', async () => {
-    apiMocks.getSession.mockRejectedValue({ response: { data: { message: 'セッション取得失敗' } } });
+  it.each([404, 500])('U116: shows an initial session request failure (%i) and allows returning to the list', async (status) => {
+    apiMocks.getSession.mockRejectedValue({ response: { status } });
     renderPage();
     await settle();
     expect(queryClient.getQueryState(selfInspectionQueryKeys.session('session-1', 0))?.status).toBe('error');
     expect(apiMocks.getSession).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('読込中…')).toBeInTheDocument();
-    expect(screen.queryByText('セッション取得失敗')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('検査記録を表示できません。');
+    expect(screen.queryByText('読込中…')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '入力を保存' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+    expect(screen.getByRole('heading', { name: '自主検査' })).toBeInTheDocument();
   });
 
   it('shows a start API error after resolving the URL start parameters', async () => {

@@ -10,6 +10,7 @@ export {
 export { resolveToMaxProductNoPerLogicalKey } from './max-product-no-resolver.js';
 export {
   buildMaterializedMaxProductNoWinnerInCondition,
+  buildMaxProductNoRankedRowsSql,
   buildProductionScheduleDashboardBaseWhereWithCorrelatedMaxProductNoWinner,
   buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners,
   buildProductionScheduleLeaderboardMaterializedBaseWhere,

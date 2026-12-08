@@ -1,4 +1,4 @@
-import { moveOverlayPage, overlayDraftReducer, overlayDraftSnapshot, removeOverlayPage, shiftOverlayPages, type OverlayDraftAction } from './assemblyDocumentEditorDraft';
+import { overlayDraftReducer, overlayDraftSnapshot, removeOverlayPage, type OverlayDraftAction } from './assemblyDocumentEditorDraft';
 import { matchesMaterialPlacement, removeMaterialPlacements, type PendingMaterialPlacement } from './documentEditorMaterialPlacements';
 
 import type { AssemblyProcedureOverlayElement } from '@raspi-system/shared-types';
@@ -6,10 +6,8 @@ import type { AssemblyProcedureOverlayElement } from '@raspi-system/shared-types
 export type MaterialHistoryUpdate = { placement: PendingMaterialPlacement; assetId?: string };
 export type OverlayHistoryAction = OverlayDraftAction
   | { type: 'releaseMaterials'; placements: PendingMaterialPlacement[]; replacement?: AssemblyProcedureOverlayElement; preserveHistory?: boolean }
-  | { type: 'shiftPages'; afterPageIndex: number; pageCount?: number; importedElements?: AssemblyProcedureOverlayElement[] }
   | { type: 'deletePage'; pageIndex: number }
-  | { type: 'movePage'; from: number; to: number }
-  | { type: 'reorientPage'; transform: (elements: AssemblyProcedureOverlayElement[]) => AssemblyProcedureOverlayElement[] }
+  | { type: 'transformPages'; transform: (elements: AssemblyProcedureOverlayElement[]) => AssemblyProcedureOverlayElement[] }
   | { type: 'undo'; restoredMaterials?: MaterialHistoryUpdate[]; failedMaterials?: PendingMaterialPlacement[] }
   | { type: 'redo'; restoredMaterials?: MaterialHistoryUpdate[]; failedMaterials?: PendingMaterialPlacement[] }
   | { type: 'beginDrag' }
@@ -45,17 +43,9 @@ export function historyReducer(state: OverlayHistory, action: OverlayHistoryActi
     const compact = (items: AssemblyProcedureOverlayElement[][]) => items.filter((item, index) => overlayDraftSnapshot(item) !== overlayDraftSnapshot(index ? items[index - 1] : present));
     return { past: compact(state.past.map(remove).reverse()).reverse(), present, future: compact(state.future.map(remove)), dragStart: state.dragStart ? remove(state.dragStart) : null };
   }
-  if (action.type === 'movePage' || action.type === 'reorientPage') {
-    const transform = action.type === 'reorientPage' ? action.transform
-      : (elements: AssemblyProcedureOverlayElement[]) => moveOverlayPage(elements, action.from, action.to);
+  if (action.type === 'transformPages') {
+    const { transform } = action;
     return { past: state.past.map(transform), present: transform(state.present), future: state.future.map(transform), dragStart: state.dragStart ? transform(state.dragStart) : null };
-  }
-  if (action.type === 'shiftPages') {
-    const shift = (elements: AssemblyProcedureOverlayElement[]) => [
-      ...shiftOverlayPages(elements, action.afterPageIndex, action.pageCount),
-      ...(action.importedElements ?? [])
-    ];
-    return { past: state.past.map(shift), present: shift(state.present), future: state.future.map(shift), dragStart: state.dragStart ? shift(state.dragStart) : null };
   }
   if (action.type === 'beginDrag') return { ...state, dragStart: state.present };
   if (action.type === 'endDrag') {
