@@ -142,6 +142,8 @@ export function formatInstrumentUsageLabel(usage: {
 }
 
 export function inspectorJudgementLabel(status: string | null): string {
+  if (status === 'FINAL_OK') return '最終OK';
+  if (status === 'FINAL_NG') return '最終NG';
   if (status === 'NOT_EVALUATED') return '未判定';
   return status ?? '-';
 }

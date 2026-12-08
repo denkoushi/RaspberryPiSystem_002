@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   approverFindMany: vi.fn(),
   decisionCreate: vi.fn(),
+  decisionFind: vi.fn(),
+  lock: vi.fn(),
   getInsights: vi.fn(),
   getPolicy: vi.fn(),
   requireEmployee: vi.fn()
@@ -11,7 +13,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../../../lib/prisma.js', () => ({
   prisma: {
     selfInspectionReductionApprover: { findMany: mocks.approverFindMany },
-    selfInspectionLevelDecision: { create: mocks.decisionCreate }
+    $transaction: (run: (tx: unknown) => unknown) => run({
+      $executeRaw: mocks.lock,
+      selfInspectionLevelDecision: { findFirst: mocks.decisionFind, create: mocks.decisionCreate }
+    })
   }
 }));
 vi.mock('../reduction-insights.service.js', () => ({ getSelfInspectionReductionInsights: mocks.getInsights }));
@@ -62,6 +67,7 @@ describe('recordSelfInspectionLevelDecision', () => {
     mocks.getInsights.mockResolvedValue({
       parts: [{ metrics: capableMetrics, templateId: 't1', templateVersion: 2, worstItemKey: 'A|外径|外径', lotCount: 12 }]
     });
+    mocks.decisionFind.mockResolvedValue(null);
     mocks.decisionCreate.mockImplementation(async ({ data }) => ({ id: 'd1', decidedAt: new Date('2026-09-30T00:00:00Z'), ...data }));
   });
 
@@ -83,6 +89,35 @@ describe('recordSelfInspectionLevelDecision', () => {
     await expect(recordSelfInspectionLevelDecision({ ...input(1.33), expectedTarget })).rejects.toMatchObject({
       statusCode: 409
     });
+    expect(mocks.decisionCreate).not.toHaveBeenCalled();
+  });
+
+  it('U81: rejects a repeated approval under the transaction lock', async () => {
+    mocks.approverFindMany.mockResolvedValue([{ employeeId: 'emp-1' }]);
+    await recordSelfInspectionLevelDecision(input(1.33));
+    mocks.decisionFind.mockResolvedValue({ id: 'd1' });
+    await expect(recordSelfInspectionLevelDecision(input(1.33))).rejects.toMatchObject({ statusCode: 409 });
+    expect(mocks.decisionFind).toHaveBeenLastCalledWith({
+      where: {
+        ...key, templateIdSnapshot: 't1', direction: 'REDUCE',
+        fromMode: 'FULL', fromFixedCount: null, toMode: 'FIXED_COUNT', toFixedCount: 5
+      },
+      select: { id: true }
+    });
+    expect(mocks.lock.mock.invocationCallOrder[1]).toBeLessThan(mocks.decisionFind.mock.invocationCallOrder[1]);
+    expect(mocks.decisionCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('U81: rejects the same pending change after a name-only revision', async () => {
+    mocks.approverFindMany.mockResolvedValue([{ employeeId: 'emp-1' }]);
+    mocks.getInsights.mockResolvedValue({ parts: [{
+      metrics: capableMetrics, templateId: 'renamed', templateVersion: 3,
+      latestDecision: {
+        awaitingRevision: true, direction: 'reduce',
+        fromLevel: capableMetrics.level, toLevel: input(1.33).expectedTarget
+      }
+    }] });
+    await expect(recordSelfInspectionLevelDecision(input(1.33))).rejects.toMatchObject({ statusCode: 409 });
     expect(mocks.decisionCreate).not.toHaveBeenCalled();
   });
 

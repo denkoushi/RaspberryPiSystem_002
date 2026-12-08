@@ -87,6 +87,8 @@ export type ReductionDecisionRow = {
   processGroup: ReductionProcessGroup;
   resourceCd: string;
   direction: 'REDUCE' | 'RESTORE';
+  templateIdSnapshot: string | null;
+  fromLevel: SelfInspectionReductionLevel;
   toLevel: SelfInspectionReductionLevel;
   decidedAt: Date;
   approverName: string;
@@ -136,10 +138,11 @@ export type ReductionPartInsightDto = {
   latestDecision: {
     id: string;
     direction: 'reduce' | 'restore';
+    fromLevel: SelfInspectionReductionLevel;
     toLevel: SelfInspectionReductionLevel;
     decidedAt: string;
     approverName: string;
-    /** 承認後にまだテンプレートが改版されていない。 */
+    /** 承認した頻度が新しい有効版に反映されていない。 */
     awaitingRevision: boolean;
   } | null;
 };
@@ -430,11 +433,16 @@ export function buildReductionPart(input: {
       ? {
           id: decision.id,
           direction: decision.direction === 'RESTORE' ? 'restore' : 'reduce',
+          fromLevel: decision.fromLevel,
           toLevel: decision.toLevel,
           decidedAt: decision.decidedAt.toISOString(),
           approverName: decision.approverName,
           awaitingRevision:
-            !activeTemplate || activeTemplate.createdAt.getTime() < decision.decidedAt.getTime()
+            !activeTemplate ||
+            activeTemplate.id === decision.templateIdSnapshot ||
+            activeTemplate.createdAt.getTime() < decision.decidedAt.getTime() ||
+            activeTemplate.level.mode !== decision.toLevel.mode ||
+            activeTemplate.level.fixedCount !== decision.toLevel.fixedCount
         }
       : null
   };

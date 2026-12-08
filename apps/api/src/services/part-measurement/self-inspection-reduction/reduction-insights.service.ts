@@ -194,9 +194,9 @@ async function loadActiveTemplates(fhincds: string[]): Promise<Map<string, Reduc
   return map;
 }
 
-async function loadChangePoints(fhincds: string[]): Promise<Map<string, ReductionChangePointRow[]>> {
+async function loadChangePoints(fhincds: string[], until?: Date): Promise<Map<string, ReductionChangePointRow[]>> {
   const rows = await prisma.selfInspectionChangePoint.findMany({
-    where: { fhincd: { in: fhincds } },
+    where: { fhincd: { in: fhincds }, ...(until && { occurredAt: { lt: until } }) },
     orderBy: { occurredAt: 'asc' }
   });
   const map = new Map<string, ReductionChangePointRow[]>();
@@ -226,6 +226,7 @@ async function loadLatestDecisions(fhincds: string[]): Promise<Map<string, Reduc
   for (const row of rows) {
     const key = partKeyString(row);
     if (map.has(key)) continue;
+    const fromMode = serializeSelfInspectionMode(row.fromMode);
     const toMode = serializeSelfInspectionMode(row.toMode);
     map.set(key, {
       id: row.id,
@@ -233,6 +234,8 @@ async function loadLatestDecisions(fhincds: string[]): Promise<Map<string, Reduc
       processGroup: row.processGroup as ReductionProcessGroup,
       resourceCd: row.resourceCd,
       direction: row.direction,
+      templateIdSnapshot: row.templateIdSnapshot,
+      fromLevel: { mode: fromMode, fixedCount: fromMode === 'fixed_count' ? row.fromFixedCount : null },
       toLevel: { mode: toMode, fixedCount: toMode === 'fixed_count' ? row.toFixedCount : null },
       decidedAt: row.decidedAt,
       approverName: row.approverEmployeeNameSnapshot
@@ -285,7 +288,7 @@ export async function loadReductionParts(input: {
   const previousSince = new Date(since.getTime() - periodDays * DAY_MS);
   const [templates, changePoints, decisions, nonconformities, previousSessions] = await Promise.all([
     loadActiveTemplates(fhincds),
-    loadChangePoints(fhincds),
+    loadChangePoints(fhincds, until),
     loadLatestDecisions(fhincds),
     loadNonconformityCounts(fhincds, since, until),
     key || sessions.length === 0 ? Promise.resolve([]) : loadSessions(previousSince, undefined, since)

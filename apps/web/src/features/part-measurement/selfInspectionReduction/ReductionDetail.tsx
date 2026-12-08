@@ -136,8 +136,13 @@ export function ReductionDetail({
   const { metrics } = part;
   const checks = judgement.checks;
   const streakFromChangePoint = judgement.effectiveConsecutivePassLots !== metrics.consecutivePassLots;
-  const canDecide = judgement.target != null && (judgement.verdict === 'reduce' || judgement.verdict === 'restore');
   const decision = part.latestDecision;
+  const target = judgement.target;
+  const alreadyApproved =
+    decision?.awaitingRevision && decision.direction === judgement.verdict &&
+    decision.fromLevel?.mode === metrics.level.mode && decision.fromLevel.fixedCount === metrics.level.fixedCount &&
+    decision.toLevel.mode === target?.mode && decision.toLevel.fixedCount === target?.fixedCount;
+  const canDecide = !alreadyApproved && target != null && (judgement.verdict === 'reduce' || judgement.verdict === 'restore');
 
   return (
     <section aria-label="判定の中身" className="flex min-h-0 flex-col gap-3.5 overflow-hidden rounded-xl border border-[#243347] bg-[#141e2b] px-5 py-[18px]">

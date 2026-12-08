@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { getSelfInspectionRecordApprovalSession } from '../../api/domains/part-measurement';
+import { api } from '../../api/http';
 import {
   KIOSK_SELF_INSPECTION_LIST_PATH,
   KIOSK_SELF_INSPECTION_REDUCTION_PATH
@@ -388,6 +390,63 @@ describe('KioskSelfInspectionRecordApprovalPage', () => {
     expect(await screen.findByText('同じ人は承認できません')).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: '記録確認の暗証番号' })).not.toBeInTheDocument();
     expect(approve).toHaveBeenCalledWith({ sessionId: session.id, approverEmployeeTagUid: 'tag', comment: null });
+  });
+
+  it('U116: reports a record list fetch failure without showing the empty state', () => {
+    mockUseSelfInspectionRecordApprovals.mockReturnValue({ isLoading: false, isError: true });
+    renderPage();
+    expect(screen.getByRole('alert')).toHaveTextContent('取得に失敗しました。');
+    expect(screen.queryByText('対象の検査記録はありません。')).not.toBeInTheDocument();
+  });
+
+  it('U116: settles an old session 404 and leaves the records selectable', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (_url, config) => {
+      if (!config?.validateStatus?.(404)) throw new Error('404');
+      return { status: 404, data: {} };
+    });
+    const missing = await getSelfInspectionRecordApprovalSession('old-session');
+    const current = makeSession('current');
+    mockUseSelfInspectionRecordApprovals.mockReturnValue({ data: { sessions: [current] } });
+    mockUseSelfInspectionRecordApprovalSession.mockImplementation((id) => ({
+      data: id === 'old-session' ? missing : makeDetail(current),
+      isLoading: false
+    }));
+
+    renderPage('/kiosk/part-measurement/self-inspection/record-approvals?sessionId=old-session');
+    expect(screen.getByText('検査記録を表示できません。')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /L300KP-10/ }));
+    expect(screen.getByRole('link', { name: '作業者入力へ' })).toHaveAttribute(
+      'href', '/kiosk/part-measurement/self-inspection/sessions/current'
+    );
+  });
+
+  it('U83: shows final judgements alongside measurements in deletion history', async () => {
+    const invalidation = {
+      id: 'deleted', productNoSnapshot: 'ORDER-DELETED', invalidatedAt: '2026-08-21T01:02:03.000Z',
+      sourceState: 'COMPLETED'
+    };
+    const templateItem = { measurementLabel: '外径', unit: 'mm' };
+    mockUseSelfInspectionInvalidations.mockReturnValue({ data: { invalidations: [invalidation] } });
+    mockUseSelfInspectionInvalidation.mockReturnValue({
+      data: {
+        ...invalidation,
+        session: {
+          recordApproval: null,
+          entries: [{ id: 'operator', entryIndex: 0, values: [{ id: 'v1', templateItemId: 'item', templateItem, value: '11' }] }],
+          inspectorEntries: [{ entryIndex: 0, values: [{
+            templateItemId: 'item', inspectorValue: '10.8', finalJudgementStatus: 'FINAL_NG',
+            judgedAt: '2026-08-21T00:00:00.000Z'
+          }] }],
+          paperReports: []
+        }
+      }
+    });
+
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '削除履歴' }));
+    expect(await screen.findByRole('cell', { name: '10.8 / 最終NG' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '最終判定' })).toBeInTheDocument();
+    expect(screen.queryByText('承認履歴なし')).not.toBeInTheDocument();
   });
 
   it('keeps inspector-final records read-only and renders deletion history without approval controls', async () => {

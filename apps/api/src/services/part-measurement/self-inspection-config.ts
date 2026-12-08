@@ -7,11 +7,12 @@
  * - 既存 DB の SAMPLE は FIXED_COUNT + fixedCount へ読み替え
  */
 import type { SelfInspectionEntrySlotKind, SelfInspectionMode } from '@prisma/client';
+import { SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT } from '@raspi-system/shared-types';
 
 import { ApiError } from '../../lib/errors.js';
 
 /** 自主検査の必要件数・指示数の上限（API Zod `plannedQuantity` と整合） */
-export const SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT = 2000;
+export { SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT };
 
 export type SelfInspectionModeDto = 'full' | 'single' | 'first_last' | 'fixed_count';
 

@@ -6,6 +6,8 @@
  * ここでは計算済みの指標だけを受け取る。
  */
 
+export const SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT = 2000;
+
 export type SelfInspectionReductionLevelMode = 'full' | 'fixed_count' | 'first_last' | 'single';
 
 export type SelfInspectionReductionLevel = {
@@ -82,21 +84,21 @@ export function lighterSelfInspectionLevel(
   }
 }
 
-/** 1段重い検査。全数より重い段はないので null。 */
+/** 実行できる次の重い検査。 */
 export function heavierSelfInspectionLevel(
-  level: SelfInspectionReductionLevel
+  level: SelfInspectionReductionLevel,
+  lotSize: number
 ): SelfInspectionReductionLevel | null {
-  switch (level.mode) {
-    case 'single':
-      return { mode: 'first_last', fixedCount: null };
-    case 'first_last':
-      return { mode: 'fixed_count', fixedCount: SELF_INSPECTION_REDUCTION_SUGGESTED_FIXED_COUNT };
-    case 'fixed_count':
-      return { mode: 'full', fixedCount: null };
-    case 'full':
-    default:
-      return null;
+  const size = Math.max(Math.floor(lotSize), 1);
+  if (level.mode === 'single' && size >= 2) {
+    return { mode: 'first_last', fixedCount: null };
   }
+  if (level.mode === 'first_last' && size >= SELF_INSPECTION_REDUCTION_SUGGESTED_FIXED_COUNT) {
+    return { mode: 'fixed_count', fixedCount: SELF_INSPECTION_REDUCTION_SUGGESTED_FIXED_COUNT };
+  }
+  return level.mode !== 'full' && size <= SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT
+    ? { mode: 'full', fixedCount: null }
+    : null;
 }
 
 /** 1ロットで測る個数。 */
@@ -238,7 +240,7 @@ export function judgeSelfInspectionReduction(
     verdict === 'reduce'
       ? lighterSelfInspectionLevel(metrics.level, metrics.lotSize)
       : verdict === 'restore'
-        ? heavierSelfInspectionLevel(metrics.level)
+        ? heavierSelfInspectionLevel(metrics.level, metrics.lotSize)
         : null;
 
   return { verdict, checks, effectiveConsecutivePassLots, target };

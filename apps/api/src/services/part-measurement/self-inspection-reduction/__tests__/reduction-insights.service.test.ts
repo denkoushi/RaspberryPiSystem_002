@@ -1,11 +1,13 @@
 import { expect, it, vi } from 'vitest';
 
-const { findSessions, findTemplates } = vi.hoisted(() => ({ findSessions: vi.fn(), findTemplates: vi.fn() }));
+const { findSessions, findTemplates, findChangePoints } = vi.hoisted(() => ({
+  findSessions: vi.fn(), findTemplates: vi.fn(), findChangePoints: vi.fn().mockResolvedValue([])
+}));
 vi.mock('../../../../lib/prisma.js', () => ({
   prisma: {
     selfInspectionSession: { findMany: findSessions },
     partMeasurementTemplate: { findMany: findTemplates },
-    selfInspectionChangePoint: { findMany: async () => [] },
+    selfInspectionChangePoint: { findMany: findChangePoints },
     selfInspectionLevelDecision: { findMany: async () => [] },
     scawStfutekigoCurrent: { groupBy: async () => [] }
   }
@@ -49,4 +51,18 @@ it('工順が異なる有効版を両方集計し、各ロットにその版の�
     ]
   });
   expect(part?.lots.map(({ pass }) => pass)).toEqual([true, false]);
+});
+
+it('U84: applies the report cutoff without excluding older change points', async () => {
+  const since = new Date('2026-11-01');
+  const until = new Date('2026-12-01');
+  findSessions.mockResolvedValue([]);
+  findTemplates.mockResolvedValue([]);
+
+  await loadReductionParts({ since, until, periodDays: 30 });
+
+  expect(findChangePoints).toHaveBeenLastCalledWith({
+    where: { fhincd: { in: [] }, occurredAt: { lt: until } },
+    orderBy: { occurredAt: 'asc' }
+  });
 });

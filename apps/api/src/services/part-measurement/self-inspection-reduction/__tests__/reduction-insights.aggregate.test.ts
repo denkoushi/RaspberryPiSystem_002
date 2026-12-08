@@ -272,6 +272,8 @@ describe('buildReductionPart', () => {
       processGroup: 'CUTTING' as const,
       resourceCd: '581',
       direction: 'REDUCE' as const,
+      templateIdSnapshot: 't1',
+      fromLevel: { mode: 'full' as const, fixedCount: null },
       toLevel: { mode: 'fixed_count' as const, fixedCount: 5 },
       decidedAt,
       approverName: '社員A'
@@ -293,10 +295,18 @@ describe('buildReductionPart', () => {
       latestDecision: decision
     });
     expect(waiting.latestDecision?.awaitingRevision).toBe(true);
+    const renamedTemplate = { ...template, id: 't2', version: 4, createdAt: new Date(Date.UTC(2026, 8, 21)) };
+    const renamed = buildInsight({
+      ...base,
+      sessions: [session(0, [10])],
+      activeTemplates: [renamedTemplate],
+      latestDecision: decision
+    });
+    expect(renamed.latestDecision?.awaitingRevision).toBe(true);
     const revised = buildInsight({
       ...base,
       sessions: [session(0, [10])],
-      activeTemplates: [{ ...template, createdAt: new Date(Date.UTC(2026, 8, 21)) }],
+      activeTemplates: [{ ...renamedTemplate, level: decision.toLevel }],
       latestDecision: decision
     });
     expect(revised.latestDecision?.awaitingRevision).toBe(false);

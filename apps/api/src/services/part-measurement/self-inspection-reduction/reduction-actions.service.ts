@@ -92,6 +92,13 @@ export async function recordSelfInspectionLevelDecision(input: {
   if (input.expectedTarget.mode !== to.mode || input.expectedTarget.fixedCount !== to.fixedCount) {
     throw new ApiError(409, '変更先が変わりました。最新の判定を確認してから承認してください');
   }
+  const previous = part.latestDecision;
+  const alreadyApproved = 'この検査レベルの変更は承認済みです';
+  if (previous?.awaitingRevision && previous.direction === input.direction &&
+      previous.fromLevel.mode === from.mode && previous.fromLevel.fixedCount === from.fixedCount &&
+      previous.toLevel.mode === to.mode && previous.toLevel.fixedCount === to.fixedCount) {
+    throw new ApiError(409, alreadyApproved);
+  }
   const metricsSnapshot = {
     periodDays: input.periodDays,
     policy,
@@ -102,26 +109,35 @@ export async function recordSelfInspectionLevelDecision(input: {
     lotCount: part.lotCount
   } satisfies Prisma.InputJsonValue;
 
-  const row = await prisma.selfInspectionLevelDecision.create({
-    data: {
-      fhincd: input.key.fhincd,
-      processGroup: input.key.processGroup,
-      resourceCd: input.key.resourceCd,
-      templateIdSnapshot: part.templateId,
-      templateVersionSnapshot: part.templateVersion,
-      direction: input.direction === 'restore' ? 'RESTORE' : 'REDUCE',
-      fromMode: parseSelfInspectionModeDto(from.mode),
-      fromFixedCount: from.fixedCount,
-      toMode: parseSelfInspectionModeDto(to.mode),
-      toFixedCount: to.fixedCount,
-      cpkThreshold: input.cpkThreshold,
-      metricsSnapshot,
-      approverEmployeeId: employee.id,
-      approverEmployeeCodeSnapshot: employee.employeeCode,
-      approverEmployeeNameSnapshot: employee.displayName,
-      clientDeviceId: input.clientDeviceId
-    }
-  });
+  const change = {
+    ...input.key,
+    templateIdSnapshot: part.templateId,
+    direction: input.direction === 'restore' ? 'RESTORE' : 'REDUCE',
+    fromMode: parseSelfInspectionModeDto(from.mode),
+    fromFixedCount: from.fixedCount,
+    toMode: parseSelfInspectionModeDto(to.mode),
+    toFixedCount: to.fixedCount
+  } satisfies Prisma.SelfInspectionLevelDecisionWhereInput;
+
+  const row = await prisma.$transaction(async (tx) => {
+    const lockKey = JSON.stringify(['self-inspection-level-decision', input.key.fhincd, input.key.processGroup, input.key.resourceCd]);
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+    const duplicate = await tx.selfInspectionLevelDecision.findFirst({ where: change, select: { id: true } });
+    if (duplicate) throw new ApiError(409, alreadyApproved);
+
+    return tx.selfInspectionLevelDecision.create({
+      data: {
+        ...change,
+        templateVersionSnapshot: part.templateVersion,
+        cpkThreshold: input.cpkThreshold,
+        metricsSnapshot,
+        approverEmployeeId: employee.id,
+        approverEmployeeCodeSnapshot: employee.employeeCode,
+        approverEmployeeNameSnapshot: employee.displayName,
+        clientDeviceId: input.clientDeviceId
+      }
+    });
+  }, { isolationLevel: 'ReadCommitted' });
 
   return {
     id: row.id,
