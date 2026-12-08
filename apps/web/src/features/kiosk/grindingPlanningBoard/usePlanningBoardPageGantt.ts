@@ -65,7 +65,9 @@ type Options = {
   resourceOrderHistoryId: MutableRefObject<number>;
   enqueueOverrides: (
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
-    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: { onSaved: (result?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) => void | false }
+    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>,
+    orderAction?: { onSaved: (result?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) => void | false },
+    onSaved?: () => void, onDiscarded?: () => void
   ) => boolean;
   setResourceOrderHistory: Dispatch<SetStateAction<ResourceOrderHistory[]>>;
   rememberResourceOrder: (id: number, snapshot: ResourceOrderSnapshot) => void;
@@ -236,15 +238,17 @@ export function usePlanningBoardPageGantt({
     enqueueOverrides([item], [request], '資源CD', undefined, undefined, { onSaved: (saved, sentLanes) => {
       if (!order) { rememberMove(); return; }
       const moved = saved?.items?.find((candidate) => candidate.itemId === item.itemId);
-      const before = sentLanes?.get(targetResource);
+      const sent = sentLanes?.get(targetResource);
       const after = saved?.laneRevisions?.[targetResource];
-      if (moved && before && before === saved?.previousLaneRevisions?.[targetResource] && after &&
-        enqueueResourceOrder(order, '資源CDと順番', rememberMove, { laneRevisions: { [targetResource]: after } },
+      const baseline = sent && sent === saved?.previousLaneRevisions?.[targetResource] && after
+        ? { laneRevisions: { [targetResource]: after } } : undefined;
+      if (moved && (baseline || !data.laneRevisions && !sent) &&
+        enqueueResourceOrder(order, '資源CDと順番', rememberMove, baseline,
           reportPartial, members.map((candidate) => candidate.itemId === moved.itemId ? moved : candidate), reportPartial)) return;
       reportPartial();
       void writeQueue.recoverConflict([targetResource]);
       return false;
-    } });
+    } }, undefined, order ? reportPartial : undefined);
   };
   const sortResourceOrdersByDue = () => {
     if (!gate.attempt()) return;

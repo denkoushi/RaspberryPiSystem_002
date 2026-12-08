@@ -5,11 +5,11 @@ import { planningBoardItemResource } from './planningBoardItemResource';
 import { isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { PieceOperationBlockedError, withPieceOpResult } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
-import { applySavedMountTiming, savedFields } from './planningBoardWriteProjection';
-import { laneKey, overlap, readRefreshedBoard, sameBoardView, sharesLane, waitForPlanningBoardRead } from './planningBoardWriteRecovery';
+import { acceptSavedLaneRevisions, applySavedMountTiming, savedFields } from './planningBoardWriteProjection';
+import { guardsLane, laneKey, overlap, readRefreshedBoard, requireViewedLanes, sameBoardView, sharesLane, waitForPlanningBoardRead } from './planningBoardWriteRecovery';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
-import type { KeptMountTiming } from './planningBoardWriteProjection';
+import type { KeptMountTiming, SavedLaneRevision } from './planningBoardWriteProjection';
 import type { RefreshedPlanningBoard } from './planningBoardWriteRecovery';
 import type { GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
@@ -67,7 +67,6 @@ export type PlanningBoardWrite = {
 };
 const NO_ITEM_IDS: ReadonlySet<string> = new Set();
 type QueuedWrite = PlanningBoardWrite & { viewedRevision: string; viewedChecks: string[]; viewedOrder: string[] };
-type SavedRevision = { revision: string; superseded: Set<string> };
 type Confirmed = { item: GrindingPlanningBoardItem; stale: Set<string>; proven: Set<string> };
 type Options = {
   scope: string;
@@ -88,14 +87,18 @@ const staleWrite = () => new PieceOperationBlockedError(planningBoardStaleWriteM
 
 const createState = (options: Options) => ({ scope: options.scope, writes: [] as QueuedWrite[], confirmed: new Map<string, Confirmed>(),
   pieceSets: new Map<string, SessakuPiecesMutationResponse>(),
-  mountTimings: new Map<string, KeptMountTiming>(), laneRevisions: new Map<string, SavedRevision>(),
-  requiredLanes: new Set<string>(), recovery: undefined as { abort: AbortController; done: Promise<boolean> } | undefined,
+  mountTimings: new Map<string, KeptMountTiming>(), laneRevisions: new Map<string, SavedLaneRevision>(),
+  requiredLanes: new Set<string>(), recovery: undefined as { abort: AbortController; done: Promise<boolean>; blocking: boolean } | undefined,
+  refreshDependencies: [] as Array<(write: PlanningBoardWrite) => boolean>,
   refreshed: undefined as { board: RefreshedPlanningBoard; viewed: Options } | undefined,
   saving: false,
   confirmedOrder: null as null | { order: string[]; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
   sourceRevision: options.sourceRevision, savedRevision: undefined as string | undefined, staleRevisions: new Set<string>(),
   awaitingItems: new Map<string, { items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> }>(),
   blockedAt: null as null | { items: GrindingPlanningBoardItem[]; sourceRevision: string }, running: false, blocked: false });
+
+const viewedRefresh = (current: ReturnType<typeof createState>, viewed: Options) =>
+  current.refreshed && sameBoardView(current.refreshed.viewed, viewed) ? current.refreshed.board : undefined;
 
 /** A single board writer keeps accepted display intents above acknowledged server state. */
 export function usePlanningBoardWriteQueue(options: Options) {
@@ -133,25 +136,28 @@ export function usePlanningBoardWriteQueue(options: Options) {
     current.confirmed.clear(); current.confirmedOrder = null;
     current.pieceSets.clear(); current.mountTimings.clear(); current.laneRevisions.clear();
     current.sourceRevision = board.sourceRevision; current.savedRevision = undefined; current.staleRevisions.clear();
-    current.blocked = false; current.blockedAt = null; current.awaitingItems.clear(); current.requiredLanes.clear();
+    current.blocked = false; current.blockedAt = null; current.awaitingItems.clear(); current.requiredLanes.clear(); current.refreshDependencies = [];
     changed();
   }, [changed]);
 
-  const recover = useCallback((current: typeof state.current, affectsLoad?: boolean, read = () => latest.current.refresh(affectsLoad)) => {
-    if (current.recovery) return current.recovery.done;
+  const recover = useCallback((current: typeof state.current, affectsLoad?: boolean, read = () => latest.current.refresh(affectsLoad), blocking = true) => {
+    if (current.recovery) {
+      if (blocking && !current.recovery.blocking) { current.recovery.blocking = true; changed(); }
+      return current.recovery.done;
+    }
     const generation = gate.generation();
     const abort = new AbortController();
     const isCurrent = () => mounted.current && state.current === current && latest.current.scope === current.scope && generation === gate.generation();
     const done = (async () => {
       try {
         const result = await waitForPlanningBoardRead(read, abort.signal);
-        if (!isCurrent()) return false;
+        if (!isCurrent() || abort.signal.aborted) return false;
         const board = readRefreshedBoard(result, current.requiredLanes);
         if (isOlderPlanningBoardRevision(board.sourceRevision, current.sourceRevision)) throw staleWrite();
         acceptBoard(current, board);
         return true;
       } catch {
-        if (isCurrent()) {
+        if (isCurrent() && !abort.signal.aborted) {
           current.blockedAt = { items: latest.current.items, sourceRevision: latest.current.sourceRevision };
           current.blocked = true;
         }
@@ -161,14 +167,13 @@ export function usePlanningBoardWriteQueue(options: Options) {
         if (isCurrent()) changed();
       }
     })();
-    current.recovery = { abort, done };
+    current.recovery = { abort, done, blocking };
     changed();
     return done;
   }, [acceptBoard, changed, gate]);
 
   const refreshed = state.current.refreshed;
-  const read = refreshed && state.current.scope === options.scope && sameBoardView(refreshed.viewed, options)
-    ? refreshed.board : undefined;
+  const read = state.current.scope === options.scope ? viewedRefresh(state.current, options) : undefined;
   useEffect(() => {
     const current = state.current;
     if (current.refreshed && !read) current.refreshed = undefined;
@@ -186,7 +191,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
       current.confirmed.clear(); current.confirmedOrder = null; current.pieceSets.clear();
       current.mountTimings.clear(); current.laneRevisions.clear(); current.awaitingItems.clear();
       current.sourceRevision = options.sourceRevision; current.savedRevision = undefined; current.staleRevisions.clear();
-      current.blocked = false; current.blockedAt = null; current.requiredLanes.clear(); dirty = true;
+      current.blocked = false; current.blockedAt = null; current.requiredLanes.clear(); current.refreshDependencies = []; dirty = true;
     }
     for (const [seiban, baseline] of current.awaitingItems) {
       const present = options.items.filter((item) => item.fseiban === seiban);
@@ -292,19 +297,23 @@ export function usePlanningBoardWriteQueue(options: Options) {
     if (!gate.attempt()) return false;
     const generation = gate.generation();
     const current = state.current;
-    if (current.scope !== latest.current.scope || current.blocked || current.recovery ||
+    if (current.scope !== latest.current.scope || current.blocked || current.recovery?.blocking ||
       current.writes.some((pending) => !(write.itemWrite?.wait && pending.itemWrite) &&
         (write.exclusive || pending.exclusive) && overlap(pending, write)) ||
       (!write.itemWrite?.wait && write.seibans.some((id) => current.awaitingItems.has(id)))) return false;
-    const fresh = current.refreshed && sameBoardView(current.refreshed.viewed, latest.current) ? current.refreshed.board : undefined;
-    const baseline = write.laneBaseline ?? fresh?.laneRevisions ?? latest.current.laneRevisions;
+    const fresh = viewedRefresh(current, latest.current);
+    const baseline = write.laneBaseline ?? (fresh ?? latest.current).laneRevisions;
     const laneBaseline = baseline && Object.fromEntries(Object.entries(baseline).map(([lane, hash]) => {
       const saved = current.laneRevisions.get(lane);
       return [lane, !write.laneBaseline && saved?.superseded.has(hash) ? saved.revision : hash];
     }));
-    current.writes.push({ ...write, viewedRevision: fresh?.sourceRevision ?? latest.current.sourceRevision,
+    const queued = { ...write, viewedRevision: fresh?.sourceRevision ?? latest.current.sourceRevision,
       viewedChecks: fresh?.uncheckedFseibans ?? fresh?.excelNonMachineFseibans ?? latest.current.uncheckedFseibans ?? [],
-      viewedOrder: fresh?.registeredFseibans ?? latest.current.order, laneBaseline });
+      viewedOrder: fresh?.registeredFseibans ?? latest.current.order, laneBaseline };
+    if (current.refreshDependencies.some((dependsOnRead) => dependsOnRead(queued))) return false;
+    current.writes.push(queued);
+    // Read again after the independent save so an older GET cannot clear its acknowledgement.
+    current.recovery?.abort.abort();
     changed();
     if (current.running) return true;
     current.running = true;
@@ -313,10 +322,11 @@ export function usePlanningBoardWriteQueue(options: Options) {
       let failed = false;
       let needsRefresh = false;
       let affectsLoad = false;
-      let needsAuthoritativeRead = false;
       let lastLabel = write.quiet ? null : write.label;
       const rowProofs = new Map(current.confirmed);
       const isCurrent = () => mounted.current && current === state.current && current.scope === latest.current.scope && generation === gate.generation();
+      const requireLanes = (keys: Iterable<string>) =>
+        requireViewedLanes(current.requiredLanes, keys, (viewedRefresh(current, latest.current) ?? latest.current).laneRevisions);
       const cancel = (matches: (pending: QueuedWrite) => boolean, error: unknown) => {
         const cancelled: QueuedWrite[] = [];
         current.writes = current.writes.filter((candidate) => {
@@ -327,15 +337,16 @@ export function usePlanningBoardWriteQueue(options: Options) {
         for (const candidate of cancelled.reverse()) candidate.onFailed?.(error);
         return cancelled.length > 0;
       };
-      const usesLaneRevisions = Boolean(baseline);
-      const requireLanes = (keys: Iterable<string>) => {
-        if (!usesLaneRevisions) return;
-        for (const key of keys) current.requiredLanes.add(key);
-      };
       try {
-        while (isCurrent() && current.writes.length > 0) {
+        while (isCurrent()) {
           if (current.recovery) {
             await current.recovery.done;
+            needsRefresh = false;
+            continue;
+          }
+          if (!current.writes.length) {
+            if (current.blocked || !current.refreshDependencies.length) break;
+            await recover(current, affectsLoad, undefined, false);
             needsRefresh = false;
             continue;
           }
@@ -393,23 +404,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
             if (!isCurrent()) return;
             current.saving = false;
             current.writes.shift();
-            for (const [key, revision] of Object.entries(result.laneRevisions ?? {})) {
-              const baseline = result.previousLaneRevisions?.[key];
-              if (!baseline || baseline === revision) continue;
-              const previous = current.laneRevisions.get(key);
-              const superseded = new Set(previous?.revision === baseline ? previous.superseded : []);
-              superseded.add(baseline);
-              superseded.delete(revision);
-              current.laneRevisions.set(key, { revision, superseded });
-              for (const pending of current.writes) {
-                if (pending.laneBaseline?.[key] === baseline && pending.laneResources?.some((cd) => laneKey(cd) === key)) {
-                  pending.laneBaseline = { ...pending.laneBaseline, [key]: revision };
-                }
-              }
-            }
-            const unproven = new Set([...sentLanes.keys()].filter((lane) =>
-              result.laneRevisions?.[lane] !== sentLanes.get(lane) &&
-              (result.previousLaneRevisions?.[lane] !== sentLanes.get(lane) || !result.laneRevisions?.[lane])));
+            const unproven = acceptSavedLaneRevisions(current.laneRevisions, current.writes, result, sentLanes);
             if (next.refreshLanes || next.refreshPart || unproven.size) {
               const affected = new Set([...next.itemIds, ...(result.pieceSet?.affectedItemIds ?? [])]);
               const part = next.refreshPart ? next.itemWrite?.part : undefined;
@@ -419,11 +414,13 @@ export function usePlanningBoardWriteQueue(options: Options) {
               const lanes = itemRefresh
                 ? new Set([...(next.laneResources ?? []), ...changedRows.map(planningBoardItemResource)].map(laneKey)) : unproven;
               const error = staleWrite();
-              const cancelled = cancel((pending) => Boolean(itemRefresh && (overlap(next, pending, true) ||
+              const dependsOnRead = (pending: PlanningBoardWrite) => Boolean(itemRefresh && (overlap(next, pending, true) ||
                 pending.itemIds.some((id) => affected.has(id)) || (part && pending.itemWrite?.part === part))) ||
-                Boolean(pending.laneResources?.some((cd) => lanes.has(laneKey(cd)) && (itemRefresh ||
-                  pending.laneBaseline?.[laneKey(cd)] !== result.laneRevisions?.[laneKey(cd)] || !result.laneRevisions?.[laneKey(cd)]))), error);
-              if (itemRefresh && usesLaneRevisions || cancelled) { needsAuthoritativeRead = true; requireLanes(lanes); }
+                [...lanes].some((lane) => guardsLane(pending, lane) && (itemRefresh ||
+                  pending.laneBaseline?.[lane] !== result.laneRevisions?.[lane]));
+              const cancelled = cancel(dependsOnRead, error);
+              requireLanes(lanes);
+              if (current.requiredLanes.size || part || cancelled) current.refreshDependencies.push(dependsOnRead);
               if (cancelled) {
                 failed = true;
                 latest.current.onError(error);
@@ -511,9 +508,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
           }
         }
         if (!isCurrent()) return;
-        if (current.recovery) await current.recovery.done;
-        else if (needsRefresh && needsAuthoritativeRead && !current.blocked) await recover(current, affectsLoad);
-        else if (needsRefresh && !current.blocked) {
+        if (needsRefresh && !current.blocked) {
           void latest.current.refresh(affectsLoad, current.sourceRevision).catch(() => undefined);
         }
         if (isCurrent() && !failed && !current.blocked && lastLabel !== null) latest.current.onSuccess(lastLabel);
@@ -585,12 +580,13 @@ export function usePlanningBoardWriteQueue(options: Options) {
     return true;
   }, [acceptBoard, recover]);
   const recoverConflict = useCallback(async (resources: readonly string[] = []) => {
-    for (const resource of resources) state.current.requiredLanes.add(laneKey(resource));
-    await recover(state.current);
+    const current = state.current;
+    requireViewedLanes(current.requiredLanes, resources.map(laneKey), (viewedRefresh(current, latest.current) ?? latest.current).laneRevisions);
+    await recover(current);
   }, [recover]);
   const hasPendingSeiban = useCallback((fseiban: string, wholeOnly = false) => state.current.awaitingItems.has(fseiban) || state.current.writes.some((write) =>
     (!wholeOnly || write.wholeSeiban) && write.seibans.includes(fseiban)), []);
   return { ...display, enqueue, runItemWrite, hasPendingItem, exclusiveItemIds, testBarTiming,
     pending: state.current.running || Boolean(state.current.recovery),
-    blocked: state.current.blocked || Boolean(state.current.recovery), hasPendingSeiban, acceptRefreshedState, recoverConflict };
+    blocked: state.current.blocked || Boolean(state.current.recovery?.blocking), hasPendingSeiban, acceptRefreshedState, recoverConflict };
 }

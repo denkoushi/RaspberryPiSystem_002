@@ -72,11 +72,14 @@ describe('planning board background writes', () => {
       save: async (context) => { save(context.laneGuard('grinding', [lane])); return {}; }, onFailed: rejected
     });
     const dependentPiece = vi.fn();
+    const independentItem = vi.fn(async () => 'item-saved');
     let completion!: Promise<unknown>;
+    let independent!: Promise<unknown>;
     act(() => {
       expect(queueLane('305', sameLane)).toBe(true);
       expect(queueLane('584', otherLane)).toBe(true);
       completion = h.result.current.runItemWrite(parent, dependentPiece, { wait: true }).catch((error) => error);
+      independent = h.result.current.runItemWrite(items[1]!, independentItem, { wait: true });
     });
     const updatedRow = { ...parent, itemRevision: 'external-and-local', version: 2 };
     h.refresh.mockResolvedValue(refetched({ items: [updatedRow, items[1]!], laneRevisions: { '305': 'external-and-local', '584': 'other' } }));
@@ -92,12 +95,42 @@ describe('planning board background writes', () => {
     expect(rejected).toHaveBeenCalledOnce();
     expect(h.onError).toHaveBeenCalledOnce();
     expect(await completion).toMatchObject({ message: 'ほかの変更と重なったため保存しませんでした' });
+    expect(await independent).toBe('item-saved');
+    expect(independentItem).toHaveBeenCalledOnce();
     expect(otherLane).toHaveBeenCalledExactlyOnceWith({ laneCategory: 'grinding', laneRevisions: { '584': 'other' } });
     expect(h.result.current.items[0]).toEqual(updatedRow);
     expect(h.result.current.pending).toBe(false);
     expect(h.result.current.blocked).toBe(false);
     h.change('a', 3);
     expect(h.save.mock.calls[0]![0].laneRevisions?.(['305'])).toEqual({ '305': 'external-and-local' });
+  });
+
+  it('continues independent writes while rereading after completion', async () => {
+    const h = setup({ '305': 'old', '584': 'other' });
+    let finishRead!: (result: unknown) => void;
+    h.refresh.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
+    await act(async () => { await h.result.current.runItemWrite(items[0]!, async () => {}, { refreshLanes: true }); });
+    expect(h.result.current).toMatchObject({ pending: true, blocked: false });
+    expect(h.refresh).toHaveBeenCalledOnce();
+
+    let finishSave!: (result: PlanningBoardWriteResult) => void;
+    const save = vi.fn((context: PlanningBoardWriteContext) => {
+      expect(context.laneGuard('grinding', ['584']).laneRevisions).toEqual({ '584': 'other' });
+      return new Promise<PlanningBoardWriteResult>((resolve) => { finishSave = resolve; });
+    });
+    await act(async () => {
+      expect(h.result.current.enqueue({ label: '順位', itemIds: ['b'], seibans: ['b'], laneResources: ['584'],
+        apply: (display) => display, save })).toBe(true);
+    });
+    expect(save).toHaveBeenCalledOnce();
+    expect(h.refresh).toHaveBeenCalledOnce();
+    const updated = { ...items[1]!, effectiveResourceCd: '584', alternateRank: 1, itemRevision: 'b-saved', version: 1 };
+    h.refresh.mockResolvedValue(refetched({ items: [items[0]!, updated], laneRevisions: { '305': 'fresh', '584': 'other-saved' } }));
+    await act(async () => finishSave({ items: [updated], laneRevisions: { '584': 'other-saved' } }));
+    await act(async () => finishRead(refetched({ laneRevisions: { '305': 'fresh', '584': 'other' } })));
+    expect(h.result.current.items[1]).toEqual(updated);
+    expect(h.result.current).toMatchObject({ pending: false, blocked: false });
+    expect(h.onError).not.toHaveBeenCalled();
   });
 
   it('ends a queued write for another lot when configuring their shared part cannot prove its old revision', async () => {
@@ -300,6 +333,24 @@ describe('planning board background writes', () => {
     await act(async () => h.requests[0].resolve({ ...h.saved('a', 1, 1), previousLaneRevisions: { '305': 'lane-0', '584': 'other-0' }, laneRevisions: { '305': 'lane-1', '584': 'other-1' } }));
     expect(lane).toHaveBeenCalledExactlyOnceWith({ '584': 'other-1' });
   });
+  it('saves two queued reorders in the same lane without before hashes in the responses', async () => {
+    const h = setup({ '305': 'lane-0' });
+    const sent: unknown[] = [];
+    const onSaved = vi.fn();
+    const reorder = (itemId: string) => h.result.current.enqueue({
+      label: '順位', itemIds: [itemId], seibans: [], order: true, laneResources: ['305'], apply: (display) => display,
+      save: (context) => {
+        sent.push(context.laneGuard('grinding', ['305']).laneRevisions);
+        return h.save(context);
+      }, onSaved
+    });
+    act(() => { expect(reorder('a')).toBe(true); expect(reorder('b')).toBe(true); });
+    await act(async () => h.requests[0]!.resolve({ laneRevisions: { '305': 'lane-1' } }));
+    expect(sent).toEqual([{ '305': 'lane-0' }, { '305': 'lane-1' }]);
+    await act(async () => h.requests[1]!.resolve({ laneRevisions: { '305': 'lane-2' } }));
+    expect(onSaved).toHaveBeenCalledTimes(2);
+    expect(h.onError).not.toHaveBeenCalled();
+  });
   it('keeps the original stale guard when a save also reports someone else’s change to a lane', async () => {
     const h = setup({ '305': 'lane-0', '584': 'other-0' });
     h.change('a', 1);
@@ -335,6 +386,28 @@ describe('planning board background writes', () => {
     expect(h.result.current.pending).toBe(false);
     h.change('a', 2);
     expect(h.save).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([undefined, { '305': 'lane-0' }])('unlocks with one successful recovery for lanes absent from the viewed GET (%j)', async (hashes) => {
+    const h = setup(hashes);
+    h.refresh.mockResolvedValueOnce({ isError: true });
+    await act(async () => { await h.result.current.recoverConflict(['未設定', 'UNKNOWN']); });
+    expect(h.result.current.blocked).toBe(true);
+    h.refresh.mockClear();
+    await act(async () => { await h.result.current.recoverConflict(['未設定', 'UNKNOWN']); });
+    expect(h.refresh).toHaveBeenCalledOnce();
+    expect(h.result.current).toMatchObject({ pending: false, blocked: false });
+    h.change('a', 1);
+    expect(h.save.mock.calls[0]![0].laneRevisions?.(['305'])).toEqual(hashes);
+  });
+
+  it('unblocks on a new polled GET after recovery fails in a board without lane hashes', async () => {
+    const h = setup();
+    h.refresh.mockResolvedValue({ isError: true });
+    await act(async () => { await h.result.current.recoverConflict(['305']); });
+    expect(h.result.current.blocked).toBe(true);
+    h.rerender({ data: items, scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-1' });
+    expect(h.result.current.blocked).toBe(false);
   });
 
   it.each([

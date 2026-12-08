@@ -53,7 +53,8 @@ function bandFixture() {
     specialDue: index < 3 ? { kind: 'today', expiresAt: index < 2 ? '2026-11-11T10:00:00Z' : '2026-11-12T10:00:00Z' } : null }));
   return { ...input, testBars: [testBar()] };
 }
-function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanningBoardTestBar[]; laneRevisions?: GrindingPlanningBoardLaneRevisions } = fixture(), pending = new Set<string>()) {
+function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanningBoardTestBar[]; laneRevisions?: GrindingPlanningBoardLaneRevisions;
+  scheduleSource?: Options['scheduleSource'] } = fixture(), pending = new Set<string>()) {
   const calls: { kind: 'order' | 'override' | 'move'; move?: GrindingPlanningBoardResourceMoveRequest['move']; sourceRevision: string; resourceCd?: string; laneRevisions?: GrindingPlanningBoardLaneRevisions;
     items: (GrindingPlanningBoardOverrideItemRequest | GrindingPlanningBoardResourceOrderBulkRequest['items'][number])[];
     resolve: (value: PlanningBoardWriteResult) => void; reject: (error: Error) => void }[] = [];
@@ -70,8 +71,8 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
   const enqueueOverrides = vi.fn<Options['enqueueOverrides']>((...args) => overrideRef.current!(...args));
   const notify = vi.fn(), onSuccess = vi.fn();
   const refresh = vi.fn().mockResolvedValue({ isError: false });
-  const hook = renderHook(() => {
-    const queue = usePlanningBoardWriteQueue({ scope: 'unit', items: input.items, order: input.seibans,
+  const hook = renderHook((props?: { scope: string }) => {
+    const queue = usePlanningBoardWriteQueue({ scope: props?.scope ?? 'unit', items: input.items, order: input.seibans,
       sourceRevision: 'source-0', laneRevisions: input.laneRevisions, refresh, onStart: noop, onSuccess, onError: noop });
     const currentItemsRef = useRef(queue.items);
     currentItemsRef.current = queue.items;
@@ -81,10 +82,11 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
     const snapshotResourceOrder = (resourceCd: string): ResourceOrderSnapshot => ({ resourceCd,
       itemIds: sortGrindingPlanningBoardItems(currentItemsRef.current.filter(item => !item.isCompleted &&
         resolveGrindingPlanningBoardResource(item, 'alternate') === resourceCd), input.seibans, 'resource', 'alternate').map(item => item.itemId) });
-    overrideRef.current = (originals, requests, label, onFailed, snapshot, orderAction) => {
+    overrideRef.current = (originals, requests, label, onFailed, snapshot, orderAction, onSaved, onDiscarded) => {
       const byId = new Map(requests.map(request => [request.itemId, request]));
       return queue.enqueue({ label, itemIds: originals.map(item => item.itemId), seibans: [...new Set(originals.map(item => item.fseiban))],
-        laneBaseline: snapshot?.laneRevisions, laneResources: planningBoardOverrideResources(originals, byId), order: Boolean(orderAction), onSaved: orderAction?.onSaved, onFailed,
+        laneBaseline: snapshot?.laneRevisions, laneResources: planningBoardOverrideResources(originals, byId), order: Boolean(orderAction),
+        onSaved: onSaved ?? orderAction?.onSaved, onFailed, onDiscarded,
         apply: display => ({ ...display, items: display.items.map(item => byId.has(item.itemId) ? applyOptimisticOverride(item, byId.get(item.itemId)!) : item) }),
         save: context => saveOverrides(snapshot?.sourceRevision ?? context.sourceRevision, requests.map((request, index) => {
           const item = context.item(originals[index]!);
@@ -108,17 +110,17 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
         return existing ? previous.map(entry => entry === existing ? { ...entry, orders: [...entry.orders, snapshot] } : entry)
           : [...previous, { id, scope: 'unit', orders: [snapshot] }];
       }), setPinMode: noop, setOrderPreview: setPreview, sourceRevision: 'source-0',
-      updatePinsAsync: vi.fn()
+      updatePinsAsync: vi.fn(), scheduleSource: input.scheduleSource
     });
     return { page, queue, preview, history, setPreview };
   });
-  const acknowledge = async (index: number) => {
+  const acknowledge = async (index: number, laneRevisions?: GrindingPlanningBoardLaneRevisions) => {
     const call = calls[index]!;
     const testBars = hook.result.current.page.gantt.testBarControls.bars.map(item => {
       const rank = call.items.findIndex(request => request.itemId === item.itemId);
       return rank < 0 ? item : { ...item, alternateRank: rank + 1, itemRevision: `saved-${index}-${item.itemId}`, version: item.version + 1 };
     });
-    await act(async () => call.resolve({ sourceRevision: `source-${index + 1}`, testBars, items: call.items.flatMap((request, rank) => {
+    await act(async () => call.resolve({ sourceRevision: `source-${index + 1}`, testBars, laneRevisions, items: call.items.flatMap((request, rank) => {
       if (request.itemId.startsWith('test:')) return [];
       const item = hook.result.current.queue.items.find(item => item.itemId === request.itemId)!;
       return [{ ...(call.kind === 'override' ? applyOptimisticOverride(item, request) : { ...item, ...(call.kind === 'move' && item.itemId === call.move!.itemId ? { effectiveResourceCd: call.move!.resourceCd } : {}), alternateRank: rank + 1 }),
@@ -443,8 +445,11 @@ describe('unit order preview and writes', () => {
     h.unmount();
   });
 
-  it.each(['success', 'second-stage 409', 'external change'] as const)('runs a mixed-lane move through the queue (%s)', async (outcome) => {
-    const input = { ...fixture(2), laneRevisions: { '021': 'source-before', '022': 'target-before' }, testBars: [testBar('022')] };
+  it.each(['success', 'second-stage 409', 'external change', 'filtered'] as const)('runs a mixed-lane move through the queue (%s)', async (outcome) => {
+    const filtered = outcome === 'filtered';
+    const success = outcome === 'success' || filtered;
+    const input = { ...fixture(2), laneRevisions: filtered ? undefined : { '021': 'source-before', '022': 'target-before' },
+      testBars: [testBar('022')], scheduleSource: filtered ? 'general' as const : undefined };
     const h = setup(input);
     const moved = input.items[0]!;
     act(() => h.result.current.page.moveResourceInGantt(moved, '022', null, 'after'));
@@ -454,21 +459,27 @@ describe('unit order preview and writes', () => {
 
     const saved = { ...moved, effectiveResourceCd: '022', itemRevision: 'moved-row', version: moved.version + 1 };
     const read = { isError: false, data: { items: [saved, input.items[1]!], testBars: input.testBars,
-      sourceRevision: 'source-1', laneRevisions: { '021': 'source-after', '022': 'target-after' } } };
+      sourceRevision: 'source-1', laneRevisions: filtered ? undefined : { '021': 'source-after', '022': 'target-after' } } };
     h.refresh.mockResolvedValue(read);
     await act(async () => h.calls[0]!.resolve({ ...read.data, items: [saved],
-      previousLaneRevisions: { '021': 'source-before', '022': outcome === 'external change' ? 'target-external' : 'target-before' } }));
+      previousLaneRevisions: filtered ? undefined : { '021': 'source-before', '022': outcome === 'external change' ? 'target-external' : 'target-before' } }));
     if (outcome === 'external change') {
       expect(h.saveOrder).not.toHaveBeenCalled();
     } else {
       expect(h.saveOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        resourceCd: '022', laneRevisions: { '022': 'target-after' }, sourceRevision: 'source-1',
+        resourceCd: '022', sourceRevision: 'source-1',
         items: expect.arrayContaining([{ itemId: moved.itemId, itemRevision: 'moved-row', overrideVersion: saved.version },
           { itemId: input.testBars[0]!.itemId, itemRevision: 'test-r1', overrideVersion: 1 }])
       }));
+      if (filtered) {
+        expect(h.saveOrder.mock.calls[0]![0]).toMatchObject({ scheduleSource: 'general' });
+        expect(h.saveOrder.mock.calls[0]![0]).not.toHaveProperty('laneRevisions');
+      } else {
+        expect(h.saveOrder.mock.calls[0]![0].laneRevisions).toEqual({ '022': 'target-after' });
+      }
       expect(h.onSuccess).not.toHaveBeenCalled();
-      if (outcome === 'success') {
-        await h.acknowledge(1);
+      if (success) {
+        await h.acknowledge(1, filtered ? undefined : { '022': 'target-ordered' });
         expect(h.onSuccess).toHaveBeenCalledExactlyOnceWith('資源CDと順番');
         expect(h.result.current.history).toHaveLength(1);
       } else {
@@ -476,7 +487,7 @@ describe('unit order preview and writes', () => {
         await act(async () => h.calls[1]!.reject(conflict));
       }
     }
-    if (outcome !== 'success') {
+    if (!success) {
       expect(h.notify).toHaveBeenCalledExactlyOnceWith('資源CDは変更済み、順番は未保存', 'error');
       expect(h.onSuccess).not.toHaveBeenCalled();
       expect(h.result.current.history).toHaveLength(0);
@@ -484,6 +495,37 @@ describe('unit order preview and writes', () => {
     }
     expect(h.refresh).toHaveBeenCalledOnce();
     expect(h.result.current.queue.pending).toBe(false);
+  });
+
+  it('reports an unsaved second stage when switching sites during the first save', async () => {
+    const input = { ...fixture(2), testBars: [testBar('022')] };
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(input.items[0]!, '022', null, 'after'));
+    expect(h.saveOverrides).toHaveBeenCalledOnce();
+    h.rerender({ scope: 'another-site' });
+    await h.acknowledge(0);
+    expect(h.saveOrder).not.toHaveBeenCalled();
+    expect(h.notify).toHaveBeenCalledExactlyOnceWith('資源CDは変更済み、順番は未保存', 'error');
+    expect(h.onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('saves two queued moves into the same lane with the previous save’s hashes', async () => {
+    const input = { ...fixture(3), laneRevisions: { '021': 'source-0', '022': 'target-0' } };
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(input.items[0]!, '022', null, 'after'));
+    act(() => h.result.current.page.moveResourceInGantt(input.items[1]!, '022', null, 'after'));
+    expect(h.saveMove).toHaveBeenCalledOnce();
+    expect(h.calls[0]!.laneRevisions).toEqual(input.laneRevisions);
+    const updated = { '021': 'source-1', '022': 'target-1' };
+    await h.acknowledge(0, updated);
+    expect(h.saveMove).toHaveBeenCalledTimes(2);
+    expect(h.calls[1]!.laneRevisions).toEqual(updated);
+    expect(h.calls[1]!.items).toContainEqual(expect.objectContaining({
+      itemId: input.items[0]!.itemId, itemRevision: `saved-0-${input.items[0]!.itemId}`
+    }));
+    await h.acknowledge(1, { '021': 'source-2', '022': 'target-2' });
+    expect(h.result.current.history).toHaveLength(2);
+    expect(h.onSuccess).toHaveBeenCalledExactlyOnceWith('資源CDと順番');
   });
 
   it('saves a single resource move atomically and undoes it through restoreResources', async () => {

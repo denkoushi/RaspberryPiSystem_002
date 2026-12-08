@@ -1,3 +1,6 @@
+import { guardsLane } from './planningBoardWriteRecovery';
+
+import type { PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
 // A refresh still showing a superseded timing is older than the save.
@@ -17,3 +20,27 @@ export function applySavedMountTiming<T extends GrindingPlanningBoardItem | Grin
     ? { ...item, countingStartedAt: timing.countingStartedAt } : item;
 }
 
+export type SavedLaneRevision = { revision: string; superseded: Set<string> };
+
+export function acceptSavedLaneRevisions(saved: Map<string, SavedLaneRevision>, writes: PlanningBoardWrite[],
+  result: PlanningBoardWriteResult, sent: ReadonlyMap<string, string>) {
+  // Legacy order, move and test-bar saves can omit the before hash after checking the sent one.
+  const before = (key: string) => result.previousLaneRevisions?.[key] ?? sent.get(key);
+  for (const [key, revision] of Object.entries(result.laneRevisions ?? {})) {
+    const baseline = before(key);
+    if (!baseline || baseline === revision) continue;
+    const previous = saved.get(key);
+    const superseded = new Set(previous?.revision === baseline ? previous.superseded : []);
+    superseded.add(baseline);
+    superseded.delete(revision);
+    saved.set(key, { revision, superseded });
+    for (const pending of writes) {
+      if (guardsLane(pending, key) && pending.laneBaseline?.[key] === baseline) {
+        pending.laneBaseline = { ...pending.laneBaseline, [key]: revision };
+      }
+    }
+  }
+  return new Set([...sent].filter(([key, revision]) =>
+    result.laneRevisions?.[key] !== revision &&
+    (!result.laneRevisions?.[key] || before(key) !== revision)).map(([key]) => key));
+}

@@ -753,7 +753,7 @@ describe('テスト加工の楽観表示', () => {
     expect(result.current.controls.nextSequence).toBe(5); expect(onError).toHaveBeenCalledOnce();
   });
 
-  it('先行する差し込みの変更前の版が応答にない場合、残りを中止し読み直した列の版で次の操作を受ける', async () => {
+  it('差し込みを3回続け、変更前の版が応答になくても直前の保存後の版を送る', async () => {
     const { data } = optimisticBoard([]);
     data.laneRevisions = { '300': 'lane-0' };
     const pending: Array<() => void> = [];
@@ -778,15 +778,11 @@ describe('テスト加工の楽観表示', () => {
       const create = result.current.controls.create;
       expect(await Promise.all(['加工A', '加工B', '加工C'].map(name => create('300', 30, undefined, name)))).toEqual([true, true, true]);
     });
-    await act(async () => pending[0]!());
-    expect(api.create).toHaveBeenCalledOnce();
+    for (let index = 0; index < 3; index++) await act(async () => pending[index]!());
+    expect(api.create.mock.calls.map(([request]) => request.laneRevisions)).toEqual([{ '300': 'lane-0' }, { '300': 'lane-1' }, { '300': 'lane-2' }]);
     expect(refresh).toHaveBeenCalledOnce();
-    expect(onError).toHaveBeenCalledOnce();
-    expect(result.current.controls.bars.map(bar => bar.partName)).toEqual(['加工A']);
-    await act(async () => { expect(await result.current.controls.create('300', 30, undefined, '加工D')).toBe(true); });
-    expect(api.create.mock.calls[1]![0].laneRevisions).toEqual({ '300': 'lane-1' });
-    await act(async () => pending[1]!());
-    expect(result.current.controls.bars.map(bar => bar.partName)).toEqual(['加工A', '加工D']);
+    expect(onError).not.toHaveBeenCalled();
+    expect(result.current.controls.bars.map(bar => bar.partName)).toEqual(['加工A', '加工B', '加工C']);
   });
 
   it('shows the part name optimistically and sends it in the create request', async () => {
