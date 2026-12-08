@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 
 import { resolveSelfInspectionNfcTagUid, type SelfInspectionNfcTagResolveResult } from '../../api/client';
+import { getNfcEventKey } from '../nfc/nfcEventKey';
 
 import {
   buildSelfInspectionEntryRegistrationPayload,
@@ -449,9 +450,7 @@ export function useSelfInspectionNfcRegistration(options: {
 
   useEffect(() => {
     if (!enabled || !nfcEvent?.uid) return;
-    const eventKey = nfcEvent.eventId != null
-      ? String(nfcEvent.eventId)
-      : `${nfcEvent.uid}:${nfcEvent.timestamp ?? ''}`;
+    const eventKey = getNfcEventKey(nfcEvent);
     if (lastProcessedNfcKeyRef.current === eventKey) return;
     lastProcessedNfcKeyRef.current = eventKey;
     void applyResolvedUid(nfcEvent.uid);

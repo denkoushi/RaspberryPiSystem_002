@@ -15,6 +15,7 @@ import {
 } from '../../api/hooks';
 import { ProtectedImage } from '../../components/common/ProtectedImage';
 import { InventoryPhotoDialog } from '../../components/kiosk/InventoryPhotoDialog';
+import { getNfcEventKey } from '../../features/nfc/nfcEventKey';
 import { useNfcStream } from '../../hooks/useNfcStream';
 
 const inputClass = 'min-h-10 rounded-md border border-white/20 bg-slate-950/60 px-3 text-white placeholder:text-white/40 focus:border-sky-400 focus:outline-none';
@@ -160,7 +161,7 @@ export function RaspiInventoryPage({ accessPassword }: { accessPassword?: string
 
   useEffect(() => {
     if (!nfcEvent || !scanTarget) return;
-    const key = nfcEvent.eventId != null ? String(nfcEvent.eventId) : `${nfcEvent.uid}:${nfcEvent.timestamp}`;
+    const key = getNfcEventKey(nfcEvent);
     if (nfcBaselineKeyRef.current === key) return;
     if (lastScanKeyRef.current === key) return;
     lastScanKeyRef.current = key;
@@ -192,7 +193,7 @@ export function RaspiInventoryPage({ accessPassword }: { accessPassword?: string
   const updateDraft = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((current) => ({ ...current, [key]: value }));
 
   const armNfcTarget = (target: 'item' | 'binding-item' | 'quantity' | 'restock') => {
-    nfcBaselineKeyRef.current = nfcEvent ? (nfcEvent.eventId != null ? String(nfcEvent.eventId) : `${nfcEvent.uid}:${nfcEvent.timestamp}`) : null;
+    nfcBaselineKeyRef.current = nfcEvent ? getNfcEventKey(nfcEvent) : null;
     setScanTarget(target);
   };
 

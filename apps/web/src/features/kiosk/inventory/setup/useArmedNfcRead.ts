@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useNfcStream, type NfcEvent } from '../../../../hooks/useNfcStream';
+import { getNfcEventKey } from '../../../nfc/nfcEventKey';
 
 function eventKey(event: NfcEvent): string {
-  return event.eventId != null ? String(event.eventId) : `${event.uid}:${event.timestamp}`;
+  return getNfcEventKey(event);
 }
 
 /**
