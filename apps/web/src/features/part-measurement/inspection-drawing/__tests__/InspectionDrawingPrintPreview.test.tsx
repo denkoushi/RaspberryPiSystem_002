@@ -120,6 +120,21 @@ describe('InspectionDrawingPrintPreview', () => {
     expect(screen.getByText(INSPECTION_DRAWING_PRINT_PREVIEW_DISCLAIMER)).toBeInTheDocument();
   });
 
+  it('keeps the print toolbar without the disclaimer for an issued report', () => {
+    const issuedViewModel = buildInspectionDrawingPrintViewModel({
+      template: INSPECTION_DRAWING_PREVIEW_PRINT_TEMPLATE,
+      resourceName: 'R001',
+      issuedAt,
+      paperReport: { reportId: 'issued-report-id', pages: [] }
+    });
+    render(
+      <InspectionDrawingPrintPreview viewModel={issuedViewModel} imageUrl={INSPECTION_DRAWING_PREVIEW_IMAGE_URL} />
+    );
+
+    expect(screen.getByRole('button', { name: '図面読込中…' })).toBeInTheDocument();
+    expect(screen.queryByText(INSPECTION_DRAWING_PRINT_PREVIEW_DISCLAIMER)).toBeNull();
+  });
+
   it('renders optional return action in the toolbar', () => {
     const onReturn = vi.fn();
 
@@ -281,5 +296,58 @@ describe('InspectionDrawingPrintPreview', () => {
     );
     expect(marker).toBeDefined();
     expect(marker).toHaveClass('h-[4.5mm]', 'min-w-[4.5mm]', 'text-[6pt]');
+  });
+
+  it.each([
+    { limit: '-12345.1234', decimalPlaces: 3, integer: 5, fraction: 4 },
+    { limit: '999999999999.123456', decimalPlaces: 3, integer: 12, fraction: 6 },
+    { limit: '0.00001', decimalPlaces: 6, integer: 4, fraction: 6 }
+  ])('fits $limit into the existing columns with a box for each digit', async ({ limit, decimalPlaces, integer, fraction }) => {
+    const template = INSPECTION_DRAWING_PREVIEW_PRINT_TEMPLATE;
+    const preciseViewModel = buildInspectionDrawingPrintViewModel({
+      template: {
+        ...template,
+        items: template.items.map((item, index) =>
+          index === 0 ? { ...item, nominalValue: null, lowerLimit: limit, upperLimit: limit, decimalPlaces } : item
+        )
+      },
+      resourceName: 'R001',
+      issuedAt
+    });
+    render(
+      <InspectionDrawingPrintPreview viewModel={preciseViewModel} imageUrl={INSPECTION_DRAWING_PREVIEW_IMAGE_URL} />
+    );
+    loadPreviewDrawingProbe();
+
+    expect(await screen.findByText(`測定値（符号 / 整数${integer}桁 / 小数${fraction}桁）`)).toBeInTheDocument();
+    expect(screen.getByText(`${limit}〜${limit}`)).toBeInTheDocument();
+    expect(screen.getByTestId('inspection-print-record-table')).toHaveStyle({ width: '287mm' });
+    const [boxes] = screen.getAllByTestId('inspection-print-measurement-value-boxes');
+    expect(boxes.children).toHaveLength(integer + fraction + 2);
+    expect(boxes.children[integer + 1]).toHaveTextContent('.');
+  });
+
+  it('wraps a long supplement within the existing measurement-point row', async () => {
+    const supplement = 'M6 / 背面 / 左側の基準面から三番目の穴を測定する';
+    const template = INSPECTION_DRAWING_PREVIEW_PRINT_TEMPLATE;
+    const supplementedViewModel = buildInspectionDrawingPrintViewModel({
+      template: {
+        ...template,
+        items: [{ ...template.items[0], measurementLabel: '穴径', measurementPoint: '穴径 M6 背面 左側の基準面から三番目の穴を測定する' }]
+      },
+      resourceName: 'R001',
+      issuedAt
+    });
+    render(
+      <InspectionDrawingPrintPreview viewModel={supplementedViewModel} imageUrl={INSPECTION_DRAWING_PREVIEW_IMAGE_URL} />
+    );
+    loadPreviewDrawingProbe();
+
+    const line = await screen.findByText(`/ ${supplement}`);
+    expect(line).toHaveClass('break-all');
+    expect(line).not.toHaveClass('overflow-hidden');
+    expect(line).not.toHaveClass('whitespace-nowrap');
+    expect(parseFloat(line.style.fontSize)).toBeLessThan(9.8);
+    expect(line.closest('tr')).toHaveClass('h-[11.5mm]');
   });
 });
