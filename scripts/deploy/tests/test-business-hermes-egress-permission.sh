@@ -6,7 +6,7 @@ set -euo pipefail
 # a different-owner source file, then its daemon mountpoint is bind-mounted so
 # the fixture retains Linux ownership semantics on Docker Desktop too.
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-IMAGE="${BUSINESS_HERMES_EGRESS_IMAGE:-node:24-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53}"
+IMAGE="${BUSINESS_HERMES_EGRESS_IMAGE:-node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54}"
 VOLUME="business-hermes-egress-permission-${PPID}-${RANDOM}"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
