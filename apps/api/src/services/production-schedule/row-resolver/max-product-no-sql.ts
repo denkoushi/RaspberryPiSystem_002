@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import {
+  buildMaxProductNoCountedRowCondition,
   buildMaxProductNoLogicalKeyMatchAndSql,
   buildMaxProductNoWinnerSelectionOrderBySql,
   quoteSqlIdentifierOrThrow,
@@ -16,12 +17,12 @@ export const buildMaxProductNoWinnerCondition = (rowAlias: string): Prisma.Sql =
   const orderByInner = buildMaxProductNoWinnerSelectionOrderBySql('r2');
 
   return Prisma.raw(`
-    ${rowAliasQuoted}."supersededAt" IS NULL
+    ${buildMaxProductNoCountedRowCondition(rowAlias)}
     AND ${rowAliasQuoted}."id" = (
       SELECT "r2"."id"
       FROM "CsvDashboardRow" AS "r2"
       WHERE "r2"."csvDashboardId" = ${rowAliasQuoted}."csvDashboardId"
-        AND "r2"."supersededAt" IS NULL
+        AND ${buildMaxProductNoCountedRowCondition('r2')}
         AND ${logicalKeyConditions}
       ORDER BY
         ${orderByInner}
