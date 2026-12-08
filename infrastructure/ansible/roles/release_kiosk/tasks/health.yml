@@ -49,6 +49,31 @@
     - manage_kiosk_browser | default(false) | bool
     - kiosk_unprivileged_session_enabled | default(false) | bool
 
+- name: Verify the Wayland Chromium process and IBus bridge
+  ansible.builtin.shell: |
+    set -eu
+    pid=$(systemctl show --property=MainPID --value kiosk-browser.service)
+    if ! grep -Fxq chromium "/proc/${pid}/comm" ||
+       ! grep -zFxq -- --ozone-platform=wayland "/proc/${pid}/cmdline"; then
+      echo 'kiosk-browser.service is not running Chromium with --ozone-platform=wayland' >&2
+      exit 1
+    fi
+    pgrep -u "$(id -u)" -x ibus-wayland >/dev/null || {
+      echo 'ibus-wayland is not running for the kiosk user' >&2
+      exit 1
+    }
+  become: true
+  become_user: '{{ kiosk_gui_user | default(ansible_user) }}'
+  register: release_kiosk_wayland_health
+  retries: 10
+  delay: 2
+  until: release_kiosk_wayland_health.rc == 0
+  changed_when: false
+  when:
+    - manage_kiosk_browser | default(false) | bool
+    - kiosk_display_backend | default('x11') == 'wayland'
+    - not (release_torque_cutover | default(false) | bool)
+
 - name: Record verified Pi4 health
   ansible.builtin.set_fact:
     release_kiosk_healthy: true

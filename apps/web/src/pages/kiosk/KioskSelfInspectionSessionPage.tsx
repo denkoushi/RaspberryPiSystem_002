@@ -52,7 +52,7 @@ import {
   buildSelfInspectionMeasurementStatusOverrides,
   resolveSelfInspectionOutOfToleranceUiState
 } from '../../features/part-measurement/selfInspectionOutOfToleranceUiState';
-import { kioskSelfInspectionSessionPath } from '../../features/part-measurement/selfInspectionRoutes';
+import { KIOSK_SELF_INSPECTION_LIST_PATH, kioskSelfInspectionSessionPath } from '../../features/part-measurement/selfInspectionRoutes';
 import {
   hasDirtySelfInspectionDrafts,
   resolveSelfInspectionCompleteActionState,
@@ -980,8 +980,15 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
     );
   }
 
-  if (sessionQuery.isLoading && !session) {
-    return <div className="flex min-h-0 flex-1 items-center justify-center bg-slate-900 text-white">読込中…</div>;
+  if (sessionQuery.isError && !isSessionIdentityReady) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-slate-900 p-4 text-center text-amber-200">
+        <p role="alert">検査記録を表示できません。</p>
+        <SelfInspectionKioskButton size="compact" onClick={() => navigate(KIOSK_SELF_INSPECTION_LIST_PATH)}>
+          一覧へ
+        </SelfInspectionKioskButton>
+      </div>
+    );
   }
 
   if (!session || !isSessionIdentityReady) {
@@ -1021,7 +1028,7 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
           fitToView();
         }}
         onResumeGuide={resumeGuided}
-        onBackToList={() => navigate('/kiosk/part-measurement/self-inspection')}
+        onBackToList={() => navigate(KIOSK_SELF_INSPECTION_LIST_PATH)}
         onReset={isInspectorMode ? undefined : () => setResetPhase('destructive')}
         resetDisabled={resetDisabled}
         workbenchCameraEnabled={workbenchCameraEnabled}
