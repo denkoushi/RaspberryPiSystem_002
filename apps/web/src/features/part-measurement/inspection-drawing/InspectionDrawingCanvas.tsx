@@ -20,7 +20,7 @@ import {
   inspectionDrawingMarkerInputTargetOutlineClass
 } from './inspectionDrawingMarkerStyles';
 import { INSPECTION_DRAWING_ZOOM_DEFAULT } from './inspectionDrawingZoom';
-import { resolveMeasurementPointInputStatus } from './measurementPointInputStatus';
+import { resolveMeasurementPointInputStatus, type MeasurementPointInputStatus } from './measurementPointInputStatus';
 import { formatInspectionDrawingPointDisplayName } from './measurementPointSupplement';
 import { useZoomedCanvasLayout } from './useZoomedCanvasLayout';
 
@@ -33,6 +33,7 @@ type Mode = 'place' | 'callout' | 'dimX' | 'dimY' | 'test';
 type Props = InspectionDrawingPointToleranceOptions & {
   imageUrl: string;
   points: InspectionDrawingPoint[];
+  inputStatusByPointId?: Record<string, MeasurementPointInputStatus>;
   mode: Mode;
   selectedPointId: string | null;
   onSelectPoint: (id: string) => void;
@@ -83,6 +84,7 @@ type PendingMarkerDrag = {
 export function InspectionDrawingCanvas({
   imageUrl,
   points,
+  inputStatusByPointId,
   mode,
   selectedPointId,
   onSelectPoint,
@@ -565,7 +567,8 @@ export function InspectionDrawingCanvas({
           }) : null}
           {image
             ? points.map((pt) => {
-                const status = resolveMeasurementPointInputStatus(pt, { measurementLabelSettings });
+                const status = inputStatusByPointId?.[pt.id] ??
+                  resolveMeasurementPointInputStatus(pt, { measurementLabelSettings });
                 const left = image.offsetX + pt.xRatio * image.width;
                 const top = image.offsetY + pt.yRatio * image.height;
                 const isInputTarget = pt.id === selectedPointId;

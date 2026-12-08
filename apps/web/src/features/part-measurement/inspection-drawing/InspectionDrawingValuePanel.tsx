@@ -2,6 +2,7 @@ import clsx from 'clsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { kioskInputClassName } from '../../../features/kiosk/kioskTheme';
+import { resolveSelfInspectionTemplateItemInputStatus, savedTemplateItemToleranceBounds } from '../selfInspectionTemplateItemInputStatus';
 
 import {
   inspectionDrawingBoundedSelectShellClassName,
@@ -24,6 +25,7 @@ import {
 } from './selfInspectionDimensionValueInput';
 import { buildSelfInspectionMeasurementValueOptions } from './selfInspectionMeasurementValueOptions';
 
+import type { PartMeasurementTemplateItemDto } from '../types';
 import type { InspectionDrawingPointToleranceOptions } from './markerNumbering';
 import type { InspectionDrawingPoint } from './types';
 
@@ -37,6 +39,7 @@ export type InspectionDrawingValueCommitPayload = {
 
 type Props = InspectionDrawingPointToleranceOptions & {
   point: InspectionDrawingPoint | null;
+  savedTemplateItem?: PartMeasurementTemplateItemDto;
   readOnly?: boolean;
   onValueChange: (value: string) => void;
   /** デフォルトは自由入力。自主検査セッションのみ `self_inspection_options` */
@@ -69,6 +72,7 @@ function dimensionDigitSlotClassName(active: boolean): string {
 
 export function InspectionDrawingValuePanel({
   point,
+  savedTemplateItem,
   readOnly,
   onValueChange,
   valueInputMode = 'free_only',
@@ -104,11 +108,12 @@ export function InspectionDrawingValuePanel({
     if (!point || valueInputMode !== 'self_inspection_options') {
       return null;
     }
-    if (measurementValueInputKind === 'dimension_hundredths') {
-      return buildSelfInspectionDimensionTenthsOptions(point, { measurementLabelSettings });
-    }
-    return buildSelfInspectionMeasurementValueOptions(point, { measurementLabelSettings });
-  }, [measurementLabelSettings, measurementValueInputKind, point, valueInputMode]);
+    const savedBounds = savedTemplateItem && savedTemplateItemToleranceBounds(savedTemplateItem);
+    const buildOptions = measurementValueInputKind === 'dimension_hundredths'
+      ? buildSelfInspectionDimensionTenthsOptions
+      : buildSelfInspectionMeasurementValueOptions;
+    return buildOptions(point, { measurementLabelSettings }, savedBounds);
+  }, [measurementLabelSettings, measurementValueInputKind, point, savedTemplateItem, valueInputMode]);
 
   const emitCommit = (value: string, source: InspectionDrawingValueCommitPayload['source']) => {
     if (!point || !onCommitValue || readOnly) return;
@@ -136,8 +141,11 @@ export function InspectionDrawingValuePanel({
     );
   }
 
+  const inputStatus = savedTemplateItem
+    ? resolveSelfInspectionTemplateItemInputStatus(savedTemplateItem, point.testValue)
+    : resolveMeasurementPointInputStatus(point, { measurementLabelSettings });
+
   if (point.valueKind === 'judgement') {
-    const inputStatus = resolveMeasurementPointInputStatus(point);
     const pointDisplayName = formatInspectionDrawingPointDisplayName(point);
     const chooseJudgement = (value: 'PASS' | 'FAIL') => {
       if (readOnly) return;
@@ -189,8 +197,9 @@ export function InspectionDrawingValuePanel({
     );
   }
 
-  const bounds = toleranceBoundsFromPoint(point, { measurementLabelSettings });
-  const inputStatus = resolveMeasurementPointInputStatus(point, { measurementLabelSettings });
+  const hasToleranceError = savedTemplateItem
+    ? resolveSelfInspectionTemplateItemInputStatus(savedTemplateItem, '') === 'tolerance_error'
+    : 'error' in toleranceBoundsFromPoint(point, { measurementLabelSettings });
 
   const isSelfInspectionOptions = valueInputMode === 'self_inspection_options';
   const showDropdown =
@@ -272,7 +281,7 @@ export function InspectionDrawingValuePanel({
           {pointDisplayName}（No.{point.markerNo}）
         </p>
         <p className={toleranceClassName}>
-          {'error' in bounds
+          {hasToleranceError
             ? '基準・公差を設定してください'
             : formatInspectionDrawingToleranceDisplay(point, { includeLegacyReason: true })}
         </p>

@@ -14,7 +14,8 @@ import {
 import { inspectionDrawingSopTargetProps } from './inspectionDrawingSopAnnotations';
 import {
   MEASUREMENT_POINT_INPUT_STATUS_LABEL,
-  resolveMeasurementPointInputStatus
+  resolveMeasurementPointInputStatus,
+  type MeasurementPointInputStatus
 } from './measurementPointInputStatus';
 import { formatInspectionDrawingPointDisplayName } from './measurementPointSupplement';
 
@@ -31,6 +32,7 @@ type Props = {
   onSelectPointerDownCapture?: () => void;
   /** 入力値と OK/NG 等の状態を表示（自主検査セッション向け・opt-in） */
   showMeasurementStatus?: boolean;
+  inputStatusByPointId?: Record<string, MeasurementPointInputStatus>;
   /** 検査員画面向け: 点ID → 作業者の測定値（PASS/FAIL は OK/NG 表示）。指定時のみ3行目に表示 */
   operatorValues?: Record<string, string>;
   measurementStatusOverrides?: Record<
@@ -75,6 +77,7 @@ export function InspectionDrawingPointSummaryList({
   onSelectPoint,
   onSelectPointerDownCapture,
   showMeasurementStatus = false,
+  inputStatusByPointId,
   operatorValues,
   measurementStatusOverrides = {},
   variant,
@@ -109,7 +112,9 @@ export function InspectionDrawingPointSummaryList({
           {sorted.map((pt) => {
             const selected = pt.id === selectedPointId;
             const displayName = formatInspectionDrawingPointDisplayName(pt, '（名称未選択）');
-            const inputStatus = showMeasurementStatus ? resolveMeasurementPointInputStatus(pt) : null;
+            const inputStatus = showMeasurementStatus
+              ? inputStatusByPointId?.[pt.id] ?? resolveMeasurementPointInputStatus(pt)
+              : null;
             const testValueDisplay = showMeasurementStatus ? displayRaw(pt.testValue) : null;
             const statusOverride = measurementStatusOverrides[pt.id];
             return (

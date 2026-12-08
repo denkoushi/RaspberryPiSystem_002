@@ -68,9 +68,34 @@ export async function replaceMissingStandardHoursProcesses(tx: Prisma.Transactio
       AND ${buildMaxProductNoWinnerCondition('CsvDashboardRow')}
   `) : [];
   const inputs = buildMissingStandardHoursProcesses(mail, schedule);
-  await tx.productionScheduleMissingStandardHoursProcess.deleteMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID } });
-  for (let i = 0; i < inputs.length; i += 200) {
-    await tx.productionScheduleMissingStandardHoursProcess.createMany({ data: inputs.slice(i, i + 200) });
+  const model = tx.productionScheduleMissingStandardHoursProcess;
+  const current = await model.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID } });
+  const byKey = new Map(current.map((row) => [missingStandardHoursItemId(row), row]));
+  const additions: typeof inputs = [];
+  const updates: Array<{ id: string; data: Pick<(typeof inputs)[number], 'csvDashboardRowId' | 'statusCode' | 'sourceUpdatedAt'> }> = [];
+  for (const input of inputs) {
+    const key = missingStandardHoursItemId(input);
+    const existing = byKey.get(key);
+    byKey.delete(key);
+    if (!existing) {
+      additions.push(input);
+      continue;
+    }
+    const { csvDashboardRowId, statusCode, sourceUpdatedAt } = input;
+    if (existing.csvDashboardRowId !== csvDashboardRowId || existing.statusCode !== statusCode
+      || existing.sourceUpdatedAt.getTime() !== new Date(sourceUpdatedAt).getTime()) {
+      updates.push({ id: existing.id, data: { csvDashboardRowId, statusCode, sourceUpdatedAt } });
+    }
+  }
+  const staleIds = Array.from(byKey.values(), ({ id }) => id);
+  for (let i = 0; i < staleIds.length; i += 200) {
+    await model.deleteMany({ where: { id: { in: staleIds.slice(i, i + 200) } } });
+  }
+  for (let i = 0; i < additions.length; i += 200) {
+    await model.createMany({ data: additions.slice(i, i + 200) });
+  }
+  for (const { id, data } of updates) {
+    await model.update({ where: { id }, data });
   }
 }
 

@@ -7,9 +7,9 @@ import { areRequiredSelfInspectionSlotsFilled, listSelfInspectionEntrySlots } fr
 import {
   buildEntryDrawingPoints,
   findFirstPendingPointId,
-  resolvePointInputStatus,
   type SelfInspectionGuideMode
 } from './selfInspectionGuidedFocus';
+import { resolveSelfInspectionTemplateItemInputStatus } from './selfInspectionTemplateItemInputStatus';
 
 import type { SelfInspectionSessionDetailDto } from './types';
 
@@ -74,14 +74,13 @@ export function resolveCurrentEntryDraftSaveBlockReason(
   draft: Record<string, string>,
   outOfToleranceAcknowledgedByPointId: Record<string, boolean> = {}
 ): SelfInspectionActionReason | null {
-  const points = buildEntryDrawingPoints(session, draft);
   let hasEmpty = false;
   let hasInvalid = false;
   let hasNg = false;
   let hasToleranceError = false;
 
-  for (const point of points) {
-    const status = resolvePointInputStatus(point);
+  for (const item of session.template.items) {
+    const status = resolveSelfInspectionTemplateItemInputStatus(item, draft[item.id] ?? '');
     if (status === 'ok') continue;
     if (status === 'empty') {
       hasEmpty = true;
@@ -92,10 +91,10 @@ export function resolveCurrentEntryDraftSaveBlockReason(
       continue;
     }
     if (status === 'ng') {
-      if (point.valueKind === 'judgement') {
+      if (item.valueKind === 'judgement') {
         continue;
       }
-      if (outOfToleranceAcknowledgedByPointId[point.id] === true) {
+      if (outOfToleranceAcknowledgedByPointId[item.id] === true) {
         continue;
       }
       hasNg = true;
@@ -107,6 +106,7 @@ export function resolveCurrentEntryDraftSaveBlockReason(
   }
 
   if (hasToleranceError) return 'tolerance_error';
+
   if (hasNg) return 'ng_value';
   if (hasInvalid) return 'invalid_value';
   if (hasEmpty) return 'incomplete_values';

@@ -1,9 +1,6 @@
 import { resolveInspectionDrawingZoomFromDefaultSteps } from './inspection-drawing/inspectionDrawingZoom';
 import { templateItemToDrawingPoint } from './inspection-drawing/markerNumbering';
-import {
-  resolveMeasurementPointInputStatus,
-  type MeasurementPointInputStatus
-} from './inspection-drawing/measurementPointInputStatus';
+import { resolveSelfInspectionTemplateItemInputStatus } from './selfInspectionTemplateItemInputStatus';
 
 import type { InspectionDrawingPoint } from './inspection-drawing/types';
 import type { PartMeasurementTemplateItemDto, SelfInspectionSessionDetailDto } from './types';
@@ -27,7 +24,7 @@ export type SelfInspectionValueCommitPayload = {
   outOfToleranceConfirmed?: boolean;
 };
 
-export type SelfInspectionPointInputStatus = MeasurementPointInputStatus;
+export type SelfInspectionPointInputStatus = ReturnType<typeof resolveSelfInspectionTemplateItemInputStatus>;
 
 export type SelfInspectionGuidedFocusRequest = {
   pointId: string;
@@ -106,19 +103,17 @@ export function buildEntryDrawingPoints(
   return session.template.items.map((item) => templateItemToDrawingPoint(item, draft[item.id] ?? ''));
 }
 
-export function resolvePointInputStatus(point: InspectionDrawingPoint): SelfInspectionPointInputStatus {
-  return resolveMeasurementPointInputStatus(point);
-}
-
-export function isPointInputComplete(
+function isPointInputComplete(
   point: InspectionDrawingPoint,
+  item: PartMeasurementTemplateItemDto | undefined,
   outOfToleranceAcknowledgedByPointId: Record<string, boolean> = {}
 ): boolean {
-  const status = resolvePointInputStatus(point);
+  if (!item) return false;
+  const status = resolveSelfInspectionTemplateItemInputStatus(item, point.testValue);
   return (
     status === 'ok' ||
     (status === 'ng' &&
-      (point.valueKind === 'judgement' || outOfToleranceAcknowledgedByPointId[point.id] === true))
+      (item.valueKind === 'judgement' || outOfToleranceAcknowledgedByPointId[item.id] === true))
   );
 }
 
@@ -140,7 +135,8 @@ export function findFirstPendingPointId(
   outOfToleranceAcknowledgedByPointId: Record<string, boolean> = {}
 ): string | null {
   const sorted = sortPointsByMarkerNoStable(points, templateItems);
-  return sorted.find((pt) => !isPointInputComplete(pt, outOfToleranceAcknowledgedByPointId))?.id ?? null;
+  const itemsById = new Map(templateItems.map((item) => [item.id, item]));
+  return sorted.find((pt) => !isPointInputComplete(pt, itemsById.get(pt.id), outOfToleranceAcknowledgedByPointId))?.id ?? null;
 }
 
 /** @deprecated 名称互換。初回開始も {@link findFirstPendingPointId} と同じ（全点空なら No.1 が最小未完了になる）。 */
@@ -164,9 +160,10 @@ export function findNextGuidedPointIdAfter(
     return findFirstPendingPointId(points, templateItems, outOfToleranceAcknowledgedByPointId);
   }
 
-  for (let i = afterIndex + 1; i < sorted.length; i += 1) {
-    if (!isPointInputComplete(sorted[i]!, outOfToleranceAcknowledgedByPointId)) {
-      return sorted[i]!.id;
+  const itemsById = new Map(templateItems.map((item) => [item.id, item]));
+  for (const point of sorted.slice(afterIndex + 1)) {
+    if (!isPointInputComplete(point, itemsById.get(point.id), outOfToleranceAcknowledgedByPointId)) {
+      return point.id;
     }
   }
   return null;
@@ -210,9 +207,8 @@ export function applySelfInspectionGuidedCommit(input: {
     ...input.currentDraft,
     [input.commit.pointId]: input.commit.value
   };
-  const points = buildEntryDrawingPoints(input.session, nextDraft);
-  const committedPoint = points.find((pt) => pt.id === input.commit.pointId);
-  if (!committedPoint) {
+  const committedItem = input.session.template.items.find((item) => item.id === input.commit.pointId);
+  if (!committedItem) {
     return {
       kind: 'stay',
       pointId: input.commit.pointId,
@@ -221,12 +217,12 @@ export function applySelfInspectionGuidedCommit(input: {
     };
   }
 
-  const inputStatus = resolvePointInputStatus(committedPoint);
+  const inputStatus = resolveSelfInspectionTemplateItemInputStatus(committedItem, input.commit.value);
   if (
     !shouldAdvanceGuideOnCommit(input.commit.source) ||
     !isPointCommitEligible(
       inputStatus,
-      committedPoint.valueKind === 'judgement' || input.commit.outOfToleranceConfirmed === true
+      committedItem.valueKind === 'judgement' || input.commit.outOfToleranceConfirmed === true
     )
   ) {
     return {
@@ -242,7 +238,7 @@ export function applySelfInspectionGuidedCommit(input: {
     ...(input.commit.outOfToleranceConfirmed === true ? { [input.commit.pointId]: true } : {})
   };
   const nextPointId = findNextGuidedPointIdAfter(
-    points,
+    buildEntryDrawingPoints(input.session, nextDraft),
     input.session.template.items,
     input.commit.pointId,
     acknowledgedByPointId

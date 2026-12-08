@@ -1,4 +1,4 @@
-# KB-461: kensakuMain の 4K モニタが 30Hz で出ていて、製番ボードの操作が重く感じた
+# KB-462: kensakuMain の 4K モニタが 30Hz で出ていて、製番ボードの操作が重く感じた
 
 - Status: `active`
 - Scope: Pi4 キオスク `raspberrypi4`(kensakuMain、50インチ 4K モニタ JAPANNEXT JN-V50U-M)の画面出力。

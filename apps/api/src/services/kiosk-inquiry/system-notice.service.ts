@@ -1,8 +1,9 @@
 import type { Prisma } from '@prisma/client';
 
+import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-heartbeat-alert-policy.js';
-import { KIOSK_ALERT_COOLDOWN_MS } from '../clients/client-telemetry-alert-policy.js';
+import { KIOSK_ALERT_COOLDOWN_MS, KIOSK_NETWORK_ALERT_COOLDOWN_MS, KIOSK_NETWORK_ERROR_KINDS } from '../clients/client-telemetry-alert-policy.js';
 
 export const SYSTEM_NOTICE_REPEAT_MS = 24 * 60 * 60 * 1000;
 export const FILE_NOTICE_EXPIRY_MS = 48 * 60 * 60 * 1000;
@@ -10,6 +11,10 @@ export const FILE_NOTICE_EXPIRY_MS = 48 * 60 * 60 * 1000;
 const fileNoticeExpiryMsByType = new Map([['storage-backup-pi4-sd-failed', 14 * 24 * 60 * 60 * 1000]]);
 export const fileNoticeExpiryMs = (type: string) => fileNoticeExpiryMsByType.get(type) ?? FILE_NOTICE_EXPIRY_MS;
 export const KIOSK_NOTICE_QUIET_MS = KIOSK_ALERT_COOLDOWN_MS;
+// Must stay longer than the 24h re-post interval so an active signal is never closed between posts.
+export const STORAGE_NOTICE_QUIET_MS = FILE_NOTICE_EXPIRY_MS;
+// Silence from a terminal that stopped reporting is not a recovery.
+export const TERMINAL_STALE_MS = 15 * 60 * 1000;
 export const FILE_NOTICE_PREFIX = 'file:';
 export type SystemNotice = { key: string; title: string; body: string; state: 'open' | 'recovered'; repeatMs?: number; once?: boolean };
 
@@ -77,8 +82,13 @@ export async function resolveInactiveFileNotices(now = new Date(), type?: string
   }
 }
 
-export async function resolveQuietKioskUiErrorNotices(now = new Date()): Promise<void> {
-  const cutoff = new Date(now.getTime() - KIOSK_NOTICE_QUIET_MS);
+type QuietRule = {
+  cutoff: Date;
+  where: Prisma.ClientLogWhereInput;
+  precheck?: (tx: Prisma.TransactionClient) => Promise<boolean>;
+};
+
+async function resolveQuietNotices(now: Date, match: (parts: unknown[]) => QuietRule | null, label: string): Promise<void> {
   const threads = await prisma.kioskInquiryThread.findMany({
     where: { kind: 'SYSTEM_NOTICE', noticeResolvedAt: null },
     select: { id: true, noticeKey: true }
@@ -92,28 +102,73 @@ export async function resolveQuietKioskUiErrorNotices(now = new Date()): Promise
     } catch {
       continue;
     }
-    if (!Array.isArray(parts) || parts.length !== 3 || parts[0] !== 'kiosk_ui_error'
-      || typeof parts[1] !== 'string' || !parts[1] || typeof parts[2] !== 'string' || !parts[2]) continue;
-    const [, clientId, deviceId] = parts;
-    await prisma.$transaction(async (tx) => {
-      await lockNotice(tx, key);
-      const recent = await tx.clientLog.findFirst({
-        where: {
-          ...(deviceId === clientId ? { clientId } : {}),
-          level: 'ERROR', createdAt: { gte: cutoff },
-          AND: [
-            { context: { path: ['category'], equals: 'kiosk_ui_error' } },
-            ...(deviceId === clientId ? [] : [{ context: { path: ['clientDeviceId'], equals: deviceId } }])
-          ]
-        }, select: { id: true }
+    if (!Array.isArray(parts)) continue;
+    const rule = match(parts);
+    if (!rule) continue;
+    // One failing notice must not stop the rest from being evaluated.
+    try {
+      await prisma.$transaction(async (tx) => {
+        await lockNotice(tx, key);
+        if (rule.precheck && !(await rule.precheck(tx))) return;
+        const recent = await tx.clientLog.findFirst({ where: rule.where, select: { id: true } });
+        if (!recent) {
+          await tx.kioskInquiryThread.updateMany({
+            where: { id: thread.id, noticeResolvedAt: null }, data: { noticeResolvedAt: now }
+          });
+        }
       });
-      if (!recent) {
-        await tx.kioskInquiryThread.updateMany({
-          where: { id: thread.id, noticeResolvedAt: null }, data: { noticeResolvedAt: now }
-        });
-      }
-    });
+    } catch (err) {
+      logger.warn({ err, key }, `[SystemNotice] ${label} failed`);
+    }
   }
+}
+
+export async function resolveQuietKioskUiErrorNotices(now = new Date()): Promise<void> {
+  await resolveQuietNotices(now, (parts) => {
+    if ((parts.length !== 3 && !(parts.length === 4 && parts[3] === 'network'))
+      || parts[0] !== 'kiosk_ui_error'
+      || typeof parts[1] !== 'string' || !parts[1] || typeof parts[2] !== 'string' || !parts[2]) return null;
+    const [, clientId, deviceId] = parts;
+    const network = parts.length === 4;
+    const cutoff = new Date(now.getTime() - (network ? KIOSK_NETWORK_ALERT_COOLDOWN_MS : KIOSK_NOTICE_QUIET_MS));
+    return {
+      cutoff,
+      where: {
+        ...(deviceId === clientId ? { clientId } : {}),
+        level: 'ERROR', createdAt: { gte: cutoff },
+        AND: [
+          { context: { path: ['category'], equals: 'kiosk_ui_error' } },
+          ...(deviceId === clientId ? [] : [{ context: { path: ['clientDeviceId'], equals: deviceId } }]),
+          ...(network ? [{ OR: KIOSK_NETWORK_ERROR_KINDS.map((kind) => ({ context: { path: ['kind'], equals: kind } })) }] : [])
+        ]
+      }
+    };
+  }, 'Quiet kiosk UI error notice resolution');
+}
+
+export async function resolveQuietStorageNotices(now = new Date()): Promise<void> {
+  const cutoff = new Date(now.getTime() - STORAGE_NOTICE_QUIET_MS);
+  const freshAfter = new Date(now.getTime() - TERMINAL_STALE_MS);
+  await resolveQuietNotices(now, (parts) => {
+    if (parts.length !== 3 || parts[0] !== 'storage_health'
+      || typeof parts[1] !== 'string' || !parts[1] || typeof parts[2] !== 'string' || !parts[2]
+      || parts[2] === 'unknown_signal') return null;
+    const [, clientId, signal] = parts;
+    return {
+      cutoff,
+      precheck: async (tx) => {
+        const status = await tx.clientStatus.findUnique({ where: { clientId }, select: { lastSeen: true } });
+        return !!status && status.lastSeen >= freshAfter;
+      },
+      where: {
+        clientId, level: { in: ['WARN', 'ERROR'] }, createdAt: { gte: cutoff },
+        AND: [
+          { context: { path: ['category'], equals: 'storage_health' } },
+          { context: { path: ['signal'], equals: signal } }
+        ]
+      }
+    };
+  }, 'Quiet storage notice resolution');
 }
 
 export async function resolveUnmonitoredTerminalNotices(now = new Date(), config = loadHeartbeatAlertConfig()): Promise<void> {

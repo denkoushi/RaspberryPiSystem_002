@@ -14,7 +14,7 @@ describe('fkojunst-status-mail-sync.pipeline lock integration', () => {
         deleteMany: vi.fn(async () => ({ count: 0 })),
       },
       productionScheduleMissingStandardHoursProcess: {
-        deleteMany: vi.fn(async () => ({ count: 0 })),
+        findMany: vi.fn(async () => []),
       },
       productionScheduleFkojunstResourceSwapEvidence: {
         deleteMany: vi.fn(async () => ({ count: 0 })),
