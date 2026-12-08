@@ -68,6 +68,7 @@ function session(index: number, values: number[], templateItem = item('item-v1')
   return {
     id: `s${index}`,
     templateId: 'v1',
+    fkojun: '',
     fhincd: 'MD00412163',
     fhinmei: 'シャフト',
     processGroup: 'CUTTING',
@@ -161,6 +162,7 @@ describe('buildReductionPart', () => {
   const newPoint = item('new-point', { measurementLabel: '厚さ', measurementPoint: '厚さ', sortOrder: 1 });
   const activeTemplate: ReductionActiveTemplateRow = {
     id: 'v2',
+    fkojun: '',
     fhincd: 'MD00412163',
     processGroup: 'CUTTING',
     resourceCd: '581',
@@ -278,6 +280,7 @@ describe('buildReductionPart', () => {
     };
     const template = {
       id: 't1',
+      fkojun: '',
       fhincd: 'MD00412163',
       processGroup: 'CUTTING' as const,
       resourceCd: '581',
