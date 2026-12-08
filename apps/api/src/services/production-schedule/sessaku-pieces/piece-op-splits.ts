@@ -1,6 +1,5 @@
 import { resolvePieceOverrideBase } from '../grinding-planning-board/piece-override-base.js';
 import { deletePieceBoardRecords } from './piece-board-records.js';
-import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import type { SessakuPieceOpMergeRequest, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
@@ -9,7 +8,7 @@ import { ApiError } from '../../../lib/errors.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-board-resource-capacity.service.js';
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
-import { replaceSiteItems, flushSiteItems } from './piece-lane-writes.js';
+import { replaceSiteItems, flushSiteItems, inheritReplacementPlacement } from './piece-lane-writes.js';
 import { sessakuPieceIdFromItemId, resolveSessakuPieceItemKeys, sessakuPieceSetWhere, type SessakuPieceLogicalKey, sessakuPieceItemIds, sessakuPieceParentItemId } from './piece-key.js';
 import { isUnitSplitEnabled } from './unit-split-policy.js';
 import type { PieceAuditContext } from './piece-audit.js';
@@ -80,18 +79,7 @@ export async function writePieceOpSplit(tx: Prisma.TransactionClient, c: PieceOp
         const inherited = resolvePieceOverrideBase(state.overrides, params.itemId, sessakuPieceParentItemId(c.key));
         const addedId = `pieceops:${pieceId}:${boundary}`;
         await replaceSiteItems(tx, c.key, state, site, removed, [params.itemId, addedId], params.audit);
-        // Completed bars are outside the unfinished lane writer, but inherit placement too.
-        if (!state.overrides.has(addedId)) {
-          const now = new Date();
-          state.overrides.set(addedId, { id: randomUUID(), csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-            siteKey: site, itemKey: addedId, overrideResourceCd: original.effectiveResourceCd,
-            overrideDueDate: inherited?.overrideDueDate ?? null, overrideDueDateSetAt: inherited?.overrideDueDateSetAt ?? null, dueDateCleared: inherited?.dueDateCleared ?? null,
-            orderPinned: inherited?.orderPinned ?? false, entered: original.entered ?? false, specialDueKind: inherited?.specialDueKind ?? null,
-            specialDueExpiresAt: inherited?.specialDueExpiresAt ?? null,
-            alternateRank: original.alternateRank ?? null,
-            version: 1, createdAt: now, updatedAt: now });
-          state.laneWrites.pending.add(addedId);
-        }
+        inheritReplacementPlacement(state, site, addedId, original, inherited);
       }
     }
     await tx.productionScheduleSessakuPieceSet.update({ where: { id: c.set.id }, data: { version: { increment: 1 } } });
