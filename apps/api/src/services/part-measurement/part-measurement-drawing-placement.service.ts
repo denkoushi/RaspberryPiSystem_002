@@ -521,7 +521,7 @@ export class PartMeasurementDrawingPlacementService {
       WHERE s."id" IS NULL OR s."status" = 'PENDING'::"PartMeasurementDrawingSiblingMatchStatus"
         OR (s."status" = 'NO_MATCH' AND s."siblings" = '[]'::jsonb AND s."lastError" IS NULL
           AND s."method" <> ${FINAL_NO_MATCH_METHOD})
-      ORDER BY COALESCE(s."updatedAt", m."createdAt") ASC, m."id" ASC LIMIT ${batchLimit}
+      ORDER BY (s."id" IS NULL) ASC, COALESCE(s."updatedAt", m."createdAt") ASC, m."id" ASC LIMIT ${batchLimit}
     `;
     const counts = { scanned: targets.length, matched: 0, noMatch: 0, deferred: 0, jev: 0,
       ready: 0, noSibling: 0, mapPending: 0, failed: 0 };
