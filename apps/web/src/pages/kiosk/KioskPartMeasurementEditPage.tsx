@@ -7,6 +7,7 @@ import {
   getResolvedClientKey,
   patchPartMeasurementSheet
 } from '../../api/client';
+import { getApiErrorMessage } from '../../api/errors';
 import { useHermesPageContext } from '../../components/hermes/HermesPageContext';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -24,7 +25,7 @@ import { usePartMeasurementDrawingBlobUrl } from '../../features/part-measuremen
 import { useNfcStream } from '../../hooks/useNfcStream';
 
 import { enqueueKeyedSave } from './partMeasurementSaveQueue';
-import { usePartMeasurementSheetActions } from './usePartMeasurementSheetActions';
+import { isPartMeasurementEditLockedError, usePartMeasurementSheetActions } from './usePartMeasurementSheetActions';
 
 import type { PartMeasurementSessionSummaryDto, PartMeasurementSheetDto } from '../../features/part-measurement/types';
 
@@ -166,10 +167,10 @@ export function KioskPartMeasurementEditPage() {
         if (nextSession) setSession(nextSession);
       } catch (e: unknown) {
         if (!isCurrentView()) return;
-        const err = e as { response?: { data?: { message?: string } } };
-        setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
+        setMessage(getApiErrorMessage(e, '社員タグの反映に失敗しました。'));
       }
-    }
+    },
+    onLockPromptClosed: () => { lockedTagRef.current = null; }
   });
 
   const buildResultsPayload = useCallback(
@@ -246,8 +247,8 @@ export function KioskPartMeasurementEditPage() {
         if (nextSession) setSession(nextSession);
         setMessage(null);
       } catch (e: unknown) {
-        const err = e as { response?: { status?: number; data?: { message?: string } } };
-        if (err.response?.status === 409) lockedTagRef.current = { sheetId: sheet.id, uid: nfcEvent.uid };
+        const err = e as { response?: { data?: { message?: string } } };
+        if (isPartMeasurementEditLockedError(e)) lockedTagRef.current = { sheetId: sheet.id, uid: nfcEvent.uid };
         if (!isCurrentView()) return;
         reportLock(e, true);
         setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
