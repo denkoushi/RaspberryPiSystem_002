@@ -149,6 +149,22 @@ function groupByRowId<T>(rows: ReadonlyArray<RowDetailChild<T>>): Map<string, T[
   return grouped;
 }
 
+/** The manual due-date timestamp that decides Excel vs manual precedence (same joins as readRowDetails). */
+export async function readManualUpdatedAts(client: DbClient, rowIds: readonly string[]): Promise<Map<string, Date | null>> {
+  const ids = [...new Set(rowIds)];
+  if (ids.length === 0) return new Map();
+  const rows = await client.$queryRaw<Array<{ id: string; manualUpdatedAt: Date | null }>>`
+    SELECT "CsvDashboardRow"."id", ${BOARD_MANUAL_UPDATED_AT_SQL} AS "manualUpdatedAt"
+    FROM "CsvDashboardRow"
+    LEFT JOIN "ProductionScheduleRowNote" AS "n" ON "n"."csvDashboardRowId" = "CsvDashboardRow"."id"
+      AND "n"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+    ${BOARD_DUE_JOINS_SQL}
+    WHERE "CsvDashboardRow"."id" = ANY(${ids}::text[])
+      AND "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+  `;
+  return new Map(rows.map(({ id, manualUpdatedAt }) => [id, manualUpdatedAt]));
+}
+
 /**
  * One array-bound query per table instead of 900-id chunks (each chunk re-read the wide
  * CsvDashboardRow heap twice; 14k rows took 3.3-4.2s on Pi5, this shape ~1s with identical output).

@@ -1,5 +1,4 @@
 import { readScheduleRowPresence, buildScheduleRowPresenceCondition } from '../schedule-row-presence.service.js';
-import { BOARD_DUE_JOINS_SQL, BOARD_MANUAL_UPDATED_AT_SQL } from '../d-schedule-minutes/board-due.sql.js';
 import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
 import { Prisma } from '@prisma/client';
 import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
@@ -15,6 +14,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import type { GrindingPlanningBoardProgressRow } from '../grinding-planning-board-projection-input.types.js';
 import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
 import { dateValue, type PlanningSource, type RowDetail, uniqueFseibans } from './shared.js';
+import { readManualUpdatedAts } from './source.js';
 
 function planningDetailToRowDetail(row: LeaderboardScheduleRowSql): RowDetail {
   const detail = row.planningDetail;
@@ -121,20 +121,9 @@ export async function readPlanningSource(params: {
   // Part processing type can change due-date precedence independently of the shared generation.
   const manualDueRowIds = [...details].filter(([, detail]) => detail.excelDueDate && detail.rowNotes?.[0]?.dueDate)
     .map(([id]) => id);
-  if (manualDueRowIds.length) {
-    const manualDueDates = await prisma.$queryRaw<Array<{ id: string; manualUpdatedAt: Date | null }>>`
-      SELECT "CsvDashboardRow"."id", ${BOARD_MANUAL_UPDATED_AT_SQL} AS "manualUpdatedAt"
-      FROM "CsvDashboardRow"
-      LEFT JOIN "ProductionScheduleRowNote" AS "n" ON "n"."csvDashboardRowId" = "CsvDashboardRow"."id"
-        AND "n"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-      ${BOARD_DUE_JOINS_SQL}
-      WHERE "CsvDashboardRow"."id" = ANY(${manualDueRowIds}::text[])
-        AND "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-    `;
-    for (const { id, manualUpdatedAt } of manualDueDates) {
-      const detail = details.get(id);
-      if (detail) detail.manualUpdatedAt = manualUpdatedAt;
-    }
+  for (const [id, manualUpdatedAt] of await readManualUpdatedAts(prisma, manualDueRowIds)) {
+    const detail = details.get(id);
+    if (detail) detail.manualUpdatedAt = manualUpdatedAt;
   }
   return {
     baseWhere,
