@@ -2,7 +2,7 @@ name: ${PI5_BASE_COMPOSE_PROJECT:-docker}
 
 services:
   db:
-    image: pgvector/pgvector:pg18
+    image: pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
     # Candidate builds run on this host. Keep the live database ahead of
     # best-effort build work whenever CPU is contended.
     cpu_shares: 4096
