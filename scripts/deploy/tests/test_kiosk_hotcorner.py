@@ -49,6 +49,17 @@ class HotcornerPolicyTests(unittest.TestCase):
         self.assertIsNone(policy.decide(200, 200, 0, 899.9, True))
         self.assertEqual(policy.decide(None, None, 0, 900, True), 'hide')
 
+    def test_wayland_outside_click_hides_without_x_coordinates(self):
+        daemon = PanelDaemon()
+        daemon.panel = panel = mock.Mock()
+        panel.poll.return_value = None
+        daemon.step(None, None, 0, 0)
+        panel.terminate.assert_not_called()
+        daemon.request_hide(signal.SIGUSR2, None)
+        daemon.step(None, None, 0, 1)
+        panel.terminate.assert_called_once()
+        self.assertFalse(daemon.hide_requested)
+
     def test_sigusr1_shows_once_and_uses_owned_panel(self):
         daemon = PanelDaemon()
         panel = mock.Mock()

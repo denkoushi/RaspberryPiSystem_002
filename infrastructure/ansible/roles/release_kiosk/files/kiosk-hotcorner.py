@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Own the temporary kiosk panel; Xwayland failure is recovered by systemd.
+"""Own the temporary kiosk panel; display failures are recovered by systemd.
 
 Operation and rollback: docs/runbooks/kiosk-wifi-panel-shortcut.md.
 """
@@ -26,7 +26,7 @@ class PanelPolicy:
         self.corner_armed = True
         self.shown_at = None
 
-    def decide(self, x, y, buttons, now, panel_running, show_requested=False):
+    def decide(self, x, y, buttons, now, panel_running, show_requested=False, hide_requested=False):
         corner = x is not None and y is not None and 0 <= x <= 3 and 0 <= y <= 3
         if not corner:
             self.corner_since = None
@@ -35,7 +35,7 @@ class PanelPolicy:
             self.corner_since = None
             if self.shown_at is None:
                 self.shown_at = now
-            if (y is not None and y >= 80 and buttons & BUTTON_MASK) or now - self.shown_at >= 900:
+            if hide_requested or (y is not None and y >= 80 and buttons & BUTTON_MASK) or now - self.shown_at >= 900:
                 self.shown_at = None
                 return "hide"
             return None
@@ -116,6 +116,50 @@ class XPointer:
         self.lib.XCloseDisplay(self.display)
 
 
+class WaylandCorner:
+    def __init__(self):
+        os.environ.update(wayland_environment(), GDK_BACKEND="wayland")
+        import gi
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import Gdk, Gtk, GtkLayerShell
+
+        if not GtkLayerShell.is_supported():
+            raise RuntimeError("Wayland layer shell is unavailable")
+        self.gtk = Gtk
+        self.inside = False
+        self.closed = False
+        window = self.window = Gtk.Window(decorated=False, accept_focus=False)
+        window.set_default_size(4, 4)
+        window.set_opacity(0)
+        GtkLayerShell.init_for_window(window)
+        GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_exclusive_zone(window, -1)
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.LEFT):
+            GtkLayerShell.set_anchor(window, edge, True)
+        window.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        window.connect("enter-notify-event", self.set_inside, True)
+        window.connect("leave-notify-event", self.set_inside, False)
+        window.connect("destroy", self.mark_closed)
+        window.show()
+
+    def set_inside(self, _window, _event, inside):
+        self.inside = inside
+
+    def mark_closed(self, _window):
+        self.closed = True
+
+    def query(self):
+        while self.gtk.events_pending():
+            self.gtk.main_iteration_do(False)
+        if self.closed:
+            raise RuntimeError("Wayland corner surface was closed")
+        return (0, 0, 0) if self.inside else (None, None, 0)
+
+    def close(self):
+        self.window.destroy()
+
+
 def panel_processes(proc_root=Path("/proc")):
     respawners, panels = [], []
     for entry in proc_root.iterdir():
@@ -170,10 +214,14 @@ class PanelDaemon:
         self.policy = PanelPolicy()
         self.panel = None
         self.show_requested = False
+        self.hide_requested = False
         self.stopping = False
 
     def request_show(self, _signum=None, _frame=None):
         self.show_requested = True
+
+    def request_hide(self, _signum=None, _frame=None):
+        self.hide_requested = True
 
     def request_stop(self, _signum=None, _frame=None):
         self.stopping = True
@@ -192,7 +240,8 @@ class PanelDaemon:
     def step(self, x, y, buttons, now):
         running = self.panel is not None and self.panel.poll() is None
         requested, self.show_requested = self.show_requested, False
-        action = self.policy.decide(x, y, buttons, now, running, requested)
+        hide_requested, self.hide_requested = self.hide_requested, False
+        action = self.policy.decide(x, y, buttons, now, running, requested, hide_requested)
         if action == "show":
             self.panel = subprocess.Popen(
                 ["/usr/bin/wf-panel-pi"], env=wayland_environment(),
@@ -202,11 +251,13 @@ class PanelDaemon:
         elif action == "hide":
             self.hide()
 
-    def run(self):
+    def run(self, wayland=False):
         signal.signal(signal.SIGUSR1, self.request_show)
         signal.signal(signal.SIGTERM, self.request_stop)
         signal.signal(signal.SIGINT, self.request_stop)
-        pointer = XPointer()
+        if wayland:
+            signal.signal(signal.SIGUSR2, self.request_hide)
+        pointer = WaylandCorner() if wayland else XPointer()
         next_cleanup = 0
         try:
             while not self.stopping:
@@ -228,10 +279,10 @@ if __name__ == "__main__":
             env = wayland_environment()
             env["LABWC_PID"] = str(labwc_pid())
             subprocess.run(["/usr/bin/labwc", "--reconfigure"], env=env, check=True)
-        elif not sys.argv[1:]:
-            PanelDaemon().run()
+        elif sys.argv[1:] in ([], ["--wayland"]):
+            PanelDaemon().run(wayland=sys.argv[1:] == ["--wayland"])
         else:
-            raise RuntimeError("Usage: kiosk-hotcorner.py [--reconfigure]")
+            raise RuntimeError("Usage: kiosk-hotcorner.py [--reconfigure|--wayland]")
     except Exception as exc:
         print(f"kiosk-hotcorner: {exc}", file=sys.stderr, flush=True)
         sys.exit(1)
