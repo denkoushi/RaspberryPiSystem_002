@@ -33,12 +33,12 @@ function fixture() {
     }),
     update: vi.fn(async ({ where, data }) => Object.assign(rows.find(row => row.id === where.id)!, data)),
     updateMany: vi.fn(async ({ where, data }) => rows.filter(row => row.documentId === where.documentId && row.pageIndex > where.pageIndex.gt)
-      .forEach(row => { row.pageIndex += data.pageIndex.increment ?? -data.pageIndex.decrement; }))
+      .forEach(row => { row.pageIndex += data.pageIndex.increment; }))
   });
   const tx = {
     $queryRaw: vi.fn().mockResolvedValue([{ id: 'doc', status: 'DRAFT', isActive: true, revisionRootId: 'doc', isRevisionHead: true, editVersion: 4 }]),
     assemblyProcedureDocumentPage: {
-      findMany: vi.fn(async ({ where, orderBy }) => pages.filter(page => where.pageIndex?.gt === undefined || page.pageIndex > where.pageIndex.gt)
+      findMany: vi.fn(async ({ where, orderBy }) => pages.filter(page => page.documentId === where.documentId && (where.pageIndex?.gt === undefined || page.pageIndex > where.pageIndex.gt))
         .sort((a, b) => orderBy.pageIndex === 'desc' ? b.pageIndex - a.pageIndex : a.pageIndex - b.pageIndex).map(page => ({ ...page }))),
       delete: vi.fn(async ({ where }) => {
         const target = where.documentId_pageIndex;
