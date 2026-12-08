@@ -1,7 +1,6 @@
 import { resolvePieceOverrideBase } from '../grinding-planning-board/piece-override-base.js';
 import { deletePieceBoardRecords } from './piece-board-records.js';
 import { readSameModelResourceGroups, sameModelResourceCds, representativeResourceCd } from '../same-model-resource-resolver.js';
-import { randomUUID } from 'node:crypto';
 import type { SessakuPieceOpsConfigureRequest, SessakuPieceOpsClearRequest, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -10,7 +9,7 @@ import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-b
 import { getGrindingPlanningBoardResourceMinutes, saveGrindingPlanningBoardResourcePartMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { runSessakuPieceOperation, type PieceAuditContext } from './piece-audit.js';
 import { sessakuPieceIdFromItemId, resolveSessakuPieceItemKeys, sessakuPieceParentItemId, sessakuPieceItemIds } from './piece-key.js';
-import { replaceSiteItems, flushSiteItems } from './piece-lane-writes.js';
+import { replaceSiteItems, flushSiteItems, inheritReplacementPlacement } from './piece-lane-writes.js';
 import { rememberPieceHistory } from './piece-op-splits.js';
 import { sessakuPieceOpsConfigureSchema, sessakuPieceOpsClearSchema } from './sessaku-pieces.schemas.js';
 import type { PieceOpSplitDependencies } from './sessaku-pieces.service.js';
@@ -140,18 +139,7 @@ export async function mutateSessakuPieceOperationConfiguration(input: Request, d
               ? newIds.filter((_, index) => opNos[index]! < boundary).at(-1) ?? headId
               : undefined;
             await replaceSiteItems(tx, c.key, state, site, [oldId], replacements, params.audit, mergeInto);
-            // Like operation split, completed intervals inherit placement outside the unfinished lane writer.
-            for (const id of replacements) if (original && !state.overrides.has(id)) {
-              const now = new Date();
-              state.overrides.set(id, { id: randomUUID(), csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-                siteKey: site, itemKey: id, overrideResourceCd: original.effectiveResourceCd,
-                overrideDueDate: inherited?.overrideDueDate ?? null, overrideDueDateSetAt: inherited?.overrideDueDateSetAt ?? null, dueDateCleared: inherited?.dueDateCleared ?? null,
-                orderPinned: inherited?.orderPinned ?? false, entered: original.entered ?? false, specialDueKind: inherited?.specialDueKind ?? null,
-                specialDueExpiresAt: inherited?.specialDueExpiresAt ?? null,
-                alternateRank: original.alternateRank ?? null,
-                version: 1, createdAt: now, updatedAt: now });
-              state.laneWrites.pending.add(id);
-            }
+            if (original) for (const id of replacements) inheritReplacementPlacement(state, site, id, original, inherited);
           }
         }
       }

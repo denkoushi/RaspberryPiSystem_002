@@ -27,6 +27,25 @@ export function copyBatchProjections<T extends LaneReplacementState>(states: Map
   }]));
 }
 
+/**
+ * Completed bars are outside the unfinished lane writer, so a bar created by splitting an interval
+ * copies its placement here: machine, entered and rank from the original bar, the rest from `inherited`
+ * (the original's own override, or its parent's). An existing override of the new bar wins.
+ */
+export function inheritReplacementPlacement(state: LaneReplacementState, siteKey: string, itemKey: string,
+  original: GrindingPlanningBoardItem, inherited: Override | undefined) {
+  if (state.overrides.has(itemKey)) return;
+  const now = new Date();
+  state.overrides.set(itemKey, { id: randomUUID(), csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+    siteKey, itemKey, overrideResourceCd: original.effectiveResourceCd,
+    overrideDueDate: inherited?.overrideDueDate ?? null, overrideDueDateSetAt: inherited?.overrideDueDateSetAt ?? null, dueDateCleared: inherited?.dueDateCleared ?? null,
+    orderPinned: inherited?.orderPinned ?? false, entered: original.entered ?? false, specialDueKind: inherited?.specialDueKind ?? null,
+    specialDueExpiresAt: inherited?.specialDueExpiresAt ?? null,
+    alternateRank: original.alternateRank ?? null,
+    version: 1, createdAt: now, updatedAt: now });
+  state.laneWrites.pending.add(itemKey);
+}
+
 export async function replaceSiteItems(_tx: Prisma.TransactionClient, key: SessakuPieceLogicalKey, before: LaneReplacementState, siteKey: string, removed: string[], replacements: string[], audit?: PieceAuditContext, mergeInto?: string) {
   const started = performance.now();
   if (audit?.timing) audit.timing.replaceSiteItemsCount += 1;
