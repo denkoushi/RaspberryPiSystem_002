@@ -6,7 +6,8 @@ import { KioskInspectionDrawingEditPage } from './KioskInspectionDrawingEditPage
 
 import type { PartMeasurementSheetDto } from '../../features/part-measurement/types';
 
-const mocks = vi.hoisted(() => ({ getSheet: vi.fn(), patchSheet: vi.fn(), finalizeSheet: vi.fn(), patchEvaluation: vi.fn(), finalizeEvaluation: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getSheet: vi.fn(), patchSheet: vi.fn(), finalizeSheet: vi.fn(), patchEvaluation: vi.fn(), finalizeEvaluation: vi.fn(),
+  cancel: vi.fn(), invalidate: vi.fn(), downloadCsv: vi.fn(), transferLock: vi.fn() }));
 vi.mock('../../api/client', () => ({
   getResolvedClientKey: () => 'test-client',
   getPartMeasurementSheet: mocks.getSheet,
@@ -14,6 +15,10 @@ vi.mock('../../api/client', () => ({
   finalizePartMeasurementSheet: mocks.finalizeSheet,
   patchInspectionDrawingEvaluationSheet: mocks.patchEvaluation,
   finalizeInspectionDrawingEvaluationSheet: mocks.finalizeEvaluation,
+  cancelPartMeasurementSheet: mocks.cancel,
+  invalidatePartMeasurementSheet: mocks.invalidate,
+  downloadPartMeasurementSheetCsv: mocks.downloadCsv,
+  transferPartMeasurementEditLock: mocks.transferLock,
 }));
 vi.mock('../../hooks/useNfcStream', () => ({ useNfcStream: () => null }));
 vi.mock('../../features/part-measurement/usePartMeasurementDrawingBlobUrl', () => ({
@@ -55,7 +60,10 @@ function buildDraftSheet(): PartMeasurementSheetDto {
 
 function renderPage() {
   return render(<MemoryRouter initialEntries={['/kiosk/part-measurement/inspection/edit/sheet-1']}>
-    <Routes><Route path="/kiosk/part-measurement/inspection/edit/:sheetId" element={<KioskInspectionDrawingEditPage />} /></Routes>
+    <Routes>
+      <Route path="/kiosk/part-measurement/inspection/edit/:sheetId" element={<KioskInspectionDrawingEditPage />} />
+      <Route path="/kiosk/part-measurement/inspection" element={<p>drawing library</p>} />
+    </Routes>
   </MemoryRouter>);
 }
 
@@ -67,6 +75,57 @@ describe('KioskInspectionDrawingEditPage saving', () => {
     mocks.getSheet.mockResolvedValue({ sheet });
     mocks.patchSheet.mockResolvedValue({ sheet });
     mocks.finalizeSheet.mockResolvedValue({ sheet: { ...sheet, status: 'FINALIZED' } });
+  });
+
+  it('U69 cancels a draft from the drawing editor', async () => {
+    renderPage();
+    const cancel = await screen.findByRole('button', { name: '下書き取消' });
+    expect(cancel.nextElementSibling).toHaveTextContent('検査図面一覧');
+    fireEvent.click(cancel);
+    fireEvent.change(screen.getByLabelText('取消理由（必須）'), { target: { value: '誤登録' } });
+    fireEvent.click(screen.getByRole('button', { name: '取消する' }));
+    expect(await screen.findByText('drawing library')).toBeInTheDocument();
+    expect(mocks.cancel).toHaveBeenCalledWith('sheet-1', '誤登録', 'test-client');
+  });
+
+  it('U69 downloads CSV and invalidates a finalized sheet from the drawing editor', async () => {
+    const draft = buildDraftSheet();
+    const invalidated = { ...draft, status: 'INVALIDATED' };
+    mocks.getSheet.mockResolvedValueOnce({ sheet: { ...draft, status: 'FINALIZED' } })
+      .mockResolvedValueOnce({ sheet: invalidated });
+    mocks.downloadCsv.mockResolvedValue(undefined);
+    mocks.invalidate.mockRejectedValueOnce({ isAxiosError: true, response: { data: { message: '無効化できません' } } })
+      .mockResolvedValueOnce({ sheet: invalidated });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'CSVダウンロード' }));
+    expect(mocks.downloadCsv).toHaveBeenCalledWith('sheet-1', 'test-client');
+    const invalidate = screen.getByRole('button', { name: '無効化' });
+    expect(invalidate.nextElementSibling).toHaveTextContent('検査図面一覧');
+    fireEvent.click(invalidate);
+    fireEvent.click(screen.getByRole('button', { name: '無効化する' }));
+    expect(mocks.invalidate).not.toHaveBeenCalled();
+    expect(screen.getByText('無効化理由を入力してください。')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('無効化理由（必須）'), { target: { value: '誤登録' } });
+    fireEvent.click(screen.getByRole('button', { name: '無効化する' }));
+    expect(await screen.findByText('無効化できません')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '無効化する' }));
+    expect(await screen.findByText('INVALIDATED')).toBeInTheDocument();
+    expect(mocks.invalidate).toHaveBeenLastCalledWith('sheet-1', '誤登録');
+    expect(mocks.getSheet).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: 'CSVダウンロード' })).not.toBeInTheDocument();
+  });
+
+  it('U69 takes over a locked draft after an autosave conflict and reloads its values', async () => {
+    const draft = buildDraftSheet();
+    mocks.patchSheet.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PART_MEASUREMENT_EDIT_LOCKED' } } });
+    mocks.transferLock.mockResolvedValue({ sheet: { ...draft, results: [{ ...draft.results[0], value: '10.5' }] } });
+    renderPage();
+    fireEvent.change(await screen.findByDisplayValue('10'), { target: { value: '10.1' } });
+    expect(await screen.findByText('別端末が編集中')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('10.1')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '引き継ぐ' }));
+    expect(await screen.findByDisplayValue('10.5')).not.toBeDisabled();
+    expect(mocks.transferLock).toHaveBeenCalledWith('sheet-1', { confirm: true }, 'test-client');
   });
 
   it.each([

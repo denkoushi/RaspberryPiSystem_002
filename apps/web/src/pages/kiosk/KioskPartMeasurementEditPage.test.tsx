@@ -11,11 +11,12 @@ import type { HermesPageContext } from '../../api/domains/assembly';
 import type { PartMeasurementSheetDto } from '../../features/part-measurement/types';
 import type { NfcEvent } from '../../hooks/useNfcStream';
 
-const mocks = vi.hoisted(() => ({ getSheet: vi.fn(), cancelSheet: vi.fn(), patchSheet: vi.fn(), finalizeSheet: vi.fn(), transferLock: vi.fn(), nfcEvent: null as NfcEvent | null }));
+const mocks = vi.hoisted(() => ({ getSheet: vi.fn(), cancelSheet: vi.fn(), invalidateSheet: vi.fn(), patchSheet: vi.fn(), finalizeSheet: vi.fn(), transferLock: vi.fn(), nfcEvent: null as NfcEvent | null }));
 vi.mock('../../api/client', () => ({
   getResolvedClientKey: () => 'test-client',
   getPartMeasurementSheet: mocks.getSheet,
   cancelPartMeasurementSheet: mocks.cancelSheet,
+  invalidatePartMeasurementSheet: mocks.invalidateSheet,
   downloadPartMeasurementSheetCsv: vi.fn(),
   finalizePartMeasurementSheet: mocks.finalizeSheet,
   patchPartMeasurementSheet: mocks.patchSheet,
@@ -110,6 +111,7 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
   beforeEach(() => {
     mocks.getSheet.mockReset().mockResolvedValue({ sheet: buildSheet(), session: null });
     mocks.cancelSheet.mockReset().mockResolvedValue(undefined);
+    mocks.invalidateSheet.mockReset();
     mocks.patchSheet.mockReset();
     mocks.finalizeSheet.mockReset();
     mocks.transferLock.mockReset();
@@ -221,6 +223,27 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1800); });
     expect(mocks.patchSheet).toHaveBeenCalledOnce();
     expect(screen.getByText('確定しました。')).toBeInTheDocument();
+  });
+
+  it.each(['', '  誤登録  '])('U74 validates the reason and reloads after invalidation: %j', async reason => {
+    const invalidated = { ...buildSheet(), status: 'INVALIDATED' };
+    mocks.getSheet.mockResolvedValueOnce({ sheet: buildSheet(), session: null })
+      .mockResolvedValueOnce({ sheet: { ...invalidated, quantity: 3 }, session: null });
+    mocks.invalidateSheet.mockResolvedValue({ sheet: invalidated, session: null });
+    render(pageTree());
+    const button = await screen.findByRole('button', { name: '無効化' });
+    expect(within(screen.getByRole('region', { name: '操作とシート概要' })).getAllByRole('button')[0]).toBe(button);
+    fireEvent.click(button);
+    fireEvent.change(screen.getByLabelText('無効化理由（必須）'), { target: { value: reason } });
+    fireEvent.click(screen.getByRole('button', { name: '無効化する' }));
+    if (reason) {
+      expect(await screen.findByDisplayValue('3')).toBeDisabled();
+      expect(mocks.invalidateSheet).toHaveBeenCalledWith('sheet-1', '誤登録');
+      expect(mocks.getSheet).toHaveBeenCalledTimes(2);
+    } else {
+      expect(screen.getByText('無効化理由を入力してください。')).toBeInTheDocument();
+      expect(mocks.invalidateSheet).not.toHaveBeenCalled();
+    }
   });
 
   it('separates draft cancellation from save and places back before the confirmed cancellation', async () => {

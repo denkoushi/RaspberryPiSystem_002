@@ -1,5 +1,6 @@
 import { api, apiBase } from '../http';
 
+export { invalidatePartMeasurementSheet } from './part-measurement-invalidation';
 export { getInspectionDrawingPlacementProposals, postInspectionDrawingPlacementDecisions } from './part-measurement-placement';
 
 import type {
@@ -248,9 +249,7 @@ export async function downloadPartMeasurementSheetCsv(sheetId: string, clientKey
   const res = await fetch(`${apiBase}/part-measurement/sheets/${sheetId}/export.csv`, {
     headers: { 'x-client-key': clientKey }
   });
-  if (!res.ok) {
-    throw new Error(`CSV export failed: ${res.status}`);
-  }
+  if (!res.ok) throw new Error(`CSV export failed: ${res.status}`);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
