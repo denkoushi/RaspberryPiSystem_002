@@ -1,6 +1,7 @@
 import { isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
 
 import { nextAvailableMarkerNo, templateItemToDrawingPoint } from './markerNumbering';
+import { buildInspectionDrawingMeasurementPoint, normalizeInspectionDrawingSupplementText } from './measurementPointSupplement';
 import { formatToleranceRawNumber } from './toleranceFields';
 
 import type { InspectionDrawingPoint } from './types';
@@ -58,9 +59,16 @@ export function filterExistingPlacementRows<T extends DrawingPlacementRow>(
   points: InspectionDrawingPoint[]
 ): T[] {
   return rows.filter((row) => !points.some((point) => {
-    const sameItem = point.name === row.measurementLabel &&
-      point.nominalRaw.trim() !== '' &&
-      Number(point.nominalRaw) === row.nominalValue;
+    if (point.name !== row.measurementLabel) return false;
+    const nominal = point.nominalRaw.trim();
+    if (row.nominalValue === 0 && (row.valueKind === 'judgement' || row.depthMode === 'through')) {
+      return nominal === '' &&
+        (point.valueKind ?? 'numeric') === row.valueKind &&
+        isInspectionDrawingThroughDepthMode(point.depthMode) === (row.depthMode === 'through') &&
+        buildInspectionDrawingMeasurementPoint(point.name, point) ===
+          (normalizeInspectionDrawingSupplementText(row.measurementPoint) || normalizeInspectionDrawingSupplementText(row.measurementLabel));
+    }
+    const sameItem = nominal !== '' && Number(nominal) === row.nominalValue;
     if (!sameItem) return false;
     if (!('markerAtRatio' in row && row.markerAtRatio)) return true;
     const proposal = row as unknown as DrawingPlacementProposal;

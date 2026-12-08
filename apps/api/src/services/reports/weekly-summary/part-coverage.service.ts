@@ -29,8 +29,7 @@ export async function loadPartCoverage(sendDateYmd: string): Promise<PartCoverag
   const fseibans = [...new Set(seibanMachines.map((entry) => entry.fseiban))];
   if (fseibans.length === 0) return { machines: [] };
 
-  const [scheduleRecords, drawings, sessions] = await Promise.all([
-    prisma.$queryRaw<ScheduleRowRecord[]>(Prisma.sql`
+  const scheduleQuery = Prisma.sql`
       WITH target AS (
         SELECT c.id, c."dataHash", c."rowData", c."supersededAt", c."createdAt"
         FROM "CsvDashboardRow" c
@@ -59,7 +58,12 @@ export async function loadPartCoverage(sendDateYmd: string): Promise<PartCoverag
       LEFT JOIN "ProductionScheduleProgress" p ON p."csvDashboardRowId" = t.id
       LEFT JOIN "ProductionScheduleExternalCompletion" e ON e."csvDashboardRowId" = t.id
       LEFT JOIN "ProductionScheduleRowSeen" seen ON seen."dataHash" = t."dataHash"
-    `),
+  `;
+  const [scheduleRecords, drawings, sessions] = await Promise.all([
+    prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL statement_timeout = '60s'`;
+      return tx.$queryRaw<ScheduleRowRecord[]>(scheduleQuery);
+    }, { timeout: 65_000 }),
     prisma.partMeasurementTemplate.findMany({
       where: { templateScope: 'THREE_KEY', createdAt: { lt: until } },
       select: { fhincd: true, resourceCd: true, fkojun: true, isActive: true, createdAt: true },

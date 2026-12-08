@@ -3,6 +3,7 @@ import type { SelfInspectionReductionLevel } from '@raspi-system/shared-types';
 
 import { DAY_MS } from '../../../lib/jst-date.js';
 import { prisma } from '../../../lib/prisma.js';
+import { normalizeFkojun } from '../production-three-key-template-read.js';
 import { resolveTemplateFixedCount, serializeSelfInspectionMode } from '../self-inspection-config.js';
 
 import {
@@ -108,7 +109,7 @@ async function loadSessions(
       plannedQuantity: true,
       completedAt: true,
       templateId: true,
-      template: { select: templateLevelSelect },
+      template: { select: { ...templateLevelSelect, fkojun: true } },
       entries: {
         where: { persistenceStatus: 'CONFIRMED' },
         select: {
@@ -133,6 +134,7 @@ async function loadSessions(
   return rows.map((row) => ({
     id: row.id,
     templateId: row.templateId,
+    fkojun: normalizeFkojun(row.template.fkojun),
     fhincd: row.fhincd,
     fhinmei: row.fhinmei,
     processGroup: row.processGroup as ReductionProcessGroup,
@@ -169,6 +171,7 @@ async function loadActiveTemplates(fhincds: string[]): Promise<Map<string, Reduc
       fhincd: true,
       processGroup: true,
       resourceCd: true,
+      fkojun: true,
       version: true,
       createdAt: true,
       items: { select: templateItemSelect },
@@ -184,6 +187,7 @@ async function loadActiveTemplates(fhincds: string[]): Promise<Map<string, Reduc
       fhincd: row.fhincd,
       processGroup: row.processGroup as ReductionProcessGroup,
       resourceCd: row.resourceCd,
+      fkojun: normalizeFkojun(row.fkojun),
       version: row.version,
       level: toLevel(row),
       createdAt: row.createdAt,

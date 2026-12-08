@@ -13,7 +13,7 @@ import {
   PART_MEASUREMENT_DRAWING_DIMENSION_MAP_PAYLOAD_ENCODING,
   PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION
 } from '../../services/part-measurement/part-measurement-drawing-dimension-map-payload.js';
-import { SIBLING_MATCH_VERSION } from '../../services/part-measurement/part-measurement-drawing-sibling-match.js';
+import { FINAL_NO_MATCH_METHOD, SIBLING_MATCH_VERSION } from '../../services/part-measurement/part-measurement-drawing-sibling-match.js';
 import { importBaselinePlacementProposals } from '../../services/part-measurement/part-measurement-drawing-baseline-placement-import.js';
 import { PartMeasurementDrawingPlacementService, getPartMeasurementDrawingPlacementService } from '../../services/part-measurement/part-measurement-drawing-placement.service.js';
 
@@ -260,7 +260,7 @@ describe('placement proposals API / Postgres', () => {
     await completedMap(targetId);
     await prisma.partMeasurementDrawingSiblingMatch.updateMany({
       where: { visualTemplateId: targetId, drawingImageFingerprint: fingerprint() },
-      data: { status: 'NO_MATCH', siblings: [] }
+      data: { status: 'NO_MATCH', siblings: [], method: FINAL_NO_MATCH_METHOD }
     });
     await service.backfill(1000);
     const empty = await prisma.partMeasurementDrawingPlacementRun.findMany({

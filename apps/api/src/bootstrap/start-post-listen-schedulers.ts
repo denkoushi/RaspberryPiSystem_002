@@ -8,6 +8,7 @@ import { getProcedureMaterialImageDescriptionScheduler } from '../services/assem
 import { getSystemNoticeEvaluator } from '../services/kiosk-inquiry/system-notice-evaluator.js';
 import { getCsvFeedFreshnessEvaluator } from '../services/kiosk-inquiry/csv-feed-freshness-evaluator.js';
 import { getProcedureVideoScheduler } from '../services/assembly/procedure-video.scheduler.js';
+import { weeklySummaryScheduler } from '../services/reports/weekly-summary/weekly-summary.scheduler.js';
 import type { FastifyInstance } from 'fastify';
 import { procedureMeetingTranscriptionWorker } from '../services/assembly/procedure-meeting-transcription.worker.js';
 import { getKnowledgeRuntime } from '../services/knowledge/knowledge-runtime.js';
@@ -255,6 +256,7 @@ export function buildPostListenSchedulerDefinitions(app: FastifyInstance): Sched
       },
     },
     { name: 'procedure-video', start: () => getProcedureVideoScheduler().start(), stop: () => getProcedureVideoScheduler().stop() },
+    { name: 'weekly-summary', ...weeklySummaryScheduler },
     {
       name: 'kiosk-document-ocr',
       start: async () => {
