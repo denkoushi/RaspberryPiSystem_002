@@ -21,6 +21,7 @@ export function withPieceOpResult<T extends GrindingPlanningBoardItem>(items: T[
       isFirstProcess: piece.isFirstProcess ?? readFields?.isFirstProcess,
       firstProcessState: piece.firstProcessState ?? readFields?.firstProcessState,
       manualArrivalDate: piece.manualArrivalDate ?? readFields?.manualArrivalDate,
+      arrivedWithoutManual: piece.arrivedWithoutManual ?? readFields?.arrivedWithoutManual,
       materialArrivalStatus: piece.materialArrivalStatus ?? readFields?.materialArrivalStatus,
       materialArrivalBasis: piece.materialArrivalBasis ?? readFields?.materialArrivalBasis,
       placement: piece.placement ?? readFields?.placement,

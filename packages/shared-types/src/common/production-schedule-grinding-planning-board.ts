@@ -150,6 +150,8 @@ export interface GrindingPlanningBoardItem {
   isFirstProcess?: boolean;
   firstProcessState?: GrindingPlanningBoardFirstProcessState;
   manualArrivalDate?: string | null;
+  /** 手押しの着を取り消したときの着（最初の工程以外）。 */
+  arrivedWithoutManual?: boolean;
   completionSource?: 'manual' | 'import' | null;
   completedAt?: string | null;
   completionBlinking?: boolean;

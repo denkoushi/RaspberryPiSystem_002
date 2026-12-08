@@ -106,6 +106,40 @@ describe('usePlanningBoardArrival', () => {
     expect(hook.result.current.applyArrival(later)).toBe(later);
   });
 
+  it.each([false, true])('shows a cancelled manual arrival from the click until the next board response (fallback arrived=%s)', async (fallback) => {
+    const recorded = { ...item, isFirstProcess: false, arrived: true, manualArrivalDate: '2026-11-06', arrivedWithoutManual: fallback };
+    const hook = renderHook(({ data }) => usePlanningBoardArrival(data, beforeMidnight), { initialProps: { data: board([recorded]) } });
+    let finish!: (value: { itemId: string; manualArrivalDate: null }) => void;
+    mocks.arrival.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    let writing!: Promise<boolean>;
+    act(() => { writing = hook.result.current.changeArrival(recorded, false); });
+    expect(hook.result.current.applyArrival(recorded)).toMatchObject({ arrived: fallback, manualArrivalDate: null });
+    await act(async () => { finish({ itemId: item.itemId, manualArrivalDate: null }); await writing; });
+    expect(hook.result.current.applyArrival(recorded)).toMatchObject({ arrived: fallback, manualArrivalDate: null });
+    const reread = { ...recorded, arrived: fallback, manualArrivalDate: null };
+    hook.rerender({ data: board([reread]) });
+    expect(hook.result.current.applyArrival(reread)).toBe(reread);
+  });
+
+  it('restores the manual arrival when the cancel fails', async () => {
+    const recorded = { ...item, isFirstProcess: false, arrived: true, manualArrivalDate: '2026-11-06', arrivedWithoutManual: false };
+    const hook = renderHook(() => usePlanningBoardArrival(board([recorded]), beforeMidnight));
+    mocks.arrival.mockRejectedValueOnce(new Error('network'));
+    await act(async () => { expect(await hook.result.current.changeArrival(recorded, false)).toBe(false); });
+    expect(hook.result.current.applyArrival(recorded)).toBe(recorded);
+  });
+
+  it('waits for the board when the read did not say what a cancel falls back to', async () => {
+    const recorded = { ...item, isFirstProcess: false, arrived: true, manualArrivalDate: '2026-11-06' };
+    const hook = renderHook(() => usePlanningBoardArrival(board([recorded]), beforeMidnight));
+    let finish!: (value: { itemId: string; manualArrivalDate: null }) => void;
+    mocks.arrival.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    let writing!: Promise<boolean>;
+    act(() => { writing = hook.result.current.changeArrival(recorded, false); });
+    expect(hook.result.current.applyArrival(recorded)).toBe(recorded);
+    await act(async () => { finish({ itemId: item.itemId, manualArrivalDate: null }); await writing; });
+  });
+
   it('retains the current state on failure and exposes the existing error and pending flags', async () => {
     const hook = setup();
     mocks.first.mockRejectedValue(new Error('conflict'));
