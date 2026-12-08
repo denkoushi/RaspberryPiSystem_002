@@ -408,6 +408,34 @@ describe('grinding planning board route scope', () => {
     } finally { await app.close(); }
   });
 
+  it.each(writes.filter(({ path }) => path === 'overrides' || path === 'rank' || path.startsWith('resource-')))(
+    'rejects both lane maps before running the $path service', async ({ path, write, payload }) => {
+      const app = await createApp(async () => ({ id: 'device-1' }));
+      try {
+        const response = await app.inject({ method: 'PUT', url: `/kiosk/production-schedule/grinding-planning-board/${path}`,
+          payload: { ...payload, laneRevisions: { '305': 'a'.repeat(64) }, expectedLaneVersions: { '305': '9007199254740993' } } });
+        expect(response.statusCode).toBe(400);
+        expect(write).not.toHaveBeenCalled();
+      } finally { await app.close(); }
+    }
+  );
+
+  it('forwards the placed bar, both anchors and the bigint version string', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const placement = { ...item, placement: 'after', placementRevision: 'a'.repeat(32),
+      targetItemId: 'item-2', targetItemRevision: 'r2', targetPlacementRevision: 'b'.repeat(32),
+      oppositeItemId: 'item-3', oppositePlacementRevision: 'c'.repeat(32) };
+    const payload = { ...placement, sourceRevision: 'state', expectedLaneVersions: { '305': '9007199254740993' } };
+    const result = { previousLaneVersions: { '305': '9007199254740994' }, laneVersions: { '305': '9007199254740995' }, rebased: true, items: [] };
+    mocks.updateResourceOrder.mockResolvedValueOnce(result);
+    try {
+      const response = await app.inject({ method: 'PUT', url: '/kiosk/production-schedule/grinding-planning-board/resource-order', payload });
+      expect(response.statusCode).toBe(200);
+      expect(mocks.updateResourceOrder).toHaveBeenCalledWith(expect.objectContaining({ ...payload, siteKey: 'site-a' }));
+      expect(response.json()).toEqual(result);
+    } finally { await app.close(); }
+  });
+
   it.each(['', '/load'])('validates scheduleSource and defaults to both for %s', async (suffix) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     const service = suffix ? mocks.getLoad : mocks.get;
@@ -1073,6 +1101,21 @@ describe('kiosk same model groups', () => {
 describe('test bar parts route', () => {
   const base = '/kiosk/production-schedule/grinding-planning-board/test-bars';
   afterEach(() => vi.resetAllMocks());
+  it('passes a test-bar insertion anchor and an explicit lane end', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const payload = { sourceRevision: 'r', expectedLaneVersions: { '305': '0' }, resourceCd: '305', minutes: 10,
+      afterItem: { itemId: 'a', itemRevision: 'a:1', placementRevision: 'a'.repeat(32) }, beforeItemId: null, scheduleSource: 'general' };
+    mocks.createTestBar.mockResolvedValueOnce({ laneVersions: { '305': '1' }, testBars: [] });
+    try {
+      const response = await app.inject({ method: 'POST', url: base, payload });
+      expect(response.statusCode).toBe(200);
+      expect(mocks.createTestBar).toHaveBeenCalledWith(expect.objectContaining({ ...payload, siteKey: 'site-a' }));
+      expect(response.json().laneVersions).toEqual({ '305': '1' });
+      const rejected = await app.inject({ method: 'POST', url: base, payload: { ...payload, laneRevisions: { '305': 'a'.repeat(64) } } });
+      expect(rejected.statusCode).toBe(400);
+      expect(mocks.createTestBar).toHaveBeenCalledTimes(1);
+    } finally { await app.close(); }
+  });
   it('authenticates candidates and forwards the site and trimmed resource', async () => {
     const requireClient = vi.fn(async () => ({ id: 'device-1' }));
     const app = await createApp(requireClient);

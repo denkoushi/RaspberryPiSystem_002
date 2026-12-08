@@ -2037,3 +2037,91 @@ describeDatabase('A3 planning board lane sources (PostgreSQL)', () => {
     })
   );
 });
+
+describeDatabase('B1 board reads (PostgreSQL)', () => {
+  it('registers empty destinations at zero and serves them with both and filtered schedule sources', () =>
+    withTwoConnections(async ({ csvDashboardId, row }) => {
+      const client = db!;
+      const siteKey = `lane-b1-${randomUUID()}`;
+      const emptyCode = `B1-${randomUUID().slice(0, 8).toUpperCase()}`;
+      const laneTable = client.productionScheduleGrindingPlanningBoardLaneVersion;
+      const { id: resourceId } = await client.productionScheduleResourceMaster.create({
+        data: { resourceCd: `\u3000${emptyCode.toLowerCase()}\t`, resourceName: emptyCode, resourceClassCd: '', resourceGroupCd: '' }
+      });
+      vi.resetModules();
+      vi.doMock('../../../lib/prisma.js', () => ({ prisma: client }));
+      try {
+        await client.productionScheduleGrindingPlanningBoardState.create({
+          data: { csvDashboardId, siteKey, seibanOrder: [sourceData.FSEIBAN], uncheckedFseibans: [] }
+        });
+        expect(await laneTable.count({ where: { csvDashboardId, siteKey } })).toBe(0);
+        const { getGrindingPlanningBoard } = await import('../grinding-planning-board/read.js');
+        const params = { siteKey, category: 'all' as const, view: 'resource' as const, includePieces: true, includeLoad: false };
+        const both = await getGrindingPlanningBoard({ ...params, scheduleSource: 'both' });
+        expect(both.resources).toContain(emptyCode);
+        expect(both.items).toEqual(expect.arrayContaining([
+          expect.objectContaining({ itemId: row.itemKey, originalResourceCd: 'MAIN', effectiveResourceCd: 'MAIN' })
+        ]));
+        expect(both.laneVersions).toMatchObject({ [emptyCode]: '0', MAIN: '0', 未設定: '0' });
+        for (const scheduleSource of ['general', 'dCompany'] as const) {
+          const filtered = await getGrindingPlanningBoard({ ...params, scheduleSource });
+          expect(filtered.laneVersions).toEqual(both.laneVersions);
+          expect(filtered.laneRevisions).toBeUndefined(); // Legacy hashes are still only for the combined board.
+        }
+        const registered = await laneTable.findMany({ where: { csvDashboardId, siteKey } });
+        expect(Object.fromEntries(registered.map(({ resourceCd, version }) => [resourceCd, version.toString()])))
+          .toEqual(both.laneVersions);
+        expect((await getGrindingPlanningBoard({ ...params, fseibans: [sourceData.FSEIBAN] })).laneVersions).toBeUndefined();
+      } finally {
+        vi.doUnmock('../../../lib/prisma.js');
+        vi.resetModules();
+        await client.productionScheduleGrindingPlanningBoardState.deleteMany({ where: { csvDashboardId, siteKey } });
+        await laneTable.deleteMany({ where: { csvDashboardId, siteKey } });
+        await client.productionScheduleResourceMaster.delete({ where: { id: resourceId } });
+      }
+    }, PRODUCTION_SCHEDULE_DASHBOARD_ID)
+  );
+
+  it('publishes the lane bump from a committed manual arrival and invalidates the old cursor', () =>
+    withTwoConnections(async ({ csvDashboardId, row }, writer) => {
+      const client = db!;
+      const siteKey = primarySite;
+      await client.productionScheduleGrindingPlanningBoardState.create({
+        data: { csvDashboardId, siteKey, seibanOrder: [sourceData.FSEIBAN], uncheckedFseibans: [] }
+      });
+      const second = await createRow(client, csvDashboardId, { ...sourceData, FHINCD: 'PART-NEXT', FSIGENCD: 'NEXT', ProductNo: '02' });
+      vi.resetModules();
+      vi.doMock('../../../lib/prisma.js', () => ({ prisma: client }));
+      try {
+        const { getGrindingPlanningBoard, warmGrindingPlanningBoardPayload } = await import('../grinding-planning-board/read.js');
+        const params = { siteKey, category: 'all' as const, view: 'resource' as const, includePieces: true, includeLoad: false };
+        await warmGrindingPlanningBoardPayload(params);
+        const before = await getGrindingPlanningBoard({ ...params, pageSize: 1 });
+        expect(before.nextCursor).toBe('1');
+        const sameVersion = await getGrindingPlanningBoard({ ...params, snapshotId: before.snapshotId, cursor: 1, pageSize: 1 });
+        expect(new Set([...before.items, ...sameVersion.items].map((item) => item.itemId))).toEqual(new Set([row.itemKey, second.itemKey]));
+        expect(sameVersion.laneVersions).toEqual(before.laneVersions);
+
+        await writer.query(`
+          INSERT INTO "ProductionScheduleGrindingPlanningBoardArrival"
+            (id, "csvDashboardId", "siteKey", "itemKey", "arrivalDate")
+          VALUES ($1, $2, $3, $4, $5)
+        `, [randomUUID(), csvDashboardId, siteKey, row.itemKey, '2026-12-08']);
+        await expect(getGrindingPlanningBoard({ ...params, snapshotId: before.snapshotId, cursor: 1, pageSize: 1 }))
+          .rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+        const after = await getGrindingPlanningBoard(params);
+        expect(after.laneVersions).toEqual({ ...before.laneVersions, MAIN: (BigInt(before.laneVersions!.MAIN!) + 1n).toString() });
+        const afterItem = after.items.find((item) => item.itemId === row.itemKey);
+        expect(afterItem?.manualArrivalDate).toBe('2026-12-08');
+        expect(after.sourceRevision).toBe(before.sourceRevision);
+        expect(after.laneRevisions).toEqual(before.laneRevisions);
+        const beforeItem = [...before.items, ...sameVersion.items].find((item) => item.itemId === row.itemKey);
+        expect(afterItem?.itemRevision).toBe(beforeItem?.itemRevision);
+        expect(afterItem?.placementRevision).toBe(beforeItem?.placementRevision);
+      } finally {
+        vi.doUnmock('../../../lib/prisma.js');
+        vi.resetModules();
+      }
+    }, PRODUCTION_SCHEDULE_DASHBOARD_ID)
+  );
+});

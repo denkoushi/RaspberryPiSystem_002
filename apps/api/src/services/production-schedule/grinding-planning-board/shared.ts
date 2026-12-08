@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { SessakuPieceSet } from '../sessaku-pieces/piece-key.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
-import type { GrindingPlanningBoardScheduleSource, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardScheduleSource, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -170,6 +170,10 @@ export function isCategoryResource(resourceCd: string | null, category: Grinding
     (category !== 'grinding' && isProductionScheduleCuttingResourceCd(resourceCd, policy));
 }
 
+export function planningCategoryOf(resourceCd: string | null, policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>): 'grinding' | 'cutting' {
+  return isCategoryResource(resourceCd, 'grinding', policy) ? 'grinding' : 'cutting';
+}
+
 /** `decodeRowItemId` guarantees a JSON array of strings. */
 export function logicalKeyFseiban(logicalKey: string): string {
   return (JSON.parse(logicalKey) as string[])[0];
@@ -201,6 +205,7 @@ export type PlanningSource = {
 export type PlanningSnapshotPayload = {
   testBars?: GrindingPlanningBoardResponse['testBars'];
   laneRevisions?: GrindingPlanningBoardResponse['laneRevisions'];
+  laneVersions?: GrindingPlanningBoardResponse['laneVersions'];
   nextTestBarSequence?: number;
   items: GrindingPlanningBoardItem[];
   pairPieces?: GrindingPlanningBoardItem[];
@@ -219,7 +224,7 @@ export type PersistedSpecialDue = {
   specialDueExpiresAt: Date | null;
 };
 
-export type OverrideRequest = { orderPinned?: boolean; entered?: boolean; itemId: string; itemRevision: string; overrideVersion?: number; resourceCd?: string | null; mountedResourceCd?: string | null; mountedPalletNo?: number | null; due?: GrindingPlanningBoardDueRequest; specialDue?: GrindingPlanningBoardSpecialDueKind | null; alternateRank?: number | null };
+export type OverrideRequest = GrindingPlanningBoardOverrideItemRequest;
 
 export type AppliedOverrides = {
   state: PlanningState;

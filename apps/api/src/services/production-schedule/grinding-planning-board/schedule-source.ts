@@ -7,11 +7,21 @@ import { listDScheduleMinutesKinds } from '../d-schedule-minutes/kind-membership
 /** Unknown/manual registrations remain visible; dual memberships match either source. */
 export async function readScheduleSourceExcludedFseibans(
   scheduleSource: GrindingPlanningBoardScheduleSource = 'both',
-  fseibans?: string[]
+  fseibans?: string[],
+  client?: Prisma.TransactionClient
 ): Promise<string[]> {
   if (scheduleSource === 'both') return [];
-  const memberships = await listDScheduleMinutesKinds({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseibans });
   const kind = scheduleSource === 'general' ? 'INTERNAL' : 'D_COMPANY';
+  if (client) {
+    const rows = await client.productionScheduleDScheduleMinutesKindMembership.findMany({
+      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, ...(fseibans ? { fseiban: { in: fseibans } } : {}),
+        kind: { in: ['INTERNAL', 'D_COMPANY'] } },
+      select: { fseiban: true, kind: true }
+    });
+    const included = new Set(rows.filter((row) => row.kind === kind).map((row) => row.fseiban));
+    return [...new Set(rows.map((row) => row.fseiban))].filter((fseiban) => !included.has(fseiban)).sort();
+  }
+  const memberships = await listDScheduleMinutesKinds({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseibans });
   return [...memberships].filter(([, kinds]) => kinds.length > 0 && !kinds.includes(kind)).map(([fseiban]) => fseiban).sort();
 }
 

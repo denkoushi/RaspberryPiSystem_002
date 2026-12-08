@@ -1,7 +1,8 @@
 import type { Prisma, ProductionScheduleGrindingPlanningBoardMount, ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
 import {
   earliestPlanningBoardCountingStart, firstCountingPlanningBoardBar, planningBoardMountMinutes, unitSetupMinutesByResource,
-  type GrindingPlanningBoardBar, type GrindingPlanningBoardItem, type GrindingPlanningBoardMountTimingRequest, type GrindingPlanningBoardMountTimingResponse
+  type GrindingPlanningBoardBar, type GrindingPlanningBoardItem, type GrindingPlanningBoardLaneVersions,
+  type GrindingPlanningBoardMountTimingRequest, type GrindingPlanningBoardMountTimingResponse
 } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { logger } from '../../../lib/logger.js';
@@ -14,6 +15,7 @@ import { runSessakuPieceOperation } from '../sessaku-pieces/piece-audit.js';
 import { setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces/sessaku-pieces.service.js';
 import { isCategoryResource, type MountCompletionGuard, type PlanningState } from './shared.js';
 import { readLaneCandidateKeys, readOverrides, readWinnerRowsByFseibans } from './source.js';
+import { lockPlanningBoardLaneWrite } from './lane-versions.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
 import { lockState, readState, readStateUncheckedFseibans, stateOrder } from './state.js';
 import { clearedTestBarMount, mixedPlanningLane, readPlanningTestBars } from './test-bars.js';
@@ -189,14 +191,19 @@ function nextCountingStart(mount: Mount | TestMount, observedAt: Date) {
   return mount.countingStartedAt ?? new Date(Math.max(mount.mountedAt!.getTime(), observedAt.getTime()));
 }
 
-async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly Mount[], startOnly = false) {
+async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly Mount[], startOnly = false,
+  expectedLaneVersions?: GrindingPlanningBoardLaneVersions
+) {
   return prisma.$transaction(async (tx) => {
     const siteMounts = mounts ?? await tx.productionScheduleGrindingPlanningBoardMount.findMany({
-      where: { ...activeMounts, siteKey }
+      where: { ...activeMounts, siteKey }, orderBy: [{ sourceRowId: 'asc' }, { itemKey: 'asc' }]
     });
-    const testMounts = await tx.productionScheduleGrindingPlanningBoardTestBar.findMany({ where: { ...activeTestMounts, siteKey } });
+    const testMounts = await tx.productionScheduleGrindingPlanningBoardTestBar.findMany({
+      where: { ...activeTestMounts, siteKey }, orderBy: { id: 'asc' }
+    });
     const ready: Array<{ mount: Mount; item: GrindingPlanningBoardItem }> = [];
     const readyTests: TestMount[] = [];
+    let timingChanged = false;
     if (!siteMounts.length && !testMounts.length) return { ready, readyTests };
     // Read without the board lock. Completion rechecks under the locks.
     const state = await readState(tx, siteKey);
@@ -215,9 +222,10 @@ async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly M
       if (atHead && started && !opsChanged && elapsed(observedAt, started, head?.minutes)) ready.push({ mount, item });
       if (atHead === Boolean(started) && !opsChanged) continue;
       const countingStartedAt = atHead ? nextCountingStart(mount, observedAt) : null;
-      await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
+      const updated = await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
         where: mountWhere(siteKey, mount), data: { countingStartedAt, opNos }
       });
+      timingChanged ||= updated.count > 0;
     }
     for (const mount of testMounts) {
       const head = heads.get(mount.resourceCd);
@@ -226,26 +234,35 @@ async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly M
       if (startOnly && !atHead) continue;
       if (atHead && started && elapsed(observedAt, started, head.minutes)) readyTests.push(mount);
       if (atHead === Boolean(started)) continue;
-      await tx.productionScheduleGrindingPlanningBoardTestBar.updateMany({
+      const updated = await tx.productionScheduleGrindingPlanningBoardTestBar.updateMany({
         where: testMountWhere(mount), data: { countingStartedAt: atHead ? nextCountingStart(mount, observedAt) : null, updatedAt: mount.updatedAt }
       });
+      timingChanged ||= updated.count > 0;
     }
-    return { ready, readyTests };
+    if (!timingChanged || !expectedLaneVersions) return { ready, readyTests };
+    // The mount and test rows are already locked. Compare under the flush gate
+    // so the response never pairs its saved bars with another writer's version.
+    const keys = Object.keys(expectedLaneVersions);
+    const lanes = (await lockPlanningBoardLaneWrite(tx, { siteKey, expectedLaneVersions }, keys))!;
+    const { previousLaneVersions, laneVersions } = await lanes.result();
+    return { ready, readyTests, laneVersions: Object.fromEntries(keys.map((key) =>
+      [key, previousLaneVersions[key] === expectedLaneVersions[key] ? laneVersions[key] : expectedLaneVersions[key]])) };
   }, { timeout: 30_000 });
 }
 
 /** Starts counting for a mount that just became its machine's head, without completing or stopping anything. */
-export async function alignPlanningBoardMountTiming(siteKey: string): Promise<void> {
+export async function alignPlanningBoardMountTiming(siteKey: string, laneVersions?: GrindingPlanningBoardLaneVersions): Promise<GrindingPlanningBoardLaneVersions | undefined> {
   try {
-    await alignMountTiming(siteKey, undefined, undefined, true);
+    return (await alignMountTiming(siteKey, undefined, undefined, true, laneVersions)).laneVersions;
   } catch (error) {
     logger.warn({ err: error, siteKey }, 'Planning board mount timing failed');
+    return undefined;
   }
 }
 
 export async function runPlanningBoardMountAutoCompletion(now?: Date): Promise<void> {
   const [mounts, testSites] = await Promise.all([
-    prisma.productionScheduleGrindingPlanningBoardMount.findMany({ where: activeMounts }),
+    prisma.productionScheduleGrindingPlanningBoardMount.findMany({ where: activeMounts, orderBy: [{ sourceRowId: 'asc' }, { itemKey: 'asc' }] }),
     prisma.productionScheduleGrindingPlanningBoardTestBar.findMany({ where: activeTestMounts, select: { siteKey: true }, distinct: ['siteKey'] })
   ]);
   const bySite = new Map<string, Mount[]>();

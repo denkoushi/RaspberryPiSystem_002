@@ -17,7 +17,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import { GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
-import type { GrindingPlanningBoardProcessChipsRequest, GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardLaneWriteResult, GrindingPlanningBoardProcessChipsRequest, GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
 
 import { buildLeaderboardPartFooterChipLookupKey } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
 import { buildLeaderboardFooterChipsByPartKeyForScheduleRows } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-processes.service.js';
@@ -79,8 +79,23 @@ const sourceRevisionSchema = z.string().min(1).max(256);
 const laneCategorySchema = z.enum(['grinding', 'cutting', 'all']).optional();
 const expectedUncheckedFseibans = z.array(z.string().trim().min(1).max(100)).optional();
 const laneRevisionsSchema = z.record(z.string().min(1).max(20), z.string().regex(/^[0-9a-f]{64}$/)).optional();
-/** Every lane-checked save accepts both, so a new save type cannot drop one. */
-const laneGuardShape = { laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema };
+const expectedLaneVersionsSchema = z.record(z.string().min(1).max(20), z.string().regex(/^(0|[1-9][0-9]{0,18})$/)).optional();
+const laneGuardShape = { laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema, expectedLaneVersions: expectedLaneVersionsSchema };
+const laneWriteModesMatch = (value: { laneRevisions?: unknown; expectedLaneVersions?: unknown }) =>
+  value.laneRevisions === undefined || value.expectedLaneVersions === undefined;
+const laneWriteModeError = { path: ['expectedLaneVersions'], message: '列の期待版とハッシュは同時に指定できません' };
+const placementRevisionSchema = z.string().regex(/^[0-9a-f]{32}$/).optional();
+const originSchema = z.object({
+  previousItemId: z.string().min(1).max(2_000).nullable(),
+  nextItemId: z.string().min(1).max(2_000).nullable()
+}).optional();
+const placementReferenceShape = {
+  itemId: z.string().min(1).max(2_000),
+  itemRevision: z.string().min(1).max(200),
+  overrideVersion: z.number().int().min(0).optional(),
+  placementRevision: placementRevisionSchema,
+  origin: originSchema
+};
 const mountTimeSchema = offsetDateTimeSchema;
 const palletNoSchema = z.number().int().min(1).max(99);
 const testBarIdSchema = z.string().uuid();
@@ -112,22 +127,22 @@ const specialDueSchema = z.enum(['today', 'overnight']);
 
 const overridesBodySchema = z.object({
   entryOrder: z.literal(true).optional(),
+  scheduleSource: scheduleSourceSchema.optional(),
   dueSource: grindingPlanningBoardDueSourceSchema,
   sourceRevision: sourceRevisionSchema,
   ...laneGuardShape,
   items: z.array(z.object({
-    itemId: z.string().min(1).max(2_000),
-    itemRevision: z.string().min(1).max(200),
-    overrideVersion: z.number().int().min(0).optional(),
+    ...placementReferenceShape,
     resourceCd: z.string().max(20).nullable().optional(),
     mountedResourceCd: z.string().trim().min(1).max(20).nullable().optional(),
     mountedPalletNo: palletNoSchema.nullable().optional(),
     due: dueSchema.optional(),
     specialDue: specialDueSchema.nullable().optional(),
     entered: z.boolean().optional(),
+    orderPinned: z.boolean().optional(),
     alternateRank: z.number().int().min(1).max(2_147_483_647).nullable().optional()
   })).min(1).max(2_000)
-});
+}).refine(laneWriteModesMatch, laneWriteModeError);
 
 const arrivalBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
@@ -155,21 +170,22 @@ const rankBodySchema = z.object({
   itemRevision: z.string().min(1).max(200),
   overrideVersion: z.number().int().min(0).optional(),
   alternateRank: z.number().int().min(1).max(2_147_483_647).nullable()
-});
+}).refine(laneWriteModesMatch, laneWriteModeError);
 
 const resourceOrderBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
   sourceRevision: sourceRevisionSchema,
   ...laneGuardShape,
-  itemId: z.string().min(1).max(2_000),
-  itemRevision: z.string().min(1).max(200),
-  overrideVersion: z.number().int().min(0).optional(),
+  ...placementReferenceShape,
   targetItemId: z.string().min(1).max(2_000),
   targetItemRevision: z.string().min(1).max(200),
+  targetPlacementRevision: placementRevisionSchema,
+  oppositeItemId: z.string().min(1).max(2_000).nullable().optional(),
+  oppositePlacementRevision: placementRevisionSchema,
   targetOverrideVersion: z.number().int().min(0).optional(),
   placement: z.enum(['before', 'after'])
-});
+}).refine(laneWriteModesMatch, laneWriteModeError);
 
 const resourceOrderBulkBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
@@ -177,12 +193,8 @@ const resourceOrderBulkBodySchema = z.object({
   sourceRevision: sourceRevisionSchema,
   ...laneGuardShape,
   resourceCd: z.string().trim().min(1).max(20),
-  items: z.array(z.object({
-    itemId: z.string().min(1).max(2_000),
-    itemRevision: z.string().min(1).max(200),
-    overrideVersion: z.number().int().min(0).optional()
-  })).min(1).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT)
-}).refine((value) => new Set(value.items.map((item) => item.itemId)).size === value.items.length, { message: 'アイテムIDが重複しています' });
+  items: z.array(z.object(placementReferenceShape)).min(1).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT)
+}).refine(laneWriteModesMatch, laneWriteModeError).refine((value) => new Set(value.items.map((item) => item.itemId)).size === value.items.length, { message: 'アイテムIDが重複しています' });
 
 const resourceMoveBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
@@ -190,17 +202,11 @@ const resourceMoveBodySchema = z.object({
   sourceRevision: sourceRevisionSchema,
   ...laneGuardShape,
   move: z.object({
-    itemId: z.string().min(1).max(2_000),
-    itemRevision: z.string().min(1).max(200),
-    overrideVersion: z.number().int().min(0).optional(),
+    ...placementReferenceShape,
     resourceCd: z.string().trim().min(1).max(20)
   }),
-  items: z.array(z.object({
-    itemId: z.string().min(1).max(2_000),
-    itemRevision: z.string().min(1).max(200),
-    overrideVersion: z.number().int().min(0).optional()
-  })).min(1).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT)
-}).refine((value) => new Set(value.items.map((item) => item.itemId)).size === value.items.length &&
+  items: z.array(z.object(placementReferenceShape)).min(1).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT)
+}).refine(laneWriteModesMatch, laneWriteModeError).refine((value) => new Set(value.items.map((item) => item.itemId)).size === value.items.length &&
   value.items.some((item) => item.itemId === value.move.itemId && item.itemRevision === value.move.itemRevision && item.overrideVersion === value.move.overrideVersion),
 { message: '移動するアイテムを含む重複しない並び順を指定してください' });
 
@@ -248,8 +254,14 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
 ): Promise<void> {
   // Any board write can change which mounted bar heads its machine; start or stop its counting now
   // so the head can be shifted right away instead of after the next scheduler minute.
-  const afterBoardWrite = async (siteKey: string) => {
-    await alignPlanningBoardMountTiming(siteKey);
+  const afterBoardWrite = async (siteKey: string, laneWrite?: { request: FastifyRequest; result: GrindingPlanningBoardLaneWriteResult }) => {
+    const savedVersions = laneWrite?.result.laneVersions;
+    const timedVersions = savedVersions ? await alignPlanningBoardMountTiming(siteKey, savedVersions) : await alignPlanningBoardMountTiming(siteKey);
+    if (laneWrite?.result?.laneVersions) {
+      const { previousLaneVersions, rebased } = laneWrite.result;
+      if (timedVersions) laneWrite.result.laneVersions = timedVersions;
+      laneWrite.request.log.info({ siteKey, laneVersions: laneWrite.result.laneVersions, previousLaneVersions, rebased: rebased === true }, 'Planning board lanes saved');
+    }
     void scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
   };
   app.post('/kiosk/production-schedule/grinding-planning-board/process-chips', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request): Promise<GrindingPlanningBoardProcessChipsResponse> => {
@@ -429,10 +441,13 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const body = z.object({ sourceRevision: sourceRevisionSchema, ...laneGuardShape, dueSource: grindingPlanningBoardDueSourceSchema,
       resourceCd: z.string().trim().min(1).max(20), minutes: testBarMinutesSchema,
       partName: z.string().trim().refine((value) => isValidTestBarPartName(value, true)).nullable().optional(),
-      afterItem: z.object({ itemId: z.string().min(1).max(2000), itemRevision: z.string().min(1).max(200), overrideVersion: z.number().int().min(0).optional() }).optional()
-    }).parse(request.body);
+      scheduleSource: scheduleSourceSchema.optional(),
+      afterItem: z.object(placementReferenceShape).optional(),
+      beforeItemId: z.string().min(1).max(2_000).nullable().optional(),
+      beforePlacementRevision: placementRevisionSchema
+    }).refine(laneWriteModesMatch, laneWriteModeError).parse(request.body);
     const result = await createPlanningTestBar({ siteKey: scope.siteKey, ...body });
-    await afterBoardWrite(scope.siteKey);
+    await afterBoardWrite(scope.siteKey, { request, result });
     return result;
   });
   for (const operation of [
@@ -449,10 +464,11 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         const scope = deps.resolveLocationScopeContext(clientDevice);
         const { id } = z.object({ id: testBarIdSchema }).parse(request.params);
         const body = z.object({ dueSource: grindingPlanningBoardDueSourceSchema, sourceRevision: sourceRevisionSchema, ...laneGuardShape, expectedVersion: z.number().int().min(1),
+          placementRevision: placementRevisionSchema, origin: originSchema,
           partName: (operation.action === 'rename' ? z.unknown() : z.undefined()).optional(),
           intent: z.enum(['complete', 'incomplete', 'mount', 'unmount']).optional(),
           mountedPalletNo: (operation.action === 'mount' ? palletNoSchema.nullable() : z.undefined()).optional(),
-          minutes: operation.action === 'minutes' ? testBarMinutesSchema : z.undefined().optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).parse(request.body);
+          minutes: operation.action === 'minutes' ? testBarMinutesSchema : z.undefined().optional(), restoreAfterItemId: z.string().min(1).max(2000).nullable().optional() }).refine(laneWriteModesMatch, laneWriteModeError).parse(request.body);
         const { partName, intent, ...mutation } = body;
         const action = operation.action === 'completion' ? z.enum(['complete', 'incomplete']).parse(intent)
           : operation.action === 'mount' ? z.enum(['mount', 'unmount']).parse(intent) : operation.action;
@@ -461,7 +477,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
         }
         const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...mutation, action,
           ...(typeof partName === 'string' ? { partName: partName.trim() } : {}) });
-        await afterBoardWrite(scope.siteKey);
+        await afterBoardWrite(scope.siteKey, { request, result });
         if (action === 'mount') {
           // Only the timing pass may have changed the saved bar; a later write keeps the response as saved.
           const row = await prisma.productionScheduleGrindingPlanningBoardTestBar.findFirst({
@@ -483,7 +499,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = overridesBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardOverrides({ siteKey: scope.siteKey, ...body });
-    await afterBoardWrite(scope.siteKey);
+    await afterBoardWrite(scope.siteKey, { request, result });
     return result;
   });
 
@@ -537,7 +553,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = rankBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardRank({ siteKey: scope.siteKey, ...body });
-    await afterBoardWrite(scope.siteKey);
+    await afterBoardWrite(scope.siteKey, { request, result });
     return result;
   });
 
@@ -546,7 +562,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceOrderBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardResourceOrder({ siteKey: scope.siteKey, ...body });
-    await afterBoardWrite(scope.siteKey);
+    await afterBoardWrite(scope.siteKey, { request, result });
     return result;
   });
 
@@ -555,7 +571,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceMoveBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardResourceMove({ siteKey: scope.siteKey, ...body });
-    await afterBoardWrite(scope.siteKey);
+    await afterBoardWrite(scope.siteKey, { request, result });
     return result;
   });
 
@@ -564,7 +580,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceOrderBulkBodySchema.parse(request.body);
     const result = await updateGrindingPlanningBoardResourceOrderBulk({ siteKey: scope.siteKey, ...body });
-    await afterBoardWrite(scope.siteKey);
+    await afterBoardWrite(scope.siteKey, { request, result });
     return result;
   });
 

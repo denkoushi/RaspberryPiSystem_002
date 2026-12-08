@@ -99,6 +99,7 @@ export interface GrindingPlanningBoardItem {
   itemId: string;
   kind: GrindingPlanningBoardItemKind;
   itemRevision: string;
+  placementRevision?: string;
   version: number;
   sourceRowId: string;
   parentItemId?: string;
@@ -168,6 +169,7 @@ export interface GrindingPlanningBoardTestBar {
   kind: 'test';
   itemId: string;
   itemRevision: string;
+  placementRevision?: string;
   version: number;
   sequence: number;
   partName: string | null;
@@ -226,6 +228,15 @@ export interface GrindingPlanningBoardLoadResponse {
 /** SHA-256 revisions keyed by effective resource CD. */
 export type GrindingPlanningBoardLaneRevisions = Record<string, string>;
 
+/** Decimal bigint versions keyed by normalized resource CD. */
+export type GrindingPlanningBoardLaneVersions = Record<string, string>;
+
+export interface GrindingPlanningBoardLaneWriteResult {
+  laneVersions?: GrindingPlanningBoardLaneVersions;
+  previousLaneVersions?: GrindingPlanningBoardLaneVersions;
+  rebased?: boolean;
+}
+
 export interface GrindingPlanningBoardResponse {
   dueSource?: 'excel' | 'scaw';
   pieceCapabilities?: { createEnabled: boolean; includePieces: boolean };
@@ -234,6 +245,8 @@ export interface GrindingPlanningBoardResponse {
   view: GrindingPlanningBoardView;
   sourceRevision: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
+  laneVersions?: GrindingPlanningBoardLaneVersions;
+  laneVersionWritesSupported?: true;
   boardVersion: number;
   registeredFseibans: string[];
   excelNonMachineFseibans?: string[];

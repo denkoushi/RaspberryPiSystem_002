@@ -5,6 +5,8 @@ import type {
   GrindingPlanningBoardSpecialDueKind,
   GrindingPlanningBoardItem,
   GrindingPlanningBoardLaneRevisions,
+  GrindingPlanningBoardLaneVersions,
+  GrindingPlanningBoardLaneWriteResult,
   GrindingPlanningBoardTestBar,
   GrindingPlanningBoardResourceDailyHours,
   GrindingPlanningBoardFirstProcessState,
@@ -26,10 +28,18 @@ export type GrindingPlanningBoardDueRequest =
   | { kind: 'date'; date: string }
   | { kind: 'offsetDays'; days: number }
   | { kind: 'restore' };
+/** The visible neighbours of the edited bar before the edit. Null marks a lane boundary. */
+export interface GrindingPlanningBoardOrigin {
+  previousItemId: string | null;
+  nextItemId: string | null;
+}
+
 export interface GrindingPlanningBoardItemReference {
   itemId: string;
   itemRevision: string;
   overrideVersion?: number;
+  placementRevision?: string;
+  origin?: GrindingPlanningBoardOrigin;
 }
 export interface GrindingPlanningBoardTestBarPartCandidatesResponse {
   parts: Array<{ partName: string; machineStock: boolean }>;
@@ -40,10 +50,14 @@ export interface GrindingPlanningBoardTestBarCreateRequest {
   sourceRevision: string;
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
+  expectedLaneVersions?: GrindingPlanningBoardLaneVersions;
   dueSource?: 'excel' | 'scaw';
   resourceCd: string;
   minutes: number;
+  scheduleSource?: GrindingPlanningBoardScheduleSource;
   afterItem?: GrindingPlanningBoardItemReference;
+  beforeItemId?: string | null;
+  beforePlacementRevision?: string;
 }
 /** テスト加工の時間(分)の範囲と刻み。画面と API で共通に使う。 */
 export const TEST_BAR_MINUTES = { min: 5, max: 1440, step: 5 } as const;
@@ -70,9 +84,12 @@ export interface GrindingPlanningBoardTestBarMutationRequest {
   sourceRevision: string;
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
+  expectedLaneVersions?: GrindingPlanningBoardLaneVersions;
   expectedVersion: number;
+  placementRevision?: string;
+  origin?: GrindingPlanningBoardOrigin;
 }
-export interface GrindingPlanningBoardTestBarMutationResponse {
+export interface GrindingPlanningBoardTestBarMutationResponse extends GrindingPlanningBoardLaneWriteResult {
   sourceRevision: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   testBar: GrindingPlanningBoardTestBar;
@@ -81,7 +98,7 @@ export interface GrindingPlanningBoardTestBarMutationResponse {
   nextTestBarSequence: number;
 }
 
-export interface GrindingPlanningBoardOverridesResponse {
+export interface GrindingPlanningBoardOverridesResponse extends GrindingPlanningBoardLaneWriteResult {
   previousLaneRevisions?: GrindingPlanningBoardLaneRevisions;
   sourceRevision: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
@@ -100,25 +117,25 @@ export interface GrindingPlanningBoardMountTimingResponse {
   countingStartedAt: string;
 }
 
-export interface GrindingPlanningBoardOverrideItemRequest {
+export interface GrindingPlanningBoardOverrideItemRequest extends GrindingPlanningBoardItemReference {
   mountedResourceCd?: string | null;
   mountedPalletNo?: number | null;
-  itemId: string;
-  itemRevision: string;
-  overrideVersion?: number;
   resourceCd?: string | null;
   due?: GrindingPlanningBoardDueRequest;
   entered?: boolean;
+  orderPinned?: boolean;
   alternateRank?: number | null;
   specialDue?: GrindingPlanningBoardSpecialDueKind | null;
 }
 
 export interface GrindingPlanningBoardOverridesRequest {
+  scheduleSource?: GrindingPlanningBoardScheduleSource;
   entryOrder?: true;
   dueSource?: 'excel' | 'scaw';
   sourceRevision: string;
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
+  expectedLaneVersions?: GrindingPlanningBoardLaneVersions;
   items: GrindingPlanningBoardOverrideItemRequest[];
 }
 
@@ -134,13 +151,14 @@ export interface GrindingPlanningBoardRankRequest {
   sourceRevision: string;
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
+  expectedLaneVersions?: GrindingPlanningBoardLaneVersions;
   itemId: string;
   itemRevision: string;
   overrideVersion?: number;
   alternateRank: number | null;
 }
 
-export interface GrindingPlanningBoardRankResponse {
+export interface GrindingPlanningBoardRankResponse extends GrindingPlanningBoardLaneWriteResult {
   sourceRevision: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   itemId: string;
@@ -153,17 +171,18 @@ export interface GrindingPlanningBoardRankResponse {
 
 export type GrindingPlanningBoardResourceOrderPlacement = 'before' | 'after';
 
-export interface GrindingPlanningBoardResourceOrderRequest {
+export interface GrindingPlanningBoardResourceOrderRequest extends GrindingPlanningBoardItemReference {
   dueSource?: 'excel' | 'scaw';
   scheduleSource?: GrindingPlanningBoardScheduleSource;
   sourceRevision: string;
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
-  itemId: string;
-  itemRevision: string;
-  overrideVersion?: number;
+  expectedLaneVersions?: GrindingPlanningBoardLaneVersions;
   targetItemId: string;
   targetItemRevision: string;
+  targetPlacementRevision?: string;
+  oppositeItemId?: string | null;
+  oppositePlacementRevision?: string;
   targetOverrideVersion?: number;
   placement: GrindingPlanningBoardResourceOrderPlacement;
 }
@@ -174,8 +193,9 @@ export interface GrindingPlanningBoardResourceOrderBulkRequest {
   sourceRevision: string;
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
+  expectedLaneVersions?: GrindingPlanningBoardLaneVersions;
   resourceCd: string;
-  items: { itemId: string; itemRevision: string; overrideVersion?: number }[];
+  items: GrindingPlanningBoardItemReference[];
 }
 
 export interface GrindingPlanningBoardResourceMoveRequest {
@@ -184,17 +204,18 @@ export interface GrindingPlanningBoardResourceMoveRequest {
   sourceRevision: string;
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
-  move: { itemId: string; itemRevision: string; overrideVersion?: number; resourceCd: string };
-  items: { itemId: string; itemRevision: string; overrideVersion?: number }[];
+  expectedLaneVersions?: GrindingPlanningBoardLaneVersions;
+  move: GrindingPlanningBoardItemReference & { resourceCd: string };
+  items: GrindingPlanningBoardItemReference[];
 }
 
-export interface GrindingPlanningBoardResourceMoveResponse {
+export interface GrindingPlanningBoardResourceMoveResponse extends GrindingPlanningBoardLaneWriteResult {
   sourceRevision: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   items: GrindingPlanningBoardItem[];
 }
 
-export interface GrindingPlanningBoardResourceOrderResponse {
+export interface GrindingPlanningBoardResourceOrderResponse extends GrindingPlanningBoardLaneWriteResult {
   testBars?: GrindingPlanningBoardTestBar[];
   sourceRevision: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;

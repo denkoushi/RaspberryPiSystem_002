@@ -29,7 +29,10 @@ vi.mock('../grinding-planning-board/test-bars.js', async (original) => ({
   ...await original<typeof import('../grinding-planning-board/test-bars.js')>(), readPlanningTestBars: mocks.testBars
 }));
 vi.mock('../grinding-planning-board/write.js', () => ({ resolveCurrentProjectionInTransaction: mocks.project }));
-vi.mock('../grinding-planning-board-resource-capacity.service.js', () => ({ getGrindingPlanningBoardResourceCapacity: async () => ({}) }));
+vi.mock('../grinding-planning-board-resource-capacity.service.js', async (original) => ({
+  ...await original<typeof import('../grinding-planning-board-resource-capacity.service.js')>(),
+  getGrindingPlanningBoardResourceCapacity: async () => ({})
+}));
 vi.mock('../policies/resource-category-policy.service.js', async (original) => ({
   ...await original<typeof import('../policies/resource-category-policy.service.js')>(),
   getResourceCategoryPolicy: async () => ({ grindingResourceCds: [], cuttingExcludedResourceCds: [] })

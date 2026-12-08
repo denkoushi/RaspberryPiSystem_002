@@ -80,6 +80,7 @@ export async function readWinnerRowsByFseibans(client: DbClient, fseibans: reado
     // Match String.trim() in the projection, including tabs and Unicode whitespace.
     scope = Prisma.sql`("r"."rowData"->>'FSEIBAN' = ${targetFseiban ?? null}
       OR UPPER(BTRIM("r"."rowData"->>'FSIGENCD', ${STRING_TRIM_CHARACTERS})) = ANY(${[...laneScope.resourceCds]}::text[])
+      ${laneScope.resourceCds.includes('未設定') ? Prisma.sql`OR COALESCE(BTRIM("r"."rowData"->>'FSIGENCD', ${STRING_TRIM_CHARACTERS}), '') = ''` : Prisma.empty}
       OR ${inbound})`;
   }
   const filter = Prisma.sql`"r"."rowData"->>'FSEIBAN' = ANY(${values}::text[]) AND ${scope}`;
@@ -146,6 +147,22 @@ function groupByRowId<T>(rows: ReadonlyArray<RowDetailChild<T>>): Map<string, T[
     else grouped.set(csvDashboardRowId, [value as T]);
   }
   return grouped;
+}
+
+/** The manual due-date timestamp that decides Excel vs manual precedence (same joins as readRowDetails). */
+export async function readManualUpdatedAts(client: DbClient, rowIds: readonly string[]): Promise<Map<string, Date | null>> {
+  const ids = [...new Set(rowIds)];
+  if (ids.length === 0) return new Map();
+  const rows = await client.$queryRaw<Array<{ id: string; manualUpdatedAt: Date | null }>>`
+    SELECT "CsvDashboardRow"."id", ${BOARD_MANUAL_UPDATED_AT_SQL} AS "manualUpdatedAt"
+    FROM "CsvDashboardRow"
+    LEFT JOIN "ProductionScheduleRowNote" AS "n" ON "n"."csvDashboardRowId" = "CsvDashboardRow"."id"
+      AND "n"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+    ${BOARD_DUE_JOINS_SQL}
+    WHERE "CsvDashboardRow"."id" = ANY(${ids}::text[])
+      AND "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+  `;
+  return new Map(rows.map(({ id, manualUpdatedAt }) => [id, manualUpdatedAt]));
 }
 
 /**

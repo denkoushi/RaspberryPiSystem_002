@@ -14,6 +14,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import type { GrindingPlanningBoardProgressRow } from '../grinding-planning-board-projection-input.types.js';
 import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
 import { dateValue, type PlanningSource, type RowDetail, uniqueFseibans } from './shared.js';
+import { readManualUpdatedAts } from './source.js';
 
 function planningDetailToRowDetail(row: LeaderboardScheduleRowSql): RowDetail {
   const detail = row.planningDetail;
@@ -117,6 +118,13 @@ export async function readPlanningSource(params: {
     }
   }), readSessakuPieceSets(prisma, identityRows)]);
   const details = new Map(plannedRows.map((row) => [row.id, planningDetailToRowDetail(row)]));
+  // Part processing type can change due-date precedence independently of the shared generation.
+  const manualDueRowIds = [...details].filter(([, detail]) => detail.excelDueDate && detail.rowNotes?.[0]?.dueDate)
+    .map(([id]) => id);
+  for (const [id, manualUpdatedAt] of await readManualUpdatedAts(prisma, manualDueRowIds)) {
+    const detail = details.get(id);
+    if (detail) detail.manualUpdatedAt = manualUpdatedAt;
+  }
   return {
     baseWhere,
     generationToken,
