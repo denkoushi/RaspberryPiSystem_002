@@ -241,9 +241,12 @@ export function useCreateSelfInspectionEntry() {
     mutationFn: ({ sessionId, body }: { sessionId: string; body: Parameters<typeof createSelfInspectionEntry>[1] }) =>
       createSelfInspectionEntry(sessionId, body),
     onSuccess: (entry, variables) => {
-      patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry);
+      const needsApprovalStateRefresh = patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.inspectorSessionEntriesAll(variables.sessionId) });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionsAll });
+      if (needsApprovalStateRefresh) {
+        return queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionEntriesAll(variables.sessionId) });
+      }
     }
   });
 }
@@ -278,9 +281,12 @@ export function useUpdateSelfInspectionEntry() {
       body: Parameters<typeof updateSelfInspectionEntry>[2];
     }) => updateSelfInspectionEntry(sessionId, entryId, body),
     onSuccess: (entry, variables) => {
-      patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry);
+      const needsApprovalStateRefresh = patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.inspectorSessionEntriesAll(variables.sessionId) });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionsAll });
+      if (needsApprovalStateRefresh) {
+        return queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionEntriesAll(variables.sessionId) });
+      }
     }
   });
 }

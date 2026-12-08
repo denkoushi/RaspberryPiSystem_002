@@ -306,6 +306,33 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     expect(screen.getByRole('button', { name: '入力を保存' })).toBeDisabled();
   });
 
+  it('autosaves against its own last saved draft revision after a background refresh', async () => {
+    const firstDraft = { ...buildEntry('10.05'), persistenceStatus: 'draft' as const };
+    apiMocks.upsertDraft.mockResolvedValueOnce(firstDraft).mockRejectedValueOnce({ response: { status: 409 } });
+    await openAuthenticated();
+    enterMeasurements();
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await settle();
+    expect(apiMocks.upsertDraft).toHaveBeenNthCalledWith(1, 'session-1', expect.objectContaining({
+      ifUnmodifiedSince: null, values: measurementValues('10.05')
+    }));
+
+    fireEvent.click(within(screen.getByRole('list', { name: '測定点一覧' })).getByRole('button', { name: /外径/ }));
+    enterMeasurements('10.06');
+    serverSession = buildSession({ ...buildEntry('10.07'), persistenceStatus: 'draft',
+      updatedAt: '2026-08-21T00:10:00.000Z' });
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionEntriesAll('session-1') });
+    });
+    await settle();
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await settle();
+    expect(apiMocks.upsertDraft).toHaveBeenNthCalledWith(2, 'session-1', expect.objectContaining({
+      ifUnmodifiedSince: firstDraft.updatedAt, values: measurementValues('10.06')
+    }));
+    expect(screen.getByText('下書き 未同期')).toBeInTheDocument();
+  });
+
   it('requires confirmation before saving an out-of-tolerance value with acknowledgement', async () => {
     serverSession = buildSession(buildEntry());
     const saved = buildEntry('10.20');
@@ -365,6 +392,32 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     expect(screen.queryByRole('heading', { name: '自主検査一覧' })).not.toBeInTheDocument();
   });
 
+  it('ends operator measurement after the first save activates inspector remeasurement', async () => {
+    serverSession = {
+      ...buildSession(), decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT', recordApprovalWorkflowStartedAt: timestamp
+    };
+    apiMocks.createEntry.mockImplementation(async () => {
+      const entry = buildEntry('10.05');
+      serverSession = {
+        ...buildSession(entry), decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT', recordApprovalWorkflowStartedAt: timestamp,
+        recordApprovalRequiredAt: timestamp, inspectorRemeasurementRequiredAt: timestamp,
+        inspectorMeasurementState: 'pending'
+      };
+      return entry;
+    });
+    await openAuthenticated();
+    enterMeasurements();
+    fireEvent.click(screen.getByRole('button', { name: '入力を保存' }));
+    await settle();
+    expect(apiMocks.getSession).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: '自主検査を完了' })).not.toBeInTheDocument();
+    const end = screen.getByRole('button', { name: '測定を終了' });
+    expect(end).toBeEnabled();
+    fireEvent.click(end);
+    expect(screen.getByRole('heading', { name: '自主検査一覧' })).toBeInTheDocument();
+    expect(apiMocks.complete).not.toHaveBeenCalled();
+  });
+
   it('ends operator measurement by returning to the list without completing an approval-required session', async () => {
     serverSession = {
       ...buildSession(buildEntry()), decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT',
@@ -403,6 +456,36 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     expect(apiMocks.updateEntry).not.toHaveBeenCalled();
     expect(apiMocks.createInspectorEntry).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: '入力を保存' })).toBeDisabled();
+  });
+
+  it('uses the edited revision and shows a conflict after refreshing an inspector correction', async () => {
+    serverSession = {
+      ...buildSession(buildEntry()), decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT',
+      inspectorMeasurementState: 'in_progress',
+      inspectorSlotStates: [{ entryIndex: 0, operatorState: 'confirmed', inspectorState: 'in_progress' }]
+    };
+    await openAuthenticated('inspector');
+    enterMeasurements('10.05');
+    const corrected = { ...buildEntry('10.07'), updatedAt: '2026-08-21T00:10:00.000Z' };
+    serverSession = { ...serverSession, entries: [{ ...corrected, values: [] }], focusedEntry: corrected };
+    const message = '他端末で更新されています。再読み込みしてください。';
+    apiMocks.updateInspectorEntry.mockImplementation(async (_sessionId, _entryId, body) => {
+      if (body.ifUnmodifiedSince !== corrected.updatedAt) {
+        throw { response: { status: 409, data: { message } } };
+      }
+      return corrected;
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '状況更新' }));
+    await settle();
+    expect(apiMocks.getInspectorSession).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: '入力を保存' }));
+    await settle();
+    expect(apiMocks.updateInspectorEntry).toHaveBeenCalledExactlyOnceWith('session-1', 'entry-1', {
+      entryIndex: 0, measurementActorAuthenticationId: 'auth-1', measuringInstrumentTagUid: null,
+      ifUnmodifiedSince: timestamp, values: measurementValues('10.05')
+    });
+    expect(screen.getByText(message)).toBeInTheDocument();
   });
 
   it('saves the inspector final judgement and completes by navigating to the list', async () => {

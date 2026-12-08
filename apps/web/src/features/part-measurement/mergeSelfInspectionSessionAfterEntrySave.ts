@@ -107,20 +107,25 @@ export function patchSelfInspectionSessionCachesAfterEntrySave(
   queryClient: QueryClient,
   sessionId: string,
   savedEntry: SelfInspectionLotEntryDto
-): void {
+): boolean {
   const queries = queryClient.getQueryCache().findAll({
     queryKey: selfInspectionQueryKeys.sessionEntriesAll(sessionId)
   });
 
+  let needsApprovalStateRefresh = false;
   for (const query of queries) {
     // 仮表示中の entry はサーバー取得で置き換えるまで触らない（取得完了を書き込み再開の合図にするため）。
     if (isSelfInspectionSessionSeedPending(query.state)) continue;
     const keyEntryIndex = query.queryKey[2];
     const queryEntryIndex =
       typeof keyEntryIndex === 'number' && Number.isFinite(keyEntryIndex) ? keyEntryIndex : null;
-    queryClient.setQueryData<SelfInspectionSessionDetailDto>(query.queryKey, (previous) =>
-      applySelfInspectionEntrySaveToSessionCache(previous, savedEntry, queryEntryIndex)
-    );
+    queryClient.setQueryData<SelfInspectionSessionDetailDto>(query.queryKey, (previous) => {
+      if (savedEntry.persistenceStatus === 'confirmed' && previous?.recordApprovalWorkflowStartedAt &&
+          !previous.recordApprovalRequiredAt) {
+        needsApprovalStateRefresh = true;
+      }
+      return applySelfInspectionEntrySaveToSessionCache(previous, savedEntry, queryEntryIndex);
+    });
   }
 
   if (queries.length === 0) {
@@ -129,4 +134,5 @@ export function patchSelfInspectionSessionCachesAfterEntrySave(
       (previous) => applySelfInspectionEntrySaveToSessionCache(previous, savedEntry, savedEntry.entryIndex)
     );
   }
+  return needsApprovalStateRefresh;
 }
