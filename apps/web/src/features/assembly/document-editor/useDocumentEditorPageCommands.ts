@@ -190,11 +190,16 @@ export function useDocumentEditorPageCommands(session: Session) {
   const togglePageOrientation = useCallback(async (pageIndex: number) => {
     const currentSession = latest.current;
     const {
-      document, readOnly, busyRef, conflict, holderToken, setBusy, setMessage, history, baselineSnapshot,
-      flushInlineText, dispatch, setBaselineSnapshot, setDocument, clearPageSelection, recovery
+      document, readOnly, busyRef, conflict, holderToken, setBusy, setMessage, history, baselineSnapshot, inlineDraft,
+      flushInlineText, dispatch, setInlineDraft, setBaselineSnapshot, setDocument, clearPageSelection, recovery
     } = currentSession;
     if (!document || readOnly || busyRef.current || conflict) return;
-    const currentElements = flushInlineText() ?? history.present;
+    // Like the other page operations, the text being typed becomes its own undo step before the page changes.
+    const flushed = flushInlineText();
+    const edited = flushed?.find((element, index) => element !== history.present[index]) ?? inlineDraft;
+    if (edited) dispatch({ type: 'update', element: edited });
+    setInlineDraft(null);
+    const currentElements = edited ? history.present.map(element => element.id === edited.id ? edited : element) : history.present;
     setBusy(true); setMessage(null);
     try {
       const { document: next, from, to } = await toggleAssemblyProcedurePageOrientation({

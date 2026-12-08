@@ -2548,7 +2548,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
       expect(hook.result.current.recoveryPending).toBeNull();
     });
 
-    it('orientation: leaves selection alone, never clears the inline draft, and takes only a registered flush into the recovery copy', async () => {
+    it('orientation: leaves selection alone, commits the flushed inline text as its own undo step, and stores it in the recovery copy', async () => {
       const first = { ...createOverlayForRange('TEXT', 0, range), id: 'first', text: '保存済み' };
       const second = { ...createOverlayForRange('TEXT', 1, range), id: 'second', text: '保存済み' };
       const document = makeDocument({ pages: threePages({ 0: [first], 1: [second] }) });
@@ -2559,13 +2559,32 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
       apiMocks.togglePageOrientation.mockResolvedValue({ document: { ...document, ...nextVersion }, from: { width: 100, height: 200 }, to: { width: 200, height: 100 } });
       await act(async () => hook.result.current.togglePageOrientation(0));
       expect(hook.result.current.selectedPageIndex).toBe(1);
-      // The inline draft state is not cleared by orientation, and history itself does not take the flushed text.
-      expect(hook.result.current.pagePreviewElements?.find(element => element.id === 'second')).toMatchObject({ text: '入力中' });
-      expect(hook.result.current.elements.find(element => element.id === 'second')).toMatchObject({ text: '保存済み' });
-      expect(hook.result.current.canUndo).toBe(false);
+      const secondText = () => hook.result.current.elements.find(element => element.id === 'second');
+      expect(hook.result.current.pagePreviewElements).toBeUndefined();
+      expect(secondText()).toMatchObject({ text: '確定した文' });
+      expect(hook.result.current.isDirty).toBe(true);
       expect(readAssemblyDocumentEditorRecovery(window.localStorage, document.id)).toMatchObject({
         editVersion: 1, elements: [expect.objectContaining({ id: 'first' }), expect.objectContaining({ id: 'second', text: '確定した文' })]
       });
+      act(() => hook.result.current.undo());
+      expect(secondText()).toMatchObject({ text: '保存済み' });
+      expect(hook.result.current.isDirty).toBe(false);
+      expect(hook.result.current.canUndo).toBe(false);
+      act(() => hook.result.current.redo());
+      expect(secondText()).toMatchObject({ text: '確定した文' });
+    });
+
+    it('orientation: commits an inline draft without a registered flush before the page turns', async () => {
+      const first = { ...createOverlayForRange('TEXT', 0, range), id: 'first', text: '保存済み' };
+      const document = makeDocument({ pages: threePages({ 0: [first] }) });
+      const hook = await ready(document);
+      act(() => hook.result.current.onInlineDraftChange({ ...first, kind: 'TEXT', text: '入力中' }));
+      apiMocks.togglePageOrientation.mockRejectedValue(new Error('network'));
+      await act(async () => hook.result.current.togglePageOrientation(0));
+      expect(hook.result.current.pagePreviewElements).toBeUndefined();
+      expect(hook.result.current.elements).toEqual([expect.objectContaining({ id: 'first', text: '入力中' })]);
+      act(() => hook.result.current.undo());
+      expect(hook.result.current.elements).toEqual([expect.objectContaining({ id: 'first', text: '保存済み' })]);
     });
 
     it('blank page: with a clean draft nothing is saved, and an offered recovery copy is discarded by the version change', async () => {
