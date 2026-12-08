@@ -475,7 +475,30 @@ describe('KioskInspectionDrawingCreatePage', () => {
     fireEvent.change(screen.getByLabelText('測定値'), { target: { value: '10.1' } });
     fireEvent.blur(screen.getByLabelText('測定値'));
     expect(screen.getByTestId('inspection-drawing-input-status')).toHaveTextContent('OK');
-    expect(screen.getByText(/ガイド試行: すべての測定点が OK/)).toBeVisible();
+    expect(screen.getByText('ガイド試行が終了しました（保存はされません）。')).toBeVisible();
+  });
+
+  it.each(['OK', 'NG'])('advances and skips a completed judgement point after choosing %s in the guided trial', async (judgement) => {
+    const dimension = template.items[0];
+    apiMocks.getTemplate.mockResolvedValue({
+      ...template,
+      items: [
+        {
+          ...dimension, id: 'judgement', measurementPoint: 'ネジ穴深さ', measurementLabel: 'ネジ穴深さ',
+          valueKind: 'judgement', nominalValue: null, lowerLimit: null, upperLimit: null
+        },
+        { ...dimension, sortOrder: 1, displayMarker: '2' }
+      ]
+    });
+    await renderPage(editPath);
+
+    fireEvent.click(screen.getByRole('button', { name: 'ガイド試行' }));
+    fireEvent.click(screen.getByRole('button', { name: judgement, exact: true }));
+
+    const panel = screen.getByTestId('inspection-drawing-value-panel');
+    expect(panel).toHaveTextContent('No.2');
+    fireEvent.click(screen.getByRole('button', { name: '再開', exact: true }));
+    expect(screen.getByTestId('inspection-drawing-value-panel')).toHaveTextContent('No.2');
   });
 
   it('restores the original drawing points when the next replacement fails to convert', async () => {
