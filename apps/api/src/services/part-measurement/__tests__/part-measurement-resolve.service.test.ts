@@ -63,4 +63,14 @@ describe('part measurement schedule resolution compatibility', () => {
     expect(templateLookup).toHaveBeenCalledExactlyOnceWith('PART-A', 'CUTTING', 'MC01', '10');
     expect(getResourceCategoryPolicy).toHaveBeenCalledWith({ deviceScopeKey: 'factory - terminal' });
   });
+
+  it('falls back to the common template only when no routing-specific one exists', async () => {
+    const common = { id: 'template-common' };
+    const templateLookup = vi.spyOn(PartMeasurementTemplateService.prototype, 'findActiveByFhincdGroupAndResource');
+    templateLookup.mockImplementation(async (...args) => (args[3] === '' ? common : null) as never);
+    vi.mocked(listScheduleRowsByProductNo).mockResolvedValue([first]);
+    const result = await new PartMeasurementResolveService().resolveTicket({ productNo: '100', processGroup: 'cutting' });
+    expect(result.template).toEqual(common);
+    expect(templateLookup.mock.calls.map((call) => call[3])).toEqual(['10', '']);
+  });
 });

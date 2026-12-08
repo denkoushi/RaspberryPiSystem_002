@@ -11,6 +11,7 @@ import {
   type ProductionScheduleLookupRow
 } from '../production-schedule/production-schedule-lookup.service.js';
 import { PartMeasurementTemplateService } from './part-measurement-template.service.js';
+import { findByTemplateFkojunPreference } from './template-fkojun-preference.js';
 
 type ActiveTemplate = Awaited<ReturnType<PartMeasurementTemplateService['findActiveByFhincdGroupAndResource']>>;
 
@@ -87,20 +88,9 @@ export class PartMeasurementResolveService {
     const templateFkojun = selected?.fkojun == null ? '' : String(selected.fkojun);
     const template =
       templateFhincd.length > 0 && templateResourceCd.length > 0
-        ? (await this.templates.findActiveByFhincdGroupAndResource(
-            templateFhincd,
-            prismaGroup,
-            templateResourceCd,
-            templateFkojun
-          )) ??
-          (templateFkojun
-            ? await this.templates.findActiveByFhincdGroupAndResource(
-                templateFhincd,
-                prismaGroup,
-                templateResourceCd,
-                ''
-              )
-            : null)
+        ? await findByTemplateFkojunPreference(templateFkojun, (fk) =>
+            this.templates.findActiveByFhincdGroupAndResource(templateFhincd, prismaGroup, templateResourceCd, fk)
+          )
         : null;
 
     return {
