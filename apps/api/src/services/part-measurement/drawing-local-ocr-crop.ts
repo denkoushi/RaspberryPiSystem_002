@@ -104,6 +104,18 @@ export function listLocalOcrRects(input: {
   return rects;
 }
 
+export function isWithinLocalOcrCrop(
+  input: Parameters<typeof listLocalOcrRects>[0],
+  xRatio: number,
+  yRatio: number
+): boolean {
+  const x = xRatio * input.imageWidth;
+  const y = yRatio * input.imageHeight;
+  return listLocalOcrRects(input).some(({ left, top, width, height }) =>
+    x >= left && x <= left + width && y >= top && y <= top + height
+  );
+}
+
 function rotatedUnscaledSize(
   rect: DrawingLocalOcrPixelRect,
   rotation: DrawingLocalOcrRotation
