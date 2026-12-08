@@ -110,6 +110,8 @@ describe('KioskInspectionDrawingEditPage saving', () => {
     expect(await screen.findByText('無効化できません')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '無効化する' }));
     expect(await screen.findByText('INVALIDATED')).toBeInTheDocument();
+    expect(await screen.findByText('無効化しました。')).toBeInTheDocument();
+    expect(screen.queryByText('無効化できません')).not.toBeInTheDocument();
     expect(mocks.invalidate).toHaveBeenLastCalledWith('sheet-1', '誤登録');
     expect(mocks.getSheet).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('button', { name: 'CSVダウンロード' })).not.toBeInTheDocument();

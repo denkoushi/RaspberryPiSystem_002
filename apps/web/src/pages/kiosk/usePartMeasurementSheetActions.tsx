@@ -100,6 +100,7 @@ export function usePartMeasurementSheetActions({
         onSheetUpdated(updated);
         setDialog(null);
         await load();
+        if (activeView.current === view) setMessage('無効化しました。');
       }
     }, `${verb}に失敗しました。`);
   };
