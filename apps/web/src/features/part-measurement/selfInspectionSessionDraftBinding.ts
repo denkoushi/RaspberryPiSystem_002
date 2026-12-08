@@ -7,15 +7,18 @@ export function buildSelfInspectionDraftBoundKey(
   entryIndex: number
 ): string | null {
   if (!session?.id) return null;
+  return `${session.id}:${entryIndex}:${resolveSelfInspectionEntryRevision(session, entryIndex) ?? 'empty'}`;
+}
+
+export function resolveSelfInspectionEntryRevision(
+  session: SelfInspectionSessionDetailDto,
+  entryIndex: number
+): string | null {
   const focused = session.focusedEntry;
   if (focused?.entryIndex === entryIndex) {
-    return `${session.id}:${entryIndex}:${focused.updatedAt}`;
+    return focused.updatedAt;
   }
-  const entry = session.entries.find((row) => row.entryIndex === entryIndex);
-  if (entry) {
-    return `${session.id}:${entryIndex}:${entry.updatedAt}`;
-  }
-  return `${session.id}:${entryIndex}:empty`;
+  return session.entries.find((row) => row.entryIndex === entryIndex)?.updatedAt ?? null;
 }
 
 export function isSelfInspectionEntryIndexSavedOnServer(

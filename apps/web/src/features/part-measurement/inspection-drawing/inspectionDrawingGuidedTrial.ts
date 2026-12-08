@@ -1,4 +1,6 @@
-import { resolveMeasurementPointInputStatus } from './measurementPointInputStatus';
+import { isPointCommitEligible } from '../selfInspectionGuidedFocus';
+
+import { resolveMeasurementPointInputStatus, type MeasurementPointInputStatus } from './measurementPointInputStatus';
 
 import type { InspectionDrawingPointToleranceOptions } from './markerNumbering';
 import type { InspectionDrawingPoint } from './types';
@@ -17,7 +19,7 @@ export type GuidedTrialValueCommitPayload = {
   source: GuidedTrialValueCommitSource;
 };
 
-export type GuidedTrialPointInputStatus = 'empty' | 'ok' | 'ng' | 'tolerance_error' | 'invalid';
+export type GuidedTrialPointInputStatus = MeasurementPointInputStatus;
 
 export type GuidedTrialFocusRequest = {
   pointId: string;
@@ -47,8 +49,11 @@ export function resolveGuidedTrialPointInputStatus(
   point: InspectionDrawingPoint,
   options?: InspectionDrawingPointToleranceOptions
 ): GuidedTrialPointInputStatus {
-  if (point.valueKind === 'judgement') return 'tolerance_error';
   return resolveMeasurementPointInputStatus(point, options);
+}
+
+function isGuidedTrialPointComplete(point: InspectionDrawingPoint, status: GuidedTrialPointInputStatus): boolean {
+  return isPointCommitEligible(status, point.valueKind === 'judgement');
 }
 
 export function shouldAdvanceGuidedTrialOnCommit(source: GuidedTrialValueCommitSource): boolean {
@@ -78,7 +83,7 @@ function findFirstPendingGuidedTrialPointId(
   options?: InspectionDrawingPointToleranceOptions
 ): string | null {
   const sorted = sortGuidedTrialPointsStable(points);
-  return sorted.find((pt) => resolveGuidedTrialPointInputStatus(pt, options) !== 'ok')?.id ?? null;
+  return sorted.find((pt) => !isGuidedTrialPointComplete(pt, resolveGuidedTrialPointInputStatus(pt, options)))?.id ?? null;
 }
 
 function findNextGuidedTrialPointIdAfter(
@@ -90,7 +95,8 @@ function findNextGuidedTrialPointIdAfter(
   const afterIndex = sorted.findIndex((pt) => pt.id === afterPointId);
   if (afterIndex < 0) return findFirstPendingGuidedTrialPointId(points, options);
   for (let i = afterIndex + 1; i < sorted.length; i += 1) {
-    if (resolveGuidedTrialPointInputStatus(sorted[i]!, options) !== 'ok') return sorted[i]!.id;
+    const point = sorted[i]!;
+    if (!isGuidedTrialPointComplete(point, resolveGuidedTrialPointInputStatus(point, options))) return point.id;
   }
   return null;
 }
@@ -132,7 +138,7 @@ export function applyGuidedTrialValue(input: InspectionDrawingPointToleranceOpti
     return { kind: 'stay', points: nextPoints, pointId: input.commit.pointId, inputStatus: 'invalid' };
   }
   const inputStatus = resolveGuidedTrialPointInputStatus(committed, input);
-  if (!shouldAdvanceGuidedTrialOnCommit(input.commit.source) || inputStatus !== 'ok') {
+  if (!shouldAdvanceGuidedTrialOnCommit(input.commit.source) || !isGuidedTrialPointComplete(committed, inputStatus)) {
     return { kind: 'stay', points: nextPoints, pointId: input.commit.pointId, inputStatus };
   }
   const nextPointId = findNextGuidedTrialPointIdAfter(nextPoints, input.commit.pointId, input);

@@ -353,6 +353,12 @@ export async function upsertSelfInspectionDraftEntry(
       measuringInstrumentTagUid: (input.measuringInstrumentTagUid ?? '').trim() || null
     });
 
+    if (existingEntry && resolveDraftUpsertExistingDecision(existingEntry.persistenceStatus) === 'noop_keep_confirmed') {
+      return serializeLotEntry(existingEntry);
+    }
+    // 版の指定がない初回保存は、セッションをロックした時点で行が空いている場合だけ許可する。
+    assertEntryUnmodifiedSince(input.ifUnmodifiedSince, existingEntry?.updatedAt ?? null);
+
     let createdByEmployeeId = existingEntry?.createdByEmployeeId ?? null;
     let createdByEmployeeNameSnapshot = existingEntry?.createdByEmployeeNameSnapshot ?? null;
     const measuringInstrumentId = existingEntry?.measuringInstrumentId ?? null;
@@ -392,17 +398,11 @@ export async function upsertSelfInspectionDraftEntry(
       return serializeLotEntry(entry);
     }
 
-    if (resolveDraftUpsertExistingDecision(existingEntry.persistenceStatus) === 'noop_keep_confirmed') {
-      return serializeLotEntry(existingEntry);
-    }
-    if (input.ifUnmodifiedSince) {
-      assertEntryUnmodifiedSince(input.ifUnmodifiedSince, existingEntry.updatedAt);
-    }
     const locked = await tx.selfInspectionLotEntry.updateMany({
       where: {
         id: existingEntry.id,
         sessionId,
-        ...(input.ifUnmodifiedSince ? { updatedAt: existingEntry.updatedAt } : {})
+        updatedAt: existingEntry.updatedAt
       },
       data: {
         updatedAt: new Date(),

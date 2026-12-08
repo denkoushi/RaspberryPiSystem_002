@@ -136,7 +136,7 @@ export function InspectionDrawingPointSidebar({
 
         {mode === 'guidedTrial' ? (
           <p className="px-1 text-[0.92rem] text-cyan-100/90">
-            ガイド試行のみ（保存されません）。OK の測定値だけ次の No. へ進みます。
+            ガイド試行のみ（保存されません）。
           </p>
         ) : null}
 

@@ -44,6 +44,7 @@ export type ReductionItemInfo = {
 export type ReductionSessionRow = {
   id: string;
   templateId: string;
+  fkojun: string;
   fhincd: string;
   fhinmei: string;
   processGroup: ReductionProcessGroup;
@@ -66,6 +67,7 @@ export type ReductionActiveTemplateRow = {
   fhincd: string;
   processGroup: ReductionProcessGroup;
   resourceCd: string;
+  fkojun: string;
   version: number;
   level: SelfInspectionReductionLevel;
   createdAt: Date;
@@ -335,12 +337,14 @@ export function buildReductionPart(input: {
   lots: ReturnType<typeof aggregateReductionMeasurements>['lots'];
 } {
   const { activeTemplates } = input;
-  const activeTemplate = activeTemplates[0];
   const activeTemplateIds = new Set(activeTemplates.map(({ id }) => id));
-  const sessions = activeTemplate
+  const sessions = activeTemplates.length
     ? input.sessions.filter((session) => activeTemplateIds.has(session.templateId))
     : input.sessions;
   const latest = sessions.at(-1) ?? input.sessions.at(-1)!;
+  // 図面解決と同じく、同じ工順の有効版を優先し、工順未設定はその次に探す。
+  const activeTemplate = activeTemplates.find((template) => template.fkojun === latest.fkojun)
+    ?? activeTemplates.find((template) => template.fkojun === '');
   const { items: measurements, lots, outOfToleranceCount, judgementFailCount } =
     aggregateReductionMeasurements(sessions, activeTemplates);
   const items: ReductionItemDto[] = measurements.map(({ item, points }) => ({
