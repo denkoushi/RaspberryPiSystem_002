@@ -23,6 +23,7 @@ import { planningBoardNonconformityMarkKey, PlanningBoardNonconformityMarksConte
 import { PIECE_NOTCH_MIN_WIDTH, pieceNotchClipPath } from './planningBoardPieceNotch';
 import { PlanningBoardPinIcon } from './PlanningBoardPinIcon';
 import { ganttBarBackground, operationSplitColor } from './planningBoardSeibanColor';
+import { PlanningBoardShelfReturnContext } from './planningBoardShelfReturnContext';
 import { singleResourceWindowTime } from './planningBoardSingleResourceWindows';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
 import { GANTT_FONT_DEFAULT } from './usePersistedPlanningBoardGanttFontStep';
@@ -163,6 +164,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
   const { gate, frozen } = usePlanningBoardOffline();
   const entryDrag = useContext(PlanningBoardEnteredDragContext);
+  const shelfReturn = useContext(PlanningBoardShelfReturnContext);
   const nonconformityMarks = useContext(PlanningBoardNonconformityMarksContext);
   const overlay = { store: dragStore, fallback: selectionPreview, rowKey: foldedWindow ? row.key : undefined, resource: laneResource };
   const rowRef = useCallback((element: HTMLDivElement | null) => registerRow?.(row.key, element), [registerRow, row.key]);
@@ -452,6 +454,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 clear();
                 if (pending.moved && !disabled && !dragDisabled && !pinMode && resourceView && gate.attempt()) {
                   if (entryDrag?.finish(pending.bar.item.itemId, pending.ids, drop, event.clientX, event.clientY)) return;
+                  if (!drop && shelfReturn?.(pending.bar, event.clientX, event.clientY)) return;
                   if (drop) placeForwardBar(pending.bar, drop, onResourceReorder, onResourceMove);
                 }
               }}
