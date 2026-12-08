@@ -53,8 +53,9 @@
   ansible.builtin.shell: |
     set -eu
     pid=$(systemctl show --property=MainPID --value kiosk-browser.service)
+    # Chromium rewrites its browser process cmdline into one space-joined string.
     if ! grep -Fxq chromium "/proc/${pid}/comm" ||
-       ! grep -zFxq -- --ozone-platform=wayland "/proc/${pid}/cmdline"; then
+       ! tr '\0' ' ' < "/proc/${pid}/cmdline" | grep -Eq -- '(^| )--ozone-platform=wayland( |$)'; then
       echo 'kiosk-browser.service is not running Chromium with --ozone-platform=wayland' >&2
       exit 1
     fi
