@@ -1,4 +1,3 @@
-import { isAxiosError } from 'axios';
 import {
   useCallback,
   useEffect,
@@ -46,7 +45,7 @@ import { useNfcStream } from '../../hooks/useNfcStream';
 import type { SelfInspectionSessionDetailDto } from '../../features/part-measurement/types';
 
 export function getSelfInspectionApiErrorMessage(error: unknown, fallback: string): string {
-  return isAxiosError(error) && error.response ? getApiErrorMessage(error, fallback) : fallback;
+  return getApiErrorMessage(error, fallback, { responseOnly: true });
 }
 
 type StartState = {
@@ -314,6 +313,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
     preserveInspectorDraftsForBorrow
   } = useSelfInspectionEntryDrafts({
     session,
+    routeSessionId: sessionId,
     requestedEntryIndex,
     selectedEntryIndex,
     isSessionIdentityReady,
@@ -321,6 +321,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
     isSessionReadOnly,
     sessionEmployeeGateReady,
     isSessionPlaceholderData,
+    isInspectorSessionFetching: inspectorSessionQuery.isFetching,
     isEntryFreshnessPending,
     activeMeasurementActorAuthentication,
     measuringInstrumentTagUid: registration.measuringInstrumentTagUid,

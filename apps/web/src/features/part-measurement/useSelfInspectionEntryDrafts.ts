@@ -46,11 +46,15 @@ let inspectorBorrowDrafts: {
   values: Record<number, Record<string, string>>;
   saved: Record<number, Record<string, string>>;
   acknowledged: Record<number, Record<string, boolean>>;
-  revisions: Partial<Record<number, string | null>>;
 } | null = null;
+
+export function discardInspectorBorrowDrafts() {
+  inspectorBorrowDrafts = null;
+}
 
 type Options = {
   session: SelfInspectionSessionDetailDto | undefined;
+  routeSessionId: string | undefined;
   requestedEntryIndex: number;
   selectedEntryIndex: number;
   isSessionIdentityReady: boolean;
@@ -58,6 +62,7 @@ type Options = {
   isSessionReadOnly: boolean;
   sessionEmployeeGateReady: boolean;
   isSessionPlaceholderData: boolean;
+  isInspectorSessionFetching: boolean;
   isEntryFreshnessPending: boolean;
   activeMeasurementActorAuthentication: { id: string } | null;
   measuringInstrumentTagUid: string | null;
@@ -67,6 +72,7 @@ type Options = {
 
 export function useSelfInspectionEntryDrafts({
   session,
+  routeSessionId,
   requestedEntryIndex,
   selectedEntryIndex,
   isSessionIdentityReady,
@@ -74,6 +80,7 @@ export function useSelfInspectionEntryDrafts({
   isSessionReadOnly,
   sessionEmployeeGateReady,
   isSessionPlaceholderData,
+  isInspectorSessionFetching,
   isEntryFreshnessPending,
   activeMeasurementActorAuthentication,
   measuringInstrumentTagUid,
@@ -82,6 +89,14 @@ export function useSelfInspectionEntryDrafts({
 }: Options) {
   const { mutateAsync: upsertDraftEntry } = useUpsertSelfInspectionDraftEntry();
   const retainedOnReturn = useRef(inspectorBorrowDrafts);
+  useEffect(() => {
+    const retained = retainedOnReturn.current;
+    if (!retained) return;
+    if (inspectorBorrowDrafts === retained) discardInspectorBorrowDrafts();
+    if (!isInspectorMode || retained.sessionId !== routeSessionId || retained.entryIndex !== requestedEntryIndex) {
+      retainedOnReturn.current = null;
+    }
+  }, [isInspectorMode, requestedEntryIndex, routeSessionId]);
   const latestSessionRef = useRef(session);
   latestSessionRef.current = session;
   const [draftValuesByEntryIndex, setDraftValuesByEntryIndex] = useState<Record<number, Record<string, string>>>({});
@@ -99,6 +114,7 @@ export function useSelfInspectionEntryDrafts({
   // ガイド用の boundKey が更新されても、保存の前提は入力値の版に固定する。
   const draftRevisionsRef = useRef<Partial<Record<number, string | null>>>({});
   const lastAutosavedDraftKeys = useRef<Record<number, string>>({});
+  const autosaveDraftOwners = useRef<Record<number, { key: string; authenticationId: string }>>({});
   const pendingAutosave = useRef<(() => void) | null>(null);
   const selectedIndexRef = useRef(selectedEntryIndex);
   selectedIndexRef.current = selectedEntryIndex;
@@ -112,10 +128,12 @@ export function useSelfInspectionEntryDrafts({
   const selectedEntry = focusedEntry?.entryIndex === selectedEntryIndex
     ? focusedEntry : session?.entries.find((entry) => entry.entryIndex === selectedEntryIndex);
   const canAutosave = shouldAutosaveSelfInspectionDraftEntry(selectedEntry?.persistenceStatus);
+  const measurementActorAuthenticationId = activeMeasurementActorAuthentication?.id;
 
   const flushAutosave = useCallback(() => pendingAutosave.current?.(), []);
   useEffect(() => {
     lastAutosavedDraftKeys.current = {};
+    autosaveDraftOwners.current = {};
     setDraftAutosaveStatus('idle');
     setDraftAutosaveAtLabel(null);
     window.addEventListener('pagehide', flushAutosave);
@@ -129,13 +147,17 @@ export function useSelfInspectionEntryDrafts({
     pendingAutosave.current = null;
     if (!session || !isSessionIdentityReady || isInspectorMode || isSessionReadOnly ||
         !sessionEmployeeGateReady || isSessionPlaceholderData || isEntryFreshnessPending ||
-        !activeMeasurementActorAuthentication || !selectedDraft) return;
+        !measurementActorAuthenticationId || !selectedDraft) return;
 
     const acknowledged = outOfToleranceAcknowledgedByEntryIndex[selectedEntryIndex] ?? {};
+    const savedAcknowledgements = buildSelfInspectionOutOfToleranceAcknowledgements(selectedEntry?.values ?? []);
+    const acknowledgementsDirty = Object.entries(acknowledged).some(
+      ([pointId, checked]) => checked !== (savedAcknowledgements[pointId] === true)
+    );
     const values = buildMeasurementValuePayload(session, selectedDraft, acknowledged);
     const draftKey = JSON.stringify(values);
     const lastSavedKey = lastAutosavedDraftKeys.current[selectedEntryIndex];
-    if (!canAutosave || (!valuesDirty && lastSavedKey === undefined)) {
+    if (!canAutosave || (!valuesDirty && !acknowledgementsDirty && lastSavedKey === undefined)) {
       setDraftAutosaveStatus('idle');
       return;
     }
@@ -143,6 +165,13 @@ export function useSelfInspectionEntryDrafts({
       setDraftAutosaveStatus('saved');
       return;
     }
+    // 認証が変わっても、予約済みの値を新しい測定者で送り直さない。
+    const owner = autosaveDraftOwners.current[selectedEntryIndex];
+    if (owner?.key === draftKey && owner.authenticationId !== measurementActorAuthenticationId) {
+      setDraftAutosaveStatus('unsynced');
+      return;
+    }
+    autosaveDraftOwners.current[selectedEntryIndex] = { key: draftKey, authenticationId: measurementActorAuthenticationId };
     if (session.template.items.some((item) =>
       resolveSelfInspectionTemplateItemInputStatus(item, selectedDraft[item.id] ?? '') === 'invalid'
     )) {
@@ -164,7 +193,7 @@ export function useSelfInspectionEntryDrafts({
         sessionId: session.id,
         body: {
           entryIndex: selectedEntryIndex,
-          measurementActorAuthenticationId: activeMeasurementActorAuthentication.id,
+          measurementActorAuthenticationId,
           measuringInstrumentTagUid,
           ifUnmodifiedSince: revision,
           values
@@ -179,7 +208,8 @@ export function useSelfInspectionEntryDrafts({
           draftRevisionsRef.current[selectedEntryIndex] = entry.updatedAt;
         }
         lastAutosavedDraftKeys.current[selectedEntryIndex] = draftKey;
-        if (selectedIndexRef.current === selectedEntryIndex && !pendingAutosave.current) {
+        if (selectedIndexRef.current === selectedEntryIndex &&
+            autosaveDraftOwners.current[selectedEntryIndex]?.key === draftKey && !pendingAutosave.current) {
           setDraftAutosaveAtLabel(new Date().toTimeString().slice(0, 8));
           setDraftAutosaveStatus('saved');
         }
@@ -194,9 +224,9 @@ export function useSelfInspectionEntryDrafts({
     const timer = window.setTimeout(send, 400);
     return () => window.clearTimeout(timer);
   }, [
-    activeMeasurementActorAuthentication, canAutosave, isEntryFreshnessPending, isInspectorMode,
-    isSessionIdentityReady, isSessionPlaceholderData, isSessionReadOnly, measuringInstrumentTagUid,
-    outOfToleranceAcknowledgedByEntryIndex, selectedDraft, selectedEntryIndex, session,
+    canAutosave, isEntryFreshnessPending, isInspectorMode, isSessionIdentityReady, isSessionPlaceholderData,
+    isSessionReadOnly, measurementActorAuthenticationId, measuringInstrumentTagUid,
+    outOfToleranceAcknowledgedByEntryIndex, selectedDraft, selectedEntry, selectedEntryIndex, session,
     sessionEmployeeGateReady, upsertDraftEntry, valuesDirty
   ]);
 
@@ -207,8 +237,7 @@ export function useSelfInspectionEntryDrafts({
       entryIndex: selectedEntryIndex,
       values: draftValuesByEntryIndex,
       saved: savedDraftByEntryIndex,
-      acknowledged: outOfToleranceAcknowledgedByEntryIndex,
-      revisions: { ...draftRevisionsRef.current }
+      acknowledged: outOfToleranceAcknowledgedByEntryIndex
     };
   };
 
@@ -223,19 +252,7 @@ export function useSelfInspectionEntryDrafts({
     const currentSession = latestSessionRef.current;
     if (!session?.id || !currentSession) return;
     onRequestedEntryChange(currentSession, requestedEntryIndex);
-    const retained = retainedOnReturn.current;
-    if (retained && (retained.sessionId !== currentSession.id || retained.entryIndex !== requestedEntryIndex)) {
-      retainedOnReturn.current = null;
-    }
-    if (isInspectorMode && retained && retainedOnReturn.current === retained) {
-      if (inspectorBorrowDrafts === retained) inspectorBorrowDrafts = null;
-      draftRevisionsRef.current = retained.revisions;
-      setDraftValuesByEntryIndex(retained.values);
-      setSavedDraftByEntryIndex(retained.saved);
-      setOutOfToleranceAcknowledgedByEntryIndex(retained.acknowledged);
-      setDraftBoundKey(buildSelfInspectionDraftBoundKey(currentSession, requestedEntryIndex));
-      return;
-    }
+    if (retainedOnReturn.current) return;
     setDraftBoundKey(null);
     const binding = createSelfInspectionEntryDraftBinding(currentSession, requestedEntryIndex);
     draftRevisionsRef.current = {
@@ -246,6 +263,19 @@ export function useSelfInspectionEntryDrafts({
     setOutOfToleranceAcknowledgedByEntryIndex({});
     setDraftBoundKey(binding.boundKey);
   }, [isInspectorMode, onRequestedEntryChange, requestedEntryIndex, session?.id]);
+
+  useEffect(() => {
+    const retained = retainedOnReturn.current;
+    if (!retained || session?.id !== retained.sessionId || isSessionPlaceholderData || isInspectorSessionFetching) return;
+    retainedOnReturn.current = null;
+    draftRevisionsRef.current = Object.fromEntries(Object.keys(retained.values).map((index) => [
+      index, resolveSelfInspectionEntryRevision(session, Number(index))
+    ]));
+    setDraftValuesByEntryIndex(retained.values);
+    setSavedDraftByEntryIndex(retained.saved);
+    setOutOfToleranceAcknowledgedByEntryIndex(retained.acknowledged);
+    setDraftBoundKey(buildSelfInspectionDraftBoundKey(session, requestedEntryIndex));
+  }, [isInspectorSessionFetching, isSessionPlaceholderData, requestedEntryIndex, session]);
 
   const rebindEntryDraft = useCallback((currentSession: SelfInspectionSessionDetailDto, entryIndex: number) => {
     const binding = createSelfInspectionEntryDraftBinding(currentSession, entryIndex);

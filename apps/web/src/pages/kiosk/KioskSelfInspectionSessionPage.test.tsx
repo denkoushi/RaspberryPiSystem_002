@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { selfInspectionQueryKeys } from '../../api/queryKeys/selfInspection';
 
+import { KioskSelfInspectionPage } from './KioskSelfInspectionPage';
 import { KioskSelfInspectionSessionPage } from './KioskSelfInspectionSessionPage';
 
 import type {
@@ -39,6 +40,8 @@ vi.mock('../../api/client', async () => {
   return {
     ...actual,
     getSelfInspectionSession: apiMocks.getSession,
+    getKioskProductionScheduleResources: async () => ({ resources: [], resourceNameMap: {} }),
+    listSelfInspectionSessions: async () => ({ sessions: [], truncated: false, listLimit: 200 }),
     getSelfInspectionInspectorMeasurementSession: apiMocks.getInspectorSession,
     resolveOrCreateSelfInspectionSession: apiMocks.resolveSession,
     resolveSelfInspectionNfcTagUid: apiMocks.resolveTag,
@@ -147,11 +150,21 @@ function pageTree(path = `${basePath}/sessions/session-1`) {
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/kiosk/instruments/borrow" element={<Link to={`${basePath}/sessions/session-1/inspector`}>使用前点検から戻る</Link>} />
-          <Route path={basePath} element={<h1>自主検査一覧</h1>} />
+          <Route path="/kiosk/instruments/borrow" element={<>
+            <Link to={`${basePath}/sessions/session-1/inspector`}>使用前点検から戻る</Link>
+            <Link to={`${basePath}/sessions/session-2/inspector`}>別の検査を開く</Link>
+            <Link to={basePath}>自主検査一覧に戻る</Link>
+          </>} />
+          <Route path={basePath} element={<>
+            <KioskSelfInspectionPage />
+            <Link to={`${basePath}/sessions/session-1/inspector`}>元の検査を開く</Link>
+          </>} />
           <Route path={`${basePath}/start`} element={<KioskSelfInspectionSessionPage />} />
           <Route path={`${basePath}/sessions/:sessionId`} element={<KioskSelfInspectionSessionPage />} />
-          <Route path={`${basePath}/sessions/:sessionId/inspector`} element={<KioskSelfInspectionSessionPage mode="inspector" />} />
+          <Route path={`${basePath}/sessions/:sessionId/inspector`} element={<>
+            <KioskSelfInspectionSessionPage mode="inspector" />
+            <Link to={`${basePath}/sessions/session-1/inspector`}>元の検査を開く</Link>
+          </>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>
@@ -185,6 +198,27 @@ function enterMeasurements(value = '10.05', judgement: 'OK' | 'NG' = 'OK') {
   fireEvent.click(within(screen.getByRole('group', { name: '管用ネジの判定' })).getByRole('button', { name: judgement }));
 }
 
+async function enterInspectorBorrow(entry?: SelfInspectionLotEntryDto) {
+  serverSession = {
+    ...buildSession(entry), decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT',
+    inspectorSlotStates: [{ entryIndex: 0, operatorState: 'confirmed', inspectorState: 'in_progress' }]
+  };
+  nfc.event = { uid: 'employee-tag', timestamp };
+  const path = `${basePath}/sessions/session-1/inspector`;
+  const view = renderPage(path);
+  await settle();
+  enterMeasurements('10.06');
+  apiMocks.resolveTag.mockResolvedValueOnce({
+    kind: 'instrument', instrument: {
+      id: 'instrument-1', tagUid: 'instrument-tag', name: 'マイクロメータ', managementNumber: 'M001'
+    }
+  });
+  nfc.event = { uid: 'instrument-tag', timestamp };
+  view.rerender(pageTree(path));
+  await settle();
+  nfc.event = { uid: 'employee-tag', timestamp };
+}
+
 describe('KioskSelfInspectionSessionPage characterization', () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -199,7 +233,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
       }
     });
     apiMocks.getSession.mockImplementation(async () => serverSession);
-    apiMocks.getInspectorSession.mockImplementation(async () => serverSession);
+    apiMocks.getInspectorSession.mockImplementation(async (id) => ({ ...serverSession, id }));
     apiMocks.getPolicy.mockResolvedValue({
       key: 'default', requireMeasuringInstrumentTag: false, updatedAt: null, updatedBy: null
     });
@@ -316,7 +350,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     expect(apiMocks.upsertDraft).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
     await settle();
-    expect(screen.getByRole('heading', { name: '自主検査一覧' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '自主検査', exact: true })).toBeInTheDocument();
     expect(apiMocks.upsertDraft).toHaveBeenCalledExactlyOnceWith('session-1', expect.objectContaining({
       values: measurementValues('10.05')
     }));
@@ -371,29 +405,41 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     }));
   });
 
-  it('restores an inspector correction after the instrument inspection detour', async () => {
-    serverSession = {
-      ...buildSession(buildEntry()), decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT',
-      inspectorSlotStates: [{ entryIndex: 0, operatorState: 'confirmed', inspectorState: 'in_progress' }]
-    };
-    nfc.event = { uid: 'employee-tag', timestamp };
-    const path = `${basePath}/sessions/session-1/inspector`;
-    const view = renderPage(path);
-    await settle();
-    enterMeasurements('10.06');
-    apiMocks.resolveTag.mockResolvedValue({
-      kind: 'instrument', instrument: {
-        id: 'instrument-1', tagUid: 'instrument-tag', name: 'マイクロメータ', managementNumber: 'M001'
-      }
+  it.each([false, true])('saves the restored inspector correction against the new revision (existing entry: %s)', async (existing) => {
+    await enterInspectorBorrow(existing ? buildEntry() : undefined);
+    const updatedAt = '2026-10-01T00:01:00.000Z';
+    const afterInspection = { ...buildEntry(), updatedAt, values: existing ? buildEntry().values : [] };
+    serverSession = { ...serverSession, entries: [{ ...afterInspection, values: [] }], focusedEntry: afterInspection };
+    apiMocks.updateInspectorEntry.mockImplementation(async (_sessionId, _entryId, body) => {
+      expect(body.ifUnmodifiedSince).toBe(updatedAt);
+      const savedEntry = { ...buildEntry('10.06'), updatedAt: '2026-10-01T00:02:00.000Z' };
+      serverSession = { ...serverSession, entries: [{ ...savedEntry, values: [] }], focusedEntry: savedEntry };
+      return savedEntry;
     });
-    nfc.event = { uid: 'instrument-tag', timestamp };
-    view.rerender(pageTree(path));
-    await settle();
-    nfc.event = null;
+    let finishRefresh!: (session: SelfInspectionSessionDetailDto) => void;
+    apiMocks.getInspectorSession.mockReturnValueOnce(new Promise((resolve) => { finishRefresh = resolve; }));
     fireEvent.click(screen.getByRole('link', { name: '使用前点検から戻る' }));
     await settle();
-    expect(within(screen.getByRole('list', { name: '測定点一覧' })).getByRole('button', { name: /外径/ })).toHaveTextContent('10.06');
-    expect(apiMocks.updateInspectorEntry).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '入力を保存' })).toBeDisabled();
+    await act(async () => { finishRefresh(serverSession); });
+    await settle();
+    const save = screen.getByRole('button', { name: '入力を保存' });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await settle();
+    expect(apiMocks.updateInspectorEntry).toHaveBeenCalledExactlyOnceWith('session-1', 'entry-1', expect.objectContaining({
+      ifUnmodifiedSince: updatedAt, values: measurementValues('10.06')
+    }));
+    expect(save).toBeDisabled();
+  });
+
+  it.each(['自主検査一覧に戻る', '別の検査を開く'])('discards the borrow draft when leaving via %s', async (link) => {
+    await enterInspectorBorrow(buildEntry());
+    fireEvent.click(screen.getByRole('link', { name: link }));
+    await settle();
+    fireEvent.click(screen.getByRole('link', { name: '元の検査を開く' }));
+    await settle();
+    expect(screen.getByRole('textbox', { name: /測定値/ })).toHaveValue('10.00');
   });
 
   it('hides final judgement actions for a legacy inspector session', async () => {
@@ -459,9 +505,48 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     });
   });
 
+  it('autosaves acknowledgement on a reopened draft without changing its measurement', async () => {
+    serverSession = buildSession({ ...buildEntry('10.20'), persistenceStatus: 'draft' });
+    await openAuthenticated();
+    expect(screen.getByRole('textbox', { name: /測定値/ })).toHaveValue('10.20');
+    fireEvent.click(screen.getByRole('button', { name: '公差外のまま進む' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '公差外の測定値です' }))
+      .getByRole('button', { name: '公差外のまま進む' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(apiMocks.upsertDraft).toHaveBeenCalledExactlyOnceWith('session-1', expect.objectContaining({
+      ifUnmodifiedSince: timestamp,
+      values: [{ templateItemId: 'diameter', value: '10.20', outOfToleranceAcknowledged: true }, measurementValues('10.20')[1]]
+    }));
+  });
+
+  it('does not reschedule a queued autosave under the next employee when a save is in flight', async () => {
+    let release!: (entry: SelfInspectionLotEntryDto) => void;
+    apiMocks.upsertDraft.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    nfc.event = { uid: 'employee-tag', timestamp };
+    const view = renderPage();
+    await settle();
+    enterMeasurements();
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    fireEvent.click(within(screen.getByRole('list', { name: '測定点一覧' })).getByRole('button', { name: /外径/ }));
+    enterMeasurements('10.06');
+    apiMocks.authenticate.mockResolvedValueOnce({
+      id: 'auth-2', measurementMode: 'operator', authenticatedAt: timestamp,
+      employee: { id: 'employee-2', employeeCode: 'E002', displayName: '検査 次郎' }
+    });
+    nfc.event = { uid: 'employee-tag-2', timestamp };
+    view.rerender(pageTree());
+    await settle();
+    expect(screen.getByText('現在の測定者: 検査 次郎')).toBeInTheDocument();
+    await act(async () => { release({ ...buildEntry('10.05'), persistenceStatus: 'draft' }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(apiMocks.upsertDraft).toHaveBeenCalledExactlyOnceWith('session-1', expect.objectContaining({
+      measurementActorAuthenticationId: 'auth-1', values: measurementValues('10.05')
+    }));
+  });
+
   it.each([
     { label: 'server response message', error: { isAxiosError: true, response: { data: { message: '別の端末で更新されています' } } }, message: '別の端末で更新されています' },
-    { label: 'fallback without a response message', error: {}, message: '入力の保存に失敗しました。' }
+    { label: 'fallback without a response message', error: { isAxiosError: true, response: { data: {} }, message: 'Network Error' }, message: '入力の保存に失敗しました。' }
   ])('shows the $label on save failure and preserves the editable draft', async ({ error, message }) => {
     apiMocks.createEntry.mockRejectedValue(error);
     await openAuthenticated();
@@ -490,7 +575,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     expect(screen.getByText('製造order: ORDER-100')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '自主検査を完了' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: /測定値/ })).toBeDisabled();
-    expect(screen.queryByRole('heading', { name: '自主検査一覧' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '自主検査', exact: true })).not.toBeInTheDocument();
   });
 
   it('ends operator measurement after the first save activates inspector remeasurement', async () => {
@@ -515,7 +600,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     const end = screen.getByRole('button', { name: '測定を終了' });
     expect(end).toBeEnabled();
     fireEvent.click(end);
-    expect(screen.getByRole('heading', { name: '自主検査一覧' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '自主検査', exact: true })).toBeInTheDocument();
     expect(apiMocks.complete).not.toHaveBeenCalled();
   });
 
@@ -526,7 +611,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     };
     await openAuthenticated();
     fireEvent.click(screen.getByRole('button', { name: '測定を終了' }));
-    expect(screen.getByRole('heading', { name: '自主検査一覧' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '自主検査', exact: true })).toBeInTheDocument();
     expect(apiMocks.complete).not.toHaveBeenCalled();
   });
 
@@ -668,7 +753,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     fireEvent.click(screen.getByRole('button', { name: '最終判定を確定して完了' }));
     await settle();
     expect(apiMocks.complete).toHaveBeenCalledExactlyOnceWith('session-1');
-    expect(screen.getByRole('heading', { name: '自主検査一覧' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '自主検査', exact: true })).toBeInTheDocument();
   });
 
   it.each([
@@ -722,7 +807,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     } else {
       expect(apiMocks.updateInspectorEntry).toHaveBeenCalledBefore(apiMocks.complete);
       expect(apiMocks.complete).toHaveBeenCalledExactlyOnceWith('session-1');
-      expect(screen.getByRole('heading', { name: '自主検査一覧' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: '自主検査', exact: true })).toBeInTheDocument();
     }
   });
 });

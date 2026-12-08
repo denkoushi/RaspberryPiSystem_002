@@ -847,6 +847,21 @@ describe('KioskSelfInspectionPage HID scan workflow', () => {
     expect(await screen.findByText('paper print opened')).toBeInTheDocument();
   });
 
+  it('shows the Japanese paper issue fallback on a network error', async () => {
+    scheduleRows = [buildScheduleRow()];
+    mockIssueSelfInspectionPaperReport.mockRejectedValueOnce(Object.assign(new Error('Network Error'), { isAxiosError: true }));
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
+    try {
+      renderPage();
+      await scanHidText('0002178005');
+      fireEvent.click(await screen.findByRole('button', { name: '検査方法を選択' }));
+      fireEvent.click(screen.getByRole('button', { name: '帳票紙印刷' }));
+      await waitFor(() => expect(alert).toHaveBeenCalledWith('紙帳票の発行に失敗しました。'));
+    } finally {
+      alert.mockRestore();
+    }
+  });
+
   it('can return from the final page after its only candidate is deleted', async () => {
     scheduleRows = [buildScheduleRow()];
     mockUseKioskProductionSchedule.mockImplementation(({ page }: { page: number }) => ({
@@ -895,6 +910,37 @@ describe('KioskSelfInspectionPage HID scan workflow', () => {
     await waitFor(() => expect(lastScheduleParams()?.resourceCds).toBe('582'));
     expect(mockUseSelfInspectionSessions).toHaveBeenCalledWith(expect.objectContaining({ resourceCd: '582' }), expect.anything());
     expect(screen.getByRole('link', { name: '再開' })).toBeInTheDocument();
+  });
+
+  it('shows candidates and distinct WIP results in one table for a resource search', async () => {
+    scheduleRows = [buildScheduleRow()];
+    wipSessions = [
+      buildWipSession({ scheduleRowId: 'old-schedule-row' }),
+      buildWipSession({ id: 'session-2', scheduleRowId: 'schedule-row-2', productNo: '0002178006' })
+    ];
+    renderPage();
+    fireEvent.change(screen.getByRole('combobox', { name: '資源CD' }), { target: { value: '581' } });
+    const select = await screen.findByRole('button', { name: '検査方法を選択' });
+    const panes = screen.getByTestId('self-inspection-table-panes');
+    expect(within(panes).getByRole('link', { name: '再開' })).toBeInTheDocument();
+    expect(panes).toContainElement(select);
+    expect(screen.getAllByTestId('self-inspection-item-metadata')).toHaveLength(2);
+  });
+
+  it('shows loading while the unfiltered WIP query still has resource placeholder data', async () => {
+    scheduleRows = [buildScheduleRow()];
+    mockUseSelfInspectionSessions.mockImplementation(({ resourceCd }: { resourceCd?: string }) => ({
+      data: { sessions: [buildWipSession()] },
+      isPlaceholderData: !resourceCd,
+      isFetching: !resourceCd,
+      isLoading: false
+    }));
+    renderPage();
+    fireEvent.change(screen.getByRole('combobox', { name: '資源CD' }), { target: { value: '581' } });
+    await screen.findByRole('button', { name: '検査方法を選択' });
+    fireEvent.click(screen.getByRole('button', { name: 'クリア' }));
+    expect(screen.getByText('仕掛中を読込中…')).toBeInTheDocument();
+    expect(screen.queryByText(/仕掛中の自主検査はありません/)).not.toBeInTheDocument();
   });
 
   it('hides actions on old rows during debounce and while the new query shows placeholder data', async () => {
@@ -1123,5 +1169,16 @@ describe('KioskSelfInspectionPage HID scan workflow', () => {
     });
     expect(await screen.findByText(/自主検査アイテムを削除しました/)).toBeInTheDocument();
     expect(screen.queryByText('0002178005')).not.toBeInTheDocument();
+  });
+
+  it('shows the Japanese deletion fallback on a network error', async () => {
+    wipSessions = [buildWipSession()];
+    mockInvalidateSelfInspectionItem.mockRejectedValueOnce(Object.assign(new Error('Network Error'), { isAxiosError: true }));
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '削除' }));
+    fireEvent.change(screen.getByLabelText('管理パスワード'), { target: { value: '2520' } });
+    fireEvent.change(screen.getByLabelText(/削除理由（必須）/), { target: { value: '対象外' } });
+    fireEvent.click(screen.getByRole('button', { name: '削除する' }));
+    expect(await screen.findByText('自主検査アイテムの削除に失敗しました。')).toBeInTheDocument();
   });
 });

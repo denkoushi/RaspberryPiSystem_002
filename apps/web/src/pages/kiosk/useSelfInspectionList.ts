@@ -23,6 +23,7 @@ import { kioskInspectionDrawingPaperReportPrintPath } from '../../features/part-
 import { MANUFACTURING_ORDER_DIGIT_LENGTH, normalizeManufacturingOrderScanText } from '../../features/part-measurement/manufacturingOrderScan';
 import { buildProductFilterOptions, buildResourceFilterOptions, presentSelfInspectionCandidateRow, presentSelfInspectionSessionRow } from '../../features/part-measurement/selfInspectionTableModel';
 import { type SelfInspectionWorkflowTarget } from '../../features/part-measurement/SelfInspectionWorkflowModal';
+import { discardInspectorBorrowDrafts } from '../../features/part-measurement/useSelfInspectionEntryDrafts';
 import { useSelfInspectionWorkInstructions } from '../../features/work-instructions/useSelfInspectionWorkInstructions';
 import { useNfcStream } from '../../hooks/useNfcStream';
 
@@ -93,6 +94,7 @@ function nfcResolveErrorMessage(kind: 'duplicate' | 'instrument' | 'instrument_u
 }
 
 export function useSelfInspectionList() {
+  useEffect(discardInspectorBorrowDrafts, []);
   const navigate = useNavigate();
   const location = useLocation();
   const { setPageContext, clearPageContext } = useHermesPageContext();
@@ -276,26 +278,28 @@ export function useSelfInspectionList() {
     () => buildResourceFilterOptions(displayedFilterSources),
     [displayedFilterSources]
   );
-  const candidateTableRows = useMemo(
-    () => rows.map((row) => presentSelfInspectionCandidateRow(row, resourceNameMap)),
-    [resourceNameMap, rows]
-  );
   const wipTableRows = useMemo(
     () => filteredWipSessions.map((session) => presentSelfInspectionSessionRow(session, resourceNameMap)),
     [filteredWipSessions, resourceNameMap]
   );
-  const resourceWipPending = resourceWipSearch && page === 1 && Boolean(
+  const wipListPending = Boolean(
     wipSessionsQuery.isLoading || wipSessionsQuery.isPlaceholderData ||
     reviewPendingSessionsQuery.isLoading || reviewPendingSessionsQuery.isPlaceholderData
   );
+  const resourceWipPending = resourceWipSearch && page === 1 && wipListPending;
   const resourceWipRows = resourceWipSearch && page === 1 && !candidateSearchPending && !resourceWipPending
     ? filteredWipSessions.filter((row) =>
       row.resourceCd.toUpperCase() === trimmedResourceCd.toUpperCase() &&
       (hasScannedProductFilter ? row.productNo === exactScannedProductNo :
         [row.productNo, row.fseiban, row.fhincd, row.fhinmei].some((value) =>
           (value ?? '').toUpperCase().includes(trimmedSearch.toUpperCase()))) &&
-      !rows.some((candidate) => candidate.id === row.scheduleRowId)
+      !rows.some((candidate) => candidate.id === row.scheduleRowId ||
+        (candidate.productNo === row.productNo && candidate.fseiban === row.fseiban &&
+          candidate.fhincd === row.fhincd && candidate.selfInspectionTemplateId === row.templateId &&
+          candidate.processGroup === row.processGroup &&
+          (candidate.selfInspectionResourceCd || candidate.resourceCd) === row.resourceCd))
     ).map((row) => presentSelfInspectionSessionRow(row, resourceNameMap)) : [];
+  const searchTableRows = rows.map((row) => presentSelfInspectionCandidateRow(row, resourceNameMap)).concat(resourceWipRows);
   const wipListTruncated =
     wipSessionsQuery.data?.truncated === true ||
     reviewPendingSessionsQuery.data?.truncated === true ||
@@ -550,7 +554,7 @@ export function useSelfInspectionList() {
           })
         );
       } catch (error) {
-        if (paperIssueInFlight.current) window.alert(getApiErrorMessage(error, '紙帳票の発行に失敗しました。'));
+        if (paperIssueInFlight.current) window.alert(getApiErrorMessage(error, '紙帳票の発行に失敗しました。', { responseOnly: true }));
       } finally {
         if (paperIssueInFlight.current) {
           paperIssueInFlight.current = false;
@@ -612,7 +616,7 @@ export function useSelfInspectionList() {
           message: `自主検査アイテムを削除しました: ${invalidation.productNoSnapshot}`
         });
       } catch (error) {
-        setInvalidationError(getApiErrorMessage(error, '自主検査アイテムの削除に失敗しました。'));
+        setInvalidationError(getApiErrorMessage(error, '自主検査アイテムの削除に失敗しました。', { responseOnly: true }));
       }
     },
     [invalidateItemMutation]
@@ -626,10 +630,10 @@ export function useSelfInspectionList() {
     instructionSimilarMatch, openInstructionTarget, instructionManualErrorMessage,
     canShortenPartNumber, shortenPartNumber, canRestorePartNumber, restorePartNumber, partScanArmed,
     handleStartPartScan, hasSearchInput, isTextSearchTooShort, candidateSearchPending,
-    resourceWipPending, hasListFilters, rows, page, hasMore, candidateTableRows,
-    handleOpenInvalidation, setInspectionWorkflowTarget, resourceWipRows, hasScannedProductFilter,
-    exactScannedProductNo, scheduleQuery, setPage, wipListTruncated, wipListLimit, wipSessionsQuery,
-    reviewPendingSessionsQuery, filteredWipSessions, employeeFilter, wipTableRows, instructionTarget,
+    resourceWipPending, hasListFilters, rows, page, hasMore, searchTableRows,
+    handleOpenInvalidation, setInspectionWorkflowTarget, hasScannedProductFilter,
+    exactScannedProductNo, scheduleQuery, setPage, wipListTruncated, wipListLimit, wipListPending,
+    employeeFilter, wipTableRows, instructionTarget,
     instructionPartNumber, instructionGroupQuery, instructionManualSequence,
     instructionHasWorkInstruction, nonconformitiesQuery, closeInstructionViewer,
     instructionCandidateDialog, instructionCandidatePageSize, selectInstructionCandidate,

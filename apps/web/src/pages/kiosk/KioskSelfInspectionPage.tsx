@@ -22,10 +22,10 @@ export function KioskSelfInspectionPage() {
     instructionSimilarMatch, openInstructionTarget, instructionManualErrorMessage,
     canShortenPartNumber, shortenPartNumber, canRestorePartNumber, restorePartNumber, partScanArmed,
     handleStartPartScan, hasSearchInput, isTextSearchTooShort, candidateSearchPending,
-    resourceWipPending, hasListFilters, rows, page, hasMore, candidateTableRows,
-    handleOpenInvalidation, setInspectionWorkflowTarget, resourceWipRows, hasScannedProductFilter,
-    exactScannedProductNo, scheduleQuery, setPage, wipListTruncated, wipListLimit, wipSessionsQuery,
-    reviewPendingSessionsQuery, filteredWipSessions, employeeFilter, wipTableRows, instructionTarget,
+    resourceWipPending, hasListFilters, rows, page, hasMore, searchTableRows,
+    handleOpenInvalidation, setInspectionWorkflowTarget, hasScannedProductFilter,
+    exactScannedProductNo, scheduleQuery, setPage, wipListTruncated, wipListLimit, wipListPending,
+    employeeFilter, wipTableRows, instructionTarget,
     instructionPartNumber, instructionGroupQuery, instructionManualSequence,
     instructionHasWorkInstruction, nonconformitiesQuery, closeInstructionViewer,
     instructionCandidateDialog, instructionCandidatePageSize, selectInstructionCandidate,
@@ -199,7 +199,7 @@ export function KioskSelfInspectionPage() {
             <div className="py-12 text-center text-white/60">検索候補を読込中…</div>
           ) : (
             <>
-              {rows.length > 0 ? (
+              {searchTableRows.length > 0 ? (
                 <>
                   <div className="mb-2 flex items-center justify-between gap-3 text-xs text-white/55">
                     <span>検索結果（開始 / 再開候補）</span>
@@ -209,7 +209,7 @@ export function KioskSelfInspectionPage() {
                     </span>
                   </div>
                   <SelfInspectionTable
-                    rows={candidateTableRows}
+                    rows={searchTableRows}
                     onInvalidate={handleOpenInvalidation}
                     onCandidateSelect={(id) => {
                       const target = rows.find((row) => row.id === id);
@@ -217,7 +217,7 @@ export function KioskSelfInspectionPage() {
                     }}
                   />
                 </>
-              ) : resourceWipRows.length === 0 ? (
+              ) : (
                 <div className="py-12 text-center text-white/60">
                   {hasMore
                     ? 'さらに検索しています。条件を絞るか、しばらくしてから再度お試しください。'
@@ -225,11 +225,7 @@ export function KioskSelfInspectionPage() {
                       ? `スキャンした製造order「${exactScannedProductNo}」の自主検査対象候補がありません。`
                       : '自主検査対象の候補がありません。'}
                 </div>
-              ) : null}
-              {resourceWipRows.length > 0 ? (
-                <SelfInspectionTable rows={resourceWipRows} onInvalidate={handleOpenInvalidation}
-                  onCandidateSelect={() => undefined} />
-              ) : null}
+              )}
               {hasMore || page > 1 ? (
                 <div className="mt-3 flex flex-wrap justify-center gap-2">
                   <Button
@@ -261,9 +257,9 @@ export function KioskSelfInspectionPage() {
                 仕掛中は最新 {wipListLimit} 件まで表示しています。それより古いセッションは検索対象外です。
               </p>
             ) : null}
-            {(wipSessionsQuery.isLoading || reviewPendingSessionsQuery.isLoading) && filteredWipSessions.length === 0 ? (
+            {wipListPending && wipTableRows.length === 0 ? (
               <div className="py-12 text-center text-white/60">仕掛中を読込中…</div>
-            ) : filteredWipSessions.length === 0 ? !wipListTruncated && (
+            ) : wipTableRows.length === 0 ? !wipListTruncated && (
               <div className="py-12 text-center text-white/60">
                 {employeeFilter
                   ? `氏名「${employeeFilter.displayName}」の仕掛中自主検査はありません。`
