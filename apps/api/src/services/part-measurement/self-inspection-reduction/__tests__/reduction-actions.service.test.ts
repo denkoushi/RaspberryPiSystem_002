@@ -95,17 +95,47 @@ describe('recordSelfInspectionLevelDecision', () => {
   it('U81: rejects a repeated approval under the transaction lock', async () => {
     mocks.approverFindMany.mockResolvedValue([{ employeeId: 'emp-1' }]);
     await recordSelfInspectionLevelDecision(input(1.33));
-    mocks.decisionFind.mockResolvedValue({ id: 'd1' });
+    mocks.decisionFind.mockResolvedValue(mocks.decisionCreate.mock.calls[0][0].data);
     await expect(recordSelfInspectionLevelDecision(input(1.33))).rejects.toMatchObject({ statusCode: 409 });
     expect(mocks.decisionFind).toHaveBeenLastCalledWith({
-      where: {
-        ...key, templateIdSnapshot: 't1', direction: 'REDUCE',
-        fromMode: 'FULL', fromFixedCount: null, toMode: 'FIXED_COUNT', toFixedCount: 5
-      },
-      select: { id: true }
+      where: key,
+      orderBy: { decidedAt: 'desc' },
+      select: {
+        templateIdSnapshot: true,
+        direction: true,
+        fromMode: true,
+        fromFixedCount: true,
+        toMode: true,
+        toFixedCount: true
+      }
     });
     expect(mocks.lock.mock.invocationCallOrder[1]).toBeLessThan(mocks.decisionFind.mock.invocationCallOrder[1]);
     expect(mocks.decisionCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('U81: accepts a reduction again after a restore approval on the same revision', async () => {
+    mocks.approverFindMany.mockResolvedValue([{ employeeId: 'emp-1' }]);
+    const metrics = { ...capableMetrics, level: { mode: 'first_last', fixedCount: null } };
+    const part = { metrics, templateId: 't1', templateVersion: 2 };
+    const reduce = { ...input(1.33), expectedTarget: { mode: 'single' as const, fixedCount: null } };
+
+    mocks.getInsights.mockResolvedValue({ parts: [part] });
+    const reduced = await recordSelfInspectionLevelDecision(reduce);
+    mocks.decisionFind.mockResolvedValue(mocks.decisionCreate.mock.calls[0][0].data);
+    mocks.getInsights.mockResolvedValue({ parts: [{
+      ...part,
+      metrics: { ...metrics, outOfToleranceCount: 1 },
+      latestDecision: { ...reduced, fromLevel: metrics.level, awaitingRevision: true }
+    }] });
+    const restored = await recordSelfInspectionLevelDecision({ ...input(1.33), direction: 'restore' });
+
+    mocks.decisionFind.mockResolvedValue(mocks.decisionCreate.mock.calls[1][0].data);
+    mocks.getInsights.mockResolvedValue({ parts: [{
+      ...part,
+      latestDecision: { ...restored, fromLevel: metrics.level, awaitingRevision: true }
+    }] });
+    await expect(recordSelfInspectionLevelDecision(reduce)).resolves.toMatchObject({ direction: 'reduce' });
+    expect(mocks.decisionCreate).toHaveBeenCalledTimes(3);
   });
 
   it('U81: rejects the same pending change after a name-only revision', async () => {

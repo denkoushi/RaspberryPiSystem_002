@@ -122,8 +122,28 @@ export async function recordSelfInspectionLevelDecision(input: {
   const row = await prisma.$transaction(async (tx) => {
     const lockKey = JSON.stringify(['self-inspection-level-decision', input.key.fhincd, input.key.processGroup, input.key.resourceCd]);
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
-    const duplicate = await tx.selfInspectionLevelDecision.findFirst({ where: change, select: { id: true } });
-    if (duplicate) throw new ApiError(409, alreadyApproved);
+    const latest = await tx.selfInspectionLevelDecision.findFirst({
+      where: input.key,
+      orderBy: { decidedAt: 'desc' },
+      select: {
+        templateIdSnapshot: true,
+        direction: true,
+        fromMode: true,
+        fromFixedCount: true,
+        toMode: true,
+        toFixedCount: true
+      }
+    });
+    if (
+      latest?.templateIdSnapshot === change.templateIdSnapshot &&
+      latest.direction === change.direction &&
+      latest.fromMode === change.fromMode &&
+      latest.fromFixedCount === change.fromFixedCount &&
+      latest.toMode === change.toMode &&
+      latest.toFixedCount === change.toFixedCount
+    ) {
+      throw new ApiError(409, alreadyApproved);
+    }
 
     return tx.selfInspectionLevelDecision.create({
       data: {

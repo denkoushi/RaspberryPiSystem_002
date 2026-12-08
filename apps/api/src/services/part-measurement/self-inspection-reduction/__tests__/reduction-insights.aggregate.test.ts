@@ -264,7 +264,16 @@ describe('buildReductionPart', () => {
     expect(insight.metrics).toMatchObject({ evaluable: false, worstCpk: null, sampleCount: 0 });
   });
 
-  it('flags a decision as awaiting revision until the template is revised', () => {
+  it.each([
+    { scenario: 'the approved revision', id: 't1', day: 1, mode: 'full', fixedCount: null, awaitingRevision: true },
+    { scenario: 'an older reactivated revision', id: 't2', day: 19, mode: 'fixed_count', fixedCount: 5, awaitingRevision: true },
+    { scenario: 'a name-only revision', id: 't2', day: 21, mode: 'full', fixedCount: null, awaitingRevision: true },
+    { scenario: 'a revision to the approved frequency', id: 't2', day: 21, mode: 'fixed_count', fixedCount: 5, awaitingRevision: false },
+    { scenario: 'a revision to a different frequency', id: 't2', day: 21, mode: 'first_last', fixedCount: null, awaitingRevision: false },
+    { scenario: 'a later revision with another count', id: 't3', day: 22, mode: 'fixed_count', fixedCount: 3, awaitingRevision: false }
+  ] as const)('U82: sets awaitingRevision to $awaitingRevision for $scenario', ({
+    id, day, mode, fixedCount, awaitingRevision
+  }) => {
     const decidedAt = new Date(Date.UTC(2026, 8, 20));
     const decision = {
       id: 'd1',
@@ -279,37 +288,22 @@ describe('buildReductionPart', () => {
       approverName: '社員A'
     };
     const template = {
-      id: 't1',
+      id,
       fhincd: 'MD00412163',
       processGroup: 'CUTTING' as const,
       resourceCd: '581',
       version: 3,
-      level: { mode: 'full' as const, fixedCount: null },
-      createdAt: new Date(Date.UTC(2026, 8, 1)),
+      level: { mode, fixedCount },
+      createdAt: new Date(Date.UTC(2026, 8, day)),
       items: [item('item-v1')]
     };
-    const waiting = buildInsight({
+    const insight = buildInsight({
       ...base,
       sessions: [session(0, [10])],
       activeTemplates: [template],
       latestDecision: decision
     });
-    expect(waiting.latestDecision?.awaitingRevision).toBe(true);
-    const renamedTemplate = { ...template, id: 't2', version: 4, createdAt: new Date(Date.UTC(2026, 8, 21)) };
-    const renamed = buildInsight({
-      ...base,
-      sessions: [session(0, [10])],
-      activeTemplates: [renamedTemplate],
-      latestDecision: decision
-    });
-    expect(renamed.latestDecision?.awaitingRevision).toBe(true);
-    const revised = buildInsight({
-      ...base,
-      sessions: [session(0, [10])],
-      activeTemplates: [{ ...renamedTemplate, level: decision.toLevel }],
-      latestDecision: decision
-    });
-    expect(revised.latestDecision?.awaitingRevision).toBe(false);
+    expect(insight.latestDecision?.awaitingRevision).toBe(awaitingRevision);
   });
 });
 

@@ -142,7 +142,7 @@ export type ReductionPartInsightDto = {
     toLevel: SelfInspectionReductionLevel;
     decidedAt: string;
     approverName: string;
-    /** 承認した頻度が新しい有効版に反映されていない。 */
+    /** 承認後に変更元と異なる頻度の版が有効になっていない。 */
     awaitingRevision: boolean;
   } | null;
 };
@@ -441,8 +441,8 @@ export function buildReductionPart(input: {
             !activeTemplate ||
             activeTemplate.id === decision.templateIdSnapshot ||
             activeTemplate.createdAt.getTime() < decision.decidedAt.getTime() ||
-            activeTemplate.level.mode !== decision.toLevel.mode ||
-            activeTemplate.level.fixedCount !== decision.toLevel.fixedCount
+            (activeTemplate.level.mode === decision.fromLevel.mode &&
+              activeTemplate.level.fixedCount === decision.fromLevel.fixedCount)
         }
       : null
   };
