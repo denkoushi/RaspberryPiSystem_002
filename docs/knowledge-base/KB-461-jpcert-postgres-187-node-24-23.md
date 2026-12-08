@@ -18,9 +18,10 @@ category: knowledge-base
 ## 何を変えたか
 
 - `infrastructure/docker/docker-compose.server.yml` の `db` を `pgvector/pgvector:pg18@sha256:38681dc6…`(PG 18.7-1.pgdg12+2、2026-11-12 ビルド、amd64/arm64)に固定した。メジャー版(18)は変えない。データ領域はそのまま使える(18.x の中ではダンプと復元は要らない)。
-- `Dockerfile.api` の3段と `Dockerfile.kiosk-sop-generator` を `node:24-trixie-slim@sha256:83079001…`(Node 24.23.0)にした。API イメージは CI で作り直され、標準の反映で入る。
+- `Dockerfile.api` の3段を `node:24-trixie-slim@sha256:83079001…`(Node 24.23.0)にした。API イメージは CI で作り直され、標準の反映で入る。
 - 業務 Hermes の egress(`business-hermes-egress`、`business-hermes-chat-egress`)を `node:24-alpine@sha256:c20202e3…`(Node 24.23.0)にした。標準の反映が pull して作り直す。
 - Hermes 本体(`nousresearch/hermes-agent`、Node 26 系)とビルド専用の `Dockerfile.web`(`node:24-alpine` 固定なし)は変えていない。
+- `Dockerfile.kiosk-sop-generator` も変えていない。手順書の生成に使うだけで Pi5 で動き続けるものではなく、変えると生成済み手順書の `sourceSha256` がずれて作り直しが要るため(`scripts/kiosk-sop/source-digest.mjs`)。
 
 ## 反映後に DB だけ作り直す(標準の反映では DB は変わらない)
 
