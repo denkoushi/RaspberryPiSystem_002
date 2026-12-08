@@ -6,8 +6,18 @@ import {
   assemblyProcedureOverlayRegionInputSchema,
   assemblyProcedureOverlaySaveInputSchema
 } from './assembly-procedure-overlay.js';
+import { fitAssemblyProcedureOverlayToPage } from './assembly-procedure-page-orientation.js';
 
 describe('assembly procedure overlay schemas', () => {
+  it('preserves authored and default stroke widths through page orientation changes', () => {
+    for (const strokeWidthRatio of [0.02, undefined]) {
+      expect(fitAssemblyProcedureOverlayToPage({
+        id: 'shape', kind: 'SHAPE', shape: 'RECTANGLE', pageIndex: 0, zIndex: 0, strokeWidthRatio,
+        bbox: { xRatio: 0, yRatio: 0, widthRatio: 0.5, heightRatio: 0.9 }
+      }, { width: 100, height: 200 }, { width: 200, height: 100 })).toHaveProperty('strokeWidthRatio', strokeWidthRatio);
+    }
+  });
+
   it('accepts a normalized bbox and rejects an out-of-page bbox', () => {
     expect(
       assemblyProcedureOverlayBBoxSchema.parse({

@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AssemblyProcedureDocumentEditorPageList } from './AssemblyProcedureDocumentEditorPageList';
 
-vi.mock('../KioskDocumentPageImage', () => ({ KioskDocumentPageImage: () => <span data-testid="page-image" /> }));
+vi.mock('../KioskDocumentPageImage', () => ({
+  KioskDocumentPageImage: ({ onLoad }: { onLoad: React.ReactEventHandler<HTMLImageElement> }) =>
+    <img alt="" data-testid="page-image" onLoad={onLoad} />
+}));
 vi.mock('../AssemblyProcedureOverlayLayer', () => ({ AssemblyProcedureOverlayLayer: () => <span data-testid="page-overlays" /> }));
 
 const pages = [0, 1].map(pageIndex => ({ pageIndex, imageRelativePath: `/${pageIndex}.png`, overlays: [] }));
@@ -33,7 +36,7 @@ describe('document editor page thumbnails', () => {
       onAddBlankPage={vi.fn()} onImportPages={vi.fn()} onDeletePage={vi.fn()} disabled={false} />);
     const first = screen.getByRole('button', { name: '1ページ目（選択中）' });
     const box = first.firstElementChild!;
-    expect(box).toHaveClass('aspect-[1/1.414]');
+    expect(box).toHaveStyle({ aspectRatio: String(1 / 1.414) });
     const observer = observers.get(box)!;
     expect(observer.options).toEqual({ rootMargin: '300px' });
     act(() => observer.notify(false));
@@ -46,6 +49,9 @@ describe('document editor page thumbnails', () => {
     expect(screen.getAllByTestId('page-image')).toHaveLength(1);
     expect(screen.getAllByTestId('page-overlays')).toHaveLength(1);
     expect(observer.disconnect).toHaveBeenCalledOnce();
+    Object.defineProperties(image, { naturalWidth: { value: 1754 }, naturalHeight: { value: 1240 } });
+    fireEvent.load(image);
+    expect(box).toHaveStyle({ aspectRatio: String(1754 / 1240) });
 
     act(() => observer.notify(false));
     expect(within(first).getByTestId('page-image')).toBe(image);

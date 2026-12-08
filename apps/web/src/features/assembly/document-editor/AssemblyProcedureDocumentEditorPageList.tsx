@@ -1,14 +1,15 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useNearViewportOnce } from '../../../hooks/useNearViewportOnce';
 import { AssemblyProcedureOverlayLayer } from '../AssemblyProcedureOverlayLayer';
 import { KioskDocumentPageImage } from '../KioskDocumentPageImage';
+import { DEFAULT_PROCEDURE_PAGE_ASPECT } from '../useAssemblyProcedurePageSize';
 
 import { usePageReorderDrag } from './usePageReorderDrag';
 
 import type { AssemblyProcedureDocumentPageDto, AssemblyProcedureOverlayAssetDto } from '../types';
-import type { PointerEvent } from 'react';
+import type { PointerEvent, ReactNode } from 'react';
 
 export const AssemblyProcedureDocumentEditorPageList = memo(function AssemblyProcedureDocumentEditorPageList({
   pages,
@@ -111,17 +112,23 @@ const PageThumbnail = memo(function PageThumbnail({ page, assets, selected, onSe
   );
 });
 
-export const AssemblyProcedureDocumentEditorPagePreview = memo(function AssemblyProcedureDocumentEditorPagePreview({ page, assets, lazy = false }: {
+export const AssemblyProcedureDocumentEditorPagePreview = memo(function AssemblyProcedureDocumentEditorPagePreview({ page, assets, lazy = false, zoom = false, className = '', children }: {
   page: AssemblyProcedureDocumentPageDto;
   assets?: Record<string, AssemblyProcedureOverlayAssetDto>;
   lazy?: boolean;
+  zoom?: boolean;
+  className?: string;
+  children?: ReactNode;
 }) {
+  const [measured, setMeasured] = useState<{ path: string; aspect: number }>();
   const { ref: previewRef, isNear: showContent } = useNearViewportOnce<HTMLDivElement>({
     rootMargin: '300px',
     enabled: lazy
   });
 
-  return <div ref={previewRef} className="relative aspect-[1/1.414] overflow-hidden rounded bg-white">
+  const aspect = measured?.path === page.imageRelativePath ? measured.aspect : DEFAULT_PROCEDURE_PAGE_ASPECT;
+  return <div ref={previewRef} className={`relative overflow-hidden rounded bg-white ${className}`}
+    style={{ aspectRatio: aspect, width: zoom ? `min(calc(92dvh * ${aspect}), 100%)` : undefined }}>
     {showContent ? <>
       <KioskDocumentPageImage
         pageUrl={page.imageRelativePath}
@@ -129,8 +136,12 @@ export const AssemblyProcedureDocumentEditorPagePreview = memo(function Assembly
         className="h-full w-full object-contain"
         loadingFallback={<span />}
         errorFallback={<span className="flex h-full items-center justify-center text-[0.6rem] text-red-600">読込失敗</span>}
+        onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
+          if (naturalWidth && naturalHeight) setMeasured({ path: page.imageRelativePath, aspect: naturalWidth / naturalHeight });
+        }}
       />
       <AssemblyProcedureOverlayLayer elements={page.overlays} assets={assets} />
     </> : null}
+    {children}
   </div>;
 });

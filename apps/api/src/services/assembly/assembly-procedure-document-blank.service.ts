@@ -10,8 +10,12 @@ export async function saveBlankProcedurePage(referenceImagePath?: string) {
     ? await sharp((await AssemblyProcedureImageStorage.readImage(referenceImagePath)).buffer).metadata()
     : { width: 1240, height: 1754 };
   if (!size.width || !size.height) throw new Error('Missing page dimensions');
-  const bytes = await sharp({ create: { width: size.width, height: size.height, channels: 3, background: '#ffffff' } }).png().toBuffer();
+  const bytes = await createWhiteProcedurePage(size.width, size.height);
   return AssemblyProcedureImageStorage.saveImage(bytes, 'image/png');
+}
+
+export function createWhiteProcedurePage(width: number, height: number): Promise<Buffer> {
+  return sharp({ create: { width, height, channels: 3, background: '#ffffff' } }).png().toBuffer();
 }
 
 export class AssemblyProcedureDocumentBlankService {

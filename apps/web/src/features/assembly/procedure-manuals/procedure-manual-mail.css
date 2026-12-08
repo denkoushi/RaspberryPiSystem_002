@@ -213,7 +213,6 @@
   container-type: inline-size;
   display: grid;
   grid-template-rows: 2.85% minmax(0, 1fr) 2.85%;
-  aspect-ratio: 210 / 297;
   background: white;
   color: #1b2228;
   pointer-events: none;

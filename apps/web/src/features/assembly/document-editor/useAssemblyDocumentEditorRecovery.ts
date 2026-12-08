@@ -182,14 +182,14 @@ export function useAssemblyDocumentEditorRecovery(input: {
     setPending(adjusted);
   };
 
-  const importPages = (
+  const rebasePages = (
     next: Pick<AssemblyDocumentEditorRecoveryMatch, 'baseUpdatedAt' | 'editVersion'>,
-    insert: (elements: AssemblyProcedureOverlayElement[]) => AssemblyProcedureOverlayElement[],
+    transform: (elements: AssemblyProcedureOverlayElement[]) => AssemblyProcedureOverlayElement[],
     currentElements: AssemblyProcedureOverlayElement[],
     hasUnsavedChanges: boolean
   ) => {
     if (pending) {
-      rebasePending({ ...pending, ...next, elements: insert(pending.elements) });
+      rebasePending({ ...pending, ...next, elements: transform(pending.elements) });
     } else if (hasUnsavedChanges) {
       saveImmediately(next, currentElements);
     }
@@ -246,7 +246,7 @@ export function useAssemblyDocumentEditorRecovery(input: {
     pending,
     deletePage,
     movePage,
-    importPages,
+    rebasePages,
     restore,
     discard,
     clear,
