@@ -733,12 +733,14 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       expect(revision).toBe(current.laneRevisions?.['1']);
     }
 
-    it.each([
+    const laneChanges = [
       ['rank', 'excel'], ['rank', 'scaw'], ['test bar', 'excel'], ['move in', 'excel'], ['override move', 'excel'], ['reorder', 'excel'], ['split', 'excel']
-    ] as const)('accepts a %s save (%s due) on a lane that holds a superseded order row', async (change, dueSource) => {
-      const supersededId = await addSupersededRow('9');
+    ] as const;
+
+    /** Saves one kind of change on lane 1 while `hiddenId` is off the board, and checks the saved lane revision against a fresh read. */
+    async function saveLaneChange(change: typeof laneChanges[number][0], dueSource: 'excel' | 'scaw', hiddenId: string) {
       let initial = await board(dueSource, true);
-      expect(initial.items.some((item) => item.sourceRowId === supersededId)).toBe(false);
+      expect(initial.items.some((item) => item.sourceRowId === hiddenId)).toBe(false);
       if (change === 'split') {
         const item = itemFor(initial);
         const split = await splitPieces({ siteKey: site, parentItemId: item.itemId, itemRevision: item.itemRevision,
@@ -754,6 +756,10 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
         : change === 'override move' ? await request('PUT', '/overrides', { ...body, items: [{ ...moving, resourceCd: '1' }] })
         : await request('PUT', '/resource-order/bulk', { ...body, resourceCd: '1', items: [reference(itemFor(initial))] });
       expectSavedLane(saved, await board(dueSource, true));
+    }
+
+    it.each(laneChanges)('accepts a %s save (%s due) on a lane that holds a superseded order row', async (change, dueSource) => {
+      await saveLaneChange(change, dueSource, await addSupersededRow('9'));
     });
 
     it('keeps the live row and accepts a save when a newer superseded row shares its whole row key', async () => {
@@ -815,28 +821,8 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       }
     }
 
-    it.each([
-      ['rank', 'excel'], ['rank', 'scaw'], ['test bar', 'excel'], ['move in', 'excel'], ['override move', 'excel'], ['reorder', 'excel'], ['split', 'excel']
-    ] as const)('accepts a %s save (%s due) on a lane that holds a row dropped from the schedule mail', async (change, dueSource) => {
-      await withPresenceCutoff(4, async (droppedId) => {
-        let initial = await board(dueSource, true);
-        expect(initial.items.some((item) => item.sourceRowId === droppedId)).toBe(false);
-        if (change === 'split') {
-          const item = itemFor(initial);
-          const split = await splitPieces({ siteKey: site, parentItemId: item.itemId, itemRevision: item.itemRevision,
-            expectedPieceSetVersion: item.pieceSetVersion ?? 0, quantities: [2, 3] });
-          expect(split.pieces).toHaveLength(2);
-          initial = await board(dueSource, true);
-        }
-        const body = { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions, ...(dueSource === 'scaw' ? { dueSource } : {}) };
-        const moving = reference(itemFor(initial, rowIds[1]));
-        const saved = change === 'rank' || change === 'split' ? await request('PUT', '/rank', { ...body, ...reference(itemFor(initial)), alternateRank: 5 })
-          : change === 'test bar' ? await request('POST', '/test-bars', { ...body, resourceCd: '1', minutes: 20 })
-          : change === 'move in' ? await request('PUT', '/resource-move', { ...body, move: { ...moving, resourceCd: '1' }, items: [moving] })
-          : change === 'override move' ? await request('PUT', '/overrides', { ...body, items: [{ ...moving, resourceCd: '1' }] })
-          : await request('PUT', '/resource-order/bulk', { ...body, resourceCd: '1', items: [reference(itemFor(initial))] });
-        expectSavedLane(saved, await board(dueSource, true));
-      });
+    it.each(laneChanges)('accepts a %s save (%s due) on a lane that holds a row dropped from the schedule mail', async (change, dueSource) => {
+      await withPresenceCutoff(4, (droppedId) => saveLaneChange(change, dueSource, droppedId));
     });
 
     it('falls back to the earlier complete mail day, which still carried the dropped row, while the latest day is incomplete', async () => {
