@@ -711,6 +711,71 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       await exerciseLaneChange('1', change, 409);
     });
 
+    // #3361: a row superseded by an order renumbering is off the board, so it must not count in the saved lane revision either.
+    async function addSupersededRow(productNo: string, supplement = true) {
+      const superseded = await prisma.csvDashboardRow.create({ data: {
+        csvDashboardId: dashboardId, occurredAt: new Date('2026-11-10T00:00:00Z'), dataHash: `${site}-superseded-${productNo}`,
+        supersededAt: new Date('2026-11-11T00:00:00Z'),
+        rowData: { FSEIBAN: seiban, FHINCD: part, FSIGENCD: '1', FKOJUN: '1', ProductNo: productNo, FSIGENSHOYORYO: '100' }
+      } });
+      rowIds.push(superseded.id);
+      if (supplement) await prisma.productionScheduleOrderSupplement.create({ data: {
+        csvDashboardId: dashboardId, csvDashboardRowId: superseded.id, sourceCsvDashboardId: site,
+        productNo, resourceCd: '1', processOrder: '1', plannedQuantity: 5, plannedEndDate: new Date('2026-11-20T00:00:00Z')
+      } });
+      return superseded.id;
+    }
+
+    function expectSavedLane(saved: Awaited<ReturnType<typeof request>>, current: GrindingPlanningBoardResponse) {
+      expect(saved.statusCode, saved.body).toBe(200);
+      const revision = saved.json<{ laneRevisions?: Record<string, string> }>().laneRevisions?.['1'];
+      expect(revision).toEqual(expect.any(String));
+      expect(revision).toBe(current.laneRevisions?.['1']);
+    }
+
+    it.each([
+      ['rank', 'excel'], ['rank', 'scaw'], ['test bar', 'excel'], ['move in', 'excel'], ['override move', 'excel'], ['reorder', 'excel'], ['split', 'excel']
+    ] as const)('accepts a %s save (%s due) on a lane that holds a superseded order row', async (change, dueSource) => {
+      const supersededId = await addSupersededRow('9');
+      let initial = await board(dueSource, true);
+      expect(initial.items.some((item) => item.sourceRowId === supersededId)).toBe(false);
+      if (change === 'split') {
+        const item = itemFor(initial);
+        const split = await splitPieces({ siteKey: site, parentItemId: item.itemId, itemRevision: item.itemRevision,
+          expectedPieceSetVersion: item.pieceSetVersion ?? 0, quantities: [2, 3] });
+        expect(split.pieces).toHaveLength(2);
+        initial = await board(dueSource, true);
+      }
+      const body = { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions, ...(dueSource === 'scaw' ? { dueSource } : {}) };
+      const moving = reference(itemFor(initial, rowIds[1]));
+      const saved = change === 'rank' || change === 'split' ? await request('PUT', '/rank', { ...body, ...reference(itemFor(initial)), alternateRank: 5 })
+        : change === 'test bar' ? await request('POST', '/test-bars', { ...body, resourceCd: '1', minutes: 20 })
+        : change === 'move in' ? await request('PUT', '/resource-move', { ...body, move: { ...moving, resourceCd: '1' }, items: [moving] })
+        : change === 'override move' ? await request('PUT', '/overrides', { ...body, items: [{ ...moving, resourceCd: '1' }] })
+        : await request('PUT', '/resource-order/bulk', { ...body, resourceCd: '1', items: [reference(itemFor(initial))] });
+      expectSavedLane(saved, await board(dueSource, true));
+    });
+
+    it('keeps the live row and accepts a save when a newer superseded row shares its whole row key', async () => {
+      // Counted after ranking instead of before, the superseded row would win the key and hide the live row.
+      // The live row's supplement already holds this order number, so the superseded row gets none.
+      const supersededId = await addSupersededRow('1', false);
+      const initial = await board('excel', true);
+      expect(initial.items.some((item) => item.sourceRowId === supersededId)).toBe(false);
+      const saved = await request('PUT', '/rank', { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions,
+        ...reference(itemFor(initial)), alternateRank: 5 });
+      expectSavedLane(saved, await board('excel', true));
+    });
+
+    it('still rejects a save after another terminal changes a lane that holds a superseded order row', async () => {
+      await addSupersededRow('9');
+      const initial = await board('excel', true);
+      const body = { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions };
+      const changed = await request('PUT', '/rank', { ...body, ...reference(itemFor(initial)), alternateRank: 17 }, 'B');
+      expect(changed.statusCode, changed.body).toBe(200);
+      expectConflict(await request('POST', '/test-bars', { ...body, resourceCd: '1', minutes: 20 }), 'STALE_PLANNING_BOARD_LANE');
+    });
+
     async function exerciseLaneChange(resource: string, change: 'rank' | 'test bar' | 'auto split' | 'move in', status: number) {
       const initial = await board('excel', true);
       const item = itemFor(initial, rowIds[resource === '1' && change !== 'move in' ? 0 : 1]);
