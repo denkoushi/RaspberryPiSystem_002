@@ -55,6 +55,17 @@ class KioskLabwcConfigTests(unittest.TestCase):
                     )
                 self.assertEqual(path.read_text(), UPDATE(original))
 
+    def test_wayland_panel_bindings_preserve_existing_mouse_config(self):
+        original = '<labwc_config><mouse><default /></mouse></labwc_config>'
+        result = UPDATE(original, wayland=True)
+        root = ET.fromstring(result)
+        self.assertEqual(len(root.findall('mouse/default')), 1)
+        client = root.find("mouse/context[@name='Client']")
+        self.assertEqual(len(client.findall("mousebind[@action='Release']/action/query[@identifier='*__kiosk*']")), 5)
+        self.assertIn('pkill -USR2 -fx', client.find('mousebind/action/then/action/command').text)
+        self.assertEqual(UPDATE(result, wayland=True), result)
+        self.assertEqual(UPDATE(result), UPDATE(original))
+
     def test_rule_from_the_first_release_is_rewritten_in_place(self):
         # The first release wrote only identifier="Chromium", which labwc up to 0.9
         # never matched because it compares the WM_CLASS instance ("<host>__kiosk").

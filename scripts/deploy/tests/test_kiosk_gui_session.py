@@ -162,11 +162,11 @@ class KioskGuiSessionTests(unittest.TestCase):
             template = env.from_string(source)
             x11 = template.render(**context)
             wayland = template.render(**(context | {'kiosk_display_backend': host['kiosk_display_backend']}))
-            for line in ('export XDG_SESSION_TYPE=wayland', 'export WAYLAND_DISPLAY=wayland-0',
-                         'export XDG_RUNTIME_DIR=/run/user/$(id -u)', '${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}',
-                         'pgrep -u "$(id -u)" -x ibus-wayland', '/usr/libexec/ibus-wayland &'):
+            for line in ('export XDG_SESSION_TYPE=wayland', 'find_wayland_socket &&',
+                         'pgrep -u "$(id -u)" -x ibus-wayland', '/usr/libexec/ibus-wayland || true',
+                         'flock -n 9', 'sleep 3'):
                 self.assertIn(line, wayland)
-            self.assertLess(wayland.index('/usr/libexec/ibus-wayland &'), wayland.index('exec "${BROWSER_BIN}"'))
+            self.assertLess(wayland.index('kiosk-ibus-wayland.lock'), wayland.index('exec "${BROWSER_BIN}"'))
             self.assertIn('export XDG_SESSION_TYPE=x11', x11)
             self.assertNotIn('WAYLAND_DISPLAY', x11)
             self.assertNotIn('ibus-wayland', x11)
@@ -180,6 +180,34 @@ class KioskGuiSessionTests(unittest.TestCase):
             )
             for rendered in (x11, wayland):
                 subprocess.run(['bash', '-n'], input=rendered, text=True, check=True)
+
+        select_socket = wayland.split('find_wayland_socket() {', 1)[1].split('\n}', 1)[0]
+        self.assertIn('[[ -S "${socket}" ]]', select_socket)
+        # Exercise the same glob and file-type filtering without binding a socket in the sandbox.
+        select_socket = select_socket.replace('[[ -S ', '[[ -p ')
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            (runtime / 'wayland-0.lock').touch()
+            os.mkfifo(runtime / 'wayland-12')
+            os.mkfifo(runtime / 'wayland-2')
+            selected = subprocess.check_output(
+                ['bash', '-ec', 'find_wayland_socket() {' + select_socket + '\n}\n'
+                 'find_wayland_socket\nprintf "%s" "$WAYLAND_DISPLAY"'],
+                env={**os.environ, 'XDG_RUNTIME_DIR': directory}, text=True,
+            )
+            self.assertEqual(selected, 'wayland-12')
+
+    def test_wayland_hotcorner_and_health_follow_the_backend(self):
+        template = environment().from_string(
+            (ANSIBLE / 'roles/release_kiosk/templates/kiosk-hotcorner.service.j2').read_text())
+        health = next(task for task in load('roles/release_kiosk/tasks/health.yml')
+                      if task['name'] == 'Verify the Wayland Chromium process and IBus bridge')
+        guards = [environment().compile_expression(expr) for expr in health['when']]
+        for backend in ({}, {'kiosk_display_backend': 'x11'}, {'kiosk_display_backend': 'wayland'}):
+            wayland = backend.get('kiosk_display_backend') == 'wayland'
+            unit = template.render(ansible_user='kiosk', release_kiosk_user_uid={'stdout': '1000'}, **backend)
+            self.assertEqual('kiosk-hotcorner.py --wayland' in unit, wayland)
+            self.assertEqual(all(check(manage_kiosk_browser=True, **backend) for check in guards), wayland)
 
     def test_release_passes_labwc_option_only_on_wayland(self):
         edit = next(t for t in load('roles/release_kiosk/tasks/switch.yml')
@@ -341,7 +369,11 @@ class GuiSessionTransactionTests(unittest.TestCase):
         backend = load('roles/kiosk/tasks/resolve-browser.yml')[-1]
         _, version, guard, install = backend['block']
         self.assertEqual(version['ansible.builtin.command']['argv'], ['/usr/bin/labwc', '--version'])
-        self.assertEqual(install.pop('ansible.builtin.apt')['name'], 'ibus-wayland')
+        apt = install.pop('ansible.builtin.apt')
+        self.assertIn('ibus-wayland', apt['name'])
+        self.assertIn('gir1.2-gtklayershell-0.1', apt['name'])
+        self.assertIs(apt['update_cache'], True)
+        self.assertEqual(apt['cache_valid_time'], 3600)
         version['ansible.builtin.command']['argv'] = ['printf', '%s', '{{ version_output }}']
         install.pop('become')
         install['ansible.builtin.set_fact'] = {'bridge_install_reached': True}

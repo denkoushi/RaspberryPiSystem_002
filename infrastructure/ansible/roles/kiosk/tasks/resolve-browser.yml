@@ -145,9 +145,11 @@
              | regex_search('^labwc [0-9]+[.][0-9]+([.][0-9]+)?')
              | default('', true) | regex_replace('^labwc ', '') }}
 
-    - name: Install the IBus Wayland bridge
+    - name: Install the IBus bridge and GTK layer shell bindings for Wayland
       ansible.builtin.apt:
-        name: ibus-wayland
+        name: [ibus-wayland, python3-gi, gir1.2-gtklayershell-0.1]
         state: present
         install_recommends: false
+        update_cache: true
+        cache_valid_time: 3600
       become: true

@@ -56,6 +56,13 @@ MANAGED_CLOSE_BROWSER = re.compile(
     r"<!--\s*END ANSIBLE MANAGED: kiosk-close-browser\s*-->",
     re.DOTALL,
 )
+PANEL_HIDE_BEGIN = "<!-- BEGIN ANSIBLE MANAGED: kiosk-hide-panel -->"
+PANEL_HIDE_END = "<!-- END ANSIBLE MANAGED: kiosk-hide-panel -->"
+MANAGED_PANEL_HIDE = re.compile(
+    r"\n    " + PANEL_HIDE_BEGIN + r".*?" + PANEL_HIDE_END
+    + r"|\n  " + PANEL_HIDE_BEGIN + r".*?" + PANEL_HIDE_END + "\n",
+    re.DOTALL,
+)
 # Comments and quoted attributes must not be mistaken for structural tags.
 TOKENS = re.compile(
     r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<![^>]*>|"
@@ -112,6 +119,40 @@ def add_to_section(text: str, name: str, content: str, new_section: str | None =
     return text[: root_close.start()] + "\n  " + section + "\n" + text[root_close.start() :]
 
 
+def add_panel_hide_bindings(text: str) -> str:
+    mouse = ET.fromstring(text).find("{*}mouse")
+    lines = []
+    # Adding the first custom binding disables labwc's implicit defaults.
+    if mouse is None or (mouse.find("{*}default") is None and mouse.find(".//{*}mousebind") is None):
+        lines.append("<default />")
+    command = (
+        '<action name="Execute"><command>pkill -USR2 -fx '
+        "'/usr/bin/python3 /usr/local/bin/kiosk-hotcorner[.]py --wayland'</command></action>"
+    )
+    # Client bindings pass the button through and exclude the panel's layer
+    # surface. Restrict ordinary windows to the kiosk, leaving Wi-Fi dialogs alone.
+    for context in ("Client", "Desktop"):
+        lines.append(f'<context name="{context}">')
+        for button in ("Left", "Middle", "Right", "Side", "Extra"):
+            lines.append(f'  <mousebind button="{button}" action="Release">')
+            if context == "Client":
+                lines.extend((
+                    '    <action name="If">',
+                    '      <query identifier="*__kiosk*" />',
+                    f"      <then>{command}</then>",
+                    "    </action>",
+                ))
+            else:
+                lines.append(f"    {command}")
+            lines.append("  </mousebind>")
+        lines.append("</context>")
+    bindings = "\n    ".join(lines)
+    return add_to_section(
+        text, "mouse", f"{PANEL_HIDE_BEGIN}\n    {bindings}\n    {PANEL_HIDE_END}",
+        f"{PANEL_HIDE_BEGIN}\n  <mouse>\n    {bindings}\n  </mouse>\n  {PANEL_HIDE_END}",
+    )
+
+
 def update_config(text: str, wayland: bool = False) -> str:
     root_close, _ = root_sections(text)
     trailing = text[root_close.end() :]
@@ -139,6 +180,9 @@ def update_config(text: str, wayland: bool = False) -> str:
         text = MANAGED_CLOSE_BROWSER.sub(lambda _: CLOSE_BROWSER_BLOCK, text, count=1)
     else:
         text = add_to_section(text, "keyboard", CLOSE_BROWSER_BLOCK)
+    text = MANAGED_PANEL_HIDE.sub("", text, count=1)
+    if wayland:
+        text = add_panel_hide_bindings(text)
     ET.fromstring(text)
     return text
 

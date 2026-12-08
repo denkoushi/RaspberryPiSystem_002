@@ -7,12 +7,23 @@ export XAUTHORITY={{ kiosk_gui_home | default('/home/' ~ ansible_user) }}/.Xauth
 export GTK_USE_PORTAL=0
 export XDG_CURRENT_DESKTOP={{ kiosk_desktop | default('LXDE') }}
 export XDG_SESSION_TYPE={{ 'wayland' if kiosk_wayland else 'x11' }}
-{% if kiosk_wayland %}export WAYLAND_DISPLAY=wayland-0
-{% endif %}export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
-{% if kiosk_wayland or kiosk_unprivileged_session_enabled | default(false) | bool %}export XDG_RUNTIME_DIR=/run/user/$(id -u)
-# A graphical target can be active before this user's desktop is ready.
+{% if kiosk_wayland %}export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
+find_wayland_socket() {
+  local LC_ALL=C socket
+  for socket in "${XDG_RUNTIME_DIR}"/wayland-*; do
+    if [[ -S "${socket}" ]]; then
+      export WAYLAND_DISPLAY="${socket##*/}"
+      return 0
+    fi
+  done
+  return 1
+}
+{% else %}export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+{% if kiosk_unprivileged_session_enabled | default(false) | bool %}export XDG_RUNTIME_DIR=/run/user/$(id -u)
+{% endif %}{% endif %}{% if kiosk_wayland or kiosk_unprivileged_session_enabled | default(false) | bool %}# A graphical target can be active before this user's desktop is ready.
 for attempt in $(seq 1 60); do
-  if [[ -S {{ '"${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}"' if kiosk_wayland else '/tmp/.X11-unix/X0' }} && -S "${XDG_RUNTIME_DIR}/bus" ]] \
+  if {% if kiosk_wayland %}find_wayland_socket && [[ -S "${XDG_RUNTIME_DIR}/bus" ]]{% else %}[[ -S /tmp/.X11-unix/X0 && -S "${XDG_RUNTIME_DIR}/bus" ]]{% endif %} \
     && pgrep -u "$(id -u)" -x labwc >/dev/null \
 {% if not kiosk_wayland %}    && xset q >/dev/null 2>&1 \
 {% endif %}    && dbus-send --session --type=method_call --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames >/dev/null 2>&1; then
@@ -81,9 +92,16 @@ if [[ "${BROWSER_ENGINE}" == "chromium" ]]; then
     --unsafely-treat-insecure-origin-as-secure={{ kiosk_origin }},http://localhost:7071
     "${COMMON_FLAGS[@]}"
   )
-{% if kiosk_wayland %}  if ! pgrep -u "$(id -u)" -x ibus-wayland >/dev/null; then
-    /usr/libexec/ibus-wayland &
-  fi
+{% if kiosk_wayland %}  # systemd stops the entire service cgroup when Chromium exits or the unit stops.
+  (
+    flock -n 9 || exit 0
+    while true; do
+      if ! pgrep -u "$(id -u)" -x ibus-wayland >/dev/null; then
+        /usr/libexec/ibus-wayland || true
+      fi
+      sleep 3
+    done
+  ) 9>"${XDG_RUNTIME_DIR}/kiosk-ibus-wayland.lock" &
 {% endif %}  exec "${BROWSER_BIN}" "${CHROMIUM_FLAGS[@]}"
 elif [[ "${BROWSER_ENGINE}" == "firefox" ]]; then
   FIREFOX_FLAGS=(
