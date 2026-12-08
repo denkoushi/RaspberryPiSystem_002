@@ -172,6 +172,8 @@ class HermesTrialSettingsCatalogTest(unittest.TestCase):
         self.assertEqual(set(catalog["fixed_trial_settings"]), set(FIXED_ON))
         settings = {setting["key"]: setting for setting in catalog["operator_settings"]}
         self.assertEqual(list(settings), list(EXPECTED))
+        special = set(STANDARD_RELEASE["HERMES_TRIAL_SPECIAL_SETTINGS"]) | {"HERMES_RETRIEVAL_ENRICHMENT_IDS"}
+        self.assertEqual({key for key, setting in settings.items() if setting["values"] is None}, special)
 
         trial = tasks("hermes-search-trial")
         mutate = tasks("hermes-search-trial-maintenance-mutate")

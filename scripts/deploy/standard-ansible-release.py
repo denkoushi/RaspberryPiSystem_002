@@ -1111,7 +1111,10 @@ def hermes_trial_operator_environment(keys: Sequence[str]) -> dict[str, str]:
         elif key == "HERMES_RETRIEVAL_ENRICHMENT_IDS":
             value = ENRICHMENT_IDS_CONTAINER if enrichment_id_source() is not None else ""
         else:
-            value = HERMES_TRIAL_SPECIAL_SETTINGS[key](key)
+            validate = HERMES_TRIAL_SPECIAL_SETTINGS.get(key)
+            if validate is None:
+                raise UsageError(f"{key} has no values in hermes-trial-settings.json and no validator")
+            value = validate(key)
         if value:
             environment[key] = value
     return environment
