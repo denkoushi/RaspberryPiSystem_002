@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { PieceOperationBlockedError, withPieceOpResult } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict } from './planningBoardWriteConflict';
+import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
 import type { GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
@@ -172,7 +173,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
     }
     for (const [seiban, baseline] of current.awaitingItems) {
       const present = options.items.filter((item) => item.fseiban === seiban);
-      if (options.items !== baseline.items && (present.length > 0
+      // Shared refetches keep an unchanged array, so a new source revision also counts as a new read.
+      if ((options.items !== baseline.items || options.sourceRevision !== baseline.sourceRevision) && (present.length > 0
         ? present.some((item) => !baseline.stale.get(item.itemId)?.has(item.itemRevision) &&
           !baseline.items.some((old) => old.itemId === item.itemId && old.itemRevision === item.itemRevision))
         : options.sourceRevision !== baseline.sourceRevision)) {
@@ -210,6 +212,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
   }, [options.scope, options.items, options.order, options.sourceRevision, options.laneRevisions, revision, changed]);
   useEffect(() => { state.current.resume?.(true); }, [options.items, options.laneRevisions, options.snapshotId]);
 
+  const previousDisplay = useRef<{ scope: string; items: PlanningBoardDisplayItem[] } | undefined>(undefined);
   const display = useMemo(() => {
     const current = state.current;
     if (current.scope !== options.scope) return { items: options.items, order: options.order, uncheckedFseibans: options.uncheckedFseibans ?? [] };
@@ -223,10 +226,15 @@ export function usePlanningBoardWriteQueue(options: Options) {
       uncheckedFseibans: current.confirmedOrder?.uncheckedFseibans ?? options.uncheckedFseibans ?? []
     };
     for (const write of current.writes) result = write.apply(result);
+    if (previousDisplay.current?.scope === options.scope) {
+      // Acknowledgements and the subsequent GET can produce the same projection.
+      result = { ...result, items: sharePlanningBoardItems(previousDisplay.current.items, result.items) };
+    }
     return result;
   // Ref-owned queue mutations invalidate the projection through revision.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options.scope, options.items, options.order, options.uncheckedFseibans, revision]);
+  useLayoutEffect(() => { previousDisplay.current = { scope: options.scope, items: display.items }; }, [options.scope, display.items]);
 
   const testBarTiming = useMemo(() => ({
     project: (bars: GrindingPlanningBoardTestBar[]) => {
@@ -354,7 +362,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
           const advance = ownSave && viewed && ownSave.boardVersion > viewed.boardVersion ? ownSave : undefined;
           const requestRevision = !next.guardOrder ? current.sourceRevision : advance
             ? JSON.stringify({ ...viewed, boardVersion: advance.boardVersion }) : viewedRevision;
-          const requestItems = latest.current.items;
+          const { items: requestItems, sourceRevision: readRevision } = latest.current;
           const sentLanes = new Map<string, string>();
           try {
             const laneRevisions: PlanningBoardWriteContext['laneRevisions'] = next.laneBaseline && ((resources) => Object.fromEntries(resources.flatMap((cd) => {
@@ -405,7 +413,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
             }
             if (result.awaitItemRefresh) {
               const stale = new Map([...current.confirmed].map(([id, saved]) => [id, new Set([...saved.stale, saved.item.itemRevision])]));
-              for (const seiban of next.seibans) current.awaitingItems.set(seiban, { items: requestItems, sourceRevision: requestRevision, stale });
+              for (const seiban of next.seibans) current.awaitingItems.set(seiban, { items: requestItems, sourceRevision: readRevision, stale });
             }
             if (result.pieceSet && Number.isSafeInteger(result.pieceSet.pieceSetVersion)) {
               const saved = result.pieceSet;
