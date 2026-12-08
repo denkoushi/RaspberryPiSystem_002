@@ -1,4 +1,4 @@
-import { isStocktakeComplete } from '@raspi-system/slip-match-core';
+import { isStocktakeComplete, STOCKTAKE_PHOTO_SLOTS } from '@raspi-system/slip-match-core';
 import { z } from 'zod';
 
 import type { FastifyInstance } from 'fastify';
@@ -22,7 +22,7 @@ const stocktake = '/mobile-placement/stocktake';
 const admin = '/admin/stocktake';
 const terminal = { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } };
 const targetParams = z.object({ targetId: z.uuid() });
-const photoParams = targetParams.extend({ slot: z.enum(['1', '2', '3']).transform(Number) });
+const photoParams = targetParams.extend({ slot: z.enum(STOCKTAKE_PHOTO_SLOTS.map(String) as [string, ...string[]]).transform(Number) });
 const slipKind = z.enum(['transfer', 'actual']);
 const rawSlip = z.string().max(512).refine(value => value.trim().length > 0 && !value.includes('\0'));
 const slipQuery = z.object({ raw: rawSlip, kind: slipKind.optional() });
