@@ -1,4 +1,3 @@
-import { replaceEqualDeep } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Fragment, memo, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -19,6 +18,7 @@ import {
   resolveGrindingPlanningBoardDueDate,
   resolveGrindingPlanningBoardResource
 } from './sortGrindingPlanningBoardItems';
+import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 import { usePlanningBoardTableVirtualizer } from './usePlanningBoardTableVirtualizer';
 
 import type { PlanningBoardAllocation } from './types';
@@ -416,9 +416,9 @@ export const PlanningBoardItemTable = memo(function PlanningBoardItemTable({
   const pieceActions = useContext(PlanningBoardPiecesContext);
   const chipsByPart = usePlanningBoardProcessChips();
   // Match by ID: splitting inserts/removes rows, so array-index sharing is insufficient.
-  const previousItems = useRef(new Map<string, GrindingPlanningBoardItem>());
-  const rowItems = useMemo(() => new Map(items.map((item) =>
-    [item.itemId, replaceEqualDeep(previousItems.current.get(item.itemId), item)])), [items]);
+  const previousItems = useRef<readonly GrindingPlanningBoardItem[] | undefined>(undefined);
+  const sharedItems = useMemo(() => sharePlanningBoardItems(previousItems.current, items), [items]);
+  const rowItems = useMemo(() => new Map(sharedItems.map((item) => [item.itemId, item])), [sharedItems]);
   const rootRef = useRef<HTMLDivElement>(null);
   const { rows, bottomPadding, measureRow } = usePlanningBoardTableVirtualizer(
     rootRef, items, virtualize, focusedSeiban, scanFocusKey, draggedItemId
@@ -426,7 +426,7 @@ export const PlanningBoardItemTable = memo(function PlanningBoardItemTable({
   const columnCount = onCompleteToggle ? 5 : 4;
   const callbacks = { onToggleItem, onCompleteToggle, onResourceClick, onRankChange, onSpecialDueClick, onResourcePointerDown };
   const latest = useRef({ callbacks, rowItems });
-  useLayoutEffect(() => { latest.current = { callbacks, rowItems }; previousItems.current = rowItems; });
+  useLayoutEffect(() => { latest.current = { callbacks, rowItems }; previousItems.current = sharedItems; });
   // Like the Gantt rows, stable handlers always resolve the latest acknowledged item.
   const rowActions = useMemo(() => {
     const current = (item: GrindingPlanningBoardItem) => latest.current.rowItems.get(item.itemId) ?? item;

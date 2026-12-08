@@ -31,6 +31,23 @@ function setup(laneRevisions?: Record<string, string>) {
   return { ...hook, save, requests, refresh, onError, failed, change, saved };
 }
 describe('planning board background writes', () => {
+  it('shows a new rank before the read and retains the acknowledged projection when the read catches up', async () => {
+    const h = setup();
+    const before = h.result.current.items;
+    h.refresh.mockImplementation(() => new Promise(() => {}));
+    h.change('a', 2, false);
+    expect(h.result.current.items[0]?.alternateRank).toBe(2);
+    expect(h.result.current.items[1]).toBe(before[1]);
+    expect(h.refresh).not.toHaveBeenCalled();
+
+    await act(async () => { h.requests[0]!.resolve(h.saved('a', 2, 1)); });
+    const acknowledged = h.result.current.items;
+    expect(acknowledged[0]).toMatchObject({ alternateRank: 2, version: 1, itemRevision: 'a-1' });
+    expect(h.refresh).toHaveBeenCalledOnce();
+    h.rerender({ data: structuredClone(acknowledged), scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' });
+    expect(h.result.current.items).toBe(acknowledged);
+  });
+
   it.each(['split', 'merge'] as const)('waits for the affected lane revision after %s and saves on another lane meanwhile', async (operation) => {
     const h = setup({ '305': 'old', '584': 'other' });
     const reads: Array<(result: { isError: boolean }) => void> = [];
@@ -335,6 +352,24 @@ describe('planning board background writes', () => {
     h.rerender({ data: [{ ...sameSeiban[0], itemRevision: 'a-1' }, sameSeiban[1]],
       scope: 'site:grinding', order: ['a'], sourceRevision: 'board-1' });
     expect(h.result.current.hasPendingSeiban('a', true)).toBe(false);
+  });
+  it('resumes an item write after a failed due refresh when only the board revision changes', async () => {
+    const h = setup();
+    const props = { data: [items[1]], scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' };
+    h.rerender(props);
+    h.refresh.mockResolvedValue({ isError: true });
+    act(() => {
+      h.result.current.enqueue({ label: '納期', itemIds: [], seibans: ['a'], wholeSeiban: true,
+        apply: (display) => display, save: h.save });
+    });
+    await act(async () => h.requests[0].resolve({ awaitItemRefresh: true }));
+    const saveItem = vi.fn(async () => 'saved');
+    let queued!: Promise<string>;
+    await act(async () => { queued = h.result.current.runItemWrite(items[0], saveItem, { wait: true }); });
+    expect(saveItem).not.toHaveBeenCalled();
+    await act(async () => h.rerender({ ...props, sourceRevision: 'board-1' }));
+    expect(saveItem).toHaveBeenCalledOnce();
+    await expect(queued).resolves.toBe('saved');
   });
   it('ignores old responses and queued input after scope changes', async () => {
     const h = setup(); h.change('a', 1); h.change('a', 2);

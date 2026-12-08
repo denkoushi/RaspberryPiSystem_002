@@ -64,6 +64,22 @@ describe('usePlanningBoardPageData', () => {
     expect(h.result.current.data?.items).toEqual([]);
   });
 
+  it('shares unchanged items by ID after a save changes their positions in the response', () => {
+    const h = setup();
+    const other = { ...piece, itemId: 'piece:b', pieceId: 'b' };
+    const initial = { ...h.response, items: [piece, other] };
+    h.rerender({ ...h.props, response: initial });
+    const previous = h.result.current.data!;
+    const saved = { ...piece, alternateRank: 2, itemRevision: 'rev-a-saved', version: 2 };
+    const response = structuredClone({ ...initial, items: [other, saved], sourceRevision: 'saved', boardVersion: 2 });
+    h.rerender({ ...h.props, response });
+    expect(h.result.current.data?.items[0]).toBe(previous.items[1]);
+    expect(h.result.current.data?.items[1]).toEqual(saved);
+    expect(h.result.current.data?.registeredFseibans).toBe(previous.registeredFseibans);
+    expect(h.result.current.data?.resourceCategories).toBe(previous.resourceCategories);
+    expect(h.result.current.data?.sourceRevision).toBe('saved');
+  });
+
   it.each(['cutting', 'general', 'seiban', 'all', 'scaw'])('updates on a scope switch to %s even with equal placeholder content', (scope) => {
     const h = setup();
     const previous = h.result.current.data;
