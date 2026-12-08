@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { findOrOpenPartMeasurementSheet, getResolvedClientKey } from '../../api/client';
 import { isGrindingResourceCd } from '../kiosk/productionSchedule/resourceCategory';
 
-import { resolveKioskPartMeasurementSheetEditPath } from './kioskPartMeasurementSheetNavigation';
+import { navigateAfterFindOrOpen } from './navigateAfterFindOrOpen';
 import { savePartMeasurementProcessGroup } from './processGroupStorage';
 
 import type { PartMeasurementProcessGroup } from './types';
@@ -50,26 +50,7 @@ export function useKioskOpenPartMeasurementFromScheduleRow() {
           },
           clientKey
         );
-        if (res.mode === 'resume_draft' || res.mode === 'created_draft' || res.mode === 'view_finalized') {
-          void navigate(resolveKioskPartMeasurementSheetEditPath(res.sheet), { state: { fkojun } });
-          return;
-        }
-        if (res.mode === 'needs_template' && res.header) {
-          const h = res.header;
-          void navigate('/kiosk/part-measurement/template/pick', {
-            state: {
-              productNo: h.productNo,
-              fseiban: h.fseiban,
-              fhincd: h.fhincd,
-              fhinmei: h.fhinmei,
-              resourceCd: h.resourceCd,
-              fkojun,
-              processGroup: h.processGroup,
-              machineName: h.machineName,
-              scheduleRowId: row.id,
-              scannedBarcodeRaw: productNo
-            }
-          });
+        if (navigateAfterFindOrOpen(navigate, res, { fkojun, scheduleRowId: row.id, scannedBarcodeRaw: productNo })) {
           return;
         }
         void navigate('/kiosk/part-measurement', {

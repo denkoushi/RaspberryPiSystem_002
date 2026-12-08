@@ -1,6 +1,12 @@
 import { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
+import {
+  assertDecimalPlacesWithinLimit,
+  countDecimalPlacesString,
+  isValueWithinTolerance,
+  parseDecimal
+} from './self-inspection/shared.js';
 
 type TemplateItemForPaperValue = {
   id: string;
@@ -71,54 +77,4 @@ export function validateSelfInspectionPaperConfirmedValues(
       overwriteExisting: raw.overwriteExisting === true
     };
   });
-}
-
-function parseDecimal(value: string | number | null | undefined): Prisma.Decimal | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return null;
-    return new Prisma.Decimal(String(value));
-  }
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    return new Prisma.Decimal(trimmed);
-  } catch {
-    return null;
-  }
-}
-
-function countDecimalPlacesString(raw: string): number {
-  const s = raw.trim();
-  const index = s.indexOf('.');
-  if (index < 0) return 0;
-  return s.length - index - 1;
-}
-
-function assertDecimalPlacesWithinLimit(decimalValue: Prisma.Decimal, decimalPlaces: number): void {
-  const quantized = decimalValue.toDecimalPlaces(decimalPlaces, Prisma.Decimal.ROUND_HALF_UP);
-  if (!decimalValue.equals(quantized)) {
-    throw new ApiError(400, `小数桁数は最大${decimalPlaces}桁です`);
-  }
-}
-
-function isValueWithinTolerance(
-  item: {
-    lowerLimit: Prisma.Decimal | null;
-    upperLimit: Prisma.Decimal | null;
-    depthMode?: 'MEASURED' | 'THROUGH' | string | null;
-  },
-  decimalValue: Prisma.Decimal
-): boolean {
-  if (String(item.depthMode ?? 'MEASURED').toUpperCase() === 'THROUGH') {
-    return true;
-  }
-  if (item.lowerLimit == null || item.upperLimit == null) {
-    return false;
-  }
-  const lower = item.lowerLimit;
-  const upper = item.upperLimit;
-  const lo = lower.lessThanOrEqualTo(upper) ? lower : upper;
-  const hi = lower.lessThanOrEqualTo(upper) ? upper : lower;
-  return decimalValue.greaterThanOrEqualTo(lo) && decimalValue.lessThanOrEqualTo(hi);
 }

@@ -20,6 +20,14 @@
 - 2 は `infrastructure/ansible/roles/release_kiosk/tasks/host-hdmi-4kp60.yml` が通常のデプロイの後処理で保つ。inventory で `kiosk_hdmi_enable_4kp60: true` の端末(今は raspberrypi4 だけ)に、行が無ければ `[all]` の末尾に1行だけ足す(控えは `/var/backups/config.txt.<時刻>`)。再起動はしないので、次の起動から効く。末尾の節が `[all]` でないときや別の値が入っているときは触らずに報告だけする。
 - 1 と 3 は人の作業。端末やモニタを替えたら、この2つも合わせて確かめる。
 
+## Chromium の Wayland 起動
+
+- 4K でのドラッグ中の描画を改善するため、inventory の `raspberrypi4`（kensakuMain）だけに `kiosk_display_backend: wayland` を設定する。実機試行では SwapBuffers が約40ms から約4ms になり、ドラッグ中の画面更新が約3割増えた。
+- 標準リリースは labwc 0.20 以上を確認し、日本語入力に必要な `ibus-wayland` を導入する。元に戻すときは `kiosk_display_backend: x11` に変更して標準リリースを適用する。導入済みのパッケージは残る。
+- 反映後は Chromium の `chrome://version` で `--ozone-platform=wayland` を確認し、`pgrep -u kiosk-display -x ibus-wayland` で入力ブリッジの稼働を確認する。製番ボードでタイトルバーが出ないこと、日本語入力とドラッグができることを確かめる。
+- ポインタを左上の隅に0.3秒置くと Wi-Fi パネルが開き、製番ボードをクリックすると閉じることを確認する。
+- 製番ボードの入力欄で日本語を入力して変換し、変換候補の窓が表示されることを確認する。
+
 ## 残り
 
 - 札を離した後の 0.4〜1.3 秒の固まり(保存→ボードの取り直し→描き直し)は出力とは別の問題で、プログラム側で直す。

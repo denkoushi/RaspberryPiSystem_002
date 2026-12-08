@@ -108,3 +108,48 @@
     - kiosk_browser_engine_resolved == 'firefox'
     - not (firefox_esr_binary_stat.stat.exists | default(false))
     - not (firefox_binary_stat.stat.exists | default(false))
+
+- name: Prepare the non-default kiosk display backend
+  when:
+    - manage_kiosk_browser | default(false) | bool
+    - kiosk_display_backend | default('x11') != 'x11'
+  block:
+    - name: Require a supported kiosk display backend and browser
+      ansible.builtin.assert:
+        that:
+          - kiosk_display_backend == 'wayland'
+          - kiosk_browser_engine_resolved == 'chromium'
+        fail_msg: kiosk_display_backend は x11 または wayland を指定してください。wayland は Chromium 専用です。
+
+    - name: Read the installed labwc version
+      ansible.builtin.command:
+        argv: [/usr/bin/labwc, --version]
+      register: kiosk_labwc_version_result
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Require labwc 0.20 or newer for Wayland kiosks
+      ansible.builtin.assert:
+        that:
+          - kiosk_labwc_version_result.rc == 0
+          - kiosk_labwc_version | length > 0
+          - kiosk_labwc_version is version('0.20', '>=')
+        fail_msg: >-
+          kiosk_display_backend=wayland には labwc 0.20 以上が必要です
+          （検出結果 {{ kiosk_labwc_version_result.stdout | default('') | trim or '不明' }}）。
+          labwc を別途更新するか、kiosk_display_backend を x11 に戻してください。
+      vars:
+        kiosk_labwc_version: >-
+          {{ kiosk_labwc_version_result.stdout | default('')
+             | regex_search('^labwc [0-9]+[.][0-9]+([.][0-9]+)?')
+             | default('', true) | regex_replace('^labwc ', '') }}
+
+    - name: Install the IBus bridge and GTK layer shell bindings for Wayland
+      ansible.builtin.apt:
+        name: [ibus-wayland, python3-gi, gir1.2-gtklayershell-0.1]
+        state: present
+        install_recommends: false
+        update_cache: true
+        cache_valid_time: 3600
+      become: true

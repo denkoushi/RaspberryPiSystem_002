@@ -3,6 +3,7 @@ import { PartMeasurementSheetStatus, Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 import { escapeCsvCell as esc } from '../../lib/csv.js';
+import { resolveMachineNameForSeiban } from '../production-schedule/production-schedule-lookup.service.js';
 import { EmployeeService } from '../tools/employee.service.js';
 import { apiProcessGroupToPrisma, parseApiProcessGroup } from './part-measurement-process-group.adapter.js';
 import {
@@ -287,6 +288,8 @@ export class PartMeasurementSheetService {
       return { mode: 'needs_resolve' as const, sheet: null };
     }
 
+    const machineName = input.machineName?.trim() ||
+      (input.scheduleRowId ? await resolveMachineNameForSeiban(fseiban) : null);
     if (!template) {
       return {
         mode: 'needs_template' as const,
@@ -296,7 +299,7 @@ export class PartMeasurementSheetService {
           fseiban,
           fhincd,
           fhinmei,
-          machineName: input.machineName?.trim() || null,
+          machineName,
           resourceCd,
           processGroup: group,
           fkojun
@@ -309,7 +312,7 @@ export class PartMeasurementSheetService {
       fseiban,
       fhincd,
       fhinmei,
-      machineName: input.machineName ?? null,
+      machineName,
       resourceCdSnapshot: resourceCd,
       processGroup: input.processGroup,
       templateId: template.id,
@@ -459,7 +462,7 @@ export class PartMeasurementSheetService {
     const take = Math.min(Math.max(params.limit, 1), 100);
     const rows = await prisma.partMeasurementSheet.findMany({
       where: productionPartMeasurementSheetWhere({ status: 'DRAFT' }),
-      orderBy: [{ updatedAt: 'desc' }],
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       take: take + 1,
       cursor: params.cursor ? { id: params.cursor } : undefined,
       skip: params.cursor ? 1 : 0,
@@ -474,13 +477,11 @@ export class PartMeasurementSheetService {
       }
     });
     let nextCursor: string | null = null;
-    let list = rows;
     if (rows.length > take) {
-      const last = rows.pop();
-      nextCursor = last?.id ?? null;
-      list = rows;
+      rows.pop();
+      nextCursor = rows.at(-1)?.id ?? null;
     }
-    return { sheets: list, nextCursor };
+    return { sheets: rows, nextCursor };
   }
 
   async listFinalized(params: {
@@ -519,7 +520,7 @@ export class PartMeasurementSheetService {
 
     const rows = await prisma.partMeasurementSheet.findMany({
       where: productionPartMeasurementSheetWhere(baseWhere),
-      orderBy: [{ finalizedAt: 'desc' }, { updatedAt: 'desc' }],
+      orderBy: [{ finalizedAt: 'desc' }, { updatedAt: 'desc' }, { id: 'desc' }],
       take: take + 1,
       cursor: params.cursor ? { id: params.cursor } : undefined,
       skip: params.cursor ? 1 : 0,
@@ -534,13 +535,11 @@ export class PartMeasurementSheetService {
       }
     });
     let nextCursor: string | null = null;
-    let list = rows;
     if (rows.length > take) {
-      const last = rows.pop();
-      nextCursor = last?.id ?? null;
-      list = rows;
+      rows.pop();
+      nextCursor = rows.at(-1)?.id ?? null;
     }
-    return { sheets: list, nextCursor };
+    return { sheets: rows, nextCursor };
   }
 
   async patch(id: string, input: PatchSheetInput, clientDeviceId?: string | null) {
