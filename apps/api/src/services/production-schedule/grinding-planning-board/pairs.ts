@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
-import { isSerializationFailure, rethrowWriteConflict } from '../../../lib/serialization-failure.js';
+import { retryOnSerializationFailure, rethrowWriteConflict } from '../../../lib/serialization-failure.js';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { STATIC_GRINDING_RESOURCE_CDS } from '../policies/resource-category-policy.service.js';
@@ -13,7 +13,6 @@ type PlanningPair = Prisma.ProductionScheduleGrindingPlanningBoardPairGetPayload
 type PairPart = { partCode: string; partName: string };
 type CountedPairPart = PairPart & { seibanCount: number };
 const PAIR_STATUS_NAME_TERMS = ['足', '脚', 'スタンド'] as const;
-const MAX_PAIR_TRANSACTION_ATTEMPTS = 6;
 
 const grindingRows = () => Prisma.sql`
   WITH grinding_rows AS (
@@ -60,17 +59,17 @@ export async function createPlanningPair(siteKey: string, pair: Omit<PlanningPai
     });
   };
   // Serializable protects membership in both columns. A deferred lane bump can conflict at COMMIT.
-  for (let attempt = 0; attempt < MAX_PAIR_TRANSACTION_ATTEMPTS; attempt += 1) {
-    try {
-      return await prisma.$transaction(insertPair, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-    } catch (error) {
-      if (!isSerializationFailure(error) || attempt === MAX_PAIR_TRANSACTION_ATTEMPTS - 1) {
-        rethrowWriteConflict(error, 'STALE_PLANNING_PAIRS', '組が更新されています。再読み込みしてください', { uniqueViolation: true });
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1) + Math.floor(Math.random() * 10)));
-    }
+  const conflict = (error: unknown): never =>
+    rethrowWriteConflict(error, 'STALE_PLANNING_PAIRS', '組が更新されています。再読み込みしてください', { uniqueViolation: true });
+  try {
+    return await retryOnSerializationFailure(
+      () => prisma.$transaction(insertPair, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }),
+      conflict
+    );
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    return conflict(error);
   }
-  throw new Error('unreachable');
 }
 
 export async function deletePlanningPair(siteKey: string, id: string) {
