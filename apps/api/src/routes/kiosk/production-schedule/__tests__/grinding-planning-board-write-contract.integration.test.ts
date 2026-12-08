@@ -776,6 +776,71 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       expectConflict(await request('POST', '/test-bars', { ...body, resourceCd: '1', minutes: 20 }), 'STALE_PLANNING_BOARD_LANE');
     });
 
+    // The board hides an unfinished row that the last complete day of schedule mail no longer carried.
+    // The save side computes that cutoff separately, so both must agree on which rows the lane holds.
+    async function withPresenceCutoff(messages: number, run: (droppedId: string) => Promise<void>) {
+      const day = new Date('2099-01-01T01:00:00Z'); // 10:00 JST: later than any real ingest, so it decides the cutoff.
+      const dropped = await prisma.csvDashboardRow.create({ data: {
+        csvDashboardId: dashboardId, occurredAt: new Date('2026-11-10T00:00:00Z'), dataHash: `${site}-dropped`,
+        rowData: { FSEIBAN: seiban, FHINCD: `${part}-dropped`, FSIGENCD: '1', FKOJUN: '1', ProductNo: '7', FSIGENSHOYORYO: '100' }
+      } });
+      rowIds.push(dropped.id);
+      await prisma.productionScheduleOrderSupplement.create({ data: {
+        csvDashboardId: dashboardId, csvDashboardRowId: dropped.id, sourceCsvDashboardId: site,
+        productNo: '7', resourceCd: '1', processOrder: '1', plannedQuantity: 5, plannedEndDate: new Date('2026-11-20T00:00:00Z')
+      } });
+      // Seen exactly at the cutoff (00:00 JST) still counts as present.
+      const seenHashes = [`${site}-0`, `${site}-1`];
+      await prisma.productionScheduleRowSeen.createMany({ data: seenHashes.map((dataHash) => ({ dataHash, lastSeenAt: new Date('2098-12-31T15:00:00Z') })) });
+      await prisma.csvDashboardIngestRun.createMany({ data: Array.from({ length: messages }, (_, index) => ({
+        csvDashboardId: dashboardId, status: 'COMPLETED' as const, messageId: `${site}-mail-${index}`, messageSubject: site,
+        startedAt: day, sourceReceivedAt: day, rowSeenRecordedAt: day, completedAt: day
+      })) });
+      try {
+        await run(dropped.id);
+      } finally {
+        await prisma.csvDashboardIngestRun.deleteMany({ where: { messageSubject: site } });
+        await prisma.productionScheduleRowSeen.deleteMany({ where: { dataHash: { in: seenHashes } } });
+      }
+    }
+
+    it.each([
+      ['rank', 'excel'], ['rank', 'scaw'], ['test bar', 'excel'], ['move in', 'excel'], ['override move', 'excel'], ['reorder', 'excel']
+    ] as const)('accepts a %s save (%s due) on a lane that holds a row dropped from the schedule mail', async (change, dueSource) => {
+      await withPresenceCutoff(4, async (droppedId) => {
+        const initial = await board(dueSource, true);
+        expect(initial.items.some((item) => item.sourceRowId === droppedId)).toBe(false);
+        const body = { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions, ...(dueSource === 'scaw' ? { dueSource } : {}) };
+        const moving = reference(itemFor(initial, rowIds[1]));
+        const saved = change === 'rank' ? await request('PUT', '/rank', { ...body, ...reference(itemFor(initial)), alternateRank: 5 })
+          : change === 'test bar' ? await request('POST', '/test-bars', { ...body, resourceCd: '1', minutes: 20 })
+          : change === 'move in' ? await request('PUT', '/resource-move', { ...body, move: { ...moving, resourceCd: '1' }, items: [moving] })
+          : change === 'override move' ? await request('PUT', '/overrides', { ...body, items: [{ ...moving, resourceCd: '1' }] })
+          : await request('PUT', '/resource-order/bulk', { ...body, resourceCd: '1', items: [reference(itemFor(initial))] });
+        expectSavedLane(saved, await board(dueSource, true));
+      });
+    });
+
+    it('shows and counts the dropped row while the last mail day is incomplete', async () => {
+      await withPresenceCutoff(3, async (droppedId) => {
+        const initial = await board('excel', true);
+        expect(initial.items.some((item) => item.sourceRowId === droppedId)).toBe(true);
+        const saved = await request('PUT', '/rank', { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions,
+          ...reference(itemFor(initial)), alternateRank: 5 });
+        expectSavedLane(saved, await board('excel', true));
+      });
+    });
+
+    it('still rejects a save after another terminal changes a lane that holds a dropped row', async () => {
+      await withPresenceCutoff(4, async () => {
+        const initial = await board('excel', true);
+        const body = { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions };
+        const changed = await request('PUT', '/rank', { ...body, ...reference(itemFor(initial)), alternateRank: 17 }, 'B');
+        expect(changed.statusCode, changed.body).toBe(200);
+        expectConflict(await request('POST', '/test-bars', { ...body, resourceCd: '1', minutes: 20 }), 'STALE_PLANNING_BOARD_LANE');
+      });
+    });
+
     async function exerciseLaneChange(resource: string, change: 'rank' | 'test bar' | 'auto split' | 'move in', status: number) {
       const initial = await board('excel', true);
       const item = itemFor(initial, rowIds[resource === '1' && change !== 'move in' ? 0 : 1]);
