@@ -26,6 +26,7 @@ const draft = (partial: Partial<ScheduleDraftForValidation> = {}): ScheduleDraft
   leaderOrderResourceCdsText: '',
   selfInspectionTargetMode: 'kiosk_active_sessions',
   selfInspectionMachineName: '',
+  selfInspectionSlideIntervalStr: '',
   ...partial,
 });
 

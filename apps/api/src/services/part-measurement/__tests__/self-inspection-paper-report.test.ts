@@ -30,10 +30,12 @@ const { tx, prisma } = vi.hoisted(() => {
     tx,
     prisma: {
       $transaction: vi.fn(async (run: (db: typeof tx) => unknown) => run(tx)),
+      selfInspectionPaperReport: { findUnique: vi.fn() },
       csvDashboardRow: { findFirst: vi.fn() },
       employee: { findFirst: vi.fn() },
       measuringInstrumentTag: { findUnique: vi.fn() },
-      partMeasurementTemplate: { findFirst: vi.fn() }
+      partMeasurementTemplate: { findFirst: vi.fn() },
+      productionScheduleOrderSupplement: { findFirst: vi.fn() }
     }
   };
 });
@@ -150,6 +152,20 @@ describe('SelfInspectionPaperReportIssueService', () => {
     tx.selfInspectionSession.create.mockImplementation(async ({ data }) => ({ ...session, ...data }));
     tx.selfInspectionItemInvalidation.findUnique.mockResolvedValue(null);
     tx.selfInspectionPaperReport.create.mockResolvedValue({ id: 'report-1' });
+  });
+
+  it.each(['SUPERSEDED', 'CANCELLED'])('rejects printing a %s report for an active session', async (status) => {
+    prisma.selfInspectionPaperReport.findUnique.mockResolvedValueOnce({ status, session });
+
+    await expect(new SelfInspectionPaperReportIssueService().getPrintReport('report-1'))
+      .rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('returns a valid report for printing', async () => {
+    const report = { status: 'ISSUED', session };
+    prisma.selfInspectionPaperReport.findUnique.mockResolvedValueOnce(report);
+
+    await expect(new SelfInspectionPaperReportIssueService().getPrintReport('report-1')).resolves.toBe(report);
   });
 
   it('initializes both workflow fields when issuing a report for a new session', async () => {
@@ -290,6 +306,26 @@ describe('SelfInspectionPaperImportService', () => {
     });
     tx.selfInspectionPaperReportPage.count.mockResolvedValue(2);
     tx.selfInspectionPaperOcrReview.findMany.mockResolvedValue([{ pageId: 'page-1' }]);
+  });
+
+  it('clears the old pending review when paper import corrects the value within tolerance', async () => {
+    const existingValue = {
+      id: 'value-1', templateItemId: 'item-1', value: new Prisma.Decimal('2.5'),
+      reviewStatus: 'PENDING', outOfToleranceAcknowledgedAt: new Date()
+    };
+    tx.selfInspectionLotEntry.findUnique.mockResolvedValue({
+      id: 'entry-1', updatedAt: new Date(), values: [existingValue]
+    });
+    tx.selfInspectionMeasurementValue.update.mockImplementationOnce(async ({ data }) =>
+      Object.assign(existingValue, data)
+    );
+
+    await new SelfInspectionPaperImportService().confirmReview('review-1', { values: [confirmedValue(0)] });
+
+    expect(existingValue).toMatchObject({
+      value: new Prisma.Decimal('1.5'), reviewStatus: 'NOT_REQUIRED',
+      finalReviewStatus: null, outOfToleranceAcknowledgedAt: null
+    });
   });
 
   it('rejects a valid session entry index from another page before writing', async () => {
