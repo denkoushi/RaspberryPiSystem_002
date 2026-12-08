@@ -5,6 +5,7 @@ import { ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX } from '@raspi-system/shared-ty
 import type { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
+import { shiftProcedurePageIndexes } from './assembly-procedure-document-page-index-rows.js';
 import { hasProcedurePageTemplateReferences } from './assembly-procedure-document-page-references.js';
 import { overlayToCreateDataFromRow } from './assembly-procedure-overlay.persistence.js';
 import type { AssemblyProcedureDocumentRevisionRecord } from './assembly-procedure-document-revision.service.js';
@@ -48,21 +49,9 @@ export async function copyProcedurePages(
 export async function shiftProcedurePages(
   tx: Prisma.TransactionClient, documentId: string, afterPageIndex: number, count: number, templateConflictMessage: string
 ) {
-  const later = { gt: afterPageIndex };
-  const where = { assemblyProcedureDocumentId: documentId, pageIndex: later };
   if (await hasProcedurePageTemplateReferences(tx, documentId, { gte: afterPageIndex + 1 })) {
     throw new ApiError(409, templateConflictMessage);
   }
-  // Descending updates avoid unique-index collisions. The page FK moves overlays with their page.
-  const pages = await tx.assemblyProcedureDocumentPage.findMany({ where: { documentId, pageIndex: later }, orderBy: { pageIndex: 'desc' } });
-  for (const page of pages) {
-    await tx.assemblyProcedureDocumentPage.update({ where: { documentId_pageIndex: { documentId, pageIndex: page.pageIndex } }, data: { pageIndex: page.pageIndex + count } });
-  }
-  const links = await tx.procedureVideoLink.findMany({ where, orderBy: { pageIndex: 'desc' } });
-  for (const link of links) {
-    await tx.procedureVideoLink.update({ where: { id: link.id }, data: { pageIndex: link.pageIndex + count } });
-  }
-  const feedbackUpdate = { where: { documentId, pageIndex: later }, data: { pageIndex: { increment: count } } };
-  await tx.assemblyProcedureCaptionFeedback.updateMany(feedbackUpdate);
-  await tx.assemblyProcedureTextFeedback.updateMany(feedbackUpdate);
+  // The page FK moves overlays with their page.
+  await shiftProcedurePageIndexes(tx, documentId, afterPageIndex, count);
 }

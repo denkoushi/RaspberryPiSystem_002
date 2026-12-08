@@ -30,7 +30,8 @@ function fixture() {
     assemblyProcedureDocumentPage: {
       aggregate: vi.fn(async () => ({ _max: { pageIndex: 2 } })),
       findUnique: vi.fn(async ({ where }) => pages.find(page => page.pageIndex === where.documentId_pageIndex.pageIndex)),
-      findMany: vi.fn(async ({ where }) => pages.filter(page => page.pageIndex > where.pageIndex.gt).sort((a, b) => b.pageIndex - a.pageIndex).map(page => ({ ...page }))),
+      findMany: vi.fn(async ({ where, orderBy }) => pages.filter(page => page.pageIndex > where.pageIndex.gt)
+        .sort((a, b) => orderBy.pageIndex === 'desc' ? b.pageIndex - a.pageIndex : a.pageIndex - b.pageIndex).map(page => ({ ...page }))),
       update: vi.fn(async ({ where, data }) => {
         const before = where.documentId_pageIndex.pageIndex;
         if (pages.some(page => page.pageIndex === data.pageIndex)) throw new Error('Unique page constraint');
@@ -45,7 +46,8 @@ function fixture() {
     procedureMaterial: { updateMany: vi.fn() },
     procedureVideoLink: {
       createMany: vi.fn(),
-      findMany: vi.fn(async ({ where }) => links.filter(link => link.pageIndex > where.pageIndex.gt).sort((a, b) => b.pageIndex - a.pageIndex).map(link => ({ ...link }))),
+      findMany: vi.fn(async ({ where, orderBy }) => links.filter(link => link.pageIndex > where.pageIndex.gt)
+        .sort((a, b) => orderBy.pageIndex === 'desc' ? b.pageIndex - a.pageIndex : a.pageIndex - b.pageIndex).map(link => ({ ...link }))),
       update: vi.fn(async ({ where, data }) => {
         if (links.some(link => link.pageIndex === data.pageIndex)) throw new Error('Unique video link constraint');
         links.find(link => link.id === where.id)!.pageIndex = data.pageIndex;
