@@ -190,24 +190,50 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
     });
 
     it('U60: 個別改版で抜けた資源の旧版を兄弟資源に含めない', async () => {
-      const members = [
-        { resourceCd: 'R1', isActive: true },
-        { resourceCd: 'R2', isActive: false },
-        { resourceCd: 'R3', isActive: true }
+      // R2 は旧版にグループIDが残り、最新版では null になる。
+      mocks.tx.partMeasurementTemplate.findMany.mockResolvedValueOnce([
+        { resourceCd: 'R1', siblingGroupId: 'group-10' },
+        { resourceCd: 'R2', siblingGroupId: null },
+        { resourceCd: 'R3', siblingGroupId: 'group-10' }
+      ]);
+
+      await service.changeInspectionDrawingTemplateProcessGroup(source.id, 'GRINDING');
+
+      expect(mocks.tx.partMeasurementTemplate.findMany).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          fhincd: { equals: 'PART-1', mode: 'insensitive' }, templateScope: 'THREE_KEY',
+          processGroup: 'CUTTING', AND: [{ fkojun: '10' }]
+        },
+        select: { resourceCd: true, siblingGroupId: true },
+        orderBy: { version: 'desc' },
+        distinct: ['resourceCd']
+      });
+      expect(mocks.tx.partMeasurementTemplate.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ resourceCd: { in: ['R1', 'R3'] } })
+      }));
+    });
+
+    it('利用停止した兄弟資源の全版もグループと一緒に工程変更する', async () => {
+      const latestVersions = [
+        { resourceCd: 'R1', siblingGroupId: 'group-10', isActive: true },
+        { resourceCd: 'R3', siblingGroupId: 'group-10', isActive: false }
       ];
-      // R2 の新しい有効版は siblingGroupId が null のため、グループの検索に現れない。
       mocks.tx.partMeasurementTemplate.findMany.mockImplementationOnce(async ({ where }) =>
-        members.filter((row) => where.isActive === undefined || row.isActive === where.isActive)
+        latestVersions.filter((row) => where.isActive === undefined || row.isActive === where.isActive)
       );
 
       await service.changeInspectionDrawingTemplateProcessGroup(source.id, 'GRINDING');
 
-      expect(mocks.tx.partMeasurementTemplate.findMany).toHaveBeenCalledWith(expect.objectContaining({
-        where: expect.objectContaining({ siblingGroupId: 'group-10', isActive: true })
-      }));
-      expect(mocks.tx.partMeasurementTemplate.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-        where: expect.objectContaining({ resourceCd: { in: ['R1', 'R3'] } })
-      }));
+      expect(mocks.tx.partMeasurementTemplate.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          fhincd: { equals: 'PART-1', mode: 'insensitive' }, templateScope: 'THREE_KEY',
+          processGroup: 'CUTTING', resourceCd: { in: ['R1', 'R3'] }, AND: [{ fkojun: '10' }]
+        },
+        data: { processGroup: 'GRINDING' }
+      });
+      expect(mocks.tx.partMeasurementTemplateSiblingGroup.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { id: 'group-10' }, data: { processGroup: 'GRINDING' }
+      });
     });
   });
 
