@@ -1,7 +1,7 @@
-import { INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT, isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
+import { isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
 
 import { evaluateMeasurementValue, parseMeasurementNumber } from './inspection-drawing/evaluateMeasurement';
-import { parseOptionalNumber } from './inspection-drawing/markerNumbering';
+import { parseOptionalNumber, throughPointToleranceBounds } from './inspection-drawing/markerNumbering';
 import { resolveJudgementInputStatus, type MeasurementPointInputStatus } from './inspection-drawing/measurementPointInputStatus';
 
 import type { PartMeasurementTemplateItemDto } from './types';
@@ -11,11 +11,7 @@ export function savedTemplateItemToleranceBounds(
   item: Pick<PartMeasurementTemplateItemDto, 'depthMode' | 'lowerLimit' | 'upperLimit'>
 ): { isThrough: boolean; lowerLimit: number | null; upperLimit: number | null } {
   if (isInspectionDrawingThroughDepthMode(item.depthMode)) {
-    return {
-      isThrough: true,
-      lowerLimit: INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT,
-      upperLimit: INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT
-    };
+    return { isThrough: true, ...throughPointToleranceBounds() };
   }
   return {
     isThrough: false,
