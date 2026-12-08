@@ -628,6 +628,29 @@ def require_pi5_fallback(profiles: tuple[str, ...], *, torque_cutover: bool = Fa
         raise RuntimeError("release artifact fallback is Pi5-only; unavailable for Pi4/Pi3, torque cutover or first-install")
 
 
+def registry_manifest_exists(reference: str, label: str) -> bool:
+    """True if the manifest exists, False only when the registry clearly reports it missing."""
+    result = run(["docker", "manifest", "inspect", reference], check=False)
+    if result.returncode == 0:
+        return True
+    error = result.stderr.strip()
+    if re.fullmatch(r"(?:manifest unknown|not found)(?:: [^\n]*)?", error, re.IGNORECASE):
+        return False
+    if error.lower() == f"no such manifest: {reference}".lower():
+        # Docker can collapse auth and HTTP errors into "no such manifest".
+        diagnosis = run(["docker", "--debug", "manifest", "inspect", reference], check=False)
+        if diagnosis.returncode == 0:
+            return True
+        causes = re.findall(r"continuing on error \([^)]+\) ([^\n]+)", diagnosis.stderr)
+        if diagnosis.stderr.strip().lower().endswith(error.lower()) and causes and all(
+            re.match(r'(?:manifest unknown|not found)(?=[:\s"]|$)', cause, re.IGNORECASE)
+            for cause in causes
+        ):
+            return False
+        raise RuntimeError(f"cannot confirm missing {label}; registry error: {error}")
+    raise RuntimeError(f"cannot inspect {label}: {error}")
+
+
 def resolve_release_artifact_sha(
     sha: str, inventory: Path, profiles: tuple[str, ...], *,
     torque_cutover: bool = False, first_install: bool = False, cap: int = ARTIFACT_HISTORY_CAP,
@@ -635,12 +658,7 @@ def resolve_release_artifact_sha(
     def exists(candidate: str) -> bool:
         suffix = "-torque-v2" if torque_cutover else ""
         reference = f"{GHCR_NAMESPACE}/raspisys-release-set:{candidate}-{config_hash(candidate, inventory)}{suffix}"
-        result = run(["docker", "manifest", "inspect", reference], check=False)
-        if result.returncode == 0:
-            return True
-        if not re.search(r"manifest unknown|not found", result.stderr, re.IGNORECASE):
-            raise RuntimeError(f"cannot inspect release set for {candidate}: {result.stderr.strip()}")
-        return False
+        return registry_manifest_exists(reference, f"release set for {candidate}")
 
     if exists(sha):
         return sha, None
@@ -699,25 +717,7 @@ def resolve_signage_artifact_sha(
 ) -> tuple[str, dict[str, Any] | None]:
     def exists(candidate: str) -> bool:
         reference = f"{SIGNAGE_IMAGE_REPOSITORY}:{candidate}"
-        result = run(["docker", "manifest", "inspect", reference], check=False)
-        if result.returncode == 0:
-            return True
-        error = result.stderr.strip()
-        if re.fullmatch(r"(?:manifest unknown|not found)(?:: [^\n]*)?", error, re.IGNORECASE):
-            return False
-        if error.lower() == f"no such manifest: {reference}":
-            # Docker can collapse auth and HTTP errors into "no such manifest".
-            diagnosis = run(["docker", "--debug", "manifest", "inspect", reference], check=False)
-            if diagnosis.returncode == 0:
-                return True
-            causes = re.findall(r"continuing on error \([^)]+\) ([^\n]+)", diagnosis.stderr)
-            if diagnosis.stderr.strip().lower().endswith(error.lower()) and causes and all(
-                re.match(r'(?:manifest unknown|not found)(?=[:\s"]|$)', cause, re.IGNORECASE)
-                for cause in causes
-            ):
-                return False
-            raise RuntimeError(f"cannot confirm missing signage image for {candidate}; registry error: {error}")
-        raise RuntimeError(f"cannot inspect signage image for {candidate}: {error}")
+        return registry_manifest_exists(reference, f"signage image for {candidate}")
 
     if exists(sha):
         return sha, None
