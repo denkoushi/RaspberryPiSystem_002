@@ -151,7 +151,7 @@ it('batches hit tests without rendering target rows, and uses the release positi
     expect(renders).toEqual(['305']);
     expect(source).toHaveStyle({ outline: '3px dashed rgb(251 191 36)', zIndex: '9' });
     renders.length = 0;
-    expect(screen.getByTestId('planning-gantt-drag-ghost').style.maxWidth).toBe('calc(100% - 132px)');
+    expect(screen.getByTestId('planning-gantt-drag-ghost').style.maxWidth).toBe('');
     hitTest.mockClear();
     for (let i = 0; i < 20; i++) fireEvent.pointerMove(source, { clientX: 121 + i, clientY: 31 + i });
     expect(hitTest).not.toHaveBeenCalled();
@@ -159,7 +159,7 @@ it('batches hit tests without rendering target rows, and uses the release positi
     expect(hitTest).toHaveBeenCalledExactlyOnceWith(140, 50);
     expect(renders).toEqual([]);
     expect(screen.getByTestId('planning-gantt-drag-ghost').style.transform).toBe('translate3d(152px, 62px, 0) scale(1.05)');
-    expect(screen.getByTestId('planning-gantt-drag-ghost').style.maxWidth).toBe('calc(100% - 152px)');
+    expect(screen.getByTestId('planning-gantt-drag-ghost').style.maxWidth).toBe('');
     hit = [screen.getByTestId('planning-gantt-bar-c')];
     fireEvent.pointerMove(source, { clientX: 122, clientY: 32 });
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
@@ -283,7 +283,7 @@ it('keeps the partner pane and unrelated date rows memoized on selection and equ
   expect(renders[0]).toContain('305:single:');
 });
 
-it('publishes only a changed insertion target and clears it on end', async () => {
+it('publishes drop changes to the affected insertion rows and replacement bars', async () => {
   const layout = buildPlanningBoardGanttLayout({ items: [item('a', '305'), item('b', '306')], resources: ['305', '306'],
     allocation: 'alternate', view: 'resource', dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', scale: 2, mode: 'forward' });
   const bar = layout.groups[0]!.rows[0]!.bars[0]!;
@@ -291,14 +291,27 @@ it('publishes only a changed insertion target and clears it on end', async () =>
   let renderCount = 0;
   const hook = renderHook(() => { renderCount++; return usePlanningBoardDragPreview(); });
   const { setPreview, store } = hook.result.current;
-  let notified = 0;
-  store.subscribe(() => { notified++; });
+  const dropChanged = vi.fn();
+  const originChanged = vi.fn();
+  const insertionChanged = vi.fn();
+  const otherRowChanged = vi.fn();
+  const replacementChanged = vi.fn();
+  const otherBarChanged = vi.fn();
+  store.subscribe(dropChanged);
+  store.subscribeOrigin(originChanged);
+  store.subscribeTarget({ resource: '306', rowKey: 'destination' }, insertionChanged);
+  store.subscribeTarget({ resource: '306', rowKey: 'other' }, otherRowChanged);
+  store.subscribeTarget({ itemId: 'b' }, replacementChanged);
+  store.subscribeTarget({ itemId: 'a' }, otherBarChanged);
   const preview = { bar, x: 100, y: 100, allowed: new Set(['305', '306']),
-    drop: { resource: '306', bar: target, placement: 'before' as const, left: 10 } };
+    drop: { resource: '306', rowKey: 'destination', bar: target, placement: 'before' as const, left: 10 } };
   act(() => setPreview(preview));
+  // Starting a drag also suppresses any shelf selection fallback.
+  for (const listener of [dropChanged, originChanged, insertionChanged, otherRowChanged, replacementChanged, otherBarChanged]) listener.mockClear();
   const started = renderCount;
   for (let i = 0; i < 20; i++) act(() => setPreview({ ...preview, x: i, y: i }));
-  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+  expect(dropChanged).not.toHaveBeenCalled();
+  expect(insertionChanged).not.toHaveBeenCalled();
   expect(renderCount).toBe(started);
   for (let i = 0; i < 20; i++) act(() => setPreview({ ...preview, drop: { ...preview.drop, left: 20 + i } }));
   expect(renderCount).toBe(started);
@@ -306,10 +319,21 @@ it('publishes only a changed insertion target and clears it on end', async () =>
   // A changed drop target reaches rows through the store; the host never re-renders for it.
   expect(renderCount).toBe(started);
   expect(store.get()?.drop?.left).toBe(39);
-  expect(notified).toBeGreaterThan(0);
-  act(() => { setPreview(preview); setPreview(null); });
-  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+  expect(dropChanged).toHaveBeenCalledTimes(20);
+  expect(insertionChanged).toHaveBeenCalledTimes(20);
+  expect(replacementChanged).not.toHaveBeenCalled();
+  act(() => setPreview({ ...preview, drop: { ...preview.drop, replace: true } }));
+  expect(replacementChanged).toHaveBeenCalledTimes(1);
+  expect(insertionChanged).toHaveBeenCalledTimes(21);
+  act(() => setPreview({ ...preview, drop: { ...preview.drop, rowKey: 'other' } }));
+  expect(replacementChanged).toHaveBeenCalledTimes(2);
+  expect(insertionChanged).toHaveBeenCalledTimes(21);
+  expect(otherRowChanged).toHaveBeenCalledTimes(1);
+  expect(otherBarChanged).not.toHaveBeenCalled();
+  expect(originChanged).not.toHaveBeenCalled();
+  act(() => setPreview(null));
   expect(store.origin()).toBeNull();
+  expect(originChanged).toHaveBeenCalledTimes(1);
 });
 
 

@@ -18,8 +18,8 @@ export const PlanningBoardForwardLaneFrame = memo(function PlanningBoardForwardL
   laneResource: string | null | undefined;
   children: ReactNode;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'style'>) {
-  const showOverlays = useSyncExternalStore(store.subscribe, () => Boolean(resource && effectivePreview(store, fallback)));
-  const dimmed = useSyncExternalStore(store.subscribe, () => {
+  const showOverlays = useSyncExternalStore(store.subscribeOrigin, () => Boolean(resource && effectivePreview(store, fallback)));
+  const dimmed = useSyncExternalStore(store.subscribeOrigin, () => {
     const preview = effectivePreview(store, fallback);
     return Boolean(preview && resource && !preview.allowed.has(resource));
   });
@@ -49,7 +49,7 @@ export const PlanningBoardForwardRowBinding = memo(function PlanningBoardForward
   }) {
   const { row } = rowProps;
   const barIds = useMemo(() => new Set(row.bars.map((bar) => bar.item.itemId)), [row.bars]);
-  const draggedItemId = useSyncExternalStore(store.subscribe, () => {
+  const draggedItemId = useSyncExternalStore(store.subscribeOrigin, () => {
     const id = effectivePreview(store, fallback)?.bar.item.itemId;
     return id != null && barIds.has(id) ? id : null;
   });

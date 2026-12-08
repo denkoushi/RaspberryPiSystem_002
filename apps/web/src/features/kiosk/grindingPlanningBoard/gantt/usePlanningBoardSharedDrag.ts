@@ -7,10 +7,16 @@ import { beginForwardDropCache, endForwardDropCache } from './planningBoardForwa
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { ForwardDragLane } from './planningBoardSingleResourceWindows';
 
+type DragTarget = { itemId: string } | { resource: string | null | undefined; rowKey?: string };
+
+const targetKey = (target: DragTarget) => 'itemId' in target ? `item:${target.itemId}` : JSON.stringify([target.resource, target.rowKey]);
+
 /** The live preview is shared without making the Gantt render on pointer updates. */
 export type ForwardDragStore = {
   get: () => ForwardDragPreview | null;
   subscribe: (listener: () => void) => () => void;
+  subscribeOrigin: (listener: () => void) => () => void;
+  subscribeTarget: (target: DragTarget, listener: () => void) => () => void;
   version: () => number;
   origin: () => ForwardDragPreview | null;
 };
@@ -19,7 +25,7 @@ export const noopSubscribe = () => () => undefined;
 
 /** The id of the card being dragged, read from the store without re-rendering the board. */
 export function useDraggedItemId(store: ForwardDragStore | undefined, fallback?: string | null) {
-  return useSyncExternalStore(store?.subscribe ?? noopSubscribe, () => store?.get()?.bar.item.itemId ?? fallback);
+  return useSyncExternalStore(store?.subscribeOrigin ?? noopSubscribe, () => store?.get()?.bar.item.itemId ?? fallback);
 }
 
 export function usePlanningBoardDragPreview() {
@@ -31,48 +37,68 @@ export function usePlanningBoardDragPreview() {
     return () => { listeners.current.delete(listener); };
   }, []);
   const storeListeners = useRef(new Set<() => void>());
+  const originListeners = useRef(new Set<() => void>());
+  const targetListeners = useRef(new Map<string, Set<() => void>>());
   const version = useRef(0);
-  const notify = useCallback(() => storeListeners.current.forEach(listener => listener()), []);
   const store = useRef<ForwardDragStore>({
     get: () => current.current,
     subscribe: (listener) => { storeListeners.current.add(listener); return () => { storeListeners.current.delete(listener); }; },
+    subscribeOrigin: (listener) => { originListeners.current.add(listener); return () => { originListeners.current.delete(listener); }; },
+    subscribeTarget: (target, listener) => {
+      const key = targetKey(target);
+      const listeners = targetListeners.current.get(key) ?? new Set<() => void>();
+      listeners.add(listener);
+      targetListeners.current.set(key, listeners);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) targetListeners.current.delete(key);
+      };
+    },
     version: () => version.current,
     origin: () => origin.current
   }).current;
   const setPreview = useCallback((next: ForwardDragPreview | null) => {
     const previous = current.current;
+    if (!previous && !next) return;
     current.current = next;
-    if (!next) {
-      origin.current = null;
-      if (previous) { endForwardDropCache(); version.current += 1; notify(); }
-      return;
-    }
-    if (!previous) beginForwardDropCache();
-    const sameDrag = previous?.bar === next.bar && previous.source === next.source && previous.rowKey === next.rowKey;
-    const sameDrop = previous?.drop?.resource === next.drop?.resource && previous?.drop?.rowKey === next.drop?.rowKey
-      && previous?.drop?.bar?.item.itemId === next.drop?.bar?.item.itemId
-      && previous?.drop?.replace === next.drop?.replace && previous?.drop?.placement === next.drop?.placement && previous?.drop?.left === next.drop?.left;
+    if (!next) endForwardDropCache();
+    else if (!previous) beginForwardDropCache();
+    const sameDrag = previous?.bar === next?.bar && previous?.source === next?.source && previous?.rowKey === next?.rowKey;
+    const before = previous?.drop;
+    const after = next?.drop;
+    const sameDrop = before?.resource === after?.resource && before?.rowKey === after?.rowKey
+      && before?.bar?.item.itemId === after?.bar?.item.itemId
+      && before?.replace === after?.replace && before?.placement === after?.placement && before?.left === after?.left;
     if (!sameDrag) origin.current = next;
-    if (!sameDrag || !sameDrop) { version.current += 1; notify(); }
-    listeners.current.forEach(listener => listener());
-  }, [notify]);
+    if (!sameDrag || !sameDrop) version.current += 1;
+    if (!sameDrag) {
+      // A live preview takes precedence over a shelf selection, including rows unrelated to this drop.
+      originListeners.current.forEach(listener => listener());
+      targetListeners.current.forEach(bucket => bucket.forEach(listener => listener()));
+    } else if (!sameDrop) {
+      const keys = new Set<string>();
+      for (const drop of [before, after]) {
+        if (!drop) continue;
+        if (drop.replace) {
+          if (drop.bar) keys.add(targetKey({ itemId: drop.bar.item.itemId }));
+        } else {
+          // An unfolded insertion line matches the resource alone. A folded one also needs the row key.
+          keys.add(targetKey({ resource: drop.resource }));
+          if (drop.rowKey !== undefined) keys.add(targetKey(drop));
+        }
+      }
+      keys.forEach(key => targetListeners.current.get(key)?.forEach(listener => listener()));
+    }
+    if (!sameDrag || !sameDrop) storeListeners.current.forEach(listener => listener());
+    if (next) listeners.current.forEach(listener => listener());
+  }, []);
   useEffect(() => () => { if (current.current !== null) endForwardDropCache(); }, []);
   return { setPreview, subscribe, store };
 }
 
 /** The ghost sits 12px right of and below the pointer, in page (unzoomed) pixels. */
-export function ghostOffset(v: number) {
-  return v / pageZoom() + 12;
-}
-
-/** Fixed-position boxes shrink to fit the room right of `left`; with a transform the same limit is set explicitly. */
-export function ghostMaxWidth(x: number) {
-  return `calc(100% - ${ghostOffset(x)}px)`;
-}
-
-/** Position the ghost by transform. */
-export function ghostTransform(x: number, y: number) {
-  return `translate3d(${ghostOffset(x)}px, ${ghostOffset(y)}px, 0) scale(1.05)`;
+export function ghostOffset(v: number, zoom = pageZoom()) {
+  return v / zoom + 12;
 }
 
 /** Drag state shared by the two panes of the two-machine view so a bar can move between them. */
