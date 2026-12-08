@@ -3,16 +3,20 @@ import {
   INSPECTION_DRAWING_PRINT_MAX_ENTRY_COUNT,
   INSPECTION_DRAWING_PRINT_RECORD_ENTRIES_PER_PAGE,
   INSPECTION_DRAWING_PRINT_RECORD_POINTS_PER_PAGE,
+  INSPECTION_DRAWING_PRINT_RECORD_TABLE_COLUMN_WIDTHS_MM,
   INSPECTION_DRAWING_PRINT_TIME_ZONE
 } from './inspectionDrawingPrintConstants';
 import { formatInspectionDrawingToleranceDisplay } from './inspectionDrawingToleranceDisplay';
+import { formatInspectionDrawingPointDisplayName } from './measurementPointSupplement';
 import { templateItemToDrawingPoint, templateSupportsInspectionDrawing } from './templateItemMappers';
 
-import type { PartMeasurementProcessGroup, PartMeasurementTemplateDto } from '../types';
+import type { PartMeasurementProcessGroup, PartMeasurementTemplateDto, PartMeasurementTemplateItemDto } from '../types';
 import type { InspectionDrawingPoint } from './types';
 
+const MM_PER_POINT = 25.4 / 72;
+
 export type InspectionDrawingPrintRecordSlot =
-  | { kind: 'point'; point: InspectionDrawingPoint }
+  | { kind: 'point'; point: InspectionDrawingPoint; absoluteRange?: string }
   | { kind: 'empty' };
 
 export type InspectionDrawingPrintRecordEntrySlot = {
@@ -26,6 +30,7 @@ export type InspectionDrawingPrintRecordPage = {
   qrPayload?: string;
   slots: InspectionDrawingPrintRecordSlot[];
   entrySlots: InspectionDrawingPrintRecordEntrySlot[];
+  valueDigits: { integer: number; fraction: number };
 };
 
 export type InspectionDrawingPrintMetadata = {
@@ -160,6 +165,47 @@ export function formatInspectionDrawingPrintTolerance(point: InspectionDrawingPo
   return formatInspectionDrawingToleranceDisplay(point);
 }
 
+export function formatInspectionDrawingPrintRecordSpecification(
+  slot: Extract<InspectionDrawingPrintRecordSlot, { kind: 'point' }>
+) {
+  const formatted = slot.absoluteRange ? `合格範囲 ${slot.absoluteRange}` : formatInspectionDrawingPrintTolerance(slot.point);
+  const lines = formatted.startsWith('合格範囲 ')
+    ? ['合格範囲', formatted.replace(/^合格範囲\s+/, '')]
+    : formatted.split(' / ');
+
+  const widthMm = INSPECTION_DRAWING_PRINT_RECORD_TABLE_COLUMN_WIDTHS_MM.specification - 1.5;
+  return lines.map((text, index) => {
+    const emWidth = Array.from(text).reduce((width, char) => width + (char.charCodeAt(0) < 128 ? 0.67 : 1), 0);
+    const size = Math.min(index === 0 ? 11.2 : 10.3, widthMm / (emWidth * MM_PER_POINT));
+    return { text, fontSize: `${size}pt` };
+  });
+}
+
+function splitRecordPointLabel(label: string): string[] {
+  const [first, ...rest] = label.split(/\s+/);
+  if (rest.length > 0) return [first, rest.join(' ')];
+
+  const characters = Array.from(label);
+  if (characters.length <= 6) return [label];
+  const splitAt = Math.ceil(characters.length / 2);
+  return [characters.slice(0, splitAt).join(''), characters.slice(splitAt).join('')];
+}
+
+export function formatInspectionDrawingPrintRecordPointLabel(point: InspectionDrawingPoint) {
+  const label = formatInspectionDrawingPointDisplayName(point, `測定点 ${point.markerNo}`);
+  const lines = splitRecordPointLabel(label);
+  const lengths = lines.map((line) => Array.from(line).length);
+  // Leave room for cell borders, padding and the gap between label and supplement.
+  const widthMm = INSPECTION_DRAWING_PRINT_RECORD_TABLE_COLUMN_WIDTHS_MM.measurementPoint - 2;
+  for (let size = 9.8; size > 5; size -= 0.5) {
+    const emMm = size * MM_PER_POINT;
+    const columns = Math.floor(widthMm / emMm);
+    const rows = lengths.reduce((sum, length) => sum + Math.ceil(length / columns), 0);
+    if (rows * emMm * 1.12 <= 9.8) return { lines, fontSize: `${Number(size.toFixed(1))}pt`, clipped: false };
+  }
+  return { lines, fontSize: '5pt', clipped: true };
+}
+
 export function buildInspectionDrawingPrintViewModel(
   input: BuildInspectionDrawingPrintViewModelInput
 ): InspectionDrawingPrintViewModel {
@@ -214,7 +260,8 @@ export function buildInspectionDrawingPrintViewModel(
   );
   const recordPages = buildRecordPages(
     points,
-    buildInspectionDrawingPrintRecordEntrySlots(template, plannedQuantity)
+    buildInspectionDrawingPrintRecordEntrySlots(template, plannedQuantity),
+    new Map(template.items.map((item) => [item.id, item]))
   );
   const totalPages = 1 + recordPages.length;
 
@@ -294,7 +341,8 @@ function normalizeInspectionDrawingPrintEntryCount(value: number | null | undefi
 
 export function buildRecordPages(
   points: InspectionDrawingPoint[],
-  entrySlots: InspectionDrawingPrintRecordEntrySlot[] = [{ entryIndex: 0, entryLabel: '1件目' }]
+  entrySlots: InspectionDrawingPrintRecordEntrySlot[] = [{ entryIndex: 0, entryLabel: '1件目' }],
+  itemsById?: ReadonlyMap<string, PartMeasurementTemplateItemDto>
 ): InspectionDrawingPrintRecordPage[] {
   const perPage = INSPECTION_DRAWING_PRINT_RECORD_POINTS_PER_PAGE;
   const entriesPerPage = INSPECTION_DRAWING_PRINT_RECORD_ENTRIES_PER_PAGE;
@@ -312,10 +360,26 @@ export function buildRecordPages(
 
     for (let pointPageIndex = 0; pointPageIndex < pointPageCount; pointPageIndex += 1) {
       const pointSlice = points.slice(pointPageIndex * perPage, pointPageIndex * perPage + perPage);
-      const slots: InspectionDrawingPrintRecordSlot[] = pointSlice.map((point) => ({
-        kind: 'point',
-        point
-      }));
+      const valueDigits = { integer: 4, fraction: 3 };
+      const slots: InspectionDrawingPrintRecordSlot[] = pointSlice.map((point) => {
+        const item = itemsById?.get(point.id);
+        if (!item || point.depthMode === 'through') return { kind: 'point', point };
+
+        let needsExactRange = false;
+        for (const raw of [item.lowerLimit, item.upperLimit, item.nominalValue]) {
+          if (raw == null) continue;
+          const [integer, fraction = ''] = raw.trim().replace(/^[+-]?0*/, '').split('.');
+          const fractionLength = fraction.replace(/0+$/, '').length;
+          valueDigits.integer = Math.max(valueDigits.integer, integer.length);
+          valueDigits.fraction = Math.max(valueDigits.fraction, fractionLength);
+          // Keep the database's exact range when converting it to Number can lose digits.
+          needsExactRange ||= integer.length + fractionLength > 15;
+        }
+
+        return needsExactRange
+          ? { kind: 'point', point, absoluteRange: `${item.lowerLimit ?? ''}〜${item.upperLimit ?? ''}` }
+          : { kind: 'point', point };
+      });
 
       if (INSPECTION_DRAWING_PRINT_FILL_EMPTY_RECORD_SLOTS) {
         while (slots.length < perPage) {
@@ -327,7 +391,8 @@ export function buildRecordPages(
         pageNumber: pages.length + 2,
         pageLabel: '',
         slots,
-        entrySlots: entrySlice
+        entrySlots: entrySlice,
+        valueDigits
       });
     }
   }
