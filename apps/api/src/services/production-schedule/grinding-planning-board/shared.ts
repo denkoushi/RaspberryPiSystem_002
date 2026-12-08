@@ -170,7 +170,7 @@ export function isCategoryResource(resourceCd: string | null, category: Grinding
     (category !== 'grinding' && isProductionScheduleCuttingResourceCd(resourceCd, policy));
 }
 
-export function planningCategoryOf(resourceCd: string | null, policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>): GrindingPlanningBoardCategory {
+export function planningCategoryOf(resourceCd: string | null, policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>): 'grinding' | 'cutting' {
   return isCategoryResource(resourceCd, 'grinding', policy) ? 'grinding' : 'cutting';
 }
 

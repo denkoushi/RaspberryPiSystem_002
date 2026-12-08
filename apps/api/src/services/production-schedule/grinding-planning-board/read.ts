@@ -28,14 +28,14 @@ import { logger } from '../../../lib/logger.js';
 import { createGrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { findMaterialArrivalStatusByPart, materialArrivalLookupKey } from '../../purchase-order-lookup/material-arrival-status.service.js';
-import { getResourceCategoryPolicy, isProductionScheduleGrindingResourceCd } from '../policies/resource-category-policy.service.js';
+import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { buildGrindingPlanningBoardLogicalKey, projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
 import type { GrindingPlanningBoardProjectionInput } from '../grinding-planning-board-projection-input.types.js';
 import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
 import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, valueAsString } from './shared.js';
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, planningCategoryOf, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, valueAsString } from './shared.js';
 import { attachPlanningBoardCompletionBlinks, attachPlanningBoardMounts } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
 import { readPlanningSource } from './planning-source.js';
@@ -167,7 +167,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
     resources,
     resourceCategories: Object.fromEntries([...new Set([...resources, ...filtered.flatMap((item) =>
       [item.originalResourceCd, item.effectiveResourceCd].filter((cd): cd is string => Boolean(cd)))])].map((cd) =>
-      [cd, isProductionScheduleGrindingResourceCd(cd, projection.policy) ? 'grinding' : 'cutting']))
+      [cd, planningCategoryOf(cd, projection.policy)]))
   };
   return { orderedIds, payload };
 }
@@ -457,7 +457,7 @@ async function readPlanningPage(params: PlanningPageRequest, context: PlanningPa
     const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
     payload.resourceCategories = Object.fromEntries([...new Set([...payload.resources, ...payload.items.flatMap((item) =>
       [item.originalResourceCd, item.effectiveResourceCd].filter((cd): cd is string => Boolean(cd)))])].map((cd) =>
-      [cd, isProductionScheduleGrindingResourceCd(cd, policy) ? 'grinding' : 'cutting']));
+      [cd, planningCategoryOf(cd, policy)]));
   }
   const byId = new Map(payload.items.map((item) => [item.itemId, item]));
   const orderedItems = orderedIds.map((id) => byId.get(id)).filter((item): item is GrindingPlanningBoardItem => item != null);
