@@ -26,18 +26,15 @@ function extractResponseMessage(data: unknown): string | undefined {
   return undefined;
 }
 
-export function getApiErrorMessage(error: unknown, fallback: string): string {
+export function getApiErrorMessage(
+  error: unknown,
+  fallback: string,
+  options?: { responseOnly?: boolean }
+): string {
   if (axios.isAxiosError(error)) {
-    const serverMessage = extractResponseMessage(error.response?.data);
-    if (serverMessage) {
-      return serverMessage;
-    }
-    if (error.message) {
-      return error.message;
-    }
-    return fallback;
+    return extractResponseMessage(error.response?.data) || (!options?.responseOnly && error.message) || fallback;
   }
-  if (error instanceof Error && error.message) {
+  if (!options?.responseOnly && error instanceof Error && error.message) {
     return error.message;
   }
   return fallback;

@@ -185,7 +185,7 @@ export function useSelfInspectionWorkInstructions() {
     // Otherwise the page keeps reporting a pending fallback forever and the
     // normal query-error status can never be surfaced to the operator.
     if (manualsQuery.isFetching || (!manualsQuery.isSuccess && !manualsQuery.isError)) return;
-    if (groupsQuery.isError && exactGroupCount === 0) {
+    if ((groupsQuery.isError || manualsQuery.isError) && exactGroupCount === 0) {
       if (resolutionPhase !== 'idle') {
         cancelCandidateRequest();
         setResolutionPhase('idle');

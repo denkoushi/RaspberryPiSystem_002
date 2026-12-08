@@ -46,6 +46,14 @@ describe('selfInspectionDimensionValueInput', () => {
     }
   });
 
+  it('offers a negative zero base for negative hundredths', () => {
+    const result = buildSelfInspectionDimensionTenthsOptions(pointFixture({}), {}, {
+      lowerLimit: -0.09, upperLimit: -0.01
+    });
+    expect(result).toEqual({ mode: 'dropdown_and_free', options: ['-0.0'], stepLabel: '0.1' });
+    expect(applyHundredthsDigitToDimensionValue('-0.0', 5)).toBe('-0.05');
+  });
+
   it('formats provisional tenths without implying a fixed hundredths digit', () => {
     expect(formatDimensionTenthsProvisionalValue('100.1')).toBe('100.1※');
   });

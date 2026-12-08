@@ -58,6 +58,12 @@ describe('resolveNextRequiredSelfInspectionEntryIndex', () => {
     expect(resolveNextRequiredSelfInspectionEntryIndex(session, 0)).toBe(1);
   });
 
+  it('advances to the next slot even when it has a server draft', () => {
+    const session = sessionFixture();
+    session.entries = [{ entryIndex: 1, persistenceStatus: 'draft' } as SelfInspectionSessionDetailDto['entries'][number]];
+    expect(resolveNextRequiredSelfInspectionEntryIndex(session, 0)).toBe(1);
+  });
+
   it('wraps to the first unsaved slot when none remain after current', () => {
     const session = sessionFixture({
       selfInspectionMode: 'full',

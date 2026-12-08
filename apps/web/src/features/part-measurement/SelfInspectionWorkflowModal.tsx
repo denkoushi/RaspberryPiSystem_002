@@ -23,6 +23,7 @@ export type SelfInspectionWorkflowTarget = {
 
 type Props = {
   target: SelfInspectionWorkflowTarget | null;
+  isIssuingPaper?: boolean;
   onClose: () => void;
   onOpenDigitalInput: (target: SelfInspectionWorkflowTarget, resourceCd: string) => void;
   onOpenPaperPrint: (target: SelfInspectionWorkflowTarget, resourceCd: string) => void;
@@ -30,6 +31,7 @@ type Props = {
 
 export function SelfInspectionWorkflowModal({
   target,
+  isIssuingPaper = false,
   onClose,
   onOpenDigitalInput,
   onOpenPaperPrint
@@ -60,6 +62,8 @@ export function SelfInspectionWorkflowModal({
     <Dialog
       isOpen={target != null}
       onClose={onClose}
+      closeOnEsc={!isIssuingPaper}
+      closeOnBackdrop={!isIssuingPaper}
       title="検査方法を選択"
       size="sm"
       className="!rounded-lg !border !border-white/20 !bg-slate-900 !text-white !shadow-none [&_p.text-sm]:!text-white/60"
@@ -84,7 +88,7 @@ export function SelfInspectionWorkflowModal({
                 <span className="shrink-0 font-semibold text-white/55">検査資源</span>
                 <select
                   value={selectedResourceCd}
-                  disabled={Boolean(savedResourceCd)}
+                  disabled={isIssuingPaper || Boolean(savedResourceCd)}
                   onChange={(event) => setSelectedResourceCd(event.target.value)}
                   className="min-h-9 min-w-0 flex-1 rounded border border-white/20 bg-slate-800 px-2 font-mono font-bold text-white disabled:opacity-70"
                 >
@@ -112,7 +116,7 @@ export function SelfInspectionWorkflowModal({
           <div className="grid gap-2">
             <button
               type="button"
-              disabled={!canOpenDigitalInput}
+              disabled={isIssuingPaper || !canOpenDigitalInput}
               onClick={() => onOpenDigitalInput(target, selectedResourceCd)}
               className={clsx(
                 'rounded-md px-4 py-3 text-left text-sm font-semibold transition-colors',
@@ -125,7 +129,7 @@ export function SelfInspectionWorkflowModal({
             </button>
             <button
               type="button"
-              disabled={!canOpenPaperPrint}
+              disabled={isIssuingPaper || !canOpenPaperPrint}
               onClick={() => onOpenPaperPrint(target, selectedResourceCd)}
               className={clsx(
                 'rounded-md px-4 py-3 text-left text-sm font-semibold transition-colors',
@@ -141,6 +145,7 @@ export function SelfInspectionWorkflowModal({
           <div className="flex justify-end border-t border-white/15 pt-3">
             <button
               type="button"
+              disabled={isIssuingPaper}
               onClick={onClose}
               className={clsx(kioskButtonSecondaryClassName, 'px-3 py-2 text-xs')}
             >
