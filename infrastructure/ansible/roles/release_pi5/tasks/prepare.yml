@@ -1039,19 +1039,6 @@
     hermes_search_trial_enabled: "{{ lookup('ansible.builtin.env', 'HERMES_SEARCH_TRIAL_ENABLED') | bool }}"
     hermes_search_trial_artifact: "{{ lookup('ansible.builtin.env', 'HERMES_SEARCH_TRIAL_ARTIFACT') }}"
     hermes_search_record_classification_enabled: "{{ lookup('ansible.builtin.env', 'HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED') | lower }}"
-    hermes_retrieval_v2_enabled: "{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_V2_ENABLED') | lower }}"
-    hermes_retrieval_sources: "{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_SOURCES') }}"
-    hermes_retrieval_cause_enabled: "{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_CAUSE_ENABLED') | lower }}"
-    hermes_retrieval_cause_max_texts: "{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_CAUSE_MAX_TEXTS') }}"
-    hermes_retrieval_enrichment_enabled: "{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_ENRICHMENT_ENABLED') | lower }}"
-    hermes_retrieval_enrichment_max_records: "{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_ENRICHMENT_MAX_RECORDS') }}"
-    hermes_retrieval_enrichment_concurrency: "{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_ENRICHMENT_CONCURRENCY') }}"
-    hermes_retrieval_enrichment_window: "{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_ENRICHMENT_WINDOW') }}"
-    hermes_retrieval_enrichment_ids: "{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_ENRICHMENT_IDS') }}"
-    hermes_flywheel_enabled: "{{ lookup('ansible.builtin.env', 'HERMES_FLYWHEEL_ENABLED') | lower }}"
-    hermes_flywheel_max_questions: "{{ lookup('ansible.builtin.env', 'HERMES_FLYWHEEL_MAX_QUESTIONS') }}"
-    hermes_retrieval_dense_provider: "{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_DENSE_PROVIDER') | lower }}"
-    hermes_retrieval_dense_index_enabled: "{{ lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_DENSE_INDEX_ENABLED') | lower }}"
   when:
     - release_pi5_route == 'fresh'
     - lookup('ansible.builtin.env', 'HERMES_SEARCH_TRIAL_ENABLED') in ['true', 'false']
@@ -1184,41 +1171,11 @@
       - "'HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED=false' in (release_pi5_candidate_search_env.stdout | from_json)"
       - >-
         (release_pi5_candidate_search_env.stdout | from_json |
-        select('match', '^HERMES_RETRIEVAL_V2_ENABLED=') | list | length) == 0
-        or (release_pi5_candidate_search_env.stdout | from_json |
-        select('match', '^HERMES_RETRIEVAL_V2_ENABLED=(true|false)$') | list | length) == 1
-      - >-
-        (release_pi5_candidate_search_env.stdout | from_json |
         select('match', '^HERMES_RETRIEVAL_SOURCES=') | list | length) in [0, 1]
       - >-
         lookup('ansible.builtin.env', 'HERMES_RETRIEVAL_SOURCES') == ''
         or (release_pi5_candidate_search_env.stdout | from_json |
         select('match', '^HERMES_RETRIEVAL_SOURCES=[a-z_,]+$') | list | length) == 1
-      - >-
-        (release_pi5_candidate_search_env.stdout | from_json |
-        select('match', '^HERMES_RETRIEVAL_ENRICHMENT_ENABLED=') | list | length) == 0
-        or (release_pi5_candidate_search_env.stdout | from_json |
-        select('match', '^HERMES_RETRIEVAL_ENRICHMENT_ENABLED=(true|false)$') | list | length) == 1
-      - >-
-        (release_pi5_candidate_search_env.stdout | from_json |
-        select('match', '^HERMES_RETRIEVAL_CAUSE_ENABLED=') | list | length) == 0
-        or (release_pi5_candidate_search_env.stdout | from_json |
-        select('match', '^HERMES_RETRIEVAL_CAUSE_ENABLED=(true|false)$') | list | length) == 1
-      - >-
-        (release_pi5_candidate_search_env.stdout | from_json |
-        select('match', '^HERMES_FLYWHEEL_ENABLED=') | list | length) == 0
-        or (release_pi5_candidate_search_env.stdout | from_json |
-        select('match', '^HERMES_FLYWHEEL_ENABLED=(true|false)$') | list | length) == 1
-      - >-
-        (release_pi5_candidate_search_env.stdout | from_json |
-        select('match', '^HERMES_RETRIEVAL_DENSE_PROVIDER=') | list | length) == 0
-        or (release_pi5_candidate_search_env.stdout | from_json |
-        select('match', '^HERMES_RETRIEVAL_DENSE_PROVIDER=(off|dgx)$') | list | length) == 1
-      - >-
-        (release_pi5_candidate_search_env.stdout | from_json |
-        select('match', '^HERMES_RETRIEVAL_DENSE_INDEX_ENABLED=') | list | length) == 0
-        or (release_pi5_candidate_search_env.stdout | from_json |
-        select('match', '^HERMES_RETRIEVAL_DENSE_INDEX_ENABLED=(true|false)$') | list | length) == 1
       - "'HERMES_JEV_PROVIDER=typesafe-direct' in (release_pi5_candidate_search_env.stdout | from_json)"
       - >-
         (release_pi5_candidate_search_env.stdout | from_json |
@@ -1230,6 +1187,22 @@
         (release_pi5_candidate_search_env.stdout | from_json |
         select('match', '^TYPESAFE_API_KEY=.+$') | list | length) == 1
     fail_msg: Candidate API did not receive the finalized Hermes search settings before traffic cutover.
+  no_log: true
+  when:
+    - release_pi5_route == 'fresh'
+    - release_pi5_search_trial_effective_enabled | default(false) | bool
+    - business_hermes_chat_enabled | default(false) | bool
+
+- name: Require the candidate API to receive valid optional Hermes search settings
+  ansible.builtin.assert:
+    that:
+      - >-
+        (release_pi5_candidate_search_env.stdout | from_json |
+        select('match', '^' ~ item.key ~ '=') | list | length) == 0
+        or (release_pi5_candidate_search_env.stdout | from_json |
+        select('match', '^' ~ item.key ~ '=(' ~ (item['values'] | join('|')) ~ ')$') | list | length) == 1
+    fail_msg: "Candidate API did not receive a valid {{ item.key }} before traffic cutover."
+  loop: "{{ release_pi5_hermes_trial_catalog.operator_settings | selectattr('candidate_check', 'equalto', 'optional_value') | list }}"
   no_log: true
   when:
     - release_pi5_route == 'fresh'
