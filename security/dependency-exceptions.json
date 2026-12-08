@@ -12,6 +12,7 @@
     { "id": "qs", "owner": "platform-maintainers", "reason": "Transitive qs below 6.16.1 has a known denial-of-service fix; keep until the parents require 6.16.1.", "expiresOn": "2027-01-31" },
     { "id": "fflate", "owner": "platform-maintainers", "reason": "Transitive fflate below 0.8.3 has a known fix for malformed archive handling; keep until the parents require 0.8.3.", "expiresOn": "2027-01-31" },
     { "id": "yaml@^2", "owner": "platform-maintainers", "reason": "Transitive yaml 2.x below 2.8.3 has a known fix for deeply nested input; keep until the parents require 2.8.3.", "expiresOn": "2027-01-31" },
-    { "id": "ws@^8", "owner": "platform-maintainers", "reason": "CVE-2026-140009: transitive ws 8.x below 8.23.0 allows memory exhaustion via unbounded automatic pong; keep until the parents require 8.23.0.", "expiresOn": "2027-01-31" }
+    { "id": "ws@^8", "owner": "platform-maintainers", "reason": "CVE-2026-140009: transitive ws 8.x below 8.23.0 allows memory exhaustion via unbounded automatic pong; keep until the parents require 8.23.0.", "expiresOn": "2027-01-31" },
+    { "id": "unzipper", "owner": "platform-maintainers", "reason": "CVE-2026-59972: exceljs 4.4.0 pins unzipper 0.10.14, which allows Zip Slip arbitrary file write via sibling prefix; keep until exceljs requires unzipper 0.12.4 or later.", "expiresOn": "2027-03-31" }
   ]
 }
