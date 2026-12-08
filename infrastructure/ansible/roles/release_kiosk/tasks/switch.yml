@@ -134,10 +134,9 @@
 
 - name: Apply the validated kiosk labwc configuration
   ansible.builtin.command:
-    argv:
-      - /usr/bin/python3
-      - /usr/local/bin/kiosk-labwc-config.py
-      - "{{ release_kiosk_labwc_dir }}/rc.xml"
+    argv: >-
+      {{ ['/usr/bin/python3', '/usr/local/bin/kiosk-labwc-config.py', release_kiosk_labwc_dir ~ '/rc.xml']
+         + (['--wayland'] if kiosk_display_backend | default('x11') == 'wayland' else []) }}
   register: release_kiosk_labwc_edit
   changed_when: release_kiosk_labwc_edit.stdout == 'changed'
   when: manage_kiosk_browser | default(false) | bool

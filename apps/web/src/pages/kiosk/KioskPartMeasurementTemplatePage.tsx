@@ -60,6 +60,7 @@ export function KioskPartMeasurementTemplatePage() {
   const [visuals, setVisuals] = useState<PartMeasurementVisualTemplateDto[]>([]);
   const [visualChoice, setVisualChoice] = useState<'none' | 'pick' | 'upload'>('none');
   const [pickedVisualId, setPickedVisualId] = useState('');
+  const missingPickedVisual = visualChoice === 'pick' && !pickedVisualId.trim();
   const [newVisualName, setNewVisualName] = useState('');
   const [newVisualFile, setNewVisualFile] = useState<File | null>(null);
 
@@ -101,6 +102,7 @@ export function KioskPartMeasurementTemplatePage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (missingPickedVisual) return;
     setMessage(null);
     if (templateScope === 'fhinmei_only') {
       const mei = candidateFhinmei.trim();
@@ -263,7 +265,10 @@ export function KioskPartMeasurementTemplatePage() {
                 type="radio"
                 name="vc"
                 checked={visualChoice === 'upload'}
-                onChange={() => setVisualChoice('upload')}
+                onChange={() => {
+                  setNewVisualFile(null);
+                  setVisualChoice('upload');
+                }}
               />
               新規アップロード
             </label>
@@ -378,7 +383,7 @@ export function KioskPartMeasurementTemplatePage() {
               行を追加
             </Button>
           </div>
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || missingPickedVisual}>
             {busy ? '登録中…' : '登録して有効化'}
           </Button>
         </form>
