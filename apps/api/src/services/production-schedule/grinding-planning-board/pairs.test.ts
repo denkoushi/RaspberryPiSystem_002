@@ -6,15 +6,13 @@ const mocks = vi.hoisted(() => ({
   pairs: vi.fn(),
   findPair: vi.fn(),
   createPair: vi.fn(),
+  transaction: vi.fn(),
   unarrived: new Set<string>(),
   outsourced: new Map<string, 'pending'>()
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   $queryRaw: mocks.raw,
-  $transaction: (run: (tx: unknown) => unknown) => run({
-    $queryRaw: mocks.raw,
-    productionScheduleGrindingPlanningBoardPair: { findFirst: mocks.findPair, create: mocks.createPair }
-  }),
+  $transaction: mocks.transaction,
   productionScheduleGrindingPlanningBoardPair: { findMany: mocks.pairs },
   productionScheduleGrindingPlanningBoardArrival: { findMany: async () => [] },
   productionScheduleGrindingPlanningBoardFirstProcessArrival: { findMany: async () => [] },
@@ -92,6 +90,10 @@ beforeEach(() => {
   mocks.pairs.mockReset().mockResolvedValue([{ id: 'pair', ...pair }]);
   mocks.findPair.mockReset().mockResolvedValue(null);
   mocks.createPair.mockReset();
+  mocks.transaction.mockReset().mockImplementation((run: (tx: unknown) => unknown) => run({
+    $queryRaw: mocks.raw,
+    productionScheduleGrindingPlanningBoardPair: { findFirst: mocks.findPair, create: mocks.createPair }
+  }));
   mocks.unarrived.clear();
   mocks.unarrived.add(other.itemId);
   mocks.outsourced.clear();
@@ -232,4 +234,22 @@ it('registers different codes with the same name and checks both sides for membe
   await expect(createPlanningPair('site', { ...pair, secondPartCode: firstPartCode }))
     .rejects.toMatchObject({ code: 'SAME_PLANNING_PAIR_PART' });
   expect(mocks.createPair).toHaveBeenCalledTimes(1);
+});
+
+it('replays the Serializable pair transaction when COMMIT raises SQLSTATE 40001', async () => {
+  mocks.raw.mockResolvedValue([{ partCode: firstPartCode, partName: firstPartName }, { partCode: secondPartCode, partName: secondPartName }]);
+  const saved = { id: 'pair', ...pair };
+  mocks.createPair.mockResolvedValue(saved);
+  const runTransaction = mocks.transaction.getMockImplementation()!;
+  mocks.transaction.mockImplementationOnce(async (run) => {
+    await runTransaction(run);
+    throw Object.assign(new Error('could not serialize access due to concurrent update'), {
+      name: 'DriverAdapterError', cause: { originalCode: '40001' }
+    });
+  });
+  await expect(createPlanningPair('site', pair)).resolves.toEqual(saved);
+  expect(mocks.transaction).toHaveBeenCalledTimes(2);
+  expect(mocks.transaction).toHaveBeenLastCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
+  expect(mocks.findPair).toHaveBeenCalledTimes(2);
+  expect(mocks.createPair).toHaveBeenCalledTimes(2);
 });

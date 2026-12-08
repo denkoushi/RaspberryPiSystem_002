@@ -23,7 +23,7 @@ describe('missing standard hours selection', () => {
   it('excludes superseded schedule rows from the donor and resource selection', async () => {
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([]),
-      productionScheduleMissingStandardHoursProcess: { deleteMany: vi.fn() },
+      productionScheduleMissingStandardHoursProcess: { findMany: vi.fn().mockResolvedValue([]) },
     };
     await replaceMissingStandardHoursProcesses(tx as never, [mail()]);
     expect(tx.$queryRaw.mock.calls[0][0].sql).toContain('"CsvDashboardRow"."supersededAt" IS NULL');
@@ -68,14 +68,28 @@ describe('missing standard hours selection', () => {
       expect(buildMissingStandardHoursProcesses([mail()], ordered)[0]?.csvDashboardRowId).toBe('b');
     }
   });
-  it('replaces and clears evidence inside the supplied transaction', async () => {
+  it('inserts, updates and clears only changed evidence inside the supplied transaction', async () => {
+    const existing = { ...buildMissingStandardHoursProcesses([mail()], [schedule()])[0], id: 'existing' };
+    const model = {
+      findMany: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([existing]),
+      deleteMany: vi.fn(), createMany: vi.fn(), update: vi.fn()
+    };
     const tx = { $queryRaw: vi.fn().mockResolvedValue([schedule()]),
-      productionScheduleMissingStandardHoursProcess: { deleteMany: vi.fn(), createMany: vi.fn() } };
-    await replaceMissingStandardHoursProcesses(tx as unknown as Prisma.TransactionClient, [mail()]);
-    expect(tx.productionScheduleMissingStandardHoursProcess.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ csvDashboardRowId: 'donor' })] });
-    await replaceMissingStandardHoursProcesses(tx as unknown as Prisma.TransactionClient, []);
-    expect(tx.productionScheduleMissingStandardHoursProcess.deleteMany).toHaveBeenCalledTimes(2);
-    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+      productionScheduleMissingStandardHoursProcess: model };
+    const sync = (rows: FkojunstMailNormalizedRow[]) => replaceMissingStandardHoursProcesses(tx as never, rows);
+    await sync([mail()]);
+    expect(model.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ csvDashboardRowId: 'donor' })] });
+    await sync([mail()]);
+    expect(model.createMany).toHaveBeenCalledTimes(1);
+    expect(model.deleteMany).not.toHaveBeenCalled();
+    expect(model.update).not.toHaveBeenCalled();
+    await sync([mail({ statusCode: 'S' })]);
+    expect(model.update).toHaveBeenCalledWith({ where: { id: 'existing' }, data: {
+      csvDashboardRowId: 'donor', statusCode: 'S', sourceUpdatedAt: mail().sourceUpdatedAt
+    } });
+    await sync([]);
+    expect(model.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { id: { in: ['existing'] } } });
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
     const query = tx.$queryRaw.mock.calls[0][0] as Prisma.Sql;
     expect(query.sql).toContain(`"rowData"->>'ProductNo'`);
     expect(query.sql).toContain(`"rowData"->>'FKOJUN'`);
@@ -85,7 +99,10 @@ describe('missing standard hours selection', () => {
   it('publishes missing evidence in the same locked mail replacement transaction and clears it', async () => {
     const tx = { $executeRaw: vi.fn(),
       $queryRaw: vi.fn().mockResolvedValue([schedule()]),
-      productionScheduleMissingStandardHoursProcess: { deleteMany: vi.fn(), createMany: vi.fn() },
+      productionScheduleMissingStandardHoursProcess: {
+        findMany: vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'evidence', ...mail() }]),
+        deleteMany: vi.fn(), createMany: vi.fn()
+      },
       productionScheduleFkojunstResourceSwapEvidence: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }), createMany: vi.fn() },
       productionScheduleFkojunstMailStatus: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       productionScheduleSessakuPieceSet: { findFirst: vi.fn().mockResolvedValue(null) } };
@@ -95,9 +112,11 @@ describe('missing standard hours selection', () => {
     expect(client.$transaction).toHaveBeenCalledTimes(1);
     expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
     expect(tx.productionScheduleMissingStandardHoursProcess.createMany).toHaveBeenCalledTimes(1);
-    expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.productionScheduleMissingStandardHoursProcess.deleteMany.mock.invocationCallOrder[0]);
+    expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.productionScheduleMissingStandardHoursProcess.findMany.mock.invocationCallOrder[0]);
     await runFkojunstMailClearTransaction(client as never, 0, 0, 0);
-    expect(tx.productionScheduleMissingStandardHoursProcess.deleteMany).toHaveBeenCalledTimes(2);
+    expect(tx.productionScheduleMissingStandardHoursProcess.deleteMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: { in: ['evidence'] } }
+    });
   });
   it('reads all donor data in one indexed-table query without joining editable state', async () => {
     const client = { $queryRaw: vi.fn().mockResolvedValue([boardRow()]) };

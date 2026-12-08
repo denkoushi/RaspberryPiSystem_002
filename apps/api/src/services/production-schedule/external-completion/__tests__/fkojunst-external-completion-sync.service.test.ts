@@ -90,14 +90,17 @@ describe('FkojunstExternalCompletionSyncService', () => {
     const donor = { id: 'new-donor', ProductNo: '0004091808', FKOJUN: present ? '710' : '200', FSIGENCD: '587' };
     const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([{ revision: 42n }])
       .mockResolvedValueOnce([{ revision: 42n }]).mockResolvedValueOnce([donor]),
-      productionScheduleMissingStandardHoursProcess: { deleteMany: vi.fn(), createMany: vi.fn() } };
+      productionScheduleMissingStandardHoursProcess: {
+        findMany: vi.fn().mockResolvedValue(present ? [{ id: 'old-evidence', ...mail }] : []),
+        deleteMany: vi.fn(), createMany: vi.fn()
+      } };
     const client = { $transaction: vi.fn(async (work: (value: typeof tx) => Promise<unknown>) => work(tx)) };
     const service = new FkojunstExternalCompletionSyncService({ prismaClient: client as never,
       orderAssignmentReconciliationService: mockReconcileService() as never });
     await service.syncFromCurrentStatusMailDashboard();
     expect(pipeline.replaceFkojunstMailProjections).toHaveBeenCalledWith(tx, [mail], true);
     expect(pipeline.replaceFkojunstMailProjections).toHaveBeenCalledBefore(vi.mocked(repo.replaceAllWinnerExternalCompletionStatesFromMailSync));
-    expect(tx.productionScheduleMissingStandardHoursProcess.deleteMany).toHaveBeenCalledTimes(1);
+    expect(tx.productionScheduleMissingStandardHoursProcess.deleteMany).toHaveBeenCalledTimes(present ? 1 : 0);
     if (present) expect(tx.productionScheduleMissingStandardHoursProcess.createMany).not.toHaveBeenCalled();
     else expect(tx.productionScheduleMissingStandardHoursProcess.createMany).toHaveBeenCalledWith({
       data: [expect.objectContaining({ csvDashboardRowId: 'new-donor', fkojun: '710' })] });
@@ -107,7 +110,7 @@ describe('FkojunstExternalCompletionSyncService', () => {
     vi.spyOn(pipeline, 'loadFkojunstMailSourceRows').mockResolvedValue({ scanned: 1, normalizedRows: [mockRow({ fsezono: '1', fkojun: '710', fkoteicd: '587' })],
       skippedInvalidStatus: 0, skippedUnparseableDate: 0, rowsRevision: '42' });
     const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([{ revision: 43n }]),
-      productionScheduleMissingStandardHoursProcess: { deleteMany: vi.fn() } };
+      productionScheduleMissingStandardHoursProcess: { findMany: vi.fn() } };
     const client = { $transaction: vi.fn(async (work: (value: typeof tx) => Promise<unknown>) => work(tx)) };
     const reconcile = mockReconcileService();
     const service = new FkojunstExternalCompletionSyncService({ prismaClient: client as never,
@@ -118,7 +121,7 @@ describe('FkojunstExternalCompletionSyncService', () => {
     expect(repo.replaceAllWinnerExternalCompletionStatesFromMailSync).toHaveBeenCalledWith(tx, true);
     expect(pipeline.replaceFkojunstMailProjections).not.toHaveBeenCalled();
     expect(reconcile.reconcileStaleAssignments).toHaveBeenCalledTimes(1);
-    expect(tx.productionScheduleMissingStandardHoursProcess.deleteMany).not.toHaveBeenCalled();
+    expect(tx.productionScheduleMissingStandardHoursProcess.findMany).not.toHaveBeenCalled();
   });
 
   it.each(['transaction', 'replacement'])('continues external completion after %s failure', async (stage) => {
@@ -128,7 +131,7 @@ describe('FkojunstExternalCompletionSyncService', () => {
     const error = new Error('candidate refresh failed');
     const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([{ revision: 42n }])
       .mockResolvedValueOnce([{ revision: 42n }]).mockResolvedValueOnce([]),
-      productionScheduleMissingStandardHoursProcess: { deleteMany: vi.fn().mockRejectedValue(error) } };
+      productionScheduleMissingStandardHoursProcess: { findMany: vi.fn().mockRejectedValue(error) } };
     const client = { $transaction: vi.fn(async (work: (value: typeof tx) => Promise<unknown>) => work(tx)) };
     if (stage === 'transaction') client.$transaction.mockRejectedValueOnce(error);
     const reconcile = mockReconcileService();
