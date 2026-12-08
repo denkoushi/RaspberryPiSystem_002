@@ -23,8 +23,8 @@ import {
   KIOSK_PART_MEASUREMENT_IN_PROGRESS_REFRESH_LABEL
 } from '../../features/part-measurement/kioskPartMeasurementInProgressCopy';
 import { KioskPartMeasurementInProgressDraftList } from '../../features/part-measurement/KioskPartMeasurementInProgressDraftList';
-import { resolveKioskPartMeasurementSheetEditPath } from '../../features/part-measurement/kioskPartMeasurementSheetNavigation';
 import { normalizeManufacturingOrderScanText } from '../../features/part-measurement/manufacturingOrderScan';
+import { navigateAfterFindOrOpen } from '../../features/part-measurement/navigateAfterFindOrOpen';
 import {
   loadPartMeasurementProcessGroup,
   savePartMeasurementProcessGroup
@@ -123,13 +123,7 @@ export function KioskPartMeasurementPage() {
         },
         clientKey
       );
-      if (res.sheet) {
-        void navigate(resolveKioskPartMeasurementSheetEditPath(res.sheet), { state: { fkojun: fkojun ?? null } });
-      } else if (res.mode === 'needs_template') {
-        void navigate('/kiosk/part-measurement/template/pick', {
-          state: { ...res.header, fkojun: fkojun ?? null, scheduleRowId: row.scheduleRowId, scannedBarcodeRaw }
-        });
-      } else {
+      if (!navigateAfterFindOrOpen(navigate, res, { fkojun: fkojun ?? null, scheduleRowId: row.scheduleRowId, scannedBarcodeRaw })) {
         setMessage('記録表を開けませんでした。');
       }
     } catch (e: unknown) {
