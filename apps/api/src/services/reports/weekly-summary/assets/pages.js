@@ -159,7 +159,7 @@ const pages=[];
 const add=(html,key,per,extra)=>pages.push({html,key,per,...extra});
 
 /* 自主検査サマリー */
-const SUM_SUB=`<div class="sub" style="white-space:nowrap">左の数字は Cpk(測定箇所のうち最も低い値)。${TH} 以上で、他の条件も満たせば検査頻度を減らせる</div>`;
+const SUM_SUB=`<div class="sub" style="white-space:nowrap">左の数字は Cpk(測定箇所のうち最も低い値)。${TH} 以上で、他の条件も満たせば検査頻度を減らせる<br>— は1か所の測定が ${T.few}個未満で、Cpk をまだ計算できないもの</div>`;
 const GN={'増やすべき':'検査頻度を増やすべき','現状維持':'検査頻度は現状維持','判定できない':'検査頻度は判定できない','減らすべき':'検査頻度を減らすべき'};
 const sumItems=all=>['増やすべき','現状維持','判定できない','減らすべき'].flatMap(gn=>{
   const ps=all.filter(x=>freq(x[0])[0]===gn);if(!ps.length)return [];const gc=freq(ps[0][0])[1];
@@ -208,9 +208,9 @@ function detail(p,L,ci,cn,h){
   const all=p.items,items=all.slice(L.items.start,L.items.end),first=L.items.start===0,rowH=h;
   const [vt,vc]=verdictTxt(p);
   const {gapItem,html}=checkCells(p);
-  const title=`${esc(p.name)}<span class="pn">${esc(p.fhincd)}</span>${cn>1?` (${ci+1}/${cn})`:''}`;
+  const title=`${esc(p.name)}<span class="pr">${esc(p.process)} ${esc(RES[p.resourceCd]??p.resourceCd)}</span>${cn>1?` (${ci+1}/${cn})`:''}`;
   const head=first?`<div class="dh"><div><h1>${title}</h1>
-<div class="sub">${esc(p.machine)} ・ ${esc(p.process)} ${esc(RES[p.resourceCd]??p.resourceCd)}</div>
+<div class="sub">${esc(p.fhincd)} ・ ${esc(p.machine)}</div>
 <div class="sub">${p.lotList.length}ロット ・ 測定 ${total(p)}個</div></div>
 <div class="dv"><b style="color:${color(p)}">${enough(p)?cpkTxt(p.worstCpk):'—'}</b>${(()=>{const f=freq(p);return `<div class="fq"><div>検査頻度</div><div>現在：${esc(p.level)}</div><div>判定：<span style="color:${f[1]}">${f[0]}</span></div>${f[2]?`<div>→ ${esc(f[2])}</div>`:''}</div>`})()}</div></div>
 <div class="concl">${esc(conclusion(p,gapItem))}</div>
