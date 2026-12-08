@@ -133,6 +133,28 @@ describe('part measurement drawing OCR ranking', () => {
     expect(candidates.map((candidate) => candidate.valueText)).toEqual(['13', '22']);
   });
 
+  it.each([
+    { rotation: 0, widthRatio: 0.015, heightRatio: 0.07 },
+    { rotation: 90, widthRatio: 0.07, heightRatio: 0.015 },
+    { rotation: 270, widthRatio: 0.07, heightRatio: 0.015 }
+  ])('keeps the original decimal before splitting four digits at rotation $rotation', (geometry) => {
+    const candidates = rankPartMeasurementDrawingOcrCandidates(
+      payload([{ ...token('13.22', 0.5, 0.4), ...geometry }]),
+      { xRatio: 0.5, yRatio: 0.4 }
+    );
+    expect(candidates.map((candidate) => candidate.valueText)).toEqual(['13', '13.22', '22']);
+  });
+
+  it('scores OCR values by the nearer of the marker and its callout tip', () => {
+    const candidates = rankPartMeasurementDrawingOcrCandidates(
+      payload([token('30', 0.55, 0.5), token('80', 0.2, 0.2)]),
+      { xRatio: 0.5, yRatio: 0.5, calloutTipXRatio: 0.2, calloutTipYRatio: 0.2 }
+    );
+    expect(candidates.map((candidate) => candidate.valueText)).toEqual(['80', '30']);
+    expect(candidates[0].distanceRatio).toBe(0);
+    expect(candidates[1].distanceRatio).toBeCloseTo(0.05);
+  });
+
   it('splits concatenated OCR values into shorter dimension-like candidates', () => {
     expect(splitConcatNumericCandidates('210201')).toEqual(expect.arrayContaining(['210201', '210', '21']));
     expect(splitConcatNumericCandidates('3220.05')).toEqual(expect.arrayContaining(['3220.05', '32']));

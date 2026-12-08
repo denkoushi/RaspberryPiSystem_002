@@ -1,7 +1,8 @@
 import {
   extractInspectionDrawingFit,
-  resolveDefaultInspectionDrawingToleranceKind,
-  resolveInspectionDrawingGeneralToleranceForNominal
+  resolveInspectionDrawingGeneralToleranceForNominal,
+  resolveInspectionDrawingToleranceKindForLabel,
+  type InspectionDrawingMeasurementLabelSetting
 } from '@raspi-system/shared-types';
 
 import type {
@@ -36,6 +37,7 @@ export type PartMeasurementDrawingDimensionMapCandidateInput = {
   calloutTipYRatio?: number | null;
   measurementLabel?: string | null;
   depthMode?: 'measured' | 'through' | null;
+  measurementLabelSettings?: readonly InspectionDrawingMeasurementLabelSetting[];
   limit?: number;
 };
 
@@ -50,13 +52,14 @@ const H7_TOLERANCES = [
 
 export function resolveWantedDimensionKind(
   measurementLabel: string | null | undefined,
-  depthMode: 'measured' | 'through' | null | undefined
+  depthMode: 'measured' | 'through' | null | undefined,
+  settings?: readonly InspectionDrawingMeasurementLabelSetting[]
 ): WantedKind {
   const label = (measurementLabel ?? '').trim();
   if (!label) return 'len';
+  if (resolveInspectionDrawingToleranceKindForLabel(label, settings) === 'geometric') return 'gdt';
   if (DEPTH_LABEL_PATTERN.test(label) && depthMode !== 'through') return 'depth';
   if (HOLE_LABELS.has(label)) return 'hole';
-  if (resolveDefaultInspectionDrawingToleranceKind(label) === 'geometric') return 'gdt';
   return 'len';
 }
 
@@ -125,6 +128,8 @@ export function suggestTolerances(
   }
   const explicit = suggestExplicitTolerances(dimension, value);
   if (explicit) return explicit;
+  if (dimension.upperTolerance !== null) return { upper: formatSignedTolerance(dimension.upperTolerance), lower: '0' };
+  if (dimension.lowerTolerance !== null) return { upper: '0', lower: formatSignedTolerance(dimension.lowerTolerance) };
   const general = resolveInspectionDrawingGeneralToleranceForNominal(value);
   if (general === null) return { upper: null, lower: null };
   return { upper: `+${general}`, lower: `-${general}` };
@@ -135,7 +140,7 @@ export function rankPartMeasurementDrawingDimensionMapCandidates(
   input: PartMeasurementDrawingDimensionMapCandidateInput
 ): PartMeasurementDrawingDimensionMapCandidate[] {
   const limit = Math.min(Math.max(input.limit ?? 5, 1), 20);
-  const wanted = resolveWantedDimensionKind(input.measurementLabel, input.depthMode);
+  const wanted = resolveWantedDimensionKind(input.measurementLabel, input.depthMode, input.measurementLabelSettings);
   // 距離は図面幅を 1 とし、縦は縦横比で補正する（実験と同じ尺度）。
   const aspect = payload.image.width > 0 && payload.image.height > 0 ? payload.image.width / payload.image.height : 1;
   const hasTip =

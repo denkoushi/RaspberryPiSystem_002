@@ -82,7 +82,7 @@ export class PartMeasurementDrawingDimensionMapService {
       where: this.completedWhere(visualTemplateId, drawingImageFingerprint),
       select: { dimensionCount: true, finishedAt: true }
     });
-    if (!row) return { status: 'none', dimensionCount: 0, finishedAt: null };
+    if (!row || row.dimensionCount === 0) return { status: 'none', dimensionCount: 0, finishedAt: null };
     return { status: 'completed', dimensionCount: row.dimensionCount, finishedAt: row.finishedAt?.toISOString() ?? null };
   }
 

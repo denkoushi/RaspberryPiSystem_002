@@ -29,7 +29,8 @@ import {
 import {
   isDepthMeasurementLabel,
   rankPartMeasurementDrawingOcrCandidates,
-  type PartMeasurementDrawingOcrCandidate
+  type PartMeasurementDrawingOcrCandidate,
+  type PartMeasurementDrawingOcrRankInput
 } from './part-measurement-drawing-ocr-ranking.js';
 
 const MAX_ATTEMPTS = 3;
@@ -151,6 +152,7 @@ export class PartMeasurementDrawingOcrService {
       includeInactive?: boolean;
       priority?: PartMeasurementDrawingOcrQueuePriority | number;
       resetFailed?: boolean;
+      refreshExisting?: boolean;
     } = {}
   ): Promise<PartMeasurementDrawingOcrStatusSummary> {
     const visual = await prisma.partMeasurementVisualTemplate.findFirst({
@@ -174,6 +176,11 @@ export class PartMeasurementDrawingOcrService {
     };
     const now = new Date();
     const priority = normalizeQueuePriority(options.priority);
+    const refreshExisting = options.refreshExisting !== false;
+    if (!refreshExisting) {
+      const cache = await prisma.partMeasurementDrawingOcrCache.findUnique({ where: uniqueCacheKey });
+      if (cache) return summarizeCache(cache);
+    }
     try {
       const cache = await prisma.partMeasurementDrawingOcrCache.upsert({
         where: uniqueCacheKey,
@@ -187,7 +194,7 @@ export class PartMeasurementDrawingOcrService {
         },
         update: {}
       });
-      if ((cache.status === 'COMPLETED' || cache.status === 'FAILED') && options.resetFailed !== true) {
+      if (!refreshExisting || ((cache.status === 'COMPLETED' || cache.status === 'FAILED') && options.resetFailed !== true)) {
         return summarizeCache(cache);
       }
       return summarizeCache(await this.refreshQueuedCache(cache.id, priority, options.resetFailed === true));
@@ -197,7 +204,7 @@ export class PartMeasurementDrawingOcrService {
           where: uniqueCacheKey
         });
         if (existing) {
-          if ((existing.status === 'COMPLETED' || existing.status === 'FAILED') && options.resetFailed !== true) {
+          if (!refreshExisting || ((existing.status === 'COMPLETED' || existing.status === 'FAILED') && options.resetFailed !== true)) {
             return summarizeCache(existing);
           }
           return summarizeCache(await this.refreshQueuedCache(existing.id, priority, options.resetFailed === true));
@@ -265,7 +272,8 @@ export class PartMeasurementDrawingOcrService {
 
   async getCurrentStatus(visualTemplateId: string): Promise<PartMeasurementDrawingOcrStatusSummary> {
     return this.enqueueVisualTemplate(visualTemplateId, {
-      priority: PART_MEASUREMENT_DRAWING_OCR_QUEUE_PRIORITY.REFERENCED_ACTIVE
+      priority: PART_MEASUREMENT_DRAWING_OCR_QUEUE_PRIORITY.REFERENCED_ACTIVE,
+      refreshExisting: false
     });
   }
 
@@ -292,14 +300,7 @@ export class PartMeasurementDrawingOcrService {
 
   async getCandidates(
     visualTemplateId: string,
-    input: {
-      xRatio: number;
-      yRatio: number;
-      markerNo?: number | null;
-      limit?: number;
-      measurementLabel?: string | null;
-      depthMode?: 'measured' | 'through' | null;
-    }
+    input: PartMeasurementDrawingOcrRankInput
   ): Promise<PartMeasurementDrawingOcrCandidateResult> {
     const summary = await this.enqueueVisualTemplate(visualTemplateId, {
       priority: PART_MEASUREMENT_DRAWING_OCR_QUEUE_PRIORITY.USER_INITIATED
@@ -328,14 +329,7 @@ export class PartMeasurementDrawingOcrService {
   private async mergeLocalOcrTokensAndRank(
     visualTemplateId: string,
     payload: PartMeasurementDrawingOcrPayload,
-    input: {
-      xRatio: number;
-      yRatio: number;
-      markerNo?: number | null;
-      limit?: number;
-      measurementLabel?: string | null;
-      depthMode?: 'measured' | 'through' | null;
-    }
+    input: PartMeasurementDrawingOcrRankInput
   ): Promise<{ payload: PartMeasurementDrawingOcrPayload; candidates: PartMeasurementDrawingOcrCandidate[] }> {
     if (!isDrawingLocalOcrEnabled()) {
       return {
@@ -360,12 +354,16 @@ export class PartMeasurementDrawingOcrService {
         };
       }
       const drawing = await PartMeasurementDrawingStorage.readDrawing(visual.drawingImageRelativePath);
-      const localTokens = await this.localOcr.runLocalOcr({
+      const { calloutTipXRatio, calloutTipYRatio } = input;
+      const center = calloutTipXRatio != null && calloutTipYRatio != null
+        ? { xRatio: calloutTipXRatio, yRatio: calloutTipYRatio }
+        : { xRatio: input.xRatio, yRatio: input.yRatio };
+      const localInput = {
         imageBytes: drawing.buffer,
-        xRatio: input.xRatio,
-        yRatio: input.yRatio,
+        ...center,
         depthSearch
-      });
+      };
+      const localTokens = await this.localOcr.runLocalOcr(localInput);
       if (localTokens.length > 0) {
         primaryPayload = {
           ...payload,
@@ -386,12 +384,7 @@ export class PartMeasurementDrawingOcrService {
       }
 
       try {
-        const secondaryTokens = await this.secondaryLocalOcr.runLocalOcr({
-          imageBytes: drawing.buffer,
-          xRatio: input.xRatio,
-          yRatio: input.yRatio,
-          depthSearch
-        });
+        const secondaryTokens = await this.secondaryLocalOcr.runLocalOcr(localInput);
         if (secondaryTokens.length === 0) {
           return { payload: primaryPayload, candidates: primaryCandidates };
         }
