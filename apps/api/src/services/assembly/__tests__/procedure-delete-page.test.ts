@@ -32,12 +32,14 @@ function fixture() {
       return orderBy ? result.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id)) : result;
     }),
     update: vi.fn(async ({ where, data }) => Object.assign(rows.find(row => row.id === where.id)!, data)),
-    updateMany: vi.fn(async ({ where, data }) => rows.filter(row => row.documentId === where.documentId && row.pageIndex > where.pageIndex.gt).forEach(row => { row.pageIndex -= data.pageIndex.decrement; }))
+    updateMany: vi.fn(async ({ where, data }) => rows.filter(row => row.documentId === where.documentId && row.pageIndex > where.pageIndex.gt)
+      .forEach(row => { row.pageIndex += data.pageIndex.increment ?? -data.pageIndex.decrement; }))
   });
   const tx = {
     $queryRaw: vi.fn().mockResolvedValue([{ id: 'doc', status: 'DRAFT', isActive: true, revisionRootId: 'doc', isRevisionHead: true, editVersion: 4 }]),
     assemblyProcedureDocumentPage: {
-      findMany: vi.fn(async () => pages.map(page => ({ ...page }))),
+      findMany: vi.fn(async ({ where, orderBy }) => pages.filter(page => where.pageIndex?.gt === undefined || page.pageIndex > where.pageIndex.gt)
+        .sort((a, b) => orderBy.pageIndex === 'desc' ? b.pageIndex - a.pageIndex : a.pageIndex - b.pageIndex).map(page => ({ ...page }))),
       delete: vi.fn(async ({ where }) => {
         const target = where.documentId_pageIndex;
         if (overlays.some(row => row.documentId === target.documentId && row.pageIndex === target.pageIndex)) throw new Error('Overlay FK restrict');
@@ -53,7 +55,8 @@ function fixture() {
     assemblyProcedureOverlayElement: { findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn(async ({ where }) => remove(overlays, where)), updateMany: vi.fn() },
     procedureVideoLink: {
       deleteMany: vi.fn(async ({ where }) => remove(links, where)),
-      findMany: vi.fn(async ({ where }) => links.filter(row => row.assemblyProcedureDocumentId === where.assemblyProcedureDocumentId && row.pageIndex > where.pageIndex.gt).map(row => ({ ...row }))),
+      findMany: vi.fn(async ({ where, orderBy }) => links.filter(row => row.assemblyProcedureDocumentId === where.assemblyProcedureDocumentId && row.pageIndex > where.pageIndex.gt)
+        .sort((a, b) => orderBy.pageIndex === 'desc' ? b.pageIndex - a.pageIndex : a.pageIndex - b.pageIndex).map(row => ({ ...row }))),
       update: vi.fn(async ({ where, data }) => {
         const link = links.find(row => row.id === where.id)!;
         if (links.some(row => row.assemblyProcedureDocumentId === 'doc' && row.pageIndex === data.pageIndex && row.sortOrder === link.sortOrder)) throw new Error('Unique video link constraint');
