@@ -15,8 +15,7 @@ import {
   useSelfInspectionSession,
   useSaveSelfInspectionInspectorJudgements,
   useUpdateSelfInspectionEntry,
-  useUpdateSelfInspectionInspectorEntry,
-  useUpsertSelfInspectionDraftEntry
+  useUpdateSelfInspectionInspectorEntry
 } from '../../api/hooks';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import {
@@ -50,7 +49,6 @@ import { selfInspectionModeDisplayLabel } from '../../features/part-measurement/
 import { SelfInspectionNfcRegistrationPanel } from '../../features/part-measurement/SelfInspectionNfcRegistrationPanel';
 import { SelfInspectionOutOfToleranceControl } from '../../features/part-measurement/SelfInspectionOutOfToleranceControl';
 import {
-  buildSelfInspectionOutOfToleranceAcknowledgements,
   buildSelfInspectionMeasurementStatusOverrides,
   resolveSelfInspectionOutOfToleranceUiState
 } from '../../features/part-measurement/selfInspectionOutOfToleranceUiState';
@@ -63,23 +61,18 @@ import {
   selfInspectionActionReasonMessage
 } from '../../features/part-measurement/selfInspectionSessionActionState';
 import {
-  buildSelfInspectionDraftBoundKey,
-  canRebindSelfInspectionEntryDraft,
-  createSelfInspectionEntryDraftBinding,
-  isSelfInspectionEntryIndexSavedOnServer,
-  resolveSelfInspectionDraftBoundKeySyncWithoutRebind
-} from '../../features/part-measurement/selfInspectionSessionDraftBinding';
-import {
   resolveSelfInspectionDrawingPanelPhase,
   selfInspectionDrawingZoomEnabled
 } from '../../features/part-measurement/selfInspectionSessionDrawingPanelState';
 import { resolveSelfInspectionRequiredEntryCount } from '../../features/part-measurement/selfInspectionSessionEntryCount';
 import { SelfInspectionSessionHeader } from '../../features/part-measurement/SelfInspectionSessionHeader';
 import { resolveSelfInspectionSessionNotice } from '../../features/part-measurement/selfInspectionSessionNotice';
-import { consumeSelfInspectionSeededEntry } from '../../features/part-measurement/selfInspectionSessionPlaceholder';
 import { resolveSelfInspectionTemplateItemInputStatus } from '../../features/part-measurement/selfInspectionTemplateItemInputStatus';
-import { shouldAutosaveSelfInspectionDraftEntry } from '../../features/part-measurement/shouldAutosaveSelfInspectionDraftEntry';
 import { usePartMeasurementDrawingBlobUrl, resolveKioskDrawingDisplayWidth } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
+import {
+  buildMeasurementValuePayload,
+  useSelfInspectionEntryDrafts
+} from '../../features/part-measurement/useSelfInspectionEntryDrafts';
 import { useSelfInspectionGuidedFocus } from '../../features/part-measurement/useSelfInspectionGuidedFocus';
 import { useSelfInspectionNfcRegistration } from '../../features/part-measurement/useSelfInspectionNfcRegistration';
 import { useSelfInspectionWorkbenchCameraExperiment } from '../../features/part-measurement/useSelfInspectionWorkbenchCameraExperiment';
@@ -125,27 +118,6 @@ type ActiveMeasurementActorAuthentication = {
   employeeDisplayName: string;
 };
 
-function buildMeasurementValuePayload(
-  session: SelfInspectionSessionDetailDto,
-  draft: Record<string, string>,
-  acknowledgedByPointId: Record<string, boolean> = {}
-) {
-  return session.template.items.map((item) => {
-    const raw = draft[item.id] ?? '';
-    if (item.valueKind === 'judgement') {
-      return {
-        templateItemId: item.id,
-        judgementResult: raw === 'PASS' || raw === 'FAIL' ? raw : null
-      } as const;
-    }
-    return {
-      templateItemId: item.id,
-      value: raw,
-      outOfToleranceAcknowledged: acknowledgedByPointId[item.id] === true ? true : undefined
-    } as const;
-  });
-}
-
 type Props = {
   mode?: 'operator' | 'inspector';
 };
@@ -190,7 +162,6 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
   const authenticateActorMutation = useAuthenticateSelfInspectionMeasurementActor();
   const createEntryMutation = useCreateSelfInspectionEntry();
   const updateEntryMutation = useUpdateSelfInspectionEntry();
-  const { mutateAsync: upsertDraftEntry } = useUpsertSelfInspectionDraftEntry();
   const createInspectorEntryMutation = useCreateSelfInspectionInspectorEntry();
   const updateInspectorEntryMutation = useUpdateSelfInspectionInspectorEntry();
   const saveInspectorJudgementsMutation = useSaveSelfInspectionInspectorJudgements();
@@ -201,29 +172,16 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
   const [selectedEntryIndex, setSelectedEntryIndex] = useState(requestedEntryIndex);
   const [entryIndexPage, setEntryIndexPage] = useState(0);
-  const [draftValuesByEntryIndex, setDraftValuesByEntryIndex] = useState<Record<number, Record<string, string>>>({});
-  const [savedDraftByEntryIndex, setSavedDraftByEntryIndex] = useState<Record<number, Record<string, string>>>({});
-  const [outOfToleranceAcknowledgedByEntryIndex, setOutOfToleranceAcknowledgedByEntryIndex] = useState<
-    Record<number, Record<string, boolean>>
-  >({});
   const [inspectorJudgementsByValueId, setInspectorJudgementsByValueId] = useState<
     Record<string, 'FINAL_OK' | 'FINAL_NG'>
   >({});
   const [pendingOutOfToleranceCommit, setPendingOutOfToleranceCommit] =
     useState<PendingOutOfToleranceCommit | null>(null);
-  /** entry 単位で baseline draft が束ねられたキー */
-  const [draftBoundKey, setDraftBoundKey] = useState<string | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [activeMeasurementActorAuthentication, setActiveMeasurementActorAuthentication] =
     useState<ActiveMeasurementActorAuthentication | null>(null);
-  const [draftAutosaveStatus, setDraftAutosaveStatus] = useState<'idle' | 'pending' | 'saved' | 'unsynced'>(
-    'idle'
-  );
-  const [draftAutosaveAtLabel, setDraftAutosaveAtLabel] = useState<string | null>(null);
   const resolveAttemptedRef = useRef(false);
-  const persistInFlightRef = useRef(false);
-  const lastAutosavedDraftKeyRef = useRef<string | null>(null);
   const lastActorNfcEventKeyRef = useRef<string | null>(null);
   const isActiveRoute = useMatch(
     isInspectorMode
@@ -255,8 +213,6 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
   const isEntryFocusFetching = sessionQuery.isFetching && isSessionPlaceholderData;
   // 未保存 slot をキャッシュから仮表示中。入力は許可し、書き込みは最新取得の完了まで待つ。
   const isEntryFreshnessPending = !isInspectorMode && operatorSessionQuery.isSeedPending;
-  const latestSessionRef = useRef(session);
-  latestSessionRef.current = session;
   const requiredEntryCount = session ? resolveSelfInspectionRequiredEntryCount(session) : 0;
   const inspectorSlotStates = isInspectorMode ? session?.inspectorSlotStates : undefined;
   // 個体切替の直後は前の個体の応答が仮表示されるため、作業者の値は出さない。
@@ -324,9 +280,6 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
   useEffect(() => {
     setActiveMeasurementActorAuthentication(null);
     lastActorNfcEventKeyRef.current = null;
-    lastAutosavedDraftKeyRef.current = null;
-    setDraftAutosaveStatus('idle');
-    setDraftAutosaveAtLabel(null);
   }, [session?.id]);
 
   useEffect(() => {
@@ -369,85 +322,41 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
     session
   ]);
 
-  useEffect(() => {
-    if (
-      !session ||
-      !isSessionIdentityReady ||
-      isInspectorMode ||
-      isSessionReadOnly ||
-      !sessionEmployeeGateReady ||
-      isEntryFreshnessPending ||
-      persistInFlightRef.current
-    ) {
-      return;
-    }
-    const draft = draftValuesByEntryIndex[selectedEntryIndex];
-    if (!draft) return;
-
-    const acknowledgedByPointId = outOfToleranceAcknowledgedByEntryIndex[selectedEntryIndex] ?? {};
-    const valuesPayload = buildMeasurementValuePayload(session, draft, acknowledgedByPointId);
-    const hasAnyValue = valuesPayload.some((row) =>
-      'judgementResult' in row
-        ? row.judgementResult != null
-        : String(row.value ?? '').trim().length > 0
-    );
-    const existing = session.entries.find((entry) => entry.entryIndex === selectedEntryIndex);
-    const focusedForSelected =
-      session.focusedEntry?.entryIndex === selectedEntryIndex ? session.focusedEntry : null;
-    const persistenceStatus = focusedForSelected?.persistenceStatus ?? existing?.persistenceStatus;
-    if (!shouldAutosaveSelfInspectionDraftEntry(persistenceStatus)) {
-      return;
-    }
-    if (!hasAnyValue && !existing) {
-      return;
-    }
-
-    const draftKey = `${session.id}:${selectedEntryIndex}:${JSON.stringify(valuesPayload)}:${activeMeasurementActorAuthentication?.id ?? ''}:${registration.measuringInstrumentTagUid ?? ''}`;
-    if (lastAutosavedDraftKeyRef.current === draftKey) return;
-
-    setDraftAutosaveStatus('pending');
-    const timer = window.setTimeout(() => {
-      if (persistInFlightRef.current) return;
-      void upsertDraftEntry({
-          sessionId: session.id,
-          body: {
-            entryIndex: selectedEntryIndex,
-            measurementActorAuthenticationId: activeMeasurementActorAuthentication!.id,
-            measuringInstrumentTagUid: registration.measuringInstrumentTagUid,
-            ifUnmodifiedSince: existing?.updatedAt,
-            values: valuesPayload
-          }
-        })
-        .then(() => {
-          lastAutosavedDraftKeyRef.current = draftKey;
-          const now = new Date();
-          setDraftAutosaveAtLabel(
-            `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
-          );
-          setDraftAutosaveStatus('saved');
-        })
-        .catch(() => {
-          setDraftAutosaveStatus('unsynced');
-        });
-    }, 400);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [
+  const handleRequestedEntryChange = useCallback((currentSession: SelfInspectionSessionDetailDto, entryIndex: number) => {
+    setEntryIndexPage(selfInspectionEntryPageForEntryIndex(currentSession, entryIndex));
+    setSelectedEntryIndex(entryIndex);
+    setSelectedPointId(null);
+    setPendingOutOfToleranceCommit(null);
+  }, []);
+  const {
+    latestSessionRef,
+    persistInFlightRef,
     draftValuesByEntryIndex,
-    isEntryFreshnessPending,
-    isInspectorMode,
-    isSessionIdentityReady,
-    isSessionReadOnly,
-    activeMeasurementActorAuthentication,
-    registration.measuringInstrumentTagUid,
-    selectedEntryIndex,
-    session,
-    sessionEmployeeGateReady,
+    setDraftValuesByEntryIndex,
+    savedDraftByEntryIndex,
     outOfToleranceAcknowledgedByEntryIndex,
-    upsertDraftEntry
-  ]);
+    setOutOfToleranceAcknowledgedByEntryIndex,
+    draftAutosaveStatus,
+    draftAutosaveAtLabel,
+    isDraftReadyForGuidedFocus,
+    handleDraftChange,
+    getDraftForSave,
+    recordSavedDraft
+  } = useSelfInspectionEntryDrafts({
+    session,
+    requestedEntryIndex,
+    selectedEntryIndex,
+    isSessionIdentityReady,
+    isInspectorMode,
+    isSessionReadOnly,
+    sessionEmployeeGateReady,
+    isSessionPlaceholderData,
+    isEntryFreshnessPending,
+    activeMeasurementActorAuthentication,
+    measuringInstrumentTagUid: registration.measuringInstrumentTagUid,
+    onRequestedEntryChange: handleRequestedEntryChange,
+    setActionError
+  });
 
   const { workbenchCameraEnabled, toggleWorkbenchCamera } = useSelfInspectionWorkbenchCameraExperiment({
     onLog: (cameraMetrics) => {
@@ -465,109 +374,6 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
     loadError: drawingLoadError
   });
   const isDrawingCanvasReady = drawingPanelPhase === 'canvas';
-
-  const handleDraftChange = useCallback((entryIndex: number, draft: Record<string, string>) => {
-    setDraftValuesByEntryIndex((prev) => ({
-      ...prev,
-      [entryIndex]: draft
-    }));
-  }, []);
-
-  useEffect(() => {
-    const currentSession = latestSessionRef.current;
-    if (!session?.id || !currentSession) return;
-    setEntryIndexPage(selfInspectionEntryPageForEntryIndex(currentSession, requestedEntryIndex));
-    setSelectedEntryIndex(requestedEntryIndex);
-    setSelectedPointId(null);
-    setDraftBoundKey(null);
-    const binding = createSelfInspectionEntryDraftBinding(currentSession, requestedEntryIndex);
-    setDraftValuesByEntryIndex({ [requestedEntryIndex]: binding.draft });
-    setSavedDraftByEntryIndex({ [requestedEntryIndex]: binding.saved });
-    setOutOfToleranceAcknowledgedByEntryIndex({});
-    setPendingOutOfToleranceCommit(null);
-    setDraftBoundKey(binding.boundKey);
-  }, [requestedEntryIndex, session?.id]);
-
-  const focusedEntry = session?.focusedEntry;
-
-  useEffect(() => {
-    if (!focusedEntry) return;
-    const acknowledgedByPointId = buildSelfInspectionOutOfToleranceAcknowledgements(
-      focusedEntry.values
-    );
-    if (Object.keys(acknowledgedByPointId).length === 0) return;
-    setOutOfToleranceAcknowledgedByEntryIndex((prev) => ({
-      ...prev,
-      [focusedEntry.entryIndex]: {
-        ...(prev[focusedEntry.entryIndex] ?? {}),
-        ...acknowledgedByPointId
-      }
-    }));
-  }, [focusedEntry]);
-
-  useEffect(() => {
-    if (!session?.id) return;
-    if (
-      canRebindSelfInspectionEntryDraft({
-        session,
-        entryIndex: selectedEntryIndex,
-        isPlaceholderData: isSessionPlaceholderData,
-        draftValuesByEntryIndex,
-        savedDraftByEntryIndex
-      })
-    ) {
-      const binding = createSelfInspectionEntryDraftBinding(session, selectedEntryIndex);
-      if (draftBoundKey === binding.boundKey) return;
-      setDraftValuesByEntryIndex((prev) => ({
-        ...prev,
-        [selectedEntryIndex]: binding.draft
-      }));
-      setSavedDraftByEntryIndex((prev) => ({
-        ...prev,
-        [selectedEntryIndex]: binding.saved
-      }));
-      setDraftBoundKey(binding.boundKey);
-      return;
-    }
-
-    const boundKeySync = resolveSelfInspectionDraftBoundKeySyncWithoutRebind({
-      session,
-      entryIndex: selectedEntryIndex,
-      isPlaceholderData: isSessionPlaceholderData,
-      draftBoundKey,
-      draftValuesByEntryIndex,
-      savedDraftByEntryIndex
-    });
-    if (boundKeySync) {
-      setDraftBoundKey(boundKeySync);
-    }
-  }, [draftBoundKey, draftValuesByEntryIndex, isSessionPlaceholderData, savedDraftByEntryIndex, selectedEntryIndex, session]);
-
-  // 仮表示した entry を個別に記録する。確認前に別 entry へ移っても、戻ったときにサーバー照合を必ず行う。
-  const seededEntryKeysRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    if (!session?.id) return;
-    const action = consumeSelfInspectionSeededEntry(seededEntryKeysRef.current, {
-      entryKey: `${session.id}:${selectedEntryIndex}`,
-      isSeedPending: isEntryFreshnessPending,
-      isSavedOnServer: isSelfInspectionEntryIndexSavedOnServer(session, selectedEntryIndex)
-    });
-    if (action !== 'rebind_to_server') return;
-    // 仮表示中に他端末が同じ slot を保存していた。入力途中でもサーバー値に置き換え、上書きを防ぐ。
-    const binding = createSelfInspectionEntryDraftBinding(session, selectedEntryIndex);
-    setDraftValuesByEntryIndex((prev) => ({ ...prev, [selectedEntryIndex]: binding.draft }));
-    setSavedDraftByEntryIndex((prev) => ({ ...prev, [selectedEntryIndex]: binding.saved }));
-    setDraftBoundKey(binding.boundKey);
-    setActionError('他の端末でこの件数が保存されていたため、最新の値を表示しました。');
-  }, [isEntryFreshnessPending, selectedEntryIndex, session]);
-
-  const currentDraftBoundKey = session
-    ? buildSelfInspectionDraftBoundKey(session, selectedEntryIndex)
-    : null;
-  const isDraftReadyForGuidedFocus =
-    Boolean(session?.id) &&
-    draftBoundKey === currentDraftBoundKey &&
-    draftValuesByEntryIndex[selectedEntryIndex] !== undefined;
 
   const {
     guideMode,
@@ -905,11 +711,12 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
   };
 
   const persistEntry = async (entryIndex: number): Promise<SelfInspectionLotEntryDto | null> => {
-    const draft = draftValuesByEntryIndex[entryIndex];
-    if (!session || !sessionActionContext || !draft || !isSessionIdentityReady || isEntryFreshnessPending || persistInFlightRef.current) {
+    if (!session || !sessionActionContext || !isSessionIdentityReady || isSessionPlaceholderData || isEntryFreshnessPending || persistInFlightRef.current) {
       return null;
     }
-    const existing = session.entries.find((entry) => entry.entryIndex === entryIndex);
+    const draftForSave = getDraftForSave(session, entryIndex);
+    if (!draftForSave) return null;
+    const { draft, revision, existing } = draftForSave;
     const isSelectedEntry = entryIndex === selectedEntryIndex;
     const saveState = resolveSelfInspectionSaveActionState({
       ...sessionActionContext,
@@ -941,14 +748,14 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
     };
     try {
       const savedEntry = isInspectorMode
-        ? existing
+        ? existing && revision !== null
           ? await updateInspectorEntryMutation.mutateAsync({
               sessionId: session.id,
               entryId: existing.id,
               body: {
                 entryIndex,
                 ...payload,
-                ifUnmodifiedSince: existing.updatedAt
+                ifUnmodifiedSince: revision
               }
             })
           : await createInspectorEntryMutation.mutateAsync({
@@ -958,13 +765,13 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
                 ...payload
               }
             })
-        : existing
+        : existing && revision !== null
           ? await updateEntryMutation.mutateAsync({
               sessionId: session.id,
               entryId: existing.id,
               body: {
                 ...payload,
-                ifUnmodifiedSince: existing.updatedAt
+                ifUnmodifiedSince: revision
               }
             })
           : await createEntryMutation.mutateAsync({
@@ -974,18 +781,7 @@ export function KioskSelfInspectionSessionPage({ mode = 'operator' }: Props) {
                 ...payload
               }
             });
-      setSavedDraftByEntryIndex((prev) => ({
-        ...prev,
-        [entryIndex]: { ...draft }
-      }));
-      setOutOfToleranceAcknowledgedByEntryIndex((prev) => ({
-        ...prev,
-        [entryIndex]: Object.fromEntries(
-          savedEntry.values
-            .filter((value) => value.reviewStatus !== 'NOT_REQUIRED')
-            .map((value) => [value.templateItemId, true])
-        )
-      }));
+      recordSavedDraft(entryIndex, draft, savedEntry);
       return savedEntry;
     } catch (error: unknown) {
       setActionError(readApiErrorMessage(error, '入力の保存に失敗しました。'));

@@ -11,7 +11,7 @@ const { tx } = vi.hoisted(() => ({
     selfInspectionSession: { findUnique: vi.fn() },
     selfInspectionRegistrationPolicyConfig: { findUnique: vi.fn().mockResolvedValue(null) },
     selfInspectionInspectorEntry: { findUnique: vi.fn().mockResolvedValue(null) },
-    selfInspectionLotEntry: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    selfInspectionLotEntry: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     selfInspectionMeasurementValue: { findMany: vi.fn() }
   }
 }));
@@ -35,6 +35,43 @@ vi.mock('../measurement-actor-authentication.js', () => ({
 type StoredEntry = Prisma.SelfInspectionLotEntryGetPayload<{
   include: { values: true; instrumentUsages: true };
 }>;
+
+describe('saving a draft from an empty slot', () => {
+  it.each([undefined, null])('rejects a second first save with revision %s', async (ifUnmodifiedSince) => {
+    const sessionId = 'session-1';
+    const now = new Date();
+    tx.selfInspectionSession.findUnique.mockResolvedValue({
+      id: sessionId, plannedQuantity: 1, expectedEntryCount: 1, entries: [],
+      template: {
+        selfInspectionMode: 'FULL',
+        items: [{ id: 'item-1', valueKind: 'NUMERIC', allowNegative: false, decimalPlaces: 2 }]
+      }
+    });
+    tx.selfInspectionLotEntry.findUnique.mockReset().mockResolvedValueOnce(null);
+    let firstRow: StoredEntry | undefined;
+    tx.selfInspectionLotEntry.create.mockImplementationOnce(({ data }: {
+      data: Omit<StoredEntry, 'values'> & { values: { create: StoredEntry['values'] } };
+    }) => {
+      firstRow = {
+        ...data, id: 'entry-1', instrumentUsages: [], createdAt: now, updatedAt: now,
+        values: data.values.create.map((row) => ({ ...row, id: 'value-1', createdAt: now, updatedAt: now }))
+      };
+      return firstRow;
+    });
+    const input = {
+      entryIndex: 0, measurementActorAuthenticationId: 'actor-1', ifUnmodifiedSince,
+      values: [{ templateItemId: 'item-1', value: '10.00' }]
+    };
+    const first = await upsertSelfInspectionDraftEntry(sessionId, input);
+    expect(first.persistenceStatus).toBe('draft');
+    tx.selfInspectionLotEntry.findUnique.mockResolvedValueOnce(firstRow);
+    tx.selfInspectionLotEntry.updateMany.mockClear();
+    await expect(upsertSelfInspectionDraftEntry(sessionId, {
+      ...input, measurementActorAuthenticationId: 'actor-2', values: [{ templateItemId: 'item-1', value: '10.05' }]
+    })).rejects.toMatchObject({ statusCode: 409 });
+    expect(tx.selfInspectionLotEntry.updateMany).not.toHaveBeenCalled();
+  });
+});
 
 describe('confirming an existing self-inspection draft', () => {
   it.each([
