@@ -333,22 +333,6 @@ const REPORT_STYLES = `
       gap: 0.8mm;
     }
 
-    .hero-text .big {
-      font-family: var(--num);
-      font-size: 24px;
-      line-height: 1;
-      font-weight: 900;
-      font-variant-numeric: tabular-nums;
-      color: var(--ink);
-    }
-
-    .hero-text .sub {
-      font-size: 6.4px;
-      line-height: 1.35;
-      color: var(--faint);
-      font-weight: 700;
-    }
-
     .hero-text .state {
       font-size: 8px;
       font-weight: 900;
@@ -396,14 +380,6 @@ const REPORT_STYLES = `
       padding: 1.15mm 1.35mm 1.2mm;
       min-height: 0;
       overflow: hidden;
-    }
-
-    .panel-note {
-      margin-top: 0.7mm;
-      font-size: 6.2px;
-      line-height: 1.35;
-      color: var(--faint);
-      font-weight: 700;
     }
 
     .bars {
