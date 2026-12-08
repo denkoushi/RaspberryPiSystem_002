@@ -3,6 +3,7 @@
 標準デプロイは docker.env.j2 を描画せず、永続ファイルへ lineinfile で一部のキーだけ書く。
 雛形に足して書き込み一覧に足し忘れる事故が過去に3回あった。
 """
+import json
 import re
 import sys
 import unittest
@@ -19,6 +20,7 @@ from scripts.ci.audit_production_config import KEY_ASSIGNMENT  # noqa: E402
 ROOT = Path(__file__).resolve().parents[3]
 TEMPLATE = ROOT / "infrastructure/ansible/templates/docker.env.j2"
 TASKS_DIR = ROOT / "infrastructure/ansible/roles/release_pi5/tasks"
+HERMES_CATALOG = TASKS_DIR.parent / "files/hermes-trial-settings.json"
 ALLOWLIST = Path(__file__).resolve().parent / "fixtures/pi5-env-undelivered-allowlist.txt"
 
 # path がこれらを含む lineinfile を「Pi5 API の環境ファイルへの書き込み」とみなす。
@@ -74,6 +76,15 @@ def written_keys_from_yaml(text):
             elif isinstance(loop, str):
                 # Jinja 式の loop は、中の 'key': 'NAME' の文字どおりの値だけを拾う
                 found = set(LOOP_LITERAL_KEY_RE.findall(loop))
+                if loop in {
+                    "{{ release_pi5_hermes_trial_catalog.operator_settings | rejectattr('handled', 'defined') | list }}",
+                    "{{ release_pi5_hermes_trial_catalog.operator_settings | rejectattr('off', 'none') | list }}",
+                }:
+                    settings = json.loads(HERMES_CATALOG.read_text(encoding="utf-8"))["operator_settings"]
+                    if "rejectattr('off', 'none')" in loop:
+                        found = {item["key"] for item in settings if item["off"] is not None}
+                    else:
+                        found = {item["key"] for item in settings if "handled" not in item}
         else:
             m = KEY_ASSIGNMENT.match(line) or KEY_ASSIGNMENT.match(regexp.lstrip("^"))
             if m:

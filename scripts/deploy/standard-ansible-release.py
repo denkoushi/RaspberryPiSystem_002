@@ -993,10 +993,10 @@ def remote_script(
     return "\n".join(("set -euo pipefail", f"cd {shlex.quote(str(remote_root))}", "mkdir -p logs/deploy", "exec 9>>logs/deploy/fleet-release-state.lock", "/usr/bin/flock -n 9 || { echo 'another fleet release is running' >&2; exit 75; }", "test -z \"$(git status --porcelain)\"", f"git fetch --no-tags origin {shlex.quote(args.branch)}", f"test \"$(git rev-parse FETCH_HEAD)\" = {shlex.quote(sha)}", f"git checkout --detach {shlex.quote(sha)}", f"test \"$(git rev-parse HEAD)\" = {shlex.quote(sha)}", "test -z \"$(git status --porcelain)\"", f"exec {shlex.join(internal)}"))
 
 
-def optional_bool_setting(name: str) -> str:
+def optional_enum_setting(name: str, values: list[str]) -> str:
     value = os.environ.get(name, "")
-    if value and value not in {"true", "false"}:
-        raise UsageError(f"{name} must be true or false")
+    if value and value not in values:
+        raise UsageError(f"{name} must be {' or '.join(values)}")
     return value
 
 
@@ -1075,72 +1075,45 @@ def optional_retrieval_sources_setting(name: str = "HERMES_RETRIEVAL_SOURCES") -
     return ",".join(sources)
 
 
-def retrieval_sources_environment() -> dict[str, str]:
+HERMES_OPERATOR_SETTINGS = {
+    setting["key"]: setting["values"]
+    for setting in json.loads(
+        (ANSIBLE / "roles/release_pi5/files/hermes-trial-settings.json").read_text(encoding="utf-8")
+    )["operator_settings"]
+}
+HERMES_FLAG_SETTINGS = tuple(HERMES_OPERATOR_SETTINGS)
+
+# Source IDs are checked last, as in the trial and maintenance launchers before
+# the catalog. Trial staging also checks its target after validating enrichment.
+HERMES_TRIAL_VALIDATION_ORDER = tuple(
+    key for key in HERMES_FLAG_SETTINGS if key != "HERMES_RETRIEVAL_SOURCES"
+) + ("HERMES_RETRIEVAL_SOURCES",)
+HERMES_TRIAL_SCOPE_CHECK_INDEX = (
+    HERMES_TRIAL_VALIDATION_ORDER.index("HERMES_RETRIEVAL_ENRICHMENT_IDS") + 1
+)
+
+HERMES_TRIAL_SPECIAL_SETTINGS = {
+    "HERMES_RETRIEVAL_SOURCES": optional_retrieval_sources_setting,
+    "HERMES_RETRIEVAL_ENRICHMENT_MAX_RECORDS": optional_cap_setting,
+    "HERMES_RETRIEVAL_ENRICHMENT_CONCURRENCY": optional_concurrency_setting,
+    "HERMES_RETRIEVAL_ENRICHMENT_WINDOW": optional_window_setting,
+    "HERMES_RETRIEVAL_CAUSE_MAX_TEXTS": optional_cap_setting,
+    "HERMES_FLYWHEEL_MAX_QUESTIONS": optional_cap_setting,
+}
+
+
+def hermes_trial_operator_environment(keys: Sequence[str]) -> dict[str, str]:
     environment: dict[str, str] = {}
-    sources = optional_retrieval_sources_setting()
-    if sources:
-        environment["HERMES_RETRIEVAL_SOURCES"] = sources
-    return environment
-
-
-def optional_dense_provider_setting(name: str = "HERMES_RETRIEVAL_DENSE_PROVIDER") -> str:
-    value = os.environ.get(name, "")
-    if value and value not in {"off", "dgx"}:
-        raise UsageError(f"{name} must be off or dgx")
-    return value
-
-
-def dense_environment() -> dict[str, str]:
-    environment: dict[str, str] = {}
-    provider = optional_dense_provider_setting()
-    index_enabled = optional_bool_setting("HERMES_RETRIEVAL_DENSE_INDEX_ENABLED")
-    if provider:
-        environment["HERMES_RETRIEVAL_DENSE_PROVIDER"] = provider
-    if index_enabled:
-        environment["HERMES_RETRIEVAL_DENSE_INDEX_ENABLED"] = index_enabled
-    return environment
-
-
-def enrichment_environment() -> dict[str, str]:
-    environment: dict[str, str] = {}
-    enabled = optional_bool_setting("HERMES_RETRIEVAL_ENRICHMENT_ENABLED")
-    max_records = optional_cap_setting("HERMES_RETRIEVAL_ENRICHMENT_MAX_RECORDS")
-    concurrency = optional_concurrency_setting("HERMES_RETRIEVAL_ENRICHMENT_CONCURRENCY")
-    window = optional_window_setting("HERMES_RETRIEVAL_ENRICHMENT_WINDOW")
-    if enabled:
-        environment["HERMES_RETRIEVAL_ENRICHMENT_ENABLED"] = enabled
-    if max_records:
-        environment["HERMES_RETRIEVAL_ENRICHMENT_MAX_RECORDS"] = max_records
-    if concurrency:
-        environment["HERMES_RETRIEVAL_ENRICHMENT_CONCURRENCY"] = concurrency
-    if window:
-        environment["HERMES_RETRIEVAL_ENRICHMENT_WINDOW"] = window
-    if enrichment_id_source() is not None:
-        environment["HERMES_RETRIEVAL_ENRICHMENT_IDS"] = ENRICHMENT_IDS_CONTAINER
-    return environment
-
-
-def cause_environment() -> dict[str, str]:
-    environment: dict[str, str] = {}
-    enabled = optional_bool_setting("HERMES_RETRIEVAL_CAUSE_ENABLED")
-    max_texts = optional_cap_setting("HERMES_RETRIEVAL_CAUSE_MAX_TEXTS")
-    if enabled:
-        environment["HERMES_RETRIEVAL_CAUSE_ENABLED"] = enabled
-    if max_texts:
-        environment["HERMES_RETRIEVAL_CAUSE_MAX_TEXTS"] = max_texts
-    return environment
-
-
-def flywheel_environment() -> dict[str, str]:
-    # Nightly synthetic question flywheel (docs/plans/hermes-synthetic-question-flywheel-execplan.md).
-    # Omitted values keep the current line on the Pi 5; the runner defaults to off.
-    environment: dict[str, str] = {}
-    enabled = optional_bool_setting("HERMES_FLYWHEEL_ENABLED")
-    max_questions = optional_cap_setting("HERMES_FLYWHEEL_MAX_QUESTIONS")
-    if enabled:
-        environment["HERMES_FLYWHEEL_ENABLED"] = enabled
-    if max_questions:
-        environment["HERMES_FLYWHEEL_MAX_QUESTIONS"] = max_questions
+    for key in keys:
+        values = HERMES_OPERATOR_SETTINGS[key]
+        if values is not None:
+            value = optional_enum_setting(key, values)
+        elif key == "HERMES_RETRIEVAL_ENRICHMENT_IDS":
+            value = ENRICHMENT_IDS_CONTAINER if enrichment_id_source() is not None else ""
+        else:
+            value = HERMES_TRIAL_SPECIAL_SETTINGS[key](key)
+        if value:
+            environment[key] = value
     return environment
 
 
@@ -1160,25 +1133,15 @@ def hermes_trial_configuration(
         return None, {}
     if enabled not in {"true", "false"}:
         raise UsageError("HERMES_SEARCH_TRIAL_ENABLED must be true or false")
-    classification_enabled = os.environ.get("HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED", "")
-    if classification_enabled and classification_enabled not in {"true", "false"}:
-        raise UsageError("HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED must be true or false")
-    retrieval_v2_enabled = os.environ.get("HERMES_RETRIEVAL_V2_ENABLED", "")
-    if retrieval_v2_enabled and retrieval_v2_enabled not in {"true", "false"}:
-        raise UsageError("HERMES_RETRIEVAL_V2_ENABLED must be true or false")
-    enrichment = enrichment_environment()
+    environment = {"HERMES_SEARCH_TRIAL_ENABLED": enabled}
+    environment.update(hermes_trial_operator_environment(
+        HERMES_TRIAL_VALIDATION_ORDER[:HERMES_TRIAL_SCOPE_CHECK_INDEX]
+    ))
     if args.full_fleet or selection != (("pi5", ("raspberrypi5",)),):
         raise UsageError("the Hermes search trial requires an exact raspberrypi5-only release")
-    environment = {"HERMES_SEARCH_TRIAL_ENABLED": enabled}
-    if classification_enabled:
-        environment["HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED"] = classification_enabled
-    if retrieval_v2_enabled:
-        environment["HERMES_RETRIEVAL_V2_ENABLED"] = retrieval_v2_enabled
-    environment.update(enrichment)
-    environment.update(cause_environment())
-    environment.update(flywheel_environment())
-    environment.update(dense_environment())
-    environment.update(retrieval_sources_environment())
+    environment.update(hermes_trial_operator_environment(
+        HERMES_TRIAL_VALIDATION_ORDER[HERMES_TRIAL_SCOPE_CHECK_INDEX:]
+    ))
     if enabled == "false":
         return None, environment
     value = os.environ.get("HERMES_SEARCH_TRIAL_ARTIFACT", "")
@@ -1220,40 +1183,8 @@ def hermes_trial_maintenance_configuration(
     if os.environ.get("HERMES_SEARCH_TRIAL_JEV_ENABLED", "false") != "false":
         raise UsageError("Hermes search trial maintenance requires HERMES_SEARCH_TRIAL_JEV_ENABLED=false")
     environment = {"HERMES_SEARCH_TRIAL_MAINTENANCE": mode}
-    classification_enabled = os.environ.get("HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED", "")
-    if classification_enabled:
-        if classification_enabled not in {"true", "false"}:
-            raise UsageError("HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED must be true or false")
-        environment["HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED"] = classification_enabled
-    retrieval_v2_enabled = os.environ.get("HERMES_RETRIEVAL_V2_ENABLED", "")
-    if retrieval_v2_enabled:
-        if retrieval_v2_enabled not in {"true", "false"}:
-            raise UsageError("HERMES_RETRIEVAL_V2_ENABLED must be true or false")
-        environment["HERMES_RETRIEVAL_V2_ENABLED"] = retrieval_v2_enabled
-    environment.update(enrichment_environment())
-    environment.update(cause_environment())
-    environment.update(flywheel_environment())
-    environment.update(dense_environment())
-    environment.update(retrieval_sources_environment())
+    environment.update(hermes_trial_operator_environment(HERMES_TRIAL_VALIDATION_ORDER))
     return environment
-
-
-HERMES_FLAG_SETTINGS = (
-    "HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED",
-    "HERMES_RETRIEVAL_V2_ENABLED",
-    "HERMES_RETRIEVAL_SOURCES",
-    "HERMES_RETRIEVAL_ENRICHMENT_ENABLED",
-    "HERMES_RETRIEVAL_ENRICHMENT_MAX_RECORDS",
-    "HERMES_RETRIEVAL_ENRICHMENT_CONCURRENCY",
-    "HERMES_RETRIEVAL_ENRICHMENT_WINDOW",
-    "HERMES_RETRIEVAL_ENRICHMENT_IDS",
-    "HERMES_RETRIEVAL_CAUSE_ENABLED",
-    "HERMES_RETRIEVAL_CAUSE_MAX_TEXTS",
-    "HERMES_FLYWHEEL_ENABLED",
-    "HERMES_FLYWHEEL_MAX_QUESTIONS",
-    "HERMES_RETRIEVAL_DENSE_PROVIDER",
-    "HERMES_RETRIEVAL_DENSE_INDEX_ENABLED",
-)
 
 
 def reject_unforwarded_hermes_flags(args: argparse.Namespace) -> None:
@@ -1356,25 +1287,19 @@ def systemd_argv(args: argparse.Namespace, sha: str, run_id: str, relative: str,
         command.append("--property=RemainAfterExit=yes")
     else:
         command.append("--wait")
+    allowed_environment = {
+        "PI5_GATEWAY_RECREATE",
+        "PI5_CGROUP_MEMORY_ENABLE",
+        "HERMES_SEARCH_TRIAL_ENABLED",
+        "HERMES_SEARCH_TRIAL_JEV_ENABLED",
+        "HERMES_JEV_PROVIDER",
+        "HERMES_SEARCH_TRIAL_ARTIFACT",
+        "HERMES_SEARCH_TRIAL_MAINTENANCE",
+        "HERMES_ANSWER_CACHE_ARTIFACT",
+        *HERMES_FLAG_SETTINGS,
+    }
     for key, value in (hermes_environment or {}).items():
-        if key not in {"PI5_GATEWAY_RECREATE", "PI5_CGROUP_MEMORY_ENABLE", "HERMES_SEARCH_TRIAL_ENABLED", "HERMES_SEARCH_TRIAL_JEV_ENABLED",
-                       "HERMES_SEARCH_RECORD_CLASSIFICATION_ENABLED",
-                       "HERMES_RETRIEVAL_V2_ENABLED",
-                       "HERMES_RETRIEVAL_SOURCES",
-                       "HERMES_RETRIEVAL_ENRICHMENT_ENABLED",
-                       "HERMES_RETRIEVAL_ENRICHMENT_MAX_RECORDS",
-                       "HERMES_RETRIEVAL_ENRICHMENT_CONCURRENCY",
-                       "HERMES_RETRIEVAL_ENRICHMENT_WINDOW",
-                       "HERMES_RETRIEVAL_ENRICHMENT_IDS",
-                       "HERMES_RETRIEVAL_CAUSE_ENABLED",
-                       "HERMES_RETRIEVAL_CAUSE_MAX_TEXTS",
-                       "HERMES_FLYWHEEL_ENABLED",
-                       "HERMES_FLYWHEEL_MAX_QUESTIONS",
-                       "HERMES_RETRIEVAL_DENSE_PROVIDER",
-                       "HERMES_RETRIEVAL_DENSE_INDEX_ENABLED",
-                       "HERMES_JEV_PROVIDER",
-                       "HERMES_SEARCH_TRIAL_ARTIFACT", "HERMES_SEARCH_TRIAL_MAINTENANCE",
-                       "HERMES_ANSWER_CACHE_ARTIFACT"}:
+        if key not in allowed_environment:
             raise UsageError("unsupported Hermes release environment")
         if key in TRISTATE_RELEASE_SWITCHES:
             validate_tristate(key, value)
