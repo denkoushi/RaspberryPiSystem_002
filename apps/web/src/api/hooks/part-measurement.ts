@@ -192,6 +192,13 @@ export function useSelfInspectionSession(
     // 元キャッシュの取得時刻を引き継ぎ、staleとしてマウント時に裏で再取得させる。
     initialDataUpdatedAt: () => resolveUnsavedEntryInitial()?.updatedAt,
     placeholderData: (previousData) => resolveSelfInspectionSessionPlaceholderData(previousData, sessionId),
+    // 404(消えた古い記録)はやり直しても見つからないので、すぐ失敗として返す。それ以外は既定のやり直しのまま。
+    retry: (failureCount, error) => {
+      if ((error as { response?: { status?: number } }).response?.status === 404) return false;
+      const fallback = queryClient.getDefaultOptions().queries?.retry ?? 3;
+      if (typeof fallback === 'function') return fallback(failureCount, error);
+      return typeof fallback === 'number' ? failureCount < fallback : fallback;
+    },
     enabled: (options?.enabled ?? true) && Boolean(sessionId)
   });
   const isSeedPending =

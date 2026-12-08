@@ -128,10 +128,10 @@ export function KioskSelfInspectionRecordApprovalPage() {
   );
 
   const handleSelect = useCallback(
-    (id: string | null) => {
+    (id: string | null, clearMessage = true) => {
       if (id === selectedId) return;
       setSelectedId(id);
-      clearApprovalOperation();
+      clearApprovalOperation(clearMessage);
     },
     [clearApprovalOperation, selectedId]
   );
@@ -278,22 +278,22 @@ export function KioskSelfInspectionRecordApprovalPage() {
   useEffect(() => {
     if (filter === 'invalidated') {
       if (invalidations.length === 0) {
-        if (!invalidationListQuery.isLoading) handleSelect(null);
+        if (!invalidationListQuery.isLoading) handleSelect(null, false);
         return;
       }
       if (!selectedId || !invalidations.some((invalidation) => invalidation.id === selectedId)) {
-        handleSelect(invalidations[0].id);
+        handleSelect(invalidations[0].id, false);
       }
       return;
     }
 
     if (sessions.length === 0) {
-      if (!listQuery.isLoading && !requestedSessionId) handleSelect(null);
+      if (!listQuery.isLoading && !requestedSessionId) handleSelect(null, false);
       return;
     }
     if (requestedSessionId && selectedId === requestedSessionId) return;
     if (!selectedId || !sessions.some((session) => session.id === selectedId)) {
-      handleSelect(sessions[0].id);
+      handleSelect(sessions[0].id, false);
     }
   }, [
     filter,

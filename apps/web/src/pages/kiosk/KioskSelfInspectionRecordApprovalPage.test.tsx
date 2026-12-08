@@ -459,6 +459,34 @@ describe('KioskSelfInspectionRecordApprovalPage', () => {
     });
   });
 
+  it('keeps the approval result message when the approved record leaves the list', async () => {
+    const first = makeSession('first', { recordApprovalState: 'approvable' });
+    const second = makeSession('second', { recordApprovalState: 'approvable' });
+    let sessions = [first, second];
+    mockUseSelfInspectionRecordApprovals.mockImplementation(() => ({ data: { sessions } }));
+    mockUseSelfInspectionRecordApprovalSession.mockImplementation((id) => ({
+      data: id ? makeDetail(id === first.id ? first : second) : null
+    }));
+    mockUseResolveApprover.mockReturnValue({ mutateAsync: vi.fn().mockResolvedValue(employeeTag('A')) });
+    const approve = vi.fn().mockResolvedValue(undefined);
+    mockUseApproveRecordApproval.mockReturnValue({ mutateAsync: approve });
+
+    const view = renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '承認を開始' }));
+    await scanApproverTag(view, 'A');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '承認して完了' })); });
+    expect(approve).toHaveBeenCalledOnce();
+    // 承認の後で一覧を取り直すと、承認した記録が一覧から消える
+    sessions = [second];
+    view.rerenderPage();
+
+    expect(screen.getByRole('link', { name: '作業者入力へ' })).toHaveAttribute(
+      'href', '/kiosk/part-measurement/self-inspection/sessions/second'
+    );
+    expect(screen.getByText('検査記録を承認し、自主検査を完了しました。')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '承認して完了' })).not.toBeInTheDocument();
+  });
+
   it('starts approval without a PIN and displays the same-person approval message', async () => {
     const session = makeSession('confirmation', { recordApprovalState: 'approvable' });
     mockUseSelfInspectionRecordApprovals.mockReturnValue({ data: { sessions: [session] }, isLoading: false });
