@@ -1,9 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 
+import { useKioskOpenPartMeasurementFromScheduleRow } from '../../features/part-measurement/useKioskOpenPartMeasurementFromScheduleRow';
+
 import { KioskPartMeasurementTemplatePickPage } from './KioskPartMeasurementTemplatePickPage';
+
+import type { NormalizedScheduleRow } from '../../features/kiosk/productionSchedule/displayRowDerivation';
+
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('../../api/http', () => ({ api: http }));
@@ -26,7 +31,7 @@ it('shows the existing template and waits for a new choice when the clone reuses
   });
   const state = {
     productNo: 'order-1', fseiban: 'serial-1', fhincd: 'PART-1', fhinmei: '部品',
-    resourceCd: 'R1', processGroup: 'cutting', machineName: null
+    resourceCd: 'R1', processGroup: 'cutting', machineName: null, fkojun: '010'
   };
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -42,7 +47,27 @@ it('shows the existing template and waits for a new choice when the clone reuses
   expect(http.post).toHaveBeenCalledTimes(1);
   expect(http.post).toHaveBeenCalledWith(
     '/part-measurement/templates/clone-for-schedule-key',
-    expect.objectContaining({ sourceTemplateId: 'candidate-b' }),
+    expect.objectContaining({ sourceTemplateId: 'candidate-b', fkojun: '010' }),
     expect.anything()
   );
+});
+
+it.each([['  ', null], [' 010 ', '010']])('U73 forwards the schedule operation %j as %j', async (raw, expected) => {
+  const header = { productNo: 'order-1', resourceCd: 'R1', fseiban: 'serial-1', fhincd: 'PART-1', fhinmei: '部品' };
+  http.post.mockResolvedValueOnce({ data: { mode: 'needs_template', header } });
+  function Schedule() {
+    const { openFromScheduleRow } = useKioskOpenPartMeasurementFromScheduleRow();
+    const row = { id: 'row-1', data: { ProductNo: header.productNo, FSIGENCD: 'R1', FKOJUN: raw } };
+    return <button onClick={() => void openFromScheduleRow(row as NormalizedScheduleRow)}>日程から開く</button>;
+  }
+  function PickerState() {
+    return <output>{JSON.stringify(useLocation().state.fkojun)}</output>;
+  }
+  render(<MemoryRouter><Routes>
+    <Route path="/" element={<Schedule />} />
+    <Route path="/kiosk/part-measurement/template/pick" element={<PickerState />} />
+  </Routes></MemoryRouter>);
+
+  fireEvent.click(screen.getByRole('button', { name: '日程から開く' }));
+  expect(await screen.findByText(JSON.stringify(expected))).toBeInTheDocument();
 });

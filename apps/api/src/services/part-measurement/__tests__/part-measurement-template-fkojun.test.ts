@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => {
     tx,
     prisma: {
       $transaction: vi.fn(async (callback: (arg: typeof tx) => unknown) => callback(tx)),
-      partMeasurementTemplate: { findMany: vi.fn() }
+      partMeasurementTemplate: { findMany: vi.fn(), findFirst: vi.fn() }
     }
   };
 });
@@ -51,6 +51,18 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
       visualTemplate: null,
       items: []
     }));
+  });
+
+  it('U66 refuses a judgement template before starting the clone transaction', async () => {
+    mocks.prisma.partMeasurementTemplate.findFirst.mockResolvedValueOnce({
+      fhincd: 'SOURCE', items: [{ valueKind: 'JUDGEMENT' }]
+    });
+
+    await expect(new PartMeasurementTemplateService().cloneActiveTemplateToScheduleKey({
+      sourceTemplateId: 'candidate', targetFhincd: 'PART-1', targetProcessGroup: 'CUTTING',
+      targetResourceCd: 'R1', targetFkojun: '10'
+    })).rejects.toMatchObject({ statusCode: 409 });
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('allows the same part and resource for a different FKOJUN while preserving the requested order key', async () => {

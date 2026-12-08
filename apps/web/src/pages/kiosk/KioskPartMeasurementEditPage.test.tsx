@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect } from 'react';
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HermesPageContextProvider, useHermesPageContext } from '../../components/hermes/HermesPageContext';
@@ -11,7 +11,7 @@ import type { HermesPageContext } from '../../api/domains/assembly';
 import type { PartMeasurementSheetDto } from '../../features/part-measurement/types';
 import type { NfcEvent } from '../../hooks/useNfcStream';
 
-const mocks = vi.hoisted(() => ({ getSheet: vi.fn(), cancelSheet: vi.fn(), patchSheet: vi.fn(), finalizeSheet: vi.fn(), transferLock: vi.fn(), nfcEvent: null as NfcEvent | null }));
+const mocks = vi.hoisted(() => ({ getSheet: vi.fn(), cancelSheet: vi.fn(), patchSheet: vi.fn(), finalizeSheet: vi.fn(), transferLock: vi.fn(), resolveTicket: vi.fn(), nfcEvent: null as NfcEvent | null }));
 vi.mock('../../api/client', () => ({
   getResolvedClientKey: () => 'test-client',
   getPartMeasurementSheet: mocks.getSheet,
@@ -20,6 +20,7 @@ vi.mock('../../api/client', () => ({
   finalizePartMeasurementSheet: mocks.finalizeSheet,
   patchPartMeasurementSheet: mocks.patchSheet,
   transferPartMeasurementEditLock: mocks.transferLock,
+  resolvePartMeasurementTicket: mocks.resolveTicket,
 }));
 vi.mock('../../hooks/useNfcStream', () => ({ useNfcStream: () => mocks.nfcEvent }));
 vi.mock('../../features/part-measurement/usePartMeasurementDrawingBlobUrl', () => ({
@@ -84,21 +85,24 @@ function deferSave() {
 function ContextObserver({ onChange }: { onChange: (context: HermesPageContext | null) => void }) {
   const { pageContext } = useHermesPageContext();
   const navigate = useNavigate();
+  const { state } = useLocation();
   useEffect(() => onChange(pageContext), [onChange, pageContext]);
   return <>
+    <output data-testid="route-state">{JSON.stringify(state)}</output>
     <output data-testid="page-context">{JSON.stringify(pageContext)}</output>
     <button onClick={() => navigate('/kiosk')}>leave page</button>
     <button onClick={() => navigate('/kiosk/part-measurement/edit/sheet-2')}>next sheet</button>
   </>;
 }
 
-function pageTree(onChange = vi.fn(), initialEntry = '/kiosk/part-measurement/edit/sheet-1') {
+function pageTree(onChange = vi.fn(), initialEntry: string | { pathname: string; state: unknown } = '/kiosk/part-measurement/edit/sheet-1') {
   return <MemoryRouter initialEntries={[initialEntry]}>
     <HermesPageContextProvider>
       <ContextObserver onChange={onChange} />
       <Routes>
         <Route path="/kiosk" element={<div>home</div>} />
         <Route path="/kiosk/part-measurement" element={<div>measurement list</div>} />
+        <Route path="/kiosk/part-measurement/template/pick" element={<div>template picker</div>} />
         <Route path="/kiosk/part-measurement/edit/:sheetId" element={<KioskPartMeasurementEditPage />} />
       </Routes>
     </HermesPageContextProvider>
@@ -113,6 +117,7 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     mocks.patchSheet.mockReset();
     mocks.finalizeSheet.mockReset();
     mocks.transferLock.mockReset();
+    mocks.resolveTicket.mockReset();
     mocks.nfcEvent = null;
   });
 
@@ -129,7 +134,6 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     await waitFor(() => expect(mocks.finalizeSheet).toHaveBeenCalledOnce());
     expect(mocks.patchSheet).toHaveBeenCalledWith('sheet-1', { quantity: 2, results: [
       { pieceIndex: 0, templateItemId: 'item-1', value: null },
-      { pieceIndex: 1, templateItemId: 'item-1', value: '10' },
     ] }, 'test-client');
     const nullPatchIndex = mocks.patchSheet.mock.calls.findIndex(([, body]) =>
       body.results?.some((result: { value: string | null }) => result.value === null));
@@ -155,6 +159,48 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     await waitFor(() => expect(mocks.patchSheet).toHaveBeenLastCalledWith('sheet-1', { quantity: 0, results: undefined }, 'test-client'));
   });
 
+  it('U67 omits untouched blanks and persisted values when saving a large draft', async () => {
+    const draft = { ...buildDraftSheet(), quantity: 1000 };
+    mocks.getSheet.mockResolvedValue({ sheet: draft, session: null });
+    mocks.patchSheet.mockResolvedValue({ sheet: draft, session: null });
+    render(pageTree());
+
+    fireEvent.change((await screen.findAllByDisplayValue('10'))[0], { target: { value: '11' } });
+    fireEvent.click(screen.getByRole('button', { name: '手動保存' }));
+    await waitFor(() => expect(mocks.patchSheet).toHaveBeenCalledWith('sheet-1', { quantity: 1000, results: [
+      { pieceIndex: 0, templateItemId: 'item-1', value: '11' },
+    ] }, 'test-client'));
+  });
+
+  it('U70 never saves or finalizes with the previous quantity when the current quantity is blank', async () => {
+    mocks.getSheet.mockResolvedValue({ sheet: buildDraftSheet(), session: null });
+    render(pageTree());
+
+    fireEvent.change(await screen.findByLabelText('個数'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '確定' }));
+    expect(await screen.findByText('個数は1〜2000の整数で入力してください。')).toBeInTheDocument();
+    expect(mocks.patchSheet).not.toHaveBeenCalled();
+    expect(mocks.finalizeSheet).not.toHaveBeenCalled();
+  });
+
+  it.each([' 010 ', '', undefined])('U72 passes the schedule operation when appending: %j', async order => {
+    const { first, session } = mockTwoDraftSheets();
+    const sheet = { ...first, resourceCdSnapshot: 'R001' };
+    mocks.getSheet.mockResolvedValue({ sheet, session });
+    mocks.resolveTicket.mockResolvedValue({
+      candidates: [{ fseiban: sheet.fseiban, fhincd: sheet.fhincd, fkojun: 10 }]
+    });
+    render(pageTree(vi.fn(), {
+      pathname: '/kiosk/part-measurement/edit/sheet-1',
+      state: order === undefined ? null : { fkojun: order.trim() || null }
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: '別テンプレを追加' }));
+    await screen.findByText('template picker');
+    expect(JSON.parse(screen.getByTestId('route-state').textContent!).fkojun)
+      .toBe(order === undefined ? '10' : order.trim() || null);
+  });
+
   it('does not finalize when the preceding save fails', async () => {
     mocks.getSheet.mockResolvedValue({ sheet: buildDraftSheet(), session: null });
     mocks.patchSheet.mockRejectedValue({ response: { data: { message: '小数桁数は最大2桁です' } } });
@@ -165,7 +211,7 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     expect(mocks.finalizeSheet).not.toHaveBeenCalled();
   });
 
-  it('shows autosave failures', async () => {
+  it('shows autosave failures and resends a reverted cell after a lost response', async () => {
     mocks.getSheet.mockResolvedValue({ sheet: buildDraftSheet(), session: null });
     mocks.patchSheet.mockRejectedValueOnce(new Error('network'))
       .mockResolvedValue({ sheet: buildDraftSheet(), session: null });
@@ -176,9 +222,11 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     expect(mocks.patchSheet).toHaveBeenCalledWith('sheet-1', expect.objectContaining({
       results: expect.arrayContaining([expect.objectContaining({ pieceIndex: 0, value: '11' })]),
     }), 'test-client');
-    fireEvent.change(cells[0], { target: { value: '10.12' } });
+    fireEvent.change(cells[0], { target: { value: '10' } });
     await waitFor(() => expect(screen.queryByText('保存に失敗しました。')).not.toBeInTheDocument());
-    expect(mocks.patchSheet).toHaveBeenCalledTimes(2);
+    expect(mocks.patchSheet).toHaveBeenLastCalledWith('sheet-1', { quantity: 2, results: [
+      { pieceIndex: 0, templateItemId: 'item-1', value: '10' },
+    ] }, 'test-client');
   });
 
   it('autosaves only on edits and preserves messages from other operations', async () => {
@@ -217,7 +265,13 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     await act(async () => {});
     await act(async () => { await vi.advanceTimersByTimeAsync(1800); });
     expect(mocks.patchSheet).toHaveBeenCalledOnce();
-    await act(async () => { finishFinalize({ sheet: { ...draft, status: 'FINALIZED' } }); });
+    expect(mocks.finalizeSheet).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText('個数')).toBeDisabled();
+    expect(screen.getByDisplayValue('11')).toBeDisabled();
+    expect(screen.queryByTitle('セルコピー（同項目の次の空欄へ）')).not.toBeInTheDocument();
+    const results = [{ ...draft.results[0], value: '11.5' }, draft.results[1]];
+    await act(async () => { finishFinalize({ sheet: { ...draft, results, status: 'FINALIZED' } }); });
+    expect(screen.getByDisplayValue('11.5')).toBeDisabled();
     await act(async () => { await vi.advanceTimersByTimeAsync(1800); });
     expect(mocks.patchSheet).toHaveBeenCalledOnce();
     expect(screen.getByText('確定しました。')).toBeInTheDocument();
@@ -278,9 +332,7 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     await screen.findByText('編集ロックを引き継ぎました。');
     fireEvent.click(screen.getByRole('button', { name: '手動保存' }));
     await screen.findByText('保存しました。');
-    expect(mocks.patchSheet).toHaveBeenLastCalledWith('sheet-1', { quantity: 1, results: [
-      { pieceIndex: 0, templateItemId: 'item-1', value: '15' },
-    ] }, 'test-client');
+    expect(mocks.patchSheet).toHaveBeenLastCalledWith('sheet-1', { quantity: 1, results: undefined }, 'test-client');
     expect(screen.getByDisplayValue('15')).toBeInTheDocument();
   });
 
@@ -312,9 +364,7 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     await finishSave(first);
     expect(screen.getByTestId('page-context')).toHaveTextContent('FH002');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '手動保存' })); });
-    expect(mocks.patchSheet).toHaveBeenLastCalledWith(second.id, expect.objectContaining({
-      results: expect.arrayContaining([expect.objectContaining({ pieceIndex: 0, value: '20' })]),
-    }), 'test-client');
+    expect(mocks.patchSheet).toHaveBeenLastCalledWith(second.id, { quantity: 2, results: undefined }, 'test-client');
   });
 
   it('U41 saves the previous sheet’s debounced edit when editing the next sheet', async () => {
@@ -428,12 +478,17 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     fireEvent.change(screen.getAllByDisplayValue('10')[0], { target: { value: '10.12' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     expect(mocks.patchSheet).toHaveBeenCalledOnce();
+    fireEvent.change(screen.getByDisplayValue('10.12'), { target: { value: '10' } });
     fireEvent.click(screen.getByRole('button', { name: '確定' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(1800); });
     expect(mocks.patchSheet).toHaveBeenCalledOnce();
     expect(mocks.finalizeSheet).not.toHaveBeenCalled();
-    await act(async () => { finishAutosave({ sheet: draft }); });
+    const saved = { ...draft, results: [{ ...draft.results[0], value: '10.12' }, draft.results[1]] };
+    await act(async () => { finishAutosave({ sheet: saved }); });
     expect(mocks.patchSheet).toHaveBeenCalledTimes(2);
+    expect(mocks.patchSheet).toHaveBeenLastCalledWith('sheet-1', { quantity: 2, results: [
+      { pieceIndex: 0, templateItemId: 'item-1', value: '10' },
+    ] }, 'test-client');
     expect(mocks.finalizeSheet).toHaveBeenCalledOnce();
     await act(async () => { await vi.advanceTimersByTimeAsync(1800); });
     expect(mocks.patchSheet).toHaveBeenCalledTimes(2);

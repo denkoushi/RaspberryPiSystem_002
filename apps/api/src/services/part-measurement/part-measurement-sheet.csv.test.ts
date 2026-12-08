@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Prisma } from '@prisma/client';
@@ -17,7 +18,7 @@ const db = vi.hoisted(() => ({
     create: vi.fn(),
     update: vi.fn()
   },
-  partMeasurementResult: { count: vi.fn(), deleteMany: vi.fn() },
+  partMeasurementResult: { count: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() },
   partMeasurementTemplate: { findFirst: vi.fn() }
 }));
 
@@ -71,6 +72,50 @@ describe('PartMeasurementSheetService', () => {
 
     await expect(service.finalize(draft.id)).rejects.toMatchObject({ statusCode: 403 });
     expect(db.partMeasurementSheet.update).not.toHaveBeenCalled();
+  });
+
+  it('U64 opens a lowercase schedule part using the normalized template lookup', async () => {
+    await service.findOrOpen({ ...schedule, fhincd: ' part-1 ' });
+
+    expect(db.partMeasurementTemplate.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ fhincd: { equals: 'PART-1', mode: 'insensitive' }, fkojun: '10' })
+    }));
+  });
+
+  it.each(['1e-3', 0.001, '1.230'])('U65 rejects values with more than two decimal places: %j', async value => {
+    const template = { ...draft.template, items: [{ id: 'item-1', decimalPlaces: 2 }] };
+    db.partMeasurementSheet.findUnique.mockResolvedValue({ ...draft, template });
+    await expect(service.patch(draft.id, {
+      results: [{ pieceIndex: 0, templateItemId: 'item-1', value }]
+    })).rejects.toMatchObject({ statusCode: 400, message: '小数桁数は最大2桁です' });
+    expect(db.partMeasurementResult.upsert).not.toHaveBeenCalled();
+  });
+
+  it('U65 applies the same precision limit to equivalent numeric and exponent values', async () => {
+    const template = { ...draft.template, items: [{ id: 'item-1', decimalPlaces: 2 }] };
+    db.partMeasurementSheet.findUnique.mockResolvedValue({ ...draft, template });
+    await fc.assert(fc.asyncProperty(fc.integer({ min: 0, max: 6 }), async places => {
+      for (const value of [`1e-${places}`, Number(`1e-${places}`)]) {
+        const patch = service.patch(draft.id, { results: [{ pieceIndex: 0, templateItemId: 'item-1', value }] });
+        if (places <= 2) await expect(patch).resolves.toBeDefined();
+        else await expect(patch).rejects.toMatchObject({ statusCode: 400 });
+      }
+    }), { numRuns: 20 });
+  });
+
+  it.each(['CANCELLED', 'INVALIDATED'])('U68 can open a new draft after a %s sheet', async status => {
+    const template = { ...draft.template, id: 'template-1', visualTemplate: null };
+    db.partMeasurementTemplate.findFirst.mockResolvedValue(template);
+    const previous = { ...draft, templateId: template.id, status };
+    db.partMeasurementSheet.findMany.mockResolvedValue([previous]);
+    db.partMeasurementSheet.findFirst.mockImplementation(({ where }) =>
+      !where.status || where.status.in.includes(status) ? previous : null
+    );
+    db.partMeasurementSheet.create.mockResolvedValue({ id: 'replacement' });
+
+    await expect(service.findOrOpen(schedule)).resolves.toMatchObject({
+      mode: 'created_draft', sheet: { id: 'replacement' }
+    });
   });
 
   it('does not resume the draft for a different operation', async () => {

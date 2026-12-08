@@ -130,10 +130,9 @@ describe('templateCandidateRules', () => {
     expect(scheduleFhinmeiMatchesCandidate('', 'y')).toBe(false);
   });
 
-  it('all match kinds are selectable', () => {
-    expect(isSelectableForSheetCreation('exact_resource')).toBe(true);
-    expect(isSelectableForSheetCreation('two_key_fhincd_resource')).toBe(true);
-    expect(isSelectableForSheetCreation('one_key_fhinmei')).toBe(true);
+  it('allows numeric candidates and disables candidates containing judgement items', () => {
+    expect(isSelectableForSheetCreation({ items: [{ valueKind: 'NUMERIC' }, {}] })).toBe(true);
+    expect(isSelectableForSheetCreation({ items: [{ valueKind: 'NUMERIC' }, { valueKind: 'JUDGEMENT' }] })).toBe(false);
   });
 
   it('compareCandidates orders by kind then version then updatedAt', () => {
