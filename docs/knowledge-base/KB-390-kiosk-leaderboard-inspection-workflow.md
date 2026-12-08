@@ -113,7 +113,7 @@ This section preserves the original 2026-06-15 workflow and print layout contrac
 | **Drawing page layout** | Padding **`INSPECTION_DRAWING_PRINT_DRAWING_PAGE_PADDING_MM = 3`**. Drawing `<main>` (`data-testid="inspection-print-drawing-area"`) is **borderless white** (no P1 frame). Drawing area height **`INSPECTION_DRAWING_PRINT_DRAWING_AREA_HEIGHT_MM = 195`** (was 193mm). |
 | **Record page QR** | Each record page renders a **page-specific QR** (`data-testid="inspection-print-record-qr-code"`) near the top right, size about **22mm**. No **`QR P{n}`** mono label. Current payload is short `SIP1:<pageCode>:<check>`; the 2026-06-15 JSON payload is superseded. SVG via `@zxing/library` `QRCodeWriter`. |
 | **Record header band** | Compact manual fields (**検査日 / 作業者 / ロット / 数量**) in **`w-[72mm]`** grid (`inspection-print-record-controls`); header block reserves space for the absolute QR overlay. |
-| **Record header** | Column guide **測定値（符号 / 整数4桁 / 小数3桁）**. No 判定 / 確認 / 備考 columns. |
+| **Record header** | Column guide **測定値（符号 / 整数N桁 / 小数M桁）**: at least 4 / 3 digits, widened per record page to the largest integer and fraction digits of that page's limits and nominal values (not `decimalPlaces`), inside the same 45 mm column. No 判定 / 確認 / 備考 columns. |
 | **Row decoration** | `selfInspectionTemplateId` / `selfInspectionEntryPath` come from **`POST …/leaderboard-decorations`** with body **`{ targetDeviceScopeKey, rowIds }`** (not `rows`). |
 | **Print disclaimer** | `INSPECTION_DRAWING_PRINT_PREVIEW_DISCLAIMER` is **screen-only** in `.inspection-print-toolbar`. It is **not** rendered on `.inspection-print-sheet` pages (print CSS hides toolbar). |
 
@@ -327,7 +327,7 @@ DB verification after deploy:
 |------|----------|----------|
 | Print preview direct URL | `plannedQuantity=5`; **1件目…5件目**; **60** `inspection-print-measurement-value-boxes` (12 points × 5 entries) | OK |
 | Leader board **検** → **帳票紙印刷** | Same print URL opens with OCR boxes | OK |
-| Record table guide | **測定値（符号 / 整数4桁 / 小数3桁）** visible; no 判定/確認/備考 | OK (unit test + DOM) |
+| Record table guide | **測定値（符号 / 整数4桁 / 小数3桁）** visible for specs up to 4 / 3 digits; no 判定/確認/備考 | OK (unit test + DOM) |
 
 ### Manual kiosk (2026-06-15 · print disclaimer · after `3b83b577` deploy)
 
