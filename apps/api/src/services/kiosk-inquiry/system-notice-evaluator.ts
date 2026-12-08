@@ -5,10 +5,10 @@ import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-h
 
 import { evaluateDgxBackupNotice } from './dgx-backup-notice.js';
 import { terminalNoticeLabel } from './system-notice-sources.js';
-import { deliverSystemNotice, resolveInactiveFileNotices, resolveQuietKioskUiErrorNotices, resolveUnmonitoredTerminalNotices } from './system-notice.service.js';
+import { deliverSystemNotice, resolveInactiveFileNotices, resolveQuietKioskUiErrorNotices, resolveQuietStorageNotices, resolveUnmonitoredTerminalNotices, TERMINAL_STALE_MS } from './system-notice.service.js';
 
 export const SYSTEM_NOTICE_EVALUATION_MS = 5 * 60 * 1000;
-export const TERMINAL_STALE_MS = 15 * 60 * 1000;
+export { TERMINAL_STALE_MS };
 export const TERMINAL_INACTIVE_MS = 14 * 24 * 60 * 60 * 1000;
 export const TERMINAL_DISK_PERCENT = 90;
 export const TERMINAL_TEMPERATURE_C = 80;
@@ -23,6 +23,11 @@ export async function evaluateSystemNotices(now = new Date()): Promise<void> {
     await resolveQuietKioskUiErrorNotices(now);
   } catch (err) {
     logger.warn({ err }, '[SystemNotice] Quiet kiosk UI error resolution failed');
+  }
+  try {
+    await resolveQuietStorageNotices(now);
+  } catch (err) {
+    logger.warn({ err }, '[SystemNotice] Quiet storage notice resolution failed');
   }
   const config = loadHeartbeatAlertConfig();
   await resolveUnmonitoredTerminalNotices(now, config);
