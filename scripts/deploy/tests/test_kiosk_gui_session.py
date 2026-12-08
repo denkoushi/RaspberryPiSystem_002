@@ -91,10 +91,11 @@ class KioskGuiSessionTests(unittest.TestCase):
         for host, host_context in BASELINE['hosts'].items():
             for flag in (None, False):
                 context = host_context | self.context(host_context['ansible_user'], flag)
-                for path, hashes in BASELINE['templates'].items():
-                    with self.subTest(host=host, flag=flag, path=path):
-                        rendered = env.from_string((ANSIBLE / path).read_text()).render(**context)
-                        self.assertEqual(hashlib.sha256(rendered.encode()).hexdigest(), hashes[host])
+                for backend in ({}, {'kiosk_display_backend': 'x11'}):
+                    for path, hashes in BASELINE['templates'].items():
+                        with self.subTest(host=host, flag=flag, backend=backend, path=path):
+                            rendered = env.from_string((ANSIBLE / path).read_text()).render(**(context | backend))
+                            self.assertEqual(hashlib.sha256(rendered.encode()).hexdigest(), hashes[host])
 
     def test_disabled_existing_task_arguments_match_prechange_for_every_host(self):
         env = environment()
@@ -137,6 +138,71 @@ class KioskGuiSessionTests(unittest.TestCase):
         for path, expected in BASELINE['protected'].items():
             self.assertEqual(hashlib.sha256((ANSIBLE / path).read_bytes()).hexdigest(), expected, path)
             self.assertNotIn('kiosk_gui_', (ANSIBLE / path).read_text())
+
+    def test_kensakumain_is_the_only_wayland_kiosk_and_keeps_non_platform_flags(self):
+        hosts = load('inventory.yml')['all']['children']['clients']['children']['kiosk']['hosts']
+        self.assertEqual(
+            {host: values['kiosk_display_backend'] for host, values in hosts.items()
+             if 'kiosk_display_backend' in values},
+            {'raspberrypi4': 'wayland'},
+        )
+        host = hosts['raspberrypi4']
+        self.assertEqual(host['ibus_owner_mode'], 'single-owner')
+        defaults = load('roles/kiosk/defaults/main.yml')
+        self.assertEqual(defaults['kiosk_display_backend'], 'x11')
+        self.assertTrue(host['kiosk_unprivileged_session_enabled'])
+        context = defaults | self.context(host['ansible_user'], True) | {
+            'kiosk_url': 'https://example.test/kiosk?clientKey=fixture',
+            'kiosk_release_sha': 'a' * 40,
+        }
+        source = (ANSIBLE / 'templates/kiosk-launch.sh.j2').read_text()
+        for trim_blocks in (False, True):
+            env = environment()
+            env.trim_blocks = trim_blocks
+            template = env.from_string(source)
+            x11 = template.render(**context)
+            wayland = template.render(**(context | {'kiosk_display_backend': host['kiosk_display_backend']}))
+            for line in ('export XDG_SESSION_TYPE=wayland', 'export WAYLAND_DISPLAY=wayland-0',
+                         'export XDG_RUNTIME_DIR=/run/user/$(id -u)', '${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}',
+                         'pgrep -u "$(id -u)" -x ibus-wayland', '/usr/libexec/ibus-wayland &'):
+                self.assertIn(line, wayland)
+            self.assertLess(wayland.index('/usr/libexec/ibus-wayland &'), wayland.index('exec "${BROWSER_BIN}"'))
+            self.assertIn('export XDG_SESSION_TYPE=x11', x11)
+            self.assertNotIn('WAYLAND_DISPLAY', x11)
+            self.assertNotIn('ibus-wayland', x11)
+            flags = re.compile(r'CHROMIUM_FLAGS=\(\n(.*?)\n  \)', re.DOTALL)
+            self.assertEqual(
+                flags.search(wayland).group(1).split(),
+                flags.search(x11).group(1).replace(
+                    '--ozone-platform=x11',
+                    '--ozone-platform=wayland --enable-wayland-ime --wayland-text-input-version=3',
+                ).split(),
+            )
+            for rendered in (x11, wayland):
+                subprocess.run(['bash', '-n'], input=rendered, text=True, check=True)
+
+    def test_release_passes_labwc_option_only_on_wayland(self):
+        edit = next(t for t in load('roles/release_kiosk/tasks/switch.yml')
+                    if t['name'] == 'Apply the validated kiosk labwc configuration')
+        argv = environment().compile_expression(edit['ansible.builtin.command']['argv'].strip()[2:-2])
+        original = ['/usr/bin/python3', '/usr/local/bin/kiosk-labwc-config.py', '/fixture/rc.xml']
+        for backend in ({}, {'kiosk_display_backend': 'x11'}, {'kiosk_display_backend': 'wayland'}):
+            self.assertEqual(argv(release_kiosk_labwc_dir='/fixture', **backend),
+                             original + (['--wayland'] if backend.get('kiosk_display_backend') == 'wayland' else []))
+
+    def test_release_flag_validation_uses_the_selected_backend(self):
+        guard = next(t for t in load('roles/release_kiosk/tasks/prepare.yml')
+                     if t['name'] == 'Refuse to stage a Chromium launcher without its required flags')
+        checks = [environment().compile_expression(expr) for expr in guard['ansible.builtin.assert']['that']]
+        common = ['--gtk-version=3', '--password-store=basic']
+        for backend, flags, expected in (
+            ('x11', ['--ozone-platform=x11', *common], True),
+            ('x11', common, False),
+            ('wayland', common, True),
+            ('wayland', ['--gtk-version=3'], False),
+        ):
+            self.assertEqual(all(check(kiosk_display_backend=backend, kiosk_browser_flags_chromium=flags)
+                                 for check in checks), expected)
 
     def test_user_creation_is_locked_and_does_not_grant_administrative_groups(self):
         account = load('tasks/kiosk-gui-user.yml')[0]
@@ -270,6 +336,56 @@ class KioskGuiSessionTests(unittest.TestCase):
                 self.assertEqual(task['ansible.builtin.include_role']['apply']['environment']['LC_ALL'], 'C.UTF-8')
 
 class GuiSessionTransactionTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('ansible-playbook'), 'Ansible is required')
+    def test_labwc_version_gate_precedes_wayland_package_install(self):
+        backend = load('roles/kiosk/tasks/resolve-browser.yml')[-1]
+        _, version, guard, install = backend['block']
+        self.assertEqual(version['ansible.builtin.command']['argv'], ['/usr/bin/labwc', '--version'])
+        self.assertEqual(install.pop('ansible.builtin.apt')['name'], 'ibus-wayland')
+        version['ansible.builtin.command']['argv'] = ['printf', '%s', '{{ version_output }}']
+        install.pop('become')
+        install['ansible.builtin.set_fact'] = {'bridge_install_reached': True}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cases = [
+                {'backend': 'x11', 'version': '', 'install': False, 'failed': False},
+                {'backend': 'wayland', 'version': 'labwc 0.19.9', 'install': False, 'failed': True},
+                {'backend': 'wayland', 'version': '', 'install': False, 'failed': True},
+                {'backend': 'wayland', 'version': 'labwc 0.20', 'install': True, 'failed': False},
+                {'backend': 'wayland', 'version': 'labwc 0.20.2 (+xwayland) wlroots-0.20.0',
+                 'install': True, 'failed': False},
+            ]
+            case = [
+                {'ansible.builtin.set_fact': {'bridge_install_reached': False, 'version_gate_failed': False}},
+                {'block': [backend], 'rescue': [
+                    {'ansible.builtin.assert': {'that': [
+                        'ansible_failed_task.name == ' + repr(guard['name']),
+                        "'labwc 0.20' in ansible_failed_result.msg",
+                    ]}},
+                    {'ansible.builtin.set_fact': {'version_gate_failed': True}},
+                ]},
+                {'ansible.builtin.assert': {'that': [
+                    'bridge_install_reached == item.install', 'version_gate_failed == item.failed',
+                ]}},
+            ]
+            (root / 'case.yml').write_text(yaml.safe_dump(case))
+            play = [{
+                'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                'vars': {'manage_kiosk_browser': True, 'kiosk_browser_engine_resolved': 'chromium',
+                         'ansible_python_interpreter': shutil.which('python3')},
+                'tasks': [{'ansible.builtin.include_tasks': 'case.yml', 'loop': cases,
+                           'vars': {'kiosk_display_backend': '{{ item.backend }}',
+                                    'version_output': '{{ item.version }}'}}],
+            }]
+            (root / 'play.yml').write_text(yaml.safe_dump(play))
+            (root / 'ansible.cfg').write_text('[defaults]\n')
+            result = subprocess.run(['ansible-playbook', '-i', 'localhost,', str(root / 'play.yml')],
+                                    capture_output=True, text=True, timeout=60,
+                                    env={**os.environ, 'ANSIBLE_CONFIG': str(root / 'ansible.cfg'),
+                                         'ANSIBLE_LOCAL_TEMP': str(root / 'local'),
+                                         'ANSIBLE_REMOTE_TEMP': str(root / 'remote')})
+            self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-6000:])
+
     @unittest.skipUnless(shutil.which('ansible-playbook'), 'Ansible is required')
     def test_dropin_enable_idempotence_unset_and_both_rollback_directions(self):
         # Real Ansible file/template/copy/stat modules in a temporary directory;

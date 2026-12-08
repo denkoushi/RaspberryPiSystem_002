@@ -18,17 +18,8 @@ KIOSK_WINDOW_RULES = (
     '<windowRule identifier="*__kiosk" serverDecoration="no" />',
     '<windowRule identifier="Chromium" serverDecoration="no" />',
 )
-TITLEBAR_RULE = (
-    TITLEBAR_MARKER
-    + "".join("\n    " + rule for rule in KIOSK_WINDOW_RULES) + "\n"
-    + "    <!-- END ANSIBLE MANAGED: kiosk-titlebar -->"
-)
-TITLEBAR_BLOCK = (
-    TITLEBAR_MARKER
-    + "\n  <windowRules>"
-    + "".join("\n    " + rule for rule in KIOSK_WINDOW_RULES)
-    + "\n  </windowRules>\n  <!-- END ANSIBLE MANAGED: kiosk-titlebar -->"
-)
+WAYLAND_WINDOW_RULE = '<windowRule identifier="*__kiosk*" serverDecoration="no" />'
+TITLEBAR_END = "<!-- END ANSIBLE MANAGED: kiosk-titlebar -->"
 MANAGED_TITLEBAR = re.compile(
     r"(<!--\s*BEGIN ANSIBLE MANAGED: kiosk-titlebar\s*-->.*?)"
     r"<windowRule\b[^>]*/>(?:\s*<windowRule\b[^>]*/>)*"
@@ -121,7 +112,7 @@ def add_to_section(text: str, name: str, content: str, new_section: str | None =
     return text[: root_close.start()] + "\n  " + section + "\n" + text[root_close.start() :]
 
 
-def update_config(text: str) -> str:
+def update_config(text: str, wayland: bool = False) -> str:
     root_close, _ = root_sections(text)
     trailing = text[root_close.end() :]
     misplaced = SHORTCUT_BLOCK.findall(trailing)
@@ -131,14 +122,17 @@ def update_config(text: str) -> str:
         text = text[: root_close.end()] + SHORTCUT_BLOCK.sub("", trailing)
         text = add_to_section(text, "keyboard", "\n    ".join(misplaced))
 
+    rules = "\n    ".join(KIOSK_WINDOW_RULES + ((WAYLAND_WINDOW_RULE,) if wayland else ()))
     root_close, _ = root_sections(text)
     if TITLEBAR_MARKER in text[: root_close.start()]:
-        # Earlier releases wrote a rule that never matched; rewrite it in place.
+        # Update earlier rules and drop the Wayland rule when reverting to X11.
         text = MANAGED_TITLEBAR.sub(
-            lambda match: match.group(1) + "\n    ".join(KIOSK_WINDOW_RULES) + match.group(2), text, count=1
+            lambda match: match.group(1) + rules + match.group(2), text, count=1
         )
     else:
-        text = add_to_section(text, "windowRules", TITLEBAR_RULE, TITLEBAR_BLOCK)
+        rule = f"{TITLEBAR_MARKER}\n    {rules}\n    {TITLEBAR_END}"
+        block = f"{TITLEBAR_MARKER}\n  <windowRules>\n    {rules}\n  </windowRules>\n  {TITLEBAR_END}"
+        text = add_to_section(text, "windowRules", rule, block)
 
     root_close, _ = root_sections(text)
     if MANAGED_CLOSE_BROWSER.search(text[: root_close.start()]):
@@ -149,11 +143,11 @@ def update_config(text: str) -> str:
     return text
 
 
-def edit_file(path: Path) -> bool:
+def edit_file(path: Path, wayland: bool = False) -> bool:
     # newline="" preserves CRLF and all untouched text exactly.
     with path.open(encoding="utf-8", newline="") as source:
         original = source.read()
-    updated = update_config(original)
+    updated = update_config(original, wayland)
     if updated == original:
         return False
     with path.open("w", encoding="utf-8", newline="") as target:
@@ -164,9 +158,10 @@ def edit_file(path: Path) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
+    parser.add_argument("--wayland", action="store_true")
     args = parser.parse_args()
     try:
-        changed = edit_file(args.path)
+        changed = edit_file(args.path, args.wayland)
     except (OSError, ValueError, ET.ParseError) as error:
         print(f"kiosk labwc config: {error}", file=sys.stderr)
         return 1

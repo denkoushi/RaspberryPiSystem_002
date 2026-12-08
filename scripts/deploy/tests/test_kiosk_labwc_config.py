@@ -21,7 +21,13 @@ class KioskLabwcConfigTests(unittest.TestCase):
     def test_long_config_preserves_existing_text_and_inserts_inside_window_rules(self):
         original = (FIXTURES / "kiosk-labwc-long.xml").read_text()
         result = UPDATE(original)
-        expected = original.replace("<windowRules>", "<windowRules>\n    " + HELPER["TITLEBAR_RULE"]).replace(
+        titlebar = (
+            '<!-- BEGIN ANSIBLE MANAGED: kiosk-titlebar -->\n'
+            '    <windowRule identifier="*__kiosk" serverDecoration="no" />\n'
+            '    <windowRule identifier="Chromium" serverDecoration="no" />\n'
+            '    <!-- END ANSIBLE MANAGED: kiosk-titlebar -->'
+        )
+        expected = original.replace("<windowRules>", "<windowRules>\n    " + titlebar).replace(
             "<keyboard>", "<keyboard>\n    " + HELPER["CLOSE_BROWSER_BLOCK"]
         )
         self.assertEqual(result, expected)
@@ -30,6 +36,24 @@ class KioskLabwcConfigTests(unittest.TestCase):
         self.assertEqual([rule.get("identifier") for rule in rules], ["*__kiosk", "Chromium", "Kodi"])
         self.assertEqual(rules[0].get("serverDecoration"), "no")
         self.assertEqual(UPDATE(result), result)
+
+    def test_wayland_rule_cli_is_idempotent_and_reversible(self):
+        for fixture in ("kiosk-labwc-long.xml", "kiosk-labwc-fjv60-80.xml"):
+            with self.subTest(fixture=fixture), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "rc.xml"
+                original = (FIXTURES / fixture).read_text()
+                path.write_text(original)
+                for options, expected in ((["--wayland"], "changed"), (["--wayland"], "unchanged"), ([], "changed")):
+                    result = subprocess.run(
+                        [sys.executable, str(SCRIPT), str(path), *options], capture_output=True, text=True, check=True,
+                    )
+                    self.assertEqual(result.stdout.strip(), expected)
+                    rules = ET.fromstring(path.read_text()).findall("rc:windowRules/rc:windowRule", NS)
+                    self.assertEqual(
+                        [rule.attrib for rule in rules if rule.get("identifier") == "*__kiosk*"],
+                        [{"identifier": "*__kiosk*", "serverDecoration": "no"}] if options else [],
+                    )
+                self.assertEqual(path.read_text(), UPDATE(original))
 
     def test_rule_from_the_first_release_is_rewritten_in_place(self):
         # The first release wrote only identifier="Chromium", which labwc up to 0.9

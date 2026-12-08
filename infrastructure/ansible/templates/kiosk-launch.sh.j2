@@ -1,4 +1,4 @@
-{% set kiosk_origin = kiosk_url | regex_replace('(/.*)$', '') %}
+{% set kiosk_origin = kiosk_url | regex_replace('(/.*)$', '') %}{% set kiosk_wayland = kiosk_display_backend | default('x11') == 'wayland' %}
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -6,15 +6,16 @@ export DISPLAY={{ kiosk_display | default(':0') }}
 export XAUTHORITY={{ kiosk_gui_home | default('/home/' ~ ansible_user) }}/.Xauthority
 export GTK_USE_PORTAL=0
 export XDG_CURRENT_DESKTOP={{ kiosk_desktop | default('LXDE') }}
-export XDG_SESSION_TYPE=x11
-export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
-{% if kiosk_unprivileged_session_enabled | default(false) | bool %}export XDG_RUNTIME_DIR=/run/user/$(id -u)
+export XDG_SESSION_TYPE={{ 'wayland' if kiosk_wayland else 'x11' }}
+{% if kiosk_wayland %}export WAYLAND_DISPLAY=wayland-0
+{% endif %}export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+{% if kiosk_wayland or kiosk_unprivileged_session_enabled | default(false) | bool %}export XDG_RUNTIME_DIR=/run/user/$(id -u)
 # A graphical target can be active before this user's desktop is ready.
 for attempt in $(seq 1 60); do
-  if [[ -S /tmp/.X11-unix/X0 && -S "${XDG_RUNTIME_DIR}/bus" ]] \
+  if [[ -S {{ '"${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}"' if kiosk_wayland else '/tmp/.X11-unix/X0' }} && -S "${XDG_RUNTIME_DIR}/bus" ]] \
     && pgrep -u "$(id -u)" -x labwc >/dev/null \
-    && xset q >/dev/null 2>&1 \
-    && dbus-send --session --type=method_call --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames >/dev/null 2>&1; then
+{% if not kiosk_wayland %}    && xset q >/dev/null 2>&1 \
+{% endif %}    && dbus-send --session --type=method_call --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames >/dev/null 2>&1; then
     break
   fi
   if [[ "${attempt}" == 60 ]]; then
@@ -65,7 +66,10 @@ COMMON_FLAGS=(
 if [[ "${BROWSER_ENGINE}" == "chromium" ]]; then
   export CHROME_WRAPPER="${BROWSER_BIN}"
   CHROMIUM_FLAGS=(
-{% for flag in kiosk_browser_flags_chromium | default([]) %}
+{% if kiosk_wayland %}    --ozone-platform=wayland
+    --enable-wayland-ime
+    --wayland-text-input-version=3
+{% endif %}{% for flag in kiosk_browser_flags_chromium | default([]) if not kiosk_wayland or not flag.startswith('--ozone-platform=') %}
     {{ flag }}
 {% endfor %}
 {% if kiosk_server_cert_spki_sha256 | default('') | length > 0 %}
@@ -77,7 +81,10 @@ if [[ "${BROWSER_ENGINE}" == "chromium" ]]; then
     --unsafely-treat-insecure-origin-as-secure={{ kiosk_origin }},http://localhost:7071
     "${COMMON_FLAGS[@]}"
   )
-  exec "${BROWSER_BIN}" "${CHROMIUM_FLAGS[@]}"
+{% if kiosk_wayland %}  if ! pgrep -u "$(id -u)" -x ibus-wayland >/dev/null; then
+    /usr/libexec/ibus-wayland &
+  fi
+{% endif %}  exec "${BROWSER_BIN}" "${CHROMIUM_FLAGS[@]}"
 elif [[ "${BROWSER_ENGINE}" == "firefox" ]]; then
   FIREFOX_FLAGS=(
 {% if (kiosk_browser_mode | default('app-like') | lower) == 'kiosk' %}
