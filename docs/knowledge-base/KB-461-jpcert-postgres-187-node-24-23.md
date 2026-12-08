@@ -9,7 +9,7 @@ category: knowledge-base
 
 # KB-461: Pi5 の PostgreSQL 18.7 と Node 24.23.0 への版上げ
 
-- Status: PR 作成(未マージ・未反映)
+- Status: 本番反映済み(2026-12-08。Node は #3398/#3411 の標準の反映、DB は 18:16 JST に作り直し)
 
 ## なぜ
 
@@ -66,3 +66,9 @@ WHERE contype = 'n' AND connoinherit AND conrelid IN (SELECT oid FROM pg_class W
 ## 戻し方
 
 18.x の中なので 18.6 のイメージに戻しても同じデータ領域で動く。手順 2 で控えたイメージ(`pgvector/pgvector:pg18` の古いタグとして Pi5 に残っている)を一時ファイルで重ねて `db` を作り直す。Node はこの PR を戻して標準の反映をやり直す。
+
+## 本番の結果(2026-12-08)
+
+- 標準の反映(merge `5a6344cc`、run `20261208-042847-24abfd`)で API、`business-hermes-egress`、`business-hermes-chat-egress` の `node --version` が `v24.23.0` になった。#3398 だけの反映(run `20261208-031529-a3dbeb`)は、今の egress の固定 `node:24-alpine@sha256:06d7adf3…` が入れ替えてよい前の版のリストに無く止まって自動で戻った。#3411 でリストに加えて通った。版を上げるときは、前の版をこのリスト(`release_pi5_business_hermes_egress_replaceable_images`)に足す。
+- DB は 18:16 JST に作り直した(checkout `3784e4d0`、複製の印なし、前は `18.6-1.pgdg12+2`、止まりは約16秒)。結果は `postgres (PostgreSQL) 18.7 (Debian 18.7-1.pgdg12+2)`、API の health 200。旧イメージは `sha256:2358fcba…`。
+- インデックス: GIN 2件(`PartMeasurementVisualTemplate_searchDigits_trgm_idx` 16kB、`csv_dashboard_row_prodno_trgm_idx` 18MB)を `REINDEX INDEX CONCURRENTLY` で作り直し、`indisvalid` は true。`gist_trgm_ops`、長さ指定なし `bpchar` の B-tree、パーティション表の NOT NULL NO INHERIT はいずれも 0 件。
