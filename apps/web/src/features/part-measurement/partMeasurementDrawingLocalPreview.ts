@@ -26,16 +26,6 @@ export function partMeasurementDrawingPreviewConvertingLabel(file: File | null):
   return 'PDF を変換中…';
 }
 
-/** preview 変換結果を保存用 JPEG File に変換 */
-export function partMeasurementDrawingPreviewJpegFile(
-  jpegBlob: Blob,
-  originalName: string
-): File {
-  const baseName =
-    originalName.replace(/\.(pdf|tiff?)$/i, '') || 'drawing';
-  return new File([jpegBlob], `${baseName}.jpg`, { type: 'image/jpeg' });
-}
-
 function revokeBlobUrl(url: string | null | undefined): void {
   if (url?.startsWith('blob:') && typeof URL.revokeObjectURL === 'function') {
     URL.revokeObjectURL(url);

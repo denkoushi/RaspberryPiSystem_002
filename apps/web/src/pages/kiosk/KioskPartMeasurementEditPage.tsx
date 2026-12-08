@@ -11,6 +11,7 @@ import { useHermesPageContext } from '../../components/hermes/HermesPageContext'
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
+import * as editHelpers from '../../features/part-measurement/kioskPartMeasurementEditHelpers';
 import { KioskPartMeasurementEditTopStrip } from '../../features/part-measurement/KioskPartMeasurementEditTopStrip';
 import { KioskPartMeasurementSessionSheetCards } from '../../features/part-measurement/KioskPartMeasurementSessionSheetCards';
 import { KioskPartMeasurementSheetMetaBlock } from '../../features/part-measurement/KioskPartMeasurementSheetMetaBlock';
@@ -29,10 +30,6 @@ import type { PartMeasurementSessionSummaryDto, PartMeasurementSheetDto } from '
 
 const AUTOSAVE_MS = 600;
 
-function resultKey(pieceIndex: number, templateItemId: string) {
-  return `${pieceIndex}:${templateItemId}`;
-}
-
 export function KioskPartMeasurementEditPage() {
   const { sheetId } = useParams<{ sheetId: string }>();
   const navigate = useNavigate();
@@ -43,7 +40,7 @@ export function KioskPartMeasurementEditPage() {
   const nfcEvent = useNfcStream(Boolean(isActiveRoute));
   const lastNfcKeyRef = useRef<string | null>(null);
   const scheduledSaveRef = useRef<{ timer: ReturnType<typeof setTimeout>; send: () => void } | null>(null);
-  const editView = useMemo(() => ({ sheetId }), [sheetId]);
+  const editView = useMemo(() => ({ sheetId, savedCells: new Map<string, string | null | undefined>() }), [sheetId]);
   const activeViewRef = useRef<typeof editView | null>(null);
   const isCurrentView = useCallback(() => activeViewRef.current === editView, [editView]);
 
@@ -88,16 +85,21 @@ export function KioskPartMeasurementEditPage() {
     return clearPageContext;
   }, [sheet?.fhincd, location.pathname, setPageContext, clearPageContext]);
 
-  const syncCellsFromSheet = useCallback((s: PartMeasurementSheetDto) => {
+  const syncSavedCells = useCallback((s: PartMeasurementSheetDto) => {
     const next: Record<string, string> = {};
     for (const r of s.results) {
       if (r.value !== null && r.value !== undefined && String(r.value).length > 0) {
-        next[resultKey(r.pieceIndex, r.templateItemId)] = String(r.value);
+        next[editHelpers.resultKey(r.pieceIndex, r.templateItemId)] = String(r.value);
       }
     }
-    setCellValues(next);
+    editView.savedCells = new Map(Object.entries(next));
+    return next;
+  }, [editView]);
+
+  const syncCellsFromSheet = useCallback((s: PartMeasurementSheetDto) => {
+    setCellValues(syncSavedCells(s));
     setQuantityInput(s.quantity != null ? String(s.quantity) : '');
-  }, []);
+  }, [syncSavedCells]);
 
   const load = useCallback(async () => {
     if (!sheetId) return;
@@ -154,18 +156,9 @@ export function KioskPartMeasurementEditPage() {
   });
 
   const buildResultsPayload = useCallback(
-    (qty: number, cells: Record<string, string>, items: { id: string }[]) => {
-      const results: Array<{ pieceIndex: number; templateItemId: string; value: string | null }> = [];
-      for (let p = 0; p < qty; p += 1) {
-        for (const it of items) {
-          const k = resultKey(p, it.id);
-          const raw = cells[k];
-          results.push({ pieceIndex: p, templateItemId: it.id, value: raw?.trim() || null });
-        }
-      }
-      return results;
-    },
-    []
+    (qty: number, cells: Record<string, string>, items: { id: string }[]) =>
+      editHelpers.buildChangedResultsPayload(qty, cells, items, editView.savedCells),
+    [editView]
   );
 
   const flushPatchSheet = useCallback(
@@ -177,25 +170,30 @@ export function KioskPartMeasurementEditPage() {
           { quantity: qty, results: results.length > 0 ? results : undefined },
           clientKey
         );
+        syncSavedCells(updated);
         if (!isCurrentView() || updated.id !== sheetId) return;
         setSheet(updated);
         if (nextSession) setSession(nextSession);
       } catch (e: unknown) {
+        editHelpers.forgetUnconfirmedCells(editView.savedCells, results, qty);
         reportLock(e);
         throw e;
       }
     },
-    [buildResultsPayload, clientKey, isCurrentView, sheetId, reportLock]
+    [buildResultsPayload, clientKey, editView, isCurrentView, sheetId, syncSavedCells, reportLock]
   );
 
-  const queueSave = <T,>(id: string, save: () => Promise<T>) => enqueueKeyedSave(pendingSavesRef.current, id, save);
+  const queueSave = useCallback(
+    <T,>(id: string, save: () => Promise<T>) => enqueueKeyedSave(pendingSavesRef.current, id, save),
+    []
+  );
 
   const scheduleSave = (quantity: string, cells: Record<string, string>) => {
     if (!sheet || sheet.status !== 'DRAFT' || autosavePausedRef.current.has(sheet.id)) return;
     takeScheduledSave();
     const items = sheet.template?.items ?? [];
-    const n = parseInt(quantity, 10);
-    if (items.length === 0 || !Number.isFinite(n) || n < 0) return;
+    const n = editHelpers.parseQuantityInput(quantity);
+    if (items.length === 0 || n === null) return;
 
     const generation = saveGenerationRef.current.get(sheet.id) ?? 0;
     const send = () => {
@@ -216,16 +214,14 @@ export function KioskPartMeasurementEditPage() {
   };
 
   useEffect(() => {
-    if (!nfcEvent || !sheet || sheet.status !== 'DRAFT') return;
+    if (!nfcEvent || !sheet || sheet.status !== 'DRAFT' || autosavePausedRef.current.has(sheet.id)) return;
     const key = `${nfcEvent.uid}:${nfcEvent.timestamp}`;
     if (lastNfcKeyRef.current === key) return;
     lastNfcKeyRef.current = key;
     void (async () => {
       try {
-        const { sheet: updated, session: nextSession } = await patchPartMeasurementSheet(
-          sheet.id,
-          { employeeTagUid: nfcEvent.uid },
-          clientKey
+        const { sheet: updated, session: nextSession } = await queueSave(sheet.id, () =>
+          patchPartMeasurementSheet(sheet.id, { employeeTagUid: nfcEvent.uid }, clientKey)
         );
         if (!isCurrentView() || updated.id !== sheetId) return;
         setSheet(updated);
@@ -238,19 +234,16 @@ export function KioskPartMeasurementEditPage() {
         setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
       }
     })();
-  }, [nfcEvent, sheet, clientKey, setMessage, isCurrentView, sheetId, reportLock]);
+  }, [nfcEvent, sheet, clientKey, setMessage, isCurrentView, sheetId, queueSave, reportLock]);
 
   const templateItems = sheet?.template?.items ?? [];
   const drawingPath = sheet?.template?.visualTemplate?.drawingImageRelativePath;
   const { blobUrl: drawingBlobUrl, error: drawingLoadError } = usePartMeasurementDrawingBlobUrl(drawingPath);
 
-  const pieceCount = useMemo(() => {
-    const n = parseInt(quantityInput, 10);
-    return Number.isFinite(n) && n >= 0 ? n : 0;
-  }, [quantityInput]);
+  const pieceCount = editHelpers.parseQuantityInput(quantityInput) ?? 0;
 
   const onCellChange = (pieceIndex: number, templateItemId: string, value: string) => {
-    const k = resultKey(pieceIndex, templateItemId);
+    const k = editHelpers.resultKey(pieceIndex, templateItemId);
     const next = { ...cellValues, [k]: value };
     setCellValues(next);
     scheduleSave(quantityInput, next);
@@ -259,14 +252,14 @@ export function KioskPartMeasurementEditPage() {
   const isRowComplete = (p: number) => {
     if (templateItems.length === 0) return false;
     return templateItems.every((it) => {
-      const v = cellValues[resultKey(p, it.id)];
+      const v = cellValues[editHelpers.resultKey(p, it.id)];
       return v !== undefined && v.trim() !== '';
     });
   };
 
   const firstEmptyPieceIndex = () => {
     for (let p = 0; p < pieceCount; p += 1) {
-      if (templateItems.every((it) => !cellValues[resultKey(p, it.id)]?.trim())) return p;
+      if (templateItems.every((it) => !cellValues[editHelpers.resultKey(p, it.id)]?.trim())) return p;
     }
     return -1;
   };
@@ -276,18 +269,18 @@ export function KioskPartMeasurementEditPage() {
     const to = firstEmptyPieceIndex();
     if (to < 0) return;
     const next = { ...cellValues };
-    for (const it of templateItems) next[resultKey(to, it.id)] = cellValues[resultKey(fromPiece, it.id)] ?? '';
+    for (const it of templateItems) next[editHelpers.resultKey(to, it.id)] = cellValues[editHelpers.resultKey(fromPiece, it.id)] ?? '';
     setCellValues(next);
     scheduleSave(quantityInput, next);
     setMessage(null);
   };
 
   const copyCellFrom = (pieceIndex: number, templateItemId: string) => {
-    const src = cellValues[resultKey(pieceIndex, templateItemId)]?.trim() ?? '';
+    const src = cellValues[editHelpers.resultKey(pieceIndex, templateItemId)]?.trim() ?? '';
     if (!src) return;
     let targetPiece = -1;
     for (let p = pieceIndex + 1; p < pieceCount; p += 1) {
-      const cur = cellValues[resultKey(p, templateItemId)]?.trim() ?? '';
+      const cur = cellValues[editHelpers.resultKey(p, templateItemId)]?.trim() ?? '';
       if (!cur) {
         targetPiece = p;
         break;
@@ -297,7 +290,7 @@ export function KioskPartMeasurementEditPage() {
       setMessage('同じ項目の空欄セルがありません。');
       return;
     }
-    const next = { ...cellValues, [resultKey(targetPiece, templateItemId)]: src };
+    const next = { ...cellValues, [editHelpers.resultKey(targetPiece, templateItemId)]: src };
     setCellValues(next);
     scheduleSave(quantityInput, next);
     setMessage(null);
@@ -306,8 +299,8 @@ export function KioskPartMeasurementEditPage() {
   const handleManualSave = async () => {
     if (!sheet || sheet.status !== 'DRAFT') return;
     const items = sheet.template?.items ?? [];
-    const n = parseInt(quantityInput, 10);
-    if (!Number.isFinite(n) || n < 0 || items.length === 0) return;
+    const n = editHelpers.parseQuantityInput(quantityInput);
+    if (n === null || items.length === 0) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -326,21 +319,24 @@ export function KioskPartMeasurementEditPage() {
 
   const handleFinalize = async () => {
     if (!sheet || sheet.status !== 'DRAFT' || autosavePausedRef.current.has(sheet.id)) return;
+    const n = editHelpers.parseQuantityInput(quantityInput);
+    if (n === null || n < 1) {
+      setMessage('個数は1〜2000の整数で入力してください。');
+      return;
+    }
     autosavePausedRef.current.add(sheet.id);
     takeScheduledSave();
     setBusy(true);
     setMessage(null);
     try {
-      const n = parseInt(quantityInput, 10);
       const items = sheet.template?.items ?? [];
       const { sheet: finalized, session: nextSession } = await queueSave(sheet.id, async () => {
-        if (Number.isFinite(n) && n >= 1 && items.length > 0) {
-          await flushPatchSheet(sheet.id, n, cellValues, items);
-        }
+        await flushPatchSheet(sheet.id, n, cellValues, items);
         return finalizePartMeasurementSheet(sheet.id, clientKey);
       });
       if (!isCurrentView() || finalized.id !== sheetId) return;
       setSheet(finalized);
+      syncCellsFromSheet(finalized);
       if (nextSession) setSession(nextSession);
       setMessage('確定しました。');
     } catch (e: unknown) {
@@ -353,32 +349,33 @@ export function KioskPartMeasurementEditPage() {
     }
   };
 
-  const readOnly = locked || ['FINALIZED', 'CANCELLED', 'INVALIDATED'].includes(sheet?.status ?? '');
+  const readOnly = locked || (sheet != null && autosavePausedRef.current.has(sheet.id)) ||
+    ['FINALIZED', 'CANCELLED', 'INVALIDATED'].includes(sheet?.status ?? '');
+  const scheduleFkojun = (location.state as { fkojun?: string | null } | null)?.fkojun;
 
   const canAppendAnotherTemplate = Boolean(session && !session.completedAt);
 
-  const goAppendTemplatePick = () => {
+  const goAppendTemplatePick = async () => {
     if (!sheet || !session) return;
     const rc = sheet.resourceCdSnapshot?.trim() ?? '';
     if (!rc) {
       setMessage('資源CDのスナップショットがありません。一覧から開き直してください。');
       return;
     }
-    void navigate('/kiosk/part-measurement/template/pick', {
-      state: {
-        productNo: sheet.productNo,
-        fseiban: sheet.fseiban,
-        fhincd: sheet.fhincd,
-        fhinmei: sheet.fhinmei,
-        resourceCd: rc,
-        processGroup: sheet.processGroupSnapshot,
-        machineName: sheet.machineName,
-        scheduleRowId: null,
-        scannedBarcodeRaw: sheet.scannedBarcodeRaw,
-        sessionId: session.id,
-        usedTemplateIds: session.sheets.map((sh) => sh.templateId).filter((id): id is string => Boolean(id))
+    setBusy(true);
+    try {
+      const state = await editHelpers.buildAppendTemplatePickState({ sheet, session, resourceCd: rc, scheduleFkojun, clientKey });
+      if (!isCurrentView()) return;
+      if (!state) {
+        setMessage('日程の工順を特定できません。生産スケジュールから開き直してください。');
+        return;
       }
-    });
+      void navigate('/kiosk/part-measurement/template/pick', { state });
+    } catch {
+      if (isCurrentView()) setMessage('日程の照会に失敗しました。');
+    } finally {
+      if (isCurrentView()) setBusy(false);
+    }
   };
 
   if (!sheetId) {
@@ -394,7 +391,7 @@ export function KioskPartMeasurementEditPage() {
           session={session}
           activeSheetId={sheet.id}
           onSelectSheet={(id) => {
-            if (id !== sheetId) void navigate(`/kiosk/part-measurement/edit/${id}`);
+            if (id !== sheetId) void navigate(`/kiosk/part-measurement/edit/${id}`, { state: location.state });
           }}
         />
       ) : null}
@@ -410,7 +407,7 @@ export function KioskPartMeasurementEditPage() {
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() => goAppendTemplatePick()}
+                onClick={() => void goAppendTemplatePick()}
                 disabled={busy || !sheet}
               >
                 別テンプレを追加
@@ -511,14 +508,14 @@ export function KioskPartMeasurementEditPage() {
                             <td key={it.id} className="p-1 align-top">
                               <div className="flex items-start gap-1">
                                 <Input
-                                  value={cellValues[resultKey(p, it.id)] ?? ''}
+                                  value={cellValues[editHelpers.resultKey(p, it.id)] ?? ''}
                                   onChange={(e) => onCellChange(p, it.id, e.target.value)}
                                   disabled={readOnly}
                                   className={KIOSK_PART_MEASUREMENT_VALUE_INPUT_CLASSNAME}
                                   inputMode="decimal"
                                 />
                                 {!readOnly &&
-                                (cellValues[resultKey(p, it.id)]?.trim() ?? '').length > 0 ? (
+                                (cellValues[editHelpers.resultKey(p, it.id)]?.trim() ?? '').length > 0 ? (
                                   <Button
                                     type="button"
                                     variant="secondary"

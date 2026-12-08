@@ -11,6 +11,7 @@ import {
 } from './part-measurement-constants.js';
 import { normalizePartMeasurementResourceCd as normalizeResourceCd } from './part-measurement-resource-cd.js';
 import {
+  assertNumericOnlyMeasurementTemplate,
   isInspectionDrawingEvaluationTemplate,
   productionPartMeasurementSheetWhere
 } from './part-measurement-template-guards.js';
@@ -21,7 +22,7 @@ import {
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
 import { PartMeasurementSessionService } from './part-measurement-session.service.js';
 import { lockPartMeasurementSheetRow } from './part-measurement-sheet-lock.repository.js';
-import { fkojunWhere, normalizeFkojun } from './production-three-key-template-read.js';
+import { fkojunWhere, normalizeFkojun, threeKeyFhincdEqualsFilter } from './production-three-key-template-read.js';
 import { normalizeFhincd } from './template-candidate-rules.js';
 import { assertActiveEmployee } from './active-employee.js';
 
@@ -137,19 +138,14 @@ function isBlankValue(value: string | number | null | undefined): boolean {
   return false;
 }
 
-function assertNumericOnlyMeasurementTemplate(template: {
-  items: Array<{ valueKind?: string | null }>;
-}) {
-  if (template.items.some((item) => String(item.valueKind ?? 'NUMERIC').toUpperCase() === 'JUDGEMENT')) {
-    throw new ApiError(409, 'OK/NG判定を含むテンプレートは通常の数値測定表・紙帳票では使用できません');
-  }
-}
+function countDecimalPlaces(value: string | number, decimal: Prisma.Decimal): number {
+  if (typeof value === 'number') return decimal.decimalPlaces();
 
-function countDecimalPlacesString(raw: string): number {
-  const s = raw.trim();
-  const i = s.indexOf('.');
-  if (i < 0) return 0;
-  return s.length - i - 1;
+  // 入力された末尾の0も数え、指数分だけ小数点を移動する。
+  const match = /^[+-]?\d*(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value.trim());
+  return match
+    ? Math.max(0, (match[1]?.length ?? 0) - Number(match[2] ?? 0))
+    : decimal.decimalPlaces();
 }
 
 export class PartMeasurementSheetService {
@@ -240,7 +236,7 @@ export class PartMeasurementSheetService {
     const needsResolve = !fseiban || !fhincd || !fhinmei;
 
     const templateWhere = {
-      fhincd,
+      fhincd: threeKeyFhincdEqualsFilter(fhincd),
       processGroup: prismaGroup,
       resourceCd,
       isActive: true
@@ -643,17 +639,14 @@ export class PartMeasurementSheetService {
           }
           const item = items.find((i) => i.id === r.templateItemId);
           const dec = parseDecimal(r.value);
-          if (!isBlankValue(r.value) && dec === null) {
+          if (!isBlankValue(r.value) && (dec === null || !dec.isFinite())) {
             throw new ApiError(400, '測定値は数値で入力してください');
           }
           if (dec !== null && item && !item.allowNegative && dec.lessThan(0)) {
             throw new ApiError(400, '負の値は入力できません');
           }
-          if (!isBlankValue(r.value) && typeof r.value === 'string' && item) {
-            const places = countDecimalPlacesString(r.value);
-            if (places > item.decimalPlaces) {
-              throw new ApiError(400, `小数桁数は最大${item.decimalPlaces}桁です`);
-            }
+          if (dec !== null && r.value != null && item && countDecimalPlaces(r.value, dec) > item.decimalPlaces) {
+            throw new ApiError(400, `小数桁数は最大${item.decimalPlaces}桁です`);
           }
           if (isBlankValue(r.value)) {
             await tx.partMeasurementResult.deleteMany({

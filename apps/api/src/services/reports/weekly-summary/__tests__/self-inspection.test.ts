@@ -30,6 +30,7 @@ const item = (marker: string, overrides: Partial<ReductionItemInfo> = {}): Reduc
 const session = (day: string, measured: Array<[ReductionItemInfo, number]>): ReductionSessionRow => ({
   id: day,
   templateId: 'template-1',
+  fkojun: '',
   fhincd: 'MD000000001',
   fhinmei: 'サドル',
   processGroup: 'CUTTING',
@@ -80,7 +81,7 @@ describe('buildSelfInspectionPartSummary', () => {
     second.inspectorPairs.push({ templateItemId: current.templateItemId, operator: 10.01, inspector: 10.06, judgement: null });
     const old = { ...session('2026-11-28', [[item('3'), 12]]), templateId: 'old' };
     const summary = summarize([old, first, second], [{
-      id: first.templateId, fhincd: first.fhincd, processGroup: first.processGroup,
+      id: first.templateId, fhincd: first.fhincd, processGroup: first.processGroup, fkojun: first.fkojun,
       resourceCd: first.resourceCd, version: 2, level: first.level, createdAt: first.completedAt, items: [current],
     }]);
     expect(summary.lots.map(({ thisWeek, valueCount, outOfToleranceCount }) => [thisWeek, valueCount, outOfToleranceCount])).toEqual([
