@@ -5,6 +5,7 @@ import { ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX } from '@raspi-system/shared-ty
 import type { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
+import { hasProcedurePageTemplateReferences } from './assembly-procedure-document-page-references.js';
 import { overlayToCreateDataFromRow } from './assembly-procedure-overlay.persistence.js';
 import type { AssemblyProcedureDocumentRevisionRecord } from './assembly-procedure-document-revision.service.js';
 
@@ -49,19 +50,7 @@ export async function shiftProcedurePages(
 ) {
   const later = { gt: afterPageIndex };
   const where = { assemblyProcedureDocumentId: documentId, pageIndex: later };
-  const references = await Promise.all([
-    tx.assemblyTemplateProcedureStep.count({ where }),
-    tx.assemblyTemplateBolt.count({ where: afterPageIndex >= 0 ? where : { OR: [
-      where,
-      { assemblyProcedureDocumentId: documentId, pageIndex: null },
-      { assemblyProcedureDocumentId: null, kioskDocumentId: null, area: { template: { procedureDocumentId: documentId } } }
-    ] } }),
-    tx.assemblyTemplateCheckItem.count({ where: afterPageIndex >= 0 ? where : { OR: [
-      where,
-      { assemblyProcedureDocumentId: null, kioskDocumentId: null, template: { procedureDocumentId: documentId } }
-    ] } })
-  ]);
-  if (references.some(referenceCount => referenceCount > 0)) {
+  if (await hasProcedurePageTemplateReferences(tx, documentId, { gte: afterPageIndex + 1 })) {
     throw new ApiError(409, templateConflictMessage);
   }
   // Descending updates avoid unique-index collisions. The page FK moves overlays with their page.
