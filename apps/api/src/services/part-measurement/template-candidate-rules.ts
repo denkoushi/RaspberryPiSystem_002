@@ -107,12 +107,10 @@ export function matchKindSortOrder(kind: PartMeasurementTemplateMatchKind): numb
   }
 }
 
-/**
- * 候補はいずれも選択可能。非 exact は選択後に日程の3要素キーへ複製して記録開始する。
- */
-export function isSelectableForSheetCreation(matchKind: PartMeasurementTemplateMatchKind): boolean {
-  void matchKind;
-  return true;
+export function isSelectableForSheetCreation(template: {
+  items: Array<{ valueKind?: string | null }>;
+}): boolean {
+  return !template.items.some((item) => String(item.valueKind ?? 'NUMERIC').toUpperCase() === 'JUDGEMENT');
 }
 
 export function compareCandidates(

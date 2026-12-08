@@ -1,6 +1,7 @@
 import { hasSharedProductionJwtSecret } from './env/jwt-secret-warning.js';
 import './env/load-dotenv.js';
 
+import cron from 'node-cron';
 import { z } from 'zod';
 
 import { procedureManualMailDomainSchema } from '../services/assembly/procedure-manual-mail-address.js';
@@ -52,6 +53,10 @@ const envSchema = z
     LOAN_PHOTO_RETENTION_DAYS: z.coerce.number().int().min(1).max(36500).default(365),
     LOAN_PHOTO_RETENTION_BATCH_LIMIT: z.coerce.number().int().min(1).max(10000).default(500),
     ASSEMBLY_PROCEDURE_MAIL_DOMAIN: procedureManualMailDomainSchema,
+    WEEKLY_SUMMARY_ENABLED: z.preprocess((value) => value === '' ? undefined : value, z.enum(['true', 'false']).default('false')),
+    WEEKLY_SUMMARY_CRON: z.preprocess((value) => value === '' ? undefined : value,
+      z.string().refine((value) => cron.validate(value), 'Invalid weekly summary cron').default('0 7 * * 1')),
+    WEEKLY_SUMMARY_RECIPIENTS: z.string().default(''),
     ...procedureMaterialEnvShape,
     ...procedureVideoEnvShape,
     ...procedureDocumentFeedbackEnvShape,

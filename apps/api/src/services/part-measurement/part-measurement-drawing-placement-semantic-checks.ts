@@ -21,16 +21,18 @@ export function semanticPlacementRejections(assignments: {
     if (dimension.kind === 'ref' || /^\(.*\)$/s.test(text)) return 'reference-dimension';
     if (GEOMETRIC_LABEL.test(measurementLabel) !== (dimension.kind === 'gdt')) return 'geometric-kind-mismatch';
     const wanted = resolveWantedDimensionKind(measurementLabel, depthMode === 'THROUGH' ? 'through' : 'measured');
+    const throughHole = depthMode === 'THROUGH' && dimension.depth === null &&
+      resolveWantedDimensionKind(measurementLabel, 'measured') === 'depth';
     if (wanted !== 'depth' && valueKind !== 'JUDGEMENT' && !/粗さ|粗度|Ra|Rz/i.test(measurementLabel)) {
       if (wanted === 'hole' && !matchesWantedKind(dimension, 'hole')) return 'hole-kind-mismatch';
-      if (wanted === 'len' && !/径/.test(measurementLabel) && (dimension.kind === 'hole' || dimension.kind === 'thread' ||
+      if (wanted === 'len' && !throughHole && !/径/.test(measurementLabel) && (dimension.kind === 'hole' || dimension.kind === 'thread' ||
         /^(?:\d+\s*[-×x]\s*)?[φΦ⌀øØ]/u.test(text))) return 'length-kind-mismatch';
       const own = GEOMETRIC_SYMBOLS.find(([label]) => label.test(measurementLabel));
       if (wanted === 'gdt' && own && !own[1].test(text) && GEOMETRIC_SYMBOLS.some(([, symbol]) => symbol.test(text))) {
         return 'geometric-symbol-mismatch';
       }
     }
-    if (/深/.test(measurementLabel) && dimension.depth === null && /^(?:\d+\s*[-×x]\s*)?[φΦ⌀øØ]/u.test(text)) return 'depth-to-diameter';
+    if (!throughHole && /深/.test(measurementLabel) && dimension.depth === null && /^(?:\d+\s*[-×x]\s*)?[φΦ⌀øØ]/u.test(text)) return 'depth-to-diameter';
     if ((!/粗さ|粗度|Ra|Rz/i.test(measurementLabel) && /Ra|Rz|▽/i.test(text)) || !/\d/.test(text) ||
       (dimension.kind === 'other' && !Number.isFinite(dimension.nominal))) return 'annotation-or-roughness';
     return null;

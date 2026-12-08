@@ -97,7 +97,7 @@ export function createPlacementJevReorderProvider(deps: Deps = {
         criteria.none = 'どの候補も、元の図面の赤丸の寸法と同じ箇所の寸法ではない';
         const probabilities = await requestJevChoice({
           apiKey, timeoutMs: deps.timeoutMs, fetch: deps.fetch,
-          state: { item: `項目名「${item.measurementLabel}」 基準値 ${formatTransferNominal(item.nominalValue)}`, source_detail: 'image-0' },
+          state: { item: `項目名「${item.measurementLabel}」 基準値 ${item.nominalValue === null ? 'なし' : formatTransferNominal(item.nominalValue)}`, source_detail: 'image-0' },
           instructions: TRANSFER_JEV_INSTRUCTIONS, criteria, assets
         });
         const ranked = selected.map((candidate, index) => ({ ...candidate, score: probabilities[`c${index + 1}`] }))

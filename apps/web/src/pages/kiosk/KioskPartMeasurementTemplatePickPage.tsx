@@ -122,7 +122,7 @@ export function KioskPartMeasurementTemplatePickPage() {
         },
         clientKey
       );
-      void navigate(resolveKioskPartMeasurementSheetEditPathAfterCreate(sheet));
+      void navigate(resolveKioskPartMeasurementSheetEditPathAfterCreate(sheet), { state: { fkojun: ctx.fkojun } });
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } };
       setMessage(err.response?.data?.message ?? '記録表の作成に失敗しました。');

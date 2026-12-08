@@ -75,6 +75,23 @@ describe('proposalToDrawingPoint', () => {
       .toHaveLength(1);
   });
 
+  it.each([
+    { measurementLabel: 'ネジ穴深さ', valueKind: 'judgement', depthMode: 'measured', measurementPoint: 'ネジ穴深さ 管用 正面' },
+    { measurementLabel: 'キリ穴深さ', valueKind: 'numeric', depthMode: 'through', measurementPoint: 'キリ穴深さ 背面' }
+  ] as const)('hides the same point without a nominal in either tab ($measurementLabel)', (fields) => {
+    const row = { ...proposal, ...fields, nominalValue: 0, lowerLimit: null, upperLimit: null };
+    const unplaced = { ...fields, id: 'unplaced', nominalValue: 0, lowerLimit: null, upperLimit: null,
+      decimalPlaces: 0, reason: 'no-candidate' as const };
+    const point = proposalToDrawingPoint(unplaced, [], 0.3, 0.4);
+    const rows = [row, unplaced];
+
+    expect(point.nominalRaw).toBe('');
+    expect(filterExistingPlacementRows(rows, [point])).toEqual([]);
+    expect(filterExistingPlacementRows(rows, [{ ...point, supplementText: '別の穴' }])).toEqual(rows);
+    expect(filterExistingPlacementRows(rows, [{ ...point, valueKind: point.valueKind === 'numeric' ? 'judgement' : 'numeric' }])).toEqual(rows);
+    expect(filterExistingPlacementRows(rows, [{ ...point, depthMode: point.depthMode === 'through' ? 'measured' : 'through' }])).toEqual(rows);
+  });
+
   describe('baseline twins (markerAtRatio rows)', () => {
     const twin: DrawingPlacementProposal = {
       ...proposal, markerXRatio: 0.5, markerYRatio: 0.5, anchorXRatio: 0.6, anchorYRatio: 0.6, markerAtRatio: true

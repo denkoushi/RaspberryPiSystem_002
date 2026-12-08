@@ -18,6 +18,7 @@ import { partMeasurementTemplateFullInclude } from './part-measurement-template-
 import { templateSupportsInspectionDrawing } from './part-measurement-inspection-drawing-policy.js';
 import { prepareStandaloneInspectionDrawingSource } from './inspection-drawing-standalone-group.js';
 import {
+  assertNumericOnlyMeasurementTemplate,
   assertOperableProductionPartMeasurementTemplate,
   isInspectionDrawingEvaluationTemplate,
   productionPartMeasurementTemplateWhere
@@ -68,16 +69,13 @@ function isPipeThreadJudgementItem(item: TemplateItemInput): boolean {
 
 function normalizeTemplateItemValueKind(item: TemplateItemInput): 'NUMERIC' | 'JUDGEMENT' {
   const valueKind = item.valueKind === 'judgement' ? 'JUDGEMENT' : 'NUMERIC';
-  const isPipeThread = isPipeThreadJudgementItem(item);
   if (valueKind === 'JUDGEMENT') {
-    if (!isPipeThread || item.depthMode === 'through') {
+    if (!isPipeThreadJudgementItem(item) || item.depthMode === 'through') {
       throw new ApiError(400, 'OK/NG判定は「ネジ穴深さ / 管用」の測定点だけに設定できます');
     }
     if (item.nominalValue != null || item.lowerLimit != null || item.upperLimit != null) {
       throw new ApiError(400, '管用ネジのOK/NG判定には基準値・公差を設定できません');
     }
-  } else if (isPipeThread) {
-    throw new ApiError(400, '管用ネジはOK/NG判定として設定してください');
   }
   return valueKind;
 }
@@ -1293,6 +1291,7 @@ export class PartMeasurementTemplateService {
       throw new ApiError(404, 'テンプレートが見つからないか無効です');
     }
     assertOperableProductionPartMeasurementTemplate(source);
+    assertNumericOnlyMeasurementTemplate(source);
 
     const targetFhincdNorm = normalizeFhincd(fhincd);
     const sourceFhincdNorm = normalizeFhincd(source.fhincd);

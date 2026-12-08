@@ -51,12 +51,13 @@ export class PartMeasurementSessionService {
     });
   }
 
-  /** 同一セッション内で同じテンプレは1枚までとする（下書き・確定を問わず）。 */
+  /** 同一セッション内で同じテンプレの下書き・確定表は1枚までとする。 */
   async assertTemplateUniqueInSession(sessionId: string, templateId: string, excludeSheetId?: string | null) {
     const existing = await prisma.partMeasurementSheet.findFirst({
       where: {
         sessionId,
         templateId,
+        status: { in: ['DRAFT', 'FINALIZED'] },
         ...(excludeSheetId ? { id: { not: excludeSheetId } } : {})
       },
       select: { id: true }
