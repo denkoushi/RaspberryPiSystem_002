@@ -7,6 +7,7 @@ import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext'
 import { formatPlanningBoardItemMinutes } from '../planningBoardLoad';
 
 import { barTextMetrics, layoutBarText } from './planningBoardBarTextLayout';
+import { planningBoardPieceQuantity } from './planningBoardChainStripBars';
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
 import { CHIP_LINE_HEIGHT, CHIP_STRIP_FIT, layoutChipStrips, layoutForwardRowChips } from './planningBoardChipStrips';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
@@ -90,6 +91,7 @@ type Props = {
   onTogglePin?: (item: GrindingPlanningBoardItem) => void;
   focusedPartKey: string | null;
   chainPositions: ReadonlyMap<string, number>;
+  pieceRanges: ReadonlyMap<string, string>;
   onFocusChain: (bar: GanttBar, keepOpen?: boolean) => void;
   onBarTap?: (tap: PlanningBoardBarTap) => void;
   onHeadShiftStart?: (event: PointerEvent<HTMLButtonElement>, bar: GanttBar) => void;
@@ -154,7 +156,7 @@ function ForwardBarLayer({ itemId, children, ...props }: RowDragOverlay & {
 
 export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, fillRowHeight, showResourceChips, foldedRowDisplay, insertionMarkers, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, fontStep = GANTT_FONT_DEFAULT, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
-  lanes, draggedItemId, dragStore, selectionPreview, laneResource, onDragPreview, focusedPartKey, chainPositions, onFocusChain, onBarTap, onHeadShiftStart }: Props) {
+  lanes, draggedItemId, dragStore, selectionPreview, laneResource, onDragPreview, focusedPartKey, chainPositions, pieceRanges, onFocusChain, onBarTap, onHeadShiftStart }: Props) {
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
   const { gate, frozen } = usePlanningBoardOffline();
   const entryDrag = useContext(PlanningBoardEnteredDragContext);
@@ -441,11 +443,15 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
               {!split && inChain && chainPositions.has(bar.item.itemId) && index === 0 && <span data-testid={`planning-gantt-chain-badge-${bar.item.itemId}`} className="pointer-events-none absolute right-0 top-0 grid h-[22px] w-[22px] place-items-center rounded-full bg-slate-950 font-mono text-xs font-bold text-white">{chainPositions.get(bar.item.itemId)}</span>}
               {test ? <span className="block px-1"><b className="block">{normalizeFullMachineName(test.name)}</b><span className="block">{test.minutes}分</span></span> : bar.unknown ? normal?.standardHoursMissing ? `${normal.processOrder} 標準工数入力忘れ` : '所要不明' : (() => {
                 const name = normal?.fhinmei || normal?.fhincd || '';
+                const pieceRange = normal?.kind === 'piece' ? pieceRanges.get(normal.itemId) : undefined;
                 const text = layoutBarText({ name, width: segmentWidth, fontSize: barFont.fontSize, barHeight: 70 * verticalScale, details: split ? { kind: 'fixed', tokens: [] }
                   : index > 0 ? { kind: 'fixed', tokens: ['続き'] } : scale > 2 ? { kind: 'fixed', tokens: [formatPlanningBoardItemMinutes(bar.item)] }
-                    : { kind: 'item', seiban: normal?.fseiban ?? '', partNumber: normal?.fhincd ?? '', quantity: normal?.plannedQuantity == null ? null : `${normal.plannedQuantity}個`, machine: normalizeMachineName(normal?.machineName) } });
+                    : { kind: 'item', seiban: normal?.fseiban ?? '', partNumber: normal?.fhincd ?? '', quantity: normal?.kind === 'piece' ? planningBoardPieceQuantity(normal, pieceRanges) : normal?.plannedQuantity == null ? null : `${normal.plannedQuantity}個`, machine: normalizeMachineName(normal?.machineName) } });
                 return text && <span className={clsx("block break-all px-1", bar.opSegments && "relative")}>{(!split || opIndex === 0 && index === 0 && !bar.opSplitContinuation) && <b className="line-clamp-2" style={{ WebkitLineClamp: text.nameLines }}>{name}</b>}
-                  {!split && text.details.map((line, lineIndex) => <span key={lineIndex} className="block whitespace-nowrap font-normal">{line}</span>)}
+                  {!split && text.details.map((line, lineIndex) => <span key={lineIndex} className="block whitespace-nowrap font-normal">
+                    {pieceRange ? line.split(/( · )/).map((token, tokenIndex) =>
+                      token === pieceRange ? <strong key={tokenIndex} className="font-bold">{token}</strong> : token) : line}
+                  </span>)}
                 </span>;
               })()}
             </button></ForwardBarLayer>{split && <span aria-hidden="true" data-gantt-unit-underline data-seiban-unfocused={focusedSeiban === null ? 'underline' : undefined} className={clsx('pointer-events-none absolute h-[3px] rounded', focusedSeiban !== null && focusedSeiban !== normal?.fseiban ? 'opacity-20' : focusedPartKey !== null && !inChain ? 'opacity-30' : undefined)}

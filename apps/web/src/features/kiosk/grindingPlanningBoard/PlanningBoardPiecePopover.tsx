@@ -133,8 +133,8 @@ export function usePlanningBoardPieceFocus(items: readonly GrindingPlanningBoard
   return itemIdRef;
 }
 
-export function PlanningBoardPiecePopover({ item, disabled = false, selected = false, specialDueMode, variant = 'table' }: {
-  item: GrindingPlanningBoardItem; disabled?: boolean; selected?: boolean; specialDueMode?: 'today' | 'overnight' | null; variant?: 'table' | 'gantt';
+export function PlanningBoardPiecePopover({ item, disabled = false, selected = false, specialDueMode, variant = 'table', stripQuantity }: {
+  item: GrindingPlanningBoardItem; disabled?: boolean; selected?: boolean; specialDueMode?: 'today' | 'overnight' | null; variant?: 'table' | 'gantt'; stripQuantity?: string;
 }) {
   const actions = useContext(PlanningBoardPiecesContext);
   const unitOpContext = useContext(PlanningBoardUnitOpContext);
@@ -145,18 +145,18 @@ export function PlanningBoardPiecePopover({ item, disabled = false, selected = f
   const canSplit = Boolean(!item.opRange && !item.isLaterProcess && actions?.createEnabled && actions.isCutting(item) && item.fseiban?.trim() !== '********' && !item.isCompleted && !item.quantityWarning &&
     typeof quantity === 'number' && Number.isInteger(quantity) && quantity >= 2);
   const canMerge = Boolean(item.kind === 'piece' && mergeItems);
-  const label = item.kind === 'piece' ? `${quantity ?? '—'}／${item.parentPlannedQuantity ?? '—'}` : quantity == null ? '—' : `${quantity}個`;
+  const label = stripQuantity ?? (item.kind === 'piece' ? `${quantity ?? '—'}／${item.parentPlannedQuantity ?? '—'}` : quantity == null ? '—' : `${quantity}個`);
   const canMergeOps = Boolean(item.opRange);
   const canConfigureOps = (!item.opRange || (item.opSplitSourceResourceCd === item.effectiveResourceCd || Boolean(unitOpContext?.minutes?.sameModelResourceGroups?.some((group) => group.resourceCds.includes(item.opSplitSourceResourceCd ?? '') && group.resourceCds.includes(item.effectiveResourceCd ?? ''))))) && Boolean(item.effectiveResourceCd && (unitOpContext?.items ?? [item]).find((bar) => bar.itemId === `piece:${item.pieceId}`)?.effectiveResourceCd === item.effectiveResourceCd) && !item.manualIsCompleted && (item.unitRequiredMinutes !== undefined || Boolean(item.opRange)) && variant === 'gantt' && item.kind === 'piece' && quantity === 1 && !item.isLaterProcess && actions?.createEnabled && actions.isCutting(item) && !item.quantityWarning && item.fseiban?.trim() !== '********';
   const canCompleteOp = item.kind === 'piece' && Boolean(item.ops?.length) && item.completionSource !== 'import';
   const operable = !item.standardHoursMissing && !specialDueMode && actions?.enabled && (canSplit || canMerge || canCompleteOp || canMergeOps || canConfigureOps);
-  if (variant === 'gantt' && !item.isLaterProcess && !operable && !open) return null;
+  if (variant === 'gantt' && stripQuantity === undefined && !item.isLaterProcess && !operable && !open) return null;
   if (item.kind !== 'piece' && !operable && !open) return <>{label}</>;
   return <span className={`inline-block min-w-8 align-middle ${variant === 'gantt' ? 'shrink-0 whitespace-nowrap' : ''}`} onClick={operable || open ? (event) => event.stopPropagation() : undefined}>
     {(operable || open) && actions
       ? <PiecePopoverControl variant={variant} item={item} actions={actions} canSplit={canSplit} mergeItems={mergeItems} label={label} disabled={disabled || !operable || actions.pendingItemIds?.has(item.itemId) === true || actions.completionPendingParentIds?.has(item.parentItemId ?? item.itemId) === true} open={open} setOpen={setOpen} />
       : label}
-    {item.kind === 'piece' && <span className="block h-0.5 overflow-hidden rounded bg-slate-700" aria-hidden="true">
+    {item.kind === 'piece' && stripQuantity === undefined && <span className="block h-0.5 overflow-hidden rounded bg-slate-700" aria-hidden="true">
       <span className="block h-full bg-emerald-400" style={{ width: `${Math.min(100, Math.max(0, (quantity ?? 0) / (item.parentPlannedQuantity || 1) * 100))}%` }} />
     </span>}
   </span>;
