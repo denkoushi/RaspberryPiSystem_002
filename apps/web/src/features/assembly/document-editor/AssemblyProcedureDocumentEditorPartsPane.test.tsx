@@ -169,13 +169,14 @@ describe('AssemblyProcedureDocumentEditorPartsPane', () => {
     overlayMock.render.mockClear();
     const edge = { ...elements[0], bbox: { xRatio: 0, yRatio: 0.9, widthRatio: 1, heightRatio: 0.1 } };
     const assets = {};
-    render(<AssemblyProcedureDocumentEditorPartsPane {...props({ elements: [edge], assets })} />);
+    const pageAspect = 1754 / 1240;
+    render(<AssemblyProcedureDocumentEditorPartsPane {...props({ elements: [edge], assets })} pageAspect={pageAspect} />);
     const passed = overlayMock.render.mock.calls[0][0];
     expect(passed).toMatchObject({ elements: [edge], assets, crop: { xRatio: 0, yRatio: 0.894, widthRatio: 1 } });
     expect(passed.crop.heightRatio).toBeCloseTo(0.106);
     expect(passed).not.toHaveProperty('interactive');
     const box = screen.getByTestId('part-preview').parentElement!;
-    expect(box.style.aspectRatio).toBe(`1 / ${passed.crop.heightRatio * 1.414}`);
+    expect(Number(box.style.aspectRatio)).toBeCloseTo(pageAspect / passed.crop.heightRatio);
     const paddedBox = box.parentElement!;
     expect(Number.parseFloat(paddedBox.style.width)).toBeLessThanOrEqual(224);
     expect(Number.parseFloat(paddedBox.style.height)).toBeGreaterThanOrEqual(24);

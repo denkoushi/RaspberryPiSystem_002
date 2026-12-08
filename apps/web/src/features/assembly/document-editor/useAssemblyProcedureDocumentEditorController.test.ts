@@ -17,6 +17,7 @@ const apiMocks = vi.hoisted(() => ({
   importPages: vi.fn(),
   deletePage: vi.fn(),
   movePage: vi.fn(),
+  togglePageOrientation: vi.fn(),
   suggestLayout: vi.fn(),
   placeMaterial: vi.fn(),
   unplaceMaterial: vi.fn()
@@ -34,6 +35,7 @@ vi.mock('../../../api/client', () => ({
   importAssemblyProcedurePages: apiMocks.importPages,
   deleteAssemblyProcedurePage: apiMocks.deletePage,
   moveAssemblyProcedurePage: apiMocks.movePage,
+  toggleAssemblyProcedurePageOrientation: apiMocks.togglePageOrientation,
   suggestAssemblyProcedureLayout: apiMocks.suggestLayout,
   placeProcedureMaterial: apiMocks.placeMaterial,
   unplaceProcedureMaterial: apiMocks.unplaceMaterial,
@@ -718,6 +720,41 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     expect(hook.result.current.document).toBe(document);
     await act(async () => { await hook.result.current.deletePage(0); });
     expect(apiMocks.deletePage).toHaveBeenCalledOnce();
+  });
+
+  it('keeps unsaved overlays and their history in the reoriented page coordinates', async () => {
+    const text = { ...createOverlayForRange('TEXT', 1, range), kind: 'TEXT' as const, text: '保存済み' };
+    const other = { ...text, id: 'other', pageIndex: 0 };
+    const document = makeDocument({ pages: [
+      { pageIndex: 0, imageRelativePath: '/0.png', overlays: [other] },
+      { pageIndex: 1, imageRelativePath: '/1.png', overlays: [text] }
+    ] });
+    const hook = renderEditor(document);
+    await authenticate(hook.result);
+    await waitFor(() => expect(hook.result.current.editLeaseMine).toBe(true));
+    act(() => {
+      hook.result.current.setSelectedPageIndex(1);
+      hook.result.current.updateElement({ ...text, text: '編集中' });
+    });
+    const saved = {
+      ...text,
+      bbox: { xRatio: 0.05, yRatio: 0.4, widthRatio: 0.15, heightRatio: 0.4 },
+      style: { ...text.style, fontSizeRatio: 0.0125 }
+    };
+    const next = { ...document, editVersion: 1, pages: [document.pages[0], { pageIndex: 1, imageRelativePath: '/rotated.png', overlays: [saved] }] };
+    apiMocks.togglePageOrientation.mockResolvedValue({ document: next, from: { width: 100, height: 200 }, to: { width: 200, height: 100 } });
+    await act(async () => { await hook.result.current.togglePageOrientation(1); });
+    expect(apiMocks.togglePageOrientation).toHaveBeenCalledWith({ id: document.id, pageIndex: 1, holderToken: 'session-token', expectedEditVersion: 0 });
+    expect(apiMocks.saveOverlays).not.toHaveBeenCalled();
+    expect(hook.result.current.selectedPage?.imageRelativePath).toBe('/rotated.png');
+    expect(hook.result.current.elements).toEqual([other, { ...saved, text: '編集中' }]);
+    expect(readAssemblyDocumentEditorRecovery(window.localStorage, document.id)).toMatchObject({
+      editVersion: 1, elements: hook.result.current.elements
+    });
+    act(() => hook.result.current.undo());
+    expect(hook.result.current.elements).toEqual([other, saved]);
+    expect(hook.result.current.isDirty).toBe(false);
+    expect(hook.result.current.selectedPage?.imageRelativePath).toBe('/rotated.png');
   });
 
   it('previews the unsaved current page, applies one history change, and undoes it once', async () => {

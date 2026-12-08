@@ -8,6 +8,7 @@ import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 import { useArmedNfcRead } from '../../kiosk/inventory/setup/useArmedNfcRead';
 import { AssemblyProcedureCropView } from '../AssemblyProcedureCropView';
 import { AssemblyProcedureOverlayLayer } from '../AssemblyProcedureOverlayLayer';
+import { useAssemblyProcedurePageSize } from '../useAssemblyProcedurePageSize';
 
 import './procedure-manual-mail.css';
 
@@ -59,6 +60,7 @@ const titles = {
 
 export function ProcedureManualMailDialog({ documentId, revision, firstPage, pageCount, assets, domain, onClose }: Props) {
   const [step, setStep] = useState<Step>('tag');
+  const pageSize = useAssemblyProcedurePageSize(step === 'confirm' || step === 'preview' ? firstPage.pageUrl : undefined);
   const [sender, setSender] = useState<Sender>();
   const [verifying, setVerifying] = useState(false);
   const [localPart, setLocalPart] = useState('');
@@ -106,7 +108,8 @@ export function ProcedureManualMailDialog({ documentId, revision, firstPage, pag
   };
 
   const preview = sender && (step === 'confirm' || step === 'preview') ? (
-    <div className="procedure-mail-paper" role="img" aria-label="PDF のページ">
+    <div className="procedure-mail-paper" role="img" aria-label="PDF のページ"
+      style={{ aspectRatio: pageSize ? pageSize.width / pageSize.height : '210 / 297' }}>
       <div className="procedure-mail-band">
         <strong>{revision.name}</strong><span>{revisionLabel} 1 / {pageCount}</span>
       </div>

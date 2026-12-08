@@ -10,10 +10,10 @@
   container-type: inline-size;
   display: flex;
   flex-direction: column;
-  --clean-paper-width: min(100cqw, calc(100cqh * 1240 / 1754));
+  --clean-paper-width: min(100cqw, calc(100cqh * var(--clean-page-aspect)));
   box-sizing: border-box;
   width: var(--clean-paper-width);
-  aspect-ratio: 1240 / 1754;
+  aspect-ratio: var(--clean-page-aspect);
   gap: calc(var(--clean-paper-width) * 0.0128);
   padding: calc(var(--clean-paper-width) * 0.0205);
   overflow: hidden;

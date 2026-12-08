@@ -404,8 +404,8 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
   });
 
   const clearPageSelection = () => { setSelectedOverlayId(null); setPendingRange(null); setSelectionMode(false); setTextCandidates([]); setTextCandidateRange(null); };
-  const { addBlankPage, importPages, deletePage, movePage } = useDocumentEditorPageCommands({
-    document, history, draftElements, inlineDraft, baselineSnapshot, materials, recovery,
+  const { addBlankPage, importPages, deletePage, movePage, togglePageOrientation } = useDocumentEditorPageCommands({
+    document, history, draftElements, inlineDraft, flushInlineText, baselineSnapshot, materials, recovery,
     holderToken: editLease.holderToken, readOnly, busyRef, conflict, isDirty,
     dispatch, setDocument, setInlineDraft, setBaselineSnapshot, setSelectedPageIndex, setSelectedPage,
     clearPageSelection, setBusy, setMessage, setErrorMessage, setConflict, setConflictEditVersion, onEditLeaseError
@@ -513,6 +513,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     importPages,
     deletePage,
     movePage,
+    togglePageOrientation,
     placeMaterial: overlayCommands.placeMaterial,
     materialRevision,
     replaceSelectedImageMaterial: overlayCommands.replaceSelectedImageMaterial,

@@ -36,6 +36,8 @@ import { runAssemblyTransaction } from './assembly-transaction.js';
 import { saveBlankProcedurePage } from './assembly-procedure-document-blank.service.js';
 import { deleteProcedurePageRows } from './assembly-procedure-document-page-delete.js';
 import { moveProcedurePageRows } from './assembly-procedure-document-page-move.js';
+import { saveReorientedProcedurePage, updateReorientedProcedurePage } from './assembly-procedure-document-page-orientation.js';
+import { AssemblyProcedureDocumentService } from './assembly-procedure-document.service.js';
 import { copyProcedurePages, shiftProcedurePages } from './assembly-procedure-document-page-copy.js';
 
 const revisionDocumentInclude = {
@@ -386,6 +388,31 @@ export class AssemblyProcedureDocumentRevisionService {
       if (!result) throw new ApiError(500, 'ページ並べ替え後の手順書を取得できませんでした');
       return result;
     });
+  }
+
+  async togglePageOrientation(params: PageInsertParams & { pageIndex: number }) {
+    const { documentId, pageIndex, expectedEditVersion } = params;
+    if (![expectedEditVersion, pageIndex].every(n => Number.isInteger(n) && n >= 0)) throw new ApiError(400, '切り替えるページが不正です');
+    const documents = new AssemblyProcedureDocumentService(this.assetGc);
+    const cleanup = (imageRelativePath: string) => documents.deleteImageIfUnused(imageRelativePath).catch(err => logger.warn({ err, documentId, imageRelativePath }, 'assembly_procedure_document_image_delete_failed'));
+    let newPath: string | undefined;
+    const result = await runAssemblyTransaction(async tx => {
+      await this.lockEditableDocument(tx, params);
+      const page = await tx.assemblyProcedureDocumentPage.findUnique({ where: { documentId_pageIndex: { documentId, pageIndex } } });
+      if (!page) throw new ApiError(400, '切り替えるページが存在しません');
+      const nextPage = await saveReorientedProcedurePage(page.imageRelativePath);
+      newPath = nextPage.imageRelativePath;
+      await updateReorientedProcedurePage(tx, documentId, pageIndex, nextPage);
+      await tx.assemblyProcedureDocumentRevision.update({ where: { documentId }, data: { editVersion: { increment: 1 } } });
+      const document = await tx.assemblyProcedureDocument.findUnique({ where: { id: documentId }, include: revisionDocumentInclude });
+      if (!document) throw new ApiError(500, '台紙切替後の手順書を取得できませんでした');
+      return { document, from: nextPage.from, to: nextPage.to, oldPath: page.imageRelativePath };
+    }).catch(async error => {
+      if (newPath) await cleanup(newPath);
+      throw error;
+    });
+    await cleanup(result.oldPath);
+    return { document: result.document, from: result.from, to: result.to };
   }
 
   async saveOverlays(params: AssemblyProcedureEditActor & {

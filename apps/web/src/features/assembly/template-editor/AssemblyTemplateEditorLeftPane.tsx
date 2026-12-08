@@ -176,7 +176,7 @@ export function AssemblyTemplateEditorLeftPane() {
           <section aria-label="ページ" className="grid gap-2">
             <h2 className="text-base font-bold tracking-wider text-[#9fb0c0]">ページ</h2>
             <div className="grid grid-cols-2 gap-2">
-              {pageOptions.map((page) => <button key={page.key} type="button" aria-label={page.label} aria-current={page.key === selectedPageKey ? 'true' : undefined} className="relative aspect-[1/1.414] overflow-hidden rounded border-2 border-transparent bg-white aria-[current=true]:border-[#5ec4ff]" onClick={() => setSelectedPageKey(page.key)}>
+              {pageOptions.map((page) => <button key={page.key} type="button" aria-label={page.label} aria-current={page.key === selectedPageKey ? 'true' : undefined} className="relative self-start overflow-hidden rounded border-2 border-transparent bg-white aria-[current=true]:border-[#5ec4ff]" onClick={() => setSelectedPageKey(page.key)}>
                 <PageThumbnail path={page.imageRelativePath} />
                 <span className="absolute bottom-1 left-1.5 bg-white/90 px-1 font-mono text-sm text-[#333]">{page.pageIndex + 1}</span>
               </button>)}
@@ -204,10 +204,10 @@ function PageThumbnail({ path }: { path: string }) {
     observer.observe(thumbnail);
     return () => observer.disconnect();
   }, []);
-  return <div ref={thumbnailRef} className="h-full w-full">{requested ? <PageThumbnailImage path={path} /> : null}</div>;
+  return <div ref={thumbnailRef} className="w-full aspect-[1/1.414] has-[img]:aspect-auto">{requested ? <PageThumbnailImage path={path} /> : null}</div>;
 }
 
 function PageThumbnailImage({ path }: { path: string }) {
   const { blobUrl } = useProtectedImageBlobUrl(path);
-  return blobUrl ? <img src={blobUrl} alt="" loading="lazy" className="h-full w-full object-contain" /> : null;
+  return blobUrl ? <img src={blobUrl} alt="" loading="lazy" className="block h-auto w-full" style={{ aspectRatio: 'auto 1 / 1.414' }} /> : null;
 }

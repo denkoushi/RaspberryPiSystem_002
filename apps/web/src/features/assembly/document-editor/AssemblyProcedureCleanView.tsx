@@ -11,8 +11,6 @@ import type { CleanStep } from './cleanViewSteps';
 import type { AssemblyProcedureImageOverlayElement, OverlayImageTranscript } from '@raspi-system/shared-types';
 import type { CSSProperties, KeyboardEvent } from 'react';
 
-const PAGE_RATIO = 1240 / 1754;
-
 function PhotoTranscript({ transcript, activeChoice }: {
   transcript: OverlayImageTranscript;
   activeChoice?: OverlayImageTranscript['choices'][number];
@@ -55,10 +53,11 @@ function PhotoTranscript({ transcript, activeChoice }: {
   </div>;
 }
 
-export function AssemblyProcedureCleanView({ name, pageNumber, pageCount, steps, assets }: {
+export function AssemblyProcedureCleanView({ name, pageNumber, pageCount, pageAspect = 1240 / 1754, steps, assets }: {
   name: string;
   pageNumber: number;
   pageCount: number;
+  pageAspect?: number;
   steps: readonly CleanStep[];
   assets?: Record<string, AssemblyProcedureOverlayAssetDto>;
 }) {
@@ -91,7 +90,7 @@ export function AssemblyProcedureCleanView({ name, pageNumber, pageCount, steps,
 
   function imageHeightRatio(image: AssemblyProcedureImageOverlayElement) {
     const size = sizes[image.id];
-    return size ? size.height / size.width : image.bbox.heightRatio / image.bbox.widthRatio / PAGE_RATIO;
+    return size ? size.height / size.width : image.bbox.heightRatio / image.bbox.widthRatio / pageAspect;
   }
 
   // Cap intrinsic text minimums to a share of the sheet when a page is especially dense.
@@ -105,7 +104,8 @@ export function AssemblyProcedureCleanView({ name, pageNumber, pageCount, steps,
   });
 
   return <div className="assembly-clean-viewport">
-    <section className="assembly-clean-paper" aria-label={`${pageNumber}ページ目の清書`} onKeyDown={onKeyDown}>
+    <section className="assembly-clean-paper" style={{ '--clean-page-aspect': pageAspect } as CSSProperties}
+      aria-label={`${pageNumber}ページ目の清書`} onKeyDown={onKeyDown}>
       <header className="assembly-clean-header">
         <h2>{name}</h2><span>{pageNumber} / {pageCount}</span>
       </header>
