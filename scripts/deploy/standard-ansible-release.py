@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from release_artifact_contract import (
+    SIGNAGE_REPOSITORY,
     GHCR_NAMESPACE,
     SOURCE_REPOSITORY,
     PI4_AGENT_SERVICES,
@@ -43,7 +44,7 @@ from rolling_release.safe_diagnostics import summarize_release_journal
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
-from classify_changes import classify_changes, parse_name_status_z, requires_complete_fleet_artifacts
+from classify_changes import classify_changes, parse_name_status_z, requires_complete_fleet_artifacts, signage_artifact_for_path
 
 ANSIBLE = ROOT / "infrastructure/ansible"
 PLAYBOOK = ANSIBLE / "playbooks/deploy-release-standard.yml"
@@ -54,6 +55,7 @@ DEFAULT_INVENTORY = "infrastructure/ansible/inventory.yml"
 RELEASE_ARTIFACTS_CONFIG = ANSIBLE / "group_vars/server/release-artifacts.yml"
 UNIT_PREFIX = "raspi-standard-release-"
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+ARTIFACT_HISTORY_CAP = 20
 RUN_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$")
 SAFE_BRANCH = re.compile(r"^(?![-./])(?!.*(?:\.\.|//|@\{|\.lock(?:/|$)))[A-Za-z0-9_./-]{1,255}$")
 SAFE_USER = re.compile(r"^[a-z_][a-z0-9_-]{0,30}$")
@@ -200,6 +202,7 @@ def parser() -> Parser:
     value.add_argument("--status")
     value.add_argument("--execute-standard-route", action="store_true", help=argparse.SUPPRESS)
     value.add_argument("--release-artifact-sha", help=argparse.SUPPRESS)
+    value.add_argument("--signage-artifact-sha", help=argparse.SUPPRESS)
     value.add_argument("--sha", help=argparse.SUPPRESS)
     value.add_argument("--run-id", help=argparse.SUPPRESS)
     value.add_argument("--profiles", help=argparse.SUPPRESS)
@@ -217,7 +220,7 @@ def parse_arguments(argv: Sequence[str]) -> argparse.Namespace:
             args.branch_positional, args.inventory_positional, args.branch, args.full_fleet, args.first_install,
             args.print_plan, args.detach, args.torque_cutover, args.skip_kiosk_notice,
             args.hermes_search_trial_maintenance, args.status, args.execute_standard_route,
-            args.release_artifact_sha, args.sha, args.run_id, args.profiles,
+            args.release_artifact_sha, args.signage_artifact_sha is not None, args.sha, args.run_id, args.profiles,
             args.allow_agent_skip is not None, args.allow_agent_skip_sha is not None,
         )
         if any(others):
@@ -257,6 +260,8 @@ def parse_arguments(argv: Sequence[str]) -> argparse.Namespace:
         raise UsageError("--print-plan cannot be combined with --detach")
     if args.release_artifact_sha is not None and (not args.execute_standard_route or not FULL_SHA.fullmatch(args.release_artifact_sha)):
         raise UsageError("--release-artifact-sha requires --execute-standard-route and a full 40-hex SHA")
+    if args.signage_artifact_sha is not None and (not args.execute_standard_route or not FULL_SHA.fullmatch(args.signage_artifact_sha)):
+        raise UsageError("--signage-artifact-sha requires --execute-standard-route and a full 40-hex SHA")
     if args.status:
         if any((args.branch, args.limit, args.full_fleet, args.print_plan, args.detach, args.torque_cutover, args.first_install, args.skip_kiosk_notice, args.hermes_search_trial_maintenance, args.execute_standard_route, args.allow_agent_skip is not None, args.allow_agent_skip_sha is not None)):
             raise UsageError("--status accepts only RUN_ID and optional --inventory")
@@ -283,6 +288,7 @@ def parse_arguments(argv: Sequence[str]) -> argparse.Namespace:
     elif args.sha or args.run_id or args.profiles:
         raise UsageError("internal standard route options are not public")
     args.release_artifact_sha = args.release_artifact_sha or args.sha
+    args.signage_artifact_sha = args.signage_artifact_sha or args.sha
     return args
 
 
@@ -622,19 +628,41 @@ def require_pi5_fallback(profiles: tuple[str, ...], *, torque_cutover: bool = Fa
         raise RuntimeError("release artifact fallback is Pi5-only; unavailable for Pi4/Pi3, torque cutover or first-install")
 
 
+def registry_manifest_exists(reference: str, label: str) -> bool:
+    """True if the manifest exists, False only when the registry clearly reports it missing."""
+    result = run(["docker", "manifest", "inspect", reference], check=False)
+    if result.returncode == 0:
+        return True
+    error = result.stderr.strip()
+    lines = [line.strip() for line in error.splitlines() if line.strip()]
+    if lines and all(
+        re.fullmatch(r"(?:error:\s*)?(?:manifest unknown|not found)(?:: [^\n]*)?", line, re.IGNORECASE)
+        for line in lines
+    ):
+        return False
+    if error.lower() == f"no such manifest: {reference}".lower():
+        # Docker can collapse auth and HTTP errors into "no such manifest".
+        diagnosis = run(["docker", "--debug", "manifest", "inspect", reference], check=False)
+        if diagnosis.returncode == 0:
+            return True
+        causes = re.findall(r"continuing on error \([^)]+\) ([^\n]+)", diagnosis.stderr)
+        if diagnosis.stderr.strip().lower().endswith(error.lower()) and causes and all(
+            re.match(r'(?:manifest unknown|not found)(?=[:\s"]|$)', cause, re.IGNORECASE)
+            for cause in causes
+        ):
+            return False
+        raise RuntimeError(f"cannot confirm missing {label}; registry error: {error}")
+    raise RuntimeError(f"cannot inspect {label}: {error}")
+
+
 def resolve_release_artifact_sha(
     sha: str, inventory: Path, profiles: tuple[str, ...], *,
-    torque_cutover: bool = False, first_install: bool = False, cap: int = 20,
+    torque_cutover: bool = False, first_install: bool = False, cap: int = ARTIFACT_HISTORY_CAP,
 ) -> tuple[str, dict[str, Any] | None]:
     def exists(candidate: str) -> bool:
         suffix = "-torque-v2" if torque_cutover else ""
         reference = f"{GHCR_NAMESPACE}/raspisys-release-set:{candidate}-{config_hash(candidate, inventory)}{suffix}"
-        result = run(["docker", "manifest", "inspect", reference], check=False)
-        if result.returncode == 0:
-            return True
-        if not re.search(r"manifest unknown|not found", result.stderr, re.IGNORECASE):
-            raise RuntimeError(f"cannot inspect release set for {candidate}: {result.stderr.strip()}")
-        return False
+        return registry_manifest_exists(reference, f"release set for {candidate}")
 
     if exists(sha):
         return sha, None
@@ -661,11 +689,65 @@ def verify_release_artifact_sha(args: argparse.Namespace, profiles: tuple[str, .
         raise RuntimeError("release artifact SHA must be a full 40-hex SHA")
     if artifact_sha != args.sha:
         require_pi5_fallback(profiles, torque_cutover=bool(getattr(args, "torque_cutover", False)), first_install=bool(getattr(args, "first_install", False)))
-        if run(["git", "cat-file", "-e", f"{artifact_sha}^{{commit}}"], check=False).returncode:
-            run(["git", "fetch", "--no-tags", "origin", artifact_sha])
-        if run(["git", "merge-base", "--is-ancestor", artifact_sha, args.sha], check=False).returncode:
-            raise RuntimeError(f"release artifact {artifact_sha} is not an ancestor of {args.sha}")
+        require_artifact_ancestor(artifact_sha, args.sha, "release artifact")
         image_free_changes(artifact_sha, args.sha)
+    return artifact_sha
+
+
+def require_artifact_ancestor(artifact_sha: str, sha: str, label: str) -> None:
+    if run(["git", "cat-file", "-e", f"{artifact_sha}^{{commit}}"], check=False).returncode:
+        run(["git", "fetch", "--no-tags", "origin", artifact_sha])
+    if run(["git", "merge-base", "--is-ancestor", artifact_sha, sha], check=False).returncode:
+        raise RuntimeError(f"{label} {artifact_sha} is not an ancestor of {sha}")
+
+
+def signage_free_changes(artifact_sha: str, sha: str) -> list[str]:
+    # Count renames as a deletion and an addition so both paths are classified.
+    diff = run(["git", "diff", "--name-status", "-z", "--no-renames", artifact_sha, sha]).stdout
+    paths = sorted({change.path for change in parse_name_status_z(diff.encode("utf-8", "surrogateescape"))})
+    affected = [path for path in paths if signage_artifact_for_path(path)]
+    if affected:
+        raise RuntimeError(f"signage artifact candidate {artifact_sha} changes signage inputs: {', '.join(affected)}")
+    return paths
+
+
+def require_signage_fallback(*, torque_cutover: bool, first_install: bool) -> None:
+    if torque_cutover or first_install:
+        raise RuntimeError("signage artifact fallback is unavailable for torque cutover or first-install")
+
+
+def resolve_signage_artifact_sha(
+    sha: str, *, torque_cutover: bool = False, first_install: bool = False,
+) -> tuple[str, dict[str, Any] | None]:
+    def exists(candidate: str) -> bool:
+        reference = f"{SIGNAGE_REPOSITORY}:{candidate}"
+        return registry_manifest_exists(reference, f"signage image for {candidate}")
+
+    if exists(sha):
+        return sha, None
+    require_signage_fallback(torque_cutover=torque_cutover, first_install=first_install)
+    candidates = run(["git", "rev-list", "--first-parent", f"--max-count={ARTIFACT_HISTORY_CAP}", sha]).stdout.splitlines()
+    checked = 0
+    for candidate in candidates[1:]:
+        checked += 1
+        if exists(candidate):
+            paths = signage_free_changes(candidate, sha)
+            return candidate, {
+                "reason": f"head {sha} has no signage image; changes since {candidate} leave signage inputs unchanged",
+                "candidatesChecked": checked,
+                "changedPaths": paths,
+            }
+    raise RuntimeError(f"no ancestor signage image found within first-parent cap {ARTIFACT_HISTORY_CAP} for {sha} ({checked} candidates checked)")
+
+
+def verify_signage_artifact_sha(args: argparse.Namespace) -> str:
+    artifact_sha = getattr(args, "signage_artifact_sha", None) or args.sha
+    if not FULL_SHA.fullmatch(artifact_sha):
+        raise RuntimeError("signage artifact SHA must be a full 40-hex SHA")
+    if artifact_sha != args.sha:
+        require_signage_fallback(torque_cutover=bool(getattr(args, "torque_cutover", False)), first_install=bool(getattr(args, "first_install", False)))
+        require_artifact_ancestor(artifact_sha, args.sha, "signage artifact")
+        signage_free_changes(artifact_sha, args.sha)
     return artifact_sha
 
 
@@ -677,6 +759,7 @@ def image_plan(
     torque_cutover: bool = False,
     agent_services: Sequence[str] | None = None,
     release_artifact_sha: str | None = None,
+    signage_artifact_sha: str | None = None,
 ) -> dict[str, Any]:
     artifact_sha = release_artifact_sha or sha
     result: dict[str, Any] = {}
@@ -701,7 +784,7 @@ def image_plan(
                 for service in selected_agents
             ]
     if "pi3" in profiles:
-        result["pi3"] = [f"{GHCR_NAMESPACE}/raspisys-pi3-signage:{sha}"]
+        result["pi3"] = [f"{SIGNAGE_REPOSITORY}:{signage_artifact_sha or sha}"]
     return result
 
 
@@ -745,8 +828,7 @@ PLAN_IMAGE_REGISTRY = "ghcr.io"
 def unpublished_plan_images(document: Mapping[str, Any]) -> list[str]:
     """Return planned registry images that do not exist yet.
 
-    The plan only derives tag names from the release SHA. On 2026-10-01 a plan
-    listed ``raspisys-pi3-signage:<sha>`` for a commit whose CI had published
+    On 2026-10-01 a plan listed ``raspisys-pi3-signage:<sha>`` for a commit whose CI had published
     no Signage artifact, and the release failed at resolution time. Checking
     here keeps that failure in the read-only step.
     """
@@ -812,6 +894,7 @@ def plan(
     profiles = tuple(item[0] for item in selection)
     torque_cutover = bool(getattr(args, "torque_cutover", False))
     artifact_sha = getattr(args, "release_artifact_sha", None) or sha
+    signage_artifact_sha = getattr(args, "signage_artifact_sha", None) or sha
     build_hash = config_hash(artifact_sha, inventory) if "pi5" in profiles else ""
     images = image_plan(
         sha,
@@ -820,6 +903,7 @@ def plan(
         torque_cutover=torque_cutover,
         agent_services=agent_services,
         release_artifact_sha=artifact_sha,
+        signage_artifact_sha=signage_artifact_sha,
     )
     selected_agents = tuple(
         ((TORQUE_CUTOVER_SERVICE,) if torque_cutover else PI4_AGENT_SERVICES)
@@ -849,6 +933,10 @@ def plan(
     result = {"schemaVersion": 1, "branch": args.branch, "releaseSha": sha, "releaseArtifactSha": artifact_sha, "inventory": relative, "limit": args.limit or None, "fullFleet": args.full_fleet, "remoteRoot": str(remote_root), "agentServices": list(selected_agents), "executionOrder": [{"profile": profile, "hosts": list(hosts), "images": images[profile]} for profile, hosts in selection]}
     if getattr(args, "release_artifact_fallback", None):
         result["releaseArtifactFallback"] = args.release_artifact_fallback
+    if "pi3" in profiles:
+        result["signageArtifactSha"] = signage_artifact_sha
+        if getattr(args, "signage_artifact_fallback", None):
+            result["signageArtifactFallback"] = args.signage_artifact_fallback
     if getattr(args, "first_install", False):
         result["firstInstall"] = {"hosts": pi4_hosts, "rollbackTarget": "empty"}
     if torque_cutover:
@@ -891,6 +979,8 @@ def remote_script(
     remote_root: Path = REMOTE_ROOT,
 ) -> str:
     internal = ["python3", "scripts/deploy/standard-ansible-release.py", "--execute-standard-route", "--branch", args.branch, "--inventory", relative, "--sha", sha, "--release-artifact-sha", getattr(args, "release_artifact_sha", None) or sha, "--run-id", run_id, "--profiles", ",".join(profiles)]
+    if "pi3" in profiles:
+        internal.extend(["--signage-artifact-sha", getattr(args, "signage_artifact_sha", None) or sha])
     if getattr(args, "torque_cutover", False):
         internal.append("--torque-cutover")
     if getattr(args, "first_install", False):
@@ -1537,7 +1627,7 @@ def normalize_torque_cutover_plan(
 
 
 def signage_identity(sha: str) -> tuple[str, str]:
-    reference = f"{GHCR_NAMESPACE}/raspisys-pi3-signage:{sha}"
+    reference = f"{SIGNAGE_REPOSITORY}:{sha}"
     run(["docker", "image", "pull", "--platform", "linux/arm/v7", reference])
     digest = run(["docker", "image", "inspect", "--format", '{{index .Config.Labels "io.raspisystem.signage.artifact-sha256"}}', reference]).stdout.strip()
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
@@ -2011,6 +2101,7 @@ def execute_standard_route(args: argparse.Namespace) -> int:
     if tuple(profile for profile, _hosts in requested_selection) != declared_profiles:
         raise RuntimeError("remote target profiles differ from the sealed launch request")
     artifact_sha = verify_release_artifact_sha(args, declared_profiles)
+    signage_artifact_sha = verify_signage_artifact_sha(args) if "pi3" in declared_profiles else args.sha
     reachable_selection, excluded = preflight_optional_hosts(
         selected, requested_selection
     )
@@ -2070,8 +2161,9 @@ def execute_standard_route(args: argparse.Namespace) -> int:
             remove_deploy_status_run(args.run_id)
             return stop.exit_code
         if "pi3" in profiles:
-            signage, signage_sha = signage_identity(args.sha)
+            signage, signage_sha = signage_identity(signage_artifact_sha)
             variables["release_signage_artifact_image"] = signage
+            variables["release_signage_artifact_sha"] = signage_artifact_sha
             variables["release_signage_artifact_sha256"] = signage_sha
         if getattr(args, "skip_kiosk_notice", False):
             print("WARNING: --skip-kiosk-notice: Pi4 kiosk browsers restart without the save-work notice", flush=True)
@@ -2196,6 +2288,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         else (sha, None)
     )
     args.release_artifact_sha = artifact_sha
+    if "pi3" in dict(selection):
+        args.signage_artifact_sha, args.signage_artifact_fallback = resolve_signage_artifact_sha(
+            sha,
+            torque_cutover=bool(getattr(args, "torque_cutover", False)),
+            first_install=bool(getattr(args, "first_install", False)),
+        )
     if args.print_plan:
         plan_agent_services: Sequence[str] = PI4_AGENT_SERVICES
         if {profile for profile, _hosts in selection} & {"pi5", "pi4"}:

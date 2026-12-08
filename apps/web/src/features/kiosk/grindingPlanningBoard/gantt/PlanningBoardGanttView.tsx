@@ -41,7 +41,7 @@ import { planningBoardSharedBottomInset, planningBoardSheetGeometry } from './pl
 import { PlanningBoardShelfResourceActions, planningBoardMinutesSourceChanges, planningBoardValueCount } from './PlanningBoardShelfResourceActions';
 import { PlanningBoardSingleResourceHead } from './PlanningBoardSingleResourceHead';
 import { buildSingleResourceTicks } from './planningBoardSingleResourceTicks';
-import { buildSingleResourceWindows, foldSingleResourceRows, singleResourceWindowTime, type GanttBarLocation, type GanttBarLocations } from './planningBoardSingleResourceWindows';
+import { buildSingleResourceWindows, singleResourceWindowTime, type GanttBarLocation, type GanttBarLocations } from './planningBoardSingleResourceWindows';
 import { PlanningBoardTestBarInsertionMarkers, planningBoardTestBarInsertionSlots } from './planningBoardTestBarInsertion';
 import { TwoMachineChainContext, useTwoMachineChainPane } from './PlanningBoardTwoMachineChainLinks';
 import { PlanningBoardUnitOpContext } from './PlanningBoardUnitOpEditor';
@@ -59,6 +59,7 @@ import { usePlanningBoardSendOut, usePlanningBoardSendOutLabels } from './usePla
 import { usePlanningBoardSharedDrag, type SharedForwardDrag } from './usePlanningBoardSharedDrag';
 import { usePlanningBoardSharedSheetBounds } from './usePlanningBoardSharedSheetBounds';
 import { usePlanningBoardShelfInteraction, useShelfSelectionPreview, type SharedShelfInteraction } from './usePlanningBoardShelfInteraction';
+import { useSharedFoldedRows } from './useSharedFoldedRows';
 
 import type { PlanningBoardGanttHandle, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
 import type { GrindingPlanningBoardBar , GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -211,11 +212,15 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
   const labelWidth = singleGroup ? 0 : forward ? GANTT_FORWARD_LABEL_WIDTH : GANTT_LABEL_WIDTH;
   const dayWidth = Math.max(1, viewportWidth - labelWidth) / (scale === 1 ? ONE_DAY_VISIBLE_DAYS : scale); const origin = nextWorkingStart(layout.now ?? layout.today, singleHours, singlePauses);
-  const foldedWindows = useMemo(() => singleGroup ? buildSingleResourceWindows(origin, Math.min(layout.end, Math.max(layout.today + 3, ...singleGroup.rows.flatMap((row) => row.bars.map((bar) => Math.ceil(bar.end ?? layout.today) + 1)))), scale, singleHours, singlePauses) : [], [singleGroup, origin, layout.today, layout.end, scale, singleHours, singlePauses]);
+  const foldedEnd = useMemo(() => singleGroup
+    ? Math.min(layout.end, Math.max(layout.today + 3, ...singleGroup.rows.flatMap((row) => row.bars.map((bar) => Math.ceil(bar.end ?? layout.today) + 1))))
+    : null, [singleGroup, layout.today, layout.end]);
+  const foldedWindows = useMemo(() => foldedEnd == null ? [] : buildSingleResourceWindows(origin, foldedEnd, scale, singleHours, singlePauses),
+    [foldedEnd, origin, scale, singleHours, singlePauses]);
   // The first row keeps room on its right for the send-out button, when that button is drawn inside the row.
   const sendOutInRow = Boolean(singleGroup?.resource && (sharedDrag || !showResourceHead || hideResourceHead || resourceHeadContainer === null) && sendOut.button(singleGroup.resource));
   const foldedTicks = useMemo(() => buildSingleResourceTicks(foldedWindows, singleHours, singlePauses, dayWidth, Math.max(1, viewportWidth - labelWidth), sendOutInRow ? 62 : 0, scale), [foldedWindows, singleHours, singlePauses, dayWidth, viewportWidth, labelWidth, sendOutInRow, scale]);
-  const foldedRows = useMemo(() => new Map(singleGroup?.rows.flatMap((row) => foldSingleResourceRows(row, foldedWindows, dayWidth).map((folded, index) => [folded.key, { row: folded, source: row, display: { window: foldedWindows[index]!, ticks: foldedTicks[index]! } }] as const)) ?? []), [singleGroup, foldedWindows, foldedTicks, dayWidth]);
+  const foldedRows = useSharedFoldedRows(singleGroup?.rows, foldedWindows, foldedTicks, dayWidth);
   // The scheduler still sees every resource. Only these render rows are folded/filtered.
   const renderedGroups = useMemo(() => singleGroup ? [{ ...singleGroup, rows: [...foldedRows.values()].map(({ row }) => row) }] : layout.groups,
     [singleGroup, foldedRows, layout.groups]);

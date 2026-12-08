@@ -1,19 +1,29 @@
-import { useMemo } from 'react';
+import { replaceEqualDeep } from '@tanstack/react-query';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 
-import { usePlanningBoardQueryData } from './usePlanningBoardQueryData';
+import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
 import type { GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 
-function selectContent({ snapshotId: _snapshotId, nextCursor: _nextCursor, ...content }: GrindingPlanningBoardResponse) {
+function selectContent({ snapshotId: _snapshotId, nextCursor: _nextCursor, items: _items, ...content }: GrindingPlanningBoardResponse) {
   return content;
 }
 
-/** Response metadata stays live; only the ordered board contents retain their identity. */
+/** Response metadata stays live while unchanged board contents retain their identity. */
 export function usePlanningBoardPageData(response: GrindingPlanningBoardResponse | undefined, scope: string) {
-  const incoming = useMemo(() => {
+  type Content = Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor' | 'items'>;
+  const previous = useRef<{ scope: string; content: Content; items: GrindingPlanningBoardResponse['items'] } | undefined>(undefined);
+  const stable = useMemo(() => {
     if (!response) return undefined;
-    return { scope, content: selectContent(response) };
+    const content = selectContent(response);
+    const items = response.items;
+    const before = previous.current;
+    if (before?.scope !== scope || before.content.siteKey !== content.siteKey) return { scope, content, items };
+    return { scope, content: replaceEqualDeep(before.content, content), items: sharePlanningBoardItems(before.items, items) };
   }, [response, scope]);
-  const stable = usePlanningBoardQueryData(incoming);
-  return { response, data: stable?.content };
+  useLayoutEffect(() => { previous.current = stable; }, [stable]);
+  const content = stable?.content;
+  const items = stable?.items;
+  const data = useMemo(() => content && items ? { ...content, items } : undefined, [content, items]);
+  return { response, data };
 }

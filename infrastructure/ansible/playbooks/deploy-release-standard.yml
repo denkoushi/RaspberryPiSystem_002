@@ -370,6 +370,10 @@
       ansible.builtin.import_role:
         name: release_kiosk
         tasks_from: host-journald
+    - name: Keep 4K 60Hz HDMI output where the host opts in
+      ansible.builtin.import_role:
+        name: release_kiosk
+        tasks_from: host-hdmi-4kp60
     - name: Mark this kiosk as finished for the Pi3 gate
       ansible.builtin.set_fact:
         release_pi4_finished: true

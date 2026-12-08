@@ -77,3 +77,17 @@ def test_hermes_egress_memory_limit_is_128m():
     compose = yaml.safe_load((ROOT / "infrastructure/docker/docker-compose.phase3.yml").read_text())
     for name in ("business-hermes-egress", "business-hermes-chat-egress"):
         assert compose["services"][name]["mem_limit"] == "128m"
+
+
+def test_kiosk_hdmi_4kp60_is_opt_in_post_task_without_reboot():
+    playbook = (ROOT / "infrastructure/ansible/playbooks/deploy-release-standard.yml").read_text()
+    assert playbook.index("tasks_from: host-journald") < playbook.index("tasks_from: host-hdmi-4kp60")
+    tasks = yaml.safe_load(_text("release_kiosk/tasks/host-hdmi-4kp60.yml"))
+    assert tasks[0]["when"] == "kiosk_hdmi_enable_4kp60 | default(false) | bool"
+    assert tasks[0]["rescue"]
+    body = _text("release_kiosk/tasks/host-hdmi-4kp60.yml")
+    assert "ansible.builtin.reboot" not in body
+    assert "remote_src: true" in body
+    inventory = yaml.safe_load((ROOT / "infrastructure/ansible/inventory.yml").read_text())
+    kiosks = inventory["all"]["children"]["clients"]["children"]["kiosk"]["hosts"]
+    assert [h for h, v in kiosks.items() if v.get("kiosk_hdmi_enable_4kp60")] == ["raspberrypi4"]
