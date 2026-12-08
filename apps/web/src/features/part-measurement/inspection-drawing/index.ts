@@ -15,6 +15,7 @@ export {
   formatVisualLibraryTimestamp,
   resolveVisualTemplateById
 } from './inspectionDrawingVisualLibraryHelpers';
+export { inspectionDrawingLineageGroupKey } from './inspectionDrawingLineageGroupKey';
 export { useInspectionDrawingVisualLibrary } from './useInspectionDrawingVisualLibrary';
 export { useInspectionDrawingTemplateLibrary } from './useInspectionDrawingTemplateLibrary';
 export { useInspectionDrawingResourceCdsByVisualId } from './useInspectionDrawingResourceCdsByVisualId';

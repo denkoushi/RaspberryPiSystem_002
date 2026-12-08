@@ -10,7 +10,8 @@ import {
   KioskInspectionDrawingVisualLibrarySection,
   KIOSK_INSPECTION_DRAWING_LIBRARY_PATH,
   matchesDigitQuery,
-  type InspectionDrawingLibraryProcessFilter
+  type InspectionDrawingLibraryProcessFilter,
+  inspectionDrawingLineageGroupKey
 } from '../../features/part-measurement/inspection-drawing';
 import {
   INSPECTION_DRAWING_PREVIEW_LIBRARY_TEMPLATE_GRID,
@@ -23,11 +24,6 @@ import { KioskInspectionDrawingDevPreviewChrome } from './KioskInspectionDrawing
 import { INSPECTION_DRAWING_DEV_RETURN_TO_LIBRARY_STATE } from './kioskInspectionDrawingDevReturnNavigation';
 
 import type { KioskInspectionDrawingTemplateSummaryDto } from '../../features/part-measurement/types';
-
-function lineageGroupKey(template: KioskInspectionDrawingTemplateSummaryDto): string {
-  if (template.siblingGroupId) return `sibling:${template.siblingGroupId}`;
-  return `${template.fhincd}::${template.processGroup ?? 'none'}::${template.resourceCd}`;
-}
 
 function pickLineageCardRepresentative(
   group: KioskInspectionDrawingTemplateSummaryDto[]
@@ -94,7 +90,7 @@ export function KioskInspectionDrawingLibraryPreviewPage() {
   const groupByLineage = (rows: KioskInspectionDrawingTemplateSummaryDto[]) => {
     const map = new Map<string, KioskInspectionDrawingTemplateSummaryDto[]>();
     for (const template of rows) {
-      const key = lineageGroupKey(template);
+      const key = inspectionDrawingLineageGroupKey(template);
       const list = map.get(key) ?? [];
       list.push(template);
       list.sort((a, b) => b.version - a.version);
@@ -199,7 +195,7 @@ export function KioskInspectionDrawingLibraryPreviewPage() {
               templates={visibleTemplateRows}
               resourceNameMap={resourceNameMap}
               onHistoryClick={setHistoryGroupKey}
-              lineageGroupKey={lineageGroupKey}
+              lineageGroupKey={inspectionDrawingLineageGroupKey}
               editPath={() => '/dev/kiosk-inspection-drawing-create'}
               printPath={() => '/dev/kiosk-inspection-drawing-print'}
               createFromSourcePath={() => '/dev/kiosk-inspection-drawing-create'}
