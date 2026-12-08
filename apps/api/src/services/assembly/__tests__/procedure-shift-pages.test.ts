@@ -26,6 +26,8 @@ function matches(row: Row, where: Where): boolean {
     if (value === null || typeof value !== 'object') return actual === value;
     if (actual === null) return false;
     const range = value as { gt?: number; gte?: number; lte?: number };
+    const unknown = Object.keys(range).filter(operator => !['gt', 'gte', 'lte'].includes(operator));
+    if (unknown.length) throw new Error(`unsupported filter: ${unknown.join(', ')}`);
     return (range.gt === undefined || (actual as number) > range.gt)
       && (range.gte === undefined || (actual as number) >= range.gte)
       && (range.lte === undefined || (actual as number) <= range.lte);
@@ -77,5 +79,10 @@ describe('shiftProcedurePages template reference check', () => {
 
   it('allows inserting before the first page when only other templates are unplaced', async () => {
     await expect(shift(-1, { bolts: [unplaced('other')], checks: [unplaced('other')] })).resolves.toBeUndefined();
+  });
+
+  it('allows inserting before the first page when the template rows belong to a kiosk document', async () => {
+    const kiosk = { ...unplaced('doc'), kioskDocumentId: 'kiosk' };
+    await expect(shift(-1, { bolts: [kiosk], checks: [{ ...kiosk, pageIndex: 0 }] })).resolves.toBeUndefined();
   });
 });
