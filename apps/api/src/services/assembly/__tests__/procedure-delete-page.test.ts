@@ -122,7 +122,7 @@ describe('delete a procedure page', () => {
     expect(data.textFeedback.map(row => [row.id, row.pageIndex])).toEqual([['doc-0', 0], ['doc-1', 1], ['doc-2', 1], ['other-1', 1], ['doc-5', 4]]);
     // Orphan rows are not resolved; only rows on the deleted page are.
     expect(data.feedback.find(row => row.id === 'doc-5')).toMatchObject({ outcome: 'KEPT', resolvedAt: null });
-    expect(data.tx.assemblyProcedureCaptionFeedback.updateMany).toHaveBeenCalledWith({ where: { documentId: 'doc', pageIndex: { gt: 1 } }, data: { pageIndex: { decrement: 1 } } });
+    expect(data.tx.assemblyProcedureCaptionFeedback.updateMany).toHaveBeenCalledWith({ where: { documentId: 'doc', pageIndex: { gt: 1 } }, data: { pageIndex: { increment: -1 } } });
   });
 
   it('resolves only the latest text feedback per element, breaking createdAt ties by id', async () => {
