@@ -8,6 +8,7 @@ import {
   isSameSelfInspectionLevel
 } from '@raspi-system/shared-types';
 
+import { lockByTextKey } from '../../../lib/advisory-lock.js';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { parseSelfInspectionModeDto } from '../self-inspection-config.js';
@@ -121,7 +122,7 @@ export async function recordSelfInspectionLevelDecision(input: {
 
   const row = await prisma.$transaction(async (tx) => {
     const lockKey = JSON.stringify(['self-inspection-level-decision', input.key.fhincd, input.key.processGroup, input.key.resourceCd]);
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+    await lockByTextKey(tx, lockKey);
     const latest = await tx.selfInspectionLevelDecision.findFirst({
       where: input.key,
       orderBy: { decidedAt: 'desc' },
