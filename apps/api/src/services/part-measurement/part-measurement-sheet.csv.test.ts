@@ -5,6 +5,9 @@ import type { Prisma } from '@prisma/client';
 
 import { PartMeasurementSheetService } from './part-measurement-sheet.service.js';
 
+const resolveMachineNameForSeiban = vi.hoisted(() => vi.fn());
+vi.mock('../production-schedule/production-schedule-lookup.service.js', () => ({ resolveMachineNameForSeiban }));
+
 const db = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   $transaction: vi.fn(),
@@ -56,6 +59,35 @@ describe('PartMeasurementSheetService', () => {
     db.partMeasurementSheet.findUnique.mockResolvedValue(draft);
     db.partMeasurementSheet.findUniqueOrThrow.mockResolvedValue(draft);
     db.partMeasurementTemplate.findFirst.mockResolvedValue(null);
+  });
+
+  it.each(['listDrafts', 'listFinalized'] as const)('U108 %s includes every row across the page boundary', async (method) => {
+    const rows = ['d', 'c', 'b', 'a'].map((id) => ({ id }));
+    db.partMeasurementSheet.findMany.mockImplementation(({ cursor, skip, take }) => {
+      const start = cursor ? rows.findIndex(({ id }) => id === cursor.id) + skip : 0;
+      return rows.slice(start, start + take);
+    });
+
+    const first = await service[method]({ limit: 2 });
+    expect(first).toEqual({ sheets: rows.slice(0, 2), nextCursor: 'c' });
+    const second = await service[method]({ limit: 2, cursor: first.nextCursor });
+    expect(second).toEqual({ sheets: rows.slice(2), nextCursor: null });
+    expect(db.partMeasurementSheet.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      orderBy: expect.arrayContaining([{ id: 'desc' }])
+    }));
+  });
+
+  it.each(['機種A', null])('U193 stores the schedule machine name %s when opening a draft', async (machineName) => {
+    db.partMeasurementTemplate.findFirst.mockResolvedValue({ ...draft.template, id: 'template-1', visualTemplate: null });
+    db.partMeasurementSheet.create.mockResolvedValue(draft);
+    resolveMachineNameForSeiban.mockResolvedValue(machineName);
+
+    await expect(service.findOrOpen({ ...schedule, scheduleRowId: 'schedule-1', machineName: null }))
+      .resolves.toMatchObject({ mode: 'created_draft' });
+    expect(resolveMachineNameForSeiban).toHaveBeenCalledWith(schedule.fseiban);
+    expect(db.partMeasurementSheet.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ machineName })
+    }));
   });
 
   it('rejects a tag belonging to an inactive employee before updating the draft', async () => {

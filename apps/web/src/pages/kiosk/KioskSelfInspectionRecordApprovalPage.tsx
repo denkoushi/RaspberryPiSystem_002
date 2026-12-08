@@ -57,6 +57,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
   const [nfcReading, setNfcReading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const lastProcessedNfcKeyRef = useRef<string | null>(null);
+  const approvalOperationVersionRef = useRef(0);
 
   const [policyDialogOpen, setPolicyDialogOpen] = useState(false);
   const [policyPassword, setPolicyPassword] = useState('');
@@ -104,6 +105,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
   const approveMutation = useApproveSelfInspectionRecordApproval();
 
   const clearApprovalOperation = useCallback((clearMessage = true) => {
+    approvalOperationVersionRef.current += 1;
     setApprovalOperationActive(false);
     setNfcReading(false);
     setApprover(null);
@@ -126,11 +128,12 @@ export function KioskSelfInspectionRecordApprovalPage() {
   );
 
   const handleSelect = useCallback(
-    (id: string) => {
+    (id: string | null, clearMessage = true) => {
+      if (id === selectedId) return;
       setSelectedId(id);
-      clearApprovalOperation();
+      clearApprovalOperation(clearMessage);
     },
-    [clearApprovalOperation]
+    [clearApprovalOperation, selectedId]
   );
 
   const handleOpenPolicyDialog = useCallback(() => {
@@ -178,7 +181,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
     selectedSession?.decisionWorkflow === 'INSPECTOR_FINAL_JUDGEMENT';
   const canStartApproval =
     !isInspectorFinalJudgement && selectedSession?.recordApprovalState === 'approvable';
-  const canApprove = canStartApproval && approvalOperationActive && approver != null;
+  const canApprove = canStartApproval && approvalOperationActive && approver != null && !nfcReading;
 
   const approveDisabledReason = useMemo(() => {
     if (!selectedSession) return '承認する検査記録を選択してください。';
@@ -195,12 +198,10 @@ export function KioskSelfInspectionRecordApprovalPage() {
 
   const handleStartApproval = useCallback(() => {
     if (!canStartApproval) return;
+    clearApprovalOperation(false);
     setApprovalOperationActive(true);
-    setNfcReading(false);
-    setApprover(null);
-    lastProcessedNfcKeyRef.current = null;
     setStatusMessage('承認者の社員NFCタグをタッチしてください。');
-  }, [canStartApproval]);
+  }, [canStartApproval, clearApprovalOperation]);
 
   const handleCancelApproval = useCallback(() => {
     clearApprovalOperation();
@@ -233,11 +234,13 @@ export function KioskSelfInspectionRecordApprovalPage() {
     const key = `${nfcEvent.uid}:${nfcEvent.timestamp ?? ''}`;
     if (lastProcessedNfcKeyRef.current === key) return;
     lastProcessedNfcKeyRef.current = key;
+    const operationVersion = approvalOperationVersionRef.current;
     setNfcReading(true);
     setStatusMessage('承認者NFCを確認中です。');
     void resolveApproverMutation
       .mutateAsync({ uid: nfcEvent.uid })
       .then((result) => {
+        if (operationVersion !== approvalOperationVersionRef.current) return;
         if (result.kind === 'employee') {
           setApprover(result.employee);
           setStatusMessage(`${result.employee.displayName} を承認者として読み取りました。`);
@@ -255,11 +258,12 @@ export function KioskSelfInspectionRecordApprovalPage() {
         }
       })
       .catch((error: unknown) => {
+        if (operationVersion !== approvalOperationVersionRef.current) return;
         setApprover(null);
         setStatusMessage(readApiErrorMessage(error, '承認者NFCの確認に失敗しました。'));
       })
       .finally(() => {
-        setNfcReading(false);
+        if (operationVersion === approvalOperationVersionRef.current) setNfcReading(false);
       });
   }, [
     approvalOperationActive,
@@ -274,25 +278,26 @@ export function KioskSelfInspectionRecordApprovalPage() {
   useEffect(() => {
     if (filter === 'invalidated') {
       if (invalidations.length === 0) {
-        if (!invalidationListQuery.isLoading) setSelectedId(null);
+        if (!invalidationListQuery.isLoading) handleSelect(null, false);
         return;
       }
       if (!selectedId || !invalidations.some((invalidation) => invalidation.id === selectedId)) {
-        setSelectedId(invalidations[0].id);
+        handleSelect(invalidations[0].id, false);
       }
       return;
     }
 
     if (sessions.length === 0) {
-      if (!listQuery.isLoading && !requestedSessionId) setSelectedId(null);
+      if (!listQuery.isLoading && !requestedSessionId) handleSelect(null, false);
       return;
     }
     if (requestedSessionId && selectedId === requestedSessionId) return;
     if (!selectedId || !sessions.some((session) => session.id === selectedId)) {
-      setSelectedId(sessions[0].id);
+      handleSelect(sessions[0].id, false);
     }
   }, [
     filter,
+    handleSelect,
     invalidationListQuery.isLoading,
     invalidations,
     listQuery.isLoading,

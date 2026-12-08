@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { getResolvedClientKey, listPartMeasurementFinalized } from '../../api/client';
@@ -8,6 +8,8 @@ import { Input } from '../../components/ui/Input';
 import { resolveKioskPartMeasurementSheetEditPath } from '../../features/part-measurement/kioskPartMeasurementSheetNavigation';
 
 import type { PartMeasurementProcessGroup, PartMeasurementSheetDto } from '../../features/part-measurement/types';
+
+type FinalizedFilters = Omit<Parameters<typeof listPartMeasurementFinalized>[0], 'limit' | 'cursor'>;
 
 export function KioskPartMeasurementFinalizedPage() {
   const clientKey = getResolvedClientKey();
@@ -19,49 +21,35 @@ export function KioskPartMeasurementFinalizedPage() {
   const [includeCancelled, setIncludeCancelled] = useState(false);
   const [includeInvalidated, setIncludeInvalidated] = useState(false);
   const [sheets, setSheets] = useState<PartMeasurementSheetDto[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [nextPage, setNextPage] = useState<{ filters: FinalizedFilters; cursor: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  const search = useCallback(
-    async (cursor?: string | null) => {
-      setBusy(true);
-      setMessage(null);
-      try {
-        const res = await listPartMeasurementFinalized(
-          {
-            limit: 30,
-            cursor: cursor ?? undefined,
-            productNo: productNo.trim() || undefined,
-            fseiban: fseiban.trim() || undefined,
-            fhincd: fhincd.trim() || undefined,
-            resourceCd: resourceCd.trim() || undefined,
-            processGroup: processGroup || undefined,
-            includeCancelled,
-            includeInvalidated
-          },
-          clientKey
-        );
-        setSheets((prev) => (cursor ? [...prev, ...res.sheets] : res.sheets));
-        setNextCursor(res.nextCursor);
-      } catch (e: unknown) {
-        const err = e as { response?: { data?: { message?: string } } };
-        setMessage(err.response?.data?.message ?? '取得に失敗しました。');
-      } finally {
-        setBusy(false);
-      }
-    },
-    [
-      clientKey,
-      productNo,
-      fseiban,
-      fhincd,
-      resourceCd,
-      processGroup,
+  const search = async (filters: FinalizedFilters, cursor?: string) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await listPartMeasurementFinalized({ ...filters, limit: 30, cursor }, clientKey);
+      setSheets((prev) => (cursor ? [...prev, ...res.sheets] : res.sheets));
+      setNextPage(res.nextCursor ? { filters, cursor: res.nextCursor } : null);
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { message?: string } } };
+      setMessage(err.response?.data?.message ?? '取得に失敗しました。');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const searchFromForm = () =>
+    search({
+      productNo: productNo.trim() || undefined,
+      fseiban: fseiban.trim() || undefined,
+      fhincd: fhincd.trim() || undefined,
+      resourceCd: resourceCd.trim() || undefined,
+      processGroup: processGroup || undefined,
       includeCancelled,
       includeInvalidated
-    ]
-  );
+    });
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 text-white">
@@ -117,7 +105,7 @@ export function KioskPartMeasurementFinalizedPage() {
           </label>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button type="button" variant="primary" onClick={() => void search()} disabled={busy}>
+          <Button type="button" variant="primary" onClick={() => void searchFromForm()} disabled={busy}>
             検索
           </Button>
         </div>
@@ -147,13 +135,13 @@ export function KioskPartMeasurementFinalizedPage() {
             ))}
           </ul>
         )}
-        {nextCursor ? (
+        {nextPage ? (
           <Button
             type="button"
             variant="secondary"
             className="mt-2"
             disabled={busy}
-            onClick={() => void search(nextCursor)}
+            onClick={() => void search(nextPage.filters, nextPage.cursor)}
           >
             さらに読み込む
           </Button>
