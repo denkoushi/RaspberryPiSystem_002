@@ -173,7 +173,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
     }
     for (const [seiban, baseline] of current.awaitingItems) {
       const present = options.items.filter((item) => item.fseiban === seiban);
-      if (options.items !== baseline.items && (present.length > 0
+      // Shared refetches keep an unchanged array, so a new source revision also counts as a new read.
+      if ((options.items !== baseline.items || options.sourceRevision !== baseline.sourceRevision) && (present.length > 0
         ? present.some((item) => !baseline.stale.get(item.itemId)?.has(item.itemRevision) &&
           !baseline.items.some((old) => old.itemId === item.itemId && old.itemRevision === item.itemRevision))
         : options.sourceRevision !== baseline.sourceRevision)) {
@@ -361,7 +362,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
           const advance = ownSave && viewed && ownSave.boardVersion > viewed.boardVersion ? ownSave : undefined;
           const requestRevision = !next.guardOrder ? current.sourceRevision : advance
             ? JSON.stringify({ ...viewed, boardVersion: advance.boardVersion }) : viewedRevision;
-          const requestItems = latest.current.items;
+          const { items: requestItems, sourceRevision: readRevision } = latest.current;
           const sentLanes = new Map<string, string>();
           try {
             const laneRevisions: PlanningBoardWriteContext['laneRevisions'] = next.laneBaseline && ((resources) => Object.fromEntries(resources.flatMap((cd) => {
@@ -412,7 +413,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
             }
             if (result.awaitItemRefresh) {
               const stale = new Map([...current.confirmed].map(([id, saved]) => [id, new Set([...saved.stale, saved.item.itemRevision])]));
-              for (const seiban of next.seibans) current.awaitingItems.set(seiban, { items: requestItems, sourceRevision: requestRevision, stale });
+              for (const seiban of next.seibans) current.awaitingItems.set(seiban, { items: requestItems, sourceRevision: readRevision, stale });
             }
             if (result.pieceSet && Number.isSafeInteger(result.pieceSet.pieceSetVersion)) {
               const saved = result.pieceSet;

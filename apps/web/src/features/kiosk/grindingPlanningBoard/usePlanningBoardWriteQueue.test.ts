@@ -353,6 +353,24 @@ describe('planning board background writes', () => {
       scope: 'site:grinding', order: ['a'], sourceRevision: 'board-1' });
     expect(h.result.current.hasPendingSeiban('a', true)).toBe(false);
   });
+  it('resumes an item write after a failed due refresh when only the board revision changes', async () => {
+    const h = setup();
+    const props = { data: [items[1]], scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' };
+    h.rerender(props);
+    h.refresh.mockResolvedValue({ isError: true });
+    act(() => {
+      h.result.current.enqueue({ label: '納期', itemIds: [], seibans: ['a'], wholeSeiban: true,
+        apply: (display) => display, save: h.save });
+    });
+    await act(async () => h.requests[0].resolve({ awaitItemRefresh: true }));
+    const saveItem = vi.fn(async () => 'saved');
+    let queued!: Promise<string>;
+    await act(async () => { queued = h.result.current.runItemWrite(items[0], saveItem, { wait: true }); });
+    expect(saveItem).not.toHaveBeenCalled();
+    await act(async () => h.rerender({ ...props, sourceRevision: 'board-1' }));
+    expect(saveItem).toHaveBeenCalledOnce();
+    await expect(queued).resolves.toBe('saved');
+  });
   it('ignores old responses and queued input after scope changes', async () => {
     const h = setup(); h.change('a', 1); h.change('a', 2);
     h.rerender({ data: items, scope: 'other', order: ['a', 'b'], sourceRevision: 'board-0' });
