@@ -162,7 +162,7 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
           return { entries, revision: boardRevision(state), needsWrite };
         }, async (fseibans, sourceRevision, saveProgress, additions) => {
           const nonMachineAdditions = additions.filter((fseiban) => nonMachineAssignees.has(fseiban));
-          const completion = nonMachineAdditions.length > 0 ? await readMachiningCompletionBySeiban(siteKey, nonMachineAdditions) : new Map();
+          const completion = await readMachiningCompletionBySeiban(siteKey, nonMachineAdditions);
           const newUncheckedFseibans = nonMachineAdditions.filter((fseiban) => completion.get(fseiban) !== 'unfinished');
           await updateGrindingPlanningBoardSeibanOrder({
             siteKey, fseibans, sourceRevision, newUncheckedFseibans,

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import type {
   GrindingPlanningBoardItem,
   GrindingPlanningBoardOverridesResponse,
@@ -639,8 +639,9 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     const where = { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: site } };
     const historyWhere = { csvDashboardId_location: { csvDashboardId: dashboardId, location: 'shared' } };
     const savedHistory = await prisma.kioskProductionScheduleSearchState.findUnique({ where: historyWhere });
-    const boardsBefore = new Set((await prisma.productionScheduleGrindingPlanningBoardState.findMany({
-      where: { csvDashboardId: dashboardId }, select: { siteKey: true } })).map((board) => board.siteKey));
+    const boardsBefore = new Map((await prisma.productionScheduleGrindingPlanningBoardState.findMany({
+      where: { csvDashboardId: dashboardId, siteKey: { not: site } }, select: { siteKey: true, seibanOrder: true, uncheckedFseibans: true }
+    })).map((board) => [board.siteKey, board]));
     try {
       await prisma.productionScheduleGrindingPlanningBoardState.update({ where, data: { seibanOrder: [], uncheckedFseibans: [] } });
       // A far-future meeting date keeps leftover runs from making this one stale.
@@ -673,16 +674,16 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       expect(state.uncheckedFseibans).toEqual([done]);
     } finally {
       await prisma.productionScheduleDScheduleMinutes.deleteMany({ where: { csvDashboardId: dashboardId, fseiban: done } });
-      // Registration also reached every other board and the shared history; restore them.
-      const boards = await prisma.productionScheduleGrindingPlanningBoardState.findMany({ where: { csvDashboardId: dashboardId } });
-      for (const other of boards.filter((board) => board.siteKey !== site)) {
-        if (!boardsBefore.has(other.siteKey)) {
+      // Registration also reached every other board and the shared history; restore them as they were.
+      const boards = await prisma.productionScheduleGrindingPlanningBoardState.findMany({ where: { csvDashboardId: dashboardId, siteKey: { not: site } } });
+      for (const other of boards) {
+        const before = boardsBefore.get(other.siteKey);
+        if (!before) {
           await prisma.productionScheduleGrindingPlanningBoardState.delete({ where: { id: other.id } });
           continue;
         }
-        const strip = (value: unknown) => Array.isArray(value) ? value.filter((entry) => entry !== seiban && entry !== done) : value;
         await prisma.productionScheduleGrindingPlanningBoardState.update({ where: { id: other.id }, data: {
-          seibanOrder: strip(other.seibanOrder) as string[], ...(other.uncheckedFseibans != null ? { uncheckedFseibans: strip(other.uncheckedFseibans) as string[] } : {})
+          seibanOrder: before.seibanOrder as Prisma.InputJsonValue, uncheckedFseibans: before.uncheckedFseibans ?? Prisma.DbNull
         } });
       }
       if (savedHistory) {
