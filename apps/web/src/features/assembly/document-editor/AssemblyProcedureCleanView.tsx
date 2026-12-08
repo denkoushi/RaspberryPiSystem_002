@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { ProtectedImage } from '../../../components/common/ProtectedImage';
+import { DEFAULT_PROCEDURE_PAGE_ASPECT } from '../useAssemblyProcedurePageSize';
 
 import { usablePhotoTranscript } from './cleanViewSteps';
 
@@ -53,7 +54,7 @@ function PhotoTranscript({ transcript, activeChoice }: {
   </div>;
 }
 
-export function AssemblyProcedureCleanView({ name, pageNumber, pageCount, pageAspect = 1240 / 1754, steps, assets }: {
+export function AssemblyProcedureCleanView({ name, pageNumber, pageCount, pageAspect = DEFAULT_PROCEDURE_PAGE_ASPECT, steps, assets }: {
   name: string;
   pageNumber: number;
   pageCount: number;

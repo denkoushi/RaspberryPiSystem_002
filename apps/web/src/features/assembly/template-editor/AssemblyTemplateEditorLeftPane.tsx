@@ -7,6 +7,7 @@ import { AssemblyProcedureStoryboard } from '../AssemblyProcedureStoryboard';
 import { kioskAssemblyTemplateNewPath } from '../assemblyRoutes';
 import { formatAssemblyEditorName } from '../assemblyTemplateGuidePresentation';
 import { AssemblyTemplateProcedurePane } from '../AssemblyTemplateProcedurePane';
+import { DEFAULT_PROCEDURE_PAGE_ASPECT } from '../useAssemblyProcedurePageSize';
 
 import { useAssemblyTemplateEditor, useAssemblyTemplateEditorNavigation } from './AssemblyTemplateEditorContext';
 import { AssemblyTemplateEditorHeader } from './AssemblyTemplateEditorHeader';
@@ -204,10 +205,10 @@ function PageThumbnail({ path }: { path: string }) {
     observer.observe(thumbnail);
     return () => observer.disconnect();
   }, []);
-  return <div ref={thumbnailRef} className="w-full aspect-[1/1.414] has-[img]:aspect-auto">{requested ? <PageThumbnailImage path={path} /> : null}</div>;
+  return <div ref={thumbnailRef} className="w-full has-[img]:!aspect-auto" style={{ aspectRatio: DEFAULT_PROCEDURE_PAGE_ASPECT }}>{requested ? <PageThumbnailImage path={path} /> : null}</div>;
 }
 
 function PageThumbnailImage({ path }: { path: string }) {
   const { blobUrl } = useProtectedImageBlobUrl(path);
-  return blobUrl ? <img src={blobUrl} alt="" loading="lazy" className="block h-auto w-full" style={{ aspectRatio: 'auto 1 / 1.414' }} /> : null;
+  return blobUrl ? <img src={blobUrl} alt="" loading="lazy" className="block h-auto w-full" style={{ aspectRatio: `auto ${DEFAULT_PROCEDURE_PAGE_ASPECT}` }} /> : null;
 }
