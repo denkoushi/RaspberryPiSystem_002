@@ -352,7 +352,7 @@ describe('D schedule automatic registration', () => {
     });
   });
 
-  it('unchecks only new known non-machine seibans, retaining both existing check states', async () => {
+  it('unchecks only new known non-machine seibans without remaining machining, retaining both existing check states', async () => {
     mocks.boards.A.seibanOrder.push('CHECKED', 'UNCHECKED');
     mocks.boards.A.uncheckedFseibans = ['UNCHECKED'];
     mocks.minutes = [
@@ -365,11 +365,10 @@ describe('D schedule automatic registration', () => {
     await register(mocks.minutes.map((row) => block(row.fseiban)));
     expect(mocks.boards.A.uncheckedFseibans).toEqual(['UNCHECKED', 'NEW-NON-MACHINE']);
     expect(mocks.boards.B.uncheckedFseibans).toEqual(['CHECKED', 'NEW-NON-MACHINE']);
-    expect(mocks.readWinners).not.toHaveBeenCalled();
-    expect(getResourceCategoryPolicy).not.toHaveBeenCalled();
+    expect(mocks.readWinners.mock.calls).toEqual([[prisma, ['NEW-NON-MACHINE']], [prisma, ['CHECKED', 'NEW-NON-MACHINE']]]);
   });
 
-  it('uses each site’s machining completion only for new entries with blank assignees', async () => {
+  it('uses each site’s machining completion only for new entries with blank or non-machine assignees', async () => {
     mocks.boards.A.seibanOrder.push('MANUALLY-UNCHECKED');
     mocks.boards.A.uncheckedFseibans = ['MANUALLY-UNCHECKED'];
     mocks.boards.B.seibanOrder.push('MANUALLY-UNCHECKED');
@@ -380,6 +379,8 @@ describe('D schedule automatic registration', () => {
       { fseiban: 'COMPLETED', assigneesKnown: true, assignees: [] },
       { fseiban: 'EXCLUDED', assigneesKnown: true, assignees: [] },
       { fseiban: 'MATERIALS', assigneesKnown: true, assignees: ['資材課'] },
+      { fseiban: 'ASSEMBLY', assigneesKnown: true, assignees: ['組立課'] },
+      { fseiban: 'MACHINE', assigneesKnown: true, assignees: ['機械課'] },
       { fseiban: 'MANUALLY-UNCHECKED', assigneesKnown: true, assignees: [] }
     ];
     const rows = [
@@ -387,7 +388,8 @@ describe('D schedule automatic registration', () => {
       { id: '2', rowData: { FSEIBAN: 'CUTTING', FSIGENCD: '581' } },
       { id: '3', rowData: { FSEIBAN: 'COMPLETED', FSIGENCD: '581' } },
       { id: '4', rowData: { FSEIBAN: 'EXCLUDED', FSIGENCD: '10' } },
-      { id: '5', rowData: { FSEIBAN: 'EXCLUDED', FSIGENCD: 'MSZ' } }
+      { id: '5', rowData: { FSEIBAN: 'EXCLUDED', FSIGENCD: 'MSZ' } },
+      { id: '6', rowData: { FSEIBAN: 'ASSEMBLY', FSIGENCD: '305' } }
     ];
     mocks.readWinners.mockResolvedValue(rows);
     mocks.readDetails.mockResolvedValue(new Map(rows.map(({ id }) => [id, {
@@ -396,12 +398,14 @@ describe('D schedule automatic registration', () => {
 
     await register(mocks.minutes.map(({ fseiban }) => block(fseiban)));
 
-    expect(mocks.boards.A.seibanOrder).toEqual(['MANUAL-A', 'MANUALLY-UNCHECKED', 'BA1SC330', 'CUTTING', 'COMPLETED', 'EXCLUDED', 'MATERIALS']);
-    expect(mocks.boards.B.seibanOrder).toEqual(['MANUAL-B', 'MANUALLY-UNCHECKED', 'BA1SC330', 'CUTTING', 'COMPLETED', 'EXCLUDED', 'MATERIALS']);
-    expect(mocks.boards.A.uncheckedFseibans).toEqual(['MANUALLY-UNCHECKED', 'MATERIALS', 'COMPLETED', 'EXCLUDED']);
-    expect(mocks.boards.B.uncheckedFseibans).toEqual(['MANUALLY-UNCHECKED', 'MATERIALS', 'BA1SC330', 'COMPLETED', 'EXCLUDED']);
-    const blankAdditions = ['BA1SC330', 'CUTTING', 'COMPLETED', 'EXCLUDED'];
-    expect(mocks.readWinners.mock.calls).toEqual([[prisma, blankAdditions], [prisma, blankAdditions]]);
+    const added = ['BA1SC330', 'CUTTING', 'COMPLETED', 'EXCLUDED', 'MATERIALS', 'ASSEMBLY', 'MACHINE'];
+    expect(mocks.boards.A.seibanOrder).toEqual(['MANUAL-A', 'MANUALLY-UNCHECKED', ...added]);
+    expect(mocks.boards.B.seibanOrder).toEqual(['MANUAL-B', 'MANUALLY-UNCHECKED', ...added]);
+    // ASSEMBLY's 305 is grinding at A, so it stays checked there despite the non-machine assignee.
+    expect(mocks.boards.A.uncheckedFseibans).toEqual(['MANUALLY-UNCHECKED', 'COMPLETED', 'EXCLUDED', 'MATERIALS']);
+    expect(mocks.boards.B.uncheckedFseibans).toEqual(['MANUALLY-UNCHECKED', 'BA1SC330', 'COMPLETED', 'EXCLUDED', 'MATERIALS', 'ASSEMBLY']);
+    const nonMachineAdditions = added.filter((fseiban) => fseiban !== 'MACHINE');
+    expect(mocks.readWinners.mock.calls).toEqual([[prisma, nonMachineAdditions], [prisma, nonMachineAdditions]]);
     expect(vi.mocked(getResourceCategoryPolicy).mock.calls).toEqual([[{ siteKey: 'A' }], [{ siteKey: 'B' }]]);
   });
 

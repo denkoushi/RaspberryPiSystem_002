@@ -7,6 +7,7 @@ import { extractInspectionDrawingAsciiDigits } from '@raspi-system/shared-types'
 import { PartMeasurementDrawingStorage } from '../../lib/part-measurement-drawing-storage.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
+import { isSerializationFailure } from '../../lib/serialization-failure.js';
 import {
   PART_MEASUREMENT_FHINMEI_CANDIDATE_MIN_LEN,
   PART_MEASUREMENT_FHINMEI_ONLY_BUCKET_FHINCD,
@@ -1404,65 +1405,60 @@ export class PartMeasurementTemplateService {
 
     const currentProcessGroup = source.processGroup;
     const fhincdWhere = threeKeyFhincdEqualsFilter(source.fhincd);
-
-    let resourceCds = [source.resourceCd];
-    const siblingGroupIds: string[] = [];
-    if (source.siblingGroupId) {
-      siblingGroupIds.push(source.siblingGroupId);
-      const siblingMembers = await prisma.partMeasurementTemplate.findMany({
-        where: { siblingGroupId: source.siblingGroupId, templateScope: 'THREE_KEY' },
-        select: { resourceCd: true },
-        distinct: ['resourceCd']
-      });
-      resourceCds = normalizeUniqueResourceCds([
-        ...resourceCds,
-        ...siblingMembers.map((member) => member.resourceCd)
-      ]);
-    }
-
-    const impactTemplates = await prisma.partMeasurementTemplate.findMany({
-      where: {
-        fhincd: fhincdWhere,
-        processGroup: currentProcessGroup,
-        resourceCd: { in: resourceCds },
-        templateScope: 'THREE_KEY'
-      },
-      select: { id: true, resourceCd: true }
-    });
-    const impactIds = impactTemplates.map((row) => row.id);
-    if (impactIds.length === 0) {
-      throw new ApiError(409, '工程を変更できるテンプレートがありません');
-    }
-
+    const scope = {
+      fhincd: fhincdWhere,
+      templateScope: 'THREE_KEY',
+      AND: [fkojunWhere(normalizeFkojun(source.fkojun))]
+    } satisfies Prisma.PartMeasurementTemplateWhereInput;
     const conflictMessage = '変更先の工程に同じ品番・資源のテンプレートが既に存在します';
-    for (const resourceCd of resourceCds) {
-      const conflict = await prisma.partMeasurementTemplate.findFirst({
-        where: {
-          fhincd: fhincdWhere,
-          processGroup: newProcessGroup,
-          resourceCd,
-          templateScope: 'THREE_KEY',
-          id: { notIn: impactIds }
-        },
-        select: { id: true }
-      });
-      if (conflict) {
-        throw new ApiError(409, conflictMessage);
-      }
-    }
+    try {
+      await prisma.$transaction(async (tx) => {
+        // 停止後も最新版にグループIDが残る。個別改版で外れた資源は最新版で判定する。
+        const latestVersions = source.siblingGroupId
+          ? await tx.partMeasurementTemplate.findMany({
+              where: { ...scope, processGroup: currentProcessGroup },
+              select: { resourceCd: true, siblingGroupId: true },
+              orderBy: { version: 'desc' },
+              distinct: ['resourceCd']
+            })
+          : [];
+        const resourceCds = normalizeUniqueResourceCds([
+          source.resourceCd,
+          ...latestVersions.filter((row) => row.siblingGroupId === source.siblingGroupId).map((row) => row.resourceCd)
+        ]);
+        const moveScope = { ...scope, resourceCd: { in: resourceCds } };
+        const conflict = await tx.partMeasurementTemplate.findFirst({
+          where: { ...moveScope, processGroup: newProcessGroup },
+          select: { id: true }
+        });
+        if (conflict) {
+          throw new ApiError(409, conflictMessage);
+        }
 
-    await prisma.$transaction(async (tx) => {
-      await tx.partMeasurementTemplate.updateMany({
-        where: { id: { in: impactIds } },
-        data: { processGroup: newProcessGroup }
-      });
-      if (siblingGroupIds.length > 0) {
-        await tx.partMeasurementTemplateSiblingGroup.updateMany({
-          where: { id: { in: siblingGroupIds } },
+        const updated = await tx.partMeasurementTemplate.updateMany({
+          where: { ...moveScope, processGroup: currentProcessGroup },
           data: { processGroup: newProcessGroup }
         });
+        if (updated.count === 0) {
+          throw new ApiError(409, '工程を変更できるテンプレートがありません');
+        }
+        if (source.siblingGroupId) {
+          await tx.partMeasurementTemplateSiblingGroup.updateMany({
+            where: { id: source.siblingGroupId },
+            data: { processGroup: newProcessGroup }
+          });
+        }
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      // 版番号のDB制約は工順を含まないため、別工順でも同じ版番号への移動はできない。
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ApiError(409, '変更先の工程に同じ品番・資源・版番号のテンプレートが既に存在します');
       }
-    });
+      if (isSerializationFailure(error)) {
+        throw new ApiError(409, '同時に変更されました。図面を再読み込みしてください');
+      }
+      throw error;
+    }
 
     const updated = await prisma.partMeasurementTemplate.findFirstOrThrow({
       where: { id: templateId },
@@ -1488,7 +1484,8 @@ export class PartMeasurementTemplateService {
         where: {
           fhincd: lineageFhincdWhere(t.templateScope, t.processGroup, t.fhincd),
           processGroup: t.processGroup,
-          resourceCd: t.resourceCd
+          resourceCd: t.resourceCd,
+          AND: [fkojunWhere(normalizeFkojun(t.fkojun))]
         },
         data: { isActive: false }
       });

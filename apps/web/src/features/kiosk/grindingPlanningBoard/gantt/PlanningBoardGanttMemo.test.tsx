@@ -212,6 +212,17 @@ it('keeps folded rows without the selected item memoized, including equal refres
   expect(renders).toEqual([]);
   rerender(draw(new Set()));
   expect(renders).toHaveLength(1);
+  const firstRow = renders[0]!;
+  renders.length = 0;
+  // A refresh changes a continuation window without changing the first window.
+  const refreshed = { ...layout, groups: layout.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+    ...row, bars: row.bars.map(bar => bar.item.itemId === 'later' && bar.segments ? {
+      ...bar, segments: bar.segments.map((segment) => segment.start < layout.now! + 2 ? segment : { ...segment, start: segment.start + 1 / 1440 })
+    } : bar)
+  })) })) };
+  rerender(draw(new Set(), refreshed));
+  expect(renders.length).toBeGreaterThan(0);
+  expect(renders).not.toContain(firstRow);
 });
 
 

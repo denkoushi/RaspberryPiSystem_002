@@ -176,11 +176,155 @@ class StandardAnsibleReleaseTests(unittest.TestCase):
             MODULE, "resolve_release_artifact_sha"
         ) as resolve, mock.patch.object(MODULE, "release_set_artifacts") as artifacts, mock.patch.object(
             MODULE, "plan", return_value={"releaseSha": SHA, "executionOrder": []}
-        ), mock.patch.object(MODULE, "unpublished_plan_images", return_value=[]), redirect_stdout(io.StringIO()):
+        ), mock.patch.object(MODULE, "unpublished_plan_images", return_value=[]), mock.patch.object(
+            MODULE, "run", return_value=completed([])
+        ), redirect_stdout(io.StringIO()):
             self.assertEqual(MODULE.main([]), 0)
         resolve.assert_not_called()
         artifacts.assert_not_called()
         self.assertEqual(args.release_artifact_sha, SHA)
+
+    def test_signage_fallback_plan_and_launch_keep_the_checkout_and_release_set_sha(self):
+        parent, ancestor = "b" * 40, "c" * 40
+        inventory = {"server": {"hosts": ["pi5"]}, "signage": {"hosts": ["pi3"]}}
+        for profiles in (("pi3",), ("pi5", "pi3"), ("pi5",)):
+            with self.subTest(profiles=profiles):
+                selection = tuple((profile, (profile,)) for profile in profiles)
+                args = MODULE.parse_arguments(["main", MODULE.DEFAULT_INVENTORY, "--print-plan", "--limit", ":".join(profiles)])
+                references = []
+
+                def fake_run(command, **kwargs):
+                    if command[:3] == ["docker", "manifest", "inspect"]:
+                        references.append(command[-1])
+                        if command[-1].startswith(f"{GHCR_NAMESPACE}/raspisys-pi3-signage:") and not command[-1].endswith(ancestor):
+                            return subprocess.CompletedProcess(command, 1, "", "MANIFEST UNKNOWN")
+                    if command[:2] == ["git", "rev-list"]:
+                        self.assertEqual(command[2:], ["--first-parent", "--max-count=20", SHA])
+                        return completed(command, "\n".join((SHA, parent, ancestor)))
+                    if command[:2] == ["git", "diff"]:
+                        self.assertEqual(command[-2:], [ancestor, SHA])
+                        return completed(command, "M\0docs/guide.md\0")
+                    return completed(command)
+
+                with mock.patch.object(MODULE, "parse_arguments", return_value=args), mock.patch.object(
+                    MODULE, "inventory_path", return_value=(Path("inventory.yml"), MODULE.DEFAULT_INVENTORY)
+                ), mock.patch.object(MODULE, "inventory_document", return_value=inventory), mock.patch.object(
+                    MODULE, "selected_profiles", return_value=selection
+                ), mock.patch.object(MODULE, "resolve_sha", return_value=SHA), mock.patch.object(
+                    MODULE, "config_hash", return_value="d" * 64
+                ), mock.patch.object(MODULE, "release_set_artifacts", return_value=MODULE.ReleaseArtifacts("api", "web", None, None, ())), mock.patch.object(
+                    MODULE, "run", side_effect=fake_run
+                ), redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(MODULE.main([]), 0)
+                document = json.loads(output.getvalue())
+                self.assertEqual(document["releaseSha"], SHA)
+                self.assertEqual(document["releaseArtifactSha"], SHA)
+                launch = MODULE.remote_script(args, SHA, RUN_ID, MODULE.DEFAULT_INVENTORY, profiles)
+                self.assertIn(f"--sha {SHA} --release-artifact-sha {SHA}", launch)
+                if "pi3" in profiles:
+                    self.assertEqual(document["signageArtifactSha"], ancestor)
+                    self.assertEqual(document["executionOrder"][-1]["images"], [f"{GHCR_NAMESPACE}/raspisys-pi3-signage:{ancestor}"])
+                    self.assertEqual(document["signageArtifactFallback"], {
+                        "reason": f"head {SHA} has no signage image; changes since {ancestor} leave signage inputs unchanged",
+                        "candidatesChecked": 2,
+                        "changedPaths": ["docs/guide.md"],
+                    })
+                    self.assertIn(f"--signage-artifact-sha {ancestor}", launch)
+                else:
+                    self.assertNotIn("signageArtifactSha", document)
+                    self.assertNotIn("signageArtifactFallback", document)
+                    self.assertNotIn("--signage-artifact-sha", launch)
+                    self.assertFalse(any("pi3-signage:" in reference for reference in references))
+
+    def test_signage_fallback_refuses_changed_inputs_and_missing_candidates(self):
+        ancestor = "b" * 40
+        path = "infrastructure/docker/Dockerfile.signage-release"
+        for published, expected in ((True, path), (False, "cap 20")):
+            with self.subTest(published=published):
+                def fake_run(command, **kwargs):
+                    if command[:2] == ["git", "rev-list"]:
+                        return completed(command, f"{SHA}\n{ancestor}\n")
+                    if command[:2] == ["git", "diff"]:
+                        return completed(command, f"D\0{path}\0A\0docs/renamed.md\0")
+                    if published and command[-1].endswith(ancestor):
+                        return completed(command)
+                    return subprocess.CompletedProcess(command, 1, "", "not found")
+
+                with mock.patch.object(MODULE, "run", side_effect=fake_run), self.assertRaisesRegex(RuntimeError, expected):
+                    MODULE.resolve_signage_artifact_sha(SHA)
+
+    def test_signage_fallback_refuses_first_install_and_torque_cutover(self):
+        for mode in ("first_install", "torque_cutover"):
+            with self.subTest(mode=mode), mock.patch.object(
+                MODULE, "run", return_value=subprocess.CompletedProcess([], 1, "", "not found")
+            ) as runner, self.assertRaisesRegex(RuntimeError, "fallback is unavailable"):
+                MODULE.resolve_signage_artifact_sha(SHA, **{mode: True})
+            runner.assert_called_once()
+
+    def test_signage_fallback_distinguishes_registry_errors_from_missing_manifests(self):
+        reference = f"{GHCR_NAMESPACE}/raspisys-pi3-signage:{SHA}"
+        for error in ("unauthorized", "proxy host not found", "manifest unknown"):
+            with self.subTest(error=error):
+                ambiguous = f"no such manifest: {reference}"
+                diagnostic = f'level=debug msg="continuing on error (errcode.Errors) {error}"\n{ambiguous}'
+                with mock.patch.object(MODULE, "run", side_effect=[
+                    subprocess.CompletedProcess([], 1, "", ambiguous),
+                    subprocess.CompletedProcess([], 1, "", diagnostic),
+                    completed([], SHA),
+                ]) as runner, self.assertRaisesRegex(RuntimeError, "cap 20" if error == "manifest unknown" else "cannot confirm missing"):
+                    MODULE.resolve_signage_artifact_sha(SHA)
+                self.assertEqual(runner.call_count, 3 if error == "manifest unknown" else 2)
+
+    def test_internal_signage_artifact_sha_requires_sealed_full_identity(self):
+        base = ["main", MODULE.DEFAULT_INVENTORY, "--limit", "pi3"]
+        internal = base + ["--execute-standard-route", "--sha", SHA, "--run-id", RUN_ID, "--profiles", "pi3"]
+        for argv in (base + ["--signage-artifact-sha", SHA], internal + ["--signage-artifact-sha", "abc"], internal + ["--signage-artifact-sha", ""]):
+            with self.subTest(argv=argv), self.assertRaises(MODULE.UsageError):
+                MODULE.parse_arguments(argv)
+        self.assertEqual(MODULE.parse_arguments(internal).signage_artifact_sha, SHA)
+
+    def test_remote_verifies_signage_artifact_before_using_its_image_identity(self):
+        ancestor = "b" * 40
+        args = MODULE.parse_arguments([
+            "main", MODULE.DEFAULT_INVENTORY, "--limit", "pi3", "--execute-standard-route",
+            "--sha", SHA, "--run-id", RUN_ID, "--profiles", "pi3", "--signage-artifact-sha", ancestor,
+        ])
+        inventory = {"signage": {"hosts": ["pi3"]}, "_meta": {"hostvars": {"pi3": {}}}}
+        selection = (("pi3", ("pi3",)),)
+        image, digest = f"{GHCR_NAMESPACE}/raspisys-pi3-signage:{ancestor}", "d" * 64
+        for failure in ("not an ancestor", "changes signage inputs", None):
+            with self.subTest(failure=failure):
+                def fake_run(command, **kwargs):
+                    if command[:2] == ["git", "rev-parse"]:
+                        return completed(command, SHA)
+                    if command[:2] == ["git", "merge-base"]:
+                        self.assertEqual(command[2:], ["--is-ancestor", ancestor, SHA])
+                        return completed(command, returncode=int(failure == "not an ancestor"))
+                    if command[:2] == ["git", "diff"] and failure == "changes signage inputs":
+                        return completed(command, "M\0infrastructure/docker/Dockerfile.signage-release\0")
+                    return completed(command)
+
+                with mock.patch.object(MODULE, "inventory_path", return_value=(Path("inventory.yml"), MODULE.DEFAULT_INVENTORY)), mock.patch.object(
+                    MODULE, "inventory_document", return_value=inventory
+                ), mock.patch.object(MODULE, "run", side_effect=fake_run), mock.patch.object(
+                    MODULE, "preflight_optional_hosts", return_value=(selection, ())
+                ), mock.patch.object(MODULE, "signage_identity", return_value=(image, digest)) as identity, mock.patch.object(
+                    MODULE, "execute_ansible_with_cleanup", return_value=0
+                ) as execute, redirect_stdout(io.StringIO()):
+                    if failure:
+                        with self.assertRaisesRegex(RuntimeError, failure):
+                            MODULE.execute_standard_route(args)
+                        identity.assert_not_called()
+                        execute.assert_not_called()
+                    else:
+                        self.assertEqual(MODULE.execute_standard_route(args), 0)
+                        identity.assert_called_once_with(ancestor)
+                        command = execute.call_args.args[0]
+                        variables = json.loads(command[command.index("--extra-vars") + 1])
+                        self.assertEqual(variables["release_sha"], SHA)
+                        self.assertEqual(variables["release_signage_artifact_image"], image)
+                        self.assertEqual(variables["release_signage_artifact_sha256"], digest)
+                        self.assertEqual(variables["release_signage_artifact_sha"], ancestor)
 
     def test_remote_verifies_artifact_before_mutation_and_passes_image_identity(self):
         parent = "b" * 40
@@ -2771,7 +2915,7 @@ class AgentSkipGuardTests(unittest.TestCase):
         for key, value in guard.items():
             self.assertEqual(body[key], value, key)
         extra = set(body) - set(guard)
-        self.assertLessEqual(extra, {"release_signage_artifact_image", "release_signage_artifact_sha256", "release_pi5_answer_cache_image"} | {k for k in extra if k.startswith("release_torque")})
+        self.assertLessEqual(extra, {"release_signage_artifact_image", "release_signage_artifact_sha", "release_signage_artifact_sha256", "release_pi5_answer_cache_image"} | {k for k in extra if k.startswith("release_torque")})
         self.assertEqual([key for key in body if key.startswith("release_allowed_missing_agents")], [])
         self.assertNotIn("release_agent_guard_out_dir", body)
 
