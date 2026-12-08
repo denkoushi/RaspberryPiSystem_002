@@ -83,13 +83,9 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
         select: { fseiban: true, assignees: true, assigneesKnown: true, partsCompleteDate: true }
       });
       const eligibleSet = new Set(eligible);
-      const nonMachineAssignees = new Set<string>();
-      const blankAssignees = new Set<string>();
-      for (const { fseiban, assigneesKnown, assignees } of minutes) {
-        if (!eligibleSet.has(fseiban) || !assigneesKnown) continue;
-        if (!assignees.some((value) => value.trim().length > 0)) blankAssignees.add(fseiban);
-        else if (!isMachineSectionAssigned(assignees)) nonMachineAssignees.add(fseiban);
-      }
+      // Hand-written assignees miss machine-section work, so blank or non-machine assignees defer to the schedule's remaining machining.
+      const nonMachineAssignees = new Set(minutes.filter(({ fseiban, assigneesKnown, assignees }) =>
+        eligibleSet.has(fseiban) && assigneesKnown && !isMachineSectionAssigned(assignees)).map(({ fseiban }) => fseiban));
       const partsDates = new Map(minutes.map((row) => [row.fseiban, row.partsCompleteDate?.toISOString().slice(0, 10) ?? null]));
       // Hand-added seibans without an Excel date anchor by their schedule due, the same date their registration used.
       const anchorDates = new Map(await readSeibanRegistrationDates(prisma, [...new Set([...eligible, ...listed])]));
@@ -165,12 +161,9 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
             .some((fseiban) => rechecked.has(fseiban));
           return { entries, revision: boardRevision(state), needsWrite };
         }, async (fseibans, sourceRevision, saveProgress, additions) => {
-          const newUncheckedFseibans = additions.filter((fseiban) => nonMachineAssignees.has(fseiban));
-          const blankAdditions = additions.filter((fseiban) => blankAssignees.has(fseiban));
-          if (blankAdditions.length > 0) {
-            const completion = await readMachiningCompletionBySeiban(siteKey, blankAdditions);
-            newUncheckedFseibans.push(...blankAdditions.filter((fseiban) => completion.get(fseiban) !== 'unfinished'));
-          }
+          const nonMachineAdditions = additions.filter((fseiban) => nonMachineAssignees.has(fseiban));
+          const completion = nonMachineAdditions.length > 0 ? await readMachiningCompletionBySeiban(siteKey, nonMachineAdditions) : new Map();
+          const newUncheckedFseibans = nonMachineAdditions.filter((fseiban) => completion.get(fseiban) !== 'unfinished');
           await updateGrindingPlanningBoardSeibanOrder({
             siteKey, fseibans, sourceRevision, newUncheckedFseibans,
             ...(recheckBoard ? { recheckedFseibans: rechecked } : {})
