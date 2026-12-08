@@ -141,7 +141,7 @@ import { createGrindingPlanningBoardStartupWarmup } from '../grinding-planning-b
 import { clearLeaderboardCanonicalRowCacheForTests } from '../leaderboard/leaderboard-canonical-row-cache.js';
 import { readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
 import { warmGrindingPlanningBoardPayload } from '../grinding-planning-board/read.js';
-import { normalizePlanningBoardLaneResourceCd, planningBoardPlacementRevision } from '../grinding-planning-board/lane-versions.js';
+import { assertPlanningBoardGap, lockPlanningBoardLaneWrite, normalizePlanningBoardLaneResourceCd, planningBoardPlacementRevision } from '../grinding-planning-board/lane-versions.js';
 
 let databaseGeneration = 0;
 let overrideResourceFingerprint = 'empty-overrides';
@@ -311,6 +311,7 @@ describe('grinding planning board service orchestration', () => {
       mocks.normalizeProductionScheduleResourceCd.mockImplementation((code: string) => code.trim().toUpperCase());
       const response = await getGrindingPlanningBoard({ ...params, snapshotStore: createStore() });
       expect(response.laneVersions).toEqual({ '305': '0', EMPTY: '0', 未設定: '0' });
+      expect(response.laneVersionWritesSupported).toBe(true);
       expect(response.items[0]?.placementRevision).toMatch(/^[0-9a-f]{32}$/);
       expect(laneTable.createMany.mock.calls).toEqual([
         [{ data: [{ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: '', resourceCd: '' }], skipDuplicates: true }],
@@ -470,10 +471,56 @@ describe('grinding planning board service orchestration', () => {
       const snapshotStore = createStore();
       const detail = await getGrindingPlanningBoard({ ...params, snapshotStore, fseibans: ['ORDER-A'] });
       expect(detail).not.toHaveProperty('laneVersions');
+      expect(detail).not.toHaveProperty('laneVersionWritesSupported');
       expect(detail.items[0]?.placementRevision).toMatch(/^[0-9a-f]{32}$/);
       const load = await getGrindingPlanningBoardLoad(params);
       expect(load).not.toHaveProperty('laneVersions');
       expect(mocks.prisma.productionScheduleGrindingPlanningBoardLaneVersion.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('DB lane versions on save', () => {
+    const version = 9_007_199_254_740_993n;
+    function transaction() {
+      return {
+        $queryRaw: vi.fn().mockResolvedValueOnce([{ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }])
+          .mockResolvedValueOnce([{ resourceCd: '305', version }]),
+        $executeRaw: vi.fn().mockResolvedValue(undefined),
+        productionScheduleGrindingPlanningBoardLaneVersion: { findMany: vi.fn().mockResolvedValue([{ resourceCd: '305', version: version + 1n }]) }
+      };
+    }
+
+    it('locks the gate before the lane, and reads the advanced bigint after flushing', async () => {
+      const tx = transaction();
+      const lanes = await lockPlanningBoardLaneWrite(tx as unknown as Prisma.TransactionClient, {
+        siteKey: 'site-a', expectedLaneVersions: { '305': (version - 1n).toString() }
+      }, ['　305', '305']);
+      expect(tx.$queryRaw.mock.calls[0][0].join('')).toMatch(/"siteKey" = '' AND "resourceCd" = ''\s+FOR NO KEY UPDATE/);
+      expect(tx.$queryRaw.mock.calls[1][0].join('')).toMatch(/ORDER BY "csvDashboardId", "siteKey", "resourceCd"\s+FOR NO KEY UPDATE/);
+      expect(tx.$queryRaw.mock.calls[1].at(-1)).toEqual(['305']);
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+      expect(await lanes?.result()).toEqual({ rebased: true, previousLaneVersions: { '305': version.toString() },
+        laneVersions: { '305': (version + 1n).toString() } });
+      expect(tx.$executeRaw.mock.calls[0][0].join('')).toContain('SET CONSTRAINTS public.planning_board_lane_flush IMMEDIATE');
+      expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.productionScheduleGrindingPlanningBoardLaneVersion.findMany.mock.invocationCallOrder[0]);
+    });
+
+    it('rejects a changed gap with both the compared versions and the anchor IDs', async () => {
+      const tx = transaction();
+      const lanes = (await lockPlanningBoardLaneWrite(tx as unknown as Prisma.TransactionClient, {
+        siteKey: 'site-a', expectedLaneVersions: { '305': '1' }
+      }, ['305']))!;
+      const sample: GrindingPlanningBoardItem = mocks.projectGrindingPlanningBoard.getMockImplementation()!({} as never).items[0];
+      const order = ['before', 'moving', 'after'].map((itemId) => ({ ...sample, itemId }));
+      expect(() => assertPlanningBoardGap(lanes, order, 'before', 'after', 'moving')).not.toThrow();
+      const inserted = [...order.slice(0, 2), { ...sample, itemId: 'inserted' }, order[2]];
+      expect(() => assertPlanningBoardGap(lanes, inserted, 'before', 'after', 'moving')).toThrow(expect.objectContaining({
+        code: 'STALE_PLANNING_BOARD_LANE', details: { conflicts: [
+          { siteKey: 'site-a', resourceCd: '305', expectedVersion: '1', actualVersion: version.toString() },
+          { itemId: 'before', reason: 'not_adjacent' }, { itemId: 'after', reason: 'not_adjacent' }
+        ] }
+      }));
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
     });
   });
 

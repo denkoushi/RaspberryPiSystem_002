@@ -2,7 +2,7 @@ import { assertWritablePlanningItemIds } from '../missing-standard-hours-process
 import { PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT } from '../schedule-row-presence.service.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
 import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand, planningBoardTestBarBand, isValidTestBarMinutes, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
-import type { GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardItemReference, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardItemReference, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { isSerializationFailure } from '../../../lib/serialization-failure.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -12,12 +12,14 @@ import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from
 import { acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, readSessakuPieceSetsByKeys, sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId } from '../sessaku-pieces/piece-key.js';
 import { mergeScheduleSourceOrder, readScheduleSourceExcludedFseibans } from './schedule-source.js';
 import { STRING_TRIM_CHARACTERS, assertItemRevision, isCategoryResource, resourceOrderLaneCd, type CurrentProjection, type DbClient } from './shared.js';
-import { lockPlanningSourceRows } from './source-row-lock.js';
+import { lockPlanningSourceRows, lockPlanningTestBarRows } from './source-row-lock.js';
 import { readLaneCandidateKeys, readMasterResourceCds, readOverrides, readWinnerProgressRows, readWinnerRowsByFseibans } from './source.js';
 import { assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } from './lane-revisions.js';
+import { assertPlanningBoardGap, assertPlanningBoardOrderPlacement, assertPlanningBoardPlacement, lockPlanningBoardLaneWrite,
+  normalizePlanningBoardLaneResourceCd, withPlanningBoardPlacementRevision, type PlanningBoardLaneWrite } from './lane-versions.js';
 import { assertBoardRevision, boardRevision, ensurePlanningBoardState, lockState, stateOrder } from './state.js';
 import { resolvePieceOverrideBase } from './piece-override-base.js';
-import { projectCurrentItems, resolveCurrentProjectionInTransaction, writeOverrideIfChanged } from './write.js';
+import { projectCurrentItems, resolveCurrentProjectionInTransaction, writeOverrideIfChanged } from './write-items.js';
 
 async function recordPlanningTestBarPartName(tx: Prisma.TransactionClient, siteKey: string, partName: string) {
   const usedAt = new Date();
@@ -110,11 +112,9 @@ export async function readPlanningLaneResource(tx: Prisma.TransactionClient, sit
   return normalizeGrindingPlanningBoardResourceCd(override?.overrideResourceCd) ?? normalizeGrindingPlanningBoardResourceCd(key.fsigencd);
 }
 
-/** Hydrate only parents which contribute bars to the requested resources, plus explicit references. */
-export async function readPlanningLanes(tx: Prisma.TransactionClient, siteKey: string, state: CurrentProjection['state'],
-  policy: CurrentProjection['policy'], dueSource: CurrentProjection['dueSource'], resources: string[], referenceIds: readonly string[] = [], options: {
-    category?: GrindingPlanningBoardCategory; includeProgress?: boolean; extraRowIds?: readonly string[]; placementOnly?: boolean; lockRows?: boolean;
-  } = {}) {
+async function selectPlanningLaneRows(tx: Prisma.TransactionClient, siteKey: string, state: CurrentProjection['state'],
+  policy: CurrentProjection['policy'], resources: string[], referenceIds: readonly string[], category?: GrindingPlanningBoardCategory
+) {
   const order = stateOrder(state);
   const inboundKeys = await readLaneCandidateKeys(tx, siteKey, resources, referenceIds);
   // Compute the cutoff in PostgreSQL so the state lock does not cover transferring and grouping ingest history.
@@ -139,7 +139,7 @@ export async function readPlanningLanes(tx: Prisma.TransactionClient, siteKey: s
     const key = keys[i];
     const { parentId, itemIds } = itemKeys[i];
     const original = normalizeGrindingPlanningBoardResourceCd(key.fsigencd);
-    const placements = isCategoryResource(original, options.category ?? 'all', policy) ? itemIds.map((id) => {
+    const placements = isCategoryResource(original, category ?? 'all', policy) ? itemIds.map((id) => {
       // A piece's own override replaces the whole inherited override, even with a null resource.
       const override = resolvePieceOverrideBase(overrides, id, parentId);
       return { id, resource: normalizeGrindingPlanningBoardResourceCd(override?.overrideResourceCd) ?? original };
@@ -147,20 +147,60 @@ export async function readPlanningLanes(tx: Prisma.TransactionClient, siteKey: s
     return { row, key, placements };
   });
   const references = new Set(referenceIds);
-  const lanes = new Set<string | null>(resources);
+  const lanes = new Set(resources.map(resourceOrderLaneCd));
   const scoped = candidates.filter(({ placements }) => placements.some(({ id, resource }) => references.has(id) || lanes.has(resource)));
-  const rows = scoped.map(({ row }) => row);
+  return { scoped, rows: scoped.map(({ row }) => row), overrides, pieceSets };
+}
+
+/** Hydrate only parents which contribute bars to the requested resources, plus explicit references. */
+export async function readPlanningLanes(tx: Prisma.TransactionClient, siteKey: string, state: CurrentProjection['state'],
+  policy: CurrentProjection['policy'], dueSource: CurrentProjection['dueSource'], resources: string[], referenceIds: readonly string[] = [], options: {
+    category?: GrindingPlanningBoardCategory; includeProgress?: boolean; extraRowIds?: readonly string[]; placementOnly?: boolean; lockRows?: boolean;
+  } = {}) {
+  const { scoped, rows, overrides, pieceSets } = await selectPlanningLaneRows(tx, siteKey, state, policy, resources, referenceIds, options.category);
   const rowIds = new Set(rows.map((row) => row.id));
   if (options.lockRows !== false) await lockPlanningSourceRows(tx, [...new Set([...rowIds, ...(options.extraRowIds ?? [])])].sort());
   // Other operations of these parts contribute only to the displayed completion totals.
-  const progressScope = options.includeProgress ? (await readWinnerProgressRows(tx, order, scoped.map(({ key }) => key))).filter((row) => !rowIds.has(row.id)) : [];
+  const progressScope = options.includeProgress ? (await readWinnerProgressRows(tx, stateOrder(state), scoped.map(({ key }) => key))).filter((row) => !rowIds.has(row.id)) : [];
   return resolveCurrentProjectionInTransaction({ client: tx, siteKey, dueSource, sourceRowIds: [...rowIds], itemIds: [], policy, placementOnly: options.placementOnly,
     preloaded: { state, rows, overrides, pieceSets, progressScope } });
 }
-type ReadLane = (resourceCd: string | null | undefined, referenceIds?: readonly string[], lockRows?: boolean) => Promise<CurrentProjection>;
 
-async function withBoard<T>(siteKey: string, revision: { sourceRevision: string; laneCategory?: GrindingPlanningBoardCategory; laneRevisions?: GrindingPlanningBoardLaneRevisions }, dueSource: 'excel' | 'scaw' | undefined,
+type LaneWriteRequest = Pick<GrindingPlanningBoardTestBarCreateRequest, 'sourceRevision' | 'laneCategory' | 'laneRevisions' | 'expectedLaneVersions' | 'dueSource'> & { siteKey: string };
+
+export async function readPlanningLanesForWrite(tx: Prisma.TransactionClient, params: LaneWriteRequest, state: CurrentProjection['state'],
+  policy: CurrentProjection['policy'], resources: (string | null)[], referenceIds: readonly string[],
+  options: { includeProgress?: boolean; extraRowIds?: readonly string[]; lockRows?: boolean; beforeLaneLocks?: () => Promise<unknown> } = {}
+) {
+  const versioned = params.expectedLaneVersions !== undefined;
+  const resourceCds = versioned ? resources.map(normalizePlanningBoardLaneResourceCd) : resources.filter((cd): cd is string => cd !== null);
+  const read = (lockRows?: boolean) => readPlanningLanes(tx, params.siteKey, state, policy, params.dueSource, resourceCds, referenceIds,
+    { ...options, category: params.laneCategory, lockRows });
+  if (!versioned) return { current: await read(options.lockRows), lanes: undefined };
+  let lockedRows: Set<string> | undefined;
+  if (options.lockRows !== false) {
+    const { rows } = await selectPlanningLaneRows(tx, params.siteKey, state, policy, resourceCds, referenceIds, params.laneCategory);
+    lockedRows = new Set([...rows.map(({ id }) => id), ...(options.extraRowIds ?? [])]);
+    await lockPlanningSourceRows(tx, [...lockedRows].sort(), true);
+  }
+  await options.beforeLaneLocks?.();
+  const lanes = await lockPlanningBoardLaneWrite(tx, params, resources);
+  const current = await read(false);
+  // A new winner can become visible while waiting for the gate. Do not take
+  // any new source locks after the gate or write ranks using an unlocked row.
+  if (lockedRows) {
+    const unlocked = [...current.byItemId.values()].filter(({ sourceRowId }) => !lockedRows.has(sourceRowId));
+    if (unlocked.length) lanes?.reject(unlocked.map(({ itemId }) => ({ itemId, reason: 'changed' })));
+  }
+  return { current, lanes };
+}
+
+type ReadLane = (resourceCd: string | null, referenceIds?: readonly string[], lockRows?: boolean, testBarIds?: readonly string[]) =>
+  ReturnType<typeof readPlanningLanesForWrite>;
+
+async function withBoard<T>(revision: LaneWriteRequest,
   action: (tx: Prisma.TransactionClient, tests: Awaited<ReturnType<typeof readPlanningTestBars>>, readLane: ReadLane) => Promise<T>) {
+  const { siteKey } = revision;
   await ensurePlanningBoardState(siteKey);
   const policy = await getResourceCategoryPolicy({ siteKey });
   const planned = await prisma.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({ where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } } });
@@ -169,30 +209,29 @@ async function withBoard<T>(siteKey: string, revision: { sourceRevision: string;
     return await prisma.$transaction(async (tx) => {
       await acquireSessakuPieceLogicalLocks(tx, pieceKeys);
       const state = await lockState(tx, siteKey);
-      if (!revision.laneRevisions) assertBoardRevision(revision.sourceRevision, state);
+      if (!revision.laneRevisions && !revision.expectedLaneVersions) assertBoardRevision(revision.sourceRevision, state);
       // The state lock serializes override writers. Row locks are taken per lane before projection:
       // locking every board row (10k+) exhausts PostgreSQL's shared lock table.
       const tests = await readPlanningTestBars(tx, siteKey);
-      return action(tx, tests, async (resourceCd, referenceIds = [], lockRows = true) => {
-        const first = referenceIds[0];
-        const target = resourceCd !== undefined || !first ? resourceCd
-          : tests.testBars.find((item) => item.itemId === first)?.resourceCd ?? await readPlanningLaneResource(tx, siteKey, first);
-        return readPlanningLanes(tx, siteKey, state, policy, dueSource, target == null ? [] : [target], referenceIds, { includeProgress: true, category: revision.laneCategory, lockRows });
-      });
+      return action(tx, tests, (resourceCd, referenceIds = [], lockRows = true, testBarIds) =>
+        readPlanningLanesForWrite(tx, revision, state, policy, [resourceCd], referenceIds, { includeProgress: true, lockRows,
+          beforeLaneLocks: () => lockPlanningTestBarRows(tx, siteKey, lockRows ? [resourceCd] : [], testBarIds) }));
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
   } catch (error) {
     if (isSerializationFailure(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw new ApiError(409, '同時更新がありました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
     throw error;
   }
 }
-function assertReference(reference: GrindingPlanningBoardItemReference, item: GrindingPlanningBoardBar | undefined) {
+function assertReference(reference: GrindingPlanningBoardItemReference, item: GrindingPlanningBoardBar | undefined, rebased?: boolean) {
   if (!item) throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
-  if (item.kind !== 'test') assertItemRevision(reference.itemRevision, item, reference.overrideVersion);
-  else if (reference.itemRevision !== item.itemRevision || (reference.overrideVersion != null && reference.overrideVersion !== item.version)) throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
+  if (!rebased) {
+    if (item.kind !== 'test') assertItemRevision(reference.itemRevision, item, reference.overrideVersion);
+    else if (reference.itemRevision !== item.itemRevision || (reference.overrideVersion != null && reference.overrideVersion !== item.version)) throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
+  }
   if (item.isCompleted) throw new ApiError(409, '完了済みの棒は並べ替えできません', undefined, 'COMPLETED_ITEM');
   return item;
 }
-async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[],
+export async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[],
   nameUsedAt: ReadonlyMap<string, Date>) {
   const ranks = new Map<string | null, number>();
   const enteredFirst = laneHasEnteredPiece(lane);
@@ -225,11 +264,15 @@ function projectLaneItems(current: CurrentProjection, resourceCd: string | null)
     return planningBarResource(item) === resourceCd || (before && before.itemRevision !== item.itemRevision);
   });
 }
-async function mutationResponse(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, id: string, category?: GrindingPlanningBoardCategory): Promise<GrindingPlanningBoardTestBarMutationResponse> {
+async function mutationResponse(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, id: string,
+  category: GrindingPlanningBoardCategory | undefined, lanes: PlanningBoardLaneWrite | undefined): Promise<GrindingPlanningBoardTestBarMutationResponse> {
   const state = await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.state.id }, data: { version: { increment: 1 } } });
   const row = await tx.productionScheduleGrindingPlanningBoardTestBar.findUniqueOrThrow({ where: { id } });
   const { testBars, nextTestBarSequence } = await readPlanningTestBars(tx, siteKey);
   const items = projectLaneItems(current, row.resourceCd);
+  if (lanes) return { sourceRevision: boardRevision(state), ...(await lanes.result()),
+    testBar: withPlanningBoardPlacementRevision(projectPlanningTestBar(row)), testBars: testBars.map(withPlanningBoardPlacementRevision),
+    nextTestBarSequence, items: items.map(withPlanningBoardPlacementRevision) };
   return { sourceRevision: boardRevision(state), laneRevisions: savedPlanningLaneRevisions(current, items, testBars, [row.resourceCd], category),
     testBar: projectPlanningTestBar(row), testBars, nextTestBarSequence, items };
 }
@@ -241,17 +284,31 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
   if (partName && !isValidTestBarPartName(partName)) throw new ApiError(400, '部品名は200文字以内で指定してください', undefined, 'INVALID_TEST_BAR_PART_NAME');
   assertWritablePlanningItemIds([params.afterItem?.itemId]);
   assertTestBarMinutes(params.minutes);
-  return withBoard(params.siteKey, params, params.dueSource, async (tx, tests, readLane) => {
+  return withBoard(params, async (tx, initialTests, readLane) => {
     const resourceCd = normalizeProductionScheduleResourceCd(params.resourceCd);
-    const current = await readLane(resourceCd, params.afterItem ? [params.afterItem.itemId] : []);
+    const references = [params.afterItem?.itemId, params.beforeItemId].filter((id): id is string => id != null);
+    const { current, lanes } = await readLane(resourceCd, references);
+    const tests = lanes ? await readPlanningTestBars(tx, params.siteKey) : initialTests;
     if (!resourceCd || !current.masterResourceCds.has(resourceCd) || !isCategoryResource(resourceCd, 'all', current.policy)) throw new ApiError(400, '資源CDが不正です', undefined, 'INVALID_RESOURCE_CD');
     assertLaneRevisions(params.laneRevisions, current, tests.testBars, [resourceCd], params.laneCategory);
     const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars, stateOrder(current.state), resourceCd);
+    if (lanes?.rebased) {
+      const { afterItem, beforeItemId } = params;
+      if (!afterItem || beforeItemId === undefined) lanes.requireMatch();
+      else {
+        const excluded = new Set(await readScheduleSourceExcludedFseibans(params.scheduleSource, undefined, tx));
+        const byId = new Map<string, GrindingPlanningBoardBar>([...current.byItemId, ...tests.testBars.map((bar) => [bar.itemId, bar] as const)]);
+        assertPlanningBoardPlacement(lanes, byId, [{ ...afterItem, resourceCd },
+          ...(beforeItemId === null ? [] : [{ itemId: beforeItemId, placementRevision: params.beforePlacementRevision, resourceCd }])], excluded);
+        assertPlanningBoardGap(lanes, lane.filter((item) => item.kind === 'test' || !excluded.has(item.fseiban)),
+          afterItem.itemId, beforeItemId);
+      }
+    }
     const { enteredFirst, testBand, unbandedStart } = planningBoardTestBarBand(lane);
     let at = unbandedStart;
     if (params.afterItem) {
       const candidate = current.byItemId.get(params.afterItem.itemId) ?? tests.testBars.find((item) => item.itemId === params.afterItem!.itemId);
-      const after = assertReference(params.afterItem, candidate);
+      const after = assertReference(params.afterItem, candidate, lanes?.rebased);
       if (planningBarResource(after) === resourceCd && planningBoardRankBand(after, enteredFirst) === testBand) at = lane.findIndex((item) => item.itemId === after.itemId) + 1;
       else if (enteredFirst && planningBarResource(after) === resourceCd) at = lane.filter(item => planningBoardRankBand(item, true) === testBand).length;
     }
@@ -260,7 +317,7 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
     if (partName) await recordPlanningTestBarPartName(tx, params.siteKey, partName);
     lane.splice(at, 0, projectPlanningTestBar(row));
     await saveLane(tx, params.siteKey, current, lane, tests.nameUsedAt);
-    return mutationResponse(tx, params.siteKey, current, row.id, params.laneCategory);
+    return mutationResponse(tx, params.siteKey, current, row.id, params.laneCategory, lanes);
   });
 }
 export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBarMutationRequest & { siteKey: string; id: string; action: GrindingPlanningBoardTestBarAction }): Promise<GrindingPlanningBoardTestBarMutationResponse> {
@@ -274,13 +331,29 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
   if (params.action === 'rename' && !isValidTestBarPartName(partName ?? '')) {
     throw new ApiError(400, '部品名は1〜200文字で指定してください', undefined, 'INVALID_TEST_BAR_PART_NAME');
   }
-  return withBoard(params.siteKey, params, params.dueSource, async (tx, tests, readLane) => {
-    const row = await tx.productionScheduleGrindingPlanningBoardTestBar.findFirst({ where: { id: params.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey } });
+  return withBoard(params, async (tx, initialTests, readLane) => {
+    const readBar = () => tx.productionScheduleGrindingPlanningBoardTestBar.findFirst({
+      where: { id: params.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey }
+    });
+    let row = await readBar();
+    const initialResource = row?.resourceCd ?? null;
+    const changesOrder = (action === 'restore' && !row?.completedAt) || action === 'incomplete';
+    const versioned = params.expectedLaneVersions && await readLane(initialResource, [], changesOrder, [params.id]);
+    const lanes = versioned?.lanes;
+    if (lanes) {
+      if (action === 'restore') lanes.requireMatch();
+      row = await readBar();
+      if (!row) lanes.reject([{ itemId: `test:${params.id}`, reason: 'missing' }]);
+      await lanes.assertResources([row?.resourceCd ?? null], `test:${params.id}`);
+      if (lanes.rebased && (row?.version !== params.expectedVersion || row.deletedAt)) {
+        lanes.reject([{ itemId: `test:${params.id}`, reason: row?.deletedAt ? 'missing' : 'changed' }]);
+      }
+    }
     if (!row) throw new ApiError(404, 'テスト加工がありません', undefined, 'TEST_BAR_NOT_FOUND');
     if (row.version !== params.expectedVersion || (params.action !== 'restore' && row.deletedAt)) throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
     if (row.completedAt && (action === 'mount' || action === 'unmount')) throw new ApiError(409, '完了済みの工程は変更できません', undefined, 'COMPLETED_ITEM');
-    const changesOrder = (params.action === 'restore' && !row.completedAt) || params.action === 'incomplete';
-    const current = await readLane(row.resourceCd, [], changesOrder || Boolean(params.laneRevisions));
+    const current = versioned ? versioned.current : (await readLane(row.resourceCd, [], changesOrder || Boolean(params.laneRevisions))).current;
+    const tests = lanes && changesOrder ? await readPlanningTestBars(tx, params.siteKey) : initialTests;
     assertLaneRevisions(params.laneRevisions, current, tests.testBars, [row.resourceCd], params.laneCategory);
     if (action === 'mount' && !isCategoryResource(row.resourceCd, 'cutting', current.policy)) throw new ApiError(400, '取り付ける切削の加工機を指定してください', undefined, 'INVALID_MOUNT_RESOURCE');
     const changes: Prisma.ProductionScheduleGrindingPlanningBoardTestBarUpdateInput = {};
@@ -320,42 +393,65 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
       lane.splice(at, 0, { ...projectPlanningTestBar(row), deletedAt: null, isCompleted: false, completedAt: null });
       await saveLane(tx, params.siteKey, current, lane, tests.nameUsedAt);
     }
-    return mutationResponse(tx, params.siteKey, current, row.id, params.laneCategory);
+    return mutationResponse(tx, params.siteKey, current, row.id, params.laneCategory, lanes);
   });
 }
 export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardResourceOrderRequest | GrindingPlanningBoardResourceOrderBulkRequest) & { siteKey: string }): Promise<GrindingPlanningBoardResourceOrderResponse> {
   assertWritablePlanningItemIds('items' in params ? params.items.map((item) => item.itemId) : [params.itemId, params.targetItemId]);
-  const excluded = new Set(await readScheduleSourceExcludedFseibans(params.scheduleSource));
-  return withBoard(params.siteKey, params, params.dueSource, async (tx, tests, readLane) => {
+  const initialExcluded = params.expectedLaneVersions ? [] : await readScheduleSourceExcludedFseibans(params.scheduleSource);
+  return withBoard(params, async (tx, initialTests, readLane) => {
     const requests = 'items' in params ? params.items : [params, { itemId: params.targetItemId, itemRevision: params.targetItemRevision, overrideVersion: params.targetOverrideVersion }];
     if (!requests.length || requests.length > GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT || new Set(requests.map((item) => item.itemId)).size !== requests.length) throw new ApiError(400, '重複しない棒を指定してください', undefined, 'INVALID_RESOURCE_ORDER_ITEMS');
     const requestedResource = 'resourceCd' in params ? resourceOrderLaneCd(params.resourceCd) : undefined;
-    const current = await readLane(requestedResource, requests.map((item) => item.itemId));
+    const readResource = async (itemId: string) => initialTests.testBars.find((item) => item.itemId === itemId)?.resourceCd ??
+      await readPlanningLaneResource(tx, params.siteKey, itemId);
+    const resource = requestedResource !== undefined ? requestedResource : await readResource(requests[0].itemId) ??
+      (params.expectedLaneVersions ? await readResource(requests[1].itemId) : null);
+    const referenceIds = requests.map((item) => item.itemId);
+    if ('oppositeItemId' in params && params.oppositeItemId) referenceIds.push(params.oppositeItemId);
+    const { current, lanes } = await readLane(resource, referenceIds);
+    if ('items' in params) lanes?.requireMatch();
+    const tests = lanes ? await readPlanningTestBars(tx, params.siteKey) : initialTests;
+    const excluded = new Set(lanes ? await readScheduleSourceExcludedFseibans(params.scheduleSource, undefined, tx) : initialExcluded);
     const byId = new Map<string, GrindingPlanningBoardBar>([...current.byItemId.values(), ...tests.testBars].map((item) => [item.itemId, item]));
-    const members = requests.map((reference) => assertReference(reference, byId.get(reference.itemId)));
-    const resource = requestedResource === undefined ? planningBarResource(members[0]!) : requestedResource;
-    if (members.some((item) => planningBarResource(item) !== resource || (item.kind !== 'test' && excluded.has(item.fseiban)))) throw new ApiError(409, '同じ資源CDの中でのみ並べ替えできます', undefined, 'RESOURCE_ORDER_PANE_MISMATCH');
-    assertLaneRevisions(params.laneRevisions, current, tests.testBars, [resource], params.laneCategory);
-    const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars, stateOrder(current.state), resource);
+    const first = byId.get(requests[0].itemId);
+    if (lanes && !('items' in params) && first) await lanes.assertResources([planningBarResource(first)], first.itemId);
+    const paneResource = !lanes && requestedResource === undefined && first ? planningBarResource(first) : resource;
+    const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars, stateOrder(current.state), paneResource);
     const visible = lane.filter((item) => item.kind === 'test' || !excluded.has(item.fseiban));
+    if (lanes?.rebased && !('items' in params)) {
+      if (first?.kind !== 'test' && first?.entered) lanes.requireMatch();
+      assertPlanningBoardOrderPlacement(lanes, params, byId, visible, paneResource, excluded);
+    }
+    const members = requests.map((reference) => assertReference(reference, byId.get(reference.itemId), lanes?.rebased));
+    if (members.some((item) => planningBarResource(item) !== paneResource || (item.kind !== 'test' && excluded.has(item.fseiban)))) throw new ApiError(409, '同じ資源CDの中でのみ並べ替えできます', undefined, 'RESOURCE_ORDER_PANE_MISMATCH');
+    assertLaneRevisions(params.laneRevisions, current, tests.testBars, [paneResource], params.laneCategory);
     const enteredFirst = laneHasEnteredPiece(lane);
     const band = (item: GrindingPlanningBoardBar) => planningBoardRankBand(item, enteredFirst);
     let order: string[];
     if ('items' in params) order = mergeScheduleSourceOrder(lane.map((item) => item.itemId), params.items.map((item) => item.itemId));
     else {
       const [source, target] = members;
-      if (band(source!) !== band(target!)) throw new ApiError(409, '特別納期の優先帯をまたいで並べ替えできません', undefined, 'SPECIAL_DUE_ORDER_BAND_MISMATCH');
+      if (band(source!) !== band(target!)) {
+        if (lanes?.rebased) lanes.reject([{ itemId: target!.itemId, reason: 'changed' }]);
+        throw new ApiError(409, '特別納期の優先帯をまたいで並べ替えできません', undefined, 'SPECIAL_DUE_ORDER_BAND_MISMATCH');
+      }
       const moving = visible.findIndex((item) => item.itemId === source!.itemId);
       if (moving < 0) throw new ApiError(409, '対象が更新されています', undefined, 'STALE_PLANNING_BOARD_ITEM');
       visible.splice(moving, 1);
       visible.splice(visible.findIndex((item) => item.itemId === target!.itemId) + (params.placement === 'after' ? 1 : 0), 0, source!);
       order = mergeScheduleSourceOrder(lane.map((item) => item.itemId), visible.map((item) => item.itemId));
     }
-    if (order.some((id, index) => band(byId.get(id)!) !== band(lane[index]!))) throw new ApiError(409, '特別納期の優先帯をまたいで並べ替えできません', undefined, 'SPECIAL_DUE_ORDER_BAND_MISMATCH');
+    if (order.some((id, index) => band(byId.get(id)!) !== band(lane[index]!))) {
+      if (lanes?.rebased && !('items' in params)) lanes.reject([{ itemId: params.targetItemId, reason: 'changed' }]);
+      throw new ApiError(409, '特別納期の優先帯をまたいで並べ替えできません', undefined, 'SPECIAL_DUE_ORDER_BAND_MISMATCH');
+    }
     await saveLane(tx, params.siteKey, current, order.map((id) => byId.get(id)!), tests.nameUsedAt);
     const state = await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.state.id }, data: { version: { increment: 1 } } });
-    const items = projectLaneItems(current, resource);
+    const items = projectLaneItems(current, paneResource);
     const { testBars } = await readPlanningTestBars(tx, params.siteKey);
-    return { sourceRevision: boardRevision(state), laneRevisions: savedPlanningLaneRevisions(current, items, testBars, [resource], params.laneCategory), items, testBars };
+    if (lanes) return { sourceRevision: boardRevision(state), ...(await lanes.result()),
+      items: items.map(withPlanningBoardPlacementRevision), testBars: testBars.map(withPlanningBoardPlacementRevision) };
+    return { sourceRevision: boardRevision(state), laneRevisions: savedPlanningLaneRevisions(current, items, testBars, [paneResource], params.laneCategory), items, testBars };
   });
 }

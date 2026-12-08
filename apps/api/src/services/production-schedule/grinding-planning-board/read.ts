@@ -534,7 +534,7 @@ async function readPlanningPage(params: PlanningPageRequest, context: PlanningPa
     dueSource: params.dueSource ?? 'excel',
     items: pageWithMaterialArrival,
     laneRevisions: payload.laneRevisions,
-    ...(payload.laneVersions ? { laneVersions: payload.laneVersions } : {}),
+    ...(payload.laneVersions ? { laneVersions: payload.laneVersions, laneVersionWritesSupported: true } : {}),
     testBars: payload.testBars ?? [],
     nextTestBarSequence: payload.nextTestBarSequence ?? 1,
     ...(params.category === 'cutting' ? { enteredOrderSupported: true as const } : {}),

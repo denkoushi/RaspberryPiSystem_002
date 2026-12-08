@@ -80,6 +80,7 @@ export async function readWinnerRowsByFseibans(client: DbClient, fseibans: reado
     // Match String.trim() in the projection, including tabs and Unicode whitespace.
     scope = Prisma.sql`("r"."rowData"->>'FSEIBAN' = ${targetFseiban ?? null}
       OR UPPER(BTRIM("r"."rowData"->>'FSIGENCD', ${STRING_TRIM_CHARACTERS})) = ANY(${[...laneScope.resourceCds]}::text[])
+      ${laneScope.resourceCds.includes('未設定') ? Prisma.sql`OR COALESCE(BTRIM("r"."rowData"->>'FSIGENCD', ${STRING_TRIM_CHARACTERS}), '') = ''` : Prisma.empty}
       OR ${inbound})`;
   }
   const filter = Prisma.sql`"r"."rowData"->>'FSEIBAN' = ANY(${values}::text[]) AND ${scope}`;
