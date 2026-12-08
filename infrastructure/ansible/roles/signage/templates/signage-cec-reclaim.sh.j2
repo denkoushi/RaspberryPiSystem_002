@@ -3,7 +3,7 @@ set -u
 
 # HDMI-CEC でテレビの入力をこの Pi の HDMI に戻す。朝礼の時間帯(JST)は何もしない。
 # テレビが電源オフ/スタンバイのときは起こさない。常に exit 0 で終わる。
-CEC_DEV="/dev/cec0"
+CEC_DEV="${SIGNAGE_CEC_DEV:-/dev/cec0}"
 SKIP_START="${SIGNAGE_CEC_SKIP_START:-0730}"
 SKIP_END="${SIGNAGE_CEC_SKIP_END:-0930}"
 NOW_HHMM="${SIGNAGE_CEC_NOW_HHMM:-$(TZ=Asia/Tokyo date +%H%M)}"

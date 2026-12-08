@@ -95,7 +95,7 @@
     state: stopped
   loop: >-
     {{ (['lightdm.service'] + release_signage_stop_services)
-       | reject('in', release_signage_optional_units | difference(release_signage_loaded_optional_units))
+       | reject('in', release_signage_absent_optional_units)
        | list }}
 
 - name: Reset the dedicated Pi3 artifact staging root
