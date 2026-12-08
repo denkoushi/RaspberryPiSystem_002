@@ -12,7 +12,7 @@ import { isUnassignedProductionSeiban } from '../production-schedule/row-resolve
 import { resolveProductionSchedulePlannedQuantity } from '../production-schedule/self-inspection-schedule-eligibility.js';
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from './self-inspection-machine-board-cache-invalidation.js';
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
-import { tryResolveExpectedEntryCount } from './self-inspection-config.js';
+import { isSessionCompletionReady, tryResolveExpectedEntryCount } from './self-inspection-config.js';
 import { SelfInspectionInvalidationAccessService } from './self-inspection-invalidation-access.service.js';
 import {
   selfInspectionInvalidationConflict
@@ -72,11 +72,15 @@ const sessionLifecycleInclude = {
       siblingGroupId: true,
       fhincd: true,
       processGroup: true,
-      fkojun: true
+      fkojun: true,
+      selfInspectionMode: true,
+      selfInspectionFixedCount: true,
+      selfInspectionSampleSize: true
     }
   },
   entries: {
     select: {
+      entryIndex: true,
       persistenceStatus: true,
       values: {
         select: { reviewStatus: true }
@@ -116,8 +120,14 @@ function sourceStateForSession(
   if (session.recordApproval) return 'APPROVED';
   if (session.completedAt) return 'COMPLETED';
   const confirmedEntries = session.entries.filter((entry) => isConfirmed(entry.persistenceStatus));
+  // 稼働中の一覧(resolveStatus)と同じく、必要件数がそろった件だけを承認待ちにする。
+  // 承認フラグは初回保存で立つため、それだけでは承認待ちの根拠にならない。
   if (
-    confirmedEntries.length > 0 &&
+    isSessionCompletionReady(
+      templateConfigFromTemplate(session.template),
+      session.plannedQuantity,
+      confirmedEntries.map((entry) => entry.entryIndex)
+    ) &&
     (
       session.recordApprovalRequiredAt ||
       session.inspectorRemeasurementRequiredAt ||

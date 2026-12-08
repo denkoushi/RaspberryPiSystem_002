@@ -26,7 +26,10 @@ const mocks = vi.hoisted(() => {
       siblingGroupId: 'group-1',
       fhincd: 'PART-1',
       processGroup: 'CUTTING',
-      fkojun: '10'
+      fkojun: '10',
+      selfInspectionMode: 'FULL',
+      selfInspectionFixedCount: null,
+      selfInspectionSampleSize: null
     }
   };
   const tx = {
@@ -78,14 +81,17 @@ describe('SelfInspectionItemLifecycleService', () => {
   });
 
   it.each([
-    ['DRAFT', 'IN_PROGRESS'],
-    ['CONFIRMED', 'REVIEW_PENDING']
-  ])('records %s as %s when the first save activated approval', async (persistenceStatus, sourceState) => {
+    ['DRAFT', 1, 'IN_PROGRESS'],
+    ['CONFIRMED', 1, 'REVIEW_PENDING'],
+    ['CONFIRMED', 5, 'IN_PROGRESS']
+  ])('records %s of planned %d as %s when the first save activated approval', async (persistenceStatus, plannedQuantity, sourceState) => {
     const savedSession = {
       ...mocks.session,
+      plannedQuantity,
+      expectedEntryCount: plannedQuantity,
       recordApprovalRequiredAt: new Date(),
       inspectorRemeasurementRequiredAt: new Date(),
-      entries: [{ persistenceStatus, values: [{ reviewStatus: 'NOT_REQUIRED' }] }]
+      entries: [{ entryIndex: 0, persistenceStatus, values: [{ reviewStatus: 'NOT_REQUIRED' }] }]
     };
     mocks.tx.selfInspectionSession.findUnique.mockResolvedValue(savedSession);
     const service = new SelfInspectionItemLifecycleService({

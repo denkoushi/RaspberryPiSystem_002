@@ -116,7 +116,8 @@ export function buildSelfInspectionMachineBoardConfig(
 }
 
 export function parseSelfInspectionSlideInterval(value: string): number | null | undefined {
-  if (value.trim() === '') return undefined;
-  const seconds = Number(value);
+  const normalized = value.normalize('NFKC').trim();
+  if (normalized === '') return undefined;
+  const seconds = Number(normalized);
   return Number.isInteger(seconds) && seconds >= 1 ? seconds : null;
 }
