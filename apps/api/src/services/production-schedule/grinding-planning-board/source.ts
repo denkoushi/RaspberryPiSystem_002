@@ -9,7 +9,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { isSendaiResourceGroupCd } from '../resource-master.service.js';
 import { buildPartKey, isGrindingPlanningBoardRowCompleted } from '../grinding-planning-board-projection.js';
 import type { GrindingPlanningBoardProjectionRanks } from '../grinding-planning-board-projection-input.types.js';
-import { buildMaxProductNoLogicalKeyPartitionExprs, buildMaxProductNoWinnerCondition, buildMaxProductNoWinnerSelectionOrderBySql } from '../row-resolver/index.js';
+import { buildMaxProductNoLogicalKeyPartitionExprs, buildMaxProductNoRankedRowsSql, buildMaxProductNoWinnerCondition } from '../row-resolver/index.js';
 import { STRING_TRIM_CHARACTERS, decodeRowItemId, isCategoryResource, type DbClient, type RankRow, type RowDetail, type WinnerRow } from './shared.js';
 
 export async function readWinnerRowsByIds(client: DbClient, rowIds: readonly string[]): Promise<WinnerRow[]> {
@@ -34,18 +34,7 @@ async function readWinnerRowsByFseibanFilter(client: DbClient, fseibanFilter: Pr
   const rowData = progressOnly ? Prisma.sql`jsonb_build_object('FSEIBAN', "rowData"->>'FSEIBAN', 'ProductNo', "rowData"->>'ProductNo',
     'FHINCD', "rowData"->>'FHINCD', 'FSIGENCD', "rowData"->>'FSIGENCD')` : Prisma.sql`"rowData"`;
   return client.$queryRaw<WinnerRow[]>(Prisma.sql`
-    WITH "ranked" AS (
-      SELECT "r"."id", "r"."rowData", "r"."updatedAt", "r"."dataHash",
-        ROW_NUMBER() OVER (
-          PARTITION BY ${Prisma.raw(buildMaxProductNoLogicalKeyPartitionExprs('r'))}
-          ORDER BY ${Prisma.raw(buildMaxProductNoWinnerSelectionOrderBySql('r'))}
-        ) AS "rn"
-      FROM "CsvDashboardRow" AS "r"
-      WHERE "r"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-        -- Same visibility as the materialized winner set the board reads; otherwise lane revisions never match.
-        AND "r"."supersededAt" IS NULL
-        AND ${fseibanFilter}
-    )
+    WITH "ranked" AS (${buildMaxProductNoRankedRowsSql({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, withRowData: true, filter: fseibanFilter })})
     SELECT "CsvDashboardRow"."id", ${rowData} AS "rowData", "updatedAt"
     FROM "ranked" AS "CsvDashboardRow"
     WHERE "rn" = 1 AND ${buildScheduleRowPresenceCondition(presenceCutoff ?? null)}
