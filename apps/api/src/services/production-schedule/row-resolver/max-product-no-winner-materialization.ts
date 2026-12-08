@@ -15,7 +15,8 @@ export type PrismaClientLike = Pick<typeof prismaSingleton, '$queryRaw'>;
 /**
  * 行キーごとに winner 順の番号("rn")を振った、数える行の一覧(rn = 1 が一覧に出る行)。
  * 表示用の winner 集合と、保存用の照合(grinding-planning-board/source.ts)がこれを共有する。
- * `filter` は行キーの列だけで決まる条件にすること。区画を丸ごと残すか外せば、残った区画の番号は変わらない。
+ * 行の別名は `"r"` に固定。`filter` は `"r"` の行キーの列だけで決まる条件にすること。区画を丸ごと残すか外せば、
+ * 残った区画の番号は変わらない(行キー以外の列で絞ると、表示と保存で版がずれる)。
  */
 export function buildMaxProductNoRankedRowsSql(params: {
   csvDashboardId: string;
@@ -31,7 +32,7 @@ export function buildMaxProductNoRankedRowsSql(params: {
     FROM "CsvDashboardRow" AS "r"
     WHERE "r"."csvDashboardId" = ${params.csvDashboardId}
       AND ${Prisma.raw(buildMaxProductNoCountedRowCondition('r'))}
-      ${params.filter ? Prisma.sql`AND ${params.filter}` : Prisma.empty}
+      ${params.filter ? Prisma.sql`AND (${params.filter})` : Prisma.empty}
   `;
 }
 

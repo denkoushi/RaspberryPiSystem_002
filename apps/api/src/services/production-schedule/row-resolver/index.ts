@@ -18,7 +18,6 @@ export {
   resolveLeaderboardMaterializedBaseWhere,
 } from './max-product-no-winner-materialization.js';
 export {
-  buildMaxProductNoCountedRowCondition,
   buildMaxProductNoLogicalKeyMatchAndSql,
   buildMaxProductNoLogicalKeyPartitionExprs,
   buildMaxProductNoWinnerSelectionOrderBySql,
