@@ -29,7 +29,7 @@ export function copyBatchProjections<T extends LaneReplacementState>(states: Map
 
 /**
  * Completed bars are outside the unfinished lane writer, so a bar created by splitting an interval
- * copies its placement here: machine and entered from the original bar, the rest from `inherited`
+ * copies its placement here: machine, entered and rank from the original bar, the rest from `inherited`
  * (the original's own override, or its parent's). An existing override of the new bar wins.
  */
 export function inheritReplacementPlacement(state: LaneReplacementState, siteKey: string, itemKey: string,

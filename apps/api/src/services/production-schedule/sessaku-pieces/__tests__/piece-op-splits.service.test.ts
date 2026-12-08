@@ -581,6 +581,7 @@ describe('piece operation boundary mutations', () => {
     expect(overrides.get(barId(2))).toMatchObject({ overrideResourceCd: '021', overrideDueDate: due, overrideDueDateSetAt: dueSetAt,
       dueDateCleared: false, orderPinned: true, entered: false, alternateRank: 5, specialDueKind: 'overnight', specialDueExpiresAt: expiresAt,
       version: 1 });
+    expect(overrides.get(headId())).toMatchObject({ alternateRank: 5, specialDueKind: 'overnight', version: 4 });
     expect(response.pieces.find((bar) => bar.itemId === barId(3))).toMatchObject({ isCompleted: false });
   });
 
@@ -683,18 +684,31 @@ describe('piece operation boundary mutations', () => {
     completed = new Set([1, 2, 3, 4]); syncCompletionRecords();
     const original = override(headId(), { overrideResourceCd: '021', overrideDueDate: new Date('2026-12-05'),
       overrideDueDateSetAt: new Date('2026-11-30T00:00:00Z'), dueDateCleared: false, orderPinned: true, alternateRank: 7,
-      specialDueKind: 'overnight', specialDueExpiresAt: new Date('2099-01-01T00:00:00Z'), version: 4 });
+      specialDueKind: 'overnight', specialDueExpiresAt: new Date('2099-01-01T00:00:00Z'), entered: true, version: 4 });
     overrides.set(headId(), original);
     const response = await split(3);
     expect(response.pieces).toHaveLength(2);
     expect(response.pieces.every((item) => item.isCompleted)).toBe(true);
     expect(overrides.get(barId(3))).toMatchObject({ overrideResourceCd: original.overrideResourceCd,
       overrideDueDate: original.overrideDueDate, overrideDueDateSetAt: original.overrideDueDateSetAt, dueDateCleared: false,
-      orderPinned: true, entered: false, alternateRank: 7, specialDueKind: 'overnight', specialDueExpiresAt: original.specialDueExpiresAt,
+      orderPinned: true, entered: true, alternateRank: 7, specialDueKind: 'overnight', specialDueExpiresAt: original.specialDueExpiresAt,
       version: 1 });
     expect(response.pieces.find((item) => item.itemId === barId(3))).toMatchObject({
       effectiveResourceCd: '021', effectiveDueDate: '2026-12-05', orderPinned: true, alternateRank: 7
     });
+  });
+
+  it('copies the parent placement when splitting a completed piece without its own override', async () => {
+    set.pieces[0].isCompleted = true;
+    completed = new Set([1, 2, 3, 4]); syncCompletionRecords();
+    const parent = override(sessakuPieceParentItemId(key), { overrideResourceCd: '021', overrideDueDate: new Date('2026-12-05'),
+      overrideDueDateSetAt: new Date('2026-11-30T00:00:00Z'), dueDateCleared: true, orderPinned: true, entered: true, alternateRank: 9,
+      specialDueKind: 'today', specialDueExpiresAt: new Date('2099-01-01T00:00:00Z'), version: 4 });
+    overrides.set(parent.itemKey, parent);
+    await split(3);
+    expect(overrides.get(barId(3))).toMatchObject({ overrideDueDate: parent.overrideDueDate,
+      overrideDueDateSetAt: parent.overrideDueDateSetAt, dueDateCleared: true, orderPinned: true, entered: false,
+      specialDueKind: 'today', specialDueExpiresAt: parent.specialDueExpiresAt, version: 1 });
   });
 
   it('supports repeated inner splits and merging the earliest boundary without losing the original head source', async () => {
