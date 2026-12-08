@@ -104,7 +104,8 @@ describe('insert a blank procedure page', () => {
   it.each(['assemblyTemplateProcedureStep', 'assemblyTemplateBolt', 'assemblyTemplateCheckItem'] as const)('refuses a later %s reference before writing', async model => {
     data.tx[model].count.mockResolvedValue(1);
     await expect(insert()).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('テンプレート') });
-    expect(data.tx[model].count).toHaveBeenCalledWith({ where: { assemblyProcedureDocumentId: 'doc', pageIndex: { gt: 0 } } });
+    const later = { assemblyProcedureDocumentId: 'doc', pageIndex: { gte: 1 } };
+    expect(data.tx[model].count).toHaveBeenCalledWith({ where: model === 'assemblyTemplateProcedureStep' ? later : { OR: [later] } });
     expect(data.tx.assemblyProcedureDocumentPage.update).not.toHaveBeenCalled();
     expect(blankPage.saveBlankProcedurePage).not.toHaveBeenCalled();
   });
@@ -209,7 +210,7 @@ describe('insert a blank procedure page', () => {
 
   it('checks template references for a prepend (afterPageIndex -1) including the page-less bolt and template-level rows', async () => {
     await importPages({ afterPageIndex: -1 });
-    const later = { assemblyProcedureDocumentId: 'doc', pageIndex: { gt: -1 } };
+    const later = { assemblyProcedureDocumentId: 'doc', pageIndex: { gte: 0 } };
     expect(data.tx.assemblyTemplateProcedureStep.count).toHaveBeenCalledWith({ where: later });
     expect(data.tx.assemblyTemplateBolt.count).toHaveBeenCalledWith({ where: { OR: [
       later,
@@ -231,9 +232,10 @@ describe('insert a blank procedure page', () => {
 
   it('keeps the afterPageIndex >= 0 reference check to later page rows only (no page-less or template-level rows)', async () => {
     await importPages({ afterPageIndex: 1 });
-    const later = { assemblyProcedureDocumentId: 'doc', pageIndex: { gt: 1 } };
-    for (const model of ['assemblyTemplateProcedureStep', 'assemblyTemplateBolt', 'assemblyTemplateCheckItem'] as const) {
-      expect(data.tx[model].count).toHaveBeenCalledExactlyOnceWith({ where: later });
+    const later = { assemblyProcedureDocumentId: 'doc', pageIndex: { gte: 2 } };
+    expect(data.tx.assemblyTemplateProcedureStep.count).toHaveBeenCalledExactlyOnceWith({ where: later });
+    for (const model of ['assemblyTemplateBolt', 'assemblyTemplateCheckItem'] as const) {
+      expect(data.tx[model].count).toHaveBeenCalledExactlyOnceWith({ where: { OR: [later] } });
     }
   });
 
