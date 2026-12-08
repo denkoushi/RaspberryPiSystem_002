@@ -85,7 +85,8 @@ export function KioskPartMeasurementPage() {
       setDrafts(sheets);
       setDraftError(null);
     } catch (e: unknown) {
-      setDraftError(getApiErrorMessage(e, '取得に失敗しました。'));
+      const failed = (e as { response?: unknown }).response ? e : null;
+      setDraftError(getApiErrorMessage(failed, '取得に失敗しました。'));
     }
   }, [clientKey]);
 
