@@ -27,6 +27,7 @@ import {
   SELF_INSPECTION_MAX_EXPECTED_ENTRY_COUNT,
   tryResolveExpectedEntryCount
 } from './self-inspection-config.js';
+import { isTemplateFkojunUsableForSchedule } from './template-fkojun-preference.js';
 
 const paperReportPrintInclude = {
   session: true,
@@ -95,7 +96,7 @@ export class SelfInspectionPaperReportIssueService {
       throw new ApiError(400, '日程行の資源CDがありません');
     }
     const scheduleFkojun = normalizeText(String(scheduleRowData.FKOJUN ?? ''));
-    if (normalizeText(template.fkojun) && normalizeText(template.fkojun) !== scheduleFkojun) {
+    if (!isTemplateFkojunUsableForSchedule(template.fkojun, scheduleFkojun)) {
       throw new ApiError(400, '自主検査テンプレートの工順が日程行と一致しません');
     }
     const templateResourceCd = normalizeText(template.resourceCd);
