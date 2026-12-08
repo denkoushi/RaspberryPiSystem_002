@@ -117,10 +117,10 @@ cycles は輪のファイル数の降順であり、トークン量の順では�
 変更の多さと広さは、上の量の測定とは別に週1回数える(2026-11-16 追加、2026-11-23 に月1回から週1回へ。読むだけで5秒前後で、`pnpm install` も要らない)。起点は測る日の4週間前にし、その日の 00:00 から数える。`REV` に測る時点の main の SHA を渡す(省くと手元の `origin/main` を数え、後で同じ数を再現できない)。結果は下の「変更の多さと広さ」の表に1行足す。
 
 ```sh
-REV=$(git rev-parse origin/main) sh scripts/analysis/feature-reach/change-width.sh <4週間前の日付> apps/web/src/features/kiosk/grindingPlanningBoard apps/api/src/services/production-schedule/grinding-planning-board apps/web/src/features/assembly apps/api/src/services/assembly apps/api/src/services/imports apps/api/src/services/signage apps/api/src/services/business-hermes apps/web/src/features/kiosk/grindingPlanningBoard/gantt/PlanningBoardGanttView.tsx apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx scripts/deploy infrastructure/ansible
+REV=$(git rev-parse origin/main) sh scripts/analysis/feature-reach/change-width.sh <4週間前の日付> apps/web/src/features/kiosk/grindingPlanningBoard apps/api/src/services/production-schedule/grinding-planning-board apps/web/src/features/assembly apps/api/src/services/assembly apps/api/src/services/imports apps/api/src/services/signage apps/api/src/services/business-hermes apps/web/src/features/kiosk/grindingPlanningBoard/gantt/PlanningBoardGanttView.tsx apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx scripts/deploy infrastructure/ansible apps/api/src/services/part-measurement apps/api/src/routes/part-measurement apps/web/src/features/part-measurement apps/api/src/routes/assembly apps/web/src/features/assembly/document-editor
 ```
 
-最後の4つのうち、ガントの画面とページは計画書の段階2bの効き目を見るための列、`scripts/deploy` と `infrastructure/ansible` はデプロイ周り(2026-11-23 追加)である。
+最後の4つのうち、ガントの画面とページは計画書の段階2bの効き目を見るための列、`scripts/deploy` と `infrastructure/ansible` はデプロイ周り(2026-11-23 追加)である。最後の5つは部品測定・自主検査(services、routes、画面)と要領書エディタ(routes、画面。services は組立の列と同じ `apps/api/src/services/assembly`)で、1回の直しが広い領域として 2026-12-08 に追加した。
 
 同じ回に、同じ期間の直しの PR の件名を、数えたパスごとに読み、同じ型の不具合が2回以上あれば表の下に1行書く。件数や割合は比べない。
 
@@ -147,6 +147,14 @@ git log origin/main --since="<4週間前の日付> 00:00" --no-merges --format='
 | 2026-11-24 | `902b5b0f` | 2026-10-27 | 79件、4・7(3区画以上 24) | 104件、4・7(3区画以上 30) |
 | 2026-12-01 | `5fecd665` | 2026-11-03 | 76件、3・6(3区画以上 25) | 85件、2・6(3区画以上 25) |
 | 2026-12-08 | `d33050fb` | 2026-11-10 | 54件、3・6(3区画以上 19) | 62件、3・7(3区画以上 21) |
+
+部品測定・自主検査と要領書エディタ(2026-12-08 から。数字の意味は上と同じ。要領書エディタの services は上の表の組立 API の列を見る):
+
+| 測った日 | SHA | 起点 | 部品測定 services | 部品測定 routes | 部品測定 画面 | 要領書エディタ routes | 要領書エディタ 画面 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-08 | `d33050fb` | 2026-11-10 | 23件、8・16(3区画以上 18) | 10件、10・25(3区画以上 10) | 29件、5・8(3区画以上 14) | 24件、13・16(3区画以上 21) | 42件、10・14(3区画以上 19) |
+
+2026-12-08 の部品測定・要領書エディタの同じ型のくり返し: 検査図面での寸法の置き方(#2896、#2929)、測定点一覧のカードの見え方(#3242、#3271)、要領書エディタで写真を動かしても文章が付いてこない(#2943、#2958)。
 
 2026-11-23 の行は、追加を決める前に1か月分で測った参考値。同じ時点の製番ボード画面は126件、4・11(3区画以上 42)だった。
 
