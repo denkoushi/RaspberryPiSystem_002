@@ -36,14 +36,14 @@ function resultUnknownError(): ApiError {
   return new ApiError(504, '送信結果を確認できませんでした。メールが届いたか確認してください', undefined, 'PROCEDURE_MAIL_RESULT_UNKNOWN');
 }
 
-function isConfirmedGmailRejection(error: unknown): boolean {
+function confirmedGmailRejectionStatus(error: unknown): number | undefined {
   // The API client wraps Gaxios errors, including the original response on cause.
   const cause = error instanceof Error ? error.cause : undefined;
   const response = isRecord(cause) ? cause.response : undefined;
-  if (!isRecord(response) || !isRecord(response.data) || !isRecord(response.data.error)) return false;
+  if (!isRecord(response) || !isRecord(response.data) || !isRecord(response.data.error)) return undefined;
   const { status } = response;
   return typeof status === 'number' && [400, 401, 403, 404, 413, 429].includes(status)
-    && response.data.error.code === status;
+    && response.data.error.code === status ? status : undefined;
 }
 
 function splitHeader(value: string, maxLength: number, encode: (char: string) => string): string[] {
@@ -137,23 +137,31 @@ export const procedureManualGmailSender: ProcedureManualMailSender = {
       });
       return await Promise.race([upload, timeout]);
     } catch (error) {
-      if ('attachments' in mail && isConfirmedGmailRejection(error)) {
-        throw new ApiError(502, 'Gmail が送信を拒否しました', undefined, 'GMAIL_SEND_REJECTED');
-      }
       if (error instanceof ApiError) throw error;
       if (error instanceof GmailRateLimitedDeferredError) throw gmailDeferredError();
       const cause = error instanceof Error ? error.cause : undefined;
       const { code, status } = (error as { code?: unknown; status?: unknown } | null) ?? {};
+      const message = error instanceof Error ? error.message : String(error);
+      const apiError = (cause as {
+        response?: { data?: { error?: { errors?: { reason?: string }[]; details?: { reason?: string }[] } } };
+      } | undefined)?.response?.data?.error;
+      const gmailStatus = 'attachments' in mail ? confirmedGmailRejectionStatus(error) : undefined;
+      const logFailure = (gmailStatus: unknown) => logger.warn({
+        gmailStatus,
+        gmailCode: code,
+        gmailReasons: [...(apiError?.errors ?? []), ...(apiError?.details ?? [])].map(({ reason }) => reason),
+        ...('attachments' in mail ? {} : { gmailMessage: message.slice(0, 300) }),
+      }, '[ProcedureManualMail] Gmail send failed');
+      if (gmailStatus !== undefined) {
+        logFailure(gmailStatus);
+        throw new ApiError(502, 'Gmail が送信を拒否しました', { gmailStatus }, 'GMAIL_SEND_REJECTED');
+      }
       // Gaxios uses node-fetch in Node, which wraps a timeout as a nested AbortError.
       const fetchError = cause instanceof Error ? cause.cause : undefined;
       if (code === 'TimeoutError' || code === 'ETIMEDOUT' || code === 'ECONNABORTED' || status === 504
         || (fetchError instanceof Error && fetchError.name === 'AbortError')) {
         throw resultUnknownError();
       }
-      const message = error instanceof Error ? error.message : String(error);
-      const apiError = (cause as {
-        response?: { data?: { error?: { errors?: { reason?: string }[]; details?: { reason?: string }[] } } };
-      } | undefined)?.response?.data?.error;
       if (/insufficient authentication scopes|insufficient permission/i.test(message)
         || apiError?.errors?.some(({ reason }) => reason === 'insufficientPermissions')
         || apiError?.details?.some(({ reason }) => reason === 'ACCESS_TOKEN_SCOPE_INSUFFICIENT')) {
@@ -165,13 +173,8 @@ export const procedureManualGmailSender: ProcedureManualMailSender = {
         );
       }
       // Log only Gmail's status and reason; the request error can carry the MIME body and OAuth headers.
-      logger.warn({
-        gmailStatus: status,
-        gmailCode: code,
-        gmailReasons: [...(apiError?.errors ?? []), ...(apiError?.details ?? [])].map(({ reason }) => reason),
-        ...('attachments' in mail ? {} : { gmailMessage: message.slice(0, 300) }),
-      }, '[ProcedureManualMail] Gmail send failed');
-      throw new ApiError(500, 'Gmail 送信に失敗しました', undefined, 'GMAIL_SEND_FAILED');
+      logFailure(status);
+      throw new ApiError(500, 'Gmail 送信に失敗しました', 'attachments' in mail ? { gmailStatus: status } : undefined, 'GMAIL_SEND_FAILED');
     } finally {
       clearTimeout(timer);
     }

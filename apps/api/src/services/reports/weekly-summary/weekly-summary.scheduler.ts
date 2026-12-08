@@ -1,8 +1,7 @@
 import { env } from '../../../config/env.js';
 import { CronBatchJob } from '../../../lib/cron-batch-job.js';
-import { logger } from '../../../lib/logger.js';
 import {
-  isWeeklySummaryEnabled, recoverWeeklySummaryDeliveries, runWeeklySummary,
+  isWeeklySummaryEnabled, logWeeklySummaryError, recoverWeeklySummaryDeliveries, runWeeklySummary,
 } from './weekly-summary-delivery.js';
 
 const weekly = new CronBatchJob({
@@ -10,18 +9,16 @@ const weekly = new CronBatchJob({
   cron: () => env.WEEKLY_SUMMARY_CRON,
   run: runWeeklySummary,
   onDone: () => {},
-  onError: (_error, signal) => {
-    if (!signal.aborted) logger.error('[WeeklySummary] 定期送信を完了できませんでした');
-  },
+  timeoutMs: 10 * 60_000,
+  onError: (error) => logWeeklySummaryError('[WeeklySummary] 定期送信を完了できませんでした', error),
 });
 const recovery = new CronBatchJob({
   enabled: isWeeklySummaryEnabled,
   cron: () => '* * * * *',
   run: recoverWeeklySummaryDeliveries,
   onDone: () => {},
-  onError: (_error, signal) => {
-    if (!signal.aborted) logger.error('[WeeklySummary] 送信記録の回復処理を完了できませんでした');
-  },
+  timeoutMs: 12 * 60_000,
+  onError: (error) => logWeeklySummaryError('[WeeklySummary] 送信記録の回復処理を完了できませんでした', error),
 });
 
 export const weeklySummaryScheduler = {

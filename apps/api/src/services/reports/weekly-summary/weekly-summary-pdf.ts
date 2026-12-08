@@ -1,3 +1,4 @@
+import { addAbortListener } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,9 +47,11 @@ export function countWeeklySummaryPdfPages(pdf: Buffer): number {
   return pdf.toString('latin1').match(PAGE_TYPE)?.length ?? 0;
 }
 
-export async function renderWeeklySummaryPdf(browser: Browser, pageData: WeeklySummaryPageData): Promise<Buffer> {
+export async function renderWeeklySummaryPdf(browser: Browser, pageData: WeeklySummaryPageData, signal?: AbortSignal): Promise<Buffer> {
   const context = await browser.newContext({ viewport: { width: 900, height: 1200 }, serviceWorkers: 'block' });
+  const stop = signal && addAbortListener(signal, () => { void context.close().catch(() => {}); });
   try {
+    signal?.throwIfAborted();
     await context.routeWebSocket('**/*', (socket) => socket.close());
     await context.route('**/*', (route) => route.abort());
     const page = await context.newPage();
@@ -74,6 +77,7 @@ export async function renderWeeklySummaryPdf(browser: Browser, pageData: WeeklyS
       await page.close();
     }
   } finally {
+    stop?.[Symbol.dispose]();
     await context.close();
   }
 }

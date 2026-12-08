@@ -10,10 +10,11 @@ const mocks = vi.hoisted(() => ({
   env: {
     LOG_LEVEL: 'silent',
     WEEKLY_SUMMARY_ENABLED: 'true',
+    WEEKLY_SUMMARY_CRON: '0 7 * * 1',
     WEEKLY_SUMMARY_RECIPIENTS: '',
     ASSEMBLY_PROCEDURE_MAIL_DOMAIN: 'example.com',
   },
-  findUnique: vi.fn(), findMany: vi.fn(), createMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(),
+  findUnique: vi.fn(), findMany: vi.fn(), createMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(),
   ingests: vi.fn(), load: vi.fn(), render: vi.fn(), send: vi.fn(), notice: vi.fn(),
 }));
 vi.mock('../../../../config/env.js', () => ({ env: mocks.env }));
@@ -21,7 +22,7 @@ vi.mock('../../../../lib/prisma.js', () => ({
   prisma: {
     weeklySummaryDelivery: {
       findUnique: mocks.findUnique, findMany: mocks.findMany, createMany: mocks.createMany,
-      update: mocks.update, updateMany: mocks.updateMany,
+      update: mocks.update, updateMany: mocks.updateMany, deleteMany: mocks.deleteMany,
     },
     csvDashboardIngestRun: { findMany: mocks.ingests },
   },
@@ -49,11 +50,12 @@ describe('週次サマリーの定期送信', () => {
     vi.setSystemTime(monday);
     row = null;
     mocks.env.WEEKLY_SUMMARY_ENABLED = 'true';
+    mocks.env.WEEKLY_SUMMARY_CRON = '0 7 * * 1';
     mocks.env.WEEKLY_SUMMARY_RECIPIENTS = 'one@EXAMPLE.COM, two@example.com';
     mocks.findUnique.mockImplementation(async () => row && { ...row });
     mocks.createMany.mockImplementation(async ({ data }) => {
       if (row) return { count: 0 };
-      row = { ...data, gmailMessageId: null, createdAt: new Date(), updatedAt: new Date() };
+      row = { pdfSha256: null, jsonSha256: null, pageCount: null, pdfByteSize: null, jsonByteSize: null, ...data, gmailMessageId: null, createdAt: new Date(), updatedAt: new Date() };
       return { count: 1 };
     });
     mocks.updateMany.mockImplementation(async ({ where, data }) => {
@@ -61,7 +63,7 @@ describe('週次サマリーの定期送信', () => {
         || (where.updatedAt && +where.updatedAt !== +row.updatedAt)) return { count: 0 };
       const attemptCount = typeof data.attemptCount === 'object'
         ? row.attemptCount + data.attemptCount.increment : data.attemptCount ?? row.attemptCount;
-      row = { ...row, ...data, attemptCount, updatedAt: new Date() };
+      row = { ...row, ...data, attemptCount, updatedAt: data.updatedAt ?? new Date() };
       return { count: 1 };
     });
     mocks.update.mockImplementation(async ({ data }) => {
@@ -69,13 +71,20 @@ describe('週次サマリーの定期送信', () => {
       row = { ...row!, ...data, updatedAt: new Date() };
       return row;
     });
+    mocks.deleteMany.mockImplementation(async ({ where }) => {
+      if (row?.status !== where.status || row?.attemptCount !== where.attemptCount) return { count: 0 };
+      row = null;
+      return { count: 1 };
+    });
     mocks.findMany.mockImplementation(async ({ where }) => {
       if (!row) return [];
       return where.OR.some((branch: {
-        status: string; attemptCount?: { lt: number }; lastError?: null; updatedAt: { lte: Date };
+        status: string; attemptCount?: { lt: number }; lastError?: null | { notIn: string[] }; updatedAt: { lte: Date }; periodEnd?: { gte: Date };
       }) => branch.status === row!.status && row!.updatedAt <= branch.updatedAt.lte
         && (!branch.attemptCount || row!.attemptCount < branch.attemptCount.lt)
-        && (branch.lastError === undefined || row!.lastError === branch.lastError)) ? [{ ...row }] : [];
+        && (!branch.periodEnd || row!.periodEnd >= branch.periodEnd.gte)
+        && (branch.lastError === undefined || (branch.lastError === null
+          ? row!.lastError === null : !branch.lastError.notIn.includes(row!.lastError ?? '')))) ? [{ ...row }] : [];
     });
     mocks.ingests.mockImplementation(async ({ where }) =>
       where.csvDashboardId.in.map((csvDashboardId: string) => ({ csvDashboardId })));
@@ -134,6 +143,13 @@ describe('週次サマリーの定期送信', () => {
     expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining('計測機器') }));
     expect(mocks.render).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
+    expect(row).toMatchObject({ status: 'FAILED', attemptCount: 1 });
+
+    const delayed = new Date(+monday + 30 * 60_000);
+    vi.setSystemTime(delayed);
+    await recoverWeeklySummaryDeliveries(signal);
+    expect(mocks.ingests.mock.lastCall?.[0].where.completedAt.lte).toEqual(delayed);
+    expect(row).toMatchObject({ status: 'SENT', attemptCount: 2 });
   });
 
   it.each(['one@example.com, other@outside.example', 'one@sub.example.com', 'one@example.com,', 'foo@example.com@else.test'])(
@@ -149,16 +165,29 @@ describe('週次サマリーの定期送信', () => {
   it('PDF単体が上限以下でも、JSONとの合計が14MBを超えると止める', async () => {
     mocks.render.mockResolvedValueOnce(Buffer.alloc(WEEKLY_SUMMARY_ATTACHMENT_LIMIT));
     await runWeeklySummary(signal);
-    expect(mocks.createMany).not.toHaveBeenCalled();
+    expect(row).toMatchObject({ status: 'FAILED', attemptCount: 1 });
+    vi.setSystemTime(new Date(+monday + 30 * 60_000));
+    await recoverWeeklySummaryDeliveries(signal);
+    expect(mocks.render).toHaveBeenCalledOnce();
     expect(mocks.send).not.toHaveBeenCalled();
     expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining('14 MB') }));
   });
 
-  it('描画に失敗すると詳細を通知に含めず止める', async () => {
+  it('描画に失敗すると詳細を通知に含めず、失敗記録を30分後に再送する', async () => {
     mocks.render.mockRejectedValueOnce(new Error('private-path'));
     await runWeeklySummary(signal);
     expect(mocks.send).not.toHaveBeenCalled();
     expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ body: '週次サマリーの PDF と JSON を作成できませんでした。' }));
+    expect(row).toMatchObject({ status: 'FAILED', attemptCount: 1, pdfSha256: null, jsonSha256: null });
+    vi.setSystemTime(new Date(+monday + 30 * 60_000 - 1));
+    await recoverWeeklySummaryDeliveries(signal);
+    expect(mocks.send).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date(+monday + 30 * 60_000));
+    await recoverWeeklySummaryDeliveries(signal);
+    expect(row).toMatchObject({ status: 'SENT', attemptCount: 2, pdfSha256: expect.any(String) });
+    const key = 'weekly-summary:2026-12-06:delivery';
+    expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ key, body: expect.stringContaining('届きました') }));
+    expect(mocks.notice).toHaveBeenLastCalledWith(expect.objectContaining({ key, state: 'recovered' }));
   });
 
   it('残留した送信中は人に確認を依頼し、自動で再送しない', async () => {
@@ -168,7 +197,9 @@ describe('週次サマリーの定期送信', () => {
       throw new Error('Lost connection after committing');
     });
     await expect(runWeeklySummary(signal)).rejects.toThrow('Lost connection');
-    vi.setSystemTime(new Date(+monday + 120_000));
+    await recoverWeeklySummaryDeliveries(signal, new Date(+monday + 10 * 60_000 - 1));
+    expect(mocks.notice).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date(+monday + 10 * 60_000));
     await runWeeklySummary(signal);
     await recoverWeeklySummaryDeliveries(signal);
     expect(mocks.send).not.toHaveBeenCalled();
@@ -208,6 +239,7 @@ describe('週次サマリーの定期送信', () => {
     }
     expect(mocks.send).toHaveBeenCalledTimes(3);
     expect(mocks.notice).toHaveBeenCalledTimes(3);
+    expect(mocks.notice).toHaveBeenLastCalledWith(expect.objectContaining({ body: expect.stringContaining('送り直しを打ち切りました') }));
     expect(row).toMatchObject({ status: 'FAILED', attemptCount: 3, periodEnd });
   });
 
@@ -222,4 +254,69 @@ describe('週次サマリーの定期送信', () => {
     expect(mocks.send).toHaveBeenCalledTimes(2);
     expect(row).toMatchObject({ status: 'SENT', attemptCount: 2, periodEnd });
   });
+
+  it('設定された予定時刻から24時間以内なら、日付が変わっても元の対象期間を拾う', async () => {
+    mocks.env.WEEKLY_SUMMARY_CRON = '15 30 8 * * mon';
+    const resumed = new Date('2026-12-07T16:01:00Z');
+    await recoverWeeklySummaryDeliveries(signal, resumed);
+    await recoverWeeklySummaryDeliveries(signal, resumed);
+    expect(mocks.load).toHaveBeenCalledExactlyOnceWith('2026-12-07');
+    expect(row).toMatchObject({ periodEnd, status: 'SENT', attemptCount: 1 });
+  });
+
+  it('直近の予定時刻から24時間を過ぎたら拾わない', async () => {
+    await recoverWeeklySummaryDeliveries(signal, new Date(+monday + 86_400_001));
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('期間の最終日から7日を過ぎた失敗は再送しない', async () => {
+    mocks.send.mockRejectedValueOnce(new Error('Gmail unavailable'));
+    await runWeeklySummary(signal);
+    await recoverWeeklySummaryDeliveries(signal, new Date('2026-12-13T15:00:00Z'));
+    expect(mocks.send).toHaveBeenCalledOnce();
+    expect(row).toMatchObject({ status: 'FAILED', attemptCount: 1 });
+  });
+
+  it.each([false, true])('アップロード前に停止したら試行を消費しない（再送=%s）', async (retry) => {
+    if (retry) {
+      mocks.render.mockRejectedValueOnce(new Error('PDF unavailable'));
+      await runWeeklySummary(signal);
+      vi.setSystemTime(new Date(+monday + 30 * 60_000));
+    }
+    const previous = row;
+    const controller = new AbortController();
+    mocks.send.mockImplementationOnce(async (mail, callback) => {
+      controller.abort();
+      await beforeSend(mail, callback);
+    });
+
+    await (retry ? recoverWeeklySummaryDeliveries(controller.signal) : runWeeklySummary(controller.signal));
+
+    expect(row).toEqual(previous);
+    expect(mocks.notice).toHaveBeenCalledTimes(retry ? 1 : 0);
+  });
+
+  it('描画が戻らなくても停止でき、記録も試行も残らない', async () => {
+    const controller = new AbortController();
+    mocks.render.mockImplementationOnce(() => {
+      controller.abort();
+      return new Promise(() => {});
+    });
+    await runWeeklySummary(controller.signal);
+    expect(row).toBeNull();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('回復処理は最初の記録で例外が出ても次の記録を処理する', async () => {
+    const firstEnd = new Date('2026-11-29T00:00:00Z');
+    mocks.findMany.mockResolvedValueOnce([firstEnd, periodEnd].map((date) => ({
+      periodEnd: date, status: 'SENDING', attemptCount: 1,
+    })));
+    mocks.notice.mockRejectedValueOnce(new Error('Notice unavailable'));
+    await recoverWeeklySummaryDeliveries(signal, new Date(+monday + 86_400_001));
+    expect(mocks.notice).toHaveBeenCalledTimes(2);
+    expect(mocks.notice).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'weekly-summary:2026-12-06:review' }));
+  });
+
 });

@@ -33,6 +33,18 @@ describe('buildWeeklySummaryJson', () => {
     expect(json.自主検査[0]?.測定箇所[0]?.測定値[0]?.ロット完了日時).toBe('2026-10-01 09:00');
   });
 
+  it('寸法の安定は PDF と同じ条件で保留とし、NG を優先する', () => {
+    const data = makePageData(NORMAL);
+    const part = data.self.parts[0]!;
+    part.checks.drift = 'ok';
+    part.items[0]!.shift = null;
+    const json = buildWeeklySummaryJson(data);
+    expect(json.説明.条件の値).toBe('満たす / 満たさない / 保留(測定が足りないなど、まだ決められない)');
+    expect(json.自主検査[0]?.条件.寸法の安定).toBe('保留');
+    part.checks.drift = 'ng';
+    expect(buildWeeklySummaryJson(data).自主検査[0]?.条件.寸法の安定).toBe('満たさない');
+  });
+
   it('PDFの各セクションと同じ件数になり、変換で元のデータを書き換えない', () => {
     assert(property(record({
       parts: integer({ min: 0, max: 7 }),

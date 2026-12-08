@@ -6291,11 +6291,11 @@ model WeeklySummaryDelivery {
   status         WeeklySummaryDeliveryStatus
   recipients     String[]
   gmailMessageId String?
-  pdfSha256      String                      @db.Char(64)
-  jsonSha256     String                      @db.Char(64)
-  pageCount      Int
-  pdfByteSize    Int
-  jsonByteSize   Int
+  pdfSha256      String?                    @db.Char(64)
+  jsonSha256     String?                    @db.Char(64)
+  pageCount      Int?
+  pdfByteSize    Int?
+  jsonByteSize   Int?
   attemptCount   Int                         @default(1)
   lastError      String?
   createdAt      DateTime                    @default(now())

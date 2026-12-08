@@ -17,9 +17,12 @@ export function parseWeeklySummaryRecipients(value: string, domain: string | und
   return [...new Set(recipients.map((address) => address.slice(0, address.lastIndexOf('@') + 1) + domain))];
 }
 
-export async function prepareWeeklySummaryMail(sendDate: string, recipients: string[]) {
+export async function prepareWeeklySummaryMail(sendDate: string, recipients: string[], signal?: AbortSignal) {
   const pageData = await loadWeeklySummaryPageData(sendDate);
-  const pdf = await renderWeeklySummaryPdf(await getSharedChromium(), pageData);
+  signal?.throwIfAborted();
+  const browser = await getSharedChromium();
+  signal?.throwIfAborted();
+  const pdf = await renderWeeklySummaryPdf(browser, pageData, signal);
   const json = Buffer.from(JSON.stringify(buildWeeklySummaryJson(pageData)));
   const basename = `weekly-summary-${pageData.labels.asOf.replaceAll('/', '-')}`;
   const { asOf, selfPeriod, dailyPeriod } = pageData.labels;

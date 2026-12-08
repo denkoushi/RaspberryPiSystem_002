@@ -9,7 +9,7 @@ const COVERAGE_LEGEND: Readonly<Record<string, string>> = {
 const MACHINE_LEGEND: Readonly<Record<string, string>> = { o: '正常', a: '異常', u: '未使用' };
 const RIGGING_LEGEND: Readonly<Record<string, string>> = { o: '正常', a: '異常' };
 const INSTRUMENT_LEGEND: Readonly<Record<string, string>> = { t: '持ち出し', r: '持ち出し・返却' };
-const CHECK_WORD = { ok: '満たす', ng: '満たさない', hold: 'データ不足' } as const;
+const CHECK_WORD = { ok: '満たす', ng: '満たさない', hold: '保留' } as const;
 const FREQUENCY_ORDER = ['検査頻度を増やすべき', '検査頻度は現状維持', '検査頻度を減らすべき', '検査頻度は判定できない'] as const;
 
 const round = (value: number | null | undefined, digits: number) => (value == null ? null : Number(value.toFixed(digits)));
@@ -35,7 +35,7 @@ export function buildWeeklySummaryJson(data: WeeklySummaryPageData) {
       日時: '日本時間(JST)',
       Cpk: `工程能力指数。測定箇所ごとに平均とばらつき(標準偏差)から計算する。品目の Cpk は測定箇所のうち最も低い値。${thresholds.cpk} 以上で、他の条件も満たせば検査頻度を減らせる。測定が1か所${few}個未満、または値がすべて同じなら null(計算できない)。片側公差では Cp は null。`,
       判定: [...FREQUENCY_ORDER],
-      条件の値: '満たす / 満たさない / データ不足(測定が足りず、まだ判定できない)',
+      条件の値: '満たす / 満たさない / 保留(測定が足りないなど、まだ決められない)',
       作業者と検査員の差: `公差幅に対する割合(%)。${round(thresholds.gap * 100, 1)}% 以下が条件。`,
       寸法の安定: `値の動きが公差幅の${round(thresholds.drift * 100, 1)}% 未満が条件。`,
       機種別自主検査状況の印: Object.values(COVERAGE_LEGEND),
@@ -65,7 +65,8 @@ export function buildWeeklySummaryJson(data: WeeklySummaryPageData) {
         '1か所の測定数': CHECK_WORD[part.checks.sample],
         Cpk: CHECK_WORD[part.checks.cpk],
         続けて合格: CHECK_WORD[part.checks.streak],
-        寸法の安定: CHECK_WORD[part.checks.drift],
+        寸法の安定: CHECK_WORD[part.checks.drift === 'ng' ? 'ng'
+          : part.items.length > 0 && part.items.every((item) => item.shift != null) ? 'ok' : 'hold'],
         作業者と検査員の差: CHECK_WORD[part.checks.gap],
         '公差外・不適合': CHECK_WORD[part.checks.quality],
       },
