@@ -458,6 +458,47 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     expect(screen.getByRole('button', { name: '入力を保存' })).toBeDisabled();
   });
 
+  it('keeps inspector saves while refresh is pending or fails and accepts a newer correction', async () => {
+    serverSession = {
+      ...buildSession(), decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT',
+      status: 'in_progress', completedEntryCount: 1,
+      inspectorMeasurementState: 'in_progress',
+      inspectorSlotStates: [{ entryIndex: 0, operatorState: 'confirmed', inspectorState: 'not_started' }]
+    };
+    const firstSave = { ...buildEntry('10.05'), updatedAt: '2026-10-01T00:01:00.000Z' };
+    const secondSave = { ...buildEntry('10.07'), updatedAt: '2026-10-01T00:02:00.000Z' };
+    apiMocks.createInspectorEntry.mockResolvedValue(firstSave);
+    apiMocks.updateInspectorEntry.mockResolvedValue(secondSave);
+    await openAuthenticated('inspector');
+    apiMocks.getInspectorSession
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockRejectedValueOnce(new Error('refresh failed'));
+    const diameter = () => within(screen.getByRole('list', { name: '測定点一覧' })).getByRole('button', { name: /外径/ });
+
+    enterMeasurements();
+    fireEvent.click(screen.getByRole('button', { name: '入力を保存' }));
+    await settle();
+    expect(apiMocks.getInspectorSession).toHaveBeenCalledTimes(2);
+    expect(diameter()).toHaveTextContent('10.05');
+
+    fireEvent.click(diameter());
+    enterMeasurements('10.07');
+    fireEvent.click(screen.getByRole('button', { name: '入力を保存' }));
+    await settle();
+    expect(apiMocks.updateInspectorEntry).toHaveBeenCalledExactlyOnceWith('session-1', firstSave.id, {
+      entryIndex: 0, measurementActorAuthenticationId: 'auth-1', measuringInstrumentTagUid: null,
+      ifUnmodifiedSince: firstSave.updatedAt, values: measurementValues('10.07')
+    });
+    expect(apiMocks.getInspectorSession).toHaveBeenCalledTimes(3);
+    expect(diameter()).toHaveTextContent('10.07');
+
+    const corrected = { ...buildEntry('10.08'), updatedAt: '2026-10-01T00:03:00.000Z' };
+    serverSession = { ...serverSession, entries: [{ ...corrected, values: [] }], focusedEntry: corrected };
+    fireEvent.click(screen.getByRole('button', { name: '状況更新' }));
+    await settle();
+    expect(diameter()).toHaveTextContent('10.08');
+  });
+
   it('uses the edited revision and shows a conflict after refreshing an inspector correction', async () => {
     serverSession = {
       ...buildSession(buildEntry()), decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT',
