@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { createOverlayForRange } from './assemblyDocumentEditorDraft';
+import { createOverlayForRange, moveOverlayPage } from './assemblyDocumentEditorDraft';
 import { readAssemblyDocumentEditorRecovery, writeAssemblyDocumentEditorRecovery } from './assemblyDocumentEditorRecovery';
 import { useAssemblyDocumentEditorRecovery } from './useAssemblyDocumentEditorRecovery';
 
@@ -12,6 +12,7 @@ const text = (id: string, pageIndex: number) => ({ ...createOverlayForRange('TEX
 const placement = (elementId: string): PendingMaterialPlacement => ({ elementId, materialId: `material-${elementId}`, assetId: `asset-${elementId}` });
 const base = { baseUpdatedAt: '2026-08-21T00:00:00.000Z', editVersion: 0 };
 const next = { baseUpdatedAt: '2026-08-22T00:00:00.000Z', editVersion: 1 };
+const moveToSecond = (elements: ReturnType<typeof text>[]) => moveOverlayPage(elements, 0, 1);
 const read = () => readAssemblyDocumentEditorRecovery(window.localStorage, 'doc', next);
 
 function renderRecovery(options: { dirty: boolean; offered?: ReturnType<typeof text>[]; offeredPlacements?: PendingMaterialPlacement[] }) {
@@ -52,15 +53,15 @@ describe('recovery rebase per page operation', () => {
 
   it('move gates on the caller-computed unsaved flag, not the hook dirty flag, and stores the passed placements', () => {
     const dirtyButEqual = renderRecovery({ dirty: true });
-    act(() => dirtyButEqual.result.current.movePage(0, 1, next, [text('a', 1)], [placement('a')], false));
+    act(() => dirtyButEqual.result.current.rebasePages(next, moveToSecond, [text('a', 1)], false, [placement('a')]));
     expect(read()).toBeNull();
-    act(() => dirtyButEqual.result.current.movePage(0, 1, next, [text('a', 1)], [placement('a')], true));
+    act(() => dirtyButEqual.result.current.rebasePages(next, moveToSecond, [text('a', 1)], true, [placement('a')]));
     expect(read()).toMatchObject({ elements: [text('a', 1)], materialPlacements: [placement('a')] });
   });
 
   it('move with an offered copy moves its elements and keeps its placements untouched, ignoring the passed ones', () => {
     const hook = renderRecovery({ dirty: false, offered: [text('a', 0), text('b', 1)], offeredPlacements: [placement('a')] });
-    act(() => hook.result.current.movePage(0, 1, next, [text('x', 0)], [placement('x')], true));
+    act(() => hook.result.current.rebasePages(next, moveToSecond, [text('x', 0)], true, [placement('x')]));
     expect(hook.result.current.pending?.elements.map(element => [element.id, element.pageIndex])).toEqual([['a', 1], ['b', 0]]);
     expect(hook.result.current.pending?.materialPlacements).toEqual([placement('a')]);
     expect(read()?.materialPlacements).toEqual([placement('a')]);
