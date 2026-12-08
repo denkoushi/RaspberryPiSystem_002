@@ -19,6 +19,9 @@ const { db, store, images } = vi.hoisted(() => {
       assemblyProcedureDocument: { findUnique: vi.fn(), update: vi.fn(), count: vi.fn() },
       assemblyProcedureDocumentRevision: { findUnique: vi.fn(), update: vi.fn() },
       assemblyProcedureDocumentPage: { findUnique: vi.fn(), update: vi.fn(), count: vi.fn() },
+      assemblyTemplateProcedureStep: { count: vi.fn() },
+      assemblyTemplateBolt: { count: vi.fn() },
+      assemblyTemplateCheckItem: { count: vi.fn() },
       assemblyProcedureOverlayElement: { findMany: vi.fn(), update: vi.fn() }
     }
   };
@@ -65,6 +68,32 @@ async function addPage(bytes: Buffer, contentType = 'image/png') {
 }
 
 describe('togglePageOrientation', () => {
+  it.each(['jpeg', 'png', 'webp'] as const)('preserves %s when the rotated image fits', async format => {
+    const image = sharp({ create: { width: 20, height: 30, channels: 3, background: 'blue' } });
+    const bytes = await image.toFormat(format, format === 'webp' ? { lossless: true } : {}).toBuffer();
+    await addPage(bytes, `image/${format}`);
+    await service().togglePageOrientation(params);
+    const rotated = await read(updatedPath());
+    expect(await sharp(rotated).metadata()).toMatchObject({ format, width: 30, height: 20 });
+    if (format === 'webp') expect(rotated.toString('ascii', 12, 16)).toBe('VP8L');
+  });
+
+  it('tries smaller JPEG qualities and rejects images still above the limit with 400', async () => {
+    const original = sharp(Buffer.from(Array.from({ length: 900 }, (_, i) => (i * i + i * 89) % 256)),
+      { raw: { width: 15, height: 20, channels: 3 } });
+    const rotated = original.clone().rotate(90).flatten({ background: '#fff' });
+    const quality75 = await rotated.clone().jpeg({ quality: 75 }).toBuffer();
+    await addPage(await original.png().toBuffer());
+    const maxBytes = vi.spyOn(AssemblyProcedureImageStorage, 'getMaxBytes').mockReturnValue(quality75.length);
+    try {
+      await service().togglePageOrientation(params);
+      expect(await read(updatedPath())).toEqual(quality75);
+      maxBytes.mockReturnValue(1);
+      await expect(service().togglePageOrientation(params)).rejects.toMatchObject({ statusCode: 400 });
+      expect(db.$transaction).toHaveBeenCalledOnce();
+    } finally { maxBytes.mockRestore(); }
+  });
+
   it('creates a new white A4 PNG in each direction and keeps the old shared image', async () => {
     const { relativeUrl } = await saveBlankProcedurePage();
     const original = await read(relativeUrl);
@@ -107,6 +136,7 @@ describe('togglePageOrientation', () => {
     if (height === 3) {
       expect(db.assemblyProcedureOverlayElement.findMany).toHaveBeenCalledWith({
         where: { documentId, pageIndex: 1 },
+        orderBy: [{ zIndex: 'asc' }, { createdAt: 'asc' }],
         include: { asset: true }
       });
     }
@@ -124,6 +154,7 @@ describe('togglePageOrientation', () => {
     db.assemblyProcedureOverlayElement.findMany.mockResolvedValue([
       { ...base, id: 'text', kind: 'TEXT', text: '手順', textStyle: { fontSizeRatio: 0.03, fontWeight: 'bold' } },
       { ...base, id: 'photo', kind: 'IMAGE', assetId: 'asset', yRatio: 0.8 },
+      { ...base, id: 'text-erase-patch', kind: 'IMAGE', assetId: 'patch', zIndex: 1, yRatio: 0.85, heightRatio: 0.02 },
       { ...base, id: 'arrow', kind: 'SHAPE', shapeKind: 'ARROW', yRatio: 0.1, heightRatio: 0.9, strokeWidthRatio: 0.02,
         shapeStartXRatio: 0.1, shapeStartYRatio: 0.1, shapeEndXRatio: 0.4, shapeEndYRatio: 1 }
     ]);
@@ -137,12 +168,13 @@ describe('togglePageOrientation', () => {
     expect(updated.photo).toMatchObject({
       yRatio: expect.closeTo(1 - 0.2 * 1754 / 1240, 10), heightRatio: expect.closeTo(0.2 * 1754 / 1240, 10)
     });
+    expect(updated['text-erase-patch'].yRatio).toBeCloseTo(updated.photo.yRatio + 0.05 * 1754 / 1240, 10);
     const shrink = 1240 / (0.9 * 1754);
     expect(updated.arrow).toMatchObject({
       yRatio: expect.closeTo(0, 10), widthRatio: expect.closeTo(0.3 * 1240 / 1754 * shrink, 10), heightRatio: expect.closeTo(1, 10),
       shapeStartXRatio: expect.closeTo(updated.arrow.xRatio, 10), shapeStartYRatio: expect.closeTo(0, 10),
       shapeEndXRatio: expect.closeTo(updated.arrow.xRatio + updated.arrow.widthRatio, 10), shapeEndYRatio: expect.closeTo(1, 10),
-      strokeWidthRatio: expect.closeTo(0.02 * 1240 / 1754 * shrink, 10)
+      strokeWidthRatio: 0.02
     });
   });
 
@@ -177,5 +209,22 @@ describe('togglePageOrientation', () => {
     expect(store.read).not.toHaveBeenCalled();
     expect(store.write).not.toHaveBeenCalled();
     expect(db.assemblyProcedureDocumentPage.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['changed path', 'template reference'])('rejects %s under the lock and reclaims the new image', async reason => {
+    const original = await addPage(await sharp({ create: { width: 2, height: 3, channels: 3, background: 'blue' } }).png().toBuffer());
+    db.assemblyProcedureDocumentPage.count.mockResolvedValue(0);
+    db.$transaction.mockImplementation(async work => {
+      expect(store.write).toHaveBeenCalledTimes(2);
+      if (reason === 'changed path') db.assemblyProcedureDocumentPage.findUnique.mockResolvedValue({ imageRelativePath: '/updated.png' });
+      else db.assemblyTemplateProcedureStep.count.mockResolvedValue(1);
+      return work(db);
+    });
+    await expect(service().togglePageOrientation(params)).rejects.toMatchObject({
+      statusCode: 409, ...(reason === 'changed path'
+        ? { code: 'ASSEMBLY_PROCEDURE_EDIT_CONFLICT' } : { message: expect.stringContaining('テンプレート') })
+    });
+    expect(db.assemblyProcedureDocumentPage.update).not.toHaveBeenCalled();
+    expect([...images.values()]).toEqual([await read(original)]);
   });
 });

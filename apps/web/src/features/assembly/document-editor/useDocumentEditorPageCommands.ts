@@ -1,4 +1,4 @@
-import { fitAssemblyProcedureOverlayToPage } from '@raspi-system/shared-types';
+import { fitAssemblyProcedureOverlaysToPage } from '@raspi-system/shared-types';
 import { useCallback, useRef } from 'react';
 
 import { addBlankAssemblyProcedurePage, deleteAssemblyProcedurePage, importAssemblyProcedurePages, moveAssemblyProcedurePage, toggleAssemblyProcedurePageOrientation } from '../../../api/client';
@@ -199,13 +199,19 @@ export function useDocumentEditorPageCommands(session: Session) {
       const savedElements = selectDocumentOverlayElements(next);
       const saved = new Map(savedElements.map(element => [element.id, element]));
       const baseline = new Map((JSON.parse(baselineSnapshot ?? '[]') as AssemblyProcedureOverlayElement[])
+        .map(element => [element.id, element]));
+      const fitPage = (elements: AssemblyProcedureOverlayElement[]) =>
+        fitAssemblyProcedureOverlaysToPage(elements.filter(element => element.pageIndex === pageIndex), from, to);
+      const fittedBaseline = new Map(fitPage(savedElements.flatMap(({ id }) => baseline.get(id) ?? []))
         .map(element => [element.id, overlayDraftSnapshot([element])]));
-      const transform = (elements: AssemblyProcedureOverlayElement[]) => elements.map(element => {
-        if (element.pageIndex !== pageIndex) return element;
-        const canonical = saved.get(element.id);
-        return canonical && overlayDraftSnapshot([element]) === baseline.get(element.id)
-          ? canonical : fitAssemblyProcedureOverlayToPage(element, from, to);
-      });
+      const transform = (elements: AssemblyProcedureOverlayElement[]) => {
+        const fitted = new Map(fitPage(elements).map(element => [element.id, element]));
+        return elements.map(element => {
+          const moved = fitted.get(element.id);
+          if (!moved) return element;
+          return overlayDraftSnapshot([moved]) === fittedBaseline.get(element.id) ? saved.get(element.id)! : moved;
+        });
+      };
       const nextElements = transform(currentElements);
       const nextBaseline = overlayDraftSnapshot(savedElements);
       dispatch({ type: 'reorientPage', transform });

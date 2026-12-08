@@ -66,7 +66,7 @@ export function AssemblyProcedureCleanView({ name, pageNumber, pageCount, pageAs
   const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({});
   const expandedIndex = steps.findIndex(step => step.id === expandedId);
   const otherRows = Math.max(1, steps.length - 1);
-  const compactHeight = `min(6.15cqw, calc(55cqh / ${otherRows}))`;
+  const compactHeight = `min(calc(6.15 * var(--clean-unit)), calc(55cqh / ${otherRows}))`;
 
   function showStep(id: string | null) {
     setExpandedId(id);

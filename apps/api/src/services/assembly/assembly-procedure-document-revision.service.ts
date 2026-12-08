@@ -36,7 +36,7 @@ import { runAssemblyTransaction } from './assembly-transaction.js';
 import { saveBlankProcedurePage } from './assembly-procedure-document-blank.service.js';
 import { deleteProcedurePageRows } from './assembly-procedure-document-page-delete.js';
 import { moveProcedurePageRows } from './assembly-procedure-document-page-move.js';
-import { saveReorientedProcedurePage, updateReorientedProcedurePage } from './assembly-procedure-document-page-orientation.js';
+import { prepareReorientedProcedurePage, procedureEditConflict, updateReorientedProcedurePage } from './assembly-procedure-document-page-orientation.js';
 import { AssemblyProcedureDocumentService } from './assembly-procedure-document.service.js';
 import { copyProcedurePages, shiftProcedurePages } from './assembly-procedure-document-page-copy.js';
 
@@ -290,7 +290,12 @@ export class AssemblyProcedureDocumentRevisionService {
       ORDER BY d."id"
       FOR UPDATE OF d
     `;
-    const doc = locked.find(row => row.id === params.documentId);
+    const doc = await this.assertEditableRevision(tx, params, locked.find(row => row.id === params.documentId));
+    if (!locked.some(row => row.id === sourceDocumentId)) throw new ApiError(404, 'コピー元の手順書が見つかりません');
+    return doc;
+  }
+
+  private async assertEditableRevision(tx: Prisma.TransactionClient, params: PageInsertParams, doc: Pick<RevisionDocumentLockRow, 'id' | 'status' | 'isActive'> | null | undefined) {
     if (!doc) throw new ApiError(404, '手順書が見つかりません');
     await new AssemblyProcedureDocumentEditLeaseService().assertCanWrite(params.documentId, params.holderKey ?? null, tx, params.holderToken ?? null);
     // Read the sidecar after obtaining the row lock so waiting mutations see
@@ -301,11 +306,7 @@ export class AssemblyProcedureDocumentRevisionService {
     if (!revision || !revision.isRevisionHead || !doc.isActive || doc.status !== 'DRAFT') {
       throw new ApiError(409, '公開済みまたは旧版の手順書はoverlay編集できません');
     }
-    if (revision.editVersion !== params.expectedEditVersion) {
-      throw new ApiError(409, '手順書overlayが他の編集で更新されています。最新内容を再読込してください',
-        { currentEditVersion: revision.editVersion }, 'ASSEMBLY_PROCEDURE_EDIT_CONFLICT');
-    }
-    if (!locked.some(row => row.id === sourceDocumentId)) throw new ApiError(404, 'コピー元の手順書が見つかりません');
+    if (revision.editVersion !== params.expectedEditVersion) throw procedureEditConflict(revision.editVersion);
     return doc;
   }
 
@@ -393,26 +394,25 @@ export class AssemblyProcedureDocumentRevisionService {
   async togglePageOrientation(params: PageInsertParams & { pageIndex: number }) {
     const { documentId, pageIndex, expectedEditVersion } = params;
     if (![expectedEditVersion, pageIndex].every(n => Number.isInteger(n) && n >= 0)) throw new ApiError(400, '切り替えるページが不正です');
+    await this.assertEditableRevision(prisma, params, await prisma.assemblyProcedureDocument.findUnique({
+      where: { id: documentId }, select: { id: true, status: true, isActive: true }
+    }));
+    const nextPage = await prepareReorientedProcedurePage(documentId, pageIndex, expectedEditVersion);
     const documents = new AssemblyProcedureDocumentService(this.assetGc);
     const cleanup = (imageRelativePath: string) => documents.deleteImageIfUnused(imageRelativePath).catch(err => logger.warn({ err, documentId, imageRelativePath }, 'assembly_procedure_document_image_delete_failed'));
-    let newPath: string | undefined;
     const result = await runAssemblyTransaction(async tx => {
       await this.lockEditableDocument(tx, params);
-      const page = await tx.assemblyProcedureDocumentPage.findUnique({ where: { documentId_pageIndex: { documentId, pageIndex } } });
-      if (!page) throw new ApiError(400, '切り替えるページが存在しません');
-      const nextPage = await saveReorientedProcedurePage(page.imageRelativePath);
-      newPath = nextPage.imageRelativePath;
-      await updateReorientedProcedurePage(tx, documentId, pageIndex, nextPage);
+      await updateReorientedProcedurePage(tx, documentId, pageIndex, nextPage, expectedEditVersion);
       await tx.assemblyProcedureDocumentRevision.update({ where: { documentId }, data: { editVersion: { increment: 1 } } });
       const document = await tx.assemblyProcedureDocument.findUnique({ where: { id: documentId }, include: revisionDocumentInclude });
       if (!document) throw new ApiError(500, '台紙切替後の手順書を取得できませんでした');
-      return { document, from: nextPage.from, to: nextPage.to, oldPath: page.imageRelativePath };
+      return { document, from: nextPage.from, to: nextPage.to };
     }).catch(async error => {
-      if (newPath) await cleanup(newPath);
+      await cleanup(nextPage.imageRelativePath);
       throw error;
     });
-    await cleanup(result.oldPath);
-    return { document: result.document, from: result.from, to: result.to };
+    await cleanup(nextPage.oldPath);
+    return result;
   }
 
   async saveOverlays(params: AssemblyProcedureEditActor & {

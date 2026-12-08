@@ -6,7 +6,7 @@ import os from 'os';
 import path from 'path';
 import sharp from 'sharp';
 import type { Prisma } from '@prisma/client';
-import { projectOverlayBBoxToCrop, type AssemblyProcedureOverlayAssetMetadata, type OverlayRegionImage } from '@raspi-system/shared-types';
+import { isAssemblyProcedurePageLandscape, projectOverlayBBoxToCrop, type AssemblyProcedureOverlayAssetMetadata, type OverlayRegionImage } from '@raspi-system/shared-types';
 import { assemblyProcedureAssetRoiToPixels, type AssemblyProcedureAssetPixelRoi } from '../assembly-procedure-assets/assembly-procedure-asset-roi.js';
 import { composeRegionImage, composeRegionRgb } from '../assembly-procedure-assets/assembly-procedure-region-image.js';
 import { padPixels, pixelsToBox, selectRewriteText, unionBoxes } from '../assembly-procedure-assets/assembly-procedure-text-rewrite.js';
@@ -33,6 +33,7 @@ import type {
 import { getImageOcrLayoutPort } from '../ocr/image-ocr-runtime.js';
 import { AssemblyProcedureImageStorage } from '../../lib/assembly-procedure-image-storage.js';
 import { ApiError } from '../../lib/errors.js';
+import { readPdfPageLandscape } from '../../lib/pdf-converter.js';
 import { prisma } from '../../lib/prisma.js';
 import { assemblyProcedureAssetUrl } from './assembly-procedure-document-revision.serializer.js';
 import { assertBytes, lockSharedMaterialFile, prepareOverlayBlob } from './assembly-procedure-overlay-blob.js';
@@ -499,7 +500,7 @@ export class AssemblyProcedureDocumentAssetsService {
     const band = padPixels(selectionPixels, Math.max(selectionPixels.height, 48), width, height);
     const searchRoi = pixelsToBox({ ...band, left: 0, width }, width, height);
     const candidates = await this.extractRegionCandidates(params, editable, searchRoi, {
-      selection, pageBuffer: source.buffer, width, height
+      selection, pagePath, pageBuffer: source.buffer, width, height
     });
     const selected = selectRewriteText(candidates, selection, width, height);
     if (!selected) throw new ApiError(422, '文字が見つかりませんでした');
@@ -557,7 +558,7 @@ export class AssemblyProcedureDocumentAssetsService {
     params: RegionParams & { photoOnly?: boolean },
     editable: Awaited<ReturnType<AssemblyProcedureDocumentAssetsService['assertEditable']>>,
     roi: AssemblyProcedureRegionBBox,
-    rewrite?: { selection: AssemblyProcedureRegionBBox; pageBuffer: Buffer; width: number; height: number }
+    rewrite?: { selection: AssemblyProcedureRegionBBox; pagePath: string; pageBuffer: Buffer; width: number; height: number }
   ): Promise<AssemblyProcedureTextCandidate[]> {
     const storageKeys = await this.regionAssets(params.documentId, editable.revisionMetadata!.revisionRootId, params.overlays ?? [], roi);
     const sourceAsset = editable.revisionMetadata?.sourceAsset;
@@ -566,40 +567,30 @@ export class AssemblyProcedureDocumentAssetsService {
       sourceAsset.contentType.trim().toLowerCase() === 'application/pdf';
     const selectionHasOverlay = rewrite && params.overlays?.some(({ bbox }) =>
       projectOverlayBBoxToCrop(bbox, rewrite.selection) !== null);
+    let pageBuffer = rewrite?.pageBuffer;
     if (isPdfSource && !selectionHasOverlay && !params.photoOnly) {
       try {
+        const pagePath = rewrite?.pagePath ?? await this.pageImagePath(params.documentId, params.pageIndex);
+        pageBuffer ??= (await AssemblyProcedureImageStorage.readImage(pagePath)).buffer;
+        const { width, height } = rewrite ?? await pageDimensions(pageBuffer);
+        const landscape = isAssemblyProcedurePageLandscape({ width, height }, pagePath);
         const candidates = await this.withTemporarySourcePdf(
           sourceAsset.storageKey,
-          (pdfPath) =>
-            this.textCandidates.extractCandidates({
-              pdfPath,
-              pageIndex: params.pageIndex,
-              roi: rewrite ? FULL_PAGE : roi,
-            }),
+          async (pdfPath) =>
+            width > 0 && height > 0 && landscape === await readPdfPageLandscape(pdfPath, params.pageIndex)
+              ? this.textCandidates.extractCandidates({
+                pdfPath,
+                pageIndex: params.pageIndex,
+                roi: rewrite ? FULL_PAGE : roi,
+              }) : [],
         );
         if (rewrite) {
           if (candidates.some(({ bounds }) => bounds && projectOverlayBBoxToCrop(bounds, rewrite.selection))) {
             return candidates;
           }
         } else if (candidates.length > 0) {
-          let roiAspectRatio = 1;
-          try {
-            const source = await this.pageImage(params.documentId, params.pageIndex);
-            const metadata = await sharp(source.buffer, { failOn: 'none', limitInputPixels: 40_000_000 }).metadata();
-            const pageWidth = metadata.width ?? 0;
-            const pageHeight = metadata.height ?? 0;
-            if (pageWidth > 0 && pageHeight > 0) {
-              roiAspectRatio =
-                (pageWidth * roi.widthRatio) / (pageHeight * roi.heightRatio);
-            }
-          } catch (error) {
-            if (error instanceof Error && error.message.includes('Input image exceeds pixel limit')) {
-              throw new ApiError(400, '画像の画素数が大きすぎます');
-            }
-            // Keep valid Poppler candidates when the preview image is unavailable.
-          }
           return mapSourceBounds(
-            groupAssemblyProcedureTextCandidates(candidates, roiAspectRatio),
+            groupAssemblyProcedureTextCandidates(candidates, (width * roi.widthRatio) / (height * roi.heightRatio)),
             roi,
           );
         }
@@ -609,7 +600,7 @@ export class AssemblyProcedureDocumentAssetsService {
       }
     }
 
-    const pageBuffer = rewrite?.pageBuffer ?? (await this.pageImage(params.documentId, params.pageIndex)).buffer;
+    pageBuffer ??= (await this.pageImage(params.documentId, params.pageIndex)).buffer;
     try {
       const cropped = await this.regionImage(pageBuffer, roi, params.overlays ?? [], storageKeys, params.photoOnly);
       const imageBytes = !rewrite && params.overlays?.length
