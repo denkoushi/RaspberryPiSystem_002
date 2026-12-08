@@ -2574,6 +2574,38 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
       expect(secondText()).toMatchObject({ text: '確定した文' });
     });
 
+    it('delete: discards the older copy written while typing when the result no longer differs from the saved document', async () => {
+      const first = { ...createOverlayForRange('TEXT', 0, range), id: 'first', text: '保存済み' };
+      const second = { ...createOverlayForRange('TEXT', 1, range), id: 'second', text: '保存済み' };
+      const document = makeDocument({ pages: threePages({ 0: [first], 1: [second] }) });
+      const hook = await ready(document);
+      act(() => hook.result.current.onInlineDraftChange({ ...first, kind: 'TEXT', text: '入力中' }));
+      await waitFor(() => expect(readAssemblyDocumentEditorRecovery(window.localStorage, document.id)).toMatchObject({ editVersion: 0 }));
+      apiMocks.deletePage.mockResolvedValue({ ...document, ...nextVersion, pages: [{ ...document.pages[1], pageIndex: 0, overlays: [{ ...second, pageIndex: 0 }] }, { ...document.pages[2], pageIndex: 1 }] });
+      await act(async () => hook.result.current.deletePage(0));
+      await waitFor(() => expect(readAssemblyDocumentEditorRecovery(window.localStorage, document.id)).toBeNull());
+      expect(hook.result.current.recoveryPending).toBeNull();
+    });
+
+    it('orientation: a flush that commits through the editor leaves exactly one undo step', async () => {
+      const first = { ...createOverlayForRange('TEXT', 0, range), id: 'first', text: '保存済み' };
+      const document = makeDocument({ pages: threePages({ 0: [first] }) });
+      const hook = await ready(document);
+      const typed = { ...first, kind: 'TEXT' as const, text: '確定した文' };
+      act(() => hook.result.current.onInlineDraftChange(typed));
+      act(() => hook.result.current.registerInlineTextFlush(() => {
+        hook.result.current.commitInlineText(typed);
+        hook.result.current.onInlineDraftChange(null);
+        return typed;
+      }));
+      apiMocks.togglePageOrientation.mockResolvedValue({ document: { ...document, ...nextVersion }, from: { width: 100, height: 200 }, to: { width: 200, height: 100 } });
+      await act(async () => hook.result.current.togglePageOrientation(0));
+      expect(hook.result.current.elements).toEqual([expect.objectContaining({ id: 'first', text: '確定した文' })]);
+      act(() => hook.result.current.undo());
+      expect(hook.result.current.elements).toEqual([expect.objectContaining({ id: 'first', text: '保存済み' })]);
+      expect(hook.result.current.canUndo).toBe(false);
+    });
+
     it('orientation: commits an inline draft without a registered flush before the page turns', async () => {
       const first = { ...createOverlayForRange('TEXT', 0, range), id: 'first', text: '保存済み' };
       const document = makeDocument({ pages: threePages({ 0: [first] }) });

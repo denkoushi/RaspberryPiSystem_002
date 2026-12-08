@@ -66,7 +66,11 @@ export function useAssemblyDocumentEditorRecovery(input: {
         setPending(null);
         void (async () => {
           await onDiscardMaterials?.(stored.materialPlacements ?? []);
-          clearAssemblyDocumentEditorRecovery(window.localStorage, documentId);
+          // A newer copy may have been written while the materials were released; clear only the stale one.
+          const current = readAssemblyDocumentEditorRecovery(window.localStorage, documentId);
+          if (current?.baseUpdatedAt === stored.baseUpdatedAt && current.editVersion === stored.editVersion) {
+            clearAssemblyDocumentEditorRecovery(window.localStorage, documentId);
+          }
         })().catch(() => onStorageError?.());
       } else setPending(stored);
     } catch {
