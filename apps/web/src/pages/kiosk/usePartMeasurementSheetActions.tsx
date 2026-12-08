@@ -19,7 +19,7 @@ type SheetError = { response?: { status?: number; data?: { errorCode?: string } 
 
 export function usePartMeasurementSheetActions({
   sheetId, status, clientKey, busy, setBusy, setMessage, runDraftAction, onCancelled, load, onSheetUpdated,
-  production = true
+  onLockTransferred, production = true
 }: {
   sheetId: string | undefined;
   status: PartMeasurementSheetDto['status'] | undefined;
@@ -31,6 +31,7 @@ export function usePartMeasurementSheetActions({
   onCancelled: () => void;
   load: () => Promise<void>;
   onSheetUpdated: (response: SheetResponse) => void;
+  onLockTransferred?: () => Promise<void>;
   production?: boolean;
 }) {
   const [dialog, setDialog] = useState<{ action: SheetAction; reason: string } | null>(null);
@@ -74,6 +75,7 @@ export function usePartMeasurementSheetActions({
       onSheetUpdated(updated);
       setLockPrompt(null);
       setMessage('編集ロックを引き継ぎました。');
+      await onLockTransferred?.();
     }), '引き継ぎに失敗しました。');
   };
 

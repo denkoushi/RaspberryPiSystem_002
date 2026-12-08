@@ -359,6 +359,22 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     expect(screen.getByDisplayValue('15')).toBeInTheDocument();
   });
 
+  it('U205 applies the employee tag read during the lock after taking over', async () => {
+    const draft = buildDraftSheet();
+    const signed = { ...draft, employeeNameSnapshot: 'B さん' };
+    mocks.getSheet.mockResolvedValue({ sheet: draft, session: null });
+    mocks.nfcEvent = { uid: 'tag-b', timestamp: '2026-12-08T00:00:00Z' };
+    mocks.patchSheet.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PART_MEASUREMENT_EDIT_LOCKED' } } })
+      .mockResolvedValue({ sheet: signed, session: null });
+    mocks.transferLock.mockResolvedValue({ sheet: draft, session: null });
+    render(pageTree());
+    fireEvent.click(await screen.findByRole('button', { name: '引き継ぐ' }));
+    await screen.findByText('編集ロックを引き継ぎました。');
+    await waitFor(() => expect(mocks.patchSheet).toHaveBeenCalledTimes(2));
+    expect(mocks.patchSheet).toHaveBeenLastCalledWith('sheet-1', { employeeTagUid: 'tag-b' }, 'test-client');
+    expect(mocks.patchSheet.mock.invocationCallOrder[1]).toBeGreaterThan(mocks.transferLock.mock.invocationCallOrder[0]);
+  });
+
   it('U40 closes cancellation and clears its reason when selecting another sheet', async () => {
     mockTwoDraftSheets();
     render(pageTree());

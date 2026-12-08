@@ -39,6 +39,7 @@ export function KioskPartMeasurementEditPage() {
   const isActiveRoute = useMatch('/kiosk/part-measurement/edit/:sheetId');
   const nfcEvent = useNfcStream(Boolean(isActiveRoute));
   const lastNfcKeyRef = useRef<string | null>(null);
+  const lockedTagRef = useRef<{ sheetId: string; uid: string } | null>(null); // 編集ロック中に読んだ社員証。引き継ぎ後に反映する
   const scheduledSaveRef = useRef<{ timer: ReturnType<typeof setTimeout>; send: () => void } | null>(null);
   const editView = useMemo(() => ({ sheetId, savedCells: new Map<string, string | null | undefined>() }), [sheetId]);
   const activeViewRef = useRef<typeof editView | null>(null);
@@ -152,6 +153,22 @@ export function KioskPartMeasurementEditPage() {
       setSheet(updated);
       if (nextSession) setSession(nextSession);
       syncCellsFromSheet(updated);
+    },
+    onLockTransferred: async () => {
+      const tag = lockedTagRef.current;
+      lockedTagRef.current = null;
+      if (!tag || tag.sheetId !== sheetId) return;
+      try {
+        const { sheet: updated, session: nextSession } =
+          await patchPartMeasurementSheet(tag.sheetId, { employeeTagUid: tag.uid }, clientKey);
+        if (!isCurrentView() || updated.id !== sheetId) return;
+        setSheet(updated);
+        if (nextSession) setSession(nextSession);
+      } catch (e: unknown) {
+        if (!isCurrentView()) return;
+        const err = e as { response?: { data?: { message?: string } } };
+        setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
+      }
     }
   });
 
@@ -223,13 +240,15 @@ export function KioskPartMeasurementEditPage() {
         const { sheet: updated, session: nextSession } = await queueSave(sheet.id, () =>
           patchPartMeasurementSheet(sheet.id, { employeeTagUid: nfcEvent.uid }, clientKey)
         );
+        lockedTagRef.current = null;
         if (!isCurrentView() || updated.id !== sheetId) return;
         setSheet(updated);
         if (nextSession) setSession(nextSession);
         setMessage(null);
       } catch (e: unknown) {
+        const err = e as { response?: { status?: number; data?: { message?: string } } };
+        if (err.response?.status === 409) lockedTagRef.current = { sheetId: sheet.id, uid: nfcEvent.uid };
         if (!isCurrentView()) return;
-        const err = e as { response?: { data?: { message?: string } } };
         reportLock(e, true);
         setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
       }
