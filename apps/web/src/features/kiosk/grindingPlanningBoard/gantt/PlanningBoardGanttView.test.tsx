@@ -319,7 +319,11 @@ describe('PlanningBoardGanttView', () => {
     const view = render(<Board category="cutting" />);
     fireEvent.click(screen.getByTestId('planning-gantt-bar-a'));
     const strip = within(screen.getByRole('region', { name: '工程のつながり' }));
-    expect(strip.getByRole('button', { name: '未完了に戻す' })).toBeInTheDocument();
+    const completedStep = strip.getByRole('button', { name: '工順20 305' });
+    expect(within(completedStep.parentElement!).getByText('✓')).toBeInTheDocument();
+    expect(strip.queryByRole('button', { name: '戻す' })).not.toBeInTheDocument();
+    fireEvent.click(completedStep);
+    expect(strip.getByRole('button', { name: '戻す' })).toBeInTheDocument();
     const button = strip.getByRole('button', { name: '取り付け' });
     expect(button).toHaveTextContent(/^段$/);
     expect(button).toHaveAttribute('aria-pressed', 'false');
@@ -1757,6 +1761,29 @@ describe('forward PlanningBoardGanttView', () => {
     expect(screen.queryByRole('group', { name: '工程の数' })).not.toBeInTheDocument();
   });
 
+  it.each([
+    [1, 2, '2／5'], [2, 2, '2-3／5'], [2, undefined, '2個']
+  ] as const)('shows the same quantity for a piece of %i at position %s in the bar and strip', (quantity, piecePosition, label) => {
+    const siblings = [1, quantity, 4 - quantity].map((size, index) => item({
+      itemId: `piece:${index}`, kind: 'piece', parentItemId: 'parent', pieceId: String(index),
+      piecePosition: index === 1 ? piecePosition : index + 1, plannedQuantity: size, parentPlannedQuantity: 5,
+      requiredMinutes: 480
+    }));
+    const values = forwardProps(siblings);
+    const { result } = renderHook(() => usePlanningBoardPieceActions({ createEnabled: true, enabled: true,
+      resourceCategories: { '305': 'cutting' }, selectedItems: siblings, changePieces: vi.fn() }));
+    render(<PlanningBoardPiecesContext.Provider value={result.current}>
+      <PlanningBoardGanttView {...values} scale={1} chainItems={[...siblings].reverse()} selectedItemIds={new Set(siblings.map(({ itemId }) => itemId))} />
+    </PlanningBoardPiecesContext.Provider>);
+    const bar = screen.getByTestId('planning-gantt-bar-piece:1');
+    expect(bar).toHaveTextContent(label);
+    if (piecePosition !== undefined) expect(within(bar).getByText(label)).toHaveClass('font-bold');
+    tap(bar);
+    const strip = screen.getByTestId('planning-gantt-chain-strip');
+    expect(strip.querySelector('[data-planning-board-quantity-item="piece:1"]')).toHaveTextContent(`${label} ▾`);
+    expect(strip.querySelector('[aria-current="step"]')).toHaveAccessibleName(`工順10 ${label} 305`);
+  });
+
   it('opens the split popover from a clipped bar in single-resource mode and keeps the original item', async () => {
     const entry = item({ plannedQuantity: 6, requiredMinutes: 1200 });
     const changePieces = vi.fn().mockResolvedValue(undefined);
@@ -2036,50 +2063,61 @@ describe('forward PlanningBoardGanttView', () => {
     else expect(values.resourceMove.onResourceReorder).toHaveBeenCalledWith(entries[0], entries[1], 'before');
   });
   it('includes completed pieces only in the forward strip and restores them to the gantt', () => {
-    const completed = item({ itemId: 'done', kind: 'piece', parentItemId: 'first', piecePosition: 1, processOrder: '10', isCompleted: true });
-    const pending = item({ itemId: 'pending', kind: 'piece', parentItemId: 'first', piecePosition: 2, processOrder: '10', requiredMinutes: 60 });
+    const piece = { kind: 'piece', parentItemId: 'first', processOrder: '10', parentPlannedQuantity: 5 } as const;
+    const completed = item({ ...piece, itemId: 'done', piecePosition: 1, plannedQuantity: 1, isCompleted: true });
+    const hidden = item({ ...piece, itemId: 'hidden', piecePosition: 2, plannedQuantity: 1, standardHoursMissing: true });
+    const pending = item({ ...piece, itemId: 'pending', piecePosition: 3, plannedQuantity: 2, requiredMinutes: 480 });
+    const elsewhere = item({ ...piece, itemId: 'elsewhere', piecePosition: 4, plannedQuantity: 1, originalResourceCd: '306' });
     const last = item({ itemId: 'last', processOrder: '20', requiredMinutes: 60 });
     const imported = item({ itemId: 'imported', processOrder: '30', isCompleted: true, completionSource: 'import' });
     const other = item({ itemId: 'other', fhincd: 'OTHER', isCompleted: true });
     const onCompleteToggle = vi.fn();
-    const source = [last, other, pending, imported, completed];
+    const source = [last, other, pending, imported, completed, hidden, elsewhere];
     const draw = (restored = false) => <PlanningBoardGanttView {...forwardProps(restored ? [{ ...completed, isCompleted: false }, pending, last] : [pending, last])}
       chainItems={source} onCompleteToggle={onCompleteToggle} />;
     const view = render(draw());
-    tap(screen.getByTestId('planning-gantt-bar-pending'));
-    const strip = screen.getByTestId('planning-gantt-chain-strip');
-    const steps = within(strip).getAllByRole('button', { name: /工順\d/ });
-    expect(steps).toHaveLength(4);
-    expect(steps.map((step) => step.firstElementChild?.textContent)).toEqual(['1', '1', '2', '3']);
-    expect(strip).toHaveTextContent('3工程');
+    const pendingBar = screen.getByTestId('planning-gantt-bar-pending');
+    tap(pendingBar);
+    const strip = within(screen.getByTestId('planning-gantt-chain-strip'));
+    expect(strip.getAllByText(/^工順\d+$/).map((heading) => heading.parentElement!.textContent)).toEqual(['1工順10', '2工順20', '3工順30']);
+    expect(strip.getByText(/3工程/)).toBeInTheDocument();
+    expect(strip.getByText('1／5')).toBeInTheDocument();
+    expect(strip.getByText('3-4／5')).toBeInTheDocument();
     expect(screen.queryByTestId('planning-gantt-bar-done')).toBeNull();
     expect(screen.queryByTestId('planning-gantt-bar-imported')).toBeNull();
     expect(screen.getByTestId('planning-gantt-chain-badge-last')).toHaveTextContent(/^2$/);
-    expect(steps[0]).toHaveClass('opacity-45', 'h-[30px]');
-    expect(steps[0]).toBeDisabled();
-    const lines = steps[0]!.querySelectorAll('strong');
-    expect([...lines].map((line) => line.textContent)).toEqual(['工順10', '305']);
-    expect(lines[0]?.parentElement).toHaveClass('gap-1.5', 'whitespace-nowrap');
-    expect(lines[1]).toHaveClass('text-slate-700');
-    fireEvent.click(steps[0]!);
-    expect(steps[0]).not.toHaveAttribute('aria-current');
-    expect(within(strip).getByRole('button', { name: '取込で完了' })).toBeDisabled();
-    fireEvent.click(within(strip).getByRole('button', { name: '未完了に戻す' }));
+    const completedStep = strip.getByRole('button', { name: '工順10 1／5 305' });
+    expect(completedStep).toHaveClass('text-slate-400');
+    expect(strip.queryByRole('button', { name: '戻す' })).not.toBeInTheDocument();
+    fireEvent.click(completedStep);
+    expect(completedStep).not.toHaveAttribute('aria-current');
+    expect(strip.getByText('取込')).toHaveAttribute('title', '取込で完了');
+    fireEvent.click(strip.getByRole('button', { name: '戻す' }));
     expect(onCompleteToggle).toHaveBeenCalledExactlyOnceWith(completed, 'incomplete');
     view.rerender(draw(true));
     expect(screen.getByTestId('planning-gantt-bar-done')).toBeInTheDocument();
-    const restoredStep = within(screen.getByTestId('planning-gantt-chain-strip')).getAllByRole('button', { name: /工順10/ })[0]!;
-    expect(restoredStep).toBeEnabled();
-    expect(restoredStep).not.toHaveClass('opacity-45');
+    expect(strip.getByRole('button', { name: '工順10 1／5 305' })).toHaveClass('text-slate-700');
   });
   it('does not call onStep for a completed strip entry', () => {
     const completed = item({ kind: 'piece', isCompleted: true });
     const onStep = vi.fn();
     render(<PlanningBoardChainStrip bottom={0} bars={[{ item: completed, resource: '305' }]} selectedItemIds={new Set()}
       resourceNameMap={{}} currentItemId={null} onStep={onStep} onClose={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: /工順10/ }));
+    fireEvent.click(screen.getByText('305'));
     expect(onStep).not.toHaveBeenCalled();
     expect(document.querySelector('[data-planning-board-quantity-item]')).toBeNull();
+  });
+  it('keeps the raised strip step interactive while letting the transparent padding pass pointer events through', () => {
+    const onStep = vi.fn();
+    const bar = { item: item(), resource: '305' };
+    render(<PlanningBoardChainStrip bottom={0} bars={[bar]} selectedItemIds={new Set()}
+      resourceNameMap={{}} currentItemId={bar.item.itemId} onStep={onStep} onClose={vi.fn()} />);
+    const strip = screen.getByTestId('planning-gantt-chain-strip');
+    const scroller = strip.firstElementChild;
+    expect(scroller).toHaveClass('pointer-events-none', 'overflow-x-auto');
+    expect(scroller?.firstElementChild).toHaveClass('pointer-events-auto');
+    fireEvent.click(within(strip).getByRole('button', { name: /工順/ }));
+    expect(onStep).toHaveBeenCalledExactlyOnceWith(bar);
   });
   it('focuses a part across resource rows in process order, switches parts and toggles closed', () => {
     const values = forwardProps(chainItems());
@@ -2102,8 +2140,8 @@ describe('forward PlanningBoardGanttView', () => {
     expect(document.querySelector('[data-planning-gantt-pan-cover]')).toBeNull();
     expect(strip).toHaveTextContent('26-1001 · P1 · 2工程');
     const steps = within(strip).getAllByRole('button');
-    expect(steps[0]).toHaveTextContent('工順2305');
-    expect(steps[1]).toHaveTextContent('工順20306 NC研削盤');
+    expect(steps[0]).toHaveTextContent('305');
+    expect(steps[1]).toHaveTextContent('306 NC研削盤');
     expect(a).toHaveClass('outline-emerald-300');
     expect(a).not.toHaveClass('outline-white');
     expect(a).toHaveAttribute('aria-pressed', 'true');
@@ -2194,8 +2232,8 @@ describe('forward PlanningBoardGanttView', () => {
     tap(screen.getByTestId('planning-gantt-bar-a'));
     expect(viewport).toHaveStyle({ height: expectedHeight });
     const tappedStep = within(screen.getByTestId('planning-gantt-chain-strip')).getAllByRole('button').find((button) => button.getAttribute('aria-current') === 'step');
-    expect(tappedStep).toHaveTextContent(/^1工順/);
-    expect(tappedStep).toHaveClass('bg-yellow-400');
+    expect(tappedStep).toHaveAccessibleName(/工順/);
+    expect(tappedStep?.parentElement).toHaveClass('bg-yellow-400', '-translate-y-[14px]');
     const path = screen.getByTestId('planning-gantt-chain-link');
     const expectPath = (pixelsPerDay: number) => {
       const x1 = 168 + (segments.at(-1)!.end - values.layout.start) * pixelsPerDay - 2;
@@ -2211,7 +2249,7 @@ describe('forward PlanningBoardGanttView', () => {
     const step = within(screen.getByTestId('planning-gantt-chain-strip')).getByRole('button', { name: /工順20/ });
     fireEvent.click(step);
     expect(step).toHaveAttribute('aria-current', 'step');
-    expect(step).toHaveClass('bg-yellow-400', 'ring-slate-900');
+    expect(step.parentElement).toHaveClass('bg-yellow-400', 'h-[42px]', 'rounded-md');
     expect(viewport.scrollLeft).toBeCloseTo(66);
     expect(viewport.scrollTop).toBe(164);
     const scrollTo = vi.fn();
@@ -2311,7 +2349,7 @@ describe('forward PlanningBoardGanttView', () => {
     expect(within(screen.getByTestId('planning-gantt-chain-strip')).getByText(/· 1工程$/)).toBeInTheDocument();
     expect(within(screen.getByTestId('planning-gantt-chain-strip')).queryByText('→')).not.toBeInTheDocument();
   });
-  it('orders sibling pieces by position and numbers the strip and bars 1,2,2,2', () => {
+  it('orders sibling pieces by position and renders only one strip heading per process', () => {
     const pieces = [
       { itemId: 'piece:a', piecePosition: 3 },
       { itemId: 'piece:z', piecePosition: 1 },
@@ -2320,8 +2358,8 @@ describe('forward PlanningBoardGanttView', () => {
     const entries = [pieces[0]!, item({ plannedQuantity: 3, requiredMinutes: 60 }), pieces[1]!, pieces[2]!];
     render(<PieceGantt items={entries} />);
     tap(screen.getByTestId('planning-gantt-bar-a'));
-    const steps = within(screen.getByTestId('planning-gantt-chain-strip')).getAllByRole('button', { name: /工順/ });
-    expect(steps.map((step) => step.firstElementChild?.textContent)).toEqual(['1', '2', '2', '2']);
+    const headings = within(screen.getByTestId('planning-gantt-chain-strip')).getAllByText(/^工順\d+$/);
+    expect(headings.map((heading) => heading.parentElement!.textContent)).toEqual(['1工順10', '2工順20']);
     const orderedIds = ['a', 'piece:z', 'piece:m', 'piece:a'];
     expect(within(screen.getByTestId('planning-gantt-chain-strip')).getAllByRole('button', { name: /の数量/ })
       .map((button) => button.getAttribute('data-planning-board-quantity-item'))).toEqual(orderedIds);
@@ -2334,7 +2372,8 @@ describe('forward PlanningBoardGanttView', () => {
     render(<PlanningBoardGanttView {...values} />);
     tap(screen.getByTestId('planning-gantt-bar-a'));
     const strip = screen.getByTestId('planning-gantt-chain-strip');
-    expect(within(strip).getByRole('button', { name: /工順10/ })).toHaveTextContent(/^1工順10305$/);
+    expect(within(strip).getByText('工順10').parentElement).toHaveTextContent(/^1工順10$/);
+    expect(within(strip).getByRole('button', { name: /工順10/ })).toHaveTextContent(/^305$/);
     expect(within(strip).getByRole('button', { name: /工順20/ })).not.toHaveTextContent(/所要不明|遅れ見込み|予定|〜/);
   });
   it.each([['a', 'b', 300, 'after'], ['b', 'a', 0, 'before']] as const)('drags %s %s %i %s with a green insertion marker', (source, target, destination, placement) => {
