@@ -69,16 +69,13 @@ function isPipeThreadJudgementItem(item: TemplateItemInput): boolean {
 
 function normalizeTemplateItemValueKind(item: TemplateItemInput): 'NUMERIC' | 'JUDGEMENT' {
   const valueKind = item.valueKind === 'judgement' ? 'JUDGEMENT' : 'NUMERIC';
-  const isPipeThread = isPipeThreadJudgementItem(item);
   if (valueKind === 'JUDGEMENT') {
-    if (!isPipeThread || item.depthMode === 'through') {
+    if (!isPipeThreadJudgementItem(item) || item.depthMode === 'through') {
       throw new ApiError(400, 'OK/NG判定は「ネジ穴深さ / 管用」の測定点だけに設定できます');
     }
     if (item.nominalValue != null || item.lowerLimit != null || item.upperLimit != null) {
       throw new ApiError(400, '管用ネジのOK/NG判定には基準値・公差を設定できません');
     }
-  } else if (isPipeThread) {
-    throw new ApiError(400, '管用ネジはOK/NG判定として設定してください');
   }
   return valueKind;
 }

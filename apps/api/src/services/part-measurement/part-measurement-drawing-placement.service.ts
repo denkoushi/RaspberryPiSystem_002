@@ -1,4 +1,4 @@
-import { Prisma, type PartMeasurementProcessGroup, type PartMeasurementTemplateItem } from '@prisma/client';
+import { Prisma, PartMeasurementProcessGroup, type PartMeasurementTemplateItem } from '@prisma/client';
 
 import { env } from '../../config/env.js';
 import { baselinePlacementAllowed } from '../../config/env/inspection-drawing-baseline-clients.js';
@@ -27,7 +27,7 @@ import { transferItemsByLayout } from './part-measurement-drawing-placement-layo
 
 import { transferItemsSemantically, unplacedSemanticItems } from './part-measurement-drawing-placement-semantic.js';
 
-import { siblingMatchesSchema, SIBLING_MATCH_VERSION } from './part-measurement-drawing-sibling-match.js';
+import { FINAL_NO_MATCH_METHOD, siblingMatchesSchema, SIBLING_MATCH_VERSION } from './part-measurement-drawing-sibling-match.js';
 import { PartMeasurementDrawingSiblingMatchService } from './part-measurement-drawing-sibling-match.service.js';
 
 const BASELINE_KINDS_BY_PROCESS_GROUP: Partial<Record<PartMeasurementProcessGroup, readonly string[]>> = {
@@ -99,12 +99,14 @@ type EditorProposal = PartMeasurementDrawingPlacementEditorResult['proposals'][n
 
 function sourceItems(items: PartMeasurementTemplateItem[]): PlacementSourceItem[] {
   return items.flatMap((item) => {
-    if (item.markerXRatio === null || item.markerYRatio === null || item.nominalValue === null) return [];
+    if (item.markerXRatio === null || item.markerYRatio === null) return [];
+    if (item.nominalValue === null && item.valueKind !== 'JUDGEMENT' && item.depthMode !== 'THROUGH') return [];
     return [{
       id: item.id,
       sortOrder: item.sortOrder,
       measurementLabel: item.measurementLabel,
-      nominalValue: item.nominalValue.toNumber(),
+      measurementPoint: item.measurementPoint,
+      nominalValue: numeric(item.nominalValue),
       lowerLimit: numeric(item.lowerLimit),
       upperLimit: numeric(item.upperLimit),
       depthMode: item.depthMode,
@@ -291,15 +293,40 @@ export class PartMeasurementDrawingPlacementService {
             unplacedCount: transfers.filter((entry) => entry.status === 'UNPLACED').length,
             proposals: { create: transfers.map((entry) => {
               const original = originalItems.get(entry.item.id)!;
+              const { measurementPoint, measurementLabel } = original;
+              const oldDepth = entry.item.nominalValue;
+              const newDepth = entry.nominalValue;
+              let updatedPoint = measurementPoint;
+              if (semantic && measurementLabel === 'ネジ穴深さ' && measurementPoint.startsWith(`${measurementLabel} `)) {
+                let supplement = measurementPoint.slice(measurementLabel.length);
+                if (oldDepth !== null && newDepth !== null && oldDepth !== newDepth) {
+                  supplement = supplement.replace(
+                    /(深(?:[さサ])?\s*)([0-9]+(?:[.,][0-9]+)?)/g,
+                    (match, prefix: string, depth: string) => Number(depth.replace(',', '.')) === oldDepth
+                      ? `${prefix}${newDepth}` : match
+                  );
+                }
+                const call = entry.dimension?.kind === 'thread'
+                  ? entry.dimension.text.normalize('NFKC').match(/\bM\s*(\d+(?:[.,]\d+)?)(?![\d.,])/u)?.[1]
+                  : undefined;
+                if (call) {
+                  supplement = supplement.replace(
+                    /^(\s+(?:(?:正面|背面|両面)\s+)?)M\d+(?:\.\d+)?(?=\s|$)/u,
+                    (_match, prefix: string) => `${prefix}M${call.replace(',', '.')}`
+                  );
+                }
+                updatedPoint = measurementLabel + supplement;
+              }
               return {
                 visualTemplateId,
                 sourceItemId: entry.item.id,
                 status: entry.status,
                 sortOrder: entry.item.sortOrder,
                 measurementLabel: entry.item.measurementLabel,
-                measurementPoint: original.measurementPoint,
+                measurementPoint: updatedPoint,
                 decimalPlaces: original.decimalPlaces,
-                nominalValue: (semantic || layout) ? entry.nominalValue : original.nominalValue!,
+                // The proposal column requires a number; the point's mode still controls saving without a nominal.
+                nominalValue: (semantic || layout ? entry.nominalValue : original.nominalValue) ?? 0,
                 lowerLimit: (semantic || layout || entry.lowerLimit !== entry.item.lowerLimit) ? entry.lowerLimit : original.lowerLimit,
                 upperLimit: (semantic || layout || entry.upperLimit !== entry.item.upperLimit) ? entry.upperLimit : original.upperLimit,
                 depthMode: entry.item.depthMode,
@@ -327,9 +354,9 @@ export class PartMeasurementDrawingPlacementService {
   private async existingItems(visualTemplateId: string, processGroup: PartMeasurementProcessGroup): Promise<PlacementExistingItem[]> {
     const items = await prisma.partMeasurementTemplateItem.findMany({
       where: { template: { visualTemplateId, isActive: true, processGroup } },
-      select: { measurementLabel: true, nominalValue: true }
+      select: { measurementLabel: true, nominalValue: true, measurementPoint: true, depthMode: true, valueKind: true }
     });
-    return items.map((item) => ({ measurementLabel: item.measurementLabel, nominalValue: numeric(item.nominalValue) }));
+    return items.map((item) => ({ ...item, nominalValue: numeric(item.nominalValue) }));
   }
 
   private async baselineExistingItems(visualTemplateId: string, processGroup: PartMeasurementProcessGroup): Promise<BaselineExistingItem[]> {
@@ -385,15 +412,18 @@ export class PartMeasurementDrawingPlacementService {
     const result = await this.ensureRun(visualTemplateId, { processGroup, allowInference: false });
     if (!result.run) return { status: result.status, sourceDrawingName: null, proposals: [], unplaced: [] };
     const existingItems = await this.existingItems(visualTemplateId, processGroup);
+    const remaining = result.run.proposals.filter((row) => (row.status === 'PROPOSED' || row.status === 'UNPLACED') &&
+      !placementItemAlreadyExists({
+        ...row,
+        // The proposal column stores zero when the original OK/NG or through point has no nominal.
+        nominalValue: (row.valueKind === 'JUDGEMENT' || row.depthMode === 'THROUGH') && row.nominalValue.isZero()
+          ? null : row.nominalValue.toNumber()
+      }, existingItems));
     return {
       status: result.status,
       sourceDrawingName: result.run.sourceVisualTemplate?.name ?? null,
-      proposals: result.run.proposals
-        .filter((row) => row.status === 'PROPOSED' && !placementItemAlreadyExists({
-          measurementLabel: row.measurementLabel, nominalValue: row.nominalValue.toNumber()
-        }, existingItems))
-        .map((row) => toEditorProposal(row)),
-      unplaced: result.run.proposals.filter((row) => row.status === 'UNPLACED').map((row) => ({
+      proposals: remaining.filter((row) => row.status === 'PROPOSED').map(toEditorProposal),
+      unplaced: remaining.filter((row) => row.status === 'UNPLACED').map((row) => ({
         id: row.id, measurementLabel: row.measurementLabel,
         measurementPoint: row.measurementPoint, decimalPlaces: row.decimalPlaces,
         nominalValue: row.nominalValue.toNumber(), lowerLimit: numeric(row.lowerLimit), upperLimit: numeric(row.upperLimit),
@@ -489,6 +519,8 @@ export class PartMeasurementDrawingPlacementService {
       LEFT JOIN "PartMeasurementDrawingSiblingMatch" s ON s."visualTemplateId" = m."id"
         AND s."drawingImageFingerprint" = m."drawingImageFingerprint" AND s."matchVersion" = ${SIBLING_MATCH_VERSION}
       WHERE s."id" IS NULL OR s."status" = 'PENDING'::"PartMeasurementDrawingSiblingMatchStatus"
+        OR (s."status" = 'NO_MATCH' AND s."siblings" = '[]'::jsonb AND s."lastError" IS NULL
+          AND s."method" <> ${FINAL_NO_MATCH_METHOD})
       ORDER BY (s."id" IS NULL) ASC, COALESCE(s."updatedAt", m."createdAt") ASC, m."id" ASC LIMIT ${batchLimit}
     `;
     const counts = { scanned: targets.length, matched: 0, noMatch: 0, deferred: 0, jev: 0,
@@ -507,6 +539,8 @@ export class PartMeasurementDrawingPlacementService {
         log.warn({ err: error, visualTemplateId: target.id }, 'drawing sibling match failed');
       }
     }
+    const placementVersions = Prisma.join(Object.values(PartMeasurementProcessGroup).map((group) =>
+      Prisma.sql`(${group}::"PartMeasurementProcessGroup", ${placementVersionFor(group)}::text)`));
     const rows = await prisma.$queryRaw<Array<{ id: string; processGroup: PartMeasurementProcessGroup }>>`
       WITH maps AS (${latestMaps})
       SELECT m."id", p."processGroup" FROM maps m
@@ -520,12 +554,12 @@ export class PartMeasurementDrawingPlacementService {
         JOIN "PartMeasurementTemplate" t ON t."visualTemplateId" = v."id" AND t."isActive" = TRUE
         WHERE s."status" = 'MATCHED'
       ) p
+      JOIN (VALUES ${placementVersions}) versions("processGroup", "placementVersion") ON versions."processGroup" = p."processGroup"
       WHERE NOT EXISTS (
         SELECT 1 FROM "PartMeasurementDrawingPlacementRun" r WHERE r."visualTemplateId" = m."id"
           AND r."drawingImageFingerprint" = m."drawingImageFingerprint"
           AND r."analysisVersion" = ${PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION}
-          AND r."placementVersion" = CASE p."processGroup" WHEN 'CUTTING' THEN ${placementVersionFor('CUTTING')}
-            ELSE ${placementVersionFor('GRINDING')} END
+          AND r."placementVersion" = versions."placementVersion"
           AND (r."rankingMethod" NOT IN ('semantic-failed', 'semantic-failed-chunked') OR EXISTS (
             SELECT 1 FROM "PartMeasurementDrawingPlacementProposal" proposal
             WHERE proposal."runId" = r."id" AND proposal."decidedAt" IS NOT NULL

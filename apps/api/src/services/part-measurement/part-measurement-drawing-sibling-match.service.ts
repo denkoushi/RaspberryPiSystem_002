@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+
 import { prisma } from '../../lib/prisma.js';
 import {
   decodePartMeasurementDrawingDimensionMapPayload,
@@ -7,7 +9,7 @@ import {
 import { getPartMeasurementDrawingDimensionMapService } from './part-measurement-drawing-dimension-map.service.js';
 import { getPartMeasurementDrawingOcrService } from './part-measurement-drawing-ocr.service.js';
 import {
-  prefilterDrawingSiblings, SIBLING_MATCH_VERSION
+  FINAL_NO_MATCH_METHOD, prefilterDrawingSiblings, SIBLING_MATCH_VERSION
 } from './part-measurement-drawing-sibling-match.js';
 
 import { drawingSiblingSelectionDeps, selectDrawingSiblings } from './part-measurement-drawing-sibling-selection.js';
@@ -26,7 +28,9 @@ export class PartMeasurementDrawingSiblingMatchService {
     const key = { visualTemplateId, drawingImageFingerprint, matchVersion: SIBLING_MATCH_VERSION };
     const where = { visualTemplateId_drawingImageFingerprint_matchVersion: key };
     const existing = await prisma.partMeasurementDrawingSiblingMatch.findUnique({ where });
-    if (existing && existing.status !== 'PENDING') return existing;
+    const retryLegacyNoMatch = existing?.status === 'NO_MATCH' && existing.method !== FINAL_NO_MATCH_METHOD &&
+      existing.lastError === null && Array.isArray(existing.siblings) && existing.siblings.length === 0;
+    if (existing && existing.status !== 'PENDING' && !retryLegacyNoMatch) return existing;
     const target = await prisma.partMeasurementVisualTemplate.findUniqueOrThrow({ where: { id: visualTemplateId } });
     // Fetch compressed maps together; never issue a per-candidate DB request.
     const visuals = await prisma.partMeasurementVisualTemplate.findMany({
@@ -47,22 +51,41 @@ export class PartMeasurementDrawingSiblingMatchService {
         return Array.isArray(payload.dimensions) && payload.image ? [{ ...visual, map: payload }] : [];
       } catch { return []; }
     }));
-    const row = await prisma.partMeasurementDrawingSiblingMatch.upsert({
-      where, create: { ...key, status: 'PENDING', method: 'dgx-vision', siblings: [], attempts: 1 },
-      update: { attempts: { increment: 1 } }
+    const row = existing ?? await prisma.partMeasurementDrawingSiblingMatch.upsert({
+      where, create: { ...key, status: 'PENDING', method: 'dgx-vision', siblings: [], attempts: 0 }, update: {}
     });
+    if (row.status !== 'PENDING' && !retryLegacyNoMatch) return row;
+    const persist = async ({ failedAttempt, ...decision }: Awaited<ReturnType<typeof selectDrawingSiblings>>) => {
+      // Older empty-pool results look like a clean negative. Mark new final negatives so backfill retries them only once.
+      const method = decision.status === 'NO_MATCH' && decision.lastError === null
+        ? FINAL_NO_MATCH_METHOD : decision.method;
+      try {
+        return await prisma.partMeasurementDrawingSiblingMatch.update({
+          where: {
+            id: row.id, status: row.status, attempts: row.attempts,
+            ...(retryLegacyNoMatch && { method: row.method, lastError: null, siblings: { equals: [] } })
+          },
+          data: { ...decision, method, ...(failedAttempt && { attempts: { increment: 1 } }) }
+        });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+          return prisma.partMeasurementDrawingSiblingMatch.findUnique({ where });
+        }
+        throw error;
+      }
+    };
     const pool = decoded.flat();
     let candidates: typeof pool = [];
     try {
       if (this.deps.enabled()) candidates = await prefilterDrawingSiblings(target, pool, this.deps);
     } catch (error) {
       // An unreadable target image is recorded like a failed vision attempt instead of being re-picked forever.
-      return prisma.partMeasurementDrawingSiblingMatch.update({ where: { id: row.id }, data: {
-        status: row.attempts >= 3 ? 'NO_MATCH' : 'PENDING', method: 'dgx-vision', siblings: [],
-        lastError: (error instanceof Error ? error.message : String(error)).slice(0, 2000)
-      } });
+      return persist({
+        status: row.attempts >= 2 ? 'NO_MATCH' : 'PENDING', method: 'dgx-vision', siblings: [],
+        lastError: (error instanceof Error ? error.message : String(error)).slice(0, 2000),
+        failedAttempt: true
+      });
     }
-    const decision = await selectDrawingSiblings(target, candidates, row.attempts, this.deps);
-    return prisma.partMeasurementDrawingSiblingMatch.update({ where: { id: row.id }, data: decision });
+    return persist(await selectDrawingSiblings(target, candidates, row.attempts + 1, this.deps));
   }
 }

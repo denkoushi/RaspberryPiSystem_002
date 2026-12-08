@@ -20,6 +20,7 @@ export type DrawingSiblingSelection = {
   method: 'dgx-vision';
   siblings: DrawingSibling[];
   lastError: string | null;
+  failedAttempt?: true;
 };
 
 type Drawing = { id: string; name: string; drawingImageRelativePath: string };
@@ -33,17 +34,22 @@ export async function selectDrawingSiblings(
   target: Drawing, candidates: Drawing[], attempts: number, deps = drawingSiblingSelectionDeps
 ): Promise<DrawingSiblingSelection> {
   const result: DrawingSiblingSelection = { status: 'NO_MATCH', method: 'dgx-vision', siblings: [], lastError: null };
-  if (!candidates.length || !deps.enabled()) return result;
+  if (!deps.enabled()) return result;
+  if (!candidates.length) return { ...result, status: 'PENDING' };
   const image = async (drawing: Drawing, label: string) => ({
     label, mimeType: 'image/jpeg' as const,
     imageBytes: await sharp((await deps.readDrawing(drawing.drawingImageRelativePath)).buffer)
       .flatten({ background: 'white' }).resize(1280, 1280, { fit: 'inside', withoutEnlargement: true })
       .jpeg({ quality: 85 }).toBuffer()
   });
-  const failed = (error: unknown): DrawingSiblingSelection => ({
-    ...result, siblings: [], status: isDeferred(error) || attempts < 3 ? 'PENDING' : 'NO_MATCH',
-    lastError: (error instanceof Error ? error.message : String(error)).slice(0, 2000)
-  });
+  const failed = (error: unknown): DrawingSiblingSelection => {
+    const deferred = isDeferred(error);
+    return {
+      ...result, siblings: [], status: deferred || attempts < 3 ? 'PENDING' : 'NO_MATCH',
+      ...(!deferred && { failedAttempt: true }),
+      lastError: (error instanceof Error ? error.message : String(error)).slice(0, 2000)
+    };
+  };
   let targetImage;
   try { targetImage = await image(target, 'target'); } catch (error) { return failed(error); }
   let completed = 0;

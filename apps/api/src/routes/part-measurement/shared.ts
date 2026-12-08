@@ -283,12 +283,22 @@ export const cloneTemplateForScheduleBodySchema = z.object({
   fkojun: z.string().max(120).optional().default('')
 });
 
+/** Query string boolean: only the literal "true" (case-insensitive) is true. */
+export const optionalQueryTrueOnlyBooleanSchema = z
+  .union([z.boolean(), z.string()])
+  .optional()
+  .transform((value): boolean | undefined => {
+    if (value === undefined) return undefined;
+    if (typeof value === 'boolean') return value;
+    return value.trim().toLowerCase() === 'true';
+  });
+
 export const listTemplatesQuerySchema = z.object({
   fhincd: z.string().max(120).optional(),
   processGroup: processGroupSchema.optional(),
   resourceCd: z.string().max(120).optional(),
   fkojun: z.string().max(120).optional(),
-  includeInactive: z.coerce.boolean().optional()
+  includeInactive: optionalQueryTrueOnlyBooleanSchema
 });
 
 /** 上部数字テンキー用。空文字はサービス層で未指定として扱う。 */
@@ -324,16 +334,6 @@ export const inspectionDrawingMeasurementLabelSettingSchema = z.object({
 export const updateInspectionDrawingMeasurementLabelSettingsBodySchema = z.object({
   settings: z.array(inspectionDrawingMeasurementLabelSettingSchema).max(300)
 });
-
-/** Query string boolean: only the literal "true" (case-insensitive) is true. */
-export const optionalQueryTrueOnlyBooleanSchema = z
-  .union([z.boolean(), z.string()])
-  .optional()
-  .transform((value): boolean | undefined => {
-    if (value === undefined) return undefined;
-    if (typeof value === 'boolean') return value;
-    return value.trim().toLowerCase() === 'true';
-  });
 
 export const activeTemplateExistsQuerySchema = z.object({
   fhincd: z.string().min(1).max(120),

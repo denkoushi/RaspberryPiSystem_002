@@ -2,6 +2,7 @@ import sharp from 'sharp';
 import { z } from 'zod';
 
 export const SIBLING_MATCH_VERSION = 'sibling-shape-v1';
+export const FINAL_NO_MATCH_METHOD = 'dgx-vision-final-no-match';
 export const SIBLING_SHAPE_THRESHOLD = 0.8;
 export const siblingMatchesSchema = z.array(z.object({
   visualTemplateId: z.string(), confidence: z.number().finite().min(0).max(1)
