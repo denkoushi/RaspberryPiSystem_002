@@ -1,0 +1,68 @@
+name: Kiosk SOP Source Refresh
+
+# Refreshes sourceSha256 in the committed kiosk SOP manifests on main once a day.
+# PRs no longer refresh or check it, so parallel PRs do not conflict on that line.
+# The kiosk-sop CI job of the refresh PR still regenerates the manuals and checks
+# images, HTML and geometry.
+#
+# Writes use TORQUE_ADOPTION_TOKEN (fine-grained token of the repository owner),
+# as in torque-adoption.yml: PRs made with the workflow GITHUB_TOKEN do not start
+# the required checks. Merging the refresh PR stays manual (the tracker session).
+on:
+  schedule:
+    # 03:00 JST
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kiosk-sop-source-refresh
+  cancel-in-progress: false
+
+jobs:
+  open-refresh-pr:
+    name: open-refresh-pr
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          token: ${{ secrets.TORQUE_ADOPTION_TOKEN }}
+
+      - name: Open a PR when the committed source digest is stale
+        env:
+          GH_TOKEN: ${{ secrets.TORQUE_ADOPTION_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          prefix="chore/kiosk-sop-source-refresh-"
+          open="$(gh pr list --state open --base main --limit 100 --json headRefName \
+            --jq "[.[] | select(.headRefName | startswith(\"$prefix\"))] | length")"
+          if [ "$open" -ne 0 ]; then
+            echo "a refresh PR is already open; leaving it as is"
+            exit 0
+          fi
+
+          node scripts/kiosk-sop/source-digest.mjs refresh
+          if git diff --quiet; then exit 0; fi
+
+          sha="$(git rev-parse HEAD)"
+          branch="${prefix}${sha:0:8}"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "refresh branch $branch already exists; leaving it as is"
+            exit 0
+          fi
+          title="chore(kiosk-sop): 取説の元画面の指紋を main に合わせる (${sha:0:8})"
+
+          read -r login id < <(gh api user --jq '"\(.login) \(.id)"')
+          git config user.name "$login"
+          git config user.email "${id}+${login}@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -q -m "$title" -- apps/web/src/generated/kiosk-sop
+          git push -q origin "$branch"
+          gh pr create --base main --head "$branch" --title "$title" \
+            --body-file .github/workflows/kiosk-sop-source-refresh-pr-body.md
