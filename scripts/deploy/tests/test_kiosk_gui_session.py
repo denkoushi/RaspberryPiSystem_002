@@ -140,15 +140,25 @@ class KioskGuiSessionTests(unittest.TestCase):
             self.assertNotIn('kiosk_gui_', (ANSIBLE / path).read_text())
 
     def test_wayland_kiosks_are_listed_and_keep_non_platform_flags(self):
+        WAYLAND_KIOSKS = (
+            'raspberrypi4',
+            'raspi4-kensaku-stonebase01',
+            'raspi4-assembly-02',
+            'raspi4-robodrill01',
+            'raspi4-fjv60-80',
+            'raspi4-sessaku-01',
+            'raspi4-assembly-01',
+            'raspi4-kensaku-02',
+        )
         hosts = load('inventory.yml')['all']['children']['clients']['children']['kiosk']['hosts']
         self.assertEqual(
             {host: values['kiosk_display_backend'] for host, values in hosts.items()
              if 'kiosk_display_backend' in values},
-            {'raspberrypi4': 'wayland', 'raspi4-kensaku-stonebase01': 'wayland', 'raspi4-assembly-02': 'wayland'},
+            {host: 'wayland' for host in WAYLAND_KIOSKS},
         )
         defaults = load('roles/kiosk/defaults/main.yml')
         self.assertEqual(defaults['kiosk_display_backend'], 'x11')
-        for name in ('raspberrypi4', 'raspi4-kensaku-stonebase01', 'raspi4-assembly-02'):
+        for name in WAYLAND_KIOSKS:
             with self.subTest(host=name):
                 self.assert_wayland_launch(defaults, hosts[name])
 
