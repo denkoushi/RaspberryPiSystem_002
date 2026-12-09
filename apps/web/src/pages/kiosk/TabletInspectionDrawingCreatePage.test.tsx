@@ -9,7 +9,7 @@ import { TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, TABLET_INSPECTION_DRAWING_LIBRA
 import TabletInspectionDrawingCreatePage from './TabletInspectionDrawingCreatePage';
 
 import type { DrawingPlacementResponse } from '../../api/domains/part-measurement-placement';
-import type { InspectionDrawingCanvas } from '../../features/part-measurement/inspection-drawing/InspectionDrawingCanvas';
+import type { TabletInspectionDrawingCanvas } from '../../features/part-measurement/inspection-drawing/TabletInspectionDrawingCanvas';
 import type { PartMeasurementTemplateDto, PartMeasurementVisualTemplateDto } from '../../features/part-measurement/types';
 import type { ComponentProps } from 'react';
 
@@ -46,8 +46,8 @@ vi.mock('../../features/part-measurement/usePartMeasurementDrawingBlobUrl', () =
   usePartMeasurementDrawingBlobUrl: (path: string | null) => ({ blobUrl: path ? 'blob:drawing' : null, error: null })
 }));
 
-vi.mock('../../features/part-measurement/inspection-drawing/InspectionDrawingCanvas', () => ({
-  InspectionDrawingCanvas: ({ onAddPoint }: ComponentProps<typeof InspectionDrawingCanvas>) => (
+vi.mock('../../features/part-measurement/inspection-drawing/TabletInspectionDrawingCanvas', () => ({
+  TabletInspectionDrawingCanvas: ({ onAddPoint }: ComponentProps<typeof TabletInspectionDrawingCanvas>) => (
     <button type="button" onClick={() => onAddPoint?.(0.25, 0.5)}>図面に配置</button>
   )
 }));

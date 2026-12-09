@@ -3,8 +3,8 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { invButtonGo, invSeg } from '../../features/kiosk/inventory/inventoryUi';
 import { inspectionDrawingPointHasCalloutTip } from '../../features/part-measurement/inspection-drawing/inspectionDrawingCalloutTip';
-import { InspectionDrawingCanvas } from '../../features/part-measurement/inspection-drawing/InspectionDrawingCanvas';
 import { sortInspectionDrawingPointsByMarkerNo } from '../../features/part-measurement/inspection-drawing/markerNumbering';
+import { TabletInspectionDrawingCanvas } from '../../features/part-measurement/inspection-drawing/TabletInspectionDrawingCanvas';
 import { TabletInspectionDrawingMetadata } from '../../features/part-measurement/inspection-drawing/TabletInspectionDrawingMetadata';
 import { TabletInspectionDrawingPointControls } from '../../features/part-measurement/inspection-drawing/TabletInspectionDrawingPointControls';
 import { TabletInspectionDrawingPointStrip } from '../../features/part-measurement/inspection-drawing/TabletInspectionDrawingPointStrip';
@@ -31,6 +31,7 @@ export default function TabletInspectionDrawingCreatePage() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [swappingPointId, setSwappingPointId] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ pointId: string; imageUrl: string | null } | null>(null);
   const [undoAction, setUndoAction] = useState<InspectionDrawingUndoAction | null>(null);
   const pendingUndo = useRef<InspectionDrawingUndoAction | null>(null);
   const finishUndo = () => {
@@ -66,6 +67,7 @@ export default function TabletInspectionDrawingCreatePage() {
       pointEditor.swapSelectedMarkerNo(point.markerNo);
     } else {
       pointEditor.handleSelectPointFromList(point.id);
+      if (mode !== 'guidedTrial') setFocusRequest({ pointId: point.id, imageUrl: drawing.canvasImageUrl });
     }
     setAiOpen(false);
     setSwappingPointId(null);
@@ -78,6 +80,7 @@ export default function TabletInspectionDrawingCreatePage() {
   };
   const changeMode = (next: typeof mode) => {
     setMode(next);
+    if (next === 'guidedTrial') setFocusRequest(null);
     placement.setTab('confirmed');
     setAiOpen(false);
     setSwappingPointId(null);
@@ -160,11 +163,12 @@ export default function TabletInspectionDrawingCreatePage() {
 
       <div className="relative flex min-h-0 min-w-0 flex-col overflow-hidden [grid-area:drawing]" data-keeps-undo>
         {drawing.canvasImageUrl ? (
-          <InspectionDrawingCanvas imageUrl={drawing.canvasImageUrl} points={pointEditor.points}
+          <TabletInspectionDrawingCanvas key={drawing.canvasImageUrl} imageUrl={drawing.canvasImageUrl} points={pointEditor.points}
             measurementLabelSettings={pointEditor.measurementLabelSettings}
             proposalMarkers={showAi ? placement.proposals : undefined} selectedProposalId={placement.selectedProposalId}
-            mode={mode === 'guidedTrial' ? 'test' : mode} zoom={zoomControls.zoom} fitGeneration={zoomControls.fitGeneration}
-            focusRequest={mode === 'guidedTrial' ? guidedTrial.focusRequest : null}
+            mode={mode === 'guidedTrial' ? 'test' : mode} fitGeneration={zoomControls.fitGeneration}
+            focusRequest={mode === 'guidedTrial' ? guidedTrial.focusRequest
+              : focusRequest?.imageUrl === drawing.canvasImageUrl ? focusRequest : null}
             selectedPointId={selectedPointId} onSelectPoint={(id) => {
               const point = pointEditor.points.find((item) => item.id === id);
               if (point) selectPoint(point);
@@ -177,7 +181,7 @@ export default function TabletInspectionDrawingCreatePage() {
               if (!placement.armedId) setAiOpen(false);
               setSwappingPointId(null);
             }}
-            onPointChange={disabled ? undefined : (id, patch) => { finishUndo(); pointEditor.handlePointChange(id, patch); }}
+            onPointChange={disabled || swapping ? undefined : (id, patch) => { finishUndo(); pointEditor.handlePointChange(id, patch); }}
             onSetCalloutTip={disabled || !pointEditor.setCalloutTip ? undefined : (x, y) => {
               finishUndo();
               pointEditor.setCalloutTip?.(x, y);
