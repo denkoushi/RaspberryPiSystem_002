@@ -123,3 +123,13 @@ it('keeps the pane of 全部 as it was', () => {
   type('777');
   expect(tile('only')).not.toBeInTheDocument();
 });
+
+it('highlights the shelf tile of the most recently tapped bar in the entered-only view', () => {
+  setup();
+  expect(tile('down')).not.toHaveAttribute('data-highlighted');
+  fireEvent.click(screen.getByTestId('planning-gantt-bar-down'));
+  expect(tile('down')).toHaveAttribute('data-highlighted');
+  fireEvent.click(screen.getByTestId('planning-gantt-bar-up'));
+  expect(tile('up')).toHaveAttribute('data-highlighted');
+  expect(tile('down')).not.toHaveAttribute('data-highlighted');
+});
