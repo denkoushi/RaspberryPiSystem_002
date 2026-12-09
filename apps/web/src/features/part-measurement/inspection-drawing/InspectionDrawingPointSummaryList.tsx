@@ -162,19 +162,16 @@ export function InspectionDrawingPointSummaryList({
                   onPointerDownCapture={onSelectPointerDownCapture}
                   onClick={() => onSelectPoint(pt.id)}
                 >
-                  <span className={isTwoColumn ? 'flex w-full min-w-0 items-center justify-between gap-1' : undefined}>
-                    <span className={isTwoColumn ? 'flex min-w-0 items-center' : 'break-all [overflow-wrap:anywhere]'}>
-                      <span
-                        className={isTwoColumn ? 'truncate' : undefined}
-                        title={isTwoColumn ? `No.${pt.markerNo} ${displayName}` : undefined}
-                      >
+                  <span className={isTwoColumn ? 'flex w-full min-w-0 items-start justify-between gap-1' : undefined}>
+                    <span className={isTwoColumn ? 'min-w-0 flex-1 break-words' : 'break-all [overflow-wrap:anywhere]'}>
+                      <span title={isTwoColumn ? `No.${pt.markerNo} ${displayName}` : undefined}>
                         <span className={clsx('font-bold', selected ? (isTwoColumn ? 'text-cyan-100' : 'text-cyan-200') : 'text-white/80')}>
                           No.{pt.markerNo}
                         </span>
                         <span className="ml-1 font-semibold">{displayName}</span>
                       </span>
                       {inspectionDrawingPointHasCalloutTip(pt) ? (
-                        <span className="ml-1 shrink-0 align-middle text-[0.62rem] font-extrabold text-amber-300">
+                        <span className="ml-1 whitespace-nowrap align-middle text-[0.62rem] font-extrabold text-amber-300">
                           {pt.calloutDims?.length
                             ? `寸${pt.calloutDims.map((dim) => dim.dir.toUpperCase()).sort().join('')}`
                             : '指'}
@@ -186,8 +183,8 @@ export function InspectionDrawingPointSummaryList({
                   {showMeasurementStatus ? (
                     <>
                       <span className={clsx(
-                        'flex min-w-0 items-center justify-between',
-                        isTwoColumn ? 'gap-1' : 'flex-wrap gap-x-2 text-white/75'
+                        'flex w-full min-w-0 items-center justify-between',
+                        isTwoColumn ? 'mt-auto gap-1' : 'flex-wrap gap-x-2 text-white/75'
                       )}>
                         <span
                           className={clsx('min-w-0', isTwoColumn ? 'truncate font-semibold tabular-nums' : 'whitespace-nowrap')}
