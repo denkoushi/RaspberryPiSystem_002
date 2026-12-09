@@ -585,6 +585,7 @@ export type SelfInspectionRecordApprovalEntryValueDto = {
   valueKind?: 'numeric' | 'judgement';
   value: string | null;
   judgementResult?: 'PASS' | 'FAIL' | null;
+  nominalValue: string | null;
   lowerLimit: string | null;
   upperLimit: string | null;
   isWithinTolerance: boolean | null;

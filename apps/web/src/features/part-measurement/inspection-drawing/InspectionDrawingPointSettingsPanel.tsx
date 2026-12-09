@@ -237,7 +237,7 @@ export function InspectionDrawingPointSettingsPanel({
       });
       return;
     }
-    if (point.valueKind === 'judgement' || point.threadNominal === '管用') {
+    if (isPipeThreadJudgement) {
       onChange({
         threadNominal,
         valueKind: 'numeric',

@@ -104,10 +104,10 @@ export function validateMeasurementPayload(
     }
     if (item.valueKind === 'JUDGEMENT') {
       if (!isBlankValue(value.value)) {
-        throw new ApiError(400, '管用ネジの測定値はOKまたはNGで入力してください');
+        throw new ApiError(400, 'OK/NG判定はOKまたはNGで入力してください');
       }
       if (value.judgementResult !== 'PASS' && value.judgementResult !== 'FAIL') {
-        throw new ApiError(400, '管用ネジのOKまたはNGを選択してください');
+        throw new ApiError(400, 'OK/NG判定でOKまたはNGを選択してください');
       }
       return {
         templateItemId: value.templateItemId,
@@ -203,7 +203,7 @@ export async function assertAllEntriesReviewReady(
       const stored = valuesByItem.get(item.id);
       if (item.valueKind === 'JUDGEMENT') {
         if (stored?.judgementResult == null) {
-          throw new ApiError(409, '管用ネジのOK/NG判定が未登録のため完了できません');
+          throw new ApiError(409, 'OK/NG判定が未登録のため完了できません');
         }
         continue;
       }

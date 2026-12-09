@@ -261,6 +261,34 @@ describe('transferItemsSemantically', () => {
     expect(result).toMatchObject({ status: 'PROPOSED', nominalValue: nominal, lowerLimit: 0, upperLimit: nominal });
   });
 
+  it('reads gauge specifications from matching target holes and rejects linear dimensions', async () => {
+    const gauge = { ...item, measurementLabel: '穴径', valueKind: 'JUDGEMENT' as const };
+    completeMany.mockResolvedValueOnce(response([
+      { n: 1, role: '穴径', target: 'D1' },
+      { n: 2, role: '内径', target: 'D2' },
+      { n: 3, role: '内径', target: 'D3' }
+    ]));
+    const results = await transferItemsSemantically({
+      ...input(),
+      sourceItems: [
+        gauge,
+        { ...gauge, id: 'inner', measurementLabel: '内径', nominalValue: null, lowerLimit: null, upperLimit: null },
+        { ...gauge, id: 'mismatch', measurementLabel: '内径' }
+      ],
+      targetMap: map([
+        dim({ text: 'φ20', kind: 'hole', lowerTolerance: -0.1, upperTolerance: 0.2 }),
+        dim({ text: 'φ30 H7', nominal: 30, kind: 'hole' }),
+        dim()
+      ])
+    }, deps);
+
+    expect(results).toMatchObject([
+      { status: 'PROPOSED', nominalValue: 20, lowerLimit: 19.9, upperLimit: 20.2 },
+      { status: 'PROPOSED', nominalValue: 30, lowerLimit: 30, upperLimit: 30.021 },
+      { status: 'UNPLACED', candidates: [{ rejectionReason: 'hole-kind-mismatch' }] }
+    ]);
+  });
+
   it('retains judgement values and limits', async () => {
     const [result] = await transferItemsSemantically({ ...input(), sourceItems: [{ ...item, valueKind: 'JUDGEMENT' }] }, deps);
     expect(result).toMatchObject({ status: 'PROPOSED', nominalValue: 10, lowerLimit: 9.5, upperLimit: 10.8 });

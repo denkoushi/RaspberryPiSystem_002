@@ -113,12 +113,8 @@ export function templateItemToDrawingPoint(
         lowerToleranceRaw: '',
         legacyAbsoluteBounds: undefined
       }
-    : dbAbsoluteBoundsToToleranceRawFields({ nominalValue, lowerLimit, upperLimit });
+    : dbAbsoluteBoundsToToleranceRawFields({ nominalValue, lowerLimit, upperLimit, allowPartialLimits: isGauge });
   const { legacyAbsoluteBounds, ...raw } = toleranceFields;
-  if (isGauge && !isThrough && nominalValue !== null && (lowerLimit === null || upperLimit === null)) {
-    raw.lowerToleranceRaw = lowerLimit === null ? '' : formatToleranceRawNumber(lowerLimit - nominalValue);
-    raw.upperToleranceRaw = upperLimit === null ? '' : formatToleranceRawNumber(upperLimit - nominalValue);
-  }
   const supplement = parseInspectionDrawingMeasurementPointSupplement({
     measurementLabel: item.measurementLabel,
     measurementPoint: item.measurementPoint
@@ -148,12 +144,12 @@ export function parseOptionalNumber(raw: string | null | undefined): number | nu
   return Number.isFinite(n) ? n : null;
 }
 
-function toleranceFieldsEdited(pt: InspectionDrawingPoint): boolean {
+function toleranceFieldsEdited(pt: Pick<InspectionDrawingPoint, 'lowerToleranceRaw' | 'upperToleranceRaw'>): boolean {
   return pt.lowerToleranceRaw.trim() !== '' || pt.upperToleranceRaw.trim() !== '';
 }
 
 export function getLegacyAbsoluteBounds(
-  pt: InspectionDrawingPoint,
+  pt: Pick<InspectionDrawingPoint, 'name' | 'depthMode' | 'lowerToleranceRaw' | 'upperToleranceRaw' | 'legacyAbsoluteBounds'>,
   options: InspectionDrawingPointToleranceOptions = {}
 ): InspectionDrawingPoint['legacyAbsoluteBounds'] {
   if (toleranceFieldsEdited(pt) || pointUsesGeometricTolerance(pt, options) ||

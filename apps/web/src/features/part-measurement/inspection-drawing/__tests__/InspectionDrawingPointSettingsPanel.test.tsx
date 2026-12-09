@@ -131,6 +131,16 @@ describe('InspectionDrawingPointSettingsPanel', () => {
     expect(screen.queryByRole('group', { name: 'ゲージ切替' })).not.toBeInTheDocument();
   });
 
+  it('keeps gauge judgement when changing the thread nominal', () => {
+    const gaugePoint = { ...point, valueKind: 'judgement' as const };
+    const onChange = vi.fn();
+    render(<InspectionDrawingPointSettingsPanel point={gaugePoint} onChange={onChange} />);
+
+    fireEvent.change(screen.getByLabelText('呼び径'), { target: { value: 'M6' } });
+
+    expect(onChange).toHaveBeenCalledWith({ threadNominal: 'M6' });
+  });
+
   it('shows depth mode toggle for ネジ穴深さ and locks tolerances when through', () => {
     const onChange = vi.fn();
     render(

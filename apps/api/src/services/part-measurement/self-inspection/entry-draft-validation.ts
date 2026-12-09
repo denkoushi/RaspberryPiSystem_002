@@ -48,10 +48,10 @@ export function validateDraftMeasurementPayload(
 
     if (item.valueKind === 'JUDGEMENT') {
       if (!isBlankValue(value.value)) {
-        throw new ApiError(400, '管用ネジの測定値はOKまたはNGで入力してください');
+        throw new ApiError(400, 'OK/NG判定はOKまたはNGで入力してください');
       }
       if (value.judgementResult != null && value.judgementResult !== 'PASS' && value.judgementResult !== 'FAIL') {
-        throw new ApiError(400, '管用ネジのOKまたはNGを選択してください');
+        throw new ApiError(400, 'OK/NG判定でOKまたはNGを選択してください');
       }
       normalized.push({
         templateItemId: value.templateItemId,

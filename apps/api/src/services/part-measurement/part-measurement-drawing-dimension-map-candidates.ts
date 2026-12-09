@@ -1,5 +1,6 @@
 import {
   extractInspectionDrawingFit,
+  isInspectionDrawingGaugeLabel,
   resolveInspectionDrawingGeneralToleranceForNominal,
   resolveInspectionDrawingToleranceKindForLabel,
   type InspectionDrawingMeasurementLabelSetting
@@ -43,7 +44,6 @@ export type PartMeasurementDrawingDimensionMapCandidateInput = {
 
 type WantedKind = 'depth' | 'hole' | 'gdt' | 'len';
 
-const HOLE_LABELS = new Set(['穴径', '内径']);
 const DEPTH_LABEL_PATTERN = /深さ|深サ/;
 const H7_TOLERANCES = [
   [3, 0.010], [6, 0.012], [10, 0.015], [18, 0.018], [30, 0.021], [50, 0.025], [80, 0.030],
@@ -59,7 +59,7 @@ export function resolveWantedDimensionKind(
   if (!label) return 'len';
   if (resolveInspectionDrawingToleranceKindForLabel(label, settings) === 'geometric') return 'gdt';
   if (DEPTH_LABEL_PATTERN.test(label) && depthMode !== 'through') return 'depth';
-  if (HOLE_LABELS.has(label)) return 'hole';
+  if (isInspectionDrawingGaugeLabel(label)) return 'hole';
   return 'len';
 }
 
