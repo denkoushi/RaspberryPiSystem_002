@@ -221,6 +221,63 @@ describe('planning board offline page', () => {
     expect(ranks()).toEqual([[expect.stringContaining('/rank'), expect.objectContaining({ laneRevisions: { '305': 'lane-2' } })]]);
   });
 
+  it('hides the previous seiban detail during a switch and shows a failed read for the new seiban', async () => {
+    current.registeredFseibans.push('26-1042');
+    current.seibanOrder.push('26-1042');
+    current.items.push({ ...current.items[0]!, itemId: 'b', fseiban: '26-1042', fhinmei: '部品B' });
+    const detail = { fseiban: '26-1041', machineName: null, dueDate: '2026-11-25',
+      processingTypeDueDates: [{ processingType: '研削A', dueDate: '2026-11-24' }],
+      parts: [{ fhincd: 'DETAIL-A', productNo: 'P-A', fhinmei: '納期明細A', processes: [] }] };
+    let rejectSecond!: (error: Error) => void;
+    const originalGet = get.getMockImplementation()!;
+    get.mockImplementation((url, config) => {
+      if (url.endsWith('/26-1041/due-detail') && reachable) {
+        return Promise.resolve(response({ original: detail, alternate: detail, sourceGenerationToken: 'source-a', scopeRevision: 'scope-a' }));
+      }
+      if (url.endsWith('/26-1042/due-detail')) return new Promise((_resolve, reject) => { rejectSecond = reject; });
+      return originalGet(url, config);
+    });
+    const write = vi.spyOn(api, 'put').mockResolvedValue(response({ sourceRevision: 'revision-1' }));
+    await mount();
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]!);
+    const drawer = within(screen.getByRole('dialog', { name: '製番登録' }));
+    const open = (fseiban: string) => fireEvent.click(drawer.getByRole('button', { name: `製番${fseiban}の納期詳細を開く` }));
+    open('26-1041');
+    await advance();
+    const panel = within(screen.getByRole('complementary', { name: '製番納期アシスト' }));
+    expect(panel.getByText('納期明細A')).toBeVisible();
+    expect(panel.getByRole('button', { name: /納期日:/ })).toBeEnabled();
+    expect(panel.getByRole('button', { name: /研削A:/ })).toBeVisible();
+
+    fireEvent.click(drawer.getByRole('button', { name: /^26-1042 / }));
+    open('26-1042');
+    const expectNoOldDetail = () => {
+      expect(panel.getByText('26-1042')).toBeVisible();
+      expect(panel.queryByText('納期明細A')).not.toBeInTheDocument();
+      expect(panel.queryByRole('button', { name: /研削A:/ })).not.toBeInTheDocument();
+      const dueButton = panel.getByRole('button', { name: /納期日:/ });
+      expect(dueButton).toBeDisabled();
+      expect(dueButton.textContent).not.toMatch(/11[/-]25/);
+      fireEvent.click(dueButton);
+      expect(screen.queryByRole('dialog', { name: '納期日' })).not.toBeInTheDocument();
+    };
+    expect(panel.getByText('製番詳細を読み込み中...')).toBeVisible();
+    expectNoOldDetail();
+
+    await act(async () => rejectSecond(new Error('Detail read failed')));
+    expect(panel.getByText('製番詳細の取得に失敗しました。')).toBeVisible();
+    expectNoOldDetail();
+    expect(write.mock.calls.filter(([url]) => url.endsWith('/due-scope'))).toHaveLength(0);
+
+    fireEvent.click(drawer.getByRole('button', { name: /^26-1041 / }));
+    open('26-1041');
+    await advance();
+    reachable = false;
+    await advance(15000);
+    expect(control.frozen).toBe(true);
+    expect(panel.getByText('納期明細A')).toBeVisible();
+  });
+
   it('starts a new offline board read at ten seconds even while the registration refresh is pending', async () => {
     current = { ...current, uncheckedFseibans: ['26-1041'] };
     vi.spyOn(api, 'put').mockResolvedValue(response({ sourceRevision: 'revision-2', uncheckedFseibans: [] }));

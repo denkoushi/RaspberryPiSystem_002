@@ -225,12 +225,13 @@ describe('grinding-planning-board-projection', () => {
     const overrides = new Map([[buildGrindingPlanningBoardRowItemId(source.rowData), {
       overrideResourceCd: 'G-02', overrideDueDate: null, alternateRank: null, version: 1
     }]]);
-    const params = baseParams({ rows: [source], resourceMinutes, overrides, pieceSets: new Map([[encodeSessakuPieceKey(key), set]]) });
+    const params = baseParams({ rows: [source], resourceMinutes, overrides, includeMovePreviewMinutes: true, pieceSets: new Map([[encodeSessakuPieceKey(key), set]]) });
     const parent = projectGrindingPlanningBoard(params).items[0]!;
-    expect(parent).toMatchObject({ requiredMinutes: 60, ownRequiredMinutes: 60, requiredMinutesSource: 'own',
+    expect(parent).toMatchObject({ requiredMinutes: 60, ownRequiredMinutes: 60, ownRequiredMinutesByResource: { 'G-02': 60 }, requiredMinutesSource: 'own',
       originalRequiredMinutes: csvMinutes ? 100 : null });
     const result = projectGrindingPlanningBoard({ ...params, includePieces: true });
     expect(result.items.map((item) => item.requiredMinutes)).toEqual([40, 20]);
+    expect(result.items.map((item) => item.ownRequiredMinutesByResource)).toEqual([{ 'G-02': 40 }, { 'G-02': 20 }]);
     expect(result.items.map((item) => item.originalRequiredMinutes)).toEqual(csvMinutes ? [100 / 3, 200 / 3] : [null, null]);
     expect(result.load.find((entry) => entry.resourceCd === 'G-02')?.requiredMinutes).toBe(60);
     const moved = projectGrindingPlanningBoard({ ...params, includePieces: true,

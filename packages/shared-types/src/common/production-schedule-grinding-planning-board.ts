@@ -138,6 +138,8 @@ export interface GrindingPlanningBoardItem {
   requiredMinutesKnown: boolean;
   originalRequiredMinutes: number | null;
   ownRequiredMinutes: number | null;
+  /** Effective own-source minutes by destination. Other machines use the original minutes. */
+  ownRequiredMinutesByResource?: Record<string, number>;
   requiredMinutesSource: GrindingPlanningBoardRequiredMinutesSource;
   isCompleted: boolean;
   lslhSurface: boolean;

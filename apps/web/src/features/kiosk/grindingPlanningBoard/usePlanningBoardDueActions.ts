@@ -75,7 +75,7 @@ export function usePlanningBoardDueActions({
   const openDuePicker = useCallback((scope: GrindingPlanningBoardDueScope, currentDueDate: string | null) => {
     if (!gate.attempt()) return;
     const detail = dueDetailQuery.data;
-    if (!dueDetailFseiban || !detail || allocation === 'original' || dueConflict || hasPendingSeiban(dueDetailFseiban) || pendingDueScope?.fseiban === dueDetailFseiban) return;
+    if (!dueDetailFseiban || detail?.alternate.fseiban !== dueDetailFseiban || allocation === 'original' || dueConflict || hasPendingSeiban(dueDetailFseiban) || pendingDueScope?.fseiban === dueDetailFseiban) return;
     setDueError(null);
     setDueConflict(false);
     setDuePickerState({
@@ -111,7 +111,7 @@ export function usePlanningBoardDueActions({
   const commitDueDate = useCallback((nextDueDate: string) => {
     if (!gate.attempt()) return;
     const current = duePickerState;
-    if (!current || allocation === 'original' || writeBlocked || hasPendingSeiban(current.fseiban)) return;
+    if (!current || current.fseiban !== dueDetailIdentityRef.current || dueDetailQuery.data?.alternate.fseiban !== current.fseiban || allocation === 'original' || writeBlocked || hasPendingSeiban(current.fseiban)) return;
     const pendingUpdate: PendingDueScopeUpdate = { fseiban: current.fseiban, scope: current.scope, dueDate: nextDueDate,
       baseScopeRevision: current.snapshot.scopeRevision, responseScopeRevision: null };
     const accepted = enqueueWrite({ label: `${current.fseiban}の納期`, itemIds: [], seibans: [current.fseiban], wholeSeiban: true,
