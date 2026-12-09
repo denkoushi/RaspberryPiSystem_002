@@ -7,6 +7,7 @@ import { resetSelfInspectionMachineBoardScheduleRowCaches } from './self-inspect
 import { resolveSelfInspectionNfcTagUid } from './self-inspection-nfc-tag-resolve.js';
 import {
   validateSelfInspectionPaperConfirmedValues,
+  type SelfInspectionPaperConfirmedValue,
   type SelfInspectionPaperConfirmedValueInput
 } from './self-inspection-paper-measurement-values.js';
 import {
@@ -119,9 +120,9 @@ export class SelfInspectionPaperImportService {
         );
         const importedItemIds = new Set(entryValues.map((value) => value.templateItemId));
         const allPointsFilled = session.template.items.every((item) => {
+          if (importedItemIds.has(item.id)) return true;
           const stored = existingValueByItem.get(item.id);
-          if (item.valueKind === 'JUDGEMENT') return stored?.judgementResult != null;
-          return importedItemIds.has(item.id) || stored?.value != null;
+          return item.valueKind === 'JUDGEMENT' ? stored?.judgementResult != null : stored?.value != null;
         });
 
         if (!existingEntry) {
@@ -144,6 +145,7 @@ export class SelfInspectionPaperImportService {
                 create: entryValues.map((value) => ({
                   templateItemId: value.templateItemId,
                   value: value.value,
+                  judgementResult: value.judgementResult,
                   reviewStatus: 'NOT_REQUIRED'
                 }))
               }
@@ -160,13 +162,17 @@ export class SelfInspectionPaperImportService {
               data: {
                 entryId: existingEntry.id,
                 templateItemId: value.templateItemId,
-                value: value.value
+                value: value.value,
+                judgementResult: value.judgementResult
               }
             });
             measurementChanged = true;
             continue;
           }
-          if (existingValue.value?.equals(value.value)) {
+          const unchanged = value.judgementResult !== null
+            ? existingValue.judgementResult === value.judgementResult && existingValue.value == null
+            : existingValue.value?.equals(value.value);
+          if (unchanged) {
             continue;
           }
           if (!value.overwriteExisting) {
@@ -177,10 +183,10 @@ export class SelfInspectionPaperImportService {
           }
           await tx.selfInspectionMeasurementValue.update({
             where: { id: existingValue.id },
-            // Paper input only accepts in-tolerance values. Reset the review of the old value.
+            // 紙入力で受け付けた合格値で上書きするため、以前のレビューを解除する。
             data: {
               value: value.value,
-              judgementResult: null,
+              judgementResult: value.judgementResult,
               reviewStatus: 'NOT_REQUIRED',
               finalReviewStatus: null,
               outOfToleranceAcknowledgedAt: null,
@@ -341,17 +347,12 @@ function groupBy<T, K>(values: T[], keyFn: (value: T) => K): Map<K, T[]> {
 }
 
 function serializeConfirmedValues(
-  values: Array<{
-    entryIndex: number;
-    templateItemId: string;
-    value: Prisma.Decimal;
-    overwriteExisting: boolean;
-  }>
+  values: SelfInspectionPaperConfirmedValue[]
 ): Prisma.InputJsonValue {
   return values.map((value) => ({
     entryIndex: value.entryIndex,
     templateItemId: value.templateItemId,
-    value: value.value.toString(),
+    value: value.judgementResult === null ? value.value.toString() : value.judgementResult,
     overwriteExisting: value.overwriteExisting
   }));
 }

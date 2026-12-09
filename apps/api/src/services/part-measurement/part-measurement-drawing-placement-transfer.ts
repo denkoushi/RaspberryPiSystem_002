@@ -1,3 +1,5 @@
+import { isInspectionDrawingGaugeLabel } from '@raspi-system/shared-types';
+
 import {
   candidateValue,
   matchesWantedKind,
@@ -71,7 +73,10 @@ export function placementItemAlreadyExists(item: PlacementExistingItem, existing
     (entry.measurementPoint?.trim() || entry.measurementLabel.trim()).replace(/\s+/g, ' ');
   return existing.some((other) => {
     if (other.measurementLabel !== item.measurementLabel || other.nominalValue !== item.nominalValue) return false;
-    if (item.nominalValue !== null) return true;
+    if (item.nominalValue !== null) {
+      return !isInspectionDrawingGaugeLabel(item.measurementLabel) ||
+        (other.valueKind ?? 'NUMERIC') === (item.valueKind ?? 'NUMERIC');
+    }
     return (item.valueKind === 'JUDGEMENT' || item.depthMode === 'THROUGH') &&
       other.valueKind === item.valueKind && other.depthMode === item.depthMode &&
       supplement(other) === supplement(item);

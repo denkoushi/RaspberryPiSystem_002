@@ -3,6 +3,7 @@ import {
   INSPECTION_DRAWING_DEPTH_MODE_THROUGH,
   INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT,
   isInspectionDrawingDepthLabel,
+  isInspectionDrawingGaugeLabel,
   isInspectionDrawingThroughDepthMode,
   normalizeInspectionDrawingDepthMode,
   resolveInspectionDrawingToleranceKindForLabel,
@@ -101,19 +102,23 @@ export function templateItemToDrawingPoint(
   const depthMode = normalizeInspectionDrawingDepthMode(item.depthMode);
   const isThrough = depthMode === INSPECTION_DRAWING_DEPTH_MODE_THROUGH;
   const valueKind = item.valueKind === 'judgement' ? 'judgement' : 'numeric';
-  const toleranceFields = valueKind === 'judgement' || isThrough
+  const isGauge = valueKind === 'judgement' && isInspectionDrawingGaugeLabel(item.measurementLabel);
+  const nominalValue = parseOptionalNumber(item.nominalValue);
+  const lowerLimit = parseOptionalNumber(item.lowerLimit);
+  const upperLimit = parseOptionalNumber(item.upperLimit);
+  const toleranceFields = (valueKind === 'judgement' && !isGauge) || isThrough
     ? {
         nominalRaw: '',
         upperToleranceRaw: '',
         lowerToleranceRaw: '',
         legacyAbsoluteBounds: undefined
       }
-    : dbAbsoluteBoundsToToleranceRawFields({
-        nominalValue: parseOptionalNumber(item.nominalValue),
-        lowerLimit: parseOptionalNumber(item.lowerLimit),
-        upperLimit: parseOptionalNumber(item.upperLimit)
-      });
+    : dbAbsoluteBoundsToToleranceRawFields({ nominalValue, lowerLimit, upperLimit });
   const { legacyAbsoluteBounds, ...raw } = toleranceFields;
+  if (isGauge && !isThrough && nominalValue !== null && (lowerLimit === null || upperLimit === null)) {
+    raw.lowerToleranceRaw = lowerLimit === null ? '' : formatToleranceRawNumber(lowerLimit - nominalValue);
+    raw.upperToleranceRaw = upperLimit === null ? '' : formatToleranceRawNumber(upperLimit - nominalValue);
+  }
   const supplement = parseInspectionDrawingMeasurementPointSupplement({
     measurementLabel: item.measurementLabel,
     measurementPoint: item.measurementPoint
@@ -303,6 +308,29 @@ export function resolvePointToleranceBoundsForSave(
   return { kind: 'absolute', ...parsed, upperLimit: noUpperLimit ? null : parsed.upperLimit };
 }
 
+function resolveGaugeSpecification(pt: InspectionDrawingPoint) {
+  const lower = pt.lowerToleranceRaw.trim();
+  const upper = pt.upperToleranceRaw.trim();
+  if (!lower && !upper && !pt.nominalRaw.trim()) {
+    return {
+      nominalValue: null,
+      lowerLimit: pt.legacyAbsoluteBounds?.lowerLimit ?? null,
+      upperLimit: pt.legacyAbsoluteBounds?.upperLimit ?? null
+    };
+  }
+  const bounds = parseToleranceRawFields({
+    nominalRaw: pt.nominalRaw,
+    lowerToleranceRaw: lower || upper || '0',
+    upperToleranceRaw: upper || lower || '0'
+  });
+  if ('error' in bounds) return bounds;
+  return {
+    nominalValue: bounds.nominal,
+    lowerLimit: lower ? bounds.lowerLimit : pt.legacyAbsoluteBounds?.lowerLimit ?? null,
+    upperLimit: upper ? bounds.upperLimit : pt.legacyAbsoluteBounds?.upperLimit ?? null
+  };
+}
+
 export function drawingPointToTemplateItemInput(
   pt: InspectionDrawingPoint,
   sortOrder: number,
@@ -334,23 +362,28 @@ export function drawingPointToTemplateItemInput(
     ? INSPECTION_DRAWING_DEPTH_MODE_THROUGH
     : INSPECTION_DRAWING_DEPTH_MODE_MEASURED;
   if (valueKind === 'judgement') {
+    const isGauge = isInspectionDrawingGaugeLabel(label);
+    const specification = isGauge
+      ? resolveGaugeSpecification(pt)
+      : { nominalValue: null, lowerLimit: null, upperLimit: null };
+    if ('error' in specification) throw new Error(specification.error);
     return {
       sortOrder,
       datumSurface: '—',
       measurementPoint,
-      measurementLabel: 'ネジ穴深さ',
+      measurementLabel: isGauge ? label : 'ネジ穴深さ',
       displayMarker: String(pt.markerNo),
       unit: null,
       allowNegative: false,
-      decimalPlaces: 0,
+      decimalPlaces: isGauge
+        ? Math.min(6, Math.max(pt.decimalPlaces ?? 0, inferDecimalPlacesFromToleranceRaw(pt)))
+        : 0,
       markerXRatio: pt.xRatio,
       markerYRatio: pt.yRatio,
       calloutTipXRatio: pt.calloutTipXRatio ?? null,
       calloutTipYRatio: pt.calloutTipYRatio ?? null,
       calloutDims: pt.calloutTipXRatio != null && pt.calloutTipYRatio != null ? pt.calloutDims ?? [] : [],
-      nominalValue: null,
-      lowerLimit: null,
-      upperLimit: null,
+      ...specification,
       depthMode: INSPECTION_DRAWING_DEPTH_MODE_MEASURED,
       valueKind
     };
@@ -452,12 +485,16 @@ export function toleranceBoundsFromPoint(
   return { nominal, lowerLimit, upperLimit };
 }
 
-/** テンプレ保存前の測定点チェック: OK/NG判定点は公差を持たないため対象外 */
+/** テンプレ保存前の測定点チェック */
 export function resolveInspectionDrawingPointSaveError(
   pt: InspectionDrawingPoint,
   options: InspectionDrawingPointToleranceOptions = {}
 ): string | null {
-  if (isInspectionDrawingJudgementPoint(pt)) return null;
+  if (isInspectionDrawingJudgementPoint(pt)) {
+    if (!isInspectionDrawingGaugeLabel(pt.name)) return null;
+    const specification = resolveGaugeSpecification(pt);
+    return 'error' in specification ? specification.error : null;
+  }
   const bounds = toleranceBoundsFromPoint(pt, options);
   if ('error' in bounds) return bounds.error;
   const legacyBounds = getLegacyAbsoluteBounds(pt, options);

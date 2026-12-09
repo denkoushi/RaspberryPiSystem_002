@@ -176,6 +176,26 @@ describe('InspectionDrawingValuePanel', () => {
     expect(screen.getByText('測定値')).toBeInTheDocument();
   });
 
+  it('shows the plug gauge specification and commits OK as PASS', () => {
+    const onValueChange = vi.fn();
+    const onCommitValue = vi.fn();
+    render(
+      <InspectionDrawingValuePanel
+        point={makePoint({ name: '内径', valueKind: 'judgement' })}
+        valueInputMode="self_inspection_options"
+        onValueChange={onValueChange}
+        onCommitValue={onCommitValue}
+      />
+    );
+
+    expect(screen.getByRole('group', { name: '栓ゲージの判定' })).toBeInTheDocument();
+    expect(screen.getByText('栓ゲージの判定')).toBeInTheDocument();
+    expect(screen.getByText('基準 10 / -0.1〜+0.1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(onValueChange).toHaveBeenCalledWith('PASS');
+    expect(onCommitValue).toHaveBeenCalledWith(expect.objectContaining({ value: 'PASS', source: 'dropdown' }));
+  });
+
   it('uses OK/NG buttons only for a pipe-thread judgement and commits NG directly', () => {
     const onValueChange = vi.fn();
     const onCommitValue = vi.fn();

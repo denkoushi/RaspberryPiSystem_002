@@ -47,6 +47,21 @@ describe('transferItems', () => {
     expect(item.markerXRatio).toBe(0.5);
   });
 
+  it('copies the gauge specification and judgement mode even when the same diameter is measured', async () => {
+    const gauge = { ...item, measurementLabel: '穴径', valueKind: 'JUDGEMENT' as const };
+    const [result] = await transferItems({
+      ...input(),
+      sourceItems: [gauge],
+      existingItems: [{ ...gauge, valueKind: 'NUMERIC' }],
+      targetMap: map([dim({ kind: 'hole', lowerTolerance: -0.1, upperTolerance: 0.1 })])
+    });
+
+    expect(result).toMatchObject({
+      status: 'PROPOSED', nominalValue: 10, lowerLimit: 9.5, upperLimit: 10.5,
+      item: { valueKind: 'JUDGEMENT' }
+    });
+  });
+
   it('sorts candidates by aspect-corrected position and keeps distant equal values', async () => {
     const [result] = await transferItems({
       ...input(), targetMap: map([dim({ text: 'horizontal', xRatio: 0.56 }), dim({ text: 'vertical', yRatio: 0.6 })])

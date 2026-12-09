@@ -106,6 +106,31 @@ describe('InspectionDrawingPointSettingsPanel', () => {
     expect(screen.getByLabelText('呼び径')).toBeInTheDocument();
   });
 
+  it.each(['穴径', '内径'])('switches %s to gauge without clearing or locking the specification', (name) => {
+    const onChange = vi.fn();
+    const gaugePoint = { ...point, name };
+    const { rerender } = render(<InspectionDrawingPointSettingsPanel point={gaugePoint} onChange={onChange} />);
+    expect(screen.getByRole('group', { name: 'ゲージ切替' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '測定' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'ゲージ' }));
+    expect(onChange).toHaveBeenLastCalledWith({ valueKind: 'judgement' });
+
+    rerender(<InspectionDrawingPointSettingsPanel point={{ ...gaugePoint, valueKind: 'judgement' }} onChange={onChange} />);
+    expect(screen.getByRole('button', { name: 'ゲージ' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('基準値')).toHaveValue('10');
+    expect(screen.getByLabelText('上限公差')).toHaveValue('0.05');
+    expect(screen.getByLabelText('下限公差')).toHaveValue('-0.05');
+    fireEvent.change(screen.getByLabelText('基準値'), { target: { value: '12' } });
+    expect(onChange).toHaveBeenLastCalledWith({ nominalRaw: '12' });
+
+    fireEvent.click(screen.getByRole('button', { name: '測定' }));
+    expect(onChange).toHaveBeenLastCalledWith({ valueKind: 'numeric' });
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '幅' } });
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ name: '幅', valueKind: 'numeric' }));
+    rerender(<InspectionDrawingPointSettingsPanel point={{ ...gaugePoint, name: '幅' }} onChange={onChange} />);
+    expect(screen.queryByRole('group', { name: 'ゲージ切替' })).not.toBeInTheDocument();
+  });
+
   it('shows depth mode toggle for ネジ穴深さ and locks tolerances when through', () => {
     const onChange = vi.fn();
     render(

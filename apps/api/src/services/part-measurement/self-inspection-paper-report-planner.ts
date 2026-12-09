@@ -50,14 +50,12 @@ export function assertTemplateSupportsSelfInspectionPaperReport(
   }
   const unsupported = template.items.some(
     (item) =>
-      item.valueKind === 'JUDGEMENT' ||
       item.markerXRatio == null ||
       item.markerYRatio == null ||
-      item.lowerLimit == null ||
-      item.upperLimit == null
+      (item.valueKind !== 'JUDGEMENT' && (item.lowerLimit == null || item.upperLimit == null))
   );
   if (unsupported) {
-    throw new ApiError(409, 'OK/NG判定を含むテンプレートは紙帳票を発行できません');
+    throw new ApiError(409, '紙帳票には全測定点の座標と、数値測定点の上下限が必要です');
   }
 }
 
