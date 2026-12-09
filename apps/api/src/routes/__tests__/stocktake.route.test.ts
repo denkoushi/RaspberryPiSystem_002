@@ -151,10 +151,10 @@ describe('stocktake routes', () => {
       if (!target) throw new ApiError(404, '部品が見つかりません');
       return attachPhotoMetadata(target);
     });
-    mock.target.findMany.mockImplementation(({ where }: TargetQuery) => targets
+    mock.target.findMany.mockImplementation(({ where, select }: TargetQuery & { select?: Record<string, true> }) => targets
       .filter(target => matches(target, where))
       .sort((a, b) => Number(b.listed) - Number(a.listed) || a.sortOrder - b.sortOrder || a.createdAt.getTime() - b.createdAt.getTime())
-      .map(attachPhotoMetadata));
+      .map(target => select ? Object.fromEntries(Object.keys(select).map(key => [key, target[key as keyof StocktakeTarget]])) : attachPhotoMetadata(target)));
     mock.target.create.mockImplementation(({ data }: TargetQuery) => {
       const added = newTarget(randomUUID(), { machineName: null, partName: null, quantity: null, listed: false, ...data });
       targets.push(added);
@@ -201,6 +201,7 @@ describe('stocktake routes', () => {
 
   it.each([
     ['GET', targetPath],
+    ['GET', targetPath + '/keys'],
     ['GET', targetPath + '/by-slip?raw=code'],
     ['POST', targetPath],
     ['DELETE', targetPath + '/' + targetId],
@@ -216,6 +217,20 @@ describe('stocktake routes', () => {
     ['PUT', '/mobile-placement/stocktake/enabled']
   ] as const)('requires a device key for %s %s', async (method, url) => {
     expect((await app.inject({ method, url })).statusCode).toBe(401);
+  });
+
+  it('lists only the target keys in the same order as the full list', async () => {
+    targets.unshift(newTarget(secondId, { listed: false, fseiban: null, fhincd: null, shelfCodeRaw: 'B-2' }));
+    const full = await app.inject({ url: targetPath, headers: device });
+    const { orderBy } = mock.target.findMany.mock.lastCall![0];
+    mock.setting.findUnique.mockResolvedValueOnce({ key: 'default', enabled: false, updatedAt: now });
+    const keys = await app.inject({ url: targetPath + '/keys', headers: device });
+    expect(keys.statusCode).toBe(200);
+    expect(keys.json()).toEqual({
+      enabled: false,
+      targets: full.json().targets.map(({ id, fseiban, fhincd, shelfCodeRaw }: StocktakeTarget) => ({ id, fseiban, fhincd, shelfCodeRaw }))
+    });
+    expect(mock.target.findMany).toHaveBeenLastCalledWith({ orderBy, select: { id: true, fseiban: true, fhincd: true, shelfCodeRaw: true } });
   });
 
   it('reports the stocktake as enabled without a setting row and disabled when the row says so', async () => {

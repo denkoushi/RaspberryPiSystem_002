@@ -80,6 +80,13 @@ export async function listStocktakeTargets() {
   return getShelfNames(targets);
 }
 
+export function listStocktakeTargetKeys() {
+  return prisma.stocktakeTarget.findMany({
+    orderBy: targetOrder,
+    select: { id: true, fseiban: true, fhincd: true, shelfCodeRaw: true }
+  });
+}
+
 export async function deleteStocktakeTarget(targetId: string, ifBlank = false) {
   if (ifBlank) {
     return prisma.$transaction(async tx => {
