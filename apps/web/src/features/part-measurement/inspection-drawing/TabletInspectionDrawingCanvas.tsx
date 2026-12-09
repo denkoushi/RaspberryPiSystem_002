@@ -222,7 +222,7 @@ export function TabletInspectionDrawingCanvas({
                   aria-pressed={selected} style={overlayPosition(point)}
                   className={clsx(markerClass, 'z-10 border-white shadow-md',
                     selected && 'outline outline-[3px] outline-cyan-300',
-                    status === 'empty' ? (selected ? 'bg-cyan-600 text-white' : 'bg-rose-600 text-white')
+                    status === 'empty' ? (selected ? 'bg-cyan-700 text-white' : 'bg-rose-600 text-white')
                       : INSPECTION_DRAWING_MARKER_STATUS_CLASS[status])}
                   onClick={(event) => { if (event.detail === 0) onSelectPoint(point.id); }}>
                   {point.markerNo}
