@@ -1650,6 +1650,17 @@ describe('forward PlanningBoardGanttView', () => {
     fireEvent.pointerUp(bar, { clientX: 900, clientY: 150 });
     expect(values.resourceMove.onResourceReorder).toHaveBeenCalledExactlyOnceWith(entries[0], entries[1], 'after');
   });
+  it('highlights the shelf tile of the tapped bar while its chain is open, without selecting it', () => {
+    const values = forwardProps();
+    render(<PlanningBoardGanttView {...values} scale={1} category="grinding" colorBySeiban />);
+    expect(screen.getByTestId('planning-shelf-tile-b')).not.toHaveAttribute('data-highlighted');
+    fireEvent.click(screen.getAllByTestId('planning-gantt-bar-b')[0]!);
+    expect(screen.getByTestId('planning-gantt-chain-strip')).toBeInTheDocument();
+    expect(screen.getByTestId('planning-shelf-tile-b')).toHaveAttribute('data-highlighted');
+    fireEvent.click(screen.getAllByTestId('planning-gantt-bar-b')[0]!);
+    expect(screen.queryByTestId('planning-gantt-chain-strip')).not.toBeInTheDocument();
+    expect(screen.getByTestId('planning-shelf-tile-b')).not.toHaveAttribute('data-highlighted');
+  });
   it('tap selects the original item and opens the chain; pin mode keeps its callback', () => {
     const values = forwardProps();
     const onTogglePin = vi.fn();
