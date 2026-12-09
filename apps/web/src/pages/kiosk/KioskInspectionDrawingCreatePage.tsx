@@ -1,132 +1,33 @@
-import {
-  buildDefaultInspectionDrawingMeasurementLabelSettings,
-  type InspectionDrawingMeasurementLabelSetting
-} from '@raspi-system/shared-types';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
-import {
-  addKioskInspectionDrawingTemplateResources,
-  activatePartMeasurementTemplate,
-  changeKioskInspectionDrawingTemplateProcessGroup,
-  getKioskInspectionDrawingTemplate,
-  getPartMeasurementVisualTemplateOcrStatus,
-  getResolvedClientKey,
-  existsActivePartMeasurementTemplate,
-  listActivePartMeasurementTemplateResourceCds,
-  listInspectionDrawingMeasurementLabelSettings,
-  listPartMeasurementDrawingOcrCandidates,
-  listPartMeasurementVisualTemplates
-} from '../../api/client';
-import { useKioskProductionScheduleResources } from '../../api/hooks';
 import { Button } from '../../components/ui/Button';
-import { formatResourceCdWithJapaneseNames } from '../../features/kiosk/leaderOrderBoard/formatResourceCdWithJapaneseNames';
-import {
-  KioskSopLauncher,
-  KIOSK_SOP_POPUP_ENABLED
-} from '../../features/kiosk-sop';
+import { KioskSopLauncher, KIOSK_SOP_POPUP_ENABLED } from '../../features/kiosk-sop';
 import {
   INSPECTION_DRAWING_SOP_BY_SCREEN,
-  buildInspectionDrawingCreateDirtySnapshot,
-  mergeInspectionDrawingPointPatch,
   InspectionDrawingCanvas,
   InspectionDrawingCanvasZoomControls,
   InspectionDrawingCreateCompactHeader,
   InspectionDrawingCreateToolbar,
   InspectionDrawingVisualSourceControl,
-  useInspectionDrawingZoom,
-  useInspectionDrawingGuidedTrial,
   inspectionDrawingCreateCanvasColumnClassName,
   inspectionDrawingCreatePageRootClassName,
   inspectionDrawingCreateSideAsideClassName,
   inspectionDrawingCreateWorkspaceClassName,
-  inspectionDrawingCreateKeyCollisionMessage,
   INSPECTION_DRAWING_PRINT_PRODUCTION_ENABLED,
   kioskInspectionDrawingTemplateEditPath,
   kioskInspectionDrawingTemplatePrintPath,
-  templateItemToDrawingPoint,
-  inspectionDrawingBlobFetchPath,
-  inspectionDrawingCanvasImageUrl,
-  inspectionDrawingHasImageSource,
-  inspectionDrawingCreateDirtySnapshotsEqual,
   inspectionDrawingSopTargetProps,
-  parseInspectionDrawingSourceTemplateIdFromSearch,
-  parseInspectionDrawingProcessGroupFromSearch,
-  parseInspectionDrawingVisualTemplateIdFromSearch,
-  normalizeUniqueInspectionDrawingResourceCds,
-  resolveInspectionDrawingCreateKeyCollision,
-  resolveInspectionDrawingCreateSaveBlockLabel,
-  resolveInspectionDrawingCreateSaveBlockReason,
-  resolveInspectionDrawingCreateSaveStatus,
-  suggestInspectionDrawingTemplateName,
-  isConfirmedInspectionDrawing,
-  normalizeInspectionDrawingProcessGroup,
-  templateToCreateDraft,
   useInspectionDrawingUnsavedChangesGuard
 } from '../../features/part-measurement/inspection-drawing';
-import {
-  shouldRequestDrawingOcrCandidates,
-  type DrawingOcrCandidateState
-} from '../../features/part-measurement/inspection-drawing/drawingOcrCandidateState';
 import { InspectionDrawingCreateSidebar } from '../../features/part-measurement/inspection-drawing/InspectionDrawingCreateSidebar';
 import { InspectionDrawingProposalLegend } from '../../features/part-measurement/inspection-drawing/InspectionDrawingProposalPanel';
 import { InspectionDrawingResourceCdMultiSelect } from '../../features/part-measurement/inspection-drawing/InspectionDrawingResourceCdMultiSelect';
-import { INSPECTION_DRAWING_VISUAL_PICKER_LIMIT } from '../../features/part-measurement/inspection-drawing/inspectionDrawingVisualLibraryConstants';
-import { resolveVisualTemplateById } from '../../features/part-measurement/inspection-drawing/inspectionDrawingVisualLibraryHelpers';
-import {
-  createInspectionDrawingPoint,
-  nextAvailableMarkerNo,
-  resolveInspectionDrawingPointSaveError,
-  sortInspectionDrawingPointsByMarkerNo,
-  swapInspectionDrawingMarkerNo
-} from '../../features/part-measurement/inspection-drawing/markerNumbering';
-import {
-  createInspectionDrawingCalloutDimsChangeHandler,
-  useInspectionDrawingDimensionModeReset
-} from '../../features/part-measurement/inspection-drawing/useInspectionDrawingDimensionModeReset';
-import { useInspectionDrawingPlacementProposals } from '../../features/part-measurement/inspection-drawing/useInspectionDrawingPlacementProposals';
+import { useInspectionDrawingEditor } from '../../features/part-measurement/inspection-drawing/useInspectionDrawingEditor';
 import { partMeasurementDrawingPreviewConvertingLabel } from '../../features/part-measurement/partMeasurementDrawingLocalPreview';
-import {
-  mapTemplateFixedCountToFormString,
-  buildSelfInspectionTemplateApiBody
-} from '../../features/part-measurement/selfInspectionTemplateForm';
-import {
-  KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH,
-  usePartMeasurementDrawingBlobUrl
-} from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
-import { usePartMeasurementDrawingLocalPreview } from '../../features/part-measurement/usePartMeasurementDrawingLocalPreview';
+import { KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 
-import { mergeSavedInspectionDrawingPoints, runInspectionDrawingCreateSave } from './kioskInspectionDrawingCreateSave';
 import { parseKioskInspectionDrawingReturnFromLocation } from './kioskInspectionDrawingReturnNavigation';
-
-import type {
-  InspectionDrawingCreateDraftForm,
-  InspectionDrawingCreateDirtySnapshot,
-  InspectionDrawingSourceTemplateDraft,
-  InspectionDrawingVisualSource
-} from '../../features/part-measurement/inspection-drawing/inspectionDrawingCreateDraft';
-import type { InspectionDrawingToolbarMode } from '../../features/part-measurement/inspection-drawing/InspectionDrawingCreateToolbar';
-import type { InspectionDrawingPoint } from '../../features/part-measurement/inspection-drawing/types';
-import type {
-  PartMeasurementProcessGroup,
-  PartMeasurementDrawingOcrStatusDto,
-  PartMeasurementTemplateDto,
-  PartMeasurementVisualTemplateDto,
-  SelfInspectionMode
-} from '../../features/part-measurement/types';
-
-const MARKER_SWAP_UNDO_MS = 6000;
-
-type MarkerSwapUndo = {
-  pointId: string;
-  fromMarkerNo: number;
-  toMarkerNo: number;
-};
-
-function confirmVisualChange(message: string): boolean {
-  if (typeof window === 'undefined') return true;
-  return window.confirm(message);
-}
 
 export function KioskInspectionDrawingCreatePage() {
   const { templateId } = useParams<{ templateId: string }>();
@@ -136,1087 +37,111 @@ export function KioskInspectionDrawingCreatePage() {
     () => parseKioskInspectionDrawingReturnFromLocation(location.state),
     [location.state]
   );
-  const clientKey = getResolvedClientKey();
-  const resourcesQuery = useKioskProductionScheduleResources();
-  const isEditing = Boolean(templateId);
-
-  const [processGroup, setProcessGroup] = useState<PartMeasurementProcessGroup>('cutting');
-  const [fhincd, setFhincd] = useState('');
-  const [fkojun, setFkojun] = useState('');
-  const [resourceCd, setResourceCd] = useState('');
-  const [resourceCds, setResourceCds] = useState<string[]>([]);
-  const [templateName, setTemplateName] = useState('');
-  const [templateNameAutoMode, setTemplateNameAutoMode] = useState(true);
-  const [serverDrawingPath, setServerDrawingPath] = useState<string | null>(null);
-  const [points, setPoints] = useState<InspectionDrawingPoint[]>([]);
-  const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
-  const [markerSwapUndo, setMarkerSwapUndo] = useState<MarkerSwapUndo | null>(null);
-  const [ocrCandidatesByPointId, setOcrCandidatesByPointId] = useState<Record<string, DrawingOcrCandidateState>>({});
-  const [visualOcrStatus, setVisualOcrStatus] = useState<PartMeasurementDrawingOcrStatusDto | null>(null);
-  const [visualOcrLoading, setVisualOcrLoading] = useState(false);
-  const [visualOcrError, setVisualOcrError] = useState<string | null>(null);
-  const [mode, setMode] = useState<InspectionDrawingToolbarMode>('place');
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [template, setTemplate] = useState<PartMeasurementTemplateDto | null>(null);
-  const [selfInspectionMode, setSelfInspectionMode] = useState<SelfInspectionMode>('full');
-  const [selfInspectionFixedCount, setSelfInspectionFixedCount] = useState('');
-  const [visualSource, setVisualSource] = useState<InspectionDrawingVisualSource>('unselected');
-  const [selectedVisualTemplateId, setSelectedVisualTemplateId] = useState<string | null>(null);
-  const [selectedVisualLabel, setSelectedVisualLabel] = useState<string | null>(null);
-  const [sourceTemplateDraft, setSourceTemplateDraft] =
-    useState<InspectionDrawingSourceTemplateDraft | null>(null);
-  const [visuals, setVisuals] = useState<PartMeasurementVisualTemplateDto[]>([]);
-  const [visualsLoading, setVisualsLoading] = useState(false);
-  const [activeKeyExistsByResourceCd, setActiveKeyExistsByResourceCd] = useState<Record<string, boolean>>({});
-  const [groupSaveMode, setGroupSaveMode] = useState<'group' | 'single'>('single');
-  const [resourceAddBusy, setResourceAddBusy] = useState(false);
-  const [measurementLabelSettings, setMeasurementLabelSettings] = useState<
-    InspectionDrawingMeasurementLabelSetting[]
-  >(() => buildDefaultInspectionDrawingMeasurementLabelSettings());
-  const [savedSnapshot, setSavedSnapshot] =
-    useState<InspectionDrawingCreateDirtySnapshot | null>(null);
-  const { zoom, zoomIn, zoomOut, fitToView, resetZoom, fitGeneration, setZoomLevel } = useInspectionDrawingZoom();
-
   const {
-    localPreviewUrl,
-    saveFile,
-    previewResolving,
-    previewError,
-    pendingPreviewFile,
-    hasLocalRenderablePreview,
-    hasPendingLocalSelection,
-    selectFile,
-    reset: resetLocalPreview
-  } = usePartMeasurementDrawingLocalPreview(clientKey);
-
-  const lineageLocked = isEditing;
-  const readOnly = Boolean(lineageLocked && template && !template.isActive);
-  const contentReadOnly = readOnly;
-
-  const selectedPoint = useMemo(
-    () => points.find((p) => p.id === selectedPointId) ?? null,
-    [points, selectedPointId]
-  );
-  useInspectionDrawingDimensionModeReset(mode, setMode, selectedPoint);
-
-  const selectedPointOcrState = selectedPoint ? ocrCandidatesByPointId[selectedPoint.id] : undefined;
-  const resourceNameMap = useMemo(
-    () => resourcesQuery.data?.resourceNameMap ?? {},
-    [resourcesQuery.data?.resourceNameMap]
-  );
-  const resourceOptions = useMemo(() => {
-    const unique = new Set(resourcesQuery.data?.resources ?? []);
-    if (resourceCd.trim()) unique.add(resourceCd.trim());
-    for (const cd of resourceCds) {
-      if (cd.trim()) unique.add(cd.trim());
-    }
-    return [...unique].sort((a, b) => a.localeCompare(b, 'ja'));
-  }, [resourceCd, resourceCds, resourcesQuery.data?.resources]);
-  const resourceSelectOptions = useMemo(
-    () =>
-      resourceOptions.map((cd) => ({
-        value: cd,
-        label: formatResourceCdWithJapaneseNames(cd, resourceNameMap)
-      })),
-    [resourceNameMap, resourceOptions]
-  );
-
-  const selectedResourceCds = useMemo(
-    () =>
-      isEditing
-        ? normalizeUniqueInspectionDrawingResourceCds(resourceCd.trim() ? [resourceCd] : [])
-        : normalizeUniqueInspectionDrawingResourceCds(resourceCds),
-    [isEditing, resourceCd, resourceCds]
-  );
-
-  const resourceCollisions = useMemo(() => {
-    if (isEditing || !fhincd.trim()) return [];
-    return selectedResourceCds.flatMap((cd) => {
-      const collision = resolveInspectionDrawingCreateKeyCollision({
-        fhincd,
-        processGroup,
-        fkojun,
-        resourceCd: cd,
-        sourceDraft: sourceTemplateDraft,
-        activeExists: activeKeyExistsByResourceCd[cd] === true
-      });
-      return collision ? [{ cd, collision }] : [];
-    });
-  }, [activeKeyExistsByResourceCd, fhincd, fkojun, isEditing, processGroup, selectedResourceCds, sourceTemplateDraft]);
-  const keyCollision = resourceCollisions[0]?.collision ?? null;
-  const resourceChips = template?.isActive && template.siblingGroup?.activeResourceCds.length
-    ? template.siblingGroup.activeResourceCds
-    : selectedResourceCds;
-  const loadConflictingResourceCds = useCallback(() => {
-    const part = fhincd.trim();
-    return part
-      ? listActivePartMeasurementTemplateResourceCds({ fhincd: part, processGroup, fkojun })
-      : Promise.resolve([]);
-  }, [fhincd, fkojun, processGroup]);
-
-  const keyCollisionMessage = keyCollision
-    ? inspectionDrawingCreateKeyCollisionMessage(keyCollision)
-    : null;
-
-  const blobFetchPath = inspectionDrawingBlobFetchPath(serverDrawingPath, hasLocalRenderablePreview);
-  const { blobUrl: serverDrawingBlobUrl, error: drawingLoadError } =
-    usePartMeasurementDrawingBlobUrl(blobFetchPath, {
-      displayWidth: KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH
-    });
-
-  const canvasImageUrl = inspectionDrawingCanvasImageUrl(localPreviewUrl, serverDrawingBlobUrl);
-  const hasDrawingImage = inspectionDrawingHasImageSource(
-    localPreviewUrl,
-    serverDrawingPath,
-    previewResolving
-  );
-  const visualTemplateIdForOcr =
-    visualSource === 'pickExisting' && selectedVisualTemplateId?.trim()
-      ? selectedVisualTemplateId
-      : null;
-  const showsConfirmedDrawing = isConfirmedInspectionDrawing({
-    isEditing, template, sourceDraft: sourceTemplateDraft, visualTemplateId: visualTemplateIdForOcr, processGroup
-  });
-  const placement = useInspectionDrawingPlacementProposals({
-    visualTemplateId: visualTemplateIdForOcr, processGroup, clientKey, points, selectedPointId: selectedPoint?.id ?? null, onPointsChange: setPoints,
-    enabled: Boolean(canvasImageUrl) && !contentReadOnly && mode !== 'guidedTrial' && !showsConfirmedDrawing,
-    onSelectPoint: setSelectedPointId, onPlaceMode: () => setMode('place')
-  });
-  const visualOcrPending =
-    visualOcrLoading || visualOcrStatus?.status === 'pending' || visualOcrStatus?.status === 'processing';
-  // 寸法マップがあれば候補はそこから出るので、OCR の準備状況は案内しない。
-  const visualDimensionMapReady = visualOcrStatus?.dimensionMap?.status === 'completed';
-  const visualOcrNotice =
-    !visualTemplateIdForOcr || visualDimensionMapReady
-      ? null
-      : visualOcrPending
-        ? 'OCR準備中'
-        : visualOcrStatus?.status === 'failed'
-          ? 'OCR準備失敗（手入力は可能です）'
-          : visualOcrError
-            ? visualOcrError
-            : null;
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const settings = await listInspectionDrawingMeasurementLabelSettings(clientKey);
-        if (!cancelled) setMeasurementLabelSettings(settings);
-      } catch {
-        if (!cancelled) {
-          setMeasurementLabelSettings(buildDefaultInspectionDrawingMeasurementLabelSettings());
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [clientKey]);
-
-  useEffect(() => {
-    setOcrCandidatesByPointId({});
-    setVisualOcrStatus(null);
-    setVisualOcrError(null);
-    if (!visualTemplateIdForOcr) {
-      setVisualOcrLoading(false);
-      return;
-    }
-    let cancelled = false;
-    let timer: ReturnType<typeof window.setTimeout> | null = null;
-    const load = async () => {
-      setVisualOcrLoading(true);
-      try {
-        const status = await getPartMeasurementVisualTemplateOcrStatus(visualTemplateIdForOcr, clientKey);
-        if (cancelled) return;
-        setVisualOcrStatus(status);
-        setVisualOcrError(null);
-        if (status.status === 'pending' || status.status === 'processing') {
-          timer = window.setTimeout(load, 5000);
-        }
-      } catch {
-        if (cancelled) return;
-        setVisualOcrError('OCR準備状態を確認できません');
-      } finally {
-        if (!cancelled) setVisualOcrLoading(false);
-      }
-    };
-    void load();
-    return () => {
-      cancelled = true;
-      if (timer) window.clearTimeout(timer);
-    };
-  }, [clientKey, visualTemplateIdForOcr]);
-
-  const guidedTrial = useInspectionDrawingGuidedTrial({
-    enabled: mode === 'guidedTrial',
-    measurementLabelSettings,
-    points,
-    onPointsChange: setPoints,
-    onSelectPointId: setSelectedPointId,
-    hasDrawingReady: Boolean(canvasImageUrl),
-    onZoomLevel: setZoomLevel
-  });
-
-  const saveBlockedByPreview =
-    visualSource === 'upload' &&
-    (previewResolving ||
-      Boolean(previewError) ||
-      !hasLocalRenderablePreview ||
-      (hasPendingLocalSelection && !saveFile));
-
-  const suggestedTemplateName = useMemo(
-    () =>
-      suggestInspectionDrawingTemplateName({
-        visualTemplateName: selectedVisualLabel,
-        fhincd
-      }),
-    [fhincd, selectedVisualLabel]
-  );
-  const effectiveTemplateName = useMemo(
-    () => templateName.trim() || suggestedTemplateName || (fhincd.trim() ? `検査図面 ${fhincd.trim()}` : ''),
-    [fhincd, suggestedTemplateName, templateName]
-  );
-
-  const hasSaveReadyDrawing =
-    visualSource === 'pickExisting'
-      ? Boolean(selectedVisualTemplateId?.trim())
-      : visualSource === 'upload'
-        ? Boolean(saveFile && hasLocalRenderablePreview && !previewError && !previewResolving)
-        : Boolean(isEditing && template?.visualTemplateId?.trim());
-
-  const invalidPointMessage = useMemo(() => {
-    for (const pt of sortInspectionDrawingPointsByMarkerNo(points)) {
-      if (!pt.name.trim()) return `${pt.markerNo}番: 名称未入力`;
-      const pointError = resolveInspectionDrawingPointSaveError(pt, { measurementLabelSettings });
-      if (pointError) return `${pt.markerNo}番: ${pointError}`;
-    }
-    return null;
-  }, [measurementLabelSettings, points]);
-  const pointsValid = points.length > 0 && invalidPointMessage === null;
-
-  const selfInspectionPayloadPreview = useMemo(
-    () => buildSelfInspectionTemplateApiBody(selfInspectionMode, selfInspectionFixedCount),
-    [selfInspectionFixedCount, selfInspectionMode]
-  );
-
-  const saveBlockReason = resolveInspectionDrawingCreateSaveBlockReason({
-    contentReadOnly,
-    busy,
-    fhincd,
-    resourceCds: selectedResourceCds,
-    hasDrawing: hasSaveReadyDrawing,
-    pointCount: points.length,
-    pointsValid,
-    selfInspectionValid: !('error' in selfInspectionPayloadPreview),
-    keyCollision,
-    saveBlockedByPreview
-  });
-
-  const saveBlockLabel = saveBlockReason
-    ? resolveInspectionDrawingCreateSaveBlockLabel(
-        saveBlockReason,
-        saveBlockReason === 'invalid_points'
-          ? invalidPointMessage
-          : 'error' in selfInspectionPayloadPreview
-            ? selfInspectionPayloadPreview.error
-            : null
-      )
-    : null;
-
-  const snapshotVisualTemplateId =
-    visualSource === 'pickExisting'
-      ? selectedVisualTemplateId
-      : visualSource === 'unselected'
-        ? template?.visualTemplateId ?? null
-        : null;
-  const currentSnapshot = useMemo(
-    () =>
-      buildInspectionDrawingCreateDirtySnapshot({
-        templateName: effectiveTemplateName,
-        fhincd,
-        resourceCds: selectedResourceCds,
-        fkojun,
-        processGroup,
-        visualSource,
-        visualTemplateId: snapshotVisualTemplateId,
-        uploadPending: visualSource === 'upload' && Boolean(saveFile || hasPendingLocalSelection),
-        selfInspectionMode,
-        selfInspectionFixedCount,
-        groupSaveMode,
-        points
-      }),
-    [
-      effectiveTemplateName,
-      fhincd,
-      fkojun,
-      groupSaveMode,
-      hasPendingLocalSelection,
-      points,
-      processGroup,
-      saveFile,
-      selectedResourceCds,
-      selfInspectionFixedCount,
-      selfInspectionMode,
-      snapshotVisualTemplateId,
-      visualSource
-    ]
-  );
-  const hasNewDraftContent =
-    effectiveTemplateName.trim().length > 0 ||
-    fhincd.trim().length > 0 ||
-    fkojun.trim().length > 0 ||
-    selectedResourceCds.length > 0 ||
-    points.length > 0 ||
-    Boolean(snapshotVisualTemplateId) ||
-    visualSource !== 'unselected' ||
-    selfInspectionMode !== 'full' ||
-    selfInspectionFixedCount.trim().length > 0;
-  const hasUnsavedChanges = savedSnapshot
-    ? !inspectionDrawingCreateDirtySnapshotsEqual(savedSnapshot, currentSnapshot)
-    : hasNewDraftContent;
-  const saveStatus = resolveInspectionDrawingCreateSaveStatus({
-    contentReadOnly,
-    busy,
-    saveBlockReason,
-    dirty: hasUnsavedChanges
-  });
-
-  useInspectionDrawingUnsavedChangesGuard(!contentReadOnly && hasUnsavedChanges);
-
-  const drawingReplacePendingRef = useRef(false);
-  const originalDrawingPointsRef = useRef<{ points: InspectionDrawingPoint[]; selectedPointId: string | null } | null>(null);
-  const prevSourceTemplateIdRef = useRef<string | null>(null);
-  const prevVisualFromSearchRef = useRef<{
-    visualTemplateId: string;
-    processGroup: PartMeasurementProcessGroup | null;
-  } | null>(null);
-  const visualSearchRequestSeqRef = useRef(0);
-  const ocrCandidateRequestSeqRef = useRef(0);
-  const savedRouteIdRef = useRef<string | null>(null);
-
-  const handleTemplateNameChange = useCallback((value: string) => {
-    setTemplateName(value);
-    if (value.trim().length === 0) {
-      setTemplateNameAutoMode(true);
-    } else {
-      setTemplateNameAutoMode(false);
-    }
-  }, []);
-
-  const handleResourceCdsChange = useCallback((values: string[]) => {
-    const normalized = normalizeUniqueInspectionDrawingResourceCds(values);
-    setResourceCds(normalized);
-    setResourceCd(normalized[0] ?? '');
-  }, []);
-
-  useEffect(() => {
-    if (isEditing || !templateNameAutoMode) return;
-    setTemplateName(suggestedTemplateName);
-  }, [isEditing, suggestedTemplateName, templateNameAutoMode]);
-
-  const applyLoadedTemplate = useCallback(
-    (loaded: PartMeasurementTemplateDto, sentPoints?: InspectionDrawingPoint[]) => {
-      const loadedProcessGroup = normalizeInspectionDrawingProcessGroup(loaded.processGroup);
-      const loadedPoints = loaded.items.map((item) => templateItemToDrawingPoint(item));
-      const loadedSelfInspectionFixedCount = mapTemplateFixedCountToFormString(
-        loaded.selfInspectionMode,
-        loaded.selfInspectionFixedCount,
-        loaded.selfInspectionSampleSize
-      );
-      originalDrawingPointsRef.current = null;
-      setTemplate(loaded);
-      setTemplateName(loaded.name);
-      setTemplateNameAutoMode(false);
-      setFhincd(loaded.fhincd);
-      setFkojun(loaded.fkojun ?? '');
-      setResourceCd(loaded.resourceCd);
-      setResourceCds([loaded.resourceCd]);
-      setGroupSaveMode(loaded.siblingGroupId ? 'group' : 'single');
-      setProcessGroup(loadedProcessGroup);
-      if (sentPoints) {
-        setPoints((current) => mergeSavedInspectionDrawingPoints(loaded.items, sentPoints, current));
-      } else {
-        setPoints(loadedPoints);
-        setSelectedPointId(loaded.items[0]?.id ?? null);
-        setOcrCandidatesByPointId({});
-      }
-      setServerDrawingPath(loaded.visualTemplate?.drawingImageRelativePath ?? null);
-      setSelfInspectionMode(loaded.selfInspectionMode);
-      setSelfInspectionFixedCount(loadedSelfInspectionFixedCount);
-      if (loaded.visualTemplateId?.trim()) {
-        setVisualSource('pickExisting');
-        setSelectedVisualTemplateId(loaded.visualTemplateId);
-        setSelectedVisualLabel(loaded.visualTemplate?.name ?? null);
-      } else {
-        setVisualSource('unselected');
-        setSelectedVisualTemplateId(null);
-        setSelectedVisualLabel(null);
-      }
-      setSavedSnapshot(
-        buildInspectionDrawingCreateDirtySnapshot({
-          templateName: loaded.name,
-          fhincd: loaded.fhincd,
-          resourceCds: [loaded.resourceCd],
-          fkojun: loaded.fkojun,
-          processGroup: loadedProcessGroup,
-          visualSource: loaded.visualTemplateId?.trim() ? 'pickExisting' : 'unselected',
-          visualTemplateId: loaded.visualTemplateId?.trim() ? loaded.visualTemplateId : null,
-          uploadPending: false,
-          selfInspectionMode: loaded.selfInspectionMode,
-          selfInspectionFixedCount: loadedSelfInspectionFixedCount,
-          groupSaveMode: loaded.siblingGroupId ? 'group' : 'single',
-          points: loadedPoints
-        })
-      );
-      resetLocalPreview();
-    },
-    [resetLocalPreview]
-  );
-
-  const resetBlankCreateForm = useCallback(() => {
-    setSourceTemplateDraft(null);
-    setTemplateName('');
-    setTemplateNameAutoMode(true);
-    setFhincd('');
-    setFkojun('');
-    setResourceCd('');
-    setResourceCds([]);
-    setGroupSaveMode('single');
-    setProcessGroup('cutting');
-    setPoints([]);
-    setSelectedPointId(null);
-    setOcrCandidatesByPointId({});
-    setSelfInspectionMode('full');
-    setSelfInspectionFixedCount('');
-    setVisualSource('unselected');
-    setSelectedVisualTemplateId(null);
-    setSelectedVisualLabel(null);
-    setServerDrawingPath(null);
-    setSavedSnapshot(null);
-    resetLocalPreview();
-  }, [resetLocalPreview]);
-
-  const applyCreateDraft = useCallback(
-    (draft: InspectionDrawingCreateDraftForm) => {
-      setSourceTemplateDraft(draft.sourceDraft);
-      setTemplateNameAutoMode(true);
-      setTemplateName('');
-      setFhincd(draft.fhincd);
-      setFkojun(draft.fkojun ?? '');
-      setResourceCd(draft.resourceCd);
-      setResourceCds([draft.resourceCd]);
-      setProcessGroup(draft.processGroup);
-      setPoints(draft.points);
-      setSelectedPointId(draft.points[0]?.id ?? null);
-      setOcrCandidatesByPointId({});
-      setSelfInspectionMode(draft.selfInspectionMode);
-      setSelfInspectionFixedCount(draft.selfInspectionFixedCount);
-      setSavedSnapshot(null);
-      if (draft.visualTemplateId && draft.drawingImageRelativePath) {
-        setVisualSource('pickExisting');
-        setSelectedVisualTemplateId(draft.visualTemplateId);
-        setSelectedVisualLabel(draft.visualTemplateName);
-        setServerDrawingPath(draft.drawingImageRelativePath);
-        resetLocalPreview();
-      } else {
-        setVisualSource('unselected');
-        setSelectedVisualTemplateId(null);
-        setSelectedVisualLabel(null);
-        setServerDrawingPath(null);
-      }
-    },
-    [resetLocalPreview]
-  );
-
-  const applyInitialVisualPick = useCallback(
-    (visual: Pick<PartMeasurementVisualTemplateDto, 'id' | 'name' | 'drawingImageRelativePath'>) => {
-      resetLocalPreview();
-      setVisualSource('pickExisting');
-      setSelectedVisualTemplateId(visual.id);
-      setSelectedVisualLabel(visual.name);
-      setServerDrawingPath(visual.drawingImageRelativePath);
-      setOcrCandidatesByPointId({});
-      setSavedSnapshot(null);
-    },
-    [resetLocalPreview]
-  );
-
-  const clearPointsIfConfirmed = useCallback((): boolean => {
-    if (points.length === 0) return true;
-    return confirmVisualChange(
-      '図面を変更すると測定点がクリアされます。続行しますか？'
-    );
-  }, [points.length]);
-
-  const applyPickExistingVisual = useCallback(
-    (visual: PartMeasurementVisualTemplateDto): boolean => {
-      if (selectedVisualTemplateId === visual.id) {
-        setVisualSource('pickExisting');
-        setSelectedVisualLabel(visual.name);
-        setServerDrawingPath(visual.drawingImageRelativePath);
-        return true;
-      }
-      if (!clearPointsIfConfirmed()) return false;
-      resetLocalPreview();
-      setVisualSource('pickExisting');
-      setSelectedVisualTemplateId(visual.id);
-      setSelectedVisualLabel(visual.name);
-      setServerDrawingPath(visual.drawingImageRelativePath);
-      setPoints([]);
-      setSelectedPointId(null);
-      setOcrCandidatesByPointId({});
-      guidedTrial.resetTrialState();
-      return true;
-    },
-    [clearPointsIfConfirmed, guidedTrial, resetLocalPreview, selectedVisualTemplateId]
-  );
-
-  const applyUploadVisual = useCallback(
-    (file: File): boolean => {
-      if (visualSource === 'pickExisting' || points.length > 0) {
-        if (!clearPointsIfConfirmed()) return false;
-      }
-      setVisualSource('upload');
-      setSelectedVisualTemplateId(null);
-      setSelectedVisualLabel(null);
-      setServerDrawingPath(null);
-      setOcrCandidatesByPointId({});
-      if (file && (points.length > 0 || visualSource === 'pickExisting')) {
-        drawingReplacePendingRef.current = true;
-      }
-      selectFile(file);
-      guidedTrial.resetTrialState();
-      return true;
-    },
-    [clearPointsIfConfirmed, guidedTrial, points.length, selectFile, visualSource]
-  );
-
-  const loadVisualTemplates = useCallback(
-    async (searchQuery?: string) => {
-      const requestSeq = ++visualSearchRequestSeqRef.current;
-      setVisualsLoading(true);
-      try {
-        const list = await listPartMeasurementVisualTemplates(
-          { q: searchQuery?.trim() || undefined, limit: INSPECTION_DRAWING_VISUAL_PICKER_LIMIT },
-          clientKey
-        );
-        if (visualSearchRequestSeqRef.current === requestSeq) {
-          setVisuals(list);
-        }
-      } catch {
-        if (visualSearchRequestSeqRef.current === requestSeq) {
-          setVisuals([]);
-        }
-      } finally {
-        if (visualSearchRequestSeqRef.current === requestSeq) {
-          setVisualsLoading(false);
-        }
-      }
-    },
-    [clientKey]
-  );
-
-  useEffect(() => {
-    const appliedId = savedRouteIdRef.current;
-    savedRouteIdRef.current = null;
-    if (!templateId || appliedId === templateId) return;
-    setBusy(true);
-    setMessage(null);
-    void (async () => {
-      try {
-        const loaded = await getKioskInspectionDrawingTemplate(templateId, clientKey);
-        applyLoadedTemplate(loaded);
-      } catch (e: unknown) {
-        const err = e as { response?: { data?: { message?: string } } };
-        setMessage(err.response?.data?.message ?? 'テンプレートの読み込みに失敗しました。');
-      } finally {
-        setBusy(false);
-      }
-    })();
-  }, [applyLoadedTemplate, clientKey, templateId]);
-
-  useEffect(() => {
-    if (isEditing) return;
-
-    const sourceId = parseInspectionDrawingSourceTemplateIdFromSearch(location.search);
-    const prevSourceId = prevSourceTemplateIdRef.current;
-    prevSourceTemplateIdRef.current = sourceId;
-
-    if (!sourceId) {
-      if (prevSourceId) {
-        resetBlankCreateForm();
-        setMessage(null);
-        setBusy(false);
-      }
-      return;
-    }
-
-    if (prevSourceId !== sourceId) {
-      resetBlankCreateForm();
-    }
-
-    let cancelled = false;
-    setBusy(true);
-    setMessage(null);
-    void (async () => {
-      try {
-        const loaded = await getKioskInspectionDrawingTemplate(sourceId, clientKey);
-        if (cancelled) return;
-        if (!loaded.isActive) {
-          resetBlankCreateForm();
-          setMessage('有効版のみ雛形にできます。履歴版は流用できません。');
-          return;
-        }
-        applyCreateDraft(templateToCreateDraft(loaded));
-      } catch (e: unknown) {
-        if (cancelled) return;
-        resetBlankCreateForm();
-        const err = e as { response?: { data?: { message?: string } } };
-        setMessage(err.response?.data?.message ?? '雛形テンプレートの読み込みに失敗しました。');
-      } finally {
-        if (!cancelled) setBusy(false);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [applyCreateDraft, clientKey, isEditing, location.search, resetBlankCreateForm]);
-
-  const sourceIdFromSearch = parseInspectionDrawingSourceTemplateIdFromSearch(location.search);
-  const visualIdFromSearch = parseInspectionDrawingVisualTemplateIdFromSearch(location.search);
-  const processGroupFromSearch = parseInspectionDrawingProcessGroupFromSearch(location.search);
-
-  useEffect(() => {
-    if (isEditing) return;
-
-    if (sourceIdFromSearch) {
-      prevVisualFromSearchRef.current = null;
-      return;
-    }
-
-    const previous = prevVisualFromSearchRef.current;
-    if (!visualIdFromSearch) {
-      prevVisualFromSearchRef.current = null;
-      if (previous) {
-        resetBlankCreateForm();
-        setMessage(null);
-      }
-      return;
-    }
-
-    if (previous?.visualTemplateId === visualIdFromSearch && previous.processGroup === processGroupFromSearch) {
-      return;
-    }
-
-    prevVisualFromSearchRef.current = { visualTemplateId: visualIdFromSearch, processGroup: processGroupFromSearch };
-    resetBlankCreateForm();
-    if (processGroupFromSearch) setProcessGroup(processGroupFromSearch);
-    setMessage(null);
-
-    let cancelled = false;
-    void (async () => {
-      try {
-        const visual = await resolveVisualTemplateById(visualIdFromSearch, clientKey);
-        if (cancelled) return;
-        if (!visual) {
-          setMessage('指定の図面が見つかりませんでした。');
-          return;
-        }
-        applyInitialVisualPick(visual);
-      } catch {
-        if (!cancelled) {
-          setMessage('図面の読み込みに失敗しました。');
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    applyInitialVisualPick,
-    clientKey,
     isEditing,
-    processGroupFromSearch,
-    resetBlankCreateForm,
-    sourceIdFromSearch,
-    visualIdFromSearch
-  ]);
-
-  useEffect(() => {
-    if (isEditing) {
-      setActiveKeyExistsByResourceCd({});
-      return;
-    }
-    const f = fhincd.trim();
-    if (!f || selectedResourceCds.length === 0) {
-      setActiveKeyExistsByResourceCd({});
-      return;
-    }
-
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const entries = await Promise.all(
-            selectedResourceCds.map(async (selectedResourceCd) => {
-              const exists = await existsActivePartMeasurementTemplate(
-                { fhincd: f, processGroup, resourceCd: selectedResourceCd, fkojun },
-                clientKey
-              );
-              return [selectedResourceCd, exists] as const;
-            })
-          );
-          if (!cancelled) {
-            setActiveKeyExistsByResourceCd(Object.fromEntries(entries));
-          }
-        } catch {
-          if (!cancelled) setActiveKeyExistsByResourceCd({});
-        }
-      })();
-    }, 400);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [clientKey, fhincd, fkojun, isEditing, processGroup, selectedResourceCds]);
-
-  useEffect(() => {
-    resetZoom();
-  }, [canvasImageUrl, resetZoom]);
-
-  useEffect(() => {
-    if (!drawingReplacePendingRef.current || !hasLocalRenderablePreview || !saveFile) return;
-    drawingReplacePendingRef.current = false;
-    setPoints([]);
-    setSelectedPointId(null);
-    setOcrCandidatesByPointId({});
-    setMessage('図面を差し替えました。測定点を置き直してください。');
-  }, [hasLocalRenderablePreview, saveFile]);
-
-  useEffect(() => {
-    if (isEditing && template && visualSource !== 'upload' && selectedVisualTemplateId === template.visualTemplateId) {
-      originalDrawingPointsRef.current = { points, selectedPointId };
-    }
-  }, [isEditing, points, selectedPointId, selectedVisualTemplateId, template, visualSource]);
-
-  useEffect(() => {
-    if (!previewError) return;
-    drawingReplacePendingRef.current = false;
-    if (!isEditing || !template) return;
-
-    resetLocalPreview();
-    const original = originalDrawingPointsRef.current;
-    setPoints(original?.points ?? template.items.map((item) => templateItemToDrawingPoint(item)));
-    setSelectedPointId(original ? original.selectedPointId : template.items[0]?.id ?? null);
-    setOcrCandidatesByPointId({});
-    setMarkerSwapUndo(null);
-    if (template.visualTemplateId?.trim() && template.visualTemplate) {
-      setVisualSource('pickExisting');
-      setSelectedVisualTemplateId(template.visualTemplateId);
-      setSelectedVisualLabel(template.visualTemplate.name ?? null);
-      setServerDrawingPath(template.visualTemplate.drawingImageRelativePath ?? null);
-    } else {
-      setVisualSource('unselected');
-      setSelectedVisualTemplateId(null);
-      setSelectedVisualLabel(null);
-      setServerDrawingPath(null);
-    }
-    setMessage('図面のプレビュー変換に失敗しました。前の図面に戻しました。');
-  }, [isEditing, previewError, resetLocalPreview, template]);
-
-  const updatePoint = (id: string, patch: Partial<InspectionDrawingPoint>) => {
-    if (contentReadOnly) return;
-    setPoints((prev) =>
-      prev.map((p) => (p.id === id ? mergeInspectionDrawingPointPatch(p, patch) : p))
-    );
-  };
-
-  const invalidateOcrCandidatesForPoint = useCallback((pointId: string) => {
-    setOcrCandidatesByPointId((prev) => {
-      if (!(pointId in prev)) return prev;
-      const next = { ...prev };
-      delete next[pointId];
-      return next;
-    });
-  }, []);
-
-  // 候補は、夜間に作った寸法マップがあればそこから、無ければ OCR から出す（判断は API 側）。
-  const candidateSourceReady =
-    visualOcrStatus?.status === 'completed' || visualOcrStatus?.dimensionMap?.status === 'completed';
-
-  const requestOcrCandidatesForPoint = useCallback(
-    (point: InspectionDrawingPoint) => {
-      const visualId = visualTemplateIdForOcr;
-      if (!visualId) return;
-      if (!candidateSourceReady) return;
-      const requestId = ++ocrCandidateRequestSeqRef.current;
-      setOcrCandidatesByPointId((prev) => ({
-        ...prev,
-        [point.id]: {
-          requestId,
-          loading: true,
-          status: null,
-          candidates: [],
-          error: null
-        }
-      }));
-      void (async () => {
-        try {
-          const result = await listPartMeasurementDrawingOcrCandidates(
-            visualId,
-            {
-              xRatio: point.xRatio,
-              yRatio: point.yRatio,
-              markerNo: point.markerNo,
-              limit: 5,
-              measurementLabel: point.name.trim() || null,
-              depthMode: point.depthMode ?? 'measured',
-              calloutTipXRatio: point.calloutTipXRatio ?? null,
-              calloutTipYRatio: point.calloutTipYRatio ?? null
-            },
-            clientKey
-          );
-          setOcrCandidatesByPointId((prev) => {
-            const current = prev[point.id];
-            if (!current || current.requestId !== requestId) return prev;
-            return {
-              ...prev,
-              [point.id]: {
-                requestId,
-                loading: false,
-                status: result.status,
-                candidates: result.candidates,
-                error: null
-              }
-            };
-          });
-        } catch {
-          setOcrCandidatesByPointId((prev) => {
-            const current = prev[point.id];
-            if (!current || current.requestId !== requestId) return prev;
-            return {
-              ...prev,
-              [point.id]: {
-                ...current,
-                loading: false,
-                status: null,
-                candidates: [],
-                error: 'OCR候補なし'
-              }
-            };
-          });
-        }
-      })();
-    },
-    [candidateSourceReady, clientKey, visualTemplateIdForOcr]
-  );
-
-  const handlePointChange = (
-    pointId: string,
-    patch: Pick<InspectionDrawingPoint, 'xRatio' | 'yRatio'> | Partial<InspectionDrawingPoint>
-  ) => {
-    if (contentReadOnly) return;
-    const currentPoint = points.find((point) => point.id === pointId);
-    if (!currentPoint) return;
-    const nextPoint = mergeInspectionDrawingPointPatch(currentPoint, patch);
-    updatePoint(pointId, patch);
-    const labelChanged =
-      Object.prototype.hasOwnProperty.call(patch, 'name') ||
-      Object.prototype.hasOwnProperty.call(patch, 'depthMode');
-    const positionChanged =
-      (typeof patch.xRatio === 'number' && Math.abs(patch.xRatio - currentPoint.xRatio) >= 0.002) ||
-      (typeof patch.yRatio === 'number' && Math.abs(patch.yRatio - currentPoint.yRatio) >= 0.002);
-    if (labelChanged || positionChanged) {
-      invalidateOcrCandidatesForPoint(pointId);
-      requestOcrCandidatesForPoint(nextPoint);
-    }
-  };
-
-  useEffect(() => {
-    if (!candidateSourceReady) return;
-    if (!selectedPoint) return;
-    if (!shouldRequestDrawingOcrCandidates(ocrCandidatesByPointId[selectedPoint.id])) return;
-    requestOcrCandidatesForPoint(selectedPoint);
-  }, [candidateSourceReady, ocrCandidatesByPointId, requestOcrCandidatesForPoint, selectedPoint]);
-
-  useEffect(() => {
-    if (!markerSwapUndo) return;
-    const timer = setTimeout(() => setMarkerSwapUndo(null), MARKER_SWAP_UNDO_MS);
-    return () => clearTimeout(timer);
-  }, [markerSwapUndo]);
-
-  const swapSelectedMarkerNo = (targetMarkerNo: number) => {
-    if (contentReadOnly || !selectedPoint || selectedPoint.markerNo === targetMarkerNo) return;
-    const fromMarkerNo = selectedPoint.markerNo;
-    setPoints((prev) => swapInspectionDrawingMarkerNo(prev, selectedPoint.id, targetMarkerNo));
-    setMarkerSwapUndo({ pointId: selectedPoint.id, fromMarkerNo, toMarkerNo: targetMarkerNo });
-  };
-
-  const undoMarkerSwap = () => {
-    if (!markerSwapUndo || contentReadOnly) return;
-    const { pointId, fromMarkerNo } = markerSwapUndo;
-    setPoints((prev) => swapInspectionDrawingMarkerNo(prev, pointId, fromMarkerNo));
-    setMarkerSwapUndo(null);
-  };
-
-  const removeSelected = () => {
-    if (contentReadOnly || !selectedPointId) return;
-    setPoints((prev) => prev.filter((p) => p.id !== selectedPointId));
-    setOcrCandidatesByPointId((prev) => {
-      const next = { ...prev };
-      delete next[selectedPointId];
-      return next;
-    });
-    setSelectedPointId(null);
-    guidedTrial.resetTrialState();
-  };
-
-  const removeAllPoints = () => {
-    if (contentReadOnly || points.length === 0) return;
-    if (!confirmVisualChange('すべての測定点を削除します。続行しますか？')) return;
-    setPoints([]);
-    setSelectedPointId(null);
-    setOcrCandidatesByPointId({});
-    guidedTrial.resetTrialState();
-  };
-
-  const handleActivate = async () => {
-    if (!templateId) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      const activated = await activatePartMeasurementTemplate(templateId, clientKey);
-      const loaded = await getKioskInspectionDrawingTemplate(activated.id, clientKey);
-      applyLoadedTemplate(loaded);
-      setMessage('有効版にしました。編集できます。');
-      if (activated.id !== templateId) {
-        void navigate(kioskInspectionDrawingTemplateEditPath(activated.id), {
-          replace: true,
-          state: inspectionReturn
-        });
-      }
-    } catch (e: unknown) {
-      const err = e as { response?: { data?: { message?: string } } };
-      setMessage(err.response?.data?.message ?? '有効化に失敗しました。');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleLineageLockedProcessGroupChange = async (next: PartMeasurementProcessGroup) => {
-    if (!templateId || !template) return;
-    const current = template.processGroup ?? processGroup;
-    if (next === current) return;
-
-    const label = next === 'cutting' ? '切削' : '研削';
-    if (
-      !confirmVisualChange(
-        `工程を${label}へ変更します。この図面の全バージョン（兄弟グループ含む）に適用されます。よろしいですか？`
-      )
-    ) {
-      return;
-    }
-
-    setBusy(true);
-    setMessage(null);
-    try {
-      const updated = await changeKioskInspectionDrawingTemplateProcessGroup(
-        templateId,
-        { processGroup: next },
-        clientKey
-      );
-      const updatedProcessGroup = normalizeInspectionDrawingProcessGroup(updated.processGroup);
-      setTemplate(updated);
-      setProcessGroup(updatedProcessGroup);
-      setSavedSnapshot((current) => current && { ...current, processGroup: updatedProcessGroup });
-      setMessage(`工程を${label}へ変更しました。`);
-    } catch (e: unknown) {
-      const err = e as { response?: { data?: { message?: string } } };
-      setMessage(err.response?.data?.message ?? '工程の変更に失敗しました。');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSave = async () => {
-    await runInspectionDrawingCreateSave({
-      contentReadOnly,
-      setMessage,
-      keyCollision,
-      keyCollisionMessage,
-      saveBlockedByPreview,
-      hasUnsavedChanges,
+    lineageLocked,
+    readOnly,
+    contentReadOnly,
+    template,
+    busy,
+    message,
+    handleActivate,
+    placement,
+    guidedTrial,
+    metadata: {
       fhincd,
-      selectedResourceCds,
-      effectiveTemplateName,
-      points,
-      measurementLabelSettings,
-      selfInspectionMode,
-      selfInspectionFixedCount,
-      isEditing,
-      visualSource,
-      saveFile,
-      selectedVisualTemplateId,
-      previewError,
-      hasLocalRenderablePreview,
-      template,
-      setBusy,
-      clientKey,
-      templateId,
-      groupSaveMode,
-      placement,
-      applySavedTemplate: (saved, sentPoints) => {
-        if (saved.id !== templateId) savedRouteIdRef.current = saved.id;
-        applyLoadedTemplate(saved, sentPoints);
-      },
-      navigate,
-      inspectionReturn,
+      setFhincd,
+      fkojun,
+      setFkojun,
       processGroup,
-      fkojun
-    });
-  };
-
-  const handleAddResources = async (added: string[]) => {
-    if (!isEditing) {
-      handleResourceCdsChange([...selectedResourceCds, ...added]);
-      return;
+      setProcessGroup,
+      handleLineageLockedProcessGroupChange,
+      templateName,
+      handleTemplateNameChange,
+      selfInspectionMode,
+      setSelfInspectionMode,
+      selfInspectionFixedCount,
+      setSelfInspectionFixedCount
+    },
+    resources: {
+      resourceChips,
+      resourceSelectOptions,
+      resourceNameMap,
+      resourceCollisions,
+      loadConflictingResourceCds,
+      handleResourceCdsChange,
+      selectedResourceCds,
+      handleAddResources,
+      resourceAddBusy
+    },
+    drawing: {
+      visualSource,
+      selectedVisualTemplateId,
+      selectedVisualLabel,
+      visuals,
+      visualsLoading,
+      applyPickExistingVisual,
+      applyUploadVisual,
+      loadVisualTemplates,
+      canvasImageUrl,
+      hasDrawingImage,
+      drawingLoadError,
+      previewError,
+      previewResolving,
+      pendingPreviewFile,
+      visualOcrNotice
+    },
+    zoomControls: {
+      zoom,
+      zoomIn,
+      zoomOut,
+      fitToView,
+      fitGeneration
+    },
+    pointEditor: {
+      points,
+      selectedPoint,
+      selectedPointId,
+      selectedPointOcrState,
+      measurementLabelSettings,
+      mode,
+      setMode,
+      markerSwapUndo,
+      undoMarkerSwap,
+      swapSelectedMarkerNo,
+      removeSelected,
+      removeAllPoints,
+      updatePoint,
+      handlePointChange,
+      handleSelectPointFromList,
+      changeSelectedPoint,
+      changeTestValue,
+      addPoint,
+      changeCalloutDims,
+      adjustCalloutDims,
+      setCalloutTip
+    },
+    saving: {
+      groupSaveMode,
+      setGroupSaveMode,
+      saveDisabled,
+      saveStatus,
+      saveBlockLabel,
+      hasUnsavedChanges,
+      handleSave
     }
-    if (!template?.isActive) return;
-    setResourceAddBusy(true);
-    setMessage(null);
-    try {
-      const { group } = await addKioskInspectionDrawingTemplateResources(template.id, added);
-      setTemplate((current) => current?.id === template.id
-        ? { ...current, siblingGroupId: group.id, siblingGroup: group }
-        : current);
-      if (!template.siblingGroupId) {
-        setGroupSaveMode('group');
-        setSavedSnapshot((current) => current ? { ...current, groupSaveMode: 'group' } : current);
-      }
-      setMessage('資源を追加しました。保存済み最新版の内容をコピーしています。');
-    } catch (e: unknown) {
-      const err = e as { response?: { data?: { message?: string } } };
-      throw new Error(err.response?.data?.message ?? '資源追加に失敗しました。');
-    } finally {
-      setResourceAddBusy(false);
+  } = useInspectionDrawingEditor({
+    templateId,
+    search: location.search,
+    drawingDisplayWidth: KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH,
+    onTemplateVersionChange: (id) => {
+      void navigate(kioskInspectionDrawingTemplateEditPath(id), {
+        replace: true,
+        state: inspectionReturn
+      });
     }
-  };
-
-  const handleSelectPointFromList = (id: string) => {
-    placement.setTab('confirmed');
-    if (mode === 'guidedTrial') {
-      guidedTrial.handleManualSelect(id);
-      return;
-    }
-    setSelectedPointId(id);
-  };
-
-  const saveDisabled = saveBlockReason !== null || !hasUnsavedChanges || resourceAddBusy;
+  });
+  useInspectionDrawingUnsavedChangesGuard(!contentReadOnly && hasUnsavedChanges);
 
   return (
     <div className={inspectionDrawingCreatePageRootClassName}>
@@ -1384,33 +309,11 @@ export function KioskInspectionDrawingCreatePage() {
               focusRequest={mode === 'guidedTrial' ? guidedTrial.focusRequest : null}
               selectedPointId={selectedPointId}
               onSelectPoint={handleSelectPointFromList}
-              onAddPoint={
-                contentReadOnly || mode !== 'place'
-                  ? undefined
-                  : (x, y) => {
-                      if (placement.placeArmed(x, y)) return;
-                      const markerNo = nextAvailableMarkerNo(points);
-                      const pt = createInspectionDrawingPoint(x, y, markerNo);
-                      setPoints((prev) => [...prev, pt]);
-                      setSelectedPointId(pt.id);
-                      requestOcrCandidatesForPoint(pt);
-                    }
-              }
+              onAddPoint={addPoint}
               onPointChange={contentReadOnly ? undefined : handlePointChange}
-              onCalloutDimsChange={
-                contentReadOnly ? undefined : createInspectionDrawingCalloutDimsChangeHandler(mode, setMode, updatePoint)
-              }
-              onCalloutDimsAdjust={contentReadOnly ? undefined : (id, dims) => updatePoint(id, { calloutDims: dims })}
-              onSetCalloutTip={
-                contentReadOnly || mode !== 'callout' || !selectedPointId
-                  ? undefined
-                  : (x, y) => {
-                      updatePoint(selectedPointId, {
-                        calloutTipXRatio: Math.min(1, Math.max(0, x)),
-                        calloutTipYRatio: Math.min(1, Math.max(0, y))
-                      });
-                    }
-              }
+              onCalloutDimsChange={changeCalloutDims}
+              onCalloutDimsAdjust={adjustCalloutDims}
+              onSetCalloutTip={setCalloutTip}
             />
           ) : hasDrawingImage && !drawingLoadError && !previewError ? (
             <div className="flex flex-1 items-center justify-center rounded border border-dashed border-white/30 text-[1rem] text-white/60">
@@ -1438,17 +341,11 @@ export function KioskInspectionDrawingCreatePage() {
             selectedPoint={selectedPoint}
             contentReadOnly={contentReadOnly}
             onSelectPoint={handleSelectPointFromList}
-            onPointChange={(patch) => {
-              if (!selectedPoint) return;
-              handlePointChange(selectedPoint.id, patch);
-            }}
+            onPointChange={changeSelectedPoint}
             onRemovePoint={contentReadOnly ? undefined : removeSelected}
             onRemoveAllPoints={contentReadOnly ? undefined : removeAllPoints}
             onSwapMarkerNo={contentReadOnly ? undefined : swapSelectedMarkerNo}
-            onTestValueChange={(v) => {
-              if (!selectedPoint) return;
-              updatePoint(selectedPoint.id, { testValue: v });
-            }}
+            onTestValueChange={changeTestValue}
             onCommitTestValue={
               mode === 'guidedTrial'
                 ? (payload) => guidedTrial.handleCommitValue(payload)

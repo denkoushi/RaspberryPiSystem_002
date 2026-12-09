@@ -29,8 +29,13 @@ function extractResponseMessage(data: unknown): string | undefined {
 export function getApiErrorMessage(
   error: unknown,
   fallback: string,
-  options?: { responseOnly?: boolean }
+  options?: { responseOnly?: boolean; responseMessageOnly?: boolean }
 ): string {
+  if (options?.responseMessageOnly) {
+    const responseError = error as { response?: { data?: ApiErrorPayload } } | null | undefined;
+    const message = responseError?.response?.data?.message;
+    return typeof message === 'string' ? message : fallback;
+  }
   if (axios.isAxiosError(error)) {
     return extractResponseMessage(error.response?.data) || (!options?.responseOnly && error.message) || fallback;
   }

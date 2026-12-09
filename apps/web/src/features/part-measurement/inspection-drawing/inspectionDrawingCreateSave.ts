@@ -5,33 +5,32 @@ import {
   deleteUnusedPartMeasurementVisualTemplate,
   reviseKioskInspectionDrawingTemplate,
   reviseKioskInspectionDrawingTemplateGroup
-} from '../../api/client';
+} from '../../../api/client';
+import { getApiErrorMessage } from '../../../api/errors';
+import { buildSelfInspectionTemplateApiBody } from '../selfInspectionTemplateForm';
+
 import {
   drawingPointToTemplateItemInput,
-  kioskInspectionDrawingTemplateEditPath,
-  templateItemToDrawingPoint
-} from '../../features/part-measurement/inspection-drawing';
-import {
   resolveInspectionDrawingPointSaveError,
-  sortInspectionDrawingPointsByMarkerNo
-} from '../../features/part-measurement/inspection-drawing/markerNumbering';
-import { buildSelfInspectionTemplateApiBody } from '../../features/part-measurement/selfInspectionTemplateForm';
+  sortInspectionDrawingPointsByMarkerNo,
+  templateItemToDrawingPoint
+} from './markerNumbering';
 
-import type { parseKioskInspectionDrawingReturnFromLocation } from './kioskInspectionDrawingReturnNavigation';
-import type { getResolvedClientKey } from '../../api/client';
-import type { resolveInspectionDrawingCreateKeyCollisionForResources } from '../../features/part-measurement/inspection-drawing';
-import type { InspectionDrawingVisualSource } from '../../features/part-measurement/inspection-drawing/inspectionDrawingCreateDraft';
-import type { InspectionDrawingPoint } from '../../features/part-measurement/inspection-drawing/types';
-import type { useInspectionDrawingPlacementProposals } from '../../features/part-measurement/inspection-drawing/useInspectionDrawingPlacementProposals';
+import type { getResolvedClientKey } from '../../../api/client';
 import type {
   PartMeasurementProcessGroup,
   PartMeasurementTemplateDto,
   SelfInspectionMode
-} from '../../features/part-measurement/types';
-import type { usePartMeasurementDrawingLocalPreview } from '../../features/part-measurement/usePartMeasurementDrawingLocalPreview';
+} from '../types';
+import type { usePartMeasurementDrawingLocalPreview } from '../usePartMeasurementDrawingLocalPreview';
+import type {
+  InspectionDrawingVisualSource,
+  resolveInspectionDrawingCreateKeyCollisionForResources
+} from './inspectionDrawingCreateDraft';
+import type { InspectionDrawingPoint } from './types';
+import type { useInspectionDrawingPlacementProposals } from './useInspectionDrawingPlacementProposals';
 import type { InspectionDrawingMeasurementLabelSetting } from '@raspi-system/shared-types';
 import type { Dispatch, SetStateAction } from 'react';
-import type { useNavigate } from 'react-router-dom';
 
 export type InspectionDrawingCreateSaveContext = {
   contentReadOnly: boolean;
@@ -60,8 +59,7 @@ export type InspectionDrawingCreateSaveContext = {
   groupSaveMode: 'group' | 'single';
   placement: ReturnType<typeof useInspectionDrawingPlacementProposals>;
   applySavedTemplate: (t: PartMeasurementTemplateDto, sentPoints: InspectionDrawingPoint[]) => void;
-  navigate: ReturnType<typeof useNavigate>;
-  inspectionReturn: ReturnType<typeof parseKioskInspectionDrawingReturnFromLocation>;
+  onTemplateVersionChange: (id: string) => void;
   processGroup: PartMeasurementProcessGroup;
   fkojun: string;
 };
@@ -112,8 +110,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
     groupSaveMode,
     placement,
     applySavedTemplate,
-    navigate,
-    inspectionReturn,
+    onTemplateVersionChange,
     processGroup,
     fkojun
   } = ctx;
@@ -264,10 +261,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
           ? '個別改版として保存しました。この資源は兄弟グループから外れました。'
           : '保存しました。履歴から旧版を確認できます。'
       );
-      void navigate(kioskInspectionDrawingTemplateEditPath(saved.id), {
-        replace: true,
-        state: inspectionReturn
-      });
+      onTemplateVersionChange(saved.id);
     } else if (targetResourceCds.length >= 2) {
       const result = await createKioskInspectionDrawingTemplateGroup(
         {
@@ -292,10 +286,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
       placement.flushApprovals(points);
       applySavedTemplate(created, sentPoints);
       setMessage(`${targetResourceCds.length}件の資源へ保存しました。一覧では1グループとして表示されます。`);
-      void navigate(kioskInspectionDrawingTemplateEditPath(created.id), {
-        replace: true,
-        state: inspectionReturn
-      });
+      onTemplateVersionChange(created.id);
     } else {
       const created = await createPartMeasurementTemplate(
         {
@@ -316,10 +307,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
       placement.flushApprovals(points);
       applySavedTemplate(created, sentPoints);
       setMessage('保存しました。一覧から続けて編集できます。');
-      void navigate(kioskInspectionDrawingTemplateEditPath(created.id), {
-        replace: true,
-        state: inspectionReturn
-      });
+      onTemplateVersionChange(created.id);
     }
   } catch (e: unknown) {
     if (uploadedVisualCleanup) {
@@ -329,8 +317,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
         clientKey
       ).catch(() => undefined);
     }
-    const err = e as { response?: { data?: { message?: string } } };
-    setMessage(err.response?.data?.message ?? '保存に失敗しました。');
+    setMessage(getApiErrorMessage(e, '保存に失敗しました。', { responseMessageOnly: true }));
   } finally {
     setBusy(false);
   }
