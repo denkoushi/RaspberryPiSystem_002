@@ -23,7 +23,7 @@ import { usePlanningBoardOfflineConfig } from '../../features/kiosk/grindingPlan
 import { PlanningBoardBulkEditDialog } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardBulkEditDialog';
 import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardDuePanels';
 import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grindingPlanningBoard/planningBoardNonconformities';
-import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
+import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import { PlanningBoardPageView } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
 import { runPieceOpMutation } from '../../features/kiosk/grindingPlanningBoard/planningBoardPieceOps';
 import { PieceOperationBlockedError, PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBoardPieceFocus } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
@@ -527,11 +527,11 @@ export function PlanningBoardPage() {
   }, [allocation, data, enqueueOverrides, rankMutationReady, scopeReady, writeBlocked, gate]);
 
   const historyScope = `${data?.siteKey ?? ''}:${category}:${scheduleSource}:${arrivalFilterEnabled}`;
-  const rememberResourceOrder = useCallback((id: number, snapshot: ResourceOrderSnapshot) => {
+  const rememberResourceOrder = useCallback((id: number, snapshot: ResourceOrderSnapshot, shelfItemId?: string) => {
     setResourceOrderHistory((history) => {
       const previous = history.find((entry) => entry.id === id);
       return previous ? history.map((entry) => entry === previous ? { ...entry, orders: [...entry.orders, snapshot] } : entry)
-        : [...history, { id, scope: historyScope, orders: [snapshot] }].slice(-10);
+        : appendResourceOrderHistory(history, { id, scope: historyScope, orders: [snapshot], shelfItemId });
     });
   }, [historyScope]);
   const snapshotResourceOrder = useCallback((resource: string): ResourceOrderSnapshot => ({ resourceCd: resource,
@@ -540,7 +540,7 @@ export function PlanningBoardPage() {
   }), [registeredFseibans]);
 
   const reorderResourceByDrag = useCallback((item: GrindingPlanningBoardItem, targetItem: GrindingPlanningBoardItem,
-    placement: GrindingPlanningBoardResourceOrderPlacement) => {
+    placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) => {
     const resource = resolveGrindingPlanningBoardResource(item, allocation);
     if (!gate.attempt()) return; if (!data || !scopeReady || !rankMutationReady || writeBlocked || allocation === 'original' || item.standardHoursMissing || targetItem.standardHoursMissing || item.isCompleted || targetItem.isCompleted ||
       !resource || resource !== resolveGrindingPlanningBoardResource(targetItem, allocation) ||
@@ -554,7 +554,7 @@ export function PlanningBoardPage() {
     const historyId = ++resourceOrderHistoryId.current;
     enqueueWrite({ affectsLoad: false, label: '資源CD内の順序', itemIds: affected.map((candidate) => candidate.itemId),
       seibans: [...new Set(affected.map((candidate) => candidate.fseiban))], order: true, laneResources: [resource],
-      onSaved: () => { if (ganttEnabled) rememberResourceOrder(historyId, before); },
+      onSaved: () => { if (ganttEnabled) rememberResourceOrder(historyId, before, fromShelf ? item.itemId : undefined); },
       apply: (display) => {
         const source = display.items.find((candidate) => candidate.itemId === item.itemId);
         const target = display.items.find((candidate) => candidate.itemId === targetItem.itemId);
@@ -601,7 +601,7 @@ export function PlanningBoardPage() {
 
   const {
     focusItems, gantt, orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
-    moveResourceInGantt, sortResourceOrdersByDue, proposeResourceOrder, applyResourceOrder, togglePin, undoResourceOrder, changeOrderMethod
+    ganttMoves, sortResourceOrdersByDue, proposeResourceOrder, applyResourceOrder, togglePin, undoResourceOrder, changeOrderMethod
   } = usePlanningBoardPageGantt({
     focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
     data, registeredFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
@@ -734,7 +734,7 @@ export function PlanningBoardPage() {
         view={view} orderPreview={orderPreview} category={category} resourcesQuery={resourcesQuery}
         pinMode={pinMode} togglePin={togglePin} selectedItemIds={selectedItemIds} clearSelection={clearSelection} toggleItem={toggleItem}
         toggleCompletion={toggleCompletion} completionPendingItemIds={completionPendingItemIds} onArrivalChange={changeArrival} onFirstProcessArrivalChange={changeFirstProcessArrival} arrivalPending={arrivalPending} arrivalError={arrivalError} mountActions={mountActions}
-        moveDueByDrag={moveDueByDrag} reorderResourceByDrag={reorderResourceByDrag} moveResourceInGantt={moveResourceInGantt}
+        moveDueByDrag={moveDueByDrag} reorderResourceByDrag={reorderResourceByDrag} ganttMoves={ganttMoves}
         canMoveResource={canMoveResource} interactionLocked={interactionLocked} writeQueue={writeQueue}
         allocation={allocation} writeBlocked={writeBlocked} rankMutationReady={rankMutationReady}
         focusedFseiban={focusedFseiban} focusItems={focusItems} machineNames={machineNames}

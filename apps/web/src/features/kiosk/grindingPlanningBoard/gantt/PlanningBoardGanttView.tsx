@@ -40,6 +40,7 @@ import { PlanningBoardSeibanShelf } from './PlanningBoardSeibanShelf';
 import { PlanningBoardSendOutButton, PlanningBoardSendOutPopup } from './PlanningBoardSendOutPopup';
 import { planningBoardSharedBottomInset, planningBoardSheetGeometry } from './planningBoardSheetGeometry';
 import { PlanningBoardShelfResourceActions, planningBoardMinutesSourceChanges, planningBoardValueCount } from './PlanningBoardShelfResourceActions';
+import { PlanningBoardShelfReturnContext } from './planningBoardShelfReturnContext';
 import { PlanningBoardSingleResourceHead } from './PlanningBoardSingleResourceHead';
 import { buildSingleResourceTicks } from './planningBoardSingleResourceTicks';
 import { buildSingleResourceWindows, singleResourceWindowTime, type GanttBarLocation, type GanttBarLocations } from './planningBoardSingleResourceWindows';
@@ -60,6 +61,7 @@ import { usePlanningBoardSendOut, usePlanningBoardSendOutLabels } from './usePla
 import { usePlanningBoardSharedDrag, type SharedForwardDrag } from './usePlanningBoardSharedDrag';
 import { usePlanningBoardSharedSheetBounds } from './usePlanningBoardSharedSheetBounds';
 import { usePlanningBoardShelfInteraction, useShelfSelectionPreview, type SharedShelfInteraction } from './usePlanningBoardShelfInteraction';
+import { usePlanningBoardShelfReturn } from './usePlanningBoardShelfReturn';
 import { useSharedFoldedRows } from './useSharedFoldedRows';
 
 import type { PlanningBoardGanttHandle, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
@@ -154,8 +156,8 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
         latest.current.interaction.onToggleItem(item(original), selected);
       },
       onTogglePin: (original: GrindingPlanningBoardItem) => latest.current.interaction.onTogglePin?.(normalItem(original)),
-      onResourceReorder: ((original, target, placement) => { markMoved(original.itemId); latest.current.onResourceReorder?.(item(original), item(target), placement); }) as ForwardReorder,
-      onResourceMove: ((original, resource, target, placement) => { markMoved(original.itemId); latest.current.onResourceMove?.(normalItem(original), resource, target && normalItem(target), placement); }) as ForwardMove,
+      onResourceReorder: ((original, target, ...args) => { markMoved(original.itemId); latest.current.onResourceReorder?.(item(original), item(target), ...args); }) as ForwardReorder,
+      onResourceMove: ((original, resource, target, ...args) => { markMoved(original.itemId); latest.current.onResourceMove?.(normalItem(original), resource, target && normalItem(target), ...args); }) as ForwardMove,
       canMoveResource: (original: GrindingPlanningBoardItem, resource: string) => latest.current.canMoveResource?.(normalItem(original), resource) ?? false
     };
   }, []);
@@ -524,9 +526,10 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const mountKeypad = (!forward && mount || showChain && selectedTest && palletRequest?.itemId === selectedTest.itemId) && <PlanningBoardMountKeypadHost request={palletRequest} bars={currentBars} mount={mount} testBarControls={testBarControls} disabled={interaction.disabled} pendingItemIds={completionPendingItemIds} bottom={forward ? (valueSheetContainer ? sharedGeometry.chainBottom : legendHeight) + chainStripHeight : undefined} />;
   const unitOpContext = useMemo(() => ({ minutes: resourceMinutes, items: resourceMinutesItems ?? [...currentBars.values()].filter(isNormalGanttBar).map((bar) => bar.item),
     loading: minutesPending || minutesError || !resourceMinutes }), [resourceMinutes, resourceMinutesItems, currentBars, minutesPending, minutesError]);
+  const sectionRef = useRef<HTMLElement | null>(null), outerShelfReturn = useContext(PlanningBoardShelfReturnContext), shelfReturn = usePlanningBoardShelfReturn({ category, resourceMove, onArrivalChange: interaction.onArrivalChange, onFirstProcessArrivalChange: interaction.onFirstProcessArrivalChange, arrivalPending: interaction.arrivalPending }, () => sectionRef.current);
   return (
-    <PlanningBoardUnitOpContext.Provider value={unitOpContext}><PlanningBoardPiecesContext.Provider value={pieceActions}><PlanningBoardNonconformityMarksProvider groups={renderedGroups}>
-    <section data-seiban-focus={focusedSeiban != null ? '' : undefined} aria-label="製番ボード ガント" data-testid="planning-board-gantt" className={clsx('relative overflow-hidden rounded-lg border border-slate-800 bg-slate-900 [&[data-seiban-focus]_[data-seiban-unfocused]]:opacity-20 [&[data-seiban-focus]_[data-seiban-unfocused=bar]]:saturate-[.3]', fitPane ? 'flex h-full min-h-0 flex-col' : 'mt-2 group-data-[top-hidden]/board:mt-0')}>
+    <PlanningBoardShelfReturnContext.Provider value={sharedSeibanLegend ? outerShelfReturn : shelfReturn}><PlanningBoardUnitOpContext.Provider value={unitOpContext}><PlanningBoardPiecesContext.Provider value={pieceActions}><PlanningBoardNonconformityMarksProvider groups={renderedGroups}>
+    <section ref={sectionRef} data-seiban-focus={focusedSeiban != null ? '' : undefined} aria-label="製番ボード ガント" data-testid="planning-board-gantt" className={clsx('relative overflow-hidden rounded-lg border border-slate-800 bg-slate-900 [&[data-seiban-focus]_[data-seiban-unfocused]]:opacity-20 [&[data-seiban-focus]_[data-seiban-unfocused=bar]]:saturate-[.3]', fitPane ? 'flex h-full min-h-0 flex-col' : 'mt-2 group-data-[top-hidden]/board:mt-0')}>
       <PlanningBoardGanttAlerts minutesError={minutesError} capacityError={capacityError} siteKey={resourceMinutes?.siteKey} items={resourceMinutesItems} />
       {resourceHead && (resourceHeadContainer ? createPortal(resourceHead, resourceHeadContainer) : <div className="group-data-[top-hidden]/board:hidden">{resourceHead}</div>)}{shelfActionsContainer && createPortal(shelfResourceActions, shelfActionsContainer)}<div className={clsx('relative', fitPane && 'flex min-h-0 flex-1 flex-col')}>
       {/* An opaque background lets Chromium scroll this pane on the compositor at DPR 1; a transparent one repaints the whole pane per scroll step (0.40 s vs 0.07 s on the 4K Pi 4). */}
@@ -618,6 +621,6 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
       <PlanningBoardDragEffects store={dragStore} subscribe={subscribePreview} viewport={viewport}
         fallback={selectionFallback} sharedLanes={sharedDrag?.lanes} resource={singleResourceCd} />
     </section>
-    </PlanningBoardNonconformityMarksProvider></PlanningBoardPiecesContext.Provider></PlanningBoardUnitOpContext.Provider>
+    </PlanningBoardNonconformityMarksProvider></PlanningBoardPiecesContext.Provider></PlanningBoardUnitOpContext.Provider></PlanningBoardShelfReturnContext.Provider>
   );
 });

@@ -10,7 +10,7 @@ import { planningBoardItemResource } from './planningBoardItemResource';
 import { PlanningBoardResourceView } from './PlanningBoardResourceView';
 import { PlanningBoardSeibanPane } from './PlanningBoardSeibanPane';
 
-import type { PlanningBoardGanttCapacity , PlanningBoardEnteredOrder, PlanningBoardMountActions } from './gantt/planningBoardGanttViewTypes';
+import type { PlanningBoardGanttCapacity , PlanningBoardEnteredOrder, PlanningBoardGanttResourceMove, PlanningBoardMountActions } from './gantt/planningBoardGanttViewTypes';
 import type { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
 import type { OrderPreview } from './planningBoardPageModel';
 import type { PlanningBoardAllocation } from './types';
@@ -46,8 +46,8 @@ type Props = {
   arrivalPending?: boolean;
   arrivalError?: boolean;
   moveDueByDrag: (item: GrindingPlanningBoardItem, date: string) => void;
-  reorderResourceByDrag: (item: GrindingPlanningBoardItem, targetItem: GrindingPlanningBoardItem, placement: GrindingPlanningBoardResourceOrderPlacement) => void;
-  moveResourceInGantt: (item: GrindingPlanningBoardItem, targetResource: string, targetItem: GrindingPlanningBoardItem | null, placement: GrindingPlanningBoardResourceOrderPlacement) => void;
+  reorderResourceByDrag: (item: GrindingPlanningBoardItem, targetItem: GrindingPlanningBoardItem, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) => void;
+  ganttMoves: Pick<PlanningBoardGanttResourceMove, 'onResourceMove' | 'onShelfReturn'>;
   canMoveResource: (item: GrindingPlanningBoardItem, resource: string) => boolean;
   interactionLocked: boolean;
   writeQueue: Pick<ReturnType<typeof usePlanningBoardWriteQueue>, 'pending' | 'enqueue'>;
@@ -80,7 +80,7 @@ type Props = {
 export function PlanningBoardPageView({
   data, chainItems, onChainPartChange, ganttEnabled, focusedSeiban, setFocusedSeiban, colorBySeiban, registeredFseibans, onOpenDrawer, gantt, ganttLayout,
   view, orderPreview, category, resourcesQuery, pinMode, togglePin, selectedItemIds, clearSelection, toggleItem,
-  toggleCompletion, mountActions, completionPendingItemIds, onArrivalChange, onFirstProcessArrivalChange, arrivalPending, arrivalError, moveDueByDrag, reorderResourceByDrag, moveResourceInGantt,
+  toggleCompletion, mountActions, completionPendingItemIds, onArrivalChange, onFirstProcessArrivalChange, arrivalPending, arrivalError, moveDueByDrag, reorderResourceByDrag, ganttMoves,
   canMoveResource, interactionLocked, writeQueue, allocation, writeBlocked, rankMutationReady,
   focusedFseiban, focusItems, machineNames, returnFromFocus, toggleFocusAll, openEditorForItem,
   changeRank, rankDisabled, bulkReady, activeFseibans, itemsBySeiban, paneActionsBySeiban,
@@ -151,8 +151,8 @@ export function PlanningBoardPageView({
           mount={mountActions && { ...mountActions, shiftHead,
             disabled: !bulkReady || writeBlocked || Boolean(orderPreview),
             shiftDisabled: !bulkReady || writeBlocked || Boolean(orderPreview) }}
-          resourceMove={{ onResourceReorder: (item, target, placement) => { if (item.kind === 'test' || target.kind === 'test' || gantt.testBarControls?.bars.some((bar) => !bar.isCompleted && bar.resourceCd === planningBoardItemResource(item))) gantt.testBarControls?.reorder?.(item, target, placement); else reorderResourceByDrag(item, target, placement); },
-            onResourceMove: moveResourceInGantt, canMoveResource: (item, resource) => (item as GrindingPlanningBoardBar).kind !== 'test' && data.resources.includes(resource) && canMoveResource(item, resource) }}
+          resourceMove={{ onResourceReorder: (item, target, ...args) => { if (item.kind === 'test' || target.kind === 'test' || gantt.testBarControls?.bars.some((bar) => !bar.isCompleted && bar.resourceCd === planningBoardItemResource(item))) gantt.testBarControls?.reorder?.(item, target, ...args); else reorderResourceByDrag(item, target, ...args); },
+            ...ganttMoves, canMoveResource: (item, resource) => (item as GrindingPlanningBoardBar).kind !== 'test' && data.resources.includes(resource) && canMoveResource(item, resource) }}
           resourceOrderPending={writeQueue.pending}
           pieceDisabled={allocation === 'original' || writeBlocked || Boolean(specialDueMode)}
           disabled={interactionLocked || (pinMode && writeQueue.pending)} dragDisabled={allocation !== 'alternate' || writeBlocked || interactionLocked || !rankMutationReady} />

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { isOverSeibanShelf } from './planningBoardShelfReturnContext';
+
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { EnteredGanttDrag, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
@@ -53,8 +55,7 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarContro
       const moving = ids ? [...ids] : [id];
       if (drop) return place(moving, drop);
       if (!only) return false;
-      const shelf = latest.current.container?.querySelector('[data-testid="planning-seiban-shelf"]')?.getBoundingClientRect();
-      if (shelf && x >= shelf.left && x < shelf.right && y >= shelf.top && y < shelf.bottom) {
+      if (isOverSeibanShelf(latest.current.container, x, y)) {
         latest.current.mode?.commit({ kind: 'remove', ids: moving });
         return true;
       }

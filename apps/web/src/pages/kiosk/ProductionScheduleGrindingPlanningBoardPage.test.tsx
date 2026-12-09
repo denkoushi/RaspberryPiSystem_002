@@ -2301,7 +2301,12 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeDisabled();
   });
 
-  it.each(['305', '306'])('moves a gantt bar atomically between target bars and restores resource %s plus both orders', async (previousResource) => {
+  it.each([
+    { name: 'moves a gantt bar atomically and restores resource 305 plus both orders', previousResource: '305', source: 'toolbar' },
+    { name: 'moves a gantt bar atomically and restores resource 306 plus both orders', previousResource: '306', source: 'toolbar' },
+    { name: 'returns an already arrived shelf placement to its original machine and order', previousResource: '305', source: 'shelf' },
+    { name: 'does nothing on shelf release after a Gantt-only move', previousResource: '305', source: 'gantt' }
+  ])('$name', async ({ previousResource, source }) => {
     const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
     const data = fixture();
     data.resources.push('306');
@@ -2336,11 +2341,12 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
         server.set(saved.itemId, saved); return saved;
       }) }));
     render(<ProductionScheduleGrindingPlanningBoardPage />);
-    const bar = screen.getByTestId('planning-gantt-bar-a');
+    const bar = screen.getByTestId(source === 'shelf' ? 'planning-shelf-tile-a' : 'planning-gantt-bar-a');
     const target = screen.getByTestId('planning-gantt-bar-d');
     Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: vi.fn(() => [target]) });
     const x = parseFloat(target.style.left);
-    fireEvent.pointerDown(bar, { pointerId: 41, clientX: x, clientY: 20, button: 0 });
+    fireEvent.pointerDown(bar, { pointerId: 41, clientX: x, clientY: source === 'shelf' ? 350 : 20, button: 0 });
+    if (source === 'shelf') fireEvent.pointerMove(bar, { pointerId: 41, clientX: x, clientY: 120 });
     fireEvent.pointerUp(bar, { pointerId: 41, clientX: x, clientY: 120 });
     const laneIds = (resource: string) => [...screen.getByTestId(`planning-forward-lane-${resource}`).querySelectorAll<HTMLElement>('[data-testid^="planning-gantt-bar-"]')]
       .map((element) => element.dataset.testid!.replace('planning-gantt-bar-', '')).filter((id) => !id.includes('-segment-'));
@@ -2364,15 +2370,32 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     await waitFor(() => expect(invalidate.mock.calls.filter(([filters]) =>
       filters?.queryKey === productionScheduleQueryKeys.grindingPlanningBoardLoadAll)).toHaveLength(1));
     expect(screen.getByRole('status')).toHaveTextContent('資源CDと順番を保存しました');
-    fireEvent.click(screen.getByRole('button', { name: '↶ 戻す' }));
+    if (source === 'toolbar') fireEvent.click(screen.getByRole('button', { name: '↶ 戻す' }));
+    else {
+      const shelf = screen.getByTestId('planning-seiban-shelf');
+      vi.spyOn(shelf, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 500, top: 300, bottom: 400 } as DOMRect);
+      vi.mocked(document.elementsFromPoint).mockReturnValue([shelf]);
+      const moved = screen.getByTestId('planning-gantt-bar-a');
+      fireEvent.pointerDown(moved, { pointerId: 42, clientX: 300, clientY: 120, button: 0 });
+      fireEvent.pointerMove(moved, { pointerId: 42, clientX: 300, clientY: 350 });
+      fireEvent.pointerUp(moved, { pointerId: 42, clientX: 300, clientY: 350 });
+    }
+    if (source === 'gantt') {
+      expect(mocks.resourceMove).toHaveBeenCalledOnce();
+      expect(mocks.overrides).not.toHaveBeenCalled();
+      expect(mocks.resourceOrderBulk).not.toHaveBeenCalled();
+      expect(laneIds('584')).toEqual(['c', 'a', 'd']);
+      expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeEnabled();
+      return;
+    }
     expect(laneIds(previousResource)).toEqual(['b', 'a']);
     expect(laneIds('584')).toEqual(['c', 'd']);
-    await waitFor(() => expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(source === 'shelf' ? 1 : 2));
     expect(mocks.resourceMove).toHaveBeenCalledTimes(1);
     expect(mocks.overrides).toHaveBeenCalledTimes(1);
     expect(mocks.overrides.mock.calls[0]![0]).toMatchObject({ items: [{ itemId: 'a', resourceCd: previousResource, itemRevision: 'move-a-3', overrideVersion: 3 }] });
     expect(mocks.resourceOrderBulk.mock.calls.map(([request]) => [request.resourceCd, request.items.map((item: { itemId: string }) => item.itemId)])).toEqual([
-      [previousResource, ['b', 'a']], ['584', ['c', 'd']]
+      [previousResource, ['b', 'a']], ...(source === 'shelf' ? [] : [['584', ['c', 'd']]])
     ]);
     expect(mocks.resourceOrderBulk.mock.calls[0]![0].items[1]).toMatchObject({ itemId: 'a', itemRevision: 'override-a-4', overrideVersion: 4 });
     await waitFor(() => expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeDisabled());

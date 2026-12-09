@@ -35,7 +35,7 @@ export type PlanningBoardTestBarControls = {
   accept: (result: PlanningBoardWriteResult) => void;
   previewRanks?: (ranks: ReadonlyMap<string, { alternateRank: number; resourceCd?: string }>) => () => void;
   undo: (entry: ResourceOrderHistory, done: () => void) => boolean;
-  reorder?: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after') => void;
+  reorder?: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after', fromShelf?: true) => void;
   disabled: boolean;
 };
 export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqueue, remember, disabled, testBarTiming }: {

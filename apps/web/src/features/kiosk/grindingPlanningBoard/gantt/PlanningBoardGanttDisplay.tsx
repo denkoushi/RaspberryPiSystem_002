@@ -17,6 +17,7 @@ import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { planningBoardSeibanColor } from './planningBoardSeibanColor';
 import { PlanningBoardSeibanShelf } from './PlanningBoardSeibanShelf';
+import { PlanningBoardShelfReturnContext } from './planningBoardShelfReturnContext';
 import { PlanningBoardTwoMachineChainLinks, TwoMachineChainContext, type ChainPane } from './PlanningBoardTwoMachineChainLinks';
 import { usePersistedPlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import { usePlanningBoardChainPartChange } from './usePlanningBoardChainPartChange';
@@ -24,6 +25,7 @@ import { usePlanningBoardEnteredGantt } from './usePlanningBoardEnteredGantt';
 import { planningBoardSeibansWithVisibleBars, usePlanningBoardSeibanShelf } from './usePlanningBoardSeibanShelf';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 import { shelfSelectionPreview } from './usePlanningBoardShelfInteraction';
+import { usePlanningBoardShelfReturn } from './usePlanningBoardShelfReturn';
 
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttHandle, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
@@ -129,6 +131,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const enteredOnly = Boolean(props.enteredOrder?.only);
   const [enteredRevealIds, setEnteredRevealIds] = useState<string[]>([]);
   const entry = usePlanningBoardEnteredGantt(props, paneBars, container, setEnteredRevealIds);
+  const shelfReturn = usePlanningBoardShelfReturn(props, () => container);
   const shelfMembers = useMemo(() => enteredOnly ? resourceMinutesItems.filter(item => !item.isCompleted &&
     isPlanningBoardItemOn(item, resources)) : resourceMinutesItems, [enteredOnly, resourceMinutesItems, resources]);
   const chainBars = useMemo(() => props.layout.mode === 'forward' && partKey && !props.pinMode && !selectedTestResource
@@ -254,7 +257,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
     <div ref={setHeadContainer} className="shrink-0 group-data-[top-hidden]/board:hidden" />
     <div ref={setValueSheetContainer} className="relative flex min-h-0 flex-1 flex-col">
       <div className="grid min-h-0 flex-1 grid-rows-2">
-      <PlanningBoardEnteredDragContext.Provider value={entry.drag}>
+      <PlanningBoardShelfReturnContext.Provider value={shelfReturn}><PlanningBoardEnteredDragContext.Provider value={entry.drag}>
       {resources.map((resource, index) => <section key={resource} aria-label={resource}
         className={`flex min-h-0 overflow-hidden bg-slate-900 ${index ? 'border-t-4 border-slate-500' : ''}`}>
         <button type="button" aria-label={`${resource}の機械を選ぶ`} aria-expanded={picker?.index === index} disabled={props.machineSelectionLocked} onClick={(event) => { const anchor = event.currentTarget; if (!props.machineSelectionLocked) setPicker(current => current?.index === index ? null : { anchor, index }); }} className="flex w-9 shrink-0 items-center gap-1.5 justify-center border-r border-slate-700 bg-[#0a1122] font-mono text-[22px] font-black tracking-[.1em] text-sky-300 [writing-mode:vertical-rl]">{resource}<span className="text-xs text-slate-400">▼</span></button>
@@ -283,7 +286,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
             }} />
         </div>
       </section>)}
-      </PlanningBoardEnteredDragContext.Provider>
+      </PlanningBoardEnteredDragContext.Provider></PlanningBoardShelfReturnContext.Provider>
       </div>
     {seibanColors && <PlanningBoardSeibanShelf topToggle extraChipHeight={extraChipHeight} resourceActionsRef={setShelfResourceActionsContainer}
       onSearchingChange={setShelfSearching} interactionRef={shelfHandle}

@@ -28,6 +28,8 @@ export function placeForwardBar(bar: GanttBar, drop: NonNullable<ForwardDragPrev
 
 const OVERLAY_ATTRIBUTES = ['data-later-queue', 'data-forward-queue', 'data-planning-send-out'];
 const DROP_OVERLAYS = OVERLAY_ATTRIBUTES.map((name) => `[${name}]`).join(', ');
+/** Overlays may cover the board but must never receive a drop. */
+export const hitsDropOverlay = (hits: Element[]) => hits.some((element) => element.closest(DROP_OVERLAYS));
 
 type Box = { left: number; top: number; right: number; bottom: number };
 type CachedLane = { box: Box; resource: string | undefined; rowKey: string | undefined; trackLeft: number | null };
@@ -222,8 +224,7 @@ export function findForwardDrop(clientX: number, clientY: number, source: GanttB
     trackLeft = lane?.trackLeft ?? null;
   } else {
     const hits = document.elementsFromPoint?.(clientX, clientY) ?? [];
-    // Overlays may cover a lane but must never receive a Gantt drop.
-    if (hits.some((element) => element.closest(DROP_OVERLAYS))) return null;
+    if (hitsDropOverlay(hits)) return null;
     const lane = hits
       .map((element) => element.closest<HTMLElement>('[data-gantt-lane]')).find((element) => element && board?.contains(element));
     targetResource = lane?.dataset.resourceCode;
