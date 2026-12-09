@@ -43,7 +43,8 @@ it.each([[false, false], [false, true], [true, false], [true, true]])(
   'limits shelf columns and collapsed chips to visible machine bars (pair=%s, arrival=%s)', (pair, arrival) => {
     const values = boardProps(pair, arrival);
     render(<Board pair={pair} values={values} />);
-    const expected = [...(pair ? ['B'] : []), ...(!arrival ? ['WAIT'] : []), 'A'];
+    // Shown seibans lead (by bar start, then seibanOrder); the not-arrived WAIT has no bar and follows.
+    const expected = [...(pair ? ['B'] : []), 'A', ...(!arrival ? ['WAIT'] : [])];
     const shelf = within(screen.getByRole('group', { name: '製番の棚' }));
     // Column buttons carry only the seiban as their accessible name.
     const columns = shelf.getAllByRole('button').filter(button => ['A', 'B', 'C', 'WAIT'].includes(button.getAttribute('aria-label') ?? ''));
