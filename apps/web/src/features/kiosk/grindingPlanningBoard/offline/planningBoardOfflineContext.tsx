@@ -19,6 +19,8 @@ export type BoardReadParticipant = {
 };
 const disabledSnapshot: BoardConnectivitySnapshot = { phase: 'online', generation: 0, recoveredUntil: null };
 const noop = () => undefined;
+const subscribeDisabled = () => noop;
+const getDisabledSnapshot = () => disabledSnapshot;
 const DATA_CHANGED_RETRY_MS = 1_000;
 const disabled = {
   enabled: false, frozen: false, snapshot: disabledSnapshot, gate: passThroughPlanningBoardWriteGate,
@@ -44,15 +46,10 @@ export function useFrozenValue<T>(value: T): T {
 export function PlanningBoardOfflineContextProvider({ children, config = DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG }: {
   children: ReactNode; config?: BoardOfflineConfig;
 }) {
-  return config.enabled ? <EnabledProvider config={config}>{children}</EnabledProvider> : <>{children}</>;
-}
-
-function EnabledProvider({ children, config }: { children: ReactNode; config: BoardOfflineConfig }) {
   const [notification, setNotification] = useState<string | null>(null);
   const notificationTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [displayedAt, setDisplayedAt] = useState<number | null>(null);
   const initialRenderTime = useRef(Date.now());
-  const lifecycle = useRef(0);
   const lastReadDate = useRef<number | null>(null);
   const clock = useRef<{ server: number; mono: number } | undefined>(undefined);
   const activeReads = useRef(new Set<AbortController>());
@@ -62,6 +59,7 @@ function EnabledProvider({ children, config }: { children: ReactNode; config: Bo
   const identity = useRef(getResolvedClientKey());
   const retryBootstrap = useRef<() => void>(noop);
   const runtime = useMemo(() => {
+    if (!config.enabled) return null;
     const controller = createPlanningBoardConnectivity({ config, onBootstrapProbeSuccess: () => retryBootstrap.current(), probe: async (signal) => {
       if (identity.current !== getResolvedClientKey()) return false;
       const response = await api.get('/kiosk/production-schedule/grinding-planning-board/resource-capacity', {
@@ -95,10 +93,11 @@ function EnabledProvider({ children, config }: { children: ReactNode; config: Bo
       }
       previous = next;
     });
-    return { controller, gate };
+    return { controller, gate, lifecycle: 0 };
   }, [config]);
-  const { controller, gate } = runtime;
-  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const controller = runtime?.controller;
+  const gate = runtime?.gate ?? disabled.gate;
+  const snapshot = useSyncExternalStore(controller?.subscribe ?? subscribeDisabled, controller?.getSnapshot ?? getDisabledSnapshot);
   const frozen = snapshot.phase === 'offline' || snapshot.phase === 'refreshing';
   const frozenNow = useRef<number | null>(null);
   const serverNow = () => clock.current ? clock.current.server + performance.now() - clock.current.mono : null;
@@ -108,7 +107,7 @@ function EnabledProvider({ children, config }: { children: ReactNode; config: Bo
   }, []);
   const stagedRead = useCallback((key: string) => staged.current.get(key), []);
   const reportRead = useCallback((generation: number, date: string | undefined) => {
-    if (generation !== controller.getSnapshot().generation || identity.current !== getResolvedClientKey()) return;
+    if (!controller || generation !== controller.getSnapshot().generation || identity.current !== getResolvedClientKey()) return;
     controller.reportBoardReadSuccess(generation);
     if (generation !== controller.getSnapshot().generation) return;
     const parsed = date ? Date.parse(date) : NaN;
@@ -118,7 +117,7 @@ function EnabledProvider({ children, config }: { children: ReactNode; config: Bo
     }
   }, [controller]);
   const publishRead = useCallback((generation: number) => {
-    if (generation === controller.getSnapshot().generation && identity.current === getResolvedClientKey()) setDisplayedAt(lastReadDate.current);
+    if (controller && generation === controller.getSnapshot().generation && identity.current === getResolvedClientKey()) setDisplayedAt(lastReadDate.current);
   }, [controller]);
   const refreshRead = useCallback(async (key: string) => {
     if (!gate.canWrite()) return false;
@@ -140,19 +139,27 @@ function EnabledProvider({ children, config }: { children: ReactNode; config: Bo
     freezeListeners.current.add(listener);
     return () => { freezeListeners.current.delete(listener); };
   }, []);
-  const value = useMemo(() => ({
+  const value = useMemo(() => controller ? ({
     enabled: true, frozen, snapshot, gate, displayedAt, notification,
     now: () => {
       if (controller.getSnapshot().phase === 'online') return serverNow() ?? initialRenderTime.current;
       return frozenNow.current ?? clock.current?.server ?? initialRenderTime.current;
     },
     registerRead, stagedRead, reportRead, publishRead, refreshRead, subscribeFreeze
-  }), [frozen, snapshot, gate, displayedAt, notification, controller, registerRead, stagedRead, reportRead, publishRead, refreshRead, subscribeFreeze]);
+  }) : disabled, [frozen, snapshot, gate, displayedAt, notification, controller, registerRead, stagedRead, reportRead, publishRead, refreshRead, subscribeFreeze]);
   useEffect(() => {
-    const lifecycleRef = lifecycle;
+    if (!runtime) {
+      setNotification(null);
+      setDisplayedAt(null);
+      lastReadDate.current = null;
+      clock.current = undefined;
+      frozenNow.current = null;
+      return;
+    }
+    const { controller, gate } = runtime;
     const listeners = freezeListeners.current;
     const active = activeReads.current;
-    const epoch = ++lifecycleRef.current;
+    const epoch = ++runtime.lifecycle;
     const freeze = () => { frozenNow.current = serverNow() ?? initialRenderTime.current; };
     freezeListeners.current.add(freeze);
     controller.start(navigator.onLine === false);
@@ -160,16 +167,16 @@ function EnabledProvider({ children, config }: { children: ReactNode; config: Bo
     window.addEventListener('online', probe);
     window.addEventListener('offline', probe);
     return () => {
-      void Promise.resolve().then(() => { if (lifecycleRef.current === epoch) { controller.stop(); gate.close(); } });
+      void Promise.resolve().then(() => { if (runtime.lifecycle === epoch) { controller.stop(); gate.close(); } });
       listeners.delete(freeze);
       active.forEach((abort) => abort.abort());
       clearTimeout(notificationTimer.current);
       window.removeEventListener('online', probe);
       window.removeEventListener('offline', probe);
     };
-  }, [controller, gate]);
+  }, [runtime]);
   useEffect(() => {
-    if (snapshot.phase !== 'bootstrapping' && snapshot.phase !== 'refreshing') return;
+    if (!controller || (snapshot.phase !== 'bootstrapping' && snapshot.phase !== 'refreshing')) return;
     let active: AbortController | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let complete = false;

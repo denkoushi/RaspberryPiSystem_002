@@ -74,11 +74,12 @@ async function readShelfCompleted(params: KioskGrindingPlanningBoardQuery, seiba
   if (!rest.length) return first;
   const items = new Map(rest.flatMap(page => page.items).map(item => [item.itemId, item]));
   for (const item of first.items) items.set(item.itemId, item);
-  return { ...first, items: [...items.values()] };
+  const seibanOrder = [...new Set([first, ...rest].flatMap(page => page.seibanOrder))];
+  return { ...first, items: [...items.values()], seibanOrder };
 }
 
 function blinkEvent(item: GrindingPlanningBoardItem) {
-  return JSON.stringify([item.sourceRowId, item.itemId, item.completedAt ?? null]);
+  return JSON.stringify([item.sourceRowId, item.itemId, item.completionBlinkCreatedAt ?? item.completedAt ?? null]);
 }
 
 export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoardQuery, displayItems: readonly GrindingPlanningBoardItem[],
@@ -118,8 +119,9 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
           }
           const completedAt = fromShelf && item.completedAt !== undefined ? item.completedAt : previous.completedAt ?? item.completedAt;
           const completionBlinking = fromShelf ? item.completionBlinking : previous.completionBlinking;
-          if (completedAt !== previous.completedAt || completionBlinking !== previous.completionBlinking) {
-            merged.set(item.itemId, { ...previous, completedAt, completionBlinking });
+          const completionBlinkCreatedAt = fromShelf ? item.completionBlinkCreatedAt : previous.completionBlinkCreatedAt;
+          if (completedAt !== previous.completedAt || completionBlinking !== previous.completionBlinking || completionBlinkCreatedAt !== previous.completionBlinkCreatedAt) {
+            merged.set(item.itemId, { ...previous, completedAt, completionBlinking, completionBlinkCreatedAt });
           }
         }
       }
@@ -161,7 +163,10 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
       for (let offset = 0; offset < selected.length; offset += GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT) {
         const batch = selected.slice(offset, offset + GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT);
         try {
-          await gate.run(() => dismissKioskGrindingPlanningBoardMountBlinks(batch.map(({ itemId, sourceRowId }) => ({ itemId, sourceRowId }))));
+          await gate.run(() => dismissKioskGrindingPlanningBoardMountBlinks(batch.map(({ itemId, sourceRowId, completionBlinkCreatedAt }) => ({
+            itemId, sourceRowId,
+            ...(completionBlinkCreatedAt === undefined ? {} : { expectedCreatedAt: completionBlinkCreatedAt })
+          }))));
         } catch {
           const failed = new Set(batch.map(blinkEvent));
           setDismissed(current => new Set([...current].filter(event => !failed.has(event))));

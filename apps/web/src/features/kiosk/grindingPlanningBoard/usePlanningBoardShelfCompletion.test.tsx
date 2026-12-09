@@ -120,6 +120,26 @@ it('optimistically clears all blinks, restores them on failure and maintains pro
   expect(JSON.parse(localStorage.getItem('kiosk.planning-board.shelf-promoted:cutting') ?? '[]')).toEqual([b.itemId, a.itemId]);
 });
 
+it('dismisses the displayed blink generation and shows a newer blink after refresh', async () => {
+  const earlier = { ...finished('row:a'), completedAt: '2026-12-03T00:05:00.000Z', completionBlinkCreatedAt: '2026-12-03T00:05:01.123Z' };
+  const later = { ...earlier, completionBlinkCreatedAt: '2026-12-03T00:05:02.456Z' };
+  request.mockResolvedValue(response([earlier]));
+  const { result, rerender } = renderShelf([mount('row:c')]);
+  rerender({ display: [mount('row:c')], hidden: [earlier] });
+  await waitFor(() => expect(request).toHaveBeenCalled());
+  expect(result.current.beacons?.ids).toEqual(new Set([earlier.itemId]));
+
+  // Another terminal has already replaced the blink when the stale dismissal arrives.
+  request.mockResolvedValue(response([later]));
+  act(() => result.current.beacons?.dismiss(earlier.itemId));
+  expect(dismissRequest).toHaveBeenCalledExactlyOnceWith([{
+    itemId: earlier.itemId, sourceRowId: earlier.sourceRowId, expectedCreatedAt: earlier.completionBlinkCreatedAt
+  }]);
+  expect(result.current.beacons?.ids.size).toBe(0);
+  await waitFor(() => expect(result.current.items[0]?.completionBlinkCreatedAt).toBe(later.completionBlinkCreatedAt));
+  expect(result.current.beacons?.ids).toEqual(new Set([later.itemId]));
+});
+
 it('uses server dismissal and re-completion even while a local completed chip is still displayed', async () => {
   const earlier = { ...finished('row:a'), completedAt: '2026-12-03T00:05:00Z' };
   const later = { ...earlier, completedAt: '2026-12-04T00:05:00Z' };

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-q
 import { act, fireEvent, render as renderComponent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { api, getResolvedClientKey } from '../../api/client';
 import * as machineSignalApi from '../../api/domains/machine-signal';
 import * as apiHooks from '../../api/hooks';
 import { productionScheduleQueryKeys } from '../../api/queryKeys/productionSchedule';
@@ -333,7 +334,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(gantt.mock.lastCall![0].ganttItems).toEqual(saved);
       expect(gantt.mock.lastCall![0].writeBlocked).toBe(false);
       expect(actions.mock.lastCall![0].blocked).toBe(false);
-      expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.anything(), { refetchIntervalMs: undefined });
+      expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.anything(), { enabled: true, refetchIntervalMs: undefined });
     });
     it('saves operation split with the current bar revision and selects the resulting interval', async () => {
       let data = splitBoard(); const head = { ...data.items[0]!, itemId: 'piece:id-0', plannedQuantity: 1, quantity: 1,
@@ -522,7 +523,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       const action = screen.getByRole('button', { name: operation === 'split' ? '2つに分ける' : 'まとめる' });
       await waitFor(() => expect(action).toBeEnabled()); fireEvent.click(action);
       await waitFor(() => expect(mutation).toHaveBeenCalledTimes(1));
-      expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.anything(), { refetchIntervalMs: undefined });
+      expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.anything(), { enabled: true, refetchIntervalMs: undefined });
       const replacements = operation === 'split' ? splitBoard().items : [fixture().items[0]!];
       data = { ...data, snapshotId: 'poll-before-save', items: replacements };
       page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
@@ -531,7 +532,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       await act(async () => { finish({ pieces: operation === 'split' ? replacements : [] }); });
       await waitFor(() => expect(mocks.refetch).toHaveBeenCalledExactlyOnceWith({ loadAlreadyInvalidated: true }));
       await waitFor(() => expect(within(screen.getByTestId(`planning-board-item-${replacements[0]!.itemId}`)).getByRole('button', { name: /の数量/ })).toHaveFocus());
-      expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.anything(), { refetchIntervalMs: undefined });
+      expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.anything(), { enabled: true, refetchIntervalMs: undefined });
       data = { ...data, snapshotId: 'old-rows-visible', items: oldItems };
       page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
       for (const item of affected) expect(within(screen.getByTestId(`planning-board-item-${item.itemId}`)).getByRole('checkbox')).not.toBeChecked();
@@ -667,7 +668,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       const due = vi.spyOn(planningBoardSorting, 'resolveGrindingPlanningBoardDueDate');
       pending = false; page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
       expect(renders).not.toHaveBeenCalled(); expect(due).not.toHaveBeenCalled();
-      expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.anything(), { refetchIntervalMs: undefined });
+      expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.anything(), { enabled: true, refetchIntervalMs: undefined });
     });
     it.each(['ready', 'blocked', 'orderPreview'] as const)('keeps zero-piece quantity consumers stable when %s switches both ways', (mode) => {
       const data = { ...fixture(), view: 'resource' as const, pieceCapabilities: { createEnabled: false, includePieces: true } };
@@ -882,7 +883,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     it('requests pieces and load explicitly while hiding splitting on an older server', () => {
       renderSeibanBoard();
       expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ includePieces: true }), expect.anything());
-      expect(mocks.load).toHaveBeenLastCalledWith('grinding', 'both');
+      expect(mocks.load).toHaveBeenLastCalledWith('grinding', 'both', true);
       expect(screen.queryByRole('button', { name: /の数量/ })).not.toBeInTheDocument();
     });
     it.each(['seiban', 'focus', 'resource'])('keeps piece operations disabled until the full board is loaded (%s)', (mode) => {
@@ -1786,7 +1787,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const data = { chipsByPartKey: { ['26-1041\0PRODUCT-a\0PART-a']: [{ rowId: 'chip-a', resourceCd: 'CHIP-305', isCompleted: true }] } };
     mocks.processChips.mockReturnValue({ data, isError: false });
     const page = renderSeibanBoard();
-    expect(mocks.processChips).toHaveBeenLastCalledWith(fixture().items.map(({ fseiban, productNo, fhincd }) => ({ fseiban, productNo, fhincd })), 'both');
+    expect(mocks.processChips).toHaveBeenLastCalledWith(fixture().items.map(({ fseiban, productNo, fhincd }) => ({ fseiban, productNo, fhincd })), 'both', true);
     expect(within(screen.getByTestId('planning-board-item-a')).getByText('CHIP-305')).toBeVisible();
     mocks.processChips.mockReturnValue({ data, isError: true });
     page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
@@ -2143,14 +2144,51 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     returned.unmount();
   });
 
+  it.each(['editor', 'drawer'])('preserves the open %s and selection when capabilities arrive late', async (panel) => {
+    const cacheKey = `kiosk.planning-board.offline-enabled:${getResolvedClientKey() ?? ''}`;
+    localStorage.removeItem(cacheKey);
+    let enableOffline!: () => void;
+    const capabilities = new Promise((resolve) => {
+      enableOffline = () => resolve({ status: 200, data: { planningBoardOfflineEnabled: true } });
+    });
+    const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/mobile-placement/client-capabilities') return capabilities;
+      if (url.endsWith('/arrival-revision')) return { status: 200, data: { revision: 'arrival-1' } };
+      if (url.endsWith('/grinding-planning-board')) return { status: 200, data: fixture() };
+      return { status: 200, data: {
+        dailyHoursByResource: {}, runsThroughBreaksResources: [], load: [], resources: [],
+        rows: [], values: [], ownSourceResourceCds: [], candidates: []
+      } };
+    });
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ status: 200, data: { chipsByPartKey: {} } });
+    try {
+      renderSeibanBoard();
+      const row = screen.getByTestId('planning-board-item-a');
+      fireEvent.click(within(row).getByRole('checkbox'));
+      if (panel === 'editor') fireEvent.click(screen.getByRole('button', { name: '一括変更' }));
+      else fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+      const dialog = screen.getByRole('dialog');
+
+      await act(async () => { enableOffline(); });
+      await waitFor(() => expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ enabled: false })));
+      await waitFor(() => expect(get).toHaveBeenCalledWith(expect.stringMatching(/grinding-planning-board$/), expect.anything()));
+      expect(screen.getByRole('dialog')).toBe(dialog);
+      expect(within(screen.getByTestId('planning-board-item-a')).getByRole('checkbox', { hidden: true })).toBeChecked();
+    } finally {
+      localStorage.removeItem(cacheKey);
+      get.mockRestore();
+      post.mockRestore();
+    }
+  });
+
   it('persists schedule source, scopes board/load/chips and keeps the full registration count', () => {
     const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
     expect(screen.getByRole('button', { name: '区分' })).toHaveTextContent('一般・D社');
     for (const [scheduleSource, option, closed] of [['general', '一般', '一般'], ['dCompany', 'D社', 'D社'], ['both', '両方', '一般・D社']] as const) {
       selectToolbarOption('区分', option);
       expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ scheduleSource }), expect.anything());
-      expect(mocks.load).toHaveBeenLastCalledWith('grinding', scheduleSource);
-      expect(mocks.processChips).toHaveBeenLastCalledWith(expect.any(Array), scheduleSource);
+      expect(mocks.load).toHaveBeenLastCalledWith('grinding', scheduleSource, true);
+      expect(mocks.processChips).toHaveBeenLastCalledWith(expect.any(Array), scheduleSource, true);
       expect(screen.getByRole('button', { name: '区分' })).toHaveTextContent(closed);
       expect(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]).toHaveTextContent('2');
     }
@@ -2179,7 +2217,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.getByText('4件')).toBeInTheDocument();
     selectToolbarOption('工程', '両方');
     expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'all' }), expect.anything());
-    expect(mocks.load).toHaveBeenLastCalledWith('all', 'both');
+    expect(mocks.load).toHaveBeenLastCalledWith('all', 'both', true);
     expect(mocks.candidates).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'all' }), expect.anything());
     expect(screen.getByRole('button', { name: '一括変更' })).toBeDisabled();
     selectToolbarOption('工程', '研削');
@@ -2879,7 +2917,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
     expect(within(editor).getByRole('button', { name: '資源CD 305へ変更' })).toHaveTextContent('240分');
     expect(editor).toHaveTextContent('移動後負荷: 240分');
-    expect(mocks.load).toHaveBeenCalledWith('grinding', 'both');
+    expect(mocks.load).toHaveBeenCalledWith('grinding', 'both', true);
   });
 
   it('通常表示で製番明細を初期展開し、手動で閉じられる', () => {

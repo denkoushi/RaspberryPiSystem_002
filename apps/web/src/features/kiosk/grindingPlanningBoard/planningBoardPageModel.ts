@@ -9,7 +9,7 @@ import type { PlanningBoardAllocation } from './types';
 import type { PlanningBoardDisplayItem } from './usePlanningBoardWriteQueue';
 import type {
   GrindingPlanningBoardCategory, GrindingPlanningBoardDueScope, GrindingPlanningBoardDueScopeSnapshot,
-  GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResponse
+  GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResponse, GrindingPlanningBoardScheduleSource
 } from '@raspi-system/shared-types';
 
 export type CompletionOverlay = {
@@ -18,6 +18,7 @@ export type CompletionOverlay = {
   item: GrindingPlanningBoardItem;
   siteKey: string;
   category: GrindingPlanningBoardCategory;
+  scheduleSource: GrindingPlanningBoardScheduleSource;
   snapshotId: string;
   saved?: boolean;
   clearMount?: boolean;

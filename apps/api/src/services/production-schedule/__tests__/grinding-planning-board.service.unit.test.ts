@@ -816,7 +816,8 @@ describe('grinding planning board service orchestration', () => {
     const [detail] = await mocks.prisma.csvDashboardRow.findMany();
     vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValueOnce({ baseWhere: { strings: ['TRUE'], values: [] } as never,
       generationToken: 'generation', rows: [mocks.sourceRow], details: new Map([[mocks.sourceRow.id, detail]]), progressRows: [] });
-    const readBlinks = vi.fn().mockResolvedValue(active ? [{ sourceRowId: sourceRowId ?? item.sourceRowId, itemKey: itemKey ?? item.itemId }] : []);
+    const createdAt = new Date('2026-12-03T00:05:01.123Z');
+    const readBlinks = vi.fn().mockResolvedValue(active ? [{ sourceRowId: sourceRowId ?? item.sourceRowId, itemKey: itemKey ?? item.itemId, createdAt }] : []);
     const raw = mocks.prisma.$queryRaw.getMockImplementation()!;
     mocks.prisma.$queryRaw.mockImplementation((sql, ...values) => Array.isArray(sql) && sql.join(' ').includes('SELECT b."sourceRowId", b."itemKey"')
       ? readBlinks(sql.join(' '), ...values) : raw(sql, ...values));
@@ -824,6 +825,7 @@ describe('grinding planning board service orchestration', () => {
       includeLoad: false, snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) });
     expect(result.items[0]).toMatchObject({ itemId: item.itemId, isCompleted });
     expect(result.items[0]!.completionBlinking).toBe(expected);
+    expect(result.items[0]!.completionBlinkCreatedAt).toBe(expected ? createdAt.toISOString() : undefined);
     expect(result.items[0]!.mountedResourceCd).toBeFalsy();
     if (category === 'cutting' && isCompleted) {
       expect(readBlinks).toHaveBeenCalledExactlyOnceWith(

@@ -13,7 +13,12 @@ const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 const boardCalls = () => mocks.get.mock.calls.filter(([path]) => path.endsWith('/grinding-planning-board')).length;
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 vi.mock('../../../../api/client', () => ({ api: { get: mocks.get }, getResolvedClientKey: () => 'test-device' }));
-vi.mock('../../../../api/hooks', () => ({}));
+vi.mock('../../../../api/hooks', () => ({
+  useKioskGrindingPlanningBoardProgressive: () => ({}),
+  useKioskGrindingPlanningBoardLoad: () => ({}),
+  useKioskProductionScheduleResources: () => ({}),
+  useKioskGrindingPlanningBoardDueDetail: () => ({})
+}));
 let query: ReturnType<typeof useOfflineBoard>;
 function Harness({ refetchIntervalMs }: { refetchIntervalMs?: number | false }) {
   query = useOfflineBoard({ category: 'grinding', view: 'seiban' }, { refetchIntervalMs });

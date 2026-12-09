@@ -32,8 +32,8 @@ const initialPieces = () => [piece('a'), piece('b')];
 const savedPieces = () => [piece('a', { pieceSetVersion: 2, itemRevision: 'saved-a', isCompleted: true, completionSource: 'manual' }),
   piece('b', { pieceSetVersion: 2, itemRevision: 'saved-b' })];
 const response = (pieces = savedPieces()) => ({ pieces } as SessakuPiecesMutationResponse);
-const board = (items: GrindingPlanningBoardItem[], snapshotId = 'initial') => ({
-  siteKey: 'site-1', snapshotId, sourceRevision: 'board-revision', items, resourceCategories: { '305': 'cutting' }
+const board = (items: GrindingPlanningBoardItem[], snapshotId = 'initial', seibanOrder = ['S1']) => ({
+  siteKey: 'site-1', snapshotId, seibanOrder, sourceRevision: 'board-revision', items, resourceCategories: { '305': 'cutting' }
 } as NonNullable<Options['data']>);
 
 function setup(items = initialPieces()) {
@@ -68,6 +68,33 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     expect(h.result.current.toggleCompletion).toBe(toggle);
     await act(async () => { await toggle(rows[0]!, 'complete'); });
     expect(h.result.current.completionOverlay.get('ordinary')?.snapshotId).toBe('latest');
+  });
+
+  it.each(['complete', 'all'] as const)('keeps instant undo in the selected schedule sources with status %s', async (status) => {
+    const entry = item('ordinary');
+    const h = setup([entry]);
+    h.rerender({ ...h.options, scheduleSource: 'general' });
+    await act(async () => { await h.result.current.toggleCompletion(entry, 'complete'); });
+    const filtered = { ...h.options, status, queuedItems: [] };
+    h.rerender({ ...filtered, scheduleSource: 'dCompany', boardQuery: { isPlaceholderData: true } });
+    expect(h.result.current.displayItems).toEqual([]);
+    h.rerender({ ...filtered, scheduleSource: 'dCompany', data: board([], 'd-only', ['D1']) });
+    expect(h.result.current.displayItems).toEqual([]);
+    h.rerender({ ...filtered, scheduleSource: 'both', data: board([], 'both', ['S1', 'D1']) });
+    expect(h.result.current.displayItems).toMatchObject([{ itemId: entry.itemId, isCompleted: true }]);
+    h.rerender({ ...filtered, scheduleSource: 'general', data: board([], 'general-only') });
+    expect(h.result.current.displayItems).toMatchObject([{ itemId: entry.itemId, isCompleted: true }]);
+    await act(async () => { await h.result.current.toggleCompletion(entry, 'incomplete'); });
+    expect(mocks.rowCompletion).toHaveBeenLastCalledWith({ rowId: entry.sourceRowId, intent: 'incomplete' });
+  });
+
+  it('keeps instant undo when a row belongs to both schedule sources', async () => {
+    const entry = item('both-sources');
+    const h = setup([entry]);
+    h.rerender({ ...h.options, scheduleSource: 'both' });
+    await act(async () => { await h.result.current.toggleCompletion(entry, 'complete'); });
+    h.rerender({ ...h.options, scheduleSource: 'dCompany', status: 'complete', queuedItems: [], data: board([], 'd-only') });
+    expect(h.result.current.displayItems).toMatchObject([{ itemId: entry.itemId, isCompleted: true }]);
   });
 
   it('returns completed rows that the status filter drops', () => {

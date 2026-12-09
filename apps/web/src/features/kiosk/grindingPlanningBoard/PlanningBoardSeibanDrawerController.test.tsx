@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useLayoutEffect, useRef } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -50,7 +51,10 @@ it('keeps the board render count unchanged while the drawer loads and filters ca
     </>;
   }
 
-  render(<PlanningBoardOfflineProvider config={config}><Board /></PlanningBoardOfflineProvider>);
+  const queryClient = new QueryClient();
+  render(<QueryClientProvider client={queryClient}>
+    <PlanningBoardOfflineProvider config={config}><Board /></PlanningBoardOfflineProvider>
+  </QueryClientProvider>);
   await screen.findByText('online');
   expect(fetchCandidates).not.toHaveBeenCalled();
   const rendersBeforeOpen = boardRender.mock.calls.length;

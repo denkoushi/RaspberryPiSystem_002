@@ -5,6 +5,7 @@ vi.mock('../sessaku-pieces/piece-operation-definitions.js', () => ({ syncWholePi
 vi.mock('../sessaku-pieces/piece-quantity.js', () => ({ reconcileSessakuPieceQuantities: completionMocks.quantities }));
 vi.mock('../sessaku-pieces/piece-completion.js', () => ({ reconcileSessakuPieceProgress: completionMocks.progress }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { logger } from '../../../lib/logger.js';
 import { ApiError } from '../../../lib/errors.js';
 import {
   completeProductionScheduleRow,
@@ -280,6 +281,39 @@ describe('production-schedule-command.service', () => {
       .toBeLessThan(findUnique.mock.invocationCallOrder[0]);
     expect(releaseOrderAssignmentAtLocation).toHaveBeenCalledExactlyOnceWith(tx, { csvDashboardRowId: 'row', location: 'site' });
     expect(result.debug).toMatchObject({ hadAssignment: true, findAssignmentMs: expect.any(Number) });
+  });
+
+  it('returns the committed completion even when the learning event write fails', async () => {
+    vi.mocked(prisma.csvDashboardRow.findFirst).mockResolvedValue({ id: 'row', rowData: {} } as never);
+    vi.mocked(prisma.productionScheduleOrderAssignment.findUnique).mockResolvedValue({ id: 'assignment' } as never);
+    let committed = false;
+    vi.mocked(prisma.productionScheduleProgress.findUnique).mockImplementation(async () => ({ isCompleted: committed }) as never);
+    const upsert = vi.fn().mockResolvedValue(undefined);
+    const tx = { ...prisma, productionScheduleProgress: { ...prisma.productionScheduleProgress, upsert } };
+    vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback: (tx: typeof prisma) => Promise<unknown>) => {
+      const result = await callback(tx);
+      committed = upsert.mock.calls[0]?.[0].update.isCompleted === true;
+      return result;
+    });
+    const failure = new Error('learning event database unavailable');
+    vi.mocked(prisma.dueManagementOutcomeEvent.create).mockImplementationOnce(async () => {
+      expect(committed).toBe(true);
+      throw failure;
+    });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    try {
+      const request = { rowId: 'row', locationKey: 'site', intent: 'complete' as const };
+      await expect(setProductionScheduleRowCompletionIntent(request)).resolves.toMatchObject({
+        success: true, unchanged: false, rowData: { progress: '完了' }
+      });
+      expect(committed).toBe(true);
+      expect(releaseOrderAssignmentAtLocation).toHaveBeenCalledExactlyOnceWith(tx, { csvDashboardRowId: 'row', location: 'site' });
+      expect(warn).toHaveBeenCalledWith({ err: failure, rowId: 'row', locationKey: 'site', eventType: 'manual_complete_set' }, expect.any(String));
+      await expect(setProductionScheduleRowCompletionIntent(request)).resolves.toMatchObject({ success: true, unchanged: true });
+      expect(prisma.dueManagementOutcomeEvent.create).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('rejects completion when the row is marked superseded by the time its row lock is acquired', async () => {
