@@ -9,7 +9,9 @@ import { ApiError } from '../../lib/errors.js';
 import { resolveCredentialIdentity } from '../../lib/location-scope-resolver.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 import { SHELF_PHOTO_BASE64_MAX, SHELF_PHOTO_BODY_LIMIT } from '../../services/mobile-placement/mobile-placement-shelf-photo.service.js';
-import { clearStocktakeList, importStocktakeTargets, parseStocktakeCsv } from '../../services/stocktake/stocktake-import.js';
+import {
+  clearStocktakeList, importStocktakeTargets, importStocktakeTargetsFromXlsx, parseStocktakeCsv, parseStocktakeXlsx
+} from '../../services/stocktake/stocktake-import.js';
 import { sendStocktakePdf } from '../../services/stocktake/stocktake-mail.js';
 import { getStocktakeEnabled, setStocktakeEnabled } from '../../services/stocktake/stocktake-setting.js';
 import {
@@ -152,10 +154,16 @@ export function registerStocktakeRoutes(app: FastifyInstance) {
 
   const adminOnly = { onRequest: authorizeRoles('ADMIN') };
   app.post(admin + '/import', adminOnly, async request => {
-    if (!request.isMultipart()) throw new ApiError(400, 'CSVを選んでください');
-    const file = await request.file({ limits: { files: 1, fileSize: 5 * 1024 * 1024 } });
-    if (!file) throw new ApiError(400, 'CSVを選んでください');
-    return importStocktakeTargets(parseStocktakeCsv(await file.toBuffer()));
+    if (!request.isMultipart()) throw new ApiError(400, 'ファイルを選んでください');
+    const file = await request.file({ limits: { files: 1, fileSize: 20 * 1024 * 1024 } });
+    if (!file) throw new ApiError(400, 'ファイルを選んでください');
+    const bytes = await file.toBuffer();
+    if (bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) {
+      const { sheetName, rows } = await parseStocktakeXlsx(bytes);
+      return { sheetName, ...await importStocktakeTargetsFromXlsx(rows) };
+    }
+    if (bytes.length > 5 * 1024 * 1024) throw new ApiError(400, 'CSVは5MB以内にしてください');
+    return importStocktakeTargets(parseStocktakeCsv(bytes));
   });
 
   app.delete(admin + '/targets', adminOnly, clearStocktakeList);

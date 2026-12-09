@@ -1,10 +1,19 @@
+import { posix } from 'node:path';
+
 import { parse } from 'csv-parse/sync';
+import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import { z } from 'zod';
 
 import { decodeCsvText } from '../../lib/decode-csv-text.js';
+import { decodeXmlText } from '../../lib/decode-xml-text.js';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { isSerializationFailure } from '../../lib/serialization-failure.js';
+import { assertZipExpansionWithinBudget } from '../../lib/zip-expansion-budget.js';
+import { resolveSeibanMachineDisplayNamesBatched } from '../production-schedule/seiban-machine-display-names.service.js';
+
+import { findStocktakeSchedulePairs, stocktakeMachineName } from './stocktake-targets.js';
 
 const headers = ['機種名', '製番', '品名', '個数', '品番'] as const;
 
@@ -89,8 +98,15 @@ export async function importStocktakeTargets(rows: readonly StocktakeImportRow[]
     }
     return [{ ...parsed.data, sortOrder }];
   });
-  if (!valid.length) return { added: 0, updated: 0, errors };
+  return writeStocktakeTargets(valid, errors);
+}
 
+type TargetWrite = {
+  fseiban: string; fhincd: string; machineName: string | null; partName: string | null; quantity: number | null; sortOrder: number;
+};
+
+async function writeStocktakeTargets(valid: TargetWrite[], errors: { line: number; reason: string }[]) {
+  if (!valid.length) return { added: 0, updated: 0, errors };
   try {
     return await prisma.$transaction(async tx => {
       let added = 0;
@@ -114,6 +130,117 @@ export async function importStocktakeTargets(rows: readonly StocktakeImportRow[]
     }
     throw error;
   }
+}
+
+export type StocktakeXlsxRow = { line: number; fseiban: string; fhincd: string; quantity: number | null };
+
+const xmlTags = (xml: string, tag: string) => [...xml.matchAll(new RegExp('<' + tag + '\\b([^>]*?)/?>', 'g'))].map(match => {
+  const attrs: Record<string, string> = {};
+  for (const [, key, value] of (match[1] ?? '').matchAll(/([\w:.-]+)\s*=\s*"([^"]*)"/g)) attrs[key as string] = decodeXmlText(value as string);
+  return attrs;
+});
+const emptySheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>';
+const unreadable = () => new ApiError(400, 'エクセルファイルを読めません');
+
+/** ExcelJS loads every sheet; real files are huge, so only the active sheet keeps its contents. */
+async function loadActiveSheet(bytes: Buffer) {
+  assertZipExpansionWithinBudget(bytes, { maxTotalUncompressedBytes: 160 * 1024 * 1024 });
+  try {
+    const zip = await JSZip.loadAsync(bytes);
+    const workbookXml = await zip.file('xl/workbook.xml')?.async('string');
+    const relsXml = await zip.file('xl/_rels/workbook.xml.rels')?.async('string');
+    if (!workbookXml || !relsXml) throw unreadable();
+    const activeTab = Number(xmlTags(workbookXml, 'workbookView')[0]?.activeTab ?? 0) || 0;
+    const sheets = xmlTags(workbookXml, 'sheet');
+    const targets = new Map(xmlTags(relsXml, 'Relationship')
+      .filter(rel => rel.TargetMode !== 'External').map(rel => [rel.Id, rel.Target ?? '']));
+    const paths = sheets.map(sheet => {
+      const target = targets.get(sheet['r:id'] ?? '') ?? '';
+      return target && posix.normalize(target.startsWith('/') ? target.slice(1) : 'xl/' + target);
+    });
+    const active = sheets[activeTab] ?? sheets[0];
+    if (!active?.name) throw unreadable();
+    const activePath = paths[sheets.indexOf(active)];
+    for (const part of paths) if (part !== activePath && part.startsWith('xl/') && zip.file(part)) zip.file(part, emptySheet);
+    zip.remove('xl/calcChain.xml');
+    const loaded = await new ExcelJS.Workbook().xlsx.load(
+      await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' }) as unknown as Parameters<ExcelJS.Xlsx['load']>[0]
+    );
+    const sheet = loaded.getWorksheet(active.name);
+    if (!sheet) throw unreadable();
+    return sheet;
+  } catch (error) {
+    throw error instanceof ApiError ? error : unreadable();
+  }
+}
+
+function cellText(value: ExcelJS.CellValue): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number') return String(value);
+  if (typeof value === 'object') {
+    if ('richText' in value) return value.richText.map(run => run.text).join('').trim();
+    if ('result' in value) return cellText(value.result as ExcelJS.CellValue);
+    if ('text' in value) return cellText(value.text as ExcelJS.CellValue);
+  }
+  return '';
+}
+
+function cellQuantity(value: ExcelJS.CellValue) {
+  const raw = value && typeof value === 'object' && 'result' in value ? value.result : value;
+  return typeof raw === 'number' && Number.isInteger(raw) && Math.abs(raw) <= 2_147_483_647 ? raw : null;
+}
+
+export async function parseStocktakeXlsx(bytes: Buffer): Promise<{ sheetName: string; rows: StocktakeXlsxRow[] }> {
+  const sheet = await loadActiveSheet(bytes);
+  for (let headerRow = 1; headerRow <= Math.min(30, sheet.rowCount); headerRow++) {
+    const texts = Array.from({ length: sheet.getRow(headerRow).cellCount }, (_, index) => cellText(sheet.getRow(headerRow).getCell(index + 1).value));
+    const seiban = texts.indexOf('製番') + 1;
+    const hin = (texts.indexOf('品目番号') + 1) || (texts.indexOf('品番') + 1);
+    const quantity = hin ? texts.findIndex((text, index) => index + 1 > hin && text === '数量') + 1 : 0;
+    if (!seiban || !hin || !quantity) continue;
+    const rows: StocktakeXlsxRow[] = [];
+    for (let line = headerRow + 1; line <= sheet.rowCount; line++) {
+      const row = sheet.getRow(line);
+      const fseiban = cellText(row.getCell(seiban).value);
+      const fhincd = cellText(row.getCell(hin).value);
+      if (fseiban || fhincd) rows.push({ line, fseiban, fhincd, quantity: cellQuantity(row.getCell(quantity).value) });
+    }
+    return { sheetName: sheet.name, rows };
+  }
+  throw new ApiError(400, '開いているシート「' + sheet.name + '」に見出し「製番、品目番号、数量」がありません');
+}
+
+export async function importStocktakeTargetsFromXlsx(rows: readonly StocktakeXlsxRow[]) {
+  const errors: { line: number; reason: string }[] = [];
+  const seen = new Set<string>();
+  const checked = rows.flatMap((row, sortOrder) => {
+    const parsed = importKeySchema.safeParse(row);
+    if (!parsed.success) {
+      errors.push({ line: row.line, reason: parsed.error.issues.map(issue => issue.message).join('、') });
+      return [];
+    }
+    const key = parsed.data.fseiban + '\0' + parsed.data.fhincd;
+    if (seen.has(key)) {
+      errors.push({ line: row.line, reason: '同じ製番・品番の行がすでにあります' });
+      return [];
+    }
+    seen.add(key);
+    return [{ ...parsed.data, line: row.line, quantity: row.quantity, sortOrder }];
+  });
+  const schedule = new Map((await findStocktakeSchedulePairs(checked)).map(part =>
+    [part.fseiban.toUpperCase() + '\0' + part.fhincd.toUpperCase(), part]));
+  const { machineNames } = await resolveSeibanMachineDisplayNamesBatched([...new Set([...schedule.values()].map(part => part.fseiban))]);
+  const valid = checked.flatMap(({ line, ...row }) => {
+    const part = schedule.get(row.fseiban + '\0' + row.fhincd);
+    if (!part) {
+      errors.push({ line, reason: '生産日程にありません' });
+      return [];
+    }
+    return [{ ...row, machineName: stocktakeMachineName(machineNames[part.fseiban]), partName: part.partName || null }];
+  });
+  const result = await writeStocktakeTargets(valid, errors);
+  return { ...result, errors: [...result.errors].sort((a, b) => a.line - b.line) };
 }
 
 export async function clearStocktakeList() {
