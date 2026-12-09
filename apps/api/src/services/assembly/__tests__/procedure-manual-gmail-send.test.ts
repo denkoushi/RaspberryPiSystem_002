@@ -44,6 +44,13 @@ describe('procedure manual Gmail MIME', () => {
     expect(attachment.split('\r\n').every((line) => line.length <= 76)).toBe(true);
     expect(Buffer.from(attachment, 'base64')).toEqual(mail.pdf);
     expect(mime).toContain(`\r\nTo: ${mail.to}\r\n`);
+    expect(mime).not.toContain('\r\nCc:');
+  });
+
+  it('adds folded Cc addresses without changing the To header', () => {
+    const mime = buildProcedureManualMime({ ...mail, cc: ['first@example.com', 'second@example.com'] });
+    expect(mime).toContain(`\r\nTo: ${mail.to}\r\nCc: first@example.com,\r\n second@example.com\r\n`);
+    expect(() => buildProcedureManualMime({ ...mail, cc: ['one@example.com\r\nCc: two@example.com'] })).toThrow('Invalid mail header');
   });
 
   it('encodes a supplied stocktake body and preserves the assembly default', () => {

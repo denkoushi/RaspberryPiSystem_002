@@ -13,6 +13,8 @@ vi.mock('../../services/knowledge/knowledge-runtime.js', () => ({ getKnowledgeRu
 vi.mock('../../services/production-schedule/grinding-planning-board/startup-warmup.js', () => ({
   createGrindingPlanningBoardStartupWarmup: vi.fn(() => ({ start: vi.fn(), stop: vi.fn() }))
 }));
+const weeklySummary = vi.hoisted(() => ({ start: vi.fn(async () => {}), stop: vi.fn(async () => {}) }));
+vi.mock('../../services/reports/weekly-summary/weekly-summary.scheduler.js', () => ({ weeklySummaryScheduler: weeklySummary }));
 import {
   SchedulerStartupCleanupError,
   SchedulerStepStateAmbiguousError,
@@ -236,6 +238,14 @@ function definedSchedulerNames(options: { conditionalEnabled: boolean }): string
 }
 
 describe('start-post-listen-schedulers naming contract', () => {
+  it('starts and stops the weekly summary worker through the registered scheduler step', async () => {
+    const step = buildPostListenSchedulerDefinitions({} as FastifyInstance).find(({ name }) => name === 'weekly-summary')!;
+    await step.start();
+    await step.stop();
+    expect(weeklySummary.start).toHaveBeenCalledOnce();
+    expect(weeklySummary.stop).toHaveBeenCalledOnce();
+  });
+
   it('keeps a stable ordered membership for Blue/Green stop guarantees', () => {
     expect(definedSchedulerNames({ conditionalEnabled: true })).toEqual(EXPECTED_SCHEDULER_NAMES);
   });

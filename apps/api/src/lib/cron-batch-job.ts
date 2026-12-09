@@ -24,6 +24,12 @@ export class CronBatchJob<T> {
     this.task = cron.schedule(this.options.cron(), () => this.tick(), { timezone: 'Asia/Tokyo' });
   }
 
+  reschedule() {
+    this.task?.stop();
+    this.task = null;
+    this.start();
+  }
+
   async stop() {
     this.task?.stop();
     this.task = null;

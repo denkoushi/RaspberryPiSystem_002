@@ -6286,20 +6286,31 @@ enum WeeklySummaryDeliveryStatus {
   FAILED
 }
 
+model WeeklySummarySendSettings {
+  key                   String   @id @db.VarChar(40)
+  enabled               Boolean
+  weekday               Int
+  time                  String   @db.VarChar(5)
+  recipients            Json
+  scheduleEffectiveFrom DateTime
+  updatedAt             DateTime @updatedAt
+}
+
 model WeeklySummaryDelivery {
-  periodEnd      DateTime                    @id @db.Date
-  status         WeeklySummaryDeliveryStatus
-  recipients     String[]
-  gmailMessageId String?
-  pdfSha256      String?                    @db.Char(64)
-  jsonSha256     String?                    @db.Char(64)
-  pageCount      Int?
-  pdfByteSize    Int?
-  jsonByteSize   Int?
-  attemptCount   Int                         @default(1)
-  lastError      String?
-  createdAt      DateTime                    @default(now())
-  updatedAt      DateTime                    @updatedAt
+  periodEnd              DateTime                    @id @db.Date
+  status                 WeeklySummaryDeliveryStatus
+  recipients             String[]
+  gmailMessageId         String?
+  pdfSha256              String?                     @db.Char(64)
+  jsonSha256             String?                     @db.Char(64)
+  pageCount              Int?
+  pdfByteSize            Int?
+  jsonByteSize           Int?
+  attemptCount           Int                         @default(1)
+  lastError              String?
+  manualRetryRequestedAt DateTime?
+  createdAt              DateTime                    @default(now())
+  updatedAt              DateTime                    @updatedAt
 
   @@index([status, updatedAt])
 }

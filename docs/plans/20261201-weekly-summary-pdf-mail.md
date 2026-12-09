@@ -90,7 +90,7 @@ PR1 と PR2 は、集計の決まり(日の区切り、同じ日の複数件、�
 
 ## Idempotence and Recovery
 
-集計と PDF の作成は読み取りだけなので何度でもやり直せる。止めるには `WEEKLY_SUMMARY_ENABLED=false` に戻す。DB の変更は表の追加だけで、既存の表は変えない。
+集計と PDF の作成は読み取りだけなので何度でもやり直せる。`WEEKLY_SUMMARY_ENABLED` は画面で一度も保存していない間の初期値なので、止めるには Gmail 設定ページの「週次サマリーの送信」で自動送信を切る。DB の変更は表の追加だけで、既存の表は変えない。
 
 ## Artifacts and Notes
 

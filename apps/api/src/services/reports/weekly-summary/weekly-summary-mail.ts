@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
 
+import { ApiError } from '../../../lib/errors.js';
+import { logger } from '../../../lib/logger.js';
+import { getNumber, isRecord } from '../../../lib/type-guards.js';
+import { procedureManualGmailSender } from '../../assembly/procedure-manual-gmail-send.js';
 import { isProcedureManualMailLocalPart } from '../../assembly/procedure-manual-mail-address.js';
 import { getSharedChromium } from '../../signage/loan-grid/playwright/playwright-browser-pool.js';
 import { buildWeeklySummaryJson } from './weekly-summary-json.js';
@@ -7,6 +11,17 @@ import { countWeeklySummaryPdfPages, renderWeeklySummaryPdf } from './weekly-sum
 import { loadWeeklySummaryPageData } from './weekly-summary-report.service.js';
 
 export const WEEKLY_SUMMARY_ATTACHMENT_LIMIT = 14_000_000;
+
+export function logWeeklySummaryError(reason: string, error?: unknown, periodEnd?: Date) {
+  // Log only the first line, without request objects, Prisma arguments or recipient addresses.
+  const message = error instanceof Error ? error.message.trimStart().split('\n', 1)[0]?.replace(/[^\s<>"(),;]+@[^\s<>"(),;]+/g, '[address]') : undefined;
+  logger.warn({
+    periodEnd: periodEnd?.toISOString().slice(0, 10),
+    errorName: error instanceof Error ? error.name : undefined,
+    errorMessage: message?.slice(0, 300),
+    gmailStatus: error instanceof ApiError && isRecord(error.details) ? getNumber(error.details, 'gmailStatus') : undefined,
+  }, reason);
+}
 
 export function parseWeeklySummaryRecipients(value: string, domain: string | undefined): string[] {
   const recipients = value.split(',').map((address) => address.trim());
@@ -52,5 +67,26 @@ export function weeklySummaryAttachmentMetadata({ attachments: [pdf, json] }: We
     pdfByteSize: pdf.content.length,
     jsonByteSize: json.content.length,
   };
+}
+
+export async function sendWeeklySummaryTrial(sendDate: string, recipient: string) {
+  const mail = await prepareWeeklySummaryMail(sendDate, [recipient]).catch((error: unknown) => {
+    logWeeklySummaryError('週次サマリーの試し送信の添付を作成できませんでした', error);
+    throw new ApiError(500, '週次サマリーの PDF と JSON を作成できませんでした');
+  });
+  if (weeklySummaryAttachmentBytes(mail) > WEEKLY_SUMMARY_ATTACHMENT_LIMIT) {
+    throw new ApiError(422, 'PDF と JSON の合計が 14 MB を超えました');
+  }
+
+  let uploadMayHaveStarted = false;
+  try {
+    return await procedureManualGmailSender.send(mail, async () => { uploadMayHaveStarted = true; });
+  } catch (error) {
+    logWeeklySummaryError('週次サマリーの試し送信に失敗しました', error);
+    if (uploadMayHaveStarted && !(error instanceof ApiError && error.code === 'GMAIL_SEND_REJECTED')) {
+      throw new ApiError(504, '送信結果を確認できませんでした。Gmail の送信済みメールを確認してください');
+    }
+    throw new ApiError(502, 'Gmail で送信できませんでした');
+  }
 }
 

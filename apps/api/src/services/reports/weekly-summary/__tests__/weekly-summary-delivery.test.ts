@@ -2,7 +2,7 @@ import type { WeeklySummaryDelivery } from '@prisma/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../../../lib/errors.js';
-import { recoverWeeklySummaryDeliveries, runWeeklySummary } from '../weekly-summary-delivery.js';
+import { recoverWeeklySummaryDeliveries, requestWeeklySummaryRetry, runWeeklySummary } from '../weekly-summary-delivery.js';
 import { WEEKLY_SUMMARY_ATTACHMENT_LIMIT } from '../weekly-summary-mail.js';
 import { makePageData, NORMAL } from './page-fixture.js';
 
@@ -15,11 +15,13 @@ const mocks = vi.hoisted(() => ({
     ASSEMBLY_PROCEDURE_MAIL_DOMAIN: 'example.com',
   },
   findUnique: vi.fn(), findMany: vi.fn(), createMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(),
+  findSettings: vi.fn(),
   ingests: vi.fn(), load: vi.fn(), render: vi.fn(), send: vi.fn(), notice: vi.fn(),
 }));
 vi.mock('../../../../config/env.js', () => ({ env: mocks.env }));
 vi.mock('../../../../lib/prisma.js', () => ({
   prisma: {
+    weeklySummarySendSettings: { findUnique: mocks.findSettings },
     weeklySummaryDelivery: {
       findUnique: mocks.findUnique, findMany: mocks.findMany, createMany: mocks.createMany,
       update: mocks.update, updateMany: mocks.updateMany, deleteMany: mocks.deleteMany,
@@ -52,6 +54,7 @@ describe('週次サマリーの定期送信', () => {
     mocks.env.WEEKLY_SUMMARY_ENABLED = 'true';
     mocks.env.WEEKLY_SUMMARY_CRON = '0 7 * * 1';
     mocks.env.WEEKLY_SUMMARY_RECIPIENTS = 'one@EXAMPLE.COM, two@example.com';
+    mocks.findSettings.mockResolvedValue(null);
     mocks.findUnique.mockImplementation(async () => row && { ...row });
     mocks.createMany.mockImplementation(async ({ data }) => {
       if (row) return { count: 0 };
@@ -60,7 +63,8 @@ describe('週次サマリーの定期送信', () => {
     });
     mocks.updateMany.mockImplementation(async ({ where, data }) => {
       if (!row || where.status !== row.status || where.attemptCount !== row.attemptCount
-        || (where.updatedAt && +where.updatedAt !== +row.updatedAt)) return { count: 0 };
+        || (where.updatedAt && +where.updatedAt !== +row.updatedAt)
+        || ('manualRetryRequestedAt' in where && where.manualRetryRequestedAt !== row.manualRetryRequestedAt)) return { count: 0 };
       const attemptCount = typeof data.attemptCount === 'object'
         ? row.attemptCount + data.attemptCount.increment : data.attemptCount ?? row.attemptCount;
       row = { ...row, ...data, attemptCount, updatedAt: data.updatedAt ?? new Date() };
@@ -79,8 +83,10 @@ describe('週次サマリーの定期送信', () => {
     mocks.findMany.mockImplementation(async ({ where }) => {
       if (!row) return [];
       return where.OR.some((branch: {
-        status: string; attemptCount?: { lt: number }; lastError?: null | { notIn: string[] }; updatedAt: { lte: Date }; periodEnd?: { gte: Date };
-      }) => branch.status === row!.status && row!.updatedAt <= branch.updatedAt.lte
+        status: string; attemptCount?: { lt: number }; lastError?: null | { notIn: string[] }; updatedAt?: { lte: Date }; periodEnd?: { gte: Date };
+        manualRetryRequestedAt?: { not: null };
+      }) => branch.status === row!.status && (!branch.updatedAt || row!.updatedAt <= branch.updatedAt.lte)
+        && (!branch.manualRetryRequestedAt || row!.manualRetryRequestedAt !== null)
         && (!branch.attemptCount || row!.attemptCount < branch.attemptCount.lt)
         && (!branch.periodEnd || row!.periodEnd >= branch.periodEnd.gte)
         && (branch.lastError === undefined || (branch.lastError === null
@@ -99,13 +105,63 @@ describe('週次サマリーの定期送信', () => {
 
   afterEach(() => vi.useRealTimers());
 
-  it('無効時は新規送信も再送・残留確認も実行しない', async () => {
+  it('無効時は定期送信や自動再送を実行しない', async () => {
     mocks.env.WEEKLY_SUMMARY_ENABLED = 'false';
     await runWeeklySummary(signal);
     await recoverWeeklySummaryDeliveries(signal);
-    for (const dependency of [mocks.findUnique, mocks.findMany, mocks.ingests, mocks.render, mocks.send, mocks.notice]) {
+    for (const dependency of [mocks.findUnique, mocks.ingests, mocks.render, mocks.send, mocks.notice]) {
       expect(dependency).not.toHaveBeenCalled();
     }
+  });
+
+  it('DB 設定を env より優先し、宛先と Cc を別々に渡す', async () => {
+    mocks.env.WEEKLY_SUMMARY_ENABLED = 'false';
+    mocks.findSettings.mockResolvedValue({ enabled: true, weekday: 1, time: '7:00', scheduleEffectiveFrom: new Date(+monday - 1), recipients: [
+      { localPart: 'worker', kind: 'to' }, { localPart: 'supervisor', kind: 'cc' },
+    ] });
+    await runWeeklySummary(signal);
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      to: ['worker@example.com'], cc: ['supervisor@example.com'],
+    }), expect.any(Function));
+    expect(row).toMatchObject({ recipients: ['worker@example.com', 'supervisor@example.com'] });
+  });
+
+  it('有効時刻より前の予定は回復処理で遡って送信しない', async () => {
+    const afterSchedule = new Date(+monday + 60_000);
+    mocks.findSettings.mockResolvedValue({ enabled: true, weekday: 1, time: '7:00', scheduleEffectiveFrom: afterSchedule,
+      recipients: [{ localPart: 'worker', kind: 'to' }],
+    });
+    await recoverWeeklySummaryDeliveries(signal, afterSchedule);
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('予定時刻の後に宛先だけが更新されても回復処理で送信する', async () => {
+    const afterSchedule = new Date(+monday + 60_000);
+    mocks.findSettings.mockResolvedValue({
+      enabled: true, weekday: 1, time: '7:00',
+      scheduleEffectiveFrom: new Date(+monday - 60_000), updatedAt: afterSchedule,
+      recipients: [{ localPart: 'worker', kind: 'to' }],
+    });
+    await recoverWeeklySummaryDeliveries(signal, afterSchedule);
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ to: ['worker@example.com'] }), expect.any(Function));
+    expect(row).toMatchObject({ periodEnd, status: 'SENT' });
+  });
+
+  it('古い失敗週を自動送信オフでも手動で一度だけ送り直す', async () => {
+    mocks.send.mockRejectedValueOnce(new Error('Gmail unavailable'));
+    await runWeeklySummary(signal);
+    mocks.env.WEEKLY_SUMMARY_ENABLED = 'false';
+    vi.setSystemTime(new Date('2026-12-16T00:00:00Z'));
+    const requests = await Promise.allSettled([requestWeeklySummaryRetry(periodEnd), requestWeeklySummaryRetry(periodEnd)]);
+    expect(requests.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(row).toMatchObject({ status: 'FAILED', manualRetryRequestedAt: new Date(), attemptCount: 1 });
+
+    await Promise.all([recoverWeeklySummaryDeliveries(signal), recoverWeeklySummaryDeliveries(signal)]);
+    await recoverWeeklySummaryDeliveries(signal);
+    expect(mocks.load.mock.calls).toEqual([['2026-12-07'], ['2026-12-07']]);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    expect(row).toMatchObject({ status: 'SENT', manualRetryRequestedAt: null, attemptCount: 2 });
   });
 
   it('同じ期間を同時または再度実行しても1通だけ送り、添付の監査情報を保存する', async () => {
