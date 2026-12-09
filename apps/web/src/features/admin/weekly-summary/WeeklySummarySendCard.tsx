@@ -12,9 +12,9 @@ import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
 import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 import { DAY_LABELS as weekdays } from '../csv-import/scheduleTimeline';
+import { EVERY_DAY } from '../signage-hub/scheduleDraftModel';
 
 const times = Array.from({ length: 16 }, (_, index) => `${5 + Math.floor(index / 2)}:${index % 2 ? '30' : '00'}`);
-const dayMs = 86_400_000;
 const settingsKey = ['weekly-summary', 'settings'] as const;
 const deliveriesKey = ['weekly-summary', 'deliveries'] as const;
 const title = '週次サマリーの送信';
@@ -39,8 +39,11 @@ function nextSend({ weekday, time }: WeeklySummarySettings, now = new Date()) {
   const todayAtTime = new Date(`${today}T${time.padStart(5, '0')}:00+09:00`);
   let days = (weekday - new Date(today).getUTCDay() + 7) % 7;
   if (days === 0 && todayAtTime <= now) days = 7;
-  const sendAt = +todayAtTime + days * dayMs;
-  const date = (daysBefore: number) => formatTokyoDateTime(new Date(sendAt - daysBefore * dayMs)).slice(0, 10);
+  const date = (daysBefore: number) => {
+    const value = new Date(`${today}T00:00:00Z`);
+    value.setUTCDate(value.getUTCDate() + days - daysBefore);
+    return value.toISOString().slice(0, 10);
+  };
   return { date: date(0), start: date(7), end: date(1) };
 }
 
@@ -153,7 +156,7 @@ export function WeeklySummarySendCard() {
             <div className="grid items-center gap-x-3.5 gap-y-3 [@container_weekly-summary_(min-width:601px)]:grid-cols-[auto_minmax(0,1fr)]">
               <span className="text-[13px] font-bold text-slate-700">曜日</span>
               <div className="flex w-fit max-w-full divide-x divide-slate-200 rounded-lg border-2 border-slate-500" role="group" aria-label="曜日">
-                {[1, 2, 3, 4, 5, 6, 0].map((day) => (
+                {EVERY_DAY.map((day) => (
                   <button type="button" key={day} aria-pressed={weekday === day}
                     className="h-9 w-10 min-w-0 font-bold first:rounded-l-md last:rounded-r-md aria-pressed:bg-slate-900 aria-pressed:text-white"
                     onClick={() => editSettings({ weekday: day })}>{weekdays[day]}</button>
