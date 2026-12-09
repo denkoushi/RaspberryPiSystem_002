@@ -211,7 +211,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
         </div>
 
         <div
-          className="flex min-h-0 min-w-0 shrink-0 flex-col gap-2 xl:w-[360px]"
+          className="flex min-h-0 min-w-0 shrink-0 flex-col gap-1.5 xl:w-[360px]"
           data-testid="self-inspection-session-right-pane"
         >
           <SelfInspectionNfcRegistrationPanel
@@ -219,6 +219,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
             requireMeasuringInstrumentTag={requireMeasuringInstrumentTag}
             instrumentUsages={selectedSavedEntry?.instrumentUsages ?? []}
             messagePlacement="external"
+            compact
           />
 
           <SelfInspectionEntrySlotSelector
@@ -238,12 +239,12 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
             }
             headerRight={
               <>
-                <span className="text-xs text-white/70">{selectedSlotLabel} / {requiredEntryCount}</span>
+                <span className="shrink-0 whitespace-nowrap text-xs text-white/70">{selectedSlotLabel} / {requiredEntryCount}</span>
                 {entryPageCount > 1 ? (
-                  <div className="flex items-center gap-2 text-xs text-white/70">
+                  <div className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-white/70">
                     <SelfInspectionKioskButton
                       type="button"
-                      size="compact"
+                      size="actionCompact"
                       disabled={entryIndexPage <= 0}
                       onClick={() => setEntryIndexPage((page) => Math.max(0, page - 1))}
                     >
@@ -252,7 +253,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
                     <span>{entryIndexPage + 1} / {entryPageCount}</span>
                     <SelfInspectionKioskButton
                       type="button"
-                      size="compact"
+                      size="actionCompact"
                       disabled={entryIndexPage >= entryPageCount - 1}
                       onClick={() => setEntryIndexPage((page) => Math.min(entryPageCount - 1, page + 1))}
                     >
@@ -327,7 +328,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
             />
           </div>
 
-          <div className="flex shrink-0 flex-col gap-2 rounded border border-white/15 bg-slate-800/70 p-2">
+          <div className="flex shrink-0 flex-col gap-1 rounded border border-white/15 bg-slate-800/70 p-1">
             {isInspectorMode && usesInspectorFinalJudgement ? (
               <SelfInspectionInspectorJudgementPanel
                 values={pendingInspectorJudgementValues.map((value) => ({
@@ -345,13 +346,13 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               />
             ) : null}
             <div
-              className="grid w-full max-w-[360px] shrink-0 gap-1 rounded-md bg-slate-900/50 p-1"
+              className="grid w-full max-w-[360px] shrink-0 gap-1"
               data-self-inspection-session-actions
             >
               <div className="grid grid-cols-2 gap-1">
                 <SelfInspectionKioskButton
                   type="button"
-                  size="compact"
+                  size="actionCompact"
                   disabled={!saveActionState.enabled}
                   highlighted={saveActionState.enabled}
                   onPointerDownCapture={consumeNextBlurGuideAdvance}
@@ -361,7 +362,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
                 </SelfInspectionKioskButton>
                 <SelfInspectionKioskButton
                   type="button"
-                  size="compact"
+                  size="actionCompact"
                   onPointerDownCapture={() => consumeNextBlurGuideAdvance()}
                   onPointerDown={() => consumeNextBlurGuideAdvance()}
                   onTouchStart={() => consumeNextBlurGuideAdvance()}
@@ -372,7 +373,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               </div>
               {!isInspectorMode || usesInspectorFinalJudgement ? <SelfInspectionKioskButton
                 type="button"
-                size="compact"
+                size="actionCompact"
                 disabled={!completeActionState.enabled || (isInspectorMode && inspectorActionsBlocked)}
                 highlighted={completeActionState.enabled}
                 title={completeActionHint ?? undefined}
@@ -391,7 +392,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
           </div>
 
           <div
-            className="flex min-h-0 flex-1 flex-col overflow-hidden rounded border border-white/15 bg-slate-800/70 p-2"
+            className="flex min-h-0 flex-1 flex-col overflow-hidden rounded border border-white/15 bg-slate-800/70 p-1.5"
             data-testid="self-inspection-point-history-region"
           >
             <InspectionDrawingPointSummaryList

@@ -149,6 +149,9 @@ export const inspectionDrawingPointSummaryListSidebarCardSelectedClassName =
 export const inspectionDrawingPointSummaryListSidebarSectionClassName =
   'mt-1.5 flex min-h-0 flex-1 flex-col gap-1 border-t border-white/10 pt-1.5';
 
+export const inspectionDrawingPointSummaryListSidebarTwoColumnSectionClassName =
+  'flex min-h-0 flex-1 flex-col gap-1';
+
 export const inspectionDrawingPointSummaryListSidebarTitleClassName =
   'shrink-0 text-xs font-semibold text-white/50';
 

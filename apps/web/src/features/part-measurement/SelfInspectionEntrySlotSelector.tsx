@@ -1,9 +1,10 @@
+import clsx from 'clsx';
 
 import {
   inspectorSlotStateForEntry,
   presentSelfInspectionInspectorSlotState
 } from './selfInspectionInspectorSlotState';
-import { SelfInspectionKioskButton } from './SelfInspectionKioskButton';
+import { selfInspectionKioskButtonClass } from './selfInspectionKioskTheme';
 
 import type { SelfInspectionInspectorSlotStateDto } from './types';
 import type { ReactNode } from 'react';
@@ -42,35 +43,34 @@ export function SelfInspectionEntrySlotSelector({
   selectedSlotNotice
 }: Props) {
   return (
-    <div className="shrink-0 rounded border border-white/15 bg-slate-800/70 p-2">
-      <div className="flex min-w-0 items-center justify-between gap-2">
+    <div className="shrink-0 rounded border border-white/15 bg-slate-800/70 p-1.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5">
         <div className="flex min-w-0 items-center gap-1">
           <p className="shrink-0 text-sm font-semibold text-white/80">入力件</p>
           {autosaveBadge}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           {headerRight}
           {isInspectorMode ? (
-            <SelfInspectionKioskButton type="button" size="compact" onClick={onRefresh}>
+            <button
+              type="button"
+              className={clsx(selfInspectionKioskButtonClass({ size: 'actionCompact' }), 'shrink-0 !px-1.5 !text-xs')}
+              onClick={onRefresh}
+            >
               状況更新
-            </SelfInspectionKioskButton>
+            </button>
           ) : null}
         </div>
       </div>
-      {isInspectorMode ? (
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-white/70" aria-label="個体状態の凡例">
-          <span>未：作業者未確定</span>
-          <span>可：測定可能</span>
-          <span>中：測定中</span>
-          <span>済：測定完了</span>
-        </div>
-      ) : null}
       {selectedSlotNotice ? (
-        <p className="mt-1 text-xs leading-relaxed text-amber-100" data-testid="self-inspection-selected-slot-status">
+        <p
+          className="mt-0.5 text-xs leading-snug text-amber-100"
+          data-testid="self-inspection-selected-slot-status"
+        >
           {selectedSlotNotice}
         </p>
       ) : null}
-      <div className="mt-1 flex flex-wrap gap-1" data-self-inspection-entry-slots>
+      <div className="mt-1 grid grid-cols-10 gap-0.5" data-self-inspection-entry-slots>
         {slots.map((slot) => {
           const isSelected = slot.entryIndex === selectedEntryIndex;
           const state = inspectorSlotStateForEntry(inspectorSlotStates, slot.entryIndex);
@@ -79,24 +79,36 @@ export function SelfInspectionEntrySlotSelector({
             : null;
           const disabled = !sessionEmployeeGateReady || Boolean(presentation && !presentation.selectable);
           return (
-            <SelfInspectionKioskButton
+            <button
               key={`${slot.entrySlotKind}-${slot.entryIndex}`}
               type="button"
-              size="entryDense"
-              pressed={isSelected}
+              aria-pressed={isSelected}
               disabled={disabled}
               aria-label={
                 presentation?.ariaLabel ??
                 (isSelected ? `${slot.entrySlotLabel}（選択中）` : slot.entrySlotLabel)
               }
-              title={presentation?.label}
-              tone={presentation?.tone === 'success' ? 'success' : presentation?.tone === 'muted' ? 'inactive' : 'default'}
+              title={presentation ? `${presentation.badge} ${slot.entrySlotLabel}｜${presentation.label}` : slot.entrySlotLabel}
+              className={clsx(
+                selfInspectionKioskButtonClass({
+                  size: 'entryDense',
+                  disabled,
+                  pressed: isSelected,
+                  tone: presentation?.tone === 'success' ? 'success' : 'default'
+                }),
+                'min-w-0 !min-h-[22px] !px-0 !text-xs tabular-nums',
+                !disabled && !isSelected && presentation?.tone === 'warning' &&
+                  '!border-amber-300/70 !bg-amber-950/50 !text-amber-100 hover:!bg-amber-900/70',
+                !disabled && !isSelected && presentation?.tone === 'info' &&
+                  '!border-sky-300/50 !bg-sky-950/50 !text-sky-100 hover:!bg-sky-900/70',
+                disabled && isSelected && 'ring-2 ring-cyan-200/60'
+              )}
               onPointerDownCapture={onPointerDownCapture}
               onPointerDown={onPointerDownCapture}
               onClick={() => onSelect(slot.entryIndex)}
             >
-              {presentation ? `${presentation.badge} ${slot.entrySlotLabel}` : slot.entrySlotLabel}
-            </SelfInspectionKioskButton>
+              {slot.entrySlotLabel}
+            </button>
           );
         })}
       </div>
