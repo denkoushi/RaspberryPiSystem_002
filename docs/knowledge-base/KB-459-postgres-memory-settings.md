@@ -106,7 +106,7 @@ docker compose -f infrastructure/docker/docker-compose.server.yml -f /tmp/db-def
    - 打ち手: 問い合わせを直す。相関サブクエリをやめるか、サイネージの呼び方を変える。索引では直らない。#3361 のとおり、表示・保存の照合・相関版を同時に変える必要があるので、別の作業として扱う。
 2. 変化の確かめ(`leaderboard/leaderboard-shell-snapshot-generation.ts`、19個のスカラー副問い合わせ)。計 2,352 秒、13,647 回、平均 172ms。
    - 原因: `MAX("updatedAt") ... WHERE "csvDashboardId" = $n` が、`ProductionScheduleExternalCompletion`(約16.5万行)、`ProductionScheduleFkojunstMailStatus`(約4.5万行)、`ProductionScheduleOrderSupplement`(約4.6万行)を全件読みしている。ほぼ全行が同じダッシュボードなので、`"csvDashboardId"` だけの索引では絞れない。この3つで計画のコストの約6割。
-   - 打ち手: 索引を足す候補。3表に `("csvDashboardId", "updatedAt")` を足せば、`MAX` は索引の端を1つ読むだけになる。`COUNT(*)` の部分は残る。
+   - 打ち手: 索引を足す。3表に `("csvDashboardId", "updatedAt")` を足した(マイグレーション `20261209150000_add_dashboard_updated_at_indexes`)。`MAX` は索引の端を1つ読むだけになる。手元の pg18 に16.5万行を入れて測ると、`ExternalCompletion` の `MAX` は 8.7ms から 0.02ms になった。`COUNT(*)` の部分は残る。
 3. 切削の組の世代(`sessaku-pieces/piece-key.ts` の `readSessakuPieceGeneration`、`parents` の CTE)。計 1,808 秒、9,396 回、平均 192ms。
    - 原因: 製番で `csv_dashboard_row_prod_schedule_sort_idx` を使って引けている。重いのは、選んだ製番の行の `DISTINCT` を毎回作ることと、呼ぶ回数。
    - 打ち手: 索引では何もしない。
