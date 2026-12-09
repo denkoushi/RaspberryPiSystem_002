@@ -4,7 +4,7 @@ import { useCallback, useRef } from 'react';
 import { addBlankAssemblyProcedurePage, deleteAssemblyProcedurePage, importAssemblyProcedurePages, moveAssemblyProcedurePage, toggleAssemblyProcedurePageOrientation } from '../../../api/client';
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 
-import { moveOverlayPage, movePageIndex, overlayDraftSnapshot, removeOverlayPage, shiftOverlayPages } from './assemblyDocumentEditorDraft';
+import { moveOverlayPage, movePageIndex, overlayDraftSnapshot, rebaseOverlayBaseline, removeOverlayPage, shiftOverlayPages } from './assemblyDocumentEditorDraft';
 import { readDocumentEditorConflict } from './documentEditorConflict';
 import { selectDocumentOverlayElements } from './documentEditorSelectors';
 
@@ -122,7 +122,7 @@ export function useDocumentEditorPageCommands(session: Session) {
   const deletePage = useCallback(async (pageIndex: number) => {
     const currentSession = latest.current;
     const {
-      document, readOnly, busyRef, conflict, holderToken, setBusy, inlineDraft, history, materials,
+      document, readOnly, busyRef, conflict, holderToken, setBusy, inlineDraft, history, materials, baselineSnapshot,
       setInlineDraft, dispatch, setBaselineSnapshot, setDocument, setSelectedPageIndex, clearPageSelection, recovery, setMessage
     } = currentSession;
     if (!document || readOnly || busyRef.current || conflict) return;
@@ -140,11 +140,12 @@ export function useDocumentEditorPageCommands(session: Session) {
       setInlineDraft(null);
       if (inlineDraft && inlineDraft.pageIndex !== pageIndex) dispatch({ type: 'update', element: inlineDraft });
       dispatch({ type: 'deletePage', pageIndex });
-      setBaselineSnapshot(current => current === null ? null : overlayDraftSnapshot(removeOverlayPage(JSON.parse(current) as AssemblyProcedureOverlayElement[], pageIndex)));
+      const { nextBaseline, hasUnsavedChanges } = rebaseOverlayBaseline(baselineSnapshot, nextElements, elements => removeOverlayPage(elements, pageIndex));
+      setBaselineSnapshot(nextBaseline);
       setDocument(current => ({ ...next, assets: { ...next.assets, ...current?.assets } }));
       setSelectedPageIndex(Math.min(pageIndex, Math.max(...next.pages.map(page => page.pageIndex))));
       clearPageSelection();
-      recovery.deletePage(pageIndex, { baseUpdatedAt: next.updatedAt, editVersion: next.editVersion ?? 0 }, nextElements, placements);
+      recovery.deletePage(pageIndex, { baseUpdatedAt: next.updatedAt, editVersion: next.editVersion ?? 0 }, nextElements, hasUnsavedChanges, placements);
       setMessage(`${pageIndex + 1}ページ目を削除しました`);
     } catch (error) {
       handlePageCommandError(currentSession, error, 'ページを削除できませんでした。', true);
@@ -166,8 +167,7 @@ export function useDocumentEditorPageCommands(session: Session) {
       });
       const transform = (elements: AssemblyProcedureOverlayElement[]) => moveOverlayPage(elements, from, to);
       const nextElements = transform(draftElements);
-      const nextBaseline = baselineSnapshot === null ? null
-        : overlayDraftSnapshot(transform(JSON.parse(baselineSnapshot) as AssemblyProcedureOverlayElement[]));
+      const { nextBaseline, hasUnsavedChanges } = rebaseOverlayBaseline(baselineSnapshot, nextElements, transform);
       const placements = [...materials.pendingMaterials.current.values()];
       if (inlineDraft) dispatch({ type: 'update', element: inlineDraft });
       dispatch({ type: 'transformPages', transform });
@@ -178,7 +178,7 @@ export function useDocumentEditorPageCommands(session: Session) {
       clearPageSelection();
       setMessage('ページを並べ替えました。');
       recovery.rebasePages({ baseUpdatedAt: next.updatedAt, editVersion: next.editVersion ?? 0 },
-        transform, nextElements, nextBaseline !== null && overlayDraftSnapshot(nextElements) !== nextBaseline, placements);
+        transform, nextElements, hasUnsavedChanges, placements);
     } catch (error) {
       handlePageCommandError(currentSession, error, 'ページを並べ替えられませんでした。', true);
     } finally { setBusy(false); }
@@ -187,11 +187,16 @@ export function useDocumentEditorPageCommands(session: Session) {
   const togglePageOrientation = useCallback(async (pageIndex: number) => {
     const currentSession = latest.current;
     const {
-      document, readOnly, busyRef, conflict, holderToken, setBusy, setMessage, history, baselineSnapshot,
-      flushInlineText, dispatch, setBaselineSnapshot, setDocument, clearPageSelection, recovery
+      document, readOnly, busyRef, conflict, holderToken, setBusy, setMessage, history, baselineSnapshot, inlineDraft,
+      flushInlineText, dispatch, setInlineDraft, setBaselineSnapshot, setDocument, clearPageSelection, recovery
     } = currentSession;
     if (!document || readOnly || busyRef.current || conflict) return;
-    const currentElements = flushInlineText() ?? history.present;
+    // Like the other page operations, the text being typed becomes its own undo step before the page changes.
+    const flushed = flushInlineText();
+    const edited = flushed?.find((element, index) => element !== history.present[index]) ?? inlineDraft;
+    if (edited) dispatch({ type: 'update', element: edited });
+    setInlineDraft(null);
+    const currentElements = edited ? history.present.map(element => element.id === edited.id ? edited : element) : history.present;
     setBusy(true); setMessage(null);
     try {
       const { document: next, from, to } = await toggleAssemblyProcedurePageOrientation({

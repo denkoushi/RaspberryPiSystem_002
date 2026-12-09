@@ -490,6 +490,17 @@ export function createOverlayForRange(
 const draftSnapshots = new WeakMap<AssemblyProcedureOverlayElement[], string>();
 const elementSnapshots = new WeakMap<AssemblyProcedureOverlayElement, string>();
 
+/** Moves the saved baseline through a page change and tells whether the changed draft still differs from it. */
+export function rebaseOverlayBaseline(
+  baselineSnapshot: string | null,
+  nextElements: AssemblyProcedureOverlayElement[],
+  transform: (elements: AssemblyProcedureOverlayElement[]) => AssemblyProcedureOverlayElement[]
+): { nextBaseline: string | null; hasUnsavedChanges: boolean } {
+  const nextBaseline = baselineSnapshot === null ? null
+    : overlayDraftSnapshot(transform(JSON.parse(baselineSnapshot) as AssemblyProcedureOverlayElement[]));
+  return { nextBaseline, hasUnsavedChanges: nextBaseline !== null && overlayDraftSnapshot(nextElements) !== nextBaseline };
+}
+
 export function overlayDraftSnapshot(elements: AssemblyProcedureOverlayElement[]): string {
   const cached = draftSnapshots.get(elements);
   if (cached !== undefined) return cached;

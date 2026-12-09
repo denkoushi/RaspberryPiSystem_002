@@ -10,7 +10,9 @@ import {
   createOverlayId,
   duplicateOverlayId,
   isOverlayDraftSaveable,
+  overlayDraftReducer,
   overlayDraftSnapshot,
+  rebaseOverlayBaseline,
   shiftOverlayPages,
   splitMeetingText,
   updateOverlayBBox
@@ -162,10 +164,16 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
         const next = await addBlankAssemblyProcedurePage({ id: document.id, holderToken: editLease.holderToken, expectedEditVersion: document.editVersion ?? 0, afterPageIndex: selectedPageIndex });
         setDocument(current => ({ ...next, assets: { ...next.assets, ...current?.assets } }));
         const insert = (elements: AssemblyProcedureOverlayElement[]) => shiftOverlayPages(elements, selectedPageIndex);
-        setBaselineSnapshot(current => current === null ? null : overlayDraftSnapshot(insert(JSON.parse(current) as AssemblyProcedureOverlayElement[])));
+        const split = { type: 'splitLayout' as const, pageIndex: selectedPageIndex, elements: proposed, nextPageElements };
+        const nextElements = overlayDraftReducer(insert(draftElements), split);
+        const { nextBaseline, hasUnsavedChanges } = rebaseOverlayBaseline(baselineSnapshot, nextElements, insert);
+        setBaselineSnapshot(nextBaseline);
         dispatch({ type: 'transformPages', transform: insert });
-        dispatch({ type: 'splitLayout', pageIndex: selectedPageIndex, elements: proposed, nextPageElements });
+        dispatch(split);
         setMessage('2ページに分けました');
+        // Keep the recovery copy across the version change instead of leaving a window with no stored draft.
+        recovery.rebasePages({ baseUpdatedAt: next.updatedAt, editVersion: next.editVersion ?? 0 },
+          insert, nextElements, hasUnsavedChanges);
         return true;
       } catch (error) {
         const handled = onEditLeaseError(error);
