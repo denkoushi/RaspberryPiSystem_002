@@ -572,6 +572,7 @@ all:
               kiosk_unprivileged_session_enabled: true
               kiosk_browser_engine: "chromium"
               kiosk_browser_mode: "app-like"
+              kiosk_display_backend: "wayland"
               ibus_owner_mode: "single-owner"
               ibus_disable_competing_autostart: true
               tailscale_enabled: true

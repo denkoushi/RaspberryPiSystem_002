@@ -144,11 +144,11 @@ class KioskGuiSessionTests(unittest.TestCase):
         self.assertEqual(
             {host: values['kiosk_display_backend'] for host, values in hosts.items()
              if 'kiosk_display_backend' in values},
-            {'raspberrypi4': 'wayland', 'raspi4-kensaku-stonebase01': 'wayland'},
+            {'raspberrypi4': 'wayland', 'raspi4-kensaku-stonebase01': 'wayland', 'raspi4-assembly-02': 'wayland'},
         )
         defaults = load('roles/kiosk/defaults/main.yml')
         self.assertEqual(defaults['kiosk_display_backend'], 'x11')
-        for name in ('raspberrypi4', 'raspi4-kensaku-stonebase01'):
+        for name in ('raspberrypi4', 'raspi4-kensaku-stonebase01', 'raspi4-assembly-02'):
             with self.subTest(host=name):
                 self.assert_wayland_launch(defaults, hosts[name])
 
