@@ -9,6 +9,7 @@ import {
 
 import { resolveInspectionDrawingCandidateTolerance } from './inspectionDrawingCandidateTolerance';
 import { filterExistingPlacementRows, numberPlacementProposals, proposalToDrawingPoint } from './proposalToDrawingPoint';
+import { round6 } from './toleranceFields';
 
 import type { PartMeasurementDrawingOcrCandidateDto, PartMeasurementProcessGroup } from '../types';
 import type { InspectionDrawingPoint, InspectionDrawingUndoAction } from './types';
@@ -21,7 +22,7 @@ type ProposalOverride = { reading?: boolean } & Pick<DrawingPlacementProposal, '
 
 function ocrCandidateLimits(candidate: PartMeasurementDrawingOcrCandidateDto, nominalValue: number, label: string) {
   const offset = (raw: string | null) =>
-    raw !== null && Number.isFinite(Number(raw)) ? Math.round((nominalValue + Number(raw)) * 1e6) / 1e6 : null;
+    raw !== null && Number.isFinite(Number(raw)) ? round6(nominalValue + Number(raw)) : null;
   const tolerance = resolveInspectionDrawingCandidateTolerance(candidate, nominalValue, label);
   return { lowerLimit: offset(tolerance.lowerTolerance), upperLimit: offset(tolerance.upperTolerance) };
 }
