@@ -110,8 +110,8 @@ describe('buildProductionScheduleDashboardBaseWhereWithCorrelatedMaxProductNoWin
 
     expect(sql).toContain('"CsvDashboardRow"."csvDashboardId"');
     expect(sql).toContain('dashboard-test');
-    expect(sql).toContain('"CsvDashboardRow"."id" = (');
+    expect(sql).toContain('NOT EXISTS (');
     expect(sql).toContain('FROM "CsvDashboardRow" AS "r2"');
-    expect(sql).toContain('LIMIT 1');
+    expect(sql).not.toContain('LIMIT 1');
   });
 });
