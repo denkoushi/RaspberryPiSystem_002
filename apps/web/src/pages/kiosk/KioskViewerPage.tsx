@@ -28,7 +28,7 @@ import { useViewerData, useViewerDataUpdatedAt } from './viewer/useViewerData';
 
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 import type { HaizenVerifyRecord } from '../../features/kiosk/haizen/haizenRecordTypes';
-import type { ViewerMoreTab } from '../../features/kiosk/viewer/ViewerMoreMenu';
+import type { ViewerMenuTab } from '../../features/kiosk/viewer/ViewerMoreMenu';
 import type { ViewerSearchWords } from '../../features/kiosk/viewer/viewerSearch';
 import type { ViewerWorkTab } from '../../features/kiosk/viewer/ViewerWorkScreens';
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
@@ -38,6 +38,7 @@ import type { ComponentProps } from 'react';
 const isNative = isHaizenNativeAvailable;
 const ViewerMobileScreens = lazy(() => import('./viewer/ViewerMobileScreens'));
 const ViewerMoreMenu = lazy(() => import('../../features/kiosk/viewer/ViewerMoreMenu'));
+const TabletInspectionDrawingLibrary = lazy(() => import('../../features/part-measurement/inspection-drawing/TabletInspectionDrawingLibrary'));
 let loadedStocktakePanel: typeof import('./viewer/StocktakePanel').StocktakePanel | undefined;
 const loadStocktakePanel = () => import('./viewer/StocktakePanel').then(({ StocktakePanel }) => {
   loadedStocktakePanel = StocktakePanel;
@@ -267,18 +268,19 @@ export function KioskViewerPage() {
   const query = useViewerData();
   const online = useMobileLinkStatus();
   const tailscaleOff = useServerUnreachableOnWifi();
-  const [view, setView] = useState<'haizen' | 'history' | 'stocktake' | ViewerWorkTab | ViewerMoreTab>('haizen');
+  const [view, setView] = useState<'haizen' | 'history' | 'stocktake' | ViewerWorkTab | ViewerMenuTab>('haizen');
   const [historyStarted, setHistoryStarted] = useState(false);
   const workTab = view === 'verify' || view === 'place' ? view : null;
   const stocktake = view === 'stocktake';
   const moreTab = view === 'haizen' || view === 'history' || stocktake || view === 'verify' || view === 'place' ? null : view;
+  const inspectionDrawing = moreTab === 'inspectionDrawing';
   const [mobileStarted, setMobileStarted] = useState(false);
   const [workPrewarmed, setWorkPrewarmed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const mobileTab = workTab || moreTab;
-  const selectMobile = (tab: ViewerWorkTab | ViewerMoreTab) => {
+  const selectMobile = (tab: ViewerWorkTab | ViewerMenuTab) => {
     setView(tab);
-    setMobileStarted(true);
+    if (tab !== 'inspectionDrawing') setMobileStarted(true);
     setSearchOpen(false);
     setMenuOpen(false);
   };
@@ -401,7 +403,7 @@ export function KioskViewerPage() {
   const moreSelected = menuOpen || moreTab !== null;
 
   return <section className="relative -m-4 flex min-h-0 flex-1 flex-col overflow-hidden bg-inv-bg text-inv-text [color-scheme:dark] [font-feature-settings:'palt']">
-    <div className="order-1 flex h-[72px] shrink-0 items-center gap-2 border-t border-inv-line bg-inv-s1 pl-3 pr-[76px]">
+    <div className={inspectionDrawing ? 'hidden' : 'order-1 flex h-[72px] shrink-0 items-center gap-2 border-t border-inv-line bg-inv-s1 pl-3 pr-[76px]'}>
       {inShelf ? <>
         <button type="button" className={`${navButton} px-3.5`} onClick={() => setShelfCode(null)}>‹ 棚の一覧</button>
         <button type="button" aria-label="前の棚" disabled={currentIndex <= 0} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(-1)}>‹</button>
@@ -424,8 +426,11 @@ export function KioskViewerPage() {
         ? <span className="w-16 shrink-0 text-right text-[13px] tabular-nums text-inv-faint">{!stocktake && updatedAt == null ? <ViewerReadClock /> : <ReadClock updatedAt={updatedAt} />}</span>
         : <span role="status" className="inline-flex h-12 w-16 shrink-0 items-center justify-center rounded-xl bg-inv-red text-xl font-black text-[#2b0606]">圏外</span>}
     </div>
-    {mobileStarted && <Suspense fallback={mobileTab && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}>
-      <ViewerMobileScreens workTab={workTab} moreTab={moreTab} prewarmWork={workPrewarmed} />
+    {mobileStarted && <Suspense fallback={mobileTab && !inspectionDrawing && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}>
+      <ViewerMobileScreens workTab={workTab} moreTab={inspectionDrawing ? null : moreTab} prewarmWork={workPrewarmed} />
+    </Suspense>}
+    {inspectionDrawing && <Suspense fallback={<p className="flex-1 p-3 text-inv-muted">読込中…</p>}>
+      <TabletInspectionDrawingLibrary onBack={() => setView('haizen')} />
     </Suspense>}
     {!mobileTab && activeQuery.isError && (!stocktake || !activeQuery.data) && <p role="alert" className="flex-1 p-3 text-inv-red">データを表示できません</p>}
     {!mobileTab && !stocktake && activeQuery.isPending && <p className="flex-1 p-3 text-inv-muted">読込中…</p>}

@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, type ReactNode } from 'react';
-import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, matchPath, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 
 import { useDeployStatus } from './api/hooks';
 import { HermesFloatingChat } from './components/hermes/HermesFloatingChat';
@@ -21,6 +21,7 @@ import { PlacementDeleteSyncJob } from './features/mobile-placement/part-search/
 import { MobileSyncProvider } from './features/mobile-placement/sync/MobileSyncProvider';
 import { TailscaleOffBand } from './features/mobile-placement/sync/TailscaleOffBand';
 import { INSPECTION_DRAWING_PRINT_PRODUCTION_ENABLED } from './features/part-measurement/inspection-drawing/inspectionDrawingPrintConstants';
+import { TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, TABLET_INSPECTION_DRAWING_LIBRARY_PATH } from './features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
 import { CallAutoSwitchLayout } from './features/webrtc/components/CallAutoSwitchLayout';
 import { AdminLayout } from './layouts/AdminLayout';
 import { KioskLayout } from './layouts/KioskLayout';
@@ -278,6 +279,8 @@ const MobileScanBenchPage = lazy(() =>
 function lazyRouteElement(element: ReactNode) {
   return <Suspense fallback={<RouteLoadingScreen />}>{element}</Suspense>;
 }
+const TabletInspectionDrawingCreatePage = lazy(() => import('./pages/kiosk/TabletInspectionDrawingCreatePage'));
+const TabletInspectionDrawingLibraryRoute = lazy(() => import('./features/part-measurement/inspection-drawing/TabletInspectionDrawingLibrary').then((module) => ({ default: module.TabletInspectionDrawingLibraryRoute })));
 
 export function AppRoot() {
   return <AuthProvider><BrowserRouter><App /></BrowserRouter></AuthProvider>;
@@ -291,6 +294,8 @@ function App() {
     <HermesPageContextProvider>
       <Routes>
       <Route path="/kiosk/mobile-placement/scan-bench" element={lazyRouteElement(<MobileScanBenchPage />)} />
+      <Route path={TABLET_INSPECTION_DRAWING_LIBRARY_PATH} element={lazyRouteElement(<TabletInspectionDrawingLibraryRoute />)} />
+      <Route path={TABLET_INSPECTION_DRAWING_EDITOR_ROUTE} element={lazyRouteElement(<TabletInspectionDrawingCreatePage />)} />
       <Route path="/" element={<KioskRedirect />} />
       <Route path="/login" element={<LoginPage />} />
       <Route element={<CallAutoSwitchLayout />}>
@@ -567,7 +572,7 @@ function App() {
       </Route>
       <Route path="*" element={<Navigate to="/kiosk" replace />} />
       </Routes>
-      <HermesFloatingChat />
+      {!matchPath(TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, pathname) && <HermesFloatingChat />}
       <KioskScreenWatchHost />
     </HermesPageContextProvider>
   );

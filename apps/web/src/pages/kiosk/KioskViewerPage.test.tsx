@@ -511,7 +511,7 @@ it('opens all six screens from the menu and keeps schedule navigation inside the
     expect(screen.queryByRole('dialog', { name: 'ほかの画面' })).not.toBeInTheDocument();
   };
   const menu = await openMenu();
-  expect(within(menu).getAllByRole('button')).toHaveLength(6);
+  expect(within(menu).getAllByRole('button')).toHaveLength(7);
   expect(more).toHaveAttribute('aria-pressed', 'true');
   expect(serverGets()).toEqual([]);
   fireEvent.mouseDown(menu);

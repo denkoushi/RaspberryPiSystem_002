@@ -11,7 +11,7 @@ import { resolveInspectionDrawingCandidateTolerance } from './inspectionDrawingC
 import { filterExistingPlacementRows, numberPlacementProposals, proposalToDrawingPoint } from './proposalToDrawingPoint';
 
 import type { PartMeasurementDrawingOcrCandidateDto, PartMeasurementProcessGroup } from '../types';
-import type { InspectionDrawingPoint } from './types';
+import type { InspectionDrawingPoint, InspectionDrawingUndoAction } from './types';
 import type { DrawingPlacementProposal, DrawingPlacementUnplaced } from '../../../api/domains/part-measurement-placement';
 
 export type DrawingProposalTab = 'proposals' | 'unplaced' | 'confirmed';
@@ -41,7 +41,8 @@ function emptySession(visualTemplateId: string | null, processGroup: PartMeasure
 }
 
 export function useInspectionDrawingPlacementProposals({
-  visualTemplateId, processGroup, enabled, clientKey, points, selectedPointId, onPointsChange, onSelectPoint, onPlaceMode
+  visualTemplateId, processGroup, enabled, clientKey, points, selectedPointId, onPointsChange, onSelectPoint, onPlaceMode,
+  onUndoableAction
 }: {
   visualTemplateId: string | null;
   processGroup: PartMeasurementProcessGroup;
@@ -52,6 +53,7 @@ export function useInspectionDrawingPlacementProposals({
   onPointsChange: (points: InspectionDrawingPoint[]) => void;
   onSelectPoint: (id: string | null) => void;
   onPlaceMode: () => void;
+  onUndoableAction?: (action: InspectionDrawingUndoAction) => void;
 }) {
   const [session, setSession] = useState(() => emptySession(visualTemplateId, processGroup));
   const readingRequests = useRef(new Map<string, ProposalOverride>());
@@ -89,13 +91,22 @@ export function useInspectionDrawingPlacementProposals({
   const data = enabled && query.data?.status === 'ready' ? query.data : undefined;
   const visible = <T extends { id: string }>(rows: T[]) =>
     rows.filter((row) => !current.dismissed.includes(row.id));
+  const unplacedRows = filterExistingPlacementRows(visible(data?.unplaced ?? []), points);
+  const positionedUnplaced = unplacedRows.flatMap((row, index) => {
+    const position = current.positions[row.id];
+    return position ? [{
+      ...row, sortOrder: Number.MAX_SAFE_INTEGER - unplacedRows.length + index,
+      markerXRatio: position.xRatio, markerYRatio: position.yRatio, markerAtRatio: true as const,
+      anchorXRatio: null, anchorYRatio: null, dimensionText: null
+    }] : [];
+  });
   const proposals = numberPlacementProposals(
-    filterExistingPlacementRows(visible(data?.proposals ?? []).map((row) => {
+    [...filterExistingPlacementRows(visible(data?.proposals ?? []).map((row) => {
       const position = current.positions[row.id];
       return position ? { ...row, ...current.overrides[row.id], markerXRatio: position.xRatio, markerYRatio: position.yRatio } : row;
-    }), points), points
+    }), points), ...positionedUnplaced], points
   );
-  const unplaced = filterExistingPlacementRows(visible(data?.unplaced ?? []), points);
+  const unplaced = unplacedRows.filter((row) => !current.positions[row.id]);
 
   const isReading = (id: string) => Boolean(current.overrides[id]?.reading || readingRequests.current.has(id));
   const setTab = (tab: DrawingProposalTab) =>
@@ -153,7 +164,19 @@ export function useInspectionDrawingPlacementProposals({
       readingRequests.current.delete(id);
     });
   };
-  const approveRows = (rows: DrawingPlacementProposal[]) => {
+  const rememberApproval = (message: string) => {
+    onUndoableAction?.({
+      message,
+      undo: () => {
+        onPointsChange(points);
+        onSelectPoint(selectedPointId);
+        setSession((previous) => ({
+          ...previous, pending: current.pending, dismissed: current.dismissed, selectedId: current.selectedId
+        }));
+      }
+    });
+  };
+  const approveRows = (rows: DrawingPlacementProposal[], all = false) => {
     if (rows.some((row) => isReading(row.id))) return;
     const next = [...points];
     const pending = { ...current.pending };
@@ -170,19 +193,35 @@ export function useInspectionDrawingPlacementProposals({
       point.xRatio = position?.xRatio ?? row.markerXRatio;
       point.yRatio = position?.yRatio ?? row.markerYRatio;
       next.push(point);
-      pending[row.id] = point.id;
+      if (!('reason' in row)) pending[row.id] = point.id;
       dismissed.push(row.id);
     }
     if (next.length === points.length) return;
     onPointsChange(next);
     onSelectPoint(next[next.length - 1].id);
     setSession((previous) => ({ ...previous, pending, dismissed, selectedId: null, armedId: null }));
+    rememberApproval(all ? 'AI案をすべて承認しました' : `${next[next.length - 1].markerNo} を承認しました`);
   };
   const reject = (row: DrawingPlacementProposal) => {
     if (!enabled || !visualTemplateId) return;
     setSession((previous) => ({ ...previous, dismissed: [...previous.dismissed, row.id], selectedId: null }));
-    void postInspectionDrawingPlacementDecisions(visualTemplateId, { rejectedIds: [row.id], processGroup }, clientKey)
-      .catch((error: unknown) => console.warn('AI案の却下記録に失敗しました。', error));
+    const commit = () => {
+      if ('reason' in row) return;
+      void postInspectionDrawingPlacementDecisions(visualTemplateId, { rejectedIds: [row.id], processGroup }, clientKey)
+        .catch((error: unknown) => console.warn('AI案の却下記録に失敗しました。', error));
+    };
+    if (onUndoableAction) {
+      const markerNo = proposals.find((proposal) => proposal.id === row.id)?.markerNo;
+      onUndoableAction({
+        message: markerNo === undefined ? 'AI案を却下しました' : `${markerNo} を却下しました`,
+        commit,
+        undo: () => setSession((previous) => ({
+          ...previous, dismissed: current.dismissed, selectedId: current.selectedId
+        }))
+      });
+    } else {
+      commit();
+    }
   };
   const arm = (row: DrawingPlacementUnplaced) => {
     onPlaceMode();
@@ -191,6 +230,13 @@ export function useInspectionDrawingPlacementProposals({
   const placeArmed = (x: number, y: number): boolean => {
     const row = unplaced.find((candidate) => candidate.id === current.armedId);
     if (!row) return false;
+    if (onUndoableAction) {
+      setSession((previous) => ({
+        ...previous, positions: { ...previous.positions, [row.id]: { xRatio: x, yRatio: y } },
+        armedId: null, selectedId: row.id, tab: 'proposals'
+      }));
+      return true;
+    }
     const point = proposalToDrawingPoint(row, points, x, y);
     onPointsChange([...points, point]);
     onSelectPoint(point.id);
@@ -219,7 +265,7 @@ export function useInspectionDrawingPlacementProposals({
     proposals, unplaced, sourceDrawingName: data?.sourceDrawingName ?? null,
     selectedProposalId: current.selectedId, armedId: current.armedId, tab: current.tab,
     setTab, selectProposal, moveProposal, isReading, approve: (row: DrawingPlacementProposal) => approveRows([row]),
-    approveAll: () => approveRows(proposals), reject, arm, placeArmed, flushApprovals
+    approveAll: () => approveRows(proposals, true), reject, arm, placeArmed, flushApprovals
   };
 }
 

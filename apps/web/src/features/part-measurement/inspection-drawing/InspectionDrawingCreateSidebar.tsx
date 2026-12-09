@@ -1,7 +1,6 @@
-import { resolveInspectionDrawingCandidateTolerance } from './inspectionDrawingCandidateTolerance';
+import { inspectionDrawingOcrPointPatch } from './inspectionDrawingPointSettings';
 import { InspectionDrawingPointSidebar } from './InspectionDrawingPointSidebar';
 import { InspectionDrawingProposalPanel } from './InspectionDrawingProposalPanel';
-import { buildGeometricTolerancePointPatch, pointUsesGeometricTolerance } from './markerNumbering';
 
 import type { InspectionDrawingPoint } from './types';
 import type { InspectionDrawingPlacementProposals } from './useInspectionDrawingPlacementProposals';
@@ -20,24 +19,10 @@ export function InspectionDrawingCreateSidebar({ placement, busy, onApplyOcrPoin
       {...props}
       onApplyOcrCandidate={(valueText, candidate) => {
         if (!selectedPoint) return;
-        if (pointUsesGeometricTolerance(selectedPoint, { measurementLabelSettings })) {
-          onApplyOcrPointPatch(selectedPoint.id, buildGeometricTolerancePointPatch(valueText));
-          return;
-        }
-        if (selectedPoint.legacyAbsoluteBounds) {
-          onApplyOcrPointPatch(selectedPoint.id, { nominalRaw: valueText });
-          return;
-        }
-        const patch: Partial<InspectionDrawingPoint> = { nominalRaw: valueText };
-        // 公差欄が両方空のときだけ案を入れる。深さの下限公差 0 は基準値と同じ下限を表す。
-        const toleranceEmpty =
-          selectedPoint.upperToleranceRaw.trim() === '' && selectedPoint.lowerToleranceRaw.trim() === '';
-        if (toleranceEmpty) {
-          const tolerance = resolveInspectionDrawingCandidateTolerance(candidate, Number(valueText), selectedPoint.name);
-          if (tolerance.upperTolerance !== null) patch.upperToleranceRaw = tolerance.upperTolerance;
-          if (tolerance.lowerTolerance !== null) patch.lowerToleranceRaw = tolerance.lowerTolerance;
-        }
-        onApplyOcrPointPatch(selectedPoint.id, patch);
+        onApplyOcrPointPatch(
+          selectedPoint.id,
+          inspectionDrawingOcrPointPatch(selectedPoint, valueText, candidate, measurementLabelSettings)
+        );
       }}
     />
   );

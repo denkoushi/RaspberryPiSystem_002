@@ -4,6 +4,8 @@ type SyncJob = { name: string; run: () => Promise<unknown>; hasPendingWork?: () 
 const jobs = new Map<string, SyncJob>();
 const listeners = new Set<() => void>();
 let started = false;
+let explicitlyStarted = false;
+let retained = 0;
 let running: Promise<void> | undefined;
 let requested = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -71,7 +73,7 @@ export function requestSync(_reason: string) {
 }
 
 const onVisibility = () => { if (document.visibilityState === 'visible') requestSync('visible'); };
-export function start() {
+function startScheduler() {
   if (started) return;
   started = true;
   let previous = canSyncNow();
@@ -84,7 +86,7 @@ export function start() {
   requestSync('start');
 }
 
-export function stop() {
+function stopScheduler() {
   started = false;
   requested = false;
   ++timerVersion;
@@ -94,7 +96,27 @@ export function stop() {
   document.removeEventListener('visibilitychange', onVisibility);
 }
 
+export function start() {
+  explicitlyStarted = true;
+  startScheduler();
+}
+
+export function stop() {
+  explicitlyStarted = false;
+  if (!retained) stopScheduler();
+}
+
+export function retainSyncScheduler() {
+  retained += 1;
+  startScheduler();
+  return () => {
+    retained -= 1;
+    if (!retained && !explicitlyStarted) stopScheduler();
+  };
+}
+
 export function resetSyncSchedulerForTests() {
+  retained = 0;
   stop();
   jobs.clear();
   listeners.clear();

@@ -14,6 +14,8 @@ function isMobilePath(pathname) {
   return pathname === '/kiosk/mobile-placement' ||
     pathname.startsWith('/kiosk/mobile-placement/') ||
     pathname === '/kiosk/viewer' ||
+    pathname === '/kiosk/viewer/inspection-drawing' ||
+    pathname.startsWith('/kiosk/viewer/inspection-drawing/') ||
     pathname === '/kiosk/purchase-order-lookup' || pathname === '/kiosk/purchase-order-lookup/';
 }
 

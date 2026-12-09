@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>検査図面 タブレット作成 モック</title>
+<meta name="claude:search" content="工場のキオスクにある検査図面テンプレート作成画面を、縦長の Android タブレット(800x1280)向けに組み直した操作できるモック。上半分の図面を拡大・移動して丸数字を置き、下半分で名称・基準値・公差を専用の数字キーで入れる。AI案の承認、矢視と寸法の配置、番号の入れ替え、新規作成の始まり、品番などの情報の窓、テンプレート一覧と図面ライブラリの一覧も試せる。">
+<style>
+/* VOICE: 現場の業務画面。飾らず、今のキオスクと同じ濃紺の見た目。
+   IDEA: 図面を手に持って読みながら印を付ける — 図面が主役、下は手元の入力盤。
+   PICTURE: 実寸 800x1232 の端末の中に、図面・点の帯・設定・数字キー。
+   COLOUR and TYPE: 今のキオスクの slate 地、選択は cyan、保存は emerald。
+   LAYOUT: 横向き(1280x752)は左に図面800、右480に点の帯・設定・一点削除と微調整・数字キー。縦向きは縦に 見出しと置くもの56 / 図面(残り。開いた時は高さいっぱい) / 点の帯(中身の高さ、最大6段) / 設定と数字キー306(中身ちょうど)。枠は桁に合わせ、横に伸ばさない。 */
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:#05080f;color:#e2e8f0;font:16px/1.4 "Noto Sans JP",system-ui,sans-serif;overflow:hidden;height:100vh}
+#dev{width:800px;height:1232px;background:#0b1220;position:absolute;overflow:hidden;transform-origin:0 0;display:flex;flex-direction:column;border-radius:6px;box-shadow:0 0 0 1px #1e293b}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+.hd{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px;background:#0f172a;border-bottom:1px solid #1e293b}
+.btn{min-height:44px;padding:0 14px;border-radius:8px;border:1px solid #334155;background:#1e293b;font-weight:700;font-size:15px;white-space:nowrap}
+.btn.save{background:#059669;border-color:#10b981;color:#fff;padding:0 20px}
+.btn.ic{width:44px;padding:0;display:grid;place-items:center}
+.meta{flex:1;min-width:0;min-height:44px;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:8px;border:1px solid #334155;background:#0b1220;text-align:left;overflow:hidden}
+.meta b{font-size:15px;white-space:nowrap}.meta span{font-size:14px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ver{font-size:13px;padding:2px 6px;border-radius:5px;background:#064e3b;color:#6ee7b7;white-space:nowrap;flex:none}
+.cv{flex:1;min-height:566px;position:relative;overflow:hidden;background:#fff;touch-action:none}
+#stage{position:absolute;left:0;top:0;width:800px;height:566px;transform-origin:0 0}
+#stage svg{width:800px;height:566px;display:block}
+.mk{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:#e11d48;color:#fff;font-weight:800;font-size:15px;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 3px #0006;transform-origin:center}
+.mk::after{content:"";position:absolute;inset:-8px}
+.mk.sel{background:#0891b2;outline:3px solid #67e8f9}
+.mk.ai{background:#fff;color:#be123c;border:2px dashed #e11d48;box-shadow:none}
+.mk.hit{outline:3px solid #fb7185}
+.pend{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#0891b2;border:2px solid #fff}
+.empty-cv{position:absolute;inset:0;display:grid;place-items:center;color:#64748b;background:#0b1220;font-size:16px}
+#swap[aria-pressed=true]{background:#78350f;border-color:#fbbf24}
+.fit{position:absolute;right:8px;bottom:8px;width:44px;height:44px;border-radius:8px;background:#0f172acc;border:1px solid #334155;display:grid;place-items:center}
+.bar{height:52px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;background:#0f172a;border-top:1px solid #1e293b}
+.seg{display:flex;gap:4px;padding:3px;border-radius:9px;background:#020617}
+.seg button{min-height:40px;min-width:58px;padding:0 10px;border-radius:7px;border:0;background:transparent;font-weight:800;font-size:15px;color:#94a3b8}
+.seg button[aria-pressed=true]{background:#67e8f9;color:#083344}
+.xy button{min-width:40px}
+.sp{flex:1}
+.ai-t[aria-pressed=true]{background:#be123c;border-color:#fb7185;color:#fff}
+.strip{max-height:298px;flex:none;display:flex;flex-wrap:wrap;gap:6px;align-content:flex-start;padding:8px;overflow-y:auto;background:#0b1220;border-bottom:1px solid #1e293b;scrollbar-width:none}
+.pt{flex:none;min-height:42px;display:flex;align-items:center;gap:6px;padding:0 10px 0 4px;border-radius:23px;border:1px solid #334155;background:#111a2e;font-size:15px;white-space:nowrap}
+.pt .todo{color:#fb923c;font-weight:700}
+.pt.ai i{background:#fff;color:#be123c;border:2px dashed #e11d48}
+.pt.ai{padding-right:4px;gap:4px}.pt.ai.hit{border-color:#fb7185;background:#3b0a17}
+.pt .x,.pt .ok{min-width:40px;height:38px;padding:0 10px;border-radius:19px;border:1px solid #334155;font-weight:800}
+.pt .x{background:#2a0f14;color:#fecaca;margin-left:6px}.pt .ok{background:#059669;color:#fff;margin-left:14px}
+.pt.swapT{border-style:dashed;border-color:#fbbf24}
+.pt i{font-style:normal;width:28px;height:28px;border-radius:50%;background:#e11d48;color:#fff;font-weight:800;display:grid;place-items:center}
+.pt small{color:#94a3b8}
+.pt[aria-pressed=true]{border-color:#67e8f9;background:#083344}.pt[aria-pressed=true] i{background:#0891b2}
+.low{flex:none;display:grid;grid-template-columns:1fr 280px;grid-template-rows:auto auto;align-content:start;grid-template-areas:"set kp" "ops kp";gap:10px 12px;padding:10px 10px 10px 12px;position:relative}
+.set{grid-area:set}.kp{grid-area:kp}.ops{grid-area:ops;display:flex;gap:8px;align-items:center}
+#dev.land{display:grid;grid-template-columns:800px 480px;grid-template-rows:56px 1fr auto;grid-template-areas:"hd hd" "cv strip" "cv low"}
+#dev.land .hd{grid-area:hd}#dev.land .cv{grid-area:cv;min-height:0}#dev.land .strip{grid-area:strip;border-left:1px solid #1e293b;max-height:none}
+#dev.land .low{grid-area:low;border-left:1px solid #1e293b;grid-template-columns:1fr 280px;grid-template-rows:auto auto;grid-template-areas:"set set" "ops kp";align-content:end}
+#dev.land .ops{flex-direction:column;align-items:flex-start;align-self:stretch;justify-content:space-between}
+#dev.land .ops .chips{flex-wrap:wrap;overflow:visible}
+#dev.land .nud{display:grid;grid-template-columns:repeat(2,48px);margin-left:0}
+#dev.land .keys{grid-auto-rows:56px}
+#dev.land #metaSheet{left:800px}
+
+#lv{position:absolute;inset:0;z-index:8;background:#0b1220;display:flex;flex-direction:column}
+#lv .lhd{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px;background:#0f172a;border-bottom:1px solid #1e293b}
+#lv .flt{flex:none;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 8px;background:#0f172a;border-bottom:1px solid #1e293b}
+#lv .cols{flex:1;min-height:0;display:flex}
+#lv .col{flex:1;min-height:0;overflow-y:auto}
+#lv .col.lib{flex:none;width:470px;border-right:1px solid #1e293b}
+#lv:not(.land) .col.lib{width:auto;flex:1;border:0}
+#lv:not(.land)[data-tab=t] .col.lib,#lv:not(.land)[data-tab=l] .col.tpl{display:none}
+#lv.land .tabs{display:none}
+.tr{display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid #1e293b;min-height:60px}
+.tr .tx2{flex:1;min-width:0}
+.tr .l1{display:flex;gap:8px;align-items:baseline;white-space:nowrap;overflow:hidden}
+.tr .l1 b{font-size:15px}.tr .l1 span{font-size:15px;overflow:hidden;text-overflow:ellipsis}
+.tr .l2{display:flex;gap:10px;font-size:13px;color:#94a3b8;white-space:nowrap}
+.tr .acts{display:flex;gap:4px;flex:none}
+.tr .acts .btn{min-height:44px;padding:0 10px;font-size:14px}
+.tr .acts .btn.pri{background:#0e7490;border-color:#22d3ee}
+.tr .acts .btn.off{opacity:.4}
+.pg{font-size:12px;padding:1px 6px;border-radius:5px;background:#1e293b;color:#cbd5e1}
+.ori{position:fixed;left:8px;top:8px;z-index:20}
+.set{display:flex;flex-direction:column;gap:10px}
+.row{display:flex;gap:8px;align-items:center}
+.lb{font-size:14px;color:#94a3b8;white-space:nowrap}
+.sel2{min-height:44px;border-radius:8px;border:1px solid #334155;background:#111a2e;padding:0 8px}
+.num{min-height:52px;border-radius:8px;border:2px solid #334155;background:#020617;padding:0 10px;font-size:22px;font-weight:800;text-align:right;display:flex;align-items:center;justify-content:flex-end;font-variant-numeric:tabular-nums}
+.num[aria-pressed=true]{border-color:#67e8f9;background:#06202a}
+.num.empty{color:#475569}
+.f{display:flex;flex-direction:column;gap:3px}
+.chips{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;min-height:44px;align-items:center;scrollbar-width:none}
+.chips .wait{color:#94a3b8;font-size:14px}
+.chip{min-height:40px;padding:0 12px;border-radius:20px;border:1px solid #0e7490;background:#082f49;color:#a5f3fc;font-weight:700;font-size:15px}
+.chip.p{border-color:#334155;background:#1e293b;color:#e2e8f0}
+.del{border-color:#7f1d1d;background:#2a0f14;color:#fecaca}
+.kp{width:280px;display:flex;align-items:flex-end}
+.keys{display:grid;grid-template-columns:repeat(4,64px);grid-auto-rows:64px;gap:8px}
+.keys button{border-radius:10px;border:1px solid #334155;background:#1e293b;font-size:24px;font-weight:800}
+.keys button:active{background:#334155}
+.keys .nx{background:#0e7490;border-color:#22d3ee;font-size:17px}
+.nud{display:flex;gap:6px;margin-left:auto}
+.nud button{width:48px;height:44px;border-radius:10px;border:1px solid #334155;background:#111a2e}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#0f172a;border-top:2px solid #334155;padding:12px 14px;display:none;flex-direction:column;gap:10px;z-index:5}
+.sheet.on{display:flex}
+.sheet h3{margin:0;font-size:17px;flex:1}
+.tx{min-height:44px;border-radius:8px;border:1px solid #334155;background:#020617;padding:0 10px;font-size:16px}
+.grid2{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:10px 10px;align-items:center}
+.res{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.radio{display:flex;flex-direction:column;gap:4px}
+.radio label{display:flex;gap:8px;align-items:center;min-height:40px;font-size:15px}
+.radio input{width:22px;height:22px}
+.al{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;overflow:auto;flex:1}
+.al li{display:flex;align-items:center;gap:8px;min-height:52px;padding:0 6px 0 4px;border-radius:10px;background:#111a2e;border:1px solid #1e293b}
+.al li i{font-style:normal;width:30px;height:30px;border-radius:50%;border:2px dashed #e11d48;color:#fb7185;background:#fff;font-weight:800;display:grid;place-items:center}
+.al li b{flex:1;font-size:15px}
+.menu{position:absolute;right:90px;top:58px;background:#0f172a;border:1px solid #334155;border-radius:10px;padding:6px;display:none;flex-direction:column;gap:4px;z-index:6;width:200px}
+.menu.on{display:flex}
+.menu button{min-height:48px;text-align:left;padding:0 14px;border-radius:8px;border:0;background:transparent;font-weight:700}
+.menu button:hover{background:#1e293b}
+.toast{position:absolute;left:50%;top:66px;transform:translateX(-50%);background:#1e293b;border:1px solid #475569;border-radius:10px;padding:0 6px 0 14px;min-height:48px;display:none;align-items:center;gap:10px;z-index:7;font-size:15px}
+.toast.on{display:flex}
+</style>
+</head>
+<body>
+<div class="seg ori" role="group" aria-label="端末の向き"><button data-o="p" aria-pressed="true">縦</button><button data-o="l" aria-pressed="false">横</button></div>
+<div id="dev">
+  <header class="hd">
+    <button class="btn ic" aria-label="一覧へ戻る"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="meta" id="metaBtn" aria-label="品番・工程・図面・資源を開く">
+      <b id="mFh">HMD004884240</b><span id="mRest" hidden>切削 · 3351-HMD004884240 モータブラケット(X軸) · 資源 500, 502</span><em class="ver" id="mVer">v5 有効</em>
+    </button>
+    <div class="seg" id="modes" role="group" aria-label="置くもの">
+      <button data-m="place" aria-pressed="true">丸数字</button>
+      <button data-m="callout" aria-pressed="false">矢視</button>
+      <button data-m="dim" aria-pressed="false">寸法</button>
+    </div>
+    <div class="seg xy" id="xy" role="group" aria-label="寸法の向き" hidden>
+      <button data-d="X" aria-pressed="true">X</button><button data-d="Y" aria-pressed="false">Y</button>
+    </div>
+    <button class="btn ai-t" id="aiBtn" aria-pressed="false">AI案 <span id="aiN">5</span></button>
+    <button class="btn ic" id="moreBtn" aria-label="その他"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+    <button class="btn save" id="save">保存</button>
+  </header>
+
+  <div class="cv" id="cv">
+    <div id="stage">
+      <svg viewBox="0 0 1680 1188" aria-hidden="true" font-family="sans-serif" fill="none" stroke="#111" stroke-width="2">
+        <rect x="10" y="10" width="1660" height="1168" stroke-width="3"/>
+        <rect x="1180" y="1000" width="480" height="168"/>
+        <g stroke-width="1.5"><line x1="1180" y1="1056" x2="1660" y2="1056"/><line x1="1180" y1="1112" x2="1660" y2="1112"/><line x1="1340" y1="1000" x2="1340" y2="1168"/></g>
+        <g fill="#111" stroke="none" font-size="18"><text x="1195" y="1034">品名</text><text x="1355" y="1034">モータブラケット(X軸)</text><text x="1195" y="1090">図番</text><text x="1355" y="1090">MD004884240</text><text x="1195" y="1146">材質</text><text x="1355" y="1146">SS400</text></g>
+        <!-- 正面図 -->
+        <path d="M200 260 H760 V720 H560 V560 H400 V720 H200 Z" stroke-width="3"/>
+        <circle cx="480" cy="400" r="88" stroke-width="3"/>
+        <g stroke-dasharray="20 6 4 6" stroke-width="1.2"><line x1="480" y1="280" x2="480" y2="540"/><line x1="360" y1="400" x2="600" y2="400"/></g>
+        <circle cx="270" cy="320" r="14"/><circle cx="690" cy="320" r="14"/><circle cx="270" cy="660" r="14"/><circle cx="690" cy="660" r="14"/>
+        <!-- 側面図 -->
+        <path d="M940 260 H1120 V720 H940 Z" stroke-width="3"/>
+        <g stroke-dasharray="10 6" stroke-width="1.5"><line x1="940" y1="312" x2="1120" y2="312"/><line x1="940" y1="488" x2="1120" y2="488"/><line x1="1000" y1="620" x2="1060" y2="620"/><line x1="1000" y1="620" x2="1000" y2="720"/><line x1="1060" y1="620" x2="1060" y2="720"/></g>
+        <!-- 平面図 -->
+        <path d="M200 860 H760 V1040 H200 Z" stroke-width="3"/>
+        <g stroke-dasharray="10 6" stroke-width="1.5"><line x1="392" y1="860" x2="392" y2="1040"/><line x1="568" y1="860" x2="568" y2="1040"/></g>
+        <!-- 寸法線 -->
+        <g stroke-width="1.2"><line x1="200" y1="190" x2="760" y2="190"/><line x1="200" y1="180" x2="200" y2="255"/><line x1="760" y1="180" x2="760" y2="255"/>
+        <line x1="130" y1="260" x2="130" y2="720"/><line x1="120" y1="260" x2="195" y2="260"/><line x1="120" y1="720" x2="195" y2="720"/>
+        <line x1="400" y1="790" x2="560" y2="790"/><line x1="400" y1="725" x2="400" y2="800"/><line x1="560" y1="725" x2="560" y2="800"/>
+        <line x1="542" y1="338" x2="640" y2="230"/><line x1="640" y1="230" x2="720" y2="230"/>
+        <line x1="270" y1="320" x2="330" y2="215"/>
+        <line x1="1180" y1="260" x2="1180" y2="720"/><line x1="1125" y1="260" x2="1190" y2="260"/><line x1="1125" y1="720" x2="1190" y2="720"/>
+        <line x1="940" y1="790" x2="1120" y2="790"/><line x1="940" y1="725" x2="940" y2="800"/><line x1="1120" y1="725" x2="1120" y2="800"/>
+        <line x1="1000" y1="760" x2="1060" y2="760"/>
+        <line x1="270" y1="760" x2="690" y2="760"/></g>
+        <g fill="#111" stroke="none" font-size="17">
+          <text x="455" y="182">120</text><text x="90" y="495" transform="rotate(-90 110 495)">85</text>
+          <text x="462" y="815">32 -0.05</text><text x="645" y="222">φ50H7</text><text x="300" y="208">4-M6深12</text>
+          <text x="1190" y="495">47</text><text x="1010" y="815">30</text><text x="1012" y="752">10±0.2</text>
+          <text x="462" y="752">ピッチ 84</text><text x="770" y="360">Ra1.6</text>
+        </g>
+        <g stroke-width="1.5"><rect x="780" y="560" width="120" height="30"/><line x1="820" y1="560" x2="820" y2="590"/><line x1="870" y1="560" x2="870" y2="590"/></g>
+        <g fill="#111" stroke="none" font-size="16"><text x="790" y="582">⊥</text><text x="826" y="582">0.02</text><text x="878" y="582">A</text></g>
+      </svg>
+      <svg id="ov" viewBox="0 0 800 566" style="position:absolute;inset:0;width:800px;height:566px;pointer-events:none" stroke="#0891b2" stroke-width="1.6" fill="none"></svg><div id="mks"></div>
+    </div>
+    <div class="empty-cv" id="emptyCv" hidden>図面を選ぶとここに表示されます</div>
+    <button class="fit" id="fit" aria-label="全体を表示"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="2.2" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  </div>
+
+
+  <div class="strip" id="strip" aria-label="測定点一覧"></div>
+
+  <div class="low">
+    <div class="set">
+      <div class="row">
+        <span class="lb">測定点</span>
+        <button class="btn" id="swap" aria-label="入れ替える番号"><span id="selNo">1</span> ⇄</button>
+        <span class="lb">名称</span>
+        <select class="sel2" id="name" style="width:160px"><option>穴径</option><option>キリ穴深さ</option><option>ネジ穴ピッチ</option><option>ネジ穴深さ</option><option>外径</option><option>幅</option><option>直角度</option><option>面粗さ</option><option>高さ</option><option>溝幅</option><option>平行度</option></select>
+        <button class="btn" id="thru" aria-pressed="false">通し</button>
+      </div>
+      <div class="row">
+        <span class="lb">面</span><select class="sel2" style="width:96px"><option>面なし</option><option>表</option><option>裏</option></select>
+        <span class="lb">呼び径</span><select class="sel2" style="width:110px"><option>呼び径なし</option><option>M4</option><option>M6</option><option>M8</option></select>
+        <span class="lb">直接入力</span><input class="tx" style="width:96px" placeholder="例: 2箇所">
+      </div>
+      <div class="row" style="align-items:end">
+        <div class="f"><span class="lb">基準値</span><button class="num" data-k="nominal" style="width:150px"></button></div>
+        <div class="f"><span class="lb">上限公差</span><button class="num" data-k="upper" style="width:128px"></button></div>
+        <div class="f"><span class="lb">下限公差</span><button class="num" data-k="lower" style="width:128px"></button></div>
+      </div>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div class="ops">
+      <button class="btn del" id="delOne">一点削除</button>
+      <div class="nud" aria-label="位置の微調整">
+          <button data-n="-1,0" aria-label="左へ">◀</button><button data-n="0,-1" aria-label="上へ">▲</button><button data-n="0,1" aria-label="下へ">▼</button><button data-n="1,0" aria-label="右へ">▶</button>
+      </div>
+    </div>
+    <div class="kp">
+      <div class="keys" id="keys"></div>
+    </div>
+
+  </div>
+
+  <section id="lv" data-tab="t">
+    <div class="flt">
+      <button class="btn ic" aria-label="閲覧へ戻る"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <b style="font-size:18px">検査図面</b>
+      <div class="seg tabs" id="ltabs"><button data-t="t" aria-pressed="true">テンプレート</button><button data-t="l" aria-pressed="false">図面ライブラリ</button></div>
+      <input class="tx" id="qFh" placeholder="品番" style="width:150px">
+      <input class="tx" id="qDw" placeholder="図面名" style="width:200px">
+      <div class="seg" id="qPg"><button data-p="" aria-pressed="true">すべて</button><button data-p="切削" aria-pressed="false">切削</button><button data-p="研削" aria-pressed="false">研削</button></div>
+      <select class="sel2" aria-label="資源CD"><option>資源CD</option><option>500</option><option>502</option><option>511</option></select>
+      <button class="btn" id="qOff" aria-pressed="false">無効OFF</button>
+      <button class="btn">再読込</button>
+    </div>
+    <div class="cols">
+      <div class="col lib" id="libList" aria-label="図面ライブラリ"></div>
+      <div class="col tpl" id="tplList" aria-label="テンプレート"></div>
+    </div>
+  </section>
+  <section class="sheet" id="metaSheet" style="top:56px">
+    <div class="row"><h3>テンプレート</h3><button class="btn" data-close>閉じる</button></div>
+    <div class="grid2">
+      <span class="lb">品番</span><input class="tx" id="fh" value="HMD004884240">
+      <span class="lb">工順</span><input class="tx" value="20" style="width:90px">
+      <span class="lb">工程</span><div class="seg"><button aria-pressed="true">切削</button><button aria-pressed="false">研削</button></div>
+      <span class="lb">検査数</span><div class="row"><select class="sel2" id="cnt"><option>全数</option><option selected>抜き取り1個</option><option>最初と最後</option><option>指定数</option></select><input class="tx" id="cntN" style="width:64px" inputmode="numeric" value="3" hidden></div>
+      <span class="lb">テンプレ</span><input class="tx" id="tn" value="3351-HMD004884240 モータブラケット(X軸)" style="grid-column:span 3">
+      <span class="lb">図面</span><div class="row" style="grid-column:span 3"><button class="btn" id="pick">既存から選択</button><button class="btn" id="pickF">ファイル</button><span class="lb" id="dwName">3351-MD004884240 モータブラケット(X軸)</span></div>
+      <span class="lb">資源</span><div class="res" id="res" style="grid-column:span 3"><span class="chip p">500 ✕</span><span class="chip p">502 ✕</span><button class="btn">＋ 資源追加</button></div>
+    </div>
+    <div class="radio" id="scope" role="radiogroup" aria-label="保存範囲"><span class="lb">保存範囲</span>
+      <label><input type="radio" name="sc" checked>兄弟テンプレをまとめて改版</label>
+      <label><input type="radio" name="sc">この資源だけ個別改版</label>
+    </div>
+    <div class="row" id="verRow"><span class="lb">版</span><span class="ver">v5 有効</span><button class="btn">履歴</button></div>
+  </section>
+
+  <div class="menu" id="menu"><button>テスト入力</button><button>ガイド試行</button><button id="delAll" style="color:#fecaca">全削除</button><button>取消</button></div>
+  <div class="toast" id="toast"><span id="toastT"></span><button class="btn" id="undo">元に戻す</button></div>
+</div>
+
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const W=800,H=566,isNew=location.hash==='#new';
+let pts=[
+ {id:1,no:1,x:.455,y:.165,name:'穴径',nominal:'50',upper:'0.025',lower:'0',tip:{x:.31,y:.29}},
+ {id:2,no:2,x:.71,y:.415,name:'穴径',nominal:'47',upper:'0.025',lower:'0'},
+ {id:3,no:3,x:.245,y:.68,name:'キリ穴深さ',nominal:'32',upper:'0',lower:'-0.05'},
+ {id:4,no:4,x:.565,y:.63,name:'ネジ穴ピッチ',nominal:'',upper:'',lower:''},
+ {id:5,no:5,x:.13,y:.19,name:'ネジ穴深さ',nominal:'12',upper:'1',lower:'0'},
+ {id:6,no:6,x:.18,y:.115,name:'幅',nominal:'120',upper:'0.1',lower:'-0.1'},
+ {id:7,no:7,x:.025,y:.36,name:'高さ',nominal:'85',upper:'0.1',lower:'-0.1'},
+ {id:8,no:8,x:.36,y:.625,name:'ネジ穴ピッチ',nominal:'84',upper:'0.05',lower:'-0.05'},
+ {id:9,no:9,x:.555,y:.485,name:'直角度',nominal:'0.02',upper:'',lower:''},
+ {id:10,no:10,x:.255,y:.255,name:'面粗さ',nominal:'',upper:'',lower:''},
+ {id:11,no:11,x:.645,y:.695,name:'幅',nominal:'30',upper:'0',lower:'-0.1'},
+ {id:12,no:12,x:.255,y:.83,name:'溝幅',nominal:'',upper:'',lower:''},
+ {id:13,no:13,x:.47,y:.28,name:'面粗さ',nominal:'',upper:'',lower:''},
+ {id:14,no:14,x:.62,y:.52,name:'ネジ穴深さ',nominal:'20',upper:'1',lower:'0'},
+ {id:15,no:15,x:.08,y:.8,name:'高さ',nominal:'40',upper:'0.1',lower:'-0.1'},
+ {id:16,no:16,x:.52,y:.29,name:'幅',nominal:'30',upper:'0',lower:'-0.05'},
+ {id:17,no:17,x:.33,y:.86,name:'ネジ穴ピッチ',nominal:'42',upper:'0.05',lower:'-0.05'},
+ {id:18,no:18,x:.6,y:.38,name:'平行度',nominal:'',upper:'',lower:''}];
+const AI0=[{k:'a',x:.4,y:.47,l:'溝幅 32'},{k:'b',x:.67,y:.25,l:'深さ 25'},{k:'c',x:.12,y:.62,l:'厚さ 20'},{k:'d',x:.75,y:.6,l:'幅 30'},{k:'e',x:.45,y:.74,l:'穴ピッチ 42'},{k:'f',x:null,y:null,l:'外径 30'}];
+let ai=AI0.map(a=>({...a}));
+let sel=1,mode='place',dimDir='X',field='nominal',aiOn=false,z=1,tx=0,ty=0,nid=20,swapOn=false,hitAi=null,armed=null,pend=null,drawn=true;
+const ocr={1:['φ50H7','50','120'],2:['47','30'],3:['32 -0.05','32'],4:['10±0.2','84'],10:['Ra1.6'],12:['32','42']},ocrWait={};
+const tolC=['0.025','0','-0.05','±0.1','±0.2'];
+if(isNew){pts=[];ai=[];sel=null;drawn=false;}
+const cur=()=>pts.find(p=>p.id===sel);
+const CH=()=>$('#cv').clientHeight;
+const maxNo=()=>Math.max(0,...pts.map(q=>q.no));
+function aiNos(){let n=maxNo();ai.forEach(a=>a.no=++n);}
+let lastZ=0;
+function stage(anim){const s=$('#stage');s.style.transition=anim?'transform .28s ease':'none';s.style.transform=`translate(${tx}px,${ty}px) scale(${z})`;
+ if(z!==lastZ){lastZ=z;$$('.mk,.pend').forEach(m=>m.style.scale=1/z);$('#ov').style.strokeWidth=1.6/z;}}
+function clamp(){const mx=W*z-W;tx=Math.min(0,Math.max(-mx,tx));const my=H*z-CH();ty=my<=0?-my/2:Math.min(0,Math.max(-my,ty));}
+function zoomAt(nz,cx,cy,anim){nz=Math.min(5,Math.max(1,nz));tx=cx-(cx-tx)*nz/z;ty=cy-(cy-ty)*nz/z;z=nz;clamp();stage(anim);}
+function focusAt(x,y){if(z<2)z=3;tx=W/2-x*W*z;ty=CH()/2-y*H*z;clamp();stage(true);}
+function hideToast(){$('#toast').classList.remove('on');}
+function toast(t,undo){$('#toastT').textContent=t;$('#toast').classList.add('on');$('#undo').onclick=()=>{undo();hideToast();render();};}
+function renderMarks(){
+ $('#emptyCv').hidden=drawn;$('#stage').style.visibility=drawn?'visible':'hidden';
+ $('#mks').innerHTML=pts.map(p=>`<div class="mk${p.id===sel?' sel':''}" data-id="${p.id}" style="left:${p.x*W}px;top:${p.y*H}px;scale:${1/z}">${p.no}</div>`).join('')
+  +(aiOn?ai.filter(a=>a.x!=null).map(a=>`<div class="mk ai${a.k===hitAi?' hit':''}" data-ai="${a.k}" style="left:${a.x*W}px;top:${a.y*H}px;scale:${1/z}">${a.no}</div>`).join(''):'')
+  +(pend?`<div class="pend" style="left:${pend.x*W}px;top:${pend.y*H}px;scale:${1/z}"></div>`:'');
+ $('#ov').innerHTML=pts.map(p=>(p.tip?`<line x1="${p.x*W}" y1="${p.y*H}" x2="${p.tip.x*W}" y2="${p.tip.y*H}"/><circle cx="${p.tip.x*W}" cy="${p.tip.y*H}" r="2.5" fill="#0891b2"/>`:'')
+  +(p.dimX?`<line x1="${p.dimX[0]*W}" y1="${p.dimX[2]*H}" x2="${p.dimX[1]*W}" y2="${p.dimX[2]*H}" stroke-dasharray="4 3"/>`:'')
+  +(p.dimY?`<line x1="${p.dimY[2]*W}" y1="${p.dimY[0]*H}" x2="${p.dimY[2]*W}" y2="${p.dimY[1]*H}" stroke-dasharray="4 3"/>`:'')).join('');
+}
+function renderStrip(){
+ if(aiOn){const placed=ai.filter(a=>a.x!=null),un=ai.filter(a=>a.x==null);
+  $('#strip').innerHTML=(ai.length?`<button class="btn save" id="okAll" style="flex:none">すべて承認</button>`:'<span class="lb">AI案はありません</span>')
+   +placed.map(a=>`<div class="pt ai${a.k===hitAi?' hit':''}" data-ak="${a.k}"><i>${a.no}</i>${a.l}<button class="x" data-rj="${a.k}" aria-label="却下">✕</button><button class="ok" data-ok="${a.k}" aria-label="承認">✓</button></div>`).join('')
+   +un.map(a=>`<div class="pt ai${a.k===armed?' hit':''}" data-ak="${a.k}"><i>${a.no}</i>${a.l} <small class="todo">未配置</small><button class="ok" data-arm="${a.k}">${a.k===armed?'図面を押す':'置く'}</button></div>`).join('');return;}
+ $('#strip').innerHTML=pts.slice().sort((a,b)=>a.no-b.no).map(p=>`<button class="pt${swapOn&&p.id!==sel?' swapT':''}" data-id="${p.id}" aria-pressed="${p.id===sel}"><i>${p.no}</i>${p.name} ${p.nominal?`<small>${p.nominal}</small>`:'<small class="todo">未入力</small>'}</button>`).join('');
+}
+function renderSet(){const c=cur();
+ $$('.num').forEach(b=>{const v=c?c[b.dataset.k]:'';b.textContent=v||'—';b.classList.toggle('empty',!v);b.setAttribute('aria-pressed',b.dataset.k===field)});
+ $('#selNo').textContent=c?c.no:'-';if(c)$('#name').value=c.name;$('#swap').setAttribute('aria-pressed',swapOn);
+ if(c&&ocrWait[c.id]&&field==='nominal'){$('#chips').innerHTML='<span class="wait">OCR確認中</span>';return;}
+ const list=field==='nominal'?(c&&ocr[c.id]||[]):tolC;
+ $('#chips').innerHTML=list.map(v=>`<button class="chip" data-v="${v}">${v}</button>`).join('')+(field==='nominal'&&c?'<button class="chip p" aria-label="2つの値の和">＋</button>':'');
+}
+function renderMeta(){$('#mFh').textContent=$('#fh').value||'品番未入力';$('#mVer').hidden=isNew;$('#verRow').hidden=isNew;
+ $('#aiN').textContent=drawn&&isNew&&ai.length===0&&!aiDone?'確認中':ai.length;}
+let aiDone=!isNew;
+function render(){aiNos();renderMarks();renderStrip();renderSet();renderMeta();stage(false);}
+function selectPt(id,zoom){sel=id;field='nominal';if(swapOn)swapOn=false;render();const p=cur();if(zoom&&p)focusAt(p.x,p.y);
+ const b=$(`.pt[data-id="${id}"]`);b&&b.scrollIntoView({inline:'center',block:'nearest',behavior:'smooth'});}
+function addPt(x,y,name,nominal){hideToast();const np={id:nid++,no:maxNo()+1,x,y,name:name||'穴径',nominal:nominal||'',upper:'',lower:''};pts.push(np);
+ if(!nominal){ocrWait[np.id]=1;setTimeout(()=>{delete ocrWait[np.id];ocr[np.id]=['12','M6深12'];if(sel===np.id)renderSet();},1200);}
+ selectPt(np.id,false);return np;}
+// keypad
+const K=['7','8','9','⌫','4','5','6','C','1','2','3','−','0','.','±','次へ'];
+$('#keys').innerHTML=K.map(k=>`<button class="${k==='次へ'?'nx':''}" data-key="${k}">${k}</button>`).join('');
+$('#keys').onclick=e=>{const k=e.target.dataset.key;if(!k)return;hideToast();const c=cur();if(!c)return;let v=c[field]||'';
+ if(k==='次へ'){const o=['nominal','upper','lower'];const i=o.indexOf(field);
+  if(i<2){field=o[i+1];renderSet();return;}const s=pts.slice().sort((a,b)=>a.no-b.no);const j=s.findIndex(p=>p.id===sel);if(s[j+1])selectPt(s[j+1].id,true);return;}
+ if(k==='⌫')v=v.slice(0,-1);else if(k==='C')v='';else if(k==='−')v=v.startsWith('-')?v.slice(1):'-'+v;
+ else if(k==='±'){if(field!=='nominal'){const a=(c.upper||c.lower||'').replace('-','');if(a){c.upper=a;c.lower='-'+a;}renderSet();renderStrip();return;}}
+ else if(k==='.'){if(!v.includes('.'))v=(v===''||v==='-'?v+'0':v)+'.';}else v+=k;
+ c[field]=v;renderSet();renderStrip();};
+$$('.num').forEach(b=>b.onclick=()=>{field=b.dataset.k;renderSet();});
+$('#chips').onclick=e=>{const v=e.target.dataset.v;if(!v)return;const c=cur();if(!c)return;
+ if(field==='nominal'){const m=v.match(/[\d.]+/);c.nominal=m?m[0]:v;if(/H7/.test(v)){c.upper='0.025';c.lower='0';}const t=v.match(/±([\d.]+)/);if(t){c.upper=t[1];c.lower='-'+t[1];}const n=v.match(/ (-[\d.]+)/);if(n){c.upper='0';c.lower=n[1];}}
+ else if(v.startsWith('±')){c.upper=v.slice(1);c.lower='-'+v.slice(1);}else c[field]=v;renderSet();renderStrip();};
+$('#name').onchange=e=>{const c=cur();if(c){c.name=e.target.value;renderStrip();}};
+$('#strip').onclick=e=>{
+ const ok=e.target.dataset.ok,rj=e.target.dataset.rj,arm=e.target.dataset.arm;
+ if(e.target.id==='okAll'){const snap=[pts.slice(),ai.slice()];ai.filter(a=>a.x!=null).forEach(a=>{const[n,v]=a.l.split(' ');pts.push({id:nid++,no:a.no,x:a.x,y:a.y,name:n,nominal:v,upper:'',lower:''});});ai=ai.filter(a=>a.x==null);render();toast('AI案をすべて承認しました',()=>{[pts,ai]=snap;});return;}
+ if(ok||rj){const a=ai.find(x=>x.k===(ok||rj));const snap=[pts.slice(),ai.slice()];ai=ai.filter(x=>x!==a);
+  if(ok){const[n,v]=a.l.split(' ');pts.push({id:nid++,no:a.no,x:a.x,y:a.y,name:n,nominal:v,upper:'',lower:''});}
+  render();toast(`${a.no} を${ok?'承認':'却下'}しました`,()=>{[pts,ai]=snap;});return;}
+ if(arm){armed=armed===arm?null:arm;renderStrip();return;}
+ const ab=e.target.closest('.pt.ai');if(ab){const a=ai.find(x=>x.k===ab.dataset.ak);hitAi=a.k;if(a.x!=null)focusAt(a.x,a.y);renderMarks();renderStrip();return;}
+ const b=e.target.closest('.pt');if(!b)return;const id=+b.dataset.id;
+ if(swapOn&&id!==sel){const c=cur(),o=pts.find(p=>p.id===id);[c.no,o.no]=[o.no,c.no];swapOn=false;render();toast(`${o.no} と ${c.no} を入れ替えました`,()=>{[c.no,o.no]=[o.no,c.no];});return;}
+ selectPt(id,true);};
+$$('.nud button').forEach(b=>b.onclick=()=>{const c=cur();if(!c)return;const[dx,dy]=b.dataset.n.split(',').map(Number);c.x+=dx*.0025;c.y+=dy*.0025;renderMarks();});
+$('#delOne').onclick=()=>{const c=cur();if(!c)return;const snap=pts.slice();pts=pts.filter(p=>p!==c);sel=pts[0]?.id;render();toast(`${c.no} を削除しました`,()=>{pts=snap;sel=c.id;});};
+$('#delAll').onclick=()=>{$('#menu').classList.remove('on');const snap=pts.slice();pts=[];sel=null;render();toast('全削除しました',()=>{pts=snap;sel=snap[0]?.id;});};
+$('#swap').onclick=()=>{if(!cur())return;swapOn=!swapOn;renderSet();renderStrip();};
+$$('#modes button').forEach(b=>b.onclick=()=>{mode=b.dataset.m;pend=null;$$('#modes button').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#xy').hidden=mode!=='dim';renderMarks();});
+$$('#xy button').forEach(b=>b.onclick=()=>{dimDir=b.dataset.d;pend=null;$$('#xy button').forEach(x=>x.setAttribute('aria-pressed',x===b));renderMarks();});
+$('#aiBtn').onclick=()=>{aiOn=!aiOn;hitAi=null;armed=null;$('#aiBtn').setAttribute('aria-pressed',aiOn);render();};
+$('#metaBtn').onclick=()=>$('#metaSheet').classList.add('on');
+$$('[data-close]').forEach(b=>b.onclick=()=>{b.closest('.sheet').classList.remove('on');renderMeta();});
+$$('#metaSheet .seg button').forEach(b=>b.onclick=()=>$$('#metaSheet .seg button').forEach(x=>x.setAttribute('aria-pressed',x===b)));
+$('#cnt').onchange=e=>{$('#cntN').hidden=e.target.value!=='指定数';};
+const pickDw=()=>{drawn=true;$('#dwName').textContent='3351-MD004884240 モータブラケット(X軸)';$('#metaSheet').classList.remove('on');
+ if(isNew&&!aiDone)setTimeout(()=>{ai=AI0.map(a=>({...a}));aiDone=true;render();},2500);render();};
+$('#pick').onclick=pickDw;$('#pickF').onclick=pickDw;
+$('#moreBtn').onclick=e=>{e.stopPropagation();$('#menu').classList.toggle('on');};
+document.addEventListener('click',e=>{if(!e.target.closest('#menu'))$('#menu').classList.remove('on');});
+$('#fit').onclick=()=>{z=1;tx=0;clamp();stage(true);};
+const cover=()=>{z=Math.max(1,CH()/H);tx=0;ty=0;clamp();};
+$('#save').onclick=()=>{$('#save').textContent='保存中…';setTimeout(()=>$('#save').textContent='保存',700);};
+// canvas: 1本指で移動 / 触って離すと置く / 丸数字の長押しで動かす(指の上に表示) / 2本指で拡大
+const cv=$('#cv'),P=new Map();let g=null,raf=0;
+const loc=e=>{const r=cv.getBoundingClientRect(),s=r.width/W;return{x:(e.clientX-r.left)/s,y:(e.clientY-r.top)/s};};
+const toD=p=>({x:(p.x-tx)/z/W,y:(p.y-ty)/z/H});
+cv.addEventListener('pointerdown',e=>{if(e.target.closest('.fit')||!drawn)return;cv.setPointerCapture(e.pointerId);const p=loc(e);P.set(e.pointerId,p);
+ if(P.size===2){clearTimeout(g?.lp);const[a,b]=[...P.values()];g={t:'pinch',d:Math.hypot(a.x-b.x,a.y-b.y),z};return;}
+ const mk=e.target.closest('.mk:not(.ai)');g={t:'tap',s:p,tx,ty,id:mk?+mk.dataset.id:null,ai:e.target.closest('.mk.ai')?.dataset.ai};
+ if(mk)g.lp=setTimeout(()=>{g.t='drag';selectPt(+mk.dataset.id,false);},350);});
+cv.addEventListener('pointermove',e=>{if(!P.has(e.pointerId)||!g)return;const p=loc(e);P.set(e.pointerId,p);
+ if(g.t==='pinch'&&P.size===2){const[a,b]=[...P.values()];cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>zoomAt(g.z*Math.hypot(a.x-b.x,a.y-b.y)/g.d,(a.x+b.x)/2,(a.y+b.y)/2));return;}
+ const dx=p.x-g.s.x,dy=p.y-g.s.y;
+ if(g.t==='drag'){const c=cur(),d=toD({x:p.x,y:p.y-44});c.x=d.x;c.y=d.y;const m=$(`.mk[data-id="${c.id}"]`);m.style.left=c.x*W+'px';m.style.top=c.y*H+'px';return;}
+ if(g.t==='tap'&&Math.hypot(dx,dy)>10){clearTimeout(g.lp);g.t='pan';}
+ if(g.t==='pan'){cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{tx=g.tx+dx;ty=g.ty+dy;clamp();stage(false);});}});
+const end=e=>{if(!P.has(e.pointerId))return;P.delete(e.pointerId);if(!g)return;clearTimeout(g.lp);
+ if(g.t==='drag'){renderMarks();g=null;return;}
+ if(g.t==='tap'&&P.size===0&&e.type==='pointerup'){const d=toD(g.s);hideToast();
+  if(g.ai){hitAi=g.ai;renderMarks();renderStrip();$(`.pt[data-ak="${g.ai}"]`)?.scrollIntoView({inline:'center',block:'nearest',behavior:'smooth'});}
+  else if(g.id){selectPt(g.id,false);}
+  else if(aiOn&&armed){const a=ai.find(x=>x.k===armed);a.x=d.x;a.y=d.y;armed=null;hitAi=a.k;render();}
+  else if(mode==='place'){addPt(d.x,d.y);}
+  else if(mode==='callout'){const c=cur();if(c){const old=c.tip;c.tip=d;renderMarks();toast(`${c.no} の矢視を置きました`,()=>{c.tip=old;});}}
+  else if(mode==='dim'){const c=cur();if(c){if(!pend){pend=d;renderMarks();}else{const k='dim'+dimDir,old=c[k];c[k]=dimDir==='X'?[pend.x,d.x,pend.y]:[pend.y,d.y,pend.x];pend=null;renderMarks();toast(`${c.no} の寸法${dimDir}を置きました`,()=>{c[k]=old;});}}}}
+ if(P.size===0)g=null;};
+cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
+cv.addEventListener('wheel',e=>{e.preventDefault();const p=loc(e);zoomAt(z*(e.deltaY<0?1.15:1/1.15),p.x,p.y);},{passive:false});
+let land=innerWidth>innerHeight;
+function fitDev(){const d=$('#dev'),dw=land?1280:800,dh=land?752:1232;d.classList.toggle('land',land);$('#lv').classList.toggle('land',land);d.style.width=dw+'px';d.style.height=dh+'px';
+ const s=Math.min(innerWidth/dw,(innerHeight-56)/dh,1);d.style.transform=`scale(${s})`;d.style.left=(innerWidth-dw*s)/2+'px';d.style.top=56+(innerHeight-56-dh*s)/2+'px';
+ $$('.ori button').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.o==='l')===land));
+ if(land)$('.ops').prepend($('#chips'));else $('.set').append($('#chips'));}
+$$('.ori button').forEach(b=>b.onclick=()=>{land=b.dataset.o==='l';fitDev();cover();render();});
+addEventListener('resize',()=>{fitDev();clamp();stage(false);});fitDev();
+if(isNew){$('#fh').value='';$('#dwName').textContent='未選択';$('#mRest').textContent='切削 · テンプレ未入力';$('#tn').value='';$('#scope').hidden=true;$('#res').innerHTML='<button class="btn">＋ 資源追加</button>';$('#metaSheet').classList.add('on');}
+const TPL=[['HMD004884240','3351-MD004884240 モータブラケット(X軸)','切削','500, 502',18,'12/08'],['HMD004884240','3351-MD004884240 モータブラケット(X軸)','研削','610',6,'12/02'],
+['HMD004884251','3351-MD004884251 モータブラケット(YZ軸)','切削','500',16,'12/05'],['HMD004712330','2210-MD004712330 スライダ(X)','切削','511',22,'11/30'],
+['HMD004712341','2210-MD004712341 Yテーブル','研削','610',9,'11/28'],['HMD004650012','7161 足(1)','切削','502',14,'11/26'],['HMD004650013','7161 足(2)','切削','502',14,'11/26'],
+['HMD004650020','スタンド(1)','切削','500',19,'11/20'],['HMD004650031','ストッパー台(1)','切削','511',11,'11/18'],['HMD004650044','固定板','研削','610',8,'11/15'],
+['HMD004812331','テーブル(X軸)','切削','500, 511',27,'11/12'],['HMD004812340','サドル','切削','500',31,'11/10'],['HMD004812352','コラム カバー','切削','502',12,'11/07'],['HMD004812366','主軸 ブラケット','研削','610',7,'11/04'],['HMD004812371','主軸 ハウジング','研削','610',10,'11/02'],['HMD004812385','ATC アーム','切削','511',24,'10/30'],['HMD004812390','ATC カバー','切削','502',9,'10/28'],['HMD004650051','ベース プレート','切削','500',21,'10/27'],['HMD004650066','クランプ ブロック','切削','511',13,'10/24'],['HMD004650072','ガイド レール台','研削','610',8,'10/22'],['HMD004712402','Zスライダ','切削','500',25,'10/20'],['HMD004712418','カップリング カバー','切削','502',6,'10/17'],['HMD004712425','ボールねじ サポート','研削','610',11,'10/15'],['HMD004712433','モータ ベース','切削','500',17,'10/14']];
+const LIB=[['3351-MD004884240 モータブラケット(X軸)','12/01',['切削','研削']],['3351-MD004884251 モータブラケット(YZ軸)','12/01',['切削']],['2210-MD004712330 スライダ(X)','11/29',['切削']],
+['2210-MD004712341 Yテーブル','11/27',['研削']],['7161 足(1)','11/25',['切削']],['7161 足(2)','11/25',['切削']],['スタンド(1)','11/19',['切削']],['ストッパー台(1)','11/17',['切削']],
+['固定板','11/14',['研削']],['テーブル(X軸)','11/11',['切削']],['サドル','11/09',['切削']],['3351-MD004884277 ベース プレート','12/07',[]],['2210-MD004712390 カバー','12/06',[]]];
+let qPg='';
+function renderList(){const f=$('#qFh').value.trim().toUpperCase(),d=$('#qDw').value.trim();
+ $('#tplList').innerHTML=TPL.filter(t=>(!f||t[0].includes(f))&&(!d||t[1].includes(d))&&(!qPg||t[2]===qPg)).map(t=>`<div class="tr"><div class="tx2"><div class="l1"><b>${t[0]}</b><span>${t[1]}</span></div><div class="l2"><span class="pg">${t[2]}</span><span>資源 ${t[3]}</span><span>点 ${t[4]}</span><span>更新 ${t[5]}</span><span>抜き取り1個</span></div></div><div class="acts"><button class="btn pri" data-edit>編集</button><button class="btn">帳票</button><button class="btn">雛形</button><button class="btn">履歴</button><button class="btn del">無効</button></div></div>`).join('')||'<p class="lb" style="padding:16px">条件に合う検査図面はありません。</p>';
+ $('#libList').innerHTML=LIB.filter(l=>!d||l[0].includes(d)).map(l=>`<div class="tr"><div class="tx2"><div class="l1"><span>${l[0]}</span></div><div class="l2"><span>登録 ${l[1]}</span></div></div><div class="acts">${['切削','研削'].map(g=>`<button class="btn ${l[2].includes(g)?'off':'pri'}" ${l[2].includes(g)?'aria-disabled="true"':'data-new'}>${g}</button>`).join('')}<button class="btn">名称</button></div></div>`).join('');}
+$('#qFh').oninput=renderList;$('#qDw').oninput=renderList;
+$$('#qPg button').forEach(b=>b.onclick=()=>{qPg=b.dataset.p;$$('#qPg button').forEach(x=>x.setAttribute('aria-pressed',x===b));renderList();});
+$('#qOff').onclick=e=>{const on=e.target.getAttribute('aria-pressed')!=='true';e.target.setAttribute('aria-pressed',on);e.target.textContent=on?'無効ON':'無効OFF';};
+$$('#ltabs button').forEach(b=>b.onclick=()=>{$('#lv').dataset.tab=b.dataset.t;$$('#ltabs button').forEach(x=>x.setAttribute('aria-pressed',x===b));});
+$('#lv').onclick=e=>{if(e.target.closest('[data-edit]')){$('#lv').hidden=true;cover();render();}else if(e.target.closest('[data-new]')){location.hash='#new';location.reload();}};
+$('.hd .btn.ic').onclick=()=>{$('#lv').hidden=false;};
+if(isNew)$('#lv').hidden=true;
+renderList();
+
+cover();render();
+}
+</script>
+</body>
+</html>

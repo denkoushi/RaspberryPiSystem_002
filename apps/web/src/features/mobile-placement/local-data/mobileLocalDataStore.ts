@@ -19,7 +19,10 @@ type Replacement = { purchase?: MobilePurchaseSnapshot; purchaseEnrichment?: Pur
 interface LocalDb extends DBSchema {
   purchaseEnrichment: { key: string; value: PurchaseEnrichmentSnapshot };
   known: { key: string; value: string[] };
-  metadata: { key: PagedDataset | 'purchaseEnrichment' | `staging:${PagedDataset}` | `live:${PagedDataset}`; value: PurchaseVersion | LivePointer };
+  metadata: {
+    key: PagedDataset | 'purchaseEnrichment' | `staging:${PagedDataset}` | `live:${PagedDataset}` | `feature:${string}`;
+    value: PurchaseVersion | LivePointer | { featureData: unknown };
+  };
   stagingPurchase: { key: number; value: PurchaseRecord; indexes: { purchaseOrderNo: string } };
   stagingSchedule: { key: number; value: ScheduleRecord; indexes: { productNo: string; fseiban: string } };
   stagingPlacements: { key: string; value: LocalPlacementRow; indexes: { manufacturingOrderBarcodeRaw: string } };
@@ -60,7 +63,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       setLiveStore(kind, pointers[i]?.liveStore === stagingStores[kind] ? stagingStores[kind] : kind);
     });
   }
-  async function db(waitForPointer = true) {
+  function openLocalDb() {
     dbPromise ??= typeof indexedDB === 'undefined' ? Promise.resolve(null) : openDB<LocalDb>(name, 5, {
       upgrade(database, oldVersion, _newVersion, tx) {
         if (oldVersion < 1) {
@@ -103,7 +106,10 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       }
       return database;
     }).catch(() => null);
-    const database = await dbPromise;
+    return dbPromise;
+  }
+  async function db(waitForPointer = true) {
+    const database = await openLocalDb();
     if (waitForPointer) await pointerUpdate;
     // Another tab or store instance may have flipped a buffer since this one cached its pointers.
     if (database) await refreshPointers(database).catch(() => undefined);
@@ -115,6 +121,30 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
     return map;
   }
   return {
+    async readFeatureData<T>(key: string): Promise<T | undefined> {
+      const entry = await (await openLocalDb())?.get('metadata', `feature:${key}`);
+      return entry && 'featureData' in entry ? entry.featureData as T : undefined;
+    },
+    async writeFeatureData(key: string, value: unknown) {
+      const database = await openLocalDb();
+      if (!database) throw new Error('端末の保存領域を使えません。');
+      await database.put('metadata', { featureData: value }, `feature:${key}`);
+    },
+    async listFeatureDataKeys(prefix: string): Promise<string[]> {
+      const database = await openLocalDb();
+      if (!database) return [];
+      const keys = await database.getAllKeys('metadata', IDBKeyRange.bound(`feature:${prefix}`, `feature:${prefix}￿`));
+      return keys.map((key) => String(key).slice('feature:'.length));
+    },
+    async removeFeatureData(key: string, matches: (value: unknown) => boolean) {
+      const database = await openLocalDb();
+      if (!database) return;
+      const tx = database.transaction('metadata', 'readwrite');
+      const storageKey = `feature:${key}` as const;
+      const entry = await tx.store.get(storageKey);
+      if (entry && 'featureData' in entry && matches(entry.featureData)) await tx.store.delete(storageKey);
+      await tx.done;
+    },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async listPlacements(): Promise<LocalPlacementRow[]> {
       if (readDisabled) return [];

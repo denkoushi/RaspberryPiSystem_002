@@ -3,6 +3,7 @@ package jp.raspisystem.haizen.shell
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -108,6 +109,8 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 pageGeneration++
+                // Only the page that asked may rotate; every new page starts portrait again.
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 cancelSpeech()
                 // The launcher result for a dialog left open across navigation is ignored.
                 speechPermissionRequest = null
@@ -365,6 +368,18 @@ class MainActivity : ComponentActivity() {
                         speechPermissionRequest = null
                         finishSpeech(request)
                     }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setRotationAllowed(allowed: Boolean) {
+            runOnUiThread {
+                if (!trustedPage()) return@runOnUiThread
+                requestedOrientation = if (allowed) {
+                    ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 }
             }
         }

@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-import { retirePartMeasurementTemplate } from '../../api/client';
-import { useKioskProductionScheduleResources } from '../../api/hooks';
 import { kioskPageTitleClassName } from '../../features/kiosk/kioskTheme';
 import {
   KioskSopLauncher,
@@ -20,157 +18,31 @@ import {
   KioskInspectionDrawingVisualUploadModal,
   kioskInspectionDrawingTemplateEditPath,
   kioskInspectionDrawingTemplatePrintPath,
-  INSPECTION_DRAWING_VISUAL_LIBRARY_LIMIT,
-  INSPECTION_DRAWING_VISUAL_SEARCH_DEBOUNCE_MS,
-  useInspectionDrawingResourceCdsByVisualId,
-  useInspectionDrawingTemplateLibrary,
   inspectionDrawingLineageGroupKey
 } from '../../features/part-measurement/inspection-drawing';
+import { useInspectionDrawingLibrary } from '../../features/part-measurement/inspection-drawing/useInspectionDrawingLibrary';
 
 import { INSPECTION_DRAWING_RETURN_TO_LIBRARY_STATE } from './kioskInspectionDrawingReturnNavigation';
 
-import type {
-  KioskInspectionDrawingTemplateSummaryDto,
-  PartMeasurementVisualTemplateDto
-} from '../../features/part-measurement/types';
-
-/** 一覧行は有効版を代表表示。無効版のみの系譜は最新版を表示 */
-function pickLineageCardRepresentative(
-  group: KioskInspectionDrawingTemplateSummaryDto[]
-): KioskInspectionDrawingTemplateSummaryDto | undefined {
-  if (group.length === 0) return undefined;
-  const active = group.find((row) => row.isActive);
-  return active ?? group[0];
-}
+import type { PartMeasurementVisualTemplateDto } from '../../features/part-measurement/types';
 
 export function KioskInspectionDrawingLibraryPage() {
   const navigate = useNavigate();
-  const resourcesQuery = useKioskProductionScheduleResources();
-  const [templateMessage, setTemplateMessage] = useState<string | null>(null);
-  const [historyGroupKey, setHistoryGroupKey] = useState<string | null>(null);
   const [visualUploadOpen, setVisualUploadOpen] = useState(false);
   const [visualLibraryRefreshToken, setVisualLibraryRefreshToken] = useState(0);
-  const [resourceCdsMapRefreshToken, setResourceCdsMapRefreshToken] = useState(0);
   const [digitQuery, setDigitQuery] = useState('');
-  const [debouncedDigitQuery, setDebouncedDigitQuery] = useState('');
-  const [retireBusy, setRetireBusy] = useState(false);
-  const retireBusyRef = useRef(false);
-  const [showInactiveTemplates, setShowInactiveTemplates] = useState(false);
-  const templateLibrary = useInspectionDrawingTemplateLibrary({
-    digitQuery: debouncedDigitQuery,
-    showInactiveTemplates
-  });
-  const { resourceCdsByVisualId, processGroupsByVisualId } = useInspectionDrawingResourceCdsByVisualId(
-    visualLibraryRefreshToken + resourceCdsMapRefreshToken
-  );
-  const { filters, templates } = templateLibrary;
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedDigitQuery(digitQuery);
-    }, INSPECTION_DRAWING_VISUAL_SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [digitQuery]);
-
-  const resourceNameMap = useMemo(
-    () => resourcesQuery.data?.resourceNameMap ?? {},
-    [resourcesQuery.data?.resourceNameMap]
-  );
-  const resourceOptions = useMemo(() => {
-    const unique = new Set(resourcesQuery.data?.resources ?? []);
-    for (const template of templates) {
-      unique.add(template.resourceCd);
-      for (const cd of template.siblingGroup?.activeResourceCds ?? []) {
-        unique.add(cd);
-      }
-    }
-    return [...unique].sort((a, b) => a.localeCompare(b, 'ja'));
-  }, [resourcesQuery.data?.resources, templates]);
-
-  const groupedTemplates = useMemo(() => {
-    const map = new Map<string, KioskInspectionDrawingTemplateSummaryDto[]>();
-    for (const template of templates) {
-      const key = inspectionDrawingLineageGroupKey(template);
-      const list = map.get(key) ?? [];
-      list.push(template);
-      list.sort((a, b) => {
-        if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
-        return b.version - a.version || a.resourceCd.localeCompare(b.resourceCd, 'ja');
-      });
-      map.set(key, list);
-    }
-    return map;
-  }, [templates]);
-  const allVisibleTemplateRows = useMemo(
-    () =>
-      [...groupedTemplates.values()]
-        .map((group) => pickLineageCardRepresentative(group))
-        .filter(
-          (row): row is KioskInspectionDrawingTemplateSummaryDto =>
-            row != null && (showInactiveTemplates || row.isActive)
-        ),
-    [groupedTemplates, showInactiveTemplates]
-  );
-  const templateDigitSearchHasMore =
-    debouncedDigitQuery.length > 0 && allVisibleTemplateRows.length > INSPECTION_DRAWING_VISUAL_LIBRARY_LIMIT;
-  const visibleTemplateRows = useMemo(
-    () =>
-      debouncedDigitQuery.length > 0
-        ? allVisibleTemplateRows.slice(0, INSPECTION_DRAWING_VISUAL_LIBRARY_LIMIT)
-        : allVisibleTemplateRows,
-    [allVisibleTemplateRows, debouncedDigitQuery]
-  );
-  const activeHistoryTemplates = historyGroupKey ? groupedTemplates.get(historyGroupKey) ?? [] : [];
-  const activeHistoryTitle =
-    activeHistoryTemplates[0]?.siblingGroup?.displayName ??
-    activeHistoryTemplates[0]?.name ??
-    '履歴';
+  const {
+    templateLibrary, filters, debouncedDigitQuery, templateMessage, setTemplateMessage, historyGroupKey,
+    setHistoryGroupKey, retireBusy, showInactiveTemplates, setShowInactiveTemplates, resourceCdsByVisualId,
+    processGroupsByVisualId, resourceNameMap, resourceOptions, visibleTemplateRows, templateDigitSearchHasMore,
+    activeHistoryTemplates, activeHistoryTitle, reloadTemplatesAndVisualAvailability, handleRetireTemplate
+  } = useInspectionDrawingLibrary({ digitQuery, visualLibraryRefreshToken });
 
   const handleVisualUploadSuccess = useCallback((visual: PartMeasurementVisualTemplateDto) => {
     setVisualUploadOpen(false);
     setVisualLibraryRefreshToken((token) => token + 1);
     setTemplateMessage(`図面「${visual.name}」を登録しました。`);
-  }, []);
-
-  const handleVisualRenamed = useCallback(() => {
-    templateLibrary.reload();
-    setResourceCdsMapRefreshToken((token) => token + 1);
-  }, [templateLibrary]);
-
-  const handleRetireTemplate = useCallback(
-    async (template: KioskInspectionDrawingTemplateSummaryDto) => {
-      if (retireBusyRef.current) return;
-      if (
-        !window.confirm(
-          `品番「${template.fhincd}」資源「${template.resourceCd}」の有効版（v${template.version}）を無効化します。この資源の有効版のみ対象です。よろしいですか。`
-        )
-      ) {
-        return;
-      }
-      retireBusyRef.current = true;
-      setRetireBusy(true);
-      setTemplateMessage(null);
-      try {
-        await retirePartMeasurementTemplate(template.id);
-        setTemplateMessage(`テンプレートを無効化しました: ${template.fhincd} / ${template.resourceCd}`);
-        templateLibrary.reload();
-        setResourceCdsMapRefreshToken((token) => token + 1);
-      } catch (error: unknown) {
-        const message =
-          error && typeof error === 'object' && 'response' in error
-            ? String(
-                (error as { response?: { data?: { message?: string } } }).response?.data?.message ??
-                  'テンプレートの無効化に失敗しました。'
-              )
-            : 'テンプレートの無効化に失敗しました。';
-        setTemplateMessage(message);
-      } finally {
-        retireBusyRef.current = false;
-        setRetireBusy(false);
-      }
-    },
-    [templateLibrary]
-  );
+  }, [setTemplateMessage]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 bg-slate-800 p-2 text-white">
@@ -196,7 +68,7 @@ export function KioskInspectionDrawingLibraryPage() {
         <KioskInspectionDrawingVisualLibrarySection
           refreshToken={visualLibraryRefreshToken}
           onRegisterClick={() => setVisualUploadOpen(true)}
-          onVisualRenamed={handleVisualRenamed}
+          onVisualRenamed={reloadTemplatesAndVisualAvailability}
           resourceCdsByVisualId={resourceCdsByVisualId}
           processGroupsByVisualId={processGroupsByVisualId}
           resourceNameMap={resourceNameMap}
