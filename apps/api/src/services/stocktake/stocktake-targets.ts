@@ -92,9 +92,18 @@ export async function deleteStocktakeTarget(targetId: string, ifBlank = false) {
         }
       });
       if (count) return;
-      const target = await tx.stocktakeTarget.findUnique({ where: { id: targetId }, select: { listed: true } });
+      // 取り込んだ対象は記録を残し、棚のひもづけだけを外す。
+      const unlinked = await tx.stocktakeTarget.updateMany({
+        where: {
+          id: targetId, listed: true, countedQuantity: null,
+          transferOrderBarcodeRaw: null, actualSlipRaw: null, photos: { none: {} }
+        },
+        data: { shelfCodeRaw: null, shelfLinkedAt: null }
+      });
+      if (unlinked.count) return;
+      const target = await tx.stocktakeTarget.findUnique({ where: { id: targetId }, select: { id: true } });
       if (!target) throw new ApiError(404, '記録が見つかりません');
-      throw new ApiError(409, target.listed ? '取り込んだ対象は外せません' : '入力済みの記録は外せません');
+      throw new ApiError(409, '入力済みの記録は外せません');
     }, { isolationLevel: 'ReadCommitted' });
   }
   const { count } = await prisma.stocktakeTarget.deleteMany({ where: { id: targetId } });

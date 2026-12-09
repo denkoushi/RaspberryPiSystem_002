@@ -30,14 +30,17 @@ export function useStocktakeItemToggle(targets: StocktakeTargetDto[] | undefined
       await client.cancelQueries({ queryKey });
       const known = client.getQueryData(queryKey)?.targets ?? targets;
       const existing = findStocktakeTargetOf(known, row);
-      if (existing) {
+      if (existing?.shelfCodeRaw) {
         try {
           await deleteStocktakeTargetIfBlank(existing.id);
         } catch (failure) {
           if (!isAxiosError(failure) || failure.response?.status !== 404) throw failure;
         }
         await client.cancelQueries({ queryKey });
-        updateStocktakeTargetsCache(client, records => records.filter(record => record.id !== existing.id));
+        // 取り込んだ対象は消えずに棚から外れるだけ。
+        updateStocktakeTargetsCache(client, records => existing.listed
+          ? records.map(record => record.id === existing.id ? { ...record, shelfCodeRaw: null, shelfName: null } : record)
+          : records.filter(record => record.id !== existing.id));
       } else {
         const saved = await addStocktakeTargetAtShelf({ fseiban: row.fseiban, fhincd: row.fhincd, shelfCodeRaw: row.shelfCodeRaw });
         await client.cancelQueries({ queryKey });

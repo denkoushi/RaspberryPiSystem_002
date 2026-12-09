@@ -18,8 +18,13 @@ describe('stocktake item target', () => {
   it('does not match another shelf, another part or a row without a part', () => {
     expect(findStocktakeTargetOf([target({ shelfCodeRaw: 'B-2' })], row)).toBeUndefined();
     expect(findStocktakeTargetOf([target({ fhincd: 'HB-SA' })], row)).toBeUndefined();
-    expect(findStocktakeTargetOf([target({ shelfCodeRaw: null })], row)).toBeUndefined();
     expect(findStocktakeTargetOf([target({})], { ...row, fhincd: null })).toBeUndefined();
+  });
+
+  it('treats a record not linked to any shelf as the target on the shelf where its part is placed, preferring the linked one', () => {
+    expect(findStocktakeTargetOf([target({ shelfCodeRaw: null })], row)?.id).toBe('t1');
+    expect(findStocktakeTargetOf([target({ id: 'free', shelfCodeRaw: null }), target({ id: 'here' })], row)?.id).toBe('here');
+    expect(findStocktakeTargetOf([target({ shelfCodeRaw: null, fhincd: 'XB-01' })], row)).toBeUndefined();
   });
 
   it('indexes only rows that have both numbers', () => {

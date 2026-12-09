@@ -9,10 +9,12 @@ export type StocktakeItemEntry = StocktakeSearchWords & { row: StocktakeItem };
 
 export const hasStocktakePart = (row: HaizenOverviewRow): row is StocktakeItem => Boolean(row.fseiban && row.fhincd);
 
-/** The record that already stands for this placed part on this shelf, if any. */
+/** The record that stands for this placed part on this shelf: linked to the shelf, or not linked to any shelf yet. */
 export function findStocktakeTargetOf(targets: StocktakeTargetDto[], row: HaizenOverviewRow) {
   const shelf = row.shelfCodeRaw.toUpperCase();
-  return stocktakeSamePartTargets(targets.filter(target => target.shelfCodeRaw?.toUpperCase() === shelf), row)[0];
+  // 棚の無い対象も、品物が置かれた棚では対象とみなす(棚のバッジと同じ数え方)。
+  return stocktakeSamePartTargets(targets.filter(target => target.shelfCodeRaw?.toUpperCase() === shelf), row)[0]
+    ?? stocktakeSamePartTargets(targets.filter(target => !target.shelfCodeRaw), row)[0];
 }
 
 export function buildStocktakeItemSearchIndex(rows: HaizenOverviewRow[], shelfName: (code: string) => string): StocktakeItemEntry[] {

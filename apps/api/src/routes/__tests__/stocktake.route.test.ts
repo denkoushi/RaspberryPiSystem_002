@@ -656,8 +656,15 @@ describe('stocktake routes', () => {
     expect(reply.json().message).toBe('記録が見つかりません');
   });
 
+  it('keeps a blank imported record and only unlinks its shelf with ifBlank', async () => {
+    Object.assign(targets[0], { listed: true, shelfCodeRaw: 'A-1', shelfLinkedAt: now });
+    expect((await removeIfBlank()).statusCode).toBe(204);
+    expect(targets).toHaveLength(1);
+    expect(targets[0]).toMatchObject({ id: targetId, listed: true, shelfCodeRaw: null, shelfLinkedAt: null });
+  });
+
   it.each([
-    ['an imported record', { listed: true }],
+    ['an imported record with a count', { listed: true, countedQuantity: 2 }],
     ['a zero count', { countedQuantity: 0 }],
     ['a transfer slip', { transferOrderBarcodeRaw: 'MO-20261105-0412' }],
     ['an actual slip', { actualSlipRaw: 'A123456-SG-0412' }]
@@ -665,7 +672,7 @@ describe('stocktake routes', () => {
     Object.assign(targets[0], { listed: false }, fields);
     const reply = await removeIfBlank();
     expect(reply.statusCode).toBe(409);
-    expect(reply.json().message).toBe(targets[0].listed ? '取り込んだ対象は外せません' : '入力済みの記録は外せません');
+    expect(reply.json().message).toBe('入力済みの記録は外せません');
     expect(targets[0].id).toBe(targetId);
   });
 
