@@ -4,14 +4,14 @@ import JSZip from 'jszip';
 import { z } from 'zod';
 
 import { decodeCsvText } from '../../lib/decode-csv-text.js';
+import { decodeXmlText } from '../../lib/decode-xml-text.js';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { isSerializationFailure } from '../../lib/serialization-failure.js';
 import { assertZipExpansionWithinBudget } from '../../lib/zip-expansion-budget.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../production-schedule/seiban-machine-display-names.service.js';
-import { isMissingSeibanMachineName } from '../production-schedule/seiban-machine-name-state.js';
 
-import { findStocktakeSchedulePairs } from './stocktake-targets.js';
+import { findStocktakeSchedulePairs, stocktakeMachineName } from './stocktake-targets.js';
 
 const headers = ['機種名', '製番', '品名', '個数', '品番'] as const;
 
@@ -132,11 +132,9 @@ async function writeStocktakeTargets(valid: TargetWrite[], errors: { line: numbe
 
 export type StocktakeXlsxRow = { line: number; fseiban: string; fhincd: string; quantity: number | null };
 
-const xmlEntities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-const decodeXml = (text: string) => text.replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => xmlEntities[name] ?? '');
 const xmlTags = (xml: string, tag: string) => [...xml.matchAll(new RegExp('<' + tag + '\\b([^>]*?)/?>', 'g'))].map(match => {
   const attrs: Record<string, string> = {};
-  for (const [, key, value] of (match[1] ?? '').matchAll(/([\w:.-]+)\s*=\s*"([^"]*)"/g)) attrs[key as string] = decodeXml(value as string);
+  for (const [, key, value] of (match[1] ?? '').matchAll(/([\w:.-]+)\s*=\s*"([^"]*)"/g)) attrs[key as string] = decodeXmlText(value as string);
   return attrs;
 });
 const emptySheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>';
@@ -236,8 +234,7 @@ export async function importStocktakeTargetsFromXlsx(rows: readonly StocktakeXls
       errors.push({ line, reason: '生産日程にありません' });
       return [];
     }
-    const name = machineNames[part.fseiban];
-    return [{ ...row, machineName: isMissingSeibanMachineName(name) ? null : name?.trim() || null, partName: part.partName || null }];
+    return [{ ...row, machineName: stocktakeMachineName(machineNames[part.fseiban]), partName: part.partName || null }];
   });
   const result = await writeStocktakeTargets(valid, errors);
   return { ...result, errors: [...result.errors].sort((a, b) => a.line - b.line) };

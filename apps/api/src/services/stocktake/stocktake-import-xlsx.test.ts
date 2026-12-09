@@ -7,7 +7,10 @@ const mocks = vi.hoisted(() => ({
   updateMany: vi.fn(async () => ({ count: 0 })),
   create: vi.fn(async () => ({}))
 }));
-vi.mock('./stocktake-targets.js', () => ({ findStocktakeSchedulePairs: mocks.find }));
+vi.mock('./stocktake-targets.js', async importOriginal => ({
+  stocktakeMachineName: (await importOriginal<typeof import('./stocktake-targets.js')>()).stocktakeMachineName,
+  findStocktakeSchedulePairs: mocks.find
+}));
 vi.mock('../production-schedule/seiban-machine-display-names.service.js', () => ({ resolveSeibanMachineDisplayNamesBatched: mocks.machines }));
 vi.mock('../../lib/prisma.js', () => ({
   prisma: { $transaction: async (fn: (tx: unknown) => unknown) => fn({ stocktakeTarget: { updateMany: mocks.updateMany, create: mocks.create } }) }

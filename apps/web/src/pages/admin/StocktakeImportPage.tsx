@@ -37,7 +37,7 @@ export function StocktakeImportPage() {
     </form>
     {upload.isError && <p role="alert" className="mt-3 text-red-700">{stocktakeErrorMessage(upload.error, '取り込みに失敗しました')}</p>}
     {upload.data && <div className="mt-3 space-y-2">
-      <p role="status">追加 {upload.data.added}件{'\u3000'}更新 {upload.data.updated}件{'\u3000'}エラー {upload.data.errors.length}行</p>
+      <p role="status">{upload.data.sheetName && <>{upload.data.sheetName}{'\u3000'}</>}追加 {upload.data.added}件{'\u3000'}更新 {upload.data.updated}件{'\u3000'}エラー {upload.data.errors.length}行</p>
       {upload.data.errors.length > 0 && <ul className="list-disc space-y-1 pl-5 text-red-700">
         {upload.data.errors.map(({ line, reason }) => <li key={line}>{line}行目{'\u3000'}{reason}</li>)}
       </ul>}

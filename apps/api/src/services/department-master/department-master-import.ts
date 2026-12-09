@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { JST_OFFSET_MS } from '../../lib/jst-date.js';
 import { columnLettersToNumber } from '../../lib/spreadsheet-column.js';
 import { assertZipExpansionWithinBudget } from '../../lib/zip-expansion-budget.js';
+import { decodeXmlText } from '../../lib/decode-xml-text.js';
 
 export const DEPARTMENT_MASTER_HEADERS = [
   'FBUSHOCD',
@@ -42,17 +43,6 @@ export function serialToDate(serial: number): Date {
 /** Excel のシリアル値(小数つき)を、日本時間の時刻として UTC の日時にする。 */
 export function serialToJstDateTime(serial: number): Date {
   return new Date(SERIAL_EPOCH_MS + Math.round(serial * DAY_MS) - JST_OFFSET_MS);
-}
-
-function decodeXmlText(text: string): string {
-  return text
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, '&');
 }
 
 const ROW_PATTERN = /<(?:[\w-]+:)?row\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:[\w-]+:)?row>)/g;

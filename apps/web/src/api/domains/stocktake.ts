@@ -118,7 +118,7 @@ export async function mailStocktakePdf(localPart: string, scope: StocktakeMailSc
 export async function importStocktakeCsv(file: File) {
   const body = new FormData();
   body.append('file', file);
-  const { data } = await api.post<{ added: number; updated: number; errors: { line: number; reason: string }[] }>(
+  const { data } = await api.post<{ sheetName?: string; added: number; updated: number; errors: { line: number; reason: string }[] }>(
     adminPath + '/import', body, { timeout: 70_000 }
   );
   return data;

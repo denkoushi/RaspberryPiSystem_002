@@ -159,8 +159,10 @@ export function registerStocktakeRoutes(app: FastifyInstance) {
     if (!file) throw new ApiError(400, 'ファイルを選んでください');
     const bytes = await file.toBuffer();
     if (bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) {
-      return importStocktakeTargetsFromXlsx((await parseStocktakeXlsx(bytes)).rows);
+      const { sheetName, rows } = await parseStocktakeXlsx(bytes);
+      return { sheetName, ...await importStocktakeTargetsFromXlsx(rows) };
     }
+    if (bytes.length > 5 * 1024 * 1024) throw new ApiError(400, 'CSVは5MB以内にしてください');
     return importStocktakeTargets(parseStocktakeCsv(bytes));
   });
 

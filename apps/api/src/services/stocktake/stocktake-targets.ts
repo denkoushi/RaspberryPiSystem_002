@@ -213,6 +213,10 @@ function findSchedulePairs(pairs: PartPair[], limit: number) {
   `, limit);
 }
 
+export function stocktakeMachineName(name: string | null | undefined) {
+  return isMissingSeibanMachineName(name) ? null : name?.trim() || null;
+}
+
 export async function findStocktakeSchedulePairs(pairs: PartPair[]) {
   const found: SchedulePart[] = [];
   for (let start = 0; start < pairs.length; start += 500) {
@@ -248,7 +252,7 @@ export async function listStocktakeParts() {
   const rows = await findScheduleParts(Prisma.sql`TRUE`);
   // Machine names only: the progress aggregation is too heavy for every seiban in the schedule.
   const { machineNames } = await resolveSeibanMachineDisplayNamesBatched([...new Set(rows.map(row => row.fseiban))]);
-  const machines = new Map(Object.entries(machineNames).map(([fseiban, name]) => [fseiban, isMissingSeibanMachineName(name) ? null : name?.trim() || null]));
+  const machines = new Map(Object.entries(machineNames).map(([fseiban, name]) => [fseiban, stocktakeMachineName(name)]));
   const imported = await prisma.stocktakeTarget.findMany({
     where: { fseiban: { not: null }, fhincd: { not: null } }, select: decidedPartSelect, orderBy: targetOrder
   });
