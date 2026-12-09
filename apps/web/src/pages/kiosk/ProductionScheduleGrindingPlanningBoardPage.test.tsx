@@ -1487,6 +1487,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     localStorage.removeItem('kiosk-planning-board-arrival-filter');
     localStorage.removeItem('kiosk-planning-board-gantt-scale');
     localStorage.removeItem('kiosk-planning-board-gantt-mode');
+    localStorage.removeItem('kiosk-planning-board-entered-view');
     localStorage.removeItem(LARGE_SCREEN_STORAGE_KEY);
     localStorage.removeItem(CATEGORY_STORAGE_KEY);
     localStorage.removeItem(SCHEDULE_SOURCE_STORAGE_KEY);
@@ -2037,6 +2038,80 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
     expect(screen.queryByRole('button', { name: '目立たせるのをやめる' })).not.toBeInTheDocument();
     expect(screen.getByTestId('planning-board-item-a')).not.toHaveClass('ring-white');
+  });
+
+  it.each([
+    { selection: '021', resources: ['021', '022', '305'], visible: ['a'], hidden: ['b', 'c'] },
+    { selection: '021+022', resources: ['021', '022', '305'], visible: ['a', 'b'], hidden: ['c'] },
+    { selection: '021+022', resources: ['021', '022', '021+022'], visible: ['c'], hidden: ['a', 'b'] }
+  ])('scans only rendered Gantt lanes for $selection in $resources', ({ selection, resources, visible, hidden }) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-05T08:00:00+09:00'));
+    const data = fixture();
+    data.resources = resources;
+    data.resourceCategories = Object.fromEntries(resources.map((resource) => [resource, 'grinding']));
+    data.items = data.items.slice(0, 3).map((item, index) => ({ ...item, originalResourceCd: resources[index]!,
+      productNo: String(index + 1).padStart(10, '0'), originalDueDate: '2026-11-06' }));
+    localStorage.setItem('kiosk.planning-board.single-resource:site-1:grinding', JSON.stringify({ schemaVersion: 1, resourceCd: selection }));
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const color = screen.getByRole('button', { name: '製番ごとに色分け' });
+    if (color.getAttribute('aria-pressed') === 'true') fireEvent.click(color);
+    const scanner = screen.getByRole('button', { name: '移動票で製番を探す' });
+    fireEvent.click(scanner);
+    for (const id of hidden) {
+      const item = data.items.find((entry) => entry.itemId === id)!;
+      expect(screen.queryByTestId(`planning-gantt-bar-${id}`)).not.toBeInTheDocument();
+      scanOrder(item.productNo);
+      expect(screen.getByRole('alert')).toHaveTextContent(`${item.productNo} の棒は現在の表示にありません（資源CD ${item.originalResourceCd}）。`);
+      expect(scanner).toHaveAttribute('aria-pressed', 'true');
+      expect(color).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.queryByText(`${item.productNo} → 製番 ${item.fseiban}`)).not.toBeInTheDocument();
+    }
+    for (const id of visible) {
+      const item = data.items.find((entry) => entry.itemId === id)!;
+      if (scanner.getAttribute('aria-pressed') === 'false') fireEvent.click(scanner);
+      scanOrder(item.productNo);
+      expect(scanner).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId(`planning-gantt-bar-${id}`)).toHaveClass('ring-white');
+      expect(screen.getByText(`${item.productNo} → 製番 ${item.fseiban}`)).toHaveAttribute('role', 'status');
+    }
+  });
+
+  it('scans only entered bars in the entered-only cutting Gantt', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-05T08:00:00+09:00'));
+    const data = { ...fixture(), category: 'cutting', enteredOrderSupported: true, resources: ['021', '022'] };
+    data.resourceCategories = { '021': 'cutting', '022': 'cutting' };
+    data.items = data.items.map((item, index) => ({ ...item, originalResourceCd: index % 2 === 0 ? '021' : '022',
+      entered: index === 0, productNo: String(index + 1).padStart(10, '0'), originalDueDate: '2026-11-06' }));
+    localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, category: 'cutting' }));
+    localStorage.setItem('kiosk.planning-board.single-resource:site-1:cutting', JSON.stringify({ schemaVersion: 1, resourceCd: '021+022' }));
+    localStorage.setItem('kiosk-planning-board-entered-view', JSON.stringify({ schemaVersion: 1, only: true }));
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    expect(screen.queryByTestId('planning-gantt-bar-b')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '移動票で製番を探す' }));
+    scanOrder('0000000002');
+    expect(screen.getByRole('alert')).toHaveTextContent('0000000002 の棒はこのガントにありません。');
+    scanOrder('0000000001');
+    expect(screen.getByTestId('planning-gantt-bar-a')).toHaveClass('ring-white');
+    expect(screen.getByText('0000000001 → 製番 26-1041')).toHaveAttribute('role', 'status');
+  });
+
+  it('scans only rows in the focused seiban list', () => {
+    const data = fixture();
+    data.items[0]!.productNo = '1234567890';
+    data.items[2]!.productNo = '0987654321';
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    renderSeibanBoard();
+    fireEvent.click(screen.getByRole('button', { name: '製番26-1041を広げる' }));
+    fireEvent.click(screen.getByRole('button', { name: '移動票で製番を探す' }));
+    scanOrder('0987654321');
+    expect(screen.getByRole('alert')).toHaveTextContent('0987654321 の行はこの画面にありません。');
+    scanOrder('1234567890');
+    expect(screen.getByTestId('planning-board-seiban-26-1041')).toHaveClass('ring-white');
+    expect(screen.getByText('1234567890 → 製番 26-1041')).toHaveAttribute('role', 'status');
   });
 
   it('does not find orders absent from the list or bars absent from the current Gantt', () => {
