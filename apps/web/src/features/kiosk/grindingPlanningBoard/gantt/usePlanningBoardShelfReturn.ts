@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 
 import { DROP_OVERLAYS } from './planningBoardForwardDrop';
+import { isOverSeibanShelf } from './planningBoardShelfReturnContext';
 
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
@@ -16,8 +17,7 @@ export function usePlanningBoardShelfReturn(props: Props, getRoot: () => HTMLEle
     const { item } = bar;
     // One arrival write runs at a time; a second release while it saves would be dropped silently.
     if (category !== 'grinding' || arrivalPending || item.kind === 'test' || item.isCompleted) return false;
-    const shelf = root()?.querySelector('[data-testid="planning-seiban-shelf"]')?.getBoundingClientRect();
-    if (!shelf || x < shelf.left || x >= shelf.right || y < shelf.top || y >= shelf.bottom) return false;
+    if (!isOverSeibanShelf(root(), x, y)) return false;
     // A popover lying over the shelf takes the release, as it does for Gantt drops.
     if (document.elementsFromPoint?.(x, y).some((element) => element.closest(DROP_OVERLAYS))) return false;
     if (item.isFirstProcess) {
