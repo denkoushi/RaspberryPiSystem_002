@@ -24,6 +24,11 @@ import type { useUpdateKioskGrindingPlanningBoardOverrides, useUpdateKioskGrindi
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardTestBar, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
+function movedLaneRevision(resource: string, saved?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) {
+  const sent = sentLanes?.get(resource);
+  return sent && sent === saved?.previousLaneRevisions?.[resource] ? saved?.laneRevisions?.[resource] : undefined;
+}
+
 type Options = {
   focusedFseiban: string | null;
   sortedItemsBySeiban: Map<string, GrindingPlanningBoardItem[]>;
@@ -239,11 +244,9 @@ export function usePlanningBoardPageGantt({
       if (!order || fromShelf) rememberMove();
       if (!order) return;
       const moved = saved?.items?.find((candidate) => candidate.itemId === item.itemId);
-      const sent = sentLanes?.get(targetResource);
-      const after = saved?.laneRevisions?.[targetResource];
-      const baseline = sent && sent === saved?.previousLaneRevisions?.[targetResource] && after
-        ? { laneRevisions: { [targetResource]: after } } : undefined;
-      if (moved && (baseline || !data.laneRevisions && !sent) &&
+      const after = movedLaneRevision(targetResource, saved, sentLanes);
+      const baseline = after ? { laneRevisions: { [targetResource]: after } } : undefined;
+      if (moved && (baseline || !data.laneRevisions && !sentLanes?.has(targetResource)) &&
         enqueueResourceOrder(order, '資源CDと順番', fromShelf ? () => {} : rememberMove, baseline,
           reportPartial, members.map((candidate) => candidate.itemId === moved.itemId ? moved : candidate), reportPartial)) return;
       reportPartial();
@@ -354,18 +357,36 @@ export function usePlanningBoardPageGantt({
       const members = originals as GrindingPlanningBoardItem[];
       const requests = members.map((item, index) => ({ itemId: item.itemId, itemRevision: item.itemRevision,
         overrideVersion: item.version, resourceCd: changes[index]!.resourceCd }));
-      if (!enqueueOverrides(members, requests, '資源CDと並べ替え', () => setOrderPreview(null), preview, { onSaved: () => {
+      let reported = false;
+      const reportPartial = () => {
+        setOrderPreview(null);
+        if (reported) return;
+        reported = true;
+        notify('資源CDは変更済み、順番は未保存', 'error');
+      };
+      if (!enqueueOverrides(members, requests, '資源CDと並べ替え', () => setOrderPreview(null), preview, { onSaved: (saved, sentLanes) => {
         setResourceOrderHistory(history => appendResourceOrderHistory(history, { id, scope: historyScope, orders: before,
           restoreResources: changes.map(change => ({ itemId: change.itemId, resourceCd: change.previousResourceCd })) }));
-        let remaining = resources.filter(resource => fullProposal[resource]!.length).length;
+        const orderResources = resources.filter(resource => fullProposal[resource]!.length);
+        const savedRevisions = resources.map(resource => [resource, movedLaneRevision(resource, saved, sentLanes)] as const);
+        if ((preview.laneRevisions || data?.laneRevisions || sentLanes?.size) && savedRevisions.some(([, revision]) => !revision)) {
+          reportPartial();
+          void writeQueue.recoverConflict(resources);
+          return false;
+        }
+        const laneRevisions = Object.fromEntries(savedRevisions.flatMap(([resource, revision]) => revision ? [[resource, revision]] : []));
+        const savedItems = new Map(saved?.items?.map(item => [item.itemId, item]));
+        const sourceItems = currentItemsRef.current.map(item => savedItems.get(item.itemId) ?? item);
+        let remaining = orderResources.length;
         if (!remaining) setOrderPreview(null);
-        for (const resourceCd of resources) {
-          if (!fullProposal[resourceCd]!.length) continue;
+        for (const resourceCd of orderResources) {
+          const laneBaseline = laneRevisions[resourceCd] ? { laneRevisions: { [resourceCd]: laneRevisions[resourceCd]! } } : undefined;
           if (!enqueueResourceOrder({ resourceCd, itemIds: fullProposal[resourceCd]! }, '並べ替え', () => {
             if (--remaining === 0) setOrderPreview(null);
-          }, { laneRevisions: preview.laneRevisions }, () => setOrderPreview(null), [...preview.options.items])) {
-            setOrderPreview(null);
-            notify('対象の工程が変わったため並べ替えできません。表示を確認してください。', 'error'); break;
+          }, laneBaseline, reportPartial, sourceItems, reportPartial)) {
+            reportPartial();
+            void writeQueue.recoverConflict(resources);
+            return false;
           }
         }
       } })) {

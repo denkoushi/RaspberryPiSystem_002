@@ -1,6 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { resolveRequiredMinutes } from '../grinding-planning-board-required-minutes.js';
+import { indexRequiredMinutesByResource, resolveRequiredMinutes } from '../grinding-planning-board-required-minutes.js';
 
 const minutes = fc.integer({ min: 0, max: 60000 }).map((n) => n / 100);
 const quantity = fc.integer({ min: 1, max: 10000 });
@@ -14,6 +14,19 @@ const input = (quantity: number, includeSetup = true) => ({
 });
 
 describe('resolveRequiredMinutes properties', () => {
+  it('matches the saved destination load when own minutes or original minutes are available', () => {
+    fc.assert(fc.property(fc.option(quantity, { nil: null }), minutes, minutes, fc.boolean(), fc.boolean(),
+      fc.option(minutes, { nil: null }), (q, perUnit, setup, own, includeSetup, originalMinutes) => {
+        const config = settings(perUnit, setup, own);
+        const available = indexRequiredMinutesByResource(config)(' P1 ', q, includeSetup);
+        const saved = resolveRequiredMinutes({ ...input(1, includeSetup), quantity: q, originalMinutes,
+          originalKnown: originalMinutes !== null }, config);
+        const preview = available?.['021'] ?? originalMinutes;
+        expect(preview).toBe(saved.requiredMinutes);
+        expect(preview !== null).toBe(saved.requiredMinutesKnown);
+      }));
+  });
+
   it('conserves own minutes when setup is included only in the first part', () => {
     fc.assert(fc.property(fc.array(quantity, { minLength: 2, maxLength: 20 }), minutes, minutes,
       (parts, perUnit, setup) => {

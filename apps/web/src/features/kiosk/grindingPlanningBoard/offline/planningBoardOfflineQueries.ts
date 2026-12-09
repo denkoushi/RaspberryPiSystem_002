@@ -46,7 +46,7 @@ export function dragDeferredInterval(run: () => void, intervalMs: number, immedi
 }
 
 /** This page's reads own their cancellation, generation and success reporting; no shared interceptors. */
-function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortSignal) => Promise<T>, enabled = true, refetchIntervalMs: number | false = 300_000) {
+function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortSignal) => Promise<T>, enabled = true, refetchIntervalMs: number | false = 300_000, isolateScope = false) {
   const offline = usePlanningBoardOffline();
   const { gate, registerRead, publishRead, subscribeFreeze } = offline;
   const latest = useRef({ fetcher, publishRead }); latest.current = { fetcher, publishRead };
@@ -82,27 +82,32 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
       commits.current += 1;
       const next = { data, isError: false, error: null, scopeKey }; if (mounted.current) { setResult(next); latest.current.publishRead(generation); } return next;
     } catch (error) {
-      const next = { data: undefined, isError: true, error };
-      if (mounted.current && !abort.signal.aborted && generation === gate.generation() && scopeKey === activeScope.current) setResult((previous) => previous.data ? previous : { ...next, scopeKey: previous.scopeKey });
+      const next = { data: undefined, isError: true, error, scopeKey };
+      if (mounted.current && !abort.signal.aborted && generation === gate.generation() && scopeKey === activeScope.current) {
+        setResult((previous) => previous.data && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
+      }
       return next;
     } finally {
       if (inFlight.current === abort) { inFlight.current = undefined; if (mounted.current) setFetching(false); }
     }
-  }, [gate, read, scopeKey]);
+  }, [gate, read, scopeKey, isolateScope]);
   const previousScope = useRef(scopeKey);
+  const needsInitialRead = !result.data && !(isolateScope && result.isError && result.scopeKey === scopeKey);
   useEffect(() => {
     if (!enabled || offline.frozen) return;
-    if (previousScope.current !== scopeKey || !result.data) void refetch();
+    if (previousScope.current !== scopeKey || needsInitialRead) void refetch();
     previousScope.current = scopeKey;
-  }, [scopeKey, enabled, offline.frozen, refetch, result.data]);
+  }, [scopeKey, enabled, offline.frozen, refetch, needsInitialRead]);
   useEffect(() => {
     if (!enabled || offline.frozen || refetchIntervalMs === false) return;
     return dragDeferredInterval(() => { void refetch({ cancelRefetch: key !== 'board' }); }, refetchIntervalMs);
   }, [key, enabled, offline.frozen, refetch, refetchIntervalMs]);
   const frozenResult = useFrozenValue(result);
   const visibleFetching = useFrozenValue(fetching);
-  return { ...frozenResult, refetch, isFetching: visibleFetching, isLoading: !frozenResult.data && !frozenResult.isError,
-    isPending: !frozenResult.data, isPlaceholderData: !!frozenResult.data && frozenResult.scopeKey !== scopeKey };
+  const visible = isolateScope && frozenResult.scopeKey !== scopeKey
+    ? { data: undefined, error: null, isError: false } : frozenResult;
+  return { ...visible, refetch, isFetching: visibleFetching, isLoading: !visible.data && !visible.isError,
+    isPending: !visible.data, isPlaceholderData: !!visible.data && frozenResult.scopeKey !== scopeKey };
 }
 
 function useRequest() {
@@ -156,7 +161,7 @@ export function useOfflineCandidates(params: { category: GrindingPlanningBoardCa
 }
 export function useOfflineDueDetail(fseiban: string | null) {
   const request = useRequest();
-  return useOfflineRead('due-detail', fseiban, (signal) => request<GrindingPlanningBoardDueScopeSnapshot>(`${base}/seiban/${encodeURIComponent(fseiban!)}/due-detail`, signal, (data) => !!data.alternate && !!data.original), !!fseiban);
+  return useOfflineRead('due-detail', fseiban, (signal) => request<GrindingPlanningBoardDueScopeSnapshot>(`${base}/seiban/${encodeURIComponent(fseiban!)}/due-detail`, signal, (data) => data.alternate?.fseiban === fseiban && data.original?.fseiban === fseiban), !!fseiban, 300_000, true);
 }
 export function useOfflineChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource) {
   const request = useRequest(); const { stagedRead, snapshot } = usePlanningBoardOffline();

@@ -67,6 +67,7 @@ export type GrindingPlanningBoardProgressRow = {
 };
 
 export type GrindingPlanningBoardProjectionInput = {
+  includeMovePreviewMinutes?: boolean;
   missingStandardHoursRows?: readonly MissingStandardHoursBoardRow[];
   resourceMinutes?: GrindingPlanningBoardResourceMinutesResponse;
   resourceCapacity?: GrindingPlanningBoardResourceCapacityResponse;

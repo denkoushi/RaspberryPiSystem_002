@@ -8,7 +8,7 @@ import type {
 } from './grinding-planning-board-projection-input.types.js';
 import { asRowData, buildMissingStandardHoursProjectionInput } from './grinding-planning-board-missing-standard-hours-projection.js';
 import { isUnitSplitEnabled } from './sessaku-pieces/unit-split-policy.js';
-import { resolveRequiredMinutes } from './grinding-planning-board-required-minutes.js';
+import { indexRequiredMinutesByResource, resolveRequiredMinutes } from './grinding-planning-board-required-minutes.js';
 import { compareProcessOrder } from './process-order.js';
 import { isGrindingPlanningBoardDueOverrideActive, resolveBoardDueDate, type BoardDueSource } from './d-schedule-minutes/resolve-board-due-date.js';
 export { isGrindingPlanningBoardDueOverrideActive };
@@ -449,7 +449,10 @@ function buildItems(
   return items;
 }
 
-function expandSessakuPieces(params: GrindingPlanningBoardProjectionInput, parents: GrindingPlanningBoardItem[]): GrindingPlanningBoardItem[] {
+function expandSessakuPieces(
+  params: GrindingPlanningBoardProjectionInput, parents: GrindingPlanningBoardItem[],
+  moveMinutes?: ReturnType<typeof indexRequiredMinutesByResource>
+): GrindingPlanningBoardItem[] {
   const rowsById = new Map(params.rows.map((row) => [row.id, row]));
   const minutesByPart = new Map(params.resourceMinutes?.values.map((value) => [JSON.stringify([value.resourceCd, value.fhincd]), value]));
   return parents.flatMap((parent) => {
@@ -466,8 +469,9 @@ function expandSessakuPieces(params: GrindingPlanningBoardProjectionInput, paren
       const total = parent.plannedQuantity ?? (set.sourcePieceSetId || piece.sourcePieceId ? set.plannedQuantity : null);
       const minutes = total != null && total > 0 && set.quantityWarning !== 'INVALID_PLANNED_QUANTITY' && parent.originalRequiredMinutes != null && parent.originalRequiredMinutes > 0
         ? parent.originalRequiredMinutes * piece.quantity / total : null;
+      const includeSetup = piece.position === firstPosition;
       const resolvedMinutes = resolveRequiredMinutes({ originalMinutes: minutes, originalKnown: minutes != null,
-        quantity: piece.quantity, includeSetup: piece.position === firstPosition, effectiveResourceCd: normalizeGrindingPlanningBoardResourceCd(override?.overrideResourceCd ?? parent.originalResourceCd),
+        quantity: piece.quantity, includeSetup, effectiveResourceCd: normalizeGrindingPlanningBoardResourceCd(override?.overrideResourceCd ?? parent.originalResourceCd),
         fhincd: parent.fhincd }, params.resourceMinutes);
       const effectiveResourceCd = normalizeGrindingPlanningBoardResourceCd(override?.overrideResourceCd ?? parent.originalResourceCd);
       const partMinutes = minutesByPart.get(JSON.stringify([effectiveResourceCd, parent.fhincd.trim()]));
@@ -476,7 +480,7 @@ function expandSessakuPieces(params: GrindingPlanningBoardProjectionInput, paren
       const unitFields = isUnitSplitEnabled(effectiveResourceCd, params.resourceCapacity) ? {
         unitRequiredMinutes: resolvedMinutes.requiredMinutesSource === 'own' && partMinutes
           ? partMinutes.perUnitMinutes * piece.quantity : resolvedMinutes.originalRequiredMinutes,
-        setupMinutes: piece.position === firstPosition && resolvedMinutes.requiredMinutesSource === 'own' ? partMinutes?.setupMinutes ?? 0 : 0,
+        setupMinutes: includeSetup && resolvedMinutes.requiredMinutesSource === 'own' ? partMinutes?.setupMinutes ?? 0 : 0,
         ops,
         completedOpNos: (piece.opCompletions ?? []).map((completion) => completion.opNo).filter((opNo) => opNos.has(opNo)).sort((a, b) => a - b)
       } : {};
@@ -507,7 +511,10 @@ function expandSessakuPieces(params: GrindingPlanningBoardProjectionInput, paren
           quantityWarning: set.quantityWarning, external, inherited, own, effectiveDueDate })
       };
       const splits = [...(piece.opSplits ?? [])].sort((a, b) => a.fromOpNo - b.fromOpNo);
-      if (!splits.length) return [base];
+      if (!splits.length) {
+        const ownRequiredMinutesByResource = moveMinutes?.(base.fhincd, piece.quantity, includeSetup);
+        return [ownRequiredMinutesByResource ? { ...base, ownRequiredMinutesByResource } : base];
+      }
       const sourceResources = [splits[0].leadingSourceResourceCd ?? splits[0].sourceResourceCd, ...splits.map((split) => split.sourceResourceCd)];
       const sourceDefinitions = sourceResources.map((resource) => minutesByPart.get(JSON.stringify([resource, parent.fhincd.trim()])));
       const definedNos = sourceDefinitions.flatMap((definition) => definition?.ops?.map((op) => op.opNo) ?? []);
@@ -521,7 +528,7 @@ function expandSessakuPieces(params: GrindingPlanningBoardProjectionInput, paren
         const rangeOps = (sourceDefinitions[index]?.ops ?? [])
           .filter((op) => op.opNo >= opRange.fromOpNo && op.opNo <= opRange.toOpNo);
         const unitRequiredMinutes = rangeOps.length ? rangeOps.reduce((sum, op) => sum + op.minutes, 0) * piece.quantity : null;
-        const setupMinutes = piece.position === firstPosition ? rangeOps.reduce((sum, op) => sum + (op.setupMinutes ?? 0), 0) : 0;
+        const setupMinutes = includeSetup ? rangeOps.reduce((sum, op) => sum + (op.setupMinutes ?? 0), 0) : 0;
         const completedOpNos = (piece.opCompletions ?? []).map((op) => op.opNo)
           .filter((opNo) => rangeOps.some((op) => op.opNo === opNo)).sort((a, b) => a - b);
         const rangeEffectiveDueDate = resolveGrindingPlanningBoardParentDueDate({
@@ -556,7 +563,9 @@ export function projectGrindingPlanningBoard(
   const progressRows = params.placementOnly ? [] : params.progressRows ?? buildProgressRowsFromSource(params.rows, params.details);
   const progress = buildProgressProjection(progressRows);
   const parents = buildItems(params, progress);
-  const pieces = expandSessakuPieces(params, parents);
+  const moveMinutes = params.includeMovePreviewMinutes && params.resourceMinutes
+    ? indexRequiredMinutesByResource(params.resourceMinutes) : undefined;
+  const pieces = expandSessakuPieces(params, parents, params.includePieces ? moveMinutes : undefined);
   const lastItemByPiece = new Map<string, string>();
   for (const item of pieces) if (item.pieceId) lastItemByPiece.set(item.pieceId, item.itemId);
   for (const item of pieces) if (item.sourcePieceId) item.sourceItemId = lastItemByPiece.get(item.sourcePieceId) ?? item.sourceItemId ?? `piece:${item.sourcePieceId}`;
@@ -571,6 +580,13 @@ export function projectGrindingPlanningBoard(
   const items = params.selectedFseibans
     ? sortedAllItems.filter((item) => params.selectedFseibans?.has(item.fseiban))
     : sortedAllItems;
+  if (moveMinutes) {
+    for (const item of items) {
+      if (item.kind !== 'row' || item.standardHoursMissing) continue;
+      const ownRequiredMinutesByResource = moveMinutes(item.fhincd, item.plannedQuantity);
+      if (ownRequiredMinutesByResource) item.ownRequiredMinutesByResource = ownRequiredMinutesByResource;
+    }
+  }
   const loadResult = params.placementOnly ? { load: [], unknownRequiredMinutesCount: 0 } : buildLoad([...pieces, ...missing]);
   return {
     items,
