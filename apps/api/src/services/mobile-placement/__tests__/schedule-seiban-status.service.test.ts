@@ -35,7 +35,7 @@ describe('schedule seiban status', () => {
     expect(sql.text).toContain('bool_and((COALESCE("p"."isCompleted", FALSE) OR COALESCE("ext"."isExternallyCompleted", FALSE)))');
     expect(sql.text).toContain("GROUP BY r.\"rowData\"->>'ProductNo'");
     expect(sql.values).toContainEqual(['BA1', 'BA2']);
-    expect(sql.text).toContain('LIMIT 1');
+    expect(sql.text).toContain('NOT EXISTS (');
     expect(mocks.machineNames).toHaveBeenCalledWith(['BA1']);
     expect(mocks.execute.mock.calls.map(([sqlText]) => sqlText.join(''))).toEqual(['SET LOCAL jit = off']);
     expect(mocks.partsQuery.mock.calls).toEqual([mocks.query.mock.calls[0]]);

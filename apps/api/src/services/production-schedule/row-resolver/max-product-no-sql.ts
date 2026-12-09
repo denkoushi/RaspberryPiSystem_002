@@ -21,7 +21,8 @@ export const buildMaxProductNoWinnerCondition = (rowAlias: string): Prisma.Sql =
   const rowAliasQuoted = quoteSqlIdentifierOrThrow(rowAlias);
   const logicalKeyConditions = buildMaxProductNoLogicalKeyMatchAndSql('r2', rowAlias);
 
-  return Prisma.raw(`
+  // 全体を括弧で包む。`NOT ${...}` と前に置かれても、条件全体の否定になるように。
+  return Prisma.raw(`(
     ${buildMaxProductNoCountedRowCondition(rowAlias)}
     AND NOT EXISTS (
       SELECT 1
@@ -31,5 +32,5 @@ export const buildMaxProductNoWinnerCondition = (rowAlias: string): Prisma.Sql =
         AND ${logicalKeyConditions}
         AND ${buildMaxProductNoWinnerPrecedesSql('r2', rowAlias)}
     )
-  `);
+  )`);
 };
