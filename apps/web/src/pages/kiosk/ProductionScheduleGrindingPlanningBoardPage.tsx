@@ -601,7 +601,7 @@ export function PlanningBoardPage() {
 
   const {
     focusItems, gantt, orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
-    moveResourceInGantt, returnToShelf, sortResourceOrdersByDue, proposeResourceOrder, applyResourceOrder, togglePin, undoResourceOrder, changeOrderMethod
+    ganttMoves, sortResourceOrdersByDue, proposeResourceOrder, applyResourceOrder, togglePin, undoResourceOrder, changeOrderMethod
   } = usePlanningBoardPageGantt({
     focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
     data, registeredFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
@@ -734,7 +734,7 @@ export function PlanningBoardPage() {
         view={view} orderPreview={orderPreview} category={category} resourcesQuery={resourcesQuery}
         pinMode={pinMode} togglePin={togglePin} selectedItemIds={selectedItemIds} clearSelection={clearSelection} toggleItem={toggleItem}
         toggleCompletion={toggleCompletion} completionPendingItemIds={completionPendingItemIds} onArrivalChange={changeArrival} onFirstProcessArrivalChange={changeFirstProcessArrival} arrivalPending={arrivalPending} arrivalError={arrivalError} mountActions={mountActions}
-        moveDueByDrag={moveDueByDrag} reorderResourceByDrag={reorderResourceByDrag} moveResourceInGantt={moveResourceInGantt} returnToShelf={returnToShelf}
+        moveDueByDrag={moveDueByDrag} reorderResourceByDrag={reorderResourceByDrag} ganttMoves={ganttMoves}
         canMoveResource={canMoveResource} interactionLocked={interactionLocked} writeQueue={writeQueue}
         allocation={allocation} writeBlocked={writeBlocked} rankMutationReady={rankMutationReady}
         focusedFseiban={focusedFseiban} focusItems={focusItems} machineNames={machineNames}

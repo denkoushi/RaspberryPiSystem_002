@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 
-import { DROP_OVERLAYS } from './planningBoardForwardDrop';
+import { hitsDropOverlay } from './planningBoardForwardDrop';
 import { isOverSeibanShelf } from './planningBoardShelfReturnContext';
 
 import type { GanttBar } from './planningBoardGanttLayout';
@@ -18,7 +18,7 @@ export function usePlanningBoardShelfReturn(props: Props, getRoot: () => HTMLEle
     if (category !== 'grinding' && category !== 'cutting' || arrivalPending || bar.arrivalPending || item.kind === 'test' || item.isCompleted) return false;
     if (!isOverSeibanShelf(root(), x, y)) return false;
     // A popover lying over the shelf takes the release, as it does for Gantt drops.
-    if (document.elementsFromPoint?.(x, y).some((element) => element.closest(DROP_OVERLAYS))) return false;
+    if (hitsDropOverlay(document.elementsFromPoint?.(x, y) ?? [])) return false;
     if (category === 'cutting') return resourceMove?.onShelfReturn?.(item) ?? false;
     if (item.isFirstProcess && item.firstProcessState === 'arrived') void onFirstProcessArrivalChange?.(item, null);
     else if (!item.isFirstProcess && item.manualArrivalDate) void onArrivalChange?.(item, false);

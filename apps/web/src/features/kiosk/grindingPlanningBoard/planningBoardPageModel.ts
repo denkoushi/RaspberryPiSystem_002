@@ -63,7 +63,8 @@ export type ResourceOrderHistory = { testBarUndo?: { item: import('@raspi-system
 export function appendResourceOrderHistory(history: ResourceOrderHistory[], entry: ResourceOrderHistory): ResourceOrderHistory[] {
   const undoable = [...history.filter((previous) => !previous.shelfOnly), entry];
   const expired = undoable.slice(0, -10).filter((previous) => previous.shelfItemId).map((previous) => ({ ...previous, shelfOnly: true as const }));
-  return [...history.filter((previous) => previous.shelfOnly), ...expired, ...undoable.slice(-10)];
+  // Shelf returns stay possible for the most recent placements only.
+  return [...[...history.filter((previous) => previous.shelfOnly), ...expired].slice(-20), ...undoable.slice(-10)];
 }
 
 export const EMPTY_ITEMS: GrindingPlanningBoardItem[] = [];
