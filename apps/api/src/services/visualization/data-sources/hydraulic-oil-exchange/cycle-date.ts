@@ -26,6 +26,11 @@ export function formatCyclePill(value: string | null | undefined): string {
   return parsed ? `${parsed.amount === 1 ? '' : parsed.amount}${parsed.unit}` : normalizeCycle(value);
 }
 
+/** Calendar days from date a to date b (both YYYY-MM-DD). */
+export function daysBetween(a: string, b: string): number {
+  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
+}
+
 export function exchangeDates(last: Date, cycle: string | null, today: Date) {
   const lastDate = jstDate(last);
   const parsed = parseCycle(cycle);
@@ -45,7 +50,7 @@ export function exchangeDates(last: Date, cycle: string | null, today: Date) {
   }
   if (!Number.isFinite(next.getTime()) || next.getUTCFullYear() > 9999) return unknown;
   const nextDate = next.toISOString().slice(0, 10);
-  const remainingDays = Math.round((next.getTime() - Date.parse(`${jstDate(today)}T00:00:00Z`)) / DAY_MS);
+  const remainingDays = daysBetween(jstDate(today), nextDate);
   const state: ExchangeState = remainingDays < 0 ? 'overdue' : remainingDays <= 30 ? 'soon' : 'ok';
   return { lastDate, nextDate, remainingDays, state };
 }

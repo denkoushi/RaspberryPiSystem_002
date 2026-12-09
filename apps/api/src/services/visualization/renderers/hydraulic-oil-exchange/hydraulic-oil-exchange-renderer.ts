@@ -1,14 +1,12 @@
 import sharp from 'sharp';
 import { normalizeMachineNameForSignage } from '../../../signage/kiosk-progress-overview/progress-overview-signage-format.js';
-import { formatCyclePill } from '../../data-sources/hydraulic-oil-exchange/cycle-date.js';
+import { daysBetween, formatCyclePill } from '../../data-sources/hydraulic-oil-exchange/cycle-date.js';
 import type { RenderConfig, RenderOutput, TableVisualizationData, VisualizationData } from '../../visualization.types.js';
 import { escapeSvgText } from '../_design-system/index.js';
 import type { Renderer } from '../renderer.interface.js';
 
 type Row = TableVisualizationData['rows'][number];
 
-const DAY = 86400000;
-const days = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY);
 
 function tw(value: string, size: number): number {
   return [...value].reduce((w, ch) => w + (/[A-Z]/.test(ch) ? 0.66 : /[0-9]/.test(ch) ? 0.58 : ch === ' ' ? 0.25 : ch.codePointAt(0)! <= 0xff ? 0.52 : 1), 0) * size;
@@ -75,12 +73,12 @@ function planCards(count: number, w: number, h: number, withSub: boolean, s: num
   }
   if (best) return best;
   const cgap = 16 * s;
-  for (let c = 1; c <= 8; c++) {
+  const compact = (c: number) => {
     const rows = Math.ceil(count / c);
-    const ch = (h - cgap * (rows - 1)) / rows;
-    if (ch >= 112 * s || c === 8) return { c, cw: (w - cgap * (c - 1)) / c, ch, gap: cgap, ring: false, big: false };
-  }
-  throw new Error('unreachable');
+    return { c, cw: (w - cgap * (c - 1)) / c, ch: (h - cgap * (rows - 1)) / rows, gap: cgap, ring: false, big: false };
+  };
+  for (let c = 1; c < 8; c++) if (compact(c).ch >= 112 * s) return compact(c);
+  return compact(8);
 }
 
 export function buildHydraulicOilExchangeSvg(data: VisualizationData, config: RenderConfig): string {
@@ -232,7 +230,7 @@ export function buildHydraulicOilExchangeSvg(data: VisualizationData, config: Re
         const bodyBottom = y + ch - ins;
         const vertical = cw < ch * 1.15;
         const dsz0 = (big ? 28 : 23) * s;
-        const total = r.lastDate && r.nextDate ? days(String(r.lastDate), String(r.nextDate)) : 0;
+        const total = r.lastDate && r.nextDate ? daysBetween(String(r.lastDate), String(r.nextDate)) : 0;
         const frac = remaining === null || total <= 0 ? 0 : over ? 1 : Math.max(0.02, Math.min(1, remaining / total));
         let R: number; let cx: number; let cy: number;
         if (vertical) {
