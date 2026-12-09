@@ -241,6 +241,37 @@ describe('grinding-planning-board-projection', () => {
     });
   });
 
+  it('attaches ownRequiredMinutesByResource to regular rows when includePieces is false and omits it on standardHoursMissing rows', () => {
+    const source = sourceRow({ FHINCD: ' P-001 ', FSIGENCD: 'G-01', FSIGENSHOYORYO: '100' });
+    const resourceMinutes = { ownSourceResourceCds: ['G-02'], values: [
+      { resourceCd: 'G-02', fhincd: 'P-001', perUnitMinutes: 10, setupMinutes: 30 }
+    ] };
+    const result = projectGrindingPlanningBoard(baseParams({
+      rows: [source],
+      resourceMinutes,
+      includePieces: false,
+      includeMovePreviewMinutes: true,
+      missingStandardHoursRows: [{
+        fsezono: '9999999999',
+        fkojun: '20',
+        fkoteicd: 'G-02',
+        sourceUpdatedAt: new Date('2026-11-09'),
+        rowData: source.rowData,
+        dueDate: null,
+        excelDueDate: null,
+        excelChangedAt: null,
+        manualUpdatedAt: null,
+        plannedQuantity: 3,
+        plannedEndDate: null
+      }]
+    }));
+    const regular = result.items.find((item) => !item.standardHoursMissing);
+    const missing = result.items.find((item) => item.standardHoursMissing);
+    expect(regular?.ownRequiredMinutesByResource).toEqual({ 'G-02': 60 });
+    expect(missing).toBeDefined();
+    expect(missing?.ownRequiredMinutesByResource).toBeUndefined();
+  });
+
   it('keeps proportional piece minutes unrounded and treats zero or null parents as unknown', () => {
     const updatedAt = new Date('2026-11-06');
     const source = sourceRow({ FSIGENSHOYORYO: '1' });
