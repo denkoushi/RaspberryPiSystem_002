@@ -76,8 +76,9 @@ export function PlanningBoardBulkEditDialog({
       }
       if (target === resource) {
         // Split bars keep their operation definition when reassigned.
+        const fallbackMinutes = item.originalRequiredMinutes === undefined ? currentMinutes : item.originalRequiredMinutes;
         const targetMinutes = item.opRange ? currentMinutes
-          : item.ownRequiredMinutesByResource?.[resource] ?? item.originalRequiredMinutes;
+          : item.ownRequiredMinutesByResource?.[resource] ?? fallbackMinutes;
         if (targetMinutes == null) unknownDelta += 1;
         else delta += targetMinutes;
       }
