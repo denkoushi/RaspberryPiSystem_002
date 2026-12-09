@@ -134,12 +134,15 @@ test('検査員画面は個体状態を表示し、未確定個体を操作不�
   await page.goto(`/kiosk/part-measurement/self-inspection/sessions/${SESSION_ID}/inspector`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(page.getByText('未：作業者未確定')).toBeVisible();
-  await expect(page.getByText('可：測定可能')).toBeVisible();
-  await expect(page.getByText('未 2')).toBeVisible();
-  await expect(page.getByText('可 1')).toBeVisible();
+  const slot1 = page.getByRole('button', { name: '1：作業者確定済み。検査員測定を開始できます' });
+  const slot2 = page.getByRole('button', { name: '2：作業者未確定。作業者が「入力を保存」すると検査できます' });
+  await expect(slot1).toBeVisible();
+  await expect(slot1).toHaveText('1');
+  await expect(slot1).toHaveAttribute('aria-pressed', 'true');
+  await expect(slot2).toBeVisible();
+  await expect(slot2).toBeDisabled();
+  await expect(slot2).toHaveText('2');
   await expect(page.getByTestId('self-inspection-selected-slot-status')).toContainText('検査員測定可能');
-  await expect(page.getByRole('button', { name: '2：作業者未確定。作業者が「入力を保存」すると検査できます' })).toBeDisabled();
   await expect(page.getByRole('button', { name: '状況更新' })).toBeVisible();
 
   const pane = page.getByTestId('self-inspection-session-right-pane');

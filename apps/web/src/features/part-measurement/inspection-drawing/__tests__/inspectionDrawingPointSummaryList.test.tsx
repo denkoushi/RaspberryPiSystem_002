@@ -101,10 +101,10 @@ describe('InspectionDrawingPointSummaryList', () => {
     expect(button.className).toContain('ring-cyan-300');
   });
 
-  it('wraps measurement value row in twoColumn layout so status label stays visible', () => {
+  it('truncates a long measurement independently of the status in twoColumn layout', () => {
     const points = [makePoint({ id: 'p1', markerNo: 1, testValue: '12345678901234567890' })];
 
-    const { container } = render(
+    render(
       <InspectionDrawingPointSummaryList
         points={points}
         selectedPointId="p1"
@@ -115,10 +115,9 @@ describe('InspectionDrawingPointSummaryList', () => {
       />
     );
 
-    const valueRow = container.querySelector('.min-w-0.whitespace-nowrap');
-    expect(valueRow).toBeTruthy();
-    expect(valueRow?.textContent).toContain('12345678901234567890');
-    expect(screen.getByText('NG')).toBeInTheDocument();
+    const value = screen.getByTitle('12345678901234567890');
+    expect(value).toHaveClass('truncate');
+    expect(screen.getByTestId('measurement-point-summary-status')).toHaveTextContent('NG');
   });
 
   it('calls onSelectPoint when a card is clicked', () => {
@@ -236,6 +235,31 @@ describe('InspectionDrawingPointSummaryList', () => {
       />
     );
     expect(screen.queryByText('作業者')).not.toBeInTheDocument();
+  });
+
+  it('puts the status and operator value in the two compact rows', () => {
+    const name = '長い名称の測定点';
+    render(
+      <InspectionDrawingPointSummaryList
+        points={[makePoint({ id: 'p1', markerNo: 1, name, testValue: '10.018' })]}
+        selectedPointId="p1"
+        onSelectPoint={() => undefined}
+        showMeasurementStatus
+        operatorValues={{ p1: '10.019' }}
+        layout="twoColumn"
+        variant="sidebar"
+      />
+    );
+
+    const card = screen.getByRole('button', { name: /測定点 No\.1/ });
+    expect(card.children).toHaveLength(2);
+    expect(card.children[0]).toContainElement(screen.getByTestId('measurement-point-summary-status'));
+    expect(card.children[0]).toContainElement(screen.getByTitle(`No.1 ${name}`));
+    expect(card.children[1]).toHaveTextContent('10.018');
+    const operatorValue = screen.getByTestId('measurement-point-summary-operator-value');
+    expect(card.children[1]).toContainElement(operatorValue);
+    expect(operatorValue).toHaveTextContent('作業者 10.019');
+    expect(screen.getByRole('list', { name: '測定点一覧' })).toHaveClass('pb-8');
   });
 
   it('shows empty message when there are no points', () => {

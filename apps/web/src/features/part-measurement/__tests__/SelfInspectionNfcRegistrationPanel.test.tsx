@@ -64,7 +64,7 @@ describe('SelfInspectionNfcRegistrationPanel', () => {
     expect(screen.getByText('未登録のNFCタグです。')).toBeInTheDocument();
   });
 
-  it('suppresses the inline message when the session header owns message placement', () => {
+  it('suppresses inline messages when messagePlacement is external', () => {
     render(
       <SelfInspectionNfcRegistrationPanel
         registration={makeRegistration({ message: '未登録のNFCタグです。' })}
@@ -72,6 +72,22 @@ describe('SelfInspectionNfcRegistrationPanel', () => {
         messagePlacement="external"
       />
     );
+    expect(screen.getByText('使用前点検（この入力件）')).toBeInTheDocument();
+    expect(screen.queryByText('未登録のNFCタグです。')).not.toBeInTheDocument();
+  });
+
+  it('renders inline two-column fields without heading in compact mode', () => {
+    render(
+      <SelfInspectionNfcRegistrationPanel
+        registration={makeRegistration({ message: '未登録のNFCタグです。' })}
+        requireMeasuringInstrumentTag={true}
+        messagePlacement="external"
+        compact
+      />
+    );
+    expect(screen.getByText('計測機器').parentElement).toHaveClass('flex');
+    expect(screen.getByText('測定者').parentElement).toHaveClass('flex');
+    expect(screen.queryByText('使用前点検（この入力件）')).not.toBeInTheDocument();
     expect(screen.queryByText('未登録のNFCタグです。')).not.toBeInTheDocument();
   });
 

@@ -21,7 +21,7 @@ function makePoint(overrides: Partial<InspectionDrawingPoint> = {}): InspectionD
 }
 
 describe('InspectionDrawingValuePanel', () => {
-  it('uses enlarged tolerance text and horizontal inputs for self_inspection_options with dropdown', () => {
+  it('puts the tolerance beside the point name and keeps horizontal inputs for self_inspection_options with dropdown', () => {
     const { container } = render(
       <InspectionDrawingValuePanel
         point={makePoint()}
@@ -30,9 +30,12 @@ describe('InspectionDrawingValuePanel', () => {
       />
     );
 
-    const tolerance = container.querySelector('.text-2xl');
-    expect(tolerance).toBeTruthy();
-    expect(tolerance?.textContent).toContain('基準 10 / -0.1〜+0.1');
+    const tolerance = screen.getByText('基準 10 / -0.1〜+0.1');
+    const header = tolerance.parentElement;
+    expect(header).toHaveClass('flex', 'flex-wrap');
+    expect(header).toHaveTextContent('No.1');
+    expect(screen.getByLabelText('測定値選択')).toHaveClass('!min-h-8');
+    expect(screen.getByLabelText('測定値（直接入力）')).toHaveClass('!min-h-8');
 
     expect(screen.getByText('測定値選択')).toBeInTheDocument();
     expect(screen.queryByText('候補から選択')).toBeNull();

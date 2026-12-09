@@ -9,7 +9,8 @@ import {
   inspectionDrawingPointSummaryListSidebarClassName,
   inspectionDrawingPointSummaryListSidebarSectionClassName,
   inspectionDrawingPointSummaryListSidebarTitleClassName,
-  inspectionDrawingPointSummaryListSidebarTwoColumnClassName
+  inspectionDrawingPointSummaryListSidebarTwoColumnClassName,
+  inspectionDrawingPointSummaryListSidebarTwoColumnSectionClassName
 } from './inspectionDrawingKioskUi';
 import { inspectionDrawingSopTargetProps } from './inspectionDrawingSopAnnotations';
 import {
@@ -33,7 +34,7 @@ type Props = {
   /** 入力値と OK/NG 等の状態を表示（自主検査セッション向け・opt-in） */
   showMeasurementStatus?: boolean;
   inputStatusByPointId?: Record<string, MeasurementPointInputStatus>;
-  /** 検査員画面向け: 点ID → 作業者の測定値（PASS/FAIL は OK/NG 表示）。指定時のみ3行目に表示 */
+  /** 検査員画面向け: 点ID → 作業者の測定値（PASS/FAIL は OK/NG 表示）。指定時のみ表示 */
   operatorValues?: Record<string, string>;
   measurementStatusOverrides?: Record<
     string,
@@ -93,15 +94,17 @@ export function InspectionDrawingPointSummaryList({
   }
 
   const sorted = sortByMarkerNo(points);
-  const listClassName =
-    layout === 'twoColumn'
-      ? inspectionDrawingPointSummaryListSidebarTwoColumnClassName
-      : inspectionDrawingPointSummaryListSidebarClassName;
+  const isTwoColumn = layout === 'twoColumn';
+  const listClassName = isTwoColumn
+    ? inspectionDrawingPointSummaryListSidebarTwoColumnClassName
+    : inspectionDrawingPointSummaryListSidebarClassName;
 
   return (
     <div
       {...inspectionDrawingSopTargetProps('point-list')}
-      className={inspectionDrawingPointSummaryListSidebarSectionClassName}
+      className={isTwoColumn
+        ? inspectionDrawingPointSummaryListSidebarTwoColumnSectionClassName
+        : inspectionDrawingPointSummaryListSidebarSectionClassName}
       data-self-inspection-point-summary-list
     >
       <p className={inspectionDrawingPointSummaryListSidebarTitleClassName}>測定点一覧</p>
@@ -117,6 +120,30 @@ export function InspectionDrawingPointSummaryList({
               : null;
             const testValueDisplay = showMeasurementStatus ? displayRaw(pt.testValue) : null;
             const statusOverride = measurementStatusOverrides[pt.id];
+            const status = inputStatus ? (
+              <span
+                className={clsx(
+                  'shrink-0 text-xs font-bold',
+                  statusOverride
+                    ? OVERRIDE_STATUS_CLASS[statusOverride.tone]
+                    : STATUS_CLASS[inputStatus] ?? 'text-white/60'
+                )}
+                data-testid="measurement-point-summary-status"
+              >
+                {statusOverride?.label ?? MEASUREMENT_POINT_INPUT_STATUS_LABEL[inputStatus]}
+              </span>
+            ) : null;
+            const operatorValue = operatorValues ? displayRaw(operatorValues[pt.id] ?? '') : null;
+            const operatorValueLabel = operatorValue !== null ? (
+              <span
+                className={clsx('min-w-0 whitespace-nowrap text-white/75', isTwoColumn && 'truncate')}
+                title={isTwoColumn ? `作業者 ${operatorValue}` : undefined}
+                data-testid="measurement-point-summary-operator-value"
+              >
+                <span className="text-white/50">作業者</span>{' '}
+                <span className="font-semibold text-sky-300 tabular-nums">{operatorValue}</span>
+              </span>
+            ) : null;
             return (
               <div key={pt.id} ref={selected ? selectedItemRef : undefined} role="listitem" className="min-w-0">
                 <button
@@ -128,55 +155,50 @@ export function InspectionDrawingPointSummaryList({
                   className={clsx(
                     inspectionDrawingPointSummaryListSidebarCardClassName,
                     selected &&
-                      (layout === 'twoColumn'
+                      (isTwoColumn
                         ? inspectionDrawingPointSummaryListSidebarCardSelectedClassName
                         : 'border-cyan-300 bg-cyan-950/40 ring-2 ring-cyan-300/80')
                   )}
                   onPointerDownCapture={onSelectPointerDownCapture}
                   onClick={() => onSelectPoint(pt.id)}
                 >
-                  <span className="break-all [overflow-wrap:anywhere]">
-                    <span className={clsx('font-bold', selected ? (layout === 'twoColumn' ? 'text-cyan-100' : 'text-cyan-200') : 'text-white/80')}>
-                      No.{pt.markerNo}
+                  <span className={isTwoColumn ? 'flex w-full min-w-0 items-center justify-between gap-1' : undefined}>
+                    <span className={isTwoColumn ? 'flex min-w-0 items-center' : 'break-all [overflow-wrap:anywhere]'}>
+                      <span
+                        className={isTwoColumn ? 'truncate' : undefined}
+                        title={isTwoColumn ? `No.${pt.markerNo} ${displayName}` : undefined}
+                      >
+                        <span className={clsx('font-bold', selected ? (isTwoColumn ? 'text-cyan-100' : 'text-cyan-200') : 'text-white/80')}>
+                          No.{pt.markerNo}
+                        </span>
+                        <span className="ml-1 font-semibold">{displayName}</span>
+                      </span>
+                      {inspectionDrawingPointHasCalloutTip(pt) ? (
+                        <span className="ml-1 shrink-0 align-middle text-[0.62rem] font-extrabold text-amber-300">
+                          {pt.calloutDims?.length
+                            ? `寸${pt.calloutDims.map((dim) => dim.dir.toUpperCase()).sort().join('')}`
+                            : '指'}
+                        </span>
+                      ) : null}
                     </span>
-                    <span className="ml-1 font-semibold">{displayName}</span>
-                    {inspectionDrawingPointHasCalloutTip(pt) && pt.calloutDims?.length ? (
-                      <span className="ml-1 align-middle text-[0.62rem] font-extrabold text-amber-300">寸{pt.calloutDims.map((dim) => dim.dir.toUpperCase()).sort().join('')}</span>
-                    ) : inspectionDrawingPointHasCalloutTip(pt) ? (
-                      <span className="ml-1 align-middle text-[0.62rem] font-extrabold text-amber-300">指</span>
-                    ) : null}
+                    {isTwoColumn ? status : null}
                   </span>
                   {showMeasurementStatus ? (
                     <>
-                      <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 text-white/75">
-                        <span className="min-w-0 whitespace-nowrap">
-                          <span className="text-white/50">測定値</span> {testValueDisplay}
-                        </span>
-                        {inputStatus ? (
-                          <span
-                            className={clsx(
-                              'shrink-0 text-xs font-bold',
-                              statusOverride
-                                ? OVERRIDE_STATUS_CLASS[statusOverride.tone]
-                                : STATUS_CLASS[inputStatus] ?? 'text-white/60'
-                            )}
-                            data-testid="measurement-point-summary-status"
-                          >
-                            {statusOverride?.label ?? MEASUREMENT_POINT_INPUT_STATUS_LABEL[inputStatus]}
-                          </span>
-                        ) : null}
-                      </span>
-                      {operatorValues ? (
+                      <span className={clsx(
+                        'flex min-w-0 items-center justify-between',
+                        isTwoColumn ? 'gap-1' : 'flex-wrap gap-x-2 text-white/75'
+                      )}>
                         <span
-                          className="min-w-0 whitespace-nowrap text-white/75"
-                          data-testid="measurement-point-summary-operator-value"
+                          className={clsx('min-w-0', isTwoColumn ? 'truncate font-semibold tabular-nums' : 'whitespace-nowrap')}
+                          title={isTwoColumn ? testValueDisplay ?? undefined : undefined}
                         >
-                          <span className="text-white/50">作業者</span>{' '}
-                          <span className="font-semibold text-sky-300 tabular-nums">
-                            {displayRaw(operatorValues[pt.id] ?? '')}
-                          </span>
+                          {!isTwoColumn ? <><span className="text-white/50">測定値</span>{' '}</> : null}
+                          {testValueDisplay}
                         </span>
-                      ) : null}
+                        {isTwoColumn ? operatorValueLabel : status}
+                      </span>
+                      {!isTwoColumn ? operatorValueLabel : null}
                     </>
                   ) : pt.valueKind === 'judgement' ? (
                     <span className="break-all [overflow-wrap:anywhere] font-semibold text-cyan-100">OK/NG判定</span>

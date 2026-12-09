@@ -133,9 +133,17 @@ export function InspectionDrawingValuePanel({
     onCommitValue({ pointId: point.id, value, source });
   };
 
+  const isSelfInspectionOptions = valueInputMode === 'self_inspection_options';
+  const panelClassName = clsx(
+    'flex flex-col rounded-lg border border-white/15 bg-slate-900/60 text-white',
+    isSelfInspectionOptions ? 'gap-1.5 p-1.5' : 'gap-3 p-4'
+  );
+  const headerClassName = isSelfInspectionOptions ? 'flex flex-wrap items-baseline gap-x-2' : undefined;
+  const pointNameClassName = clsx('font-bold', isSelfInspectionOptions ? 'text-sm' : 'text-lg');
+
   if (!point) {
     return (
-      <div className="rounded border border-white/15 bg-slate-900/80 p-4 text-sm text-white/60">
+      <div className={clsx('rounded border border-white/15 bg-slate-900/80 text-sm text-white/60', isSelfInspectionOptions ? 'p-1.5' : 'p-4')}>
         図面上の測定点を選んでください。
       </div>
     );
@@ -153,19 +161,20 @@ export function InspectionDrawingValuePanel({
       emitCommit(value, 'dropdown');
     };
     return (
-      <div className="flex flex-col gap-3 rounded-lg border border-white/15 bg-slate-900/60 p-4 text-white" data-testid="inspection-drawing-value-panel">
-        <div>
-          <p className="text-lg font-bold">
+      <div className={panelClassName} data-testid="inspection-drawing-value-panel">
+        <div className={headerClassName}>
+          <p className={pointNameClassName}>
             {pointDisplayName}（No.{point.markerNo}）
           </p>
-          <p className="text-2xl text-white/80">管用ネジ形状の判定</p>
+          <p className={isSelfInspectionOptions ? 'text-sm text-white/80' : 'text-2xl text-white/80'}>管用ネジ形状の判定</p>
         </div>
         <div className="grid grid-cols-2 gap-2" role="group" aria-label="管用ネジの判定">
           <button
             type="button"
             disabled={readOnly}
             className={clsx(
-              'min-h-16 rounded-md border text-xl font-extrabold disabled:cursor-not-allowed disabled:opacity-40',
+              'rounded-md border font-extrabold disabled:cursor-not-allowed disabled:opacity-40',
+              isSelfInspectionOptions ? 'min-h-11 text-lg' : 'min-h-16 text-xl',
               point.testValue === 'PASS'
                 ? 'border-emerald-300 bg-emerald-400 text-emerald-950'
                 : 'border-emerald-300/40 bg-emerald-950/40 text-emerald-100 hover:bg-emerald-900/60'
@@ -178,7 +187,8 @@ export function InspectionDrawingValuePanel({
             type="button"
             disabled={readOnly}
             className={clsx(
-              'min-h-16 rounded-md border text-xl font-extrabold disabled:cursor-not-allowed disabled:opacity-40',
+              'rounded-md border font-extrabold disabled:cursor-not-allowed disabled:opacity-40',
+              isSelfInspectionOptions ? 'min-h-11 text-lg' : 'min-h-16 text-xl',
               point.testValue === 'FAIL'
                 ? 'border-red-300 bg-red-400 text-red-950'
                 : 'border-red-300/40 bg-red-950/40 text-red-100 hover:bg-red-900/60'
@@ -201,7 +211,6 @@ export function InspectionDrawingValuePanel({
     ? resolveSelfInspectionTemplateItemInputStatus(savedTemplateItem, '') === 'tolerance_error'
     : 'error' in toleranceBoundsFromPoint(point, { measurementLabelSettings });
 
-  const isSelfInspectionOptions = valueInputMode === 'self_inspection_options';
   const showDropdown =
     optionResult?.mode === 'dropdown_and_free' && optionResult.options.length > 0;
   const showDimensionHundredths =
@@ -216,12 +225,13 @@ export function InspectionDrawingValuePanel({
     : '';
   const dimensionActiveSlot = pendingHundredthsDigit === null ? 0 : 1;
   const dropdownHint =
-    optionResult?.mode === 'free_only' && optionResult.reason && valueInputMode === 'self_inspection_options'
+    optionResult?.mode === 'free_only' && optionResult.reason && isSelfInspectionOptions
       ? optionResult.reason
       : null;
-  const toleranceClassName = isSelfInspectionOptions ? 'text-2xl text-white/80' : 'text-sm text-white/70';
+  const toleranceClassName = isSelfInspectionOptions ? 'text-base font-semibold text-white/90' : 'text-sm text-white/70';
   const pointDisplayName = formatInspectionDrawingPointDisplayName(point);
 
+  const compactInputClassName = '!min-h-8 !px-2';
   const manualInputField = (
     <input
       value={point.testValue}
@@ -244,7 +254,11 @@ export function InspectionDrawingValuePanel({
       }}
       disabled={readOnly}
       inputMode="decimal"
-      className={clsx(kioskInputClassName, 'box-border w-full min-w-0 max-w-full')}
+      className={clsx(
+        kioskInputClassName,
+        'box-border w-full min-w-0 max-w-full',
+        isSelfInspectionOptions && compactInputClassName
+      )}
       autoFocus={!showDropdown}
       key={
         onCommitValue
@@ -275,9 +289,9 @@ export function InspectionDrawingValuePanel({
   };
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-white/15 bg-slate-900/60 p-4 text-white" data-testid="inspection-drawing-value-panel">
-      <div>
-        <p className="text-lg font-bold">
+    <div className={panelClassName} data-testid="inspection-drawing-value-panel">
+      <div className={headerClassName}>
+        <p className={pointNameClassName}>
           {pointDisplayName}（No.{point.markerNo}）
         </p>
         <p className={toleranceClassName}>
@@ -287,14 +301,14 @@ export function InspectionDrawingValuePanel({
         </p>
       </div>
       {isSelfInspectionOptions && showDropdown ? (
-        <div className="grid grid-cols-2 gap-2">
-          <label className="grid min-w-0 gap-1 text-sm font-semibold">
+        <div className="grid grid-cols-2 gap-1.5">
+          <label className="grid min-w-0 gap-0.5 text-sm font-semibold">
             測定値選択
             <div className={inspectionDrawingBoundedSelectShellClassName}>
               <select
                 value=""
                 disabled={readOnly}
-                className={inspectionDrawingMeasurementValueSelectClassName}
+                className={clsx(inspectionDrawingMeasurementValueSelectClassName, compactInputClassName)}
                 onChange={(e) => {
                   const v = e.target.value;
                   if (!v) return;
@@ -317,12 +331,12 @@ export function InspectionDrawingValuePanel({
               </select>
             </div>
           </label>
-          <label className="grid min-w-0 gap-1 text-sm font-semibold">
+          <label className="grid min-w-0 gap-0.5 text-sm font-semibold">
             測定値（直接入力）
             {manualInputField}
           </label>
           {showDimensionHundredths ? (
-            <div className="col-span-2 grid gap-2 rounded border border-white/10 bg-slate-950/40 p-2">
+            <div className="col-span-2 grid gap-0.5 rounded border border-white/10 bg-slate-950/40 p-1">
               <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="font-semibold text-white/75">
                   {dimensionKeypadDigitCount === 2 ? '百分台・千分台' : '百分台'}
@@ -404,7 +418,7 @@ export function InspectionDrawingValuePanel({
               </div>
             </label>
           ) : null}
-          <label className="grid gap-1 text-sm font-semibold">
+          <label className={clsx('grid text-sm font-semibold', isSelfInspectionOptions ? 'gap-0.5' : 'gap-1')}>
             測定値{showDropdown ? '（直接入力）' : ''}
             {manualInputField}
           </label>
