@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 
-import { stocktakePartKey, stocktakePartMatchKey } from '@raspi-system/slip-match-core';
+import { stocktakePartMatchKey, stocktakeSamePartTargets } from '@raspi-system/slip-match-core';
 import { parse } from 'csv-parse/sync';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
@@ -114,23 +114,28 @@ async function writeStocktakeTargets(valid: TargetWrite[], errors: { line: numbe
       // 棚付き登録と直列化し、複数の部品ロックは常に同じ順で取る。
       const lockKeys = [...new Set(valid.map(stocktakePartLockKey))].sort();
       for (const key of lockKeys) await lockByTextKey(tx, key);
+      // 製番ごとの既存の記録は1回だけ読み、作った記録も手元の一覧に足す。
+      const existing = await tx.stocktakeTarget.findMany({
+        where: { fseiban: { in: [...new Set(valid.map(row => row.fseiban))], mode: 'insensitive' } },
+        select: { id: true, fseiban: true, fhincd: true }
+      });
+      const bySeiban = new Map<string, { id: string; fseiban: string | null; fhincd: string | null }[]>();
+      const remember = (target: { id: string; fseiban: string | null; fhincd: string | null }) => {
+        const key = (target.fseiban ?? '').toUpperCase();
+        bySeiban.set(key, [...bySeiban.get(key) ?? [], target]);
+      };
+      existing.forEach(remember);
       let added = 0;
       for (const row of valid) {
         const { fseiban, fhincd, ...metadata } = row;
         const data = { ...metadata, listed: true };
-        const candidates = await tx.stocktakeTarget.findMany({
-          where: { fseiban: { equals: fseiban, mode: 'insensitive' } },
-          select: { id: true, fseiban: true, fhincd: true }
-        });
-        const exactKey = stocktakePartKey(row);
-        const matchKey = stocktakePartMatchKey(row);
-        const exact = candidates.filter(target => stocktakePartKey(target) === exactKey);
-        const matching = exact.length ? exact : candidates.filter(target => stocktakePartMatchKey(target) === matchKey);
+        const matching = stocktakeSamePartTargets(bySeiban.get(fseiban.toUpperCase()) ?? [], row);
         if (matching.length) {
           await tx.stocktakeTarget.updateMany({ where: { id: { in: matching.map(target => target.id) } }, data });
           continue;
         }
-        await tx.stocktakeTarget.create({ data: { ...data, fseiban, fhincd } });
+        const created = await tx.stocktakeTarget.create({ data: { ...data, fseiban, fhincd }, select: { id: true } });
+        remember({ id: created.id, fseiban, fhincd });
         added++;
       }
       return { added, updated: valid.length - added, errors };

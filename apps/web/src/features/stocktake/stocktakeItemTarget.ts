@@ -1,4 +1,4 @@
-import { stocktakePartKey, stocktakePartMatchKey, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { stocktakePartMatchKey, stocktakeSamePartTargets, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
 import { stocktakeSearchWords, type StocktakeSearchWords } from './stocktakeSearch';
 
@@ -11,13 +11,8 @@ export const hasStocktakePart = (row: HaizenOverviewRow): row is StocktakeItem =
 
 /** The record that already stands for this placed part on this shelf, if any. */
 export function findStocktakeTargetOf(targets: StocktakeTargetDto[], row: HaizenOverviewRow) {
-  const key = stocktakePartMatchKey(row);
-  if (!key) return undefined;
-  const exactKey = stocktakePartKey(row);
   const shelf = row.shelfCodeRaw.toUpperCase();
-  const sameShelf = targets.filter(target => target.shelfCodeRaw?.toUpperCase() === shelf);
-  return sameShelf.find(target => stocktakePartKey(target) === exactKey)
-    ?? sameShelf.find(target => stocktakePartMatchKey(target) === key);
+  return stocktakeSamePartTargets(targets.filter(target => target.shelfCodeRaw?.toUpperCase() === shelf), row)[0];
 }
 
 export function buildStocktakeItemSearchIndex(rows: HaizenOverviewRow[], shelfName: (code: string) => string): StocktakeItemEntry[] {

@@ -94,7 +94,7 @@ describe('importStocktakeTargetsFromXlsx', () => {
     expect(mocks.create).toHaveBeenCalledTimes(1);
     expect(mocks.create).toHaveBeenCalledWith({ data: {
       fseiban: 'AB1', fhincd: 'P-1', machineName: '機種A', partName: '部品', quantity: 3, sortOrder: 0, listed: true
-    } });
+    }, select: { id: true } });
   });
 
   it.each([
@@ -118,7 +118,7 @@ describe('importStocktakeTargetsFromXlsx', () => {
       expect(mocks.create).not.toHaveBeenCalled();
     } else {
       expect(mocks.updateMany).not.toHaveBeenCalled();
-      expect(mocks.create).toHaveBeenCalledWith({ data: expect.objectContaining({ fhincd }) });
+      expect(mocks.create).toHaveBeenCalledWith({ data: expect.objectContaining({ fhincd }), select: { id: true } });
     }
   });
 

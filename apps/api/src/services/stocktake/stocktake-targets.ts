@@ -7,6 +7,7 @@ import {
   stocktakeHasPart,
   stocktakePartKey,
   stocktakePartMatchKey,
+  stocktakeSamePartTargets,
   type StocktakePart,
   type StocktakeSlipPart,
   type StocktakeSlipKind,
@@ -333,10 +334,7 @@ export const stocktakePartLockKey = (pair: PartPair) =>
   'stocktake-target:' + JSON.stringify(stocktakePartMatchKey(pair));
 
 export function findMatchingStocktakeTarget<T extends Pick<StocktakeTargetDto, 'fseiban' | 'fhincd'>>(targets: T[], part: PartPair) {
-  const exactKey = stocktakePartKey(part);
-  const matchKey = stocktakePartMatchKey(part);
-  return targets.find(target => stocktakePartKey(target) === exactKey)
-    ?? (matchKey ? targets.find(target => stocktakePartMatchKey(target) === matchKey) : undefined);
+  return stocktakeSamePartTargets(targets, part)[0];
 }
 
 const duplicatePartError = () => new ApiError(409, '同じ棚にこの部品の記録があります。どちらかを消してください');

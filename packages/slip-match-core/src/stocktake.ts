@@ -57,6 +57,15 @@ export function stocktakePartMatchKey(target: StocktakePartPair): string | null 
     : null;
 }
 
+/** Records of the same part: the exact part number if any, otherwise those equal without a numeric branch suffix. */
+export function stocktakeSamePartTargets<T extends StocktakePartPair>(targets: readonly T[], part: StocktakePartPair): T[] {
+  const exactKey = stocktakePartKey(part);
+  const matchKey = stocktakePartMatchKey(part);
+  if (!matchKey) return [];
+  const exact = targets.filter(target => stocktakePartKey(target) === exactKey);
+  return exact.length ? exact : targets.filter(target => stocktakePartMatchKey(target) === matchKey);
+}
+
 export function stocktakeHasSlip(target: Pick<StocktakeTargetDto, 'transferOrderBarcodeRaw' | 'actualSlipRaw'>): boolean {
   return Boolean(target.transferOrderBarcodeRaw || target.actualSlipRaw);
 }
