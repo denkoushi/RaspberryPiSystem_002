@@ -337,7 +337,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     const bar = latest.current.currentBars.get(original.item.itemId) ?? original;
     const next = keepOpen || focusedPartKey !== bar.partKey || (sharedChain && chainOwner !== singleResourceCd) ? bar.partKey : null;
     onTestBarAnchorChange?.(next ? bar.item : null);
-    if (bar.item.kind === 'test') { sharedChain?.focus(null, bar.resource); setFocusedPartKey(null); setCurrentItemId(null); testBarControls?.select(bar.item, true); onChainFocus?.(bar.resource); return; }
+    if (bar.item.kind === 'test') { sharedChain?.focus(null, bar.resource); setFocusedPartKey(null); setCurrentItemId(null); setPressedItemId(null); testBarControls?.select(bar.item, true); onChainFocus?.(bar.resource); return; }
     if (testBarControls?.selectedBar) testBarControls.select(testBarControls.selectedBar, false);
     if (singleResourceCd) onChainFocus?.(singleResourceCd);
     if (sharedChain) sharedChain.focus(next, singleResourceCd); else setFocusedPartKey(next);
@@ -610,7 +610,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
       {!sharedSeibanLegend && seibanColors && (showShelf
         ? <PlanningBoardSeibanShelf extraChipHeight={removedChipHeight} topToggle={category === 'grinding'} ref={legend} interactionRef={localShelf} writePending={resourceOrderPending} onDragPreview={setDragPreview} onSelectionPreview={setShelfSelection} selectionDrop={selectedPreview?.drop ?? null} onPlaced={revealPlaced} getDrop={getShelfDrop} resources={shelfResources} actions={shelfActions} category={category} resourceActionsRef={setLocalActionsContainer}
           onArrivalChange={interaction.onArrivalChange} onFirstProcessArrivalChange={interaction.onFirstProcessArrivalChange} disabled={!forward || interaction.disabled || interaction.dragDisabled || interaction.pieceDisabled || interaction.pinMode} columns={shelfColumns} seibanColors={seibanColors} focusedSeiban={focusedSeiban}
-          highlightedItemId={[...interaction.selectedItemIds].at(-1) ?? null} onFocusedSeibanChange={setFocusedSeiban} onFocusSeiban={focusSeiban} />
+          highlightedItemId={(!singleGroup && showChain ? pressedItemId : null) ?? [...interaction.selectedItemIds].at(-1) ?? null} onFocusedSeibanChange={setFocusedSeiban} onFocusSeiban={focusSeiban} />
         : <PlanningBoardSeibanLegend ref={legend} seibanColors={seibanColors}
           focusedSeiban={focusedSeiban} onFocusedSeibanChange={setFocusedSeiban} onFocusSeiban={focusSeiban} />)}
       {forward && <PlanningBoardForwardQueuePopover ref={queuePopover} folded={Boolean(singleGroup)} layout={currentLayout} scale={scale} resourceNameMap={resourceNameMap} {...interaction} canMoveResource={canMoveResource} viewport={viewport} lanes={availableDragLanes} start={layout.start} dayWidth={dayWidth} focusedSeiban={focusedSeiban} onDragPreview={setDragPreview} dragStore={dragStore} draggedItemId={selectionFallback?.bar.item.itemId ?? null} onResourceReorder={rowActions.onResourceReorder} onResourceMove={rowActions.onResourceMove} dragDisabled={interaction.dragDisabled || Boolean(interaction.pinMode)} />}

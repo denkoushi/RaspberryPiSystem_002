@@ -1,4 +1,4 @@
-import { combineStocktakeSlipMatch, STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakePartKey, type StocktakePart, type StocktakeSlipPart, type StocktakeSlipKind, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { combineStocktakeSlipMatch, STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakePartMatchKey, type StocktakePart, type StocktakeSlipPart, type StocktakeSlipKind, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -82,7 +82,7 @@ export function StocktakePhone() {
   const targets = query.data?.targets ?? [];
   const target = targets.find(target => target.id === selectedId);
   const groups = groupStocktakeTargets(targets);
-  const siblings = target ? groups.get(stocktakePartKey(target)) ?? [] : [];
+  const siblings = target ? groups.get(stocktakePartMatchKey(target)) ?? [] : [];
   const hitTargets = hit ? targets.filter(target => hit.targetIds.includes(target.id)) : [];
   const slipMatch = target ? combineStocktakeSlipMatch(target) : null;
   const completed = query.data?.completed ?? 0;
@@ -173,7 +173,7 @@ export function StocktakePhone() {
       const withSlip = await setStocktakeSlip(target.id, slip.kind, slip.raw, true);
       updateTarget(target.id, () => withSlip);
     }
-    setNotice({ text: groups.has(stocktakePartKey(part))
+    setNotice({ text: groups.has(stocktakePartMatchKey(part))
       ? '部品を決めました。同じ部品の記録とつながりました' : '部品を決めました' });
   }
 
@@ -368,7 +368,7 @@ export function StocktakePhone() {
               className={panel + ' flex shrink-0 items-center gap-2.5 px-3 py-2.5 text-left'}>
               <span className="min-w-0 flex-1">
                 <strong className="block truncate text-[17px] font-black">
-                  <StocktakePartName target={target} places={groups.get(stocktakePartKey(target))?.length} />
+                  <StocktakePartName target={target} places={groups.get(stocktakePartMatchKey(target))?.length} />
                 </strong>
                 <span className="mt-1 flex items-center gap-2 whitespace-nowrap text-sm font-bold">
                   <span className={'min-w-0 max-w-full shrink-0 truncate rounded-lg px-2 font-extrabold ' +

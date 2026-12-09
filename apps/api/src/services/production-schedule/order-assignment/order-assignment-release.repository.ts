@@ -3,7 +3,6 @@ import type { PrismaClient } from '@prisma/client';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildProductionScheduleEffectiveCompletedSql } from '../production-schedule-effective-completion.sql.js';
 import { buildFkojunstProductionScheduleListVisibleScalarSql } from '../policies/fkojunst-production-schedule-list-visibility.policy.js';
-import { buildMaxProductNoWinnerCondition } from '../row-resolver/index.js';
 import { acquireUnifiedOrderSlotLocksInTransaction } from './production-schedule-unified-order-slot.service.js';
 
 const MANUAL_ORDER_SLOT_MIN = 1;
@@ -52,12 +51,12 @@ export async function findStaleOrderAssignmentCandidates(
       ON "fkmail"."csvDashboardRowId" = "cdr"."id"
       AND "fkmail"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
     WHERE "a"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+      -- 「見えない行」の枝(NOT winner)は、winner 条件に印(supersededAt)の判定が入ってから
+      -- 括弧が無いため (NOT 印なし) AND (先頭の1行) と解釈され、常に偽だった。winner 条件を
+      -- 括弧で包んだときに動きが変わらないよう、その枝を外している。解除の対象を広げるかは別に決める。
       AND (
-        NOT ${buildMaxProductNoWinnerCondition('cdr')}
-        OR (
         ${buildProductionScheduleEffectiveCompletedSql()}
-          OR NOT ${buildFkojunstProductionScheduleListVisibleScalarSql()}
-        )
+        OR NOT ${buildFkojunstProductionScheduleListVisibleScalarSql()}
       )
     ORDER BY "a"."location" ASC, "a"."resourceCd" ASC, "a"."orderNumber" DESC
   `;

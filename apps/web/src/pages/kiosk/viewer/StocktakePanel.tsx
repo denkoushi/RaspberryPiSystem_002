@@ -1,4 +1,4 @@
-import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakeHasSlip, stocktakeMailLabel, stocktakeMailParts, stocktakePartKey, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakeHasSlip, stocktakeMailLabel, stocktakeMailParts, stocktakePartMatchKey, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Dialog } from '../../../components/ui/Dialog';
@@ -17,6 +17,7 @@ import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 
 import { startStocktakeMail, useStocktakeMailSend } from './stocktakeMailSend';
 import { StocktakeDock, StocktakeRecord } from './StocktakeRecord';
+import { useStagedRowCount } from './useStagedRowCount';
 import { useViewerStocktakeRecord } from './useViewerStocktakeRecord';
 
 import type { StocktakeItemToggle } from './useStocktakeItemToggle';
@@ -136,10 +137,10 @@ export function StocktakePanel({ targets, completed, mailDomain, enabled, words,
   const sentSeen = useRef(mail.sent);
   const flow = useViewerStocktakeRecord(targets, text => setNotice({ text }));
   const { target, scan, busy } = flow;
-  const groups = groupStocktakeTargets(targets);
+  // The list is drawn in stages, so these are kept between the renders that add rows.
+  const groups = useMemo(() => groupStocktakeTargets(targets), [targets]);
   const listFilter = filter === 'items' ? 'all' : filter;
-  const matched = filterStocktakeTargets(targets, listFilter, words);
-  const visible = stocktakeUnlinkedFirst(matched);
+  const visible = useMemo(() => stocktakeUnlinkedFirst(filterStocktakeTargets(targets, listFilter, words)), [targets, listFilter, words]);
   const searchIndex = useMemo(() => buildStocktakeSearchIndex(filterStocktakeTargets(targets, listFilter)), [targets, listFilter]);
   const itemIndex = useMemo(() => buildStocktakeItemSearchIndex(items, shelfName), [items, shelfName]);
   const visibleItems = useMemo(() => {
@@ -147,6 +148,9 @@ export function StocktakePanel({ targets, completed, mailDomain, enabled, words,
     return itemIndex.filter(entry => matchesViewerSearch(entry, needles));
   }, [itemIndex, words]);
   const [focusId, setFocusId] = useState<string | null>(null);
+  const shownRows = filter === 'items' ? visibleItems : visible;
+  const focusIndex = focusId ? shownRows.findIndex(entry => ('row' in entry ? entry.row.id : entry.id) === focusId) : -1;
+  const drawn = useStagedRowCount(shownRows.length, filter + '\0' + JSON.stringify(words), focusIndex + 1);
   const rows = useRef(new Map<string, HTMLElement>());
   const searching = searchOpen && !target && scan === null;
 
@@ -175,7 +179,7 @@ export function StocktakePanel({ targets, completed, mailDomain, enabled, words,
   }, [notice]);
 
   return <><div className="relative flex min-h-0 flex-1 flex-col">
-    {target ? <StocktakeRecord key={target.id} target={target} siblings={groups.get(stocktakePartKey(target)) ?? []}
+    {target ? <StocktakeRecord key={target.id} target={target} siblings={groups.get(stocktakePartMatchKey(target)) ?? []}
       targets={targets} flow={flow} /> : <div className="flex min-h-0 flex-1 flex-col" inert={scan !== null}>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-inv-line px-3 py-2.5">
         <div role="group" aria-label="絞り込み" className={segment}>
@@ -191,7 +195,7 @@ export function StocktakePanel({ targets, completed, mailDomain, enabled, words,
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {filter !== 'items' && !item.ready ? <p className="flex-1 p-3 text-inv-muted">読込中…</p>
           : (filter === 'items' ? visibleItems.length : visible.length) === 0 && <p className="m-auto text-[22px] text-inv-faint">ありません</p>}
-        {filter === 'items' && visibleItems.map(({ row }) => <div key={row.id} ref={element => { if (element) rows.current.set(row.id, element); else rows.current.delete(row.id); }}
+        {filter === 'items' && visibleItems.slice(0, drawn).map(({ row }) => <div key={row.id} ref={element => { if (element) rows.current.set(row.id, element); else rows.current.delete(row.id); }}
           className={'grid w-full items-center gap-3 border-b px-3 py-3 '
             + (enabled === false ? 'grid-cols-[minmax(0,1fr)_auto] ' : 'grid-cols-[minmax(0,1fr)_auto_120px] ')
             + (focusId === row.id ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line')}>
@@ -202,14 +206,14 @@ export function StocktakePanel({ targets, completed, mailDomain, enabled, words,
           <span className="whitespace-nowrap text-right text-[19px] font-extrabold text-inv-amber">{shelfName(row.shelfCodeRaw)}</span>
           {enabled !== false && <TargetButton row={row} item={item} />}
         </div>)}
-        {filter !== 'items' && visible.map(target => <button key={target.id} type="button" disabled={busy} ref={element => { if (element) rows.current.set(target.id, element); else rows.current.delete(target.id); }}
+        {filter !== 'items' && visible.slice(0, drawn).map(target => <button key={target.id} type="button" disabled={busy} ref={element => { if (element) rows.current.set(target.id, element); else rows.current.delete(target.id); }}
           onClick={() => { flow.clearError(); flow.open(target.id); }}
           className={'grid w-full grid-cols-[minmax(0,1fr)_92px] items-center gap-4 border-b py-3 pl-4 pr-3.5 text-left '
             + (focusId === target.id ? 'border-inv-cyan bg-inv-cyan/15 ring-2 ring-inv-cyan' : 'border-inv-line')}>
           <span className="min-w-0">
             <span className="flex items-baseline gap-4">
               <strong className="min-w-0 flex-1 truncate text-2xl font-black">
-                <StocktakePartName target={target} places={groups.get(stocktakePartKey(target))?.length} tablet />
+                <StocktakePartName target={target} places={groups.get(stocktakePartMatchKey(target))?.length} tablet />
               </strong>
               <span className={'shrink-0 whitespace-nowrap rounded-lg px-2.5 text-[22px] font-extrabold '
                 + (target.shelfCodeRaw ? 'bg-inv-s3' : 'border border-inv-line2 text-inv-red')}>{target.shelfCodeRaw ? target.shelfName ?? target.shelfCodeRaw : '棚なし'}</span>

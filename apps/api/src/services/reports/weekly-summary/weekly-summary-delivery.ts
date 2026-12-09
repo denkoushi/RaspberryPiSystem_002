@@ -1,14 +1,9 @@
 import { addAbortListener } from 'node:events';
-import { createRequire } from 'node:module';
-
 import type { WeeklySummaryDelivery } from '@prisma/client';
 
-import { env } from '../../../config/env.js';
 import { ApiError } from '../../../lib/errors.js';
 import { DAY_MS, toJstDate } from '../../../lib/jst-date.js';
-import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
-import { getNumber, isRecord } from '../../../lib/type-guards.js';
 import { procedureManualGmailSender } from '../../assembly/procedure-manual-gmail-send.js';
 import { deliverSystemNotice } from '../../kiosk-inquiry/system-notice.service.js';
 import { MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID } from '../../measuring-instruments/constants.js';
@@ -16,12 +11,15 @@ import { RIGGING_SLINGS_INSPECTION_POWERAPPS_DASHBOARD_ID } from '../../rigging/
 import { resolveJstDayRange } from '../../visualization/data-sources/_shared/data-source-utils.js';
 import { MACHINE_DAILY_INSPECTION_DASHBOARD_ID } from './weekly-summary.config.js';
 import {
-  parseWeeklySummaryRecipients,
+  logWeeklySummaryError,
   prepareWeeklySummaryMail,
   weeklySummaryAttachmentBytes,
   weeklySummaryAttachmentMetadata,
   WEEKLY_SUMMARY_ATTACHMENT_LIMIT,
 } from './weekly-summary-mail.js';
+import { latestWeeklySummarySchedule, loadWeeklySummarySendSettings } from './weekly-summary-send-settings.js';
+
+export { logWeeklySummaryError } from './weekly-summary-mail.js';
 
 const DASHBOARDS = [
   { id: MACHINE_DAILY_INSPECTION_DASHBOARD_ID, name: '加工機' },
@@ -37,7 +35,7 @@ const ATTACHMENTS_TOO_LARGE = 'PDF と JSON の合計が 14 MB を超えまし�
 const SEND_FAILED = 'Gmail で送信できませんでした。';
 const RESULT_UNKNOWN = '送信中の記録が残っています。Gmail の送信済みメールを確認してください。';
 const ymd = (date: Date) => date.toISOString().slice(0, 10);
-export const isWeeklySummaryEnabled = () => env.WEEKLY_SUMMARY_ENABLED === 'true';
+type SendConfig = Awaited<ReturnType<typeof loadWeeklySummarySendSettings>>;
 
 async function notify(periodEnd: Date, kind: 'delivery' | 'review', body: string, state: 'open' | 'recovered' = 'open') {
   await deliverSystemNotice({
@@ -64,8 +62,8 @@ async function missingDashboardNames(periodEnd: Date, retryAt?: Date): Promise<s
   return DASHBOARDS.filter(({ id }) => !ingested.has(id)).map(({ name }) => name);
 }
 
-function sameFailedAttempt({ periodEnd, attemptCount, updatedAt }: WeeklySummaryDelivery) {
-  return { periodEnd, status: 'FAILED' as const, attemptCount, updatedAt };
+function sameFailedAttempt({ periodEnd, attemptCount, updatedAt, manualRetryRequestedAt }: WeeklySummaryDelivery) {
+  return { periodEnd, status: 'FAILED' as const, attemptCount, updatedAt, manualRetryRequestedAt };
 }
 
 async function askForReview(periodEnd: Date, attemptCount: number) {
@@ -74,17 +72,6 @@ async function askForReview(periodEnd: Date, attemptCount: number) {
     where: { periodEnd, status: 'SENDING', attemptCount, lastError: null },
     data: { lastError: RESULT_UNKNOWN },
   });
-}
-
-export function logWeeklySummaryError(reason: string, error?: unknown, periodEnd?: Date) {
-  // Log only the first line, without request objects, Prisma arguments or recipient addresses.
-  const message = error instanceof Error ? error.message.trimStart().split('\n', 1)[0]?.replace(/[^\s<>"(),;]+@[^\s<>"(),;]+/g, '[address]') : undefined;
-  logger.warn({
-    periodEnd: periodEnd && ymd(periodEnd),
-    errorName: error instanceof Error ? error.name : undefined,
-    errorMessage: message?.slice(0, 300),
-    gmailStatus: error instanceof ApiError && isRecord(error.details) ? getNumber(error.details, 'gmailStatus') : undefined,
-  }, reason);
 }
 
 async function waitForPreparation<T>(signal: AbortSignal, prepare: () => Promise<T>): Promise<T> {
@@ -102,22 +89,21 @@ async function waitForPreparation<T>(signal: AbortSignal, prepare: () => Promise
 
 const activePeriods = new Set<number>();
 
-async function deliver(periodEnd: Date, retry: WeeklySummaryDelivery | null, signal: AbortSignal, now: Date) {
+async function deliver(periodEnd: Date, retry: WeeklySummaryDelivery | null, signal: AbortSignal, now: Date, config: SendConfig) {
   const periodKey = periodEnd.getTime();
   if (signal.aborted || activePeriods.has(periodKey)) return;
   activePeriods.add(periodKey);
   try {
-    await attemptDelivery(periodEnd, retry, signal, now);
+    await attemptDelivery(periodEnd, retry, signal, now, config);
   } finally {
     activePeriods.delete(periodKey);
   }
 }
 
-async function attemptDelivery(periodEnd: Date, retry: WeeklySummaryDelivery | null, signal: AbortSignal, now: Date) {
+async function attemptDelivery(periodEnd: Date, retry: WeeklySummaryDelivery | null, signal: AbortSignal, now: Date, { to, cc }: SendConfig) {
   const attemptCount = (retry?.attemptCount ?? 0) + 1;
-  const recipients = parseWeeklySummaryRecipients(env.WEEKLY_SUMMARY_RECIPIENTS, env.ASSEMBLY_PROCEDURE_MAIL_DOMAIN);
   const saveAttempt = (data: { status: 'SENDING' | 'FAILED'; lastError: string | null } & Partial<ReturnType<typeof weeklySummaryAttachmentMetadata>>) => {
-    const attempt = { ...data, recipients, attemptCount };
+    const attempt = { ...data, recipients: [...to, ...cc], attemptCount, manualRetryRequestedAt: null };
     return retry
       ? prisma.weeklySummaryDelivery.updateMany({ where: sameFailedAttempt(retry), data: attempt })
       : prisma.weeklySummaryDelivery.createMany({ data: { periodEnd, ...attempt }, skipDuplicates: true });
@@ -131,11 +117,11 @@ async function attemptDelivery(periodEnd: Date, retry: WeeklySummaryDelivery | n
     if (count) await notifyFailure(reason);
   };
 
-  if (!recipients.length) {
+  if (!to.length) {
     logWeeklySummaryError(INVALID_RECIPIENTS, undefined, periodEnd);
     if (retry) {
       const { count } = await prisma.weeklySummaryDelivery.updateMany({
-        where: sameFailedAttempt(retry), data: { lastError: INVALID_RECIPIENTS },
+        where: sameFailedAttempt(retry), data: { lastError: INVALID_RECIPIENTS, manualRetryRequestedAt: null },
       });
       if (!count) return;
     }
@@ -158,7 +144,7 @@ async function attemptDelivery(periodEnd: Date, retry: WeeklySummaryDelivery | n
   let mail: Awaited<ReturnType<typeof prepareWeeklySummaryMail>>;
   let metadata: ReturnType<typeof weeklySummaryAttachmentMetadata>;
   try {
-    mail = await waitForPreparation(signal, () => prepareWeeklySummaryMail(ymd(new Date(+periodEnd + DAY_MS)), recipients, signal));
+    mail = await waitForPreparation(signal, () => prepareWeeklySummaryMail(ymd(new Date(+periodEnd + DAY_MS)), to, signal));
     metadata = weeklySummaryAttachmentMetadata(mail);
   } catch (error) {
     await preparationFailed('週次サマリーの PDF と JSON を作成できませんでした。', error);
@@ -179,7 +165,7 @@ async function attemptDelivery(periodEnd: Date, retry: WeeklySummaryDelivery | n
   let gmailMessageId: string;
   try {
     signal.throwIfAborted();
-    const result = await procedureManualGmailSender.send(mail, async () => {
+    const result = await procedureManualGmailSender.send(cc.length ? { ...mail, cc } : mail, async () => {
       signal.throwIfAborted();
       uploadMayHaveStarted = true;
     });
@@ -189,13 +175,13 @@ async function attemptDelivery(periodEnd: Date, retry: WeeklySummaryDelivery | n
       if (retry) {
         const {
           status, recipients: previousRecipients, gmailMessageId: previousId, pdfSha256, jsonSha256,
-          pageCount, pdfByteSize, jsonByteSize, attemptCount: previousAttempts, lastError, updatedAt,
+          pageCount, pdfByteSize, jsonByteSize, attemptCount: previousAttempts, lastError, updatedAt, manualRetryRequestedAt,
         } = retry;
         await prisma.weeklySummaryDelivery.updateMany({
           where: claim,
           data: {
             status, recipients: previousRecipients, gmailMessageId: previousId, pdfSha256, jsonSha256,
-            pageCount, pdfByteSize, jsonByteSize, attemptCount: previousAttempts, lastError, updatedAt,
+            pageCount, pdfByteSize, jsonByteSize, attemptCount: previousAttempts, lastError, updatedAt, manualRetryRequestedAt,
           },
         });
       } else {
@@ -228,49 +214,39 @@ async function attemptDelivery(periodEnd: Date, retry: WeeklySummaryDelivery | n
   }
 }
 
-export async function runWeeklySummary(signal: AbortSignal, now = new Date()): Promise<void> {
-  if (!isWeeklySummaryEnabled() || signal.aborted) return;
+export async function runWeeklySummary(signal: AbortSignal, now = new Date(), loaded?: SendConfig): Promise<void> {
+  if (signal.aborted) return;
+  const config = loaded ?? await loadWeeklySummarySendSettings();
+  if (!config.settings.enabled || (config.scheduleEffectiveFrom && now < config.scheduleEffectiveFrom) || signal.aborted) return;
   const periodEnd = new Date(toJstDate(now).getTime() - DAY_MS);
   const existing = await prisma.weeklySummaryDelivery.findUnique({ where: { periodEnd } });
   if (!existing) {
-    await deliver(periodEnd, null, signal, now);
+    await deliver(periodEnd, null, signal, now, config);
   } else if (existing.status === 'SENDING' && existing.lastError === null
     && existing.updatedAt.getTime() <= now.getTime() - STALE_SENDING_MS) {
     await askForReview(periodEnd, existing.attemptCount);
   }
 }
 
-// node-cron v3 のスケジューラーと同じ曜日・時刻の照合を使う。
-const TimeMatcher = createRequire(import.meta.url)('node-cron/src/time-matcher.js') as new (
-  expression: string, timezone: string,
-) => { match(date: Date): boolean; expressions: string[] };
-
-function latestScheduledTime(now: Date): Date | undefined {
-  const matcher = new TimeMatcher(env.WEEKLY_SUMMARY_CRON, 'Asia/Tokyo');
-  const seconds = matcher.expressions[0]!.split(',').map(Number).sort((a, b) => b - a);
-  const cutoff = +now - DAY_MS;
-  for (let minute = Math.floor(+now / 60_000) * 60_000; minute + 59_000 >= cutoff; minute -= 60_000) {
-    // JST では同じ分の中で秒以外の条件は変わらない。
-    const second = seconds.find((second) => minute + second * 1_000 <= +now);
-    if (second === undefined) continue;
-    const date = new Date(minute + second * 1_000);
-    if (+date >= cutoff && matcher.match(date)) return date;
-  }
-}
+const NO_AUTOMATIC_RETRY = [INVALID_RECIPIENTS, ATTACHMENTS_TOO_LARGE];
+const automaticRetryPeriodStart = (now: Date) => new Date(+toJstDate(now) - 7 * DAY_MS);
 
 // 元の期間末日を使って再送する。再起動や日付をまたいでも週次 cron の次回まで待たない。
-export async function recoverWeeklySummaryDeliveries(signal: AbortSignal, now = new Date()): Promise<void> {
-  if (!isWeeklySummaryEnabled() || signal.aborted) return;
+export async function recoverWeeklySummaryDeliveries(signal: AbortSignal, now = new Date(), loaded?: SendConfig): Promise<void> {
+  if (signal.aborted) return;
+  const config = loaded ?? await loadWeeklySummarySendSettings();
+  if (signal.aborted) return;
   const pending = await prisma.weeklySummaryDelivery.findMany({
     where: {
       OR: [
-        {
-          status: 'FAILED',
+        { status: 'FAILED', manualRetryRequestedAt: { not: null } },
+        ...(config.settings.enabled ? [{
+          status: 'FAILED' as const,
           attemptCount: { lt: MAX_ATTEMPTS },
           updatedAt: { lte: new Date(+now - RETRY_AFTER_MS) },
-          periodEnd: { gte: new Date(+toJstDate(now) - 7 * DAY_MS) },
-          lastError: { notIn: [INVALID_RECIPIENTS, ATTACHMENTS_TOO_LARGE] },
-        },
+          periodEnd: { gte: automaticRetryPeriodStart(now) },
+          lastError: { notIn: NO_AUTOMATIC_RETRY },
+        }] : []),
         { status: 'SENDING', lastError: null, updatedAt: { lte: new Date(+now - STALE_SENDING_MS) } },
       ],
     },
@@ -282,13 +258,50 @@ export async function recoverWeeklySummaryDeliveries(signal: AbortSignal, now = 
       if (delivery.status === 'SENDING') {
         await askForReview(delivery.periodEnd, delivery.attemptCount);
       } else {
-        await deliver(delivery.periodEnd, delivery, signal, now);
+        await deliver(delivery.periodEnd, delivery, signal, now, config);
       }
     } catch (error) {
       logWeeklySummaryError('週次サマリーの送信記録を回復できませんでした。', error, delivery.periodEnd);
     }
   }
-  if (signal.aborted) return;
-  const scheduled = latestScheduledTime(now);
-  if (scheduled) await runWeeklySummary(signal, scheduled);
+  if (!config.settings.enabled || signal.aborted) return;
+  const scheduled = latestWeeklySummarySchedule(config.cron, now);
+  if (scheduled) await runWeeklySummary(signal, scheduled, config);
+}
+
+export async function listWeeklySummaryDeliveries(now = new Date()) {
+  const { settings } = await loadWeeklySummarySendSettings();
+  const rows = await prisma.weeklySummaryDelivery.findMany({ orderBy: { periodEnd: 'desc' }, take: 8 });
+  const retryPeriodStart = automaticRetryPeriodStart(now);
+  return rows.map((row) => {
+    const manualRetry = row.status === 'FAILED' && row.manualRetryRequestedAt !== null;
+    const waiting = manualRetry || (row.status === 'SENDING' && row.lastError === null)
+      || (row.status === 'FAILED' && settings.enabled && row.attemptCount < MAX_ATTEMPTS
+        && row.periodEnd >= retryPeriodStart && row.lastError !== null && !NO_AUTOMATIC_RETRY.includes(row.lastError));
+    return {
+      periodStart: ymd(new Date(+row.periodEnd - 6 * DAY_MS)),
+      periodEnd: ymd(row.periodEnd),
+      status: row.status === 'SENT' ? 'sent' as const : waiting ? 'waiting' as const : 'failed' as const,
+      canRetry: row.status === 'FAILED' && !waiting,
+      reason: manualRetry ? '次の1分以内に送ります' : row.lastError,
+      attemptedAt: row.updatedAt.toISOString(),
+      attachmentBytes: row.pdfByteSize === null || row.jsonByteSize === null ? null : row.pdfByteSize + row.jsonByteSize,
+      attemptCount: row.attemptCount,
+    };
+  });
+}
+
+export async function requestWeeklySummaryRetry(periodEnd: Date) {
+  const row = await prisma.weeklySummaryDelivery.findUnique({ where: { periodEnd } });
+  if (!row) throw new ApiError(404, '週次サマリーの送信履歴が見つかりません');
+  if (row.status !== 'FAILED' || row.manualRetryRequestedAt !== null) {
+    throw new ApiError(409, 'この週次サマリーは送り直せません');
+  }
+  const { to } = await loadWeeklySummarySendSettings();
+  if (!to.length) throw new ApiError(400, INVALID_RECIPIENTS);
+  const { count } = await prisma.weeklySummaryDelivery.updateMany({
+    where: sameFailedAttempt(row),
+    data: { manualRetryRequestedAt: new Date(), updatedAt: row.updatedAt },
+  });
+  if (!count) throw new ApiError(409, 'この週次サマリーは送り直せません');
 }

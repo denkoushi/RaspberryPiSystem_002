@@ -59,8 +59,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); delete window.HaizenNative; vi.unstubAllGlobals(); });
 
-/** The stocktake list is read on the shelf list too, for its 対象 counts; every other read is checked on its own. */
-const serverGets = () => vi.mocked(api.get).mock.calls.filter(([url]) => url !== '/mobile-placement/stocktake/targets');
+const stocktakeTargetsPath = '/mobile-placement/stocktake/targets';
+const stocktakeKeysPath = stocktakeTargetsPath + '/keys';
+const serverGets = () => vi.mocked(api.get).mock.calls.filter(([url]) => url !== stocktakeTargetsPath && url !== stocktakeKeysPath);
 
 describe('KioskViewerPage in the app', () => {
   beforeEach(() => { window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() }; });
@@ -107,7 +108,10 @@ describe('KioskViewerPage in the app', () => {
     }
   });
 
-  it('shows shelves, a shelf with its parts and the saved photo, then the verify records, without calling the api', async () => {
+  it('shows shelves, a shelf with its parts and the saved photo, then the verify records from local data', async () => {
+    vi.mocked(api.get).mockImplementation(async path => ({
+      data: path === stocktakeKeysPath ? { enabled: true, targets: [] } : { targets: [], completed: 0, mailDomain: null }
+    }));
     mount();
     const shelf = await screen.findByRole('button', { name: '棚 ロボドリル北' });
     fireEvent.click(shelf);
@@ -126,7 +130,7 @@ describe('KioskViewerPage in the app', () => {
     expect(screen.getByText('現品票')).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith('/__haizen-native/local-data/viewer', expect.objectContaining({ cache: 'no-store' }));
-    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(['/mobile-placement/stocktake/targets']);
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual([stocktakeTargetsPath, stocktakeKeysPath]);
   });
 
   it('keeps the shelf list and the opened history in the DOM when switching views', async () => {
@@ -317,7 +321,7 @@ describe('KioskViewerPage in a browser', () => {
     expect(webPhotoRender).not.toHaveBeenCalled();
   });
 
-  it('preloads stocktake after showing the shelf list and opens it without a loading message', async ({ onTestFinished }) => {
+  it('preloads the stocktake screen and full list on the shelf list and opens it without a loading message', async ({ onTestFinished }) => {
     vi.resetModules();
     const stocktakeModuleLoaded = vi.fn();
     vi.doMock('./viewer/StocktakePanel', async (importOriginal) => {
@@ -328,9 +332,11 @@ describe('KioskViewerPage in a browser', () => {
     onTestFinished(() => { vi.doUnmock('./viewer/StocktakePanel'); });
     const { KioskViewerPage: FreshViewerPage } = await import('./KioskViewerPage');
     const target = { ...row, partName: row.fhinmei, shelfName: 'ロボドリル北', countedQuantity: 3, photos: [] };
-    vi.mocked(api.get).mockImplementation(async (path) => ({
-      data: path === '/mobile-placement/stocktake/targets' ? { targets: [target], completed: 1, mailDomain: null } : viewer,
-    }));
+    const { id, fseiban, fhincd, shelfCodeRaw } = target;
+    const full = Promise.withResolvers<{ data: { targets: typeof target[]; completed: number; mailDomain: null } }>();
+    vi.mocked(api.get).mockImplementation(async path => path === stocktakeTargetsPath ? full.promise : {
+      data: path === stocktakeKeysPath ? { enabled: true, targets: [{ id, fseiban, fhincd, shelfCodeRaw }] } : viewer
+    });
 
     mount(FreshViewerPage);
     const shelf = await screen.findByRole('button', { name: '棚 ロボドリル北' });
@@ -340,12 +346,18 @@ describe('KioskViewerPage in a browser', () => {
     await waitFor(() => expect(stocktakeModuleLoaded).toHaveBeenCalled(), { timeout: 8000 });
     await vi.dynamicImportSettled();
     expect(shelf).toBeVisible();
+    const initialGets = ['/kiosk/mobile-local-data/viewer', stocktakeTargetsPath, stocktakeKeysPath];
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(initialGets);
+    await act(async () => {
+      full.resolve({ data: { targets: [target], completed: 1, mailDomain: null } });
+    });
     expect(screen.queryByText('/ 1 入力済')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
     expect(screen.queryByText('読込中…')).not.toBeInTheDocument();
     const stocktakeRow = screen.getByRole('button', { name: /ベースプレート/ });
     expect(within(stocktakeRow).getByText('×3')).toBeInTheDocument();
     expect(screen.getByText('/ 1 入力済').parentElement).toHaveTextContent('1 / 1 入力済');
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(initialGets);
   }, 15000);
 
   it('reads the server once through the api client and shows the shelf photo component', async () => {
@@ -384,7 +396,7 @@ it('opens the work screens in place and keeps the two workflows independent', as
   onTestFinished(() => window.history.replaceState(window.history.state, '', url));
   const historyLength = window.history.length;
   vi.mocked(api.get).mockImplementation(async (path) => {
-    if (path === '/mobile-placement/stocktake/targets') return { data: { targets: [], completed: 0 } };
+    if (path === stocktakeTargetsPath || path === stocktakeKeysPath) return { data: { targets: [], enabled: true, completed: 0 } };
     if (path === '/mobile-placement/registered-shelves') {
       return { data: { shelves: viewer.shelves.shelves.map(shelf => ({ ...shelf, photoUpdatedAt: null })) } };
     }
@@ -551,7 +563,7 @@ describe('KioskViewerPage stocktake', () => {
     expect(api.get).not.toHaveBeenCalled();
   });
 
-  it('switches between tabs, reads stocktake directly, and uses the same completion rule in the list and mail preview', async () => {
+  it('switches between tabs, uses the preloaded stocktake list, and applies the same completion rule in the list and mail preview', async () => {
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
     const complete = {
       id: 'stock-complete', partName: '主軸ハウジング', fseiban: 'B998011', fhincd: 'SH-7781-C', machineName: 'KX-11', quantity: 99, countedQuantity: 1, listed: true,
@@ -564,12 +576,17 @@ describe('KioskViewerPage stocktake', () => {
       actualSlipRaw: 'A123456-SG-0412', actualSlipMatch: false, slipMatch: false,
       photos: [{ slot: 1, updatedAt: now }]
     };
-    vi.mocked(api.get).mockResolvedValue({ data: { targets: [complete, incomplete], completed: 1, mailDomain: 'example.com' } });
+    vi.mocked(api.get).mockImplementation(async path => ({
+      data: path === stocktakeKeysPath ? { enabled: true, targets: [] }
+        : { targets: [complete, incomplete], completed: 1, mailDomain: 'example.com' }
+    }));
     vi.mocked(api.post).mockResolvedValue({ data: { messageId: 'sent' } });
 
     mount();
     await screen.findByRole('button', { name: '棚 ロボドリル北' });
-    expect(serverGets()).toEqual([]);
+    const options = { signal: expect.any(AbortSignal), timeout: 8_000 };
+    const initialGets = [[stocktakeTargetsPath, options], [stocktakeKeysPath, options]];
+    expect(vi.mocked(api.get).mock.calls).toEqual(initialGets);
     fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
     expect(await screen.findByRole('button', { name: /主軸ハウジング/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '棚卸' })).toHaveAttribute('aria-pressed', 'true');
@@ -580,7 +597,7 @@ describe('KioskViewerPage stocktake', () => {
     expect(screen.getByText('棚なし')).toHaveClass('text-inv-red');
     expect(screen.getByText('×1')).toHaveClass('text-inv-muted');
     expect(screen.getByText('/ 2 入力済').parentElement).toHaveTextContent('1 / 2 入力済');
-    expect(vi.mocked(api.get).mock.calls).toEqual([['/mobile-placement/stocktake/targets', { signal: expect.any(AbortSignal), timeout: 8_000 }]]);
+    expect(vi.mocked(api.get).mock.calls).toEqual(initialGets);
     fireEvent.click(screen.getByRole('button', { name: /主軸ハウジング/ }));
     expect(screen.getAllByRole('img').map(image => image.getAttribute('alt'))).toEqual(['写真1', '写真2', '写真3']);
     fireEvent.click(screen.getByRole('button', { name: '一覧' }));
@@ -750,6 +767,23 @@ describe('KioskViewerPage stocktake targets', () => {
     expect(api.delete).toHaveBeenCalledTimes(2);
   });
 
+  it('marks an imported item placed on the shelf, links it on press and only unlinks it on the next press', async () => {
+    const imported = { ...saved, id: 'stock-imported', listed: true, shelfCodeRaw: null, shelfName: null };
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [imported], completed: 0, mailDomain: null } });
+    vi.mocked(api.post).mockResolvedValue({ data: { ...imported, shelfCodeRaw: 'A-1', shelfName: 'ロボドリル北' } });
+    vi.mocked(api.delete).mockResolvedValue({ data: undefined });
+    await openItems();
+    const button = await screen.findByRole('button', { name: '対象 ベースプレート' });
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    fireEvent.click(button);
+    await waitFor(() => expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 30_000 }));
+    expect(api.delete).not.toHaveBeenCalled();
+    await waitFor(() => expect(button).not.toBeDisabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(api.delete).toHaveBeenCalledExactlyOnceWith(base + '/stock-imported', { params: { ifBlank: 'true' }, timeout: 10_000 }));
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('disables the shelf card and 対象 button until the stocktake list arrives', async () => {
     const targets = Promise.withResolvers<{ data: { targets: typeof saved[]; completed: number; mailDomain: null } }>();
     vi.mocked(api.get).mockReturnValue(targets.promise);
@@ -794,31 +828,59 @@ describe('KioskViewerPage stocktake targets', () => {
     expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 30_000 });
   });
 
-  it('puts a part on the list by tapping its card inside a shelf', async () => {
-    vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, mailDomain: null } });
+  it('adds and removes a shelf card target and refreshes the full list only when stocktake opens', async () => {
+    vi.mocked(api.get).mockImplementation(async path => ({
+      data: path === stocktakeKeysPath ? { enabled: true, targets: [] } : { targets: [], completed: 0, mailDomain: null }
+    }));
     vi.mocked(api.post).mockResolvedValue({ data: saved });
+    vi.mocked(api.delete).mockResolvedValue({ data: undefined });
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
+    const shelf = await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(shelf);
     const card = await screen.findByRole('button', { name: /ベースプレート/ });
     await waitFor(() => expect(card).toBeEnabled());
     fireEvent.click(card);
     await waitFor(() => expect(card).toHaveAttribute('aria-pressed', 'true'));
     expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 30_000 });
+    expect(within(shelf).getByText('対象1件')).toBeInTheDocument();
+    const initialGets = [stocktakeTargetsPath, stocktakeKeysPath];
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(initialGets);
+    fireEvent.click(card);
+    await waitFor(() => {
+      expect(card).toBeEnabled();
+      expect(card).toHaveAttribute('aria-pressed', 'false');
+    });
+    expect(within(shelf).getByText('対象0件')).toBeInTheDocument();
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith(base + '/stock-new', { params: { ifBlank: 'true' }, timeout: 10_000 });
+    const getsAfterRemoval = [...initialGets, stocktakeKeysPath];
+    fireEvent.click(screen.getByRole('button', { name: '‹ 棚の一覧' }));
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(getsAfterRemoval);
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    await waitFor(() => expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual([...getsAfterRemoval, stocktakeTargetsPath]));
   });
 
   it('counts the stocktake records of each shelf on the shelf list only while the stocktake is enabled', async () => {
-    vi.mocked(api.get).mockResolvedValue({ data: { targets: [saved], completed: 0, mailDomain: null } });
+    const { id, fseiban, fhincd, shelfCodeRaw } = saved;
+    const targets = [{ id, fseiban, fhincd, shelfCodeRaw }];
+    let enabled = true;
+    vi.mocked(api.get).mockImplementation(async path => ({
+      data: path === stocktakeKeysPath ? { enabled, targets } : { enabled: true, targets: [], completed: 0, mailDomain: null }
+    }));
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
     const { unmount } = mount();
     const shelf = await screen.findByRole('button', { name: '棚 ロボドリル北' });
     expect(await within(shelf).findByText('対象1件')).toHaveClass('bg-inv-text');
+    expect(within(screen.getByRole('button', { name: '棚 B-2' })).getByText('対象0件')).toBeInTheDocument();
     unmount();
-    vi.mocked(api.get).mockResolvedValue({ data: { targets: [saved], completed: 0, mailDomain: null, enabled: false } });
+    enabled = false;
     mount();
     const off = await screen.findByRole('button', { name: '棚 ロボドリル北' });
-    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    fireEvent.click(off);
+    await waitFor(() => expect(screen.getByText('ベースプレート').closest('article')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '‹ 棚の一覧' }));
     expect(within(off).queryByText(/^対象/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole('button', { name: '棚 B-2' })).queryByText(/^対象/)).not.toBeInTheDocument();
   });
 
   it('hides every 対象 button while the stocktake is disabled', async () => {

@@ -1,3 +1,5 @@
+import { normalizePurchaseFhinCdForMatching } from './purchase-fhincd-normalize.js';
+
 export const STOCKTAKE_PHOTO_SLOTS = [1, 2, 3] as const;
 // One mail carries this many targets; more are split over several mails.
 export const STOCKTAKE_TARGETS_PER_MAIL = 60;
@@ -47,6 +49,21 @@ export function stocktakeHasPart(target: StocktakePartPair): target is Pick<Stoc
 
 export function stocktakePartKey(target: StocktakePartPair): string | null {
   return stocktakeHasPart(target) ? target.fseiban.toUpperCase() + '\0' + target.fhincd.toUpperCase() : null;
+}
+
+export function stocktakePartMatchKey(target: StocktakePartPair): string | null {
+  return stocktakeHasPart(target)
+    ? stocktakePartKey({ fseiban: target.fseiban, fhincd: normalizePurchaseFhinCdForMatching(target.fhincd) || target.fhincd })
+    : null;
+}
+
+/** Records of the same part: the exact part number if any, otherwise those equal without a numeric branch suffix. */
+export function stocktakeSamePartTargets<T extends StocktakePartPair>(targets: readonly T[], part: StocktakePartPair): T[] {
+  const exactKey = stocktakePartKey(part);
+  const matchKey = stocktakePartMatchKey(part);
+  if (!matchKey) return [];
+  const exact = targets.filter(target => stocktakePartKey(target) === exactKey);
+  return exact.length ? exact : targets.filter(target => stocktakePartMatchKey(target) === matchKey);
 }
 
 export function stocktakeHasSlip(target: Pick<StocktakeTargetDto, 'transferOrderBarcodeRaw' | 'actualSlipRaw'>): boolean {

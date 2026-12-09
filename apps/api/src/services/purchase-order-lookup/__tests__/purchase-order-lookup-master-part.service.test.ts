@@ -19,7 +19,7 @@ describe('purchase master display dictionaries', () => {
     expect(await find()).toEqual({ MD1: '品名', MD2: null });
     const [strings, , , winner, allPredicate] = mocks.queryRaw.mock.calls[0];
     expect(strings.join('?')).toContain('MIN('); expect(strings.join('?')).toContain('GROUP BY 1');
-    expect(winner.sql).toContain('LIMIT 1'); expect(allPredicate.sql).toBe('');
+    expect(winner.sql).toContain('NOT EXISTS ('); expect(allPredicate.sql).toBe('');
     expect(await find([' MD1 ', 'MD1', 'MD2'])).toEqual({ MD1: '品名', MD2: null });
     const predicate = mocks.queryRaw.mock.calls[1][4];
     expect(predicate.sql).toContain(' IN (?,?)'); expect(predicate.values).toEqual(['MD1', 'MD2']);

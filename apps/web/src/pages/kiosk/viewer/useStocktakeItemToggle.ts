@@ -1,21 +1,24 @@
-import { stocktakePartKey } from '@raspi-system/slip-match-core';
+import { stocktakePartMatchKey } from '@raspi-system/slip-match-core';
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
-import { addStocktakeTargetAtShelf, deleteStocktakeTargetIfBlank, stocktakeErrorMessage, stocktakeTargetsQuery } from '../../../api/domains/stocktake';
+import {
+  addStocktakeTargetAtShelf, deleteStocktakeTargetIfBlank, stocktakeErrorMessage, stocktakeTargetsQuery, viewerStocktakeTargetKeysQuery,
+  type StocktakeTargetKey
+} from '../../../api/domains/stocktake';
 import { isLocalLinkOffline } from '../../../features/mobile-placement/connectivity';
-import { updateStocktakeTargetsCache } from '../../../features/stocktake/stocktakeCache';
+import { updateStocktakeTargetsCache, upsertStocktakeTarget } from '../../../features/stocktake/stocktakeCache';
 import { findStocktakeTargetOf, hasStocktakePart } from '../../../features/stocktake/stocktakeItemTarget';
 
 import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
-import type { StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
 const queryKey = stocktakeTargetsQuery.queryKey;
-const itemKey = (row: HaizenOverviewRow) => JSON.stringify([stocktakePartKey(row), row.shelfCodeRaw.toUpperCase()]);
+const keysQueryKey = viewerStocktakeTargetKeysQuery.queryKey;
+const itemKey = (row: HaizenOverviewRow) => JSON.stringify([stocktakePartMatchKey(row), row.shelfCodeRaw.toUpperCase()]);
 
 /** Puts a placed part on the stocktake list or takes it off again, keeping the cached list in step. */
-export function useStocktakeItemToggle(targets: StocktakeTargetDto[] | undefined, onError: (text: string) => void) {
+export function useStocktakeItemToggle(targets: StocktakeTargetKey[] | undefined, onError: (text: string) => void, keysOnly = false) {
   const client = useQueryClient();
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const running = useRef(new Set<string>());
@@ -27,22 +30,38 @@ export function useStocktakeItemToggle(targets: StocktakeTargetDto[] | undefined
     setPending(new Set(running.current));
     try {
       if (isLocalLinkOffline()) { onError('オフラインです'); return; }
-      await client.cancelQueries({ queryKey });
-      const known = client.getQueryData(queryKey)?.targets ?? targets;
+      const known = client.getQueryData(keysOnly ? keysQueryKey : queryKey)?.targets ?? targets;
       const existing = findStocktakeTargetOf(known, row);
-      if (existing) {
+      if (existing?.shelfCodeRaw) {
         try {
           await deleteStocktakeTargetIfBlank(existing.id);
         } catch (failure) {
           if (!isAxiosError(failure) || failure.response?.status !== 404) throw failure;
         }
-        await client.cancelQueries({ queryKey });
-        updateStocktakeTargetsCache(client, records => records.filter(record => record.id !== existing.id));
+        await client.cancelQueries({ queryKey: keysOnly ? keysQueryKey : queryKey, exact: true });
+        // 取り込んだ対象は消えずに棚から外れるだけ。
+        if (client.getQueryData(queryKey)) {
+          updateStocktakeTargetsCache(client, records => records.flatMap(record => {
+            if (record.id !== existing.id) return [record];
+            return record.listed ? [{ ...record, shelfCodeRaw: null, shelfName: null }] : [];
+          }));
+        }
+        // The keys do not carry listed. Read the saved result to tell removal from unlinking.
+        if (keysOnly) {
+          // The full list is not polled on the shelf list: mark it so 棚卸 reads it again when opened.
+          void client.invalidateQueries({ queryKey, exact: true, refetchType: 'none' });
+          await client.invalidateQueries({ queryKey: keysQueryKey });
+        } else {
+          await client.invalidateQueries({ queryKey: keysQueryKey });
+        }
       } else {
         const saved = await addStocktakeTargetAtShelf({ fseiban: row.fseiban, fhincd: row.fhincd, shelfCodeRaw: row.shelfCodeRaw });
-        await client.cancelQueries({ queryKey });
-        updateStocktakeTargetsCache(client, records => records.some(record => record.id === saved.id)
-          ? records.map(record => record.id === saved.id ? saved : record) : [...records, saved]);
+        await client.cancelQueries({ queryKey: keysOnly ? keysQueryKey : queryKey, exact: true });
+        if (client.getQueryData(queryKey)) updateStocktakeTargetsCache(client, records => upsertStocktakeTarget(records, saved));
+        const { id, fseiban, fhincd, shelfCodeRaw } = saved;
+        client.setQueryData(keysQueryKey, old => old && { ...old, targets: upsertStocktakeTarget(old.targets, { id, fseiban, fhincd, shelfCodeRaw }) });
+        // The full list may be minutes old on the shelf list: still read it again when 棚卸 opens.
+        if (keysOnly) void client.invalidateQueries({ queryKey, exact: true, refetchType: 'none' });
       }
     } catch (failure) {
       onError(stocktakeErrorMessage(failure, '対象を変えられませんでした'));
@@ -50,7 +69,7 @@ export function useStocktakeItemToggle(targets: StocktakeTargetDto[] | undefined
       running.current.delete(key);
       setPending(new Set(running.current));
     }
-  }, [client, onError, targets]);
+  }, [client, keysOnly, onError, targets]);
 
   return useMemo(() => ({
     toggle,

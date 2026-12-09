@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Suspense, lazy, memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { viewerStocktakeTargetsQuery, type TargetList } from '../../api/domains/stocktake';
+import { viewerStocktakeTargetKeysQuery, viewerStocktakeTargetsQuery, type TargetList } from '../../api/domains/stocktake';
 import { preopenHeldCameraStream, SCAN_CAMERA_HOLD_MS, unpinHeldCameraStream } from '../../features/barcode-scan/heldCameraStream';
 import { buildHaizenDueRows, formatHaizenBranch } from '../../features/kiosk/haizen/haizenDueRows';
 import { formatHaizenClock, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
@@ -19,7 +19,7 @@ import { nativeShelfPhotoUrl } from '../../features/mobile-placement/shelfPhoto/
 import { stocktakeCameraConstraints } from '../../features/mobile-placement/shelfPhoto/shelfPhotoCameraConstraints';
 import { useServerUnreachableOnWifi } from '../../features/mobile-placement/sync/networkGate';
 import { TailscaleOffBand } from '../../features/mobile-placement/sync/TailscaleOffBand';
-import { hasStocktakePart } from '../../features/stocktake/stocktakeItemTarget';
+import { countStocktakeTargetsByShelf, hasStocktakePart } from '../../features/stocktake/stocktakeItemTarget';
 import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeSearch';
 
 import { useStocktakeEnabled } from './viewer/useStocktakeEnabled';
@@ -285,10 +285,21 @@ export function KioskViewerPage() {
     setMenuOpen(false);
   };
   const [shelfCode, setShelfCode] = useState<string | null>(null);
-  const stocktakeQuery = useQuery({ ...viewerStocktakeTargetsQuery, enabled: stocktake || view === 'haizen', refetchInterval: 30_000 });
+  const queryClient = useQueryClient();
+  // The full list is read once on the shelf list so 棚卸 opens at once, and kept fresh only while 棚卸 is open.
+  const stocktakeQuery = useQuery({ ...viewerStocktakeTargetsQuery, enabled: stocktake || view === 'haizen',
+    staleTime: 30_000, refetchInterval: stocktake ? 30_000 : false, refetchOnWindowFocus: stocktake, refetchOnReconnect: stocktake });
+  const refetchStocktake = stocktakeQuery.refetch;
+  useEffect(() => {
+    if (!stocktake) return;
+    const state = queryClient.getQueryState(viewerStocktakeTargetsQuery.queryKey);
+    if (state?.isInvalidated || (state?.dataUpdatedAt ?? 0) < Date.now() - 30_000) void refetchStocktake();
+  }, [stocktake, queryClient, refetchStocktake]);
+  const stocktakeKeysQuery = useQuery({ ...viewerStocktakeTargetKeysQuery, enabled: view === 'haizen', refetchInterval: 30_000 });
+  const stocktakeData = stocktake ? stocktakeQuery.data : stocktakeKeysQuery.data;
   const [targetError, setTargetError] = useState<string>();
-  const item = useStocktakeItemToggle(stocktakeQuery.data?.targets, setTargetError);
-  const stocktakeEnabled = useStocktakeEnabled(stocktakeQuery.data, setTargetError);
+  const item = useStocktakeItemToggle(stocktakeData?.targets, setTargetError, !stocktake);
+  const stocktakeEnabled = useStocktakeEnabled(stocktakeData, setTargetError);
   useEffect(() => {
     if (!targetError) return;
     const timer = window.setTimeout(() => setTargetError(undefined), 1500);
@@ -366,16 +377,9 @@ export function KioskViewerPage() {
   const itemShelfName = useCallback((code: string) => itemShelfNames.get(code) ?? code, [itemShelfNames]);
   const searchIndex = useMemo(() => buildViewerSearchIndex(data?.placements.rows ?? [], shelves), [data?.placements.rows, shelves]);
   const matchedShelves = useMemo(() => new Set(searchIndex.filter(entry => matchesViewerSearch(entry, needles)).map(entry => entry.row.shelfCodeRaw)), [searchIndex, needles]);
-  const stocktakeTargets = stocktakeEnabled.enabled ? stocktakeQuery.data?.targets : undefined;
-  const targetsByShelf = useMemo(() => {
-    if (!stocktakeTargets) return undefined;
-    const counts = new Map<string, number>();
-    for (const target of stocktakeTargets) {
-      const code = target.shelfCodeRaw?.toUpperCase();
-      if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
-    }
-    return counts;
-  }, [stocktakeTargets]);
+  const stocktakeTargets = stocktakeEnabled.enabled ? stocktakeKeysQuery.data?.targets : undefined;
+  const targetsByShelf = useMemo(() => stocktakeTargets && countStocktakeTargetsByShelf(stocktakeTargets, data?.placements.rows ?? []),
+    [stocktakeTargets, data?.placements.rows]);
   const visibleShelves = useMemo(() => hasWord ? shelves.filter(shelf => matchedShelves.has(shelf.shelfCodeRaw)) : shelves, [shelves, hasWord, matchedShelves]);
   const pickHit = (picked: ViewerSearchWords, code: string, rowId: string) => {
     setWords(picked); setSearchOpen(false);

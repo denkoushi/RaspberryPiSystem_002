@@ -14,6 +14,7 @@ import { registerRiggingRoutes } from './rigging/index.js';
 import { registerBackupRoutes } from './backup.js';
 import { registerGmailOAuthRoutes } from './gmail/oauth.js';
 import { registerGmailConfigRoutes } from './gmail/config.js';
+import { registerWeeklySummaryRoutes } from './gmail/weekly-summary.js';
 import { registerWebRTCRoutes } from './webrtc/index.js';
 import { registerCsvDashboardRoutes } from './csv-dashboards/index.js';
 import { registerCsvImportSubjectPatternRoutes } from './csv-import-subject-patterns.js';
@@ -74,6 +75,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       registerGmailOAuthRoutes(subApp);
       // Gmail設定管理ルート
       registerGmailConfigRoutes(subApp);
+      registerWeeklySummaryRoutes(subApp);
       // WebRTCシグナリングルート
       await registerWebRTCRoutes(subApp);
       // CSVダッシュボード管理ルート
