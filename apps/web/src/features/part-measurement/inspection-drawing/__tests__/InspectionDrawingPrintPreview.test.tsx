@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as zxingReader from '../../../barcode-scan/zxingVideoReader';
@@ -32,6 +32,47 @@ describe('InspectionDrawingPrintPreview', () => {
     template: INSPECTION_DRAWING_PREVIEW_PRINT_TEMPLATE,
     resourceName: 'R001（FJV50/80）',
     issuedAt
+  });
+
+  it('prints judgement choices and specifications alongside unchanged numeric boxes', async () => {
+    const printTemplate = INSPECTION_DRAWING_PREVIEW_PRINT_TEMPLATE;
+    const numeric = printTemplate.items[0];
+    const template = {
+      ...printTemplate,
+      items: [
+        { ...numeric, measurementLabel: '外径', measurementPoint: '外径' },
+        {
+          ...numeric, id: 'gauge', sortOrder: 1, displayMarker: '2',
+          measurementLabel: '穴径', measurementPoint: '穴径', valueKind: 'judgement' as const,
+          nominalValue: '20', lowerLimit: '19.95', upperLimit: '20.05'
+        },
+        {
+          ...numeric, id: 'pipe', sortOrder: 2, displayMarker: '3',
+          measurementLabel: 'ネジ穴深さ', measurementPoint: 'ネジ穴深さ 管用', valueKind: 'judgement' as const,
+          nominalValue: null, lowerLimit: null, upperLimit: null
+        }
+      ]
+    };
+    const mixed = buildInspectionDrawingPrintViewModel({ template, resourceName: 'R001', issuedAt, plannedQuantity: 2 });
+    render(<InspectionDrawingPrintPreview viewModel={mixed} imageUrl={INSPECTION_DRAWING_PREVIEW_IMAGE_URL} />);
+    loadPreviewDrawingProbe();
+
+    const table = within(await screen.findByTestId('inspection-print-record-table'));
+    const gaugeRow = within(table.getByRole('row', { name: /穴径/ }));
+    const pipeRow = within(table.getByRole('row', { name: /ネジ穴深さ/ }));
+    expect(gaugeRow.getByText('基準 20')).toBeInTheDocument();
+    expect(gaugeRow.getByText('-0.05〜+0.05')).toBeInTheDocument();
+    expect(pipeRow.getAllByRole('cell')[2]).toHaveTextContent('管用');
+    for (const row of [gaugeRow, pipeRow]) {
+      const cells = row.getAllByRole('cell', { name: 'OK NG' });
+      expect(cells).toHaveLength(2);
+      for (const cell of cells) {
+        expect(within(cell).getByText('OK')).toBeInTheDocument();
+        expect(within(cell).getByText('NG')).toBeInTheDocument();
+      }
+      expect(row.queryByTestId('inspection-print-measurement-value-boxes')).not.toBeInTheDocument();
+    }
+    expect(table.getAllByTestId('inspection-print-measurement-value-boxes')).toHaveLength(2);
   });
 
   it('shows a loading error instead of waiting forever when ZXing fails', async () => {

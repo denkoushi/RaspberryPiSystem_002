@@ -41,6 +41,13 @@ describe('inspectionDrawingToleranceDisplay', () => {
     expect(formatInspectionDrawingToleranceDisplay(pointFixture())).toBe('基準 10 / -0.05〜+0.05');
   });
 
+  it('shows only the nominal for a gauge without tolerances and keeps numeric formatting', () => {
+    const point = pointFixture({ name: '穴径', lowerToleranceRaw: '', upperToleranceRaw: '' });
+
+    expect(formatInspectionDrawingToleranceDisplay({ ...point, valueKind: 'judgement' })).toBe('基準 10');
+    expect(formatInspectionDrawingToleranceDisplay({ ...point, valueKind: 'numeric' })).toBe('基準 10 / -〜-');
+  });
+
   it.each([
     ['', '合格範囲 9.95〜10.05（基準値未設定）'],
     ['10', '合格範囲 9.95〜10.05']

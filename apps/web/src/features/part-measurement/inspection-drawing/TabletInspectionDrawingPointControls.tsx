@@ -2,6 +2,7 @@ import {
   buildDefaultInspectionDrawingMeasurementLabelSettings,
   buildInspectionDrawingToleranceCandidateValuesForLabel,
   isInspectionDrawingDepthLabel,
+  isInspectionDrawingGaugeLabel,
   isInspectionDrawingThroughDepthMode
 } from '@raspi-system/shared-types';
 import { useState } from 'react';
@@ -69,6 +70,7 @@ export function TabletInspectionDrawingPointControls({ editor, landscape, swappi
   const settings = measurementLabelSettings.length ? measurementLabelSettings : defaultSettings;
   const judging = !!point && isInspectionDrawingJudgementPoint(point);
   const through = isInspectionDrawingThroughDepthMode(point?.depthMode);
+  const pipeThread = point?.threadNominal === '管用';
   const geometric = !!point && pointUsesGeometricTolerance(point, { measurementLabelSettings: settings });
   const disableNumbers = disabled || judging || through;
   const testing = mode === 'test' || mode === 'guidedTrial';
@@ -126,13 +128,18 @@ export function TabletInspectionDrawingPointControls({ editor, landscape, swappi
             aria-label="入れ替える番号" aria-pressed={swapping} disabled={disabled || pointEditor.points.length < 2}
             onClick={onToggleSwap}>{point?.markerNo ?? '−'} ⇄</button>
           <label className={`${row} ${label}`}>名称
-            <select aria-label="名称" className={`${tabletField} w-40 !px-2`} value={point?.name ?? ''} disabled={disabled || judging}
+            <select aria-label="名称" className={`${tabletField} w-40 !px-2`} value={point?.name ?? ''} disabled={disabled || pipeThread}
               onChange={(event) => point && pointEditor.changeSelectedPoint(inspectionDrawingPointNamePatch(point, event.target.value, settings))}>
               {buildMeasurementLabelSelectOptions(point?.name ?? '', settings).map(({ value, label: option }) => (
                 <option key={value} value={value}>{option}</option>
               ))}
             </select>
           </label>
+          {point && !pipeThread && isInspectionDrawingGaugeLabel(point.name) && (
+            <button type="button" className={`${tabletAction} !px-2 ${judging ? '!border-cyan-300 !bg-cyan-950' : ''}`}
+              aria-pressed={judging} disabled={disabled}
+              onClick={() => pointEditor.changeSelectedPoint({ valueKind: judging ? 'numeric' : 'judgement' })}>ゲージ</button>
+          )}
           {point && !judging && isInspectionDrawingDepthLabel(point.name) && (
             <button type="button" className={`${tabletAction} !px-2 ${through ? '!border-cyan-300 !bg-cyan-950' : ''}`}
               aria-pressed={through} disabled={disabled} onClick={() => {

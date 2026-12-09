@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { normalizeTemplateItemValueKind } from '../part-measurement-template.service.js';
 import { SelfInspectionPaperImportService } from '../self-inspection-paper-import.service.js';
 import { SelfInspectionPaperQrCodec } from '../self-inspection-paper-qr-codec.js';
 import { SelfInspectionPaperReportIssueService } from '../self-inspection-paper-report-issue.service.js';
@@ -57,6 +58,33 @@ describe('SelfInspectionPaperQrCodec', () => {
   });
 });
 
+describe('normalizeTemplateItemValueKind', () => {
+  const pipeThread = {
+    sortOrder: 0, datumSurface: '—', measurementLabel: 'ネジ穴深さ', measurementPoint: 'ネジ穴深さ 管用',
+    valueKind: 'judgement' as const
+  };
+  const specification = { nominalValue: 10, lowerLimit: 9.95, upperLimit: 10.05 };
+
+  it.each(['穴径', '内径'])('allows %s judgement with or without a specification', (measurementLabel) => {
+    const gauge = { ...pipeThread, measurementLabel, measurementPoint: measurementLabel };
+    expect(normalizeTemplateItemValueKind(gauge)).toBe('JUDGEMENT');
+    expect(normalizeTemplateItemValueKind({ ...gauge, ...specification })).toBe('JUDGEMENT');
+    expect(normalizeTemplateItemValueKind({ ...gauge, ...specification, valueKind: 'numeric' })).toBe('NUMERIC');
+  });
+
+  it('preserves the pipe-thread restrictions and rejects other judgement labels', () => {
+    expect(normalizeTemplateItemValueKind(pipeThread)).toBe('JUDGEMENT');
+    for (const item of [
+      { ...pipeThread, ...specification },
+      { ...pipeThread, depthMode: 'through' as const },
+      { ...pipeThread, measurementPoint: 'ネジ穴深さ M8' },
+      { ...pipeThread, measurementLabel: '外径', measurementPoint: '外径' }
+    ]) {
+      expect(() => normalizeTemplateItemValueKind(item)).toThrow(expect.objectContaining({ statusCode: 400 }));
+    }
+  });
+});
+
 describe('buildSelfInspectionPaperReportPagePlans', () => {
   it('splits by five entry columns and fourteen measurement points', () => {
     const template = {
@@ -70,6 +98,7 @@ describe('buildSelfInspectionPaperReportPagePlans', () => {
         displayMarker: String(index + 1),
         markerXRatio: new Prisma.Decimal('0.1'),
         markerYRatio: new Prisma.Decimal('0.2'),
+        valueKind: 'NUMERIC' as const,
         lowerLimit: new Prisma.Decimal('1.0'),
         upperLimit: new Prisma.Decimal('2.0')
       }))
@@ -134,6 +163,18 @@ const template = {
   }]
 };
 
+const judgementItem = {
+  ...template.items[0], valueKind: 'JUDGEMENT', lowerLimit: null, upperLimit: null
+} as const;
+
+it('requires coordinates for judgement and still requires numeric limits', () => {
+  const plan = (item: Parameters<typeof buildSelfInspectionPaperReportPagePlans>[0]['items'][number]) =>
+    buildSelfInspectionPaperReportPagePlans({ ...template, selfInspectionMode: 'FULL', items: [item] }, 1);
+  expect(plan(judgementItem)).toHaveLength(1);
+  expect(() => plan({ ...judgementItem, markerYRatio: null })).toThrow(expect.objectContaining({ statusCode: 409 }));
+  expect(() => plan({ ...judgementItem, valueKind: 'NUMERIC' })).toThrow(expect.objectContaining({ statusCode: 409 }));
+});
+
 const session = { id: 'session-1', templateId: template.id, template, plannedQuantity: 6, expectedEntryCount: 6 };
 const issueInput = {
   templateId: template.id, productNo: 'PO-1', scheduleRowId: 'row-1', fseiban: 'FS-1',
@@ -159,6 +200,21 @@ describe('SelfInspectionPaperReportIssueService', () => {
 
     await expect(new SelfInspectionPaperReportIssueService().getPrintReport('report-1'))
       .rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('issues a paper report with numeric and judgement points', async () => {
+    prisma.partMeasurementTemplate.findFirst.mockResolvedValue({
+      ...template,
+      items: [
+        ...template.items,
+        { ...judgementItem, id: 'pipe', sortOrder: 1, displayMarker: '2', measurementLabel: 'ネジ穴深さ' },
+        { ...judgementItem, id: 'gauge', sortOrder: 2, displayMarker: '3', measurementLabel: '穴径' }
+      ]
+    });
+
+    await new SelfInspectionPaperReportIssueService().issue(issueInput);
+    expect(tx.selfInspectionPaperReportPage.createMany.mock.calls[0]?.[0].data)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ markerNoFrom: 1, markerNoTo: 3 })]));
   });
 
   it('returns a valid report for printing', async () => {
@@ -306,6 +362,67 @@ describe('SelfInspectionPaperImportService', () => {
     });
     tx.selfInspectionPaperReportPage.count.mockResolvedValue(2);
     tx.selfInspectionPaperOcrReview.findMany.mockResolvedValue([{ pageId: 'page-1' }]);
+  });
+
+  function useJudgementTemplate() {
+    tx.selfInspectionSession.findUnique.mockResolvedValue({
+      ...session, template: { ...template, items: [judgementItem] }
+    });
+  }
+
+  it('stores paper PASS as a judgement and confirms a new entry', async () => {
+    useJudgementTemplate();
+    const pass = { ...confirmedValue(0), value: 'PASS' };
+    await new SelfInspectionPaperImportService().confirmReview('review-1', { values: [pass] });
+
+    expect(tx.selfInspectionLotEntry.create.mock.calls[0]?.[0].data).toMatchObject({
+      persistenceStatus: 'CONFIRMED',
+      values: { create: [{ templateItemId: 'item-1', value: null, judgementResult: 'PASS' }] }
+    });
+    expect(tx.selfInspectionPaperOcrReview.update.mock.calls[0]?.[0].data.confirmedValues).toEqual([pass]);
+  });
+
+  it.each([
+    { stored: null, overwriteExisting: false, write: 'create' },
+    { stored: 'FAIL', overwriteExisting: true, write: 'update' },
+    { stored: 'PASS', overwriteExisting: false, write: null },
+    { stored: 'FAIL', overwriteExisting: false, write: null }
+  ])('applies the existing-value rule to paper PASS ($stored, overwrite=$overwriteExisting)', async ({
+    stored, overwriteExisting, write
+  }) => {
+    useJudgementTemplate();
+    tx.selfInspectionLotEntry.findUnique.mockResolvedValue({
+      id: 'entry-1', updatedAt: new Date(), persistenceStatus: 'DRAFT',
+      values: stored ? [{ id: 'value-1', templateItemId: 'item-1', value: null, judgementResult: stored }] : []
+    });
+    const imported = new SelfInspectionPaperImportService().confirmReview('review-1', {
+      values: [{ ...confirmedValue(0), value: 'PASS', overwriteExisting }]
+    });
+
+    if (stored === 'FAIL' && !overwriteExisting) {
+      await expect(imported).rejects.toMatchObject({ statusCode: 409 });
+      expectNoImportWrites();
+      return;
+    }
+    await imported;
+    if (write) {
+      expect(tx.selfInspectionMeasurementValue[write].mock.calls[0]?.[0].data)
+        .toMatchObject({ value: null, judgementResult: 'PASS' });
+    } else {
+      expect(tx.selfInspectionMeasurementValue.update).not.toHaveBeenCalled();
+    }
+    expect(tx.selfInspectionLotEntry.update.mock.calls[0]?.[0].data.persistenceStatus).toBe('CONFIRMED');
+  });
+
+  it.each([
+    ['FAIL', 'NGは紙から取り込めません。画面で入力してください'],
+    [1.5, 'PASS（OK）を指定してください']
+  ])('rejects paper judgement value %s before writing', async (value, message) => {
+    useJudgementTemplate();
+    await expect(new SelfInspectionPaperImportService().confirmReview('review-1', {
+      values: [{ ...confirmedValue(0), value }]
+    })).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining(message) });
+    expectNoImportWrites();
   });
 
   it('clears the old pending review when paper import corrects the value within tolerance', async () => {

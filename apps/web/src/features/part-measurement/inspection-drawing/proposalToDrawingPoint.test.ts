@@ -33,9 +33,20 @@ describe('proposalToDrawingPoint', () => {
     expect(point).toEqual({ ...saved, id: point.id });
     expect(point.id).not.toBe(proposal.id);
     expect(point.id).not.toBe(saved.id);
-    if (row.valueKind === 'numeric' && row.depthMode === 'measured' && row.lowerLimit !== null) {
+    if (row.depthMode === 'measured' && row.lowerLimit !== null) {
       expect(point).toMatchObject({ nominalRaw: '56', lowerToleranceRaw: '-0.02', upperToleranceRaw: '0.03' });
     }
+  });
+
+  it('keeps a one-sided gauge specification alongside a measured point of the same nominal', () => {
+    const gauge = { ...proposal, valueKind: 'judgement' as const, upperLimit: null };
+    const numericPoint = proposalToDrawingPoint(proposal, [], 0.3, 0.4);
+    expect(filterExistingPlacementRows([gauge], [numericPoint])).toEqual([gauge]);
+    const gaugePoint = proposalToDrawingPoint(gauge, [numericPoint], 0.3, 0.4);
+    expect(gaugePoint).toMatchObject({
+      valueKind: 'judgement', nominalRaw: '56', lowerToleranceRaw: '-0.02', upperToleranceRaw: ''
+    });
+    expect(filterExistingPlacementRows([gauge], [gaugePoint])).toEqual([]);
   });
 
   it('keeps a depth proposal with only a nominal lower limit usable for trial input', () => {

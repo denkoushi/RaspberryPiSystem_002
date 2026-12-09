@@ -1,4 +1,4 @@
-import { isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
+import { isInspectionDrawingGaugeJudgement, isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { useEffect, useRef } from 'react';
 
@@ -13,6 +13,7 @@ import {
   inspectionDrawingPointSummaryListSidebarTwoColumnSectionClassName
 } from './inspectionDrawingKioskUi';
 import { inspectionDrawingSopTargetProps } from './inspectionDrawingSopAnnotations';
+import { formatInspectionDrawingToleranceDisplay } from './inspectionDrawingToleranceDisplay';
 import {
   MEASUREMENT_POINT_INPUT_STATUS_LABEL,
   resolveMeasurementPointInputStatus,
@@ -114,6 +115,7 @@ export function InspectionDrawingPointSummaryList({
         <div className={listClassName} role="list" aria-label="測定点一覧">
           {sorted.map((pt) => {
             const selected = pt.id === selectedPointId;
+            const isGauge = isInspectionDrawingGaugeJudgement({ valueKind: pt.valueKind, label: pt.name });
             const displayName = formatInspectionDrawingPointDisplayName(pt, '（名称未選択）');
             const inputStatus = showMeasurementStatus
               ? inputStatusByPointId?.[pt.id] ?? resolveMeasurementPointInputStatus(pt)
@@ -196,8 +198,11 @@ export function InspectionDrawingPointSummaryList({
                         {isTwoColumn ? operatorValueLabel : status}
                       </span>
                       {!isTwoColumn ? operatorValueLabel : null}
+                      {isGauge ? (
+                        <span className="break-words text-white/75">{formatInspectionDrawingToleranceDisplay(pt)}</span>
+                      ) : null}
                     </>
-                  ) : pt.valueKind === 'judgement' ? (
+                  ) : pt.valueKind === 'judgement' && !isGauge ? (
                     <span className="break-all [overflow-wrap:anywhere] font-semibold text-cyan-100">OK/NG判定</span>
                   ) : isInspectionDrawingThroughDepthMode(pt.depthMode) ? (
                     <span className="break-all [overflow-wrap:anywhere] font-semibold text-cyan-100">通し</span>

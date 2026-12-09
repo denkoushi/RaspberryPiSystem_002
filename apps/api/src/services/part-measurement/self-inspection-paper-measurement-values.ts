@@ -10,6 +10,7 @@ import {
 
 type TemplateItemForPaperValue = {
   id: string;
+  valueKind?: 'NUMERIC' | 'JUDGEMENT';
   allowNegative: boolean;
   decimalPlaces: number;
   lowerLimit: Prisma.Decimal | null;
@@ -26,9 +27,11 @@ export type SelfInspectionPaperConfirmedValueInput = {
 export type SelfInspectionPaperConfirmedValue = {
   entryIndex: number;
   templateItemId: string;
-  value: Prisma.Decimal;
   overwriteExisting: boolean;
-};
+} & (
+  | { value: Prisma.Decimal; judgementResult: null }
+  | { value: null; judgementResult: 'PASS' }
+);
 
 export function validateSelfInspectionPaperConfirmedValues(
   templateItems: TemplateItemForPaperValue[],
@@ -55,6 +58,21 @@ export function validateSelfInspectionPaperConfirmedValues(
     }
     seen.add(duplicateKey);
 
+    const confirmed = {
+      entryIndex,
+      templateItemId: raw.templateItemId,
+      overwriteExisting: raw.overwriteExisting === true
+    };
+    if (item.valueKind === 'JUDGEMENT') {
+      if (raw.value === 'FAIL') {
+        throw new ApiError(400, 'NGは紙から取り込めません。画面で入力してください');
+      }
+      if (raw.value !== 'PASS') {
+        throw new ApiError(400, 'OK/NG判定の紙取り込みにはPASS（OK）を指定してください');
+      }
+      return { ...confirmed, value: null, judgementResult: 'PASS' };
+    }
+
     const decimalValue = parseDecimal(raw.value);
     if (decimalValue == null) {
       throw new ApiError(400, '測定値は数値で入力してください');
@@ -70,11 +88,6 @@ export function validateSelfInspectionPaperConfirmedValues(
       throw new ApiError(400, '公差外の測定値は保存できません');
     }
 
-    return {
-      entryIndex,
-      templateItemId: raw.templateItemId,
-      value: decimalValue,
-      overwriteExisting: raw.overwriteExisting === true
-    };
+    return { ...confirmed, value: decimalValue, judgementResult: null };
   });
 }

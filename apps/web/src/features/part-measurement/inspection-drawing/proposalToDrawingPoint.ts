@@ -1,4 +1,4 @@
-import { isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
+import { isInspectionDrawingGaugeLabel, isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
 
 import { nextAvailableMarkerNo, templateItemToDrawingPoint } from './markerNumbering';
 import { buildInspectionDrawingMeasurementPoint, normalizeInspectionDrawingSupplementText } from './measurementPointSupplement';
@@ -27,7 +27,8 @@ export function proposalToDrawingPoint(
     datumSurface: '',
     unit: 'mm',
     allowNegative: true,
-    nominalValue: String(row.nominalValue),
+    nominalValue: row.valueKind === 'judgement' && row.nominalValue === 0 &&
+      row.lowerLimit === null && row.upperLimit === null ? null : String(row.nominalValue),
     lowerLimit: row.lowerLimit === null ? null : String(row.lowerLimit),
     upperLimit: row.upperLimit === null ? null : String(row.upperLimit),
     markerXRatio: String(proposal && !proposal.markerAtRatio ? Math.min(1, anchorX + 0.03) : xRatio),
@@ -61,7 +62,10 @@ export function filterExistingPlacementRows<T extends DrawingPlacementRow>(
   return rows.filter((row) => !points.some((point) => {
     if (point.name !== row.measurementLabel) return false;
     const nominal = point.nominalRaw.trim();
-    if (row.nominalValue === 0 && (row.valueKind === 'judgement' || row.depthMode === 'through')) {
+    const isGaugeLabel = isInspectionDrawingGaugeLabel(point.name);
+    if (isGaugeLabel && (point.valueKind ?? 'numeric') !== row.valueKind) return false;
+    if (row.nominalValue === 0 && (row.depthMode === 'through' ||
+      (row.valueKind === 'judgement' && (!isGaugeLabel || (row.lowerLimit === null && row.upperLimit === null))))) {
       return nominal === '' &&
         (point.valueKind ?? 'numeric') === row.valueKind &&
         isInspectionDrawingThroughDepthMode(point.depthMode) === (row.depthMode === 'through') &&

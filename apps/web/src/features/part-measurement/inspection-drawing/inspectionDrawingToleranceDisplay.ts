@@ -1,4 +1,4 @@
-import { isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
+import { isInspectionDrawingGaugeJudgement, isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
 
 import { getLegacyAbsoluteBounds } from './markerNumbering';
 
@@ -18,7 +18,7 @@ export function formatToleranceOffsetRangeRaw(lowerRaw: string, upperRaw: string
 }
 
 export function formatInspectionDrawingToleranceDisplay(
-  point: InspectionDrawingPoint,
+  point: Pick<InspectionDrawingPoint, 'nominalRaw' | 'valueKind'> & Parameters<typeof getLegacyAbsoluteBounds>[0],
   options: { includeLegacyReason?: boolean } = {}
 ): string {
   if (isInspectionDrawingThroughDepthMode(point.depthMode)) {
@@ -35,5 +35,8 @@ export function formatInspectionDrawingToleranceDisplay(
   const lower = point.lowerToleranceRaw.trim();
   const upper = point.upperToleranceRaw.trim();
   if (!nominal && !lower && !upper) return '-';
+  if (!lower && !upper && isInspectionDrawingGaugeJudgement({ valueKind: point.valueKind, label: point.name })) {
+    return `基準 ${nominal}`;
+  }
   return `基準 ${nominal || '-'} / ${formatToleranceOffsetRangeRaw(lower, upper)}`;
 }

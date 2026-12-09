@@ -1,8 +1,12 @@
+import { isInspectionDrawingGaugeJudgement } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { Link } from 'react-router-dom';
 
 import { buttonClassName, Button } from '../../../components/ui/Button';
 import { toHalfWidthAscii } from '../../kiosk/productionSchedule/machineName';
+import { formatInspectionDrawingToleranceDisplay } from '../inspection-drawing/inspectionDrawingToleranceDisplay';
+import { parseOptionalNumber } from '../inspection-drawing/markerNumbering';
+import { dbAbsoluteBoundsToToleranceRawFields } from '../inspection-drawing/toleranceFields';
 import {
   kioskSelfInspectionSessionPath
 } from '../selfInspectionRoutes';
@@ -19,7 +23,6 @@ import {
   stateLabel,
   type SelfInspectionRecordApprovalFilter
 } from './selfInspectionRecordApprovalViewModel';
-
 
 import type {
   SelfInspectionItemInvalidationDetailDto,
@@ -95,6 +98,19 @@ function DetailTable({
           {session.requiredEntries.flatMap((entry) =>
             entry.values.map((value, valueIndex) => {
               const isJudgement = value.valueKind === 'judgement';
+              const isGauge = isInspectionDrawingGaugeJudgement({ valueKind: value.valueKind, label: value.measurementLabel });
+              const specification = isGauge
+                ? formatInspectionDrawingToleranceDisplay({
+                    ...dbAbsoluteBoundsToToleranceRawFields({
+                      nominalValue: parseOptionalNumber(value.nominalValue),
+                      lowerLimit: parseOptionalNumber(value.lowerLimit),
+                      upperLimit: parseOptionalNumber(value.upperLimit),
+                      allowPartialLimits: true
+                    }),
+                    name: value.measurementLabel,
+                    valueKind: 'judgement'
+                  })
+                : isJudgement ? 'OK/NG判定' : `${value.lowerLimit ?? '-'} - ${value.upperLimit ?? '-'}`;
               const outOfTolerance = !isJudgement && value.isWithinTolerance === false;
               const missing = isJudgement ? value.judgementResult == null : value.value == null;
               const operatorDisplay = isJudgement
@@ -215,8 +231,8 @@ function DetailTable({
                   <td className="truncate px-2 py-1 text-white/75">
                     {inspectorJudgementLabel(value.inspectorJudgementStatus)}
                   </td>
-                  <td className="truncate px-2 py-1 font-mono text-white/75">
-                    {isJudgement ? 'OK/NG判定' : `${value.lowerLimit ?? '-'} - ${value.upperLimit ?? '-'}`}
+                  <td className={clsx('px-2 py-1 font-mono text-white/75', !isGauge && 'truncate')}>
+                    {specification}
                   </td>
                 </tr>
               );

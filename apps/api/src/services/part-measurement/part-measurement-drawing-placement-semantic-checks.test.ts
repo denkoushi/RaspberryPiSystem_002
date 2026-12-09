@@ -76,7 +76,7 @@ describe('semanticPlacementRejections', () => {
       assignment('穴径', { text: 'φ50 H7' }), assignment('穴径', { kind: 'hole' }), assignment('高さ'),
       assignment('ネジ穴ピッチ'), assignment('深さ', { kind: 'thread', depth: 8 }),
       assignment('粗さ', { text: 'φ20', kind: 'hole' }),
-      { ...assignment('穴径'), valueKind: 'JUDGEMENT' as const }
+      { ...assignment('ネジ穴深さ', { kind: 'thread', text: 'Rc1/4' }), valueKind: 'JUDGEMENT' as const }
     ]) expect(semanticPlacementRejections([row])).toEqual([null]);
     expect(semanticPlacementRejections([{
       ...assignment('深さ', { kind: 'thread', depth: 8 }), depthMode: 'THROUGH'

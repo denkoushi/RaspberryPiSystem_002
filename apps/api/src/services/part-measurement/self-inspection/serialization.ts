@@ -667,6 +667,7 @@ export function serializeRecordApprovalEntryDetail(
       value: numericValue != null ? String(numericValue) : null,
       valueKind: item.valueKind === 'JUDGEMENT' ? 'judgement' : 'numeric',
       judgementResult: stored?.judgementResult ?? null,
+      nominalValue: item.nominalValue != null ? String(item.nominalValue) : null,
       lowerLimit: item.lowerLimit != null ? String(item.lowerLimit) : null,
       upperLimit: item.upperLimit != null ? String(item.upperLimit) : null,
       isWithinTolerance: numericValue != null ? isValueWithinTolerance(item, numericValue) : null,

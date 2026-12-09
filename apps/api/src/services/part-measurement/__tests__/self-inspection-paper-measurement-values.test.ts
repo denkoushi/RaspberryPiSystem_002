@@ -26,8 +26,8 @@ function validate(target: Item, value: string | number | null) {
 
 describe('validateSelfInspectionPaperConfirmedValues', () => {
   it('accepts values equal to the lower and upper limits', () => {
-    expect(validate(item(), '9.95')[0]!.value.toString()).toBe('9.95');
-    expect(validate(item(), '10.05')[0]!.value.toString()).toBe('10.05');
+    expect(validate(item(), '9.95')[0]!.value?.toString()).toBe('9.95');
+    expect(validate(item(), '10.05')[0]!.value?.toString()).toBe('10.05');
   });
 
   it('rejects values just outside the limits', () => {
@@ -37,7 +37,7 @@ describe('validateSelfInspectionPaperConfirmedValues', () => {
 
   it('treats reversed limits as the same range', () => {
     const reversed = item({ lowerLimit: new Prisma.Decimal('10.05'), upperLimit: new Prisma.Decimal('9.95') });
-    expect(validate(reversed, '10.00')[0]!.value.toString()).toBe('10');
+    expect(validate(reversed, '10.00')[0]!.value?.toString()).toBe('10');
     expect(() => validate(reversed, '10.06')).toThrow('公差外の測定値は保存できません');
   });
 
@@ -48,7 +48,7 @@ describe('validateSelfInspectionPaperConfirmedValues', () => {
 
   it('accepts any value for a through-depth item, even without limits', () => {
     const through = item({ depthMode: 'THROUGH', lowerLimit: null, upperLimit: null });
-    expect(validate(through, '123.45')[0]!.value.toString()).toBe('123.45');
+    expect(validate(through, '123.45')[0]!.value?.toString()).toBe('123.45');
   });
 
   it('keeps the number, sign and decimal-place checks', () => {

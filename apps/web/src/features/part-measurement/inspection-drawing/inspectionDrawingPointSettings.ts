@@ -2,6 +2,7 @@ import {
   INSPECTION_DRAWING_DEPTH_MODE_MEASURED,
   INSPECTION_DRAWING_DEPTH_MODE_THROUGH,
   isInspectionDrawingDepthLabel,
+  isInspectionDrawingGaugeLabel,
   resolveInspectionDrawingToleranceKindForLabel
 } from '@raspi-system/shared-types';
 
@@ -22,6 +23,7 @@ export function inspectionDrawingPointNamePatch(
     depthMode: isInspectionDrawingDepthLabel(name)
       ? point.depthMode ?? INSPECTION_DRAWING_DEPTH_MODE_MEASURED
       : INSPECTION_DRAWING_DEPTH_MODE_MEASURED,
+    ...(!isInspectionDrawingGaugeLabel(name) && point.valueKind === 'judgement' ? { valueKind: 'numeric' as const } : {}),
     ...(resolveInspectionDrawingToleranceKindForLabel(name, settings) === 'geometric'
       ? buildGeometricTolerancePointPatch(point.nominalRaw)
       : {})
@@ -44,7 +46,7 @@ export function inspectionDrawingThreadNominalPatch(
       legacyAbsoluteBounds: undefined
     };
   }
-  return point.valueKind === 'judgement' || point.threadNominal === '管用'
+  return point.threadNominal === '管用'
     ? { threadNominal, valueKind: 'numeric', depthMode: INSPECTION_DRAWING_DEPTH_MODE_MEASURED }
     : { threadNominal };
 }
