@@ -112,6 +112,10 @@ export const planningBoardBarStart = (bar: GanttBar): number => bar.segments?.[0
 export type GanttRow = { key: string; label: string; detail: string; bars: GanttBar[]; flagged: boolean; connectors: { start: number; end: number }[] };
 export type GanttGroup = { key: string; label: string; resource: string | null; category?: 'grinding' | 'cutting'; rows: GanttRow[] };
 export type GanttLayout = { groups: GanttGroup[]; start: number; end: number; today: number; overlapCount: number; mode?: 'forward' | 'backward'; now?: number; lateCount?: number; completedOnly?: boolean; forwardQueue?: GanttBar[] };
+export function planningBoardGanttResourceGroup(layout: GanttLayout, resource?: string | null): GanttGroup | undefined {
+  return resource ? layout.groups.find((group) => group.resource === resource) : undefined;
+}
+
 // Shared by the legend and movement-slip lookup: placeholders without a drawn bar are excluded.
 export function planningBoardVisibleBars(layout: GanttLayout): GanttBar[] {
   return layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars

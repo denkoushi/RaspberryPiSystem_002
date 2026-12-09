@@ -4,7 +4,7 @@ import { useMemo, useRef } from 'react';
 import { isVisibleByArrival } from '../isVisibleByArrival';
 
 import { planningBoardAutoOrder, planningBoardLaneOrder, planningBoardOrderMetrics } from './gantt/planningBoardAutoOrder';
-import { buildForwardPlanningBoardGanttLayout, planningBoardVisibleBars } from './gantt/planningBoardGanttLayout';
+import { buildForwardPlanningBoardGanttLayout, isNormalGanttBar, planningBoardGanttResourceGroup, planningBoardVisibleBars } from './gantt/planningBoardGanttLayout';
 import { mergeUnitOrderLane, planningBoardUnitOrder } from './gantt/planningBoardUnitOrder';
 import { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
 import { mergeVisibleResourceOrder } from './mergeVisibleResourceOrder';
@@ -169,11 +169,27 @@ export function usePlanningBoardPageGantt({
     });
   };
   const handleOrderScan = (productNo: string): string | null => {
-    const displayedItems = ganttEnabled
-      ? planningBoardVisibleBars(ganttLayout).map((bar) => bar.item)
-      : view === 'seiban' && focusedFseiban && focusItems.length > 0 ? focusItems : visibleItems;
-    const item = displayedItems.filter((candidate): candidate is GrindingPlanningBoardItem => candidate.kind !== 'test').find((candidate) => candidate.productNo === productNo);
-    if (!item) return ganttEnabled ? `${productNo} の棒はこのガントにありません。` : `${productNo} の行はこの画面にありません。`;
+    let item: GrindingPlanningBoardItem | undefined;
+    if (ganttEnabled) {
+      const pair = planningBoardPair(gantt.singleResourceCd, gantt.singleResourceLanes);
+      const singleGroup = ganttLayout.mode === 'forward' ? planningBoardGanttResourceGroup(ganttLayout, gantt.singleResourceCd) : undefined;
+      const groups = pair ? ganttLayout.groups.filter((group) => group.resource != null && pair.includes(group.resource))
+        : singleGroup ? [singleGroup] : ganttLayout.groups;
+      item = planningBoardVisibleBars({ ...ganttLayout, groups }).filter(isNormalGanttBar)
+        .find((bar) => bar.item.productNo === productNo)?.item;
+      if (!item) {
+        const hiddenBar = groups !== ganttLayout.groups
+          ? planningBoardVisibleBars(ganttLayout).find((bar) => isNormalGanttBar(bar) && bar.item.productNo === productNo)
+          : undefined;
+        return hiddenBar
+          ? `${productNo} の棒は現在の表示にありません（資源CD ${hiddenBar.resource}）。`
+          : `${productNo} の棒はこのガントにありません。`;
+      }
+    } else {
+      const displayedItems = view === 'seiban' && focusedFseiban && focusItems.length > 0 ? focusItems : visibleItems;
+      item = displayedItems.find((candidate) => candidate.productNo === productNo);
+      if (!item) return `${productNo} の行はこの画面にありません。`;
+    }
     if (ganttEnabled) setColorBySeiban(true);
     else if (view === 'seiban') {
       setFocusedFseiban(null);
