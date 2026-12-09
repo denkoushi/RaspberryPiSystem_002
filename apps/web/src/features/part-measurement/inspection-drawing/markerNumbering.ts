@@ -3,7 +3,7 @@ import {
   INSPECTION_DRAWING_DEPTH_MODE_THROUGH,
   INSPECTION_DRAWING_THROUGH_SENTINEL_LIMIT,
   isInspectionDrawingDepthLabel,
-  isInspectionDrawingGaugeLabel,
+  isInspectionDrawingGaugeJudgement,
   isInspectionDrawingThroughDepthMode,
   normalizeInspectionDrawingDepthMode,
   resolveInspectionDrawingToleranceKindForLabel,
@@ -102,7 +102,7 @@ export function templateItemToDrawingPoint(
   const depthMode = normalizeInspectionDrawingDepthMode(item.depthMode);
   const isThrough = depthMode === INSPECTION_DRAWING_DEPTH_MODE_THROUGH;
   const valueKind = item.valueKind === 'judgement' ? 'judgement' : 'numeric';
-  const isGauge = valueKind === 'judgement' && isInspectionDrawingGaugeLabel(item.measurementLabel);
+  const isGauge = isInspectionDrawingGaugeJudgement({ valueKind, label: item.measurementLabel });
   const nominalValue = parseOptionalNumber(item.nominalValue);
   const lowerLimit = parseOptionalNumber(item.lowerLimit);
   const upperLimit = parseOptionalNumber(item.upperLimit);
@@ -358,7 +358,7 @@ export function drawingPointToTemplateItemInput(
     ? INSPECTION_DRAWING_DEPTH_MODE_THROUGH
     : INSPECTION_DRAWING_DEPTH_MODE_MEASURED;
   if (valueKind === 'judgement') {
-    const isGauge = isInspectionDrawingGaugeLabel(label);
+    const isGauge = isInspectionDrawingGaugeJudgement({ valueKind, label });
     const specification = isGauge
       ? resolveGaugeSpecification(pt)
       : { nominalValue: null, lowerLimit: null, upperLimit: null };
@@ -487,7 +487,7 @@ export function resolveInspectionDrawingPointSaveError(
   options: InspectionDrawingPointToleranceOptions = {}
 ): string | null {
   if (isInspectionDrawingJudgementPoint(pt)) {
-    if (!isInspectionDrawingGaugeLabel(pt.name)) return null;
+    if (!isInspectionDrawingGaugeJudgement({ valueKind: 'judgement', label: pt.name })) return null;
     const specification = resolveGaugeSpecification(pt);
     return 'error' in specification ? specification.error : null;
   }

@@ -1,4 +1,4 @@
-import { isInspectionDrawingGaugeLabel, isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
+import { isInspectionDrawingGaugeJudgement, isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { useEffect, useRef } from 'react';
 
@@ -115,7 +115,7 @@ export function InspectionDrawingPointSummaryList({
         <div className={listClassName} role="list" aria-label="測定点一覧">
           {sorted.map((pt) => {
             const selected = pt.id === selectedPointId;
-            const isGauge = pt.valueKind === 'judgement' && isInspectionDrawingGaugeLabel(pt.name);
+            const isGauge = isInspectionDrawingGaugeJudgement({ valueKind: pt.valueKind, label: pt.name });
             const displayName = formatInspectionDrawingPointDisplayName(pt, '（名称未選択）');
             const inputStatus = showMeasurementStatus
               ? inputStatusByPointId?.[pt.id] ?? resolveMeasurementPointInputStatus(pt)

@@ -1,4 +1,4 @@
-import { isInspectionDrawingGaugeLabel } from '@raspi-system/shared-types';
+import { isInspectionDrawingGaugeJudgement } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { Link } from 'react-router-dom';
 
@@ -98,7 +98,7 @@ function DetailTable({
           {session.requiredEntries.flatMap((entry) =>
             entry.values.map((value, valueIndex) => {
               const isJudgement = value.valueKind === 'judgement';
-              const isGauge = isJudgement && isInspectionDrawingGaugeLabel(value.measurementLabel);
+              const isGauge = isInspectionDrawingGaugeJudgement({ valueKind: value.valueKind, label: value.measurementLabel });
               const specification = isGauge
                 ? formatInspectionDrawingToleranceDisplay({
                     ...dbAbsoluteBoundsToToleranceRawFields({

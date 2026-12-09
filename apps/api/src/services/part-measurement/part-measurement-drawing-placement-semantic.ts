@@ -1,4 +1,4 @@
-import { isInspectionDrawingGaugeLabel } from '@raspi-system/shared-types';
+import { isInspectionDrawingGaugeJudgement } from '@raspi-system/shared-types';
 import sharp from 'sharp';
 import { z } from 'zod';
 
@@ -144,7 +144,7 @@ export async function transferItemsSemantically(input: {
   const rejections = semanticPlacementRejections(assignments);
   return unplacedSemanticItems(input.sourceItems).flatMap((result, i) => {
     const { item } = result;
-    const isGauge = item.valueKind === 'JUDGEMENT' && isInspectionDrawingGaugeLabel(item.measurementLabel);
+    const isGauge = isInspectionDrawingGaugeJudgement({ valueKind: item.valueKind, label: item.measurementLabel });
     if (!isGauge && item.nominalValue === null && placementItemAlreadyExists(item, input.existingItems)) return [];
     const { dimension, target, role } = assignments[i];
     if (!dimension || !target) return [result];

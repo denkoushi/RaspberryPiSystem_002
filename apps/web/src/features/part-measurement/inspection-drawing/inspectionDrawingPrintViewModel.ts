@@ -1,4 +1,4 @@
-import { isInspectionDrawingGaugeLabel } from '@raspi-system/shared-types';
+import { isInspectionDrawingGaugeJudgement } from '@raspi-system/shared-types';
 
 import {
   INSPECTION_DRAWING_PRINT_FILL_EMPTY_RECORD_SLOTS,
@@ -170,7 +170,7 @@ export function formatInspectionDrawingPrintTolerance(point: InspectionDrawingPo
 export function formatInspectionDrawingPrintRecordSpecification(
   slot: Extract<InspectionDrawingPrintRecordSlot, { kind: 'point' }>
 ) {
-  if (slot.point.valueKind === 'judgement' && !isInspectionDrawingGaugeLabel(slot.point.name)) {
+  if (slot.point.valueKind === 'judgement' && !isInspectionDrawingGaugeJudgement({ valueKind: slot.point.valueKind, label: slot.point.name })) {
     return [{ text: '管用', fontSize: '11.2pt' }];
   }
   const formatted = slot.absoluteRange ? `合格範囲 ${slot.absoluteRange}` : formatInspectionDrawingPrintTolerance(slot.point);

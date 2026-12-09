@@ -1,4 +1,4 @@
-import { isInspectionDrawingGaugeLabel } from '@raspi-system/shared-types';
+import { isInspectionDrawingGaugeJudgement } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -155,7 +155,7 @@ export function InspectionDrawingValuePanel({
     : resolveMeasurementPointInputStatus(point, { measurementLabelSettings });
 
   if (point.valueKind === 'judgement') {
-    const isGauge = isInspectionDrawingGaugeLabel(point.name);
+    const isGauge = isInspectionDrawingGaugeJudgement({ valueKind: point.valueKind, label: point.name });
     const pointDisplayName = formatInspectionDrawingPointDisplayName(point);
     const chooseJudgement = (value: 'PASS' | 'FAIL') => {
       if (readOnly) return;

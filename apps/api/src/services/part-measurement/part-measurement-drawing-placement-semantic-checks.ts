@@ -1,4 +1,4 @@
-import { isInspectionDrawingGaugeLabel } from '@raspi-system/shared-types';
+import { isInspectionDrawingGaugeJudgement } from '@raspi-system/shared-types';
 
 import { matchesWantedKind, resolveWantedDimensionKind } from './part-measurement-drawing-dimension-map-candidates.js';
 import type { PartMeasurementDrawingDimension } from './part-measurement-drawing-dimension-map-payload.js';
@@ -25,7 +25,7 @@ export function semanticPlacementRejections(assignments: {
     const wanted = resolveWantedDimensionKind(measurementLabel, depthMode === 'THROUGH' ? 'through' : 'measured');
     const throughHole = depthMode === 'THROUGH' && dimension.depth === null &&
       resolveWantedDimensionKind(measurementLabel, 'measured') === 'depth';
-    const isPipeThreadJudgement = valueKind === 'JUDGEMENT' && !isInspectionDrawingGaugeLabel(measurementLabel);
+    const isPipeThreadJudgement = valueKind === 'JUDGEMENT' && !isInspectionDrawingGaugeJudgement({ valueKind, label: measurementLabel });
     if (wanted !== 'depth' && !isPipeThreadJudgement && !/粗さ|粗度|Ra|Rz/i.test(measurementLabel)) {
       if (wanted === 'hole' && !matchesWantedKind(dimension, 'hole')) return 'hole-kind-mismatch';
       if (wanted === 'len' && !throughHole && !/径/.test(measurementLabel) && (dimension.kind === 'hole' || dimension.kind === 'thread' ||
