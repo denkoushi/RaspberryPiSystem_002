@@ -22,8 +22,10 @@ can_ping_host() {
 recover_signage() {
   ansible "${HOST}" -i "${INVENTORY}" -b -m shell -a "$(cat <<'REMOTE'
 set -euo pipefail
-export DISPLAY=:0
-export XAUTHORITY=/home/signageras3/.Xauthority
+display_mode=x11
+if grep -qx 'SIGNAGE_DISPLAY_MODE=kms' /etc/raspisystem-signage/display.env 2>/dev/null; then
+  display_mode=kms
+fi
 
 # Tailscale: tag:signage（raspberrypi-2）。未接続なら再 up（authkey は vault 経由デプロイ時のみ有効）
 if command -v tailscale >/dev/null 2>&1; then
@@ -35,7 +37,13 @@ if command -v tailscale >/dev/null 2>&1; then
   fi
 fi
 
-/usr/local/bin/signage-update.sh || true
+if [[ "${display_mode}" == kms ]]; then
+  systemctl start signage-lite-update.service || true
+else
+  export DISPLAY=:0
+  export XAUTHORITY=/home/signageras3/.Xauthority
+  /usr/local/bin/signage-update.sh || true
+fi
 systemctl unmask signage-lite.service 2>/dev/null || true
 systemctl enable signage-lite.service signage-lite-update.timer 2>/dev/null || true
 systemctl restart signage-lite.service || systemctl start signage-lite.service
@@ -44,7 +52,11 @@ systemctl start signage-lite-update.timer 2>/dev/null || true
 echo "signage-lite: $(systemctl is-active signage-lite.service 2>/dev/null || echo unknown)"
 echo "timer: $(systemctl is-active signage-lite-update.timer 2>/dev/null || echo unknown)"
 ls -lh /run/signage/current.jpg 2>/dev/null || echo "no cache image"
-pgrep -a feh || echo "no feh"
+if [[ "${display_mode}" == kms ]]; then
+  journalctl -u signage-lite.service -n 5 --no-pager
+else
+  pgrep -a feh || echo "no feh"
+fi
 REMOTE
 )"
 }

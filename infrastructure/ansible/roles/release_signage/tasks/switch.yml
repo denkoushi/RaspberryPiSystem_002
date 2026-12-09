@@ -1,4 +1,16 @@
 ---
+- name: Check whether the prepared artifact includes the KMS viewer
+  ansible.builtin.stat:
+    path: "{{ release_signage_candidate }}/bin/signage-kms-viewer.py"
+    get_checksum: false
+  register: release_signage_candidate_kms
+  when: signage_active_display_mode == 'kms'
+
+- name: Select the display mode supported by the prepared artifact
+  ansible.builtin.set_fact:
+    release_signage_active_display_mode: >-
+      {{ 'kms' if (release_signage_candidate_kms.stat | default({})).exists | default(false) else 'x11' }}
+
 - name: Atomically record the previous Pi3 release
   ansible.builtin.shell: |
     set -euo pipefail
@@ -44,11 +56,27 @@
   changed_when: false
   when: release_signage_services_stopped | bool
 
+- name: Mark a KMS activation attempt before configuring the host
+  ansible.builtin.set_fact:
+    release_signage_kms_attempted: "{{ release_signage_active_display_mode == 'kms' }}"
+  when: release_signage_services_stopped | bool
+
+- name: Apply the selected Pi3 display mode
+  ansible.builtin.include_role:
+    name: signage
+    tasks_from: display-mode
+  vars:
+    signage_host_display_mode: "{{ release_signage_active_display_mode }}"
+  when: release_signage_services_stopped | bool
+
 - name: Start the Pi3 display manager
   ansible.builtin.systemd:
     name: lightdm.service
     state: started
-  when: release_signage_services_stopped | bool
+    daemon_reload: "{{ signage_kms_dropin.stat.exists }}"
+  when:
+    - release_signage_services_stopped | bool
+    - release_signage_active_display_mode == 'x11'
 
 - name: Start the switched Pi3 Signage services
   ansible.builtin.systemd:

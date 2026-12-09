@@ -1,0 +1,94 @@
+---
+- name: Inspect the managed Signage KMS drop-in
+  ansible.builtin.stat:
+    path: /etc/systemd/system/signage-lite.service.d/20-kms.conf
+    get_checksum: false
+  register: signage_kms_dropin
+
+- name: Configure the KMS display on tty1
+  when: signage_host_display_mode == 'kms'
+  block:
+    - name: Configure Signage readiness and tty1 graphics mode
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/signage-lite.service.d/20-kms.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Digital Signage Lite (DRM/KMS)
+
+          [Service]
+          Type=notify
+          TimeoutStartSec=75
+          SupplementaryGroups=video
+          UnsetEnvironment=DISPLAY XAUTHORITY
+          ExecStartPre=+/usr/local/bin/signage-kms-viewer.py --graphics
+          ExecStopPost=+/usr/local/bin/signage-kms-viewer.py --text
+      register: signage_kms_service_config
+
+    - name: Create the tty1 getty drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/getty@tty1.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Suppress only the tty1 login prompt while using Signage KMS
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/getty@tty1.service.d/20-signage-kms.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          ConditionPathExists=!/etc/systemd/system/signage-lite.service.d/20-kms.conf
+
+    - name: Stop the tty1 getty with the new condition loaded
+      ansible.builtin.systemd:
+        name: getty@tty1.service
+        state: stopped
+        daemon_reload: true
+
+    - name: Stop and disable LightDM for Signage KMS
+      ansible.builtin.systemd:
+        name: lightdm.service
+        state: stopped
+        enabled: false
+
+    - name: Select KMS in the Signage runtime environment
+      ansible.builtin.copy:
+        dest: /etc/raspisystem-signage/display.env
+        owner: root
+        group: root
+        mode: '0644'
+        content: "SIGNAGE_DISPLAY_MODE=kms\n"
+
+- name: Restore the Signage X11 display after using KMS
+  when:
+    - signage_host_display_mode == 'x11'
+    - signage_kms_dropin.stat.exists
+  block:
+    - name: Stop the KMS viewer and restore tty1 text mode
+      ansible.builtin.systemd:
+        name: signage-lite.service
+        state: stopped
+
+    - name: Remove the KMS runtime settings and tty1 getty condition
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/raspisystem-signage/display.env
+        - /etc/systemd/system/getty@tty1.service.d/20-signage-kms.conf
+
+    - name: Restore LightDM enablement before clearing the KMS drop-in
+      ansible.builtin.systemd:
+        name: lightdm.service
+        enabled: true
+
+    - name: Remove the KMS service drop-in
+      ansible.builtin.file:
+        path: /etc/systemd/system/signage-lite.service.d/20-kms.conf
+        state: absent

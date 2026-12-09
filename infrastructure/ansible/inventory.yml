@@ -619,9 +619,9 @@ all:
               ansible_ssh_timeout: 30
               tailscale_enabled: true
               ansible_command_timeout: 1800
-              # デバイスタイプ: Pi3（メモリ416MB、lightdm停止が必要）
               device_type: "pi3"
-              # 415MB のメモリを空けるため、デスクトップを外した最小の labwc セッションにする
+              release_signage_display_mode: kms
+              # X11 に戻したときは最小の labwc セッションを使う
               release_signage_desktop_trim_enabled: true
               status_agent_client_id: raspberrypi3-signage1
               status_agent_client_key: "{{ vault_status_agent_client_key }}"
