@@ -255,6 +255,30 @@ describe('planning board completion blink dismissal', () => {
     } finally { update.mockRestore(); await app.close(); }
   });
 
+  it('preserves a newer blink when a terminal dismisses the old generation', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const newest = new Date('2026-12-03T00:05:02.456Z');
+    const update = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardCompletionBlink, 'updateMany')
+      .mockImplementation(async ({ where }) => {
+        const condition = where?.OR?.[0];
+        expect(condition).toEqual({ itemKey: 'row:a', sourceRowId: 'source-a', createdAt: expect.any(Date) });
+        return { count: Number(Number(condition?.createdAt) === newest.getTime()) };
+      });
+    try {
+      const dismiss = (expectedCreatedAt: string) => app.inject({
+        method: 'POST', url, headers: { 'x-client-key': 'key-1' }, payload: { items: [{ ...items[0], expectedCreatedAt }] }
+      });
+      const stale = await dismiss('2026-12-03T00:05:01.123Z');
+      expect(stale.statusCode).toBe(200);
+      expect(stale.json()).toEqual({ updatedCount: 0 });
+      expect(mocks.rewarm).not.toHaveBeenCalled();
+      const current = await dismiss(newest.toISOString());
+      expect(current.statusCode).toBe(200);
+      expect(current.json()).toEqual({ updatedCount: 1 });
+      expect(mocks.rewarm).toHaveBeenCalledOnce();
+    } finally { update.mockRestore(); await app.close(); }
+  });
+
   it('rejects empty, malformed and unauthenticated writes', async () => {
     const app = await createApp(async (key) => {
       if (!key) throw new ApiError(401, 'Unauthorized');
@@ -265,6 +289,7 @@ describe('planning board completion blink dismissal', () => {
       const request = { method: 'POST' as const, url, headers: { 'x-client-key': 'key-1' } };
       expect((await app.inject({ ...request, payload: { items: [] } })).statusCode).toBe(400);
       expect((await app.inject({ ...request, payload: { items: [{ itemId: 'row:a' }] } })).statusCode).toBe(400);
+      expect((await app.inject({ ...request, payload: { items: [{ ...items[0], expectedCreatedAt: 'invalid' }] } })).statusCode).toBe(400);
       expect((await app.inject({ ...request, headers: {}, payload: { items } })).statusCode).toBe(401);
       expect(update).not.toHaveBeenCalled();
     } finally { update.mockRestore(); await app.close(); }

@@ -497,7 +497,11 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const { siteKey } = deps.resolveLocationScopeContext(clientDevice);
     const { items } = z.object({
-      items: z.array(z.object({ itemId: z.string().trim().min(1).max(1000), sourceRowId: z.string().trim().min(1).max(1000) }))
+      items: z.array(z.object({
+        itemId: z.string().trim().min(1).max(1000),
+        sourceRowId: z.string().trim().min(1).max(1000),
+        expectedCreatedAt: z.string().datetime({ precision: 3 }).optional()
+      }))
         .min(1).max(GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT)
     }).parse(request.body);
     const { count } = await dismissPlanningBoardMountBlinks(items);

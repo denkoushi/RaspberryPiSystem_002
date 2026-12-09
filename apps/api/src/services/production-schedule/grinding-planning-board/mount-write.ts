@@ -8,17 +8,21 @@ export async function attachPlanningBoardCompletionBlinks(client: Prisma.Transac
   const completed = items.filter((item) => item.isCompleted);
   if (!completed.length) return;
   const keys = completed.map(({ sourceRowId, itemId }) => ({ sourceRowId, itemKey: itemId }));
-  const blinks = await client.$queryRaw<Array<{ sourceRowId: string; itemKey: string }>>`
-    SELECT b."sourceRowId", b."itemKey"
+  const blinks = await client.$queryRaw<Array<{ sourceRowId: string; itemKey: string; createdAt: Date }>>`
+    SELECT b."sourceRowId", b."itemKey", b."createdAt"
     FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink" b
     WHERE b."dismissedAt" IS NULL AND (b."sourceRowId", b."itemKey") IN (
       SELECT "sourceRowId", "itemKey"
       FROM jsonb_to_recordset(${JSON.stringify(keys)}::jsonb) AS keys("sourceRowId" text, "itemKey" text)
     )
   `;
-  const blinkingItems = new Set(blinks.map(({ sourceRowId, itemKey }) => `${sourceRowId}:${itemKey}`));
+  const blinkingItems = new Map(blinks.map(({ sourceRowId, itemKey, createdAt }) => [`${sourceRowId}:${itemKey}`, createdAt]));
   for (const item of completed) {
-    if (blinkingItems.has(`${item.sourceRowId}:${item.itemId}`)) item.completionBlinking = true;
+    const createdAt = blinkingItems.get(`${item.sourceRowId}:${item.itemId}`);
+    if (createdAt) {
+      item.completionBlinking = true;
+      item.completionBlinkCreatedAt = createdAt.toISOString();
+    }
   }
 }
 
@@ -32,12 +36,15 @@ export async function readUndismissedMountSeibans(): Promise<Array<{ fseiban: st
   `;
 }
 
-export async function dismissPlanningBoardMountBlinks(items: readonly Pick<GrindingPlanningBoardItem, 'itemId' | 'sourceRowId'>[]) {
+export async function dismissPlanningBoardMountBlinks(items: readonly (Pick<GrindingPlanningBoardItem, 'itemId' | 'sourceRowId'> & { expectedCreatedAt?: string })[]) {
   return prisma.productionScheduleGrindingPlanningBoardCompletionBlink.updateMany({
     where: {
       sourceRow: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID },
       dismissedAt: null,
-      OR: items.map(({ itemId, sourceRowId }) => ({ itemKey: itemId, sourceRowId }))
+      OR: items.map(({ itemId, sourceRowId, expectedCreatedAt }) => ({
+        itemKey: itemId, sourceRowId,
+        ...(expectedCreatedAt !== undefined ? { createdAt: new Date(expectedCreatedAt) } : {})
+      }))
     },
     data: { dismissedAt: new Date() }
   });

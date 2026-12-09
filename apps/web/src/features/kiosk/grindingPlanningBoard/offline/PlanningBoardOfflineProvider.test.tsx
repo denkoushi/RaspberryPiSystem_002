@@ -45,6 +45,29 @@ beforeEach(() => {
 afterEach(() => { document.getElementById('planning-board-connectivity-slot')?.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('PlanningBoardOfflineProvider', () => {
+  it('preserves child state when offline support is enabled and disabled', async () => {
+    const initial = { ...config, enabled: false };
+    function StatefulChild() {
+      const [open, setOpen] = useState(false);
+      return <><button onClick={() => setOpen(true)}>Open</button>{open && <div role="dialog">Draft</div>}<Harness /></>;
+    }
+    const view = render(<PlanningBoardOfflineProvider config={initial}><StatefulChild /></PlanningBoardOfflineProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    const dialog = screen.getByRole('dialog');
+    expect(mocks.get).not.toHaveBeenCalled();
+    view.rerender(<PlanningBoardOfflineProvider config={config}><StatefulChild /></PlanningBoardOfflineProvider>);
+    await flush(); await advance(5_000);
+    expect(current.enabled).toBe(true);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    view.rerender(<PlanningBoardOfflineProvider config={initial}><StatefulChild /></PlanningBoardOfflineProvider>);
+    await flush();
+    expect(current.enabled).toBe(false);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    const calls = mocks.get.mock.calls.length;
+    await eventProbe(); await advance(config.probeIntervalMs);
+    expect(mocks.get).toHaveBeenCalledTimes(calls);
+  });
+
   it('returns true only after a registered read commits', async () => {
     await online();
     mocks.commit.mockClear();

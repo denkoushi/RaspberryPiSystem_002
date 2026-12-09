@@ -31,11 +31,11 @@ import type {
   GrindingPlanningBoardResponse
 } from '@raspi-system/shared-types';
 
-export function useKioskGrindingPlanningBoardProcessChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource) {
+export function useKioskGrindingPlanningBoardProcessChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource, enabled = true) {
   return useQuery({
     queryKey: productionScheduleQueryKeys.grindingPlanningBoardProcessChips(parts, scheduleSource),
     queryFn: () => getKioskGrindingPlanningBoardProcessChips({ parts }, scheduleSource),
-    enabled: parts.length > 0,
+    enabled: enabled && parts.length > 0,
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: false,
     refetchInterval: LEADER_BOARD_SCHEDULE_REFETCH_MS
@@ -62,10 +62,11 @@ export function useKioskGrindingPlanningBoard(
   });
 }
 
-export function useKioskGrindingPlanningBoardLoad(category: GrindingPlanningBoardCategory, scheduleSource?: GrindingPlanningBoardScheduleSource) {
+export function useKioskGrindingPlanningBoardLoad(category: GrindingPlanningBoardCategory, scheduleSource?: GrindingPlanningBoardScheduleSource, enabled = true) {
   return useQuery({
     queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoad(category, scheduleSource),
     queryFn: () => getKioskGrindingPlanningBoardLoad(category, scheduleSource),
+    enabled,
     refetchOnWindowFocus: false,
     staleTime: LEADER_BOARD_LEADER_PHASED_STALE_MS
   });
@@ -106,8 +107,9 @@ export function useKioskGrindingPlanningBoardProgressive(
   params: KioskGrindingPlanningBoardQuery | undefined,
   options?: { enabled?: boolean; refetchIntervalMs?: number | false }
 ): KioskGrindingPlanningBoardProgressiveResult {
+  const enabled = options?.enabled !== false;
   const query = useKioskGrindingPlanningBoard(params, {
-    enabled: options?.enabled,
+    enabled,
     refetchIntervalMs: options?.refetchIntervalMs ?? LEADER_BOARD_SCHEDULE_REFETCH_MS,
     refetchOnWindowFocus: false,
     staleTime: LEADER_BOARD_LEADER_PHASED_STALE_MS
@@ -189,19 +191,20 @@ export function useKioskGrindingPlanningBoardProgressive(
     }
   }, [paramsKey, refetch]);
   useEffect(() => {
+    if (!enabled) return;
     currentScopeRef.current = paramsKey;
     const waiters = waitersRef.current;
     return () => {
       currentScopeRef.current = null;
       for (const waiter of waiters) waiter({ paramsKey: '', updatedAt: Infinity, data: undefined, isError: true, error: new Error('一覧の取得が中断されました。') });
     };
-  }, [paramsKey]);
+  }, [enabled, paramsKey]);
   useEffect(() => {
-    if (query.isError && !query.isFetching) {
+    if (enabled && query.isError && !query.isFetching) {
       setSettlement({ paramsKey, updatedAt: Infinity, data: displayedRef.current?.data, isError: true, error: query.error });
     }
-  }, [paramsKey, query.isError, query.isFetching, query.error]);
-  const firstDataIsFresh = Boolean(firstData && !query.isPlaceholderData);
+  }, [enabled, paramsKey, query.isError, query.isFetching, query.error]);
+  const firstDataIsFresh = enabled && Boolean(firstData && !query.isPlaceholderData);
   const firstSignature = firstData
     ? `${query.dataUpdatedAt}:${firstData.snapshotId}:${firstData.sourceRevision}`
     : null;

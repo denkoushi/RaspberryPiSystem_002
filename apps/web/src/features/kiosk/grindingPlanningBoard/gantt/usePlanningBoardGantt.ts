@@ -32,9 +32,9 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const { enabled, machineSelectionLocked, preferenceScope, items, resources, seibanOrder, view, allocation, today, now, category, resourceCategories, laneOrder, arrivalFilterEnabled } = options;
   const { mode, changeMode } = usePersistedPlanningBoardGanttMode();
   const { scale, homeKey, changeScale } = usePlanningBoardGanttScale();
-  const useMinutes = offlineEnabled ? useOfflineResourceMinutes : useKioskGrindingPlanningBoardResourceMinutes;
-  const useCapacity = offlineEnabled ? useOfflineResourceCapacity : useKioskGrindingPlanningBoardResourceCapacity;
-  const minutes = useMinutes(enabled);
+  const offlineMinutes = useOfflineResourceMinutes(enabled);
+  const onlineMinutes = useKioskGrindingPlanningBoardResourceMinutes(enabled && !offlineEnabled);
+  const minutes = offlineEnabled ? offlineMinutes : onlineMinutes;
   const resourceMinutes = usePlanningBoardQueryData(minutes.data);
   // The layout reads only own-source setup minutes; editing a part's per-unit minutes must not rebuild every bar.
   const layoutMinutes = usePlanningBoardQueryData(useMemo(() => {
@@ -47,7 +47,9 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   }, [resourceMinutes]));
   const sourceMutation = useUpdateKioskGrindingPlanningBoardResourceMinutesSource();
   const [valueSheetResource, setValueSheetResource] = useState<string | null>(null);
-  const capacity = useCapacity(enabled);
+  const offlineCapacity = useOfflineResourceCapacity(enabled);
+  const onlineCapacity = useKioskGrindingPlanningBoardResourceCapacity(enabled && !offlineEnabled);
+  const capacity = offlineEnabled ? offlineCapacity : onlineCapacity;
   const capacityMutation = useUpdateKioskGrindingPlanningBoardResourceCapacity({ invalidateOnSuccess: !offlineEnabled });
   const { isPending, isError, mutate, mutateAsync } = capacityMutation;
   const latestCapacityWrite = useRef({ gate, isPending, offlineEnabled, refreshRead });

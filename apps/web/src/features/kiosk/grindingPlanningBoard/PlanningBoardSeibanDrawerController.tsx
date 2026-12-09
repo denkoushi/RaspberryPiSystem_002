@@ -29,8 +29,10 @@ export const PlanningBoardSeibanDrawerController = forwardRef<PlanningBoardSeiba
     const [registrationError, setRegistrationError] = useState<string | null>(null);
     useImperativeHandle(ref, () => ({ open: () => setIsOpen(true), setRegistrationError }), []);
 
-    const useCandidates = offline.enabled ? useOfflineCandidates : useKioskGrindingPlanningBoardSeibanCandidates;
-    const candidateQuery = useCandidates({ category, completionFilter: showCompletedCandidates ? 'all' : 'incomplete' }, { enabled: isOpen });
+    const params = { category, completionFilter: showCompletedCandidates ? 'all' as const : 'incomplete' as const };
+    const offlineCandidates = useOfflineCandidates(params, { enabled: isOpen });
+    const onlineCandidates = useKioskGrindingPlanningBoardSeibanCandidates(params, { enabled: isOpen && !offline.enabled });
+    const candidateQuery = offline.enabled ? offlineCandidates : onlineCandidates;
 
     return (
       <PlanningBoardSeibanDrawer

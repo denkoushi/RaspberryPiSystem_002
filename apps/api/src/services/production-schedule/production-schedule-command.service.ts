@@ -15,6 +15,7 @@ import { reconcileSessakuPieceProgress } from './sessaku-pieces/piece-completion
 import { readLaterProcesses } from './sessaku-pieces/piece-later-processes.js';
 import { performance } from 'node:perf_hooks';
 
+import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 import { resolveSiteKeyForScopeKey } from '../../lib/site-directory.js';
@@ -265,19 +266,23 @@ export async function driveProductionScheduleRowCompletion(params: {
         : nextIsCompleted
           ? 'manual_complete_set'
           : 'manual_incomplete_set';
-    await dueManagementLearningEventRepository.saveOutcomeEvent({
-      locationKey,
-      eventType,
-      csvDashboardRowId: row.id,
-      fseiban: fseiban.length > 0 ? fseiban : null,
-      isCompleted: nextIsCompleted,
-      occurredAt: new Date(),
-      metadata: {
-        from: params.verifyMount ? 'planning_board_mount_scheduler'
-          : drive.mode === 'toggle' ? 'kiosk_complete_toggle' : 'kiosk_complete_intent',
-        ...(drive.mode === 'intent' ? { intent: drive.intent } : {})
-      }
-    });
+    try {
+      await dueManagementLearningEventRepository.saveOutcomeEvent({
+        locationKey,
+        eventType,
+        csvDashboardRowId: row.id,
+        fseiban: fseiban.length > 0 ? fseiban : null,
+        isCompleted: nextIsCompleted,
+        occurredAt: new Date(),
+        metadata: {
+          from: params.verifyMount ? 'planning_board_mount_scheduler'
+            : drive.mode === 'toggle' ? 'kiosk_complete_toggle' : 'kiosk_complete_intent',
+          ...(drive.mode === 'intent' ? { intent: drive.intent } : {})
+        }
+      });
+    } catch (err) {
+      logger.warn({ err, rowId: row.id, locationKey, eventType }, 'Production schedule completion learning event write failed');
+    }
   }
 
   const totalMs = performance.now() - tTotalStart;

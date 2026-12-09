@@ -147,7 +147,7 @@ export async function updateKioskGrindingPlanningBoardMountTiming(payload: Grind
   return data;
 }
 
-export async function dismissKioskGrindingPlanningBoardMountBlinks(items: readonly Pick<GrindingPlanningBoardItem, 'itemId' | 'sourceRowId'>[]) {
+export async function dismissKioskGrindingPlanningBoardMountBlinks(items: readonly (Pick<GrindingPlanningBoardItem, 'itemId' | 'sourceRowId'> & { expectedCreatedAt?: string })[]) {
   await api.post('/kiosk/production-schedule/grinding-planning-board/completion-blinks/dismiss', { items });
 }
 

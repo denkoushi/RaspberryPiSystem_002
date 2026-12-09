@@ -46,16 +46,17 @@ export function dragDeferredInterval(run: () => void, intervalMs: number, immedi
 }
 
 /** This page's reads own their cancellation, generation and success reporting; no shared interceptors. */
-function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortSignal) => Promise<T>, enabled = true, refetchIntervalMs: number | false = 300_000) {
+function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortSignal) => Promise<T>, enabledParam = true, refetchIntervalMs: number | false = 300_000) {
   const offline = usePlanningBoardOffline();
   const { gate, registerRead, publishRead, subscribeFreeze } = offline;
+  const enabled = enabledParam && offline.enabled;
   const latest = useRef({ fetcher, publishRead }); latest.current = { fetcher, publishRead };
   const [result, setResult] = useState<Result<T>>({ data: undefined, isError: false, error: null });
   const [fetching, setFetching] = useState(false);
   const inFlight = useRef<AbortController | undefined>(undefined);
   const scopeKey = JSON.stringify(scope);
   const activeScope = useRef(scopeKey); activeScope.current = scopeKey;
-  useEffect(() => () => inFlight.current?.abort(), [scopeKey]);
+  useEffect(() => () => inFlight.current?.abort(), [scopeKey, gate, enabled]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; inFlight.current?.abort(); }; }, []);
   const read = useCallback(async (signal: AbortSignal) => latest.current.fetcher(signal), []);
@@ -262,22 +263,32 @@ export function usePlanningBoardPageQueries(params: KioskGrindingPlanningBoardQu
   refetchIntervalMs: number | false | undefined; dueDetailFseiban: string | null;
 }) {
   const { enabled } = usePlanningBoardOffline();
-  const useBoard = enabled ? useOfflineBoard : useKioskGrindingPlanningBoardProgressive;
-  const useLoad = enabled ? useOfflineLoad : useKioskGrindingPlanningBoardLoad;
-  const useResources = enabled ? useOfflineResources : useKioskProductionScheduleResources;
-  const useDueDetail = enabled ? useOfflineDueDetail : useKioskGrindingPlanningBoardDueDetail;
   // View only changes server ordering; the page sorts the shared items for each display.
-  const query = useBoard({ ...params, view: 'resource' }, { refetchIntervalMs: options.refetchIntervalMs });
+  const boardParams = { ...params, view: 'resource' as const };
+  const offlineBoard = useOfflineBoard(boardParams, { refetchIntervalMs: options.refetchIntervalMs });
+  const onlineBoard = useKioskGrindingPlanningBoardProgressive(boardParams, { enabled: !enabled, refetchIntervalMs: options.refetchIntervalMs });
+  const query = enabled ? offlineBoard : onlineBoard;
+  const inactiveBoard = enabled ? onlineBoard : offlineBoard;
   usePlanningBoardArrivalRefresh(options.refetchIntervalMs === false, query);
-  const data = useMemo(() => query.data ? { ...query.data, view: params.view ?? 'resource' } : undefined, [query.data, params.view]);
-  const boardQuery = { ...query, data };
-  const loadQuery = useLoad(params.category, params.scheduleSource);
-  const resourcesQuery = useResources({ pauseRefetch: true });
-  const dueDetailQuery = useDueDetail(options.dueDetailFseiban);
+  // Keep the current projection visible while the newly enabled reader loads it.
+  const fallback = !query.data && inactiveBoard.scopeReady ? inactiveBoard.data : undefined;
+  const shown = query.data ?? fallback;
+  const data = useMemo(() => shown ? { ...shown, view: params.view ?? 'resource' } : undefined, [shown, params.view]);
+  const boardQuery = { ...query, data, isPlaceholderData: query.isPlaceholderData || Boolean(fallback) };
+  const offlineLoad = useOfflineLoad(params.category, params.scheduleSource);
+  const onlineLoad = useKioskGrindingPlanningBoardLoad(params.category, params.scheduleSource, !enabled);
+  const loadQuery = enabled ? offlineLoad : onlineLoad;
+  const offlineResources = useOfflineResources();
+  const onlineResources = useKioskProductionScheduleResources({ pauseRefetch: true, enabled: !enabled });
+  const resourcesQuery = enabled ? offlineResources : onlineResources;
+  const offlineDueDetail = useOfflineDueDetail(options.dueDetailFseiban);
+  const onlineDueDetail = useKioskGrindingPlanningBoardDueDetail(enabled ? null : options.dueDetailFseiban);
+  const dueDetailQuery = enabled ? offlineDueDetail : onlineDueDetail;
   return { boardQuery, loadQuery, resourcesQuery, dueDetailQuery };
 }
 export function usePlanningBoardPageChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource) {
   const { enabled } = usePlanningBoardOffline();
-  const useChips = enabled ? useOfflineChips : useKioskGrindingPlanningBoardProcessChips;
-  return useChips(parts, scheduleSource);
+  const offlineChips = useOfflineChips(parts, scheduleSource);
+  const onlineChips = useKioskGrindingPlanningBoardProcessChips(parts, scheduleSource, !enabled);
+  return enabled ? offlineChips : onlineChips;
 }

@@ -11,19 +11,21 @@ import { planningBoardItemCategory } from './planningBoardPageModel';
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
 import { planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 import { planningBoardChainCompletedKey, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
+import { usePlanningBoardQueryData } from './usePlanningBoardQueryData';
 
 import type { PlanningBoardMountActions } from './gantt/planningBoardGanttViewTypes';
 import type { CompletionOverlay, FeedbackKind } from './planningBoardPageModel';
 import type { PlanningBoardStatus } from './types';
 import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { KioskGrindingPlanningBoardProgressiveResult } from '../../../api/hooks/production-schedule/grinding-planning-board';
-import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverridesRequest, GrindingPlanningBoardResponse, SessakuPieceCompletionRequest, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverridesRequest, GrindingPlanningBoardResponse, GrindingPlanningBoardScheduleSource, SessakuPieceCompletionRequest, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 import type { RefObject } from 'react';
 
 type Options = {
   data: KioskGrindingPlanningBoardProgressiveResult['data'];
-  boardQuery: Pick<KioskGrindingPlanningBoardProgressiveResult, 'isPlaceholderData'>;
+  boardQuery: Pick<KioskGrindingPlanningBoardProgressiveResult, 'isPlaceholderData'> & Partial<Pick<KioskGrindingPlanningBoardProgressiveResult, 'scopeReady'>>;
   category: GrindingPlanningBoardCategory;
+  scheduleSource?: GrindingPlanningBoardScheduleSource;
   interactionLocked: boolean;
   bulkReady: boolean;
   writePending: boolean;
@@ -42,12 +44,12 @@ type Options = {
   onIncomplete: () => void;
 };
 
-export function usePlanningBoardCompletion({ data, boardQuery, category, queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending,
+export function usePlanningBoardCompletion({ data, boardQuery, category, scheduleSource = 'both', queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending,
   runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef, completePiece, completePieceOp, saveMount, notify, onCompleted, onIncomplete }: Options) {
   const { gate, snapshot, enabled } = usePlanningBoardOffline();
   const latestDataRef = useRef(data);
   useLayoutEffect(() => { latestDataRef.current = data; }, [data]);
-  useLayoutEffect(() => { if (enabled && snapshot.phase === 'online') { setCompletionOverlay(new Map()); setCompletionPendingParentIds(new Set()); setCompletionPendingItemIds(new Set()); } }, [enabled, snapshot.phase]);
+  useLayoutEffect(() => { if (enabled && snapshot.recoveredUntil !== null) { setCompletionOverlay(new Map()); setCompletionPendingParentIds(new Set()); setCompletionPendingItemIds(new Set()); } }, [enabled, snapshot.recoveredUntil]);
   const queryClient = useQueryClient();
   const { mutateAsync: setCompletionAsync } = useSetKioskProductionScheduleRowCompletion();
   const [completionOverlay, setCompletionOverlay] = useState<ReadonlyMap<string, CompletionOverlay>>(new Map());
@@ -203,7 +205,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
         clearMount: optimisticCompleted || currentItem.isCompleted || previousOverlay?.clearMount,
         item: { ...currentItem, ...(currentItem.ops?.length ? { completedOpNos } : {}) }, siteKey: data.siteKey,
         category: planningBoardItemCategory(data.resourceCategories, item) ?? category,
-        snapshotId: data.snapshotId
+        scheduleSource, snapshotId: data.snapshotId
       }));
     };
     try {
@@ -232,7 +234,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
               item: piece, isCompleted: piece.isCompleted, completionSource: piece.completionSource,
               clearMount: piece.isCompleted || (piece.itemId === currentItem.itemId && (currentItem.isCompleted || previousOverlay?.clearMount)),
               siteKey: data.siteKey, category: planningBoardItemCategory(data.resourceCategories, piece) ?? category,
-              snapshotId: data.snapshotId, saved: true
+              scheduleSource, snapshotId: data.snapshotId, saved: true
             });
           }
           return next;
@@ -249,7 +251,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
       });
       if (intent === 'complete' && (item.kind === 'piece' ? savedItem.isCompleted : opNo == null)) {
         const completed = { ...savedItem, isCompleted: true, completionSource: 'manual' as const };
-        queryClient.setQueriesData<GrindingPlanningBoardResponse>({ queryKey: planningBoardShelfCompletedKey }, (old) => old
+        queryClient.setQueriesData<GrindingPlanningBoardResponse>({ queryKey: planningBoardShelfCompletedKey }, (old) => old?.seibanOrder?.includes(completed.fseiban)
           ? { ...old, items: [...old.items.filter((candidate) => candidate.itemId !== completed.itemId), completed] } : old);
       }
       void queryClient.invalidateQueries({ queryKey: planningBoardShelfCompletedKey });
@@ -279,18 +281,23 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
       setCompletionPendingItemIds(new Set(completionPendingRef.current));
       }
     }
-  }, [interactionLocked, category, setCompletionAsync, completePiece, completePieceOp, queryClient, notify, onCompleted, onIncomplete, runItemWrite, hasPendingItem, currentItemsRef, gate]);
+  }, [interactionLocked, category, scheduleSource, setCompletionAsync, completePiece, completePieceOp, queryClient, notify, onCompleted, onIncomplete, runItemWrite, hasPendingItem, currentItemsRef, gate]);
   const clearPieceCompletion = useCallback((parentItemId: string) => {
     setCompletionOverlay((current) => new Map([...current].filter(([, overlay]) =>
       overlay.item.itemId !== parentItemId && (overlay.item.kind !== 'piece' || overlay.item.parentItemId !== parentItemId))));
   }, []);
+  const seibanOrder = usePlanningBoardQueryData(scheduleSource === 'both' ? undefined : data?.seibanOrder);
   const { displayItems, hiddenCompletedItems, pieces } = useMemo(() => {
     const items = [...queuedItems];
     const itemIds = new Set(items.map((item) => item.itemId));
     // Keep the row available for instant undo even after the filtered GET omits it.
+    // While switching scheduleSource, require an exact source match until the new scope settles to avoid leaking out-of-scope rows.
     for (const [itemId, overlay] of completionOverlay) {
+      const matchesSource = scheduleSource === 'both' || (boardQuery.isPlaceholderData || boardQuery.scopeReady === false
+        ? overlay.scheduleSource === scheduleSource
+        : seibanOrder?.includes(overlay.item.fseiban));
       if (overlay.item.kind !== 'piece' && !itemIds.has(itemId) && overlay.siteKey === data?.siteKey &&
-        (category === 'all' || overlay.category === category)) items.push(overlay.item);
+        (category === 'all' || overlay.category === category) && matchesSource) items.push(overlay.item);
     }
     let pieces: GrindingPlanningBoardItem[] | undefined;
     const hiddenCompletedItems: GrindingPlanningBoardItem[] = [];
@@ -315,7 +322,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, queuedI
       return keep;
     });
     return { displayItems, hiddenCompletedItems, pieces };
-  }, [queuedItems, completionOverlay, applyArrival, data?.siteKey, category, status, boardQuery.isPlaceholderData, mountOverlay]);
+  }, [queuedItems, completionOverlay, applyArrival, data?.siteKey, seibanOrder, category, scheduleSource, status, boardQuery.isPlaceholderData, boardQuery.scopeReady, mountOverlay]);
   const disabledCompletionItemIds = useMemo(() => {
     if (!pieces && !mountPendingIds.size && !exclusiveItemIds.size) return completionPendingItemIds;
     const disabledIds = new Set([...completionPendingItemIds, ...mountPendingIds, ...exclusiveItemIds]);

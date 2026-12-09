@@ -155,6 +155,7 @@ export interface GrindingPlanningBoardItem {
   completionSource?: 'manual' | 'import' | null;
   completedAt?: string | null;
   completionBlinking?: boolean;
+  completionBlinkCreatedAt?: string;
   progress: { completed: number; total: number; quantityKnown: boolean };
   /** 材料の購買行が無い部品は null / 省略 */
   materialArrivalStatus?: MaterialArrivalStatus | null;
