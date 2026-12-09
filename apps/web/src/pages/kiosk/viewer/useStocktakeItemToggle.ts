@@ -8,7 +8,7 @@ import {
   type StocktakeTargetKey
 } from '../../../api/domains/stocktake';
 import { isLocalLinkOffline } from '../../../features/mobile-placement/connectivity';
-import { updateStocktakeTargetsCache } from '../../../features/stocktake/stocktakeCache';
+import { updateStocktakeTargetsCache, upsertStocktakeTarget } from '../../../features/stocktake/stocktakeCache';
 import { findStocktakeTargetOf, hasStocktakePart } from '../../../features/stocktake/stocktakeItemTarget';
 
 import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
@@ -16,8 +16,6 @@ import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
 const queryKey = stocktakeTargetsQuery.queryKey;
 const keysQueryKey = viewerStocktakeTargetKeysQuery.queryKey;
 const itemKey = (row: HaizenOverviewRow) => JSON.stringify([stocktakePartMatchKey(row), row.shelfCodeRaw.toUpperCase()]);
-const upsert = <T extends StocktakeTargetKey>(records: T[], saved: T) => records.some(record => record.id === saved.id)
-  ? records.map(record => record.id === saved.id ? saved : record) : [...records, saved];
 
 /** Puts a placed part on the stocktake list or takes it off again, keeping the cached list in step. */
 export function useStocktakeItemToggle(targets: StocktakeTargetKey[] | undefined, onError: (text: string) => void, keysOnly = false) {
@@ -59,9 +57,9 @@ export function useStocktakeItemToggle(targets: StocktakeTargetKey[] | undefined
       } else {
         const saved = await addStocktakeTargetAtShelf({ fseiban: row.fseiban, fhincd: row.fhincd, shelfCodeRaw: row.shelfCodeRaw });
         await client.cancelQueries({ queryKey: keysOnly ? keysQueryKey : queryKey, exact: true });
-        if (client.getQueryData(queryKey)) updateStocktakeTargetsCache(client, records => upsert(records, saved));
+        if (client.getQueryData(queryKey)) updateStocktakeTargetsCache(client, records => upsertStocktakeTarget(records, saved));
         const { id, fseiban, fhincd, shelfCodeRaw } = saved;
-        client.setQueryData(keysQueryKey, old => old && { ...old, targets: upsert(old.targets, { id, fseiban, fhincd, shelfCodeRaw }) });
+        client.setQueryData(keysQueryKey, old => old && { ...old, targets: upsertStocktakeTarget(old.targets, { id, fseiban, fhincd, shelfCodeRaw }) });
         // The full list may be minutes old on the shelf list: still read it again when 棚卸 opens.
         if (keysOnly) void client.invalidateQueries({ queryKey, exact: true, refetchType: 'none' });
       }
