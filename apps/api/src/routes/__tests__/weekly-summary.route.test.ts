@@ -1,3 +1,4 @@
+import type { WeeklySummarySendSettings } from '@prisma/client';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,16 +13,20 @@ const mocks = vi.hoisted(() => ({
     LOG_LEVEL: 'silent', WEEKLY_SUMMARY_ENABLED: 'false', WEEKLY_SUMMARY_CRON: '30 8 * * Wed',
     WEEKLY_SUMMARY_RECIPIENTS: '', ASSEMBLY_PROCEDURE_MAIL_DOMAIN: 'example.com',
   },
-  findSettings: vi.fn(), upsertSettings: vi.fn(), schedule: vi.fn(), load: vi.fn(), render: vi.fn(), send: vi.fn(),
+  findSettings: vi.fn(), upsertSettings: vi.fn(), updateSettings: vi.fn(), schedule: vi.fn(), load: vi.fn(), render: vi.fn(), send: vi.fn(),
   findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(),
 }));
 
 vi.mock('node-cron', () => ({ default: { schedule: mocks.schedule } }));
 vi.mock('../../config/env.js', () => ({ env: mocks.env }));
-vi.mock('../../lib/prisma.js', () => ({ prisma: {
-  weeklySummarySendSettings: { findUnique: mocks.findSettings, upsert: mocks.upsertSettings },
-  weeklySummaryDelivery: { findMany: mocks.findMany, findUnique: mocks.findUnique, updateMany: mocks.updateMany },
-} }));
+vi.mock('../../lib/prisma.js', () => {
+  const weeklySummarySendSettings = { findUnique: mocks.findSettings, upsert: mocks.upsertSettings, update: mocks.updateSettings };
+  return { prisma: {
+    weeklySummarySendSettings,
+    $transaction: (run: (tx: { weeklySummarySendSettings: typeof weeklySummarySendSettings }) => unknown) => run({ weeklySummarySendSettings }),
+    weeklySummaryDelivery: { findMany: mocks.findMany, findUnique: mocks.findUnique, updateMany: mocks.updateMany },
+  } };
+});
 vi.mock('../../lib/auth.js', () => ({
   authorizeRoles: (...roles: string[]) => async ({ headers }: { headers: Record<string, string> }) => {
     if (!roles.includes(headers['x-test-role'])) throw new ApiError(403, '操作権限がありません');
@@ -51,10 +56,14 @@ describe('週次サマリー管理 API', () => {
     vi.setSystemTime(now);
     mocks.env.WEEKLY_SUMMARY_ENABLED = 'false';
     mocks.env.WEEKLY_SUMMARY_RECIPIENTS = '';
-    mocks.findSettings.mockResolvedValue(null);
-    mocks.upsertSettings.mockImplementation(async ({ create }) => {
-      const row = { ...create, updatedAt: new Date() };
-      mocks.findSettings.mockResolvedValue(row);
+    let row: WeeklySummarySendSettings | null = null;
+    mocks.findSettings.mockImplementation(async () => row);
+    mocks.upsertSettings.mockImplementation(async ({ create, update }) => {
+      row = { ...(row ? { ...row, ...update } : create), updatedAt: new Date() };
+      return row;
+    });
+    mocks.updateSettings.mockImplementation(async ({ data }) => {
+      row = { ...row, ...data, updatedAt: new Date() };
       return row;
     });
     mocks.schedule.mockImplementation(() => ({ stop: vi.fn() }));
@@ -88,12 +97,32 @@ describe('週次サマリー管理 API', () => {
     { recipients: [] },
     { recipients: [{ localPart: 'cc', kind: 'cc' }] },
     { recipients: [{ localPart: 'worker@example.com', kind: 'to' }] },
+    { recipients: [{ localPart: 'worker.', kind: 'to' }] },
+    { recipients: [{ localPart: 'work..er', kind: 'to' }] },
     { recipients: [...settings.recipients, { localPart: 'TO+TEST', kind: 'cc' }] },
     { weekday: 7 }, { time: '13:00' }, { time: '7:15' },
   ])('不正な設定 %j を拒否する', async (change) => {
     const result = await app.inject({ method: 'PUT', url: path + '/settings', headers, payload: { ...settings, ...change } });
     expect(result.statusCode).toBe(400);
     expect(mocks.upsertSettings).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['宛先変更', settings, { ...settings, recipients: [{ localPart: 'worker', kind: 'to' }] }, false],
+    ['オン→オフ', settings, { ...settings, enabled: false }, false],
+    ['オフ→オン', { ...settings, enabled: false }, settings, true],
+    ['曜日変更', settings, { ...settings, weekday: 6 }, true],
+    ['時刻変更', settings, { ...settings, time: '7:00' }, true],
+  ] as const)('%s で予定の有効時刻を必要な場合だけ更新する', async (_label, initial, edited, advances) => {
+    const save = (payload: typeof initial | typeof edited) => app.inject({ method: 'PUT', url: path + '/settings', headers, payload });
+    expect((await save(initial)).statusCode).toBe(200);
+    expect(await mocks.findSettings()).toMatchObject({ scheduleEffectiveFrom: now });
+    const later = new Date(+now + 60_000);
+    vi.setSystemTime(later);
+    expect((await save(edited)).statusCode).toBe(200);
+    expect(await mocks.findSettings()).toMatchObject({
+      ...edited, updatedAt: later, scheduleEffectiveFrom: advances ? later : now,
+    });
   });
 
   it.each([[0, '5:00', '0 5 * * 0'], [6, '12:30', '30 12 * * 6']] as const)(
@@ -145,6 +174,7 @@ describe('週次サマリー管理 API', () => {
     ]);
     const result = await app.inject({ url: path + '/deliveries', headers });
     expect(result.statusCode).toBe(200);
+    expect(mocks.findMany).toHaveBeenCalledExactlyOnceWith({ orderBy: { periodEnd: 'desc' }, take: 8 });
     expect(result.json()).toMatchObject([
       { status: 'sent', canRetry: false, attachmentBytes: 1000, attemptedAt: failed.updatedAt.toISOString() },
       { status: 'waiting', canRetry: false, reason: '次の1分以内に送ります' },

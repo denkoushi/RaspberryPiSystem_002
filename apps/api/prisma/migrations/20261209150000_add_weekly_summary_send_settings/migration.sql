@@ -4,6 +4,7 @@ CREATE TABLE "WeeklySummarySendSettings" (
     "weekday" INTEGER NOT NULL,
     "time" VARCHAR(5) NOT NULL,
     "recipients" JSONB NOT NULL,
+    "scheduleEffectiveFrom" TIMESTAMP(3) NOT NULL,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "WeeklySummarySendSettings_pkey" PRIMARY KEY ("key")

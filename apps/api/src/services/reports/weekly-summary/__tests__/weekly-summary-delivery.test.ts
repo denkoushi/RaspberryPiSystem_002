@@ -116,7 +116,7 @@ describe('週次サマリーの定期送信', () => {
 
   it('DB 設定を env より優先し、宛先と Cc を別々に渡す', async () => {
     mocks.env.WEEKLY_SUMMARY_ENABLED = 'false';
-    mocks.findSettings.mockResolvedValue({ enabled: true, weekday: 1, time: '7:00', updatedAt: new Date(+monday - 1), recipients: [
+    mocks.findSettings.mockResolvedValue({ enabled: true, weekday: 1, time: '7:00', scheduleEffectiveFrom: new Date(+monday - 1), recipients: [
       { localPart: 'worker', kind: 'to' }, { localPart: 'supervisor', kind: 'cc' },
     ] });
     await runWeeklySummary(signal);
@@ -126,14 +126,26 @@ describe('週次サマリーの定期送信', () => {
     expect(row).toMatchObject({ recipients: ['worker@example.com', 'supervisor@example.com'] });
   });
 
-  it('保存より前の予定は回復処理で遡って送信しない', async () => {
+  it('有効時刻より前の予定は回復処理で遡って送信しない', async () => {
     const afterSchedule = new Date(+monday + 60_000);
-    mocks.findSettings.mockResolvedValue({ enabled: true, weekday: 1, time: '7:00', updatedAt: afterSchedule,
+    mocks.findSettings.mockResolvedValue({ enabled: true, weekday: 1, time: '7:00', scheduleEffectiveFrom: afterSchedule,
       recipients: [{ localPart: 'worker', kind: 'to' }],
     });
     await recoverWeeklySummaryDeliveries(signal, afterSchedule);
     expect(mocks.findUnique).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('予定時刻の後に宛先だけが更新されても回復処理で送信する', async () => {
+    const afterSchedule = new Date(+monday + 60_000);
+    mocks.findSettings.mockResolvedValue({
+      enabled: true, weekday: 1, time: '7:00',
+      scheduleEffectiveFrom: new Date(+monday - 60_000), updatedAt: afterSchedule,
+      recipients: [{ localPart: 'worker', kind: 'to' }],
+    });
+    await recoverWeeklySummaryDeliveries(signal, afterSchedule);
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ to: ['worker@example.com'] }), expect.any(Function));
+    expect(row).toMatchObject({ periodEnd, status: 'SENT' });
   });
 
   it('古い失敗週を自動送信オフでも手動で一度だけ送り直す', async () => {

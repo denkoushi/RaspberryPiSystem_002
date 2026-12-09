@@ -13,7 +13,7 @@ const NO_TO = '自動送信には宛先が1件以上要ります';
 const NO_DOMAIN = '送信先のドメインが設定されていません';
 
 export const weeklySummaryLocalPartSchema = z.string().trim().toLowerCase().refine(
-  (value) => value.length <= 64 && /^[a-z0-9][a-z0-9._+-]*$/.test(value),
+  (value) => value.length <= 64 && /^[a-z0-9][a-z0-9._+-]*$/.test(value) && !value.endsWith('.') && !value.includes('..'),
   '@より前の部分を半角で入れてください',
 );
 const recipientsSchema = z.array(z.object({ localPart: weeklySummaryLocalPartSchema, kind: z.enum(['to', 'cc']) }));
@@ -77,23 +77,38 @@ export async function loadWeeklySummarySendSettings() {
       ...legacySchedule(cron),
       recipients: [...localParts].map((localPart) => ({ localPart, kind: 'to' })),
     };
-    return { settings, domain, cron, to, cc: [], savedAt: null };
+    return { settings, domain, cron, to, cc: [], scheduleEffectiveFrom: null };
   }
-  const { enabled, weekday, time, recipients, updatedAt } = row;
+  const { enabled, weekday, time, recipients, scheduleEffectiveFrom } = row;
   const settings = { enabled, weekday, time, recipients: recipientsSchema.parse(recipients) };
   const addresses = (kind: 'to' | 'cc') => domain
     ? settings.recipients.filter((recipient) => recipient.kind === kind).map(({ localPart }) => `${localPart}@${domain}`)
     : [];
-  return { settings, domain, cron: weeklySummaryCron(settings), to: addresses('to'), cc: addresses('cc'), savedAt: updatedAt };
+  return { settings, domain, cron: weeklySummaryCron(settings), to: addresses('to'), cc: addresses('cc'), scheduleEffectiveFrom };
 }
 
 export async function saveWeeklySummarySendSettings(settings: WeeklySummarySendSettings) {
   const domain = env.ASSEMBLY_PROCEDURE_MAIL_DOMAIN ?? null;
   if (settings.enabled && !domain) throw new ApiError(400, NO_DOMAIN);
-  await prisma.weeklySummarySendSettings.upsert({
-    where: { key: SETTINGS_KEY },
-    create: { key: SETTINGS_KEY, ...settings },
-    update: settings,
+  const { enabled, weekday, time, recipients } = settings;
+  const where = { key: SETTINGS_KEY };
+  await prisma.$transaction(async ({ weeklySummarySendSettings }) => {
+    // 宛先の upsert で行をロックしてから、有効時刻を変えるか判定する。
+    const previous = await weeklySummarySendSettings.upsert({
+      where,
+      create: { ...where, ...settings, scheduleEffectiveFrom: new Date() },
+      update: { recipients },
+    });
+    const scheduleChanged = previous.weekday !== weekday || previous.time !== time;
+    if (scheduleChanged || previous.enabled !== enabled) {
+      await weeklySummarySendSettings.update({
+        where,
+        data: {
+          enabled, weekday, time,
+          scheduleEffectiveFrom: scheduleChanged || enabled ? new Date() : previous.scheduleEffectiveFrom,
+        },
+      });
+    }
   });
   return { settings, domain };
 }

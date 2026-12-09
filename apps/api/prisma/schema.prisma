@@ -6287,12 +6287,13 @@ enum WeeklySummaryDeliveryStatus {
 }
 
 model WeeklySummarySendSettings {
-  key        String   @id @db.VarChar(40)
-  enabled    Boolean
-  weekday    Int
-  time       String   @db.VarChar(5)
-  recipients Json
-  updatedAt  DateTime @updatedAt
+  key                   String   @id @db.VarChar(40)
+  enabled               Boolean
+  weekday               Int
+  time                  String   @db.VarChar(5)
+  recipients            Json
+  scheduleEffectiveFrom DateTime
+  updatedAt             DateTime @updatedAt
 }
 
 model WeeklySummaryDelivery {

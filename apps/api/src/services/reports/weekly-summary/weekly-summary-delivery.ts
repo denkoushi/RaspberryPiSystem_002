@@ -3,9 +3,7 @@ import type { WeeklySummaryDelivery } from '@prisma/client';
 
 import { ApiError } from '../../../lib/errors.js';
 import { DAY_MS, toJstDate } from '../../../lib/jst-date.js';
-import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
-import { getNumber, isRecord } from '../../../lib/type-guards.js';
 import { procedureManualGmailSender } from '../../assembly/procedure-manual-gmail-send.js';
 import { deliverSystemNotice } from '../../kiosk-inquiry/system-notice.service.js';
 import { MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID } from '../../measuring-instruments/constants.js';
@@ -13,12 +11,15 @@ import { RIGGING_SLINGS_INSPECTION_POWERAPPS_DASHBOARD_ID } from '../../rigging/
 import { resolveJstDayRange } from '../../visualization/data-sources/_shared/data-source-utils.js';
 import { MACHINE_DAILY_INSPECTION_DASHBOARD_ID } from './weekly-summary.config.js';
 import {
+  logWeeklySummaryError,
   prepareWeeklySummaryMail,
   weeklySummaryAttachmentBytes,
   weeklySummaryAttachmentMetadata,
   WEEKLY_SUMMARY_ATTACHMENT_LIMIT,
 } from './weekly-summary-mail.js';
 import { latestWeeklySummarySchedule, loadWeeklySummarySendSettings } from './weekly-summary-send-settings.js';
+
+export { logWeeklySummaryError } from './weekly-summary-mail.js';
 
 const DASHBOARDS = [
   { id: MACHINE_DAILY_INSPECTION_DASHBOARD_ID, name: '加工機' },
@@ -71,17 +72,6 @@ async function askForReview(periodEnd: Date, attemptCount: number) {
     where: { periodEnd, status: 'SENDING', attemptCount, lastError: null },
     data: { lastError: RESULT_UNKNOWN },
   });
-}
-
-export function logWeeklySummaryError(reason: string, error?: unknown, periodEnd?: Date) {
-  // Log only the first line, without request objects, Prisma arguments or recipient addresses.
-  const message = error instanceof Error ? error.message.trimStart().split('\n', 1)[0]?.replace(/[^\s<>"(),;]+@[^\s<>"(),;]+/g, '[address]') : undefined;
-  logger.warn({
-    periodEnd: periodEnd && ymd(periodEnd),
-    errorName: error instanceof Error ? error.name : undefined,
-    errorMessage: message?.slice(0, 300),
-    gmailStatus: error instanceof ApiError && isRecord(error.details) ? getNumber(error.details, 'gmailStatus') : undefined,
-  }, reason);
 }
 
 async function waitForPreparation<T>(signal: AbortSignal, prepare: () => Promise<T>): Promise<T> {
@@ -227,7 +217,7 @@ async function attemptDelivery(periodEnd: Date, retry: WeeklySummaryDelivery | n
 export async function runWeeklySummary(signal: AbortSignal, now = new Date(), loaded?: SendConfig): Promise<void> {
   if (signal.aborted) return;
   const config = loaded ?? await loadWeeklySummarySendSettings();
-  if (!config.settings.enabled || (config.savedAt && now < config.savedAt) || signal.aborted) return;
+  if (!config.settings.enabled || (config.scheduleEffectiveFrom && now < config.scheduleEffectiveFrom) || signal.aborted) return;
   const periodEnd = new Date(toJstDate(now).getTime() - DAY_MS);
   const existing = await prisma.weeklySummaryDelivery.findUnique({ where: { periodEnd } });
   if (!existing) {
@@ -281,7 +271,7 @@ export async function recoverWeeklySummaryDeliveries(signal: AbortSignal, now = 
 
 export async function listWeeklySummaryDeliveries(now = new Date()) {
   const { settings } = await loadWeeklySummarySendSettings();
-  const rows = await prisma.weeklySummaryDelivery.findMany({ orderBy: { periodEnd: 'desc' } });
+  const rows = await prisma.weeklySummaryDelivery.findMany({ orderBy: { periodEnd: 'desc' }, take: 8 });
   const retryPeriodStart = automaticRetryPeriodStart(now);
   return rows.map((row) => {
     const manualRetry = row.status === 'FAILED' && row.manualRetryRequestedAt !== null;

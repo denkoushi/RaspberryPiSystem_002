@@ -68,7 +68,7 @@ export function WeeklySummarySendCard() {
     mutationFn: saveWeeklySummarySettings,
     onSuccess: (response, submitted) => {
       queryClient.setQueryData(settingsKey, response);
-      setDraft((edited) => edited === submitted ? undefined : edited);
+      setDraft((edited) => edited === submitted || JSON.stringify(edited) === JSON.stringify(response.settings) ? undefined : edited);
       setSavedNotice(true);
       return queryClient.invalidateQueries({ queryKey: deliveriesKey });
     },
@@ -95,21 +95,28 @@ export function WeeklySummarySendCard() {
     );
   }
 
-  const settings = draft ?? saved.data.settings;
+  const savedSettings = saved.data.settings;
+  const settings = draft ?? savedSettings;
   const domain = saved.data.domain ? `@${saved.data.domain}` : '';
   const { enabled, recipients, weekday, time } = settings;
-  const dirty = JSON.stringify(settings) !== JSON.stringify(saved.data.settings);
+  const savedSettingsJson = JSON.stringify(savedSettings);
+  const dirty = JSON.stringify(settings) !== savedSettingsJson;
   const toCount = recipients.filter((recipient) => recipient.kind === 'to').length;
   const noToError = enabled && toCount === 0 ? '自動送信には宛先が1件以上要ります' : '';
   const selectedTrial = recipients.some((recipient) => recipient.localPart === trialAddress)
     ? trialAddress : recipients[0]?.localPart ?? '';
   const next = nextSend(settings);
 
+  function editSettings(change: Partial<WeeklySummarySettings>) {
+    const edited = { ...settings, ...change };
+    setDraft(JSON.stringify(edited) === savedSettingsJson ? undefined : edited);
+  }
+
   function addRecipient(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     let value = localPart.trim().toLowerCase();
     if (domain && value.endsWith(domain)) value = value.slice(0, -domain.length);
-    if (value.length > 64 || !/^[a-z0-9][a-z0-9._+-]*$/.test(value)) {
+    if (value.length > 64 || !/^[a-z0-9][a-z0-9._+-]*$/.test(value) || value.endsWith('.') || value.includes('..')) {
       setAddError('@より前の部分を半角で入れてください');
       return;
     }
@@ -117,18 +124,18 @@ export function WeeklySummarySendCard() {
       setAddError('もう入っています');
       return;
     }
-    setDraft({ ...settings, recipients: [...recipients, { localPart: value, kind }] });
+    editSettings({ recipients: [...recipients, { localPart: value, kind }] });
     setLocalPart('');
     setAddError('');
     addInput.current?.focus();
   }
 
   return (
-    <Card title={title} className="min-w-0 text-sm" action={
+    <Card title={title} className="min-w-0 text-sm [container:weekly-summary/inline-size]" action={
       <div className="ml-2 flex shrink-0 items-center gap-2.5">
         <button
           type="button" role="switch" aria-label="自動送信" aria-checked={enabled}
-          onClick={() => setDraft({ ...settings, enabled: !enabled })}
+          onClick={() => editSettings({ enabled: !enabled })}
           className={clsx('relative h-[30px] w-[52px] rounded-full after:absolute after:left-[3px] after:top-[3px] after:h-6 after:w-6 after:rounded-full after:bg-white after:shadow',
             enabled ? 'bg-emerald-500 after:translate-x-[22px]' : 'bg-slate-300')}
         />
@@ -139,22 +146,22 @@ export function WeeklySummarySendCard() {
       </div>
     }>
       {save.isError && <p role="alert" className={clsx(errorClass, 'mb-2')}>{getApiErrorMessage(save.error, '送信設定を保存できませんでした')}</p>}
-      <div className="grid gap-4 min-[761px]:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+      <div className="grid gap-4 [@container_weekly-summary_(min-width:761px)]:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
         <div className="grid min-w-0 content-start gap-4">
           <section className={paneClass}>
             <h3 className={headingClass}>送る日時</h3>
-            <div className="grid items-center gap-x-3.5 gap-y-3 min-[601px]:grid-cols-[auto_minmax(0,1fr)]">
+            <div className="grid items-center gap-x-3.5 gap-y-3 [@container_weekly-summary_(min-width:601px)]:grid-cols-[auto_minmax(0,1fr)]">
               <span className="text-[13px] font-bold text-slate-700">曜日</span>
               <div className="flex w-fit max-w-full divide-x divide-slate-200 rounded-lg border-2 border-slate-500" role="group" aria-label="曜日">
                 {[1, 2, 3, 4, 5, 6, 0].map((day) => (
                   <button type="button" key={day} aria-pressed={weekday === day}
                     className="h-9 w-10 min-w-0 font-bold first:rounded-l-md last:rounded-r-md aria-pressed:bg-slate-900 aria-pressed:text-white"
-                    onClick={() => setDraft({ ...settings, weekday: day })}>{weekdays[day]}</button>
+                    onClick={() => editSettings({ weekday: day })}>{weekdays[day]}</button>
                 ))}
               </div>
               <label htmlFor={timeId} className="text-[13px] font-bold text-slate-700">時刻</label>
               <select id={timeId} className={clsx(selectClass, 'justify-self-start tabular-nums')} value={time}
-                onChange={(event) => setDraft({ ...settings, time: event.target.value })}>
+                onChange={(event) => editSettings({ time: event.target.value })}>
                 {times.map((option) => <option key={option}>{option}</option>)}
               </select>
             </div>
@@ -187,14 +194,14 @@ export function WeeklySummarySendCard() {
                     {(['to', 'cc'] as const).map((option) => (
                       <button key={option} type="button" aria-pressed={recipient.kind === option}
                         className="h-[30px] px-2 text-xs font-bold text-slate-600 first:rounded-l last:rounded-r aria-pressed:bg-slate-900 aria-pressed:text-white"
-                        onClick={() => setDraft({ ...settings, recipients: recipients.map((row) => row === recipient ? { ...row, kind: option } : row) })}>
+                        onClick={() => editSettings({ recipients: recipients.map((row) => row === recipient ? { ...row, kind: option } : row) })}>
                         {kindLabel[option]}
                       </button>
                     ))}
                   </div>
                   <button type="button" aria-label={`${recipient.localPart}${domain} を外す`}
                     className="h-8 w-8 shrink-0 rounded-md text-lg leading-none text-slate-500 hover:bg-red-100 hover:text-red-600"
-                    onClick={() => setDraft({ ...settings, recipients: recipients.filter((row) => row !== recipient) })}>×</button>
+                    onClick={() => editSettings({ recipients: recipients.filter((row) => row !== recipient) })}>×</button>
                 </div>
               ))}
             </div>
@@ -237,7 +244,7 @@ export function WeeklySummarySendCard() {
             <table className="w-full border-collapse text-left tabular-nums">
               <thead className="border-b-2 border-slate-200 text-xs text-slate-500">
                 <tr><th scope="col" className="px-1.5 pb-1.5">期間</th><th scope="col" className="px-1.5 pb-1.5">結果</th>
-                  <th scope="col" className="hidden px-1.5 pb-1.5 text-right min-[601px]:table-cell">添付</th><th scope="col" aria-label="操作" /></tr>
+                  <th scope="col" className="hidden px-1.5 pb-1.5 text-right [@container_weekly-summary_(min-width:601px)]:table-cell">添付</th><th scope="col" aria-label="操作" /></tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {history.data?.map((delivery) => {
@@ -252,7 +259,7 @@ export function WeeklySummarySendCard() {
                         {status === 'sent' && attemptCount > 1 && <span className="block text-xs text-slate-500">{attemptCount}回目で届きました</span>}
                         <time dateTime={attemptedAt} className="block text-xs text-slate-500">{dateWithDay(date)} {at.replace(/^0/, '')}</time>
                       </td>
-                      <td className="hidden whitespace-nowrap px-1.5 py-2 text-right min-[601px]:table-cell">{attachmentSize(attachmentBytes)}</td>
+                      <td className="hidden whitespace-nowrap px-1.5 py-2 text-right [@container_weekly-summary_(min-width:601px)]:table-cell">{attachmentSize(attachmentBytes)}</td>
                       <td className="py-2 text-right">
                         {canRetry && <Button type="button" variant="secondary" className="h-[30px] whitespace-nowrap !px-2.5 !py-0 text-[13px]"
                           disabled={retry.isPending} onClick={() => retry.mutate(periodEnd)}>送り直す</Button>}

@@ -26,6 +26,7 @@ async function open() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(<QueryClientProvider client={client}><WeeklySummarySendCard /></QueryClientProvider>);
   await screen.findByRole('switch', { name: '自動送信' });
+  return client;
 }
 
 const saveButton = () => screen.getByRole('button', { name: '保存', exact: true });
@@ -37,6 +38,29 @@ describe('週次サマリーの送信カード', () => {
     mocks.get.mockResolvedValue({ settings, domain });
     mocks.history.mockResolvedValue([]);
     mocks.save.mockImplementation(async (submitted: WeeklySummarySettings) => ({ settings: submitted, domain }));
+  });
+
+  it('編集を保存済みの値に戻すと、その後の再取得を表示する', async () => {
+    const client = await open();
+    const time = screen.getByRole('combobox', { name: '時刻' });
+    fireEvent.change(time, { target: { value: '12:30' } });
+    expect(saveButton()).toBeEnabled();
+    fireEvent.change(time, { target: { value: settings.time } });
+    expect(saveButton()).toBeDisabled();
+
+    mocks.get.mockResolvedValue({ settings: { ...settings, time: '8:30' }, domain });
+    await client.invalidateQueries({ queryKey: ['weekly-summary', 'settings'] });
+    await waitFor(() => expect(time).toHaveValue('8:30'));
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it.each(['worker.', 'work..er@example.com'])('ドットの並びが不正な宛先 %s を拒否する', async (value) => {
+    await open();
+    const input = screen.getByRole('textbox', { name: '追加する宛先' });
+    fireEvent.change(input, { target: { value } });
+    fireEvent.click(screen.getByRole('button', { name: '追加' }));
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(saveButton()).toBeDisabled();
   });
 
   afterEach(() => vi.useRealTimers());
