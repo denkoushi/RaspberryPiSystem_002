@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NATIVE_VIEWER_DATA_KEY } from '../../api/domains/kiosk-viewer';
 import { api } from '../../api/http';
 import * as haizenVerifyResult from '../../features/kiosk/haizen/haizenVerifyResult';
+import { reportMobileNetworkSuccess, resetMobileConnectivityForTests } from '../../features/mobile-placement/connectivity';
+import { failMobileRequest } from '../../features/mobile-placement/connectivityTestUtils';
 
 import { KioskViewerPage } from './KioskViewerPage';
 
@@ -215,6 +217,23 @@ describe('KioskViewerPage in the app', () => {
     expect(screen.getByRole('status')).toHaveProperty('textContent', '圏外');
     act(() => { connection.type = 'wifi'; connection.dispatchEvent(new Event('change')); });
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('shows the Tailscale オフ band instead of 圏外 while Wi-Fi is up but the server cannot be reached', async () => {
+    const connection = Object.assign(new EventTarget(), { type: 'wifi' });
+    vi.stubGlobal('navigator', { ...navigator, onLine: true, connection });
+    try {
+      mount();
+      expect(await screen.findByText(/更新/)).toBeTruthy();
+      await act(failMobileRequest);
+      expect(screen.getByRole('status')).toHaveProperty('textContent', 'Tailscale オフ');
+      expect(screen.queryByText('圏外')).toBeNull();
+      act(() => { connection.type = 'none'; connection.dispatchEvent(new Event('change')); });
+      expect(screen.getByRole('status')).toHaveProperty('textContent', '圏外');
+      act(() => { connection.type = 'wifi'; connection.dispatchEvent(new Event('change')); });
+      act(() => { reportMobileNetworkSuccess(); });
+      expect(screen.queryByRole('status')).toBeNull();
+    } finally { resetMobileConnectivityForTests(); }
   });
 
   it('hands the client key to the app on first display', async () => {

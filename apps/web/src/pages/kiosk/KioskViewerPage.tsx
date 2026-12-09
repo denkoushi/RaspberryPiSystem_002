@@ -17,6 +17,8 @@ import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenN
 import { pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
 import { nativeShelfPhotoUrl } from '../../features/mobile-placement/shelfPhoto/deviceShelfPhotos';
 import { stocktakeCameraConstraints } from '../../features/mobile-placement/shelfPhoto/shelfPhotoCameraConstraints';
+import { useServerUnreachableOnWifi } from '../../features/mobile-placement/sync/networkGate';
+import { TailscaleOffBand } from '../../features/mobile-placement/sync/TailscaleOffBand';
 import { countStocktakeTargetsByShelf, hasStocktakePart } from '../../features/stocktake/stocktakeItemTarget';
 import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeSearch';
 
@@ -264,6 +266,7 @@ const VerifyHistory = memo(function VerifyHistory({
 export function KioskViewerPage() {
   const query = useViewerData();
   const online = useMobileLinkStatus();
+  const tailscaleOff = useServerUnreachableOnWifi();
   const [view, setView] = useState<'haizen' | 'history' | 'stocktake' | ViewerWorkTab | ViewerMoreTab>('haizen');
   const [historyStarted, setHistoryStarted] = useState(false);
   const workTab = view === 'verify' || view === 'place' ? view : null;
@@ -406,7 +409,7 @@ export function KioskViewerPage() {
       <span className="flex-1" />
       <button type="button" onClick={() => { setMenuOpen(false); setSearchOpen(true); }} className="h-12 min-w-0 max-w-[200px] truncate rounded-xl border border-inv-line2 bg-inv-s2 px-4 text-lg font-extrabold text-inv-text">{searchTerm || '検索'}</button>
       {searchTerm && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => stocktake ? setStocktakeWords(emptyStocktakeSearchWords) : setWords(emptyViewerSearchWords)}>×</button>}
-      {online
+      {online || tailscaleOff
         ? <span className="w-16 shrink-0 text-right text-[13px] tabular-nums text-inv-faint">{!stocktake && updatedAt == null ? <ViewerReadClock /> : <ReadClock updatedAt={updatedAt} />}</span>
         : <span role="status" className="inline-flex h-12 w-16 shrink-0 items-center justify-center rounded-xl bg-inv-red text-xl font-black text-[#2b0606]">圏外</span>}
     </div>
@@ -427,5 +430,6 @@ export function KioskViewerPage() {
     {!stocktake && searchOpen && <ViewerSearchOverlay index={searchIndex} shelves={shelves} initialWords={words} onPick={pickHit} onClose={() => setSearchOpen(false)} />}
     {targetError && <p role="alert" className="pointer-events-none absolute bottom-[126px] right-5 z-20 rounded-2xl bg-inv-text px-6 py-3.5 text-[26px] font-black text-inv-bg">{targetError}</p>}
     {menuOpen && <Suspense fallback={null}><ViewerMoreMenu onClose={() => setMenuOpen(false)} onSelect={selectMobile} /></Suspense>}
+    <TailscaleOffBand />
   </section>;
 }
