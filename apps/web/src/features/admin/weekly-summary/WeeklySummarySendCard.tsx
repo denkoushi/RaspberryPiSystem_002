@@ -11,8 +11,8 @@ import { getApiErrorMessage } from '../../../api/errors';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
 import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
+import { DAY_LABELS as weekdays } from '../csv-import/scheduleTimeline';
 
-const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
 const times = Array.from({ length: 16 }, (_, index) => `${5 + Math.floor(index / 2)}:${index % 2 ? '30' : '00'}`);
 const dayMs = 86_400_000;
 const settingsKey = ['weekly-summary', 'settings'] as const;
