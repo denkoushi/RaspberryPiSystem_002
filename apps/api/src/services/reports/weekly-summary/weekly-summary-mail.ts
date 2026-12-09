@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+import { ApiError } from '../../../lib/errors.js';
+import { procedureManualGmailSender } from '../../assembly/procedure-manual-gmail-send.js';
 import { isProcedureManualMailLocalPart } from '../../assembly/procedure-manual-mail-address.js';
 import { getSharedChromium } from '../../signage/loan-grid/playwright/playwright-browser-pool.js';
 import { buildWeeklySummaryJson } from './weekly-summary-json.js';
@@ -52,5 +54,24 @@ export function weeklySummaryAttachmentMetadata({ attachments: [pdf, json] }: We
     pdfByteSize: pdf.content.length,
     jsonByteSize: json.content.length,
   };
+}
+
+export async function sendWeeklySummaryTrial(sendDate: string, recipient: string) {
+  const mail = await prepareWeeklySummaryMail(sendDate, [recipient]).catch(() => {
+    throw new ApiError(500, '週次サマリーの PDF と JSON を作成できませんでした');
+  });
+  if (weeklySummaryAttachmentBytes(mail) > WEEKLY_SUMMARY_ATTACHMENT_LIMIT) {
+    throw new ApiError(422, 'PDF と JSON の合計が 14 MB を超えました');
+  }
+
+  let uploadMayHaveStarted = false;
+  try {
+    return await procedureManualGmailSender.send(mail, async () => { uploadMayHaveStarted = true; });
+  } catch (error) {
+    if (uploadMayHaveStarted && !(error instanceof ApiError && error.code === 'GMAIL_SEND_REJECTED')) {
+      throw new ApiError(504, '送信結果を確認できませんでした。Gmail の送信済みメールを確認してください');
+    }
+    throw new ApiError(502, 'Gmail で送信できませんでした');
+  }
 }
 

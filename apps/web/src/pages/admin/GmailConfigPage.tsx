@@ -4,8 +4,18 @@ import { useGmailConfig, useGmailConfigMutations } from '../../api/hooks';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { useConfirm } from '../../contexts/ConfirmContext';
+import { WeeklySummarySendCard } from '../../features/admin/weekly-summary/WeeklySummarySendCard';
 
 export function GmailConfigPage() {
+  return (
+    <div className="grid min-w-0 items-start gap-4 min-[1260px]:grid-cols-[minmax(0,470px)_minmax(0,1fr)]">
+      <GmailConfigCard />
+      <WeeklySummarySendCard />
+    </div>
+  );
+}
+
+function GmailConfigCard() {
   const { data: config, isLoading } = useGmailConfig();
   const { update, remove, authorize, refresh } = useGmailConfigMutations();
   const [formData, setFormData] = useState<{

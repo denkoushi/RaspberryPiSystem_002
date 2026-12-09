@@ -17,6 +17,7 @@ type Attachment = {
 type Mail = {
   subject: string;
   text?: string;
+  cc?: readonly string[];
 } & ({ to: string; filename: string; pdf: Buffer } | { to: readonly string[]; attachments: readonly Attachment[] });
 
 export interface ProcedureManualMailSender {
@@ -67,12 +68,12 @@ function encodeHeaderWords(value: string): string {
 }
 
 export function buildProcedureManualMime(mail: Mail): string {
-  const { to, subject, text = '要領書の控えを添付しました。' } = mail;
+  const { to, cc = [], subject, text = '要領書の控えを添付しました。' } = mail;
   const recipients = typeof to === 'string' ? [to] : to;
   const attachments: readonly Attachment[] = 'attachments' in mail ? mail.attachments
     : [{ filename: mail.filename, content: mail.pdf, contentType: 'application/pdf' }];
   // eslint-disable-next-line no-control-regex -- reject CR/LF and other control characters in headers
-  if ([...recipients, subject, ...attachments.map(({ filename }) => filename)].some((header) => /[\u0000-\u001f\u007f]/.test(header))) {
+  if ([...recipients, ...cc, subject, ...attachments.map(({ filename }) => filename)].some((header) => /[\u0000-\u001f\u007f]/.test(header))) {
     throw new Error('Invalid mail header');
   }
 
@@ -80,6 +81,7 @@ export function buildProcedureManualMime(mail: Mail): string {
   return [
     'MIME-Version: 1.0',
     `To: ${recipients.join(',\r\n ')}`,
+    ...(cc.length ? [`Cc: ${cc.join(',\r\n ')}`] : []),
     `Subject: ${encodeHeaderWords(subject)}`,
     `Content-Type: multipart/mixed; boundary="${boundary}"`,
     '',
