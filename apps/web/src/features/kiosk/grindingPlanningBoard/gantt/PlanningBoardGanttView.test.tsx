@@ -1662,12 +1662,12 @@ describe('forward PlanningBoardGanttView', () => {
     expect(onTogglePin).toHaveBeenCalledOnce();
   });
   describe('returning a bar to the seiban shelf (grinding)', () => {
-    const release = (entries: GrindingPlanningBoardItem[], x: number, category = 'grinding' as const) => {
+    const release = (entries: GrindingPlanningBoardItem[], x: number, category = 'grinding' as const, arrivalPending = false) => {
       vi.useFakeTimers();
       const onArrivalChange = vi.fn().mockResolvedValue(true);
       const onFirstProcessArrivalChange = vi.fn().mockResolvedValue(true);
       render(<PlanningBoardGanttView {...forwardProps(entries)} category={category} colorBySeiban singleResourceCd="305"
-        onArrivalChange={onArrivalChange} onFirstProcessArrivalChange={onFirstProcessArrivalChange} />);
+        onArrivalChange={onArrivalChange} onFirstProcessArrivalChange={onFirstProcessArrivalChange} arrivalPending={arrivalPending} />);
       vi.spyOn(screen.getByTestId('planning-seiban-shelf'), 'getBoundingClientRect').mockReturnValue({ left: 0, right: 500, top: 300, bottom: 400 } as DOMRect);
       Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: vi.fn(() => []) });
       const bar = screen.getAllByTestId('planning-gantt-bar-a')[0]!;
@@ -1690,11 +1690,15 @@ describe('forward PlanningBoardGanttView', () => {
       expect(onArrivalChange).not.toHaveBeenCalled();
     });
     it.each([['no manual arrival', [item({ requiredMinutes: 60 })], 300], ['released outside the shelf', [arrived], 700],
-      ['first process not arrived', [item({ requiredMinutes: 60, isFirstProcess: true, firstProcessState: 'external' })], 300]] as const)
+      ['first process not arrived', [item({ requiredMinutes: 60, isFirstProcess: true, firstProcessState: 'excluded' })], 300]] as const)
     ('does nothing for %s', (_name, entries, x) => {
       const { onArrivalChange, onFirstProcessArrivalChange } = release([...entries], x);
       expect(onArrivalChange).not.toHaveBeenCalled();
       expect(onFirstProcessArrivalChange).not.toHaveBeenCalled();
+    });
+    it('does nothing while another arrival is saving', () => {
+      const { onArrivalChange } = release([arrived], 300, 'grinding', true);
+      expect(onArrivalChange).not.toHaveBeenCalled();
     });
   });
   const chainItems = () => [item({ itemId: 'b', processOrder: '20', originalResourceCd: '306', requiredMinutes: 60 }),

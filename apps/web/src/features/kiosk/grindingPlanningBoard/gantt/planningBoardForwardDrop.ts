@@ -27,7 +27,7 @@ export function placeForwardBar(bar: GanttBar, drop: NonNullable<ForwardDragPrev
 }
 
 const OVERLAY_ATTRIBUTES = ['data-later-queue', 'data-forward-queue', 'data-planning-send-out'];
-const DROP_OVERLAYS = OVERLAY_ATTRIBUTES.map((name) => `[${name}]`).join(', ');
+export const DROP_OVERLAYS = OVERLAY_ATTRIBUTES.map((name) => `[${name}]`).join(', ');
 
 type Box = { left: number; top: number; right: number; bottom: number };
 type CachedLane = { box: Box; resource: string | undefined; rowKey: string | undefined; trackLeft: number | null };
