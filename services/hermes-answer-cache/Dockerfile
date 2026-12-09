@@ -10,7 +10,7 @@ RUN python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-tran
 RUN chmod -R a+rX /opt/models
 ENV HF_HUB_OFFLINE=1
 RUN apt-get update && apt-get install -y --only-upgrade --no-install-recommends \
-    gzip libpcre2-8-0 libsqlite3-0 perl-base libssl3t64 openssl openssl-provider-legacy zlib1g libzstd1 \
+    gzip libc-bin libc6 libpcre2-8-0 libsqlite3-0 perl-base libssl3t64 openssl openssl-provider-legacy zlib1g libzstd1 \
     && zlib_version="$(dpkg-query -W -f='${Version}' zlib1g)" \
     && dpkg --compare-versions "$zlib_version" ge '1:1.3.dfsg+really1.3.1-1+deb13u1' \
       || { echo "zlib1g is below the required fixed version: $zlib_version" >&2; exit 1; } \
@@ -18,6 +18,11 @@ RUN apt-get update && apt-get install -y --only-upgrade --no-install-recommends 
       version="$(dpkg-query -W -f='${Version}' "$package")"; \
       dpkg --compare-versions "$version" ge '3.5.10-1~deb13u1' \
         || { echo "$package remains below the CVE-2026-107494/CVE-2026-124709 fixed version: $version" >&2; exit 1; }; \
+    done \
+    && for package in libc-bin libc6; do \
+      version="$(dpkg-query -W -f='${Version}' "$package")"; \
+      dpkg --compare-versions "$version" ge '2.41-12+deb13u6' \
+        || { echo "$package remains below the CVE-2026-136270 fixed version: $version" >&2; exit 1; }; \
     done \
     && rm -rf /var/lib/apt/lists/*
 RUN python -m pip uninstall --yes pip setuptools wheel
