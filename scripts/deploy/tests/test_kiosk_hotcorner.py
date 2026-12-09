@@ -123,6 +123,23 @@ class HotcornerPolicyTests(unittest.TestCase):
                 HOTCORNER['XPointer']()
 
 
+    def test_wayland_corner_has_a_child_so_the_surface_maps(self):
+        gtk = mock.MagicMock()
+        window = gtk.Window.return_value
+        layer = mock.MagicMock()
+        layer.is_supported.return_value = True
+        gi = mock.MagicMock()
+        repository = SimpleNamespace(Gdk=mock.MagicMock(), Gtk=gtk, GtkLayerShell=layer)
+        with mock.patch.dict('sys.modules', {'gi': gi, 'gi.repository': repository}), \
+                mock.patch.dict(HOTCORNER['WaylandCorner'].__init__.__globals__,
+                                {'wayland_environment': lambda: {'WAYLAND_DISPLAY': 'wayland-0'}}), \
+                mock.patch.dict('os.environ', {}):
+            HOTCORNER['WaylandCorner']()
+        window.add.assert_called_once_with(gtk.DrawingArea.return_value)
+        window.show_all.assert_called_once_with()
+        window.set_opacity.assert_called_once_with(0)
+
+
 if __name__ == '__main__':
     unittest.main()
 
