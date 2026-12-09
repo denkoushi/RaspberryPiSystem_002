@@ -1,6 +1,6 @@
 # KB-463: Pi4 キオスクでモニターの信号が切れたあと画面出力がオフのまま戻らない
 
-- Status: ローカル実装済み・反映待ち
+- Status: 本番反映済み（2026-12-09、#3449）
 - Scope: Raspberry Pi 4 キオスク端末（labwc 0.20 + Xwayland の Chromium）
 - Date: 2026-12-09
 
@@ -27,6 +27,9 @@
 
 - `scripts/ci/tests/test_kiosk_display_self_heal.py`（接続中でオフ→戻す、未接続→触らない、全部オン→触らない、labwc なし、2回失敗後に成功、3回とも失敗）と、関係する Ansible のテスト計455件が合格。
 - 反映前に StoneBase で同じスクリプトを1回手で動かし、正常時は何も変えずに終わることを確かめた。
+- 本番反映: Pi4 キオスク8台は run `20261209-000118-523465`（StoneBase 以外の7台）と run `20261209-005559-1b2d14`（StoneBase、Result=success）で入った。8台とも `kiosk-display-self-heal.timer` が active、直近の実行が success。
+- StoneBase で 10:34:33 JST に `wlr-randr --output HDMI-A-1 --off` で出力を切ったところ、10:35:07 に自動復旧が1回目で戻した（`re-enabled HDMI-A-1 on attempt 1`、切ってから34秒）。
+- 1回目の反映で StoneBase だけ失敗したのはこの変更が原因ではない。前日の Wayland 試験で IBus の入力エンジンが `mozc-on` に替えられたまま残り、反映の確認（`mozc-jp` と一致するか）で止まった。`ibus engine mozc-jp` で戻してから再反映した。
 
 ## Recovery
 
