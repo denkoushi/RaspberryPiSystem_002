@@ -109,7 +109,7 @@ describe('findEarliestPlannedStartDatesForPurchaseRows', () => {
     }
     expect(strings.join('?')).toContain("THEN (r.\"rowData\"->>'ProductNo')::bigint ELSE -1 END)::text");
     expect(completion.sql).toContain('COALESCE("p"."isCompleted", FALSE) OR COALESCE("ext"."isExternallyCompleted", FALSE)');
-    expect(winner.sql).toContain('LIMIT 1');
+    expect(winner.sql).toContain('NOT EXISTS (');
   });
 
   it.each([
@@ -179,7 +179,7 @@ describe('findEarliestPlannedStartDatesForPurchaseRows', () => {
     const [strings, , dashboard, supplementDashboard, predicate, winner] = mocks.queryRaw.mock.calls[0];
     expect(dashboard).toBe(supplementDashboard);
     expect(strings.join('?')).toContain('INNER JOIN "ProductionScheduleOrderSupplement"');
-    expect(predicate.sql).toBe(''); expect(winner.sql).toContain('LIMIT 1');
+    expect(predicate.sql).toBe(''); expect(winner.sql).toContain('NOT EXISTS (');
   });
   it('avoids querying for empty orders or blank seibans', async () => {
     expect(await findEarliestPlannedStartDatesForPurchaseRows([])).toEqual([]);
