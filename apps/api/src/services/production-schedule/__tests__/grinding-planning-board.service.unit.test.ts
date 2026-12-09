@@ -544,7 +544,8 @@ describe('grinding planning board service orchestration', () => {
     ['done', false, true, null, false, false, false, true],
     ['none', true, true, null, false, false, false, false],
     ['none', false, true, null, false, false, false, true],
-    ['none', false, false, null, false, false, false, false]
+    ['none', false, false, null, false, false, false, false],
+    ['none', false, false, null, true, false, false, true]
   ] as const)('resolves outsourced=%s first=%s process=%s state=%s manual=%s placement=%s verify=%s',
     async (outsourced, first, processArrived, state, manual, placed, verified, expected) => {
       mocks.findOutsourcedRoutingArrivalByItemId.mockResolvedValue(new Map([['row:item-a', outsourced]]));
@@ -562,6 +563,8 @@ describe('grinding planning board service orchestration', () => {
       ] : []);
       const response = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'resource' });
       expect(response.items[0]?.arrived).toBe(expected);
+      // What the kiosk shows the moment a manual arrival is cancelled.
+      expect(response.items[0]?.arrivedWithoutManual).toBe(first ? undefined : outsourced === 'pending' ? placed : processArrived);
     });
 
   it('refreshes outsourced routing on snapshot and warm reads without changing cached items or revisions', async () => {
@@ -1552,7 +1555,7 @@ describe('grinding planning board service orchestration', () => {
       expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(2);
       const continued = await getGrindingPlanningBoard({ ...params, snapshotId: reused.snapshotId, cursor: 1 });
       expect(continued.snapshotId).toBe(reused.snapshotId);
-      expect(continued.items).toEqual([{ ...items[1], arrived: true, manualArrivalDate: null, isFirstProcess: false, firstProcessState: null, waitingForPair: false }]);
+      expect(continued.items).toEqual([{ ...items[1], arrived: true, manualArrivalDate: null, arrivedWithoutManual: true, isFirstProcess: false, firstProcessState: null, waitingForPair: false }]);
       expect(continued.nextCursor).toBeNull();
       expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(1);
       const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('));
@@ -1626,7 +1629,7 @@ describe('grinding planning board service orchestration', () => {
     expect(larger.snapshotId).not.toBe(first.snapshotId);
     expect(larger.items).toHaveLength(2);
     const second = await getGrindingPlanningBoard({ ...params, snapshotId: first.snapshotId, cursor: 1, pageSize: 1 });
-    expect(second.items).toEqual([{ ...items[1], arrived: true, manualArrivalDate: null, isFirstProcess: false, firstProcessState: null, waitingForPair: false }]);
+    expect(second.items).toEqual([{ ...items[1], arrived: true, manualArrivalDate: null, arrivedWithoutManual: true, isFirstProcess: false, firstProcessState: null, waitingForPair: false }]);
     expect(second.nextCursor).toBeNull();
     expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(1);
   });
@@ -1730,7 +1733,7 @@ describe('grinding planning board service orchestration', () => {
     for (const [cursor, pageSize] of [[160, 640], [800, 641]]) {
       vi.clearAllMocks();
       const continued = await getGrindingPlanningBoard({ ...params, cursor, pageSize, snapshotId: first.snapshotId });
-      expect(continued.items).toEqual(items.slice(cursor, cursor + 640).map((item) => ({ ...item, arrived: true, manualArrivalDate: null, isFirstProcess: false, firstProcessState: null, waitingForPair: false })));
+      expect(continued.items).toEqual(items.slice(cursor, cursor + 640).map((item) => ({ ...item, arrived: true, manualArrivalDate: null, arrivedWithoutManual: true, isFirstProcess: false, firstProcessState: null, waitingForPair: false })));
       expect(continued.nextCursor).toBe(String(cursor + 640));
       expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(1);
       expect(mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique).toHaveBeenCalledTimes(2);

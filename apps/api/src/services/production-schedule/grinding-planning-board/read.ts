@@ -480,7 +480,8 @@ async function readPlanningItemsWithArrival(page: readonly GrindingPlanningBoard
     const parentArrivalDate = (item.parentItemId && manualArrivalDates.get(item.parentItemId)) || '';
     const manualArrivalDate = (ownArrivalDate > parentArrivalDate ? ownArrivalDate : parentArrivalDate) || null;
     const manuallyArrived = isFirstProcess ? firstProcessState === 'arrived' : manualArrivalDate !== null;
-    let arrived = isFirstProcess ? firstProcessArrived : manuallyArrived || (arrivalById.get(item.itemId)?.arrived ?? true);
+    const arrivedWithoutManual = outsourced === 'pending' ? Boolean(placement) : (arrivalById.get(item.itemId)?.arrived ?? true);
+    let arrived = isFirstProcess ? firstProcessArrived : manuallyArrived || arrivedWithoutManual;
     if (outsourced === 'pending') {
       arrived = manuallyArrived || Boolean(placement) || (isFirstProcess && verifiedAt != null);
     } else if (outsourced === 'done' && isFirstProcess) {
@@ -492,8 +493,7 @@ async function readPlanningItemsWithArrival(page: readonly GrindingPlanningBoard
       firstProcessState,
       lslhSurface: lslhSurface.productNos.has(item.productNo.trim()) || lslhSurface.fhincds.has(item.fhincd),
       ...surfaceFields(item.processOrder, lslhSurface.stepsByProductNo.get(item.productNo.trim()), destinations),
-      arrived,
-      manualArrivalDate,
+      arrived, manualArrivalDate, ...(isFirstProcess ? {} : { arrivedWithoutManual }), // lets the kiosk show a cancel before the next read
       ...(arrival ? { materialArrivalStatus: arrival.status,
         ...(arrival.basis === 'part' ? { materialArrivalBasis: arrival.basis } : {}) } : {}),
       ...(placement ? { placement } : {})
