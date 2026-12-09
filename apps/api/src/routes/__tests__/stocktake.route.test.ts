@@ -404,8 +404,8 @@ describe('stocktake routes', () => {
     const find = (raw: string) => app.inject({ url: partsPath + '/by-slip?raw=' + raw, headers: device });
     mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
     expect((await find('a123456-sg-0412')).json()).toEqual({ part: guide, kind: 'actual', targetIds: [] });
-    const condition = mock.scheduleQuery.mock.calls[0].at(-4) as Prisma.Sql;
-    expect(condition.values).toEqual(['A123456', 'SG-0412', 'A123456-SG', '0412']);
+    const wantedPairs = (call: unknown[]) => (call[1] as Prisma.Sql).values.slice(0, 2);
+    expect(wantedPairs(mock.scheduleQuery.mock.calls[0])).toEqual([['A123456', 'A123456-SG'], ['SG-0412', '0412']]);
     mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide, { fseiban: 'A123456-SG', fhincd: '0412', partName: '別部品' }]);
     const ambiguous = await find('a123456-sg-0412');
     expect(ambiguous.statusCode).toBe(409);
@@ -414,7 +414,7 @@ describe('stocktake routes', () => {
     const missing = await find('1234567890');
     expect(missing.statusCode).toBe(404);
     expect(missing.json().message).toBe('生産日程に見つかりません');
-    expect((mock.scheduleQuery.mock.calls[2].at(-4) as Prisma.Sql).values).toEqual(['X000001', 'PX-1']);
+    expect(wantedPairs(mock.scheduleQuery.mock.calls[2])).toEqual([['X000001'], ['PX-1']]);
   });
 
   it('searches all three schedule fields and returns normalized part codes and machine names', async () => {
