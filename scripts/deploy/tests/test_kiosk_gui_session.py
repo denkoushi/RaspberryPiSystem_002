@@ -139,17 +139,21 @@ class KioskGuiSessionTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256((ANSIBLE / path).read_bytes()).hexdigest(), expected, path)
             self.assertNotIn('kiosk_gui_', (ANSIBLE / path).read_text())
 
-    def test_kensakumain_is_the_only_wayland_kiosk_and_keeps_non_platform_flags(self):
+    def test_wayland_kiosks_are_listed_and_keep_non_platform_flags(self):
         hosts = load('inventory.yml')['all']['children']['clients']['children']['kiosk']['hosts']
         self.assertEqual(
             {host: values['kiosk_display_backend'] for host, values in hosts.items()
              if 'kiosk_display_backend' in values},
-            {'raspberrypi4': 'wayland'},
+            {'raspberrypi4': 'wayland', 'raspi4-kensaku-stonebase01': 'wayland'},
         )
-        host = hosts['raspberrypi4']
-        self.assertEqual(host['ibus_owner_mode'], 'single-owner')
         defaults = load('roles/kiosk/defaults/main.yml')
         self.assertEqual(defaults['kiosk_display_backend'], 'x11')
+        for name in ('raspberrypi4', 'raspi4-kensaku-stonebase01'):
+            with self.subTest(host=name):
+                self.assert_wayland_launch(defaults, hosts[name])
+
+    def assert_wayland_launch(self, defaults, host):
+        self.assertEqual(host['ibus_owner_mode'], 'single-owner')
         self.assertTrue(host['kiosk_unprivileged_session_enabled'])
         context = defaults | self.context(host['ansible_user'], True) | {
             'kiosk_url': 'https://example.test/kiosk?clientKey=fixture',
