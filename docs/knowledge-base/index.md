@@ -271,7 +271,7 @@ update-frequency: high
 | [KB-459](./KB-459-postgres-memory-settings.md) | Pi5 の Postgres が入れたときのメモリ設定のままで、並べ替えがディスクにあふれていた | ✅ 本番反映済み(効果の確認は翌日) |
 | [KB-461](./KB-461-jpcert-postgres-187-node-24-23.md) | JPCERT の注意喚起に合わせて Pi5 の PostgreSQL を 18.7、Node を 24.23.0 に上げる(反映後に db だけ作り直す) | ✅ 本番反映済み |
 | [KB-462](./KB-462-kensakumain-4k-60hz-output.md) | kensakuMain の 4K モニタが 30Hz で出ていて、製番ボードの操作が重く感じた(60Hz に変更) | ✅ 実機で変更済み(設定の保持は反映待ち) |
-| [KB-463](./KB-463-pi4-display-output-stuck-off-self-heal.md) | Pi4 キオスクでモニターの信号が切れたあと画面出力がオフのまま戻らない(30秒おきに自動で戻す) | 🔄 反映待ち |
+| [KB-463](./KB-463-pi4-display-output-stuck-off-self-heal.md) | Pi4 キオスクでモニターの信号が切れたあと画面出力がオフのまま戻らない(30秒おきに自動で戻す) | ✅ 反映済み |
 | [KB-388](../archive/knowledge-base/KB-388-cursor-state-db-corruption-external-ssd-recovery.md) | Cursor `state.vscdb` 破損・肥大化と外部SSD運用下での復旧（2026-06-06） | ✅ 復旧済み（監視継続） |
 
 ### フロントエンド関連
