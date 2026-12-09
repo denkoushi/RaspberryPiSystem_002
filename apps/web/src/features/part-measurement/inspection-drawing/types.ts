@@ -15,7 +15,7 @@ export type InspectionDrawingPoint = {
   supplementText?: string;
   /** 深さ系: measured=数値公差 / through=通し（判定スキップ） */
   depthMode?: InspectionDrawingDepthMode;
-  /** numeric=数値公差、judgement=管用ネジのOK/NG判定 */
+  /** numeric=数値公差、judgement=管用ネジ・栓ゲージのOK/NG判定 */
   valueKind?: InspectionDrawingValueKind;
   /** 図面上の丸数字（1始まり・欠番あり） */
   markerNo: number;

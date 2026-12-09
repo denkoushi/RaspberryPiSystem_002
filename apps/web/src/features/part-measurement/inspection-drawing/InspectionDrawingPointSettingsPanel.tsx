@@ -4,6 +4,7 @@ import {
   INSPECTION_DRAWING_DEPTH_MODE_MEASURED,
   INSPECTION_DRAWING_DEPTH_MODE_THROUGH,
   isInspectionDrawingDepthLabel,
+  isInspectionDrawingGaugeLabel,
   isInspectionDrawingThroughDepthMode,
   resolveInspectionDrawingToleranceKindForLabel,
   type InspectionDrawingMeasurementLabelSetting
@@ -187,7 +188,10 @@ export function InspectionDrawingPointSettingsPanel({
   const isGeometricTolerance = toleranceKind === 'geometric';
   const isPipeThreadJudgement = point.threadNominal === '管用';
   const showDepthMode = !isPipeThreadJudgement && isInspectionDrawingDepthLabel(point.name);
+  const showGaugeMode = !isPipeThreadJudgement && isInspectionDrawingGaugeLabel(point.name);
+  const isGauge = showGaugeMode && point.valueKind === 'judgement';
   const isThrough = showDepthMode && isInspectionDrawingThroughDepthMode(point.depthMode);
+  const isAlternativeMode = isThrough || isGauge;
   const toleranceInputsDisabled = disabled || isThrough;
   const threadNominal = point.threadNominal ?? '';
   const surfaceSide = point.surfaceSide ?? '';
@@ -211,6 +215,9 @@ export function InspectionDrawingPointSettingsPanel({
     onChange({
       name,
       depthMode: nextDepthMode,
+      ...(!isInspectionDrawingGaugeLabel(name) && point.valueKind === 'judgement'
+        ? { valueKind: 'numeric' }
+        : {}),
       ...(nextKind === 'geometric'
         ? buildGeometricTolerancePointPatch(point.nominalRaw)
         : {})
@@ -230,7 +237,7 @@ export function InspectionDrawingPointSettingsPanel({
       });
       return;
     }
-    if (point.valueKind === 'judgement' || point.threadNominal === '管用') {
+    if (isPipeThreadJudgement) {
       onChange({
         threadNominal,
         valueKind: 'numeric',
@@ -347,37 +354,31 @@ export function InspectionDrawingPointSettingsPanel({
           </select>
         </div>
       </label>
-      {showDepthMode ? (
+      {showDepthMode || showGaugeMode ? (
         <div
-          {...inspectionDrawingSopTargetProps('depth-mode')}
+          {...(showDepthMode ? inspectionDrawingSopTargetProps('depth-mode') : {})}
           className="grid grid-cols-2 gap-1.5"
           role="group"
-          aria-label="通し切替"
+          aria-label={showGaugeMode ? 'ゲージ切替' : '通し切替'}
         >
-          <button
-            type="button"
-            disabled={disabled}
-            className={
-              !isThrough
-                ? 'min-h-8 rounded-md bg-cyan-300 text-[0.82rem] font-extrabold text-cyan-950'
-                : 'min-h-8 rounded-md border border-white/15 bg-slate-950 text-[0.82rem] font-extrabold text-white/60'
-            }
-            onClick={() => handleDepthModeChange(INSPECTION_DRAWING_DEPTH_MODE_MEASURED)}
-          >
-            測定
-          </button>
-          <button
-            type="button"
-            disabled={disabled}
-            className={
-              isThrough
-                ? 'min-h-8 rounded-md bg-cyan-300 text-[0.82rem] font-extrabold text-cyan-950'
-                : 'min-h-8 rounded-md border border-white/15 bg-slate-950 text-[0.82rem] font-extrabold text-white/60'
-            }
-            onClick={() => handleDepthModeChange(INSPECTION_DRAWING_DEPTH_MODE_THROUGH)}
-          >
-            通し
-          </button>
+          {[false, true].map((alternative) => (
+            <button
+              key={String(alternative)}
+              type="button"
+              disabled={disabled}
+              className={
+                alternative === isAlternativeMode
+                  ? 'min-h-8 rounded-md bg-cyan-300 text-[0.82rem] font-extrabold text-cyan-950'
+                  : 'min-h-8 rounded-md border border-white/15 bg-slate-950 text-[0.82rem] font-extrabold text-white/60'
+              }
+              aria-pressed={alternative === isAlternativeMode}
+              onClick={() => showGaugeMode
+                ? onChange({ valueKind: alternative ? 'judgement' : 'numeric' })
+                : handleDepthModeChange(alternative ? INSPECTION_DRAWING_DEPTH_MODE_THROUGH : INSPECTION_DRAWING_DEPTH_MODE_MEASURED)}
+            >
+              {!alternative ? '測定' : showGaugeMode ? 'ゲージ' : '通し'}
+            </button>
+          ))}
         </div>
       ) : null}
       <div className={inspectionDrawingPointSettingSingleRowClassName}>

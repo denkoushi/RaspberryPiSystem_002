@@ -332,6 +332,31 @@ describe('markerNumbering', () => {
     expect(loaded.upperToleranceRaw).toBe('');
   });
 
+  it.each([
+    { upperToleranceRaw: '0.05', upperLimit: 10.05 },
+    { upperToleranceRaw: '', upperLimit: null }
+  ])('round-trips a gauge point with optional tolerances ($upperToleranceRaw)', ({ upperToleranceRaw, upperLimit }) => {
+    const point = {
+      ...createInspectionDrawingPoint(0.2, 0.4, 1),
+      name: '穴径', valueKind: 'judgement' as const, nominalRaw: '10',
+      lowerToleranceRaw: '-0.05', upperToleranceRaw
+    };
+    expect(resolveInspectionDrawingPointSaveError(point)).toBeNull();
+    const saved = drawingPointToTemplateItemInput(point, 0);
+    expect(saved).toMatchObject({
+      measurementLabel: '穴径', valueKind: 'judgement',
+      nominalValue: 10, lowerLimit: 9.95, upperLimit
+    });
+
+    expect(templateItemToDrawingPoint({
+      ...saved, id: 'gauge', nominalValue: '10', lowerLimit: '9.95',
+      upperLimit: upperLimit === null ? null : String(upperLimit),
+      markerXRatio: '0.2', markerYRatio: '0.4', calloutTipXRatio: null, calloutTipYRatio: null
+    })).toMatchObject({
+      name: '穴径', valueKind: 'judgement', nominalRaw: '10', lowerToleranceRaw: '-0.05', upperToleranceRaw
+    });
+  });
+
   it('treats a pipe-thread judgement point as savable without tolerances', () => {
     const pt = {
       ...createInspectionDrawingPoint(0.2, 0.4, 1),

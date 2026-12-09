@@ -1,3 +1,5 @@
+import { isInspectionDrawingGaugeJudgement } from '@raspi-system/shared-types';
+
 import {
   INSPECTION_DRAWING_PRINT_FILL_EMPTY_RECORD_SLOTS,
   INSPECTION_DRAWING_PRINT_MAX_ENTRY_COUNT,
@@ -168,6 +170,9 @@ export function formatInspectionDrawingPrintTolerance(point: InspectionDrawingPo
 export function formatInspectionDrawingPrintRecordSpecification(
   slot: Extract<InspectionDrawingPrintRecordSlot, { kind: 'point' }>
 ) {
+  if (slot.point.valueKind === 'judgement' && !isInspectionDrawingGaugeJudgement({ valueKind: slot.point.valueKind, label: slot.point.name })) {
+    return [{ text: '管用', fontSize: '11.2pt' }];
+  }
   const formatted = slot.absoluteRange ? `合格範囲 ${slot.absoluteRange}` : formatInspectionDrawingPrintTolerance(slot.point);
   const lines = formatted.startsWith('合格範囲 ')
     ? ['合格範囲', formatted.replace(/^合格範囲\s+/, '')]
@@ -212,17 +217,10 @@ export function buildInspectionDrawingPrintViewModel(
   const { template, resourceName, issuedAt, plannedQuantity } = input;
   const drawingPath = template.visualTemplate?.drawingImageRelativePath ?? null;
 
-  if (template.items.some((item) => item.valueKind === 'judgement')) {
-    throw new InspectionDrawingPrintBuildError(
-      'unsupported_template',
-      '管用ネジのOK/NG判定を含むテンプレートは紙帳票の対象外です。'
-    );
-  }
-
   if (!templateSupportsInspectionDrawing(template.items, drawingPath)) {
     throw new InspectionDrawingPrintBuildError(
       'unsupported_template',
-      '図面付きで全測定点に座標と上下限があるテンプレートのみ印刷できます。'
+      '印刷には図面、全測定点の座標、数値測定点の上下限が必要です。'
     );
   }
 
@@ -370,8 +368,10 @@ export function buildRecordPages(
           if (raw == null) continue;
           const [integer, fraction = ''] = raw.trim().replace(/^[+-]?0*/, '').split('.');
           const fractionLength = fraction.replace(/0+$/, '').length;
-          valueDigits.integer = Math.max(valueDigits.integer, integer.length);
-          valueDigits.fraction = Math.max(valueDigits.fraction, fractionLength);
+          if (point.valueKind !== 'judgement') {
+            valueDigits.integer = Math.max(valueDigits.integer, integer.length);
+            valueDigits.fraction = Math.max(valueDigits.fraction, fractionLength);
+          }
           // Keep the database's exact range when converting it to Number can lose digits.
           needsExactRange ||= integer.length + fractionLength > 15;
         }

@@ -330,6 +330,37 @@ describe('KioskSelfInspectionRecordApprovalPage', () => {
     expect(screen.getByText('計測機器の使用前点検必須をONにしました。')).toBeInTheDocument();
   });
 
+  it('shows the gauge specification alongside the existing pipe and numeric displays', async () => {
+    const session = makeSession('specifications');
+    mockUseSelfInspectionRecordApprovals.mockReturnValue({ data: { sessions: [session] } });
+    mockUseSelfInspectionRecordApprovalSession.mockReturnValue({
+      data: {
+        ...session,
+        requiredEntries: [{
+          entryIndex: 0,
+          entrySlotLabel: '単品',
+          values: [
+            { templateItemId: 'gauge', measurementLabel: '穴径', valueKind: 'judgement',
+              nominalValue: '10', lowerLimit: '9.95', upperLimit: '10.1' },
+            { templateItemId: 'inner', measurementLabel: '内径', valueKind: 'judgement',
+              nominalValue: '12', lowerLimit: null, upperLimit: null },
+            { templateItemId: 'pipe', measurementLabel: 'ネジ穴深さ', valueKind: 'judgement',
+              nominalValue: null, lowerLimit: null, upperLimit: null },
+            { templateItemId: 'numeric', measurementLabel: '幅', valueKind: 'numeric',
+              nominalValue: '20', lowerLimit: '19', upperLimit: '21' }
+          ]
+        }]
+      }
+    });
+
+    renderPage();
+
+    expect(await screen.findByRole('cell', { name: '基準 10 / -0.05〜+0.1' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '基準 12' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'OK/NG判定' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '19 - 21' })).toBeInTheDocument();
+  });
+
   it('keeps NFC off until approval is explicitly started and disables it while resolving a tag', async () => {
     const session = makeSession('approvable-1', { recordApprovalState: 'approvable' });
     const detail = makeDetail(session);

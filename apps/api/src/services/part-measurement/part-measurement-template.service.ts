@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { Prisma } from '@prisma/client';
 import type { PartMeasurementProcessGroup, PartMeasurementTemplateScope, SelfInspectionMode } from '@prisma/client';
-import { extractInspectionDrawingAsciiDigits } from '@raspi-system/shared-types';
+import { extractInspectionDrawingAsciiDigits, isInspectionDrawingGaugeLabel } from '@raspi-system/shared-types';
 
 import { PartMeasurementDrawingStorage } from '../../lib/part-measurement-drawing-storage.js';
 import { prisma } from '../../lib/prisma.js';
@@ -67,13 +67,17 @@ function isPipeThreadJudgementItem(item: TemplateItemInput): boolean {
   return item.measurementLabel.trim() === 'ネジ穴深さ' && item.measurementPoint.split(/\s+/).includes('管用');
 }
 
-function normalizeTemplateItemValueKind(item: TemplateItemInput): 'NUMERIC' | 'JUDGEMENT' {
+export function normalizeTemplateItemValueKind(item: TemplateItemInput): 'NUMERIC' | 'JUDGEMENT' {
   const valueKind = item.valueKind === 'judgement' ? 'JUDGEMENT' : 'NUMERIC';
   if (valueKind === 'JUDGEMENT') {
-    if (!isPipeThreadJudgementItem(item) || item.depthMode === 'through') {
-      throw new ApiError(400, 'OK/NG判定は「ネジ穴深さ / 管用」の測定点だけに設定できます');
+    const isPipeThread = isPipeThreadJudgementItem(item);
+    if (!isPipeThread && !isInspectionDrawingGaugeLabel(item.measurementLabel)) {
+      throw new ApiError(400, 'OK/NG判定は「ネジ穴深さ / 管用」「穴径」「内径」に設定できます');
     }
-    if (item.nominalValue != null || item.lowerLimit != null || item.upperLimit != null) {
+    if (item.depthMode === 'through') {
+      throw new ApiError(400, 'OK/NG判定には通しを設定できません');
+    }
+    if (isPipeThread && (item.nominalValue != null || item.lowerLimit != null || item.upperLimit != null)) {
       throw new ApiError(400, '管用ネジのOK/NG判定には基準値・公差を設定できません');
     }
   }

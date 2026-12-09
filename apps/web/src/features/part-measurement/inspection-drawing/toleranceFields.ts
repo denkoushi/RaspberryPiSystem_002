@@ -101,6 +101,7 @@ export function dbAbsoluteBoundsToToleranceRawFields(input: {
   nominalValue: number | null;
   lowerLimit: number | null;
   upperLimit: number | null;
+  allowPartialLimits?: boolean;
 }): ToleranceRawFields & { legacyAbsoluteBounds?: { lowerLimit: number; upperLimit: number } } {
   const nominal = input.nominalValue;
   const lower = input.lowerLimit;
@@ -121,7 +122,9 @@ export function dbAbsoluteBoundsToToleranceRawFields(input: {
 
   return {
     nominalRaw: nominal != null ? formatRaw(nominal) : '',
-    lowerToleranceRaw: '',
-    upperToleranceRaw: ''
+    lowerToleranceRaw: input.allowPartialLimits && nominal != null && lower != null
+      ? formatToleranceRawNumber(lower - nominal) : '',
+    upperToleranceRaw: input.allowPartialLimits && nominal != null && upper != null
+      ? formatToleranceRawNumber(upper - nominal) : ''
   };
 }

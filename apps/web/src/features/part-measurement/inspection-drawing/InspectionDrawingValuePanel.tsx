@@ -1,3 +1,4 @@
+import { isInspectionDrawingGaugeJudgement } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -154,6 +155,7 @@ export function InspectionDrawingValuePanel({
     : resolveMeasurementPointInputStatus(point, { measurementLabelSettings });
 
   if (point.valueKind === 'judgement') {
+    const isGauge = isInspectionDrawingGaugeJudgement({ valueKind: point.valueKind, label: point.name });
     const pointDisplayName = formatInspectionDrawingPointDisplayName(point);
     const chooseJudgement = (value: 'PASS' | 'FAIL') => {
       if (readOnly) return;
@@ -166,9 +168,12 @@ export function InspectionDrawingValuePanel({
           <p className={pointNameClassName}>
             {pointDisplayName}（No.{point.markerNo}）
           </p>
-          <p className={isSelfInspectionOptions ? 'text-sm text-white/80' : 'text-2xl text-white/80'}>管用ネジ形状の判定</p>
+          <p className={isSelfInspectionOptions ? 'text-sm text-white/80' : 'text-2xl text-white/80'}>
+            {isGauge ? '栓ゲージの判定' : '管用ネジ形状の判定'}
+          </p>
+          {isGauge ? <p className="text-sm text-white/80">{formatInspectionDrawingToleranceDisplay(point)}</p> : null}
         </div>
-        <div className="grid grid-cols-2 gap-2" role="group" aria-label="管用ネジの判定">
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label={isGauge ? '栓ゲージの判定' : '管用ネジの判定'}>
           <button
             type="button"
             disabled={readOnly}

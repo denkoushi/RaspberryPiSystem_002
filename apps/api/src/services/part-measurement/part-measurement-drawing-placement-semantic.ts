@@ -1,3 +1,4 @@
+import { isInspectionDrawingGaugeJudgement } from '@raspi-system/shared-types';
 import sharp from 'sharp';
 import { z } from 'zod';
 
@@ -143,14 +144,15 @@ export async function transferItemsSemantically(input: {
   const rejections = semanticPlacementRejections(assignments);
   return unplacedSemanticItems(input.sourceItems).flatMap((result, i) => {
     const { item } = result;
-    if (item.nominalValue === null && placementItemAlreadyExists(item, input.existingItems)) return [];
+    const isGauge = isInspectionDrawingGaugeJudgement({ valueKind: item.valueKind, label: item.measurementLabel });
+    if (!isGauge && item.nominalValue === null && placementItemAlreadyExists(item, input.existingItems)) return [];
     const { dimension, target, role } = assignments[i];
     if (!dimension || !target) return [result];
     const { text, xRatio, yRatio, kind } = dimension;
     const wanted = resolveWantedDimensionKind(item.measurementLabel, item.depthMode === 'THROUGH' ? 'through' : 'measured');
-    // A depth drawn as its own linear dimension (e.g. a counterbore depth) has no depth field; read its length instead.
-    const preserveValue = item.valueKind === 'JUDGEMENT' ||
+    const preserveValue = (item.valueKind === 'JUDGEMENT' && !isGauge) ||
       (item.depthMode === 'THROUGH' && item.nominalValue === null);
+    // A depth drawn as its own linear dimension (e.g. a counterbore depth) has no depth field; read its length instead.
     const value = preserveValue ? item.nominalValue
       : wanted === 'depth' && dimension.depth === null && kind === 'len' ? candidateValue(dimension, 'len')
       : candidateValue(dimension, wanted);
@@ -159,7 +161,8 @@ export async function transferItemsSemantically(input: {
       ...(rejectionReason ? { rejectionReason } : {}) }];
     if (rejectionReason) return [result];
     result.nominalValue = value;
-    if (!preserveValue && value !== null && item.nominalValue !== null) {
+    const sourceNominal = item.nominalValue;
+    if (!preserveValue && value !== null && (sourceNominal !== null || isGauge)) {
       const round = (limit: number) => Number(limit.toFixed(6));
       if (kind === 'gdt' || wanted === 'gdt') {
         result.lowerLimit = 0;
@@ -170,13 +173,13 @@ export async function transferItemsSemantically(input: {
           result.upperLimit = round(value + dimension.upperTolerance);
         } else {
           result.lowerLimit = value;
-          result.upperLimit = item.upperLimit === null ? null : round(value + (item.upperLimit - item.nominalValue));
+          result.upperLimit = item.upperLimit === null || sourceNominal === null ? null : round(value + (item.upperLimit - sourceNominal));
         }
       } else {
         const tolerance = suggestTolerances(dimension, wanted, value);
         if (tolerance.lower === null && tolerance.upper === null) {
-          result.lowerLimit = item.lowerLimit === null ? null : round(value - (item.nominalValue - item.lowerLimit));
-          result.upperLimit = item.upperLimit === null ? null : round(value + (item.upperLimit - item.nominalValue));
+          result.lowerLimit = item.lowerLimit === null || sourceNominal === null ? null : round(value - (sourceNominal - item.lowerLimit));
+          result.upperLimit = item.upperLimit === null || sourceNominal === null ? null : round(value + (item.upperLimit - sourceNominal));
         } else {
           result.lowerLimit = tolerance.lower === null ? null : round(value + Number(tolerance.lower));
           result.upperLimit = tolerance.upper === null ? null : round(value + Number(tolerance.upper));

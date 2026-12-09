@@ -246,7 +246,14 @@ function RecordSlot({
               : 'px-[0.35mm] py-[0.75mm]'
           }
         >
-          <MeasurementValueWriteBoxes {...valueDigits} />
+          {point.valueKind === 'judgement' ? (
+            <div className="flex justify-around text-[8pt] font-semibold">
+              <span>OK</span>
+              <span>NG</span>
+            </div>
+          ) : (
+            <MeasurementValueWriteBoxes {...valueDigits} />
+          )}
         </td>
       ))}
     </tr>
