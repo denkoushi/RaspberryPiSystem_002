@@ -2,6 +2,7 @@ import { readProductionBuildConfig } from '../../config/productionBuildConfig';
 
 let registrationRequested = false;
 let persistenceRequested = false;
+let inspectionDrawingResumeRequested = false;
 const PERSIST_REQUESTED_KEY = 'mobile-app-shell-persist-requested';
 
 export function isKioskViewerPath(pathname: string): boolean {
@@ -13,6 +14,8 @@ export function isMobileAppShellPath(pathname: string): boolean {
   return pathname === '/kiosk/mobile-placement' ||
     pathname.startsWith('/kiosk/mobile-placement/') ||
     isKioskViewerPath(pathname) ||
+    pathname === '/kiosk/viewer/inspection-drawing' ||
+    pathname.startsWith('/kiosk/viewer/inspection-drawing/') ||
     pathname === '/kiosk/purchase-order-lookup' || pathname === '/kiosk/purchase-order-lookup/';
 }
 
@@ -24,6 +27,12 @@ export function isOfflineMobileAppShell(pathname: string): boolean {
 
 export function registerMobileAppShell(pathname: string): void {
   if (readProductionBuildConfig().isDevelopment) return;
+  if (isKioskViewerPath(pathname) && typeof indexedDB !== 'undefined' && !inspectionDrawingResumeRequested) {
+    inspectionDrawingResumeRequested = true;
+    // Android opens the viewer after restart, before the user visits the editor.
+    void import('../part-measurement/inspection-drawing/tabletInspectionDrawingOutbox')
+      .then(({ retainTabletDrawingOutbox }) => { retainTabletDrawingOutbox(); }).catch(() => {});
+  }
   if (!isMobileAppShellPath(pathname) || !window.isSecureContext || !('serviceWorker' in navigator)) return;
   if (!registrationRequested) {
     registrationRequested = true;

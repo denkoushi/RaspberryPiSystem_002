@@ -25,8 +25,9 @@ function pickLineageCardRepresentative(
 
 export function useInspectionDrawingLibrary({
   digitQuery = '',
-  visualLibraryRefreshToken = 0
-}: { digitQuery?: string; visualLibraryRefreshToken?: number } = {}) {
+  visualLibraryRefreshToken = 0,
+  tablet = false
+}: { digitQuery?: string; visualLibraryRefreshToken?: number; tablet?: boolean } = {}) {
   const resourcesQuery = useKioskProductionScheduleResources();
   const [templateMessage, setTemplateMessage] = useState<string | null>(null);
   const [historyGroupKey, setHistoryGroupKey] = useState<string | null>(null);
@@ -37,10 +38,11 @@ export function useInspectionDrawingLibrary({
   const [showInactiveTemplates, setShowInactiveTemplates] = useState(false);
   const templateLibrary = useInspectionDrawingTemplateLibrary({
     digitQuery: debouncedDigitQuery,
-    showInactiveTemplates
+    showInactiveTemplates,
+    tablet
   });
   const { resourceCdsByVisualId, processGroupsByVisualId } = useInspectionDrawingResourceCdsByVisualId(
-    visualLibraryRefreshToken + resourceCdsMapRefreshToken
+    visualLibraryRefreshToken + resourceCdsMapRefreshToken, tablet
   );
   const { filters, reload, templates } = templateLibrary;
 

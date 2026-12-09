@@ -95,7 +95,7 @@ async function seedShell(worker: ReturnType<typeof setup>, withList = false) {
 }
 
 describe('shipped mobile Service Worker', () => {
-  it.each(['/kiosk/mobile-placement', '/kiosk/mobile-placement/part-search?x=1', '/kiosk/viewer', '/kiosk/purchase-order-lookup', '/kiosk/purchase-order-lookup/'])('handles target navigation %s', async (path) => {
+  it.each(['/kiosk/mobile-placement', '/kiosk/mobile-placement/part-search?x=1', '/kiosk/viewer', '/kiosk/viewer/inspection-drawing', '/kiosk/viewer/inspection-drawing/editor/t-1', '/kiosk/purchase-order-lookup', '/kiosk/purchase-order-lookup/'])('handles target navigation %s', async (path) => {
     const worker = setup();
     const { event, done } = worker.dispatch('fetch', path);
     expect(event.respondWith).toHaveBeenCalledOnce();

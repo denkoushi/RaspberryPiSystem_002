@@ -35,7 +35,8 @@ import {
   inspectionDrawingHasImageSource
 } from './inspectionDrawingTemplateImageDisplay';
 import { INSPECTION_DRAWING_VISUAL_PICKER_LIMIT } from './inspectionDrawingVisualLibraryConstants';
-import { templateItemToDrawingPoint } from './markerNumbering';
+import { sortInspectionDrawingPointsByMarkerNo, templateItemToDrawingPoint } from './markerNumbering';
+import { loadTabletDrawingVisuals, readTabletInspectionDrawingData, useTabletDrawingImage } from './tabletInspectionDrawingData';
 import { useInspectionDrawingDimensionModeReset } from './useInspectionDrawingDimensionModeReset';
 import { useInspectionDrawingEditorOcr } from './useInspectionDrawingEditorOcr';
 import { useInspectionDrawingEditorTemplate } from './useInspectionDrawingEditorTemplate';
@@ -44,6 +45,7 @@ import { useInspectionDrawingPlacementProposals } from './useInspectionDrawingPl
 import { useInspectionDrawingPointEditor } from './useInspectionDrawingPointEditor';
 import { useInspectionDrawingSaveStatus } from './useInspectionDrawingSaveStatus';
 import { useInspectionDrawingZoom } from './useInspectionDrawingZoom';
+import { useTabletInspectionDrawingDraft } from './useTabletInspectionDrawingDraft';
 
 import type {
   PartMeasurementProcessGroup,
@@ -59,18 +61,21 @@ export function useInspectionDrawingEditor({
   templateId,
   search,
   drawingDisplayWidth,
+  tabletDraftKey,
   onTemplateVersionChange,
   onUndoableAction
 }: {
   templateId: string | undefined;
   search: string;
   drawingDisplayWidth: number;
-  onTemplateVersionChange: (id: string) => void;
+  tabletDraftKey?: string;
+  onTemplateVersionChange: (id: string, message?: string) => void;
   onUndoableAction?: (action: InspectionDrawingUndoAction) => void;
 }) {
   const clientKey = getResolvedClientKey();
   const resourcesQuery = useKioskProductionScheduleResources();
   const isEditing = Boolean(templateId);
+  const tablet = tabletDraftKey !== undefined;
 
   const [processGroup, setProcessGroup] = useState<PartMeasurementProcessGroup>('cutting');
   const [fhincd, setFhincd] = useState('');
@@ -187,10 +192,9 @@ export function useInspectionDrawingEditor({
     : null;
 
   const blobFetchPath = inspectionDrawingBlobFetchPath(serverDrawingPath, hasLocalRenderablePreview);
-  const { blobUrl: serverDrawingBlobUrl, error: drawingLoadError } =
-    usePartMeasurementDrawingBlobUrl(blobFetchPath, {
-      displayWidth: drawingDisplayWidth
-    });
+  const sharedImage = usePartMeasurementDrawingBlobUrl(tablet ? null : blobFetchPath, { displayWidth: drawingDisplayWidth });
+  const tabletImage = useTabletDrawingImage(tablet ? blobFetchPath : null, drawingDisplayWidth);
+  const { blobUrl: serverDrawingBlobUrl, error: drawingLoadError } = tablet ? tabletImage : sharedImage;
 
   const canvasImageUrl = inspectionDrawingCanvasImageUrl(localPreviewUrl, serverDrawingBlobUrl);
   const hasDrawingImage = inspectionDrawingHasImageSource(
@@ -214,7 +218,8 @@ export function useInspectionDrawingEditor({
     let cancelled = false;
     void (async () => {
       try {
-        const settings = await listInspectionDrawingMeasurementLabelSettings(clientKey);
+        const load = () => listInspectionDrawingMeasurementLabelSettings(clientKey);
+        const settings = await (tablet ? readTabletInspectionDrawingData('measurement-labels', load) : load());
         if (!cancelled) setMeasurementLabelSettings(settings);
       } catch {
         if (!cancelled) {
@@ -225,7 +230,7 @@ export function useInspectionDrawingEditor({
     return () => {
       cancelled = true;
     };
-  }, [clientKey]);
+  }, [clientKey, tablet]);
 
   const ocr = useInspectionDrawingEditorOcr(clientKey, visualTemplateIdForOcr);
   const { ocrCandidatesByPointId, setOcrCandidatesByPointId, visualOcrNotice } = ocr;
@@ -330,7 +335,7 @@ export function useInspectionDrawingEditor({
       const requestSeq = ++visualSearchRequestSeqRef.current;
       setVisualsLoading(true);
       try {
-        const list = await listPartMeasurementVisualTemplates(
+        const list = await (tablet ? loadTabletDrawingVisuals : listPartMeasurementVisualTemplates)(
           { q: searchQuery?.trim() || undefined, limit: INSPECTION_DRAWING_VISUAL_PICKER_LIMIT },
           clientKey
         );
@@ -347,12 +352,12 @@ export function useInspectionDrawingEditor({
         }
       }
     },
-    [clientKey]
+    [clientKey, tablet]
   );
 
-  const { handleActivate, handleLineageLockedProcessGroupChange, applySavedTemplate } =
+  const { handleActivate, handleLineageLockedProcessGroupChange, applySavedTemplate, restoreTabletForm, tabletInitialized } =
     useInspectionDrawingEditorTemplate({
-      clientKey, templateId, search, isEditing, template, processGroup, resetLocalPreview,
+      clientKey, templateId, search, isEditing, tablet, template, processGroup, resetLocalPreview,
       originalDrawingPointsRef, onTemplateVersionChange,
       setTemplate, setTemplateName, setTemplateNameAutoMode, setFhincd, setFkojun, setResourceCd, setResourceCds,
       setGroupSaveMode, setProcessGroup, setPoints, setSelectedPointId, setOcrCandidatesByPointId,
@@ -448,39 +453,35 @@ export function useInspectionDrawingEditor({
     mode, setMode, markerSwapUndo, setMarkerSwapUndo, ocr, placement, guidedTrial, onUndoableAction
   });
 
-  const handleSave = async () => {
-    await runInspectionDrawingCreateSave({
-      contentReadOnly,
-      setMessage,
-      keyCollision,
-      keyCollisionMessage,
-      saveBlockedByPreview,
-      hasUnsavedChanges,
-      fhincd,
-      selectedResourceCds,
-      effectiveTemplateName,
-      points,
-      measurementLabelSettings,
-      selfInspectionMode,
-      selfInspectionFixedCount,
-      isEditing,
-      visualSource,
-      saveFile,
-      selectedVisualTemplateId,
-      previewError,
-      hasLocalRenderablePreview,
-      template,
-      setBusy,
-      clientKey,
-      templateId,
-      groupSaveMode,
-      placement,
-      applySavedTemplate,
-      onTemplateVersionChange,
-      processGroup,
-      fkojun
-    });
-  };
+  const submittedApprovals = useRef<(() => void) | null>(null);
+  const tabletDraft = useTabletInspectionDrawingDraft({
+    draftKey: tabletDraftKey, clientKey, initialized: tabletInitialized, template,
+    form: {
+      fhincd, fkojun, processGroup, resourceCd, resourceCds, templateName, templateNameAutoMode, selfInspectionMode,
+      selfInspectionFixedCount, groupSaveMode, visualSource, selectedVisualTemplateId, selectedVisualLabel,
+      serverDrawingPath, sourceTemplateDraft, points, selectedPointId
+    },
+    restore: restoreTabletForm,
+    onSaved: ({ saved, request }, newer) => {
+      submittedApprovals.current?.();
+      submittedApprovals.current = null;
+      applySavedTemplate(saved, sortInspectionDrawingPointsByMarkerNo(points));
+      if (newer) restoreTabletForm(newer);
+      onTemplateVersionChange(saved.id, request.message);
+    }
+  });
+
+  const handleSave = () => runInspectionDrawingCreateSave({
+    contentReadOnly, setMessage, keyCollision, keyCollisionMessage, saveBlockedByPreview, hasUnsavedChanges,
+    fhincd, selectedResourceCds, effectiveTemplateName, points, measurementLabelSettings, selfInspectionMode,
+    selfInspectionFixedCount, isEditing, visualSource, saveFile, selectedVisualTemplateId, previewError,
+    hasLocalRenderablePreview, template, setBusy, clientKey, templateId, groupSaveMode, placement,
+    applySavedTemplate, onTemplateVersionChange, processGroup, fkojun,
+    submit: tablet ? async (request, sentPoints) => {
+      await tabletDraft.submit(request);
+      submittedApprovals.current = () => placement.flushApprovals(sentPoints);
+    } : undefined
+  });
 
   const handleAddResources = async (added: string[]) => {
     if (!isEditing) {
@@ -508,16 +509,9 @@ export function useInspectionDrawingEditor({
   };
 
   return {
-    isEditing,
-    lineageLocked,
-    readOnly,
-    contentReadOnly,
-    template,
-    busy,
-    message,
-    handleActivate,
-    placement,
-    guidedTrial,
+    isEditing, lineageLocked, readOnly, contentReadOnly, template,
+    busy: busy || !tabletDraft.ready || tabletDraft.sending,
+    message, handleActivate, placement, guidedTrial,
     metadata: {
       fhincd,
       setFhincd,
@@ -581,7 +575,8 @@ export function useInspectionDrawingEditor({
     saving: {
       groupSaveMode,
       setGroupSaveMode,
-      saveDisabled,
+      saveDisabled: saveDisabled || !tabletDraft.ready || tabletDraft.pending || tabletDraft.conflict || tabletDraft.sending,
+      pending: tabletDraft.pending, feedback: tabletDraft.message,
       saveStatus,
       saveBlockLabel,
       hasUnsavedChanges,

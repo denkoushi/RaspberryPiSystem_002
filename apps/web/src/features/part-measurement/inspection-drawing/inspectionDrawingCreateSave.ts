@@ -62,7 +62,28 @@ export type InspectionDrawingCreateSaveContext = {
   onTemplateVersionChange: (id: string) => void;
   processGroup: PartMeasurementProcessGroup;
   fkojun: string;
+  submit?: (request: InspectionDrawingSaveRequest, sentPoints: InspectionDrawingPoint[]) => Promise<void>;
 };
+
+export type InspectionDrawingSaveRequest = { message: string } & (
+  | { kind: 'revise'; id: string; body: Parameters<typeof reviseKioskInspectionDrawingTemplate>[1] }
+  | { kind: 'reviseGroup'; id: string; resourceCd: string; body: Parameters<typeof reviseKioskInspectionDrawingTemplateGroup>[1] }
+  | { kind: 'create'; body: Parameters<typeof createPartMeasurementTemplate>[0] }
+  | { kind: 'createGroup'; body: Parameters<typeof createKioskInspectionDrawingTemplateGroup>[0] }
+);
+
+export async function sendInspectionDrawingSave(request: InspectionDrawingSaveRequest, clientKey?: string) {
+  switch (request.kind) {
+    case 'revise':
+      return reviseKioskInspectionDrawingTemplate(request.id, request.body, clientKey);
+    case 'reviseGroup': {
+      const { templates } = await reviseKioskInspectionDrawingTemplateGroup(request.id, request.body, clientKey);
+      return templates.find((template) => template.resourceCd === request.resourceCd) ?? templates[0];
+    }
+    case 'create': return createPartMeasurementTemplate(request.body, clientKey);
+    case 'createGroup': return (await createKioskInspectionDrawingTemplateGroup(request.body, clientKey)).templates[0];
+  }
+}
 
 export function mergeSavedInspectionDrawingPoints(
   items: PartMeasurementTemplateDto['items'],
@@ -215,100 +236,50 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
     }
 
     const sentPoints = sortInspectionDrawingPointsByMarkerNo(points);
-    const items = sentPoints.map((pt, idx) =>
-      drawingPointToTemplateItemInput(pt, idx, { measurementLabelSettings })
-    );
+    const body = {
+      name,
+      visualTemplateId,
+      selfInspectionMode: selfInspectionPayload.selfInspectionMode,
+      selfInspectionFixedCount: selfInspectionPayload.selfInspectionFixedCount,
+      items: sentPoints.map((pt, idx) => drawingPointToTemplateItemInput(pt, idx, { measurementLabelSettings }))
+    };
+    let request: InspectionDrawingSaveRequest;
     if (isEditing && templateId) {
-      let saved: PartMeasurementTemplateDto;
-      if (template?.siblingGroupId && groupSaveMode === 'group') {
-        const result = await reviseKioskInspectionDrawingTemplateGroup(
-          template.siblingGroupId,
-          {
-            name,
-            visualTemplateId,
-            selfInspectionMode: selfInspectionPayload.selfInspectionMode,
-            selfInspectionFixedCount: selfInspectionPayload.selfInspectionFixedCount,
-            items
-          },
-          clientKey
-        );
-        const nextTemplate =
-          result.templates.find((candidate) => candidate.resourceCd === template.resourceCd) ??
-          result.templates[0];
-        if (!nextTemplate) {
-          setMessage('保存結果の取得に失敗しました。一覧を確認してください。');
-          return;
-        }
-        saved = nextTemplate;
-      } else {
-        saved = await reviseKioskInspectionDrawingTemplate(
-          templateId,
-          {
-            name,
-            visualTemplateId,
-            selfInspectionMode: selfInspectionPayload.selfInspectionMode,
-            selfInspectionFixedCount: selfInspectionPayload.selfInspectionFixedCount,
-            detachFromSiblingGroup: Boolean(template?.siblingGroupId && groupSaveMode === 'single'),
-            items
-          },
-          clientKey
-        );
-      }
-      placement.flushApprovals(points);
-      applySavedTemplate(saved, sentPoints);
-      setMessage(
-        template?.siblingGroupId && groupSaveMode === 'single'
-          ? '個別改版として保存しました。この資源は兄弟グループから外れました。'
-          : '保存しました。履歴から旧版を確認できます。'
-      );
-      onTemplateVersionChange(saved.id);
-    } else if (targetResourceCds.length >= 2) {
-      const result = await createKioskInspectionDrawingTemplateGroup(
-        {
-          fhincd: f,
-          resourceCds: targetResourceCds,
-          processGroup,
-          fkojun: fkojun.trim(),
-          name,
-          displayName: name,
-          visualTemplateId,
-          selfInspectionMode: selfInspectionPayload.selfInspectionMode,
-          selfInspectionFixedCount: selfInspectionPayload.selfInspectionFixedCount,
-          items
-        },
-        clientKey
-      );
-      const created = result.templates[0];
-      if (!created) {
-        setMessage('保存結果の取得に失敗しました。一覧を確認してください。');
-        return;
-      }
-      placement.flushApprovals(points);
-      applySavedTemplate(created, sentPoints);
-      setMessage(`${targetResourceCds.length}件の資源へ保存しました。一覧では1グループとして表示されます。`);
-      onTemplateVersionChange(created.id);
+      const groupId = template?.siblingGroupId;
+      const detachFromSiblingGroup = Boolean(groupId && groupSaveMode === 'single');
+      const message = detachFromSiblingGroup
+        ? '個別改版として保存しました。この資源は兄弟グループから外れました。'
+        : '保存しました。履歴から旧版を確認できます。';
+      request = groupId && groupSaveMode === 'group'
+        ? { kind: 'reviseGroup', id: groupId, resourceCd: template!.resourceCd, body, message }
+        : { kind: 'revise', id: templateId, body: { ...body, detachFromSiblingGroup }, message };
     } else {
-      const created = await createPartMeasurementTemplate(
-        {
-          templateScope: 'three_key',
-          fhincd: f,
-          resourceCd: targetResourceCds[0]!,
-          processGroup,
-          fkojun: fkojun.trim(),
-          name,
-          visualTemplateId,
-          selfInspectionMode: selfInspectionPayload.selfInspectionMode,
-          selfInspectionFixedCount: selfInspectionPayload.selfInspectionFixedCount,
-          failIfActiveExists: true,
-          items
-        },
-        clientKey
-      );
-      placement.flushApprovals(points);
-      applySavedTemplate(created, sentPoints);
-      setMessage('保存しました。一覧から続けて編集できます。');
-      onTemplateVersionChange(created.id);
+      const createBody = { ...body, fhincd: f, processGroup, fkojun: fkojun.trim() };
+      request = targetResourceCds.length >= 2
+        ? {
+          kind: 'createGroup',
+          body: { ...createBody, displayName: name, resourceCds: targetResourceCds },
+          message: `${targetResourceCds.length}件の資源へ保存しました。一覧では1グループとして表示されます。`
+        }
+        : {
+          kind: 'create',
+          body: { ...createBody, templateScope: 'three_key', resourceCd: targetResourceCds[0]!, failIfActiveExists: true },
+          message: '保存しました。一覧から続けて編集できます。'
+        };
     }
+    if (ctx.submit) {
+      await ctx.submit(request, sentPoints);
+      return;
+    }
+    const saved = await sendInspectionDrawingSave(request, clientKey);
+    if (!saved) {
+      setMessage('保存結果の取得に失敗しました。一覧を確認してください。');
+      return;
+    }
+    placement.flushApprovals(points);
+    applySavedTemplate(saved, sentPoints);
+    setMessage(request.message);
+    onTemplateVersionChange(saved.id);
   } catch (e: unknown) {
     if (uploadedVisualCleanup) {
       await deleteUnusedPartMeasurementVisualTemplate(

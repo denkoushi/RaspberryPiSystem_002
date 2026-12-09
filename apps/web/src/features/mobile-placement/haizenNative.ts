@@ -13,6 +13,7 @@ type HaizenNative = {
   startSpeech?(): void;
   stopSpeech?(): void;
   setClientKey?(key: string): void;
+  setRotationAllowed?(allowed: boolean): void;
 };
 
 declare global {
@@ -55,6 +56,18 @@ export function recognizeSpeechNative(): Promise<HaizenNativeSpeechResult> {
       reject(error);
     }
   });
+}
+
+// Older apps lack this method and stay portrait; the page still works there.
+export function setHaizenRotationAllowed(allowed: boolean): void {
+  try {
+    if (typeof window === 'undefined') return;
+    const bridge = window.HaizenNative;
+    if (typeof bridge?.setRotationAllowed !== 'function') return;
+    bridge.setRotationAllowed(allowed);
+  } catch {
+    // Rotation is optional; keep the current orientation.
+  }
 }
 
 export function stopSpeechNative(): void {

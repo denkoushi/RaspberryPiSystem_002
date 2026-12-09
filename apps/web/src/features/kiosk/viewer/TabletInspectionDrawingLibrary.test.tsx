@@ -100,9 +100,9 @@ describe('TabletInspectionDrawingLibrary', () => {
     expect(templates).toBeVisible();
     expect(screen.queryByRole('button', { name: '図面ライブラリ' })).not.toBeInTheDocument();
     expect(await within(drawings).findByRole('link', { name: '研削' })).toHaveAttribute('href',
-      '/kiosk/part-measurement/inspection/create?visualTemplateId=visual-1&processGroup=grinding');
+      '/kiosk/viewer/inspection-drawing/editor?visualTemplateId=visual-1&processGroup=grinding');
     expect(await within(templates).findByRole('link', { name: '編集' })).toHaveAttribute('href',
-      '/kiosk/part-measurement/inspection/templates/template-1/edit');
+      '/kiosk/viewer/inspection-drawing/editor/template-1');
     await waitFor(() => expect(within(drawings).getByRole('button', { name: '切削' })).toBeDisabled());
   });
 

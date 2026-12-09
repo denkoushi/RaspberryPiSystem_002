@@ -11,29 +11,35 @@ export type HaizenQueueRecord = {
   message?: string;
 };
 
-export interface HaizenOfflineQueueStore {
-  list(): Promise<HaizenQueueRecord[]>;
-  put(record: HaizenQueueRecord): Promise<void>;
+interface OfflineQueueStore<T> {
+  list(): Promise<T[]>;
+  put(record: T): Promise<void>;
   remove(id: string): Promise<void>;
 }
 
-type QueueDb = IDBPDatabase<{ records: { key: string; value: HaizenQueueRecord } }>;
+export type HaizenOfflineQueueStore = OfflineQueueStore<HaizenQueueRecord>;
+type QueueDb<T> = IDBPDatabase<{ records: { key: string; value: T } }>;
 
-export function createHaizenOfflineQueueStore(): HaizenOfflineQueueStore {
-  const memory = new Map<string, HaizenQueueRecord>();
-  let dbPromise: Promise<QueueDb> | null = null;
+export function createOfflineQueueStore<T extends Pick<HaizenQueueRecord, 'clientRecordId' | 'scannedAt'>>(
+  name: string, durable = false
+): OfflineQueueStore<T> {
+  const memory = new Map<string, T>();
+  let dbPromise: Promise<QueueDb<T>> | null = null;
   let memoryOnly = false;
   // Writes not yet committed to IndexedDB; a list() that read before them must not drop them (null = removed).
-  const writing = new Map<string, HaizenQueueRecord | null>();
-  async function write(id: string, record: HaizenQueueRecord | null, commit: (db: QueueDb) => Promise<unknown>) {
+  const writing = new Map<string, T | null>();
+  async function write(id: string, record: T | null, commit: (db: QueueDb<T>) => Promise<unknown>) {
     writing.set(id, record);
-    try { await commit(await getDb()); } catch { memoryOnly = true; } finally {
+    try { await commit(await getDb()); } catch (error) {
+      if (durable) throw error;
+      memoryOnly = true;
+    } finally {
       if (writing.get(id) === record) writing.delete(id);
     }
   }
-  function getDb(): Promise<QueueDb> {
+  function getDb(): Promise<QueueDb<T>> {
     if (memoryOnly || typeof indexedDB === 'undefined') return Promise.reject(new Error('indexedDB unavailable'));
-    dbPromise ??= openDB('haizen-offline-queue', 1, {
+    dbPromise ??= openDB(name, 1, {
       upgrade(db) { db.createObjectStore('records', { keyPath: 'clientRecordId' }); }
     });
     return dbPromise;
@@ -46,7 +52,10 @@ export function createHaizenOfflineQueueStore(): HaizenOfflineQueueStore {
         memory.clear();
         records.forEach((record) => memory.set(record.clientRecordId, record));
         writing.forEach((record, id) => { if (record) memory.set(id, { ...record }); else memory.delete(id); });
-      } catch { memoryOnly = true; }
+      } catch (error) {
+        if (durable) throw error;
+        memoryOnly = true;
+      }
       return [...memory.values()].map((record) => ({ ...record })).sort((a, b) => a.scannedAt.localeCompare(b.scannedAt));
     },
     async put(record) {
@@ -58,6 +67,10 @@ export function createHaizenOfflineQueueStore(): HaizenOfflineQueueStore {
       await write(id, null, (db) => db.delete('records', id));
     }
   };
+}
+
+export function createHaizenOfflineQueueStore(): HaizenOfflineQueueStore {
+  return createOfflineQueueStore('haizen-offline-queue');
 }
 
 export function createHaizenClientRecordId(): string {

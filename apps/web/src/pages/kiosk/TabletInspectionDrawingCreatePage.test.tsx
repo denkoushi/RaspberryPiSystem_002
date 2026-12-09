@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { loadTabletDrawingImage } from '../../features/part-measurement/inspection-drawing/tabletInspectionDrawingData';
 import { TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, TABLET_INSPECTION_DRAWING_LIBRARY_PATH, tabletEditorPaths } from '../../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
 
 import TabletInspectionDrawingCreatePage from './TabletInspectionDrawingCreatePage';
@@ -17,12 +18,38 @@ const mocks = vi.hoisted(() => ({
   getTemplate: vi.fn(),
   revise: vi.fn(),
   getVisual: vi.fn(),
+  getImage: vi.fn(),
   placement: vi.fn(),
   decisions: vi.fn()
 }));
 
+const tables = vi.hoisted(() => new Map<string, Map<string, unknown>>());
+vi.mock('idb', () => ({
+  openDB: async (database: string) => {
+    const table = (store: string) => {
+      const name = `${database}:${store}`;
+      if (!tables.has(name)) tables.set(name, new Map());
+      return tables.get(name)!;
+    };
+    const store = (name: string) => ({
+      get: async (key: string) => table(name).get(key),
+      delete: async (key: string) => { table(name).delete(key); }
+    });
+    return {
+      get: async (name: string, key: string) => store(name).get(key),
+      getAll: async (name: string) => [...table(name).values()],
+      put: async (name: string, value: { clientRecordId?: string }, key = value.clientRecordId!) => {
+        table(name).set(key, value);
+      },
+      delete: async (name: string, key: string) => store(name).delete(key),
+      transaction: (name: string) => ({ store: store(name), done: Promise.resolve() })
+    };
+  }
+}));
+
 vi.mock('../../api/client', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../api/client')>(),
+  api: { get: mocks.getImage },
   getResolvedClientKey: () => 'tablet-key',
   getKioskInspectionDrawingTemplate: mocks.getTemplate,
   reviseKioskInspectionDrawingTemplate: mocks.revise,
@@ -39,11 +66,6 @@ vi.mock('../../api/hooks', () => ({
 vi.mock('../../api/domains/part-measurement-placement', () => ({
   getInspectionDrawingPlacementProposals: mocks.placement,
   postInspectionDrawingPlacementDecisions: mocks.decisions
-}));
-
-vi.mock('../../features/part-measurement/usePartMeasurementDrawingBlobUrl', () => ({
-  KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH: 4096,
-  usePartMeasurementDrawingBlobUrl: (path: string | null) => ({ blobUrl: path ? 'blob:drawing' : null, error: null })
 }));
 
 vi.mock('../../features/part-measurement/inspection-drawing/TabletInspectionDrawingCanvas', () => ({
@@ -97,19 +119,40 @@ const pressKeys = (...keys: string[]) => {
   for (const name of keys) fireEvent.click(tenkey().getByRole('button', { name, exact: true }));
 };
 
+const setOnline = (online: boolean) => act(() => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
+  window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+});
+const storedDraftCount = () => [...(tables.get('mobile-local-data-v1:metadata')?.keys() ?? [])]
+  .filter((key) => key.includes('"draft:')).length;
+const editNominal = async () => {
+  renderPage();
+  await waitFor(() => expect(numberField('基準値')).toHaveValue('10'));
+  await waitFor(() => expect(tenkey().getByRole('button', { name: 'C', exact: true })).toBeEnabled());
+  pressKeys('C', '4', '2');
+  await waitFor(() => expect(button('保存')).toBeEnabled());
+};
+
 describe('TabletInspectionDrawingCreatePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    tables.clear();
+    vi.stubGlobal('indexedDB', {});
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+      createObjectURL: vi.fn(() => 'blob:drawing'), revokeObjectURL: vi.fn()
+    }));
     vi.stubGlobal('confirm', vi.fn(() => true));
     mocks.getTemplate.mockResolvedValue(template);
     mocks.getVisual.mockResolvedValue(visual);
+    mocks.getImage.mockResolvedValue({ data: new Blob(['drawing'], { type: 'image/png' }) });
     mocks.revise.mockResolvedValue({ ...template, version: 4 });
     mocks.placement.mockResolvedValue({ status: 'ready', sourceDrawingName: '図面', proposals: [proposal], unplaced: [] });
     mocks.decisions.mockResolvedValue({ updated: 1 });
   });
 
-  afterEach(() => {
-    cleanup();
+  afterEach(async () => {
+    await act(async () => cleanup());
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -124,6 +167,7 @@ describe('TabletInspectionDrawingCreatePage', () => {
     renderPage();
     expect(await screen.findByRole('button', { name: '図面に配置' })).toBeVisible();
     await waitFor(() => expect(numberField('基準値')).toHaveValue('10'));
+    await waitFor(() => expect(tenkey().getByRole('button', { name: 'C', exact: true })).toBeEnabled());
     const editor = screen.getByRole('main', { name: '検査図面テンプレート' });
     expect(editor).toHaveClass('[grid-template-areas:"header"_"drawing"_"points"_"controls"]');
     pressKeys('C', '2', '次へ');
@@ -146,6 +190,7 @@ describe('TabletInspectionDrawingCreatePage', () => {
     });
     renderPage();
     await waitFor(() => expect(numberField('基準値')).toHaveValue('10'));
+    await waitFor(() => expect(tenkey().getByRole('button', { name: 'C', exact: true })).toBeEnabled());
     expect(tenkey().getAllByRole('button').map((key) => key.textContent)).toEqual([
       '7', '8', '9', '⌫', '4', '5', '6', 'C', '1', '2', '3', '−', '0', '.', '±', '次へ'
     ]);
@@ -221,6 +266,7 @@ describe('TabletInspectionDrawingCreatePage', () => {
   it('calls the kiosk revision API with the edited nominal value and absolute bounds', async () => {
     renderPage();
     await waitFor(() => expect(numberField('基準値')).toHaveValue('10'));
+    await waitFor(() => expect(tenkey().getByRole('button', { name: 'C', exact: true })).toBeEnabled());
     pressKeys('C', '1', '2');
     fireEvent.click(button('保存'));
     await waitFor(() => expect(mocks.revise).toHaveBeenCalledExactlyOnceWith(template.id, {
@@ -228,5 +274,66 @@ describe('TabletInspectionDrawingCreatePage', () => {
       selfInspectionFixedCount: null, detachFromSiblingGroup: false,
       items: [expect.objectContaining({ displayMarker: '1', nominalValue: 12, lowerLimit: 11.9, upperLimit: 12.1 })]
     }, 'tablet-key'));
+  });
+
+  it('writes the edited draft after typing and restores it on reopening', async () => {
+    await editNominal();
+    expect(storedDraftCount()).toBe(0);
+    await waitFor(() => expect(storedDraftCount()).toBe(1));
+    cleanup();
+    renderPage();
+    await waitFor(() => expect(numberField('基準値')).toHaveValue('42'));
+    expect(mocks.revise).not.toHaveBeenCalled();
+  });
+
+  it('removes the submitted draft when the server confirms the save', async () => {
+    await editNominal();
+    await waitFor(() => expect(storedDraftCount()).toBe(1));
+    fireEvent.click(button('保存'));
+    expect(await screen.findByText('保存しました。履歴から旧版を確認できます。')).toBeVisible();
+    expect(storedDraftCount()).toBe(0);
+  });
+
+  it('shows an offline submission and reports success after reconnecting', async () => {
+    await editNominal();
+    setOnline(false);
+    fireEvent.click(button('保存'));
+    expect(await screen.findByText('未送信')).toBeVisible();
+    expect(mocks.revise).not.toHaveBeenCalled();
+    setOnline(true);
+    expect(await screen.findByText('保存しました。履歴から旧版を確認できます。')).toBeVisible();
+    expect(mocks.revise).toHaveBeenCalledOnce();
+  });
+
+  it('retains the submitted record across reopening and retries it upon reconnection', async () => {
+    await editNominal();
+    setOnline(false);
+    fireEvent.click(button('保存'));
+    await screen.findByText('未送信');
+    cleanup();
+    renderPage();
+    expect(await screen.findByText('未送信')).toBeVisible();
+    expect(numberField('基準値')).toHaveValue('42');
+    expect(mocks.revise).not.toHaveBeenCalled();
+    setOnline(true);
+    expect(await screen.findByText('保存しました。履歴から旧版を確認できます。')).toBeVisible();
+    expect(mocks.revise).toHaveBeenCalledOnce();
+  });
+
+  it('preserves the draft and reports the server reason on a version conflict', async () => {
+    mocks.revise.mockRejectedValueOnce({
+      isAxiosError: true, response: { status: 409, data: { message: '他端末で改版されました。' } }
+    });
+    await editNominal();
+    fireEvent.click(button('保存'));
+    expect(await screen.findByText(/版がぶつかりました。.*他端末で改版されました。/)).toBeVisible();
+    expect(storedDraftCount()).toBe(1);
+    expect(numberField('基準値')).toHaveValue('42');
+  });
+
+  it('reads the full-width drawing from device storage on the second open', async () => {
+    const image = await loadTabletDrawingImage(visual.drawingImageRelativePath, 4096);
+    expect(await loadTabletDrawingImage(visual.drawingImageRelativePath, 4096)).toBe(image);
+    expect(mocks.getImage).toHaveBeenCalledExactlyOnceWith('/drawing.png?w=4096', { responseType: 'blob' });
   });
 });

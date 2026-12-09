@@ -9,6 +9,7 @@ import {
   INSPECTION_DRAWING_VISUAL_LIBRARY_SORT,
   INSPECTION_DRAWING_VISUAL_SEARCH_DEBOUNCE_MS
 } from './inspectionDrawingVisualLibraryConstants';
+import { loadTabletDrawingVisuals } from './tabletInspectionDrawingData';
 
 import type { PartMeasurementVisualTemplateDto } from '../types';
 
@@ -20,10 +21,11 @@ type UseInspectionDrawingVisualLibraryOptions = {
   enabled?: boolean;
   /** 上部数字テンキーの debounce 済み検索値 */
   digitQuery?: string;
+  tablet?: boolean;
 };
 
 export function useInspectionDrawingVisualLibrary(options: UseInspectionDrawingVisualLibraryOptions) {
-  const { clientKey, refreshToken = 0, enabled = true, digitQuery = '' } = options;
+  const { clientKey, refreshToken = 0, enabled = true, digitQuery = '', tablet = false } = options;
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [visuals, setVisuals] = useState<PartMeasurementVisualTemplateDto[]>([]);
@@ -45,7 +47,7 @@ export function useInspectionDrawingVisualLibrary(options: UseInspectionDrawingV
     setLoading(true);
     setError(null);
     try {
-      const list = await listPartMeasurementVisualTemplates(
+      const list = await (tablet ? loadTabletDrawingVisuals : listPartMeasurementVisualTemplates)(
         {
           q: debouncedQuery || undefined,
           digitQuery: digitQuery || undefined,
@@ -67,7 +69,7 @@ export function useInspectionDrawingVisualLibrary(options: UseInspectionDrawingV
         setLoading(false);
       }
     }
-  }, [clientKey, debouncedQuery, digitQuery, enabled]);
+  }, [clientKey, debouncedQuery, digitQuery, enabled, tablet]);
 
   useEffect(() => {
     if (!enabled) return;

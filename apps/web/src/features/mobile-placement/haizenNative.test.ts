@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { isHaizenNativeAvailable, isHaizenSpeechAvailable, recognizeSpeechNative, scanFseibanNative, stopSpeechNative } from './haizenNative';
+import { isHaizenNativeAvailable, isHaizenSpeechAvailable, recognizeSpeechNative, scanFseibanNative, setHaizenRotationAllowed, stopSpeechNative } from './haizenNative';
 
 const ok = { status: 'ok' as const, fseiban: 'BA1S3332', tokens: ['BA1S3332'], text: '製番 BA1S3332' };
 
@@ -141,5 +141,21 @@ describe('Haizen native bridge', () => {
     expect(window.__haizenNativeScanResult).toBeUndefined();
     window.HaizenNative.scanFseiban = () => window.__haizenNativeScanResult?.(ok);
     await expect(scanFseibanNative()).resolves.toEqual(ok);
+  });
+});
+
+describe('Haizen native rotation', () => {
+  it('passes the request to an app that has the method', () => {
+    const setRotationAllowed = vi.fn();
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn(), setRotationAllowed };
+    setHaizenRotationAllowed(true);
+    setHaizenRotationAllowed(false);
+    expect(setRotationAllowed.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it('does nothing without the app or on an older app', () => {
+    expect(() => setHaizenRotationAllowed(true)).not.toThrow();
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    expect(() => setHaizenRotationAllowed(true)).not.toThrow();
   });
 });

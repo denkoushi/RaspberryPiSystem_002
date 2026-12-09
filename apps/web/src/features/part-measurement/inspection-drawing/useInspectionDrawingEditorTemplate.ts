@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   activatePartMeasurementTemplate,
@@ -22,6 +22,7 @@ import {
   parseInspectionDrawingVisualTemplateIdFromSearch
 } from './kioskInspectionDrawingRoutes';
 import { templateItemToDrawingPoint } from './markerNumbering';
+import { loadTabletDrawingVisual, readTabletInspectionDrawingData } from './tabletInspectionDrawingData';
 
 import type {
   PartMeasurementProcessGroup,
@@ -37,6 +38,7 @@ import type {
   InspectionDrawingVisualSource
 } from './inspectionDrawingCreateDraft';
 import type { InspectionDrawingPoint } from './types';
+import type { TabletDrawingForm } from './useTabletInspectionDrawingDraft';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 
 export function useInspectionDrawingEditorTemplate({
@@ -44,6 +46,7 @@ export function useInspectionDrawingEditorTemplate({
   templateId,
   search,
   isEditing,
+  tablet,
   template,
   processGroup,
   resetLocalPreview,
@@ -76,6 +79,7 @@ export function useInspectionDrawingEditorTemplate({
   templateId: string | undefined;
   search: string;
   isEditing: boolean;
+  tablet: boolean;
   template: PartMeasurementTemplateDto | null;
   processGroup: PartMeasurementProcessGroup;
   resetLocalPreview: () => void;
@@ -110,6 +114,11 @@ export function useInspectionDrawingEditorTemplate({
     processGroup: PartMeasurementProcessGroup | null;
   } | null>(null);
   const savedRouteIdRef = useRef<string | null>(null);
+  const [loadedTabletKey, setLoadedTabletKey] = useState<string>();
+  const getTemplate = useCallback((id: string) => {
+    const load = () => getKioskInspectionDrawingTemplate(id, clientKey);
+    return tablet ? readTabletInspectionDrawingData(`template:${id}`, load) : load();
+  }, [clientKey, tablet]);
 
   const applyLoadedTemplate = useCallback(
     (loaded: PartMeasurementTemplateDto, sentPoints?: InspectionDrawingPoint[]) => {
@@ -315,17 +324,22 @@ export function useInspectionDrawingEditorTemplate({
     if (!templateId || appliedId === templateId) return;
     setBusy(true);
     setMessage(null);
+    let cancelled = false;
     void (async () => {
       try {
-        const loaded = await getKioskInspectionDrawingTemplate(templateId, clientKey);
-        applyLoadedTemplate(loaded);
+        const loaded = await getTemplate(templateId);
+        if (!cancelled) applyLoadedTemplate(loaded);
       } catch (e: unknown) {
-        setMessage(getApiErrorMessage(e, 'テンプレートの読み込みに失敗しました。', { responseMessageOnly: true }));
+        if (!cancelled) setMessage(getApiErrorMessage(e, 'テンプレートの読み込みに失敗しました。', { responseMessageOnly: true }));
       } finally {
-        setBusy(false);
+        if (!cancelled) {
+          setBusy(false);
+          if (tablet) setLoadedTabletKey(templateId);
+        }
       }
     })();
-  }, [applyLoadedTemplate, clientKey, setBusy, setMessage, templateId]);
+    return () => { if (tablet) cancelled = true; };
+  }, [applyLoadedTemplate, getTemplate, setBusy, setMessage, tablet, templateId]);
 
   useEffect(() => {
     if (isEditing) return;
@@ -352,7 +366,7 @@ export function useInspectionDrawingEditorTemplate({
     setMessage(null);
     void (async () => {
       try {
-        const loaded = await getKioskInspectionDrawingTemplate(sourceId, clientKey);
+        const loaded = await getTemplate(sourceId);
         if (cancelled) return;
         if (!loaded.isActive) {
           resetBlankCreateForm();
@@ -365,14 +379,17 @@ export function useInspectionDrawingEditorTemplate({
         resetBlankCreateForm();
         setMessage(getApiErrorMessage(e, '雛形テンプレートの読み込みに失敗しました。', { responseMessageOnly: true }));
       } finally {
-        if (!cancelled) setBusy(false);
+        if (!cancelled) {
+          setBusy(false);
+          if (tablet) setLoadedTabletKey(search);
+        }
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [applyCreateDraft, clientKey, isEditing, resetBlankCreateForm, search, setBusy, setMessage]);
+  }, [applyCreateDraft, getTemplate, isEditing, resetBlankCreateForm, search, setBusy, setMessage, tablet]);
 
   const sourceIdFromSearch = parseInspectionDrawingSourceTemplateIdFromSearch(search);
   const visualIdFromSearch = parseInspectionDrawingVisualTemplateIdFromSearch(search);
@@ -396,7 +413,7 @@ export function useInspectionDrawingEditorTemplate({
       return;
     }
 
-    if (previous?.visualTemplateId === visualIdFromSearch && previous.processGroup === processGroupFromSearch) {
+    if (!tablet && previous?.visualTemplateId === visualIdFromSearch && previous.processGroup === processGroupFromSearch) {
       return;
     }
 
@@ -408,7 +425,7 @@ export function useInspectionDrawingEditorTemplate({
     let cancelled = false;
     void (async () => {
       try {
-        const visual = await resolveVisualTemplateById(visualIdFromSearch, clientKey);
+        const visual = await (tablet ? loadTabletDrawingVisual : resolveVisualTemplateById)(visualIdFromSearch, clientKey);
         if (cancelled) return;
         if (!visual) {
           setMessage('指定の図面が見つかりませんでした。');
@@ -419,6 +436,8 @@ export function useInspectionDrawingEditorTemplate({
         if (!cancelled) {
           setMessage('図面の読み込みに失敗しました。');
         }
+      } finally {
+        if (!cancelled && tablet) setLoadedTabletKey(search);
       }
     })();
 
@@ -431,9 +450,11 @@ export function useInspectionDrawingEditorTemplate({
     isEditing,
     processGroupFromSearch,
     resetBlankCreateForm,
+    search,
     setMessage,
     setProcessGroup,
     sourceIdFromSearch,
+    tablet,
     visualIdFromSearch
   ]);
 
@@ -495,5 +516,27 @@ export function useInspectionDrawingEditorTemplate({
     applyLoadedTemplate(saved, sentPoints);
   };
 
-  return { handleActivate, handleLineageLockedProcessGroupChange, applySavedTemplate };
+  const restoreTabletForm = (form: TabletDrawingForm) => {
+    setFhincd(form.fhincd);
+    setFkojun(form.fkojun);
+    setProcessGroup(form.processGroup);
+    setResourceCd(form.resourceCd);
+    setResourceCds(form.resourceCds);
+    setTemplateName(form.templateName);
+    setTemplateNameAutoMode(form.templateNameAutoMode);
+    setSelfInspectionMode(form.selfInspectionMode);
+    setSelfInspectionFixedCount(form.selfInspectionFixedCount);
+    setGroupSaveMode(form.groupSaveMode);
+    setVisualSource(form.visualSource);
+    setSelectedVisualTemplateId(form.selectedVisualTemplateId);
+    setSelectedVisualLabel(form.selectedVisualLabel);
+    setServerDrawingPath(form.serverDrawingPath);
+    setSourceTemplateDraft(form.sourceTemplateDraft);
+    setPoints(form.points);
+    setSelectedPointId(form.selectedPointId);
+  };
+
+  const initialKey = templateId ?? (sourceIdFromSearch || visualIdFromSearch ? search : undefined);
+  return { handleActivate, handleLineageLockedProcessGroupChange, applySavedTemplate, restoreTabletForm,
+    tabletInitialized: initialKey === undefined || initialKey === loadedTabletKey };
 }

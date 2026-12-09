@@ -4,6 +4,7 @@ import { listKioskInspectionDrawingTemplates } from '../../../api/client';
 import { getApiErrorMessage } from '../../../api/errors';
 
 import { INSPECTION_DRAWING_VISUAL_SEARCH_DEBOUNCE_MS } from './inspectionDrawingVisualLibraryConstants';
+import { loadTabletDrawingTemplates } from './tabletInspectionDrawingData';
 
 import type { InspectionDrawingLibraryProcessFilter } from './InspectionDrawingLibraryFilterBar';
 import type { KioskInspectionDrawingTemplateSummaryDto } from '../types';
@@ -41,11 +42,13 @@ type Options = {
   digitQuery?: string;
   /** 無効化済みテンプレートを一覧へ表示するため、API取得対象にも含める */
   showInactiveTemplates?: boolean;
+  tablet?: boolean;
 };
 
 export function useInspectionDrawingTemplateLibrary({
   digitQuery = '',
-  showInactiveTemplates = false
+  showInactiveTemplates = false,
+  tablet = false
 }: Options = {}) {
   const [filters, setFilters] = useState<TemplateLibraryFilters>(DEFAULT_FILTERS);
   const [debouncedTextFilters, setDebouncedTextFilters] = useState({
@@ -78,7 +81,7 @@ export function useInspectionDrawingTemplateLibrary({
     setLoading(true);
     setError(null);
 
-    void listKioskInspectionDrawingTemplates({
+    void (tablet ? loadTabletDrawingTemplates : listKioskInspectionDrawingTemplates)({
       includeInactive: filters.includeInactive || showInactiveTemplates,
       fhincd: debouncedTextFilters.fhincd || undefined,
       visualName: debouncedTextFilters.visualName || undefined,
@@ -108,7 +111,8 @@ export function useInspectionDrawingTemplateLibrary({
     filters.processFilter,
     filters.resourceCd,
     reloadToken,
-    showInactiveTemplates
+    showInactiveTemplates,
+    tablet
   ]);
 
   const updateFilter = useCallback(<K extends keyof TemplateLibraryFilters>(

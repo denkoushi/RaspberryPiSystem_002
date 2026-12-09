@@ -1,7 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { invButtonGo, invSeg } from '../../features/kiosk/inventory/inventoryUi';
+import { createHaizenClientRecordId } from '../../features/mobile-placement/haizen/offline/haizenOfflineQueueStore';
+import { setHaizenRotationAllowed } from '../../features/mobile-placement/haizenNative';
 import { inspectionDrawingPointHasCalloutTip } from '../../features/part-measurement/inspection-drawing/inspectionDrawingCalloutTip';
 import { sortInspectionDrawingPointsByMarkerNo } from '../../features/part-measurement/inspection-drawing/markerNumbering';
 import { TabletInspectionDrawingCanvas } from '../../features/part-measurement/inspection-drawing/TabletInspectionDrawingCanvas';
@@ -24,7 +26,31 @@ const layout = {
 
 export default function TabletInspectionDrawingCreatePage() {
   const { templateId } = useParams<{ templateId: string }>();
-  const { search } = useLocation();
+  const { search, state } = useLocation();
+  const navigate = useNavigate();
+  const [newDraftId] = useState(createHaizenClientRecordId);
+  const params = new URLSearchParams(search);
+  const idInUrl = params.get('draftId');
+  params.delete('draftId');
+  const editorSearch = params.toString();
+  useEffect(() => {
+    setHaizenRotationAllowed(true);
+    return () => setHaizenRotationAllowed(false);
+  }, []);
+  useEffect(() => {
+    if (templateId || idInUrl) return;
+    const next = new URLSearchParams(search);
+    next.set('draftId', newDraftId);
+    void navigate({ search: next.toString() }, { replace: true });
+  }, [idInUrl, navigate, newDraftId, search, templateId]);
+  const draftKey = templateId ? `template:${templateId}` : `new:${idInUrl ?? newDraftId}`;
+  return <TabletEditor key={draftKey} draftKey={draftKey} templateId={templateId}
+    search={editorSearch ? `?${editorSearch}` : ''} savedMessage={(state as { savedMessage?: string } | null)?.savedMessage} />;
+}
+
+function TabletEditor({ templateId, search, draftKey, savedMessage }: {
+  templateId: string | undefined; search: string; draftKey: string; savedMessage?: string;
+}) {
   const navigate = useNavigate();
   const landscape = useMediaQuery('(orientation: landscape)');
   const [metadataOpen, setMetadataOpen] = useState(!templateId);
@@ -44,8 +70,11 @@ export default function TabletInspectionDrawingCreatePage() {
   const editor = useInspectionDrawingEditor({
     templateId,
     search,
+    tabletDraftKey: draftKey,
     drawingDisplayWidth: KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH,
-    onTemplateVersionChange: (id) => void navigate(tabletEditorPaths.edit(id), { replace: true }),
+    onTemplateVersionChange: (id, result) => {
+      if (id !== templateId) void navigate(tabletEditorPaths.edit(id), { replace: true, state: { savedMessage: result } });
+    },
     onUndoableAction: (action) => {
       finishUndo();
       pendingUndo.current = action;
@@ -155,10 +184,18 @@ export default function TabletInspectionDrawingCreatePage() {
             </div>
           )}
         </div>
-        <button type="button" className={`${invButtonGo} min-h-12 px-5`} disabled={saving.saveDisabled}
-          title={saving.saveBlockLabel ?? undefined} onClick={() => void saving.handleSave()}>
-          {busy ? '保存中…' : '保存'}
-        </button>
+        <div className="relative shrink-0">
+          <button type="button" className={`${invButtonGo} min-h-12 px-5`} disabled={saving.saveDisabled}
+            title={saving.saveBlockLabel ?? undefined} onClick={() => void saving.handleSave()}>
+            {busy ? '保存中…' : '保存'}
+          </button>
+          {(saving.pending || saving.feedback || savedMessage) && (
+            <div role="status" className="absolute right-0 top-full z-30 mt-1 w-max max-w-[min(22rem,90vw)] rounded-lg border border-inv-line2 bg-inv-s2 px-3 py-2 text-sm">
+              {saving.pending && <b className="text-amber-300">未送信</b>}
+              {(saving.feedback || (!saving.pending && savedMessage)) && <div>{saving.feedback ?? savedMessage}</div>}
+            </div>
+          )}
+        </div>
       </header>
 
       <div className="relative flex min-h-0 min-w-0 flex-col overflow-hidden [grid-area:drawing]" data-keeps-undo>

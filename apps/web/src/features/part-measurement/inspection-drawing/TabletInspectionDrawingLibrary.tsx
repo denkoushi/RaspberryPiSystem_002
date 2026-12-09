@@ -48,8 +48,8 @@ export default function TabletInspectionDrawingLibrary({ onBack }: { onBack: () 
   const [activeTab, setActiveTab] = useState<typeof tabOptions[number][0]>('templates');
   const [renameTarget, setRenameTarget] = useState<PartMeasurementVisualTemplateDto | null>(null);
   const clientKey = getResolvedClientKey();
-  const library = useInspectionDrawingLibrary();
-  const drawings = useInspectionDrawingVisualLibrary({ clientKey });
+  const library = useInspectionDrawingLibrary({ tablet: true });
+  const drawings = useInspectionDrawingVisualLibrary({ clientKey, tablet: true });
   const { filters, loading, error, setVisualName, setFhincd, setResourceCd, setProcessFilter } = library.templateLibrary;
   const busy = loading || library.retireBusy;
   const reload = () => {

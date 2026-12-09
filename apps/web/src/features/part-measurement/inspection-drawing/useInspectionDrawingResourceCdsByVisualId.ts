@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { listKioskInspectionDrawingTemplates } from '../../../api/client';
 
 import { buildProcessGroupsByVisualId, buildResourceCdsByVisualId } from './inspectionDrawingResourceCdHelpers';
+import { readTabletInspectionDrawingData } from './tabletInspectionDrawingData';
 
 import type { PartMeasurementProcessGroup } from '../types';
 
-export function useInspectionDrawingResourceCdsByVisualId(refreshToken: number) {
+export function useInspectionDrawingResourceCdsByVisualId(refreshToken: number, tablet = false) {
   const [maps, setMaps] = useState<{
     resourceCdsByVisualId: Record<string, string[]>;
     processGroupsByVisualId: Record<string, PartMeasurementProcessGroup[]>;
@@ -16,7 +17,8 @@ export function useInspectionDrawingResourceCdsByVisualId(refreshToken: number) 
   useEffect(() => {
     const requestSeq = ++requestSeqRef.current;
 
-    void listKioskInspectionDrawingTemplates({ includeInactive: false })
+    const load = () => listKioskInspectionDrawingTemplates({ includeInactive: false });
+    void (tablet ? readTabletInspectionDrawingData('visual-availability', load) : load())
       .then((templates) => {
         if (requestSeqRef.current !== requestSeq) return;
         setMaps({
@@ -28,7 +30,7 @@ export function useInspectionDrawingResourceCdsByVisualId(refreshToken: number) 
         if (requestSeqRef.current !== requestSeq) return;
         setMaps({ resourceCdsByVisualId: {}, processGroupsByVisualId: {} });
       });
-  }, [refreshToken]);
+  }, [refreshToken, tablet]);
 
   return maps;
 }
