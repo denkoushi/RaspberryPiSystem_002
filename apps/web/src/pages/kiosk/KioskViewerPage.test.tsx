@@ -750,6 +750,23 @@ describe('KioskViewerPage stocktake targets', () => {
     expect(api.delete).toHaveBeenCalledTimes(2);
   });
 
+  it('marks an imported item placed on the shelf, links it on press and only unlinks it on the next press', async () => {
+    const imported = { ...saved, id: 'stock-imported', listed: true, shelfCodeRaw: null, shelfName: null };
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [imported], completed: 0, mailDomain: null } });
+    vi.mocked(api.post).mockResolvedValue({ data: { ...imported, shelfCodeRaw: 'A-1', shelfName: 'ロボドリル北' } });
+    vi.mocked(api.delete).mockResolvedValue({ data: undefined });
+    await openItems();
+    const button = await screen.findByRole('button', { name: '対象 ベースプレート' });
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    fireEvent.click(button);
+    await waitFor(() => expect(api.post).toHaveBeenCalledExactlyOnceWith(base, { fseiban: 'FS100', fhincd: 'HB-01', shelfCodeRaw: 'A-1' }, { timeout: 30_000 }));
+    expect(api.delete).not.toHaveBeenCalled();
+    await waitFor(() => expect(button).not.toBeDisabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(api.delete).toHaveBeenCalledExactlyOnceWith(base + '/stock-imported', { params: { ifBlank: 'true' }, timeout: 10_000 }));
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('disables the shelf card and 対象 button until the stocktake list arrives', async () => {
     const targets = Promise.withResolvers<{ data: { targets: typeof saved[]; completed: number; mailDomain: null } }>();
     vi.mocked(api.get).mockReturnValue(targets.promise);

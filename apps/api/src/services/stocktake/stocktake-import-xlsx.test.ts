@@ -1,19 +1,22 @@
 import ExcelJS from 'exceljs';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   find: vi.fn(),
   machines: vi.fn(),
-  updateMany: vi.fn(async () => ({ count: 0 })),
+  findMany: vi.fn(),
+  updateMany: vi.fn(),
+  transaction: vi.fn(),
+  executeRaw: vi.fn(),
   create: vi.fn(async () => ({}))
 }));
 vi.mock('./stocktake-targets.js', async importOriginal => ({
-  stocktakeMachineName: (await importOriginal<typeof import('./stocktake-targets.js')>()).stocktakeMachineName,
+  ...await importOriginal<typeof import('./stocktake-targets.js')>(),
   findStocktakeSchedulePairs: mocks.find
 }));
 vi.mock('../production-schedule/seiban-machine-display-names.service.js', () => ({ resolveSeibanMachineDisplayNamesBatched: mocks.machines }));
 vi.mock('../../lib/prisma.js', () => ({
-  prisma: { $transaction: async (fn: (tx: unknown) => unknown) => fn({ stocktakeTarget: { updateMany: mocks.updateMany, create: mocks.create } }) }
+  prisma: { $transaction: mocks.transaction }
 }));
 
 import { importStocktakeTargetsFromXlsx, parseStocktakeXlsx } from './stocktake-import.js';
@@ -70,9 +73,19 @@ describe('parseStocktakeXlsx', () => {
 });
 
 describe('importStocktakeTargetsFromXlsx', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.transaction.mockImplementation(async fn => fn({
+      $executeRaw: mocks.executeRaw,
+      stocktakeTarget: { findMany: mocks.findMany, updateMany: mocks.updateMany, create: mocks.create }
+    }));
+    mocks.updateMany.mockImplementation(async ({ where }) => ({ count: where.id.in.length }));
+    mocks.findMany.mockResolvedValue([]);
+    mocks.machines.mockResolvedValue({ machineNames: { AB1: ' 機種A ' } });
+  });
+
   it('writes only pairs in the schedule, with names from the schedule', async () => {
     mocks.find.mockResolvedValue([{ fseiban: 'AB1', fhincd: 'P-1', partName: '部品' }]);
-    mocks.machines.mockResolvedValue({ machineNames: { AB1: ' 機種A ' } });
     const result = await importStocktakeTargetsFromXlsx([
       { line: 8, fseiban: 'ab1', fhincd: 'p-1', quantity: 3 },
       { line: 9, fseiban: 'ZZ9', fhincd: 'P-9', quantity: null }
@@ -81,6 +94,40 @@ describe('importStocktakeTargetsFromXlsx', () => {
     expect(mocks.create).toHaveBeenCalledTimes(1);
     expect(mocks.create).toHaveBeenCalledWith({ data: {
       fseiban: 'AB1', fhincd: 'P-1', machineName: '機種A', partName: '部品', quantity: 3, sortOrder: 0, listed: true
-    } });
+    }, select: { id: true } });
+  });
+
+  it.each([
+    ['MD005044132', ['first', 'second', 'third']],
+    ['MD005044132-003', ['second', 'third']],
+    ['MD005044132-SA', []]
+  ])('imports %s using all exact matches or all numeric aliases', async (fhincd, ids) => {
+    mocks.find.mockResolvedValue([{ fseiban: 'AB1', fhincd, partName: '部品' }]);
+    mocks.findMany.mockResolvedValue([
+      { id: 'first', fseiban: 'ab1', fhincd: 'MD005044132-002', shelfCodeRaw: 'A-1' },
+      { id: 'second', fseiban: 'AB1', fhincd: 'MD005044132-003', shelfCodeRaw: 'B-2' },
+      { id: 'third', fseiban: 'AB1', fhincd: 'MD005044132-003', shelfCodeRaw: 'C-3' }
+    ]);
+    const result = await importStocktakeTargetsFromXlsx([{ line: 8, fseiban: 'AB1', fhincd, quantity: 8 }]);
+    expect(result).toEqual({ added: ids.length ? 0 : 1, updated: ids.length ? 1 : 0, errors: [] });
+    expect(mocks.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'Serializable', timeout: 60_000 });
+    if (ids.length) {
+      expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { id: { in: ids } }, data: { listed: true, quantity: 8, partName: '部品', machineName: '機種A', sortOrder: 0 }
+      });
+      expect(mocks.create).not.toHaveBeenCalled();
+    } else {
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+      expect(mocks.create).toHaveBeenCalledWith({ data: expect.objectContaining({ fhincd }), select: { id: true } });
+    }
+  });
+
+  it('rejects the second Excel row for a numeric alias', async () => {
+    mocks.find.mockResolvedValue([{ fseiban: 'AB1', fhincd: 'X', partName: '部品' }]);
+    const result = await importStocktakeTargetsFromXlsx([
+      { line: 8, fseiban: 'AB1', fhincd: 'X', quantity: 3 },
+      { line: 9, fseiban: 'AB1', fhincd: 'X-002', quantity: 8 }
+    ]);
+    expect(result).toEqual({ added: 1, updated: 0, errors: [{ line: 9, reason: '同じ製番・品番の行がすでにあります' }] });
   });
 });

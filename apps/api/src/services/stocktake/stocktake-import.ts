@@ -1,10 +1,12 @@
 import { posix } from 'node:path';
 
+import { stocktakePartMatchKey, stocktakeSamePartTargets } from '@raspi-system/slip-match-core';
 import { parse } from 'csv-parse/sync';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { z } from 'zod';
 
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { decodeCsvText } from '../../lib/decode-csv-text.js';
 import { decodeXmlText } from '../../lib/decode-xml-text.js';
 import { ApiError } from '../../lib/errors.js';
@@ -13,7 +15,7 @@ import { isSerializationFailure } from '../../lib/serialization-failure.js';
 import { assertZipExpansionWithinBudget } from '../../lib/zip-expansion-budget.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../production-schedule/seiban-machine-display-names.service.js';
 
-import { findStocktakeSchedulePairs, stocktakeMachineName } from './stocktake-targets.js';
+import { findStocktakeSchedulePairs, stocktakeMachineName, stocktakePartLockKey } from './stocktake-targets.js';
 
 const headers = ['機種名', '製番', '品名', '個数', '品番'] as const;
 
@@ -79,12 +81,12 @@ export function parseStocktakeCsv(bytes: Buffer): StocktakeImportRow[] {
 
 export async function importStocktakeTargets(rows: readonly StocktakeImportRow[]) {
   const errors: { line: number; reason: string }[] = [];
-  const seen = new Set<string>();
+  const seen = new Set<string | null>();
   const valid = rows.flatMap((row, sortOrder) => {
     const parsed = importRowSchema.safeParse(row);
     const parts = parsed.success ? parsed.data : importKeySchema.safeParse(row).data;
     if (parts) {
-      const key = parts.fseiban + '\0' + parts.fhincd;
+      const key = stocktakePartMatchKey(parts);
       if (seen.has(key)) {
         errors.push({ line: row.line, reason: '同じ製番・品番の行がすでにあります' });
         return [];
@@ -109,18 +111,32 @@ async function writeStocktakeTargets(valid: TargetWrite[], errors: { line: numbe
   if (!valid.length) return { added: 0, updated: 0, errors };
   try {
     return await prisma.$transaction(async tx => {
+      // 棚付き登録と直列化し、複数の部品ロックは常に同じ順で取る。
+      const lockKeys = [...new Set(valid.map(stocktakePartLockKey))].sort();
+      for (const key of lockKeys) await lockByTextKey(tx, key);
+      // 製番ごとの既存の記録は1回だけ読み、作った記録も手元の一覧に足す。
+      const existing = await tx.stocktakeTarget.findMany({
+        where: { fseiban: { in: [...new Set(valid.map(row => row.fseiban))], mode: 'insensitive' } },
+        select: { id: true, fseiban: true, fhincd: true }
+      });
+      const bySeiban = new Map<string, { id: string; fseiban: string | null; fhincd: string | null }[]>();
+      const remember = (target: { id: string; fseiban: string | null; fhincd: string | null }) => {
+        const key = (target.fseiban ?? '').toUpperCase();
+        bySeiban.set(key, [...bySeiban.get(key) ?? [], target]);
+      };
+      existing.forEach(remember);
       let added = 0;
       for (const row of valid) {
         const { fseiban, fhincd, ...metadata } = row;
-        const data = { ...metadata, fseiban, fhincd, listed: true };
-        const { count } = await tx.stocktakeTarget.updateMany({
-          where: { fseiban: { equals: fseiban, mode: 'insensitive' }, fhincd: { equals: fhincd, mode: 'insensitive' } },
-          data
-        });
-        if (!count) {
-          await tx.stocktakeTarget.create({ data });
-          added++;
+        const data = { ...metadata, listed: true };
+        const matching = stocktakeSamePartTargets(bySeiban.get(fseiban.toUpperCase()) ?? [], row);
+        if (matching.length) {
+          await tx.stocktakeTarget.updateMany({ where: { id: { in: matching.map(target => target.id) } }, data });
+          continue;
         }
+        const created = await tx.stocktakeTarget.create({ data: { ...data, fseiban, fhincd }, select: { id: true } });
+        remember({ id: created.id, fseiban, fhincd });
+        added++;
       }
       return { added, updated: valid.length - added, errors };
     }, { isolationLevel: 'Serializable', timeout: 60_000 });
@@ -213,14 +229,14 @@ export async function parseStocktakeXlsx(bytes: Buffer): Promise<{ sheetName: st
 
 export async function importStocktakeTargetsFromXlsx(rows: readonly StocktakeXlsxRow[]) {
   const errors: { line: number; reason: string }[] = [];
-  const seen = new Set<string>();
+  const seen = new Set<string | null>();
   const checked = rows.flatMap((row, sortOrder) => {
     const parsed = importKeySchema.safeParse(row);
     if (!parsed.success) {
       errors.push({ line: row.line, reason: parsed.error.issues.map(issue => issue.message).join('、') });
       return [];
     }
-    const key = parsed.data.fseiban + '\0' + parsed.data.fhincd;
+    const key = stocktakePartMatchKey(parsed.data);
     if (seen.has(key)) {
       errors.push({ line: row.line, reason: '同じ製番・品番の行がすでにあります' });
       return [];

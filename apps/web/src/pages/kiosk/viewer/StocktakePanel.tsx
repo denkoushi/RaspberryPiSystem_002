@@ -1,4 +1,4 @@
-import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakeHasSlip, stocktakeMailLabel, stocktakeMailParts, stocktakePartKey, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasPhoto, stocktakeHasSlip, stocktakeMailLabel, stocktakeMailParts, stocktakePartMatchKey, type StocktakeMailScope, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Dialog } from '../../../components/ui/Dialog';
@@ -175,7 +175,7 @@ export function StocktakePanel({ targets, completed, mailDomain, enabled, words,
   }, [notice]);
 
   return <><div className="relative flex min-h-0 flex-1 flex-col">
-    {target ? <StocktakeRecord key={target.id} target={target} siblings={groups.get(stocktakePartKey(target)) ?? []}
+    {target ? <StocktakeRecord key={target.id} target={target} siblings={groups.get(stocktakePartMatchKey(target)) ?? []}
       targets={targets} flow={flow} /> : <div className="flex min-h-0 flex-1 flex-col" inert={scan !== null}>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-inv-line px-3 py-2.5">
         <div role="group" aria-label="絞り込み" className={segment}>
@@ -209,7 +209,7 @@ export function StocktakePanel({ targets, completed, mailDomain, enabled, words,
           <span className="min-w-0">
             <span className="flex items-baseline gap-4">
               <strong className="min-w-0 flex-1 truncate text-2xl font-black">
-                <StocktakePartName target={target} places={groups.get(stocktakePartKey(target))?.length} tablet />
+                <StocktakePartName target={target} places={groups.get(stocktakePartMatchKey(target))?.length} tablet />
               </strong>
               <span className={'shrink-0 whitespace-nowrap rounded-lg px-2.5 text-[22px] font-extrabold '
                 + (target.shelfCodeRaw ? 'bg-inv-s3' : 'border border-inv-line2 text-inv-red')}>{target.shelfCodeRaw ? target.shelfName ?? target.shelfCodeRaw : '棚なし'}</span>
