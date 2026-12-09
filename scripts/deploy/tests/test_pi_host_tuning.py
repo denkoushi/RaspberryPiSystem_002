@@ -91,3 +91,36 @@ def test_kiosk_hdmi_4kp60_is_opt_in_post_task_without_reboot():
     inventory = yaml.safe_load((ROOT / "infrastructure/ansible/inventory.yml").read_text())
     kiosks = inventory["all"]["children"]["clients"]["children"]["kiosk"]["hosts"]
     assert [h for h, v in kiosks.items() if v.get("kiosk_hdmi_enable_4kp60")] == ["raspberrypi4"]
+
+
+def test_signage_desktop_trim_is_post_health_and_reversible():
+    health = yaml.safe_load(_text("release_signage/tasks/health.yml"))
+    names = [s.get("ansible.builtin.import_tasks") for s in health]
+    assert names.index("host-desktop-trim.yml") == names.index("host-swappiness.yml") + 1
+    body = _text("release_signage/tasks/host-desktop-trim.yml")
+    assert "rescue:" in body
+    assert "labwc -C /etc/xdg/raspisys-signage-labwc" in body
+    # The stock labwc environment carries the xauth Xwayland wrapper that feh needs.
+    assert "src: /etc/xdg/labwc/environment" in body
+    assert "raspisys-signage" in body
+    assert "--global" in body and "mask" in body and "unmask" in body
+    for unit in (
+        "wayvnc.service", "wayvnc-control.service", "cups.service", "cups.socket",
+        "cups.path", "cups-browsed.service", "ModemManager.service",
+    ):
+        assert unit in body
+    assert "rpd-labwc" in body
+    assert "wf-panel-pi" in body
+    assert "pgrep -u {{ release_signage_dt_user }} -x kanshi" in body
+    assert "/var/lib/raspisys-signage-desktop-trim" in body
+    assert "units-before.txt" in body
+    assert "failed" in body
+    assert "Hidden=true" not in body
+    assert "/etc/raspisystem-signage" not in body
+    assert "release_signage_dt_lightdm.results | selectattr('changed')" in body
+    assert "name: lightdm.service" in body
+    defaults = yaml.safe_load(_text("release_signage/defaults/main.yml"))
+    assert defaults["release_signage_desktop_trim_enabled"] is False
+    inventory = yaml.safe_load((ROOT / "infrastructure/ansible/inventory.yml").read_text())
+    host = inventory["all"]["children"]["clients"]["children"]["signage"]["hosts"]["raspberrypi3"]
+    assert host["release_signage_desktop_trim_enabled"] is True

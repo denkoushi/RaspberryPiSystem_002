@@ -7,6 +7,8 @@ release_signage_artifact_image: "ghcr.io/{{ raspisys_github_owner }}/raspisys-pi
 release_signage_artifact_path: ""
 release_signage_artifact_sha256: ""
 release_signage_controller_root: /var/lib/raspi-release/signage-artifacts
+# Replace the full Pi desktop with a minimal labwc session (see tasks/host-desktop-trim.yml).
+release_signage_desktop_trim_enabled: false
 release_signage_root: /opt/raspisystem-signage
 release_signage_stage_root: /var/tmp/raspisystem-signage-stage
 release_signage_config_root: /etc/raspisystem-signage
