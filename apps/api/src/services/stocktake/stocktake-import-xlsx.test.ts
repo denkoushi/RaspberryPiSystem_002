@@ -1,0 +1,83 @@
+import ExcelJS from 'exceljs';
+import { describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  find: vi.fn(),
+  machines: vi.fn(),
+  updateMany: vi.fn(async () => ({ count: 0 })),
+  create: vi.fn(async () => ({}))
+}));
+vi.mock('./stocktake-targets.js', () => ({ findStocktakeSchedulePairs: mocks.find }));
+vi.mock('../production-schedule/seiban-machine-display-names.service.js', () => ({ resolveSeibanMachineDisplayNamesBatched: mocks.machines }));
+vi.mock('../../lib/prisma.js', () => ({
+  prisma: { $transaction: async (fn: (tx: unknown) => unknown) => fn({ stocktakeTarget: { updateMany: mocks.updateMany, create: mocks.create } }) }
+}));
+
+import { importStocktakeTargetsFromXlsx, parseStocktakeXlsx } from './stocktake-import.js';
+
+const header = ['機種名', '製番', '品目番号', '数量', '数量', '数量'];
+
+async function build(active: number, fill?: (sheet: ExcelJS.Worksheet) => void) {
+  const workbook = new ExcelJS.Workbook();
+  const other = workbook.addWorksheet('別');
+  other.addRow(['製番', '品目番号', '数量']);
+  other.addRow(['OTHER', 'X', 1]);
+  const sheet = workbook.addWorksheet('開いている');
+  fill?.(sheet);
+  workbook.views = [{ activeTab: active, firstSheet: 0, visibility: 'visible', x: 0, y: 0, width: 1000, height: 1000 }];
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+describe('parseStocktakeXlsx', () => {
+  it('reads the active sheet, header on row 7, first 数量 right of 品目番号, Excel row numbers', async () => {
+    const bytes = await build(1, sheet => {
+      sheet.getCell(7, 1).value = '製番'; // left of the header block: must not matter
+      header.forEach((text, index) => { sheet.getCell(7, index + 1).value = text; });
+      sheet.getCell(8, 2).value = ' ab1\n';
+      sheet.getCell(8, 3).value = { richText: [{ text: 'P' }, { text: '-1' }] };
+      sheet.getCell(8, 4).value = { formula: 'A1', result: 12 };
+      sheet.getCell(8, 5).value = 99;
+      sheet.getCell(9, 2).value = 'AB2';
+      sheet.getCell(9, 3).value = 'P-2';
+      sheet.getCell(9, 4).value = { formula: 'A1', result: { error: '#N/A' } } as unknown as ExcelJS.CellFormulaValue;
+      sheet.getCell(10, 4).value = 0;
+      sheet.getCell(11, 2).value = 'AB3';
+      sheet.getCell(11, 3).value = 'P-3';
+      sheet.getCell(11, 4).value = 1.5;
+    });
+    const { sheetName, rows } = await parseStocktakeXlsx(bytes);
+    expect(sheetName).toBe('開いている');
+    expect(rows).toEqual([
+      { line: 8, fseiban: 'ab1', fhincd: 'P-1', quantity: 12 },
+      { line: 9, fseiban: 'AB2', fhincd: 'P-2', quantity: null },
+      { line: 11, fseiban: 'AB3', fhincd: 'P-3', quantity: null }
+    ]);
+  });
+
+  it('rejects an active sheet without the headings', async () => {
+    const bytes = await build(1, sheet => { sheet.getCell(1, 1).value = '製番'; });
+    await expect(parseStocktakeXlsx(bytes)).rejects.toMatchObject({
+      statusCode: 400, message: '開いているシート「開いている」に見出し「製番、品目番号、数量」がありません'
+    });
+  });
+
+  it('rejects a non-xlsx file', async () => {
+    await expect(parseStocktakeXlsx(Buffer.from('PK\x03\x04junk'))).rejects.toMatchObject({ statusCode: 400 });
+  });
+});
+
+describe('importStocktakeTargetsFromXlsx', () => {
+  it('writes only pairs in the schedule, with names from the schedule', async () => {
+    mocks.find.mockResolvedValue([{ fseiban: 'AB1', fhincd: 'P-1', partName: '部品' }]);
+    mocks.machines.mockResolvedValue({ machineNames: { AB1: ' 機種A ' } });
+    const result = await importStocktakeTargetsFromXlsx([
+      { line: 8, fseiban: 'ab1', fhincd: 'p-1', quantity: 3 },
+      { line: 9, fseiban: 'ZZ9', fhincd: 'P-9', quantity: null }
+    ]);
+    expect(result).toEqual({ added: 1, updated: 0, errors: [{ line: 9, reason: '生産日程にありません' }] });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.create).toHaveBeenCalledWith({ data: {
+      fseiban: 'AB1', fhincd: 'P-1', machineName: '機種A', partName: '部品', quantity: 3, sortOrder: 0, listed: true
+    } });
+  });
+});

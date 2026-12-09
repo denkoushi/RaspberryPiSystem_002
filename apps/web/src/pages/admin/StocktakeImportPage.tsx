@@ -28,8 +28,8 @@ export function StocktakeImportPage() {
       if (file && !pending) { remove.reset(); upload.mutate(file); }
     }}>
       <label className="flex flex-col gap-1 font-semibold">
-        CSV
-        <input type="file" accept=".csv,text/csv" disabled={pending}
+        CSV・Excel
+        <input type="file" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={pending}
           onChange={event => setFile(event.target.files?.[0])} className="max-w-full font-normal" />
       </label>
       <Button type="submit" disabled={!file || pending} busy={upload.isPending}>取り込む</Button>

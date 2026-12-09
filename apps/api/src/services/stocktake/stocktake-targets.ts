@@ -213,6 +213,15 @@ function findSchedulePairs(pairs: PartPair[], limit: number) {
   `, limit);
 }
 
+export async function findStocktakeSchedulePairs(pairs: PartPair[]) {
+  const found: SchedulePart[] = [];
+  for (let start = 0; start < pairs.length; start += 500) {
+    const chunk = pairs.slice(start, start + 500);
+    found.push(...await findSchedulePairs(chunk, chunk.length));
+  }
+  return found;
+}
+
 function toPart(row: SchedulePart, machineName: string | null): StocktakePart {
   return {
     fseiban: row.fseiban.toUpperCase(), fhincd: row.fhincd.toUpperCase(),
