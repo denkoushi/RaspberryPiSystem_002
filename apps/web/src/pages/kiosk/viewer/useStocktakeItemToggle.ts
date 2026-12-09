@@ -40,7 +40,7 @@ export function useStocktakeItemToggle(targets: StocktakeTargetKey[] | undefined
         } catch (failure) {
           if (!isAxiosError(failure) || failure.response?.status !== 404) throw failure;
         }
-        await client.cancelQueries({ queryKey });
+        await client.cancelQueries({ queryKey: keysOnly ? keysQueryKey : queryKey, exact: true });
         // 取り込んだ対象は消えずに棚から外れるだけ。
         if (client.getQueryData(queryKey)) {
           updateStocktakeTargetsCache(client, records => records.flatMap(record => {
@@ -58,10 +58,12 @@ export function useStocktakeItemToggle(targets: StocktakeTargetKey[] | undefined
         }
       } else {
         const saved = await addStocktakeTargetAtShelf({ fseiban: row.fseiban, fhincd: row.fhincd, shelfCodeRaw: row.shelfCodeRaw });
-        await client.cancelQueries({ queryKey });
+        await client.cancelQueries({ queryKey: keysOnly ? keysQueryKey : queryKey, exact: true });
         if (client.getQueryData(queryKey)) updateStocktakeTargetsCache(client, records => upsert(records, saved));
         const { id, fseiban, fhincd, shelfCodeRaw } = saved;
         client.setQueryData(keysQueryKey, old => old && { ...old, targets: upsert(old.targets, { id, fseiban, fhincd, shelfCodeRaw }) });
+        // The full list may be minutes old on the shelf list: still read it again when 棚卸 opens.
+        if (keysOnly) void client.invalidateQueries({ queryKey, exact: true, refetchType: 'none' });
       }
     } catch (failure) {
       onError(stocktakeErrorMessage(failure, '対象を変えられませんでした'));
