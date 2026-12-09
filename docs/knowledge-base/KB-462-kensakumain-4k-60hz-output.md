@@ -22,7 +22,7 @@
 
 ## Chromium の Wayland 起動
 
-- 4K でのドラッグ中の描画を改善するため、inventory の `raspberrypi4`（kensakuMain）に `kiosk_display_backend: wayland` を設定した。12/09 に現場確認が済んだので、続けて `raspi4-kensaku-stonebase01` にも設定した。ほかのキオスクも1台ずつ同じ値に切り替える（全キオスクを Wayland へ移す方針）。実機試行では SwapBuffers が約40ms から約4ms になり、ドラッグ中の画面更新が約3割増えた。
+- 4K でのドラッグ中の描画を改善するため、inventory の `raspberrypi4`（kensakuMain）に `kiosk_display_backend: wayland` を設定した。12/09 に現場確認が済んだので、続けて `raspi4-kensaku-stonebase01` にも設定した。stonebase の現場確認も済んだので、labwc が 0.20.2 の `raspi4-assembly-02` にも設定した。残りの robodrill01・fjv60-80・sessaku-01（labwc 0.9.2）と assembly-01・kensaku-02（0.9.7）は labwc 0.20 未満のため、先に OS の更新が要る（12/09 時点）。ほかのキオスクも1台ずつ同じ値に切り替える（全キオスクを Wayland へ移す方針）。実機試行では SwapBuffers が約40ms から約4ms になり、ドラッグ中の画面更新が約3割増えた。
 - 標準リリースは labwc 0.20 以上を確認し、日本語入力に必要な `ibus-wayland` を導入する。元に戻すときは `kiosk_display_backend: x11` に変更して標準リリースを適用する。導入済みのパッケージは残る。
 - 反映後は Chromium の `chrome://version` で `--ozone-platform=wayland` を確認し、`pgrep -u kiosk-display -x ibus-wayland` で入力ブリッジの稼働を確認する。Chromium は本体の `/proc/<pid>/cmdline` を空白区切りの1つの文字列に書き換えるので、NUL 区切りの前提で引数を探さない(12/09 の初回反映はこれで確認に落ち、自動で元に戻った)。製番ボードでタイトルバーが出ないこと、日本語入力とドラッグができることを確かめる。
 - ポインタを左上の隅に0.3秒置くと Wi-Fi パネルが開き、製番ボードをクリックすると閉じることを確認する。

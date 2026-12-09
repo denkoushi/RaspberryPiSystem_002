@@ -192,11 +192,12 @@ const schedulePartCode = Prisma.sql`TRIM(r."rowData"->>'FHINCD')`;
 const schedulePartName = Prisma.sql`TRIM(r."rowData"->>'FHINMEI')`;
 type SchedulePart = Omit<StocktakePart, 'machineName'>;
 
-async function findScheduleParts(condition: Prisma.Sql, limit?: number) {
+async function findScheduleParts(condition: Prisma.Sql, limit?: number, candidates?: Prisma.Sql) {
   return prisma.$queryRaw<SchedulePart[]>`
+    ${candidates ? Prisma.sql`WITH candidates AS MATERIALIZED (${candidates})` : Prisma.empty}
     SELECT DISTINCT ON (UPPER(${scheduleSeiban}), UPPER(${schedulePartCode}))
       ${scheduleSeiban} AS "fseiban", ${schedulePartCode} AS "fhincd", ${schedulePartName} AS "partName"
-    FROM "CsvDashboardRow" r
+    FROM ${candidates ? Prisma.sql`candidates` : Prisma.sql`"CsvDashboardRow"`} r
     WHERE r."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
       AND ${buildMaxProductNoWinnerCondition('r')}
       AND ${scheduleSeiban} <> '' AND ${schedulePartCode} <> ''
@@ -206,11 +207,18 @@ async function findScheduleParts(condition: Prisma.Sql, limit?: number) {
   `;
 }
 
+/** Narrows to the wanted pairs before the winner check; a row IN list ran it on every schedule row (61s for 500 pairs on the Pi 5). */
 function findSchedulePairs(pairs: PartPair[], limit: number) {
-  return findScheduleParts(Prisma.sql`
-    (UPPER(${scheduleSeiban}), UPPER(${schedulePartCode})) IN (${Prisma.join(pairs.map(pair =>
-      Prisma.sql`(${pair.fseiban.toUpperCase()}, ${pair.fhincd.toUpperCase()})`))})
-  `, limit);
+  const wanted = [...new Map(pairs.map(pair => {
+    const key = [pair.fseiban.toUpperCase(), pair.fhincd.toUpperCase()] as const;
+    return [key.join('\0'), key];
+  })).values()];
+  return findScheduleParts(Prisma.sql`TRUE`, limit, Prisma.sql`
+    SELECT r.* FROM "CsvDashboardRow" r
+    JOIN unnest(${wanted.map(([fseiban]) => fseiban)}::text[], ${wanted.map(([, fhincd]) => fhincd)}::text[]) AS w(fseiban, fhincd)
+      ON UPPER(${scheduleSeiban}) = w.fseiban AND UPPER(${schedulePartCode}) = w.fhincd
+    WHERE r."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+  `);
 }
 
 export function stocktakeMachineName(name: string | null | undefined) {

@@ -63,16 +63,24 @@ export function PlanningBoardBulkEditDialog({
     let delta = 0;
     let unknownDelta = 0;
     for (const item of editorItems) {
+      if (item.isCompleted) continue;
       const current = resolveGrindingPlanningBoardResource(item, allocation);
       const target = resourceChoice === 'restore'
         ? item.originalResourceCd
         : resourceChoice === 'unchanged' ? current : resourceChoice;
-      if (item.requiredMinutesKnown && item.requiredMinutes != null) {
-        if (current === resource) delta -= item.requiredMinutes;
-        if (target === resource) delta += item.requiredMinutes;
-      } else {
-        if (current === resource) unknownDelta -= 1;
-        if (target === resource) unknownDelta += 1;
+      if (current === target) continue;
+      const currentMinutes = item.requiredMinutesKnown ? item.requiredMinutes : null;
+      if (current === resource) {
+        if (currentMinutes == null) unknownDelta -= 1;
+        else delta -= currentMinutes;
+      }
+      if (target === resource) {
+        // Split bars keep their operation definition when reassigned.
+        const fallbackMinutes = item.originalRequiredMinutes === undefined ? currentMinutes : item.originalRequiredMinutes;
+        const targetMinutes = item.opRange ? currentMinutes
+          : item.ownRequiredMinutesByResource?.[resource] ?? fallbackMinutes;
+        if (targetMinutes == null) unknownDelta += 1;
+        else delta += targetMinutes;
       }
     }
     const known = Math.max(0, (base ?? 0) + delta);

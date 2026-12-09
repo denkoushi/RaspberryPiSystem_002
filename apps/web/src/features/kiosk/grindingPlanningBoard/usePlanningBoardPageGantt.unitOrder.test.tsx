@@ -114,13 +114,14 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
     });
     return { page, queue, preview, history, setPreview };
   });
-  const acknowledge = async (index: number, laneRevisions?: GrindingPlanningBoardLaneRevisions) => {
+  const acknowledge = async (index: number, laneRevisions?: GrindingPlanningBoardLaneRevisions,
+    previousLaneRevisions?: GrindingPlanningBoardLaneRevisions) => {
     const call = calls[index]!;
     const testBars = hook.result.current.page.gantt.testBarControls.bars.map(item => {
       const rank = call.items.findIndex(request => request.itemId === item.itemId);
       return rank < 0 ? item : { ...item, alternateRank: rank + 1, itemRevision: `saved-${index}-${item.itemId}`, version: item.version + 1 };
     });
-    await act(async () => call.resolve({ sourceRevision: `source-${index + 1}`, testBars, laneRevisions, items: call.items.flatMap((request, rank) => {
+    await act(async () => call.resolve({ sourceRevision: `source-${index + 1}`, testBars, laneRevisions, previousLaneRevisions, items: call.items.flatMap((request, rank) => {
       if (request.itemId.startsWith('test:')) return [];
       const item = hook.result.current.queue.items.find(item => item.itemId === request.itemId)!;
       return [{ ...(call.kind === 'override' ? applyOptimisticOverride(item, request) : { ...item, ...(call.kind === 'move' && item.itemId === call.move!.itemId ? { effectiveResourceCd: call.move!.resourceCd } : {}), alternateRank: rank + 1 }),
@@ -334,6 +335,43 @@ describe('unit order preview and writes', () => {
     await h.acknowledge(4);
     expect(h.result.current.history).toEqual([]);
     expect(h.result.current.queue.items.every(item => resolveGrindingPlanningBoardResource(item, 'alternate') === '021')).toBe(true);
+    h.unmount();
+  });
+
+  it.each([false, true])('saves balanced lane orders only after proving the move revisions (external change=%s)', async (externalChange) => {
+    selection.resource = '021+022';
+    const before = { '021': 'source-before', '022': 'target-before' };
+    const after = { '021': 'source-after', '022': 'target-after' };
+    const h = setup({ ...fixture(), laneRevisions: before });
+    act(() => h.result.current.page.changeOrderMethod('balance'));
+    const proposal = h.result.current.preview!.proposal;
+    act(() => h.result.current.page.applyResourceOrder());
+    expect(h.calls[0]).toMatchObject({ kind: 'override', laneRevisions: before });
+    expect(h.saveOrder).not.toHaveBeenCalled();
+
+    if (externalChange) h.refresh.mockResolvedValue({ isError: false, data: {
+      items: h.result.current.queue.items, sourceRevision: 'source-1', laneRevisions: after
+    } });
+    await h.acknowledge(0, after, externalChange ? { ...before, '022': 'target-external' } : before);
+
+    if (externalChange) {
+      expect(h.saveOrder).not.toHaveBeenCalled();
+      expect(h.notify).toHaveBeenCalledWith('資源CDは変更済み、順番は未保存', 'error');
+      expect(h.refresh).toHaveBeenCalledWith(undefined);
+      expect(h.onSuccess).not.toHaveBeenCalled();
+    } else {
+      for (const index of [1, 2]) {
+        const call = h.calls[index]!;
+        const resource = call.resourceCd as keyof typeof after;
+        expect(call).toMatchObject({ kind: 'order', laneRevisions: { [resource]: after[resource] } });
+        expect(call.items.map(item => item.itemId)).toEqual(proposal[resource]);
+        await h.acknowledge(index, { [resource]: `ordered-${resource}` });
+      }
+      expect(h.saveOrder).toHaveBeenCalledTimes(2);
+      expect(h.onSuccess).toHaveBeenCalledWith('並べ替え');
+    }
+    expect(h.result.current.preview).toBeNull();
+    expect(h.result.current.history[0]!.restoreResources!.length).toBeGreaterThan(0);
     h.unmount();
   });
 

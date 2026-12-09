@@ -225,12 +225,13 @@ describe('grinding-planning-board-projection', () => {
     const overrides = new Map([[buildGrindingPlanningBoardRowItemId(source.rowData), {
       overrideResourceCd: 'G-02', overrideDueDate: null, alternateRank: null, version: 1
     }]]);
-    const params = baseParams({ rows: [source], resourceMinutes, overrides, pieceSets: new Map([[encodeSessakuPieceKey(key), set]]) });
+    const params = baseParams({ rows: [source], resourceMinutes, overrides, includeMovePreviewMinutes: true, pieceSets: new Map([[encodeSessakuPieceKey(key), set]]) });
     const parent = projectGrindingPlanningBoard(params).items[0]!;
-    expect(parent).toMatchObject({ requiredMinutes: 60, ownRequiredMinutes: 60, requiredMinutesSource: 'own',
+    expect(parent).toMatchObject({ requiredMinutes: 60, ownRequiredMinutes: 60, ownRequiredMinutesByResource: { 'G-02': 60 }, requiredMinutesSource: 'own',
       originalRequiredMinutes: csvMinutes ? 100 : null });
     const result = projectGrindingPlanningBoard({ ...params, includePieces: true });
     expect(result.items.map((item) => item.requiredMinutes)).toEqual([40, 20]);
+    expect(result.items.map((item) => item.ownRequiredMinutesByResource)).toEqual([{ 'G-02': 40 }, { 'G-02': 20 }]);
     expect(result.items.map((item) => item.originalRequiredMinutes)).toEqual(csvMinutes ? [100 / 3, 200 / 3] : [null, null]);
     expect(result.load.find((entry) => entry.resourceCd === 'G-02')?.requiredMinutes).toBe(60);
     const moved = projectGrindingPlanningBoard({ ...params, includePieces: true,
@@ -238,6 +239,37 @@ describe('grinding-planning-board-projection', () => {
     expect(moved.items.find((item) => item.pieceId === 'own-0')).toMatchObject({
       requiredMinutesSource: 'original', ownRequiredMinutes: null
     });
+  });
+
+  it('attaches ownRequiredMinutesByResource to regular rows when includePieces is false and omits it on standardHoursMissing rows', () => {
+    const source = sourceRow({ FHINCD: ' P-001 ', FSIGENCD: 'G-01', FSIGENSHOYORYO: '100' });
+    const resourceMinutes = { ownSourceResourceCds: ['G-02'], values: [
+      { resourceCd: 'G-02', fhincd: 'P-001', perUnitMinutes: 10, setupMinutes: 30 }
+    ] };
+    const result = projectGrindingPlanningBoard(baseParams({
+      rows: [source],
+      resourceMinutes,
+      includePieces: false,
+      includeMovePreviewMinutes: true,
+      missingStandardHoursRows: [{
+        fsezono: '9999999999',
+        fkojun: '20',
+        fkoteicd: 'G-02',
+        sourceUpdatedAt: new Date('2026-11-09'),
+        rowData: source.rowData,
+        dueDate: null,
+        excelDueDate: null,
+        excelChangedAt: null,
+        manualUpdatedAt: null,
+        plannedQuantity: 3,
+        plannedEndDate: null
+      }]
+    }));
+    const regular = result.items.find((item) => !item.standardHoursMissing);
+    const missing = result.items.find((item) => item.standardHoursMissing);
+    expect(regular?.ownRequiredMinutesByResource).toEqual({ 'G-02': 60 });
+    expect(missing).toBeDefined();
+    expect(missing?.ownRequiredMinutesByResource).toBeUndefined();
   });
 
   it('keeps proportional piece minutes unrounded and treats zero or null parents as unknown', () => {
