@@ -8,6 +8,8 @@ import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './
 
 import type { GrindingPlanningBoardFirstProcessState, GrindingPlanningBoardItem, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 
+type CancelEntry = { siteKey: string; arrived: boolean; savedWith?: GrindingPlanningBoardResponse; newerResponse?: boolean };
+
 export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | undefined, _nowMs: number, dueSource?: 'excel' | 'scaw', onConflict?: (message: string) => Promise<void>) {
   const { gate, snapshot, enabled, refreshRead } = usePlanningBoardOffline();
   useLayoutEffect(() => { if (enabled && snapshot.phase === 'online') { setOverlay(new Map()); setFirstProcessOverlay(new Map()); setCancelOverlay(new Map()); } }, [enabled, snapshot.phase]);
@@ -17,8 +19,9 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
   const [firstProcessOverlay, setFirstProcessOverlay] = useState<ReadonlyMap<string, { siteKey: string; state: GrindingPlanningBoardFirstProcessState }>>(new Map());
   const pending = useRef(false);
   const [overlay, setOverlay] = useState<ReadonlyMap<string, { siteKey: string; date: string }>>(new Map());
-  // A cancelled manual arrival is shown from the click. Once saved, it lasts until the next board response.
-  const [cancelOverlay, setCancelOverlay] = useState<ReadonlyMap<string, { siteKey: string; arrived: boolean; savedWith?: GrindingPlanningBoardResponse }>>(new Map());
+  // A cancelled manual arrival is shown from the click. Once saved, it lasts until a board response agrees,
+  // or until a second new response (another kiosk may have recorded it again).
+  const [cancelOverlay, setCancelOverlay] = useState<ReadonlyMap<string, CancelEntry>>(new Map());
   const latestData = useRef(data); latestData.current = data;
   const siteKey = data?.siteKey;
   const applyArrival = useCallback((item: GrindingPlanningBoardItem): GrindingPlanningBoardItem => {
@@ -36,11 +39,18 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
   }, [overlay, firstProcessOverlay, cancelOverlay, siteKey]);
   useEffect(() => {
     setCancelOverlay((previous) => {
-      const next = new Map([...previous].filter(([, entry]) => entry.siteKey === data?.siteKey && (!entry.savedWith || entry.savedWith === data)));
-      return next.size === previous.size ? previous : next;
+      let changed = false;
+      const next = new Map<string, CancelEntry>();
+      for (const [id, entry] of previous) {
+        const agreed = entry.savedWith && data?.items.some((item) => item.itemId === id && item.manualArrivalDate == null);
+        const fresh = entry.savedWith && entry.savedWith !== data;
+        if (entry.siteKey !== data?.siteKey || agreed || (fresh && entry.newerResponse)) { changed = true; continue; }
+        if (fresh) { changed = true; next.set(id, { ...entry, savedWith: data, newerResponse: true }); } else next.set(id, entry);
+      }
+      return changed ? next : previous;
     });
   }, [data]);
-  const updateCancel = (itemId: string, entry: { siteKey: string; arrived: boolean; savedWith?: GrindingPlanningBoardResponse } | undefined) => setCancelOverlay((previous) => {
+  const updateCancel = (itemId: string, entry: CancelEntry | undefined) => setCancelOverlay((previous) => {
     if (!entry && !previous.has(itemId)) return previous;
     const next = new Map(previous);
     if (entry) next.set(itemId, entry); else next.delete(itemId);

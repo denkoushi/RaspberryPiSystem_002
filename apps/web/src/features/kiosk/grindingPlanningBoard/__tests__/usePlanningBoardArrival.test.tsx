@@ -121,6 +121,34 @@ describe('usePlanningBoardArrival', () => {
     expect(hook.result.current.applyArrival(reread)).toBe(reread);
   });
 
+  it('keeps a saved cancel through one stale response, such as a view switch, and gives way to the next one', async () => {
+    const recorded = { ...item, isFirstProcess: false, arrived: true, manualArrivalDate: '2026-11-06', arrivedWithoutManual: false };
+    const hook = renderHook(({ data }) => usePlanningBoardArrival(data, beforeMidnight), { initialProps: { data: board([recorded]) } });
+    let finish!: (value: { itemId: string; manualArrivalDate: null }) => void;
+    mocks.arrival.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    let writing!: Promise<boolean>;
+    act(() => { writing = hook.result.current.changeArrival(recorded, false); });
+    hook.rerender({ data: board([recorded]) });
+    expect(hook.result.current.applyArrival(recorded)).toMatchObject({ arrived: false, manualArrivalDate: null });
+    await act(async () => { finish({ itemId: item.itemId, manualArrivalDate: null }); await writing; });
+    hook.rerender({ data: board([recorded]) });
+    expect(hook.result.current.applyArrival(recorded)).toMatchObject({ arrived: false, manualArrivalDate: null });
+    hook.rerender({ data: board([recorded]) });
+    expect(hook.result.current.applyArrival(recorded)).toBe(recorded);
+  });
+
+  it('shows a new manual arrival after a cancel', async () => {
+    const recorded = { ...item, isFirstProcess: false, arrived: true, manualArrivalDate: '2026-11-05', arrivedWithoutManual: false };
+    const reread = board([{ ...recorded, arrived: false, manualArrivalDate: null }]);
+    const hook = renderHook(({ data }) => usePlanningBoardArrival(data, beforeMidnight), { initialProps: { data: board([recorded]) } });
+    mocks.arrival.mockResolvedValueOnce({ itemId: item.itemId, manualArrivalDate: null });
+    await act(async () => { await hook.result.current.changeArrival(recorded, false); });
+    hook.rerender({ data: reread });
+    mocks.arrival.mockResolvedValueOnce({ itemId: item.itemId, manualArrivalDate: '2026-11-06' });
+    await act(async () => { await hook.result.current.changeArrival(recorded, true); });
+    expect(hook.result.current.applyArrival(recorded)).toMatchObject({ arrived: true, manualArrivalDate: '2026-11-06' });
+  });
+
   it('restores the manual arrival when the cancel fails', async () => {
     const recorded = { ...item, isFirstProcess: false, arrived: true, manualArrivalDate: '2026-11-06', arrivedWithoutManual: false };
     const hook = renderHook(() => usePlanningBoardArrival(board([recorded]), beforeMidnight));

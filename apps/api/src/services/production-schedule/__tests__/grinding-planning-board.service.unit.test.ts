@@ -544,7 +544,8 @@ describe('grinding planning board service orchestration', () => {
     ['done', false, true, null, false, false, false, true],
     ['none', true, true, null, false, false, false, false],
     ['none', false, true, null, false, false, false, true],
-    ['none', false, false, null, false, false, false, false]
+    ['none', false, false, null, false, false, false, false],
+    ['none', false, false, null, true, false, false, true]
   ] as const)('resolves outsourced=%s first=%s process=%s state=%s manual=%s placement=%s verify=%s',
     async (outsourced, first, processArrived, state, manual, placed, verified, expected) => {
       mocks.findOutsourcedRoutingArrivalByItemId.mockResolvedValue(new Map([['row:item-a', outsourced]]));
@@ -562,6 +563,8 @@ describe('grinding planning board service orchestration', () => {
       ] : []);
       const response = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'resource' });
       expect(response.items[0]?.arrived).toBe(expected);
+      // What the kiosk shows the moment a manual arrival is cancelled.
+      expect(response.items[0]?.arrivedWithoutManual).toBe(first ? undefined : outsourced === 'pending' ? placed : processArrived);
     });
 
   it('refreshes outsourced routing on snapshot and warm reads without changing cached items or revisions', async () => {
