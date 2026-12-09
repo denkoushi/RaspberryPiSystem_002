@@ -1,3 +1,5 @@
+import { normalizePurchaseFhinCdForMatching } from './purchase-fhincd-normalize.js';
+
 export const STOCKTAKE_PHOTO_SLOTS = [1, 2, 3] as const;
 // One mail carries this many targets; more are split over several mails.
 export const STOCKTAKE_TARGETS_PER_MAIL = 60;
@@ -47,6 +49,12 @@ export function stocktakeHasPart(target: StocktakePartPair): target is Pick<Stoc
 
 export function stocktakePartKey(target: StocktakePartPair): string | null {
   return stocktakeHasPart(target) ? target.fseiban.toUpperCase() + '\0' + target.fhincd.toUpperCase() : null;
+}
+
+export function stocktakePartMatchKey(target: StocktakePartPair): string | null {
+  return stocktakeHasPart(target)
+    ? stocktakePartKey({ fseiban: target.fseiban, fhincd: normalizePurchaseFhinCdForMatching(target.fhincd) || target.fhincd })
+    : null;
 }
 
 export function stocktakeHasSlip(target: Pick<StocktakeTargetDto, 'transferOrderBarcodeRaw' | 'actualSlipRaw'>): boolean {

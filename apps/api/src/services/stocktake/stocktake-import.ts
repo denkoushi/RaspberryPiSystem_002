@@ -5,6 +5,7 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { z } from 'zod';
 
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { decodeCsvText } from '../../lib/decode-csv-text.js';
 import { decodeXmlText } from '../../lib/decode-xml-text.js';
 import { ApiError } from '../../lib/errors.js';
@@ -13,7 +14,7 @@ import { isSerializationFailure } from '../../lib/serialization-failure.js';
 import { assertZipExpansionWithinBudget } from '../../lib/zip-expansion-budget.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../production-schedule/seiban-machine-display-names.service.js';
 
-import { findStocktakeSchedulePairs, stocktakeMachineName } from './stocktake-targets.js';
+import { findMatchingStocktakeTarget, findStocktakeSchedulePairs, stocktakeMachineName, stocktakePartLockKey, targetOrder } from './stocktake-targets.js';
 
 const headers = ['機種名', '製番', '品名', '個数', '品番'] as const;
 
@@ -105,25 +106,41 @@ type TargetWrite = {
   fseiban: string; fhincd: string; machineName: string | null; partName: string | null; quantity: number | null; sortOrder: number;
 };
 
-async function writeStocktakeTargets(valid: TargetWrite[], errors: { line: number; reason: string }[]) {
+async function writeStocktakeTargets(valid: TargetWrite[], errors: { line: number; reason: string }[], matchNumericBranches = false) {
   if (!valid.length) return { added: 0, updated: 0, errors };
   try {
     return await prisma.$transaction(async tx => {
+      // 棚付き登録と直列化し、複数の部品ロックは常に同じ順で取る。
+      if (matchNumericBranches) {
+        const lockKeys = [...new Set(valid.map(stocktakePartLockKey))].sort();
+        for (const key of lockKeys) await lockByTextKey(tx, key);
+      }
       let added = 0;
       for (const row of valid) {
         const { fseiban, fhincd, ...metadata } = row;
-        const data = { ...metadata, fseiban, fhincd, listed: true };
-        const { count } = await tx.stocktakeTarget.updateMany({
-          where: { fseiban: { equals: fseiban, mode: 'insensitive' }, fhincd: { equals: fhincd, mode: 'insensitive' } },
-          data
-        });
-        if (!count) {
-          await tx.stocktakeTarget.create({ data });
-          added++;
+        const data = { ...metadata, listed: true };
+        if (matchNumericBranches) {
+          const candidates = await tx.stocktakeTarget.findMany({
+            where: { fseiban: { equals: fseiban, mode: 'insensitive' } },
+            orderBy: targetOrder, select: { id: true, fseiban: true, fhincd: true }
+          });
+          const existing = findMatchingStocktakeTarget(candidates, row);
+          if (existing) {
+            await tx.stocktakeTarget.update({ where: { id: existing.id }, data });
+            continue;
+          }
+        } else {
+          const { count } = await tx.stocktakeTarget.updateMany({
+            where: { fseiban: { equals: fseiban, mode: 'insensitive' }, fhincd: { equals: fhincd, mode: 'insensitive' } },
+            data: { ...data, fseiban, fhincd }
+          });
+          if (count) continue;
         }
+        await tx.stocktakeTarget.create({ data: { ...data, fseiban, fhincd } });
+        added++;
       }
       return { added, updated: valid.length - added, errors };
-    }, { isolationLevel: 'Serializable', timeout: 60_000 });
+    }, { isolationLevel: matchNumericBranches ? 'ReadCommitted' : 'Serializable', timeout: 60_000 });
   } catch (error) {
     if (isSerializationFailure(error)) {
       throw new ApiError(409, '別の更新と重なりました。もう一度取り込んでください');
@@ -239,7 +256,7 @@ export async function importStocktakeTargetsFromXlsx(rows: readonly StocktakeXls
     }
     return [{ ...row, machineName: stocktakeMachineName(machineNames[part.fseiban]), partName: part.partName || null }];
   });
-  const result = await writeStocktakeTargets(valid, errors);
+  const result = await writeStocktakeTargets(valid, errors, true);
   return { ...result, errors: [...result.errors].sort((a, b) => a.line - b.line) };
 }
 

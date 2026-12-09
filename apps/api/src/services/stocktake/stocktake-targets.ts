@@ -5,6 +5,7 @@ import {
   normalizeSlipToken,
   stocktakeHasPart,
   stocktakePartKey,
+  stocktakePartMatchKey,
   type StocktakePart,
   type StocktakeSlipPart,
   type StocktakeSlipKind,
@@ -28,7 +29,7 @@ import { isMissingSeibanMachineName } from '../production-schedule/seiban-machin
 import { fetchSeibanProgressRows } from '../production-schedule/seiban-progress.service.js';
 import { findPurchaseOrderLookupRows } from '../purchase-order-lookup/purchase-order-lookup-query.service.js';
 
-const targetOrder = [{ listed: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] satisfies Prisma.StocktakeTargetOrderByWithRelationInput[];
+export const targetOrder = [{ listed: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] satisfies Prisma.StocktakeTargetOrderByWithRelationInput[];
 const photoMetadata = { select: { slot: true, updatedAt: true }, orderBy: { slot: 'asc' } } satisfies Prisma.StocktakeTarget$photosArgs;
 type TargetWithPhotos = Prisma.StocktakeTargetGetPayload<{ include: { photos: typeof photoMetadata } }>;
 
@@ -173,7 +174,7 @@ async function resolveSlipPairs(raw: string, kind: StocktakeSlipKind): Promise<S
   if (order.length !== 10) return pairs;
 
   const purchaseRows = await findPurchaseOrderLookupRows(order);
-  // 枝番付きの品番も棚卸では別の対象になるので、数値の末尾を残して照合する。
+  // 票の照合では品番の数値枝番を残す。
   return pairs.concat(purchaseRows.map(row => ({
     fseiban: row.seiban,
     fhincd: normalizePurchaseFhinCdForScheduleLookup(row.purchasePartCodeRaw),
@@ -320,7 +321,16 @@ async function listFieldsForPart(part: PartPair, db: Pick<Prisma.TransactionClie
   return listed ? { ...listed, listed: true } : { listed: false };
 }
 
-const stocktakePartLockKey = (pair: PartPair) => 'stocktake-target:' + JSON.stringify([pair.fseiban.toUpperCase(), pair.fhincd.toUpperCase()]);
+export const stocktakePartLockKey = (pair: PartPair) =>
+  'stocktake-target:' + JSON.stringify(stocktakePartMatchKey(pair));
+
+export function findMatchingStocktakeTarget<T extends Pick<StocktakeTargetDto, 'fseiban' | 'fhincd'>>(targets: T[], part: PartPair) {
+  const exactKey = stocktakePartKey(part);
+  const matchKey = stocktakePartMatchKey(part);
+  return targets.find(target => stocktakePartKey(target) === exactKey)
+    ?? (matchKey ? targets.find(target => stocktakePartMatchKey(target) === matchKey) : undefined);
+}
+
 const duplicatePartError = () => new ApiError(409, '同じ棚にこの部品の記録があります。どちらかを消してください');
 
 // 同じ部品・同じ棚(棚なしを含む)の空の行を、この記録に合流させる。入力ありの行が同じ棚にあれば 409。
@@ -358,10 +368,11 @@ async function newStocktakeTargetData(scheduled: (StocktakePart & { quantity?: n
 export async function createStocktakeTarget(pair: PartPair | null, slip: Slip | undefined, clientDeviceId: string, shelfCodeRaw?: string) {
   if (pair && shelfCodeRaw !== undefined) {
     const shelfName = await requireStocktakeShelf(shelfCodeRaw);
+    const { fseiban } = partPairWhere(pair);
     const lookup = {
-      where: { ...partPairWhere(pair), shelfCodeRaw }, orderBy: targetOrder, include: { photos: photoMetadata }
+      where: { fseiban, shelfCodeRaw }, orderBy: targetOrder, include: { photos: photoMetadata }
     };
-    const existing = await prisma.stocktakeTarget.findFirst(lookup);
+    const existing = findMatchingStocktakeTarget(await prisma.stocktakeTarget.findMany(lookup), pair);
     if (existing) return { target: toTargetDto(existing, shelfName), created: false };
 
     const part = await findSchedulePart(pair) ?? await findHaizenStocktakePart(shelfCodeRaw, pair);
@@ -370,13 +381,14 @@ export async function createStocktakeTarget(pair: PartPair | null, slip: Slip | 
     const lockKey = stocktakePartLockKey(pair);
     return prisma.$transaction(async tx => {
       await lockByTextKey(tx, lockKey);
-      const existing = await tx.stocktakeTarget.findFirst(lookup);
+      const existing = findMatchingStocktakeTarget(await tx.stocktakeTarget.findMany(lookup), pair);
       if (existing) return { target: toTargetDto(existing, shelfName), created: false };
-      const unlinkedWhere = { ...lookup.where, shelfCodeRaw: null };
-      const unlinked = await tx.stocktakeTarget.findFirst({ where: unlinkedWhere, orderBy: targetOrder, select: { id: true } });
+      const unlinked = findMatchingStocktakeTarget(await tx.stocktakeTarget.findMany({
+        where: { fseiban, shelfCodeRaw: null }, orderBy: targetOrder, select: { id: true, fseiban: true, fhincd: true }
+      }), pair);
       if (unlinked) {
         const { count } = await tx.stocktakeTarget.updateMany({
-          where: { ...unlinkedWhere, id: unlinked.id },
+          where: { id: unlinked.id, fseiban: unlinked.fseiban, fhincd: unlinked.fhincd, shelfCodeRaw: null },
           data: { shelfCodeRaw, shelfLinkedAt: new Date(), updatedByClientDeviceId: clientDeviceId }
         });
         if (count) {

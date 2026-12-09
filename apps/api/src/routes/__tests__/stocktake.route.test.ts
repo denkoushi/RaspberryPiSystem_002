@@ -334,14 +334,27 @@ describe('stocktake routes', () => {
     expect(mock.target.create).not.toHaveBeenCalled();
   });
 
+  it('prefers an exact match on the same shelf over a listed numeric alias and keeps letter suffixes distinct', async () => {
+    Object.assign(targets[0], { fhincd: 'MD005044132', shelfCodeRaw: 'A-1' });
+    targets.push(newTarget(secondId, { fhincd: 'MD005044132-002', listed: false, shelfCodeRaw: 'A-1' }));
+    const postPart = (fhincd: string) => postTarget({ ...pair, fhincd, shelfCodeRaw: 'A-1' });
+    expect((await postPart('MD005044132-002')).json().id).toBe(secondId);
+    expect((await postPart('MD005044132-003')).json().id).toBe(targetId);
+    mock.scheduleQuery.mockResolvedValue([{ ...scheduleGuide, fhincd: 'MD005044132-SA' }]);
+    const distinct = await postPart('MD005044132-SA');
+    expect(distinct.statusCode).toBe(201);
+    expect(distinct.json().fhincd).toBe('MD005044132-SA');
+  });
+
   it('rechecks for a record created while waiting for the part lock', async () => {
+    targets[0].fhincd = 'SG';
     mock.executeRaw.mockImplementationOnce(() => { targets[0].shelfCodeRaw = shelf.shelfCodeRaw; });
     const reply = await postShelfTarget();
     expect(reply.statusCode).toBe(200);
     expect(reply.json().id).toBe(targetId);
     const [sql, key] = mock.executeRaw.mock.calls[0];
     expect(sql.join('')).toContain('pg_advisory_xact_lock');
-    expect(key).toBe('stocktake-target:["A123456","SG-0412"]');
+    expect(key).toBe('stocktake-target:' + JSON.stringify('A123456\0SG'));
     expect(mock.target.create).not.toHaveBeenCalled();
   });
 
@@ -358,11 +371,12 @@ describe('stocktake routes', () => {
     expect(placements).toHaveBeenCalledWith(expect.objectContaining({ where: { shelfCodeRaw: shelf.shelfCodeRaw } }));
   });
 
-  it('links the imported shelf-less target under the lock without creating a row', async () => {
-    targets.unshift(newTarget(secondId, { listed: false }));
+  it('links the imported shelf-less numeric alias under the lock without creating a row', async () => {
+    targets[0].fhincd = 'SG';
+    targets.unshift(newTarget(secondId, { fhincd: 'SG-SA' }));
     const reply = await postShelfTarget();
     expect(reply.statusCode).toBe(200);
-    expect(reply.json()).toMatchObject({ id: targetId, listed: true, quantity: 4,
+    expect(reply.json()).toMatchObject({ id: targetId, fhincd: 'SG', listed: true, quantity: 4,
       shelfCodeRaw: shelf.shelfCodeRaw, shelfLinkedAt: expect.any(String) });
     expect(targets).toHaveLength(2);
     expect(targets[0].shelfCodeRaw).toBeNull();

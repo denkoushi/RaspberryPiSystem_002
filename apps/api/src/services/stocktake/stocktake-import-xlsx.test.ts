@@ -1,19 +1,24 @@
 import ExcelJS from 'exceljs';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   find: vi.fn(),
   machines: vi.fn(),
-  updateMany: vi.fn(async () => ({ count: 0 })),
+  findMany: vi.fn(),
+  update: vi.fn(),
+  executeRaw: vi.fn(),
   create: vi.fn(async () => ({}))
 }));
 vi.mock('./stocktake-targets.js', async importOriginal => ({
-  stocktakeMachineName: (await importOriginal<typeof import('./stocktake-targets.js')>()).stocktakeMachineName,
+  ...await importOriginal<typeof import('./stocktake-targets.js')>(),
   findStocktakeSchedulePairs: mocks.find
 }));
 vi.mock('../production-schedule/seiban-machine-display-names.service.js', () => ({ resolveSeibanMachineDisplayNamesBatched: mocks.machines }));
 vi.mock('../../lib/prisma.js', () => ({
-  prisma: { $transaction: async (fn: (tx: unknown) => unknown) => fn({ stocktakeTarget: { updateMany: mocks.updateMany, create: mocks.create } }) }
+  prisma: { $transaction: async (fn: (tx: unknown) => unknown) => fn({
+    $executeRaw: mocks.executeRaw,
+    stocktakeTarget: { findMany: mocks.findMany, update: mocks.update, create: mocks.create }
+  }) }
 }));
 
 import { importStocktakeTargetsFromXlsx, parseStocktakeXlsx } from './stocktake-import.js';
@@ -70,9 +75,14 @@ describe('parseStocktakeXlsx', () => {
 });
 
 describe('importStocktakeTargetsFromXlsx', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.findMany.mockResolvedValue([]);
+    mocks.machines.mockResolvedValue({ machineNames: { AB1: ' 機種A ' } });
+  });
+
   it('writes only pairs in the schedule, with names from the schedule', async () => {
     mocks.find.mockResolvedValue([{ fseiban: 'AB1', fhincd: 'P-1', partName: '部品' }]);
-    mocks.machines.mockResolvedValue({ machineNames: { AB1: ' 機種A ' } });
     const result = await importStocktakeTargetsFromXlsx([
       { line: 8, fseiban: 'ab1', fhincd: 'p-1', quantity: 3 },
       { line: 9, fseiban: 'ZZ9', fhincd: 'P-9', quantity: null }
@@ -82,5 +92,28 @@ describe('importStocktakeTargetsFromXlsx', () => {
     expect(mocks.create).toHaveBeenCalledWith({ data: {
       fseiban: 'AB1', fhincd: 'P-1', machineName: '機種A', partName: '部品', quantity: 3, sortOrder: 0, listed: true
     } });
+  });
+
+  it.each([
+    ['MD005044132', 'first'],
+    ['MD005044132-003', 'second'],
+    ['MD005044132-SA', null]
+  ])('imports %s using the exact match or the first numeric alias', async (fhincd, id) => {
+    mocks.find.mockResolvedValue([{ fseiban: 'AB1', fhincd, partName: '部品' }]);
+    mocks.findMany.mockResolvedValue([
+      { id: 'first', fseiban: 'ab1', fhincd: 'MD005044132-002' },
+      { id: 'second', fseiban: 'AB1', fhincd: 'MD005044132-003' }
+    ]);
+    const result = await importStocktakeTargetsFromXlsx([{ line: 8, fseiban: 'AB1', fhincd, quantity: 8 }]);
+    expect(result).toEqual({ added: id ? 0 : 1, updated: id ? 1 : 0, errors: [] });
+    if (id) {
+      expect(mocks.update).toHaveBeenCalledExactlyOnceWith({
+        where: { id }, data: { listed: true, quantity: 8, partName: '部品', machineName: '機種A', sortOrder: 0 }
+      });
+      expect(mocks.create).not.toHaveBeenCalled();
+    } else {
+      expect(mocks.update).not.toHaveBeenCalled();
+      expect(mocks.create).toHaveBeenCalledWith({ data: expect.objectContaining({ fhincd }) });
+    }
   });
 });
