@@ -31,6 +31,12 @@ import {
   buildMeasurementLabelSelectOptions,
   INSPECTION_DRAWING_MEASUREMENT_LABEL_OPTIONS
 } from './inspectionDrawingMeasurementLabelOptions';
+import {
+  formatCandidateSum,
+  inspectionDrawingDepthModePatch,
+  inspectionDrawingPointNamePatch,
+  inspectionDrawingThreadNominalPatch
+} from './inspectionDrawingPointSettings';
 import { inspectionDrawingSopTargetProps } from './inspectionDrawingSopAnnotations';
 import { buildGeometricTolerancePointPatch } from './markerNumbering';
 import {
@@ -69,11 +75,6 @@ const DEFAULT_MEASUREMENT_LABEL_SETTINGS = buildDefaultInspectionDrawingMeasurem
 
 const toleranceCandidateChipClassName =
   'min-h-7 rounded border border-cyan-300/40 bg-cyan-950/70 px-2 text-cyan-50 disabled:opacity-50';
-
-/** 候補 2 つの和。浮動小数の誤差（0.1+0.2）を落とす */
-export function formatCandidateSum(sum: number): string {
-  return String(Number(sum.toFixed(4)));
-}
 
 type ToleranceCandidateInputProps = {
   value: string;
@@ -201,57 +202,7 @@ export function InspectionDrawingPointSettingsPanel({
       ocrCandidateStatus === 'failed');
   const handleNameChange = (name: string) => {
     if (isPipeThreadJudgement) return;
-    const nextKind = resolveInspectionDrawingToleranceKindForLabel(
-      name,
-      effectiveMeasurementLabelSettings
-    );
-    const nextDepthMode = isInspectionDrawingDepthLabel(name)
-      ? point.depthMode ?? INSPECTION_DRAWING_DEPTH_MODE_MEASURED
-      : INSPECTION_DRAWING_DEPTH_MODE_MEASURED;
-    onChange({
-      name,
-      depthMode: nextDepthMode,
-      ...(nextKind === 'geometric'
-        ? buildGeometricTolerancePointPatch(point.nominalRaw)
-        : {})
-    });
-  };
-  const handleThreadNominalChange = (threadNominal: string) => {
-    if (threadNominal === '管用') {
-      onChange({
-        threadNominal,
-        name: 'ネジ穴深さ',
-        valueKind: 'judgement',
-        depthMode: INSPECTION_DRAWING_DEPTH_MODE_MEASURED,
-        nominalRaw: '',
-        upperToleranceRaw: '',
-        lowerToleranceRaw: '',
-        legacyAbsoluteBounds: undefined
-      });
-      return;
-    }
-    if (point.valueKind === 'judgement' || point.threadNominal === '管用') {
-      onChange({
-        threadNominal,
-        valueKind: 'numeric',
-        depthMode: INSPECTION_DRAWING_DEPTH_MODE_MEASURED
-      });
-      return;
-    }
-    onChange({ threadNominal });
-  };
-  const handleDepthModeChange = (next: typeof INSPECTION_DRAWING_DEPTH_MODE_MEASURED | typeof INSPECTION_DRAWING_DEPTH_MODE_THROUGH) => {
-    if (next === INSPECTION_DRAWING_DEPTH_MODE_THROUGH) {
-      onChange({
-        depthMode: next,
-        nominalRaw: '',
-        upperToleranceRaw: '',
-        lowerToleranceRaw: '',
-        legacyAbsoluteBounds: undefined
-      });
-      return;
-    }
-    onChange({ depthMode: next });
+    onChange(inspectionDrawingPointNamePatch(point, name, effectiveMeasurementLabelSettings));
   };
   const handleNominalBlur = () => {
     if (toleranceKind !== 'dimension' || isThrough) return;
@@ -362,7 +313,7 @@ export function InspectionDrawingPointSettingsPanel({
                 ? 'min-h-8 rounded-md bg-cyan-300 text-[0.82rem] font-extrabold text-cyan-950'
                 : 'min-h-8 rounded-md border border-white/15 bg-slate-950 text-[0.82rem] font-extrabold text-white/60'
             }
-            onClick={() => handleDepthModeChange(INSPECTION_DRAWING_DEPTH_MODE_MEASURED)}
+            onClick={() => onChange(inspectionDrawingDepthModePatch(INSPECTION_DRAWING_DEPTH_MODE_MEASURED))}
           >
             測定
           </button>
@@ -374,7 +325,7 @@ export function InspectionDrawingPointSettingsPanel({
                 ? 'min-h-8 rounded-md bg-cyan-300 text-[0.82rem] font-extrabold text-cyan-950'
                 : 'min-h-8 rounded-md border border-white/15 bg-slate-950 text-[0.82rem] font-extrabold text-white/60'
             }
-            onClick={() => handleDepthModeChange(INSPECTION_DRAWING_DEPTH_MODE_THROUGH)}
+            onClick={() => onChange(inspectionDrawingDepthModePatch(INSPECTION_DRAWING_DEPTH_MODE_THROUGH))}
           >
             通し
           </button>
@@ -409,7 +360,7 @@ export function InspectionDrawingPointSettingsPanel({
             <div className={inspectionDrawingBoundedSelectShellClassName}>
               <select
                 value={threadNominal}
-                onChange={(e) => handleThreadNominalChange(e.target.value)}
+                onChange={(e) => onChange(inspectionDrawingThreadNominalPatch(point, e.target.value))}
                 className={inspectionDrawingBoundedSelectClassName}
                 disabled={disabled}
                 title={threadNominal || '呼び径なし'}

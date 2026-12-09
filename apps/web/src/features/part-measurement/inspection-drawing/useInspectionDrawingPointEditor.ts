@@ -6,12 +6,13 @@ import {
   createInspectionDrawingPoint,
   mergeInspectionDrawingPointPatch,
   nextAvailableMarkerNo,
+  sortInspectionDrawingPointsByMarkerNo,
   swapInspectionDrawingMarkerNo
 } from './markerNumbering';
 import { createInspectionDrawingCalloutDimsChangeHandler } from './useInspectionDrawingDimensionModeReset';
 
 import type { InspectionDrawingToolbarMode } from './InspectionDrawingCreateToolbar';
-import type { InspectionDrawingCalloutDim, InspectionDrawingPoint } from './types';
+import type { InspectionDrawingCalloutDim, InspectionDrawingPoint, InspectionDrawingUndoAction } from './types';
 import type { useInspectionDrawingEditorOcr } from './useInspectionDrawingEditorOcr';
 import type { useInspectionDrawingGuidedTrial } from './useInspectionDrawingGuidedTrial';
 import type { useInspectionDrawingPlacementProposals } from './useInspectionDrawingPlacementProposals';
@@ -38,7 +39,8 @@ export function useInspectionDrawingPointEditor({
   setMarkerSwapUndo,
   ocr,
   placement,
-  guidedTrial
+  guidedTrial,
+  onUndoableAction
 }: {
   contentReadOnly: boolean;
   points: InspectionDrawingPoint[];
@@ -53,6 +55,7 @@ export function useInspectionDrawingPointEditor({
   ocr: ReturnType<typeof useInspectionDrawingEditorOcr>;
   placement: ReturnType<typeof useInspectionDrawingPlacementProposals>;
   guidedTrial: ReturnType<typeof useInspectionDrawingGuidedTrial>;
+  onUndoableAction?: (action: InspectionDrawingUndoAction) => void;
 }) {
   const {
     candidateSourceReady,
@@ -107,7 +110,14 @@ export function useInspectionDrawingPointEditor({
     if (contentReadOnly || !selectedPoint || selectedPoint.markerNo === targetMarkerNo) return;
     const fromMarkerNo = selectedPoint.markerNo;
     setPoints((prev) => swapInspectionDrawingMarkerNo(prev, selectedPoint.id, targetMarkerNo));
-    setMarkerSwapUndo({ pointId: selectedPoint.id, fromMarkerNo, toMarkerNo: targetMarkerNo });
+    if (onUndoableAction) {
+      onUndoableAction({
+        message: `${fromMarkerNo} と ${targetMarkerNo} を入れ替えました`,
+        undo: () => setPoints((previous) => swapInspectionDrawingMarkerNo(previous, selectedPoint.id, fromMarkerNo))
+      });
+    } else {
+      setMarkerSwapUndo({ pointId: selectedPoint.id, fromMarkerNo, toMarkerNo: targetMarkerNo });
+    }
   };
 
   const undoMarkerSwap = () => {
@@ -117,16 +127,28 @@ export function useInspectionDrawingPointEditor({
     setMarkerSwapUndo(null);
   };
 
+  const rememberDeletion = (message: string) => {
+    onUndoableAction?.({
+      message,
+      undo: () => {
+        setPoints(points);
+        setSelectedPointId(selectedPointId);
+      }
+    });
+  };
+
   const removeSelected = () => {
-    if (contentReadOnly || !selectedPointId) return;
-    setPoints((prev) => prev.filter((p) => p.id !== selectedPointId));
+    if (contentReadOnly || !selectedPoint) return;
+    const remaining = points.filter((point) => point.id !== selectedPoint.id);
+    setPoints(remaining);
     setOcrCandidatesByPointId((prev) => {
       const next = { ...prev };
-      delete next[selectedPointId];
+      delete next[selectedPoint.id];
       return next;
     });
-    setSelectedPointId(null);
+    setSelectedPointId(onUndoableAction ? sortInspectionDrawingPointsByMarkerNo(remaining)[0]?.id ?? null : null);
     guidedTrial.resetTrialState();
+    rememberDeletion(`${selectedPoint.markerNo} を削除しました`);
   };
 
   const removeAllPoints = () => {
@@ -136,6 +158,7 @@ export function useInspectionDrawingPointEditor({
     setSelectedPointId(null);
     setOcrCandidatesByPointId({});
     guidedTrial.resetTrialState();
+    rememberDeletion('全削除しました');
   };
 
   const handleSelectPointFromList = (id: string) => {

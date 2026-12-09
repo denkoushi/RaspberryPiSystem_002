@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import { getResolvedClientKey } from '../../../api/client';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
@@ -12,22 +13,14 @@ import { INSPECTION_DRAWING_PRINT_PRODUCTION_ENABLED } from './inspectionDrawing
 import { activeResourceCdsForTemplate } from './inspectionDrawingResourceCdHelpers';
 import { InspectionDrawingTemplateHistoryDialog } from './InspectionDrawingTemplateHistoryDialog';
 import { formatVisualLibraryTimestamp } from './inspectionDrawingVisualLibraryHelpers';
-import {
-  kioskInspectionDrawingCreatePathWithSource,
-  kioskInspectionDrawingCreatePathWithVisual,
-  kioskInspectionDrawingTemplateEditPath,
-  kioskInspectionDrawingTemplatePrintPath
-} from './kioskInspectionDrawingRoutes';
+import { kioskInspectionDrawingTemplatePrintPath } from './kioskInspectionDrawingRoutes';
 import { KioskInspectionDrawingVisualRenameModal } from './KioskInspectionDrawingVisualRenameModal';
+import { tabletEditorPaths } from './tabletInspectionDrawingRoutes';
 import { useInspectionDrawingLibrary } from './useInspectionDrawingLibrary';
 import { useInspectionDrawingVisualLibrary } from './useInspectionDrawingVisualLibrary';
 
 import type { PartMeasurementVisualTemplateDto } from '../types';
 
-const tabletEditorPaths = {
-  edit: kioskInspectionDrawingTemplateEditPath,
-  create: kioskInspectionDrawingCreatePathWithVisual
-};
 const processOptions = [['cutting', '切削'], ['grinding', '研削']] as const;
 const tabOptions = [['templates', 'テンプレート'], ['visuals', '図面ライブラリ']] as const;
 const row = 'flex min-h-[60px] items-center gap-2 border-b border-inv-line px-2 py-1.5 max-sm:flex-wrap';
@@ -40,6 +33,15 @@ const dangerAction = clsx(invButtonDanger, touch, '!px-2.5');
 const field = clsx(invField, touch);
 const pane = 'min-h-0 min-w-0 flex-1 overflow-y-auto';
 const notice = 'px-3 py-2 text-sm font-semibold text-inv-muted';
+
+export function TabletInspectionDrawingLibraryRoute() {
+  const navigate = useNavigate();
+  return (
+    <div className="flex h-dvh min-h-0 flex-col">
+      <TabletInspectionDrawingLibrary onBack={() => void navigate('/kiosk/viewer')} />
+    </div>
+  );
+}
 
 export default function TabletInspectionDrawingLibrary({ onBack }: { onBack: () => void }) {
   const landscape = useMediaQuery('(orientation: landscape)');
@@ -164,7 +166,7 @@ export default function TabletInspectionDrawingLibrary({ onBack }: { onBack: () 
                   {INSPECTION_DRAWING_PRINT_PRODUCTION_ENABLED && (
                     <a href={kioskInspectionDrawingTemplatePrintPath(template.id)} target="_blank" rel="noopener noreferrer" className={action}>帳票</a>
                   )}
-                  {template.isActive && <a href={kioskInspectionDrawingCreatePathWithSource(template.id)} className={action}>雛形</a>}
+                  {template.isActive && <a href={tabletEditorPaths.draft(template.id)} className={action}>雛形</a>}
                   <button type="button" className={action}
                     onClick={() => library.setHistoryGroupKey(inspectionDrawingLineageGroupKey(template))}>履歴</button>
                   <button type="button" className={dangerAction} disabled={busy || !template.isActive}

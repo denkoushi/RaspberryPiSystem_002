@@ -38,3 +38,9 @@ export type InspectionDrawingPoint = {
    */
   legacyAbsoluteBounds?: { lowerLimit: number; upperLimit: number };
 };
+
+export type InspectionDrawingUndoAction = {
+  message: string;
+  undo: () => void;
+  commit?: () => void;
+};

@@ -52,19 +52,21 @@ import type {
   SelfInspectionMode
 } from '../types';
 import type { InspectionDrawingToolbarMode } from './InspectionDrawingCreateToolbar';
-import type { InspectionDrawingPoint } from './types';
+import type { InspectionDrawingPoint, InspectionDrawingUndoAction } from './types';
 import type { MarkerSwapUndo } from './useInspectionDrawingPointEditor';
 
 export function useInspectionDrawingEditor({
   templateId,
   search,
   drawingDisplayWidth,
-  onTemplateVersionChange
+  onTemplateVersionChange,
+  onUndoableAction
 }: {
   templateId: string | undefined;
   search: string;
   drawingDisplayWidth: number;
   onTemplateVersionChange: (id: string) => void;
+  onUndoableAction?: (action: InspectionDrawingUndoAction) => void;
 }) {
   const clientKey = getResolvedClientKey();
   const resourcesQuery = useKioskProductionScheduleResources();
@@ -206,7 +208,7 @@ export function useInspectionDrawingEditor({
   const placement = useInspectionDrawingPlacementProposals({
     visualTemplateId: visualTemplateIdForOcr, processGroup, clientKey, points, selectedPointId: selectedPoint?.id ?? null, onPointsChange: setPoints,
     enabled: Boolean(canvasImageUrl) && !contentReadOnly && mode !== 'guidedTrial' && !showsConfirmedDrawing,
-    onSelectPoint: setSelectedPointId, onPlaceMode: () => setMode('place')
+    onSelectPoint: setSelectedPointId, onPlaceMode: () => setMode('place'), onUndoableAction
   });
   useEffect(() => {
     let cancelled = false;
@@ -443,7 +445,7 @@ export function useInspectionDrawingEditor({
 
   const pointActions = useInspectionDrawingPointEditor({
     contentReadOnly, points, setPoints, selectedPointId, setSelectedPointId, selectedPoint,
-    mode, setMode, markerSwapUndo, setMarkerSwapUndo, ocr, placement, guidedTrial
+    mode, setMode, markerSwapUndo, setMarkerSwapUndo, ocr, placement, guidedTrial, onUndoableAction
   });
 
   const handleSave = async () => {
