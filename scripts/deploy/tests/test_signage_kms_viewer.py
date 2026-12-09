@@ -1,3 +1,4 @@
+import errno
 import importlib.util
 import os
 from pathlib import Path
@@ -130,8 +131,13 @@ def test_disconnect_and_reconnect_redisplays_previous_frame_if_cache_is_bad(disp
     viewer.path.write_bytes(jpeg[:-24])
     hdmi.cable_connected = False
     viewer.probe()
+    assert not viewer.disconnected
+    viewer.probe()
+    assert viewer.disconnected
     assert not viewer.update(viewer.path.stat())
     hdmi.cable_connected = True
+    viewer.probe()
+    assert not viewer.update(viewer.path.stat())
     viewer.probe()
     assert viewer.update(viewer.path.stat())
     assert hdmi.mode_sets == [(fb, hdmi.mode), (fb, hdmi.mode)]
@@ -150,6 +156,39 @@ def test_hotplug_event_reapplies_mode_even_if_polling_missed_disconnect(display)
     assert len(hdmi.mode_sets) == 2
 
 
+def test_poll_requires_consecutive_matching_resolutions(display):
+    viewer, hdmi = display
+    first = hdmi.mode
+    stat = publish(viewer, 'red')
+    viewer.update(stat)
+    smaller = SimpleNamespace(hdisplay=4, vdisplay=4)
+    for observation in (smaller, first, smaller):
+        hdmi.mode = observation
+        viewer.probe()
+        viewer.update(stat)
+        assert viewer.mode is first
+        assert len(hdmi.mode_sets) == 1
+    viewer.probe()
+    viewer.update(stat)
+    assert hdmi.mode_sets[-1][1] is smaller
+    assert len(hdmi.mode_sets) == 2
+
+
+def test_hotplug_socket_overflow_requests_probe():
+    events = Mock()
+    events.recvfrom.side_effect = BlockingIOError
+    assert not viewer_module.drm_hotplug(events, b'/drm/card0')
+    events.recvfrom.side_effect = OSError(errno.ENOBUFS, 'uevent queue overflow')
+    assert viewer_module.drm_hotplug(events, b'/drm/card0')
+
+
+def test_modeset_failure_before_ready_fails_with_hdmi_connected(display, monkeypatch):
+    viewer, hdmi = display
+    monkeypatch.setattr(hdmi, 'set_mode', Mock(return_value=-1))
+    with pytest.raises(RuntimeError, match='KMS mode-set failed on HDMI-A-1'):
+        viewer.update(publish(viewer, 'red'))
+
+
 def test_start_without_hdmi_waits_for_image_then_displays_on_reconnect(display, monkeypatch, capsys):
     viewer, hdmi = display
     hdmi.cable_connected = False
@@ -163,24 +202,36 @@ def test_start_without_hdmi_waits_for_image_then_displays_on_reconnect(display, 
         socket=lambda *args: transport, AF_NETLINK=16, AF_UNIX=1, SOCK_DGRAM=2,
     ))
     monkeypatch.setattr(viewer_module, 'subprocess', SimpleNamespace(run=Mock()))
-    ticks = iter(range(4))
+    attempts = Mock(side_effect=[OSError(errno.EIO, 'mode-set failed'), 0])
+    set_mode = hdmi.set_mode
+
+    def try_mode(*args):
+        attempts()
+        return set_mode(*args)
+
+    monkeypatch.setattr(hdmi, 'set_mode', try_mode)
+    ticks = iter([3, 6, 9, 12, 13, 14, 15, 16])
     now = 0
 
     def sleep(_):
         nonlocal now
-        now += 3
-        tick = next(ticks)
-        if tick == 0:
+        now = next(ticks)
+        if now == 3:
             channel.sendto.assert_not_called()
             viewer.path.write_bytes(b'invalid image')
-        elif tick == 1:
+        elif now == 6:
             channel.sendto.assert_not_called()
             publish(viewer, 'red', 'PNG')
-        elif tick == 2:
+        elif now == 9:
             channel.sendto.assert_called_once_with(b'READY=1', '/notify')
             assert not hdmi.mode_sets
             hdmi.cable_connected = True
+        elif now == 12:
+            attempts.assert_not_called()
+        elif now < 16:
+            attempts.assert_called_once()
         else:
+            assert attempts.call_count == 2
             assert len(hdmi.mode_sets) == 1
             assert 255 in hdmi.mode_sets[0][0].bytes()[2::4]
 
@@ -190,4 +241,6 @@ def test_start_without_hdmi_waits_for_image_then_displays_on_reconnect(display, 
         viewer.kms.Card = lambda: viewer.card
         viewer_module.run()
     channel.sendto.assert_called_once_with(b'READY=1', '/notify')
-    assert capsys.readouterr().out.splitlines().count('Signage KMS waiting for HDMI connection') == 1
+    logs = capsys.readouterr().out.splitlines()
+    assert logs.count('Signage KMS waiting for HDMI connection') == 1
+    assert sum(line.startswith('KMS mode-set failed on HDMI-A-1') for line in logs) == 1

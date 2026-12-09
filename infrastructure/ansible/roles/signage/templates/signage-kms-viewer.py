@@ -79,28 +79,37 @@ class Viewer:
         self.disconnected = False
         self.connector = None
         self.mode = None
+        self.probed = self.pending_probe = None
         self.framebuffer = None
         self.version = None
         self.rejected = None
         self.modeset_needed = True
+        self.retry_modeset_at = 0
         self.presented = False
 
     def probe(self, hotplug=False):
         connector, mode = None, None
-        self.disconnected = True
+        disconnected = True
         for port in self.hdmi:
             port.refresh()
             if port.connected():
-                self.disconnected = False
+                disconnected = False
                 preferred = port.get_default_mode()
                 if preferred.hdisplay and preferred.vdisplay:
                     connector, mode = port, preferred
                     break
-        self.modeset_needed |= hotplug or connector is not self.connector
-        self.connector, self.mode = connector, mode
+        size = (mode.hdisplay, mode.vdisplay) if mode is not None else None
+        observed = connector, size, disconnected
+        if hotplug or self.probed is None or observed in (self.probed, self.pending_probe):
+            self.modeset_needed |= hotplug or observed != self.probed
+            self.connector, self.mode, self.disconnected = connector, mode, disconnected
+            self.probed, self.pending_probe = observed, None
+        else:
+            self.pending_probe = observed
+        return disconnected
 
-    def update(self, stat):
-        if self.connector is None:
+    def update(self, stat, ready=False):
+        if self.connector is None or time.monotonic() < self.retry_modeset_at:
             return False
         size = self.mode.hdisplay, self.mode.vdisplay
         fb = self.framebuffer
@@ -123,12 +132,18 @@ class Viewer:
 
         if self.modeset_needed or not same_size:
             crtc = self.connector.get_current_crtc() or self.connector.get_possible_crtcs()[0]
-            result = crtc.set_mode(self.connector, fb, self.mode)
-            if result != 0:
-                self.probe()
-                if self.connector is None:
-                    return False
-                raise RuntimeError(f'KMS mode-set failed on {self.connector.fullname}: {result}')
+            try:
+                result = crtc.set_mode(self.connector, fb, self.mode)
+                if result != 0:
+                    raise RuntimeError(result)
+            except (OSError, RuntimeError) as error:
+                message = f'KMS mode-set failed on {self.connector.fullname}: {str(error)!r}'
+                if ready:
+                    print(message, flush=True)
+                    self.retry_modeset_at = time.monotonic() + 3
+                elif not self.probe():
+                    raise RuntimeError(message) from error
+                return False
             if self.presented:
                 print(f'Signage KMS reconnected on {self.connector.fullname} ({size[0]}x{size[1]})', flush=True)
             self.framebuffer = fb
@@ -148,6 +163,8 @@ def drm_hotplug(events, card_path):
             event, sender = events.recvfrom(4096)
         except BlockingIOError:
             break
+        except OSError:
+            return True
         fields = event.split(b'\0')
         hotplug |= sender[0] == 0 and b'HOTPLUG=1' in fields and any(
             field.startswith(b'DEVPATH=') and (field.endswith(card_path) or card_path + b'/' in field)
@@ -180,7 +197,7 @@ def run():
                 stat = cache.stat()
             except FileNotFoundError:
                 stat = None
-            ready |= viewer.update(stat)
+            ready |= viewer.update(stat, ready)
             if not ready and viewer.disconnected and stat is not None and stat.st_size:
                 image = read_frame(cache, image_version(stat), (1, 1))
                 if image is not None:

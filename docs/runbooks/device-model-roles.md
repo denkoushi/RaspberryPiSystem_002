@@ -51,6 +51,7 @@ M0（2026-11-01）で各ホストの `free -m` を読み取り専用で確認し
 | 常時の実測メモリ | 2026-12-09 実測: total 415MB、used 290MB、available 124MB。swap は414MB中217MB使用、画面用の CMA は256MB中約178MB使用。swap 使用を含めて余裕が小さいものとして扱う。 |
 | 表示方式 | Pi3 は `release_signage_display_mode: kms` で DRM/KMS に直接表示する。`python3-kms++` と `python3-pil` が必要。X11 に戻すには台帳を `x11` に変更して標準更新を行う。LightDM が再び有効になり、`release_signage_desktop_trim_enabled: true` なら最小の labwc セッションを使う。 |
 | KMS の復旧 | 切り替えに失敗すると X11 に戻り、`/etc/raspisystem-signage/kms-failed` が残る。KMS を再試行する場合は原因を解消してからこの印を削除し、標準更新を行う。 |
+| KMS 切り替え後の更新 | この KMS 対応より前の SHA を Pi3 に反映しない。X11 に戻すときは inventory の `release_signage_display_mode` を `x11` に変更し、KMS 対応後の playbook で反映する。 |
 | 更新中のメモリ | 未測定。標準更新は転送前に表示関連 service と LightDM を停止する（[prepare.yml](../../infrastructure/ansible/roles/release_signage/tasks/prepare.yml)）。 |
 | 保存先 | 画像キャッシュは `/run/signage`（揮発領域。上記表示スクリプト）。配備物は `/opt/raspisystem-signage`、転送用 tar は `/var/tmp/raspisystem-signage-stage`（上記 release defaults）。画像の揮発化はルート全体の読み取り専用化を意味しない。 |
 

@@ -24,7 +24,6 @@
           SupplementaryGroups=video
           UnsetEnvironment=DISPLAY XAUTHORITY
           ExecStartPre=+/usr/local/bin/signage-kms-viewer.py --graphics
-          ExecStopPost=+/usr/local/bin/signage-kms-viewer.py --text
       register: signage_kms_service_config
 
     - name: Create the tty1 getty drop-in directory
@@ -70,10 +69,14 @@
     - signage_host_display_mode == 'x11'
     - signage_kms_dropin.stat.exists
   block:
-    - name: Stop the KMS viewer and restore tty1 text mode
+    - name: Stop the KMS viewer
       ansible.builtin.systemd:
         name: signage-lite.service
         state: stopped
+
+    - name: Restore tty1 text mode
+      ansible.builtin.command: /usr/local/bin/signage-kms-viewer.py --text
+      changed_when: true
 
     - name: Remove the KMS runtime settings and tty1 getty condition
       ansible.builtin.file:

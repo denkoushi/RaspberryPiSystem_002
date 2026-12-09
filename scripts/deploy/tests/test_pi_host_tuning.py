@@ -160,10 +160,26 @@ def test_signage_kms_disables_lightdm_and_rollback_restores_x11_before_starting_
     ]
     rollback = yaml.safe_load(_text("release_signage/tasks/rollback.yml"))
     names = [task["name"] for task in rollback]
-    assert rollback[0]["ansible.builtin.copy"]["dest"] == "/etc/raspisystem-signage/kms-failed"
     restore_task = names.index("Restore X11 host settings before restoring the previous payloads")
     assert rollback[restore_task]["vars"]["signage_host_display_mode"] == "x11"
     assert restore_task < names.index("Start the restored Pi3 display manager")
+
+
+def test_signage_rollback_marks_only_an_attempted_inactive_kms_service():
+    probe, marker, *_ = yaml.safe_load(_text("release_signage/tasks/rollback.yml"))
+    assert probe["ansible.builtin.command"] == "systemctl is-active signage-lite.service"
+    assert probe["failed_when"] is False
+    assert marker["ansible.builtin.copy"]["dest"] == "/etc/raspisystem-signage/kms-failed"
+    env = Environment()
+    env.filters["bool"] = bool
+    should_probe = env.compile_expression(probe["when"])
+    conditions = [env.compile_expression(condition) for condition in marker["when"]]
+    assert not should_probe()
+    assert not all(condition() for condition in conditions)
+    for rc, expected in [(0, False), (1, False), (3, True), (4, True)]:
+        facts = dict(release_signage_kms_attempted=True, release_signage_kms_service={"rc": rc})
+        assert should_probe(**facts)
+        assert all(condition(**facts) for condition in conditions) == expected
 
 
 def test_signage_kms_preflight_requires_both_installed_packages_and_honors_failure_marker():
