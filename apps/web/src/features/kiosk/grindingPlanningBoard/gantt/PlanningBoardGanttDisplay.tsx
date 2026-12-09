@@ -12,7 +12,7 @@ import { isPendingPlanningTestBar } from '../usePlanningBoardTestBars';
 import { planningBoardHasPieceLinks } from './PlanningBoardChainLinks';
 import { PlanningBoardDayGoalProvider } from './PlanningBoardDayGoalMark';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
-import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardVisibleBars } from './planningBoardGanttLayout';
+import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardBarStart, planningBoardVisibleBars } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { planningBoardSeibanColor } from './planningBoardSeibanColor';
@@ -191,10 +191,9 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   }, [focusedSeiban, seibanColors, onFocusedSeibanChange, shelfColumns]);
   const focusSeiban = useCallback((seiban: string) => {
     onFocusedSeibanChange(seiban);
-    const barStart = (bar: GanttBar) => bar.segments?.[0]?.start ?? bar.start ?? bar.end ?? Infinity;
     paneBars.forEach((bars, index) => {
       const first = bars.filter(bar => bar.item.kind !== 'test' && bar.item.fseiban === seiban).reduce<GanttBar | undefined>(
-        (earliest, bar) => !earliest || barStart(bar) < barStart(earliest) ? bar : earliest, undefined);
+        (earliest, bar) => !earliest || planningBoardBarStart(bar) < planningBoardBarStart(earliest) ? bar : earliest, undefined);
       if (first) handles.current.get(resources[index]!)?.scrollToItem(first.item.itemId);
     });
   }, [onFocusedSeibanChange, paneBars, resources]);

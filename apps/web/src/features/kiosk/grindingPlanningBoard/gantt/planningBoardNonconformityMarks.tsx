@@ -3,7 +3,7 @@ import { createContext, useContext, useMemo, useRef, type ReactNode } from 'reac
 import { normalizeWorkInstructionPartNumber } from '../../../../lib/workInstructionRules';
 import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 
-import { isNormalGanttBar, type GanttGroup } from './planningBoardGanttLayout';
+import { isNormalGanttBar, planningBoardBarStart, type GanttGroup } from './planningBoardGanttLayout';
 
 const NONE: ReadonlySet<string> = new Set();
 
@@ -22,8 +22,8 @@ export function PlanningBoardNonconformityMarksProvider({ groups, children }: { 
     for (const { rows } of groups) for (const row of rows) for (const bar of row.bars) {
       if (!isNormalGanttBar(bar) || bar.item.isCompleted) continue;
       if (bar.segments?.length === 0 && !bar.unknown) continue; // A bar of 0 minutes is not drawn.
-      const start = bar.segments?.[0]?.start ?? bar.start ?? bar.end;
-      if (start == null || planningBoardNonconformities(nonconformities, bar.item.fhincd, bar.resource).length === 0) continue;
+      const start = planningBoardBarStart(bar);
+      if (!Number.isFinite(start) || planningBoardNonconformities(nonconformities, bar.item.fhincd, bar.resource).length === 0) continue;
       const part = `${bar.resource}\n${normalizeWorkInstructionPartNumber(bar.item.fhincd)}`;
       const found = first.get(part);
       if (!found || start < found.start) first.set(part, { key: planningBoardNonconformityMarkKey(row.key, bar.item.itemId), start });

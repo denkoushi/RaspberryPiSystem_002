@@ -7,7 +7,7 @@ import { productionFixture } from '../__perf__/fixture';
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
 import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
-import { planningBoardSeibansWithVisibleBars } from './usePlanningBoardSeibanShelf';
+import { planningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
 
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
@@ -94,8 +94,8 @@ it('excludes test bars and applies the shared machine selection matching', () =>
     { resource: '307', item: { kind: 'row', fseiban: 'C' } },
     { resource: '305', item: { kind: 'test', fseiban: 'TEST' } }
   ] as GanttBar[];
-  expect([...planningBoardSeibansWithVisibleBars(bars, '305')]).toEqual(['A']);
-  expect([...planningBoardSeibansWithVisibleBars(bars, '305+306')]).toEqual(['A', 'B']);
+  expect([...planningBoardSeibanStarts(bars, '305').keys()]).toEqual(['A']);
+  expect([...planningBoardSeibanStarts(bars, '305+306').keys()]).toEqual(['A', 'B']);
 });
 
 it('keeps a literal machine code containing + as one machine', () => {
@@ -103,5 +103,5 @@ it('keeps a literal machine code containing + as one machine', () => {
     { resource: '021+022', item: { kind: 'row', fseiban: 'L' } },
     { resource: '021', item: { kind: 'row', fseiban: 'M' } }
   ] as GanttBar[];
-  expect([...planningBoardSeibansWithVisibleBars(bars, '021+022')]).toEqual(['L', 'M']);
+  expect([...planningBoardSeibanStarts(bars, '021+022').keys()]).toEqual(['L', 'M']);
 });

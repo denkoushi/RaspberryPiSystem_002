@@ -4,7 +4,7 @@ import { planningBoardResourceMatches } from '../planningBoardTwoMachine';
 import { planningBoardMachineIndex } from '../sortGrindingPlanningBoardItems';
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
-import { isNormalGanttBar } from './planningBoardGanttLayout';
+import { isNormalGanttBar, planningBoardBarStart } from './planningBoardGanttLayout';
 import { planningBoardSeibanColor } from './planningBoardSeibanColor';
 import { buildPlanningBoardSeibanShelf } from './planningBoardSeibanShelfData';
 
@@ -18,10 +18,6 @@ export function planningBoardBarsOnResource(bars: readonly GanttBar[], resource?
   return bars.filter(isNormalGanttBar).filter(bar => !resource || bar.resource === resource || planningBoardResourceMatches(resource, bar.resource));
 }
 
-export function planningBoardSeibansWithVisibleBars(bars: readonly GanttBar[], resource?: string | null): ReadonlySet<string> {
-  return new Set(planningBoardBarsOnResource(bars, resource).map(bar => bar.item.fseiban));
-}
-
 export type PlanningBoardSeibanStarts = ReadonlyMap<string, number>;
 type VisibleSeibans = ReadonlySet<string> | PlanningBoardSeibanStarts;
 
@@ -29,7 +25,7 @@ type VisibleSeibans = ReadonlySet<string> | PlanningBoardSeibanStarts;
 export function planningBoardSeibanStarts(bars: readonly GanttBar[], resource?: string | null): PlanningBoardSeibanStarts {
   const starts = new Map<string, number>();
   for (const bar of planningBoardBarsOnResource(bars, resource)) {
-    const start = bar.segments?.[0]?.start ?? bar.start ?? bar.end ?? Infinity;
+    const start = planningBoardBarStart(bar);
     const seiban = bar.item.fseiban;
     starts.set(seiban, Math.min(starts.get(seiban) ?? Infinity, start));
   }
