@@ -10,6 +10,7 @@ function makePoint(overrides: Partial<InspectionDrawingPoint> & { id: string; ma
     id: overrides.id,
     markerNo: overrides.markerNo,
     name: overrides.name ?? '外径',
+    supplementText: overrides.supplementText,
     xRatio: 0.5,
     yRatio: 0.5,
     nominalRaw: overrides.nominalRaw ?? '10',
@@ -237,28 +238,35 @@ describe('InspectionDrawingPointSummaryList', () => {
     expect(screen.queryByText('作業者')).not.toBeInTheDocument();
   });
 
-  it('puts the status and operator value in the two compact rows', () => {
-    const name = '長い名称の測定点';
+  it('puts the status and operator value in the two compact rows without truncating the point title', () => {
+    const name = '同心度';
+    const supplementText = '47H7';
+    const displayName = `${name} / ${supplementText}`;
     render(
       <InspectionDrawingPointSummaryList
-        points={[makePoint({ id: 'p1', markerNo: 1, name, testValue: '10.018' })]}
+        points={[makePoint({ id: 'p1', markerNo: 4, name, supplementText, testValue: '0.008' })]}
         selectedPointId="p1"
         onSelectPoint={() => undefined}
         showMeasurementStatus
-        operatorValues={{ p1: '10.019' }}
+        operatorValues={{ p1: '0.008' }}
         layout="twoColumn"
         variant="sidebar"
       />
     );
 
-    const card = screen.getByRole('button', { name: /測定点 No\.1/ });
+    const card = screen.getByRole('button', { name: /測定点 No\.4/ });
     expect(card.children).toHaveLength(2);
+    expect(card.children[0]).toHaveClass('items-start');
     expect(card.children[0]).toContainElement(screen.getByTestId('measurement-point-summary-status'));
-    expect(card.children[0]).toContainElement(screen.getByTitle(`No.1 ${name}`));
-    expect(card.children[1]).toHaveTextContent('10.018');
+    const titleSpan = screen.getByTitle(`No.4 ${displayName}`);
+    expect(card.children[0]).toContainElement(titleSpan);
+    expect(titleSpan).not.toHaveClass('truncate');
+    expect(titleSpan.parentElement).toHaveClass('break-words');
+    expect(card.children[1]).toHaveClass('w-full');
+    expect(card.children[1]).toHaveTextContent('0.008');
     const operatorValue = screen.getByTestId('measurement-point-summary-operator-value');
     expect(card.children[1]).toContainElement(operatorValue);
-    expect(operatorValue).toHaveTextContent('作業者 10.019');
+    expect(operatorValue).toHaveTextContent('作業者 0.008');
     expect(screen.getByRole('list', { name: '測定点一覧' })).toHaveClass('pb-8');
   });
 
