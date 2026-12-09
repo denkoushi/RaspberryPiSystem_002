@@ -229,10 +229,13 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       if (!gate.attempt()) { cancelPlacement(); return; }
       batch.waiting = { id, signature: signature(bar) };
       batch.sawPending = false;
+      // Cutting has no arrival; grinding remembers the origin only when placing recorded no arrival to undo.
+      const origin: [true?] = category === 'cutting' || category === 'grinding' && bar.item.arrived === true && !bar.item.manualArrivalDate &&
+        !(bar.item.isFirstProcess && bar.item.firstProcessState === 'arrived') ? [true] : [];
       if (bar.resource !== batch.resource) {
         if (!actions.canMove(bar.item, batch.resource) || target?.item.kind === 'test') { cancelPlacement(); return; }
-        actions.move(bar.item, batch.resource, target?.item ?? null, batch.placement);
-      } else if (target && canReorderForwardBars(bar, target)) actions.reorder(bar.item, target.item, batch.placement);
+        actions.move(bar.item, batch.resource, target?.item ?? null, batch.placement, ...origin);
+      } else if (target && canReorderForwardBars(bar, target)) actions.reorder(bar.item, target.item, batch.placement, ...origin);
       else cancelPlacement();
       if (pending.current === batch) {
         const waiting = batch.waiting;

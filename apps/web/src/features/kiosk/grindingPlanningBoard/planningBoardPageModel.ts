@@ -57,8 +57,14 @@ export type OrderPreview = { options: GanttLayoutOptions; sourceRevision: string
   proposal: Record<string, string[]>; method?: UnitOrderMethod; resourceChanges?: UnitOrderResourceChange[]; before: PlanningBoardOrderMetrics; after: PlanningBoardOrderMetrics };
 
 export type ResourceOrderHistory = { testBarUndo?: { item: import('@raspi-system/shared-types').GrindingPlanningBoardTestBar; action: 'delete' | 'restore'; restoreAfterItemId?: string | null }; id: number; scope: string; orders: ResourceOrderSnapshot[];
-  enteredUndo?: EnteredOrderPatch[];
+  enteredUndo?: EnteredOrderPatch[]; shelfItemId?: string; shelfOnly?: true;
   restoreResources?: { itemId: string; resourceCd: string | null }[] };
+
+export function appendResourceOrderHistory(history: ResourceOrderHistory[], entry: ResourceOrderHistory): ResourceOrderHistory[] {
+  const undoable = [...history.filter((previous) => !previous.shelfOnly), entry];
+  const expired = undoable.slice(0, -10).filter((previous) => previous.shelfItemId).map((previous) => ({ ...previous, shelfOnly: true as const }));
+  return [...history.filter((previous) => previous.shelfOnly), ...expired, ...undoable.slice(-10)];
+}
 
 export const EMPTY_ITEMS: GrindingPlanningBoardItem[] = [];
 export const EMPTY_ORDER: string[] = [];
