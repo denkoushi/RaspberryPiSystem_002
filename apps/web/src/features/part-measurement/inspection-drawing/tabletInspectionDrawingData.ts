@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { api, getResolvedClientKey, listKioskInspectionDrawingTemplates, listPartMeasurementVisualTemplates } from '../../../api/client';
+import { api, getKioskInspectionDrawingTemplate, getResolvedClientKey, listKioskInspectionDrawingTemplates, listPartMeasurementVisualTemplates } from '../../../api/client';
 import { getApiErrorMessage } from '../../../api/errors';
 import { canUseMobileNetwork, isLocalLinkOffline, mobileRequest } from '../../mobile-placement/connectivity';
 import { mobileLocalDataStore } from '../../mobile-placement/local-data/mobileLocalDataStore';
@@ -9,10 +9,27 @@ import { subscribeCanSync } from '../../mobile-placement/sync/networkGate';
 import { INSPECTION_DRAWING_VISUAL_LIBRARY_FETCH_LIMIT, INSPECTION_DRAWING_VISUAL_PICKER_LIMIT } from './inspectionDrawingVisualLibraryConstants';
 import { resolveVisualTemplateById } from './inspectionDrawingVisualLibraryHelpers';
 
-import type { PartMeasurementVisualTemplateDto } from '../types';
+import type { PartMeasurementTemplateDto, PartMeasurementVisualTemplateDto } from '../types';
 
 export function tabletDrawingStorageKey(key: string, clientKey = getResolvedClientKey()) {
   return `inspection-drawing:${JSON.stringify([clientKey ?? '', key])}`;
+}
+
+export function listTabletDrawingDraftKeys(clientKey: string | undefined): Promise<string[]> {
+  return mobileLocalDataStore.listFeatureDataKeys(tabletDrawingStorageKey('draft:', clientKey).slice(0, -2));
+}
+
+export async function loadCurrentTabletDrawingTemplate(template: PartMeasurementTemplateDto, clientKey?: string) {
+  const get = (id: string) => mobileRequest(() => getKioskInspectionDrawingTemplate(id, clientKey));
+  const current = await get(template.id);
+  if (current.isActive) return current;
+  const { fhincd, fkojun, resourceCd, processGroup } = current;
+  const rows = await mobileRequest(() => listKioskInspectionDrawingTemplates({
+    fhincd, fkojun: fkojun ?? '', resourceCd, processGroup: processGroup ?? undefined
+  }, clientKey));
+  const latest = rows.find((row) => row.isActive && row.fhincd === fhincd && row.resourceCd === resourceCd &&
+    (row.fkojun ?? '') === (fkojun ?? '') && row.processGroup === processGroup);
+  return latest ? get(latest.id) : current;
 }
 
 export async function readTabletInspectionDrawingData<T>(key: string, fetch: () => Promise<T>, cacheFirst = false) {

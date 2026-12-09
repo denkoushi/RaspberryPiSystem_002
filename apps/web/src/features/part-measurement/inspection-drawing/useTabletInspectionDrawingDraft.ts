@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { getApiErrorMessage } from '../../../api/errors';
 import { createHaizenClientRecordId } from '../../mobile-placement/haizen/offline/haizenOfflineQueueStore';
 import { mobileLocalDataStore } from '../../mobile-placement/local-data/mobileLocalDataStore';
-import { requestSync, subscribeSync } from '../../mobile-placement/sync/syncScheduler';
+import { requestSync, runSyncOperation, subscribeSync } from '../../mobile-placement/sync/syncScheduler';
 
-import { tabletDrawingStorageKey } from './tabletInspectionDrawingData';
+import { loadCurrentTabletDrawingTemplate, tabletDrawingStorageKey } from './tabletInspectionDrawingData';
 import {
   removeTabletDrawingDraft, retainTabletDrawingOutbox, tabletDrawingConflictMessage,
   tabletDrawingOutbox, tabletDrawingRevision
@@ -16,6 +16,7 @@ import type { InspectionDrawingSourceTemplateDraft, InspectionDrawingVisualSourc
 import type { InspectionDrawingSaveRequest } from './inspectionDrawingCreateSave';
 import type { TabletDrawingSaveRecord } from './tabletInspectionDrawingOutbox';
 import type { InspectionDrawingPoint } from './types';
+import type { RefObject } from 'react';
 
 export type TabletDrawingForm = {
   fhincd: string;
@@ -37,7 +38,12 @@ export type TabletDrawingForm = {
   selectedPointId: string | null;
 };
 
-type TabletDrawingDraft = { id: string; form: TabletDrawingForm; base: TabletDrawingSaveRecord['base'] };
+export type TabletDrawingDraft = { id: string; form: TabletDrawingForm; base: TabletDrawingSaveRecord['base'] };
+export const TabletDrawingRecoveryContext = createContext<{
+  action: RefObject<((keepDraft: boolean) => void) | null>;
+  setConflict: (conflict: boolean) => void;
+  onRecovered: (id: string) => void;
+} | null>(null);
 const storageFailure = (error: unknown) =>
   getApiErrorMessage(error, '端末に保存できませんでした。', { responseMessageOnly: true });
 
@@ -58,11 +64,19 @@ export function useTabletInspectionDrawingDraft({
   const [error, setError] = useState<string>();
   const [success, setSuccess] = useState<string>();
   const [restoredBase, setRestoredBase] = useState<TabletDrawingDraft['base']>(null);
+  const [recovering, setRecovering] = useState(false);
+  const recovery = useContext(TabletDrawingRecoveryContext);
   const draft = useRef<TabletDrawingDraft>(undefined);
+  const lastBase = useRef<TabletDrawingDraft['base']>(null);
   const lastForm = useRef<TabletDrawingForm>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const applied = useRef<string>(undefined);
   const submitting = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   // This editor is keyed by draftKey. Keep the initial read independent of form changes.
   const callbacks = useRef({ restore, onSaved });
@@ -104,20 +118,77 @@ export function useTabletInspectionDrawingDraft({
   }, [key, ready]);
 
   const base = useMemo(() => template ? { id: template.id, revision: tabletDrawingRevision(template) } : null, [template]);
-  const conflict = Boolean(ready && restoredBase && base &&
-    restoredBase.revision !== base.revision && record?.status !== 'sent');
-
+  const queueConflict = record?.status === 'needs_check' && record.reason?.startsWith(tabletDrawingConflictMessage);
+  const conflict = Boolean(ready && base && record?.status !== 'sent' &&
+    (queueConflict || (restoredBase && restoredBase.revision !== base.revision)));
+  useLayoutEffect(() => recovery?.setConflict(conflict), [conflict, recovery]);
   useLayoutEffect(() => {
-    if (!key || !ready || record?.status === 'sent') return;
+    if (!key || !ready || recovering || record?.status === 'sent') return;
+    const previousBase = lastBase.current;
+    lastBase.current = base;
     const previous = lastForm.current;
     lastForm.current = form;
+    // After initialization only this editor's direct mutations replace the template here.
+    const ownChange = template && base && previousBase?.id === base.id && previousBase.revision !== base.revision;
+    if (ownChange) {
+      void mobileLocalDataStore.writeFeatureData(tabletDrawingStorageKey(`template:${base.id}`, clientKey), template)
+        .catch((err: unknown) => setError(storageFailure(err)));
+      if (draft.current && !queueConflict && draft.current.base?.revision === previousBase.revision) {
+        clearTimeout(timer.current);
+        timer.current = undefined;
+        draft.current = { ...draft.current, form, base };
+        setRestoredBase(base);
+        void mobileLocalDataStore.writeFeatureData(key, draft.current).catch((err: unknown) => setError(storageFailure(err)));
+        return;
+      }
+      if (!draft.current) return;
+    }
     if (!previous || (Object.keys(form) as (keyof TabletDrawingForm)[]).every((field) => previous[field] === form[field])) return;
     draft.current = { id: createHaizenClientRecordId(), form, base: draft.current?.base ?? base };
+    setRestoredBase(draft.current.base);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       timer.current = undefined;
       void mobileLocalDataStore.writeFeatureData(key, draft.current).catch((err: unknown) => setError(storageFailure(err)));
     }, 500);
+  }, [base, clientKey, form, key, queueConflict, ready, record?.status, recovering, template]);
+
+  useImperativeHandle(recovery?.action, () => (keepDraft) => {
+    if (!key || !template || !conflict || recovering || !recovery) return;
+    setRecovering(true);
+    setError(undefined);
+    void runSyncOperation(async () => {
+      const latest = await loadCurrentTabletDrawingTemplate(template, clientKey);
+      if (keepDraft && !latest.isActive) {
+        setError('現在の有効版が見つかりません。');
+        return;
+      }
+      const records = await tabletDrawingOutbox.list();
+      const queued = records.find((entry) => entry.clientRecordId === key);
+      if (queued?.status === 'sent' || !mounted.current) return;
+      const nextKey = tabletDrawingStorageKey(`draft:template:${latest.id}`, clientKey);
+      if (keepDraft && key !== nextKey &&
+          (records.some((entry) => entry.clientRecordId === nextKey && entry.status !== 'sent') ||
+            await mobileLocalDataStore.readFeatureData<TabletDrawingDraft>(nextKey))) {
+        setError('最新版に別の下書きがあります。');
+        return;
+      }
+      await mobileLocalDataStore.writeFeatureData(tabletDrawingStorageKey(`template:${latest.id}`, clientKey), latest);
+      clearTimeout(timer.current);
+      timer.current = undefined;
+      if (keepDraft) {
+        const rebased = {
+          id: draft.current?.id ?? createHaizenClientRecordId(), form,
+          base: { id: latest.id, revision: tabletDrawingRevision(latest) }
+        };
+        await mobileLocalDataStore.writeFeatureData(nextKey, rebased);
+      }
+      if (!keepDraft || key !== nextKey) await mobileLocalDataStore.removeFeatureData(key, () => true);
+      await tabletDrawingOutbox.remove(key);
+      if (mounted.current) recovery.onRecovered(latest.id);
+    }).catch((err: unknown) => {
+      setError(getApiErrorMessage(err, '最新版を読み込めませんでした。', { responseMessageOnly: true }));
+    }).finally(() => setRecovering(false));
   });
 
   useEffect(() => {
@@ -166,7 +237,7 @@ export function useTabletInspectionDrawingDraft({
   }, [clientKey, key, ready, record]);
 
   const submit = async (request: InspectionDrawingSaveRequest) => {
-    if (!key || !ready || submitting.current || record?.status === 'pending' || conflict) return;
+    if (!key || !ready || submitting.current || record?.status === 'pending' || conflict || recovering) return;
     clearTimeout(timer.current);
     timer.current = undefined;
     const submitted = draft.current ?? { id: createHaizenClientRecordId(), form, base };
@@ -190,7 +261,7 @@ export function useTabletInspectionDrawingDraft({
   return {
     ready: !key || ready, submit,
     pending: record?.status === 'pending',
-    sending: record?.status === 'sent',
+    sending: record?.status === 'sent' || recovering,
     message: error ?? (record?.status === 'pending' || record?.status === 'needs_check' ? record.reason : undefined) ??
       (conflict ? tabletDrawingConflictMessage : success),
     conflict

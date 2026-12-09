@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useInRouterContext, useNavigate } from 'react-router-dom';
 
 import { getResolvedClientKey } from '../../../api/client';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
@@ -15,11 +15,14 @@ import { InspectionDrawingTemplateHistoryDialog } from './InspectionDrawingTempl
 import { formatVisualLibraryTimestamp } from './inspectionDrawingVisualLibraryHelpers';
 import { kioskInspectionDrawingTemplatePrintPath } from './kioskInspectionDrawingRoutes';
 import { KioskInspectionDrawingVisualRenameModal } from './KioskInspectionDrawingVisualRenameModal';
-import { tabletEditorPaths } from './tabletInspectionDrawingRoutes';
+import { TabletInspectionDrawingLocalRows } from './TabletInspectionDrawingLocalRows';
+import { tabletEditorPaths, useTabletDrawingRotation } from './tabletInspectionDrawingRoutes';
 import { useInspectionDrawingLibrary } from './useInspectionDrawingLibrary';
 import { useInspectionDrawingVisualLibrary } from './useInspectionDrawingVisualLibrary';
 
 import type { PartMeasurementVisualTemplateDto } from '../types';
+import type { ReactNode } from 'react';
+import type { NavigateFunction } from 'react-router-dom';
 
 const processOptions = [['cutting', '切削'], ['grinding', '研削']] as const;
 const tabOptions = [['templates', 'テンプレート'], ['visuals', '図面ライブラリ']] as const;
@@ -35,15 +38,31 @@ const pane = 'min-h-0 min-w-0 flex-1 overflow-y-auto';
 const notice = 'px-3 py-2 text-sm font-semibold text-inv-muted';
 
 export function TabletInspectionDrawingLibraryRoute() {
-  const navigate = useNavigate();
   return (
     <div className="flex h-dvh min-h-0 flex-col">
-      <TabletInspectionDrawingLibrary onBack={() => void navigate('/kiosk/viewer')} />
+      <TabletInspectionDrawingLibrary />
     </div>
   );
 }
 
-export default function TabletInspectionDrawingLibrary({ onBack }: { onBack: () => void }) {
+type LibraryProps = { onBack?: () => void };
+
+export default function TabletInspectionDrawingLibrary(props: LibraryProps) {
+  return useInRouterContext() ? <RoutedLibrary {...props} /> : <TabletLibrary {...props} />;
+}
+
+function RoutedLibrary(props: LibraryProps) {
+  const navigate = useNavigate();
+  return <TabletLibrary {...props} navigate={navigate} />;
+}
+
+function EditorAnchor({ to, children, ...props }: { to: string; children: ReactNode; className?: string; title?: string }) {
+  return <a href={to} {...props}>{children}</a>;
+}
+
+function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: NavigateFunction }) {
+  useTabletDrawingRotation();
+  const EditorLink = navigate ? Link : EditorAnchor;
   const landscape = useMediaQuery('(orientation: landscape)');
   const [activeTab, setActiveTab] = useState<typeof tabOptions[number][0]>('templates');
   const [renameTarget, setRenameTarget] = useState<PartMeasurementVisualTemplateDto | null>(null);
@@ -60,7 +79,8 @@ export default function TabletInspectionDrawingLibrary({ onBack }: { onBack: () 
   return (
     <section className="flex min-h-0 flex-1 flex-col bg-inv-bg text-inv-text" aria-label="検査図面">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-inv-line bg-inv-s1 p-2">
-        <button type="button" className={clsx(action, 'w-12')} aria-label="閲覧へ戻る" onClick={onBack}>
+        <button type="button" className={clsx(action, 'w-12')} aria-label="閲覧へ戻る"
+          onClick={() => { window.location.assign('/kiosk/viewer'); onBack?.(); }}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" />
           </svg>
@@ -106,6 +126,7 @@ export default function TabletInspectionDrawingLibrary({ onBack }: { onBack: () 
         <button type="button" className={action} disabled={busy || drawings.loading} onClick={reload}>再読込</button>
       </div>
 
+      <TabletInspectionDrawingLocalRows clientKey={clientKey} EditorLink={EditorLink} />
       <div className="flex min-h-0 flex-1">
         <section aria-label="図面ライブラリ" hidden={!landscape && activeTab !== 'visuals'}
           className={clsx(pane, landscape && 'w-[37%] flex-none border-r border-inv-line')}>
@@ -125,8 +146,8 @@ export default function TabletInspectionDrawingLibrary({ onBack }: { onBack: () 
                   library.processGroupsByVisualId[visual.id]?.includes(process) ? (
                     <button key={process} type="button" className={action} disabled>{label}</button>
                   ) : (
-                    <a key={process} className={primaryAction} href={tabletEditorPaths.create(visual.id, process)}
-                      title={`${label}で新規作成`}>{label}</a>
+                    <EditorLink key={process} className={primaryAction} to={tabletEditorPaths.create(visual.id, process)}
+                      title={`${label}で新規作成`}>{label}</EditorLink>
                   )
                 )}
                 <button type="button" className={action} onClick={() => setRenameTarget(visual)}>名称</button>
@@ -162,11 +183,11 @@ export default function TabletInspectionDrawingLibrary({ onBack }: { onBack: () 
                   </div>
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-1">
-                  <a href={tabletEditorPaths.edit(template.id)} className={primaryAction}>編集</a>
+                  <EditorLink to={tabletEditorPaths.edit(template.id)} className={primaryAction}>編集</EditorLink>
                   {INSPECTION_DRAWING_PRINT_PRODUCTION_ENABLED && (
                     <a href={kioskInspectionDrawingTemplatePrintPath(template.id)} target="_blank" rel="noopener noreferrer" className={action}>帳票</a>
                   )}
-                  {template.isActive && <a href={tabletEditorPaths.draft(template.id)} className={action}>雛形</a>}
+                  {template.isActive && <EditorLink to={tabletEditorPaths.draft(template.id)} className={action}>雛形</EditorLink>}
                   <button type="button" className={action}
                     onClick={() => library.setHistoryGroupKey(inspectionDrawingLineageGroupKey(template))}>履歴</button>
                   <button type="button" className={dangerAction} disabled={busy || !template.isActive}
@@ -185,7 +206,9 @@ export default function TabletInspectionDrawingLibrary({ onBack }: { onBack: () 
         onClose={() => library.setHistoryGroupKey(null)}
         onOpen={(template) => {
           library.setHistoryGroupKey(null);
-          window.location.assign(tabletEditorPaths.edit(template.id));
+          const path = tabletEditorPaths.edit(template.id);
+          if (navigate) void navigate(path);
+          else window.location.assign(path);
         }}
       />
       <KioskInspectionDrawingVisualRenameModal

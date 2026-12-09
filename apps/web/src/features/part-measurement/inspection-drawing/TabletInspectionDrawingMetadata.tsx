@@ -20,10 +20,11 @@ type Props = {
   editor: ReturnType<typeof useInspectionDrawingEditor>;
   open: boolean;
   landscape: boolean;
+  conflict: boolean;
   onClose: () => void;
 };
 
-export function TabletInspectionDrawingMetadata({ editor, open, landscape, onClose }: Props) {
+export function TabletInspectionDrawingMetadata({ editor, open, landscape, conflict, onClose }: Props) {
   const { metadata, template, resources, drawing, saving, busy, contentReadOnly, lineageLocked, isEditing } = editor;
   const { loadVisualTemplates } = drawing;
   const [panel, setPanel] = useState<'metadata' | 'drawing' | 'history'>('metadata');
@@ -57,6 +58,7 @@ export function TabletInspectionDrawingMetadata({ editor, open, landscape, onClo
   };
   const title = panel === 'drawing' ? '既存から選択' : panel === 'history' ? '履歴' : 'テンプレート';
   const disabled = contentReadOnly || busy || resources.resourceAddBusy;
+  const directWriteBlocked = saving.pending || conflict;
   const labelClassName = `${invLabel} whitespace-nowrap`;
 
   return (
@@ -83,7 +85,7 @@ export function TabletInspectionDrawingMetadata({ editor, open, landscape, onClo
             <div role="group" aria-label="工程" className="flex gap-1">
               {([['cutting', '切削'], ['grinding', '研削']] as const).map(([value, label]) => (
                 <button type="button" key={value} className={`${invSeg(metadata.processGroup === value)} min-h-12 !px-1.5`}
-                  aria-pressed={metadata.processGroup === value} disabled={disabled}
+                  aria-pressed={metadata.processGroup === value} disabled={disabled || (lineageLocked && directWriteBlocked)}
                   onClick={() => lineageLocked
                     ? void metadata.handleLineageLockedProcessGroupChange(value)
                     : metadata.setProcessGroup(value)}>
@@ -128,7 +130,7 @@ export function TabletInspectionDrawingMetadata({ editor, open, landscape, onClo
                 onRemove={isEditing ? undefined : (cd) => resources.handleResourceCdsChange(
                   resources.selectedResourceCds.filter((value) => value !== cd)
                 )}
-                onAdd={resources.handleAddResources} disabled={disabled || (isEditing && !template?.isActive)} />
+                onAdd={resources.handleAddResources} disabled={disabled || (isEditing && (!template?.isActive || directWriteBlocked))} />
             </div>
           </div>
           {template?.siblingGroup && (
@@ -150,7 +152,7 @@ export function TabletInspectionDrawingMetadata({ editor, open, landscape, onClo
               <span className={tabletVersion}>v{template.version} {template.isActive ? '有効' : '履歴'}</span>
               <button type="button" className={tabletAction} onClick={() => setPanel('history')}>履歴</button>
               {contentReadOnly && (
-                <button type="button" className={tabletAction} disabled={busy} onClick={() => void editor.handleActivate()}>
+                <button type="button" className={tabletAction} disabled={busy || directWriteBlocked} onClick={() => void editor.handleActivate()}>
                   この版を有効化して編集
                 </button>
               )}

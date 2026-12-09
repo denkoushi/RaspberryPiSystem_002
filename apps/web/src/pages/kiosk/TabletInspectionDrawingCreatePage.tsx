@@ -1,19 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { invButtonGo, invSeg } from '../../features/kiosk/inventory/inventoryUi';
 import { createHaizenClientRecordId } from '../../features/mobile-placement/haizen/offline/haizenOfflineQueueStore';
-import { setHaizenRotationAllowed } from '../../features/mobile-placement/haizenNative';
+import { confirmInspectionDrawingChange } from '../../features/part-measurement/inspection-drawing/confirmInspectionDrawingChange';
 import { inspectionDrawingPointHasCalloutTip } from '../../features/part-measurement/inspection-drawing/inspectionDrawingCalloutTip';
 import { sortInspectionDrawingPointsByMarkerNo } from '../../features/part-measurement/inspection-drawing/markerNumbering';
 import { TabletInspectionDrawingCanvas } from '../../features/part-measurement/inspection-drawing/TabletInspectionDrawingCanvas';
 import { TabletInspectionDrawingMetadata } from '../../features/part-measurement/inspection-drawing/TabletInspectionDrawingMetadata';
 import { TabletInspectionDrawingPointControls } from '../../features/part-measurement/inspection-drawing/TabletInspectionDrawingPointControls';
 import { TabletInspectionDrawingPointStrip } from '../../features/part-measurement/inspection-drawing/TabletInspectionDrawingPointStrip';
-import { TABLET_INSPECTION_DRAWING_LIBRARY_PATH, tabletEditorPaths } from '../../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
+import { TABLET_INSPECTION_DRAWING_LIBRARY_PATH, tabletEditorPaths, useTabletDrawingRotation } from '../../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
 import { tabletAction, tabletVersion } from '../../features/part-measurement/inspection-drawing/tabletInspectionDrawingUi';
 import { useInspectionDrawingEditor } from '../../features/part-measurement/inspection-drawing/useInspectionDrawingEditor';
 import { useInspectionDrawingUnsavedChangesGuard } from '../../features/part-measurement/inspection-drawing/useInspectionDrawingUnsavedChangesGuard';
+import { TabletDrawingRecoveryContext } from '../../features/part-measurement/inspection-drawing/useTabletInspectionDrawingDraft';
 import { KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 
@@ -29,14 +30,19 @@ export default function TabletInspectionDrawingCreatePage() {
   const { search, state } = useLocation();
   const navigate = useNavigate();
   const [newDraftId] = useState(createHaizenClientRecordId);
+  const [reload, setReload] = useState(0);
+  const [conflict, setConflict] = useState(false);
+  const action = useRef<((keepDraft: boolean) => void) | null>(null);
+  const onRecovered = useCallback((id: string) => {
+    if (id === templateId) setReload((value) => value + 1);
+    else void navigate(tabletEditorPaths.edit(id), { replace: true });
+  }, [navigate, templateId]);
+  const recovery = useMemo(() => ({ action, setConflict, onRecovered }), [onRecovered]);
   const params = new URLSearchParams(search);
   const idInUrl = params.get('draftId');
   params.delete('draftId');
   const editorSearch = params.toString();
-  useEffect(() => {
-    setHaizenRotationAllowed(true);
-    return () => setHaizenRotationAllowed(false);
-  }, []);
+  useTabletDrawingRotation();
   useEffect(() => {
     if (templateId || idInUrl) return;
     const next = new URLSearchParams(search);
@@ -44,12 +50,16 @@ export default function TabletInspectionDrawingCreatePage() {
     void navigate({ search: next.toString() }, { replace: true });
   }, [idInUrl, navigate, newDraftId, search, templateId]);
   const draftKey = templateId ? `template:${templateId}` : `new:${idInUrl ?? newDraftId}`;
-  return <TabletEditor key={draftKey} draftKey={draftKey} templateId={templateId}
-    search={editorSearch ? `?${editorSearch}` : ''} savedMessage={(state as { savedMessage?: string } | null)?.savedMessage} />;
+  return <TabletDrawingRecoveryContext.Provider value={recovery}>
+    <TabletEditor key={`${draftKey}:${reload}`} draftKey={draftKey} templateId={templateId}
+      search={editorSearch ? `?${editorSearch}` : ''} savedMessage={(state as { savedMessage?: string } | null)?.savedMessage}
+      conflict={conflict} recover={(keepDraft) => action.current?.(keepDraft)} />
+  </TabletDrawingRecoveryContext.Provider>;
 }
 
-function TabletEditor({ templateId, search, draftKey, savedMessage }: {
+function TabletEditor({ templateId, search, draftKey, savedMessage, conflict, recover }: {
   templateId: string | undefined; search: string; draftKey: string; savedMessage?: string;
+  conflict: boolean; recover: (keepDraft: boolean) => void;
 }) {
   const navigate = useNavigate();
   const landscape = useMediaQuery('(orientation: landscape)');
@@ -189,10 +199,16 @@ function TabletEditor({ templateId, search, draftKey, savedMessage }: {
             title={saving.saveBlockLabel ?? undefined} onClick={() => void saving.handleSave()}>
             {busy ? '保存中…' : '保存'}
           </button>
-          {(saving.pending || saving.feedback || savedMessage) && (
+          {(saving.pending || saving.feedback || savedMessage || conflict) && (
             <div role="status" className="absolute right-0 top-full z-30 mt-1 w-max max-w-[min(22rem,90vw)] rounded-lg border border-inv-line2 bg-inv-s2 px-3 py-2 text-sm">
               {saving.pending && <b className="text-amber-300">未送信</b>}
               {(saving.feedback || (!saving.pending && savedMessage)) && <div>{saving.feedback ?? savedMessage}</div>}
+              {conflict && <div className="mt-1 flex flex-wrap gap-1">
+                <button type="button" className={tabletAction} disabled={busy || editor.resources.resourceAddBusy}
+                  onClick={() => recover(true)}>最新に載せ替え</button>
+                <button type="button" className={tabletAction} disabled={busy || editor.resources.resourceAddBusy}
+                  onClick={() => { if (confirmInspectionDrawingChange('下書きを捨てますか？')) recover(false); }}>下書きを捨てる</button>
+              </div>}
             </div>
           )}
         </div>
@@ -255,7 +271,7 @@ function TabletEditor({ templateId, search, draftKey, savedMessage }: {
       </div>
 
       <TabletInspectionDrawingMetadata editor={editor} open={metadataOpen} landscape={landscape}
-        onClose={() => setMetadataOpen(false)} />
+        conflict={conflict} onClose={() => setMetadataOpen(false)} />
       {(undoAction || message || drawing.drawingLoadError) && (
         <div role="status" className="absolute left-1/2 top-[66px] z-40 flex min-h-12 -translate-x-1/2 items-center gap-2 rounded-xl border border-inv-line2 bg-inv-s2 px-3 text-[15px]">
           {undoAction?.message ?? drawing.drawingLoadError ?? message}

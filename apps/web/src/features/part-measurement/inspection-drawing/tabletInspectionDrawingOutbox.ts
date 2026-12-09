@@ -11,6 +11,7 @@ import { canSyncNow } from '../../mobile-placement/sync/networkGate';
 import { registerSyncJob, retainSyncScheduler } from '../../mobile-placement/sync/syncScheduler';
 
 import { sendInspectionDrawingSave } from './inspectionDrawingCreateSave';
+import { tabletDrawingStorageKey } from './tabletInspectionDrawingData';
 
 import type { PartMeasurementTemplateDto } from '../types';
 import type { InspectionDrawingSaveRequest } from './inspectionDrawingCreateSave';
@@ -87,6 +88,8 @@ async function flushTabletDrawingOutbox(clientKey: string | undefined) {
       await tabletDrawingOutbox.put({ ...record, status: 'needs_check', reason: '保存結果の取得に失敗しました。一覧を確認してください。' });
       continue;
     }
+    await mobileLocalDataStore.writeFeatureData(tabletDrawingStorageKey(`template:${saved.id}`, clientKey), saved)
+      .catch(() => undefined);
     // Record the result first so a restart can recover even between the two writes.
     await tabletDrawingOutbox.put({ ...record, status: 'sent', saved });
     await removeTabletDrawingDraft(record.clientRecordId, record.draftId);

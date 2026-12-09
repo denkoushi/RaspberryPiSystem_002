@@ -130,6 +130,12 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       if (!database) throw new Error('端末の保存領域を使えません。');
       await database.put('metadata', { featureData: value }, `feature:${key}`);
     },
+    async listFeatureDataKeys(prefix: string): Promise<string[]> {
+      const database = await openLocalDb();
+      if (!database) return [];
+      const keys = await database.getAllKeys('metadata', IDBKeyRange.bound(`feature:${prefix}`, `feature:${prefix}￿`));
+      return keys.map((key) => String(key).slice('feature:'.length));
+    },
     async removeFeatureData(key: string, matches: (value: unknown) => boolean) {
       const database = await openLocalDb();
       if (!database) return;
