@@ -10,3 +10,7 @@ export function updateStocktakeTargetsCache(client: QueryClient, update: (target
     return { ...old, mailDomain: old?.mailDomain ?? null, targets, completed: targets.filter(isStocktakeComplete).length };
   });
 }
+
+/** Replaces the record with the same id, or adds it at the end. */
+export const upsertStocktakeTarget = <T extends { id: string }>(records: T[], saved: T) => records.some(record => record.id === saved.id)
+  ? records.map(record => record.id === saved.id ? saved : record) : [...records, saved];

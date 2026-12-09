@@ -37,6 +37,16 @@ const stocktakeTargetsOptions = (viewer: boolean) => queryOptions({
 export const stocktakeTargetsQuery = stocktakeTargetsOptions(false);
 export const viewerStocktakeTargetsQuery = stocktakeTargetsOptions(true);
 
+export type StocktakeTargetKey = Pick<StocktakeTargetDto, 'id' | 'fseiban' | 'fhincd' | 'shelfCodeRaw'>;
+
+export const viewerStocktakeTargetKeysQuery = queryOptions({
+  queryKey: [...viewerStocktakeTargetsQuery.queryKey, 'keys'] as const,
+  queryFn: async ({ signal }) => (await api.get<{ enabled: boolean; targets: StocktakeTargetKey[] }>(
+    stocktakePath + '/targets/keys', { signal, ...viewerStocktakeRequest('read') })).data,
+  networkMode: 'always',
+  retry: false
+});
+
 export async function setStocktakeEnabled(enabled: boolean) {
   return (await api.put<{ enabled: boolean }>(stocktakePath + '/enabled', { enabled }, viewerStocktakeRequest())).data.enabled;
 }

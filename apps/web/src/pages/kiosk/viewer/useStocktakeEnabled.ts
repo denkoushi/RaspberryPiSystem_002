@@ -7,14 +7,15 @@ import { isLocalLinkOffline } from '../../../features/mobile-placement/connectiv
 const queryKey = stocktakeTargetsQuery.queryKey;
 
 /** Flips the stocktake on or off at once and saves it in the background, one save at a time, putting it back if saving fails. */
-export function useStocktakeEnabled(data: TargetList | undefined, onError: (text: string) => void) {
+export function useStocktakeEnabled(data: Pick<TargetList, 'enabled'> | undefined, onError: (text: string) => void) {
   const client = useQueryClient();
   const saving = useRef(false);
   const enabled = data ? data.enabled !== false : undefined;
 
   const shown = useCallback(() => client.getQueryData(queryKey)?.enabled !== false, [client]);
   const write = useCallback((value: boolean) => {
-    client.setQueryData(queryKey, old => old && { ...old, enabled: value });
+    // Also the shelf list's light copy (same key prefix), so the badges follow at once.
+    client.setQueriesData<Pick<TargetList, 'enabled'>>({ queryKey }, old => old && { ...old, enabled: value });
   }, [client]);
 
   // Sends whatever the screen shows until the server holds it, so a second tap while saving is not lost.

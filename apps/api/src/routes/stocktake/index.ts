@@ -16,7 +16,7 @@ import { sendStocktakePdf } from '../../services/stocktake/stocktake-mail.js';
 import { getStocktakeEnabled, setStocktakeEnabled } from '../../services/stocktake/stocktake-setting.js';
 import {
   createStocktakeTarget, deleteStocktakeTarget, findStocktakePartBySlip, getStocktakePhoto, listStocktakeTargets, putStocktakePhoto,
-  listStocktakeParts, searchStocktakeParts, setStocktakeCount, setStocktakePart, setStocktakeShelf, setStocktakeSlip
+  listStocktakeParts, listStocktakeTargetKeys, searchStocktakeParts, setStocktakeCount, setStocktakePart, setStocktakeShelf, setStocktakeSlip
 } from '../../services/stocktake/stocktake-targets.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 
@@ -54,6 +54,12 @@ export function registerStocktakeRoutes(app: FastifyInstance) {
       completed: targets.filter(isStocktakeComplete).length,
       mailDomain: env.ASSEMBLY_PROCEDURE_MAIL_DOMAIN ?? null
     };
+  });
+
+  app.get(stocktake + '/targets/keys', terminal, async request => {
+    await requireClientDevice(request.headers['x-client-key']);
+    const [targets, enabled] = await Promise.all([listStocktakeTargetKeys(), getStocktakeEnabled()]);
+    return { enabled, targets };
   });
 
   app.put(stocktake + '/enabled', terminal, async request => {

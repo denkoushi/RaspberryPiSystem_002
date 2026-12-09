@@ -6,7 +6,7 @@ import {
   setStocktakeSlip, stocktakeErrorMessage, viewerStocktakeRequest, viewerStocktakeTargetsQuery
 } from '../../../api/domains/stocktake';
 import { isLocalLinkOffline } from '../../../features/mobile-placement/connectivity';
-import { updateStocktakeTargetsCache } from '../../../features/stocktake/stocktakeCache';
+import { updateStocktakeTargetsCache, upsertStocktakeTarget } from '../../../features/stocktake/stocktakeCache';
 
 import { clearStocktakeCountError, useStocktakeCountSave } from './stocktakeCountSaves';
 import { clearStocktakeMailError, useStocktakeMailSend } from './stocktakeMailSend';
@@ -63,9 +63,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
   }
 
   function saveTarget(saved: StocktakeTargetDto) {
-    return updateTargets(records => records.some(record => record.id === saved.id)
-      ? records.map(record => record.id === saved.id ? saved : record)
-      : [...records, saved]);
+    return updateTargets(records => upsertStocktakeTarget(records, saved));
   }
 
   // Only the count: a shelf or part saved meanwhile stays as the cache has it.
