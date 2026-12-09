@@ -12,7 +12,7 @@ import { isPendingPlanningTestBar } from '../usePlanningBoardTestBars';
 import { planningBoardHasPieceLinks } from './PlanningBoardChainLinks';
 import { PlanningBoardDayGoalProvider } from './PlanningBoardDayGoalMark';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
-import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardVisibleBars } from './planningBoardGanttLayout';
+import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardBarStart, planningBoardVisibleBars } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { planningBoardSeibanColor } from './planningBoardSeibanColor';
@@ -22,7 +22,7 @@ import { PlanningBoardTwoMachineChainLinks, TwoMachineChainContext, type ChainPa
 import { usePersistedPlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import { usePlanningBoardChainPartChange } from './usePlanningBoardChainPartChange';
 import { usePlanningBoardEnteredGantt } from './usePlanningBoardEnteredGantt';
-import { planningBoardSeibansWithVisibleBars, usePlanningBoardSeibanShelf } from './usePlanningBoardSeibanShelf';
+import { planningBoardSeibanStarts, sortPlanningBoardSeibans, usePlanningBoardSeibanShelf } from './usePlanningBoardSeibanShelf';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 import { shelfSelectionPreview } from './usePlanningBoardShelfInteraction';
 import { usePlanningBoardShelfReturn } from './usePlanningBoardShelfReturn';
@@ -173,13 +173,11 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const effectiveView = hasPieces ? chainView : 'process';
   const chainContext = useMemo(() => ({ partKey: chainBars.length ? partKey : null, focus, bars: chainBars, enteredPressedItemId, view: effectiveView, changeView, register }),
     [chainBars, partKey, focus, enteredPressedItemId, effectiveView, changeView, register]);
-  const visibleSeibans = useMemo(() => planningBoardSeibansWithVisibleBars(paneBars.flat()), [paneBars]);
+  const visibleSeibans = useMemo(() => planningBoardSeibanStarts(paneBars.flat()), [paneBars]);
   const seibanColors = useMemo(() => {
     if (!props.colorBySeiban && !enteredOnly) return undefined;
     const seibanOrder = props.seibanOrder ?? [];
-    const seibans = enteredOnly ? [...new Set(shelfMembers.map(item => item.fseiban))] : [...visibleSeibans];
-    const rank = (seiban: string) => { const index = seibanOrder.indexOf(seiban); return index < 0 ? seibanOrder.length : index; };
-    seibans.sort((a, b) => rank(a) - rank(b));
+    const seibans = sortPlanningBoardSeibans(enteredOnly ? [...new Set(shelfMembers.map(item => item.fseiban))] : [...visibleSeibans.keys()], seibanOrder, visibleSeibans);
     return new Map(seibans.map(seiban => [seiban, planningBoardSeibanColor(seiban, seibanOrder)] as const));
   }, [props.colorBySeiban, props.seibanOrder, visibleSeibans, enteredOnly, shelfMembers]);
   const [shelfSearching, setShelfSearching] = useState(false);
@@ -193,10 +191,9 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   }, [focusedSeiban, seibanColors, onFocusedSeibanChange, shelfColumns]);
   const focusSeiban = useCallback((seiban: string) => {
     onFocusedSeibanChange(seiban);
-    const barStart = (bar: GanttBar) => bar.segments?.[0]?.start ?? bar.start ?? bar.end ?? Infinity;
     paneBars.forEach((bars, index) => {
       const first = bars.filter(bar => bar.item.kind !== 'test' && bar.item.fseiban === seiban).reduce<GanttBar | undefined>(
-        (earliest, bar) => !earliest || barStart(bar) < barStart(earliest) ? bar : earliest, undefined);
+        (earliest, bar) => !earliest || planningBoardBarStart(bar) < planningBoardBarStart(earliest) ? bar : earliest, undefined);
       if (first) handles.current.get(resources[index]!)?.scrollToItem(first.item.itemId);
     });
   }, [onFocusedSeibanChange, paneBars, resources]);

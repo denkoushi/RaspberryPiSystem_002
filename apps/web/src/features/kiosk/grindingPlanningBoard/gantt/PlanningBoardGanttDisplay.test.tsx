@@ -937,7 +937,7 @@ it.each(['forward', 'backward'] as const)('shows one seiban legend below the low
   expect(upper).not.toContainElement(legend);
   expect(lower).not.toContainElement(legend);
   expect(lower.compareDocumentPosition(legend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(within(legend).getAllByRole('button').map(chip => chip.textContent)).toEqual(['26-1203', '26-1202', '26-1201']);
+  expect(within(legend).getAllByRole('button').map(chip => chip.textContent)).toEqual(mode === 'forward' ? ['26-1202', '26-1201', '26-1203'] : ['26-1202', '26-1203', '26-1201']);
 });
 
 it.each(['forward', 'backward'] as const)('keeps the seiban focus on both panes when the seiban is only in one pane (%s)', mode => {

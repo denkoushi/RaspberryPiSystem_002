@@ -27,7 +27,7 @@ import { PlanningBoardForwardLaterQueue } from './PlanningBoardForwardLaterQueue
 import { PlanningBoardForwardQueuePopover, type ForwardQueueHandle } from './PlanningBoardForwardQueuePopover';
 import { PlanningBoardGanttAlerts } from './PlanningBoardGanttAlerts';
 import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeometry';
-import { isNormalGanttBar , WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
+import { isNormalGanttBar, planningBoardBarStart, WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
 import { sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
 import { laneAtPoint } from './planningBoardLaneAtPoint';
@@ -56,7 +56,7 @@ import { usePlanningBoardFoldedRowWindow, usePlanningBoardGanttWindow } from './
 import { usePlanningBoardHeadShiftDrag, usePlanningBoardHeadShiftPreview } from './usePlanningBoardHeadShift';
 import { planningBoardCanMount, usePlanningBoardMountDoubleTap } from './usePlanningBoardMountDoubleTap';
 import { usePlanningBoardRemovedChipHeight } from './usePlanningBoardRemovedChipHeight';
-import { planningBoardBarsOnResource, planningBoardSeibansWithVisibleBars, usePlanningBoardSeibanColors, usePlanningBoardSeibanShelf } from './usePlanningBoardSeibanShelf';
+import { planningBoardBarsOnResource, planningBoardSeibanStarts, usePlanningBoardSeibanColors, usePlanningBoardSeibanShelf } from './usePlanningBoardSeibanShelf';
 import { usePlanningBoardSendOut, usePlanningBoardSendOutLabels } from './usePlanningBoardSendOut';
 import { usePlanningBoardSharedDrag, type SharedForwardDrag } from './usePlanningBoardSharedDrag';
 import { usePlanningBoardSharedSheetBounds } from './usePlanningBoardSharedSheetBounds';
@@ -237,7 +237,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   }, [renderedGroups, foldedRows, layout.start]);
   const showShelf = Boolean(singleResourceCd || (interaction.resourceView && (category === 'grinding' || category === 'cutting')));
   const shelfResources = useMemo(() => (singleResourceCd ? [singleResourceCd] : laneResources).filter(resource => resource !== '未設定'), [singleResourceCd, laneResources]);
-  const visibleSeibans = useMemo(() => planningBoardSeibansWithVisibleBars(planningBoardVisibleBars(layout), singleGroup ? singleResourceCd : null), [layout, singleGroup, singleResourceCd]);
+  const visibleSeibans = useMemo(() => planningBoardSeibanStarts(planningBoardVisibleBars(layout), singleGroup ? singleResourceCd : null), [layout, singleGroup, singleResourceCd]);
   const shelfColumns = usePlanningBoardSeibanShelf(sourceLayout, resourceMinutesItems, shelfResources, seibanOrder, visibleSeibans, Boolean(showShelf && colorBySeiban && !sharedSeibanLegend), category, category === 'grinding' && !singleResourceCd);
   const seibanColors = usePlanningBoardSeibanColors(visibleSeibans, colorBySeiban, seibanOrder); const { showResourceChips, removedChipHeight } = usePlanningBoardRemovedChipHeight({ forward, groups: renderedGroups, foldedRows, layoutStart: layout.start, dayWidth, chipsByPart, placementByPart, singleResourceCd, onChange: onRemovedChipHeightChange, shelfShown: sharedSeibanLegend ? Boolean(onRemovedChipHeightChange) : Boolean(showShelf && seibanColors) });
   useEffect(() => {
@@ -472,8 +472,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   };
   const jumpToSeiban = (seiban: string) => {
     setFocusedSeiban(seiban);
-    const barStart = (bar: GanttBar) => bar.segments?.[0]?.start ?? bar.start ?? bar.end ?? Infinity;
-    const first = planningBoardBarsOnResource(planningBoardVisibleBars(layout), singleGroup ? singleResourceCd : null).filter((bar) => bar.item.fseiban === seiban).reduce<GanttBar | undefined>((earliest, bar) => !earliest || barStart(bar) < barStart(earliest) ? bar : earliest, undefined);
+    const first = planningBoardBarsOnResource(planningBoardVisibleBars(layout), singleGroup ? singleResourceCd : null).filter((bar) => bar.item.fseiban === seiban).reduce<GanttBar | undefined>((earliest, bar) => !earliest || planningBoardBarStart(bar) < planningBoardBarStart(earliest) ? bar : earliest, undefined);
     if (first) scrollToBar(first);
   };
   const latestJumpToSeiban = useRef(jumpToSeiban);

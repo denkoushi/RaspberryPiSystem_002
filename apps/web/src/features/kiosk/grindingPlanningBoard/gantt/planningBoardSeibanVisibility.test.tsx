@@ -7,7 +7,7 @@ import { productionFixture } from '../__perf__/fixture';
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
 import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
-import { planningBoardSeibansWithVisibleBars } from './usePlanningBoardSeibanShelf';
+import { planningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
 
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
@@ -43,7 +43,8 @@ it.each([[false, false], [false, true], [true, false], [true, true]])(
   'limits shelf columns and collapsed chips to visible machine bars (pair=%s, arrival=%s)', (pair, arrival) => {
     const values = boardProps(pair, arrival);
     render(<Board pair={pair} values={values} />);
-    const expected = [...(pair ? ['B'] : []), ...(!arrival ? ['WAIT'] : []), 'A'];
+    // Shown seibans lead (by bar start, then seibanOrder); the not-arrived WAIT has no bar and follows.
+    const expected = [...(pair ? ['B'] : []), 'A', ...(!arrival ? ['WAIT'] : [])];
     const shelf = within(screen.getByRole('group', { name: '製番の棚' }));
     // Column buttons carry only the seiban as their accessible name.
     const columns = shelf.getAllByRole('button').filter(button => ['A', 'B', 'C', 'WAIT'].includes(button.getAttribute('aria-label') ?? ''));
@@ -93,8 +94,8 @@ it('excludes test bars and applies the shared machine selection matching', () =>
     { resource: '307', item: { kind: 'row', fseiban: 'C' } },
     { resource: '305', item: { kind: 'test', fseiban: 'TEST' } }
   ] as GanttBar[];
-  expect([...planningBoardSeibansWithVisibleBars(bars, '305')]).toEqual(['A']);
-  expect([...planningBoardSeibansWithVisibleBars(bars, '305+306')]).toEqual(['A', 'B']);
+  expect([...planningBoardSeibanStarts(bars, '305').keys()]).toEqual(['A']);
+  expect([...planningBoardSeibanStarts(bars, '305+306').keys()]).toEqual(['A', 'B']);
 });
 
 it('keeps a literal machine code containing + as one machine', () => {
@@ -102,5 +103,5 @@ it('keeps a literal machine code containing + as one machine', () => {
     { resource: '021+022', item: { kind: 'row', fseiban: 'L' } },
     { resource: '021', item: { kind: 'row', fseiban: 'M' } }
   ] as GanttBar[];
-  expect([...planningBoardSeibansWithVisibleBars(bars, '021+022')]).toEqual(['L', 'M']);
+  expect([...planningBoardSeibanStarts(bars, '021+022').keys()]).toEqual(['L', 'M']);
 });
