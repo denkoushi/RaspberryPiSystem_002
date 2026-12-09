@@ -1,10 +1,9 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 
-import { useKioskDScheduleMinutes, type DScheduleMinutesExtras, type DScheduleMinutesReceivedAt } from '../../../api/hooks/production-schedule/d-schedule-minutes';
+import { useKioskDScheduleMinutes, type DScheduleMinutesData, type DScheduleMinutesExtras, type DScheduleMinutesReceivedAt } from '../../../api/hooks/production-schedule/d-schedule-minutes';
 import { usePlanningBoardQueryData } from '../grindingPlanningBoard/usePlanningBoardQueryData';
 
 export type BoardDueSource = 'excel' | 'scaw';
-export type DScheduleMinutesData = { rows: DScheduleMinutesExtras[]; latestReceivedAt?: DScheduleMinutesReceivedAt };
 export const DScheduleMinutesContext = createContext<{ dueSource: BoardDueSource; rows: ReadonlyMap<string, DScheduleMinutesExtras>; latestReceivedAt?: DScheduleMinutesReceivedAt }>({ dueSource: 'excel', rows: new Map() });
 
 export function DScheduleMinutesValueProvider({ dueSource, data, children }: { dueSource: BoardDueSource; data?: DScheduleMinutesData; children: ReactNode }) {

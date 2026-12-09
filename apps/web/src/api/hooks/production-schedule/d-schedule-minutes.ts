@@ -10,12 +10,13 @@ export type DScheduleMinutesExtras = {
 };
 
 export type DScheduleMinutesReceivedAt = { D_COMPANY: string | null; INTERNAL: string | null };
+export type DScheduleMinutesData = { rows: DScheduleMinutesExtras[]; latestReceivedAt?: DScheduleMinutesReceivedAt };
 
 export function useKioskDScheduleMinutes(enabled = true) {
   return useQuery({
     enabled,
     queryKey: ['kiosk-production-schedule', 'd-schedule-minutes'],
-    queryFn: async () => (await api.get<{ rows: DScheduleMinutesExtras[]; latestReceivedAt?: DScheduleMinutesReceivedAt }>('/kiosk/production-schedule/d-schedule-minutes')).data,
+    queryFn: async () => (await api.get<DScheduleMinutesData>('/kiosk/production-schedule/d-schedule-minutes')).data,
     refetchInterval: 30000,
     refetchOnWindowFocus: false
   });
