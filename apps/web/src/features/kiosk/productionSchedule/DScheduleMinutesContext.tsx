@@ -4,13 +4,18 @@ import { useKioskDScheduleMinutes, type DScheduleMinutesExtras, type DScheduleMi
 import { usePlanningBoardQueryData } from '../grindingPlanningBoard/usePlanningBoardQueryData';
 
 export type BoardDueSource = 'excel' | 'scaw';
+export type DScheduleMinutesData = { rows: DScheduleMinutesExtras[]; latestReceivedAt?: DScheduleMinutesReceivedAt };
 export const DScheduleMinutesContext = createContext<{ dueSource: BoardDueSource; rows: ReadonlyMap<string, DScheduleMinutesExtras>; latestReceivedAt?: DScheduleMinutesReceivedAt }>({ dueSource: 'excel', rows: new Map() });
+
+export function DScheduleMinutesValueProvider({ dueSource, data, children }: { dueSource: BoardDueSource; data?: DScheduleMinutesData; children: ReactNode }) {
+  const rows = usePlanningBoardQueryData(data?.rows);
+  const value = useMemo(() => ({ dueSource, rows: new Map(rows?.map((row) => [row.fseiban, row])), latestReceivedAt: data?.latestReceivedAt }), [dueSource, rows, data?.latestReceivedAt]);
+  return <DScheduleMinutesContext.Provider value={value}>{children}</DScheduleMinutesContext.Provider>;
+}
 
 export function DScheduleMinutesProvider({ dueSource, children }: { dueSource: BoardDueSource; children: ReactNode }) {
   const query = useKioskDScheduleMinutes();
-  const rows = usePlanningBoardQueryData(query.data?.rows);
-  const value = useMemo(() => ({ dueSource, rows: new Map(rows?.map((row) => [row.fseiban, row])), latestReceivedAt: query.data?.latestReceivedAt }), [dueSource, rows, query.data?.latestReceivedAt]);
-  return <DScheduleMinutesContext.Provider value={value}>{children}</DScheduleMinutesContext.Provider>;
+  return <DScheduleMinutesValueProvider dueSource={dueSource} data={query.data}>{children}</DScheduleMinutesValueProvider>;
 }
 
 export function useDScheduleMinutesExtras(fseiban: string) {
