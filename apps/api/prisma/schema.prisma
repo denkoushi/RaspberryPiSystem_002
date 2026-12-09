@@ -1846,6 +1846,7 @@ model ProductionScheduleOrderSupplement {
   @@unique([csvDashboardRowId], map: "ProductionScheduleOrderSupplement_unique_row")
   @@unique([csvDashboardId, sourceCsvDashboardId, productNo, resourceCd, processOrder], map: "ProductionScheduleOrderSupplement_unique_source_key")
   @@index([csvDashboardId], map: "ProductionScheduleOrderSupplement_idx_dashboard")
+  @@index([csvDashboardId, updatedAt], map: "ProductionScheduleOrderSupplement_idx_dashboard_updated")
   @@index([sourceCsvDashboardId], map: "ProductionScheduleOrderSupplement_idx_source_dashboard")
   @@index([plannedStartDate], map: "ProductionScheduleOrderSupplement_idx_start_date")
   @@index([lastSeenAt], map: "ProductionScheduleOrderSupplement_idx_last_seen")
@@ -1893,6 +1894,7 @@ model ProductionScheduleFkojunstMailStatus {
   @@unique([csvDashboardRowId], map: "PSFkojunstMailStatus_unique_row")
   @@unique([csvDashboardId, sourceCsvDashboardId, fkojun, fkoteicd, fsezono], map: "PSFkojunstMailStatus_unique_src_key")
   @@index([csvDashboardId], map: "PSFkojunstMailStatus_idx_dashboard")
+  @@index([csvDashboardId, updatedAt], map: "PSFkojunstMailStatus_idx_dashboard_updated")
   @@index([sourceCsvDashboardId], map: "PSFkojunstMailStatus_idx_source_dashboard")
 }
 
@@ -2415,6 +2417,7 @@ model ProductionScheduleExternalCompletion {
   csvDashboardRow CsvDashboardRow @relation(fields: [csvDashboardRowId], references: [id], onDelete: Cascade)
 
   @@index([csvDashboardId, isExternallyCompleted])
+  @@index([csvDashboardId, updatedAt], map: "PSExternalCompletion_idx_dashboard_updated")
 }
 
 /// `FKOJUNST_Status` Gmail CSV を dedupe した論理キー（FKOJUN \t FSIGENCD \t ProductNo と同一形式）の直近スナップショット。

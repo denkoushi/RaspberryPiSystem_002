@@ -93,3 +93,34 @@ docker compose -f infrastructure/docker/docker-compose.server.yml -f /tmp/db-def
 - 拡張は `postgres` に作り、`borrow_return` には入れていない。記録は始まっている(22:11 で 180 種類・1,778 回)。API が DB へつながらないエラーは 22:10:44〜22:10:46 JST の11行だけ。health は 200。
 - 作り直す直前の `temp_files` は 80,088 回・272,874,692,562 バイト。
 - 1週間後の確認は 2026-12-07 22:15 JST の予定に入れた。
+
+## 追記(2026-12-09): `total_exec_time` 上位の判定
+
+見た時刻は 2026-12-09 14:28 JST。統計の始まり(`pg_stat_statements_info.stats_reset`)は 2026-12-08 10:40 JST で、約28時間分。DB は 2026-12-08 18:16 JST に起動し直しており、表の統計(`pg_stat_user_tables` の `last_autoanalyze` など)はそこで消えている。12/07 22:20 JST に見た約1日分とも上位の顔ぶれは同じなので、ためる期間を延ばさずに判定した。
+
+調べ方: 問い合わせは読むだけにし、毎回 `SET statement_timeout=10000` を付けた。全文を `pg_stat_statements` から取り、値を入れ直して `EXPLAIN`(ANALYZE なし)を取った。引数が多いものは PostgreSQL 18 の `EXPLAIN (GENERIC_PLAN)` に、`"csvDashboardId"` だけ実際の値を入れて見た。
+
+1. 一覧の1ページ(`production-schedule-query/raw-page.ts`、`seibanJoinKey` の SELECT)。計 4,621 秒、6,655 回、平均 694ms。
+   - 原因: 索引は全部効いている(資源の絞り込みは `csv_dashboard_row_prod_schedule_resource_norm_idx`、結合先は各表の主キー)。重いのは、資源で絞った行(`10` なら約4.9万行)の1行ごとに「見える行」の相関サブクエリ(`row-resolver/max-product-no-sql.ts`)を引き、全部を並べてから `LIMIT/OFFSET` で切ること。サイネージの自動選択(`signage-auto-target.ts`)は `OFFSET` でページを送るので、ページごとに同じ並べ替えをやり直す。
+   - 確かめたこと: 印(`supersededAt`)の無い行で、4列 + `BTRIM(ProductNo)` の鍵が重なる組は0件。いまのデータでは、相関サブクエリは行を1つも落としていない。
+   - 打ち手: 問い合わせを直す。相関サブクエリをやめるか、サイネージの呼び方を変える。索引では直らない。#3361 のとおり、表示・保存の照合・相関版を同時に変える必要があるので、別の作業として扱う。
+2. 変化の確かめ(`leaderboard/leaderboard-shell-snapshot-generation.ts`、19個のスカラー副問い合わせ)。計 2,352 秒、13,647 回、平均 172ms。
+   - 原因: `MAX("updatedAt") ... WHERE "csvDashboardId" = $n` が、`ProductionScheduleExternalCompletion`(約16.5万行)、`ProductionScheduleFkojunstMailStatus`(約4.5万行)、`ProductionScheduleOrderSupplement`(約4.6万行)を全件読みしている。ほぼ全行が同じダッシュボードなので、`"csvDashboardId"` だけの索引では絞れない。この3つで計画のコストの約6割。
+   - 打ち手: 索引を足す。3表に `("csvDashboardId", "updatedAt")` を足した(マイグレーション `20261209150000`〜`20261209150200`。同期処理と複数表のロックの順が食い違わないよう、索引ごとに分けた)。`MAX` は索引の端を1つ読むだけになる。手元の pg18 に16.5万行を入れて測ると、`ExternalCompletion` の `MAX` は 8.7ms から 0.02ms になった。`COUNT(*)` の部分は残る。
+3. 切削の組の世代(`sessaku-pieces/piece-key.ts` の `readSessakuPieceGeneration`、`parents` の CTE)。計 1,808 秒、9,396 回、平均 192ms。
+   - 原因: 製番で `csv_dashboard_row_prod_schedule_sort_idx` を使って引けている。重いのは、選んだ製番の行の `DISTINCT` を毎回作ることと、呼ぶ回数。
+   - 打ち手: 索引では何もしない。
+4. 自動の1台ずつ分割の候補(`sessaku-pieces/auto-unit-split-candidates.ts`、`splittable_rows`)。計 1,655 秒、12,048 回、平均 137ms、返す行は0。
+   - 原因: 引数が344個あり、汎用の計画(GENERIC_PLAN)では鍵の名前も引数になるため、実際の計画と同じにならない。分かったのは、`ProductionScheduleOrderSupplement` から入って主キーで行を引くことと、1 と同じ「見える行」の相関サブクエリを中で使っていること。
+   - 打ち手: 索引では何もしない。1 の直しと一緒に見直す。
+5. 製番ボードの上書きの指紋(`grinding-planning-board/state.ts`)。計 1,353 秒、13,616 回、平均 99ms。
+   - 原因: `"itemKey" LIKE 'row:%' OR 'piece:%' OR 'pieceops:%'` が、拠点ごとの約1.8〜2万行のほぼ全部に当たる。索引で絞れる行が無く、毎回全部の md5 を作っている。
+   - 打ち手: 索引では何もしない。
+6. 資源の一覧(`production-schedule-query/resources.ts`、`DISTINCT rowData->>FSIGENCD`)。計 1,013 秒、335 回、平均 3.0 秒。
+   - 原因: 5分のキャッシュの切れ目ごとに、印の無い約12.5万行すべてで 1 と同じ相関サブクエリを引いている。
+   - 打ち手: 1 と同じく問い合わせを直す。索引では直らない。
+7. 製番ボードの負荷の集計(`grinding-planning-board-load-summary.ts`、`baseRows` の CTE)。計 843 秒、289 回、平均 2.9 秒、1回あたり約1.1万行を返し、並べ替えが一時ファイルにあふれている。
+   - 原因: 結合は全部索引で引けている。返す行の多さと結合の数による。
+   - 打ち手: 索引では何もしない。
+
+まとめ: 索引で効く根拠があるのは 2 だけで、ユーザーの了承を得て索引を足した。1・4・6 は「見える行」の相関サブクエリが共通の原因で、問い合わせの直しが要る(ユーザーの了承済み、別の PR で進める)。
