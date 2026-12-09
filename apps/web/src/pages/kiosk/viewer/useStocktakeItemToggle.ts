@@ -1,4 +1,4 @@
-import { stocktakePartKey } from '@raspi-system/slip-match-core';
+import { stocktakePartMatchKey } from '@raspi-system/slip-match-core';
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -12,7 +12,7 @@ import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
 import type { StocktakeTargetDto } from '@raspi-system/slip-match-core';
 
 const queryKey = stocktakeTargetsQuery.queryKey;
-const itemKey = (row: HaizenOverviewRow) => JSON.stringify([stocktakePartKey(row), row.shelfCodeRaw.toUpperCase()]);
+const itemKey = (row: HaizenOverviewRow) => JSON.stringify([stocktakePartMatchKey(row), row.shelfCodeRaw.toUpperCase()]);
 
 /** Puts a placed part on the stocktake list or takes it off again, keeping the cached list in step. */
 export function useStocktakeItemToggle(targets: StocktakeTargetDto[] | undefined, onError: (text: string) => void) {

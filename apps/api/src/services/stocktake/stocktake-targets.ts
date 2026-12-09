@@ -1,6 +1,7 @@
 import {
   combineStocktakeSlipMatch,
   extractManufacturingOrder10,
+  normalizePurchaseFhinCdForMatching,
   normalizePurchaseFhinCdForScheduleLookup,
   normalizeSlipToken,
   stocktakeHasPart,
@@ -174,7 +175,7 @@ async function resolveSlipPairs(raw: string, kind: StocktakeSlipKind): Promise<S
   if (order.length !== 10) return pairs;
 
   const purchaseRows = await findPurchaseOrderLookupRows(order);
-  // 票の照合では品番の数値枝番を残す。
+  // 購買票の照合では数値枝番を除く。日程の検索には枝番付きの品番を使う。
   return pairs.concat(purchaseRows.map(row => ({
     fseiban: row.seiban,
     fhincd: normalizePurchaseFhinCdForScheduleLookup(row.purchasePartCodeRaw),
@@ -184,8 +185,12 @@ async function resolveSlipPairs(raw: string, kind: StocktakeSlipKind): Promise<S
 
 function matchesSlip(target: Pick<StocktakeTargetDto, 'fseiban' | 'fhincd'>, pairs: SlipPair[]): boolean | null {
   if (!stocktakeHasPart(target) || !pairs.length) return null;
-  return pairs.some(pair => matchToken(pair.fseiban) === matchToken(target.fseiban)
-    && matchToken(pair.fhincd) === matchToken(pair.purchase ? normalizePurchaseFhinCdForScheduleLookup(target.fhincd) : target.fhincd));
+  return pairs.some(pair => {
+    if (matchToken(pair.fseiban) !== matchToken(target.fseiban)) return false;
+    return pair.purchase
+      ? matchToken(normalizePurchaseFhinCdForMatching(pair.fhincd)) === matchToken(normalizePurchaseFhinCdForMatching(target.fhincd))
+      : matchToken(pair.fhincd) === matchToken(target.fhincd);
+  });
 }
 
 const scheduleSeiban = Prisma.sql`TRIM(r."rowData"->>'FSEIBAN')`;
@@ -314,11 +319,14 @@ async function stocktakeSlipData(target: Pick<StocktakeTargetDto, 'fseiban' | 'f
 
 // 取り込み済みの同じ部品があれば、その一覧の値と並び順を引き継いで隣に並べる
 async function listFieldsForPart(part: PartPair, db: Pick<Prisma.TransactionClient, 'stocktakeTarget'> = prisma) {
-  const listed = await db.stocktakeTarget.findFirst({
-    where: { listed: true, ...partPairWhere(part) },
-    select: { machineName: true, partName: true, quantity: true, sortOrder: true }, orderBy: targetOrder
+  const rows = await db.stocktakeTarget.findMany({
+    where: { listed: true, fseiban: partPairWhere(part).fseiban },
+    select: { fseiban: true, fhincd: true, machineName: true, partName: true, quantity: true, sortOrder: true }, orderBy: targetOrder
   });
-  return listed ? { ...listed, listed: true } : { listed: false };
+  const listed = findMatchingStocktakeTarget(rows, part);
+  if (!listed) return { listed: false };
+  const { machineName, partName, quantity, sortOrder } = listed;
+  return { machineName, partName, quantity, sortOrder, listed: true };
 }
 
 export const stocktakePartLockKey = (pair: PartPair) =>
@@ -337,9 +345,11 @@ const duplicatePartError = () => new ApiError(409, '同じ棚にこの部品の�
 // 部品ロックを取ったトランザクションの中で呼ぶ。合流した行があれば、その一覧の値を返す。
 async function mergeSamePartRows(tx: Prisma.TransactionClient, targetId: string, part: PartPair, shelfCodeRaw: string | null) {
   const rows = await tx.stocktakeTarget.findMany({
-    where: partPairWhere(part), orderBy: targetOrder, include: { photos: { select: { slot: true } } }
+    where: { fseiban: partPairWhere(part).fseiban }, orderBy: targetOrder, include: { photos: { select: { slot: true } } }
   });
-  const others = rows.filter(row => row.id !== targetId && (row.shelfCodeRaw === null || row.shelfCodeRaw === shelfCodeRaw));
+  const key = stocktakePartMatchKey(part);
+  const others = rows.filter(row => row.id !== targetId && (row.shelfCodeRaw === null || row.shelfCodeRaw === shelfCodeRaw)
+    && stocktakePartMatchKey(row) === key);
   const isBlank = (row: (typeof rows)[number]) => row.countedQuantity === null && row.transferOrderBarcodeRaw === null
     && row.actualSlipRaw === null && !row.photos.length;
   if (shelfCodeRaw !== null && others.some(row => row.shelfCodeRaw === shelfCodeRaw && !isBlank(row))) throw duplicatePartError();
@@ -469,7 +479,7 @@ export async function findStocktakePartBySlip(raw: string, kind?: StocktakeSlipK
     orderBy: targetOrder
   }) : [];
   const matches = candidates.filter(candidate => lookups.some(lookup => matchesSlip(candidate, lookup.pairs)));
-  if (new Set(matches.map(stocktakePartKey)).size > 1) throw new ApiError(409, '部品を1つに絞れません');
+  if (new Set(matches.map(stocktakePartMatchKey)).size > 1) throw new ApiError(409, '部品を1つに絞れません');
   const match = matches[0];
   if (match && stocktakeHasPart(match)) {
     const part = toPart(match, match.machineName);

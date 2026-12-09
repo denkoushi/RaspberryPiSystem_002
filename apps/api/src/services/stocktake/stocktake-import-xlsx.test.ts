@@ -5,7 +5,8 @@ const mocks = vi.hoisted(() => ({
   find: vi.fn(),
   machines: vi.fn(),
   findMany: vi.fn(),
-  update: vi.fn(),
+  updateMany: vi.fn(),
+  transaction: vi.fn(),
   executeRaw: vi.fn(),
   create: vi.fn(async () => ({}))
 }));
@@ -15,10 +16,7 @@ vi.mock('./stocktake-targets.js', async importOriginal => ({
 }));
 vi.mock('../production-schedule/seiban-machine-display-names.service.js', () => ({ resolveSeibanMachineDisplayNamesBatched: mocks.machines }));
 vi.mock('../../lib/prisma.js', () => ({
-  prisma: { $transaction: async (fn: (tx: unknown) => unknown) => fn({
-    $executeRaw: mocks.executeRaw,
-    stocktakeTarget: { findMany: mocks.findMany, update: mocks.update, create: mocks.create }
-  }) }
+  prisma: { $transaction: mocks.transaction }
 }));
 
 import { importStocktakeTargetsFromXlsx, parseStocktakeXlsx } from './stocktake-import.js';
@@ -77,6 +75,11 @@ describe('parseStocktakeXlsx', () => {
 describe('importStocktakeTargetsFromXlsx', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.transaction.mockImplementation(async fn => fn({
+      $executeRaw: mocks.executeRaw,
+      stocktakeTarget: { findMany: mocks.findMany, updateMany: mocks.updateMany, create: mocks.create }
+    }));
+    mocks.updateMany.mockImplementation(async ({ where }) => ({ count: where.id.in.length }));
     mocks.findMany.mockResolvedValue([]);
     mocks.machines.mockResolvedValue({ machineNames: { AB1: ' 機種A ' } });
   });
@@ -95,25 +98,36 @@ describe('importStocktakeTargetsFromXlsx', () => {
   });
 
   it.each([
-    ['MD005044132', 'first'],
-    ['MD005044132-003', 'second'],
-    ['MD005044132-SA', null]
-  ])('imports %s using the exact match or the first numeric alias', async (fhincd, id) => {
+    ['MD005044132', ['first', 'second', 'third']],
+    ['MD005044132-003', ['second', 'third']],
+    ['MD005044132-SA', []]
+  ])('imports %s using all exact matches or all numeric aliases', async (fhincd, ids) => {
     mocks.find.mockResolvedValue([{ fseiban: 'AB1', fhincd, partName: '部品' }]);
     mocks.findMany.mockResolvedValue([
-      { id: 'first', fseiban: 'ab1', fhincd: 'MD005044132-002' },
-      { id: 'second', fseiban: 'AB1', fhincd: 'MD005044132-003' }
+      { id: 'first', fseiban: 'ab1', fhincd: 'MD005044132-002', shelfCodeRaw: 'A-1' },
+      { id: 'second', fseiban: 'AB1', fhincd: 'MD005044132-003', shelfCodeRaw: 'B-2' },
+      { id: 'third', fseiban: 'AB1', fhincd: 'MD005044132-003', shelfCodeRaw: 'C-3' }
     ]);
     const result = await importStocktakeTargetsFromXlsx([{ line: 8, fseiban: 'AB1', fhincd, quantity: 8 }]);
-    expect(result).toEqual({ added: id ? 0 : 1, updated: id ? 1 : 0, errors: [] });
-    if (id) {
-      expect(mocks.update).toHaveBeenCalledExactlyOnceWith({
-        where: { id }, data: { listed: true, quantity: 8, partName: '部品', machineName: '機種A', sortOrder: 0 }
+    expect(result).toEqual({ added: ids.length ? 0 : 1, updated: ids.length ? 1 : 0, errors: [] });
+    expect(mocks.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'Serializable', timeout: 60_000 });
+    if (ids.length) {
+      expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { id: { in: ids } }, data: { listed: true, quantity: 8, partName: '部品', machineName: '機種A', sortOrder: 0 }
       });
       expect(mocks.create).not.toHaveBeenCalled();
     } else {
-      expect(mocks.update).not.toHaveBeenCalled();
+      expect(mocks.updateMany).not.toHaveBeenCalled();
       expect(mocks.create).toHaveBeenCalledWith({ data: expect.objectContaining({ fhincd }) });
     }
+  });
+
+  it('rejects the second Excel row for a numeric alias', async () => {
+    mocks.find.mockResolvedValue([{ fseiban: 'AB1', fhincd: 'X', partName: '部品' }]);
+    const result = await importStocktakeTargetsFromXlsx([
+      { line: 8, fseiban: 'AB1', fhincd: 'X', quantity: 3 },
+      { line: 9, fseiban: 'AB1', fhincd: 'X-002', quantity: 8 }
+    ]);
+    expect(result).toEqual({ added: 1, updated: 0, errors: [{ line: 9, reason: '同じ製番・品番の行がすでにあります' }] });
   });
 });

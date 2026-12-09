@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -75,6 +75,27 @@ beforeEach(() => {
 afterEach(() => { cleanup(); resetStocktakeCountSaves(); stopHeldCameraStream(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('閲覧タブレットの棚卸記録', () => {
+  it('同じ棚で枝番だけ違う品目は、棚卸対象の切り替えが終わるまで操作を共有する', async () => {
+    const row: HaizenOverviewRow = {
+      id: 'placement', source: 'branch', shelfCodeRaw: 'A-1', manufacturingOrderBarcodeRaw: '1234567',
+      branchNo: 1, fseiban: part.fseiban, fhincd: 'MD005044132', fhinmei: part.partName, machineName: part.machineName,
+      verified: false, dueDate: null, sendOutDate: null, updatedAt: now
+    };
+    const alias = { ...row, fhincd: 'MD005044132-002' };
+    const client = new QueryClient();
+    const { result } = renderHook(() => useStocktakeItemToggle([], vi.fn()), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    });
+    vi.mocked(api.post).mockResolvedValue({ data: { ...part, fhincd: row.fhincd } });
+    let pending!: Promise<void>;
+    act(() => { pending = result.current.toggle(row); });
+    expect(result.current.canToggle(alias)).toBe(false);
+    expect(result.current.canToggle({ ...alias, shelfCodeRaw: 'B-2' })).toBe(true);
+    await act(async () => { await Promise.all([pending, result.current.toggle(alias)]); });
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(result.current.canToggle(alias)).toBe(true);
+  });
+
   it('票なしで記録を作り、棚のキーボードから即保存する', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: unknown });
     vi.mocked(api.put).mockResolvedValue({ data: { ...unknown, shelfCodeRaw: 'B-2', shelfName: 'B-2' } });

@@ -1,4 +1,4 @@
-import { isStocktakeComplete, STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasSlip, stocktakePartKey, type StocktakePart, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
+import { isStocktakeComplete, STOCKTAKE_PHOTO_SLOTS, stocktakeHasPart, stocktakeHasSlip, stocktakePartKey, stocktakePartMatchKey, type StocktakePart, type StocktakeTargetDto } from '@raspi-system/slip-match-core';
 import { useQuery } from '@tanstack/react-query';
 
 import { stocktakePartsQuery, stocktakePhotoSource } from '../../api/domains/stocktake';
@@ -39,7 +39,7 @@ export function stocktakeUnlinkedFirst(targets: StocktakeTargetDto[]) {
 export function groupStocktakeTargets(targets: StocktakeTargetDto[]) {
   const groups = new Map<string | null, StocktakeTargetDto[]>();
   for (const target of targets) {
-    const key = stocktakePartKey(target);
+    const key = stocktakePartMatchKey(target);
     if (!key) continue;
     const group = groups.get(key);
     if (group) group.push(target);

@@ -88,7 +88,8 @@ function newTarget(id = targetId, fields: Partial<StocktakeTarget> = {}): Stockt
 }
 
 type PartCodeFilter = { in?: string[]; equals?: string; mode?: 'insensitive' };
-type TargetWhere = Partial<Pick<StocktakeTarget, 'id' | 'shelfCodeRaw' | 'countedQuantity' | 'transferOrderBarcodeRaw' | 'actualSlipRaw' | 'listed'>> & {
+type TargetWhere = Partial<Pick<StocktakeTarget, 'shelfCodeRaw' | 'countedQuantity' | 'transferOrderBarcodeRaw' | 'actualSlipRaw' | 'listed'>> & {
+  id?: string | { in: string[] };
   fseiban?: string | null | PartCodeFilter;
   fhincd?: string | null | PartCodeFilter;
   photos?: { none: object };
@@ -131,8 +132,9 @@ describe('stocktake routes', () => {
       ...target, photos: photos.filter(photo => photo.targetId === target.id).map(({ slot, updatedAt }) => ({ slot, updatedAt }))
     });
     const matches = (target: StocktakeTarget, where: TargetWhere = {}) => {
-      const { fseiban, fhincd, photos: photoFilter, ...fields } = where;
+      const { id, fseiban, fhincd, photos: photoFilter, ...fields } = where;
       return matchesCode(target.fseiban, fseiban) && matchesCode(target.fhincd, fhincd)
+        && matchesCode(target.id, id)
         && (!photoFilter || photos.every(photo => photo.targetId !== target.id))
         && Object.entries(fields).every(([key, value]) => target[key as keyof StocktakeTarget] === value);
     };
@@ -257,10 +259,10 @@ describe('stocktake routes', () => {
   it('updates list fields on all matching shelf records while keeping their counts, shelves, photos and slips', async () => {
     Object.assign(targets[0], { shelfCodeRaw: 'A-1', shelfLinkedAt: now, countedQuantity: 0, actualSlipRaw: 'A123456-SG-0412',
       slipLinkedAt: now, actualSlipMatch: true, updatedByClientDeviceId: 'device-id' });
-    targets.push(newTarget(secondId, { fseiban: 'a123456', fhincd: 'sg-0412', countedQuantity: 12, listed: false }));
+    targets.push(newTarget(secondId, { fseiban: 'a123456', fhincd: 'sg-0412', shelfCodeRaw: 'B-2', countedQuantity: 12, listed: false }));
     photos.push({ targetId, slot: 2, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now });
     const request = csvRequest('\uFEFF品番,機種名,品名,個数,製番\r\n" n-05 ",,新しい部品,," a123456 "\r\n' +
-      'sg-0412,RS-300,ガイド,5,a123456\r\n\r\nERR,RS-200,不正,1.5,A123456\r\nERR-2,RS-200,欠落\r\n' +
+      'sg,RS-300,ガイド,5,a123456\r\n\r\nERR,RS-200,不正,1.5,A123456\r\nBAD-2,RS-200,欠落\r\n' +
       'SG-0412,RS-999,重複,9,A123456\r\n');
     const result = await app.inject(request);
 
@@ -274,7 +276,7 @@ describe('stocktake routes', () => {
       { fhincd: 'N-05', sortOrder: 0, quantity: null, machineName: null },
       { id: targetId, partName: 'ガイド', quantity: 5, countedQuantity: 0, listed: true, sortOrder: 1, shelfName: '研削A-1', shelfCodeRaw: 'A-1',
         photos: [{ slot: 2, updatedAt: now.toISOString() }], actualSlipRaw: 'A123456-SG-0412', slipMatch: true },
-      { id: secondId, fseiban: 'A123456', fhincd: 'SG-0412', partName: 'ガイド', quantity: 5, countedQuantity: 12, listed: true }
+      { id: secondId, fseiban: 'a123456', fhincd: 'sg-0412', shelfCodeRaw: 'B-2', partName: 'ガイド', quantity: 5, countedQuantity: 12, listed: true }
     ]);
     expect(list.targets[1].photos[0]).not.toHaveProperty('bytes');
     expect(mock.target.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -292,7 +294,9 @@ describe('stocktake routes', () => {
   const postShelfTarget = (shelfCodeRaw = shelf.shelfCodeRaw) => postTarget({ ...pair, shelfCodeRaw });
   const removeIfBlank = () => app.inject({ method: 'DELETE', url: targetPath + '/' + targetId + '?ifBlank=true', headers: device });
 
-  it('creates a blank record and a separate record for a scheduled part, with optional slip', async () => {
+  it.each([false, true])('creates a record for a scheduled part with a slip and inherits listed fields (exact=%s)', async exact => {
+    if (!exact) targets[0].fhincd = 'SG';
+    else targets.unshift(newTarget(secondId, { fhincd: 'SG', quantity: 99, sortOrder: -1 }));
     const create = (payload: object) => app.inject({ method: 'POST', url: targetPath, headers: device, payload });
     const blank = await create({});
     expect(blank.statusCode).toBe(201);
@@ -311,7 +315,7 @@ describe('stocktake routes', () => {
     expect(missing.statusCode).toBe(404);
     expect(missing.json().message).toBe('生産日程に見つかりません');
     const list = (await app.inject({ url: targetPath, headers: device })).json();
-    expect(list.targets[0].id).toBe(targetId);
+    expect(list.targets.map((record: StocktakeTarget) => record.id)).toContain(targetId);
   });
 
   it('creates a field record with the part and shelf in one write', async () => {
@@ -413,6 +417,16 @@ describe('stocktake routes', () => {
     expect((await app.inject({ url: targetPath + '/by-slip?raw=' + raw, headers: device })).json()).toEqual({ targetId, kind: 'actual' });
   });
 
+  it('finds both branchless and branch-coded records from a purchase slip', async () => {
+    targets[0].fhincd = 'MD005044132';
+    targets.push(newTarget(secondId, { fhincd: 'MD005044132-003' }));
+    mock.purchaseLookup.mockResolvedValueOnce([{ seiban: 'A123456', purchasePartCodeRaw: 'MD005044132-002' }]);
+    const reply = await app.inject({ url: partsPath + '/by-slip?raw=1234567890&kind=actual', headers: device });
+    expect(reply.statusCode).toBe(200);
+    expect(reply.json()).toMatchObject({ part: { fhincd: 'MD005044132' }, kind: 'actual', targetIds: [targetId, secondId] });
+    expect(mock.scheduleQuery).not.toHaveBeenCalled();
+  });
+
   it('only accepts a unique scheduled candidate and rejects unscheduled purchase codes', async () => {
     targets = [];
     const find = (raw: string) => app.inject({ url: partsPath + '/by-slip?raw=' + raw, headers: device });
@@ -512,7 +526,7 @@ describe('stocktake routes', () => {
     const linkPart = () => app.inject({ method: 'PUT', url: targetPath + '/' + secondId + '/part', headers: device, payload: pair });
 
     it('merges a blank record of the same shelf when deciding the part', async () => {
-      Object.assign(targets[0], { shelfCodeRaw: shelf.shelfCodeRaw, sortOrder: 7 });
+      Object.assign(targets[0], { fhincd: 'SG', shelfCodeRaw: shelf.shelfCodeRaw, sortOrder: 7 });
       targets.push(unassigned());
       mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
       const res = await linkPart();
@@ -524,7 +538,7 @@ describe('stocktake routes', () => {
     });
 
     it('rejects deciding the part when the same shelf already has an entered record', async () => {
-      Object.assign(targets[0], { shelfCodeRaw: shelf.shelfCodeRaw, countedQuantity: 3 });
+      Object.assign(targets[0], { fhincd: 'SG', shelfCodeRaw: shelf.shelfCodeRaw, countedQuantity: 3 });
       targets.push(unassigned());
       mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
       const res = await linkPart();
@@ -536,7 +550,7 @@ describe('stocktake routes', () => {
     });
 
     it('merges a blank shelf-less imported record into a record on a shelf', async () => {
-      Object.assign(targets[0], { shelfCodeRaw: null, sortOrder: 7 });
+      Object.assign(targets[0], { fhincd: 'SG', shelfCodeRaw: null, sortOrder: 7 });
       targets.push(unassigned());
       mock.scheduleQuery.mockResolvedValueOnce([scheduleGuide]);
       const res = await linkPart();
@@ -582,10 +596,12 @@ describe('stocktake routes', () => {
     ['actual', '1234567890', true],
     ['actual', '1234567891', false],
     ['actual', '1234567892', null],
+    ['actual', '1234567893', false],
   ] as const)('stores %s raw %s and reports slipMatch=%s', async (kind, raw, slipMatch) => {
-    if (raw === '1234567890') targets[0].fhincd = 'SG-0412(B)';
+    if (raw === '1234567890' || raw === '1234567893') targets[0].fhincd = 'MD005044132';
+    if (raw === '1234567893') mock.resolveOrder.mockResolvedValueOnce({ fseiban: 'A123456', fhincd: 'MD005044132-002' });
     if (raw === '1234567890' || raw === '1234567891') {
-      mock.purchaseLookup.mockResolvedValueOnce([{ seiban: 'A123456', purchasePartCodeRaw: raw === '1234567891' ? 'SG-0999' : 'SG-0412(A)' }]);
+      mock.purchaseLookup.mockResolvedValueOnce([{ seiban: 'A123456', purchasePartCodeRaw: raw === '1234567891' ? 'SG-SA' : 'MD005044132-002(A)' }]);
     }
     const result = await app.inject({ method: 'PUT', url: targetPath + '/' + targetId + '/slip', headers: device, payload: { kind, raw } });
     const field = kind === 'actual' ? 'actualSlipRaw' : 'transferOrderBarcodeRaw';
