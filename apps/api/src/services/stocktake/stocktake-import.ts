@@ -1,3 +1,5 @@
+import { posix } from 'node:path';
+
 import { parse } from 'csv-parse/sync';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
@@ -150,15 +152,16 @@ async function loadActiveSheet(bytes: Buffer) {
     if (!workbookXml || !relsXml) throw unreadable();
     const activeTab = Number(xmlTags(workbookXml, 'workbookView')[0]?.activeTab ?? 0) || 0;
     const sheets = xmlTags(workbookXml, 'sheet');
-    const targets = new Map(xmlTags(relsXml, 'Relationship').map(rel => [rel.Id, rel.Target ?? '']));
+    const targets = new Map(xmlTags(relsXml, 'Relationship')
+      .filter(rel => rel.TargetMode !== 'External').map(rel => [rel.Id, rel.Target ?? '']));
     const paths = sheets.map(sheet => {
       const target = targets.get(sheet['r:id'] ?? '') ?? '';
-      return target.startsWith('/') ? target.slice(1) : 'xl/' + target;
+      return target && posix.normalize(target.startsWith('/') ? target.slice(1) : 'xl/' + target);
     });
     const active = sheets[activeTab] ?? sheets[0];
     if (!active?.name) throw unreadable();
     const activePath = paths[sheets.indexOf(active)];
-    for (const path of paths) if (path !== activePath) zip.file(path, emptySheet);
+    for (const part of paths) if (part !== activePath && part.startsWith('xl/') && zip.file(part)) zip.file(part, emptySheet);
     zip.remove('xl/calcChain.xml');
     const loaded = await new ExcelJS.Workbook().xlsx.load(
       await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' }) as unknown as Parameters<ExcelJS.Xlsx['load']>[0]

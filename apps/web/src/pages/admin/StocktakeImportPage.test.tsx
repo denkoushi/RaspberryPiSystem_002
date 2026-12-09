@@ -23,7 +23,7 @@ describe('StocktakeImportPage', () => {
     mount();
     const upload = screen.getByRole('button', { name: '取り込む' });
     expect(upload).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('CSV'), { target: { files: [new File(['機種名,製番,品名,個数,品番'], 'parts.csv')] } });
+    fireEvent.change(screen.getByLabelText('CSV・Excel'), { target: { files: [new File(['機種名,製番,品名,個数,品番'], 'parts.csv')] } });
     fireEvent.click(upload);
     expect(await screen.findByRole('status')).toHaveTextContent('追加 3件 更新 2件 エラー 1行');
     expect(screen.getByText('6行目 品番を入力してください')).toBeInTheDocument();
@@ -50,6 +50,6 @@ describe('StocktakeImportPage', () => {
     mount();
     expect(screen.getByText('操作権限がありません')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '全件削除' })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('CSV')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('CSV・Excel')).not.toBeInTheDocument();
   });
 });
