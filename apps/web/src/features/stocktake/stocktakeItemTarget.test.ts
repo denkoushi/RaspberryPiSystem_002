@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildStocktakeItemSearchIndex, findStocktakeTargetOf, hasStocktakePart } from './stocktakeItemTarget';
+import { buildStocktakeItemSearchIndex, countStocktakeTargetsByShelf, findStocktakeTargetOf, hasStocktakePart } from './stocktakeItemTarget';
 
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 import type { StocktakeTargetDto } from '@raspi-system/slip-match-core';
@@ -24,5 +24,21 @@ describe('stocktake item target', () => {
     const rows = [row, { ...row, id: 'r2', fseiban: null }];
     expect(rows.map(hasStocktakePart)).toEqual([true, false]);
     expect(buildStocktakeItemSearchIndex(rows, () => '研削A-1').map(entry => entry.row.id)).toEqual(['r1']);
+  });
+
+  it('counts linked targets and unlinked ones whose part is placed on the shelf, ignoring a numeric branch suffix', () => {
+    const rows = [
+      { ...row, id: 'r1', shelfCodeRaw: 'a-1', fhincd: 'md005044132-002' },
+      { ...row, id: 'r2', shelfCodeRaw: 'A-1', fhincd: 'MD005044132-002' },
+      { ...row, id: 'r3', shelfCodeRaw: 'b-2', fhincd: 'MD005044132-003' },
+      { ...row, id: 'r4', shelfCodeRaw: 'c-3', fhincd: 'MD005044132-SA' }
+    ];
+    const counts = countStocktakeTargetsByShelf([
+      target({ id: 'linked', shelfCodeRaw: 'A-1', fhincd: 'ZZ-9' }),
+      target({ id: 'listed', shelfCodeRaw: null, fhincd: 'MD005044132' }),
+      target({ id: 'other', shelfCodeRaw: null, fhincd: 'MD005044421' }),
+      target({ id: 'nopart', shelfCodeRaw: null, fseiban: null })
+    ], rows);
+    expect(Object.fromEntries(counts)).toEqual({ 'A-1': 2, 'B-2': 1 });
   });
 });

@@ -17,7 +17,7 @@ import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenN
 import { pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
 import { nativeShelfPhotoUrl } from '../../features/mobile-placement/shelfPhoto/deviceShelfPhotos';
 import { stocktakeCameraConstraints } from '../../features/mobile-placement/shelfPhoto/shelfPhotoCameraConstraints';
-import { hasStocktakePart } from '../../features/stocktake/stocktakeItemTarget';
+import { countStocktakeTargetsByShelf, hasStocktakePart } from '../../features/stocktake/stocktakeItemTarget';
 import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeSearch';
 
 import { useStocktakeEnabled } from './viewer/useStocktakeEnabled';
@@ -362,15 +362,8 @@ export function KioskViewerPage() {
   const searchIndex = useMemo(() => buildViewerSearchIndex(data?.placements.rows ?? [], shelves), [data?.placements.rows, shelves]);
   const matchedShelves = useMemo(() => new Set(searchIndex.filter(entry => matchesViewerSearch(entry, needles)).map(entry => entry.row.shelfCodeRaw)), [searchIndex, needles]);
   const stocktakeTargets = stocktakeEnabled.enabled ? stocktakeQuery.data?.targets : undefined;
-  const targetsByShelf = useMemo(() => {
-    if (!stocktakeTargets) return undefined;
-    const counts = new Map<string, number>();
-    for (const target of stocktakeTargets) {
-      const code = target.shelfCodeRaw?.toUpperCase();
-      if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
-    }
-    return counts;
-  }, [stocktakeTargets]);
+  const targetsByShelf = useMemo(() => stocktakeTargets && countStocktakeTargetsByShelf(stocktakeTargets, data?.placements.rows ?? []),
+    [stocktakeTargets, data?.placements.rows]);
   const visibleShelves = useMemo(() => hasWord ? shelves.filter(shelf => matchedShelves.has(shelf.shelfCodeRaw)) : shelves, [shelves, hasWord, matchedShelves]);
   const pickHit = (picked: ViewerSearchWords, code: string, rowId: string) => {
     setWords(picked); setSearchOpen(false);
