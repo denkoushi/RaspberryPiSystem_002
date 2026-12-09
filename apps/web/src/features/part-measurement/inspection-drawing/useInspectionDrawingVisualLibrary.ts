@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { listPartMeasurementVisualTemplates } from '../../../api/client';
+import { getApiErrorMessage } from '../../../api/errors';
 
 import {
   INSPECTION_DRAWING_VISUAL_LIBRARY_LIMIT,
@@ -58,8 +59,7 @@ export function useInspectionDrawingVisualLibrary(options: UseInspectionDrawingV
       setHasMore(list.length > INSPECTION_DRAWING_VISUAL_LIBRARY_LIMIT);
     } catch (e: unknown) {
       if (searchRequestSeqRef.current !== requestSeq) return;
-      const err = e as { response?: { data?: { message?: string } } };
-      setError(err.response?.data?.message ?? '図面ライブラリの取得に失敗しました。');
+      setError(getApiErrorMessage(e, '図面ライブラリの取得に失敗しました。', { responseMessageOnly: true }));
       setVisuals([]);
       setHasMore(false);
     } finally {

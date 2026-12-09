@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { listKioskInspectionDrawingTemplates } from '../../../api/client';
+import { getApiErrorMessage } from '../../../api/errors';
 
 import { INSPECTION_DRAWING_VISUAL_SEARCH_DEBOUNCE_MS } from './inspectionDrawingVisualLibraryConstants';
 
@@ -91,8 +92,7 @@ export function useInspectionDrawingTemplateLibrary({
       })
       .catch((e: unknown) => {
         if (requestSeqRef.current !== requestSeq) return;
-        const err = e as { response?: { data?: { message?: string } } };
-        setError(err.response?.data?.message ?? '検査図面テンプレートの取得に失敗しました。');
+        setError(getApiErrorMessage(e, '検査図面テンプレートの取得に失敗しました。', { responseMessageOnly: true }));
         setTemplates([]);
       })
       .finally(() => {
