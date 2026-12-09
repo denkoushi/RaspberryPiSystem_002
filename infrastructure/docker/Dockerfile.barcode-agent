@@ -28,7 +28,7 @@ ENV PYTHONUNBUFFERED=1
 ENV PATH="/opt/venv/bin:$PATH"
 RUN apt-get update \
     && apt-get install -y --only-upgrade --no-install-recommends \
-      gzip libpcre2-8-0 libsqlite3-0 perl-base zlib1g libzstd1 \
+      gzip libc6 libc-bin libpcre2-8-0 libsqlite3-0 perl-base zlib1g libzstd1 \
       libssl3t64 openssl openssl-provider-legacy \
     && for package in libssl3t64 openssl openssl-provider-legacy; do \
       version="$(dpkg-query -W -f='${Version}' "$package")"; \
@@ -37,6 +37,8 @@ RUN apt-get update \
     done \
     && for requirement in \
       gzip:1.13-1+deb13u1 \
+      libc6:2.41-12+deb13u6 \
+      libc-bin:2.41-12+deb13u6 \
       libpcre2-8-0:10.46-1~deb13u2 \
       libsqlite3-0:3.46.1-7+deb13u2 \
       perl-base:5.40.1-6+deb13u1 \
