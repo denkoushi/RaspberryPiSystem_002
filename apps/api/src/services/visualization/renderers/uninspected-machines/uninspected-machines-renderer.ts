@@ -23,6 +23,11 @@ function toNumber(value: unknown, fallback = 0): number {
   return fallback;
 }
 
+/** 機械名と番号は全角の英数記号を半角にして出す。 */
+function toHalfWidth(value: string): string {
+  return value.replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0)).replace(/\u3000/g, ' ').trim();
+}
+
 function parseInspectionResult(value: string): { normal: number; abnormal: number; isUnused: boolean } {
   if (value === '未使用') {
     return { normal: 0, abnormal: 0, isUnused: true };
@@ -99,41 +104,31 @@ export class UninspectedMachinesRenderer implements Renderer {
     const titleWidth = estimateTextWidth(title, titleSize);
 
     const parsedRows = rows.map((row) => ({
-      number: String(row[numberColumn] ?? ''),
-      name: String(row[nameColumn] ?? ''),
+      number: toHalfWidth(String(row[numberColumn] ?? '')),
+      name: toHalfWidth(String(row[nameColumn] ?? '')),
       ...parseInspectionResult(String(row[resultColumn] ?? '')),
     }));
     const used = parsedRows.filter((row) => !row.isUnused);
     const unused = parsedRows.filter((row) => row.isUnused);
 
-    // 未使用の機械はカードにせず、下に番号だけを並べる。
-    const unusedLabelSize = 20 * scale;
-    const unusedSize = 22 * scale;
-    const unusedGap = 20 * scale;
-    const unusedLineHeight = 32 * scale;
-    const unusedStart = padding + estimateTextWidth('未使用', unusedLabelSize) + 18 * scale;
-    const unusedLines: Array<Array<{ number: string; x: number }>> = [];
-    let unusedX = unusedStart;
-    for (const { number } of unused) {
-      const numberWidth = estimateTextWidth(number, unusedSize);
-      if (unusedLines.length === 0 || unusedX + numberWidth > width - padding) {
-        unusedLines.push([]);
-        unusedX = unusedStart;
-      }
-      unusedLines[unusedLines.length - 1].push({ number, x: unusedX });
-      unusedX += numberWidth + unusedGap;
-    }
-    const unusedHeight = unusedLines.length * unusedLineHeight + (unusedLines.length ? 10 * scale : 0);
-
+    // 点検記録のまだ無い機械(未使用)は、使用中の下に小さめのカードで6列に並べる。
     const cardsTop = headerY + 24 * scale;
     const numColumns = 4;
-    const numRows = Math.max(1, Math.ceil(used.length / numColumns));
+    const unusedColumns = 6;
+    const usedRows = Math.ceil(used.length / numColumns);
+    const unusedRows = Math.ceil(unused.length / unusedColumns);
     const cardGapX = 8 * scale;
     const cardGapY = 8 * scale;
+    const sectionGap = used.length && unused.length ? 14 * scale : 0;
     const cardWidth = (contentWidth - cardGapX * (numColumns - 1)) / numColumns;
-    const cardsHeight = Math.max(1, height - cardsTop - unusedHeight - 12 * scale);
+    const unusedWidth = (contentWidth - cardGapX * (unusedColumns - 1)) / unusedColumns;
+    const unusedRatio = 0.72;
+    const cardsHeight = Math.max(1, height - cardsTop - 12 * scale - sectionGap
+      - cardGapY * Math.max(0, usedRows + unusedRows - 1));
     // 台数が少ない日にカードだけ縦に伸びないよう、高さに上限を置く。
-    const cardHeight = Math.min(104 * scale, (cardsHeight - cardGapY * (numRows - 1)) / numRows);
+    const unit = cardsHeight / Math.max(1, usedRows + unusedRatio * unusedRows);
+    const cardHeight = Math.min(104 * scale, unit);
+    const unusedHeight = Math.min(96 * scale, unit * unusedRatio);
     const innerPad = 10 * scale;
     const innerWidth = cardWidth - 2 * innerPad;
     const numberBase = Math.min(32 * scale, cardHeight * 0.41);
@@ -177,11 +172,18 @@ export class UninspectedMachinesRenderer implements Renderer {
       </g>`;
     }).join('');
 
-    const unusedTop = height - 12 * scale - unusedLines.length * unusedLineHeight;
-    const unusedSvg = unusedLines.map((line, lineIndex) => {
-      const y = unusedTop + (lineIndex + 0.75) * unusedLineHeight;
-      return (lineIndex === 0 ? darkText('未使用', padding, y, unusedLabelSize, dark.sub, 500) : '') +
-        line.map(({ number, x }) => darkText(number, x, y, unusedSize, dark.mute, 700)).join('');
+    const unusedTop = cardsTop + usedRows * (cardHeight + cardGapY) + sectionGap;
+    const unusedNumberBase = Math.min(28 * scale, unusedHeight * 0.4);
+    const unusedNameBase = Math.min(20 * scale, unusedHeight * 0.3);
+    const unusedSvg = unused.map(({ number, name }, i) => {
+      const x = padding + (i % unusedColumns) * (unusedWidth + cardGapX);
+      const y = unusedTop + Math.floor(i / unusedColumns) * (unusedHeight + cardGapY);
+      const inner = unusedWidth - 2 * innerPad;
+      return `<g opacity="0.6">
+        ${darkCard(x, y, unusedWidth, unusedHeight, 8 * scale, undefined, false)}
+        ${darkText(number, x + innerPad, y + unusedHeight * 0.46, fitDarkTextSize(number, inner / 1.1, unusedNumberBase), dark.ink, 800)}
+        ${darkText(name, x + innerPad, y + unusedHeight * 0.84, fitDarkTextSize(name, inner / 1.06, unusedNameBase), dark.sub, 500)}
+      </g>`;
     }).join('');
     const empty = rows.length === 0
       ? darkText('対象加工機はありません', padding, cardsTop + 34 * scale, 18 * scale, dark.sub)

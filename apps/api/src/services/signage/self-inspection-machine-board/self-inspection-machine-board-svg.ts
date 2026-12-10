@@ -106,6 +106,8 @@ function buildCardSvg(args: {
   header: number;
   /** 機械名を品名の下の行に出す(設計倍率で品名と並ばない)。 */
   machineBelow: boolean;
+  /** 工程を並べる列の数。 */
+  columns: 1 | 2;
 }): string {
   const { card, x, y, width, height, dense, scale } = args;
   const status = normalizeStatus(card.outcome ?? card.status);
@@ -146,7 +148,7 @@ function buildCardSvg(args: {
   const partSize = fitDarkTextSize(card.fhinmei, partWidth, partBaseSize);
 
   const rowHeight = SELF_INSPECTION_SIGNAGE_CARD_LAYOUT[dense ? 'dense' : 'standard'].resourceRow * scale;
-  const columns = resourceColumns(card, width, dense);
+  const { columns } = args;
   const resourceRows = Math.ceil(resources.length / columns);
   const top = dividerY + Math.max(0, (y + height - dividerY - rowHeight * resourceRows) / 2);
   const colGap = (dense ? 32 : 56) * scale;
@@ -233,10 +235,21 @@ function buildPageSvg(args: {
   const rowHeaders = rows.map((row) => header + (row.some((card) => !machineFitsOnPartRow(
     card, args.machineName, (cardWidth - (dense ? 46 : 64)), dense,
   )) ? (dense ? 26 : MACHINE_LINE_EXTRA) : 0));
-  const naturalHeights = rows.map((row, i) => rowHeaders[i]! + resourceRow * Math.max(...row.map((card) => Math.ceil(
-    countSelfInspectionMachineBoardCardResources(card) / resourceColumns(card, cardWidth, dense),
-  ))));
   const available = Math.max(1, bodyHeight - Math.max(0, rows.length - 1) * gap);
+  const rowHeight = (row: SelfInspectionMachineBoardPartItem[], i: number, columnsOf: (card: SelfInspectionMachineBoardPartItem) => 1 | 2) =>
+    rowHeaders[i]! + resourceRow * Math.max(...row.map((card) => Math.ceil(countSelfInspectionMachineBoardCardResources(card) / columnsOf(card))));
+  // 長い機械名のカードは1列にするが、それでページ全体が縮むなら、その段は2列のまま名前だけを縮める。
+  const twoColumnHeights = rows.map((row, i) => rowHeight(row, i, () => 2));
+  let spare = available - twoColumnHeights.reduce((sum, h) => sum + h, 0);
+  const rowColumns = rows.map((row, i) => {
+    const wanted = rowHeight(row, i, (card) => resourceColumns(card, cardWidth, dense));
+    if (wanted - twoColumnHeights[i]! <= spare) {
+      spare -= wanted - twoColumnHeights[i]!;
+      return (card: SelfInspectionMachineBoardPartItem) => resourceColumns(card, cardWidth, dense);
+    }
+    return () => 2 as const;
+  });
+  const naturalHeights = rows.map((row, i) => rowHeight(row, i, rowColumns[i]!));
   const total = naturalHeights.reduce((sum, rowHeight) => sum + rowHeight, 0);
   const cardScale = total > available ? available / total : 1;
   const extra = rows.length === 3 ? Math.max(0, available - total) / rows.length : 0;
@@ -255,6 +268,7 @@ function buildPageSvg(args: {
       scale: cardScale,
       header: rowHeaders[i]!,
       machineBelow: !machineFitsOnPartRow(card, args.machineName, cardWidth - (dense ? 46 : 64), dense),
+      columns: rowColumns[i]!(card),
     })).join('');
     y += rowHeight + gap;
     return svg;
