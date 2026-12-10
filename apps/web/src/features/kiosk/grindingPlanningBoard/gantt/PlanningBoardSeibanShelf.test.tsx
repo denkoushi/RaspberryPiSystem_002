@@ -690,7 +690,7 @@ it('underlines the seiban in the title only while one of its shown tiles has the
   expectUnderlined('S21');
   // 残り hides the placed tile, so nothing in S1 has the frame any more.
   rerender(<PlanningBoardSeibanShelf {...searchProps} highlightedItemId="a" />);
-  expect(title('S1')).toHaveClass('z-[2]');
+  expect(title('S1')).toHaveClass('z-[2]', 'motion-safe:animate-seiban-float-blink');
   fireEvent.click(screen.getByRole('button', { name: '残り' }));
   expect(screen.queryByTestId('planning-shelf-tile-a')).toBeNull();
   expect(title('S1')).not.toHaveClass('z-[2]');

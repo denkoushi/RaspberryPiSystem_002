@@ -244,10 +244,22 @@ export const inspectionDrawingPointSettingPanelClassName = clsx(
   'grid w-full max-w-full gap-2 p-2'
 );
 
-/** 測定点設定パネル内 Input — 既定 ~1rem の 1.3 倍 */
+/** 測定点設定パネル内 Input — 既定 ~1rem の 1.3 倍（17rem 右ペイン向けに横余白を詰める） */
 export const inspectionDrawingPointSettingInputClassName = clsx(
   kioskInputClassName,
-  '!bg-white !text-black !placeholder:text-slate-500 text-[1.12rem] leading-snug py-2'
+  '!bg-white !text-black !placeholder:text-slate-500 !px-2 text-[1.12rem] leading-snug py-2'
+);
+
+/** 測定点設定 — 直接入力ラベル + 入力欄の横並び1行（縦高さを抑えて幅を確保） */
+export const inspectionDrawingPointSettingDirectInputRowClassName =
+  'flex min-w-0 w-full items-center gap-1.5';
+
+export const inspectionDrawingPointSettingDirectInputLabelClassName =
+  'shrink-0 whitespace-nowrap text-[0.82rem] font-semibold text-white/70';
+
+export const inspectionDrawingPointSettingDirectInputClassName = clsx(
+  inspectionDrawingPointSettingInputClassName,
+  'min-w-0 flex-1 !min-h-9 !px-2 !py-1 !text-[0.98rem]'
 );
 
 /** 測定点設定 — 名称・基準値 2 列行（17rem 右ペイン向け） */
@@ -265,7 +277,7 @@ export const inspectionDrawingPointSettingNominalInlineClassName =
 /** 測定点設定 — 基準値/上限値の狭幅入力 */
 export const inspectionDrawingPointSettingNominalInputClassName = clsx(
   inspectionDrawingPointSettingInputClassName,
-  'w-[7.5rem] shrink-0 !min-h-9 !py-1.5'
+  '!w-[7.5rem] shrink-0 !min-h-9 !py-1.5'
 );
 
 /** 測定点設定 — 一点削除 / 全削除（高さ ≈ 半分） */
@@ -317,6 +329,18 @@ export const inspectionDrawingBoundedSelectShellClassName =
 export const inspectionDrawingBoundedSelectClassName = clsx(
   kioskSelectClassName,
   'box-border w-full min-w-0 max-w-full text-[1.02rem]'
+);
+
+/** 測定点設定 — 名称 select（横余白を抑えて長い名称の見切れを防ぐ） */
+export const inspectionDrawingPointSettingNameSelectClassName = clsx(
+  inspectionDrawingBoundedSelectClassName,
+  '!px-2'
+);
+
+/** 測定点設定 — 面・呼び径など2列配置用の省スペース select（17rem 右ペイン向け） */
+export const inspectionDrawingPointSettingCompactSelectClassName = clsx(
+  inspectionDrawingBoundedSelectClassName,
+  '!min-h-9 !px-2 !text-[0.95rem]'
 );
 
 /** 測定値選択 select — 資源 select には影響させない */

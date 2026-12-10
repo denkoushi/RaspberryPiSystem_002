@@ -1,23 +1,23 @@
 {
   "artifacts": {
-    "manual.html": "44b664b19e16261007689f5199123d24692681f13d503efd873c6c6f6c028a41",
-    "screens/edit-advanced-point.png": "75ea4d964c7628b1e799f822d9a857d8f0f4b90e80b36ee2904e6e18f67b24da",
-    "screens/edit-basics.png": "338b29fa04bda35451bd1338190a749a79528bfd28de2653737c8e1ac2314c63",
-    "screens/edit-group-history.png": "60a69fb03d6ee102f4e4edad036e908d0a92c327bc954ac905adcb6c36b1f417",
-    "screens/edit-point-management.png": "338b29fa04bda35451bd1338190a749a79528bfd28de2653737c8e1ac2314c63",
-    "screens/edit-required-point.png": "338b29fa04bda35451bd1338190a749a79528bfd28de2653737c8e1ac2314c63",
-    "screens/edit-trial-report.png": "338b29fa04bda35451bd1338190a749a79528bfd28de2653737c8e1ac2314c63",
-    "screens/edit-visual-source.png": "17300d34171e245302c0b15468e01404e4d15c0645ab125ae2b365de4fdb2274",
+    "manual.html": "f71ccedcbdea61ceeed28aa89286b32920bade5faec87f87144ad6200b1327dd",
+    "screens/edit-advanced-point.png": "561cf07f7771a0ce05f147f273547b9e481786f1380708d1753466aa3e8b290f",
+    "screens/edit-basics.png": "6f72ce37f181057d262e083a0b04423a285e9afd24a84a14d5f96b6631967aba",
+    "screens/edit-group-history.png": "c33283480290b702412fa69c03ae9769e8a6f79c4f7b7a8314d8e61a4cb96536",
+    "screens/edit-point-management.png": "6f72ce37f181057d262e083a0b04423a285e9afd24a84a14d5f96b6631967aba",
+    "screens/edit-required-point.png": "6f72ce37f181057d262e083a0b04423a285e9afd24a84a14d5f96b6631967aba",
+    "screens/edit-trial-report.png": "6f72ce37f181057d262e083a0b04423a285e9afd24a84a14d5f96b6631967aba",
+    "screens/edit-visual-source.png": "32c87e9725cb9a803fa76226affd5d1c4e6b9bd255da88c15d4a60c00304ff13",
     "screens/library-entry-search.png": "f776092a40f17ac26acd651dc671d942cdc5c5926b8bde868578177b787f8379",
     "screens/library-template-management.png": "f776092a40f17ac26acd651dc671d942cdc5c5926b8bde868578177b787f8379",
     "screens/library-visual-management.png": "b3b890f605ac86dac4efeebef2a916f316ac3752f751a4bca168f46902a11115",
-    "sheets/edit-advanced-point.png": "5dc79f4c0b20943b39557c4d3a7af81229dac7afdc57312250ab0ea3ddb0e7ff",
-    "sheets/edit-basics.png": "bc7f8c06408703557c434bb146d65b24ddf00f6d7e077c81a842e26b1bf667b4",
-    "sheets/edit-group-history.png": "ec955cfae3b9a6934f821839e1c6767864599e2abfc46fcb53a8c3d8a8a8f4ec",
-    "sheets/edit-point-management.png": "68b5b2a637937431345d9d61084835feb80254040bdb1fc02c53aad84d04ebdc",
-    "sheets/edit-required-point.png": "fd3747ace9903a9b6880c1999fda870545f635b075cebd89743679eaac8b7064",
-    "sheets/edit-trial-report.png": "adcdc9ee3b51a11b855601717f75ebb802912386a333dd499ce5754098355bb5",
-    "sheets/edit-visual-source.png": "7605c4846fa7303b5273a14baab4a0c2bc5c6cf65b2cccc3f71568f6339e8573",
+    "sheets/edit-advanced-point.png": "9f5ad5546ef70cc01c0f75723bb8dca9a5ad7b4dc574847b354a37d0a53e8517",
+    "sheets/edit-basics.png": "1759353d007c45bbe156215d5e0733ad5ccdd3638c26b417b750bdae6f174c84",
+    "sheets/edit-group-history.png": "820421cc8a4ac0721efa6b931bddf10f0530277ebe1caf528d27b6cbbb31f5de",
+    "sheets/edit-point-management.png": "3312c4cd5427854c3f5e8807eee523461ede82ef4ff6f0aea1c1f4ed542fb022",
+    "sheets/edit-required-point.png": "16731ceb9542895c442bcf3f1aeaf0c43cd5d798b338509013704a61b2e27c8d",
+    "sheets/edit-trial-report.png": "fc238ede1a8931d0cb74fd81a28c40fde5c613058676bcf58e885a8ea9c3b240",
+    "sheets/edit-visual-source.png": "8107f33eafce76c51fc59ffd747499066e7b61871d69ca6a0ce86c095ada7324",
     "sheets/library-entry-search.png": "1c214e92b63095aea639ea90efdf4395b6f73fbbfc0952347c9ae21c246288e3",
     "sheets/library-template-management.png": "11e67576abfbad477c1eb50632a55959a5e2f8a18f8d639b9c52a077ec7f4006",
     "sheets/library-visual-management.png": "52b0906e31e6a8618eee54d63553f9b20f61241506d7491b09816531201579d9"
@@ -47,11 +47,11 @@
           "ariaLabel": null,
           "role": null,
           "tagName": "div",
-          "text": "面 面なし 正面 背面 両面 呼び径 呼び径なし M3 M3.5 M4 M4.5 M5 M6 M7 M8 M9 M10 M11 M12 M14 M16 M18 M20 M22 M24 M27 M30 管用 直接入力"
+          "text": "面 面なし 正面 背面 両面 呼び径 呼び径なし M3 M3.5 M4 M4.5 M5 M6 M7 M8 M9 M10 M11 M12 M14 M16 M18 M20 M22 M24 M27 M30 管用"
         },
         "target": {
           "x": 0.9765625,
-          "y": 0.5165834780092593
+          "y": 0.5065827546296297
         },
         "targetId": "face-thread"
       },
@@ -64,8 +64,8 @@
           "text": ""
         },
         "target": {
-          "x": 0.9765523274739584,
-          "y": 0.5165834780092593
+          "x": 0.9765625,
+          "y": 0.5551938657407407
         },
         "targetId": "direct-label"
       },
@@ -79,7 +79,7 @@
         },
         "target": {
           "x": 0.9765625,
-          "y": 0.6145471643518519
+          "y": 0.6531575520833334
         },
         "targetId": "ocr-candidate"
       }
@@ -267,7 +267,7 @@
         },
         "target": {
           "x": 0.896484375,
-          "y": 0.6963071469907407
+          "y": 0.7349175347222222
         },
         "targetId": "delete-one-point"
       },
@@ -281,7 +281,7 @@
         },
         "target": {
           "x": 0.9765625,
-          "y": 0.6963071469907407
+          "y": 0.7349175347222222
         },
         "targetId": "delete-all-points"
       }
@@ -297,7 +297,7 @@
         },
         "target": {
           "x": 0.9713541666666666,
-          "y": 0.79931640625
+          "y": 0.8379267939814815
         },
         "targetId": "select-point"
       },
@@ -325,7 +325,7 @@
         },
         "target": {
           "x": 0.9765625,
-          "y": 0.5265842013888888
+          "y": 0.5651945891203703
         },
         "targetId": "nominal-value"
       },
@@ -339,7 +339,7 @@
         },
         "target": {
           "x": 0.896484375,
-          "y": 0.6615849247685185
+          "y": 0.7001953125
         },
         "targetId": "upper-tolerance"
       },
@@ -353,7 +353,7 @@
         },
         "target": {
           "x": 0.9765625,
-          "y": 0.6615849247685185
+          "y": 0.7001953125
         },
         "targetId": "lower-tolerance"
       }
@@ -663,7 +663,7 @@
       }
     ]
   },
-  "htmlSha256": "44b664b19e16261007689f5199123d24692681f13d503efd873c6c6f6c028a41",
+  "htmlSha256": "f71ccedcbdea61ceeed28aa89286b32920bade5faec87f87144ad6200b1327dd",
   "schemaVersion": 1,
-  "sourceSha256": "7a8f0936660555c6e8ac76f99e98c6354d9914c1a0636dc106003e4b51685b53"
+  "sourceSha256": "412c0c288d0a724a1ee3be148ac89abbab019cee64efe8862177b6092ba789e8"
 }
