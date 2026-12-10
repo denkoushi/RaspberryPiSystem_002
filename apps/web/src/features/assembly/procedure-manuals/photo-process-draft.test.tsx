@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   addPhotoProcessBadge, changePhotoProcessBadge, confirmDraftPhoto, getPhotoDraft, getPhotoDraftImage,
-  listPhotoDraftParts, listPhotoProcessBadges, type DraftPhoto, type ProcessBadge,
+  listPhotoDraftParts, listPhotoProcessBadges, requestPhotoProcessSuggestions, type DraftPhoto, type PhotoSuggestion, type ProcessBadge,
 } from '../../../api/domains/assembly/photo-process-annotations';
 
 import { PhotoProcessDraftPage } from './PhotoProcessDraftPage';
@@ -14,12 +14,13 @@ vi.mock('../../../api/domains/assembly/photo-process-annotations', async (import
   ...await importOriginal<typeof import('../../../api/domains/assembly/photo-process-annotations')>(),
   addPhotoProcessBadge: vi.fn(), changePhotoProcessBadge: vi.fn(), confirmDraftPhoto: vi.fn(),
   getPhotoDraft: vi.fn(), getPhotoDraftImage: vi.fn(), listPhotoDraftParts: vi.fn(), listPhotoProcessBadges: vi.fn(),
+  requestPhotoProcessSuggestions: vi.fn(),
 }));
 
 const partNumber = 'TEST-A';
 const makePhoto = (id: number, shootingTarget: string, step: number): DraftPhoto => ({
   partNumber, shootingTarget, step, rowId: `row-${id}`, publishedVersionId: `version-${id}`,
-  assetId: `asset-${id}`, sha256: `hash-${id}`, memo: `メモ${id}`, confirmation: null,
+  assetId: `asset-${id}`, sha256: `hash-${id}`, memo: `メモ${id}`, confirmation: null, suggestion: null,
 });
 const photos = [
   makePhoto(1, '切削', 1), makePhoto(2, '切削', 2), makePhoto(3, '研削', 1),
@@ -70,6 +71,7 @@ beforeEach(() => {
   vi.mocked(getPhotoDraft).mockResolvedValue({ partNumber, partName: '試験部品', machineNames: ['試験機'], photos });
   vi.mocked(listPhotoProcessBadges).mockResolvedValue([first, second]);
   vi.mocked(getPhotoDraftImage).mockResolvedValue(new Blob(['image']));
+  vi.mocked(requestPhotoProcessSuggestions).mockResolvedValue(undefined);
   vi.stubGlobal('URL', class extends URL {
     static createObjectURL = () => 'blob:photo-process-test';
     static revokeObjectURL = () => undefined;
@@ -110,6 +112,8 @@ describe('photo process draft', () => {
     expect(await editor.findByText(/切削・手順2.*メモ2/)).toBeInTheDocument();
     expect(screen.getByLabelText('確定数')).toHaveTextContent('1 / 5');
     expect(confirmDraftPhoto).toHaveBeenCalledOnce();
+    expect(requestPhotoProcessSuggestions).toHaveBeenCalledExactlyOnceWith(partNumber);
+    expect(vi.mocked(confirmDraftPhoto).mock.calls[0][0]).not.toHaveProperty('aiSuggestion');
     expect(vi.mocked(confirmDraftPhoto).mock.calls[0][0]).toMatchObject({
       photo: photos[0], elapsedSeconds: expect.any(Number), badgeId: 'b2', text: '切込み0.25mmで加工する。',
       values: [{ fieldId: 'b2-f4', definitionVersion: 1, value: '0.25', source: 'MEASURED' }],
@@ -119,6 +123,53 @@ describe('photo process draft', () => {
     expect(editor.getByLabelText('切込み')).toHaveValue('0.25');
     expect(editor.getByLabelText('切込みの出どころ')).toHaveValue('MEASURED');
     expect(editor.getByLabelText('文章')).toHaveValue('切込み0.25mmで加工する。');
+  });
+
+  it('shows AI values and checks, clears the yellow on edit, and saves the originally shown suggestion', async () => {
+    const suggestion: PhotoSuggestion = {
+      badgeId: 'b2',
+      values: [{ fieldId: 'b2-f4', definitionVersion: 1, value: '0.4', source: 'DRAWING', evidence: '0.4' }],
+      text: '切削：切削（切込み 0.4mm）。',
+      checks: [
+        { fieldId: null, reason: '工程を確認してください' },
+        { fieldId: 'b2-f4', reason: '図面の寸法 0.2〜0.3 に合いません' },
+      ],
+      generator: { model: 'test-model', promptVersion: '1' },
+    };
+    vi.mocked(getPhotoDraft).mockResolvedValue({
+      partNumber, partName: '試験部品', machineNames: [],
+      photos: [{ ...photos[0], suggestion }, ...photos.slice(1)],
+    });
+    vi.mocked(requestPhotoProcessSuggestions).mockRejectedValue(new Error('generation unavailable'));
+    vi.mocked(confirmDraftPhoto).mockImplementation(async (input) => ({
+      id: 91, badgeId: input.badgeId, values: input.values, text: input.text,
+    }));
+    show();
+    await selectPart();
+
+    const editor = within(screen.getByRole('complementary', { name: '写真の確定' }));
+    const input = await editor.findByLabelText('切込み');
+    expect(editor.getByRole('button', { name: '切削' })).toHaveAttribute('aria-pressed', 'true');
+    expect(input).toHaveValue('0.4');
+    expect(input).toHaveClass('!bg-amber-400');
+    expect(editor.getByLabelText('切込みの出どころ')).toHaveValue('DRAWING');
+    expect(editor.getByLabelText('文章')).toHaveValue(suggestion.text);
+    expect(editor.getByText('工程を確認してください')).toHaveClass('text-red-400');
+    const warning = editor.getByText('図面の寸法 0.2〜0.3 に合いません');
+    expect(warning.parentElement).toHaveClass('text-red-400');
+    expect(input).toHaveAccessibleDescription(warning.textContent);
+
+    fireEvent.change(input, { target: { value: '0.25' } });
+    expect(input).not.toHaveClass('!bg-amber-400');
+    fireEvent.click(editor.getByRole('button', { name: '確定' }));
+    await waitFor(() => expect(confirmDraftPhoto).toHaveBeenCalledOnce());
+    const saved = vi.mocked(confirmDraftPhoto).mock.calls[0][0];
+    expect(saved.values).toEqual([{ fieldId: 'b2-f4', definitionVersion: 1, value: '0.25', source: 'DRAWING' }]);
+    expect(saved.aiSuggestion).toEqual({
+      badgeId: suggestion.badgeId, text: suggestion.text, generator: suggestion.generator,
+      values: [{ fieldId: 'b2-f4', definitionVersion: 1, value: '0.4', source: 'DRAWING' }],
+    });
+    expect(requestPhotoProcessSuggestions).toHaveBeenCalledExactlyOnceWith(partNumber);
   });
 
   it('retains the open form and count when confirmation fails', async () => {

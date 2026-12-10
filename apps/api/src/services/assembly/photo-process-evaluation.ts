@@ -19,6 +19,7 @@ export const photoProcessSuggestionSchema = z.strictObject({
 });
 
 export const photoProcessAiSuggestionSchema = photoProcessSuggestionSchema.extend({
+  badgeId: photoProcessSuggestionSchema.shape.badgeId.nullable(),
   generator: z.strictObject({
     model: z.string().trim().min(1).max(200),
     promptVersion: z.string().trim().min(1).max(200),
@@ -52,6 +53,10 @@ export function photoProcessSplit(sha256: string, shootingTarget: string): Photo
 type EvaluationDb = Pick<Prisma.TransactionClient, 'photoProcessAnnotation'>;
 
 export async function loadPhotoProcessGold(db: EvaluationDb, onlySplit?: PhotoProcessSplit): Promise<PhotoProcessGold[]> {
+  return (await loadPhotoProcessGoldWithSource(db, onlySplit)).map(({ source: _source, ...row }) => row);
+}
+
+export async function loadPhotoProcessGoldWithSource(db: EvaluationDb, onlySplit?: PhotoProcessSplit) {
   const annotations = await db.photoProcessAnnotation.findMany({
     where: { confirmations: { some: {} } },
     select: {
@@ -59,19 +64,21 @@ export async function loadPhotoProcessGold(db: EvaluationDb, onlySplit?: PhotoPr
       shootingTarget: true,
       confirmations: {
         ...latestPhotoProcessConfirmation,
-        select: { badgeId: true, values: true, text: true, elapsedSeconds: true, aiSuggestion: true },
+        select: {
+          badgeId: true, values: true, text: true, elapsedSeconds: true, aiSuggestion: true,
+          source: { select: { partNumber: true, memo: true } },
+        },
       },
     },
   });
 
-  const gold: PhotoProcessGold[] = [];
-  for (const annotation of annotations) {
+  return annotations.flatMap((annotation) => {
     const split = photoProcessSplit(annotation.sha256, annotation.shootingTarget);
-    if (onlySplit && split !== onlySplit) continue;
+    if (onlySplit && split !== onlySplit) return [];
     const [latest] = annotation.confirmations;
     // Select the latest first, so an assisted confirmation cannot expose a stale human-only answer.
-    if (!latest || (split === 'holdout' && latest.aiSuggestion !== null)) continue;
-    gold.push({
+    if (!latest || (split === 'holdout' && latest.aiSuggestion !== null)) return [];
+    return [{
       annotationKey: photoProcessAnnotationKey(annotation),
       split,
       badgeId: latest.badgeId,
@@ -79,9 +86,9 @@ export async function loadPhotoProcessGold(db: EvaluationDb, onlySplit?: PhotoPr
       text: latest.text,
       elapsedSeconds: latest.elapsedSeconds,
       aiSuggestion: photoProcessAiSuggestionSchema.nullable().parse(latest.aiSuggestion),
-    });
-  }
-  return gold;
+      source: { ...latest.source, shootingTarget: annotation.shootingTarget },
+    }];
+  });
 }
 
 export function loadPhotoProcessLearningExamples(db: EvaluationDb): Promise<PhotoProcessGold[]> {
@@ -102,7 +109,10 @@ function numericValue(value: string): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
-export function scorePhotoProcess(expected: PhotoProcessSuggestionLike, suggestion: PhotoProcessSuggestionLike | null): PhotoProcessScore {
+export function scorePhotoProcess(
+  expected: PhotoProcessSuggestionLike,
+  suggestion: Omit<PhotoProcessAiSuggestion, 'generator'> | null,
+): PhotoProcessScore {
   const badgeMatch = suggestion?.badgeId === expected.badgeId;
   const values = new Map(suggestion?.values.map(({ fieldId, value }) => [fieldId, value.trim()]));
   let valuesMatch = values.size === expected.values.length && values.size === suggestion?.values.length;

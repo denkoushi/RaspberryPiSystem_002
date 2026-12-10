@@ -1,14 +1,18 @@
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
 
+import { ApiError } from '../../lib/errors.js';
 import { PhotoProcessAnnotationService } from '../../services/assembly/photo-process-annotation.service.js';
 import { photoProcessBadgeColors, PhotoProcessBadgeService } from '../../services/assembly/photo-process-badge.service.js';
 import { photoProcessAiSuggestionSchema, photoProcessSuggestionSchema } from '../../services/assembly/photo-process-evaluation.js';
+import { PhotoProcessSuggestionService } from '../../services/assembly/photo-process-suggestion.service.js';
+import { normalizeWorkInstructionPartNumber } from '../../services/work-instructions/domain/normalization.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 
 const label = z.string().trim().min(1).max(200);
 const id = z.string().guid();
 const { badgeId } = photoProcessSuggestionSchema.shape;
+const generatingParts = new Set<string>();
 const badgeFields = {
   name: z.string().trim().min(1).max(80),
   color: z.enum(photoProcessBadgeColors),
@@ -33,9 +37,11 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
   allowWriteKiosk: preHandlerHookHandler;
   annotations?: Pick<PhotoProcessAnnotationService, 'listParts' | 'readDraft' | 'readImage' | 'confirm'>;
   badges?: Pick<PhotoProcessBadgeService, 'list' | 'add' | 'change'>;
+  suggestions?: Pick<PhotoProcessSuggestionService, 'generateForPart'>;
 }) {
   const annotations = options.annotations ?? new PhotoProcessAnnotationService();
   const badges = options.badges ?? new PhotoProcessBadgeService();
+  const suggestions = options.suggestions ?? new PhotoProcessSuggestionService(undefined, annotations);
   const path = '/assembly/photo-process-annotations';
   const view = { preHandler: options.allowView };
   const write = { preHandler: options.allowWriteKiosk };
@@ -44,6 +50,19 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
 
   app.get(`${path}/draft`, view, async (request) =>
     annotations.readDraft(z.object({ partNumber: label }).parse(request.query).partNumber));
+
+  app.post(`${path}/parts/:partNumber/suggestions`, view, async (request, reply) => {
+    const { partNumber: input } = z.object({ partNumber: label }).parse(request.params);
+    const partNumber = normalizeWorkInstructionPartNumber(input);
+    if (!partNumber) throw new ApiError(400, '品番が必要です');
+    if (!generatingParts.has(partNumber)) {
+      generatingParts.add(partNumber);
+      void suggestions.generateForPart(partNumber)
+        .catch((err) => request.log.warn({ err, partNumber }, 'photo process suggestion job failed'))
+        .finally(() => generatingParts.delete(partNumber));
+    }
+    return reply.code(202).send();
+  });
 
   app.get(`${path}/photos/:assetId`, {
     ...view, config: { rateLimit: { max: 600, timeWindow: '1 minute' } },

@@ -1,33 +1,46 @@
 /**
  * 確定履歴から写真の工程付けを採点する。DB は読み取り専用。
- * 使用方法: pnpm --filter @raspi-system/api exec tsx src/scripts/evaluate-photo-process.ts
+ * 使用方法: pnpm --filter @raspi-system/api exec tsx src/scripts/evaluate-photo-process.ts [--generate]
  */
 import {
   emptyPhotoProcessBaseline,
-  loadPhotoProcessGold,
+  loadPhotoProcessGoldWithSource,
   photoProcessTemplateBaseline,
   scorePhotoProcess,
   summarizePhotoProcessEvaluation,
   summarizePhotoProcessScores,
   type PhotoProcessGold,
+  type PhotoProcessAiSuggestion,
   type PhotoProcessSuggestionLike,
 } from '../services/assembly/photo-process-evaluation.js';
 
-function evaluateSplit(gold: PhotoProcessGold[], template: PhotoProcessSuggestionLike | null) {
-  const cases = gold.map((expected) => ({
-    recordedAiSuggestion: scorePhotoProcess(expected, expected.aiSuggestion),
+function evaluateSplit(
+  gold: PhotoProcessGold[],
+  template: PhotoProcessSuggestionLike | null,
+  generated?: ReadonlyMap<string, PhotoProcessAiSuggestion | null>,
+) {
+  const candidates = gold.map((expected) => generated ? generated.get(expected.annotationKey) ?? null : expected.aiSuggestion);
+  const cases = gold.map((expected, index) => ({
+    candidate: scorePhotoProcess(expected, candidates[index]),
     emptyBaseline: scorePhotoProcess(expected, emptyPhotoProcessBaseline),
     templateBaseline: scorePhotoProcess(expected, template),
     elapsedSeconds: expected.elapsedSeconds,
   }));
-  const summarize = (kind: 'recordedAiSuggestion' | 'emptyBaseline' | 'templateBaseline') =>
+  const summarize = (kind: 'candidate' | 'emptyBaseline' | 'templateBaseline') =>
     summarizePhotoProcessScores(cases.map((row) => ({ ...row[kind], elapsedSeconds: row.elapsedSeconds })));
   const compare = (baseline: 'emptyBaseline' | 'templateBaseline') =>
-    summarizePhotoProcessEvaluation(cases.map((row) => ({ baseline: row[baseline], candidate: row.recordedAiSuggestion })));
+    summarizePhotoProcessEvaluation(cases.map((row) => ({ baseline: row[baseline], candidate: row.candidate })));
 
   return {
-    recordedAiSuggestionCount: gold.filter(({ aiSuggestion }) => aiSuggestion !== null).length,
-    recordedAiSuggestion: summarize('recordedAiSuggestion'),
+    ...(generated ? {
+      generatedSuggestionCount: candidates.filter((candidate) => candidate !== null).length,
+      generationFailedCount: candidates.filter((candidate) => candidate === null).length,
+      models: [...new Set(candidates.flatMap((candidate) => candidate ? [candidate.generator.model] : []))],
+      generatedSuggestion: summarize('candidate'),
+    } : {
+      recordedAiSuggestionCount: candidates.filter((candidate) => candidate !== null).length,
+      recordedAiSuggestion: summarize('candidate'),
+    }),
     emptyBaseline: summarize('emptyBaseline'),
     templateBaseline: summarize('templateBaseline'),
     comparedToEmpty: compare('emptyBaseline'),
@@ -40,12 +53,18 @@ const { logger } = await import('../lib/logger.js');
 logger.level = 'silent';
 const { prisma } = await import('../lib/prisma.js');
 try {
-  const gold = await loadPhotoProcessGold(prisma);
+  const gold = await loadPhotoProcessGoldWithSource(prisma);
   const template = photoProcessTemplateBaseline(gold);
+  let generated: Map<string, PhotoProcessAiSuggestion | null> | undefined;
+  if (process.argv.includes('--generate')) {
+    const { PhotoProcessSuggestionService } = await import('../services/assembly/photo-process-suggestion.service.js');
+    const suggestions = await new PhotoProcessSuggestionService(prisma).generateForEvaluation(gold.map(({ source }) => source));
+    generated = new Map(gold.map(({ annotationKey }, index) => [annotationKey, suggestions[index]]));
+  }
   console.log(JSON.stringify({
     templateBadgeId: template?.badgeId ?? null,
-    improvement: evaluateSplit(gold.filter(({ split }) => split === 'improvement'), template),
-    holdout: evaluateSplit(gold.filter(({ split }) => split === 'holdout'), template),
+    improvement: evaluateSplit(gold.filter(({ split }) => split === 'improvement'), template, generated),
+    holdout: evaluateSplit(gold.filter(({ split }) => split === 'holdout'), template, generated),
   }));
 } finally {
   await prisma.$disconnect();

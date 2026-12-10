@@ -37,6 +37,16 @@ export type PhotoConfirmation = {
   text: string;
 };
 
+type AiSuggestion = Omit<PhotoConfirmation, 'id' | 'badgeId'> & {
+  badgeId: string | null;
+  generator: { model: string; promptVersion: string };
+};
+
+export type PhotoSuggestion = Omit<AiSuggestion, 'values'> & {
+  values: Array<PhotoFieldValue & { evidence: string | null }>;
+  checks: Array<{ fieldId: string | null; reason: string }>;
+};
+
 type PhotoLocation = {
   partNumber: string;
   shootingTarget: string;
@@ -50,6 +60,7 @@ type PhotoLocation = {
 export type DraftPhoto = PhotoLocation & {
   memo: string;
   confirmation: PhotoConfirmation | null;
+  suggestion: PhotoSuggestion | null;
 };
 
 export type PhotoDraft = {
@@ -66,6 +77,7 @@ type ConfirmPhotoInput = {
   text: string;
   elapsedSeconds: number;
   employeeTagUid?: string;
+  aiSuggestion?: AiSuggestion;
 };
 
 type BadgeChange = Partial<Pick<ProcessBadge, 'name' | 'color' | 'enabled'>> & { move?: 'up' | 'down' };
@@ -80,6 +92,10 @@ export async function listPhotoDraftParts(signal: AbortSignal) {
 export async function getPhotoDraft(partNumber: string, signal: AbortSignal) {
   const { data } = await api.get<PhotoDraft>(`${path}/draft`, { params: { partNumber }, signal });
   return data;
+}
+
+export async function requestPhotoProcessSuggestions(partNumber: string) {
+  await api.post(`${path}/parts/${encodeURIComponent(partNumber)}/suggestions`);
 }
 
 export async function getPhotoDraftImage(assetId: string) {

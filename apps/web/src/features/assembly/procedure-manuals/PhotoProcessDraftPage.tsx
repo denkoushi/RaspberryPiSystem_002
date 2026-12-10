@@ -5,6 +5,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { resolveAssemblyOperatorNfc } from '../../../api/client';
 import {
   confirmDraftPhoto, getPhotoDraft, getPhotoDraftImage, listPhotoDraftParts, listPhotoProcessBadges,
+  requestPhotoProcessSuggestions,
   type DraftPhoto, type PhotoDraft, type PhotoFieldValue, type ProcessBadge,
 } from '../../../api/domains/assembly/photo-process-annotations';
 import { useNearViewportOnce } from '../../../hooks/useNearViewportOnce';
@@ -67,6 +68,9 @@ export function PhotoProcessDraftPage() {
   const workshop = kioskAssemblyManualsWorkshopPath() + (typeof location.state?.workshopSearch === 'string' ? location.state.workshopSearch : '');
 
   useEffect(() => () => cache.clear(), [cache]);
+  useEffect(() => {
+    if (part) void requestPhotoProcessSuggestions(part).catch(() => undefined);
+  }, [part]);
   useEffect(() => {
     if (!selection || !scrollOnOpen.current) return;
     scrollOnOpen.current = false;
@@ -243,11 +247,15 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
   onConfirm: (input: ConfirmInput) => void;
 }) {
   const formId = useId();
-  const [badgeId, setBadgeId] = useState(photo.confirmation?.badgeId);
-  const [text, setText] = useState(photo.confirmation?.text ?? '');
+  const [suggestion] = useState(() => photo.confirmation ? null : photo.suggestion);
+  const initial = photo.confirmation ?? suggestion;
+  const [badgeId, setBadgeId] = useState(initial?.badgeId ?? undefined);
+  const [text, setText] = useState(initial?.text ?? '');
   const [values, setValues] = useState<Record<string, PhotoFieldValue>>(
-    () => Object.fromEntries(photo.confirmation?.values.map((value) => [value.fieldId, value]) ?? []),
+    () => Object.fromEntries(initial?.values.map(({ fieldId, definitionVersion, value, source }) =>
+      [fieldId, { fieldId, definitionVersion, value, source }]) ?? []),
   );
+  const [editedFields, setEditedFields] = useState(() => new Set<string>());
   const [armed, setArmed] = useState(false);
   const [scannedEmployee, setScannedEmployee] = useState<{ uid: string; name: string }>();
   const [employeeError, setEmployeeError] = useState<string>();
@@ -277,6 +285,11 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
       values: fields.map((field) => ({ ...fieldValue(field), definitionVersion: field.definitionVersion })),
       elapsedSeconds: Math.max(0, Math.floor((performance.now() - openedAt) / 1000)),
       ...(scannedEmployee && { employeeTagUid: scannedEmployee.uid }),
+      ...(suggestion && { aiSuggestion: {
+        badgeId: suggestion.badgeId, text: suggestion.text, generator: suggestion.generator,
+        values: suggestion.values.map(({ fieldId, definitionVersion, value, source }) =>
+          ({ fieldId, definitionVersion, value, source })),
+      } }),
     });
   }
 
@@ -291,14 +304,23 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
             onClick={() => setBadgeId(item.id)}>{item.name}</button>
         ))}
       </div>
+      {suggestion?.checks.filter(({ fieldId }) => fieldId === null).map(({ reason }) =>
+        <p className="text-sm text-red-400" key={reason}>{reason}</p>)}
       {fields.map((field) => {
         const value = fieldValue(field);
         const id = `${formId}-${field.id}`;
+        const filledByAi = !editedFields.has(field.id) && suggestion?.values.some(({ fieldId }) => fieldId === field.id);
+        const checks = suggestion?.checks.filter(({ fieldId }) => fieldId === field.id) ?? [];
         return (
           <div className="photo-process-field" key={field.id}>
             <label htmlFor={id}>{field.name}</label>
             <input id={id} value={value.value} maxLength={500} disabled={busy || !badge?.enabled}
-              onChange={(event) => setValues({ ...values, [field.id]: { ...value, value: event.target.value } })} />
+              className={filledByAi ? '!bg-amber-400 !text-slate-950' : undefined}
+              aria-describedby={checks.length ? `${id}-checks` : undefined}
+              onChange={(event) => {
+                setEditedFields((previous) => new Set(previous).add(field.id));
+                setValues({ ...values, [field.id]: { ...value, value: event.target.value } });
+              }} />
             <span>{field.unit}</span>
             <select aria-label={`${field.name}の出どころ`} value={value.source ?? ''} disabled={busy || !badge?.enabled}
               onChange={(event) => {
@@ -307,6 +329,9 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
               }}>
               {sources.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select>
+            {checks.length > 0 && <div id={`${id}-checks`} className="col-span-full text-sm text-red-400">
+              {checks.map(({ reason }) => <p key={reason}>{reason}</p>)}
+            </div>}
           </div>
         );
       })}
