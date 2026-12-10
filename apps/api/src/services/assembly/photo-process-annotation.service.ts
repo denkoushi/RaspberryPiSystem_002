@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
+import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import type { DurableFileStorePort } from '../file-storage/durable-file-store.port.js';
 import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-errors.js';
@@ -127,7 +128,8 @@ export class PhotoProcessAnnotationService {
         `;
       }, { maxWait: 300, timeout: 800 });
       return rows.map(({ machineName }) => machineName);
-    } catch {
+    } catch (error) {
+      logger.warn({ err: error, partNumber }, 'photo process draft: machine name lookup failed');
       return [];
     }
   }
@@ -180,6 +182,10 @@ export class PhotoProcessAnnotationService {
     }
 
     const liveSlots = new Set(photos.map(slot));
+    const liveIdentities = new Set(photos.map(identity));
+    // Live photos are already in work-instruction row order, then step order.
+    const rowRank = new Map<string, number>();
+    photos.forEach((photo, index) => { if (!rowRank.has(photo.rowId)) rowRank.set(photo.rowId, index); });
     const restored = new Set<string>();
     for (const { annotation, step, partNumber, rowId, publishedVersionId, assetId, mimeType, memo } of retained) {
       const photo = {
@@ -188,11 +194,14 @@ export class PhotoProcessAnnotationService {
       };
       // Keep one retained copy of each missing photo within the same step.
       const key = JSON.stringify([slot(photo), photo.sha256]);
-      if (liveSlots.has(slot(photo)) || restored.has(key)) continue;
+      // A confirmed photo that is still published elsewhere is shown there only.
+      if (liveSlots.has(slot(photo)) || liveIdentities.has(identity(photo)) || restored.has(key)) continue;
       restored.add(key);
       photos.push(photo);
     }
-    photos.sort((a, b) => a.shootingTarget.localeCompare(b.shootingTarget, 'ja') || a.step - b.step);
+    const rank = (photo: DraftPhoto) => rowRank.get(photo.rowId) ?? Number.MAX_SAFE_INTEGER;
+    photos.sort((a, b) => a.shootingTarget.localeCompare(b.shootingTarget, 'ja') || rank(a) - rank(b)
+      || a.rowId.localeCompare(b.rowId) || a.step - b.step);
     return {
       partNumber,
       partName: partName?.partName ?? null,

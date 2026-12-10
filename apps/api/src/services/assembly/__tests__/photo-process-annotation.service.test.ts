@@ -109,15 +109,15 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
     expect(fields).toContainEqual(expect.objectContaining({ id: 'b3-f5', name: '公差', unit: '±mm' }));
   });
 
-  it('searches published parts and composes the draft in process and step order without copying photos', async () => {
+  it('searches published parts and composes the draft in target, work-instruction row and step order without copying photos', async () => {
     await addPhoto('B', partNumber, 11);
     await addPhoto('A', partNumber, 12, [4, 2]);
     await addPhoto('A', partNumber, 13, [1]);
     await addPhoto('C', `${partNumber}-PRIVATE`, 14, [1], false);
     expect(await service.listParts(partNumber.toLowerCase())).toEqual({ parts: [partNumber], hasMore: false });
     const draft = await service.readDraft(partNumber);
-    expect(draft.photos.map(({ shootingTarget, step }) => [shootingTarget, step])).toEqual([['A', 1], ['A', 2], ['A', 4], ['B', 1]]);
-    expect(draft.photos[0]).toMatchObject({ sha256: asset.sha256, memo: '原本メモ 1', confirmation: null });
+    expect(draft.photos.map(({ shootingTarget, step }) => [shootingTarget, step])).toEqual([['A', 2], ['A', 4], ['A', 1], ['B', 1]]);
+    expect(draft.photos[0]).toMatchObject({ sha256: asset.sha256, memo: '原本メモ 2', confirmation: null });
     expect(draft.machineNames).toEqual([]);
     expect(await service.readImage(asset.id)).toMatchObject({ bytes, mimeType: 'image/png' });
     await expect(store.stat(key())).rejects.toMatchObject({ code: 'ENOENT' });
@@ -141,6 +141,23 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
       await db.csvDashboardRow.delete({ where: { id: row.id } });
       if (!existing) await db.csvDashboard.delete({ where: { id } });
     }
+  });
+
+  it('shows a confirmed photo once after a newer published version moves it to another step', async () => {
+    const part = `${partNumber}-MOVE`;
+    const photo = await addPhoto('段取', part, 41, [2]);
+    const confirmed = await service.confirm(input(photo), deviceId);
+    const snapshot = { partNumber: part, shootingTarget: '段取', contentHash: 'b'.repeat(64), sourceModified: new Date(), rawManifest: {} };
+    const version = await db.workInstructionSourceVersion.create({ data: {
+      ...snapshot, rowId: photo.rowId,
+      steps: { create: [{ step: 1, text: '原本メモ 1', imageAssetId: asset.id, imageSha256: asset.sha256 }] },
+    } });
+    await db.workInstructionSourcePublication.updateMany({
+      where: { rowId: photo.rowId }, data: { latestVersionId: version.id, publishedVersionId: version.id },
+    });
+    const draft = await service.readDraft(part);
+    expect(draft.photos.map(({ step, publishedVersionId }) => [step, publishedVersionId])).toEqual([[1, version.id]]);
+    expect(draft.photos[0].confirmation?.id).toBe(confirmed.id);
   });
 
   it('appends confirmations, shares by hash and target, and reads retained photos after source deletion', async () => {

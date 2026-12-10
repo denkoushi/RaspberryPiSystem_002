@@ -56,6 +56,12 @@ export function PhotoProcessDraftPage() {
     const narrow = window.matchMedia?.('(max-width: 1000px)').matches;
     (narrow ? side.current : selectedRow.current)?.scrollIntoView?.({ block: 'nearest' });
   }, [selection]);
+  useEffect(() => {
+    // Opening a part starts on its first unconfirmed photo, as in the agreed mock.
+    if (selection || !draft.data || draft.data.partNumber !== part) return;
+    const first = draft.data.photos.find((photo) => !photo.confirmation) ?? draft.data.photos[0];
+    if (first) setSelection({ key: photoKey(first), openedAt: performance.now(), sequence: ++sequence.current });
+  }, [draft.data, part, selection]);
 
   function open(photo: DraftPhoto) {
     confirmation.reset();
