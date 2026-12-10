@@ -107,7 +107,7 @@ export function parsePhotoProcessSuggestion(raw: string, badges: readonly Sugges
 const normalize = (value: string) => value.normalize('NFKC').replace(/−/g, '-').trim();
 const comparisonUnit = (unit: string) => normalize(unit).replace(/^±\s*/, '');
 
-function readNumber(value: string, unit: string) {
+export function readNumber(value: string, unit: string) {
   const normalized = normalize(value);
   const match = (unit.startsWith('±') ? normalized.replace(/^±\s*/, '') : normalized)
     .match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(.*)$/);
