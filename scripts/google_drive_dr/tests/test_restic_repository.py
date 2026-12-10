@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from google_drive_dr.command_port import CommandError, CommandResult
 from google_drive_dr.restic_repository import (
     DEFAULT_REPOSITORY,
+    InsufficientCapacityError,
     ResticMaintenanceError,
     ResticRepository,
     ResticRepositoryConfig,
@@ -83,6 +84,22 @@ class ResticRepositoryTests(unittest.TestCase):
             self.assertEqual(report.free_bytes, 100 * 1024**3)
             self.assertGreaterEqual(report.reserve_bytes, 20 * 1024**3)
             self.assertEqual(commands.calls[0][0], ["rclone", "about", "google-drive:", "--json"])
+
+    def test_capacity_keeps_measured_free_bytes_when_insufficient(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = ResticRepository(self.config(temporary), FakeCommands())
+            with self.assertRaises(InsufficientCapacityError) as caught:
+                repository.remote_capacity(100 * 1024**3)
+            self.assertEqual(caught.exception.report.free_bytes, 100 * 1024**3)
+            self.assertFalse(caught.exception.report.sufficient)
+
+    def test_capacity_does_not_treat_missing_metadata_as_zero_free_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            commands = mock.Mock()
+            commands.run.return_value = CommandResult(0, b"{}")
+            repository = ResticRepository(self.config(temporary), commands)
+            with self.assertRaisesRegex(ResticRepositoryError, "metadata is invalid"):
+                repository.remote_capacity(10)
 
     def test_backup_order_and_sunday_prune_contract(self) -> None:
         commands = FakeCommands()
