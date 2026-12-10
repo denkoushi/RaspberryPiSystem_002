@@ -5,7 +5,7 @@ import { toJstDate } from '../../lib/jst-date.js';
 import { prisma } from '../../lib/prisma.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
 import type { TextCompletionPort } from '../inference/ports/text-completion.port.js';
-import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
+import { createBusinessHermesSession } from '../inference/runtime/business-hermes-session.js';
 import type { DictationEvaluationSnapshot } from './procedure-dictation-evaluation.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { compareStrings, loadPublishedProcedures, type ProcedureSite, type PublishedProcedure } from './procedure-published-examples.js';
@@ -30,12 +30,11 @@ export async function learnSiteVocabulary(site: ProcedureSite, options: { now: D
   const documents = await loadPublishedProcedures(site);
   const latest = await prisma.assemblyProcedureLearningSnapshot.findFirst({ where: { site, vocabularyBuiltAt: { not: null } }, orderBy: { createdAt: 'desc' } });
   if (latest?.vocabularyBuiltAt && latest.vocabularyDocuments === documents.length && documents.every(d => d.updatedAt <= latest.vocabularyBuiltAt!)) return 'skipped';
-  const runtime = getLocalLlmRuntimeController();
   const background = env.BUSINESS_HERMES_BACKGROUND_ENABLED === 'true';
-  let held = false;
+  const session = createBusinessHermesSession({ skip: background || !documents.length });
   const candidates: string[] = [];
   try {
-    if (documents.length && runtime && !background) { await runtime.ensureReady('business_hermes'); held = true; }
+    await session.ensureReady();
     const text = documents.length ? options.text ?? getInferenceRuntime().createTextCompletionPort() : null;
     for (let offset = 0; offset < documents.length; offset += 20) {
       options.signal?.throwIfAborted();
@@ -48,7 +47,7 @@ export async function learnSiteVocabulary(site: ProcedureSite, options: { now: D
       });
       candidates.push(...schema.parse(JSON.parse(response.rawText)).terms);
     }
-  } finally { if (held && runtime) await runtime.release('business_hermes'); }
+  } finally { await session.release(); }
   options.signal?.throwIfAborted();
   const terms = validateVocabulary(site, candidates, documents);
   if (options.dryRun) return 'skipped';

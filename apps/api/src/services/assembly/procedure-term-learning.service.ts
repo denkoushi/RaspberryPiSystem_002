@@ -5,7 +5,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
 import { InferenceDeferredError, type TextCompletionPort } from '../inference/ports/text-completion.port.js';
-import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
+import { createBusinessHermesSession } from '../inference/runtime/business-hermes-session.js';
 import { evaluateProcedureDictation } from './procedure-dictation-evaluation.service.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { ASSEMBLY_SITE_CONTEXT, GRINDING_SITE_CONTEXT } from './procedure-site-context.js';
@@ -58,11 +58,10 @@ export async function runProcedureTermLearningOnce(options: { dryRun?: boolean; 
         select: { id: true, documentId: true, aiText: true, finalText: true }
       });
       const pairs: Pair[] = [];
-      const runtime = getLocalLlmRuntimeController();
       const background = env.BUSINESS_HERMES_BACKGROUND_ENABLED === 'true';
-      let held = false;
+      const session = createBusinessHermesSession({ skip: background || !rows.length });
       try {
-        if (rows.length && runtime && !background) { await runtime.ensureReady('business_hermes'); held = true; }
+        await session.ensureReady();
         const text = rows.length ? options.text ?? getInferenceRuntime().createTextCompletionPort() : null;
         for (let offset = 0; offset < rows.length; offset += 40) {
           options.signal?.throwIfAborted();
@@ -76,7 +75,7 @@ export async function runProcedureTermLearningOnce(options: { dryRun?: boolean; 
           });
           pairs.push(...proposalSchema.parse(JSON.parse(response.rawText)).pairs);
         }
-      } finally { if (held && runtime) await runtime.release('business_hermes'); }
+      } finally { await session.release(); }
       options.signal?.throwIfAborted();
       const terms = validateTerms(site, pairs, rows);
       if (!options.dryRun) {

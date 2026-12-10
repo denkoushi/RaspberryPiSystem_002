@@ -18,3 +18,15 @@ it('preserves the score when whitespace is added to field values and text', () =
     expect(scorePhotoProcess(expected, suggestion)).toEqual(scorePhotoProcess(expected, expected));
   }));
 });
+
+it('keeps the badge and field score when only the text changes', () => {
+  fc.assert(fc.property(fc.array(fc.string()), fc.string(), (values, text) => {
+    const expected = {
+      badgeId: 'b3',
+      values: values.map((value, index) => ({ fieldId: `field-${index}`, definitionVersion: 1, value, source: null })),
+      text,
+    };
+    expect(scorePhotoProcess(expected, { ...expected, text: `${text}。` }))
+      .toMatchObject({ kept: false, keptIgnoringText: true });
+  }));
+});

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { ApiError } from '../../lib/errors.js';
 import { isLoopbackAddress } from '../../lib/loopback-address.js';
+import { createSerialQueue } from '../../lib/serial-queue.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 
 const requestSchema = z.object({
@@ -39,15 +40,7 @@ function requireSchedulerLeader(app: FastifyInstance, expectedGeneration?: numbe
 
 /** Host-local control used only to quiesce the expensive signage renderer. */
 export function registerDeployWorkloadRoute(app: FastifyInstance): void {
-  let operationTail: Promise<void> = Promise.resolve();
-  const runExclusive = <T>(operation: () => Promise<T>): Promise<T> => {
-    const result = operationTail.then(operation, operation);
-    operationTail = result.then(
-      () => undefined,
-      () => undefined
-    );
-    return result;
-  };
+  const runExclusive = createSerialQueue();
 
   app.post('/system/deploy-workload/internal', {
     config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT },

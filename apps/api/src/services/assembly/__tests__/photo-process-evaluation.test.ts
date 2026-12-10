@@ -35,17 +35,19 @@ describe('photo process scoring', () => {
       text: `\t${expected.text}\n`,
     };
     expect(scorePhotoProcess(expected, suggestion)).toEqual({
-      badgeMatch: true, kept: true, numericErrors: 0, fieldOmissions: 0,
+      badgeMatch: true, kept: true, keptIgnoringText: true, numericErrors: 0, fieldOmissions: 0,
     });
-    expect(scorePhotoProcess(expected, { ...suggestion, text: '別の文。' }).kept).toBe(false);
-    expect(scorePhotoProcess(expected, { ...suggestion, badgeId: 'b4' })).toMatchObject({ badgeMatch: false, kept: false });
+    expect(scorePhotoProcess(expected, { ...suggestion, text: '別の文。' }))
+      .toMatchObject({ kept: false, keptIgnoringText: true });
+    expect(scorePhotoProcess(expected, { ...suggestion, badgeId: 'b4' }))
+      .toMatchObject({ badgeMatch: false, kept: false, keptIgnoringText: false });
   });
 
   it('counts wrong numeric values separately from missing and blank fields', () => {
     const [diameter, speed, finish] = expected.values;
     const suggestion = { ...expected, values: [{ ...diameter, value: '0.03' }, { ...speed, value: '  ' }] };
     expect(scorePhotoProcess(expected, suggestion)).toEqual({
-      badgeMatch: true, kept: false, numericErrors: 1, fieldOmissions: 2,
+      badgeMatch: true, kept: false, keptIgnoringText: false, numericErrors: 1, fieldOmissions: 2,
     });
     expect(scorePhotoProcess(expected, { ...expected, values: [{ ...diameter, value: '不明' }, speed, finish] })
       .numericErrors).toBe(1);
@@ -73,20 +75,22 @@ describe('photo process scoring', () => {
 
   it('summarizes rates, error totals and the median elapsed time', () => {
     const empty = scorePhotoProcess(expected, emptyPhotoProcessBaseline);
-    expect(empty).toEqual({ badgeMatch: false, kept: false, numericErrors: 0, fieldOmissions: 3 });
+    expect(empty).toEqual({ badgeMatch: false, kept: false, keptIgnoringText: false, numericErrors: 0, fieldOmissions: 3 });
     const wrongNumber = scorePhotoProcess(expected, { ...expected, values: [{ ...expected.values[0], value: '0.01' }] });
     const scores = [
       { ...scorePhotoProcess(expected, expected), elapsedSeconds: 41 },
       { ...empty, elapsedSeconds: 100 },
       { ...wrongNumber, elapsedSeconds: 12 },
-      { ...empty, elapsedSeconds: 20 },
+      { ...scorePhotoProcess(expected, { ...expected, text: '別の文。' }), elapsedSeconds: 20 },
     ];
     expect(summarizePhotoProcessScores(scores)).toEqual({
-      cases: 4, badgeMatchRate: 0.5, keptRate: 0.25, numericErrors: 1, fieldOmissions: 8, medianElapsedSeconds: 30.5,
+      cases: 4, badgeMatchRate: 0.75, keptRate: 0.25, keptIgnoringTextRate: 0.5,
+      numericErrors: 1, fieldOmissions: 5, medianElapsedSeconds: 30.5,
     });
     expect(summarizePhotoProcessScores(scores.slice(0, 3)).medianElapsedSeconds).toBe(41);
     expect(summarizePhotoProcessScores([])).toEqual({
-      cases: 0, badgeMatchRate: null, keptRate: null, numericErrors: 0, fieldOmissions: 0, medianElapsedSeconds: null,
+      cases: 0, badgeMatchRate: null, keptRate: null, keptIgnoringTextRate: null,
+      numericErrors: 0, fieldOmissions: 0, medianElapsedSeconds: null,
     });
   });
 
@@ -115,17 +119,20 @@ describe('photo process scoring', () => {
 });
 
 describe('photo process evaluation data', () => {
-  it('uses the most frequent improvement badge with stable ties and no filled values or text', () => {
+  it('uses the most frequent improvement badge with stable ties and builds template text per target', () => {
     const example = (badgeId: string, split: PhotoProcessGold['split']): PhotoProcessGold => ({
       ...expected, annotationKey: `${badgeId}-${split}`, split, badgeId, elapsedSeconds: 12, aiSuggestion: null,
     });
     const holdout = [example('b1', 'holdout'), example('b1', 'holdout'), example('b1', 'holdout')];
     const improvement = [example('b2', 'improvement'), example('b3', 'improvement'), example('b3', 'improvement')];
-    expect(photoProcessTemplateBaseline([...holdout, ...improvement])).toEqual({ badgeId: 'b3', values: [], text: '' });
+    const names = new Map([['b2', '切削'], ['b3', '研削']]);
+    const template = photoProcessTemplateBaseline([...holdout, ...improvement], names);
+    expect(template?.forTarget('外径')).toEqual({ badgeId: 'b3', values: [], text: '外径：研削。' });
+    expect(template?.forTarget('端面')).toEqual({ badgeId: 'b3', values: [], text: '端面：研削。' });
     const tied = [...improvement, example('b2', 'improvement')];
-    expect(photoProcessTemplateBaseline(tied)?.badgeId).toBe('b2');
-    expect(photoProcessTemplateBaseline([...tied].reverse())?.badgeId).toBe('b2');
-    expect(photoProcessTemplateBaseline(holdout)).toBeNull();
+    expect(photoProcessTemplateBaseline(tied, names)?.badgeId).toBe('b2');
+    expect(photoProcessTemplateBaseline([...tied].reverse(), names)?.badgeId).toBe('b2');
+    expect(photoProcessTemplateBaseline(holdout, names)).toBeNull();
   });
 
   it('keeps a deterministic split close to 20 percent on synthetic annotation keys', () => {

@@ -3,6 +3,7 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SignageRenderer } from './signage.renderer.js';
 import { logger } from '../../lib/logger.js';
+import { createSerialQueue } from '../../lib/serial-queue.js';
 import { env } from '../../config/env.js';
 import { SchedulerStepStateAmbiguousError } from '../../bootstrap/scheduler-errors.js';
 
@@ -17,7 +18,7 @@ export class SignageRenderScheduler {
   private worker: ChildProcess | null = null;
   private workerExited: Promise<void> | null = null;
   private workerReady: Promise<void> | null = null;
-  private deployOperationTail: Promise<void> = Promise.resolve();
+  private readonly runDeployOperation = createSerialQueue();
   private readonly defaultIntervalSeconds: number;
   private isRendering = false;
   private skipCount = 0;
@@ -286,15 +287,6 @@ export class SignageRenderScheduler {
         reject(error);
       });
     });
-  }
-
-  private runDeployOperation<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.deployOperationTail.then(operation, operation);
-    this.deployOperationTail = result.then(
-      () => undefined,
-      () => undefined
-    );
-    return result;
   }
 
   /**
