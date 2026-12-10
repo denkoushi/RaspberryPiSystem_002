@@ -48,6 +48,7 @@ class PayloadSpec:
     mode: int
 
 
+KMS_VIEWER_PATH = "bin/signage-kms-viewer.py"
 _EXPECTED_PAYLOAD_SPECS = (
     PayloadSpec(
         "bin/raspi-signage-status-agent.pyz",
@@ -59,6 +60,7 @@ _EXPECTED_PAYLOAD_SPECS = (
     ),
     PayloadSpec("bin/signage-cec-reclaim.sh", "/usr/local/bin/signage-cec-reclaim.sh", "infrastructure/ansible/roles/signage/templates/signage-cec-reclaim.sh.j2", "runtime-script", False, 0o755),
     PayloadSpec("bin/signage-display.sh", "/usr/local/bin/signage-display.sh", "infrastructure/ansible/roles/signage/templates/signage-display.sh.j2", "runtime-script", False, 0o755),
+    PayloadSpec(KMS_VIEWER_PATH, "/usr/local/bin/signage-kms-viewer.py", "infrastructure/ansible/roles/signage/templates/signage-kms-viewer.py", "runtime-script", False, 0o755),
     PayloadSpec("bin/signage-lite-watchdog.sh", "/usr/local/bin/signage-lite-watchdog.sh", "infrastructure/ansible/roles/signage/templates/signage-lite-watchdog.sh.j2", "runtime-script", False, 0o755),
     PayloadSpec("bin/signage-stop.sh", "/usr/local/bin/signage-stop.sh", "infrastructure/ansible/roles/signage/templates/signage-stop.sh.j2", "runtime-script", False, 0o755),
     PayloadSpec("bin/signage-update.sh", "/usr/local/bin/signage-update.sh", "infrastructure/ansible/roles/signage/templates/signage-update.sh.j2", "runtime-script", False, 0o755),
@@ -77,6 +79,11 @@ _EXPECTED_PAYLOAD_SPECS = (
     PayloadSpec("tmpfiles/signage-lite.conf", "/etc/tmpfiles.d/signage-lite.conf", "infrastructure/ansible/roles/signage/templates/signage-lite.tmpfiles.conf.j2", "tmpfiles-config", False, 0o644),
 )
 PAYLOAD_SPECS = _EXPECTED_PAYLOAD_SPECS
+# The launcher can still select the last published artifact for an ancestor SHA.
+_LEGACY_PAYLOAD_SPECS = tuple(spec for spec in PAYLOAD_SPECS if spec.archive_path != KMS_VIEWER_PATH)
+_SUPPORTED_PAYLOAD_SPECS = {
+    len(specs): specs for specs in (_LEGACY_PAYLOAD_SPECS, PAYLOAD_SPECS)
+}
 
 
 def _canonical_bytes(value: Any, *, newline: bool = False) -> bytes:
@@ -323,7 +330,8 @@ def _read_descriptor(path: Path) -> dict[str, Any]:
         or isinstance(value["artifactSize"], bool)
         or not isinstance(value["artifactSize"], int)
         or not 1 <= value["artifactSize"] <= MAX_ARTIFACT_BYTES
-        or value["fileCount"] != len(_EXPECTED_PAYLOAD_SPECS)
+        or type(value["fileCount"]) is not int
+        or value["fileCount"] not in _SUPPORTED_PAYLOAD_SPECS
     ):
         raise ArtifactError("artifact descriptor values are invalid")
     return value
@@ -381,9 +389,11 @@ def validate_layout(artifact: Path) -> dict[str, Any]:
         with tarfile.open(artifact, "r:") as archive:
             members = archive.getmembers()
             names = [member.name for member in members]
-            expected = {MANIFEST_NAME, *(spec.archive_path for spec in PAYLOAD_SPECS)}
+            specs = _SUPPORTED_PAYLOAD_SPECS.get(len(names) - 1, ())
+            expected = {MANIFEST_NAME, *(spec.archive_path for spec in specs)}
             if (
-                names != sorted(names)
+                not specs
+                or names != sorted(names)
                 or len(names) != len(set(names))
                 or set(names) != expected
             ):
@@ -412,7 +422,7 @@ def validate_layout(artifact: Path) -> dict[str, Any]:
         or not isinstance(manifest.get("files"), list)
     ):
         raise ArtifactError("artifact manifest layout is invalid")
-    expected_by_path = {spec.archive_path: spec for spec in PAYLOAD_SPECS}
+    expected_by_path = {spec.archive_path: spec for spec in specs}
     records = manifest["files"]
     if {record.get("path") for record in records if isinstance(record, dict)} != set(expected_by_path):
         raise ArtifactError("artifact manifest payload allowlist is invalid")
@@ -434,7 +444,7 @@ def validate_layout(artifact: Path) -> dict[str, Any]:
     )
     return {
         "artifactKind": ARTIFACT_KIND,
-        "fileCount": len(PAYLOAD_SPECS),
+        "fileCount": len(specs),
         "sourceSha": manifest["sourceSha"],
     }
 
@@ -448,16 +458,6 @@ def validate_tree(directory: Path) -> dict[str, Any]:
     if not stat.S_ISDIR(root_metadata.st_mode) or directory.is_symlink():
         raise ArtifactError("extracted artifact tree must be one real directory")
 
-    expected_modes = {
-        MANIFEST_NAME: 0o644,
-        **{spec.archive_path: spec.mode for spec in PAYLOAD_SPECS},
-    }
-    expected_directories = {
-        parent.as_posix()
-        for path in expected_modes
-        for parent in Path(path).parents
-        if parent.as_posix() != "."
-    }
     actual_files: dict[str, os.stat_result] = {}
     actual_directories: set[str] = set()
     for current, directories, files in os.walk(directory, followlinks=False):
@@ -475,7 +475,15 @@ def validate_tree(directory: Path) -> dict[str, Any]:
                 raise ArtifactError("extracted artifact contains a non-regular payload")
             actual_files[path.relative_to(directory).as_posix()] = metadata
 
-    if actual_directories != expected_directories or set(actual_files) != set(expected_modes):
+    specs = _SUPPORTED_PAYLOAD_SPECS.get(len(actual_files) - 1, ())
+    expected_modes = {MANIFEST_NAME: 0o644, **{spec.archive_path: spec.mode for spec in specs}}
+    expected_directories = {
+        parent.as_posix()
+        for path in expected_modes
+        for parent in Path(path).parents
+        if parent.as_posix() != "."
+    }
+    if not specs or actual_directories != expected_directories or set(actual_files) != set(expected_modes):
         raise ArtifactError("extracted artifact differs from the fixed Signage allowlist")
     for path, expected_mode in expected_modes.items():
         metadata = actual_files[path]
@@ -484,7 +492,14 @@ def validate_tree(directory: Path) -> dict[str, Any]:
             or not 1 <= metadata.st_size <= MAX_FILE_BYTES
         ):
             raise ArtifactError(f"extracted artifact metadata is unsafe: {path}")
-    return {"artifactKind": ARTIFACT_KIND, "fileCount": len(PAYLOAD_SPECS)}
+    try:
+        records = json.loads((directory / MANIFEST_NAME).read_bytes())["files"]
+        declared = {record["path"] for record in records}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ArtifactError("extracted artifact manifest layout is invalid") from error
+    if declared != set(expected_modes) - {MANIFEST_NAME} or len(records) != len(specs):
+        raise ArtifactError("extracted artifact manifest does not match its payloads")
+    return {"artifactKind": ARTIFACT_KIND, "fileCount": len(specs)}
 
 
 def verify_artifact(
@@ -548,7 +563,7 @@ def verify_artifact(
         raise ArtifactError("artifact manifest binding is invalid")
 
     _validate_specs(PAYLOAD_SPECS)
-    expected_by_path = {spec.archive_path: spec for spec in PAYLOAD_SPECS}
+    expected_by_path = {spec.archive_path: spec for spec in _SUPPORTED_PAYLOAD_SPECS[binding["fileCount"]]}
     if set(payloads) != {MANIFEST_NAME, *expected_by_path}:
         raise ArtifactError("artifact contains missing or unexpected payloads")
     seen: set[str] = set()

@@ -1,0 +1,33 @@
+---
+- name: Validate the Signage display mode
+  ansible.builtin.assert:
+    that: (release_signage_display_mode | default('x11')) in ['x11', 'kms']
+
+- name: Require the installed KMS and Pillow packages for direct Signage
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, '-f=${db:Status-Status}', "{{ item }}"]
+  loop: [python3-kms++, python3-pil]
+  register: signage_kms_package
+  changed_when: false
+  failed_when: signage_kms_package.rc != 0 or signage_kms_package.stdout != 'installed'
+  when: (release_signage_display_mode | default('x11')) == 'kms'
+
+- name: Check whether KMS previously failed on this host
+  ansible.builtin.stat:
+    path: /etc/raspisystem-signage/kms-failed
+    get_checksum: false
+  register: signage_kms_failed_marker
+  when: (release_signage_display_mode | default('x11')) == 'kms'
+
+- name: Select the Signage display mode for this run
+  ansible.builtin.set_fact:
+    signage_active_display_mode: >-
+      {{ 'x11' if (signage_kms_failed_marker.stat | default({})).exists | default(false)
+         else release_signage_display_mode | default('x11') }}
+
+- name: Report why KMS is skipped
+  ansible.builtin.debug:
+    msg: >-
+      Signage KMS previously failed on {{ inventory_hostname }}. This run uses X11.
+      Remove /etc/raspisystem-signage/kms-failed to retry KMS.
+  when: (signage_kms_failed_marker.stat | default({})).exists | default(false)

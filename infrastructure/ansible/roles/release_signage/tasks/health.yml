@@ -16,6 +16,7 @@
 
 - name: Trim the Pi3 Signage desktop to the minimal labwc session
   ansible.builtin.import_tasks: host-desktop-trim.yml
+  when: release_signage_active_display_mode == 'x11'
 
 # Host policy is post-health and survives application rollback.
 - name: Converge the Pi3 Signage weekly OS security update policy

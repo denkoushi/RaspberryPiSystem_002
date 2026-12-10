@@ -2,6 +2,9 @@
 # Read-only signage release preflight. Runtime quiescing belongs to the
 # coordinator (release-only) or prestage-signage-runtime.yml (provisioning).
 
+- name: Check the requested Signage display mode and its packages
+  ansible.builtin.import_tasks: ../roles/signage/tasks/kms-preflight.yml
+
 - name: Determine signage device type and load defaults
   ansible.builtin.set_fact:
     device_type: "{{ device_type | default('default') }}"
@@ -14,7 +17,7 @@
 - name: Expand signage preflight configuration
   ansible.builtin.set_fact:
     memory_required_mb: "{{ device_config.memory_required_mb }}"
-    stop_lightdm: "{{ device_config.stop_lightdm }}"
+    stop_lightdm: "{{ device_config.stop_lightdm and signage_active_display_mode == 'x11' }}"
     services_to_stop: "{{ device_config.services_to_stop }}"
 
 - name: Check required signage unit files without changing service state
@@ -28,7 +31,7 @@
   loop: >-
     {{
       (
-        services_to_stop
+        (services_to_stop if signage_active_display_mode == 'x11' else services_to_stop | reject('in', ['lightdm', 'lightdm.service']) | list)
         + [
           'signage-lite-update.service',
           'signage-lite-watchdog.service',
