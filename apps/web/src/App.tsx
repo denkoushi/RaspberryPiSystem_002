@@ -17,6 +17,7 @@ import { useKioskSeamlessWebUpdate } from './features/kiosk/useKioskSeamlessWebU
 import { registerMobileAppShell } from './features/mobile-app-shell/registerMobileAppShell';
 import { HaizenScheduleDetail } from './features/mobile-placement/haizen/HaizenScheduleDetail';
 import { HaizenScheduleList } from './features/mobile-placement/haizen/HaizenScheduleList';
+import { scheduleDetailRoute } from './features/mobile-placement/haizen/scheduleDisplay';
 import { PlacementDeleteSyncJob } from './features/mobile-placement/part-search/offline/PlacementDeleteSyncJob';
 import { MobileSyncProvider } from './features/mobile-placement/sync/MobileSyncProvider';
 import { TailscaleOffBand } from './features/mobile-placement/sync/TailscaleOffBand';
@@ -340,7 +341,7 @@ function App() {
             <Route path="/kiosk/mobile-placement" element={<MobilePlacementPage />} />
             <Route path="/kiosk/mobile-placement/stocktake" element={lazyRouteElement(<StocktakePhone />)} />
             <Route path="/kiosk/mobile-placement/schedule-seibans" element={<HaizenScheduleList />} />
-            <Route path="/kiosk/mobile-placement/schedule-seibans/:fseiban" element={<HaizenScheduleDetail />} />
+            <Route path={scheduleDetailRoute} element={<HaizenScheduleDetail />} />
             <Route path="/kiosk/mobile-placement/part-search" element={<MobilePlacementPartSearchPage />} />
             <Route path="/kiosk/mobile-placement/shelf-master" element={<KioskMobileShelfMasterPage />} />
             <Route path="/kiosk/mobile-placement/shelf-register" element={<Navigate to="/kiosk/mobile-placement/shelf-master" replace />} />
