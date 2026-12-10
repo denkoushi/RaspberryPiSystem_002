@@ -63,7 +63,8 @@ bytes=$("$RCLONE" --config "$CONF" size --json --fast-list --oos-no-check-bucket
 record_success() {
   local dir="${ORACLE_DR_STATUS_DIR:-/opt/RaspberryPiSystem_002/alerts}"
   local tmp stamp
-  stamp=$(date --iso-8601=seconds) || return 1
+  stamp=$(python3 -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat(timespec="seconds"))') ||
+    return 1
   mkdir -p "$dir" || return 1
   tmp=$(mktemp "$dir/.backup-status-oracle.XXXXXX") || return 1
   if ! printf '{"contractVersion":1,"lastSuccessAt":"%s"}' "$stamp" >"$tmp" ||
