@@ -634,6 +634,28 @@ describe('KioskViewerPage stocktake', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('draws the stocktake list in stages again when coming back from a record', async () => {
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    const targets = Array.from({ length: 30 }, (_, i) => ({
+      id: `stock-${i}`, partName: `部品${i}`, fseiban: 'B998011', fhincd: `P-${i}`, machineName: 'KX-11', quantity: 1, countedQuantity: null, listed: true,
+      shelfCodeRaw: 'A-1', shelfName: '研削A-1', actualSlipRaw: null, transferOrderBarcodeRaw: null, slipMatch: null,
+      actualSlipMatch: null, transferSlipMatch: null, photos: []
+    }));
+    vi.mocked(api.get).mockImplementation(async path => ({
+      data: path === stocktakeKeysPath ? { enabled: true, targets: [] } : { targets, completed: 0, mailDomain: null }
+    }));
+    const drawnRows = () => screen.queryAllByRole('button', { name: /部品\d+/ }).length;
+
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    await waitFor(() => expect(drawnRows()).toBe(30));
+    fireEvent.click(screen.getAllByRole('button', { name: /部品\d+/ })[5]);
+    fireEvent.click(screen.getByRole('button', { name: '一覧' }));
+    expect(drawnRows()).toBe(20);
+    await waitFor(() => expect(drawnRows()).toBe(30));
+  });
+
   it('searches the stocktake list with the same keyboard as the other tabs', async () => {
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
     const base = {

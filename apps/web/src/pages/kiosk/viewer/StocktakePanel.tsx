@@ -150,7 +150,8 @@ export function StocktakePanel({ targets, completed, mailDomain, enabled, words,
   const [focusId, setFocusId] = useState<string | null>(null);
   const shownRows = filter === 'items' ? visibleItems : visible;
   const focusIndex = focusId ? shownRows.findIndex(entry => ('row' in entry ? entry.row.id : entry.id) === focusId) : -1;
-  const drawn = useStagedRowCount(shownRows.length, filter + '\0' + JSON.stringify(words), focusIndex + 1);
+  // The list is taken off while a record is open, so coming back draws it in stages again instead of all at once.
+  const drawn = useStagedRowCount(target ? 0 : shownRows.length, target ? null : filter + '\0' + JSON.stringify(words), focusIndex + 1);
   const rows = useRef(new Map<string, HTMLElement>());
   const searching = searchOpen && !target && scan === null;
 
