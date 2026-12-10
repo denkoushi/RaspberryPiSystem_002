@@ -220,7 +220,7 @@ scripts/update-all-clients.sh main infrastructure/ansible/inventory.yml --limit 
 scripts/update-all-clients.sh main infrastructure/ansible/inventory.yml --full-fleet
 ```
 
-非同期実行は `--detach` でrun IDを受け取り、`--status RUN_ID` でsystemd unitとjournalのraw fieldsを読み取る。正常完了は `ActiveState=active`、`SubState=exited`、`Result=success`、`ExecMainStatus=0`、Ansible recap合格が揃った状態であり、`active`/`inactive`単独では判定しない。Pi5、Pi4、Pi3を個別のSSH、container、Ansible playbook、旧deploy scriptで操作しない。
+非同期実行は `--detach` でrun IDを受け取り、`--status RUN_ID` でsystemd unitとjournalのraw fieldsを読み取る。正常完了は `ActiveState=active`、`SubState=exited`、`Result=success`、`ExecMainStatus=0`、Ansible recap合格が揃った状態であり、`active`/`inactive`単独では判定しない。Pi5、Pi4、Pi3を個別のSSH、container、Ansible playbook、旧deploy scriptで操作しない(例外は[標準の反映で届かない変更](#標準の反映で届かない変更)だけ)。
 
 実行結果では、preflightで除外された任意端末と実行対象を区別し、実行対象に対するAnsible recapのfailed/unreachableが0であること、各roleのhealth確認が成功したこと、対象SHAが一致したことを確認する。Pi5のmigrationとrollback判定は `release_pi5` の結果を正本とし、DBを手で巻き戻さない。
 
@@ -258,7 +258,7 @@ commitとcleanupの成功後に、同じgatewayイメージと確定済みCaddyf
 
 ## 標準の反映で届かない変更
 
-マージして標準の反映を流しても、次の変更は本番に届かない。届け方の正本はこの節とし、各 KB には経緯だけを書いてここを指す。ここに挙げる手順は「Pi5 を個別の Ansible playbook で操作しない」決まりの例外で、どれも実行の前にユーザーの明示承認が要る。
+マージして標準の反映を流しても、次の変更は本番に届かない。届け方の正本はこの節とし、各 KB には経緯だけを書いてここを指す。ここに挙げる手順は、上の「個別の SSH、container、Ansible playbook で操作しない」決まりの例外で、どれも実行の前にユーザーの明示承認が要る。Pi5 の checkout が対象のコミットにあることを先に確かめる(専用 playbook はその checkout のテンプレートとファイルを使う)。
 
 PR がこの種類の変更を含むときは、デプロイ影響の表の `Required files/artifacts` に「標準の反映では届かない。別の手順が要る」と手順名を書き、反映の報告ではその手順を実施して効いたことまで確かめる。
 
@@ -266,29 +266,31 @@ PR がこの種類の変更を含むときは、デプロイ影響の表の `Req
 
 1. Pi5 の `db` サービス(`infrastructure/docker/docker-compose.server.yml` と `docker-compose.replication-primary.yml` の `db` の `command`、`image`、`logging` など)
    - 届かない理由: `release_pi5` は `docker-compose.phase3.yml` だけを使い、`db` を作り直さない。
-   - 届け方: 業務の外の時間に `db` だけを作り直す([KB-459 の手順](../knowledge-base/KB-459-postgres-memory-settings.md#本番に効かせる方法標準の反映とは別))。作り直しの間(2026-11 の実績で約8〜13秒)、API は DB につながらない。複製の印 `config/pi5-replication-primary` があるときは複製用の重ね書きも使う。
+   - 届け方: 業務の外の時間に `db` だけを作り直す([KB-459 の手順](../knowledge-base/KB-459-postgres-memory-settings.md#本番に効かせる方法標準の反映とは別))。作り直しの間(KB-459 の見込みは数十秒、2026-11 の実績は約8〜13秒)、API は DB につながらない。コマンドと前提は KB-459 を正本とする。複製の印 `config/pi5-replication-primary` があるときは複製用の重ね書きも使う。
 2. Pi5 の server ロール(`infrastructure/ansible/roles/server/`)
    - 届かない理由: 標準の経路は server ロールを通らない。`server-config-release.yml`(host-config-only)も標準の入口からは呼ばれない。
    - 届け方: 変えた task ファイルに合う専用 playbook を、Pi5 の checkout で `--limit raspberrypi5` を付け、まず `--check --diff`、次に本適用する(形は [夜間セキュリティレビュー Runbook](../runbooks/nightly-security-review.md) の例と同じ)。
      - `malware.yml`(ClamAV、Trivy、改ざん検査、logrotate): `prepare-pi5-security-scans.yml`
-     - `monitoring.yml`(security-monitor、storage-maintenance、backup-verify): `harden-server-ports.yml`。`security.yml`(UFW、fail2ban、sshd、不要サービスの停止)も一緒に当たるので、`--check --diff` の差分が狙いのファイルだけであることを確かめる。
+     - `monitoring.yml`(security-monitor、storage-maintenance、backup-verify): `harden-server-ports.yml`。`security.yml`(UFW、fail2ban、sshd、不要サービスの停止)も一緒に当たる。UFW の `ufw default` などは `command` で、`--check` では飛ばされて差分に出ないが、本適用では毎回 inventory の値どおりに流れ直す。`--check --diff` で確かめられるのはテンプレートのファイルの差分だけである。
      - `security-review.yml`: `prepare-pi5-security-review.yml`
      - `jpcert-advisories.yml`: `prepare-pi5-jpcert-advisories.yml`
      - `power-dispatcher.yml`: `prepare-pi5-power-dispatcher.yml`(`-e pi5_power_dispatcher_delivery_approved=true`)
      - `wifi-reconnect.yml`: `prepare-pi5-wifi-reconnect.yml`(`-e pi5_wifi_reconnect_delivery_approved=true`)
-     - `status-agent.yml`、`wayvnc.yml`、`main.yml`(`.env` の書き出しなど): 専用 playbook が無い。server ロール全体は API・Web・Compose の `.env` を書き直すので、使う前に `--check --diff` で `.env` が変わらないことを確かめ、ユーザーが判断する。
+     - `status-agent.yml`、`wayvnc.yml`、`ssh-loopback-authorized.yml`: 今は本番へ届ける手段が無い。専用 playbook が無く、server ロールを full で流す playbook も無い(`server-config-release.yml` は host-config-only で、これらを飛ばす)。届けるには専用 playbook を足す PR が要る。
+     - `main.yml` の `.env` の書き出しなど host-config-only の部分: `server-config-release.yml` で届く。標準の入口からは呼ばれない。
 3. Pi5 の一度きりの準備: `prepare-pi5-database-roles.yml`、`prepare-pi5-runtime-permissions.yml`、`prepare-pi5-admin-network-policy.yml`(それぞれ承認の変数 `-e ..._migration_approved=true` が要る)、DR の写しは `deploy-google-drive-disaster-recovery.yml`。手順は各 Runbook に従う。
 4. Pi5 の gateway の Compose 定義: [Pi5 gatewayの一度限りの再作成](#pi5-gatewayの一度限りの再作成)(`PI5_GATEWAY_RECREATE=true`)。API が数秒止まる。
 5. Pi5 の起動設定(メモリ cgroup): [ホストの調整](#ホストの調整メモリ-cgroupswap)(`PI5_CGROUP_MEMORY_ENABLE=true` と手での再起動)。
-6. Pi4 の kiosk ロール(`infrastructure/ansible/roles/kiosk/`)
-   - 届くのは、`release_kiosk` が `tasks_from` で呼ぶ task(`clamav`、`package-integrity`、`display-self-heal`、`wifi-self-heal`、`usb-audio-input`、`rpi-swap-upgrade`、`resolve-browser`。`ibus` は `--first-install` のときだけ)。`roles/kiosk/tasks/main.yml` が直接持つ物(`firefox-chrome.yml`、`diagnose-ime.yml` など)は今の入口から動かない。
+6. Pi4・Pi3 の kiosk / client / signage / common ロール
+   - common は `distrusted-intermediates` と `restore-mptcp`、signage は `kms-preflight` と `display-mode` だけが標準の経路から呼ばれる。client ロール(`haizen-agent.yml`、`nfc-agent.yml`、`barcode-agent.yml`、`network.yml` など)と、signage・common のほかの task は標準の経路から呼ばれない。
+   - kiosk ロールで届くのは、`release_kiosk` が `tasks_from` で呼ぶ task(`clamav`、`package-integrity`、`display-self-heal`、`wifi-self-heal`、`usb-audio-input`、`rpi-swap-upgrade`、`resolve-browser`。`ibus` は `--first-install` のときだけ)。`roles/kiosk/tasks/main.yml` が直接持つ物(`firefox-chrome.yml`、`diagnose-ime.yml` など)は今の入口から動かない。
    - 届け方: 手で当てず、`release_kiosk` から呼ぶように直す(#2386、#2408 の方式)。
-7. Pi5 の API・Web に渡す inventory の値: `release_pi5` の環境の束ね(`business-hermes-chat-prepare.yml` など)に足した値だけが届く。新しい値はそこへ足す(#2963 の方式)。足せば標準の反映で届く。
+7. Pi5 の API・Web に渡す inventory の値: `release_pi5` の環境の束ね(`business-hermes-chat-prepare.yml` など)に足した値だけが届く。新しい値はそこへ足す(#2963 の方式)。`business-hermes-chat-prepare.yml` は、新しい版を入れる反映(`release_pi5_route == 'fresh'`)で、`business_hermes_chat_enabled` が有効なときだけ流れる。
 
 ### 今の本番の状態(2026-12-11 確認、読み取りだけ)
 
 - 未適用(12/11 確認): Pi5 の `/usr/local/bin/security-monitor.sh` に #1828(fail2ban の新しい行に Ban が無いと、その回の残りの点検を飛ばして失敗する不具合の修正)が入っていない。テンプレートを描画した結果との差はこの1か所だけ。`journalctl -u security-monitor.service` で 2026-11-19 以降に6回失敗しており、12/05 11:26 と 12/08 10:45 の回は、直前の fail2ban の新しい行に Ban が無い。届け方は 2 の `monitoring.yml`。
-- 未適用(12/11 確認): Pi5 の `/etc/systemd/system/status-agent.service` に #3081 の書き込み先の制限が入っていない(`systemctl show -p NoNewPrivileges,ProtectSystem status-agent.service` が `no`)。Pi4 は `release_kiosk` で届く。届け方は 2 の `status-agent.yml`(専用 playbook が無い)。
+- 未適用(12/11 確認): Pi5 の `/etc/systemd/system/status-agent.service` に #3081 の書き込み先の制限が入っていない(`systemctl show -p NoNewPrivileges,ProtectSystem status-agent.service` が `no`)。Pi4 は `release_kiosk` で届く。Pi5 へ届ける手段は今は無い(2 の `status-agent.yml`)。同じ task の `/etc/raspi-status-agent.conf` の `0600`(KB-417)は 12/11 に入っていることを確かめた。
 - 未適用(12/11 確認): Pi5 の `docker-db-1` にログの上限が無い(`docker inspect -f '{{json .HostConfig.LogConfig}}' docker-db-1` の `Config` が空。12/11 のログは約1.1MB)。原因は反映ではなく、`docker-compose.server.yml` と `docker-compose.replication-primary.yml` の `db` に `logging` が書かれていないこと。効かせるには、Compose に上限を足す PR と、その後の 1 の作り直しが要る。
 - 効いている: KB-459 の `db` の設定(`pg_settings` の `source` が `command line`)と image の digest、#1786、#1792(backup-verify の unit と logrotate)、#2429(logrotate)、#2805(clamd の停止)、gateway のログ上限(json-file 10m × 3)、#2963(API の環境に `ASSEMBLY_PROCEDURE_MAIL_DOMAIN` がある)。server ロールの監視・スキャン・Wi-Fi・電源・JPCERT のファイルは、上の2件以外はテンプレートと一致した(wayvnc の設定や `.env` など、秘密を含むファイルは比べていない)。
 - 効いている(Pi4 は `raspi4-kensaku-stonebase01` だけ確認): #2386(rkhunter が無く、週次の改ざん検査が 12/06 に完了)、#2408(週次の ClamAV 検査が 12/06 に完了)。

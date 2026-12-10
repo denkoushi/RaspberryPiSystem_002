@@ -1,6 +1,6 @@
 # KB-430: Pi5 Wi-Fi no-secrets による切断継続と自動再接続
 
-- Status: ローカル実装済み・本番未反映
+- Status: 本番反映済み(Pi5 のスクリプトと unit がテンプレートと一致することを 2026-12-11 に読み取りで確認)
 - Scope: Pi5 server ロール（`server_release_mode == 'full'`）。標準デプロイは server ロールを通らないため入らず([届かない変更の一覧](../guides/deployment.md#標準の反映で届かない変更))、専用 playbook `prepare-pi5-wifi-reconnect.yml` で配る
 - Date: 2026-10-30
 

@@ -80,7 +80,7 @@ API コンテナを `docker compose up -d --force-recreate` などで個別に�
 
 ### dispatcher の配置（標準リリースの対象外）
 
-標準ローリング更新は server ロールを `host-config-only` で実行するため、`/usr/local/bin/pi5-power-dispatcher.sh` と `pi5-power-dispatcher.{service,path}` を配置しない。`infrastructure/ansible/templates/pi5-power-dispatcher.*` を変更したときは、Pi5 の checkout が対象コミットになった後に専用 playbook を適用する。
+標準ローリング更新は server ロールを通らないため([届かない変更の一覧](../guides/deployment.md#標準の反映で届かない変更))、`/usr/local/bin/pi5-power-dispatcher.sh` と `pi5-power-dispatcher.{service,path}` を配置しない。`infrastructure/ansible/templates/pi5-power-dispatcher.*` を変更したときは、Pi5 の checkout が対象コミットになった後に専用 playbook を適用する。
 
 ```bash
 cd /opt/RaspberryPiSystem_002/infrastructure/ansible
