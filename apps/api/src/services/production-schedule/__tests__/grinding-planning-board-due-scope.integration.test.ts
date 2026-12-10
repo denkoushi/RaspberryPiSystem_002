@@ -714,7 +714,9 @@ describeIntegration('grinding planning board due scope API and writeback integra
     expect(itemFor(unsetRankedBoard, (item) => item.sourceRowId === unsetRowId)).toMatchObject({ effectiveDueDate: null, alternateRank: 5 });
     await putPlanningOverride(unsetDevice, unsetRankedBoard, itemFor(unsetRankedBoard, (item) => item.sourceRowId === unsetRowId), { kind: 'restore' });
     const unsetRestoredBoard = await getMainBoard(unsetDevice);
-    expect(itemFor(unsetRestoredBoard, (item) => item.sourceRowId === unsetRowId)).toMatchObject({ effectiveDueDate: null, alternateRank: 5 });
+    // Since #2570 this item is the parent row (legacy split dates and ranks are ignored), so restore
+    // drops the override and shows the row's original due, like the CSV-fallback row above.
+    expect(itemFor(unsetRestoredBoard, (item) => item.sourceRowId === unsetRowId)).toMatchObject({ effectiveDueDate: '2026-09-21', alternateRank: null });
     expect(await captureSource(unsetFixture)).toEqual(unsetSource);
   });
 

@@ -8,6 +8,7 @@ import type { GrindingPlanningBoardItem, GrindingPlanningBoardResponse } from '@
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildFkojunstMailStatusKey } from '../fkojunst-mail-status-key.js';
 import { refreshSupersededProductionScheduleRows } from '../superseded-order-marker.js';
+import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 
 /**
  * This file intentionally has no localhost/database fallback. The production
@@ -16,18 +17,7 @@ import { refreshSupersededProductionScheduleRows } from '../superseded-order-mar
  * Vitest worker owns `borrow_return_w<id>` (API_TEST_DB_PER_WORKER), which is
  * isolated enough; the same rule as sessaku-pieces.integration.test.ts.
  */
-const ciWorkerDatabaseUrl = (() => {
-  const workerId = process.env.VITEST_POOL_ID;
-  const url = process.env.DATABASE_URL;
-  if (process.env.CI !== 'true' || process.env.API_TEST_DB_PER_WORKER !== '1') return '';
-  if (!/^[1-9]\d*$/.test(workerId ?? '') || !url) return '';
-  try {
-    return new URL(url).pathname === `/borrow_return_w${workerId}` ? url : '';
-  } catch {
-    return '';
-  }
-})();
-const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl;
+const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl() || '';
 const databaseName = (() => {
   try {
     return new URL(testDatabaseUrl).pathname.replace(/^\//, '').split('?')[0] ?? '';

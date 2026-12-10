@@ -11,12 +11,10 @@ import { acquireFkojunstStatusMailCriticalTransactionLock } from '../../fkojunst
 import { dedupeFkojunstMailRowsByLatest, replaceFkojunstMailProjections, toFkojunstMailNormalizedRow } from '../../fkojunst-status-mail-sync.pipeline.js';
 import { replaceAllWinnerExternalCompletionStatesFromMailSync } from '../fkojunst-external-completion-sync.repository.js';
 
-const { url, hasDedicatedDatabase } = vi.hoisted(() => {
-  const workerId = process.env.VITEST_POOL_ID;
-  const workerDatabase = process.env.CI === 'true' && process.env.API_TEST_DB_PER_WORKER === '1'
-    && /^[1-9]\d*$/.test(workerId ?? '') && process.env.DATABASE_URL
-    && new URL(process.env.DATABASE_URL).pathname === `/borrow_return_w${workerId}`;
-  const url = process.env.TEST_DATABASE_URL ?? (workerDatabase ? process.env.DATABASE_URL : undefined);
+const { url, hasDedicatedDatabase } = await vi.hoisted(async () => {
+  // Hoisted above the imports, so load the shared CI worker DB rule here.
+  const { ciWorkerDatabaseUrl } = await import('../../../../test/ci-worker-database.js');
+  const url = process.env.TEST_DATABASE_URL ?? ciWorkerDatabaseUrl();
   const hasDedicatedDatabase = Boolean(url) && !['/borrow_return', '/postgres', '/template1'].includes(new URL(url!).pathname);
   return { url, hasDedicatedDatabase };
 });
