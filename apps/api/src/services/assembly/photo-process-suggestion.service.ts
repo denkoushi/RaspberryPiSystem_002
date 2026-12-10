@@ -1,5 +1,6 @@
 import { env } from '../../config/env.js';
 import { logger } from '../../lib/logger.js';
+import { createSerialQueue } from '../../lib/serial-queue.js';
 import { prisma } from '../../lib/prisma.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
 import type { TextCompletionPort } from '../inference/ports/text-completion.port.js';
@@ -18,7 +19,7 @@ import {
 } from './photo-process-suggestion.js';
 
 const pendingParts = new Map<string, Promise<void>>();
-let generationTail = Promise.resolve();
+const enqueueGeneration = createSerialQueue();
 const defaultGenerator = { model: 'business_hermes', promptVersion: PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION };
 
 type SuggestionExamples = { examples: readonly PhotoProcessPromptExample[] };
@@ -27,12 +28,6 @@ function promptVersion(learning: SuggestionExamples | null) {
   return learning?.examples.length
     ? `${PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION}+examples.${photoProcessExamplesHash(learning.examples).slice(0, 8)}`
     : PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION;
-}
-
-function enqueueGeneration<T>(generate: () => Promise<T>): Promise<T> {
-  const job = generationTail.then(generate);
-  generationTail = job.then(() => undefined, () => undefined);
-  return job;
 }
 
 export class PhotoProcessSuggestionService {

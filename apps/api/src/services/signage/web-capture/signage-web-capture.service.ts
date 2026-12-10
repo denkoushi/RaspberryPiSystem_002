@@ -5,6 +5,7 @@ import { signWebCaptureToken } from './web-capture-auth-session.js';
 import { ApiError } from '../../../lib/errors.js';
 import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
+import { createSerialQueue } from '../../../lib/serial-queue.js';
 import { WebCaptureStorage } from './web-capture-storage.js';
 import { validateWebCapturePath } from './web-capture-path.js';
 import {
@@ -108,7 +109,7 @@ function defaultDeps(): SignageWebCaptureServiceDeps {
 export class SignageWebCaptureService {
   private readonly deps: SignageWebCaptureServiceDeps;
   /** 撮影は Pi5 の負荷を抑えるため常に 1 件ずつ実行する */
-  private queueTail: Promise<unknown> = Promise.resolve();
+  private readonly enqueue = createSerialQueue();
 
   constructor(deps: Partial<SignageWebCaptureServiceDeps> = {}) {
     this.deps = { ...defaultDeps(), ...deps };
@@ -290,15 +291,6 @@ export class SignageWebCaptureService {
       token: await this.deps.signToken(user),
       user: { id: user.id, username: user.username, role: user.role },
     };
-  }
-
-  private enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const result = this.queueTail.then(task, task);
-    this.queueTail = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
   }
 }
 
