@@ -51,13 +51,27 @@ describe('photo process annotation routes', () => {
     });
   });
 
-  it('hands the normalized part to the service without waiting and uses the draft guard', async () => {
+  it('hands the normalized part to the service without waiting and needs kiosk write permission', async () => {
     suggestions.generateForPart.mockReturnValueOnce(new Promise<void>(() => undefined));
     const request = { method: 'POST' as const, url: `${base}/parts/test-1/suggestions` };
     expect((await app.inject(request)).statusCode).toBe(401);
     expect(suggestions.generateForPart).not.toHaveBeenCalled();
     expect((await app.inject({ ...request, headers })).statusCode).toBe(202);
     expect(suggestions.generateForPart).toHaveBeenCalledExactlyOnceWith('TEST-1');
+  });
+
+  it('starts suggestions only behind the kiosk write guard, not the view guard', async () => {
+    const viewOnly = Fastify();
+    registerErrorHandler(viewOnly);
+    registerPhotoProcessAnnotationRoutes(viewOnly, {
+      annotations, badges, suggestions,
+      allowView: async () => undefined,
+      allowWriteKiosk: async () => { throw new ApiError(403, '書き込みできない端末です'); },
+    });
+    const response = await viewOnly.inject({ method: 'POST', url: `${base}/parts/TEST-1/suggestions`, headers });
+    expect(response.statusCode).toBe(403);
+    expect(suggestions.generateForPart).not.toHaveBeenCalled();
+    await viewOnly.close();
   });
 
   it('records a shown unbadged suggestion without allowing an unbadged confirmation', async () => {
