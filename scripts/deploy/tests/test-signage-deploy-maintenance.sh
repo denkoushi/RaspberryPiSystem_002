@@ -29,26 +29,16 @@ grep -Fq 'ただいま更新中です' "$SVG"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
-FIXTURE_REPO="${TMP_DIR}/repo"
 FIXTURE_BIN="${TMP_DIR}/bin"
 RENDERED_SCRIPT="${TMP_DIR}/signage-update.sh"
 FIXTURE_ARTIFACT="${TMP_DIR}/raspi-signage-status-agent.pyz"
 RUNTIME_ENV="${TMP_DIR}/runtime.env"
 CURL_ARGV_LOG="${TMP_DIR}/curl-argv.log"
 ACK_LOG="${TMP_DIR}/ack.log"
-mkdir -p "${FIXTURE_REPO}" "${FIXTURE_BIN}"
+mkdir -p "${FIXTURE_BIN}"
 
-git -C "${FIXTURE_REPO}" init -q
-git -C "${FIXTURE_REPO}" config user.name 'signage ready fixture'
-git -C "${FIXTURE_REPO}" config user.email 'signage-ready@example.invalid'
-printf 'fixture\n' > "${FIXTURE_REPO}/release.txt"
-git -C "${FIXTURE_REPO}" add release.txt
-git -C "${FIXTURE_REPO}" commit -qm 'fixture release'
-EXPECTED_SHA="$(git -C "${FIXTURE_REPO}" rev-parse HEAD)"
+EXPECTED_SHA="$(printf 'a%.0s' {1..40})"
 MISMATCHED_SHA="$(printf 'b%.0s' {1..40})"
-if [[ "${MISMATCHED_SHA}" == "${EXPECTED_SHA}" ]]; then
-  MISMATCHED_SHA="$(printf 'c%.0s' {1..40})"
-fi
 VERIFICATION_ID="$(printf 'd%.0s' {1..32})"
 
 python3 - "${FIXTURE_ARTIFACT}" "${EXPECTED_SHA}" <<'PY'
@@ -259,4 +249,20 @@ if ready != [expected]:
     raise SystemExit(f"ready acknowledgement did not bind the active verification ID: {ready!r}")
 PY
 
-echo 'PASS: signage maintenance and verification-cycle-bound ready acknowledgement'
+image_inode() {
+  python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).stat().st_ino)' \
+    "${TMP_DIR}/cache/current.jpg"
+}
+
+# KMS publishes both formats by rename so the viewer can open complete images.
+before="$(image_inode)"
+SIGNAGE_DISPLAY_MODE=kms run_case match keep
+after="$(image_inode)"
+[[ "${after}" != "${before}" ]]
+grep -Fxq 'maintenance image' "${TMP_DIR}/cache/current.jpg"
+grep -Fq '"phase":"ready"' "${ACK_LOG}"
+SIGNAGE_DISPLAY_MODE=kms run_case unauthorized keep
+[[ "$(image_inode)" != "${after}" ]]
+grep -Fxq 'fixture image' "${TMP_DIR}/cache/current.jpg"
+
+echo 'PASS: signage maintenance, verification-cycle-bound ready acknowledgement, and KMS atomic publication'

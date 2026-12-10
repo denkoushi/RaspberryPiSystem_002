@@ -45,12 +45,14 @@ M0（2026-11-01）で各ホストの `free -m` を読み取り専用で確認し
 
 | 項目 | 役割と資源 |
 | --- | --- |
-| 役割 | `feh` で静止画を表示するサイネージ専用端末。標準台帳の `clients.signage`、`device_type: pi3`（[inventory.yml](../../infrastructure/ansible/inventory.yml)）。 |
+| 役割 | 静止画を HDMI に表示するサイネージ専用端末。標準台帳の `clients.signage`、`device_type: pi3`（[inventory.yml](../../infrastructure/ansible/inventory.yml)）。 |
 | 動かしてよいもの | `signage-lite.service` と画像更新・watchdog・再起動の timer、軽い Python の `status-agent`（[release defaults](../../infrastructure/ansible/roles/release_signage/defaults/main.yml)、[表示 unit](../../infrastructure/ansible/roles/signage/templates/signage-lite.service.j2)、[表示スクリプト](../../infrastructure/ansible/roles/signage/templates/signage-display.sh.j2)）。 |
 | 動かしてはいけないもの | Docker、Chromium、Pi4 用 NFC・バーコード・トルクの agent、サーバー機能。標準の Pi3 payload にこれらを追加しない（上記 release defaults）。NFC・バーコードを追加する場合は後述の直接 Python の設計を使う。 |
 | 常時の実測メモリ | 2026-12-09 実測: total 415MB、used 290MB、available 124MB。swap は414MB中217MB使用、画面用の CMA は256MB中約178MB使用。swap 使用を含めて余裕が小さいものとして扱う。 |
-| 画面のデスクトップ | タスクバー、ファイル管理、VNC、印刷、モデム管理、音声は [host-desktop-trim.yml](../../infrastructure/ansible/roles/release_signage/tasks/host-desktop-trim.yml) で止め、セッションは `raspisys-signage` にする。`release_signage_desktop_trim_enabled: false` で元に戻る。 |
-| 更新中のメモリ | 未測定。標準更新は転送前に `lightdm` と表示関連 service を止めて資源を空ける（[prepare.yml](../../infrastructure/ansible/roles/release_signage/tasks/prepare.yml)）。 |
+| 表示方式 | Pi3 は `release_signage_display_mode: kms` で DRM/KMS に直接表示する。`python3-kms++` と `python3-pil` が必要。X11 に戻すには台帳を `x11` に変更して標準更新を行う。LightDM が再び有効になり、`release_signage_desktop_trim_enabled: true` なら最小の labwc セッションを使う。 |
+| KMS の復旧 | 切り替えに失敗すると X11 に戻り、`/etc/raspisystem-signage/kms-failed` が残る。KMS を再試行する場合は原因を解消してからこの印を削除し、標準更新を行う。 |
+| KMS 切り替え後の更新 | この KMS 対応より前の SHA を Pi3 に反映しない。X11 に戻すときは inventory の `release_signage_display_mode` を `x11` に変更し、KMS 対応後の playbook で反映する。 |
+| 更新中のメモリ | 未測定。標準更新は転送前に表示関連 service と LightDM を停止する（[prepare.yml](../../infrastructure/ansible/roles/release_signage/tasks/prepare.yml)）。 |
 | 保存先 | 画像キャッシュは `/run/signage`（揮発領域。上記表示スクリプト）。配備物は `/opt/raspisystem-signage`、転送用 tar は `/var/tmp/raspisystem-signage-stage`（上記 release defaults）。画像の揮発化はルート全体の読み取り専用化を意味しない。 |
 
 Pi3 更新時の Docker 操作はコントローラー側で行い、Pi3 へは SHA-256 を検証する tar を渡す。Pi3 自体で Docker を起動する手順ではない（上記 prepare.yml の `delegate_to: localhost`）。
@@ -79,4 +81,4 @@ Pi4 用 Docker agent を載せず、Zero と同じ「直接 Python の systemd s
 - [100台計画の7番](../plans/fleet-100-scale-gap-execplan.md#7番-非力な機種の役割照合項目7)は Zero 2W を例にするが、M0 の現物は Zero W Rev 1.1 である。[既存カメラ手順](watch-camera.md)の Zero 2 W という表記も現物とは異なる。コードの専用 playbook と Python unit は確認したが、Zero 2W での稼働・資源測定の証拠にはしない。
 - 計画の「常時と更新中のメモリを表に添える」のうち、更新中は未測定である。Pi5 のメモリも M0 では測っていない。64MB の制限値を実測の代わりに使わない。
 - 「読み取りの部品1つ」は業務 agent の数とする。実装には別途 heartbeat がある。カメラは撮影送信、棚スキャナーは SQLite 送信待ちを持ち、用途が異なる。
-- [旧サイネージ手順](../guides/signage-client-setup.md)の Pi3 Chromium 手順は過去の記録である。現在の Pi3 は feh を使い、Docker も Chromium も使わない。
+- [旧サイネージ手順](../guides/signage-client-setup.md)の Pi3 Chromium 手順は過去の記録である。Pi3 のサイネージは KMS で表示し、X11 の予備経路で feh を使う。

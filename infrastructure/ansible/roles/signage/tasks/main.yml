@@ -1,4 +1,7 @@
 ---
+- name: Check the Signage display configuration before provisioning
+  ansible.builtin.import_tasks: kms-preflight.yml
+
 - name: Prepare the client server certificate pin before configuring agents
   ansible.builtin.import_role:
     name: client_server_cert_pin
@@ -30,6 +33,7 @@
   when:
     - terminal_release_mode | default('full') == 'release-only'
     - stop_lightdm | default(false) | bool
+    - signage_active_display_mode == 'x11'
 
 # NOTE:
 # - Pi3/Pi4のsignage-liteは feh + shell scripts で動作するため、pnpm依存のインストールは不要。
@@ -130,6 +134,14 @@
     mode: '0755'
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
+
+- name: Deploy the Signage KMS viewer
+  ansible.builtin.copy:
+    src: "{{ role_path }}/templates/signage-kms-viewer.py"
+    dest: /usr/local/bin/signage-kms-viewer.py
+    mode: '0755'
+    owner: root
+    group: root
 
 - name: Deploy signage-lite-watchdog.sh script
   ansible.builtin.template:
@@ -290,6 +302,20 @@
     or signage_enabled_unit.stdout | trim != 'enabled'
   when: terminal_release_mode | default('full') == 'release-only'
 
+- name: Configure the Signage display mode before starting the services
+  ansible.builtin.import_tasks: display-mode.yml
+  vars:
+    signage_host_display_mode: "{{ signage_active_display_mode }}"
+
+- name: Start LightDM when provisioning restores the X11 display
+  ansible.builtin.systemd:
+    name: lightdm.service
+    state: started
+    daemon_reload: true
+  when:
+    - signage_active_display_mode == 'x11'
+    - signage_kms_dropin.stat.exists
+
 # Pi3のメモリ節約のためlightdmを停止している場合、サービス起動はスキップ
 # post_tasksでPi3を再起動した後、サービスは自動的に起動する
 - name: Skip service start if lightdm was stopped for memory savings
@@ -325,5 +351,5 @@
 - name: Start signage-lite service
   ansible.builtin.systemd:
     name: signage-lite.service
-    state: started
+    state: "{{ 'restarted' if signage_kms_service_config is changed else 'started' }}"
   when: lightdm_stopped is not defined or lightdm_stopped is not changed

@@ -39,6 +39,19 @@ class SignageDistributionArtifactTest(unittest.TestCase):
         )
         return artifact, descriptor, result
 
+    def test_accepts_fixed_legacy_layout_without_the_kms_viewer(self):
+        legacy = tuple(spec for spec in distribution.PAYLOAD_SPECS if spec.archive_path != distribution.KMS_VIEWER_PATH)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with mock.patch.multiple(distribution, PAYLOAD_SPECS=legacy, _EXPECTED_PAYLOAD_SPECS=legacy):
+                artifact, descriptor, binding = self.build(root)
+            self.assertEqual(distribution.verify_artifact(artifact, descriptor)["descriptor"], binding)
+            self.assertEqual(distribution.validate_layout(artifact)["fileCount"], 19)
+            candidate = root / "candidate"
+            with tarfile.open(artifact, "r:") as archive:
+                archive.extractall(candidate, filter="data")
+            self.assertEqual(distribution.validate_tree(candidate)["fileCount"], 19)
+
     def test_real_builder_is_reproducible_and_verifies_every_payload(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -56,7 +69,7 @@ class SignageDistributionArtifactTest(unittest.TestCase):
             self.assertEqual(verified["descriptor"], first_result)
             self.assertEqual(verified["manifest"]["sourceSha"], self.SOURCE_SHA)
             self.assertEqual(verified["manifest"]["artifactKind"], "pi3-signage-release")
-            self.assertEqual(len(verified["manifest"]["files"]), 19)
+            self.assertEqual(len(verified["manifest"]["files"]), 20)
             self.assertFalse(
                 any(record["templated"] for record in verified["manifest"]["files"])
             )
@@ -67,7 +80,7 @@ class SignageDistributionArtifactTest(unittest.TestCase):
                     [member.name for member in members],
                     sorted(member.name for member in members),
                 )
-                self.assertEqual(len(members), 20)
+                self.assertEqual(len(members), 21)
                 for member in members:
                     self.assertTrue(member.isreg())
                     self.assertEqual(member.mtime, 0)
@@ -133,7 +146,7 @@ class SignageDistributionArtifactTest(unittest.TestCase):
 
             self.assertEqual(
                 distribution.validate_tree(candidate),
-                {"artifactKind": "pi3-signage-release", "fileCount": 19},
+                {"artifactKind": "pi3-signage-release", "fileCount": 20},
             )
 
             unexpected = candidate / "unexpected"
