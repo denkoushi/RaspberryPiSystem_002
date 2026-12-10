@@ -5,6 +5,7 @@ import {
   dark, darkBackground, darkCard, darkDefs, darkFont, darkSplitPane, darkText, fitDarkTextSize,
 } from '../../shared/signage-dark.js';
 import { estimateTextWidth } from '../../shared/loan-inspection-card/instrument-name-text.js';
+import { toHalfWidthMachineName } from '../../../signage/self-inspection-machine-board/self-inspection-machine-board-format.js';
 
 type UninspectedMetadata = {
   date?: string;
@@ -21,11 +22,6 @@ function toNumber(value: unknown, fallback = 0): number {
     if (Number.isFinite(parsed)) return parsed;
   }
   return fallback;
-}
-
-/** 機械名と番号は全角の英数記号を半角にして出す。 */
-function toHalfWidth(value: string): string {
-  return value.replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0)).replace(/\u3000/g, ' ').trim();
 }
 
 function parseInspectionResult(value: string): { normal: number; abnormal: number; isUnused: boolean } {
@@ -104,8 +100,8 @@ export class UninspectedMachinesRenderer implements Renderer {
     const titleWidth = estimateTextWidth(title, titleSize);
 
     const parsedRows = rows.map((row) => ({
-      number: toHalfWidth(String(row[numberColumn] ?? '')),
-      name: toHalfWidth(String(row[nameColumn] ?? '')),
+      number: toHalfWidthMachineName(String(row[numberColumn] ?? '')),
+      name: toHalfWidthMachineName(String(row[nameColumn] ?? '')),
       ...parseInspectionResult(String(row[resultColumn] ?? '')),
     }));
     const used = parsedRows.filter((row) => !row.isUnused);
