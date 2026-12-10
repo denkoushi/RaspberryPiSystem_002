@@ -66,7 +66,10 @@ export class PhotoProcessSuggestionService {
       if (!candidates.has(key)) candidates.set(key, photo);
       if (candidates.size === 40) break;
     }
-    for await (const { photo, suggestion, generator } of this.generatePhotos([...candidates.values()], learning)) {
+    for await (const { photo, suggestion, generator, failed } of this.generatePhotos([...candidates.values()], learning)) {
+      // A call that failed (model down, not ready, timeout) is retried next time, and the rest of
+      // this batch waits too. Only a reply with unusable content is stored as "no suggestion".
+      if (failed) break;
       const saved = {
         ...(suggestion ?? { badgeId: null, values: [], text: '', checks: [] }),
         generator,
@@ -124,6 +127,7 @@ export class PhotoProcessSuggestionService {
         let generated: Awaited<ReturnType<PhotoProcessSuggestionService['generate']>> = {
           suggestion: null, generator: { ...defaultGenerator, promptVersion: version },
         };
+        let failed = false;
         try {
           port ??= getInferenceRuntime().createTextCompletionPort();
           if (!this.text && !background) runtime ??= getLocalLlmRuntimeController();
@@ -137,9 +141,10 @@ export class PhotoProcessSuggestionService {
           }
         } catch (err) {
           logger.warn({ err, partNumber: photo.partNumber, shootingTarget: photo.shootingTarget }, 'photo process suggestion failed');
+          failed = true;
         }
         signal?.throwIfAborted();
-        yield { photo, ...generated };
+        yield { photo, ...generated, failed };
       }
     } finally {
       if (ready) await runtime?.release('business_hermes');
