@@ -148,7 +148,8 @@ Zero 2W の研削の着は音が出ず結果が分かりにくいため、Xperia
 
 ### 入れ方
 
-- APK: `apps/android-haizen-shell` で `JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./gradlew testGrindingDebugUnitTest assembleGrindingDebug`。`app/build/outputs/apk/grinding/debug/app-grinding-debug.apk` を USB の `adb install -r` で入れる。Pi5 の APK 配布(`publish-to-pi5.sh`)と標準デプロイの対象外なので、アプリを変えたら毎回 USB で入れ直す。
+- 最初の1回: `apps/android-haizen-shell` で `JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./gradlew testGrindingDebugUnitTest assembleGrindingDebug`。`app/build/outputs/apk/grinding/debug/app-grinding-debug.apk` を USB の `adb install -r` で入れ、`adb shell appops set jp.raspisystem.haizen.grinding REQUEST_INSTALL_PACKAGES allow` で更新の入れ直しを許可する。
+- 更新: `app/build.gradle.kts` の grinding の `versionCode` を上げ、`scripts/publish-to-pi5.sh raspi5-tailscale /opt/RaspberryPiSystem_002/storage/haizen-app grinding` で Pi5 の `haizen-app/grinding/` に置く(`/api/kiosk/mobile-app/*?flavor=grinding`)。アプリは起動時と暗い画面から戻るとき(10分に1回まで)に確かめ、上に「新しい版があります」を出す。押すと OS の更新確認が出るので「更新」を押す。標準デプロイでは配らない。
 - Tailscale: ストアは使わず、aiwa のタブレットと同じく pkgs.tailscale.com の APK を sha256 を確かめて `adb install`。Tailnet Lock のため Mac で `tailscale lock sign nodekey:...` を行う。
 - 端末の登録: 管理画面に新規作成のボタンが無いため、管理者でログイン(TOTP あり)して `POST /api/clients` → `PUT /api/clients/:id {haizenEdgeEnabled:true, haizenScanMode:"grinding_arrival", siteKey}` を行う。スクリプトの写しは Mac の `~/tools/xperia-frontcam-test/register-xperia-grinding.sh`(秘密は持たない。ログイン情報はその場で入力)。
 - クライアントキーは画面に出さず、`adb shell run-as jp.raspisystem.haizen.grinding` で `shared_prefs/grinding.xml` の `clientKey` に直接書く。画面の「研削」を長押しすると手入力もできる。

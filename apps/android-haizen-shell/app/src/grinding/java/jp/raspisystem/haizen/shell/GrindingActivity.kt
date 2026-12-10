@@ -67,6 +67,7 @@ class GrindingActivity : ComponentActivity() {
     private val idle = GrindingIdle(60_000)
     private val idleCheck = Runnable { checkIdle() }
     private lateinit var dark: View
+    private lateinit var updater: AppUpdater
     private lateinit var sensors: SensorManager
     private val proximity: Sensor? by lazy { sensors.getDefaultSensor(Sensor.TYPE_PROXIMITY) }
     private val proximityEvents = object : SensorEventListener {
@@ -117,6 +118,7 @@ class GrindingActivity : ComponentActivity() {
             addView(dark)
         })
         sensors = getSystemService(SensorManager::class.java)
+        updater = AppUpdater(this, screen.update) { clientKey }
         screen.title.setOnLongClickListener { editKey(); true }
         screen.arrival.setOnClickListener { setCompleteMode(false) }
         screen.complete.setOnClickListener { setCompleteMode(true) }
@@ -163,6 +165,7 @@ class GrindingActivity : ComponentActivity() {
                 keyGeneration++
                 sendBlocked = false
                 dialog.dismiss()
+                updater.check()
                 prepareCamera()
             } else {
                 field.error = "保存できません"
@@ -198,6 +201,7 @@ class GrindingActivity : ComponentActivity() {
         wake()
         idle.active(SystemClock.elapsedRealtime())
         checkIdle()
+        updater.onResume()
     }
 
     override fun onPause() {
@@ -231,6 +235,7 @@ class GrindingActivity : ComponentActivity() {
         setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
         if (cameraStarted) camera.start(this, screen.preview)
         checkIdle()
+        updater.check()
     }
 
     private fun setBrightness(value: Float) {
@@ -415,6 +420,7 @@ class GrindingActivity : ComponentActivity() {
         if (cameraStarted) camera.close()
         worker.shutdownNow()
         beeper.close()
+        updater.close()
         super.onDestroy()
     }
 }

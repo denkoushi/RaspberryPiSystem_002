@@ -14,7 +14,7 @@ const versionSchema = z.object({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   size: z.number().int().positive()
 });
-const flavorQuery = z.object({ flavor: z.enum(['phone', 'viewer']).default('phone') });
+const flavorQuery = z.object({ flavor: z.enum(['phone', 'viewer', 'grinding']).default('phone') });
 
 export async function registerMobileAppRoutes(
   app: FastifyInstance,
@@ -22,6 +22,7 @@ export async function registerMobileAppRoutes(
   options: { directory?: string } = {}
 ) {
   const baseDirectory = options.directory ?? process.env.HAIZEN_APP_DIR ?? '/app/haizen-app';
+  const flavorDirectory = (flavor: string) => flavor === 'phone' ? baseDirectory : join(baseDirectory, flavor);
   const readVersion = async (directory: string) => {
     try {
       return versionSchema.parse(JSON.parse(await readFile(join(directory, 'version.json'), 'utf8')));
@@ -35,7 +36,7 @@ export async function registerMobileAppRoutes(
     reply.header('Cache-Control', 'private, no-store');
     const query = flavorQuery.safeParse(request.query);
     if (!query.success) return reply.code(400).send();
-    const directory = query.data.flavor === 'viewer' ? join(baseDirectory, 'viewer') : baseDirectory;
+    const directory = flavorDirectory(query.data.flavor);
     const version = await readVersion(directory);
     if (!version || !(await stat(join(directory, version.fileName)).catch(() => null))?.isFile()) return reply.code(404).send();
     reply.header('X-Haizen-App-Flavor', query.data.flavor);
@@ -48,7 +49,7 @@ export async function registerMobileAppRoutes(
     reply.header('Cache-Control', 'private, no-store');
     const query = flavorQuery.safeParse(request.query);
     if (!query.success) return reply.code(400).send();
-    const directory = query.data.flavor === 'viewer' ? join(baseDirectory, 'viewer') : baseDirectory;
+    const directory = flavorDirectory(query.data.flavor);
     const version = await readVersion(directory);
     if (!version) return reply.code(404).send();
     const path = join(directory, version.fileName);

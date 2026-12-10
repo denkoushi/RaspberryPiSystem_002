@@ -89,27 +89,36 @@ describe('mobile app routes', () => {
     await writeFile(join(viewerDirectory, 'version.json'), JSON.stringify({
       ...version, versionCode: 7, versionName: '0.7', sha256: 'b'.repeat(64), size: viewerBytes.length
     }));
+    const grindingDirectory = join(directory, 'grinding');
+    const grindingBytes = Buffer.from('grinding apk!');
+    await mkdir(grindingDirectory);
+    await writeFile(join(grindingDirectory, version.fileName), grindingBytes);
+    await writeFile(join(grindingDirectory, 'version.json'), JSON.stringify({
+      ...version, versionCode: 11, versionName: '0.11', sha256: 'c'.repeat(64), size: grindingBytes.length
+    }));
+    const expected = {
+      phone: { metadata: { versionCode: version.versionCode, sha256: version.sha256, size: bytes.length }, bytes },
+      viewer: { metadata: { versionCode: 7, sha256: 'b'.repeat(64), size: viewerBytes.length }, bytes: viewerBytes },
+      grinding: { metadata: { versionCode: 11, sha256: 'c'.repeat(64), size: grindingBytes.length }, bytes: grindingBytes }
+    };
 
-    for (const query of ['', '?flavor=phone', '?flavor=viewer']) {
-      const viewer = query === '?flavor=viewer';
+    for (const [query, flavor] of [['', 'phone'], ['?flavor=phone', 'phone'], ['?flavor=viewer', 'viewer'], ['?flavor=grinding', 'grinding']] as const) {
       const metadata = await app.inject({ url: url('version') + query, headers });
       const apk = await app.inject({ url: url('apk') + query, headers });
       expect(metadata.statusCode).toBe(200);
-      expect(metadata.json()).toMatchObject(viewer
-        ? { versionCode: 7, sha256: 'b'.repeat(64), size: viewerBytes.length }
-        : { versionCode: version.versionCode, sha256: version.sha256, size: bytes.length });
+      expect(metadata.json()).toMatchObject(expected[flavor].metadata);
       expect(apk.statusCode).toBe(200);
-      expect(apk.rawPayload).toEqual(viewer ? viewerBytes : bytes);
+      expect(apk.rawPayload).toEqual(expected[flavor].bytes);
       for (const response of [metadata, apk]) {
-        expect(response.headers['x-haizen-app-flavor']).toBe(viewer ? 'viewer' : 'phone');
+        expect(response.headers['x-haizen-app-flavor']).toBe(flavor);
       }
     }
   });
-  it('does not fall back to phone when viewer is unpublished', async () => {
+  it.each(['viewer', 'grinding'])('does not fall back to phone when %s is unpublished', async (flavor) => {
     await publish();
     await writeFile(join(directory, version.fileName), bytes);
     for (const route of ['version', 'apk']) {
-      expect((await app.inject({ url: url(route) + '?flavor=viewer', headers })).statusCode).toBe(404);
+      expect((await app.inject({ url: url(route) + '?flavor=' + flavor, headers })).statusCode).toBe(404);
     }
   });
   it.each(['unknown', '', '../viewer', 'phone&flavor=viewer'])('rejects invalid flavor query %j', async (flavor) => {

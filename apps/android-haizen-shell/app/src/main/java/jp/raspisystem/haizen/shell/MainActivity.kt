@@ -172,7 +172,7 @@ class MainActivity : ComponentActivity() {
         val updateBanner = TextView(this)
         layout.addView(updateBanner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
             (40 * resources.displayMetrics.density).toInt(), Gravity.TOP))
-        appUpdater = AppUpdater(this, updateBanner)
+        appUpdater = AppUpdater(this, updateBanner) { LocalDataPrefetchWorker.clientKey(this) }
         setContentView(layout)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {

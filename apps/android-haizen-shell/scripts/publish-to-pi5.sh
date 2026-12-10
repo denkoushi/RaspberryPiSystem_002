@@ -19,8 +19,13 @@ case "$flavor" in
     application_id=jp.raspisystem.haizen.viewer
     remote_dir="${remote_dir%/}/viewer"
     ;;
+  grinding)
+    task=assembleGrindingDebug
+    application_id=jp.raspisystem.haizen.grinding
+    remote_dir="${remote_dir%/}/grinding"
+    ;;
   *)
-    echo 'Invalid flavor. Use phone or viewer as the third argument.' >&2
+    echo 'Invalid flavor. Use phone, viewer or grinding as the third argument.' >&2
     exit 1
     ;;
 esac
