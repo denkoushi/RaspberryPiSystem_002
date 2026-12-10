@@ -607,6 +607,41 @@ describe('InspectionDrawingPointSettingsPanel', () => {
     expect(screen.getByLabelText('直接入力')).toBeDisabled();
   });
 
+  it.each([
+    { label: '通常寸法', override: { name: '幅' } },
+    { label: '深さ・通し', override: { name: 'ネジ穴深さ', depthMode: 'through' as const } },
+    { label: 'ゲージ', override: { name: '穴径', valueKind: 'judgement' as const } },
+    { label: '幾何公差', override: { name: '直角度' } },
+    {
+      label: '管用ネジ',
+      override: {
+        name: 'ネジ穴深さ',
+        threadNominal: '管用',
+        valueKind: 'judgement' as const,
+        nominalRaw: '',
+        upperToleranceRaw: '',
+        lowerToleranceRaw: ''
+      }
+    }
+  ])('uses the compact 2-row supplement layout without breaking in $label mode', ({ override }) => {
+    const { container } = render(
+      <InspectionDrawingPointSettingsPanel point={{ ...point, ...override }} onChange={vi.fn()} />
+    );
+
+    const faceThreadGroup = container.querySelector('[data-kiosk-sop-target="face-thread"]');
+    expect(faceThreadGroup).toHaveClass('grid-cols-2');
+
+    const surfaceSelect = screen.getByLabelText('面');
+    const threadSelect = screen.getByLabelText('呼び径');
+    const directInput = screen.getByLabelText('直接入力');
+
+    expect(surfaceSelect).toHaveClass('!min-h-9', '!px-2');
+    expect(threadSelect).toHaveClass('!min-h-9', '!px-2');
+    expect(directInput).toHaveAttribute('data-kiosk-sop-target', 'direct-label');
+    expect(directInput).toHaveClass('!min-h-9', '!px-2', 'flex-1');
+    expect(directInput.closest('label')).toHaveClass('flex', 'items-center');
+  });
+
   it('shows depth tolerance candidates for 深さ when focused', () => {
     render(
       <InspectionDrawingPointSettingsPanel
