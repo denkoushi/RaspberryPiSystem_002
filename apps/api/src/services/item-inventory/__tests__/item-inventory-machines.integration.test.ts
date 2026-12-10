@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
+import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 
 // Match the existing inventory integration tests: never use the default database.
-const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() ?? '';
+const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl() || '';
 const databaseName = (() => {
   try { return new URL(testDatabaseUrl).pathname.replace(/^\//, '').split('?')[0] ?? ''; }
   catch { return ''; }

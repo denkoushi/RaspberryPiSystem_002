@@ -26,6 +26,7 @@ vi.mock('../sessaku-pieces/piece-key.js', () => ({ readSessakuPieceGeneration: v
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
 import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-key.js';
 import { readPlanningLoadGenerationToken, readPlanningSnapshotGenerationDetails } from '../grinding-planning-board/state.js';
+import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -173,7 +174,7 @@ describe('load generation token', () => {
 });
 
 // Match the existing integration-test boundary: never use the default application DB.
-const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() ?? '';
+const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl() || '';
 const databaseName = (() => {
   try { return new URL(testDatabaseUrl).pathname.slice(1).split('?')[0] ?? ''; }
   catch { return ''; }
