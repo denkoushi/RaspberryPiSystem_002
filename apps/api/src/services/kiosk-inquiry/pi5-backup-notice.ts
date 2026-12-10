@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { logger } from '../../lib/logger.js';
+import { resolveAlertsDir } from '../alerts/alerts-config.js';
 
 import { deliverSystemNotice } from './system-notice.service.js';
 
@@ -22,7 +23,7 @@ const SOURCES = [
 
 export async function evaluatePi5BackupNotices(
   now = new Date(),
-  alertsDir = process.env.ALERTS_DIR ?? path.join(process.cwd(), 'alerts'),
+  alertsDir = resolveAlertsDir(),
 ): Promise<void> {
   for (const { file, key, title, body } of SOURCES) {
     try {
