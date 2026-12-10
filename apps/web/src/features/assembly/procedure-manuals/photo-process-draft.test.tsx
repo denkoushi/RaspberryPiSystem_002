@@ -36,15 +36,37 @@ function show() {
   render(<QueryClientProvider client={client}><MemoryRouter><PhotoProcessDraftPage /></MemoryRouter></QueryClientProvider>);
 }
 
-async function selectPart() {
-  await screen.findByRole('option', { name: partNumber });
-  fireEvent.change(screen.getByRole('combobox', { name: '品番' }), { target: { value: partNumber } });
+async function selectPart(search = false) {
+  fireEvent.click(screen.getByRole('button', { name: '品番' }));
+  const candidate = await screen.findByRole('button', { name: `試験部品 ${partNumber} M1、Z2` });
+  if (search) {
+    const fields = within(screen.getByRole('group', { name: '探す項目' }));
+    expect(fields.getByRole('button', { name: 'すべて' })).toHaveAttribute('aria-pressed', 'true');
+    expect(fields.getAllByRole('button').map((button) => button.textContent)).toEqual(['すべて', '機種名', '品番', '品名']);
+    const other = screen.getByRole('button', { name: '— OTHER-1' });
+    fireEvent.click(fields.getByRole('button', { name: '機種名' }));
+    fireEvent.click(screen.getByRole('button', { name: '英数' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Z' }));
+    expect(candidate).toBeInTheDocument();
+    expect(other).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'クリア' }));
+    fireEvent.click(fields.getByRole('button', { name: '品番' }));
+    expect(screen.getByRole('button', { name: 'Z' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'S' }));
+    expect(screen.queryByRole('button', { name: '— OTHER-1' })).not.toBeInTheDocument();
+  }
+  fireEvent.click(candidate);
   return screen.findByRole('region', { name: '下書き 1/2' });
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(listPhotoDraftParts).mockResolvedValue({ parts: [partNumber], hasMore: false });
+  vi.mocked(listPhotoDraftParts).mockResolvedValue({
+    parts: [
+      { partNumber, partName: '試験部品', machineNames: ['ｍ１', 'Ｚ２'] },
+      { partNumber: 'OTHER-1', partName: null, machineNames: [] },
+    ],
+  });
   vi.mocked(getPhotoDraft).mockResolvedValue({ partNumber, partName: '試験部品', machineNames: ['試験機'], photos });
   vi.mocked(listPhotoProcessBadges).mockResolvedValue([first, second]);
   vi.mocked(getPhotoDraftImage).mockResolvedValue(new Blob(['image']));
@@ -62,9 +84,12 @@ describe('photo process draft', () => {
       id: 90, badgeId: input.badgeId, values: input.values, text: input.text,
     }));
     show();
-    fireEvent.change(screen.getByRole('searchbox', { name: '品番検索' }), { target: { value: 'TEST' } });
-    await waitFor(() => expect(listPhotoDraftParts).toHaveBeenCalledWith('TEST', 0, expect.any(AbortSignal)));
-    const page = await selectPart();
+    const page = await selectPart(true);
+    expect(screen.queryByRole('group', { name: '探す項目' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: partNumber }));
+    fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+    expect(screen.getByRole('button', { name: partNumber })).toBeInTheDocument();
+    expect(listPhotoDraftParts).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
     expect(screen.getAllByText('試験機')).toHaveLength(3);
     expect(within(page).getAllByRole('button').map((row) => row.getAttribute('aria-label')))
       .toEqual(['切削 手順1', '切削 手順2', '研削 手順1', '研削 手順2']);

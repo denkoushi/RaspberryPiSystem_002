@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { resolveAssemblyOperatorNfc } from '../../../api/client';
@@ -9,6 +9,9 @@ import {
 } from '../../../api/domains/assembly/photo-process-annotations';
 import { useNearViewportOnce } from '../../../hooks/useNearViewportOnce';
 import { useArmedNfcRead } from '../../kiosk/inventory/setup/useArmedNfcRead';
+import { normalizeFullMachineName, normalizeMachineName } from '../../kiosk/productionSchedule/machineName';
+import { normalizeViewerValue } from '../../kiosk/viewer/viewerSearch';
+import { SearchKeyboardOverlay } from '../../kiosk/viewer/ViewerSearchOverlay';
 import { WorkInstructionEditorIcon } from '../../work-instructions/WorkInstructionEditorControls';
 import { kioskAssemblyManualsWorkshopPath } from '../assemblyRoutes';
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
@@ -19,7 +22,8 @@ import { ProcedureMaterialPhotoCache } from './procedure-material-photo-cache';
 import './photo-process-draft.css';
 
 const photosPerPage = 4;
-const partsPerPage = 60;
+const partSearchWords = { all: '', machine: '', number: '', name: '' };
+const partSearchFields: [keyof typeof partSearchWords, string][] = [['all', 'すべて'], ['machine', '機種名'], ['number', '品番'], ['name', '品名']];
 const sources = [
   { id: '', label: '' },
   { id: 'DRAWING', label: '図面' },
@@ -37,6 +41,7 @@ export function PhotoProcessDraftPage() {
   const location = useLocation();
   const queryClient = useQueryClient();
   const [part, setPart] = useState('');
+  const [searchingParts, setSearchingParts] = useState(false);
   const [selection, setSelection] = useState<Selection>();
   const [showBadges, setShowBadges] = useState(false);
   const [cache] = useState(() => new ProcedureMaterialPhotoCache());
@@ -45,6 +50,17 @@ export function PhotoProcessDraftPage() {
   const scrollOnOpen = useRef(false);
   const sequence = useRef(0);
   const badges = useQuery({ queryKey: photoProcessBadgesKey, queryFn: listPhotoProcessBadges });
+  const parts = useQuery({
+    queryKey: ['assembly', 'photo-process-parts'],
+    queryFn: ({ signal }) => listPhotoDraftParts(signal),
+  });
+  const partIndex = useMemo(() => (parts.data?.parts ?? []).map((row) => {
+    const number = normalizeViewerValue(row.partNumber);
+    const name = normalizeViewerValue(row.partName ?? '');
+    const machine = row.machineNames.map((value) => normalizeViewerValue(normalizeFullMachineName(value))).join('\n');
+    const machineLabel = row.machineNames.map((value) => normalizeMachineName(value)).filter(Boolean).join('、');
+    return { row, number, name, machine, machineLabel, all: [machine, number, name].join('\n') };
+  }), [parts.data]);
   const draft = useQuery({ queryKey: draftKey(part), queryFn: ({ signal }) => getPhotoDraft(part, signal), enabled: Boolean(part) });
   const photos = draft.data?.photos ?? [];
   const selected = photos.find((photo) => photoKey(photo) === selection?.key);
@@ -92,19 +108,15 @@ export function PhotoProcessDraftPage() {
 
   return (
     <section className="photo-process photo-process-screen" aria-label="写真の工程バッジ">
-      <header className="photo-process-top">
+      <header className="photo-process-top" inert={searchingParts}>
         <Link to={workshop}>戻る</Link>
-        <PartPicker part={part} disabled={busy} onSelect={(next) => {
-          setPart(next);
-          setSelection(undefined);
-          confirmation.reset();
-        }} />
+        <button type="button" disabled={busy} onClick={() => setSearchingParts(true)}>{part || '品番'}</button>
         {draft.data?.machineNames.map((name) => <span className="photo-process-model" key={name}>{name}</span>)}
         <output className="photo-process-count" aria-label="確定数">{photos.filter((photo) => photo.confirmation).length} / {photos.length}</output>
         <button type="button" disabled={!badges.data || busy} onClick={() => setShowBadges(true)}>バッジ候補</button>
         {badges.isError && <span role="alert">{readAssemblyApiErrorMessage(badges.error, 'バッジを取得できませんでした')}</span>}
       </header>
-      <div className="photo-process-main">
+      <div className="photo-process-main" inert={searchingParts}>
         <div className="photo-process-desk">
           {draft.isError && <p role="alert">{readAssemblyApiErrorMessage(draft.error, '下書きを取得できませんでした')}</p>}
           {draft.isLoading && <p role="status">読込中…</p>}
@@ -121,41 +133,30 @@ export function PhotoProcessDraftPage() {
         </aside>
       </div>
       {showBadges && <PhotoProcessBadgeDialog badges={badgeList} onClose={() => setShowBadges(false)} />}
+      {searchingParts && <div className="photo-process-part-search">
+        <SearchKeyboardOverlay fields={partSearchFields} index={partIndex} initialWords={partSearchWords}
+          onClose={() => setSearchingParts(false)}
+          renderHit={({ row, machineLabel }) => (
+            <button key={row.partNumber} type="button" disabled={busy}
+              className="block w-full border-b border-inv-line px-4 py-3 text-left text-inv-text"
+              onClick={() => {
+                setPart(row.partNumber);
+                setSelection(undefined);
+                confirmation.reset();
+                setSearchingParts(false);
+              }}>
+              <span className="block truncate text-2xl font-black">{row.partName || '—'}</span>
+              <span className="text-lg text-inv-muted">
+                <b className="font-mono text-inv-text">{row.partNumber}</b>{machineLabel && `\u3000${machineLabel}`}
+              </span>
+            </button>
+          )} />
+        {parts.isPending && <p className="absolute left-4 top-3 z-20" role="status">読込中…</p>}
+        {parts.isLoadingError && <p className="absolute left-4 top-3 z-20" role="alert">
+          {readAssemblyApiErrorMessage(parts.error, '品番を取得できませんでした')}
+        </p>}
+      </div>}
     </section>
-  );
-}
-
-function PartPicker({ part, disabled, onSelect }: { part: string; disabled: boolean; onSelect: (part: string) => void }) {
-  const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
-  const [offset, setOffset] = useState(0);
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setQuery(search.trim());
-      setOffset(0);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [search]);
-  const parts = useQuery({
-    queryKey: ['assembly', 'photo-process-parts', query, offset],
-    queryFn: ({ signal }) => listPhotoDraftParts(query, offset, signal),
-  });
-  const items = parts.data?.parts ?? [];
-  const searching = search.trim() !== query || parts.isPending;
-
-  return (
-    <div className="photo-process-part-picker">
-      <input aria-label="品番検索" placeholder="品番検索" type="search" value={search} maxLength={200}
-        disabled={disabled} onChange={(event) => setSearch(event.target.value)} />
-      <select aria-label="品番" value={part} disabled={disabled || searching} onChange={(event) => onSelect(event.target.value)}>
-        <option value="">品番</option>
-        {part && !items.includes(part) && <option value={part}>{part}</option>}
-        {items.map((item) => <option key={item} value={item}>{item}</option>)}
-      </select>
-      {offset > 0 && <button type="button" disabled={disabled || searching} onClick={() => setOffset(offset - partsPerPage)}>前へ</button>}
-      {parts.data?.hasMore && <button type="button" disabled={disabled || searching} onClick={() => setOffset(offset + partsPerPage)}>次へ</button>}
-      {parts.isError && <span role="alert">{readAssemblyApiErrorMessage(parts.error, '品番を取得できませんでした')}</span>}
-    </div>
   );
 }
 

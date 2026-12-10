@@ -46,13 +46,7 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
   const view = { preHandler: options.allowView };
   const write = { preHandler: options.allowWriteKiosk };
 
-  app.get(`${path}/parts`, view, async (request) => {
-    const { q, offset } = z.object({
-      q: z.string().trim().max(200).default(''),
-      offset: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
-    }).parse(request.query);
-    return annotations.listParts(q, offset);
-  });
+  app.get(`${path}/parts`, view, async () => annotations.listParts());
 
   app.get(`${path}/draft`, view, async (request) =>
     annotations.readDraft(z.object({ partNumber: label }).parse(request.query).partNumber));

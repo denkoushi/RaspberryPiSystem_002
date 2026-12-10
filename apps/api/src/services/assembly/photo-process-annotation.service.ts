@@ -6,7 +6,6 @@ import { ApiError } from '../../lib/errors.js';
 import { isMissingFileError } from '../../lib/fs-errors.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
-import { escapeLikePrefix } from '../../lib/sql-like.js';
 import type { DurableFileStorePort } from '../file-storage/durable-file-store.port.js';
 import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-errors.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
@@ -91,22 +90,65 @@ export class PhotoProcessAnnotationService {
     private readonly reader: () => Reader = () => getWorkInstructionServices().read,
   ) {}
 
-  async listParts(q = '', offset = 0) {
-    const query = normalizeWorkInstructionPartNumber(q);
-    const limit = 60;
+  async listParts() {
     const parts = await this.db.workInstructionSourceVersion.groupBy({
       by: ['partNumber'],
       where: {
-        // Prisma passes contains values to LIKE unescaped, so escape the wildcards here.
-        partNumber: query ? { contains: escapeLikePrefix(query) } : { not: null },
+        partNumber: { not: null },
         shootingTarget: { not: null },
         publicPointers: { some: {} },
+        // Only parts that have a photo to badge, the same condition as readDraft.
+        steps: { some: activeImage },
       },
       orderBy: { partNumber: 'asc' },
-      skip: offset,
-      take: limit + 1,
     });
-    return { parts: parts.slice(0, limit).map(({ partNumber }) => partNumber!), hasMore: parts.length > limit };
+    const partNumbers = parts.map(({ partNumber }) => partNumber!);
+    if (partNumbers.length === 0) return { parts: [] };
+
+    const [names, machines] = await Promise.all([
+      this.db.productionSchedulePartNameLookup.findMany({
+        where: { partNumberKey: { in: partNumbers } },
+        select: { partNumberKey: true, partName: true },
+      }),
+      this.readPartListMachineNames(partNumbers),
+    ]);
+    const namesByNumber = new Map(names.map(({ partNumberKey, partName }) => [partNumberKey, partName?.trim() || null]));
+    const machinesByNumber = new Map(machines.map(({ partNumber, machineNames }) => [partNumber, machineNames]));
+    return { parts: partNumbers.map((partNumber) => ({
+      partNumber,
+      partName: namesByNumber.get(partNumber) ?? null,
+      machineNames: machinesByNumber.get(partNumber) ?? [],
+    })) };
+  }
+
+  private async readPartListMachineNames(partNumbers: string[]) {
+    try {
+      return await this.db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL statement_timeout = '3s'`;
+        return tx.$queryRaw<Array<{ partNumber: string; machineNames: string[] }>>`
+          WITH serials AS MATERIALIZED (
+            SELECT DISTINCT UPPER(TRIM(NORMALIZE("rowData"->>'FHINCD', NFKC))) AS "partNumber",
+                            NULLIF(TRIM("rowData"->>'FSEIBAN'), '') AS "fseiban"
+            FROM "CsvDashboardRow"
+            WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+              AND "supersededAt" IS NULL
+              AND UPPER(TRIM(NORMALIZE("rowData"->>'FHINCD', NFKC))) = ANY(${partNumbers}::text[])
+          ), latest AS (
+            SELECT DISTINCT ON (m."fseiban") m."fseiban", m."machineName"
+            FROM "ProductionScheduleSeibanMachineNameSupplement" m
+            WHERE m."fseiban" IN (SELECT "fseiban" FROM serials)
+            ORDER BY m."fseiban", m."updatedAt" DESC, m."id"
+          )
+          SELECT "partNumber", array_agg(DISTINCT "machineName" ORDER BY "machineName") AS "machineNames"
+          FROM serials JOIN latest USING ("fseiban")
+          WHERE "machineName" <> ''
+          GROUP BY "partNumber"
+        `;
+      }, { maxWait: 300, timeout: 4_000 });
+    } catch (error) {
+      logger.warn({ err: error }, 'photo process draft: part list machine name lookup failed');
+      return [];
+    }
   }
 
   private async readMachineNames(partNumber: string) {
