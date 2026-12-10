@@ -255,8 +255,8 @@ describe('self-inspection-machine-board SVG', () => {
     expect(svg).not.toContain('>2026/06/09 10:02</text>');
   });
 
-  it('renders fallback, joined display names, and width-based ellipsis without resource CDs', () => {
-    const longName = '立型加工機名称が画面幅を超える長い表示名ですABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  it('renders fallback and joined display names, and keeps long machine names whole in one column', () => {
+    const longName = 'ＸＹＺＡＸ＿ＦＵＳＩＯＮ＿ＮＥＸ＿１２／１５／１０';
     const svg = buildSelfInspectionMachineBoardSummarySvg(
       makeSummaryPage([
         makeResource('R-MULTI', '立型 · 立型予備'),
@@ -269,14 +269,18 @@ describe('self-inspection-machine-board SVG', () => {
 
     expect(svg).toContain('立型 · 立型予備');
     expect(svg).toContain('名称未登録');
-    expect(svg).toContain('…');
+    expect(svg).toContain('XYZAX_FUSION_NEX_12/15/10');
+    expect(svg).not.toContain('…');
     expect(svg).not.toContain('R-MULTI');
     expect(svg).not.toContain('R-MISSING');
     expect(svg).not.toContain('R-LONG');
 
-    expect(textY(svg, '名称未登録')).toBe(textY(svg, '立型 · 立型予備'));
-    const longY = Number([...svg.matchAll(/<text [^>]*y="([\d.]+)"[^>]*>[^<]*…<\/text>/g)][0]?.[1]);
-    expect(longY - textY(svg, '名称未登録')).toBe(52);
+    // 2列に入らない機械名があるカードは1列にし、工程ごとに1行ずつ並べる。
+    const first = textY(svg, '立型 · 立型予備');
+    const second = textY(svg, '名称未登録');
+    const third = textY(svg, 'XYZAX_FUSION_NEX_12/15/10');
+    expect(second - first).toBe(52);
+    expect(third - second).toBe(52);
   });
 
   it('uses the fixed Japanese status labels', () => {

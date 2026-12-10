@@ -12,7 +12,6 @@ import {
   statusColor,
   statusLabel,
   toHalfWidthMachineName,
-  truncateTextToWidth,
 } from './self-inspection-machine-board-format.js';
 import {
   SELF_INSPECTION_SIGNAGE_BODY_TOP,
@@ -58,7 +57,7 @@ function cardResources(card: SelfInspectionMachineBoardPartItem): SelfInspection
 }
 
 function resourceDisplayName(resource: SelfInspectionMachineBoardResourceProgress): string {
-  const displayName = (resource as ResourceWithDisplayName).resourceDisplayName?.trim();
+  const displayName = toHalfWidthMachineName((resource as ResourceWithDisplayName).resourceDisplayName ?? '');
   return displayName || '名称未登録';
 }
 
@@ -81,6 +80,16 @@ function machineFitsOnPartRow(card: SelfInspectionMachineBoardPartItem, fallback
   const partSize = dense ? 26 : 32;
   const machineSize = dense ? 20 : 24;
   return estimateTextWidth(card.fhinmei, partSize) * 1.06 + 20 + estimateTextWidth(machine, machineSize) * 1.06 <= width;
+}
+
+/** 工程の機械名を2列で省略せずに置けるか。置けない機械名があるカードは1列にする。 */
+function resourceColumns(card: SelfInspectionMachineBoardPartItem, cardWidth: number, dense: boolean): 1 | 2 {
+  const inner = cardWidth - (dense ? 46 : 64);
+  const colWidth = (inner - (dense ? 32 : 56)) / 2;
+  const nameBase = dense ? 22 : 32;
+  const countSize = dense ? 26 : 36;
+  return cardResources(card).every((resource) => estimateTextWidth(resourceDisplayName(resource), nameBase) * 1.06
+    <= colWidth - estimateTextWidth(resource.progressLabel, countSize) * 1.1 - 16) ? 2 : 1;
 }
 
 function buildCardSvg(args: {
@@ -137,22 +146,25 @@ function buildCardSvg(args: {
   const partSize = fitDarkTextSize(card.fhinmei, partWidth, partBaseSize);
 
   const rowHeight = SELF_INSPECTION_SIGNAGE_CARD_LAYOUT[dense ? 'dense' : 'standard'].resourceRow * scale;
-  const resourceRows = Math.ceil(resources.length / 2);
+  const columns = resourceColumns(card, width, dense);
+  const resourceRows = Math.ceil(resources.length / columns);
   const top = dividerY + Math.max(0, (y + height - dividerY - rowHeight * resourceRows) / 2);
   const colGap = (dense ? 32 : 56) * scale;
-  const colWidth = (right - left - colGap) / 2;
+  const colWidth = columns === 2 ? (right - left - colGap) / 2 : right - left;
   const nameBase = (dense ? 22 : 32) * scale;
   const countSize = (dense ? 26 : 36) * scale;
 
   const rows = resources.map((resource, i) => {
-    const colLeft = left + (i % 2) * (colWidth + colGap);
+    const colLeft = left + (i % columns) * (colWidth + colGap);
     const colRight = colLeft + colWidth;
-    const rowY = top + rowHeight * (Math.floor(i / 2) + 0.5);
+    const rowY = top + rowHeight * (Math.floor(i / columns) + 0.5);
     const baseline = rowY + countSize * 0.32;
     const complete = resource.requiredEntryCount > 0 && resource.confirmedEntryCount >= resource.requiredEntryCount;
     const countColor = complete ? dark.green : resource.confirmedEntryCount > 0 ? dark.amber : dark.sub;
     const nameWidth = colWidth - estimateTextWidth(resource.progressLabel, countSize) * 1.1 - 16 * scale;
-    return darkText(truncateTextToWidth(resourceDisplayName(resource), nameWidth, nameBase), colLeft, baseline, nameBase) +
+    // 機械名は省略しない。1列でも入らないときだけ入る大きさまで縮める。
+    const name = resourceDisplayName(resource);
+    return darkText(name, colLeft, baseline, fitDarkTextSize(name, nameWidth / 1.06, nameBase)) +
       darkText(resource.progressLabel, colRight, baseline, countSize, countColor, 700, 'end');
   }).join('');
 
@@ -221,7 +233,9 @@ function buildPageSvg(args: {
   const rowHeaders = rows.map((row) => header + (row.some((card) => !machineFitsOnPartRow(
     card, args.machineName, (cardWidth - (dense ? 46 : 64)), dense,
   )) ? (dense ? 26 : MACHINE_LINE_EXTRA) : 0));
-  const naturalHeights = rows.map((row, i) => rowHeaders[i]! + resourceRow * Math.max(...row.map((card) => Math.ceil(countSelfInspectionMachineBoardCardResources(card) / 2))));
+  const naturalHeights = rows.map((row, i) => rowHeaders[i]! + resourceRow * Math.max(...row.map((card) => Math.ceil(
+    countSelfInspectionMachineBoardCardResources(card) / resourceColumns(card, cardWidth, dense),
+  ))));
   const available = Math.max(1, bodyHeight - Math.max(0, rows.length - 1) * gap);
   const total = naturalHeights.reduce((sum, rowHeight) => sum + rowHeight, 0);
   const cardScale = total > available ? available / total : 1;

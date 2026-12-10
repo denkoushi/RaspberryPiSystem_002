@@ -23,11 +23,31 @@ describe('UninspectedMachinesRenderer', () => {
     expect(svg).toContain(`>${longName}</text>`);
     expect(svg).not.toContain('…');
     expect(svg).not.toContain('...');
-    const tiles = [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="[\d.]+" height="[\d.]+" rx="[\d.]+" fill="url\(#dark-(?:glass|tile)\)"/g)]
-      .filter((m) => Number(m[2]) > 140);
-    expect(tiles).toHaveLength(49);
+    const tiles = [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="[\d.]+" height="[\d.]+" rx="[\d.]+" fill="url\(#dark-(?:glass|tile)\)"/g)];
+    // 未使用の10台はカードにせず、下に番号だけを並べる。
+    expect(tiles).toHaveLength(39);
     expect(new Set(tiles.map((m) => m[1])).size).toBe(4);
-    expect(new Set(tiles.map((m) => m[2])).size).toBe(13);
+    expect(new Set(tiles.map((m) => m[2])).size).toBe(10);
+    expect(svg).toContain('>未使用</text>');
+    expect(svg).toContain('>10045</text>');
+    expect(svg).not.toContain('>HS3A_45</text>');
+  });
+
+  it('shows only the most important result on each card', async () => {
+    const rows = [
+      { 番号: 'A1', 名称: 'M1', 結果: '正常3/異常2' },
+      { 番号: 'A2', 名称: 'M2', 結果: '正常4/異常0' },
+      { 番号: 'A3', 名称: 'M3', 結果: '正常0/異常0' },
+    ];
+    await new UninspectedMachinesRenderer().render(
+      { kind: 'table', columns: ['番号', '名称', '結果'], rows, metadata: { date: '2026-12-10' } },
+      { width: 954, height: 1032, [darkSplitPane]: true },
+    );
+    const svg = String(vi.mocked(sharp).mock.lastCall?.[0]);
+    expect(svg).toContain('>異常</text>');
+    expect(svg).toContain('>正常</text>');
+    expect(svg).toContain('>未点検</text>');
+    expect(svg.match(/>正常<\/text>/g)).toHaveLength(1);
   });
 
   it('renders JPEG buffer for valid table data', async () => {
