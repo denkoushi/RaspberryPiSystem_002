@@ -2,13 +2,13 @@ import type { FastifyInstance } from 'fastify';
 import { isManufacturingOrderNo } from '@raspi-system/shared-types';
 import { z } from 'zod';
 
-import { env } from '../../config/env.js';
 import { ApiError } from '../../lib/errors.js';
 import { resolveLocationScopeContext } from '../../lib/location-scope-resolver.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 import { isHaizenEdgeDevice } from '../../services/mobile-placement/haizen-edge-device.policy.js';
 import { listGrindingCompletionCandidates, setGrindingScanCompletion } from '../../services/production-schedule/grinding-planning-board/scan-completion.js';
-import { productionScheduleCompletionIntentBodySchema, toLegacyLocationKeyFromDeviceScope } from '../kiosk/production-schedule/shared.js';
+import { productionScheduleCompletionIntentBodySchema } from '../kiosk/production-schedule/shared.js';
+import { resolveProductionScheduleCompletionLocationKey } from '../kiosk/production-schedule/resolve-assignment-location-key.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 
 const orderQuery = z.object({ orderNumber: z.string().refine(isManufacturingOrderNo) });
@@ -39,8 +39,7 @@ export async function registerGrindingCompletionRoutes(app: FastifyInstance) {
   app.post('/mobile-placement/grinding-completions', options, async (request) => {
     const { siteKey, deviceScopeKey } = await requireGrindingScope(request.headers['x-client-key']);
     const body = completionBody.parse(request.body);
-    const locationKey = env.KIOSK_MANUAL_ORDER_DEVICE_SCOPE_V2_ENABLED
-      ? siteKey : toLegacyLocationKeyFromDeviceScope(deviceScopeKey);
+    const locationKey = resolveProductionScheduleCompletionLocationKey({ siteKey, deviceScopeKey });
     return setGrindingScanCompletion({ ...body, siteKey, locationKey });
   });
 }

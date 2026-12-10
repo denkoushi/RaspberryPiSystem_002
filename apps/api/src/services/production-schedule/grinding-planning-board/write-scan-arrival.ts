@@ -11,7 +11,7 @@ import { normalizeSlipToken } from '../../mobile-placement/mobile-placement-slip
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
 import { acquireProductionScheduleParentRowLockInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
-import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
+import { getResourceCategoryPolicy, isProductionScheduleGrindingResourceCd, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
 import { compareProcessOrder } from '../process-order.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { listScheduleRowsByFseiban, listScheduleRowsByProductNo, type ProductionScheduleLookupRow } from '../production-schedule-lookup.service.js';
@@ -51,7 +51,7 @@ async function listScanCandidates(scanned: string) {
 type GrindingPolicy = Awaited<ReturnType<typeof getResourceCategoryPolicy>>;
 
 export async function discoverGrindingScanSourceRowIds(rows: ProductionScheduleLookupRow[], policy: GrindingPolicy) {
-  const candidates = rows.filter((row) => policy.grindingResourceCds.includes(normalizeProductionScheduleResourceCd(row.fsigencd)));
+  const candidates = rows.filter((row) => isProductionScheduleGrindingResourceCd(row.fsigencd, policy));
   if (!candidates.length) return [];
   // Preserve the raw logical-key values (including zero-padded FKOJUN).
   const winners = await readWinnerRowsByIds(prisma, candidates.map((row) => row.rowId));
@@ -63,7 +63,7 @@ export async function discoverGrindingScanSourceRowIds(rows: ProductionScheduleL
 
 export function grindingScanItems(items: Iterable<GrindingPlanningBoardItem>, matchesProductNo: (value: string) => boolean, policy: GrindingPolicy) {
   return [...items].filter((entry) => matchesProductNo(entry.productNo) &&
-    policy.grindingResourceCds.includes(normalizeProductionScheduleResourceCd(entry.originalResourceCd ?? '')))
+    isProductionScheduleGrindingResourceCd(entry.originalResourceCd ?? '', policy))
     .sort((a, b) => compareProcessOrder(a.processOrder, b.processOrder) || a.itemId.localeCompare(b.itemId));
 }
 
