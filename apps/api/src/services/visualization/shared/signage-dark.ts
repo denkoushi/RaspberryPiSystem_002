@@ -13,7 +13,7 @@ export const darkSplitPane = Symbol('darkSplitPane');
 const tintOpacity = { red: 0.22, amber: 0.14, green: 0.10, violet: 0.16, blue: 0.12 };
 export type DarkTint = keyof typeof tintOpacity;
 
-export function darkDefs(): string {
+export function darkDefs(extra = ''): string {
   return `<defs>
     <radialGradient id="dark-pa" cx="0.12" cy="0.08" r="0.75"><stop offset="0" stop-color="${dark.poolA}" stop-opacity="0.85"/><stop offset="1" stop-color="${dark.poolA}" stop-opacity="0"/></radialGradient>
     <radialGradient id="dark-pb" cx="0.92" cy="0.95" r="0.7"><stop offset="0" stop-color="${dark.poolB}" stop-opacity="0.8"/><stop offset="1" stop-color="${dark.poolB}" stop-opacity="0"/></radialGradient>
@@ -23,6 +23,7 @@ export function darkDefs(): string {
     ${(Object.keys(tintOpacity) as DarkTint[]).map((tint) =>
       `<radialGradient id="dark-${tint}" cx="0" cy="0" r="1.1"><stop offset="0" stop-color="${dark[tint]}" stop-opacity="${tintOpacity[tint]}"/><stop offset="1" stop-color="${dark[tint]}" stop-opacity="0"/></radialGradient>`
     ).join('')}
+    ${extra}
   </defs>`;
 }
 
