@@ -69,101 +69,128 @@ export class UninspectedMachinesRenderer implements Renderer {
       : table.rows.length;
     const [numberColumn, nameColumn, resultColumn] = table.columns;
     const rows = table.rows.slice(0, maxRows).filter((row) => String(row[numberColumn] ?? '') !== '40033');
-    const date = metadata.date ?? '-';
-    const compact = width < height * 1.3;
-    const scale = Math.min(width / (compact ? 954 : 1920), height / (split ? 1032 : 1080));
-    const padding = (compact ? 24 : 64) * scale;
+    const scale = Math.min(width / (width < height * 1.3 ? 954 : 1920), height / (split ? 1032 : 1080));
+    const padding = 24 * scale;
     const contentWidth = width - 2 * padding;
-    const titleY = (split ? 56 : compact ? 64 : 112) * scale;
-    const dateSize = (compact ? 24 : 30) * scale;
-    const titleSize = fitDarkTextSize(title, contentWidth - estimateTextWidth(date, dateSize) - 24 * scale, (compact ? 40 : 60) * scale);
-    const kpiTop = (split ? 76 : compact ? 96 : 168) * scale;
-    const kpiHeight = 58 * scale;
-    const kpiGap = 12 * scale;
-    const kpiWidth = (contentWidth - 2 * kpiGap) / 3;
+
+    // 見出し・日付・件数を1行にまとめ、カードに高さを回す。
+    const headerY = 52 * scale;
+    const date = metadata.date ?? '-';
     const uninspected = toNumber(metadata.uninspectedCount, table.rows.length);
     const kpis = [
       { label: '稼働中', value: toNumber(metadata.totalRunningMachines), accent: dark.ink },
       { label: '点検済み', value: toNumber(metadata.inspectedRunningCount), accent: dark.green },
       { label: '未点検', value: uninspected, accent: uninspected > 0 ? dark.red : dark.green },
     ];
-    const kpiSvg = kpis.map(({ label, value, accent }, i) => {
-      const x = padding + i * (kpiWidth + kpiGap);
-      const valueSize = fitDarkTextSize(String(value), kpiWidth * 0.48, 40 * scale);
-      return darkCard(x, kpiTop, kpiWidth, kpiHeight, 14 * scale) +
-        `<circle cx="${x + 22 * scale}" cy="${kpiTop + kpiHeight / 2}" r="${6 * scale}" fill="${accent === dark.ink ? dark.sub : accent}"/>` +
-        darkText(label, x + 38 * scale, kpiTop + kpiHeight / 2 + 8 * scale, 24 * scale, dark.sub, 500) +
-        darkText(value, x + kpiWidth - 22 * scale, kpiTop + kpiHeight / 2 + 14 * scale, valueSize, accent, 700, 'end');
+    const kpiLabelSize = 22 * scale;
+    const kpiValueSize = 36 * scale;
+    let kpiX = width - padding;
+    const kpiSvg = [...kpis].reverse().map(({ label, value, accent }) => {
+      const valueWidth = estimateTextWidth(String(value), kpiValueSize) * 1.1;
+      const labelWidth = estimateTextWidth(label, kpiLabelSize);
+      const fragment = darkText(value, kpiX, headerY, kpiValueSize, accent, 700, 'end') +
+        darkText(label, kpiX - valueWidth - 8 * scale, headerY, kpiLabelSize, dark.sub, 500, 'end');
+      kpiX -= valueWidth + 8 * scale + labelWidth + 28 * scale;
+      return fragment;
     }).join('');
+    const dateSize = 20 * scale;
+    const titleRoom = kpiX + 28 * scale - padding - estimateTextWidth(date, dateSize) - 36 * scale;
+    const titleSize = fitDarkTextSize(title, titleRoom, 38 * scale);
+    const titleWidth = estimateTextWidth(title, titleSize);
 
-    const cardsTop = kpiTop + kpiHeight + 14 * scale;
+    const parsedRows = rows.map((row) => ({
+      number: String(row[numberColumn] ?? ''),
+      name: String(row[nameColumn] ?? ''),
+      ...parseInspectionResult(String(row[resultColumn] ?? '')),
+    }));
+    const used = parsedRows.filter((row) => !row.isUnused);
+    const unused = parsedRows.filter((row) => row.isUnused);
+
+    // 未使用の機械はカードにせず、下に番号だけを並べる。
+    const unusedLabelSize = 20 * scale;
+    const unusedSize = 22 * scale;
+    const unusedGap = 20 * scale;
+    const unusedLineHeight = 32 * scale;
+    const unusedStart = padding + estimateTextWidth('未使用', unusedLabelSize) + 18 * scale;
+    const unusedLines: Array<Array<{ number: string; x: number }>> = [];
+    let unusedX = unusedStart;
+    for (const { number } of unused) {
+      const numberWidth = estimateTextWidth(number, unusedSize);
+      if (unusedLines.length === 0 || unusedX + numberWidth > width - padding) {
+        unusedLines.push([]);
+        unusedX = unusedStart;
+      }
+      unusedLines[unusedLines.length - 1].push({ number, x: unusedX });
+      unusedX += numberWidth + unusedGap;
+    }
+    const unusedHeight = unusedLines.length * unusedLineHeight + (unusedLines.length ? 10 * scale : 0);
+
+    const cardsTop = headerY + 24 * scale;
     const numColumns = 4;
-    const numRows = Math.max(1, Math.ceil(rows.length / numColumns));
-    const cardGapX = 10 * scale;
+    const numRows = Math.max(1, Math.ceil(used.length / numColumns));
+    const cardGapX = 8 * scale;
+    const cardGapY = 8 * scale;
     const cardWidth = (contentWidth - cardGapX * (numColumns - 1)) / numColumns;
-    const cardsHeight = Math.max(1, height - cardsTop - 16 * scale);
-    const cardGapY = Math.min(9 * scale, cardsHeight / (2 * numRows));
-    const cardHeight = (cardsHeight - cardGapY * (numRows - 1)) / numRows;
-    const tileScale = Math.min(scale, cardHeight / 58);
-    const innerPad = 14 * tileScale;
+    const cardsHeight = Math.max(1, height - cardsTop - unusedHeight - 12 * scale);
+    // 台数が少ない日にカードだけ縦に伸びないよう、高さに上限を置く。
+    const cardHeight = Math.min(104 * scale, (cardsHeight - cardGapY * (numRows - 1)) / numRows);
+    const innerPad = 10 * scale;
     const innerWidth = cardWidth - 2 * innerPad;
+    const numberBase = Math.min(32 * scale, cardHeight * 0.41);
+    const nameBase = Math.min(26 * scale, cardHeight * 0.32);
+    const statusValueSize = Math.min(30 * scale, cardHeight * 0.38);
+    const statusLabelSize = statusValueSize * 0.66;
 
-    const parsed = rows.map((row) => {
-      const number = String(row[numberColumn] ?? '');
-      const name = String(row[nameColumn] ?? '');
-      const result = parseInspectionResult(String(row[resultColumn] ?? ''));
-      // 「正常 n 異常 n」を右端から置く。値の右端 x を右から順に返す。
-      const parts = result.isUnused ? [] : [
-        { label: '異常', value: result.abnormal, accent: dark.red },
-        { label: '正常', value: result.normal, accent: dark.green },
-      ].map((part) => ({ ...part, valueWidth: estimateTextWidth(String(part.value), 18 * tileScale) * 1.1, labelWidth: estimateTextWidth(part.label, 15 * tileScale) }));
-      const statusWidth = result.isUnused
-        ? estimateTextWidth('未使用', 15 * tileScale)
-        : parts.reduce((sum, part) => sum + part.labelWidth + 4 * tileScale + part.valueWidth, 0) + 8 * tileScale;
-      const numberBase = 20 * tileScale;
-      // 番号は状態と重ならない大きさまで縮める。
-      const fitNumber = fitDarkTextSize(number, (innerWidth - statusWidth - 8 * tileScale) / 1.1, numberBase);
-      return { number, name, ...result, parts, statusWidth, fitNumber };
+    const cards = used.map(({ number, name, normal, abnormal }) => {
+      // 状態は一番大事な1つだけ: 異常があれば異常の数、なければ正常の数、0件なら未点検。
+      const status = abnormal > 0
+        ? { label: '異常', value: String(abnormal), accent: dark.red, tint: 'red' as const }
+        : normal > 0
+          ? { label: '正常', value: String(normal), accent: dark.green, tint: 'green' as const }
+          : { label: '未点検', value: '', accent: dark.red, tint: undefined };
+      const statusWidth = status.value
+        ? estimateTextWidth(status.label, statusLabelSize) + 5 * scale + estimateTextWidth(status.value, statusValueSize) * 1.1
+        : estimateTextWidth(status.label, statusLabelSize * 1.15);
+      const fitNumber = fitDarkTextSize(number, (innerWidth - statusWidth - 8 * scale) / 1.1, numberBase);
+      return { number, name, status, fitNumber };
     });
     // 通常の長さの番号は全カードで同じ大きさにそろえ、長い番号だけ個別に縮める。
-    const commonNumberSize = Math.min(20 * tileScale, ...parsed.filter((p) => p.number.length <= 6).map((p) => p.fitNumber));
+    const commonNumberSize = Math.min(numberBase, ...cards.filter((c) => c.number.length <= 6).map((c) => c.fitNumber));
 
-    const cardsSvg = parsed.map(({ number, name, normal, abnormal, isUnused, parts, fitNumber }, i) => {
+    const cardsSvg = cards.map(({ number, name, status, fitNumber }, i) => {
       const x = padding + (i % numColumns) * (cardWidth + cardGapX);
       const y = cardsTop + Math.floor(i / numColumns) * (cardHeight + cardGapY);
-      const tint = isUnused ? undefined : abnormal > 0 ? 'red' : normal > 0 ? 'green' : undefined;
       const left = x + innerPad;
       const right = x + cardWidth - innerPad;
-      const firstY = y + cardHeight * 0.45;
-      const secondY = y + cardHeight * 0.82;
-      let status = darkText('未使用', right, firstY, 15 * tileScale, dark.sub, 500, 'end');
-      if (!isUnused) {
-        let statusX = right;
-        status = parts.map(({ label, value, accent, valueWidth, labelWidth }) => {
-          const labelX = statusX - valueWidth - 4 * tileScale;
-          const fragment = darkText(value, statusX, firstY, 18 * tileScale, value ? accent : dark.mute, 700, 'end') +
-            darkText(label, labelX, firstY, 15 * tileScale, dark.sub, 400, 'end');
-          statusX = labelX - labelWidth - 8 * tileScale;
-          return fragment;
-        }).join('');
-      }
-      const numberSize = Math.min(commonNumberSize, fitNumber);
-      const nameSize = fitDarkTextSize(name, innerWidth / 1.06, 17 * tileScale);
-      return `<g${isUnused ? ' opacity="0.55"' : ''}>
-        ${darkCard(x, y, cardWidth, cardHeight, 8 * tileScale, tint, !isUnused)}
-        ${darkText(number, left, firstY, numberSize, dark.ink, 800)}
-        ${status}
+      const firstY = y + cardHeight * 0.46;
+      const secondY = y + cardHeight * 0.86;
+      const statusSvg = status.value
+        ? darkText(status.value, right, firstY, statusValueSize, status.accent, 700, 'end') +
+          darkText(status.label, right - estimateTextWidth(status.value, statusValueSize) * 1.1 - 5 * scale, firstY, statusLabelSize, dark.sub, 500, 'end')
+        : darkText(status.label, right, firstY, statusLabelSize * 1.15, status.accent, 700, 'end');
+      const nameSize = fitDarkTextSize(name, innerWidth / 1.06, nameBase);
+      return `<g>
+        ${darkCard(x, y, cardWidth, cardHeight, 8 * scale, status.tint, true)}
+        ${darkText(number, left, firstY, Math.min(commonNumberSize, fitNumber), dark.ink, 800)}
+        ${statusSvg}
         ${darkText(name, left, secondY, nameSize, dark.sub, 500)}
       </g>`;
+    }).join('');
+
+    const unusedTop = height - 12 * scale - unusedLines.length * unusedLineHeight;
+    const unusedSvg = unusedLines.map((line, lineIndex) => {
+      const y = unusedTop + (lineIndex + 0.75) * unusedLineHeight;
+      return (lineIndex === 0 ? darkText('未使用', padding, y, unusedLabelSize, dark.sub, 500) : '') +
+        line.map(({ number, x }) => darkText(number, x, y, unusedSize, dark.mute, 700)).join('');
     }).join('');
     const empty = rows.length === 0
       ? darkText('対象加工機はありません', padding, cardsTop + 34 * scale, 18 * scale, dark.sub)
       : '';
 
     return rasterize(
-      darkText(title, padding, titleY, titleSize, dark.ink, 700) +
-      darkText(date, width - padding, titleY, dateSize, dark.sub, 500, 'end') +
-      kpiSvg + cardsSvg + empty
+      darkText(title, padding, headerY, titleSize, dark.ink, 700) +
+      darkText(date, padding + titleWidth + 18 * scale, headerY, dateSize, dark.sub, 500) +
+      kpiSvg + cardsSvg + unusedSvg + empty
     );
   }
 }
