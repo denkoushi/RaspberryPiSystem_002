@@ -12,7 +12,6 @@ import { requireClientDevice } from '../kiosk/shared.js';
 const label = z.string().trim().min(1).max(200);
 const id = z.string().guid();
 const { badgeId } = photoProcessSuggestionSchema.shape;
-const generatingParts = new Set<string>();
 const badgeFields = {
   name: z.string().trim().min(1).max(80),
   color: z.enum(photoProcessBadgeColors),
@@ -55,12 +54,9 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
     const { partNumber: input } = z.object({ partNumber: label }).parse(request.params);
     const partNumber = normalizeWorkInstructionPartNumber(input);
     if (!partNumber) throw new ApiError(400, '品番が必要です');
-    if (!generatingParts.has(partNumber)) {
-      generatingParts.add(partNumber);
-      void suggestions.generateForPart(partNumber)
-        .catch((err) => request.log.warn({ err, partNumber }, 'photo process suggestion job failed'))
-        .finally(() => generatingParts.delete(partNumber));
-    }
+    // The service joins a request for a part that is already waiting or running.
+    void suggestions.generateForPart(partNumber)
+      .catch((err) => request.log.warn({ err, partNumber }, 'photo process suggestion job failed'));
     return reply.code(202).send();
   });
 

@@ -155,7 +155,7 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
     expect((await annotations.readDraft(part)).photos).toEqual([expect.objectContaining({ suggestion: null })]);
   });
 
-  it('saves inference failures and invalid output once per prompt version, then replaces an older suggestion', async () => {
+  it('retries a failed call next time, saves invalid output once per prompt version, then replaces an older suggestion', async () => {
     env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'true';
     const part = `${partPrefix}-REPLACE`;
     const failed = await addPhoto(part, 'A-FAILURE', 'improvement');
@@ -167,16 +167,21 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
       .mockResolvedValue(completion);
     const service = new PhotoProcessSuggestionService(db, annotations, { complete });
     await service.generateForPart(part);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(await db.photoProcessSuggestion.count({ where: { sha256: failed.sha256, shootingTarget: failed.shootingTarget } })).toBe(0);
+    await service.generateForPart(part);
     await service.generateForPart(part);
 
-    expect(complete).toHaveBeenCalledTimes(3);
+    expect(complete).toHaveBeenCalledTimes(4);
     const draft = await annotations.readDraft(part);
-    for (const [photo, model] of [[failed, 'business_hermes'], [malformed, completion.model]] as const) {
-      expect(draft.photos.find(({ shootingTarget }) => shootingTarget === photo.shootingTarget)?.suggestion).toEqual({
-        badgeId: null, values: [], text: '', checks: [],
-        generator: { model, promptVersion: PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION },
-      });
-    }
+    const suggestionOf = (photo: { shootingTarget: string }) =>
+      draft.photos.find(({ shootingTarget }) => shootingTarget === photo.shootingTarget)?.suggestion;
+    // The retried photo receives the malformed reply, then the next photo gets a valid one.
+    expect(suggestionOf(failed)).toEqual({
+      badgeId: null, values: [], text: '', checks: [],
+      generator: { model: completion.model, promptVersion: PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION },
+    });
+    expect(suggestionOf(malformed)).toMatchObject({ badgeId: 'b3' });
     expect(await db.photoProcessSuggestion.findUniqueOrThrow({ where: { id: previous.id } })).toMatchObject({
       badgeId: 'b3', generator: { model: completion.model, promptVersion: PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION },
     });
