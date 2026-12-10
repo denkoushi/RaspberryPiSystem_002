@@ -5,7 +5,9 @@
       - systemctl
       - is-active
       - "{{ item }}"
-  loop: "{{ ['lightdm.service'] + (release_signage_health_units | default(release_signage_services)) }}"
+  loop: >-
+    {{ (['lightdm.service'] if release_signage_active_display_mode == 'x11' else [])
+       + (release_signage_health_units | default(release_signage_services)) }}
   changed_when: false
   # Keep the slow Pi3 readiness window bounded to roughly one minute,
   # including Ansible connection overhead.
@@ -13,6 +15,10 @@
   delay: 5
   register: release_signage_unit_health
   until: release_signage_unit_health.rc == 0
+
+- name: Record that Pi3 display and Signage units are healthy
+  ansible.builtin.set_fact:
+    release_signage_kms_attempted: false
 
 - name: Verify authenticated Pi3 Signage endpoints
   ansible.builtin.script:

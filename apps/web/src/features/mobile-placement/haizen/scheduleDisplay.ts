@@ -17,7 +17,8 @@ export function scheduleDateColor(value: string | null, now = new Date()) {
   return days <= scheduleDateThresholds.urgent ? 'var(--hp-ng)' : days <= scheduleDateThresholds.soon ? 'var(--hp-shelf)' : 'var(--hp-ink)';
 }
 
-export const scheduleDetailPath = (fseiban: string) => `/kiosk/mobile-placement/schedule-seibans/${encodeURIComponent(fseiban)}`;
+export const scheduleDetailRoute = '/kiosk/mobile-placement/schedule-seibans/:fseiban';
+export const scheduleDetailPath = (fseiban: string) => scheduleDetailRoute.replace(':fseiban', encodeURIComponent(fseiban));
 export function scheduleVerifyPath(fseiban: string, productNo?: string) {
   const params = new URLSearchParams({ scheduleFseiban: fseiban });
   if (productNo) params.set('scheduleProductNo', productNo);

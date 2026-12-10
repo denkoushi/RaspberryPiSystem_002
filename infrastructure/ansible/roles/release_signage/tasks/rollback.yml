@@ -1,4 +1,22 @@
 ---
+- name: Check whether the attempted KMS viewer is active before stopping services
+  ansible.builtin.command: systemctl is-active signage-lite.service
+  register: release_signage_kms_service
+  changed_when: false
+  failed_when: false
+  when: release_signage_kms_attempted | default(false) | bool
+
+- name: Record the failed KMS activation before restoring X11
+  ansible.builtin.copy:
+    dest: /etc/raspisystem-signage/kms-failed
+    owner: root
+    group: root
+    mode: '0644'
+    content: "KMS activation failed in release run {{ release_run_id }}\n"
+  when:
+    - release_signage_kms_attempted | default(false) | bool
+    - release_signage_kms_service.rc in [3, 4]
+
 - name: Find which optional Pi3 units are loaded
   ansible.builtin.include_tasks: optional_units.yml
   when: release_signage_services_stopped | default(false) | bool
@@ -11,6 +29,19 @@
     {{ (['lightdm.service'] + release_signage_stop_services)
        | reject('in', release_signage_absent_optional_units)
        | list }}
+  when: release_signage_services_stopped | default(false) | bool
+
+- name: Select X11 for the restored Pi3 release
+  ansible.builtin.set_fact:
+    release_signage_active_display_mode: x11
+  when: release_signage_services_stopped | default(false) | bool
+
+- name: Restore X11 host settings before restoring the previous payloads
+  ansible.builtin.include_role:
+    name: signage
+    tasks_from: display-mode
+  vars:
+    signage_host_display_mode: x11
   when: release_signage_services_stopped | default(false) | bool
 
 - name: Atomically restore Pi3 current from previous

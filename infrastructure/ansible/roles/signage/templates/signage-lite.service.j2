@@ -9,11 +9,12 @@ Wants=graphical.target
 Type=simple
 User=raspisystem-signage-unconfigured
 EnvironmentFile=/etc/raspisystem-signage/runtime.env
+EnvironmentFile=-/etc/raspisystem-signage/display.env
 Environment=DISPLAY=:0
 Environment=XAUTHORITY=/nonexistent/.Xauthority
 
 # DISPLAYが利用可能になるまで待機（最大30秒）
-ExecStartPre=/bin/bash -c 'for i in {1..30}; do [ -n "$DISPLAY" ] && xset q >/dev/null 2>&1 && break || sleep 1; done'
+ExecStartPre=/bin/bash -c 'if [[ "$SIGNAGE_DISPLAY_MODE" != kms ]]; then for i in {1..30}; do [ -n "$DISPLAY" ] && xset q >/dev/null 2>&1 && break || sleep 1; done; fi'
 
 # 画像表示（内部で画像取得を試行）
 ExecStart=/usr/local/bin/signage-display.sh

@@ -77,7 +77,7 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
       onClick={() => onFocus(column.seiban, focused)}
       className={clsx('grid shrink-0 grid-cols-[1fr_auto] gap-x-1.5 rounded-t-[7px] px-1.5 py-0.5 text-left text-slate-950', column.color,
         focused && 'ring-inset ring-2 ring-white')}>
-      <b className={clsx('font-mono text-lg font-extrabold leading-[22px]', hasFrame && clsx(column.color, 'relative z-[2] -mx-2 -my-[3px] justify-self-start -translate-x-0.5 -translate-y-[3px] rounded-md border border-white/70 px-2 py-0.5 shadow-[3px_4px_0_-1px_rgba(15,23,42,.35),4px_6px_10px_rgba(0,0,0,.6)]'))}>{column.seiban}</b><span className="self-center font-mono text-sm font-extrabold">{column.placed}/{column.total}</span>
+      <b className={clsx('font-mono text-lg font-extrabold leading-[22px]', hasFrame && clsx(column.color, 'relative z-[2] -mx-2 -my-[3px] justify-self-start motion-safe:animate-seiban-float-blink -translate-x-0.5 -translate-y-[3px] rounded-md border border-white/70 px-2 py-0.5 shadow-[3px_4px_0_-1px_rgba(15,23,42,.35),4px_6px_10px_rgba(0,0,0,.6)]'))}>{column.seiban}</b><span className="self-center font-mono text-sm font-extrabold">{column.placed}/{column.total}</span>
       <span className="truncate text-xs font-bold">{column.model}</span><span className={clsx('text-right font-mono text-xs font-bold', column.late && 'rounded bg-rose-400 px-1 text-white')}>{column.due ? dayLabel(dateToDay(column.due)) : ''}</span>
     </button>
     <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-1 pb-1 pt-0.5">

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${SIGNAGE_DISPLAY_MODE:-x11}" == kms ]]; then
+  exec /usr/local/bin/signage-kms-viewer.py
+fi
+
 export DISPLAY=:0
 export XAUTHORITY="${SIGNAGE_USER_HOME}/.Xauthority"
 

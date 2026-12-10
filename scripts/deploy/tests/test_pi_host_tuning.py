@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest import mock
 
 import yaml
+from jinja2 import Environment
 
 ROOT = Path(__file__).resolve().parents[3]
 ROLES = ROOT / "infrastructure/ansible/roles"
@@ -124,3 +125,74 @@ def test_signage_desktop_trim_is_post_health_and_reversible():
     inventory = yaml.safe_load((ROOT / "infrastructure/ansible/inventory.yml").read_text())
     host = inventory["all"]["children"]["clients"]["children"]["signage"]["hosts"]["raspberrypi3"]
     assert host["release_signage_desktop_trim_enabled"] is True
+    assert host["release_signage_display_mode"] == "kms"
+
+
+def test_signage_display_mode_selects_lightdm_start_and_health_checks():
+    defaults = yaml.safe_load(_text("release_signage/defaults/main.yml"))
+    assert defaults["release_signage_display_mode"] == "x11"
+    services = defaults["release_signage_services"]
+    switch = yaml.safe_load(_text("release_signage/tasks/switch.yml"))
+    lightdm = next(task for task in switch if task.get("ansible.builtin.systemd", {}).get("name") == "lightdm.service")
+    health = yaml.safe_load(_text("release_signage/tasks/health_checks.yml"))[0]
+    desktop = next(task for task in yaml.safe_load(_text("release_signage/tasks/health.yml"))
+                   if task.get("ansible.builtin.import_tasks") == "host-desktop-trim.yml")
+    env = Environment()
+    env.filters["bool"] = bool
+    health_loop = env.compile_expression(health["loop"].strip()[2:-2].strip())
+    for mode, expects_lightdm in [("x11", True), ("kms", False)]:
+        facts = dict(release_signage_active_display_mode=mode, release_signage_services=services,
+                     release_signage_services_stopped=True)
+        assert all(env.compile_expression(test)(**facts) for test in lightdm["when"]) == expects_lightdm
+        assert env.compile_expression(desktop["when"])(**facts) == expects_lightdm
+        assert health_loop(**facts) == (["lightdm.service"] if expects_lightdm else []) + services
+
+
+def test_signage_kms_disables_lightdm_and_rollback_restores_x11_before_starting_units():
+    _, enable, restore = yaml.safe_load(_text("signage/tasks/display-mode.yml"))
+    assert enable["when"] == "signage_host_display_mode == 'kms'"
+    assert {"name": "lightdm.service", "state": "stopped", "enabled": False} in [
+        task.get("ansible.builtin.systemd") for task in enable["block"]
+    ]
+    assert "signage_host_display_mode == 'x11'" in restore["when"]
+    assert {"name": "lightdm.service", "enabled": True} in [
+        task.get("ansible.builtin.systemd") for task in restore["block"]
+    ]
+    rollback = yaml.safe_load(_text("release_signage/tasks/rollback.yml"))
+    names = [task["name"] for task in rollback]
+    restore_task = names.index("Restore X11 host settings before restoring the previous payloads")
+    assert rollback[restore_task]["vars"]["signage_host_display_mode"] == "x11"
+    assert restore_task < names.index("Start the restored Pi3 display manager")
+
+
+def test_signage_rollback_marks_only_an_attempted_inactive_kms_service():
+    probe, marker, *_ = yaml.safe_load(_text("release_signage/tasks/rollback.yml"))
+    assert probe["ansible.builtin.command"] == "systemctl is-active signage-lite.service"
+    assert probe["failed_when"] is False
+    assert marker["ansible.builtin.copy"]["dest"] == "/etc/raspisystem-signage/kms-failed"
+    env = Environment()
+    env.filters["bool"] = bool
+    should_probe = env.compile_expression(probe["when"])
+    conditions = [env.compile_expression(condition) for condition in marker["when"]]
+    assert not should_probe()
+    assert not all(condition() for condition in conditions)
+    for rc, expected in [(0, False), (1, False), (3, True), (4, True)]:
+        facts = dict(release_signage_kms_attempted=True, release_signage_kms_service={"rc": rc})
+        assert should_probe(**facts)
+        assert all(condition(**facts) for condition in conditions) == expected
+
+
+def test_signage_kms_preflight_requires_both_installed_packages_and_honors_failure_marker():
+    _, packages, _, effective, _ = yaml.safe_load(_text("signage/tasks/kms-preflight.yml"))
+    assert packages["loop"] == ["python3-kms++", "python3-pil"]
+    env = Environment()
+    assert env.compile_expression(packages["when"])(release_signage_display_mode="kms")
+    assert not env.compile_expression(packages["when"])()
+    failed = env.compile_expression(packages["failed_when"])
+    assert failed(signage_kms_package={"rc": 1, "stdout": ""})
+    assert failed(signage_kms_package={"rc": 0, "stdout": "config-files"})
+    assert not failed(signage_kms_package={"rc": 0, "stdout": "installed"})
+    select = env.from_string(effective["ansible.builtin.set_fact"]["signage_active_display_mode"])
+    assert select.render(signage_kms_failed_marker={"skipped": True}) == "x11"
+    for exists, expected in [(False, "kms"), (True, "x11")]:
+        assert select.render(release_signage_display_mode="kms", signage_kms_failed_marker={"stat": {"exists": exists}}) == expected

@@ -9,6 +9,7 @@ release_signage_artifact_sha256: ""
 release_signage_controller_root: /var/lib/raspi-release/signage-artifacts
 # Replace the full Pi desktop with a minimal labwc session (see tasks/host-desktop-trim.yml).
 release_signage_desktop_trim_enabled: false
+release_signage_display_mode: x11
 release_signage_root: /opt/raspisystem-signage
 release_signage_stage_root: /var/tmp/raspisystem-signage-stage
 release_signage_config_root: /etc/raspisystem-signage
@@ -40,6 +41,7 @@ release_signage_optional_units:
 release_signage_payloads:
   - {path: bin/raspi-signage-status-agent.pyz, dest: /usr/local/bin/raspi-signage-status-agent.pyz}
   - {path: bin/signage-display.sh, dest: /usr/local/bin/signage-display.sh}
+  - {path: bin/signage-kms-viewer.py, dest: /usr/local/bin/signage-kms-viewer.py}
   - {path: bin/signage-cec-reclaim.sh, dest: /usr/local/bin/signage-cec-reclaim.sh}
   - {path: bin/signage-lite-watchdog.sh, dest: /usr/local/bin/signage-lite-watchdog.sh}
   - {path: bin/signage-stop.sh, dest: /usr/local/bin/signage-stop.sh}
