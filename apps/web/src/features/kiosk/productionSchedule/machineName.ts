@@ -11,6 +11,10 @@ export const isMachinePartCode = (fhincd: string | null | undefined): boolean =>
   return normalized.startsWith('MH') || normalized.startsWith('SH');
 };
 
+/** Untruncated half-width names, each once, blanks dropped, in first-seen order. */
+export const uniqueFullMachineNames = (names: readonly string[]): string[] =>
+  [...new Set(names.map((name) => normalizeFullMachineName(name)))].filter(Boolean);
+
 /** Untruncated form for matching; display keeps normalizeMachineName's cap. */
 export const normalizeFullMachineName = (value: string | null | undefined): string =>
   normalizeMachineName(value, { maxChars: Number.MAX_SAFE_INTEGER });

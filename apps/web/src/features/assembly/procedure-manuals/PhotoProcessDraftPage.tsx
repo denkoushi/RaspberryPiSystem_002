@@ -10,7 +10,7 @@ import {
 } from '../../../api/domains/assembly/photo-process-annotations';
 import { useNearViewportOnce } from '../../../hooks/useNearViewportOnce';
 import { useArmedNfcRead } from '../../kiosk/inventory/setup/useArmedNfcRead';
-import { normalizeFullMachineName, normalizeMachineName } from '../../kiosk/productionSchedule/machineName';
+import { normalizeFullMachineName, normalizeMachineName, uniqueFullMachineNames } from '../../kiosk/productionSchedule/machineName';
 import { normalizeViewerValue } from '../../kiosk/viewer/viewerSearch';
 import { SearchKeyboardOverlay } from '../../kiosk/viewer/ViewerSearchOverlay';
 import { WorkInstructionEditorIcon } from '../../work-instructions/WorkInstructionEditorControls';
@@ -37,9 +37,6 @@ const photoKey = ({ rowId, publishedVersionId, step, assetId }: DraftPhoto) => J
 const draftKey = (part: string) => ['assembly', 'photo-process-draft', part] as const;
 
 type Selection = { key: string; openedAt: number; sequence: number; photo?: DraftPhoto };
-/** Machine names come from the production schedule as typed (full-width too); show them half-width, once each. */
-const machineLabels = (names: string[]) => [...new Set(names.map((name) => normalizeFullMachineName(name)).filter(Boolean))];
-
 type ConfirmInput = Parameters<typeof confirmDraftPhoto>[0];
 
 export function PhotoProcessDraftPage() {
@@ -68,7 +65,7 @@ export function PhotoProcessDraftPage() {
     const machineLabel = row.machineNames.map((value) => normalizeMachineName(value)).filter(Boolean).join('、');
     return { row, number, name, machine, machineLabel, all: [machine, number, name].join('\n') };
   }), [parts.data]);
-  const draft = useQuery({ queryKey: draftKey(part), queryFn: ({ signal }) => getPhotoDraft(part, signal).then((data) => ({ ...data, machineNames: machineLabels(data.machineNames) })), enabled: Boolean(part) });
+  const draft = useQuery({ queryKey: draftKey(part), queryFn: ({ signal }) => getPhotoDraft(part, signal).then((data) => ({ ...data, machineNames: uniqueFullMachineNames(data.machineNames) })), enabled: Boolean(part) });
   const photos = draft.data?.photos ?? [];
   const confirmedCount = photos.filter((photo) => photo.confirmation).length;
   const { refetch } = draft;
