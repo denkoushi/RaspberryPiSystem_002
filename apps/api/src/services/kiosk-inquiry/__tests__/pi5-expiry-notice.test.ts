@@ -41,7 +41,7 @@ describe('Pi5 expiry notices', () => {
     }), now);
   });
 
-  it.each([[99, 'open'], [100, 'recovered']])('checks quota with %i bytes free', async (freeBytes, state) => {
+  it.each([[99, 'open'], [149, 'open'], [150, 'recovered']])('checks quota with %i bytes free', async (freeBytes, state) => {
     await fs.writeFile(cert, 'invalid PEM');
     await fs.writeFile(path.join(dir, 'backup-capacity-google-drive-dr.json'),
       JSON.stringify({ contractVersion: 1, freeBytes, minimumFreeBytes: 100 }));

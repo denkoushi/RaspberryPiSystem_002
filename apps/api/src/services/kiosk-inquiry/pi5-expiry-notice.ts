@@ -11,6 +11,8 @@ import { deliverSystemNotice } from './system-notice.service.js';
 
 const CERT_NOTICE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const GIB = 1024 ** 3;
+// Warn while one more night of growth still fits, not after the backup has stopped.
+const CAPACITY_WARN_RATIO = 1.5;
 const capacitySchema = z.object({
   contractVersion: z.literal(1),
   freeBytes: z.number().int().nonnegative(),
@@ -48,8 +50,8 @@ export async function evaluatePi5ExpiryNotices(
     await deliverSystemNotice({
       key: 'pi5-backup:google-drive:capacity',
       title: 'Pi5 Google Drive 空き容量',
-      body: `退避先の空き容量は ${(freeBytes / GIB).toFixed(1)} GiB です。夜間バックアップには予備容量を含め ${(minimumFreeBytes / GIB).toFixed(1)} GiB が必要です。`,
-      state: freeBytes < minimumFreeBytes ? 'open' : 'recovered',
+      body: `退避先の空き容量が少なくなっています（${(freeBytes / GIB).toFixed(1)} GiB）。夜間バックアップには予備容量を含め ${(minimumFreeBytes / GIB).toFixed(1)} GiB が必要です。`,
+      state: freeBytes < minimumFreeBytes * CAPACITY_WARN_RATIO ? 'open' : 'recovered',
     }, now);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
