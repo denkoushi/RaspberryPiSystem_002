@@ -43,16 +43,26 @@ function noneLayout(count: number, areaW: number, hasRecords: boolean, rail: boo
   return { cols, tileH, rows, headH, gap, height: count ? headH + rows * tileH + (rows - 1) * gap : 0 };
 }
 
-/** Ring radius a record card can hold, using the largest name size (actual names are never larger). */
-function ringRadius(cw: number, ch: number, big: boolean, withSub: boolean, s: number): number {
+/**
+ * Ring placement inside a big/mid record card, in card-local coordinates.
+ * `bodyTop` is the distance from the card's top edge to where the ring area starts.
+ */
+function ringLayout(cw: number, ch: number, big: boolean, bodyTop: number, s: number): { R: number; cx: number; cy: number } {
   const ins = (big ? 30 : 24) * s;
-  const bodyTop = ins + (big ? 40 : 32) * s * 0.9 + (withSub ? 36 * s : 0) + 26 * s;
   const bodyBottom = ch - ins;
   if (cw < ch * 1.15) {
     const datesH = (big ? 28 : 23) * s * 2.7;
-    return Math.min((bodyBottom - datesH - bodyTop) / 2 - 8 * s, (cw - ins * 2) / 2 - 10 * s);
+    const R = Math.min((bodyBottom - datesH - bodyTop) / 2 - 8 * s, (cw - ins * 2) / 2 - 10 * s);
+    return { R, cx: cw / 2, cy: bodyTop + (bodyBottom - datesH - bodyTop) / 2 };
   }
-  return Math.min((bodyBottom - bodyTop) / 2 - 6 * s, cw * 0.22);
+  const R = Math.min((bodyBottom - bodyTop) / 2 - 6 * s, cw * 0.22);
+  return { R, cx: ins + R + 8 * s, cy: (bodyTop + bodyBottom) / 2 };
+}
+
+/** Ring radius a record card can hold, using the largest name size (actual names are never larger). */
+function ringRadius(cw: number, ch: number, big: boolean, withSub: boolean, s: number): number {
+  const ins = (big ? 30 : 24) * s;
+  return ringLayout(cw, ch, big, ins + (big ? 40 : 32) * s * 0.9 + (withSub ? 36 * s : 0) + 26 * s, s).R;
 }
 
 type CardPlan = { c: number; cw: number; ch: number; gap: number; ring: boolean; big: boolean };
@@ -232,15 +242,10 @@ export function buildHydraulicOilExchangeSvg(data: VisualizationData, config: Re
         const dsz0 = (big ? 28 : 23) * s;
         const total = r.lastDate && r.nextDate ? daysBetween(String(r.lastDate), String(r.nextDate)) : 0;
         const frac = remaining === null || total <= 0 ? 0 : over ? 1 : Math.max(0.02, Math.min(1, remaining / total));
-        let R: number; let cx: number; let cy: number;
-        if (vertical) {
-          const datesH = dsz0 * 2.7;
-          R = Math.min((bodyBottom - datesH - bodyTop) / 2 - 8 * s, (cw - ins * 2) / 2 - 10 * s);
-          cx = x + cw / 2; cy = bodyTop + (bodyBottom - datesH - bodyTop) / 2;
-        } else {
-          R = Math.min((bodyBottom - bodyTop) / 2 - 6 * s, cw * 0.22);
-          cx = x + ins + R + 8 * s; cy = (bodyTop + bodyBottom) / 2;
-        }
+        const ring = ringLayout(cw, ch, big, bodyTop - y, s);
+        const R = ring.R;
+        const cx = x + ring.cx;
+        const cy = y + ring.cy;
         const sw = Math.max(8 * s, R * 0.085);
         const circ = 2 * Math.PI * R;
         const arc = `stroke-dasharray="${circ * frac} ${circ}" transform="rotate(-90 ${cx} ${cy})" stroke-linecap="round"`;
