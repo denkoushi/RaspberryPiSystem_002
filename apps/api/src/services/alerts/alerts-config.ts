@@ -96,8 +96,13 @@ export function resolveRouteKey(
   return routing.defaultRoute;
 }
 
+/** The host alerts directory, shared by alert files and the backup status files. */
+export function resolveAlertsDir(): string {
+  return process.env.ALERTS_DIR ?? path.join(process.cwd(), 'alerts');
+}
+
 export async function loadAlertsDispatcherConfig(): Promise<AlertsDispatcherConfig> {
-  const alertsDir = process.env.ALERTS_DIR ?? path.join(process.cwd(), 'alerts');
+  const alertsDir = resolveAlertsDir();
 
   const asMode = (value: string | undefined, fallback: AlertsDispatcherMode): AlertsDispatcherMode => {
     const v = value?.trim().toLowerCase();

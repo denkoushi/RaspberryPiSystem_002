@@ -3,9 +3,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../../lib/prisma.js';
 import { BusinessHermesMcpService } from './business-hermes-mcp.service.js';
 import { BusinessHermesConsultationService } from './business-hermes-consultation.service.js';
+import { ciWorkerDatabaseUrl } from '../../test/ci-worker-database.js';
 
 /** Opt-in only; run against a disposable loopback database after migration deploy. */
-const integrationEnabled = process.env.BUSINESS_HERMES_CONSULTATION_INTEGRATION === 'true';
+const integrationEnabled = process.env.BUSINESS_HERMES_CONSULTATION_INTEGRATION === 'true' || Boolean(ciWorkerDatabaseUrl());
 const describeIntegration = integrationEnabled ? describe : describe.skip;
 if (integrationEnabled && !/^postgres(?:ql)?:\/\/[^/]*127\.0\.0\.1:\d+\//.test(process.env.DATABASE_URL ?? '')) {
   throw new Error('BUSINESS_HERMES_CONSULTATION_INTEGRATION requires a disposable loopback DATABASE_URL');

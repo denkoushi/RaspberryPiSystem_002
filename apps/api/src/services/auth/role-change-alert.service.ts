@@ -3,6 +3,8 @@ import fs from 'fs/promises';
 import path from 'path';
 import { UserRole } from '@prisma/client';
 
+import { resolveAlertsDir } from '../alerts/alerts-config.js';
+
 type AlertLogger = {
   warn: (object: Record<string, unknown>, message: string) => void;
 };
@@ -34,7 +36,7 @@ export class RoleChangeAlertService {
   async emitRoleChangeAlert(input: RoleChangeAlertInput): Promise<void> {
     const webhookUrl = process.env.ALERT_WEBHOOK_URL;
     const webhookTimeoutMs = Number.parseInt(process.env.ALERT_WEBHOOK_TIMEOUT_MS ?? '5000', 10);
-    const alertsDir = process.env.ALERTS_DIR ?? path.join(process.cwd(), 'alerts');
+    const alertsDir = resolveAlertsDir();
     const id = crypto.randomUUID();
     const alert = {
       id,

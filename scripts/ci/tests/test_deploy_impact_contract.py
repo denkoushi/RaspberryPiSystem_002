@@ -7,7 +7,14 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from deploy_impact_contract import ImpactContractError, assess, parse_table
+from deploy_impact_contract import (
+    ImpactContractError,
+    assess,
+    dependabot_declaration_table,
+    is_dependabot_triggered_by_other,
+    parse_table,
+    qualifies_for_dependabot_declaration,
+)
 from classify_changes import Change, classify_changes
 from validate_deploy_impact import main as validate_main
 
@@ -444,6 +451,157 @@ class DeployImpactContractTests(unittest.TestCase):
                 ),
                 2,
             )
+
+
+
+DEPENDABOT_USER = {"login": "dependabot[bot]", "type": "Bot", "id": 49699333}
+
+
+def dependabot_event(body: str = "", **overrides: object) -> dict[str, object]:
+    event: dict[str, object] = {
+        "pull_request": {"body": body, "user": dict(DEPENDABOT_USER)},
+        "sender": dict(DEPENDABOT_USER),
+    }
+    event.update(overrides)
+    return event
+
+
+class DependabotDeclarationTests(unittest.TestCase):
+    def run_validator(
+        self, event: dict[str, object], ci_classification: dict[str, object]
+    ) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            event_path = root / "event.json"
+            classification_path = root / "classification.json"
+            summary_path = root / "summary.md"
+            event_path.write_text(json.dumps(event), encoding="utf-8")
+            classification_path.write_text(
+                json.dumps(ci_classification), encoding="utf-8"
+            )
+            code = validate_main(
+                [
+                    "--event-path",
+                    str(event_path),
+                    "--classification-json",
+                    str(classification_path),
+                    "--markdown-file",
+                    str(summary_path),
+                ]
+            )
+            summary = summary_path.read_text() if summary_path.exists() else ""
+            return code, summary
+
+    def manifests(self, *paths: str) -> dict[str, object]:
+        return classify_changes([Change("M", path) for path in paths])
+
+    def test_manifest_only_dependabot_pr_gets_inferred_declaration(self) -> None:
+        cases = (
+            ("package.json", "apps/api/package.json", "pnpm-lock.yaml"),
+            ("pnpm-lock.yaml",),
+            ("clients/torque-agent/pyproject.toml", "clients/torque-agent/poetry.lock"),
+            (".github/ansible-ci/requirements.txt",),
+            ("scripts/hermes-search/package.json", "scripts/hermes-search/package-lock.json"),
+            ("clients/nfc-agent/pyproject.toml", "clients/nfc-agent/poetry.lock"),
+            ("services/hermes-answer-cache/requirements.txt",),
+        )
+        for paths in cases:
+            with self.subTest(paths=paths):
+                ci_classification = self.manifests(*paths)
+                self.assertTrue(
+                    qualifies_for_dependabot_declaration(
+                        dependabot_event(), ci_classification
+                    )
+                )
+                code, summary = self.run_validator(dependabot_event(), ci_classification)
+                self.assertEqual(code, 0)
+                self.assertIn("Declaration source: generated for a Dependabot", summary)
+
+    def test_generated_declaration_equals_inferred_minimum(self) -> None:
+        ci_classification = self.manifests(
+            "clients/torque-agent/pyproject.toml", "clients/torque-agent/poetry.lock"
+        )
+        declaration = parse_table(dependabot_declaration_table(ci_classification))
+        result = assess(declaration, ci_classification)
+        self.assertEqual(declaration["Risk"], result.inferred_risk)
+        self.assertEqual(declaration["Target machines"], "pi4")
+        self.assertEqual(declaration["Changed surfaces"], "agent")
+
+    def test_other_authors_or_senders_still_need_a_table(self) -> None:
+        human = {"login": "someone", "type": "User", "id": 1}
+        events = (
+            {"pull_request": {"body": "", "user": human}, "sender": human},
+            dependabot_event(sender=human),
+            {"pull_request": {"body": ""}, "sender": dict(DEPENDABOT_USER)},
+            dependabot_event(sender=None),
+            {
+                "pull_request": {
+                    "body": "",
+                    "user": {**DEPENDABOT_USER, "type": "User"},
+                },
+                "sender": dict(DEPENDABOT_USER),
+            },
+            {
+                "pull_request": {"body": "", "user": {**DEPENDABOT_USER, "id": 2}},
+                "sender": dict(DEPENDABOT_USER),
+            },
+        )
+        ci_classification = self.manifests("pnpm-lock.yaml")
+        for event in events:
+            with self.subTest(event=event):
+                self.assertFalse(
+                    qualifies_for_dependabot_declaration(event, ci_classification)
+                )
+                code, _ = self.run_validator(event, ci_classification)
+                self.assertEqual(code, 1)
+
+    def test_any_non_manifest_change_still_needs_a_table(self) -> None:
+        shapes = (
+            [Change("M", "pnpm-lock.yaml"), Change("M", "apps/api/src/app.ts")],
+            [Change("M", ".github/workflows/ci.yml")],
+            [Change("M", "infrastructure/docker/Dockerfile.web")],
+            [Change("M", "pnpm-workspace.yaml")],
+            [Change("M", "apps/api/x-package.json")],
+            [Change("M", "infrastructure/docker/tool/package.json")],
+            [Change("A", "apps/new/package.json")],
+            [Change("D", "packages/shared-types/package.json")],
+            [Change("R100", "pnpm-lock.yaml", "old/pnpm-lock.yaml")],
+        )
+        for changes in shapes:
+            with self.subTest(changes=changes):
+                ci_classification = classify_changes(changes)
+                self.assertFalse(
+                    qualifies_for_dependabot_declaration(
+                        dependabot_event(), ci_classification
+                    )
+                )
+                code, _ = self.run_validator(dependabot_event(), ci_classification)
+                self.assertEqual(code, 1)
+
+    def test_dependabot_pr_triggered_by_other_account_is_named(self) -> None:
+        human = {"login": "someone", "type": "User", "id": 1}
+        self.assertTrue(is_dependabot_triggered_by_other(dependabot_event(sender=human)))
+        self.assertFalse(is_dependabot_triggered_by_other(dependabot_event()))
+        self.assertFalse(
+            is_dependabot_triggered_by_other(
+                {"pull_request": {"body": "", "user": human}, "sender": human}
+            )
+        )
+
+    def test_empty_diff_is_not_qualified(self) -> None:
+        self.assertFalse(
+            qualifies_for_dependabot_declaration(
+                dependabot_event(), classification(full_suite=True)
+            )
+        )
+
+    def test_body_table_is_validated_as_written(self) -> None:
+        ci_classification = self.manifests("pnpm-lock.yaml")
+        code, summary = self.run_validator(
+            dependabot_event(body=table()), ci_classification
+        )
+        self.assertEqual(code, 1)
+        self.assertNotIn("Declaration source", summary)
 
 
 if __name__ == "__main__":

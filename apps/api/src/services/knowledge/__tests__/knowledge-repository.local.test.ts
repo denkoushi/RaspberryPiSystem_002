@@ -10,10 +10,11 @@ import { KnowledgeAssetStore } from '../knowledge-asset-store.js';
 import { PdfKnowledgeImporter } from '../pdf-knowledge-importer.js';
 import type { DurableFileStorePort } from '../../file-storage/durable-file-store.port.js';
 import { PILOT_TOPIC } from '../knowledge-source.js';
+import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 
-const enabled = process.env.KNOWLEDGE_DATABASE_TEST === '1';
-// Fixed disposable loopback DB; never inherit the application's DATABASE_URL.
-const db = createPrismaClient('postgresql://postgres:disposable-test@127.0.0.1:25433/knowledge_test');
+const enabled = process.env.KNOWLEDGE_DATABASE_TEST === '1' || Boolean(ciWorkerDatabaseUrl());
+// Fixed disposable loopback DB (or the disposable CI worker DB); never inherit the application's DATABASE_URL.
+const db = createPrismaClient(ciWorkerDatabaseUrl() ?? 'postgresql://postgres:disposable-test@127.0.0.1:25433/knowledge_test');
 const repository = new PrismaKnowledgeIntakeRepository(db);
 const materials = new PrismaProcedureMaterialRepository(db);
 const triage = new PrismaTriageRepository(db);

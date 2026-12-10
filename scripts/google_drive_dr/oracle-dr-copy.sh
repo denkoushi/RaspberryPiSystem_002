@@ -60,4 +60,19 @@ bytes=$("$RCLONE" --config "$CONF" size --json --fast-list --oos-no-check-bucket
 [[ "$bytes" -le "$MAX_BYTES" ]] ||
   fail "Oracle bucket uses $bytes bytes (limit $MAX_BYTES); check whether the monthly bucket cleanup was missed"
 
+record_success() {
+  local dir="${ORACLE_DR_STATUS_DIR:-/opt/RaspberryPiSystem_002/alerts}"
+  local tmp stamp
+  stamp=$(python3 -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat(timespec="seconds"))') ||
+    return 1
+  mkdir -p "$dir" || return 1
+  tmp=$(mktemp "$dir/.backup-status-oracle.XXXXXX") || return 1
+  if ! printf '{"contractVersion":1,"lastSuccessAt":"%s"}' "$stamp" >"$tmp" ||
+    ! chmod 644 "$tmp" || ! mv -f "$tmp" "$dir/backup-status-oracle-dr-copy.json"; then
+    rm -f "$tmp"
+    return 1
+  fi
+}
+record_success || echo "WARN: could not write the Oracle copy success marker"
+
 echo "RESULT=OK"
