@@ -5,12 +5,14 @@ import { getLocalLlmRuntimeController } from './get-local-llm-runtime-controller
  * In background mode, or when a test port is injected, the runtime is not touched.
  */
 export function createBusinessHermesSession(options: { skip: boolean }) {
-  let runtime: ReturnType<typeof getLocalLlmRuntimeController> | undefined;
+  // Some environments (and tests) run without a runtime controller; treat that as nothing to start.
+  let runtime: ReturnType<typeof getLocalLlmRuntimeController> | null | undefined;
   let ready = false;
   return {
     async ensureReady() {
       if (options.skip || ready) return;
       runtime ??= getLocalLlmRuntimeController();
+      if (!runtime) return;
       await runtime.ensureReady('business_hermes');
       ready = true;
     },
