@@ -57,6 +57,7 @@
   - [ ] 本番適用と `docker inspect` 確認（gateway は標準更新で再作成しないため別途適用が必要）、高耐久 SD・USB SSD・読み取り専用ルートの試行。
     - (2026-11-05) Pi5 の `docker inspect`(読み取りだけ)。api・web・2つの egress は json-file 10m × 3 が効いている。gateway(2026-07-12 作成)と `docker-db-1`(2026-10-30 作成)は作り直されておらず、上限なしのまま。ログは gateway 11MB、db 876KB で、Pi5 のディスクは 11% 使用のため急ぎではない。状態を持つ Hermes の3つは設計どおり上限なし。gateway と db への適用は、作り直しで止まる時間が出るので、別に日を決めて行う。Pi4 の確認は今回できていない。
     - (2026-11-05) gateway は #2565(merge `4595b1d1`)の後、任意再作成 run `20261105-110808-40099e` で作り直した(Result=success、failed=0、rescued=0、Pi5 だけ、フラグはその実行だけ)。`docker inspect` で、image が `raspisys-web:4595b1d1…@sha256:8d183e3c…`、User `1000:1000`、読み取り専用ルート、json-file 10m × 3、ネットワーク `docker_default` と `bluegreen_business-hermes`、Running を確認した。`/api/system/health` は 200。`docker-db-1` は作り直さず、上限なし・未適用のまま。
+    - (2026-12-11) `docker-db-1`(2026-12-08 作成)は上限なしのまま。`docker-compose.server.yml` と `docker-compose.replication-primary.yml` の `db` に `logging` が無いので、作り直すだけでは付かない。Compose に足す PR と `db` の作り直しが要る。届け方は [デプロイメントガイド](../guides/deployment.md#標準の反映で届かない変更)。
 - [x] M8: 2026-11-02 機種ごとの役割と資源の表を `docs/runbooks/device-model-roles.md` に残した。
 
 
