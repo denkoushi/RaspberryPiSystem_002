@@ -20,7 +20,7 @@ overrides:
   fflate: ^0.8.3
   yaml@^2: ^2.8.3
   dompurify@3.4.11: 3.4.17
-  zod: 4.6.6
+  zod: 4.6.7
   effect: 3.22.1
   ws@^8: ^8.23.0
   unzipper: 0.12.4
