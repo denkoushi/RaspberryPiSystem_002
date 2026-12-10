@@ -140,6 +140,51 @@ class HotcornerPolicyTests(unittest.TestCase):
         window.set_opacity.assert_called_once_with(0)
 
 
+    def test_wayland_corner_rebuilds_surface_after_output_change(self):
+        gtk = mock.MagicMock()
+        gtk.events_pending.return_value = False
+        first, second = mock.MagicMock(name='first'), mock.MagicMock(name='second')
+        gtk.Window.side_effect = [first, second]
+        layer = mock.MagicMock()
+        layer.is_supported.return_value = True
+        gdk = mock.MagicMock()
+        display = gdk.Display.get_default.return_value
+        display.get_n_monitors.return_value = 1
+        repository = SimpleNamespace(Gdk=gdk, Gtk=gtk, GtkLayerShell=layer)
+        with mock.patch.dict('sys.modules', {'gi': mock.MagicMock(), 'gi.repository': repository}), \
+                mock.patch.dict(HOTCORNER['WaylandCorner'].__init__.__globals__,
+                                {'wayland_environment': lambda: {'WAYLAND_DISPLAY': 'wayland-0'}}), \
+                mock.patch.dict('os.environ', {}):
+            corner = HOTCORNER['WaylandCorner']()
+        signals = {call.args[0]: call.args[1] for call in display.connect.call_args_list}
+        self.assertEqual(set(signals), {'monitor-added', 'monitor-removed'})
+        corner.inside = True
+        clock = HOTCORNER['WaylandCorner'].query.__globals__['time']
+        with mock.patch.object(clock, 'monotonic', return_value=100.0):
+            signals['monitor-removed'](display, mock.MagicMock())
+            signals['monitor-added'](display, mock.MagicMock())
+        with mock.patch.object(clock, 'monotonic', return_value=100.5):
+            self.assertEqual(corner.query(), (0, 0, 0))
+        second.show_all.assert_not_called()
+        with mock.patch.object(clock, 'monotonic', return_value=101.1):
+            self.assertEqual(corner.query(), (None, None, 0))
+        first.destroy.assert_called_once_with()
+        second.show_all.assert_called_once_with()
+        # Destroying the replaced window must not be taken as a compositor close.
+        destroy_handler = next(c.args[1] for c in first.connect.call_args_list if c.args[0] == 'destroy')
+        destroy_handler(first)
+        self.assertFalse(corner.closed)
+        # Output gone: drop the surface and wait instead of building on nothing.
+        display.get_n_monitors.return_value = 0
+        with mock.patch.object(clock, 'monotonic', return_value=200.0):
+            signals['monitor-removed'](display, mock.MagicMock())
+        with mock.patch.object(clock, 'monotonic', return_value=201.1):
+            self.assertEqual(corner.query(), (None, None, 0))
+        second.destroy.assert_called_once_with()
+        self.assertIsNone(corner.window)
+        corner.close()
+
+
 if __name__ == '__main__':
     unittest.main()
 
