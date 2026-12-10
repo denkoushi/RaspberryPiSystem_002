@@ -64,10 +64,11 @@ class GrindingActivity : ComponentActivity() {
     private var completeMode = false
     private var choosingOrder: String? = null
     private var choiceGeneration = 0
-    private val idle = GrindingIdle(60_000)
+    private val idle = GrindingIdle(30_000)
     private val idleCheck = Runnable { checkIdle() }
     private lateinit var dark: View
     private lateinit var updater: AppUpdater
+    private lateinit var batteryAlert: GrindingBatteryAlert
     private lateinit var sensors: SensorManager
     private val proximity: Sensor? by lazy { sensors.getDefaultSensor(Sensor.TYPE_PROXIMITY) }
     private val proximityEvents = object : SensorEventListener {
@@ -119,6 +120,7 @@ class GrindingActivity : ComponentActivity() {
         })
         sensors = getSystemService(SensorManager::class.java)
         updater = AppUpdater(this, screen.update) { clientKey }
+        batteryAlert = GrindingBatteryAlert(this, main).also { it.start() }
         screen.title.setOnLongClickListener { editKey(); true }
         screen.arrival.setOnClickListener { setCompleteMode(false) }
         screen.complete.setOnClickListener { setCompleteMode(true) }
@@ -421,6 +423,7 @@ class GrindingActivity : ComponentActivity() {
         worker.shutdownNow()
         beeper.close()
         updater.close()
+        batteryAlert.stop()
         super.onDestroy()
     }
 }
