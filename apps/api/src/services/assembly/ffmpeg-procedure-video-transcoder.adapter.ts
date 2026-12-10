@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import { isMissingFileError } from '../../lib/fs-errors.js';
 import { ProcedureVideoTranscodeError, type ProcedureVideoTranscoderPort, type ProcedureVideoProbe } from './procedure-video-transcoder.port.js';
 
 const execute = promisify(execFile);
@@ -13,7 +14,7 @@ export class FfmpegProcedureVideoTranscoderAdapter implements ProcedureVideoTran
   private async run(binary: string, args: string[], timeout: number) {
     try { return await execute(binary, args, { timeout, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 }); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (isMissingFileError(error)) {
         throw new ProcedureVideoTranscodeError('FFMPEG_UNAVAILABLE', 'ffmpeg/ffprobe がありません');
       }
       const failure = error as NodeJS.ErrnoException & { killed?: boolean; signal?: string };
@@ -108,7 +109,7 @@ export class FfmpegProcedureVideoTranscoderAdapter implements ProcedureVideoTran
     const hasPoster = async () => {
       try { return (await stat(poster)).size > 0; }
       catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        if (isMissingFileError(error)) return false;
         throw error;
       }
     };

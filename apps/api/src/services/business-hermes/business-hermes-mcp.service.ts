@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
+import { escapeLikePrefix } from '../../lib/sql-like.js';
 import { resolveDeviceScopeKey } from '../../lib/location-scope-resolver.js';
 import { ScawStFutekigoReadService } from '../scaw-stfutekigo/scaw-stfutekigo-read.service.js';
 import { SignageService, type SignageScheduleInput } from '../signage/signage.service.js';
@@ -1054,10 +1055,6 @@ export function groundedAnswerMessage(
   return `${statements.join(' ')}${displayStatement}`;
 }
 
-function escapeLikeValue(value: string): string {
-  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
-}
-
 function sourceFieldKey(kind: BusinessHermesSourceKind, field: string): string {
   return `${kind}\u0000${field}`;
 }
@@ -1236,7 +1233,7 @@ export class BusinessHermesMcpService {
     const pages = await Promise.all(definition.candidateFields.map(async (field) => {
       const column = Prisma.raw(`"${field.name}"`);
       const codeColumn = field.codeField ? Prisma.raw(`"${field.codeField}"`) : Prisma.raw('NULL');
-      const patterns = Prisma.join(terms.map((term) => Prisma.sql`${column} ILIKE ${`%${escapeLikeValue(term)}%`} ESCAPE '\\'`), ' OR ');
+      const patterns = Prisma.join(terms.map((term) => Prisma.sql`${column} ILIKE ${`%${escapeLikePrefix(term)}%`} ESCAPE '\\'`), ' OR ');
       const rows = await this.db.$queryRaw<Array<{ value: string | null; code: string | null }>>(Prisma.sql`
         SELECT DISTINCT ${column} AS "value", ${codeColumn} AS "code"
         FROM "ScawStfutekigoCurrent"
@@ -1280,7 +1277,7 @@ export class BusinessHermesMcpService {
     if (!definition) return { candidates: [], truncatedFields: new Set() };
     const pages = await Promise.all(definition.candidateFields.map(async (field) => {
       const column = field.name === 'partNumber' ? Prisma.raw('"partNumber"') : Prisma.raw('"shootingTarget"');
-      const patterns = Prisma.join(terms.map((term) => Prisma.sql`${column} ILIKE ${`%${escapeLikeValue(term)}%`} ESCAPE '\\'`), ' OR ');
+      const patterns = Prisma.join(terms.map((term) => Prisma.sql`${column} ILIKE ${`%${escapeLikePrefix(term)}%`} ESCAPE '\\'`), ' OR ');
       const rows = await this.db.$queryRaw<Array<{ value: string | null }>>(Prisma.sql`
         WITH public_groups AS (
           SELECT version."partNumber" AS "partNumber", version."shootingTarget" AS "shootingTarget"

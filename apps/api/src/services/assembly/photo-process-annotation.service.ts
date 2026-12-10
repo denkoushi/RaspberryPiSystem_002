@@ -97,6 +97,7 @@ export class PhotoProcessAnnotationService {
     const parts = await this.db.workInstructionSourceVersion.groupBy({
       by: ['partNumber'],
       where: {
+        // Prisma passes contains values to LIKE unescaped, so escape the wildcards here.
         partNumber: query ? { contains: escapeLikePrefix(query) } : { not: null },
         shootingTarget: { not: null },
         publicPointers: { some: {} },
@@ -276,17 +277,19 @@ export class PhotoProcessAnnotationService {
       const image = await this.readSourceImage(assetId);
       if (image) {
         if (image.asset.sha256 !== sha256) throw new ApiError(409, '写真が変更されました');
-        const photo = { ...live, sha256 };
+        // Use the stored fingerprint, not the request value, for the storage key.
+        const photo = { ...live, sha256: image.asset.sha256 };
         await this.retainOriginal(photo, image.bytes);
         return photo;
       }
     }
     const retained = await this.db.photoProcessAnnotationSource.findFirst({
       where: { partNumber, rowId, publishedVersionId, step, assetId, annotation: { sha256, shootingTarget } },
+      include: { annotation: { select: { sha256: true } } },
     });
-    const bytes = retained && await this.readRetainedImage(sha256);
+    const bytes = retained && await this.readRetainedImage(retained.annotation.sha256);
     if (!retained || !bytes) throw photoNotFound();
-    if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
+    if (createHash('sha256').update(bytes).digest('hex') !== retained.annotation.sha256) {
       throw new ApiError(409, '保存済みの写真が一致しません');
     }
     return { ...location, memo: retained.memo, mimeType: retained.mimeType };

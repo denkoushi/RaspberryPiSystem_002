@@ -11,6 +11,7 @@ import { Prisma } from '@prisma/client';
 
 import { prisma as defaultPrisma } from '../../lib/prisma.js';
 import { logger } from '../../lib/logger.js';
+import { isMissingFileError } from '../../lib/fs-errors.js';
 import { defaultBackupConfig, type BackupConfig } from '../backup/backup-config.js';
 import type { GmailMessage } from '../backup/gmail-api-client.js';
 import type { DurableFileStorePort } from '../file-storage/durable-file-store.port.js';
@@ -163,7 +164,7 @@ export class ProcedureMaterialGmailIngestionService {
           try {
             await this.store.stat(storageKey);
           } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+            if (!isMissingFileError(error)) throw error;
             try {
               await this.store.write({ key: storageKey, data: photo.buffer, mode: 'create', integrity: true });
             } catch (writeError) {

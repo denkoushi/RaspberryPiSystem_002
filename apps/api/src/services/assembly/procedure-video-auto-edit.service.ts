@@ -15,6 +15,7 @@ import { InferenceUnavailableError, type MultiImageVisionCompletionPort } from '
 import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
 import type { LocalLlmRuntimeControllerPort } from '../inference/runtime/local-llm-runtime-control.port.js';
 import { lockByTextKey } from '../../lib/advisory-lock.js';
+import { isMissingFileError } from '../../lib/fs-errors.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { FfmpegProcedureVideoTranscoderAdapter } from './ffmpeg-procedure-video-transcoder.adapter.js';
 import { autoEditLatestOrder, autoEditPrompt, parseAutoEditSuggestion, PROCEDURE_VIDEO_AUTO_EDIT_PROMPT_VERSION } from './procedure-video-auto-edit.js';
@@ -148,7 +149,7 @@ export class ProcedureVideoAutoEditService {
         const input = path.join(directory, 'video.mp4');
         try { await this.deps.store.copyToFile(video.storageKey, input, { verifyIntegrity: true }); }
         catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new VideoSkippedError();
+          if (isMissingFileError(error)) throw new VideoSkippedError();
           throw error;
         }
         const frames = await this.deps.transcoder.extractFrames(input, directory, { intervalSeconds: 1, maxLongEdge: 640 });

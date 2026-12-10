@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import sharp from 'sharp';
 
 import { ApiError } from '../../lib/errors.js';
+import { isMissingFileError } from '../../lib/fs-errors.js';
 import { prisma as defaultPrisma } from '../../lib/prisma.js';
 import type { DurableFileStorePort } from '../file-storage/durable-file-store.port.js';
 import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-errors.js';
@@ -130,7 +131,7 @@ export class ProcedureMaterialWorkInstructionService {
       return 'duplicate';
     }
     try { await this.store.stat(storageKey); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; await this.saveOriginal(storageKey, bytes); }
+    catch (error) { if (!isMissingFileError(error)) throw error; await this.saveOriginal(storageKey, bytes); }
     return 'imported';
   }
 
