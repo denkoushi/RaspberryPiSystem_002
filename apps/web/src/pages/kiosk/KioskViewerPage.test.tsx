@@ -529,8 +529,11 @@ it('opens all six screens from the menu and keeps schedule navigation inside the
   expect(screen.queryByRole('button', { name: '戻る' })).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: /FS100/ }));
   expect(await screen.findByRole('heading', { name: 'FS100' })).toBeInTheDocument();
+  const listReads = () => vi.mocked(api.get).mock.calls.filter(([path]) => path === '/mobile-placement/schedule-seibans').length;
+  const readsBeforeBack = listReads();
   fireEvent.click(screen.getByRole('button', { name: '戻る' }));
   expect(screen.getByRole('heading', { name: '日程' })).toBeInTheDocument();
+  await waitFor(() => expect(listReads()).toBe(readsBeforeBack + 1));
   await select('パレット');
   expect(await screen.findByRole('button', { name: 'パレット 16・0件' })).toBeInTheDocument();
   expect(screen.getByRole('group', { name: 'パレット番号' })).toHaveClass('grid-cols-8');
@@ -632,6 +635,28 @@ describe('KioskViewerPage stocktake', () => {
     fireEvent.click(screen.getByRole('button', { name: '配膳の場所' }));
     expect(await screen.findByRole('button', { name: '棚 ロボドリル北' })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws the stocktake list in stages again when coming back from a record', async () => {
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    const targets = Array.from({ length: 30 }, (_, i) => ({
+      id: `stock-${i}`, partName: `部品${i}`, fseiban: 'B998011', fhincd: `P-${i}`, machineName: 'KX-11', quantity: 1, countedQuantity: null, listed: true,
+      shelfCodeRaw: 'A-1', shelfName: '研削A-1', actualSlipRaw: null, transferOrderBarcodeRaw: null, slipMatch: null,
+      actualSlipMatch: null, transferSlipMatch: null, photos: []
+    }));
+    vi.mocked(api.get).mockImplementation(async path => ({
+      data: path === stocktakeKeysPath ? { enabled: true, targets: [] } : { targets, completed: 0, mailDomain: null }
+    }));
+    const drawnRows = () => screen.queryAllByRole('button', { name: /部品\d+/ }).length;
+
+    mount();
+    await screen.findByRole('button', { name: '棚 ロボドリル北' });
+    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    await waitFor(() => expect(drawnRows()).toBe(30));
+    fireEvent.click(screen.getAllByRole('button', { name: /部品\d+/ })[5]);
+    fireEvent.click(screen.getByRole('button', { name: '一覧' }));
+    expect(drawnRows()).toBe(20);
+    await waitFor(() => expect(drawnRows()).toBe(30));
   });
 
   it('searches the stocktake list with the same keyboard as the other tabs', async () => {
