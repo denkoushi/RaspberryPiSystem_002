@@ -22,7 +22,9 @@ describe('photo process annotation routes', () => {
     .mockResolvedValue({ id: 'registered-terminal' } as never);
 
   const annotations = {
-    listParts: vi.fn().mockResolvedValue({ parts: [photo.partNumber], hasMore: false }),
+    listParts: vi.fn().mockResolvedValue({
+      parts: [{ partNumber: photo.partNumber, partName: '試験部品', machineNames: ['試験機'] }],
+    }),
     readDraft: vi.fn().mockResolvedValue({ partNumber: photo.partNumber, photos: [photo] }),
     readImage: vi.fn().mockResolvedValue({ mimeType: 'image/png', bytes: Buffer.from('png bytes') }),
     confirm: vi.fn().mockResolvedValue({ id: 41 }),
@@ -51,10 +53,12 @@ describe('photo process annotation routes', () => {
   afterEach(async () => { await app.close(); vi.restoreAllMocks(); });
   const headers = { 'x-client-key': 'test-kiosk-key' };
 
-  it('lists and searches parts, reads the draft, and serves the photo with its MIME type', async () => {
+  it('lists parts with names, reads the draft, and serves the photo with its MIME type', async () => {
     expect((await app.inject(`${base}/parts`)).statusCode).toBe(401);
-    expect((await app.inject({ url: `${base}/parts?q=TEST&offset=2`, headers })).json()).toEqual({ parts: ['TEST-1'], hasMore: false });
-    expect(annotations.listParts).toHaveBeenCalledExactlyOnceWith('TEST', 2);
+    expect((await app.inject({ url: `${base}/parts`, headers })).json()).toEqual({
+      parts: [{ partNumber: 'TEST-1', partName: '試験部品', machineNames: ['試験機'] }],
+    });
+    expect(annotations.listParts).toHaveBeenCalledExactlyOnceWith();
     expect((await app.inject({ url: `${base}/draft?partNumber=TEST-1`, headers })).json().photos).toHaveLength(1);
     const image = await app.inject({ url: `${base}/photos/${assetId}`, headers });
     expect(image.headers['content-type']).toBe('image/png');

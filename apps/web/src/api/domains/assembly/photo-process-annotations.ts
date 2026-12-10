@@ -72,8 +72,8 @@ type BadgeChange = Partial<Pick<ProcessBadge, 'name' | 'color' | 'enabled'>> & {
 
 const path = '/assembly/photo-process-annotations';
 
-export async function listPhotoDraftParts(q: string, offset: number, signal: AbortSignal) {
-  const { data } = await api.get<{ parts: string[]; hasMore: boolean }>(`${path}/parts`, { params: { q, offset }, signal });
+export async function listPhotoDraftParts(signal: AbortSignal) {
+  const { data } = await api.get<{ parts: Array<{ partNumber: string; partName: string | null; machineNames: string[] }> }>(`${path}/parts`, { signal });
   return data;
 }
 

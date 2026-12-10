@@ -109,12 +109,13 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
     expect(fields).toContainEqual(expect.objectContaining({ id: 'b3-f5', name: '公差', unit: '±mm' }));
   });
 
-  it('searches published parts and composes the draft in target, work-instruction row and step order without copying photos', async () => {
+  it('lists published parts and composes the draft in target, work-instruction row and step order without copying photos', async () => {
     await addPhoto('B', partNumber, 11);
     await addPhoto('A', partNumber, 12, [4, 2]);
     await addPhoto('A', partNumber, 13, [1]);
     await addPhoto('C', `${partNumber}-PRIVATE`, 14, [1], false);
-    expect(await service.listParts(partNumber.toLowerCase())).toEqual({ parts: [partNumber], hasMore: false });
+    const { parts } = await service.listParts();
+    expect(parts.filter((part) => part.partNumber.startsWith(partNumber))).toEqual([{ partNumber, partName: null, machineNames: [] }]);
     const draft = await service.readDraft(partNumber);
     expect(draft.photos.map(({ shootingTarget, step }) => [shootingTarget, step])).toEqual([['A', 2], ['A', 4], ['A', 1], ['B', 1]]);
     expect(draft.photos[0]).toMatchObject({ sha256: asset.sha256, memo: '原本メモ 2', confirmation: null });
@@ -123,22 +124,34 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
     await expect(store.stat(key())).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('looks up machine names through the current schedule serials and the supplement', async () => {
+  it('returns the lookup part name and all current machine names in the parts list', async () => {
     const id = PRODUCTION_SCHEDULE_DASHBOARD_ID;
     const existing = await db.csvDashboard.findUnique({ where: { id }, select: { id: true } });
     if (!existing) await db.csvDashboard.create({ data: { id, name: '試験日程', columnDefinitions: [], templateConfig: {} } });
-    const fseiban = `SERIAL-${partNumber}`;
-    const row = await db.csvDashboardRow.create({ data: {
-      csvDashboardId: id, occurredAt: new Date(), rowData: { FHINCD: partNumber, FSEIBAN: fseiban },
-    } });
+    const serials = [1, 2, 3].map((index) => `SERIAL-${partNumber}-${index}`);
+    const rows = await db.csvDashboardRow.createManyAndReturn({ data: [
+      ...serials.slice(0, 2).map((fseiban) => ({
+        csvDashboardId: id, occurredAt: new Date(), rowData: { FHINCD: partNumber, FHINMEI: '日程上の品名', FSEIBAN: fseiban },
+      })),
+      { csvDashboardId: id, occurredAt: new Date(), rowData: { FHINCD: partNumber, FSEIBAN: serials[2] }, supersededAt: new Date() },
+    ], select: { id: true } });
     try {
-      await db.productionScheduleSeibanMachineNameSupplement.create({
-        data: { sourceCsvDashboardId: id, fseiban, machineName: '試験機' },
+      await addPhoto('C', partNumber);
+      await db.productionSchedulePartNameLookup.create({ data: { partNumberKey: partNumber, partName: '試験部品' } });
+      await db.productionScheduleSeibanMachineNameSupplement.createMany({
+        data: serials.map((fseiban, index) => ({ sourceCsvDashboardId: id, fseiban, machineName: `試験機${index + 1}` })),
       });
-      expect((await service.readDraft(partNumber)).machineNames).toEqual(['試験機']);
+      await db.productionScheduleSeibanMachineNameSupplement.create({
+        data: { sourceCsvDashboardId: randomUUID(), fseiban: serials[0], machineName: '旧機種', updatedAt: new Date(0) },
+      });
+      expect((await service.readDraft(partNumber)).machineNames).toEqual(['試験機1', '試験機2']);
+      expect((await service.listParts()).parts).toContainEqual({
+        partNumber, partName: '試験部品', machineNames: ['試験機1', '試験機2'],
+      });
     } finally {
-      await db.productionScheduleSeibanMachineNameSupplement.deleteMany({ where: { fseiban } });
-      await db.csvDashboardRow.delete({ where: { id: row.id } });
+      await db.productionSchedulePartNameLookup.deleteMany({ where: { partNumberKey: partNumber } });
+      await db.productionScheduleSeibanMachineNameSupplement.deleteMany({ where: { fseiban: { in: serials } } });
+      await db.csvDashboardRow.deleteMany({ where: { id: { in: rows.map(({ id }) => id) } } });
       if (!existing) await db.csvDashboard.delete({ where: { id } });
     }
   });
@@ -187,6 +200,7 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
       data: { imageAssetId: null, imageDeletedAt: new Date() },
     });
     await store.delete(asset.storageKey, { integrity: true });
+    expect((await service.listParts()).parts.map((part) => part.partNumber)).toContain(otherPart);
     expect((await service.readDraft(otherPart)).photos).toEqual([
       expect.objectContaining({ ...samePhoto, confirmation: updated }),
     ]);
