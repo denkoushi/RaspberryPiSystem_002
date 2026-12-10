@@ -1,5 +1,4 @@
 import { Prisma } from '@prisma/client';
-import { z } from 'zod';
 
 import { env } from '../../config/env.js';
 import { toJstDate } from '../../lib/jst-date.js';
@@ -7,6 +6,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import type { TextCompletionPort } from '../inference/ports/text-completion.port.js';
 
+import { readPhotoProcessDraftHeads } from './photo-process-draft-heads.js';
 import {
   latestPhotoProcessConfirmation, loadPhotoProcessGoldWithSource, photoProcessLearningSplit, readPhotoProcessConfirmation,
   scorePhotoProcess, summarizePhotoProcessScores,
@@ -16,52 +16,15 @@ import {
   photoProcessExamplesHash, readLatestPhotoProcessDecision, summarizePhotoProcessDocumentEdits,
 } from './photo-process-learning.js';
 import { PhotoProcessSuggestionService } from './photo-process-suggestion.service.js';
-
-const draftStepsSchema = z.array(z.object({
-  sha256: z.string(),
-  text: z.string(),
-  values: z.array(z.object({ fieldId: z.string(), value: z.string(), name: z.string(), unit: z.string() })),
-})).min(1);
+import { compareStrings } from './procedure-published-examples.js';
 
 async function readDocumentEdits(db: typeof prisma) {
-  const drafts = await db.photoProcessProcedureDraft.findMany({
-    select: {
-      id: true, steps: true,
-      document: {
-        select: {
-          revisionRoots: {
-            where: { isRevisionHead: true, document: { isActive: true } },
-            select: {
-              document: {
-                select: {
-                  overlayElements: {
-                    where: { kind: { in: ['IMAGE', 'TEXT'] } },
-                    orderBy: [{ pageIndex: 'asc' }, { yRatio: 'asc' }, { xRatio: 'asc' }, { zIndex: 'asc' }, { id: 'asc' }],
-                    select: {
-                      kind: true, pageIndex: true, xRatio: true, yRatio: true, widthRatio: true,
-                      heightRatio: true, text: true,
-                      asset: { select: { sha256: true, derivedFromAsset: { select: { sha256: true } } } },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    },
+  const heads = await readPhotoProcessDraftHeads(db, {
+    orderBy: [{ pageIndex: 'asc' }, { yRatio: 'asc' }, { xRatio: 'asc' }, { zIndex: 'asc' }, { id: 'asc' }],
   });
-
   const total = { removedPhotos: 0, editedTexts: 0, addedPhotos: 0 };
-  for (const draft of drafts) {
-    const steps = draftStepsSchema.safeParse(draft.steps);
-    const [head] = draft.document.revisionRoots;
-    if (!steps.success) {
-      logger.warn({ draftId: draft.id }, 'invalid_photo_process_draft_steps');
-      continue;
-    }
-    if (draft.document.revisionRoots.length !== 1) continue;
-    const edits = summarizePhotoProcessDocumentEdits(steps.data, head.document.overlayElements.map((element) => ({
+  for (const { steps, head } of heads) {
+    const edits = summarizePhotoProcessDocumentEdits(steps, head.document.overlayElements.map((element) => ({
       ...element,
       xRatio: Number(element.xRatio), yRatio: Number(element.yRatio),
       widthRatio: Number(element.widthRatio), heightRatio: Number(element.heightRatio),
@@ -127,12 +90,8 @@ export async function runPhotoProcessLearningOnce(now: Date, options: {
 
   signal?.throwIfAborted();
   const snapshot = { corrections, candidates, adoption, documentEdits };
-  // A retry without a decision must retain today's scored candidates and their decision.
-  const update = adoption === Prisma.DbNull && previous?.date.getTime() === date.getTime()
-    ? { corrections, documentEdits }
-    : snapshot;
   return db.photoProcessLearningSnapshot.upsert({
-    where: { date }, create: { date, ...snapshot }, update,
+    where: { date }, create: { date, ...snapshot }, update: snapshot,
   });
 }
 
@@ -142,7 +101,7 @@ async function evaluateCandidates(
 ) {
   const gold = (await loadPhotoProcessGoldWithSource(db, 'improvement'))
     .filter(({ sha256, source }) => photoProcessLearningSplit(sha256, source.shootingTarget) === 'scoring')
-    .sort((a, b) => a.annotationKey < b.annotationKey ? -1 : a.annotationKey > b.annotationKey ? 1 : 0)
+    .sort((a, b) => compareStrings(a.annotationKey, b.annotationKey))
     .slice(0, 40);
   if (!gold.length) return Prisma.DbNull;
   const service = new PhotoProcessSuggestionService(db, undefined, text);

@@ -67,7 +67,7 @@ describe('nightly photo process learning', () => {
     const upsert = vi.fn(({ create, update }) => {
       const existing = snapshots.find(({ date }) => date.getTime() === create.date.getTime());
       const saved = { ...create, id: create.date.toISOString() };
-      if (existing) return Object.assign(existing, update);
+      if (existing) return Object.assign(existing, update, update.adoption === Prisma.DbNull ? { adoption: null } : {});
       if (saved.adoption === Prisma.DbNull) saved.adoption = null;
       snapshots.unshift(saved);
       return saved;
@@ -125,6 +125,16 @@ describe('nightly photo process learning', () => {
     const readDraft = vi.fn().mockResolvedValue({ photos: [{ ...photo, sha256, suggestion: result }] });
     await new PhotoProcessSuggestionService(db, { readDraft }, { complete }).generateForPart(photo.partNumber);
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('overwrites the same day with the new candidates and decision when a rerun has no candidates', async () => {
+    const rows = [annotation(100, 'examples'), annotation(0, 'scoring')];
+    const { run } = setup(rows);
+    expect((await run(1)).adoption).toMatchObject({ adopted: true });
+    rows.shift();
+    const rerun = await run(1);
+    expect(rerun.candidates).toEqual([]);
+    expect(rerun.adoption).toBeNull();
   });
 
   it('carries examples across disabled, missing and failed scoring and removes them after a measured regression', async () => {

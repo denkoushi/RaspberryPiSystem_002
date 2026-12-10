@@ -131,10 +131,11 @@ describe('photo process scoring', () => {
 describe('photo process procedure step omissions', () => {
   const hashes = ['a', 'b', 'c', 'd', 'e', 'f'].map((digit) => digit.repeat(64));
   const steps = hashes.slice(0, 5).map((sha256) => ({
-    sha256, annotationKey: photoProcessAnnotationKey({ sha256, shootingTarget: '研削' }),
+    sha256, annotationKey: photoProcessAnnotationKey({ sha256, shootingTarget: '研削' }), text: '', values: [],
   }));
   const image = (index: number, original?: number) => ({
     id: `image-${index}`,
+    kind: 'IMAGE',
     pageIndex: Math.floor(index / 4),
     xRatio: index % 2 ? 0.52 : 0.05,
     yRatio: index % 4 < 2 ? 0.05 : 0.52,
