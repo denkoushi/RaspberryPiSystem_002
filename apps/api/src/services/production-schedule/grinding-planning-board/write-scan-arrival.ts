@@ -6,7 +6,7 @@ import { resolveLocationScopeContext, type ClientDeviceForScopeResolution } from
 import { lockByTextKey } from '../../../lib/advisory-lock.js';
 import { prisma } from '../../../lib/prisma.js';
 import { rethrowWriteConflict } from '../../../lib/serialization-failure.js';
-import { GRINDING_EDGE_EVENT_PREFIX } from '../../mobile-placement/haizen-edge-device.policy.js';
+import { GRINDING_EDGE_EVENT_PREFIX, isGrindingScanSiteKey } from '../../mobile-placement/haizen-edge-device.policy.js';
 import { normalizeSlipToken } from '../../mobile-placement/mobile-placement-slip-match.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
@@ -85,7 +85,7 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
     if (error instanceof ApiError && error.code === 'SITE_NOT_ASSIGNED') throw siteRequired();
     throw error;
   }
-  if (['shared', 'default'].includes(siteKey.toLowerCase())) throw siteRequired();
+  if (!isGrindingScanSiteKey(siteKey)) throw siteRequired();
 
   const productNo = normalizeSlipToken(params.manufacturingOrderBarcodeRaw);
   const unresolved = () => ({ resolutionStatus: 'UNRESOLVED' as const, arrival: { productNo, reason: 'NO_INCOMPLETE_GRINDING_PROCESS' } });
