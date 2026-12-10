@@ -11,6 +11,7 @@ import { readProductionBuildConfig } from './config/productionBuildConfig';
 import { AuthProvider } from './contexts/AuthContext';
 import { kioskAssemblyLibraryPath, parseAssemblyProcedureOrderSettingsSearch } from './features/assembly';
 import { KIOSK_ASSEMBLY_ARRIVAL_PATH, KIOSK_ASSEMBLY_CHECK_SHEETS_PATH, KIOSK_ASSEMBLY_CHECK_SHEET_PATH, KIOSK_ASSEMBLY_MANUALS_PATH, KIOSK_ASSEMBLY_MANUALS_WORKSHOP_PATH, KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH } from './features/assembly/assemblyRoutes';
+import { PhotoProcessDraftPage } from './features/assembly/procedure-manuals/PhotoProcessDraftPage';
 import { kioskLazy } from './features/kiosk/kioskLazyPreload';
 import { KioskScreenWatchHost } from './features/kiosk/screen-watch/KioskScreenWatchHost';
 import { useKioskSeamlessWebUpdate } from './features/kiosk/useKioskSeamlessWebUpdate';
@@ -30,7 +31,6 @@ import { KioskAssemblyCheckSheetPage } from './pages/kiosk/KioskAssemblyCheckShe
 import { KioskAssemblyCheckSheetsPage } from './pages/kiosk/KioskAssemblyCheckSheetsPage';
 import { KioskAssemblyHomePage } from './pages/kiosk/KioskAssemblyHomePage';
 import { KioskAssemblyManualsPage } from './pages/kiosk/KioskAssemblyManualsPage';
-import { PhotoProcessDraftPage } from './features/assembly/procedure-manuals/PhotoProcessDraftPage';
 import { KioskAssemblyManualsWorkshopPage } from './pages/kiosk/KioskAssemblyManualsWorkshopPage';
 import { KioskAssemblyPage } from './pages/kiosk/KioskAssemblyPage';
 import { KioskAssemblyRecordApprovalPage } from './pages/kiosk/KioskAssemblyRecordApprovalPage';

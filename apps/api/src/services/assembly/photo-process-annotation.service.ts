@@ -181,8 +181,11 @@ export class PhotoProcessAnnotationService {
 
     const liveSlots = new Set(photos.map(slot));
     const restored = new Set<string>();
-    for (const { annotation, id: _id, annotationId: _annotationId, step, ...source } of retained) {
-      const photo = { ...source, step: Number(step), sha256: annotation.sha256, shootingTarget: annotation.shootingTarget };
+    for (const { annotation, step, partNumber, rowId, publishedVersionId, assetId, mimeType, memo } of retained) {
+      const photo = {
+        partNumber, rowId, publishedVersionId, assetId, mimeType, memo,
+        step: Number(step), sha256: annotation.sha256, shootingTarget: annotation.shootingTarget,
+      };
       // Keep one retained copy of each missing photo within the same step.
       const key = JSON.stringify([slot(photo), photo.sha256]);
       if (liveSlots.has(slot(photo)) || restored.has(key)) continue;

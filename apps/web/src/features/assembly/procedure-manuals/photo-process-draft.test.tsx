@@ -7,6 +7,7 @@ import {
   addPhotoProcessBadge, changePhotoProcessBadge, confirmDraftPhoto, getPhotoDraft, getPhotoDraftImage,
   listPhotoDraftParts, listPhotoProcessBadges, type DraftPhoto, type ProcessBadge,
 } from '../../../api/domains/assembly/photo-process-annotations';
+
 import { PhotoProcessDraftPage } from './PhotoProcessDraftPage';
 
 vi.mock('../../../api/domains/assembly/photo-process-annotations', async (importOriginal) => ({

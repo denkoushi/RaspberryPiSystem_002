@@ -11,6 +11,7 @@ import { useArmedNfcRead } from '../../kiosk/inventory/setup/useArmedNfcRead';
 import { WorkInstructionEditorIcon } from '../../work-instructions/WorkInstructionEditorControls';
 import { kioskAssemblyManualsWorkshopPath } from '../assemblyRoutes';
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
+
 import { PhotoProcessBadgeDialog, photoProcessBadgesKey } from './PhotoProcessBadgeDialog';
 import { ProcedureMaterialPhotoCache } from './procedure-material-photo-cache';
 
@@ -168,7 +169,7 @@ function DraftPapers({ draft, badges, selection, selectedRow, cache, disabled, o
     return (
       <section key={page} className="photo-process-paper" aria-label={`下書き ${page + 1}/${pages}`}>
         <header className="photo-process-paper-header">
-          <b>{draft.partNumber}{draft.partName && `　${draft.partName}`}</b>
+          <b>{draft.partNumber}{draft.partName && `\u3000${draft.partName}`}</b>
           <span>{draft.machineNames.join('・')}</span>
           <span>{page + 1}/{pages}</span>
         </header>
@@ -195,7 +196,7 @@ function DraftPapers({ draft, badges, selection, selectedRow, cache, disabled, o
                     {saved && <span className="photo-process-check" aria-label="確定済み">✓</span>}
                   </span>
                   <span className={saved?.text ? undefined : 'photo-process-memo'}>{saved?.text || photo.memo}</span>
-                  {values.length > 0 && <span className="photo-process-values">{values.join('　')}</span>}
+                  {values.length > 0 && <span className="photo-process-values">{values.join('\u3000')}</span>}
                 </span>
               </button>
             </div>
@@ -287,7 +288,7 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
   return (
     <form onSubmit={submit}>
       <DraftImage assetId={photo.assetId} cache={cache} expanded />
-      <p className="photo-process-step-label">{photo.shootingTarget}・手順{photo.step}　{photo.memo}</p>
+      <p className="photo-process-step-label">{photo.shootingTarget}・手順{photo.step}{'\u3000'}{photo.memo}</p>
       <div className="photo-process-pick">
         {badges.filter((item) => item.enabled).map((item) => (
           <button type="button" key={item.id} disabled={busy} aria-pressed={item.id === badgeId}
