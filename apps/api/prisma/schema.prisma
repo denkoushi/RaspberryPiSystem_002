@@ -7286,6 +7286,7 @@ model PhotoProcessConfirmation {
   sourceId       String
   badgeId        String
   values         Json
+  aiSuggestion   Json?
   text           String
   clientDeviceId String
   employeeId     String?

@@ -1,18 +1,19 @@
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
 
-import { annotationValueSources, PhotoProcessAnnotationService } from '../../services/assembly/photo-process-annotation.service.js';
+import { PhotoProcessAnnotationService } from '../../services/assembly/photo-process-annotation.service.js';
 import { photoProcessBadgeColors, PhotoProcessBadgeService } from '../../services/assembly/photo-process-badge.service.js';
+import { photoProcessAiSuggestionSchema, photoProcessSuggestionSchema } from '../../services/assembly/photo-process-evaluation.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 
 const label = z.string().trim().min(1).max(200);
 const id = z.string().guid();
-const badgeId = z.string().min(1).max(80);
+const { badgeId } = photoProcessSuggestionSchema.shape;
 const badgeFields = {
   name: z.string().trim().min(1).max(80),
   color: z.enum(photoProcessBadgeColors),
 };
-const confirmSchema = z.strictObject({
+const confirmSchema = photoProcessSuggestionSchema.extend({
   photo: z.strictObject({
     partNumber: label,
     shootingTarget: label,
@@ -22,14 +23,7 @@ const confirmSchema = z.strictObject({
     assetId: id,
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
   }),
-  badgeId,
-  values: z.array(z.strictObject({
-    fieldId: z.string().min(1).max(100),
-    definitionVersion: z.number().int().positive().max(2_147_483_647),
-    value: z.string().max(500),
-    source: z.enum(annotationValueSources).nullable(),
-  })).max(50),
-  text: z.string().max(5000),
+  aiSuggestion: photoProcessAiSuggestionSchema.nullable().optional(),
   elapsedSeconds: z.number().int().min(0).max(2_147_483_647),
   employeeTagUid: z.string().trim().min(1).max(128).optional(),
 });
