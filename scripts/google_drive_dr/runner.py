@@ -4,15 +4,17 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
 import shutil
 import signal
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Self
 from zoneinfo import ZoneInfo
@@ -399,6 +401,7 @@ class Runner:
                     total_bytes=result.bytes_processed or artifact.total_bytes,
                     snapshot_id=result.snapshot_id,
                 )
+                self._record_success()
                 return artifact
             except ResticMaintenanceError as error:
                 # The snapshot is durable even though a follow-up check or
@@ -433,6 +436,32 @@ class Runner:
                 if not upload_started:
                     self.builder.discard_staging(artifact.staging_dir)
                 raise RunnerError("restic backup failed", EXIT_SNAPSHOT) from error
+
+    def _record_success(self) -> None:
+        """Record the last success time for the API's stale-backup notice."""
+
+        directory = self.config.project_root / "alerts"
+        temporary: str | None = None
+        try:
+            directory.mkdir(exist_ok=True)
+            payload = {
+                "contractVersion": 1,
+                "lastSuccessAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            }
+            descriptor, temporary = tempfile.mkstemp(
+                prefix=".backup-status-", suffix=".tmp", dir=directory
+            )
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, separators=(",", ":"))
+            os.chmod(temporary, 0o644)
+            os.replace(temporary, directory / "backup-status-google-drive-dr.json")
+            temporary = None
+        except OSError:
+            emit("success_marker_failed")
+        finally:
+            if temporary is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporary)
 
     def restore_check(self, target: Path) -> RestoreResult:
         target = Path(target)
