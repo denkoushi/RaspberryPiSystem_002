@@ -14,6 +14,7 @@ export class MeasuringInstrumentLoanInspectionRenderer implements Renderer {
       errorPrefix: '計測機器持出状況',
       activeCountColumn: '貸出中計測機器数',
       returnedCountColumn: MI_RETURNED_COUNT_COLUMN,
+      splitNumColumns: 2,
       columns: {
         detailColumn: MI_INSTRUMENT_DETAIL_COLUMN,
         namesColumn: '計測機器名称一覧',

@@ -204,3 +204,11 @@ export function truncateChars(value: string, maxChars: number): string {
   }
   return `${value.slice(0, maxChars - 1)}…`;
 }
+
+/** 機械名の全角英数記号を半角にする。幅の変換だけで、省略や大文字化はしない。 */
+export function toHalfWidthMachineName(value: string): string {
+  return value
+    .replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/\u3000/g, ' ')
+    .trim();
+}

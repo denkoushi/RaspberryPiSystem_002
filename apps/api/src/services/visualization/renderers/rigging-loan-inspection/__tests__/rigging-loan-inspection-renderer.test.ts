@@ -106,7 +106,7 @@ describe('lossless loan inspection SVG', () => {
   it.each([
     { ...renderers[0]!, width: 954 },
     { ...renderers[1]!, width: 1920 },
-  ])('renders all 24 people and all their items using $columns columns', async ({ renderer, detail, count, width, columns }) => {
+  ])('renders the 20 people with loans or returns, and hides the 4 with none, using $columns columns', async ({ renderer, detail, count, width, columns }) => {
     const people = Array.from({ length: 24 }, (_, i) => ({
       name: `従業員 ${100 + i}`,
       entries: Array.from({ length: i === 0 ? 12 : i < 20 ? 3 : 0 }, (_, j) => ({
@@ -124,14 +124,18 @@ describe('lossless loan inspection SVG', () => {
     const jpeg = await renderer.render({ kind: 'table', columns: Object.keys(rows[0]!), rows }, { width, height: 1080 });
     expect(jpeg.contentType).toBe('image/jpeg');
     const svg = String(vi.mocked(sharp).mock.lastCall?.[0]);
-    const employeePositions = people.map(({ name }) => svg.indexOf(`>${name}</text>`));
+    const shown = people.filter(({ entries }) => entries.length > 0);
+    for (const { name } of people.filter(({ entries }) => entries.length === 0)) {
+      expect(svg).not.toContain(`>${name}</text>`);
+    }
+    const employeePositions = shown.map(({ name }) => svg.indexOf(`>${name}</text>`));
     expect(employeePositions[0]).toBeGreaterThan(0);
     expect(employeePositions).toEqual([...employeePositions].sort((a, b) => a - b));
     for (const { entries } of people) {
       for (const { managementNumber } of entries) expect(svg).toContain(managementNumber);
     }
     const positions = [...svg.matchAll(cardRect)];
-    expect(positions).toHaveLength(24);
+    expect(positions).toHaveLength(20);
     expect(new Set(positions.map((card) => card[1])).size).toBe(columns);
     expect(Math.max(...positions.map((card) => Number(card[2]) + Number(card[3])))).toBeLessThan(1080);
   });
@@ -177,7 +181,7 @@ describe('lossless loan inspection SVG', () => {
     await new MeasuringInstrumentLoanInspectionRenderer().render({
       kind: 'table',
       columns: ['従業員名', '計測機器明細'],
-      rows: [{ 従業員名: '従業員', 計測機器明細: JSON.stringify(entries) }],
+      rows: [{ 従業員名: '従業員', 計測機器明細: JSON.stringify(entries), 貸出中計測機器数: 80 }],
     }, { width: 954, height: 1080 });
     const svg = String(vi.mocked(sharp).mock.lastCall?.[0]);
     for (const { managementNumber } of entries) expect(svg).toContain(managementNumber);

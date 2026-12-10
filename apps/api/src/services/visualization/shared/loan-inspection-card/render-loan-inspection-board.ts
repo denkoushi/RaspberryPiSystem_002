@@ -42,6 +42,8 @@ export type LoanInspectionBoardRenderParams = {
   returnedCountColumn: string;
   columns: LoanInspectionCardColumns;
   numColumns?: number;
+  /** 2分割の中で使う列数。指定すると、全画面の吊具と同じ大きさの文字から始めて入る大きさまで縮める。 */
+  splitNumColumns?: number;
   sortOptions?: {
     employeeNameColumn?: string;
     inspectionCountColumn?: string;
@@ -63,7 +65,8 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
     activeCountColumn,
     returnedCountColumn,
     columns,
-    numColumns = 3,
+    numColumns: fullNumColumns = 3,
+    splitNumColumns,
     sortOptions,
     layoutBodyWithinMaxHeight,
     resolveHasVisibleLoanState,
@@ -71,6 +74,7 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
 
   const { width, height } = config;
   const split = darkSplitPane in config;
+  const numColumns = split && splitNumColumns ? splitNumColumns : fullNumColumns;
   const rasterize = async (svg: string): Promise<RenderOutput> => {
     const image = sharp(Buffer.from(svg));
     return split
@@ -101,13 +105,16 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
   const cardsAreaHeight = height - cardsTop - (compact ? 20 * scale : padding);
   const cardGap = 14 * scale;
   const cardsAreaWidth = width - padding * 2;
+  // 貸出中も返却も0件の人は出さない。
   const sortedRows = sortLoanInspectionRowsForDisplay(
-    (table.rows ?? []) as readonly LoanInspectionTableRow[],
+    ((table.rows ?? []) as readonly LoanInspectionTableRow[]).filter(
+      (row) => toNumber(row[activeCountColumn], 0) > 0 || toNumber(row[returnedCountColumn], 0) > 0,
+    ),
     activeCountColumn,
     sortOptions,
   );
   let columnCount = numColumns;
-  let cardScale = (numColumns === 4 ? 1.35 : 1.1) * scale;
+  let cardScale = (split && splitNumColumns ? 1.3 : numColumns === 4 ? 1.35 : 1.1) * scale;
   const planAtScale = () => planLoanInspectionCardPlacements({
     rows: sortedRows,
     columns,

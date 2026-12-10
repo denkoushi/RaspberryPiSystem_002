@@ -142,34 +142,40 @@ describe('self-inspection-machine-board SVG', () => {
     expect(svg).toContain('fill="url(#dark-violet)"');
     expect(svg).toContain('fill="#b79cff" fill-opacity="0.16"');
     expect(svg).toContain('font-family="Noto Sans CJK JP, sans-serif"');
-    expect(textY(svg, 'S-1')).toBe(230);
-    expect(textY(svg, 'L300KP')).toBe(textY(svg, 'S-1'));
-    expect(textY(svg, '2026/06/09 10:02')).toBe(textY(svg, 'S-1'));
+    expect(textY(svg, 'S-1')).toBe(234);
+    expect(textY(svg, 'L300KP')).toBe(textY(svg, '品名A'));
+    expect(textY(svg, '2026/06/09 10:02')).toBeLessThan(textY(svg, 'S-1'));
     expect(textY(svg, '品名A')).toBeGreaterThan(textY(svg, 'S-1'));
   });
 
-  it('centers the 52px resource row and colors its progress fill', () => {
+  it('shows the resource name left and a colored count right, with no progress bar', () => {
     const svg = buildSelfInspectionMachineBoardSummarySvg(
       makeSummaryPage([makeResource('R01', '立型')]), 1920, 1080
     );
-    const bar = svg.match(/<rect x="[\d.]+" y="([\d.]+)" width="([\d.]+)" height="10" rx="5" fill="#ffffff" fill-opacity="0.08"/);
-    expect(textY(svg, '立型') - 30 * 0.32).toBeCloseTo(Number(bar?.[1]) + 5);
-    expect(textY(svg, '1/2') - 36 * 0.32).toBeCloseTo(Number(bar?.[1]) + 5);
-    expect(svg).toContain(`width="${Number(bar?.[2]) / 2}" height="10" rx="5" fill="#ffb444"`);
+    expect(svg).not.toContain('fill-opacity="0.08"');
+    expect(textY(svg, '立型')).toBe(textY(svg, '1/2'));
+    expect(svg).toMatch(/font-size="36" fill="#ffb444" font-weight="700" text-anchor="end">1\/2<\/text>/);
+    expect(svg).toMatch(/font-size="32"[^>]*>立型<\/text>/);
   });
 
-  it('renders a tall 21-resource card without clipping at a shorter canvas height', () => {
+  it('prints the machine name in half-width characters at 24px without shrinking it', () => {
+    const page = makeSummaryPage([makeResource('R01', '立型')]);
+    page.scheduled[0]!.parts[0]!.normalizedMachineName = 'ＤＦＬ７１６１ＸＹ（高精度２）－３５０３９９８';
+    const svg = buildSelfInspectionMachineBoardSummarySvg(page, 1920, 1080);
+    expect(svg).toMatch(/font-size="24"[^>]*text-anchor="end">DFL7161XY\(高精度2\)-3503998<\/text>/);
+    expect(svg).not.toContain('ＤＦＬ');
+  });
+
+  it('renders a tall 21-resource card in two columns without clipping at a shorter canvas height', () => {
     const resources = Array.from({ length: 21 }, (_, index) =>
       makeResource(`R${index + 1}`, `立型${index + 1}`)
     );
     const svg = buildSelfInspectionMachineBoardSummarySvg(makeSummaryPage(resources), 1920, 1008);
     const resourceYs = resources.map((resource) => textY(svg, resource.resourceDisplayName!));
-    const bars = [...svg.matchAll(/<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)" rx="[\d.]+" fill="#ffffff" fill-opacity="0.08"/g)];
 
-    expect(bars).toHaveLength(21);
     expect(resourceYs[0]).toBeGreaterThan(textY(svg, '品名A'));
+    expect(resourceYs[1]).toBe(resourceYs[0]);
     expect(resourceYs[20]).toBeLessThan(1008 - 48);
-    expect(Number(bars[20]?.[1]) + Number(bars[20]?.[2])).toBeLessThan(1008 - 48);
   });
 
   it.each([
@@ -230,10 +236,9 @@ describe('self-inspection-machine-board SVG', () => {
     ];
 
     const svg = buildSelfInspectionMachineBoardSummarySvg(page, 1920, 1080);
-    const leftResourceY = textY(svg, '左資源');
-    expect(leftResourceY).toBe(textY(svg, '右資源2'));
-    expect(leftResourceY - textY(svg, '右資源1')).toBe(52);
-    expect(textY(svg, '右資源3') - leftResourceY).toBe(52);
+    expect(textY(svg, '右資源2')).toBe(textY(svg, '右資源1'));
+    expect(textY(svg, '右資源3') - textY(svg, '右資源1')).toBe(52);
+    expect(textY(svg, '左資源')).toBeCloseTo((textY(svg, '右資源1') + textY(svg, '右資源3')) / 2);
   });
 
   it('uses a card update timestamp when one is available', () => {
@@ -269,7 +274,9 @@ describe('self-inspection-machine-board SVG', () => {
     expect(svg).not.toContain('R-MISSING');
     expect(svg).not.toContain('R-LONG');
 
-    expect(textY(svg, '名称未登録') - textY(svg, '立型 · 立型予備')).toBe(52);
+    expect(textY(svg, '名称未登録')).toBe(textY(svg, '立型 · 立型予備'));
+    const longY = Number([...svg.matchAll(/<text [^>]*y="([\d.]+)"[^>]*>[^<]*…<\/text>/g)][0]?.[1]);
+    expect(longY - textY(svg, '名称未登録')).toBe(52);
   });
 
   it('uses the fixed Japanese status labels', () => {
