@@ -7,7 +7,6 @@ import type { SignageService, SignageContentResponse } from './signage.service.j
 import { SignageRenderStorage } from '../../lib/signage-render-storage.js';
 import { PDF_PAGES_DIR } from '../../lib/pdf-storage.js';
 import { logger } from '../../lib/logger.js';
-import { env } from '../../config/env.js';
 import { prisma } from '../../lib/prisma.js';
 import type {
   SignageCanvasTextElement,
@@ -34,6 +33,7 @@ import { darkSplitPane } from '../visualization/shared/signage-dark.js';
 import { composeDarkSplit, computeDarkSplitPaneSize, isDarkSplitRendererPair } from './signage-dark-split.js';
 import { getProductionScheduleProgressOverview } from '../production-schedule/progress-overview-query.service.js';
 import { computeSplitPaneGeometry } from './signage-layout-math.js';
+import { escapeXml, formatBorrowedAt, isOver12Hours } from './signage-text-format.js';
 import { getRotatingSlideIndex, type SignageSlideRotationState } from './signage-slide-rotation.js';
 import { buildKioskProgressOverviewSvg } from './kiosk-progress-overview/kiosk-progress-overview-svg.js';
 import {
@@ -150,7 +150,7 @@ export class SignageRenderer {
 
   private makeSvgLoanGridDependencies(): SvgLoanGridDependencies {
     return {
-      escapeXml: (value) => this.escapeXml(value),
+      escapeXml,
       generateId: (prefix) => this.generateId(prefix),
       encodeLocalImageAsBase64: (localPath, width, height, fit) =>
         this.encodeLocalImageAsBase64(localPath, width, height, fit),
@@ -577,7 +577,7 @@ export class SignageRenderer {
       : style.verticalAlign === 'bottom'
         ? element.y + element.height - contentHeight + fontSize
         : element.y + fontSize + 8;
-    const tspans = lines.map((line, index) => `<tspan x="${textX}" dy="${index === 0 ? 0 : lineHeight}">${this.escapeXml(line)}</tspan>`).join('');
+    const tspans = lines.map((line, index) => `<tspan x="${textX}" dy="${index === 0 ? 0 : lineHeight}">${escapeXml(line)}</tspan>`).join('');
     return `<text x="${textX}" y="${firstBaseline}" text-anchor="${textAnchor}" font-size="${fontSize}" font-weight="${style.fontWeight ?? 'normal'}" fill="${style.color ?? '#f8fafc'}" font-family="sans-serif">${tspans}</text>`;
   }
 
@@ -592,7 +592,7 @@ export class SignageRenderer {
       ...pane,
       tools: pane.tools.map((t) => ({
         ...t,
-        isOver12Hours: this.isOver12Hours(t.borrowedAt),
+        isOver12Hours: isOver12Hours(t.borrowedAt),
       })),
     };
   }
@@ -613,7 +613,7 @@ export class SignageRenderer {
     const metricsText = await this.getClientSystemMetricsText();
     const enrichedTools: ToolItem[] = tools.map((tool) => ({
       ...tool,
-      isOver12Hours: this.isOver12Hours(tool.borrowedAt),
+      isOver12Hours: isOver12Hours(tool.borrowedAt),
     }));
     const svg = await this.buildToolsScreenSvg(enrichedTools, metricsText);
     return await sharp(Buffer.from(svg), { density: 300 })
@@ -625,7 +625,7 @@ export class SignageRenderer {
   private async renderSplit(tools: ToolItem[], pdfOptions?: SplitPdfOptions, swapSides = false): Promise<Buffer> {
     const enrichedTools: ToolItem[] = tools.map((tool) => ({
       ...tool,
-      isOver12Hours: this.isOver12Hours(tool.borrowedAt),
+      isOver12Hours: isOver12Hours(tool.borrowedAt),
     }));
 
     let pdfImageBase64: string | null = null;
@@ -703,7 +703,7 @@ export class SignageRenderer {
     const metricsElement = metricsText
       ? `<text x="${panelX + panelWidth - innerPadding}" y="${panelY + innerPadding}"
           text-anchor="end" font-size="${Math.round(18 * scale)}" fill="#cbd5f5" font-family="sans-serif">
-          ${this.escapeXml(metricsText)}
+          ${escapeXml(metricsText)}
         </text>`
       : '';
 
@@ -789,7 +789,7 @@ export class SignageRenderer {
     const metricsElement = pdfOptions?.metricsText
       ? `<text x="${swapSides ? rightX + rightWidth - rightInnerPadding : leftX + leftWidth - leftInnerPadding}" y="${outerPadding + (swapSides ? rightInnerPadding : leftInnerPadding)}"
           text-anchor="end" font-size="${Math.round(18 * scale)}" fill="#cbd5f5" font-family="sans-serif">
-          ${this.escapeXml(pdfOptions.metricsText)}
+          ${escapeXml(pdfOptions.metricsText)}
         </text>`
       : '';
 
@@ -822,7 +822,7 @@ export class SignageRenderer {
             fill="rgba(15,23,42,0.55)" stroke="rgba(255,255,255,0.08)" />
           <text x="${leftX + leftInnerPadding}" y="${outerPadding + leftInnerPadding + titleOffsetY}"
             font-size="${Math.round(20 * scale)}" font-weight="600" fill="#ffffff" font-family="sans-serif">
-            ${this.escapeXml(leftTitle)}
+            ${escapeXml(leftTitle)}
           </text>
           ${swapSides ? '' : metricsElement}
           ${swapSides ? pdfContent : cardsSvg}
@@ -835,7 +835,7 @@ export class SignageRenderer {
             fill="rgba(15,23,42,0.50)" stroke="rgba(255,255,255,0.08)" />
           <text x="${rightX + rightInnerPadding}" y="${outerPadding + rightInnerPadding + titleOffsetY}"
             font-size="${Math.round(20 * scale)}" font-weight="600" fill="#ffffff" font-family="sans-serif">
-            ${this.escapeXml(rightTitle)}
+            ${escapeXml(rightTitle)}
           </text>
           ${swapSides ? slideInfo : ''}
           ${swapSides ? cardsSvg : pdfContent}
@@ -1469,7 +1469,7 @@ export class SignageRenderer {
             fill="rgba(15,23,42,0.55)" stroke="rgba(255,255,255,0.08)" />
           <text x="${leftX + innerPadding}" y="${outerPadding + innerPadding + titleOffsetY}"
             font-size="${Math.round(20 * scale)}" font-weight="600" fill="#ffffff" font-family="sans-serif">
-            ${this.escapeXml(leftTitle)}
+            ${escapeXml(leftTitle)}
           </text>
           ${leftContent}
         </g>
@@ -1480,7 +1480,7 @@ export class SignageRenderer {
             fill="rgba(15,23,42,0.50)" stroke="rgba(255,255,255,0.08)" />
           <text x="${rightX + innerPadding}" y="${outerPadding + innerPadding + titleOffsetY}"
             font-size="${Math.round(20 * scale)}" font-weight="600" fill="#ffffff" font-family="sans-serif">
-            ${this.escapeXml(rightTitle)}
+            ${escapeXml(rightTitle)}
           </text>
           ${rightContent}
         </g>
@@ -1520,7 +1520,7 @@ export class SignageRenderer {
 
         <text x="${outerPadding + innerPadding}" y="${outerPadding + innerPadding + Math.round(18 * scale)}"
           font-size="${Math.round(20 * scale)}" font-weight="600" fill="#ffffff" font-family="sans-serif">
-          ${this.escapeXml(options?.title ?? 'PDF表示')}
+          ${escapeXml(options?.title ?? 'PDF表示')}
         </text>
         ${slideInfo}
 
@@ -1548,7 +1548,7 @@ export class SignageRenderer {
         <rect width="100%" height="100%" fill="url(#${gradientId})" />
         <text x="50%" y="50%" text-anchor="middle" dominant-baseline="middle"
           font-size="${fontSize}" font-weight="600" fill="#e2e8f0" font-family="sans-serif">
-          ${this.escapeXml(message)}
+          ${escapeXml(message)}
         </text>
       </svg>
     `;
@@ -1559,7 +1559,7 @@ export class SignageRenderer {
       tools,
       config,
       WIDTH,
-      (d) => this.formatBorrowedAt(d),
+      formatBorrowedAt,
       this.makeSvgLoanGridDependencies()
     );
     const layout = computeLoanGridLayout(WIDTH, config, allViews);
@@ -1648,55 +1648,6 @@ export class SignageRenderer {
       slideIntervalSeconds: slideInterval,
       logContext: { pdfId, kind: 'pdf' },
     });
-  }
-
-  private escapeXml(value: string): string {
-    return value
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  private formatBorrowedAt(isoDate?: string | null): string | null {
-    if (!isoDate) {
-      return null;
-    }
-    const date = new Date(isoDate);
-    if (Number.isNaN(date.getTime())) {
-      return null;
-    }
-    // 日本時間（JST）でフォーマット
-    const formatter = new Intl.DateTimeFormat('ja-JP', {
-      timeZone: env.SIGNAGE_TIMEZONE,
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    });
-    const parts = formatter.formatToParts(date);
-    const month = parts.find(p => p.type === 'month')?.value ?? '';
-    const day = parts.find(p => p.type === 'day')?.value ?? '';
-    const hour = parts.find(p => p.type === 'hour')?.value ?? '';
-    const minute = parts.find(p => p.type === 'minute')?.value ?? '';
-    return `${month}/${day} ${hour}:${minute}`;
-  }
-
-  private isOver12Hours(isoDate?: string | null): boolean {
-    if (!isoDate) {
-      return false;
-    }
-    const borrowedDate = new Date(isoDate);
-    if (Number.isNaN(borrowedDate.getTime())) {
-      return false;
-    }
-    // 現在時刻との差分を計算（UTC時刻で計算してから時間差を算出）
-    const now = new Date();
-    const diffMs = now.getTime() - borrowedDate.getTime();
-    const diffHours = diffMs / (1000 * 60 * 60);
-    return diffHours > 12;
   }
 
   /**
