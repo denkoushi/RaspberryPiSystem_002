@@ -42,6 +42,8 @@ export type LoanInspectionBoardRenderParams = {
   returnedCountColumn: string;
   columns: LoanInspectionCardColumns;
   numColumns?: number;
+  /** 2分割の中で使う列数。指定すると、全画面の吊具と同じ大きさの文字から始めて入る大きさまで縮める。 */
+  splitNumColumns?: number;
   sortOptions?: {
     employeeNameColumn?: string;
     inspectionCountColumn?: string;
@@ -63,7 +65,8 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
     activeCountColumn,
     returnedCountColumn,
     columns,
-    numColumns = 3,
+    numColumns: fullNumColumns = 3,
+    splitNumColumns,
     sortOptions,
     layoutBodyWithinMaxHeight,
     resolveHasVisibleLoanState,
@@ -71,6 +74,7 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
 
   const { width, height } = config;
   const split = darkSplitPane in config;
+  const numColumns = split && splitNumColumns ? splitNumColumns : fullNumColumns;
   const rasterize = async (svg: string): Promise<RenderOutput> => {
     const image = sharp(Buffer.from(svg));
     return split
@@ -101,13 +105,25 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
   const cardsAreaHeight = height - cardsTop - (compact ? 20 * scale : padding);
   const cardGap = 14 * scale;
   const cardsAreaWidth = width - padding * 2;
+  const hasVisibleLoanStateOf = (row: LoanInspectionTableRow): boolean => {
+    const activeLoanCount = toNumber(row[activeCountColumn], 0);
+    const returnedLoanCount = toNumber(row[returnedCountColumn], 0);
+    return resolveHasVisibleLoanState
+      ? resolveHasVisibleLoanState(
+          row,
+          { activeLoanCount, returnedLoanCount },
+          { inspectionCountColumn: sortOptions?.inspectionCountColumn },
+        )
+      : activeLoanCount > 0 || returnedLoanCount > 0;
+  };
+  // 使っていない人(表示する状態が無い人)は出さない。
   const sortedRows = sortLoanInspectionRowsForDisplay(
-    (table.rows ?? []) as readonly LoanInspectionTableRow[],
+    ((table.rows ?? []) as readonly LoanInspectionTableRow[]).filter(hasVisibleLoanStateOf),
     activeCountColumn,
     sortOptions,
   );
   let columnCount = numColumns;
-  let cardScale = (numColumns === 4 ? 1.35 : 1.1) * scale;
+  let cardScale = (split && splitNumColumns ? 1.3 : numColumns === 4 ? 1.35 : 1.1) * scale;
   const planAtScale = () => planLoanInspectionCardPlacements({
     rows: sortedRows,
     columns,
@@ -165,13 +181,7 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
       const employeeName = String(row['従業員名'] ?? '-');
       const activeLoanCount = toNumber(row[activeCountColumn], 0);
       const returnedLoanCount = toNumber(row[returnedCountColumn], 0);
-      const hasVisibleLoanState = resolveHasVisibleLoanState
-        ? resolveHasVisibleLoanState(
-            row,
-            { activeLoanCount, returnedLoanCount },
-            { inspectionCountColumn: sortOptions?.inspectionCountColumn },
-          )
-        : activeLoanCount > 0 || returnedLoanCount > 0;
+      const hasVisibleLoanState = hasVisibleLoanStateOf(row);
       const chrome = resolveLoanInspectionCardChrome(t, hasVisibleLoanState);
       return buildLoanInspectionCardSvgFragment({
         x,

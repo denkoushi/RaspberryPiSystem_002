@@ -11,6 +11,7 @@ import {
   formatUpdatedAt,
   statusColor,
   statusLabel,
+  toHalfWidthMachineName,
   truncateTextToWidth,
 } from './self-inspection-machine-board-format.js';
 import {
@@ -66,6 +67,22 @@ const TINT_BY_STATUS: Partial<Record<BoardStatus, DarkTint>> = {
   rejected: 'red', in_progress: 'amber',
 };
 
+/** 品名の行に機械名が並ばないとき、品名の下の行に足す高さ(設計 px)。 */
+const MACHINE_LINE_EXTRA = 32;
+
+function cardMachineText(card: SelfInspectionMachineBoardPartItem, fallback: string): string {
+  return toHalfWidthMachineName(card.normalizedMachineName ?? card.machineName ?? fallback);
+}
+
+/** 品名と機械名が1行に並ぶか。標準は 32px/24px、dense は 26px/20px。 */
+function machineFitsOnPartRow(card: SelfInspectionMachineBoardPartItem, fallback: string, width: number, dense: boolean): boolean {
+  const machine = cardMachineText(card, fallback);
+  if (!machine) return true;
+  const partSize = dense ? 26 : 32;
+  const machineSize = dense ? 20 : 24;
+  return estimateTextWidth(card.fhinmei, partSize) * 1.06 + 20 + estimateTextWidth(machine, machineSize) * 1.06 <= width;
+}
+
 function buildCardSvg(args: {
   card: SelfInspectionMachineBoardPartItem;
   machineName: string;
@@ -76,6 +93,10 @@ function buildCardSvg(args: {
   height: number;
   dense: boolean;
   scale: number;
+  /** カード上端から資源行までの設計 px(同じ段のカードでそろえる)。区切り線はその少し上。 */
+  header: number;
+  /** 機械名を品名の下の行に出す(設計倍率で品名と並ばない)。 */
+  machineBelow: boolean;
 }): string {
   const { card, x, y, width, height, dense, scale } = args;
   const status = normalizeStatus(card.outcome ?? card.status);
@@ -84,66 +105,66 @@ function buildCardSvg(args: {
   const resources = cardResources(card);
   const left = x + (dense ? 24 : 32);
   const right = x + width - (dense ? 22 : 32);
-  const firstY = y + (dense ? 48 : 62) * scale;
+  const firstY = y + (dense ? 50 : 66) * scale;
   const secondY = y + (dense ? 88 : 112) * scale;
-  const dividerY = y + (dense ? 104 : 136) * scale;
-  const badgeSize = (dense ? 19 : 22) * scale;
+  const thirdY = secondY + (dense ? 26 : MACHINE_LINE_EXTRA) * scale;
+  const dividerY = y + (args.header - (dense ? 22 : 14)) * scale;
+  const badgeSize = (dense ? 19 : 24) * scale;
   const badgeWidth = estimateTextWidth(label, badgeSize) + badgeSize * 1.4;
   const badgeHeight = badgeSize * 1.75;
-  const badgeCenterY = firstY - badgeSize * 0.55;
+  const badgeCenterY = firstY - badgeSize * 0.7;
   const date = card.updatedAt instanceof Date && !Number.isNaN(card.updatedAt.getTime()) ? card.updatedAt : args.updatedAt;
   const dateText = formatUpdatedAt(date);
   const dateSize = (dense ? 19 : 24) * scale;
-  const dateRight = dense ? right : right - badgeWidth - 20 * scale;
+  const dateRight = right - badgeWidth - (dense ? 12 : 18) * scale;
   const continuation = card.isContinuation && card.continuationIndex != null && card.continuationCount != null
     ? `続き ${card.continuationIndex}/${card.continuationCount}`
     : '';
   const continuationSize = (dense ? 19 : 22) * scale;
   const gap = (dense ? 14 : 24) * scale;
   const continuationWidth = continuation ? estimateTextWidth(continuation, continuationSize) * 1.08 + gap : 0;
-  const firstRowLimit = dense ? right - badgeWidth : dateRight - estimateTextWidth(dateText, dateSize) * 1.08;
-  const seibanSize = fitDarkTextSize(card.fseiban, (firstRowLimit - left - continuationWidth) * 0.48, (dense ? 34 : 44) * scale);
+  const dateLeft = dateRight - estimateTextWidth(dateText, dateSize) * 1.08;
+  const seibanSize = fitDarkTextSize(card.fseiban, (dateLeft - left - continuationWidth - gap) / 1.12, (dense ? 34 : 44) * scale);
   const continuationX = left + estimateTextWidth(card.fseiban, seibanSize) * 1.12 + gap;
-  const machineX = continuationX + continuationWidth;
-  const machine = card.normalizedMachineName ?? card.machineName ?? args.machineName;
-  const machineSize = fitDarkTextSize(machine, firstRowLimit - machineX - gap, (dense ? 20 : 24) * scale);
-  const partWidth = dense ? dateRight - estimateTextWidth(dateText, dateSize) * 1.08 - gap - left : right - left;
-  const partSize = fitDarkTextSize(card.fhinmei, partWidth, (dense ? 26 : 32) * scale);
+
+  const machine = cardMachineText(card, args.machineName);
+  const partBaseSize = (dense ? 26 : 32) * scale;
+  const machineSize = (dense ? 20 : 24) * scale;
+  const sameRow = !machine || !args.machineBelow;
+  const partWidth = sameRow && machine
+    ? right - left - estimateTextWidth(machine, machineSize) * 1.06 - 20 * scale
+    : right - left;
+  const partSize = fitDarkTextSize(card.fhinmei, partWidth, partBaseSize);
 
   const rowHeight = SELF_INSPECTION_SIGNAGE_CARD_LAYOUT[dense ? 'dense' : 'standard'].resourceRow * scale;
-  const top = dividerY + Math.max(0, (y + height - dividerY - rowHeight * resources.length) / 2);
-  const barX = x + width * (dense ? 0.36 : 0.42);
-  const barH = (dense ? 8 : 10) * scale;
+  const resourceRows = Math.ceil(resources.length / 2);
+  const top = dividerY + Math.max(0, (y + height - dividerY - rowHeight * resourceRows) / 2);
+  const colGap = (dense ? 32 : 56) * scale;
+  const colWidth = (right - left - colGap) / 2;
+  const nameBase = (dense ? 22 : 32) * scale;
   const countSize = (dense ? 26 : 36) * scale;
-  const barW = Math.max(0, right - barX - Math.max(
-    (dense ? 82 : 118) * scale,
-    ...resources.map((resource) => estimateTextWidth(resource.progressLabel, countSize) * 1.1 + gap),
-  ));
 
   const rows = resources.map((resource, i) => {
-    const rowY = top + rowHeight * (i + 0.5);
-    const barY = rowY - barH / 2;
-    const size = (dense ? 22 : 30) * scale;
+    const colLeft = left + (i % 2) * (colWidth + colGap);
+    const colRight = colLeft + colWidth;
+    const rowY = top + rowHeight * (Math.floor(i / 2) + 0.5);
+    const baseline = rowY + countSize * 0.32;
     const complete = resource.requiredEntryCount > 0 && resource.confirmedEntryCount >= resource.requiredEntryCount;
-    const fill = complete ? dark.green : dark.amber;
-    const ratio = resource.requiredEntryCount > 0
-      ? Math.min(1, Math.max(0, resource.confirmedEntryCount / resource.requiredEntryCount))
-      : 0;
-    return darkText(truncateTextToWidth(resourceDisplayName(resource), barX - left - gap, size), left, rowY + size * 0.32, size) +
-      `<rect x="${barX}" y="${barY}" width="${barW}" height="${barH}" rx="${barH / 2}" fill="#ffffff" fill-opacity="0.08"/>` +
-      (ratio > 0 ? `<rect x="${barX}" y="${barY}" width="${barW * ratio}" height="${barH}" rx="${barH / 2}" fill="${fill}"/>` : '') +
-      darkText(resource.progressLabel, right, rowY + countSize * 0.32, countSize, complete ? dark.green : dark.ink, 700, 'end');
+    const countColor = complete ? dark.green : resource.confirmedEntryCount > 0 ? dark.amber : dark.sub;
+    const nameWidth = colWidth - estimateTextWidth(resource.progressLabel, countSize) * 1.1 - 16 * scale;
+    return darkText(truncateTextToWidth(resourceDisplayName(resource), nameWidth, nameBase), colLeft, baseline, nameBase) +
+      darkText(resource.progressLabel, colRight, baseline, countSize, countColor, 700, 'end');
   }).join('');
 
   return `<g data-simb-card="true">
     ${darkCard(x, y, width, height, dense ? 20 : 24, TINT_BY_STATUS[status])}
     ${darkText(card.fseiban, left, firstY, seibanSize, dark.ink, 700)}
     ${continuation ? darkText(continuation, continuationX, firstY, continuationSize, dark.amber, 700) : ''}
-    ${darkText(machine, machineX, firstY, machineSize, dark.sub, 500)}
+    ${darkText(dateText, dateRight, badgeCenterY + dateSize * 0.36, dateSize, dark.sub, 400, 'end')}
     <rect x="${right - badgeWidth}" y="${badgeCenterY - badgeHeight / 2}" width="${badgeWidth}" height="${badgeHeight}" rx="${badgeHeight / 2}" fill="${color}" fill-opacity="0.16" stroke="${color}" stroke-opacity="0.55"/>
     ${darkText(label, right - badgeWidth / 2, badgeCenterY + badgeSize * 0.36, badgeSize, color, 700, 'middle')}
-    ${darkText(dateText, dateRight, dense ? secondY : firstY, dateSize, dark.sub, 400, 'end')}
     ${darkText(card.fhinmei, left, secondY, partSize, dark.ink, 500)}
+    ${machine ? darkText(machine, right, sameRow ? secondY : thirdY, machineSize, dark.sub, 500, 'end') : ''}
     <line x1="${left}" y1="${dividerY}" x2="${right}" y2="${dividerY}" stroke="#ffffff" stroke-opacity="0.08"/>
     ${rows}
   </g>`;
@@ -196,11 +217,15 @@ function buildPageSvg(args: {
   const rows: SelfInspectionMachineBoardPartItem[][] = [];
   for (let i = 0; i < args.cards.length; i += columns) rows.push(args.cards.slice(i, i + columns));
 
-  const naturalHeights = rows.map((row) => header + resourceRow * Math.max(...row.map(countSelfInspectionMachineBoardCardResources)));
+  const dense = args.dense ?? false;
+  const rowHeaders = rows.map((row) => header + (row.some((card) => !machineFitsOnPartRow(
+    card, args.machineName, (cardWidth - (dense ? 46 : 64)), dense,
+  )) ? (dense ? 26 : MACHINE_LINE_EXTRA) : 0));
+  const naturalHeights = rows.map((row, i) => rowHeaders[i]! + resourceRow * Math.max(...row.map((card) => Math.ceil(countSelfInspectionMachineBoardCardResources(card) / 2))));
   const available = Math.max(1, bodyHeight - Math.max(0, rows.length - 1) * gap);
   const total = naturalHeights.reduce((sum, rowHeight) => sum + rowHeight, 0);
   const cardScale = total > available ? available / total : 1;
-  const extra = !args.dense && rows.length === 3 ? Math.max(0, available - total) / rows.length : 0;
+  const extra = rows.length === 3 ? Math.max(0, available - total) / rows.length : 0;
   let y = bodyTop;
   const cardsSvg = rows.map((row, i) => {
     const rowHeight = naturalHeights[i]! * cardScale + extra;
@@ -214,6 +239,8 @@ function buildPageSvg(args: {
       height: rowHeight,
       dense: args.dense ?? false,
       scale: cardScale,
+      header: rowHeaders[i]!,
+      machineBelow: !machineFitsOnPartRow(card, args.machineName, cardWidth - (dense ? 46 : 64), dense),
     })).join('');
     y += rowHeight + gap;
     return svg;

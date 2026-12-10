@@ -77,9 +77,9 @@ export class UninspectedMachinesRenderer implements Renderer {
     const titleY = (split ? 56 : compact ? 64 : 112) * scale;
     const dateSize = (compact ? 24 : 30) * scale;
     const titleSize = fitDarkTextSize(title, contentWidth - estimateTextWidth(date, dateSize) - 24 * scale, (compact ? 40 : 60) * scale);
-    const kpiTop = (split ? 84 : compact ? 96 : 168) * scale;
-    const kpiHeight = 112 * scale;
-    const kpiGap = 14 * scale;
+    const kpiTop = (split ? 76 : compact ? 96 : 168) * scale;
+    const kpiHeight = 58 * scale;
+    const kpiGap = 12 * scale;
     const kpiWidth = (contentWidth - 2 * kpiGap) / 3;
     const uninspected = toNumber(metadata.uninspectedCount, table.rows.length);
     const kpis = [
@@ -89,55 +89,69 @@ export class UninspectedMachinesRenderer implements Renderer {
     ];
     const kpiSvg = kpis.map(({ label, value, accent }, i) => {
       const x = padding + i * (kpiWidth + kpiGap);
-      const valueSize = fitDarkTextSize(String(value), kpiWidth * 0.48, 68 * scale);
-      return darkCard(x, kpiTop, kpiWidth, kpiHeight, 18 * scale) +
-        `<circle cx="${x + 26 * scale}" cy="${kpiTop + 64 * scale}" r="${6 * scale}" fill="${accent === dark.ink ? dark.sub : accent}"/>` +
-        darkText(label, x + 42 * scale, kpiTop + 72 * scale, 24 * scale, dark.sub, 500) +
-        darkText(value, x + kpiWidth - 22 * scale, kpiTop + 88 * scale, valueSize, accent, 700, 'end');
+      const valueSize = fitDarkTextSize(String(value), kpiWidth * 0.48, 40 * scale);
+      return darkCard(x, kpiTop, kpiWidth, kpiHeight, 14 * scale) +
+        `<circle cx="${x + 22 * scale}" cy="${kpiTop + kpiHeight / 2}" r="${6 * scale}" fill="${accent === dark.ink ? dark.sub : accent}"/>` +
+        darkText(label, x + 38 * scale, kpiTop + kpiHeight / 2 + 8 * scale, 24 * scale, dark.sub, 500) +
+        darkText(value, x + kpiWidth - 22 * scale, kpiTop + kpiHeight / 2 + 14 * scale, valueSize, accent, 700, 'end');
     }).join('');
 
-    const cardsTop = kpiTop + kpiHeight + 20 * scale;
+    const cardsTop = kpiTop + kpiHeight + 14 * scale;
     const numColumns = 4;
     const numRows = Math.max(1, Math.ceil(rows.length / numColumns));
-    const cardWidth = (contentWidth - 30 * scale) / numColumns;
-    const cardsHeight = Math.max(1, height - cardsTop - padding);
-    const cardGapY = Math.min(10 * scale, cardsHeight / (2 * numRows));
-    const cardHeight = Math.min(140 * scale, (cardsHeight - cardGapY * (numRows - 1)) / numRows);
-    const tileScale = Math.min(scale, cardHeight / 86);
+    const cardGapX = 10 * scale;
+    const cardWidth = (contentWidth - cardGapX * (numColumns - 1)) / numColumns;
+    const cardsHeight = Math.max(1, height - cardsTop - 16 * scale);
+    const cardGapY = Math.min(9 * scale, cardsHeight / (2 * numRows));
+    const cardHeight = (cardsHeight - cardGapY * (numRows - 1)) / numRows;
+    const tileScale = Math.min(scale, cardHeight / 58);
+    const innerPad = 14 * tileScale;
+    const innerWidth = cardWidth - 2 * innerPad;
 
-    const cardsSvg = rows.map((row, i) => {
-      const x = padding + (i % numColumns) * (cardWidth + 10 * scale);
-      const y = cardsTop + Math.floor(i / numColumns) * (cardHeight + cardGapY);
+    const parsed = rows.map((row) => {
       const number = String(row[numberColumn] ?? '');
       const name = String(row[nameColumn] ?? '');
-      const { normal, abnormal, isUnused } = parseInspectionResult(String(row[resultColumn] ?? ''));
+      const result = parseInspectionResult(String(row[resultColumn] ?? ''));
+      // 「正常 n 異常 n」を右端から置く。値の右端 x を右から順に返す。
+      const parts = result.isUnused ? [] : [
+        { label: '異常', value: result.abnormal, accent: dark.red },
+        { label: '正常', value: result.normal, accent: dark.green },
+      ].map((part) => ({ ...part, valueWidth: estimateTextWidth(String(part.value), 18 * tileScale) * 1.1, labelWidth: estimateTextWidth(part.label, 15 * tileScale) }));
+      const statusWidth = result.isUnused
+        ? estimateTextWidth('未使用', 15 * tileScale)
+        : parts.reduce((sum, part) => sum + part.labelWidth + 4 * tileScale + part.valueWidth, 0) + 8 * tileScale;
+      const numberBase = 20 * tileScale;
+      // 番号は状態と重ならない大きさまで縮める。
+      const fitNumber = fitDarkTextSize(number, (innerWidth - statusWidth - 8 * tileScale) / 1.1, numberBase);
+      return { number, name, ...result, parts, statusWidth, fitNumber };
+    });
+    // 通常の長さの番号は全カードで同じ大きさにそろえ、長い番号だけ個別に縮める。
+    const commonNumberSize = Math.min(20 * tileScale, ...parsed.filter((p) => p.number.length <= 6).map((p) => p.fitNumber));
+
+    const cardsSvg = parsed.map(({ number, name, normal, abnormal, isUnused, parts, fitNumber }, i) => {
+      const x = padding + (i % numColumns) * (cardWidth + cardGapX);
+      const y = cardsTop + Math.floor(i / numColumns) * (cardHeight + cardGapY);
       const tint = isUnused ? undefined : abnormal > 0 ? 'red' : normal > 0 ? 'green' : undefined;
-      const left = x + 14 * scale;
-      const right = x + cardWidth - 14 * scale;
+      const left = x + innerPad;
+      const right = x + cardWidth - innerPad;
       const firstY = y + cardHeight * 0.45;
       const secondY = y + cardHeight * 0.82;
-      let status = darkText('未使用', right, firstY, 18 * tileScale, dark.sub, 500, 'end');
+      let status = darkText('未使用', right, firstY, 15 * tileScale, dark.sub, 500, 'end');
       if (!isUnused) {
-        const counts = [
-          { label: '異常', value: abnormal, accent: dark.red },
-          { label: '正常', value: normal, accent: dark.green },
-        ];
         let statusX = right;
-        status = counts.map(({ label, value, accent }) => {
-          const valueSize = fitDarkTextSize(String(value), cardWidth * 0.13, 21 * tileScale);
-          const valueWidth = estimateTextWidth(String(value), valueSize);
+        status = parts.map(({ label, value, accent, valueWidth, labelWidth }) => {
           const labelX = statusX - valueWidth - 4 * tileScale;
-          const fragment = darkText(value, statusX, firstY, valueSize, value ? accent : dark.mute, 700, 'end') +
+          const fragment = darkText(value, statusX, firstY, 18 * tileScale, value ? accent : dark.mute, 700, 'end') +
             darkText(label, labelX, firstY, 15 * tileScale, dark.sub, 400, 'end');
-          statusX = labelX - 37 * tileScale;
+          statusX = labelX - labelWidth - 8 * tileScale;
           return fragment;
         }).join('');
       }
-      const numberSize = fitDarkTextSize(number, cardWidth * 0.34, 25 * tileScale);
-      const nameSize = fitDarkTextSize(name, right - left, 20 * tileScale);
-      return `<g${isUnused ? ' opacity="0.5"' : ''}>
-        ${darkCard(x, y, cardWidth, cardHeight, 14 * tileScale, tint, !isUnused)}
-        ${darkText(number, left, firstY, numberSize, dark.ink, 700)}
+      const numberSize = Math.min(commonNumberSize, fitNumber);
+      const nameSize = fitDarkTextSize(name, innerWidth / 1.06, 17 * tileScale);
+      return `<g${isUnused ? ' opacity="0.55"' : ''}>
+        ${darkCard(x, y, cardWidth, cardHeight, 8 * tileScale, tint, !isUnused)}
+        ${darkText(number, left, firstY, numberSize, dark.ink, 800)}
         ${status}
         ${darkText(name, left, secondY, nameSize, dark.sub, 500)}
       </g>`;

@@ -1,7 +1,35 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import sharp from 'sharp';
+import { darkSplitPane } from '../shared/signage-dark.js';
 import { UninspectedMachinesRenderer } from '../renderers/uninspected-machines/uninspected-machines-renderer.js';
 
+vi.mock('sharp', async (importOriginal) => ({
+  default: vi.fn((await importOriginal<typeof import('sharp')>()).default),
+}));
+
 describe('UninspectedMachinesRenderer', () => {
+  it('prints a long number and a long name in full inside four columns', async () => {
+    const longName = 'XYZAX_FUSION_NEX_12/15/10';
+    const rows = [
+      { 番号: '10000379', 名称: longName, 結果: '正常 1 異常 1' },
+      ...Array.from({ length: 48 }, (_, i) => ({ 番号: `${10000 + i}`, 名称: `HS3A_${i}`, 結果: i % 5 === 0 ? '未使用' : '正常 2 異常 0' })),
+    ];
+    await new UninspectedMachinesRenderer().render(
+      { kind: 'table', columns: ['番号', '名称', '結果'], rows, metadata: { date: '2026-12-10', totalRunningMachines: 49 } },
+      { width: 954, height: 1016, [darkSplitPane]: true },
+    );
+    const svg = String(vi.mocked(sharp).mock.lastCall?.[0]);
+    expect(svg).toContain('>10000379</text>');
+    expect(svg).toContain(`>${longName}</text>`);
+    expect(svg).not.toContain('…');
+    expect(svg).not.toContain('...');
+    const tiles = [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="[\d.]+" height="[\d.]+" rx="[\d.]+" fill="url\(#dark-(?:glass|tile)\)"/g)]
+      .filter((m) => Number(m[2]) > 140);
+    expect(tiles).toHaveLength(49);
+    expect(new Set(tiles.map((m) => m[1])).size).toBe(4);
+    expect(new Set(tiles.map((m) => m[2])).size).toBe(13);
+  });
+
   it('renders JPEG buffer for valid table data', async () => {
     const renderer = new UninspectedMachinesRenderer();
     const output = await renderer.render(
