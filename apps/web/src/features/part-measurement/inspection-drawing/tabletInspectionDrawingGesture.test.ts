@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { INSPECTION_DRAWING_ZOOM_MAX, INSPECTION_DRAWING_ZOOM_MIN } from './inspectionDrawingZoom';
 import {
   drawingInverseScale,
+  TABLET_DRAWING_LIVE_INVERSE_STEP,
   drawingRatiosAt,
   fitDrawingView,
   focusDrawingView,
@@ -94,5 +95,13 @@ describe('tablet drawing gestures', () => {
     expect(initial.inverse).toBe(1 / 1.5);
     expect(drawingInverseScale(initial, { ...height, x: 0 }.scale)).toBe(initial);
     expect(drawingInverseScale(initial, 4)).toEqual({ scale: 4, inverse: 0.25 });
+  });
+
+  it('keeps the inverse scale for small live zoom steps and settles exactly afterwards', () => {
+    const initial = drawingInverseScale(null, 2);
+    expect(drawingInverseScale(initial, 2.3, TABLET_DRAWING_LIVE_INVERSE_STEP)).toBe(initial);
+    expect(drawingInverseScale(initial, 1.7, TABLET_DRAWING_LIVE_INVERSE_STEP)).toBe(initial);
+    expect(drawingInverseScale(initial, 2.5, TABLET_DRAWING_LIVE_INVERSE_STEP)).toEqual({ scale: 2.5, inverse: 0.4 });
+    expect(drawingInverseScale(initial, 2.3)).toEqual({ scale: 2.3, inverse: 1 / 2.3 });
   });
 });

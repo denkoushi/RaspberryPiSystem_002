@@ -101,6 +101,12 @@ export function drawingRatiosAt(
   return xRatio >= 0 && xRatio <= 1 && yRatio >= 0 && yRatio <= 1 ? { xRatio, yRatio } : null;
 }
 
-export function drawingInverseScale(previous: { scale: number; inverse: number } | null, scale: number) {
-  return previous?.scale === scale ? previous : { scale, inverse: 1 / scale };
+// While fingers move, marker sizes follow the zoom in coarse steps; each step restyles every marker and redraws the lines.
+export const TABLET_DRAWING_LIVE_INVERSE_STEP = Math.log(1.2);
+
+export function drawingInverseScale(
+  previous: { scale: number; inverse: number } | null, scale: number, tolerance = 0
+) {
+  if (previous && (previous.scale === scale || Math.abs(Math.log(scale / previous.scale)) <= tolerance)) return previous;
+  return { scale, inverse: 1 / scale };
 }

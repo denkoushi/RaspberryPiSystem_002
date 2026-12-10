@@ -17,12 +17,16 @@ import { Input } from '../../../components/ui/Input';
 
 import { resolveInspectionDrawingCandidateTolerance } from './inspectionDrawingCandidateTolerance';
 import {
-  inspectionDrawingBoundedSelectClassName,
   inspectionDrawingBoundedSelectShellClassName,
   inspectionDrawingPointNameInlineClassName,
   inspectionDrawingPointNameInlineLabelClassName,
+  inspectionDrawingPointSettingCompactSelectClassName,
   inspectionDrawingPointSettingDeleteButtonClassName,
+  inspectionDrawingPointSettingDirectInputClassName,
+  inspectionDrawingPointSettingDirectInputLabelClassName,
+  inspectionDrawingPointSettingDirectInputRowClassName,
   inspectionDrawingPointSettingInputClassName,
+  inspectionDrawingPointSettingNameSelectClassName,
   inspectionDrawingPointSettingNominalInlineClassName,
   inspectionDrawingPointSettingNominalInputClassName,
   inspectionDrawingPointSettingPanelClassName,
@@ -100,7 +104,7 @@ function ToleranceCandidateInput({
   const showCandidates = isFocused && !disabled;
 
   return (
-    <div className="relative">
+    <div className="relative min-w-0">
       <Input
         type="text"
         inputMode="decimal"
@@ -289,7 +293,7 @@ export function InspectionDrawingPointSettingsPanel({
             {...inspectionDrawingSopTargetProps('measurement-name')}
             value={point.name}
             onChange={(e) => handleNameChange(e.target.value)}
-            className={inspectionDrawingBoundedSelectClassName}
+            className={inspectionDrawingPointSettingNameSelectClassName}
             disabled={disabled || isPipeThreadJudgement}
             aria-label="名称"
             title={point.name || '選択'}
@@ -332,7 +336,7 @@ export function InspectionDrawingPointSettingsPanel({
       <div className={inspectionDrawingPointSettingSingleRowClassName}>
         <div
           {...inspectionDrawingSopTargetProps('face-thread')}
-          className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1fr)_minmax(0,1.45fr)] gap-1.5"
+          className="grid grid-cols-2 gap-1.5"
         >
           <label className="grid min-w-0 gap-1 text-[0.82rem] font-semibold text-white/70">
             面
@@ -340,7 +344,7 @@ export function InspectionDrawingPointSettingsPanel({
               <select
                 value={surfaceSide}
                 onChange={(e) => onChange({ surfaceSide: e.target.value })}
-                className={inspectionDrawingBoundedSelectClassName}
+                className={inspectionDrawingPointSettingCompactSelectClassName}
                 disabled={disabled}
                 title={surfaceSide || '面なし'}
               >
@@ -359,7 +363,7 @@ export function InspectionDrawingPointSettingsPanel({
               <select
                 value={threadNominal}
                 onChange={(e) => onChange(inspectionDrawingThreadNominalPatch(point, e.target.value))}
-                className={inspectionDrawingBoundedSelectClassName}
+                className={inspectionDrawingPointSettingCompactSelectClassName}
                 disabled={disabled}
                 title={threadNominal || '呼び径なし'}
               >
@@ -372,19 +376,19 @@ export function InspectionDrawingPointSettingsPanel({
               </select>
             </div>
           </label>
-          <label className="grid min-w-0 gap-1 text-[0.82rem] font-semibold text-white/70">
-            直接入力
-            <Input
-              {...inspectionDrawingSopTargetProps('direct-label')}
-              type="text"
-              value={supplementText}
-              onChange={(e) => onChange({ supplementText: e.target.value })}
-              className={inspectionDrawingPointSettingInputClassName}
-              disabled={disabled}
-              placeholder="例: 2箇所"
-            />
-          </label>
         </div>
+        <label className={inspectionDrawingPointSettingDirectInputRowClassName}>
+          <span className={inspectionDrawingPointSettingDirectInputLabelClassName}>直接入力</span>
+          <Input
+            {...inspectionDrawingSopTargetProps('direct-label')}
+            type="text"
+            value={supplementText}
+            onChange={(e) => onChange({ supplementText: e.target.value })}
+            className={inspectionDrawingPointSettingDirectInputClassName}
+            disabled={disabled}
+            placeholder="例: 2箇所"
+          />
+        </label>
       </div>
       {isPipeThreadJudgement ? (
         <p className="rounded border border-cyan-300/25 bg-cyan-950/40 px-2 py-2 text-[0.9rem] font-semibold text-cyan-100">
@@ -503,7 +507,7 @@ export function InspectionDrawingPointSettingsPanel({
         <div className="grid grid-cols-2 gap-1.5">
           <label
             {...inspectionDrawingSopTargetProps('upper-tolerance')}
-            className="grid gap-1 text-[1rem] font-semibold"
+            className="grid min-w-0 gap-1 text-[1rem] font-semibold"
           >
             上限公差
             <ToleranceCandidateInput
@@ -515,7 +519,7 @@ export function InspectionDrawingPointSettingsPanel({
           </label>
           <label
             {...inspectionDrawingSopTargetProps('lower-tolerance')}
-            className="grid gap-1 text-[1rem] font-semibold"
+            className="grid min-w-0 gap-1 text-[1rem] font-semibold"
           >
             下限公差
             <ToleranceCandidateInput

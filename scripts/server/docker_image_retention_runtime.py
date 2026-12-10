@@ -18,6 +18,7 @@ if __package__:
         ImageRecord,
         RetentionError,
         RetentionState,
+        parse_created,
         parse_image_inspect,
         parse_retention_state,
         sha256_json,
@@ -39,6 +40,7 @@ else:
         ImageRecord,
         RetentionError,
         RetentionState,
+        parse_created,
         parse_image_inspect,
         parse_retention_state,
         sha256_json,
@@ -358,7 +360,14 @@ def apply_plan(
     resolved_state_path = str(state_path.resolve())
     if validated_plan["statePath"] != resolved_state_path:
         raise RetentionError("retention plan state path does not match", reason="plan_mismatch")
-    current_plan = plan_from_runtime(client, state_path=state_path, now=now)
+    # Judge age at the plan's observation time, not at apply time.  The plan
+    # and apply each inspect every image and can be minutes apart; an image
+    # that crosses the 24-hour line in between must not make an unchanged
+    # Docker snapshot look like a changed candidate set (2026-12-10 03:11 JST).
+    # Ageing only adds candidates, so the sealed set stays the safe one.
+    del now
+    plan_observed_at = parse_created(validated_plan["observedAt"], label="retention plan observedAt")
+    current_plan = plan_from_runtime(client, state_path=state_path, now=plan_observed_at)
     if current_plan["snapshotSha256"] != validated_plan["snapshotSha256"]:
         raise RetentionError(
             "Docker or retention state changed since plan creation", reason="snapshot_changed"
