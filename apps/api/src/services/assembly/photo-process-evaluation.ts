@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { median } from './procedure-layout.js';
 import {
-  photoProcessAiSuggestionSchema, photoProcessSuggestionSchema, photoProcessSuggestionText,
+  photoProcessAiSuggestionSchema, photoProcessSuggestionSchema, photoProcessSuggestionText, readNumber,
   type PhotoProcessAiSuggestion, type PhotoProcessSuggestionLike,
 } from './photo-process-suggestion.js';
 
@@ -92,10 +92,8 @@ type PhotoProcessScore = {
 };
 
 function numericValue(value: string): number | null {
-  const normalized = value.normalize('NFKC').replace(/−/g, '-');
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(normalized)) return null;
-  const number = Number(normalized);
-  return Number.isFinite(number) ? number : null;
+  const read = readNumber(value, '');
+  return read && read.unit === '' ? read.number : null;
 }
 
 export function scorePhotoProcess(
