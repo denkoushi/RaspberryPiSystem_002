@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { resolveAssemblyOperatorNfc } from '../../../api/client';
 import {
@@ -44,7 +44,8 @@ export function PhotoProcessDraftPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [part, setPart] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const part = searchParams.get('part') ?? '';
   const [searchingParts, setSearchingParts] = useState(false);
   const [selection, setSelection] = useState<Selection>();
   const [showBadges, setShowBadges] = useState(false);
@@ -170,7 +171,11 @@ export function PhotoProcessDraftPage() {
             <button key={row.partNumber} type="button" disabled={busy}
               className="block w-full border-b border-inv-line px-4 py-3 text-left text-inv-text"
               onClick={() => {
-                setPart(row.partNumber);
+                setSearchParams((previous) => {
+                  const next = new URLSearchParams(previous);
+                  next.set('part', row.partNumber);
+                  return next;
+                }, { replace: true, state: location.state });
                 setSelection(undefined);
                 confirmation.reset();
                 setSearchingParts(false);

@@ -29,11 +29,19 @@ describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', 
   const deviceId = randomUUID();
   const actor = { holderKey: `client:${deviceId}`, holderLabel: 'M4試験端末' };
   const badgeId = randomUUID();
+  const fields = [
+    { id: randomUUID(), name: '外径', unit: 'mm', sortOrder: 0 },
+    { id: randomUUID(), name: '回転数', unit: 'rpm', sortOrder: 1 },
+    { id: randomUUID(), name: '長さ', unit: 'mm', sortOrder: 2 },
+  ];
+  const confirmedValues = fields.map(({ id }, index) => ({
+    fieldId: id, definitionVersion: 1, value: ['12.5', '0', ''][index], source: 'MEASURED' as const,
+  }));
   const assetIds: string[] = [];
   const hashes: string[] = [];
   const confirmationIds: number[] = [];
-  const documentIds: string[] = [];
-  const captions = ['外径を測る', 'ワークを固定する', '砥石を合わせる', '研削する', '仕上がりを確認する'];
+  const documentIds = new Set<string>();
+  const captions = ['外径を測る', '', '砥石を合わせる', '', '仕上がりを確認する'];
   let root: string | undefined;
   let rowId: string | undefined;
   let service: InstanceType<typeof PhotoProcessProcedureService>;
@@ -58,7 +66,9 @@ describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', 
       },
     });
     rowId = row.id;
-    await prisma.processBadge.create({ data: { id: badgeId, name: partNumber, color: '#8ecae6', sortOrder: 0 } });
+    await prisma.processBadge.create({
+      data: { id: badgeId, name: partNumber, color: '#8ecae6', sortOrder: 0, fields: { create: fields } },
+    });
     const fixtures = [];
     for (let index = 0; index <= captions.length; index++) {
       const bytes = await sharp(randomBytes(16 * 16 * 3), { raw: { width: 16, height: 16, channels: 3 } }).png().toBuffer();
@@ -83,7 +93,7 @@ describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', 
         partNumber, shootingTarget, rowId, publishedVersionId: version.id, step: fixtures[index].step,
         assetId: assetIds[index], sha256: hashes[index],
       };
-      const input = { photo, badgeId, values: [], text, elapsedSeconds: 5 };
+      const input = { photo, badgeId, values: index < 2 ? confirmedValues : [], text, elapsedSeconds: 5 };
       if (index === 0) await annotations.confirm({ ...input, text: '古い確定文' }, deviceId);
       const confirmation = await annotations.confirm(input, deviceId);
       confirmationIds.push(confirmation.id);
@@ -103,6 +113,7 @@ describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', 
         await prisma.workInstructionRow.delete({ where: { id: rowId } });
       }
       await prisma.workInstructionAsset.deleteMany({ where: { id: { in: assetIds } } });
+      await prisma.badgeField.deleteMany({ where: { badgeId } });
       await prisma.processBadge.deleteMany({ where: { id: badgeId } });
     } finally {
       await prisma.$disconnect();
@@ -111,9 +122,9 @@ describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', 
     }
   });
 
-  async function createDocument() {
-    const { documentId } = await service.createDraftDocument(partNumber, actor);
-    documentIds.push(documentId);
+  async function createDocument(number = partNumber) {
+    const { documentId } = await service.createDraftDocument(number, actor);
+    documentIds.add(documentId);
     return documentId;
   }
 
@@ -138,13 +149,34 @@ describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', 
       .toEqual(hashes.slice(0, captions.length).map((sha256) => ['OVERLAY_IMAGE', sha256]));
     expect(images.map(({ pageIndex, xRatio, yRatio }) => [pageIndex, Number(xRatio), Number(yRatio)]))
       .toEqual([[0, 0.05, 0.05], [0, 0.52, 0.05], [0, 0.05, 0.52], [0, 0.52, 0.52], [1, 0.05, 0.05]]);
-    expect(overlays.filter(({ kind }) => kind === 'TEXT').map(({ text }) => text)).toEqual(captions);
+    expect(overlays.filter(({ kind }) => kind === 'TEXT').map(({ pageIndex, zIndex, text }) => [pageIndex, zIndex, text]))
+      .toEqual([
+        [0, 1, '外径を測る\n外径 12.5mm、回転数 0rpm'],
+        [0, 3, '外径 12.5mm、回転数 0rpm'],
+        [0, 5, captions[2]],
+        [1, 1, captions[4]],
+      ]);
     expect(await prisma.photoProcessProcedureDraft.findUniqueOrThrow({ where: { documentId } })).toMatchObject({
       partNumber, steps: captions.map((text, index) => ({
         annotationKey: photoProcessAnnotationKey({ sha256: hashes[index], shootingTarget }),
-        confirmationId: confirmationIds[index], sha256: hashes[index], badgeId, text, shootingTarget,
+        confirmationId: confirmationIds[index], sha256: hashes[index], badgeId, badgeName: partNumber, text, shootingTarget,
+        values: index < 2 ? fields.map(({ id, name, unit }, fieldIndex) => ({
+          fieldId: id, name, unit, value: confirmedValues[fieldIndex].value,
+        })) : [],
       })),
     });
+  });
+
+  it('reuses a document and creates only one replacement for concurrent requests after deletion', async () => {
+    const original = await createDocument();
+    expect(await createDocument()).toBe(original);
+    expect(await new AssemblyProcedureDocumentService().deleteIfUnused(original, actor)).toBe('deleted');
+    expect(await prisma.photoProcessProcedureDraft.findUnique({ where: { documentId: original } })).toBeNull();
+
+    const [replacement, duplicate] = await Promise.all([createDocument(), createDocument(partNumber.toLowerCase())]);
+    expect(replacement).not.toBe(original);
+    expect(duplicate).toBe(replacement);
+    expect(await prisma.photoProcessProcedureDraft.count({ where: { partNumber } })).toBe(1);
   });
 
   it('returns 409 and creates no document for a part without a confirmation', async () => {
@@ -155,7 +187,7 @@ describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', 
 
   it('counts one missing step after a human removes one image via the editor save API', async () => {
     const documentId = await createDocument();
-    const before = await evaluatePhotoProcessProcedureSteps(prisma, partNumber);
+    expect(await evaluatePhotoProcessProcedureSteps(prisma, partNumber)).toEqual({ total: 0, count: 0 });
     const revisions = new AssemblyProcedureDocumentRevisionService();
     const document = serializeAssemblyProcedureDocumentRevision((await revisions.getById(documentId))!);
     const elements = document.pages.flatMap(({ overlays }) => overlays);
@@ -165,7 +197,6 @@ describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', 
       documentId, expectedEditVersion: document.editVersion,
       elements: elements.filter((element) => element.id !== firstImage?.id),
     });
-    expect(await evaluatePhotoProcessProcedureSteps(prisma, partNumber)).toEqual({ total: 1, count: before.count });
-    expect(before.total).toBe(0);
+    expect(await evaluatePhotoProcessProcedureSteps(prisma, partNumber)).toEqual({ total: 1, count: 1 });
   });
 });
