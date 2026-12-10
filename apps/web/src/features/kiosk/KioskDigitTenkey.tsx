@@ -13,6 +13,7 @@ type Props = {
   showReset?: boolean;
   resetLabel?: string;
   showBackspace?: boolean;
+  backspaceLabel?: string;
   /** Key order override, e.g. ascending digits for a single-column layout. */
   digits?: readonly string[];
 };
@@ -34,6 +35,7 @@ export function KioskDigitTenkey({
   showReset = true,
   resetLabel = 'リセット',
   showBackspace = false,
+  backspaceLabel = '⌫',
   digits
 }: Props) {
   return (
@@ -54,7 +56,7 @@ export function KioskDigitTenkey({
         </button>
       ))}
       {showBackspace ? (
-        <button type="button" aria-label="1文字消す" className={resetClassName} disabled={disabled || value.length === 0} onClick={() => onChange(value.slice(0, -1))}>⌫</button>
+        <button type="button" aria-label="1文字消す" className={resetClassName} disabled={disabled || value.length === 0} onClick={() => onChange(value.slice(0, -1))}>{backspaceLabel}</button>
       ) : null}
       {showReset ? (
         <button

@@ -8,6 +8,7 @@ const SENSITIVE_HEADER_NAMES = new Set([
   'x-business-hermes-mcp-key',
   'x-deploy-control-token',
   'x-due-management-token',
+  'x-signage-switch-token',
   'x-kiosk-access-password',
   'x-procedure-edit-token',
   'x-visual-cleanup-token',

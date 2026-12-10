@@ -12,6 +12,7 @@ import { prisma } from '../../lib/prisma.js';
 import type {
   SignageCanvasTextElement,
   SignageCanvasLayoutConfig,
+  SignageLayoutConfig,
   PdfSlotConfig,
   CsvDashboardSlotConfig,
   VisualizationSlotConfig,
@@ -244,6 +245,17 @@ export class SignageRenderer {
       return await this.renderMessage('CSVダッシュボードが見つかりません');
     }
     return await this.renderCsvDashboard(dashboardId, data);
+  }
+
+  async renderPdfPreviewToBuffer(pdfId: string): Promise<Buffer | null> {
+    const [page] = await this.signageService.getPdfPages(pdfId, { enabledOnly: true });
+    const pagePath = page && this.resolvePdfPageLocalPath(page);
+    return pagePath ? sharp(pagePath).resize(320, 180, { fit: 'contain', background: BACKGROUND }).jpeg().toBuffer() : null;
+  }
+
+  async renderBuiltinPreviewToBuffer(layoutConfig: SignageLayoutConfig): Promise<Buffer> {
+    const tools = layoutConfig.slots[0]?.kind === 'loans' ? await this.signageService.getToolsData() : undefined;
+    return this.renderWithLayoutConfig({ contentType: 'TOOLS', displayMode: 'SINGLE', layoutConfig, tools });
   }
 
   async renderCanvasPreviewToBuffer(layout: SignageCanvasLayoutConfig): Promise<Buffer> {

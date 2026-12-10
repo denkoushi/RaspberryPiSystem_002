@@ -70,7 +70,7 @@ describe('countUsage', () => {
 describe('buildContentLibrary', () => {
   it('lists used content first and flags failed captures', () => {
     const items = buildContentLibrary({
-      schedules: [schedule({ layoutConfig: full('kiosk_leader_order_cards', { deviceScopeKey: 'x' }) })],
+      schedules: [schedule({ layoutConfig: full('kiosk_leader_order_cards', { deviceScopeKey: 'x', resourceCds: ['MC01'] }) })],
       webCaptures: [capture({ lastStatus: 'failed' })],
       pdfs: [],
       csvDashboards: [],
@@ -79,6 +79,32 @@ describe('buildContentLibrary', () => {
     expect(items[0]).toMatchObject({ name: '順位ボード・資源CDカード', usedCount: 1 });
     expect(items[1]).toMatchObject({ name: '自主検査KPI', kind: 'web_page', meta: 'ページ撮影 · 5分ごと', warning: '撮影に失敗' });
     expect(items.map((item) => item.name)).toContain('持出一覧');
+  });
+
+  it('keeps disabled Chat and board sources and merges identical copies regardless of key order', () => {
+    const chat = { layout: 'CANVAS', width: 1920, height: 1080, backgroundColor: '#000000', elements: [] } as const;
+    const board = 'kiosk_leader_order_cards';
+    const items = buildContentLibrary({
+      schedules: [
+        schedule({ id: 'chat', contentType: 'TOOLS', layoutConfig: { ...chat, elements: [] }, enabled: false }),
+        schedule({ id: 'chat-copy', layoutConfig: { elements: [], width: chat.width, layout: chat.layout, height: chat.height, backgroundColor: chat.backgroundColor }, enabled: false }),
+        schedule({ id: 'chat-other', layoutConfig: { ...chat, backgroundColor: '#ffffff', elements: [] }, enabled: false }),
+        schedule({ id: 'board', layoutConfig: full(board, { deviceScopeKey: '工場', resourceCds: ['MC01'] }), enabled: false }),
+        schedule({ id: 'board-copy', layoutConfig: full(board, { resourceCds: ['MC01'], deviceScopeKey: '工場' }) }),
+        schedule({ id: 'board-other', layoutConfig: full(board, { deviceScopeKey: '工場', resourceCds: ['MC02'] }), enabled: false }),
+        schedule({ id: 'progress', layoutConfig: full('kiosk_progress_overview', { deviceScopeKey: '工場' }), enabled: false }),
+      ],
+      webCaptures: [], pdfs: [], csvDashboards: [], visualizationDashboards: [],
+    });
+    expect(items.filter(({ kind }) => kind === 'chat')).toMatchObject([
+      { source: { scheduleId: 'chat' }, usedCount: 0 },
+      { source: { scheduleId: 'chat-other' }, usedCount: 0 },
+    ]);
+    expect(items.filter(({ source }) => source.type === 'builtin' && source.kind === board)).toMatchObject([
+      { source: { scheduleId: 'board' }, usedCount: 1 },
+      { source: { scheduleId: 'board-other' }, usedCount: 0 },
+    ]);
+    expect(items.find(({ name }) => name === 'キオスク進捗一覧')).toMatchObject({ source: { scheduleId: 'progress' } });
   });
 });
 

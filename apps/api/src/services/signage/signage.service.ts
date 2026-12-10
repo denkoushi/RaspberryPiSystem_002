@@ -18,6 +18,10 @@ type ScheduleSummary = Pick<
   | 'dayOfWeek'
   | 'startTime'
   | 'endTime'
+  | 'startsOn'
+  | 'endsOn'
+  | 'displaySeconds'
+  | 'createdAt'
   | 'priority'
   | 'enabled'
 >;
@@ -30,6 +34,7 @@ export function signageScheduleMatchesClientDeviceId(
   const ids = targetClientDeviceIds ?? [];
   return ids.length === 0 || Boolean(clientDeviceId && ids.includes(clientDeviceId));
 }
+import { getWeightedRotation, isInSignagePeriod } from './schedule-rotation.js';
 import { repairLegacyScheduleTargets, resolveScheduleTargets } from './schedule-targets.js';
 import { prisma } from '../../lib/prisma.js';
 import { logger } from '../../lib/logger.js';
@@ -171,6 +176,10 @@ export class SignageService {
     dayOfWeek: true,
     startTime: true,
     endTime: true,
+    startsOn: true,
+    endsOn: true,
+    displaySeconds: true,
+    createdAt: true,
     priority: true,
     enabled: true,
   } as const;
@@ -299,9 +308,6 @@ export class SignageService {
   async getContent(options?: { clientKey?: string | null; clientDeviceId?: string | null }): Promise<SignageContentResponse> {
     const clientDeviceId = options?.clientDeviceId ?? await this.resolveClientDeviceId(options?.clientKey);
     const now = new Date();
-    const { currentDayOfWeek, currentTime } = this.getCurrentTimeInfo(now);
-
-
     // 緊急表示を最優先で確認
     const emergency = await prisma.signageEmergency.findFirst({
       where: {
@@ -439,49 +445,34 @@ export class SignageService {
       };
     }
 
-    // スケジュールから適切なコンテンツを取得（端末キーで事前に絞り込み → 時刻窓・優先度・ローテーションは従来どおり）
-    const schedules = await this.getSchedules();
-    const schedulesForClient = schedules.filter((s) =>
-      signageScheduleMatchesClientDeviceId(s.targetClientDeviceIds, clientDeviceId),
-    );
-
-
-    const matchedSchedules = this.selectMatchedSchedules(schedulesForClient, currentDayOfWeek, currentTime);
+    const { matched, fallback } = this.selectSchedules(await this.getSchedules(), clientDeviceId, now);
 
     // 複数のスケジュールがある場合は順番に切り替える
-    if (matchedSchedules.length > 1) {
-      const switchInterval = env.SIGNAGE_SCHEDULE_SWITCH_INTERVAL_SECONDS;
-      const currentSecond = Math.floor(Date.now() / 1000);
-      const totalCycleSeconds = matchedSchedules.length * switchInterval;
-      const scheduleIndex = Math.floor((currentSecond % totalCycleSeconds) / switchInterval);
-      
-      if (scheduleIndex < matchedSchedules.length) {
-        const { schedule } = matchedSchedules[scheduleIndex];
-        const response = await this.buildScheduleResponse(schedule);
-        if (response) {
-          return response;
-        }
-      }
+    if (matched.length > 1) {
+      const { currentIndex } = getWeightedRotation(
+        matched,
+        env.SIGNAGE_SCHEDULE_SWITCH_INTERVAL_SECONDS,
+        now,
+      );
+      const response = await this.buildScheduleResponse(matched[currentIndex]);
+      if (response) return response;
     }
 
     // 単一スケジュールまたはフォールバック: 優先順位が最も高いスケジュールを使用
-    for (const { schedule } of matchedSchedules) {
+    for (const schedule of matched) {
       const response = await this.buildScheduleResponse(schedule);
       if (response) {
         return response;
       }
     }
 
-    const fallbackSchedule =
-      schedulesForClient.find((schedule) => schedule.contentType === SignageContentType.SPLIT) ??
-      schedulesForClient[0];
-    if (fallbackSchedule) {
-      const fallbackResponse = await this.buildScheduleResponse(fallbackSchedule);
+    if (fallback) {
+      const fallbackResponse = await this.buildScheduleResponse(fallback);
       if (fallbackResponse) {
         logger.warn(
           {
-            scheduleId: fallbackSchedule.id,
-            contentType: fallbackSchedule.contentType,
+            scheduleId: fallback.id,
+            contentType: fallback.contentType,
           },
           'No signage schedule matched current window; falling back to highest-priority schedule',
         );
@@ -499,47 +490,43 @@ export class SignageService {
     };
   }
 
-  /** いまの時刻に当たる予定を、表示の順番（優先順位の高い順。同じなら取得順）で返す */
-  private selectMatchedSchedules(
-    schedulesForClient: ScheduleSummary[],
-    currentDayOfWeek: number,
-    currentTime: string,
-  ): Array<{ schedule: ScheduleSummary; priority: number }> {
+  private selectSchedules(schedules: ScheduleSummary[], clientDeviceId: string | null, now: Date) {
+    const { currentDayOfWeek, currentTime } = this.getCurrentTimeInfo(now);
+    const schedulesForClient = schedules.filter((schedule) =>
+      signageScheduleMatchesClientDeviceId(schedule.targetClientDeviceIds, clientDeviceId) && isInSignagePeriod(schedule, now),
+    );
     const matched = schedulesForClient
       .filter((schedule) => this.matchesScheduleWindow(schedule, currentDayOfWeek, currentTime))
-      .map((schedule) => ({ schedule, priority: schedule.priority }));
-    // マッチしたスケジュールを優先順位順にソート（高い順）
-    matched.sort((a, b) => b.priority - a.priority);
-    return matched;
+      .sort((a, b) => b.priority - a.priority);
+    const switchSchedules = matched.filter((schedule) => schedule.displaySeconds != null);
+    if (switchSchedules.length > 0) {
+      const latest = Math.max(...switchSchedules.map(({ createdAt }) => createdAt.getTime()));
+      return { matched: switchSchedules.filter(({ createdAt }) => createdAt.getTime() === latest), fallback: undefined };
+    }
+    const legacy = schedulesForClient.filter((schedule) => schedule.displaySeconds == null);
+    const fallback = legacy.find((schedule) => schedule.contentType === SignageContentType.SPLIT) ?? legacy[0];
+    return { matched, fallback };
   }
 
   /**
    * 管理画面用：端末でいま順番に表示している予定と、切り替えまでの残り秒数。
-   * getContent と同じ選び方（端末で絞る → 時刻で絞る → 優先順位順 → 一定間隔で切り替え）をそのまま使う。
+   * getContent と同じ選び方（端末で絞る → 時刻で絞る → 優先順位順 → 表示秒数ごとに切り替え）をそのまま使う。
    */
   async getRotationForClient(
     clientDeviceId: string | null,
     now: Date = new Date(),
+    schedules?: ScheduleSummary[],
   ): Promise<{ scheduleIds: string[]; currentIndex: number; secondsUntilSwitch: number | null; isFallback: boolean }> {
-    const { currentDayOfWeek, currentTime } = this.getCurrentTimeInfo(now);
-    const schedules = await this.getSchedules();
-    const schedulesForClient = schedules.filter((s) => signageScheduleMatchesClientDeviceId(s.targetClientDeviceIds, clientDeviceId));
-    const matched = this.selectMatchedSchedules(schedulesForClient, currentDayOfWeek, currentTime);
+    const { matched, fallback } = this.selectSchedules(schedules ?? await this.getSchedules(), clientDeviceId, now);
     if (matched.length === 0) {
-      const fallback =
-        schedulesForClient.find((schedule) => schedule.contentType === SignageContentType.SPLIT) ?? schedulesForClient[0];
       return { scheduleIds: fallback ? [fallback.id] : [], currentIndex: 0, secondsUntilSwitch: null, isFallback: true };
     }
     if (matched.length === 1) {
-      return { scheduleIds: [matched[0].schedule.id], currentIndex: 0, secondsUntilSwitch: null, isFallback: false };
+      return { scheduleIds: [matched[0].id], currentIndex: 0, secondsUntilSwitch: null, isFallback: false };
     }
-    const switchInterval = env.SIGNAGE_SCHEDULE_SWITCH_INTERVAL_SECONDS;
-    const currentSecond = Math.floor(now.getTime() / 1000);
-    const positionInCycle = currentSecond % (matched.length * switchInterval);
     return {
-      scheduleIds: matched.map((entry) => entry.schedule.id),
-      currentIndex: Math.floor(positionInCycle / switchInterval),
-      secondsUntilSwitch: switchInterval - (positionInCycle % switchInterval),
+      scheduleIds: matched.map(({ id }) => id),
+      ...getWeightedRotation(matched, env.SIGNAGE_SCHEDULE_SWITCH_INTERVAL_SECONDS, now),
       isFallback: false,
     };
   }
@@ -595,7 +582,7 @@ export class SignageService {
   /**
    * 工具管理データを取得（計測機器の持出も含む）
    */
-  private async getToolsData(): Promise<
+  async getToolsData(): Promise<
     Array<{
       id: string;
       itemCode: string;
@@ -764,27 +751,27 @@ export class SignageService {
   /**
    * PDFのページURL一覧を取得
    */
-  private async getPdfPages(pdfId: string): Promise<string[]> {
+  async getPdfPages(pdfId: string, options?: { enabledOnly?: boolean }): Promise<string[]> {
     const pdf = await prisma.signagePdf.findUnique({
-      where: { id: pdfId },
+      where: { id: pdfId, enabled: options?.enabledOnly ? true : undefined },
+      select: { id: true, filePath: true },
     });
 
     if (!pdf) {
       return [];
     }
 
-    // PDFファイルのパスを取得
-    const pdfFilePath = pdf.filePath;
-    
-    // PDFを画像に変換してページURL一覧を取得
-    const pageUrls = await PdfStorage.convertPdfToPages(pdfId, pdfFilePath);
-    
-    return pageUrls;
+    return PdfStorage.convertPdfToPages(pdf.id, pdf.filePath);
   }
 
   private matchesScheduleWindow(schedule: ScheduleSummary, currentDayOfWeek: number, currentTime: string): boolean {
     if (!schedule.dayOfWeek.includes(currentDayOfWeek)) {
       return false;
+    }
+    if (schedule.displaySeconds != null) {
+      // Intl can format midnight as 24:xx with en-US.
+      currentTime = currentTime.replace(/^24:/, '00:');
+      if (schedule.dayOfWeek.length === 7 && schedule.startTime === '00:00' && schedule.endTime === '23:59') return true;
     }
     if (currentTime < schedule.startTime || currentTime >= schedule.endTime) {
       return false;

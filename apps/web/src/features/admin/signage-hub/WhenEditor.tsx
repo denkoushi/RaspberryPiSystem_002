@@ -13,7 +13,7 @@ const DAY_BUTTONS: Array<{ value: number; label: string }> = [
 ];
 
 /** 「いつも」か「時間を決める」か。時間を決めるときだけ、曜日と時刻を出す。 */
-export function WhenEditor({ value, onChange, idPrefix }: { value: QuickWhen; onChange: (next: QuickWhen) => void; idPrefix: string }) {
+export function WhenEditor({ value, onChange, idPrefix, showDayPresets = true }: { value: QuickWhen; onChange: (next: QuickWhen) => void; idPrefix: string; showDayPresets?: boolean }) {
   const toggleDay = (day: number) =>
     onChange({ ...value, dayOfWeek: value.dayOfWeek.includes(day) ? value.dayOfWeek.filter((d) => d !== day) : [...value.dayOfWeek, day] });
   return (
@@ -37,14 +37,14 @@ export function WhenEditor({ value, onChange, idPrefix }: { value: QuickWhen; on
               ))}
             </div>
           </div>
-          <div className="sh-filter">
+          {showDayPresets && <div className="sh-filter">
             <button type="button" className="sh-pill sh-pill-sm" aria-pressed={sameDays(value.dayOfWeek, WEEKDAYS)} onClick={() => onChange({ ...value, dayOfWeek: WEEKDAYS })}>
               平日
             </button>
             <button type="button" className="sh-pill sh-pill-sm" aria-pressed={sameDays(value.dayOfWeek, EVERY_DAY)} onClick={() => onChange({ ...value, dayOfWeek: EVERY_DAY })}>
               毎日
             </button>
-          </div>
+          </div>}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <input id={`${idPrefix}-start`} type="time" className="sh-input sh-time sh-mono" aria-label="始まりの時刻" value={value.startTime} onChange={(e) => onChange({ ...value, startTime: e.target.value })} />
             <span style={{ color: 'var(--sh-faint)' }} aria-hidden="true">

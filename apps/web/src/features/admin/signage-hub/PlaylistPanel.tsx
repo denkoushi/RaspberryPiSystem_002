@@ -49,6 +49,8 @@ export function PlaylistPanel({
   onAdd: () => void;
   onAdvanced: (schedule: SignageSchedule) => void;
 }) {
+  const durations = new Set(schedules.filter(({ id }) => items.some(({ scheduleId }) => scheduleId === id))
+    .map(({ displaySeconds }) => displaySeconds ?? switchSeconds));
   const confirm = useConfirm();
   const { update, remove } = useSignageScheduleMutations();
   const [openId, setOpenId] = useState<string | null>(null);
@@ -114,7 +116,7 @@ export function PlaylistPanel({
       <div className="sh-row-between" style={{ alignItems: 'baseline' }}>
         <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>順番に映すもの</h2>
         <span className="sh-mono" style={{ fontSize: 12, color: 'var(--sh-muted)' }}>
-          {items.length} 件 · {switchSeconds}秒ずつ
+          {items.length} 件{durations.size === 1 && ` · ${[...durations][0]}秒ずつ`}
         </span>
       </div>
 

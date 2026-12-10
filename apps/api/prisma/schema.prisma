@@ -1472,6 +1472,9 @@ model SignageSchedule {
   dayOfWeek        Int[]
   startTime        String
   endTime          String
+  startsOn         DateTime?          @db.Date
+  endsOn           DateTime?          @db.Date
+  displaySeconds   Int?
   priority         Int
   enabled          Boolean            @default(true)
   createdAt        DateTime           @default(now())

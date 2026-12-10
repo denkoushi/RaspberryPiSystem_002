@@ -475,7 +475,7 @@ it('opens the work screens in place and keeps the two workflows independent', as
   expect(screen.getByRole('button', { name: '現品票を読む' })).toHaveTextContent('9876543210');
 });
 
-it('opens all six screens from the menu and keeps schedule navigation inside the viewer', async () => {
+it('opens all seven screens from the menu and keeps schedule navigation inside the viewer', async () => {
   window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
   const schedule = {
     fseiban: 'FS100', partsCompleteDate: '2026-12-08', sendOutDate: null, machineName: 'MH-500',
@@ -511,7 +511,7 @@ it('opens all six screens from the menu and keeps schedule navigation inside the
     expect(screen.queryByRole('dialog', { name: 'ほかの画面' })).not.toBeInTheDocument();
   };
   const menu = await openMenu();
-  expect(within(menu).getAllByRole('button')).toHaveLength(7);
+  expect(within(menu).getAllByRole('button')).toHaveLength(8);
   expect(more).toHaveAttribute('aria-pressed', 'true');
   expect(serverGets()).toEqual([]);
   fireEvent.mouseDown(menu);
@@ -539,6 +539,14 @@ it('opens all six screens from the menu and keeps schedule navigation inside the
   expect(screen.getByRole('group', { name: 'パレット番号' })).toHaveClass('grid-cols-8');
   await select('Zero2W 配膳');
   expect(await screen.findByText('日程一致')).toBeInTheDocument();
+  await select('サイネージ');
+  const pin = within(await screen.findByRole('region', { name: 'サイネージを開く' }));
+  vi.mocked(api.post).mockResolvedValueOnce({ data: { success: false } });
+  for (const digit of ['1', '2', '3']) fireEvent.click(pin.getByRole('button', { name: digit }));
+  expect(api.post).not.toHaveBeenCalledWith('/signage/switcher/kiosk/verify', expect.anything());
+  fireEvent.click(pin.getByRole('button', { name: '4' }));
+  expect(await pin.findByRole('alert')).toHaveTextContent('パスワードが違います');
+  expect(api.post).toHaveBeenCalledWith('/signage/switcher/kiosk/verify', { password: '1234' });
   await select('棚マスタ');
   const compass = await screen.findByRole('region', { name: '方角' });
   fireEvent.click(await within(compass).findByRole('button', { name: 'MH-500 北西 に棚を追加' }));

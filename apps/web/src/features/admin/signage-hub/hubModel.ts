@@ -15,8 +15,8 @@ export type LibrarySource =
   | { type: 'pdf'; pdfId: string }
   | { type: 'csv_dashboard'; csvDashboardId: string }
   | { type: 'visualization'; visualizationDashboardId: string }
-  | { type: 'builtin'; kind: BuiltinDataKind }
-  | { type: 'chat'; scheduleId: string };
+  | { type: 'builtin'; kind: BuiltinDataKind; scheduleId?: string; configKey?: string }
+  | { type: 'chat'; scheduleId: string; layoutKey?: string };
 
 export type BuiltinDataKind =
   | 'loans'
@@ -54,6 +54,14 @@ export function slotsOfSchedule(schedule: Pick<SignageSchedule, 'contentType' | 
   return schedule.contentType === 'SPLIT' ? [loans, ...pdfSlot] : [loans];
 }
 
+function jsonKey(value: unknown): string {
+  return JSON.stringify(value, (_key, entry: unknown) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+    const fields = Object.entries(entry);
+    return Object.fromEntries(fields.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  });
+}
+
 export function slotMatchesSource(slot: SignageSlot, source: LibrarySource): boolean {
   const config = slot.config as SignageSlot['config'] & Record<string, unknown>;
   switch (source.type) {
@@ -66,29 +74,33 @@ export function slotMatchesSource(slot: SignageSlot, source: LibrarySource): boo
     case 'visualization':
       return slot.kind === 'visualization' && config.visualizationDashboardId === source.visualizationDashboardId;
     case 'builtin':
-      return slot.kind === source.kind;
+      return slot.kind === source.kind && (source.configKey === undefined || jsonKey(slot.config) === source.configKey);
     case 'chat':
       return false;
   }
 }
 
-export function countUsage(schedules: SignageSchedule[], source: LibrarySource): number {
+export function scheduleMatchesSource(schedule: SignageLibrarySchedule, source: LibrarySource): boolean {
   if (source.type === 'chat') {
-    return schedules.some((schedule) => schedule.id === source.scheduleId && schedule.enabled) ? 1 : 0;
+    return source.layoutKey === undefined ? schedule.id === source.scheduleId : jsonKey(schedule.layoutConfig) === source.layoutKey;
   }
-  return schedules.filter(
-    (schedule) => schedule.enabled && slotsOfSchedule(schedule).some((slot) => slotMatchesSource(slot, source)),
-  ).length;
+  return slotsOfSchedule(schedule).some((slot) => slotMatchesSource(slot, source));
+}
+
+export function countUsage(schedules: SignageLibrarySchedule[], source: LibrarySource): number {
+  return schedules.filter((schedule) => schedule.enabled && scheduleMatchesSource(schedule, source)).length;
 }
 
 const REFRESH_LABEL: Record<number, string> = { 60: '1分ごと', 300: '5分ごと', 900: '15分ごと' };
 
+export type SignageLibrarySchedule = Pick<SignageSchedule, 'id' | 'name' | 'contentType' | 'layoutConfig' | 'pdfId' | 'enabled'>;
+
 export interface LibraryInputs {
-  schedules: SignageSchedule[];
-  webCaptures: SignageWebCapture[];
-  pdfs: SignagePdf[];
-  csvDashboards: CsvDashboard[];
-  visualizationDashboards: VisualizationDashboard[];
+  schedules: SignageLibrarySchedule[];
+  webCaptures: Pick<SignageWebCapture, 'id' | 'name' | 'enabled' | 'refreshIntervalSeconds' | 'lastStatus'>[];
+  pdfs: Pick<SignagePdf, 'id' | 'name' | 'enabled' | 'displayMode' | 'slideInterval'>[];
+  csvDashboards: Pick<CsvDashboard, 'id' | 'name' | 'enabled'>[];
+  visualizationDashboards: Pick<VisualizationDashboard, 'id' | 'name' | 'enabled'>[];
 }
 
 /** 右列のコンテンツ一覧を組み立てる（純関数）。使用中のものを先に、種類ごとにまとめて並べる。 */
@@ -130,14 +142,20 @@ export function buildContentLibrary(inputs: LibraryInputs): LibraryItem[] {
     });
   }
   for (const builtin of BUILTIN_DATA_ITEMS) {
-    push({
-      key: `builtin:${builtin.kind}`,
-      kind: 'data',
-      name: builtin.name,
-      meta: 'データ',
-      warning: null,
-      source: { type: 'builtin', kind: builtin.kind },
-    });
+    const needsConfig = builtin.kind === 'kiosk_progress_overview' || builtin.kind === 'kiosk_leader_order_cards';
+    const configs = new Map<string, string>();
+    if (needsConfig) for (const schedule of schedules) {
+      const config = slotsOfSchedule(schedule).find((slot) => slot.kind === builtin.kind)?.config;
+      if (!config?.deviceScopeKey?.trim() || (builtin.kind === 'kiosk_leader_order_cards' && !config.resourceCds?.length)) continue;
+      const key = jsonKey(config);
+      if (!configs.has(key)) configs.set(key, schedule.id);
+    }
+    const source: LibrarySource = { type: 'builtin', kind: builtin.kind };
+    const item = { key: `builtin:${builtin.kind}`, kind: 'data', name: builtin.name, meta: 'データ', warning: null } as const;
+    if (configs.size === 0) push({ ...item, source });
+    else for (const [configKey, scheduleId] of configs) {
+      push({ ...item, key: `${item.key}:${scheduleId}`, source: { ...source, scheduleId, configKey } });
+    }
   }
   for (const pdf of inputs.pdfs) {
     push({
@@ -149,15 +167,21 @@ export function buildContentLibrary(inputs: LibraryInputs): LibraryItem[] {
       source: { type: 'pdf', pdfId: pdf.id },
     });
   }
+  const chats = new Map<string, SignageLibrarySchedule>();
   for (const schedule of schedules) {
     if (classifyScheduleContent(schedule) !== 'chat') continue;
+    const layoutKey = jsonKey(schedule.layoutConfig);
+    const prior = chats.get(layoutKey);
+    if (!prior || (!prior.enabled && schedule.enabled)) chats.set(layoutKey, schedule);
+  }
+  for (const [layoutKey, schedule] of chats) {
     push({
       key: `chat:${schedule.id}`,
       kind: 'chat',
       name: schedule.name,
       meta: schedule.enabled ? 'Chat で作成' : 'Chat で作成 · 無効',
       warning: null,
-      source: { type: 'chat', scheduleId: schedule.id },
+      source: { type: 'chat', scheduleId: schedule.id, layoutKey },
     });
   }
 

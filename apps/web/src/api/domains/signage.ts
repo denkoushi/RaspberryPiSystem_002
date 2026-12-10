@@ -97,6 +97,9 @@ export interface SignageSchedule {
   dayOfWeek: number[];
   startTime: string;
   endTime: string;
+  startsOn?: string | null;
+  endsOn?: string | null;
+  displaySeconds?: number | null;
   priority: number;
   enabled: boolean;
   createdAt: string;
