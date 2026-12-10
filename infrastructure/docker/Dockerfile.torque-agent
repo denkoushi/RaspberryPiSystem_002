@@ -33,7 +33,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 RUN apt-get update \
   && apt-get install -y --only-upgrade --no-install-recommends \
     apt libapt-pkg7.0 \
-    gzip libpcre2-8-0 libsqlite3-0 perl-base zlib1g libzstd1 \
+    gzip libc6 libc-bin libpcre2-8-0 libsqlite3-0 perl-base zlib1g libzstd1 \
     bsdutils \
     libblkid1 \
     liblastlog2-2 \
@@ -60,6 +60,8 @@ RUN apt-get update \
     apt:3.0.4 \
     libapt-pkg7.0:3.0.4 \
     gzip:1.13-1+deb13u1 \
+    libc6:2.41-12+deb13u6 \
+    libc-bin:2.41-12+deb13u6 \
     libpcre2-8-0:10.46-1~deb13u2 \
     libsqlite3-0:3.46.1-7+deb13u2 \
     perl-base:5.40.1-6+deb13u1 \
