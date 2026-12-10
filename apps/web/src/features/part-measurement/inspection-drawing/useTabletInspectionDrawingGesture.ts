@@ -10,7 +10,8 @@ import {
   pinchDrawingView,
   resizeDrawingView,
   resolveDrawingGesture,
-  TABLET_DRAWING_HOLD_MS
+  TABLET_DRAWING_HOLD_MS,
+  TABLET_DRAWING_LIVE_INVERSE_STEP
 } from './tabletInspectionDrawingGesture';
 
 import type {
@@ -75,14 +76,17 @@ export function useTabletInspectionDrawingGesture(
   const session = useRef<Session | null>(null);
   const frame = useRef<number | null>(null);
 
-  const paintView = useCallback((view: DrawingView) => {
+  const paintView = useCallback((view: DrawingView, live = false) => {
     const layer = layerRef.current;
     if (!layer) return;
+    // Own GPU layer only while fingers move, so the drawing is redrawn sharp at the final zoom.
+    if (live) layer.style.willChange = 'transform';
+    else layer.style.removeProperty('will-change');
     if (painted.current?.x !== view.x || painted.current.y !== view.y || painted.current.scale !== view.scale) {
       layer.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
       painted.current = view;
     }
-    const next = drawingInverseScale(inverse.current, view.scale);
+    const next = drawingInverseScale(inverse.current, view.scale, live ? TABLET_DRAWING_LIVE_INVERSE_STEP : 0);
     if (next !== inverse.current) layer.style.setProperty('--drawing-inverse-scale', String(next.inverse));
     inverse.current = next;
   }, []);
@@ -93,7 +97,7 @@ export function useTabletInspectionDrawingGesture(
       frame.current = null;
       const current = session.current;
       if (!current) return;
-      paintView(current.view);
+      paintView(current.view, current.phase === 'pan' || current.phase === 'pinch');
       if (!current.preview || !current.target) return;
       const style = current.target.element.style;
       style.setProperty('--drag-x', `${current.preview.xRatio * 100}%`);
@@ -105,6 +109,7 @@ export function useTabletInspectionDrawingGesture(
   const clearSession = useCallback(() => {
     if (frame.current !== null) window.cancelAnimationFrame(frame.current);
     frame.current = null;
+    layerRef.current?.style.removeProperty('will-change');
     const current = session.current;
     session.current = null;
     if (!current) return;
@@ -236,7 +241,10 @@ export function useTabletInspectionDrawingGesture(
     if (current.contacts.size > 0) {
       if (!current.cancelled) {
         if (current.contacts.size >= 2) beginPinch(current);
-        else current.phase = resolveDrawingGesture(current.phase, current.contacts.size, current.movement, 0);
+        else {
+          current.phase = resolveDrawingGesture(current.phase, current.contacts.size, current.movement, 0);
+          paintView(current.view);
+        }
       }
       return;
     }
