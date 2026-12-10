@@ -125,8 +125,10 @@ REV=$(git rev-parse origin/main) sh scripts/analysis/feature-reach/change-width.
 同じ回に、同じ期間の直しの PR の件名を、数えたパスごとに読み、同じ型の不具合が2回以上あれば表の下に1行書く。件数や割合は比べない。
 
 ```sh
-git log origin/main --since="<4週間前の日付> 00:00" --no-merges --format='%h %s' -- <パス> | grep -E '^[0-9a-f]+ fix'
+git log origin/main --since="<4週間前の日付> 00:00" --no-merges --format='%h %s' -- <パス> | grep -E '^[0-9a-f]+ fix' | grep -vF 'で作り直した torque-agent イメージを採用する'
 ```
+
+`chore/torque-adopt-*` のブランチの PR(Torque Adoption のワークフローが自動で作る torque-agent の採用 PR。件名は「fix: #<番号> で作り直した torque-agent イメージを採用する」)は、手作業の直しにも同じ型のくり返しにも数えない(2026-12-10 追加)。採用 PR の作成は #3303(2026-12-05)から自動で、残る手作業はマージだけであり、これは意図して残す関門である。squash で入るとブランチ名が残らないので、件名で外す。`change-width.sh` もこの件名のコミットを数えない。2026-12-08 までの行は、これらを含めて数えた値のまま残す。
 
 コミットが多く、ファイル数の75%点が大きい機能が、区切り直しの次の候補になる。量の表は、その機能のどこを読むかを探すときに使う。
 

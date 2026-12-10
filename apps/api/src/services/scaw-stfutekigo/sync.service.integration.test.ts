@@ -6,8 +6,9 @@ import { ensureScawStfutekigoDashboard } from './dashboard.definition.js';
 import type { ScawStfutekigoEnrichmentAdapter } from './enrichment.js';
 import { SCAW_STFUTEKIGO_DASHBOARD_ID } from './constants.js';
 import { ScawStfutekigoSyncService } from './sync.service.js';
+import { ciWorkerDatabaseUrl } from '../../test/ci-worker-database.js';
 
-const runDbTests = process.env.RUN_SCAW_DB_INTEGRATION === '1';
+const runDbTests = process.env.RUN_SCAW_DB_INTEGRATION === '1' || Boolean(ciWorkerDatabaseUrl());
 const client = createPrismaClient();
 
 function sourceRow(nonconformityNo: string, manufacturingOrderNo: string, remarks: string) {

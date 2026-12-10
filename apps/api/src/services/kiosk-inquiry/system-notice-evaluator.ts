@@ -4,6 +4,7 @@ import { prisma } from '../../lib/prisma.js';
 import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-heartbeat-alert-policy.js';
 
 import { evaluateDgxBackupNotice } from './dgx-backup-notice.js';
+import { evaluatePi5BackupNotices } from './pi5-backup-notice.js';
 import { terminalNoticeLabel } from './system-notice-sources.js';
 import { deliverSystemNotice, resolveInactiveFileNotices, resolveQuietKioskUiErrorNotices, resolveQuietStorageNotices, resolveUnmonitoredTerminalNotices, TERMINAL_STALE_MS } from './system-notice.service.js';
 
@@ -18,6 +19,11 @@ export async function evaluateSystemNotices(now = new Date()): Promise<void> {
     await evaluateDgxBackupNotice(now);
   } catch (err) {
     logger.warn({ err }, '[SystemNotice] DGX backup evaluation failed');
+  }
+  try {
+    await evaluatePi5BackupNotices(now);
+  } catch (err) {
+    logger.warn({ err }, '[SystemNotice] Pi5 backup evaluation failed');
   }
   try {
     await resolveQuietKioskUiErrorNotices(now);

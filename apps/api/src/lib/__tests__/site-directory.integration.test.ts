@@ -1,11 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { ciWorkerDatabaseUrl } from '../../test/ci-worker-database.js';
 
 /**
  * Real PostgreSQL check that an explicit ClientDevice.siteKey reaches the
  * string-based site derivations (docs/plans/explicit-site-scope-execplan.md, Milestone 2).
- * Runs only with a dedicated TEST_DATABASE_URL (not the shared borrow_return database).
+ * Runs only with a dedicated TEST_DATABASE_URL or the CI worker DB (not the shared borrow_return database).
  */
-const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() ?? '';
+const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl() || '';
 const databaseName = (() => {
   try {
     return new URL(testDatabaseUrl).pathname.replace(/^\//, '').split('?')[0] ?? '';

@@ -82,3 +82,21 @@ closure and has no caller. Duplicating CI classification in YAML or a new
 Deploy service was rejected because two authorities would drift. Introducing
 OPA, TUF, RAUC, Molecule, or a custom deployment framework was rejected as
 unrelated to the observed omission and unnecessarily heavy.
+
+## Addendum 2026-12-10: Dependabot dependency-manifest PRs
+
+Dependabot cannot write the table, so every Dependabot PR stopped at
+`change-classification` and no test ran (none merged after 2026-10-19). A PR
+gets a generated declaration only when the PR author and the event sender are
+both the `dependabot[bot]` app account and every change is a modification of a
+dependency manifest or lockfile listed by exact path in
+`DEPENDABOT_MANIFEST_PATHS` (`scripts/ci/deploy_impact_contract.py`; a new
+manifest directory must be added there). The generated values equal the
+inferred minimum and pass the same `parse_table`/`assess` path; CI job
+selection is unchanged. The generated declaration appears only in the
+`change-classification` job summary, not in the PR body. A table written in
+the body is validated as before. When someone else triggers the run (edit,
+reopen, branch update), it fails with a dedicated message; comment
+`@dependabot rebase` or re-run a Dependabot-triggered run. Docker image and workflow bumps still need a
+human-written table. Merging remains a human decision; major updates are still
+split out by hand.
