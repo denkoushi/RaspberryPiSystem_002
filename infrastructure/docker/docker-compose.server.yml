@@ -1,5 +1,12 @@
 name: ${PI5_BASE_COMPOSE_PROJECT:-docker}
 
+x-default-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+    compress: "true"
+
 services:
   db:
     image: pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
@@ -49,12 +56,7 @@ services:
       - -c
       - pg_stat_statements.track_utility=off
     # 標準の反映は db を作り直さない。効かせるには KB-459 の手順で db だけ作り直す。
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-        compress: "true"
+    logging: *default-logging
     # セキュリティ強化: ポートマッピングを削除（Docker内部ネットワークでのみアクセス可能）
     # APIコンテナからは `db:5432` でアクセス可能
     # ローカル開発時のみポートを公開
@@ -202,12 +204,7 @@ services:
     # Caddyからは `api:8080` でアクセス可能
     # ports:
     #   - "8080:8080"
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-        compress: "true"
+    logging: *default-logging
 
   web:
     build:
@@ -268,12 +265,7 @@ services:
     ports:
       - "80:80"
       - "443:443"
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-        compress: "true"
+    logging: *default-logging
     # 2. Let's Encryptを使用（インターネット接続とドメイン名が必要）
     #    environment:
     #      DOMAIN: your-domain.com
