@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { resolveAssemblyOperatorNfc } from '../../../api/client';
@@ -23,6 +23,7 @@ import { ProcedureMaterialPhotoCache } from './procedure-material-photo-cache';
 import './photo-process-draft.css';
 
 const photosPerPage = 4;
+const aiValueClass = '!bg-amber-400 !text-slate-950';
 const partSearchWords = { all: '', machine: '', number: '', name: '' };
 const partSearchFields: [keyof typeof partSearchWords, string][] = [['all', 'すべて'], ['machine', '機種名'], ['number', '品番'], ['name', '品名']];
 const sources = [
@@ -35,7 +36,7 @@ const sources = [
 const photoKey = ({ rowId, publishedVersionId, step, assetId }: DraftPhoto) => JSON.stringify([rowId, publishedVersionId, step, assetId]);
 const draftKey = (part: string) => ['assembly', 'photo-process-draft', part] as const;
 
-type Selection = { key: string; openedAt: number; sequence: number };
+type Selection = { key: string; openedAt: number; sequence: number; photo?: DraftPhoto };
 type ConfirmInput = Parameters<typeof confirmDraftPhoto>[0];
 
 export function PhotoProcessDraftPage() {
@@ -64,7 +65,7 @@ export function PhotoProcessDraftPage() {
   }), [parts.data]);
   const draft = useQuery({ queryKey: draftKey(part), queryFn: ({ signal }) => getPhotoDraft(part, signal), enabled: Boolean(part) });
   const photos = draft.data?.photos ?? [];
-  const selected = photos.find((photo) => photoKey(photo) === selection?.key);
+  const { refetch } = draft;
   const workshop = kioskAssemblyManualsWorkshopPath() + (typeof location.state?.workshopSearch === 'string' ? location.state.workshopSearch : '');
 
   useEffect(() => () => cache.clear(), [cache]);
@@ -77,18 +78,22 @@ export function PhotoProcessDraftPage() {
     const narrow = window.matchMedia?.('(max-width: 1000px)').matches;
     (narrow ? side.current : selectedRow.current)?.scrollIntoView?.({ block: 'nearest' });
   }, [selection]);
+  const open = useCallback((photo: DraftPhoto, scroll = true) => {
+    const key = photoKey(photo);
+    const current = ++sequence.current;
+    scrollOnOpen.current = scroll;
+    setSelection({ key, openedAt: performance.now(), sequence: current });
+    void refetch().then(({ data }) => {
+      const freshPhoto = data?.photos.find((item) => photoKey(item) === key);
+      setSelection((previous) => previous?.sequence === current ? { ...previous, photo: freshPhoto } : previous);
+    });
+  }, [refetch]);
   useEffect(() => {
     // Opening a part starts on its first unconfirmed photo, as in the agreed mock.
     if (selection || !draft.data || draft.isFetching || draft.data.partNumber !== part) return;
     const first = draft.data.photos.find((photo) => !photo.confirmation) ?? draft.data.photos[0];
-    if (first) setSelection({ key: photoKey(first), openedAt: performance.now(), sequence: ++sequence.current });
-  }, [draft.data, draft.isFetching, part, selection]);
-
-  function open(photo: DraftPhoto) {
-    confirmation.reset();
-    scrollOnOpen.current = true;
-    setSelection({ key: photoKey(photo), openedAt: performance.now(), sequence: ++sequence.current });
-  }
+    if (first) open(first, false);
+  }, [draft.data, draft.isFetching, open, part, selection]);
 
   const confirmation = useMutation({
     mutationFn: confirmDraftPhoto,
@@ -105,6 +110,8 @@ export function PhotoProcessDraftPage() {
       const index = updated.findIndex((item) => photoKey(item) === photoKey(photo));
       const next = [...updated.slice(index + 1), ...updated.slice(0, index)].find((item) => !item.confirmation);
       if (next) open(next);
+      else setSelection((previous) => previous?.key === photoKey(photo)
+        ? { ...previous, photo: { ...photo, confirmation: saved } } : previous);
     },
   });
   const busy = confirmation.isPending;
@@ -126,12 +133,15 @@ export function PhotoProcessDraftPage() {
           {draft.isLoading && <p role="status">読込中…</p>}
           {draft.data && (photos.length > 0
             ? <DraftPapers draft={draft.data} badges={badgeList} selection={selection?.key}
-                selectedRow={selectedRow} cache={cache} disabled={busy} onOpen={open} />
+                selectedRow={selectedRow} cache={cache} disabled={busy} onOpen={(photo) => {
+                  confirmation.reset();
+                  open(photo);
+                }} />
             : <p role="status">写真がありません</p>)}
         </div>
         <aside className="photo-process-side" ref={side} aria-label="写真の確定">
-          {selected && selection && (
-            <PhotoEditor key={`${selection.sequence}:${selected.confirmation?.id ?? ''}`} photo={selected} openedAt={selection.openedAt} badges={badgeList} cache={cache}
+          {selection?.photo && (
+            <PhotoEditor key={`${selection.sequence}:${selection.photo.confirmation?.id ?? ''}`} photo={selection.photo} openedAt={selection.openedAt} badges={badgeList} cache={cache}
               busy={busy} error={confirmation.error} onConfirm={(input) => confirmation.mutate(input)} />
           )}
         </aside>
@@ -247,7 +257,10 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
   onConfirm: (input: ConfirmInput) => void;
 }) {
   const formId = useId();
-  const [suggestion] = useState(() => photo.confirmation ? null : photo.suggestion);
+  const [suggestion] = useState(() => {
+    const proposed = photo.confirmation ? null : photo.suggestion;
+    return proposed?.badgeId === null && proposed.values.length === 0 ? null : proposed;
+  });
   const initial = photo.confirmation ?? suggestion;
   const [badgeId, setBadgeId] = useState(initial?.badgeId ?? undefined);
   const [text, setText] = useState(initial?.text ?? '');
@@ -256,6 +269,8 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
       [fieldId, { fieldId, definitionVersion, value, source }]) ?? []),
   );
   const [editedFields, setEditedFields] = useState(() => new Set<string>());
+  const [editedText, setEditedText] = useState(false);
+  const [reselectedBadge, setReselectedBadge] = useState(false);
   const [armed, setArmed] = useState(false);
   const [scannedEmployee, setScannedEmployee] = useState<{ uid: string; name: string }>();
   const [employeeError, setEmployeeError] = useState<string>();
@@ -273,6 +288,7 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
 
   const badge = badges.find((item) => item.id === badgeId);
   const fields = badge?.fields.filter((field) => !field.retired) ?? [];
+  const visibleChecks = reselectedBadge ? [] : suggestion?.checks ?? [];
   const fieldValue = (field: (typeof fields)[number]): PhotoFieldValue => values[field.id] ?? {
     fieldId: field.id, definitionVersion: field.definitionVersion, value: '', source: null,
   };
@@ -301,21 +317,24 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
         {badges.filter((item) => item.enabled).map((item) => (
           <button type="button" key={item.id} disabled={busy} aria-pressed={item.id === badgeId}
             style={item.id === badgeId ? { backgroundColor: item.color } : undefined}
-            onClick={() => setBadgeId(item.id)}>{item.name}</button>
+            onClick={() => {
+              setBadgeId(item.id);
+              setReselectedBadge(true);
+            }}>{item.name}</button>
         ))}
       </div>
-      {suggestion?.checks.filter(({ fieldId }) => fieldId === null).map(({ reason }) =>
+      {visibleChecks.filter(({ fieldId }) => fieldId === null).map(({ reason }) =>
         <p className="text-sm text-red-400" key={reason}>{reason}</p>)}
       {fields.map((field) => {
         const value = fieldValue(field);
         const id = `${formId}-${field.id}`;
         const filledByAi = !editedFields.has(field.id) && suggestion?.values.some(({ fieldId }) => fieldId === field.id);
-        const checks = suggestion?.checks.filter(({ fieldId }) => fieldId === field.id) ?? [];
+        const checks = editedFields.has(field.id) ? [] : visibleChecks.filter(({ fieldId }) => fieldId === field.id);
         return (
           <div className="photo-process-field" key={field.id}>
             <label htmlFor={id}>{field.name}</label>
             <input id={id} value={value.value} maxLength={500} disabled={busy || !badge?.enabled}
-              className={filledByAi ? '!bg-amber-400 !text-slate-950' : undefined}
+              className={filledByAi ? aiValueClass : undefined}
               aria-describedby={checks.length ? `${id}-checks` : undefined}
               onChange={(event) => {
                 setEditedFields((previous) => new Set(previous).add(field.id));
@@ -325,6 +344,7 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
             <select aria-label={`${field.name}の出どころ`} value={value.source ?? ''} disabled={busy || !badge?.enabled}
               onChange={(event) => {
                 const source = sources.find((item) => item.id === event.target.value)?.id || null;
+                setEditedFields((previous) => new Set(previous).add(field.id));
                 setValues({ ...values, [field.id]: { ...value, source } });
               }}>
               {sources.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
@@ -335,7 +355,12 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
           </div>
         );
       })}
-      {badge && <textarea aria-label="文章" value={text} maxLength={5000} disabled={busy} onChange={(event) => setText(event.target.value)} />}
+      {badge && <textarea aria-label="文章" value={text} maxLength={5000} disabled={busy}
+        className={suggestion?.text && !editedText ? aiValueClass : undefined}
+        onChange={(event) => {
+          setEditedText(true);
+          setText(event.target.value);
+        }} />}
       {employeeError && <p role="status">{employeeError}</p>}
       {Boolean(error) && <p role="alert">{readAssemblyApiErrorMessage(error, '確定できませんでした')}</p>}
       <div className="photo-process-actions">

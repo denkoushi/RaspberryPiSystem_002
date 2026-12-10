@@ -1,6 +1,28 @@
 import { z } from 'zod';
 
-import { photoProcessAiSuggestionSchema, photoProcessSuggestionSchema } from './photo-process-evaluation.js';
+const annotationValueSources = ['DRAWING', 'PROCEDURE', 'MEASURED'] as const;
+
+export const photoProcessSuggestionSchema = z.strictObject({
+  badgeId: z.string().min(1).max(80),
+  values: z.array(z.strictObject({
+    fieldId: z.string().min(1).max(100),
+    definitionVersion: z.number().int().positive().max(2_147_483_647),
+    value: z.string().max(500),
+    source: z.enum(annotationValueSources).nullable(),
+  })).max(50),
+  text: z.string().max(5000),
+});
+
+export const photoProcessAiSuggestionSchema = photoProcessSuggestionSchema.extend({
+  badgeId: photoProcessSuggestionSchema.shape.badgeId.nullable(),
+  generator: z.strictObject({
+    model: z.string().trim().min(1).max(200),
+    promptVersion: z.string().trim().min(1).max(200),
+  }),
+});
+
+export type PhotoProcessSuggestionLike = z.infer<typeof photoProcessSuggestionSchema>;
+export type PhotoProcessAiSuggestion = z.infer<typeof photoProcessAiSuggestionSchema>;
 
 export const PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION = '1';
 

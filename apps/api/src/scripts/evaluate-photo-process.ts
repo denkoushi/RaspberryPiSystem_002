@@ -9,21 +9,19 @@ import {
   scorePhotoProcess,
   summarizePhotoProcessEvaluation,
   summarizePhotoProcessScores,
-  type PhotoProcessGold,
   type PhotoProcessAiSuggestion,
-  type PhotoProcessSuggestionLike,
 } from '../services/assembly/photo-process-evaluation.js';
 
 function evaluateSplit(
-  gold: PhotoProcessGold[],
-  template: PhotoProcessSuggestionLike | null,
+  gold: Awaited<ReturnType<typeof loadPhotoProcessGoldWithSource>>,
+  template: ReturnType<typeof photoProcessTemplateBaseline>,
   generated?: ReadonlyMap<string, PhotoProcessAiSuggestion | null>,
 ) {
   const candidates = gold.map((expected) => generated ? generated.get(expected.annotationKey) ?? null : expected.aiSuggestion);
   const cases = gold.map((expected, index) => ({
     candidate: scorePhotoProcess(expected, candidates[index]),
     emptyBaseline: scorePhotoProcess(expected, emptyPhotoProcessBaseline),
-    templateBaseline: scorePhotoProcess(expected, template),
+    templateBaseline: scorePhotoProcess(expected, template?.forTarget(expected.source.shootingTarget) ?? null),
     elapsedSeconds: expected.elapsedSeconds,
   }));
   // Generated runs score every case (a failed generation counts against it). Recorded runs score only
@@ -57,7 +55,8 @@ logger.level = 'silent';
 const { prisma } = await import('../lib/prisma.js');
 try {
   const gold = await loadPhotoProcessGoldWithSource(prisma);
-  const template = photoProcessTemplateBaseline(gold);
+  const badges = await prisma.processBadge.findMany({ select: { id: true, name: true } });
+  const template = photoProcessTemplateBaseline(gold, new Map(badges.map(({ id, name }) => [id, name])));
   let generated: Map<string, PhotoProcessAiSuggestion | null> | undefined;
   if (process.argv.includes('--generate')) {
     const { PhotoProcessSuggestionService } = await import('../services/assembly/photo-process-suggestion.service.js');
