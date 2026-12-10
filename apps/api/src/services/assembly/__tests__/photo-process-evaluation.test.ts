@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -121,14 +122,23 @@ describe('photo process scoring', () => {
 });
 
 describe('photo process procedure step omissions', () => {
-  const hashes = ['a', 'b', 'c', 'd'].map((digit) => digit.repeat(64));
-  const steps = hashes.slice(0, 3).map((sha256) => ({
+  const hashes = ['a', 'b', 'c', 'd', 'e', 'f'].map((digit) => digit.repeat(64));
+  const steps = hashes.slice(0, 5).map((sha256) => ({
     sha256, annotationKey: photoProcessAnnotationKey({ sha256, shootingTarget: '研削' }),
   }));
-  const image = (sha256: string, original?: string) => ({
-    asset: { sha256, derivedFromAsset: original ? { sha256: original } : null },
+  const image = (index: number, original?: number) => ({
+    id: `image-${index}`,
+    pageIndex: Math.floor(index / 4),
+    xRatio: index % 2 ? 0.52 : 0.05,
+    yRatio: index % 4 < 2 ? 0.05 : 0.52,
+    widthRatio: 0.43,
+    heightRatio: 0.31,
+    asset: { sha256: hashes[index], derivedFromAsset: original === undefined ? null : { sha256: hashes[original] } },
   });
-  const head = (overlayElements: ReturnType<typeof image>[]) => ({ document: { overlayElements } });
+  const initialImages = steps.map((_, index) => image(index));
+  const head = (overlayElements: ReturnType<typeof image>[], editVersion = 2) => ({
+    revisionNumber: 1, editVersion, document: { overlayElements },
+  });
   const draft = (...revisionRoots: ReturnType<typeof head>[]) => ({ steps, document: { revisionRoots } });
 
   function evaluate(...drafts: ReturnType<typeof draft>[]) {
@@ -137,15 +147,63 @@ describe('photo process procedure step omissions', () => {
   }
 
   it('counts a removed image and recognizes a retained image from its original asset', async () => {
-    const afterRemoval = head([image(hashes[0]), image(hashes[3], hashes[2])]);
+    const derived = { ...image(1), asset: image(5, 1).asset };
+    const afterRemoval = head([initialImages[0], derived, ...initialImages.slice(3)]);
     await expect(evaluate(draft(afterRemoval))).resolves.toEqual({ total: 1, count: 1 });
   });
 
-  it('skips drafts without a head or traceable images and counts a fully cleared draft', async () => {
-    const unknown = head([image(hashes[3])]);
-    const afterRemoval = head([image(hashes[0]), image(hashes[3]), image(hashes[2])]);
-    await expect(evaluate(draft(), draft(unknown), draft(head([])), draft(afterRemoval)))
-      .resolves.toEqual({ total: 4, count: 2 });
+  it('counts a newly added image as a missing step in the generated draft', async () => {
+    await expect(evaluate(draft(head([...initialImages, image(5)])))).resolves.toEqual({ total: 1, count: 1 });
+  });
+
+  it('counts three omissions after reversing the order of the four photos on page one', async () => {
+    const reversed = initialImages.map((element, index) => {
+      if (index === 4) return element;
+      const { xRatio, yRatio } = initialImages[3 - index];
+      return { ...element, xRatio, yRatio };
+    });
+    await expect(evaluate(draft(head(reversed)))).resolves.toEqual({ total: 3, count: 1 });
+  });
+
+  it('uses y and then x for photos in the same cell and reads pages in order', async () => {
+    const withinCell = [
+      { ...image(0), xRatio: 0.25, widthRatio: 0.18 },
+      { ...image(1), xRatio: 0.05, yRatio: 0.12 },
+      { ...image(2), xRatio: 0.12, yRatio: 0.12 },
+      image(3),
+      image(4),
+    ];
+    await expect(evaluate(draft(head(withinCell.reverse())))).resolves.toEqual({ total: 0, count: 1 });
+  });
+
+  it('uses the center to place photos that start before the cell boundary', async () => {
+    const crossingBoundary = [
+      { ...image(0), yRatio: 0.28 },
+      { ...image(1), xRatio: 0.40 },
+      { ...image(2), yRatio: 0.40 },
+      { ...image(3), xRatio: 0.40, yRatio: 0.36 },
+      image(4),
+    ];
+    await expect(evaluate(draft(head(crossingBoundary)))).resolves.toEqual({ total: 0, count: 1 });
+  });
+
+  it('keeps the order when photos move a few millimeters within their cells', async () => {
+    const shifts = fc.array(fc.integer({ min: -2, max: 2 }), {
+      minLength: initialImages.length * 2, maxLength: initialImages.length * 2,
+    });
+    await fc.assert(fc.asyncProperty(shifts, async (millimeters) => {
+      const moved = initialImages.map((element, index) => ({
+        ...element,
+        xRatio: element.xRatio + millimeters[index * 2] / 210,
+        yRatio: element.yRatio + millimeters[index * 2 + 1] / 297,
+      }));
+      expect(await evaluate(draft(head(moved.reverse())))).toEqual({ total: 0, count: 1 });
+    }));
+  });
+
+  it('skips unedited drafts and drafts without a head, and counts a fully cleared draft', async () => {
+    await expect(evaluate(draft(), draft(head(initialImages, 1)))).resolves.toEqual({ total: 0, count: 0 });
+    await expect(evaluate(draft(head([])))).resolves.toEqual({ total: 5, count: 1 });
   });
 });
 

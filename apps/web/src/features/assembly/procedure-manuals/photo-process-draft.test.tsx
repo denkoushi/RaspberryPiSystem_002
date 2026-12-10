@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -8,6 +8,8 @@ import {
   listPhotoDraftParts, listPhotoProcessBadges, requestPhotoProcessSuggestions, type DraftPhoto, type PhotoSuggestion, type ProcessBadge,
 } from '../../../api/domains/assembly/photo-process-annotations';
 import { api } from '../../../api/http';
+import { KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH } from '../assemblyRoutes';
+import { AssemblyProcedureDocumentEditorPage } from '../document-editor/AssemblyProcedureDocumentEditorFeature';
 
 import { PhotoProcessDraftPage } from './PhotoProcessDraftPage';
 
@@ -16,6 +18,17 @@ vi.mock('../../../api/domains/assembly/photo-process-annotations', async (import
   addPhotoProcessBadge: vi.fn(), changePhotoProcessBadge: vi.fn(), confirmDraftPhoto: vi.fn(),
   getPhotoDraft: vi.fn(), getPhotoDraftImage: vi.fn(), listPhotoDraftParts: vi.fn(), listPhotoProcessBadges: vi.fn(),
   requestPhotoProcessSuggestions: vi.fn(),
+}));
+
+const { editorController } = vi.hoisted(() => ({ editorController: vi.fn() }));
+vi.mock('../document-editor/useAssemblyProcedureDocumentEditorController', () => ({
+  useAssemblyProcedureDocumentEditorController: editorController,
+}));
+vi.mock('../document-editor/AssemblyProcedureDocumentEditorScreen', () => ({
+  AssemblyProcedureDocumentEditorScreen: () => {
+    const { documentId, onNavigateBack } = editorController.mock.lastCall![0];
+    return <><h1>要領書 {documentId}</h1><button onClick={onNavigateBack}>下書きへ戻る</button></>;
+  },
 }));
 
 const partNumber = 'TEST-A';
@@ -46,15 +59,11 @@ const draft = { partNumber, partName: '試験部品', machineNames: ['試験機'
 
 function show() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}><MemoryRouter><Routes>
-    <Route path="/" element={<PhotoProcessDraftPage />} />
-    <Route path="/kiosk/assembly/procedure-documents/:documentId/edit" element={<EditorLocation />} />
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH]}><Routes>
+    <Route path={KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH} element={<PhotoProcessDraftPage />} />
+    <Route path="/kiosk/assembly/procedure-documents/:documentId/edit" element={<AssemblyProcedureDocumentEditorPage />} />
   </Routes></MemoryRouter></QueryClientProvider>);
   return client;
-}
-
-function EditorLocation() {
-  return <h1>要領書 {useParams().documentId}</h1>;
 }
 
 async function selectPart(search = false) {
@@ -111,7 +120,7 @@ describe('photo process draft', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('posts the selected part and opens the created document in the editor route', async () => {
+  it('opens the created document in the editor and restores the selected part on return', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: { documentId: 'new-draft' } });
     const confirmed = { ...photos[0], confirmation: { id: 9, badgeId: first.id, text: '削る', values: [] } };
     vi.mocked(getPhotoDraft).mockResolvedValue({
@@ -124,6 +133,10 @@ describe('photo process draft', () => {
     fireEvent.click(create);
     expect(await screen.findByRole('heading', { name: '要領書 new-draft' })).toBeInTheDocument();
     expect(post).toHaveBeenCalledExactlyOnceWith(`/assembly/photo-process-annotations/parts/${partNumber}/procedure-draft`);
+    fireEvent.click(screen.getByRole('button', { name: '下書きへ戻る' }));
+    expect(await screen.findByRole('region', { name: '下書き 1/2' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: partNumber })).toBeInTheDocument();
+    expect(screen.getByLabelText('確定数')).toHaveTextContent('1 / 5');
   });
   it('searches and selects a part, shows four step-ordered photos per sheet, and advances when confirmed', async () => {
     vi.mocked(confirmDraftPhoto).mockImplementation(async (input) => {
