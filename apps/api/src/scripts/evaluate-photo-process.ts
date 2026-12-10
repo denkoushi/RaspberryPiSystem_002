@@ -4,6 +4,7 @@
  */
 import {
   emptyPhotoProcessBaseline,
+  evaluatePhotoProcessProcedureSteps,
   loadPhotoProcessGoldWithSource,
   photoProcessTemplateBaseline,
   scorePhotoProcess,
@@ -46,7 +47,6 @@ function evaluateSplit(
     templateBaseline: summarize('templateBaseline'),
     comparedToEmpty: compare('emptyBaseline'),
     comparedToTemplate: compare('templateBaseline'),
-    stepOmissions: null, // Ordered steps first become available in M4.
   };
 }
 
@@ -67,6 +67,7 @@ try {
     templateBadgeId: template?.badgeId ?? null,
     improvement: evaluateSplit(gold.filter(({ split }) => split === 'improvement'), template, generated),
     holdout: evaluateSplit(gold.filter(({ split }) => split === 'holdout'), template, generated),
+    stepOmissions: await evaluatePhotoProcessProcedureSteps(prisma),
   }));
 } finally {
   await prisma.$disconnect();

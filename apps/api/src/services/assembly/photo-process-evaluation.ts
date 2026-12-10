@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import type { Prisma } from '@prisma/client';
+import { z } from 'zod';
 
 import { median } from './procedure-layout.js';
 import {
@@ -222,4 +223,75 @@ export function countPhotoProcessStepOmissions(expected: readonly string[], prop
     }
   }
   return expected.length - matched[proposed.length];
+}
+
+const procedureStepsForScoring = z.array(z.object({
+  annotationKey: z.string(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+})).min(1);
+
+function procedurePhotoCell(x: number, y: number, width: number, height: number): number {
+  return (y + height / 2 < 0.5 ? 0 : 2) + (x + width / 2 < 0.5 ? 0 : 1);
+}
+
+export async function evaluatePhotoProcessProcedureSteps(
+  db: Pick<Prisma.TransactionClient, 'photoProcessProcedureDraft'>,
+  partNumber?: string,
+) {
+  const drafts = await db.photoProcessProcedureDraft.findMany({
+    where: { partNumber },
+    select: {
+      steps: true,
+      document: {
+        select: {
+          revisionRoots: {
+            where: { isRevisionHead: true, document: { isActive: true } },
+            select: {
+              revisionNumber: true,
+              editVersion: true,
+              document: {
+                select: {
+                  overlayElements: {
+                    where: { kind: 'IMAGE' },
+                    orderBy: [{ zIndex: 'asc' }, { id: 'asc' }],
+                    select: {
+                      id: true, pageIndex: true, xRatio: true, yRatio: true, widthRatio: true, heightRatio: true,
+                      asset: { select: { sha256: true, derivedFromAsset: { select: { sha256: true } } } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  let total = 0;
+  let count = 0;
+  for (const draft of drafts) {
+    const steps = procedureStepsForScoring.safeParse(draft.steps);
+    const [head] = draft.document.revisionRoots;
+    if (!steps.success || !head || draft.document.revisionRoots.length !== 1) continue;
+    // The generated root already used one save to place the initial overlays.
+    if (head.editVersion <= (head.revisionNumber === 1 ? 1 : 0)) continue;
+    const byHash = new Map(steps.data.map(({ sha256, annotationKey }) => [sha256, annotationKey]));
+    const images = head.document.overlayElements.map(({ id, asset, pageIndex, xRatio, yRatio, widthRatio, heightRatio }) => {
+      const x = Number(xRatio);
+      const y = Number(yRatio);
+      const cell = procedurePhotoCell(x, y, Number(widthRatio), Number(heightRatio));
+      const key = byHash.get(asset?.sha256 ?? '') ?? byHash.get(asset?.derivedFromAsset?.sha256 ?? '');
+      return { pageIndex, cell, x, y, key: key ?? `image:${id}` };
+    });
+    images.sort((a, b) => a.pageIndex - b.pageIndex || a.cell - b.cell || a.y - b.y || a.x - b.x);
+    const expected = images.map(({ key }) => key);
+    const proposed = steps.data.map(({ annotationKey }) => annotationKey);
+    const retained = new Set(expected);
+    // Count generated steps the editor removed as well as omissions from the corrected sequence.
+    const removed = proposed.filter((key) => !retained.has(key)).length;
+    total += countPhotoProcessStepOmissions(expected, proposed) + removed;
+    count++;
+  }
+  return { total, count };
 }

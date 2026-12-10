@@ -3775,6 +3775,7 @@ model AssemblyProcedureDocument {
   pages                  AssemblyProcedureDocumentPage[]
   overlayElements        AssemblyProcedureOverlayElement[]
   revisionMetadata       AssemblyProcedureDocumentRevision?
+  photoProcessDraft      PhotoProcessProcedureDraft?
   editLease              AssemblyProcedureDocumentEditLease?
   readingFeedback        AssemblyProcedureDocumentFeedback[]
   revisionRoots          AssemblyProcedureDocumentRevision[]    @relation("AssemblyProcedureDocumentRevisionRoot")
@@ -7311,4 +7312,13 @@ model PhotoProcessConfirmation {
   badge          ProcessBadge                 @relation(fields: [badgeId], references: [id], onDelete: Restrict)
 
   @@index([annotationId, id])
+}
+
+model PhotoProcessProcedureDraft {
+  id         String                    @id @default(uuid())
+  partNumber String                    @db.VarChar(200)
+  documentId String                    @unique
+  steps      Json
+  createdAt  DateTime                  @default(now())
+  document   AssemblyProcedureDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
 }

@@ -98,6 +98,11 @@ export async function requestPhotoProcessSuggestions(partNumber: string) {
   await api.post(`${path}/parts/${encodeURIComponent(partNumber)}/suggestions`);
 }
 
+export async function createPhotoProcessProcedureDraft(partNumber: string) {
+  const { data } = await api.post<{ documentId: string }>(`${path}/parts/${encodeURIComponent(partNumber)}/procedure-draft`);
+  return data;
+}
+
 export async function getPhotoDraftImage(assetId: string) {
   const { data } = await api.get<Blob>(`${path}/photos/${encodeURIComponent(assetId)}`, { responseType: 'blob' });
   return data;
