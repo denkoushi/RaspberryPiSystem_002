@@ -131,3 +131,25 @@ export async function changePhotoProcessBadge(id: string, change: BadgeChange) {
   const { data } = await api.patch<ProcessBadge[]>(`${path}/badges/${encodeURIComponent(id)}`, change);
   return data;
 }
+
+type PhotoProcessMetrics = {
+  weeks: Array<{
+    weekStart: string;
+    confirmations: number;
+    medianElapsedSeconds: number | null;
+    assistedConfirmations: number;
+    keptRate: number | null;
+    keptIgnoringTextRate: number | null;
+  }>;
+  latestSnapshot: {
+    date: string;
+    corrections: { badgeEdits: number; valueEdits: number; textEdits: number };
+    adopted: boolean | null;
+    documentEdits: { removedPhotos: number; editedTexts: number; addedPhotos: number };
+  } | null;
+};
+
+export async function getPhotoProcessMetrics(signal: AbortSignal) {
+  const { data } = await api.get<PhotoProcessMetrics>(`${path}/metrics`, { signal });
+  return data;
+}

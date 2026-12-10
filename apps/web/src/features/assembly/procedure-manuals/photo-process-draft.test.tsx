@@ -110,6 +110,38 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('photo process draft', () => {
+  it('loads metrics when opened and displays weekly values, empty cells and the learning summary', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValueOnce({ data: {
+      weeks: [
+        { weekStart: '2026-11-30', confirmations: 0, medianElapsedSeconds: null,
+          assistedConfirmations: 0, keptRate: null, keptIgnoringTextRate: null },
+        { weekStart: '2026-12-07', confirmations: 4, medianElapsedSeconds: 8,
+          assistedConfirmations: 2, keptRate: 0.5, keptIgnoringTextRate: 1 },
+      ],
+      latestSnapshot: {
+        date: '2026-12-07', corrections: { badgeEdits: 5, valueEdits: 1, textEdits: 4 }, adopted: false,
+        documentEdits: { removedPhotos: 1, editedTexts: 0, addedPhotos: 2 },
+      },
+    } });
+    show();
+    expect(get).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '集計' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '集計' }));
+    const weekly = within(await dialog.findByRole('table', { name: '週次集計' }));
+    const cells = (date: string) => within(weekly.getByRole('row', { name: new RegExp(date) }))
+      .getAllByRole('cell').map((cell) => cell.textContent);
+    expect(cells('2026-11-30')).toEqual(['—', '—', '—', '—', '—']);
+    expect(cells('2026-12-07')).toEqual(['4', '8', '2', '50%', '100%']);
+    const learning = within(dialog.getByRole('table', { name: '最新の学習集計' }));
+    expect(learning.getByRole('row', { name: '例の採否 見送り' })).toBeInTheDocument();
+    expect(learning.getByRole('row', { name: '文書に足された写真 2' })).toBeInTheDocument();
+    expect(get).toHaveBeenCalledExactlyOnceWith('/assembly/photo-process-annotations/metrics', expect.objectContaining({
+      signal: expect.any(AbortSignal),
+    }));
+    fireEvent.click(dialog.getByRole('button', { name: '閉じる' }));
+    expect(screen.queryByRole('dialog', { name: '集計' })).not.toBeInTheDocument();
+  });
+
   it('disables document creation for a part with no confirmations', async () => {
     const post = vi.spyOn(api, 'post');
     show();

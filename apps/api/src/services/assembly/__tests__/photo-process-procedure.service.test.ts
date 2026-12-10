@@ -21,6 +21,7 @@ const { AssemblyProcedureDocumentRevisionService, serializeAssemblyProcedureDocu
   await import('../assembly-procedure-document-revision.service.js');
 const { PhotoProcessAnnotationService } = await import('../photo-process-annotation.service.js');
 const { PhotoProcessProcedureService } = await import('../photo-process-procedure.service.js');
+const { summarizePhotoProcessDocumentEdits } = await import('../photo-process-learning.js');
 const { evaluatePhotoProcessProcedureSteps, photoProcessAnnotationKey } = await import('../photo-process-evaluation.js');
 
 describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', () => {
@@ -156,7 +157,8 @@ describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', 
         [0, 5, captions[2]],
         [1, 1, captions[4]],
       ]);
-    expect(await prisma.photoProcessProcedureDraft.findUniqueOrThrow({ where: { documentId } })).toMatchObject({
+    const draft = await prisma.photoProcessProcedureDraft.findUniqueOrThrow({ where: { documentId } });
+    expect(draft).toMatchObject({
       partNumber, steps: captions.map((text, index) => ({
         annotationKey: photoProcessAnnotationKey({ sha256: hashes[index], shootingTarget }),
         confirmationId: confirmationIds[index], sha256: hashes[index], badgeId, badgeName: partNumber, text, shootingTarget,
@@ -165,6 +167,13 @@ describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', 
         })) : [],
       })),
     });
+    const steps = draft.steps as Parameters<typeof summarizePhotoProcessDocumentEdits>[0];
+    expect(summarizePhotoProcessDocumentEdits(steps, overlays.map((element) => ({
+      ...element,
+      xRatio: Number(element.xRatio), yRatio: Number(element.yRatio),
+      widthRatio: Number(element.widthRatio), heightRatio: Number(element.heightRatio),
+      asset: element.asset && { ...element.asset, derivedFromAsset: null },
+    })))).toEqual({ removedPhotos: 0, editedTexts: 0, addedPhotos: 0 });
   });
 
   it('reuses a document and creates only one replacement for concurrent requests after deletion', async () => {

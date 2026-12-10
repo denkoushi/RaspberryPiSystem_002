@@ -43,6 +43,7 @@ function evaluateSplit(
       recordedAiSuggestionCount: scored.length,
       recordedAiSuggestion: summarize('candidate', scored),
     }),
+    promptVersions: [...new Set(candidates.flatMap((candidate) => candidate ? [candidate.generator.promptVersion] : []))],
     emptyBaseline: summarize('emptyBaseline'),
     templateBaseline: summarize('templateBaseline'),
     comparedToEmpty: compare('emptyBaseline'),

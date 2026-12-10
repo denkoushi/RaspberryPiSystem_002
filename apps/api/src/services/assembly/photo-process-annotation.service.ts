@@ -20,6 +20,7 @@ import {
   type PhotoProcessAiSuggestion, type PhotoProcessSuggestionLike,
 } from './photo-process-evaluation.js';
 import { storedPhotoProcessSuggestionSchema } from './photo-process-suggestion.js';
+import { compareStrings } from './procedure-published-examples.js';
 
 type Reader = Pick<WorkInstructionReadService, 'readPublishedGroup' | 'readPublishedGroupsByKeys' | 'readAsset'>;
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
@@ -95,7 +96,7 @@ export class PhotoProcessAnnotationService {
       this.db.photoProcessAnnotationSource.findMany({ distinct: ['partNumber'], select: { partNumber: true } }),
     ]);
     const partNumbers = [...new Set([...published.map(({ partNumber }) => partNumber!), ...retained.map(({ partNumber }) => partNumber)])]
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      .sort(compareStrings);
     if (partNumbers.length === 0) return { parts: [] };
 
     const [names, machinesByNumber] = await Promise.all([

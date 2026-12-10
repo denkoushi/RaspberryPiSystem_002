@@ -3,6 +3,9 @@ import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
+import { logger } from '../../lib/logger.js';
+
+import { readPhotoProcessDraftHeads } from './photo-process-draft-heads.js';
 import { median } from './procedure-layout.js';
 import {
   photoProcessAiSuggestionSchema, photoProcessSuggestionSchema, photoProcessSuggestionText, readNumber,
@@ -30,16 +33,33 @@ export function photoProcessAnnotationKey({ sha256, shootingTarget }: { sha256: 
 
 // Keep the input encoding and bucket rule fixed across runs and model versions.
 export function photoProcessSplit(sha256: string, shootingTarget: string): PhotoProcessSplit {
-  const bucket = createHash('sha256').update(`${sha256}\0${shootingTarget}`).digest()[0];
-  return bucket % 5 === 0 ? 'holdout' : 'improvement';
+  return photoProcessLearningSplit(sha256, shootingTarget) === 'holdout' ? 'holdout' : 'improvement';
+}
+
+export function photoProcessLearningSplit(sha256: string, shootingTarget: string): 'holdout' | 'examples' | 'scoring' {
+  const fingerprint = createHash('sha256').update(`${sha256}\0${shootingTarget}`).digest();
+  if (fingerprint[0] % 5 === 0) return 'holdout';
+  return fingerprint[1] % 2 === 0 ? 'examples' : 'scoring';
+}
+
+const savedConfirmationSchema = z.object({
+  values: photoProcessSuggestionSchema.shape.values,
+  aiSuggestion: photoProcessAiSuggestionSchema.nullable(),
+});
+
+export function readPhotoProcessConfirmation(row: { id: number; values: unknown; aiSuggestion: unknown }) {
+  const parsed = savedConfirmationSchema.safeParse(row);
+  if (!parsed.success) logger.warn({ confirmationId: row.id }, 'invalid_photo_process_confirmation');
+  return parsed.data;
 }
 
 type EvaluationDb = Pick<Prisma.TransactionClient, 'photoProcessAnnotation'>;
 
 export async function loadPhotoProcessGold(db: EvaluationDb, onlySplit?: PhotoProcessSplit): Promise<PhotoProcessGold[]> {
   return (await loadPhotoProcessGoldWithSource(db, onlySplit)).map((row) => {
-    const { source, ...gold } = row;
+    const { source, sha256, ...gold } = row;
     void source;
+    void sha256;
     return gold;
   });
 }
@@ -53,7 +73,7 @@ export async function loadPhotoProcessGoldWithSource(db: EvaluationDb, onlySplit
       confirmations: {
         ...latestPhotoProcessConfirmation,
         select: {
-          badgeId: true, values: true, text: true, elapsedSeconds: true, aiSuggestion: true,
+          id: true, badgeId: true, values: true, text: true, elapsedSeconds: true, aiSuggestion: true,
           source: { select: { partNumber: true, memo: true } },
         },
       },
@@ -65,15 +85,17 @@ export async function loadPhotoProcessGoldWithSource(db: EvaluationDb, onlySplit
     if (onlySplit && split !== onlySplit) return [];
     const [latest] = annotation.confirmations;
     // Select the latest first, so an assisted confirmation cannot expose a stale human-only answer.
-    if (!latest || (split === 'holdout' && latest.aiSuggestion !== null)) return [];
+    if (!latest) return [];
+    const parsed = readPhotoProcessConfirmation(latest);
+    if (!parsed || (split === 'holdout' && parsed.aiSuggestion !== null)) return [];
     return [{
       annotationKey: photoProcessAnnotationKey(annotation),
+      sha256: annotation.sha256,
       split,
       badgeId: latest.badgeId,
-      values: photoProcessSuggestionSchema.shape.values.parse(latest.values),
+      ...parsed,
       text: latest.text,
       elapsedSeconds: latest.elapsedSeconds,
-      aiSuggestion: photoProcessAiSuggestionSchema.nullable().parse(latest.aiSuggestion),
       source: { ...latest.source, shootingTarget: annotation.shootingTarget },
     }];
   });
@@ -98,8 +120,12 @@ function numericValue(value: string): number | null {
 
 export function scorePhotoProcess(
   expected: PhotoProcessSuggestionLike,
-  suggestion: Omit<PhotoProcessAiSuggestion, 'generator'> | null,
+  answer: Omit<PhotoProcessAiSuggestion, 'generator'> | null,
 ): PhotoProcessScore {
+  // The editor saves blank fields; compare filled values only on both sides.
+  const filled = <T extends { value: string }>(values: readonly T[]) => values.filter(({ value }) => value.trim());
+  expected = { ...expected, values: filled(expected.values) };
+  const suggestion = answer && { ...answer, values: filled(answer.values) };
   const badgeMatch = suggestion?.badgeId === expected.badgeId;
   const values = new Map(suggestion?.values.map(({ fieldId, value }) => [fieldId, value.trim()]));
   let valuesMatch = values.size === expected.values.length && values.size === suggestion?.values.length;
@@ -225,11 +251,6 @@ export function countPhotoProcessStepOmissions(expected: readonly string[], prop
   return expected.length - matched[proposed.length];
 }
 
-const procedureStepsForScoring = z.array(z.object({
-  annotationKey: z.string(),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-})).min(1);
-
 function procedurePhotoCell(x: number, y: number, width: number, height: number): number {
   return (y + height / 2 < 0.5 ? 0 : 2) + (x + width / 2 < 0.5 ? 0 : 1);
 }
@@ -238,46 +259,15 @@ export async function evaluatePhotoProcessProcedureSteps(
   db: Pick<Prisma.TransactionClient, 'photoProcessProcedureDraft'>,
   partNumber?: string,
 ) {
-  const drafts = await db.photoProcessProcedureDraft.findMany({
-    where: { partNumber },
-    select: {
-      steps: true,
-      document: {
-        select: {
-          revisionRoots: {
-            where: { isRevisionHead: true, document: { isActive: true } },
-            select: {
-              revisionNumber: true,
-              editVersion: true,
-              document: {
-                select: {
-                  overlayElements: {
-                    where: { kind: 'IMAGE' },
-                    orderBy: [{ zIndex: 'asc' }, { id: 'asc' }],
-                    select: {
-                      id: true, pageIndex: true, xRatio: true, yRatio: true, widthRatio: true, heightRatio: true,
-                      asset: { select: { sha256: true, derivedFromAsset: { select: { sha256: true } } } },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-  });
+  const heads = await readPhotoProcessDraftHeads(db, { partNumber, orderBy: [{ zIndex: 'asc' }, { id: 'asc' }] });
 
   let total = 0;
   let count = 0;
-  for (const draft of drafts) {
-    const steps = procedureStepsForScoring.safeParse(draft.steps);
-    const [head] = draft.document.revisionRoots;
-    if (!steps.success || !head || draft.document.revisionRoots.length !== 1) continue;
+  for (const { steps, head } of heads) {
     // The generated root already used one save to place the initial overlays.
     if (head.editVersion <= (head.revisionNumber === 1 ? 1 : 0)) continue;
-    const byHash = new Map(steps.data.map(({ sha256, annotationKey }) => [sha256, annotationKey]));
-    const images = head.document.overlayElements.map(({ id, asset, pageIndex, xRatio, yRatio, widthRatio, heightRatio }) => {
+    const byHash = new Map(steps.map(({ sha256, annotationKey }) => [sha256, annotationKey]));
+    const images = head.document.overlayElements.filter(({ kind }) => kind === 'IMAGE').map(({ id, asset, pageIndex, xRatio, yRatio, widthRatio, heightRatio }) => {
       const x = Number(xRatio);
       const y = Number(yRatio);
       const cell = procedurePhotoCell(x, y, Number(widthRatio), Number(heightRatio));
@@ -286,7 +276,7 @@ export async function evaluatePhotoProcessProcedureSteps(
     });
     images.sort((a, b) => a.pageIndex - b.pageIndex || a.cell - b.cell || a.y - b.y || a.x - b.x);
     const expected = images.map(({ key }) => key);
-    const proposed = steps.data.map(({ annotationKey }) => annotationKey);
+    const proposed = steps.map(({ annotationKey }) => annotationKey);
     const retained = new Set(expected);
     // Count generated steps the editor removed as well as omissions from the corrected sequence.
     const removed = proposed.filter((key) => !retained.has(key)).length;

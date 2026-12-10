@@ -76,6 +76,13 @@ describe('photo process scoring', () => {
     expect(scorePhotoProcess(expected, extraText).numericErrors).toBe(0);
   });
 
+  it('ignores blank fields saved by the editor on either side', () => {
+    const blank = { ...expected.values[0], fieldId: 'blank', value: ' ' };
+    const withBlank = { ...expected, values: [...expected.values, blank] };
+    expect(scorePhotoProcess(withBlank, expected)).toMatchObject({ kept: true, fieldOmissions: 0 });
+    expect(scorePhotoProcess(expected, withBlank)).toMatchObject({ kept: true, numericErrors: 0 });
+  });
+
   it('summarizes rates, error totals and the median elapsed time', () => {
     const empty = scorePhotoProcess(expected, emptyPhotoProcessBaseline);
     expect(empty).toEqual({ badgeMatch: false, kept: false, keptIgnoringText: false, numericErrors: 0, fieldOmissions: 3 });
@@ -124,10 +131,11 @@ describe('photo process scoring', () => {
 describe('photo process procedure step omissions', () => {
   const hashes = ['a', 'b', 'c', 'd', 'e', 'f'].map((digit) => digit.repeat(64));
   const steps = hashes.slice(0, 5).map((sha256) => ({
-    sha256, annotationKey: photoProcessAnnotationKey({ sha256, shootingTarget: '研削' }),
+    sha256, annotationKey: photoProcessAnnotationKey({ sha256, shootingTarget: '研削' }), text: '', values: [],
   }));
   const image = (index: number, original?: number) => ({
     id: `image-${index}`,
+    kind: 'IMAGE',
     pageIndex: Math.floor(index / 4),
     xRatio: index % 2 ? 0.52 : 0.05,
     yRatio: index % 4 < 2 ? 0.05 : 0.52,
