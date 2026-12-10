@@ -316,16 +316,7 @@ def infer_targets(deploy_classification: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(targets)
 
 
-def assess(
-    declaration: Mapping[str, str],
-    classification: Mapping[str, Any],
-) -> ImpactAssessment:
-    if not isinstance(classification, Mapping):
-        raise ImpactContractError("classification JSON must be an object")
-    if classification.get("schemaVersion") != 6:
-        raise ImpactContractError(
-            "classification JSON must use classify_event_changes schemaVersion 6"
-        )
+def _deploy_classification(classification: Mapping[str, Any]) -> Mapping[str, Any]:
     classified_changes = (
         classification.get("changes", [])
         if isinstance(classification.get("changes"), list)
@@ -343,7 +334,20 @@ def assess(
             and set(change["categories"]) == {"repo_policy"}
         )
     ]
-    deploy_classification = classify_change_records(deploy_changes)
+    return classify_change_records(deploy_changes)
+
+
+def assess(
+    declaration: Mapping[str, str],
+    classification: Mapping[str, Any],
+) -> ImpactAssessment:
+    if not isinstance(classification, Mapping):
+        raise ImpactContractError("classification JSON must be an object")
+    if classification.get("schemaVersion") != 6:
+        raise ImpactContractError(
+            "classification JSON must use classify_event_changes schemaVersion 6"
+        )
+    deploy_classification = _deploy_classification(classification)
     if set(declaration) != set(REQUIRED_FIELDS):
         missing = sorted(set(REQUIRED_FIELDS) - set(declaration))
         extra = sorted(set(declaration) - set(REQUIRED_FIELDS))
@@ -406,3 +410,105 @@ def render_summary(assessment: ImpactAssessment) -> str:
             "",
         ]
     )
+
+
+# Dependabot cannot write the Deploy impact table, so its PRs used to stop at
+# change-classification before any test ran.  Only a PR that Dependabot both
+# authored and triggered, and whose diff touches nothing but dependency
+# manifests and lockfiles, receives a generated declaration.  The generated
+# values are exactly the automatically inferred minimum, and they still go
+# through ``parse_table`` and ``assess`` like a human declaration.  CI job
+# selection comes from the classification, so the declaration cannot reduce it.
+DEPENDABOT_LOGIN = "dependabot[bot]"
+DEPENDABOT_USER_ID = 49699333
+DEPENDABOT_MANIFEST_BASENAMES = frozenset({"package.json"})
+DEPENDABOT_MANIFEST_PATHS = frozenset(
+    {
+        "pnpm-lock.yaml",
+        "clients/torque-agent/pyproject.toml",
+        "clients/torque-agent/poetry.lock",
+        ".github/ansible-ci/requirements.txt",
+    }
+)
+DEPENDABOT_DECLARATION_NOTE = (
+    "- Declaration source: generated for a Dependabot dependency-manifest PR "
+    "(no human-written table); values equal the inferred minimum."
+)
+
+
+def _is_dependabot_user(user: Any) -> bool:
+    return (
+        isinstance(user, Mapping)
+        and user.get("login") == DEPENDABOT_LOGIN
+        and user.get("type") == "Bot"
+        and user.get("id") == DEPENDABOT_USER_ID
+    )
+
+
+def _is_dependency_manifest_path(path: Any) -> bool:
+    if not isinstance(path, str):
+        return False
+    if path in DEPENDABOT_MANIFEST_PATHS:
+        return True
+    parts = path.split("/")
+    return (
+        parts[-1] in DEPENDABOT_MANIFEST_BASENAMES
+        and all(part not in {"", ".", ".."} for part in parts)
+    )
+
+
+def qualifies_for_dependabot_declaration(
+    event: Mapping[str, Any],
+    classification: Mapping[str, Any],
+) -> bool:
+    """Return whether a PR may use the generated Dependabot declaration."""
+
+    pull_request = event.get("pull_request")
+    if not isinstance(pull_request, Mapping):
+        return False
+    if not _is_dependabot_user(pull_request.get("user")):
+        return False
+    if not _is_dependabot_user(event.get("sender")):
+        return False
+    changes = classification.get("changes")
+    if not isinstance(changes, list) or not changes:
+        return False
+    for change in changes:
+        if not isinstance(change, Mapping):
+            return False
+        if change.get("status") != "M" or "previousPath" in change:
+            return False
+        if not _is_dependency_manifest_path(change.get("path")):
+            return False
+    return True
+
+
+def dependabot_declaration_table(classification: Mapping[str, Any]) -> str:
+    """Render the inferred minimum as a marker-bounded declaration table."""
+
+    deploy_classification = _deploy_classification(classification)
+    surfaces = infer_surfaces(classification, deploy_classification)
+    risk = infer_risk(classification, surfaces)
+    targets = infer_targets(deploy_classification)
+    database = "db" in surfaces
+    values = {
+        "Risk": risk,
+        "Target machines": ", ".join(sorted(targets))
+        or "none: no runtime target inferred for this dependency update",
+        "Changed surfaces": ", ".join(sorted(surfaces)),
+        "Required files/artifacts": "N/A: dependency manifests and lockfiles only; "
+        "images and agents are built by the normal release path",
+        "Database": (
+            "yes: a database surface was inferred from the changed paths"
+            if database
+            else "no: dependency manifests and lockfiles only"
+        ),
+        "Secrets/config delivery": "no: dependency manifests and lockfiles only",
+        "Success evidence": "every CI job selected by change-classification passes",
+        "Rollback/cleanup": "revert the dependency update commit and redeploy",
+        "Production verification": "the person who merges decides the deploy "
+        "and checks health after it",
+    }
+    rows = ["| Item | Declaration |", "| --- | --- |"]
+    rows.extend(f"| {field} | {values[field]} |" for field in REQUIRED_FIELDS)
+    return START_MARKER + "\n" + "\n".join(rows) + "\n" + END_MARKER + "\n"

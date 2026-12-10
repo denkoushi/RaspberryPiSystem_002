@@ -82,3 +82,17 @@ closure and has no caller. Duplicating CI classification in YAML or a new
 Deploy service was rejected because two authorities would drift. Introducing
 OPA, TUF, RAUC, Molecule, or a custom deployment framework was rejected as
 unrelated to the observed omission and unnecessarily heavy.
+
+## Addendum 2026-12-10: Dependabot dependency-manifest PRs
+
+Dependabot cannot write the table, so every Dependabot PR stopped at
+`change-classification` and no test ran (none merged after 2026-10-19). A PR
+gets a generated declaration only when the PR author and the event sender are
+both the `dependabot[bot]` app account and every change is a modification of a
+dependency manifest or lockfile (`package.json`, `pnpm-lock.yaml`, the
+torque-agent `pyproject.toml`/`poetry.lock`, `.github/ansible-ci/requirements.txt`).
+The generated values equal the inferred minimum and pass the same
+`parse_table`/`assess` path; CI job selection is unchanged. A table written in
+the body is validated as before. Docker image and workflow bumps still need a
+human-written table. Merging remains a human decision; major updates are still
+split out by hand.
