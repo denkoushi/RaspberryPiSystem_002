@@ -7,6 +7,7 @@ import {
   confirmDraftPhoto, getPhotoDraft, getPhotoDraftImage, listPhotoDraftParts, listPhotoProcessBadges,
   type DraftPhoto, type PhotoDraft, type PhotoFieldValue, type ProcessBadge,
 } from '../../../api/domains/assembly/photo-process-annotations';
+import { useNearViewportOnce } from '../../../hooks/useNearViewportOnce';
 import { useArmedNfcRead } from '../../kiosk/inventory/setup/useArmedNfcRead';
 import { WorkInstructionEditorIcon } from '../../work-instructions/WorkInstructionEditorControls';
 import { kioskAssemblyManualsWorkshopPath } from '../assemblyRoutes';
@@ -58,10 +59,10 @@ export function PhotoProcessDraftPage() {
   }, [selection]);
   useEffect(() => {
     // Opening a part starts on its first unconfirmed photo, as in the agreed mock.
-    if (selection || !draft.data || draft.data.partNumber !== part) return;
+    if (selection || !draft.data || draft.isFetching || draft.data.partNumber !== part) return;
     const first = draft.data.photos.find((photo) => !photo.confirmation) ?? draft.data.photos[0];
     if (first) setSelection({ key: photoKey(first), openedAt: performance.now(), sequence: ++sequence.current });
-  }, [draft.data, part, selection]);
+  }, [draft.data, draft.isFetching, part, selection]);
 
   function open(photo: DraftPhoto) {
     confirmation.reset();
@@ -114,7 +115,7 @@ export function PhotoProcessDraftPage() {
         </div>
         <aside className="photo-process-side" ref={side} aria-label="写真の確定">
           {selected && selection && (
-            <PhotoEditor key={selection.sequence} photo={selected} openedAt={selection.openedAt} badges={badgeList} cache={cache}
+            <PhotoEditor key={`${selection.sequence}:${selected.confirmation?.id ?? ''}`} photo={selected} openedAt={selection.openedAt} badges={badgeList} cache={cache}
               busy={busy} error={confirmation.error} onConfirm={(input) => confirmation.mutate(input)} />
           )}
         </aside>
@@ -214,30 +215,17 @@ function DraftPapers({ draft, badges, selection, selectedRow, cache, disabled, o
 }
 
 function DraftImage({ assetId, cache, expanded = false }: { assetId: string; cache: ProcedureMaterialPhotoCache; expanded?: boolean }) {
-  const ref = useRef<HTMLSpanElement>(null);
+  const { ref, isNear } = useNearViewportOnce<HTMLSpanElement>({ rootMargin: '0px', enabled: !expanded });
   const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    if (!isNear) return;
     let active = true;
-    let request: ReturnType<ProcedureMaterialPhotoCache['request']> | undefined;
-    function load() {
-      if (request || !active) return;
-      request = cache.request(assetId, () => getPhotoDraftImage(assetId));
-      void request.promise.then((objectUrl) => { if (active) setUrl(objectUrl); })
-        .catch(() => { if (active) setFailed(true); });
-    }
-    const observer = !expanded && typeof IntersectionObserver !== 'undefined'
-      ? new IntersectionObserver((entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          load();
-          observer?.disconnect();
-        }
-      })
-      : undefined;
-    if (observer && ref.current) observer.observe(ref.current);
-    else load();
-    return () => { active = false; observer?.disconnect(); request?.release(); };
-  }, [assetId, cache, expanded]);
+    const request = cache.request(assetId, () => getPhotoDraftImage(assetId));
+    void request.promise.then((objectUrl) => { if (active) setUrl(objectUrl); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; request.release(); };
+  }, [assetId, cache, isNear]);
 
   return <span className="photo-process-image" ref={ref}>
     {url ? <img src={url} alt={expanded ? '作業指示の写真' : ''} /> : failed ? '写真を取得できません' : null}

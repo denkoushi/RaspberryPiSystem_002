@@ -9,6 +9,7 @@ import { deliverSystemNotice, type SystemNotice } from '../kiosk-inquiry/system-
 
 import { allInstalledVersionsFixed, maximumFixedVersion } from './advisory-versions.js';
 import { createOsSecurityUpdateRequest, sweepOsSecurityUpdateRequests, type OsSecurityUpdateProduct } from './os-security-early-update.js';
+import { isMissingFileError } from '../../lib/fs-errors.js';
 
 const FIXED_VERSION = /^[0-9A-Za-z.+:~-]{1,64}$/;
 // A malformed fixed version only loses that entry; the verdict itself stays usable.
@@ -63,7 +64,6 @@ const advisoryJobReadSchema = advisoryJobSchema.extend({
 type Job = z.infer<typeof advisoryJobSchema>;
 type Result = z.infer<typeof resultSchema>;
 const line = (value: string, cap: number) => value.replace(/\s+/g, ' ').slice(0, cap);
-const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 export function adoptFixedVersions(job: Job, fixedVersions: z.infer<typeof answerSchema>['fixed_versions']) {
   const adopted = new Map<string, string[]>();
@@ -170,7 +170,7 @@ export class AdvisoryCheckService {
     } catch (error) {
       await unlink(temp).catch(cleanupError => {
         const code = (cleanupError as NodeJS.ErrnoException).code;
-        if (!isMissing(cleanupError)) this.log.warn({ jobId: job.id, code }, 'Advisory job temporary file cleanup failed');
+        if (!isMissingFileError(cleanupError)) this.log.warn({ jobId: job.id, code }, 'Advisory job temporary file cleanup failed');
       });
       throw error;
     }
@@ -179,7 +179,7 @@ export class AdvisoryCheckService {
     try {
       await unlink(this.file('claimed', name));
     } catch (error) {
-      if (!isMissing(error)) throw error;
+      if (!isMissingFileError(error)) throw error;
       this.owned.delete(name);
       return false;
     }
@@ -211,7 +211,7 @@ export class AdvisoryCheckService {
       this.log.warn({ name, folder, error: error instanceof Error ? error.name : 'unknown', code }, 'Advisory job could not be read');
       if (folder === 'done') return null;
       await rename(this.file(folder, name), this.file('invalid', name)).catch(error => {
-        if (!isMissing(error)) throw error;
+        if (!isMissingFileError(error)) throw error;
       });
       this.owned.delete(name);
       return null;
@@ -231,13 +231,13 @@ export class AdvisoryCheckService {
           await rename(claimed, this.file('pending', name));
         }
       } catch (error) {
-        if (!isMissing(error)) throw error;
+        if (!isMissingFileError(error)) throw error;
       }
     }
     const pending = (await Promise.all((await readdir(this.file('pending', ''))).filter(name => name.endsWith('.json'))
       .map(async name => {
         try { return { name, mtime: (await stat(this.file('pending', name))).mtimeMs }; }
-        catch (error) { if (!isMissing(error)) throw error; return null; }
+        catch (error) { if (!isMissingFileError(error)) throw error; return null; }
       }))).filter(entry => entry !== null);
     pending.sort((a, b) => a.mtime - b.mtime || a.name.localeCompare(b.name));
     const selected = [...this.owned].slice(0, 3);
@@ -248,7 +248,7 @@ export class AdvisoryCheckService {
         await rename(this.file('pending', name), this.file('claimed', name));
         await utimes(this.file('claimed', name), this.now, this.now);
       } catch (error) {
-        if (isMissing(error)) continue;
+        if (isMissingFileError(error)) continue;
         throw error;
       }
       this.owned.add(name); selected.push(name);
@@ -295,7 +295,7 @@ export class AdvisoryCheckService {
             // Keep deferred jobs within the intake limit when returning them unchanged.
             if (!deferred) await this.save(name, job);
             await rename(this.file('claimed', name), this.file('pending', name)).catch(error => {
-              if (!isMissing(error)) throw error;
+              if (!isMissingFileError(error)) throw error;
             });
             this.owned.delete(name);
             continue;

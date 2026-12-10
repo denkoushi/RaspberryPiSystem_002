@@ -3,8 +3,10 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
+import { isMissingFileError } from '../../lib/fs-errors.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
+import { escapeLikePrefix } from '../../lib/sql-like.js';
 import type { DurableFileStorePort } from '../file-storage/durable-file-store.port.js';
 import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-errors.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
@@ -23,7 +25,6 @@ const activeImage = {
 } satisfies Prisma.WorkInstructionSourceVersionStepWhereInput;
 const fingerprint = /^[a-f0-9]{64}$/;
 const photoNotFound = () => new ApiError(404, '写真が見つかりません');
-const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 // Use the existing durable mount. Material GC only scans top-level hash directories.
 const originalKey = (sha256: string) => `procedure-materials/photo-process-annotations/${sha256}/original`;
 
@@ -96,7 +97,7 @@ export class PhotoProcessAnnotationService {
     const parts = await this.db.workInstructionSourceVersion.groupBy({
       by: ['partNumber'],
       where: {
-        partNumber: query ? { contains: query.replace(/[\\%_]/g, (character) => '\\' + character) } : { not: null },
+        partNumber: query ? { contains: escapeLikePrefix(query) } : { not: null },
         shootingTarget: { not: null },
         publicPointers: { some: {} },
       },
@@ -232,7 +233,7 @@ export class PhotoProcessAnnotationService {
     try {
       return await this.reader().readAsset(assetId);
     } catch (error) {
-      if (isMissing(error)) return null;
+      if (isMissingFileError(error)) return null;
       throw error;
     }
   }
@@ -241,7 +242,7 @@ export class PhotoProcessAnnotationService {
     try {
       return await this.store.read(originalKey(sha256), { verifyIntegrity: true });
     } catch (error) {
-      if (isMissing(error)) return null;
+      if (isMissingFileError(error)) return null;
       throw error;
     }
   }
