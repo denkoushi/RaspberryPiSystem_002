@@ -210,7 +210,7 @@ class DockerImageRetentionCliTests(unittest.TestCase):
             "rm": [],
         }
 
-    def _run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+    def _run(self, *arguments: str, now: str = NOW) -> subprocess.CompletedProcess[str]:
         command = [
             sys.executable,
             str(ENTRYPOINT_PATH),
@@ -220,7 +220,7 @@ class DockerImageRetentionCliTests(unittest.TestCase):
             "--docker-path",
             str(self.fake.executable),
             "--now",
-            NOW,
+            now,
         ]
         if arguments and arguments[0] == "plan":
             command.extend(
@@ -391,6 +391,25 @@ class DockerImageRetentionCliTests(unittest.TestCase):
         self.assertNotIn(first_id, self.fake.read()["images"])
         self.assertIn(second_id, self.fake.read()["images"])
         self.assertTrue(all(item.startswith("sha256:") for item in self.fake.read()["rm"]))
+
+    def test_apply_judges_age_at_plan_time_when_an_image_ages_in_between(self) -> None:
+        state = self._base_docker_state()
+        old_id, old = self._image("5", f"{GHCR_NAMESPACE}/raspisys-api")
+        # 23h50m old at plan time, 24h01m old when apply runs 11 minutes later.
+        ageing_id, ageing = self._image(
+            "6", f"{GHCR_NAMESPACE}/raspisys-web", created="2026-08-31T00:10:00Z"
+        )
+        state["images"].update({old_id: old, ageing_id: ageing})
+        self.fake.write(state)
+        self.assertEqual(self._run("plan").returncode, 0)
+
+        result = self._run("apply", now="2026-09-01T00:11:00Z")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = self._output(result)
+        self.assertEqual(summary["status"], "ok")
+        self.assertEqual(self.fake.read().get("rm"), [old_id])
+        self.assertIn(ageing_id, self.fake.read()["images"])
 
     def test_exactly_24_hours_old_is_eligible_but_younger_is_not(self) -> None:
         state = self._base_docker_state()
