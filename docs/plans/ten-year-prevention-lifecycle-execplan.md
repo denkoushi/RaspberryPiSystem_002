@@ -59,7 +59,7 @@
 - [ ] 期限付き: Node 24 から 26 への切り替えを 2027-12 までに終える（Node 24 の EOL は 2028-04-30）。
 - [ ] 期限付き: ホスト OS のメジャー更新の ExecPlan を 2027-08 までに立てる（trixie の通常保守は 2028-08-09 まで）。
 - [ ] 期限付き: Pi3 は 3 Model A+（2026-11-17 実測）。生産保証は 2030-01 まで。2029-12 までに代わりの機種を決める。メモリ 512MB で swap を半分使っているので、性能の面ではそれより早く替える可能性がある。
-- [ ] 優先3: データの保持方針と、月次の容量記録を作る。
+- [ ] 優先3: データの保持方針と、月次の容量記録を作る。（2026-12-10 DB の月次の測り方を「Artifacts and Notes」に書き、1回目を記録した。保持の方針と、自動で記録する仕組みは未実施）
 - [ ] 優先4: 機械の台帳と調達計画を作る。
 - [ ] 優先5: 100台相当の負荷を隔離環境で測る。
 - [ ] 優先6: 人向けの入口を作り、古い記述を直す。
@@ -717,6 +717,49 @@ chromium の段階的な更新は、先に当てた1台で異常が出たら、�
 - 2026-10-21 の監査メモ（別の会話のメモ）で見つかった、保持期限の無いデータと全件を返す API を観点3に取り込んだ。行は 2026-11-15 に確かめ直した。
 - 10年後の容量の見積もり（2026-11-17 の実測から）: DB は 3.4GB、うち `CsvDashboardRow` が 2.3GB。SSD は 917GB で、使っているのは 102GB。増え方は1回の測定では分からないので、優先3の月次の容量記録で見る。
 
+### 月次の容量記録（DB）
+
+毎月1回、Pi5 で DB 全体と、大きい順の上位の表の大きさを測り、下の表に1行ずつ足す。読み取りだけで測り、データは消さない。保持の方針は、2か月分たまってから増え方を見て決める（優先3の確かめ方と同じ）。
+
+| 測った日 | DB 全体 | `CsvDashboardRow` | 2位 | 3位 | 4位 | SSD の使用 | 出どころ |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-17 | 3443MB | 2341MB | `ClientLog` 159MB | `PurchaseOrderLookupRow` 148MB | - | 102GB / 917GB | 要実測の結果 |
+| 2026-11-28 | 約4GB | 2.6GB | - | - | - | - | KB-459 |
+| 2026-12-10 23:09 JST | 4688MB | 2965MB（表 833MB、索引 2132MB、約182万行） | `ProductionScheduleSessakuPieceAuditLog` 357MB | `PurchaseOrderLookupRow` 317MB | `ClientLog` 187MB | 126GB / 917GB（15%） | 月次の手順 |
+
+2026-12-10 の5位以下は、`ProductionScheduleActualHoursCanonical` 126MB、`ProductionScheduleActualHoursRaw` 122MB、`CsvDashboardIngestRun` 77MB、`ProductionScheduleGrindingPlanningBoardOverride` 72MB、`ProductionScheduleExternalCompletion` 56MB、`ProductionScheduleFkojunstMailStatus` 51MB。`CsvDashboardRow` は大きさの7割が索引である。
+
+測り方（毎月の最初の平日の日中。夜 23:00 の Google Drive の退避と、04:30 の Oracle への写しの最中は避ける）:
+
+1. Mac から Pi5 に入り、DB 全体と上位10表の大きさを読む。`SET statement_timeout` と読み取り専用の設定を必ず付ける。
+
+   ```bash
+   ssh raspi5-tailscale 'docker exec -i docker-db-1 psql -U postgres -d borrow_return -X -A -F" | " -v ON_ERROR_STOP=1' <<'SQL'
+   SET statement_timeout = '30s';
+   SET default_transaction_read_only = on;
+   SELECT now() AT TIME ZONE 'Asia/Tokyo' AS jst;
+   SELECT pg_size_pretty(pg_database_size(current_database())) AS db;
+   SELECT c.relname, pg_size_pretty(pg_total_relation_size(c.oid)) AS total,
+          pg_size_pretty(pg_relation_size(c.oid)) AS heap, pg_size_pretty(pg_indexes_size(c.oid)) AS idx,
+          c.reltuples::bigint AS est_rows
+   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+   ORDER BY pg_total_relation_size(c.oid) DESC LIMIT 10;
+   SQL
+   ssh raspi5-tailscale 'df -h / | tail -1'
+   ```
+
+2. 途中で止めるときは、ssh を切るだけで終わらせない。DB 側で問い合わせが動き続けるので、同じ入り方で次を流し、残った問い合わせの pid を探して止める。
+
+   ```sql
+   SELECT pid, state, left(query, 60) FROM pg_stat_activity
+   WHERE datname = current_database() AND pid <> pg_backend_pid() AND state <> 'idle';
+   SELECT pg_cancel_backend(<見つけた pid>);
+   ```
+
+3. 結果を上の表に1行足す。表には上位4表まで書き、5位以下は表の下に1行の文で書く。
+4. 2か月分たまったら、増え方をこの文書の「Surprises & Discoveries」に書く。
+
 ## Interfaces and Dependencies
 
 - 通知は、既存の通知の経路（キオスクのフローティングチャット）を使う。新しい外部サービスは足さない。
@@ -740,3 +783,4 @@ chromium の段階的な更新は、先に当てた1台で異常が出たら、�
   - 要実測のコマンドを、秘密が出ない形と、そのまま動く形に直した。
 - 2026-11-17: 要実測の項目1〜4の結果を書いた。Pi3 は 3 Model A+ と分かったので、期限付きの行を 2030-01 に合わせた。
 - 2026-11-17: 組立1号機の実測と、項目5の Tailscale の鍵の期限を書いた。期限が残る3台が分かった。
+- 2026-12-10: DB の月次の容量記録の表と測り方を「Artifacts and Notes」に足し、1回目（4688MB）を記録した。
