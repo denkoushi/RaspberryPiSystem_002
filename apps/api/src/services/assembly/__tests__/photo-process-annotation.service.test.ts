@@ -200,12 +200,13 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
     expect(report.holdout.recordedAiSuggestionCount).toBe(0);
     for (const split of [report.improvement, report.holdout]) {
       expect(split.emptyBaseline.cases).toBeGreaterThan(0);
-      expect(split.recordedAiSuggestion.cases).toBe(split.emptyBaseline.cases);
+      expect(split.recordedAiSuggestion.cases).toBe(split.recordedAiSuggestionCount);
       expect(split.templateBaseline.cases).toBe(split.emptyBaseline.cases);
       expect(split.emptyBaseline).toMatchObject({ keptRate: 0, badgeMatchRate: 0, numericErrors: 0 });
       expect(split.stepOmissions).toBeNull();
     }
-    expect(report.holdout.recordedAiSuggestion).toEqual(report.holdout.emptyBaseline);
+    expect(report.holdout.recordedAiSuggestion.cases).toBe(0);
+    expect(report.holdout.comparedToEmpty).toMatchObject({ cases: 0, adopted: false });
   });
 
   it('returns the lookup part name and all current machine names in the parts list', async () => {

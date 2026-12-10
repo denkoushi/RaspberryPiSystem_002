@@ -20,14 +20,16 @@ function evaluateSplit(gold: PhotoProcessGold[], template: PhotoProcessSuggestio
     templateBaseline: scorePhotoProcess(expected, template),
     elapsedSeconds: expected.elapsedSeconds,
   }));
-  const summarize = (kind: 'recordedAiSuggestion' | 'emptyBaseline' | 'templateBaseline') =>
-    summarizePhotoProcessScores(cases.map((row) => ({ ...row[kind], elapsedSeconds: row.elapsedSeconds })));
+  // Score AI only where a suggestion was shown, so human-only confirmations do not dilute it.
+  const assisted = cases.filter((_, index) => gold[index].aiSuggestion !== null);
+  const summarize = (kind: 'recordedAiSuggestion' | 'emptyBaseline' | 'templateBaseline', rows = cases) =>
+    summarizePhotoProcessScores(rows.map((row) => ({ ...row[kind], elapsedSeconds: row.elapsedSeconds })));
   const compare = (baseline: 'emptyBaseline' | 'templateBaseline') =>
-    summarizePhotoProcessEvaluation(cases.map((row) => ({ baseline: row[baseline], candidate: row.recordedAiSuggestion })));
+    summarizePhotoProcessEvaluation(assisted.map((row) => ({ baseline: row[baseline], candidate: row.recordedAiSuggestion })));
 
   return {
     recordedAiSuggestionCount: gold.filter(({ aiSuggestion }) => aiSuggestion !== null).length,
-    recordedAiSuggestion: summarize('recordedAiSuggestion'),
+    recordedAiSuggestion: summarize('recordedAiSuggestion', assisted),
     emptyBaseline: summarize('emptyBaseline'),
     templateBaseline: summarize('templateBaseline'),
     comparedToEmpty: compare('emptyBaseline'),
