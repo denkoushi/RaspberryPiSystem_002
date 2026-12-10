@@ -21,6 +21,8 @@ export type LoanInspectionBodyLine = {
   tone: BodyLineTone;
   /** 縦ギャップのみ。描画ではテキストを出さず lineHeight 分進める */
   isSpacer?: boolean;
+  /** 同じ行で管理番号の後ろに置く名称の横位置。 */
+  xOffset?: number;
 };
 
 /** 貸出中ブロック: ベース（従来 13*scale 相当）に対する倍率 */

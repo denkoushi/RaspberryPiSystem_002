@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { SelfInspectionMachineBoardResourceProgress } from '../../part-measurement/self-inspection-machine-board.types.js';
 import {
   buildFlatMachineBoardPages,
+  repaginateDenseSelfInspectionSignage,
   groupPartsBySeiban,
   paginateSelfInspectionMachineBoardParts,
   sanitizeSelfInspectionMachineBoardDetailTopN,
@@ -150,6 +151,10 @@ describe('self-inspection-machine-board pagination', () => {
     expect(continuationSvg).toContain('資源36');
     expect(continuationSvg).not.toContain('R36');
     expect(pageParts.some((part) => part.fseiban === 'S-SHORT')).toBe(true);
+    const densePages = repaginateDenseSelfInspectionSignage(pages, 6);
+    const denseParts = densePages.flatMap((page) => page.kind === 'summary' ? flattenSummaryPageParts(page) : []);
+    expect(denseParts).toEqual(pageParts);
+
   });
 
   it('splits exactly after the readable resource-row capacity', () => {

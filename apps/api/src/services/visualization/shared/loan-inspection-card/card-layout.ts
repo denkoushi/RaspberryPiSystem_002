@@ -30,9 +30,7 @@ export type LayoutBodyWithinMaxHeightFn = (
   params: LayoutBodyWithinMaxHeightParams,
 ) => LayoutBodyWithinMaxHeightResult;
 
-/**
- * 4列グリッド・上揃え・行高は行内最大。縦可変1ページ分まで配置、はみ出す行は切り捨て。
- */
+/** 並べ替え済みの順序を保ち、各列を上から詰める。 */
 export function planLoanInspectionCardPlacements(params: {
   rows: readonly LoanInspectionTableRow[];
   columns: LoanInspectionCardColumns;
@@ -46,84 +44,53 @@ export function planLoanInspectionCardPlacements(params: {
   layoutBodyWithinMaxHeight?: LayoutBodyWithinMaxHeightFn;
 }): { placements: LoanInspectionCardPlacement[]; truncated: boolean; placedCount: number; totalRows: number } {
   const {
-    rows,
-    columns,
-    cardsTop,
-    cardsAreaHeight,
-    padding,
-    cardWidth,
-    cardGap,
-    numColumns,
-    scale,
+    rows, columns, cardsTop, cardsAreaHeight, padding, cardWidth, cardGap, numColumns, scale,
     layoutBodyWithinMaxHeight = defaultLayoutBodyWithinMaxHeight,
   } = params;
-  const namesFontSize = Math.max(12, Math.round(13 * scale));
-  const namesStartY = Math.round(LOAN_INSPECTION_NAMES_START_YPX * scale);
-  const bottomPad = Math.round(LOAN_INSPECTION_CARD_BOTTOM_PAD_PX * scale);
-  const innerTextPad = Math.round(LOAN_INSPECTION_CARD_INNER_PAD_PX * scale);
-  const maxWidthPx = cardWidth - innerTextPad * 2;
-  const areaBottom = cardsTop + cardsAreaHeight;
+  const cards = rows.map((row) => ({
+    row,
+    ...layoutBodyWithinMaxHeight({
+      entries: parseRowInstrumentEntries(row, columns),
+      maxWidthPx: cardWidth - 2 * LOAN_INSPECTION_CARD_INNER_PAD_PX * scale,
+      baseFontPx: 14 * scale,
+      scale,
+      maxHeight: cardsAreaHeight,
+      namesStartY: LOAN_INSPECTION_NAMES_START_YPX * scale,
+      bottomPad: LOAN_INSPECTION_CARD_BOTTOM_PAD_PX * scale,
+    }),
+  }));
 
-  const placements: LoanInspectionCardPlacement[] = [];
-  let i = 0;
-  let y = cardsTop;
-
-  while (i < rows.length) {
-    const availableForRow = areaBottom - y;
-    if (availableForRow <= 0) {
-      break;
+  const columnsNeeded = (height: number): number => {
+    let colCount = 1;
+    let used = 0;
+    for (const card of cards) {
+      if (used > 0 && used + card.height > height) {
+        colCount += 1;
+        used = 0;
+      }
+      used += card.height + cardGap;
     }
-
-    const batch: Array<{
-      row: LoanInspectionTableRow;
-      col: number;
-      height: number;
-      bodyLines: LoanInspectionBodyLine[];
-    }> = [];
-
-    for (let col = 0; col < numColumns && i < rows.length; col += 1, i += 1) {
-      const row = rows[i]!;
-      const entries = parseRowInstrumentEntries(row, columns);
-
-      const laid = layoutBodyWithinMaxHeight({
-        entries,
-        maxWidthPx,
-        baseFontPx: namesFontSize,
-        scale,
-        maxHeight: availableForRow,
-        namesStartY,
-        bottomPad,
-      });
-      const height = Math.min(laid.height, availableForRow);
-
-      batch.push({ row, col, height, bodyLines: laid.bodyLines });
-    }
-
-    const rowMaxH = Math.max(...batch.map((b) => b.height));
-    if (y + rowMaxH > areaBottom) {
-      i -= batch.length;
-      break;
-    }
-
-    for (const b of batch) {
-      const x = padding + b.col * (cardWidth + cardGap);
-      placements.push({
-        row: b.row,
-        x,
-        y,
-        width: cardWidth,
-        height: b.height,
-        col: b.col,
-        bodyLines: b.bodyLines,
-      });
-    }
-    y += rowMaxH + cardGap;
-  }
-
-  return {
-    placements,
-    truncated: i < rows.length,
-    placedCount: placements.length,
-    totalRows: rows.length,
+    return colCount;
   };
+
+  // 各列の最大高さを抑えつつ、収まらない倍率でも全件の座標を返す。
+  let low = cards.reduce((max, card) => Math.max(max, card.height), 0);
+  let high = Math.max(low, cards.reduce((sum, card) => sum + card.height + cardGap, 0));
+  while (high - low > 0.5) {
+    const middle = (high + low) / 2;
+    if (columnsNeeded(middle) <= numColumns) high = middle;
+    else low = middle;
+  }
+  let col = 0;
+  let used = 0;
+  const placements = cards.map((card) => {
+    if (used > 0 && used + card.height > high) {
+      col += 1;
+      used = 0;
+    }
+    const placement = { ...card, col, width: cardWidth, x: padding + col * (cardWidth + cardGap), y: cardsTop + used };
+    used += card.height + cardGap;
+    return placement;
+  });
+  return { placements, truncated: false, placedCount: placements.length, totalRows: rows.length };
 }
