@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
+import { logger } from '../../lib/logger.js';
+
 import { median } from './procedure-layout.js';
 import {
   photoProcessAiSuggestionSchema, photoProcessSuggestionSchema, photoProcessSuggestionText,
@@ -30,8 +32,24 @@ export function photoProcessAnnotationKey({ sha256, shootingTarget }: { sha256: 
 
 // Keep the input encoding and bucket rule fixed across runs and model versions.
 export function photoProcessSplit(sha256: string, shootingTarget: string): PhotoProcessSplit {
-  const bucket = createHash('sha256').update(`${sha256}\0${shootingTarget}`).digest()[0];
-  return bucket % 5 === 0 ? 'holdout' : 'improvement';
+  return photoProcessLearningSplit(sha256, shootingTarget) === 'holdout' ? 'holdout' : 'improvement';
+}
+
+export function photoProcessLearningSplit(sha256: string, shootingTarget: string): 'holdout' | 'examples' | 'scoring' {
+  const fingerprint = createHash('sha256').update(`${sha256}\0${shootingTarget}`).digest();
+  if (fingerprint[0] % 5 === 0) return 'holdout';
+  return fingerprint[1] % 2 === 0 ? 'examples' : 'scoring';
+}
+
+const savedConfirmationSchema = z.object({
+  values: photoProcessSuggestionSchema.shape.values,
+  aiSuggestion: photoProcessAiSuggestionSchema.nullable(),
+});
+
+export function readPhotoProcessConfirmation(row: { id: number; values: unknown; aiSuggestion: unknown }) {
+  const parsed = savedConfirmationSchema.safeParse(row);
+  if (!parsed.success) logger.warn({ confirmationId: row.id }, 'invalid_photo_process_confirmation');
+  return parsed.data;
 }
 
 type EvaluationDb = Pick<Prisma.TransactionClient, 'photoProcessAnnotation'>;
@@ -54,7 +72,7 @@ export async function loadPhotoProcessGoldWithSource(db: EvaluationDb, onlySplit
       confirmations: {
         ...latestPhotoProcessConfirmation,
         select: {
-          badgeId: true, values: true, text: true, elapsedSeconds: true, aiSuggestion: true,
+          id: true, badgeId: true, values: true, text: true, elapsedSeconds: true, aiSuggestion: true,
           source: { select: { partNumber: true, memo: true } },
         },
       },
@@ -66,16 +84,17 @@ export async function loadPhotoProcessGoldWithSource(db: EvaluationDb, onlySplit
     if (onlySplit && split !== onlySplit) return [];
     const [latest] = annotation.confirmations;
     // Select the latest first, so an assisted confirmation cannot expose a stale human-only answer.
-    if (!latest || (split === 'holdout' && latest.aiSuggestion !== null)) return [];
+    if (!latest) return [];
+    const parsed = readPhotoProcessConfirmation(latest);
+    if (!parsed || (split === 'holdout' && parsed.aiSuggestion !== null)) return [];
     return [{
       annotationKey: photoProcessAnnotationKey(annotation),
       sha256: annotation.sha256,
       split,
       badgeId: latest.badgeId,
-      values: photoProcessSuggestionSchema.shape.values.parse(latest.values),
+      ...parsed,
       text: latest.text,
       elapsedSeconds: latest.elapsedSeconds,
-      aiSuggestion: photoProcessAiSuggestionSchema.nullable().parse(latest.aiSuggestion),
       source: { ...latest.source, shootingTarget: annotation.shootingTarget },
     }];
   });
@@ -245,7 +264,7 @@ export async function evaluatePhotoProcessProcedureSteps(
   const drafts = await db.photoProcessProcedureDraft.findMany({
     where: { partNumber },
     select: {
-      steps: true,
+      id: true, steps: true,
       document: {
         select: {
           revisionRoots: {
@@ -277,7 +296,11 @@ export async function evaluatePhotoProcessProcedureSteps(
   for (const draft of drafts) {
     const steps = procedureStepsForScoring.safeParse(draft.steps);
     const [head] = draft.document.revisionRoots;
-    if (!steps.success || !head || draft.document.revisionRoots.length !== 1) continue;
+    if (!steps.success) {
+      logger.warn({ draftId: draft.id }, 'invalid_photo_process_draft_steps');
+      continue;
+    }
+    if (!head || draft.document.revisionRoots.length !== 1) continue;
     // The generated root already used one save to place the initial overlays.
     if (head.editVersion <= (head.revisionNumber === 1 ? 1 : 0)) continue;
     const byHash = new Map(steps.data.map(({ sha256, annotationKey }) => [sha256, annotationKey]));

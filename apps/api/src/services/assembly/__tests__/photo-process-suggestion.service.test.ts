@@ -3,12 +3,15 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { Prisma } from '@prisma/client';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { env } from '../../../config/env.js';
-import { createPrismaClient } from '../../../lib/prisma-client.js';
 import { toJstDate } from '../../../lib/jst-date.js';
+import { logger } from '../../../lib/logger.js';
+import { createPrismaClient } from '../../../lib/prisma-client.js';
+import { prisma } from '../../../lib/prisma.js';
 import { FileStorageIntegrityCatalog } from '../../file-storage/file-storage-integrity-catalog.js';
 import { LocalDurableFileStore } from '../../file-storage/local-durable-file-store.js';
 import type { TextCompletionPort } from '../../inference/ports/text-completion.port.js';
@@ -16,9 +19,10 @@ import { PrismaWorkInstructionRepository } from '../../work-instructions/reposit
 import { WorkInstructionFileStoreAdapter } from '../../work-instructions/work-instruction-file-store.adapter.js';
 import { WorkInstructionReadService } from '../../work-instructions/work-instruction-read.service.js';
 import { PhotoProcessAnnotationService } from '../photo-process-annotation.service.js';
-import { loadPhotoProcessGoldWithSource, photoProcessSplit, type PhotoProcessSplit } from '../photo-process-evaluation.js';
+import { loadPhotoProcessGoldWithSource, photoProcessLearningSplit, photoProcessSplit } from '../photo-process-evaluation.js';
 import { runPhotoProcessLearningOnce } from '../photo-process-learning.service.js';
-import { PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION } from '../photo-process-suggestion.js';
+import { readPhotoProcessMetrics } from '../photo-process-metrics.service.js';
+import { PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION, photoProcessSuggestionText } from '../photo-process-suggestion.js';
 import { PhotoProcessSuggestionService } from '../photo-process-suggestion.service.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -26,7 +30,10 @@ const enabledByEnvironment = env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED;
 const value = { fieldId: 'b3-f4', source: 'PROCEDURE', value: '20', evidence: '外径20' };
 const completion = { model: 'test-hermes', rawText: JSON.stringify({ badgeId: 'b3', values: [value] }) };
 
-afterEach(() => { env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = enabledByEnvironment; });
+afterEach(() => {
+  env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = enabledByEnvironment;
+  vi.restoreAllMocks();
+});
 
 it('does no draft read or inference with generation disabled', async () => {
   env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'false';
@@ -35,6 +42,150 @@ it('does no draft read or inference with generation disabled', async () => {
   await new PhotoProcessSuggestionService(undefined, { readDraft }, { complete }).generateForPart('DISABLED');
   expect(readDraft).not.toHaveBeenCalled();
   expect(complete).not.toHaveBeenCalled();
+});
+
+describe('nightly photo process learning', () => {
+  const sha256 = 'a'.repeat(64);
+  const aiSuggestion = { badgeId: 'b2', values: [], text: 'AI 案', generator: { model: 'test', promptVersion: '1' } };
+
+  function annotation(id: number, split: 'examples' | 'scoring') {
+    let shootingTarget = `工程-${id}-0`;
+    let suffix = 0;
+    while (photoProcessLearningSplit(sha256, shootingTarget) !== split) shootingTarget = `工程-${id}-${++suffix}`;
+    const source = { partNumber: 'PART', memo: `手順-${id}` };
+    return {
+      sha256, shootingTarget, sources: [source],
+      confirmations: [{
+        id, badgeId: 'b3', values: [], text: photoProcessSuggestionText(shootingTarget, '研削', []),
+        elapsedSeconds: 12, aiSuggestion, source,
+      }],
+    };
+  }
+
+  function setup(rows: ReturnType<typeof annotation>[]) {
+    const snapshots: { id: string; date: Date; adoption: unknown; candidates: unknown }[] = [];
+    const upsert = vi.fn(({ create, update }) => {
+      const existing = snapshots.find(({ date }) => date.getTime() === create.date.getTime());
+      const saved = { ...create, id: create.date.toISOString() };
+      if (existing) return Object.assign(existing, update);
+      if (saved.adoption === Prisma.DbNull) saved.adoption = null;
+      snapshots.unshift(saved);
+      return saved;
+    });
+    const db = {
+      photoProcessAnnotation: { findMany: vi.fn().mockImplementation(async () => rows) },
+      photoProcessProcedureDraft: { findMany: vi.fn().mockResolvedValue([]) },
+      photoProcessLearningSnapshot: {
+        findMany: vi.fn(({ where }) => snapshots.filter(({ adoption, date }) =>
+          adoption != null && (!where.date || date <= where.date.lte))),
+        upsert,
+      },
+      processBadge: { findMany: vi.fn().mockResolvedValue([
+        { id: 'b3', name: '研削', enabled: true, fields: [] },
+        { id: 'b2', name: '粗加工', enabled: true, fields: [] },
+      ]) },
+      partMeasurementTemplateItem: { findMany: vi.fn().mockResolvedValue([]) },
+      photoProcessSuggestion: { upsert: vi.fn() },
+    } as unknown as typeof prisma;
+    const complete = vi.fn<TextCompletionPort['complete']>().mockResolvedValue({ ...completion, rawText: '{"badgeId":"b3","values":[]}' });
+    const run = (day: number) => runPhotoProcessLearningOnce(new Date(Date.UTC(2099, 11, day)), { db, text: { complete } });
+    const service = new PhotoProcessSuggestionService(db, undefined, { complete });
+    env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'true';
+    return { run, complete, service, db };
+  }
+
+  it('scores the first 40 scoring annotations in a fixed order and leaves their answers out of the prompt examples', async () => {
+    const example = annotation(100, 'examples');
+    const scoring = Array.from({ length: 42 }, (_, index) => annotation(index, 'scoring')).reverse();
+    const { run, complete } = setup([...scoring, example]);
+    const snapshot = await run(1);
+    expect(snapshot.adoption).toMatchObject({ adopted: true, cases: 40 });
+    const expected = scoring.map(({ shootingTarget }) => shootingTarget).sort().slice(0, 40);
+    const prompts = complete.mock.calls.map(([{ messages }]) => messages[1].content.split('\n'));
+    expect(prompts.map((lines) => JSON.parse(lines.at(-1)!).shootingTarget)).toEqual([...expected, ...expected]);
+    expect(prompts.slice(40).map((lines) => JSON.parse(lines.at(-2)!).examples)).toEqual(
+      Array.from({ length: 40 }, () => [{ shootingTarget: example.shootingTarget, memo: '手順-100', badgeId: 'b3', values: [] }]),
+    );
+  });
+
+  it('reuses the decision and prompt version across nights, including when a draft already has that version', async () => {
+    const example = annotation(100, 'examples');
+    const scoring = annotation(0, 'scoring');
+    const { run, complete, service, db } = setup([example, scoring]);
+    const first = await run(1);
+    complete.mockClear();
+    const next = await run(2);
+    expect(next.adoption).toEqual(first.adoption);
+    expect(complete).not.toHaveBeenCalled();
+    const photo = { ...scoring.confirmations[0].source, shootingTarget: scoring.shootingTarget };
+    const [result] = await service.generateForEvaluation([photo]);
+    const hash = createHash('sha256').update(JSON.stringify(first.candidates)).digest('hex').slice(0, 8);
+    expect(result?.generator.promptVersion).toBe(`${PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION}+examples.${hash}`);
+    complete.mockClear();
+    const readDraft = vi.fn().mockResolvedValue({ photos: [{ ...photo, sha256, suggestion: result }] });
+    await new PhotoProcessSuggestionService(db, { readDraft }, { complete }).generateForPart(photo.partNumber);
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('carries examples across disabled, missing and failed scoring and removes them after a measured regression', async () => {
+    const example = annotation(100, 'examples');
+    const scoring = annotation(0, 'scoring');
+    const rows = [example, scoring];
+    const { run, complete, service } = setup(rows);
+    expect((await run(1)).adoption).toMatchObject({ adopted: true });
+    const photo = { ...scoring.confirmations[0].source, shootingTarget: scoring.shootingTarget };
+    const [initial] = await service.generateForEvaluation([photo]);
+    const version = initial?.generator.promptVersion;
+    expect(version).toContain('+examples.');
+    example.confirmations[0].source.memo = '変更後の手順';
+    env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'false';
+    expect((await run(2)).adoption).toBeNull();
+    env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'true';
+    rows.pop();
+    expect((await run(3)).adoption).toBeNull();
+    rows.push(scoring);
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    complete.mockResolvedValueOnce({ ...completion, rawText: 'broken' });
+    expect((await run(4)).adoption).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.anything(), 'photo_process_learning_evaluation_failed');
+    const [retained] = await service.generateForEvaluation([photo]);
+    expect(retained?.generator.promptVersion).toBe(version);
+
+    complete.mockImplementation(async ({ messages }) => ({
+      ...completion, rawText: JSON.stringify({
+        badgeId: messages[1].content.includes('"examples"') ? 'b2' : 'b3', values: [],
+      }),
+    }));
+    expect((await run(5)).adoption).toMatchObject({ adopted: false, losses: 1 });
+    expect((await run(6)).adoption).toMatchObject({ adopted: false, losses: 1 });
+    const [reverted] = await service.generateForEvaluation([photo]);
+    expect(reverted?.generator.promptVersion).toBe(PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION);
+  });
+});
+
+it('logs malformed metric rows and continues with readable confirmations and snapshots', async () => {
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  const now = new Date('2099-12-09T19:30:00Z');
+  const row = {
+    id: 1, confirmedAt: now, elapsedSeconds: 12, values: [], aiSuggestion: null,
+    annotation: { sha256: 'a'.repeat(64), shootingTarget: '対象' },
+  };
+  vi.spyOn(prisma.photoProcessConfirmation, 'findMany').mockResolvedValue([
+    { ...row, id: 2, values: 'broken' }, row,
+  ] as never);
+  const snapshot = {
+    id: 'readable', date: toJstDate(now), adoption: null,
+    corrections: { badgeConfusions: [], valueEdits: [], textEdits: 0 },
+    documentEdits: { removedPhotos: 0, addedPhotos: 0, editedTexts: 0 },
+  };
+  vi.spyOn(prisma.photoProcessLearningSnapshot, 'findMany').mockResolvedValue([
+    { ...snapshot, id: 'broken', corrections: null }, snapshot,
+  ] as never);
+  const result = await readPhotoProcessMetrics(now);
+  expect(result.weeks.at(-1)).toMatchObject({ confirmations: 1, medianElapsedSeconds: 12 });
+  expect(result.latestSnapshot).toMatchObject({ date: '2099-12-10', corrections: { textEdits: 0 } });
+  expect(warn).toHaveBeenCalledWith({ confirmationId: 2 }, 'invalid_photo_process_confirmation');
+  expect(warn).toHaveBeenCalledWith({ snapshotId: 'broken' }, 'invalid_photo_process_metrics_snapshot');
 });
 
 describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQL', () => {
@@ -84,12 +235,14 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
     }
   });
 
-  async function addPhoto(partNumber: string, label: string, split: PhotoProcessSplit) {
+  async function addPhoto(
+    partNumber: string, label: string, split: ReturnType<typeof photoProcessLearningSplit> | 'improvement', stepMemo = memo,
+  ) {
     let suffix = 0;
     let shootingTarget: string;
     do {
       shootingTarget = `${label}-${suffix++}`;
-    } while (photoProcessSplit(asset.sha256, shootingTarget) !== split);
+    } while ((split === 'improvement' ? photoProcessSplit : photoProcessLearningSplit)(asset.sha256, shootingTarget) !== split);
     const snapshot = { partNumber, shootingTarget, contentHash: 'a'.repeat(64), sourceModified: new Date(), rawManifest: {} };
     const row = await db.workInstructionRow.create({ data: {
       ...snapshot, sourceSystem: 'test', sourceList: partPrefix, sourceItemId: randomInt(1, 2 ** 47),
@@ -97,7 +250,7 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
     rowIds.push(row.id);
     const version = await db.workInstructionSourceVersion.create({ data: {
       ...snapshot, rowId: row.id,
-      steps: { create: { step: 1, text: memo, imageAssetId: asset.id, imageSha256: asset.sha256 } },
+      steps: { create: { step: 1, text: stepMemo, imageAssetId: asset.id, imageSha256: asset.sha256 } },
     } });
     await db.workInstructionSourcePublication.create({
       data: { rowId: row.id, latestVersionId: version.id, publishedVersionId: version.id },
@@ -255,15 +408,24 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
     expect(await db.photoProcessSuggestion.count({ where: { sha256: photo.sha256, shootingTarget: photo.shootingTarget } })).toBe(0);
   });
 
-  it('upserts the daily correction snapshot without calling the LLM when disabled', async () => {
+  it('uses only the latest assisted confirmation, skips malformed rows and upserts without inference when disabled', async () => {
     env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'false';
     const part = `${partPrefix}-LEARNING-OFF`;
-    const photo = await addPhoto(part, part, 'improvement');
+    const photo = await addPhoto(part, part, 'examples', part);
+    const broken = await addPhoto(part, `${part}-BROKEN`, 'examples', `${part}-BROKEN`);
+    const assisted = { badgeId: 'b3', values: [], text: '人が確定', elapsedSeconds: 7 };
+    const ai = { badgeId: null, values: [], text: 'AI 案', generator: { model: 'test', promptVersion: '1' } };
+    await annotations.confirm({ photo, ...assisted, badgeId: 'b2', aiSuggestion: ai }, randomUUID());
     await annotations.confirm({
-      photo, badgeId: 'b3', values: [], text: '人が確定', elapsedSeconds: 7,
-      aiSuggestion: { badgeId: 'b2', values: [], text: 'AI 案', generator: { model: 'test', promptVersion: '1' } },
+      photo, ...assisted, aiSuggestion: { ...ai, badgeId: 'b2' },
     }, randomUUID());
-    await confirm(photo); // A later manual confirmation must not erase the earlier correction.
+    await confirm(photo);
+    await annotations.confirm({ photo: broken, ...assisted, aiSuggestion: ai }, randomUUID());
+    const malformed = await db.photoProcessConfirmation.findFirstOrThrow({
+      where: { annotation: { sha256: broken.sha256, shootingTarget: broken.shootingTarget } },
+    });
+    await db.photoProcessConfirmation.update({ where: { id: malformed.id }, data: { values: 'broken' } });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const complete = vi.fn<TextCompletionPort['complete']>();
     const now = new Date('2099-12-09T19:30:00Z');
     const date = toJstDate(now);
@@ -278,57 +440,10 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
       expect(stored.corrections).toMatchObject({
         badgeConfusions: expect.arrayContaining([expect.objectContaining({ aiBadgeId: 'b2', humanBadgeId: 'b3' })]),
       });
+      expect(stored.candidates).not.toContainEqual(expect.objectContaining({ shootingTarget: broken.shootingTarget }));
+      expect(stored.candidates).not.toContainEqual(expect.objectContaining({ shootingTarget: photo.shootingTarget, badgeId: 'b2' }));
+      expect(warn).toHaveBeenCalledWith({ confirmationId: malformed.id }, 'invalid_photo_process_confirmation');
       expect(complete).not.toHaveBeenCalled();
-    } finally {
-      await db.photoProcessLearningSnapshot.deleteMany({ where: { date } });
-    }
-  });
-
-  it('compares both prompts on improvement gold, rejecting a regression and using the version of an adopted tie', async () => {
-    env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'true';
-    const part = `${partPrefix}-LEARNING-ON`;
-    const photos = await Promise.all([
-      addPhoto(part, `${part}-GOLD`, 'improvement'),
-      addPhoto(part, `${part}-HOLDOUT`, 'holdout'),
-      addPhoto(part, `${part}-PENDING`, 'improvement'),
-    ]);
-    const [gold, holdout, pending] = photos;
-    const text = `${gold.shootingTarget}：研削。`;
-    await annotations.confirm({
-      photo: gold, badgeId: 'b3', values: [], text, elapsedSeconds: 12,
-      aiSuggestion: { badgeId: 'b2', values: [], text: 'AI 案', generator: { model: 'test', promptVersion: '1' } },
-    }, randomUUID());
-    await confirm(holdout);
-    let regress = true;
-    const complete = vi.fn<TextCompletionPort['complete']>().mockImplementation(async ({ messages }) => {
-      const prompt = messages[1].content;
-      const input = JSON.parse(prompt.split('\n').at(-1)!);
-      const badgeId = regress && input.shootingTarget === gold.shootingTarget && prompt.includes('"examples"') ? 'b2' : 'b3';
-      return { model: 'test-hermes', rawText: JSON.stringify({ badgeId, values: [] }) };
-    });
-    const now = new Date('2099-12-10T19:30:00Z');
-    const date = toJstDate(now);
-    try {
-      const rejected = await runPhotoProcessLearningOnce(now, { db, text: { complete } });
-      expect(rejected.adoption).toMatchObject({ adopted: false, wins: 0, losses: 1 });
-      const prompts = complete.mock.calls.map(([request]) => request.messages[1].content);
-      expect(prompts.filter((prompt) => prompt.split('\n').at(-1)?.includes(gold.shootingTarget)))
-        .toEqual([expect.not.stringContaining('"examples"'), expect.stringContaining('"examples"')]);
-      expect(prompts.every((prompt) => !prompt.includes(holdout.shootingTarget))).toBe(true);
-
-      regress = false;
-      const adopted = await runPhotoProcessLearningOnce(now, { db, text: { complete } });
-      expect(adopted.adoption).toMatchObject({ adopted: true, wins: 0, losses: 0 });
-
-      complete.mockClear();
-      const service = new PhotoProcessSuggestionService(db, annotations, { complete });
-      await seedSuggestion(pending, PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION);
-      await service.generateForPart(part);
-      await service.generateForPart(part);
-      expect(complete).toHaveBeenCalledOnce();
-      expect(complete.mock.calls[0][0].messages[1].content).toContain('"examples"');
-      expect((await annotations.readDraft(part)).photos.find(({ shootingTarget }) => shootingTarget === pending.shootingTarget)
-        ?.suggestion?.generator.promptVersion).toBe('1+examples.2099-12-11');
     } finally {
       await db.photoProcessLearningSnapshot.deleteMany({ where: { date } });
     }

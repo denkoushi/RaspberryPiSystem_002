@@ -7,7 +7,7 @@ it('accounts for each original and current photo exactly once, including added c
   fc.assert(fc.property(
     fc.uniqueArray(fc.string({ minLength: 1 })), fc.array(fc.string({ minLength: 1 })),
     (originals, current) => {
-      const steps = originals.map((sha256) => ({ sha256, text: '' }));
+      const steps = originals.map((sha256) => ({ sha256, text: '', values: [] }));
       const elements = current.map((sha256, pageIndex) => ({
         kind: 'IMAGE', pageIndex, xRatio: 0, yRatio: 0, widthRatio: 1, heightRatio: 1,
         text: null, asset: { sha256, derivedFromAsset: null },

@@ -10,10 +10,10 @@ import { normalizeWorkInstructionPartNumber } from '../work-instructions/domain/
 import { PhotoProcessAnnotationService } from './photo-process-annotation.service.js';
 import { PhotoProcessBadgeService } from './photo-process-badge.service.js';
 import { photoProcessAnnotationKey, photoProcessSplit } from './photo-process-evaluation.js';
-import { photoProcessAdoptionSchema } from './photo-process-learning.js';
+import { photoProcessExamplesHash, readLatestPhotoProcessDecision } from './photo-process-learning.js';
 import {
   buildPhotoProcessSuggestionPrompt, checkPhotoProcessSuggestion, parsePhotoProcessSuggestion, photoProcessSuggestionText,
-  PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION, photoProcessPromptExamplesSchema,
+  PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION,
   type DrawingDimension, type PhotoProcessPromptExample, type SuggestionBadge, type SuggestionPhoto,
 } from './photo-process-suggestion.js';
 
@@ -21,11 +21,11 @@ const pendingParts = new Map<string, Promise<void>>();
 let generationTail = Promise.resolve();
 const defaultGenerator = { model: 'business_hermes', promptVersion: PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION };
 
-type SuggestionExamples = { date: Date; examples: readonly PhotoProcessPromptExample[] };
+type SuggestionExamples = { examples: readonly PhotoProcessPromptExample[] };
 
 function promptVersion(learning: SuggestionExamples | null) {
   return learning?.examples.length
-    ? `${PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION}+examples.${learning.date.toISOString().slice(0, 10)}`
+    ? `${PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION}+examples.${photoProcessExamplesHash(learning.examples).slice(0, 8)}`
     : PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION;
 }
 
@@ -97,12 +97,8 @@ export class PhotoProcessSuggestionService {
   }
 
   private async readAdoptedExamples(): Promise<SuggestionExamples | null> {
-    const snapshot = await this.db.photoProcessLearningSnapshot.findFirst({
-      orderBy: { date: 'desc' }, select: { date: true, adoption: true, candidates: true },
-    });
-    if (!snapshot || !photoProcessAdoptionSchema.safeParse(snapshot.adoption).data?.adopted) return null;
-    const examples = photoProcessPromptExamplesSchema.safeParse(snapshot.candidates);
-    return examples.success ? { date: snapshot.date, examples: examples.data } : null;
+    const latest = await readLatestPhotoProcessDecision(this.db);
+    return latest?.adopted ? { examples: latest.examples } : null;
   }
 
   private async *generatePhotos<Photo extends SuggestionPhoto>(

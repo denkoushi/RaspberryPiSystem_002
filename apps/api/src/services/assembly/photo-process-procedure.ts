@@ -18,6 +18,14 @@ export type PhotoProcessProcedureStep = {
   shootingTarget: string;
 };
 
+export function photoProcessProcedureCaption(step: Pick<PhotoProcessProcedureStep, 'text' | 'values'>): string {
+  const values = step.values
+    .filter(({ value }) => value.trim())
+    .map(({ name, value, unit }) => `${name} ${value.trim()}${unit}`)
+    .join('、');
+  return [step.text.trim(), values].filter(Boolean).join('\n');
+}
+
 const photosPerPage = 4;
 
 export function assemblePhotoProcessProcedure(photos: readonly ProcedurePhoto[], badges: readonly SuggestionBadge[]) {

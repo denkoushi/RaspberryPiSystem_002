@@ -12,7 +12,11 @@ export class ProcedureTermLearningScheduler extends CronBatchJob<unknown> {
       run: async signal => {
         const now = new Date();
         const results = await runProcedureTermLearningOnce({ now, signal });
-        if (!signal.aborted) await runPhotoProcessLearningOnce(now, { signal });
+        if (!signal.aborted && env.ASSEMBLY_PROCEDURE_TERM_LEARNING_ENABLED === 'true') {
+          await runPhotoProcessLearningOnce(now, { signal }).catch((err) => {
+            logger.warn({ err }, 'photo_process_learning_failed');
+          });
+        }
         return results;
       },
       onDone: results => logger.info({ results }, 'assembly_procedure_term_learning_completed'),

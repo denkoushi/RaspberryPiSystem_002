@@ -12,7 +12,7 @@ import { AssemblyProcedureDocumentService } from './assembly-procedure-document.
 import type { AssemblyProcedureOverlayElementInput } from './assembly-procedure-overlay.persistence.js';
 import { PhotoProcessAnnotationService } from './photo-process-annotation.service.js';
 import { PhotoProcessBadgeService } from './photo-process-badge.service.js';
-import { assemblePhotoProcessProcedure } from './photo-process-procedure.js';
+import { assemblePhotoProcessProcedure, photoProcessProcedureCaption } from './photo-process-procedure.js';
 
 const pendingDrafts = new Map<string, Promise<{ documentId: string }>>();
 
@@ -76,11 +76,7 @@ export class PhotoProcessProcedureService {
             kind: 'IMAGE', assetId, pageIndex, zIndex: index * 2, objectFit: 'contain',
             bbox: { xRatio, yRatio, widthRatio, heightRatio: 0.31 },
           });
-          const values = step.values
-            .filter(({ value }) => value.trim())
-            .map(({ name, value, unit }) => `${name} ${value.trim()}${unit}`)
-            .join('、');
-          const text = [step.text.trim(), values].filter(Boolean).join('\n');
+          const text = photoProcessProcedureCaption(step);
           if (text) {
             elements.push({
               kind: 'TEXT', text, pageIndex, zIndex: index * 2 + 1,

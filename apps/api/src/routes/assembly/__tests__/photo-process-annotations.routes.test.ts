@@ -122,12 +122,12 @@ describe('photo process annotation routes', () => {
       { ...baseRow, elapsedSeconds: 12, aiSuggestion: null },
       { ...baseRow, confirmedAt: new Date('2026-12-06T14:59:59Z'), elapsedSeconds: 20, aiSuggestion: null },
     ] as never);
-    const snapshot = vi.spyOn(prisma.photoProcessLearningSnapshot, 'findFirst').mockResolvedValue({
-      date: new Date('2026-12-07T00:00:00Z'),
+    const snapshot = vi.spyOn(prisma.photoProcessLearningSnapshot, 'findMany').mockResolvedValue([{
+      id: 'snapshot-1', date: new Date('2026-12-07T00:00:00Z'),
       corrections: { badgeConfusions: [{ count: 3 }, { count: 2 }], valueEdits: [{}], textEdits: 4 },
       adoption: { adopted: false, baseline: { cases: 2 } },
       documentEdits: { removedPhotos: 1, editedTexts: 0, addedPhotos: 2 },
-    } as never);
+    }] as never);
 
     expect((await app.inject(`${base}/metrics`)).statusCode).toBe(401);
     expect(confirmations).not.toHaveBeenCalled();

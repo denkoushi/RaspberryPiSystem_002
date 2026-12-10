@@ -67,6 +67,10 @@
 - Decision: 別の試験の仕組みを新しく並べず、既存の `AssemblyProcedureCaptionFeedback`・`AssemblyProcedureTextFeedback`・`AssemblyProcedureLearningSnapshot` と、その採用ルールを広げて閉ループにする。
   Rationale: 作りすぎを避け、既存の「直さず使えた割合」と同じ形で採否を決めるため。
   Date/Author: 2026-12-10
+- Decision (M5): 写真×工程の直しと採否は `PhotoProcessLearningSnapshot` に保存する。拠点×日の用語学習用 `AssemblyProcedureLearningSnapshot` に入れると、既存の読み手が扱うデータの形が変わるため。
+  M5 が作る候補は指示文に入れる「例」だけとし、「決まり」は開発の会話で人が追加する。
+  写真の学習は既存の用語学習の夜間処理に乗せ、`ASSEMBLY_PROCEDURE_TERM_LEARNING_ENABLED` が有効なときだけ動かす。
+  Date/Author: 2026-12-10
 - Decision: 正解集のうち、人だけで作る「取り置き分」を最初から分け、決まり作りやひな形作りには使わない。
   Rationale: 正解集の下書きはフロンティアモデルが作るため、フロンティア寄りの偏りが入る。取り置き分は人が確定した内容だけで構成し、偏りのない採点に使う。
   Date/Author: 2026-12-10(Fable のスケール意見)
