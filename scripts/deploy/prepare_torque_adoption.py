@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 
 try:
@@ -61,8 +62,8 @@ def git_fetch_main() -> None:
     run("git", "fetch", "origin", "main")
 
 
-def git_last_commit(*paths: str) -> str:
-    return run("git", "log", "-1", "--format=%H", "origin/main", "--", *paths).strip()
+def git_source_tree(sha: str) -> str:
+    return run("git", "ls-tree", "--full-tree", sha, "--", *SOURCE_CLOSURE)
 
 
 def git_contains(ancestor: str, head: str) -> bool:
@@ -149,6 +150,49 @@ def select_job(jobs: list[dict]) -> dict:
     raise PrepareError(f"not published yet: job '{JOB_NAME}' not found", 4)
 
 
+def published_job(sha: str) -> tuple[int, dict]:
+    runs = gh_json(
+        "run", "list", "--repo", SLUG, "--workflow", "ci.yml", "--commit", sha,
+        "--branch", "main", "--event", "push", "--json", "databaseId,status,conclusion",
+    )
+    if not runs:
+        raise PrepareError(f"not published yet: no main push CI run for {sha}", 4)
+    succeeded = [r for r in runs if r.get("conclusion") == "success"]
+    run_id = max(r["databaseId"] for r in (succeeded or runs))
+    return run_id, select_job(gh_paginated_jobs(run_id))
+
+
+def publication_candidates(pending: str, requested: str | None) -> Iterator[str]:
+    if requested is None or requested == pending:
+        yield pending
+        if requested is not None:
+            return
+    later = run("git", "rev-list", "--first-parent", "--reverse", f"{pending}..origin/main").splitlines()
+    pending_tree = git_source_tree(pending)
+    if requested is not None:
+        if requested not in later or git_source_tree(requested) != pending_tree:
+            raise PrepareError(f"source {requested} must be on main with the same torque source as {pending}")
+        yield requested
+        return
+    for sha in later:
+        if git_source_tree(sha) == pending_tree:
+            yield sha
+
+
+def select_publication(pending: str, requested: str | None) -> tuple[str, int, dict]:
+    first_error = None
+    for sha in publication_candidates(pending, requested):
+        try:
+            run_id, job = published_job(sha)
+        except PrepareError as exc:
+            if first_error is None:
+                first_error = exc
+        else:
+            return sha, run_id, job
+    assert first_error is not None
+    raise first_error
+
+
 def rewrite_block(text: str, values: dict) -> str:
     matches = BLOCK_RE.findall(text)
     if len(matches) != 1:
@@ -182,14 +226,26 @@ def select_blocked_prs(prs: list[dict], contains) -> list[int]:
 
 def pending_sha() -> str:
     git_fetch_main()
-    return git_last_commit(*SOURCE_CLOSURE)
+    return run(
+        "git", "log", "-1", "--first-parent", "--format=%H", "origin/main", "--", *SOURCE_CLOSURE
+    ).strip()
 
 
-def build_pr_body(v: dict) -> str:
+def source_is_adopted(pending: str, current: str) -> bool:
+    if pending == current:
+        return True
+    if git_source_tree(pending) != git_source_tree(current):
+        return False
+    return bool(
+        run("git", "branch", "--remotes", "--contains", current, "--list", "origin/main").strip()
+    )
+
+
+def build_pr_body(v: dict, pending: str) -> str:
     short = v["source_sha"][:8]
     pr = f"#{v['pr_number']}" if v.get("pr_number") else "ソース変更"
     return f"""## 概要
-{pr}({short})で作り直した torque-agent イメージを採用します。
+{pr}({pending[:8]})の torque-agent ソースを使ったイメージを採用します。
 
 - `scripts/deploy/release_artifact_contract.py` の `TORQUE_ADOPTION` を、{short} の main の CI run {v['origin_run_id']} / job {v['origin_job_id']}(`{JOB_NAME}`)が公開したイメージに差し替えます。
   - index `{v['index_digest']}`
@@ -231,7 +287,7 @@ def build_pr_body(v: dict) -> str:
 def cmd_status(_args) -> int:
     pending = pending_sha()
     current = adopted_sha(git_main_contract())
-    if pending == current:
+    if source_is_adopted(pending, current):
         print(f"adopted: {current}")
         return 0
     print(f"not adopted: newer torque source {pending} (current {current})")
@@ -240,21 +296,16 @@ def cmd_status(_args) -> int:
 
 def cmd_write(args) -> int:
     text = CONTRACT.read_text()
-    git_fetch_main()
-    sha = args.source_sha or git_last_commit(*SOURCE_CLOSURE)
+    pending = pending_sha()
     current = adopted_sha(git_main_contract())
-    if sha == current:
-        print(f"already adopted: {sha}")
+    if source_is_adopted(pending, current):
+        print(f"already adopted: {current}")
         return 0
-    runs = gh_json(
-        "run", "list", "--repo", SLUG, "--workflow", "ci.yml", "--commit", sha,
-        "--event", "push", "--json", "databaseId,status,conclusion",
+    requested = (
+        run("git", "rev-parse", "--verify", "--end-of-options", f"{args.source_sha}^{{commit}}").strip()
+        if args.source_sha else None
     )
-    if not runs:
-        raise PrepareError(f"not published yet: no push CI run for {sha}", 4)
-    succeeded = [r for r in runs if r.get("conclusion") == "success"]
-    run_id = max(r["databaseId"] for r in (succeeded or runs))
-    job = select_job(gh_paginated_jobs(run_id))
+    sha, run_id, job = select_publication(pending, requested)
     index_digest, index_raw = fetch_ghcr_index(sha)
     arm64, armv7 = pick_platform_digests(index_raw)
     values = {
@@ -262,10 +313,10 @@ def cmd_write(args) -> int:
         "armv7_digest": armv7, "origin_run_id": run_id, "origin_job_id": job["id"],
     }
     CONTRACT.write_text(rewrite_block(text, values))
-    found = gh_json("pr", "list", "--repo", SLUG, "--state", "merged", "--search", sha, "--json", "number")
+    found = gh_json("pr", "list", "--repo", SLUG, "--state", "merged", "--search", pending, "--json", "number")
     pr_number = found[0]["number"] if found else None
     if args.pr_body:
-        body = build_pr_body({**values, "pr_number": pr_number, "previous_sha": current})
+        body = build_pr_body({**values, "pr_number": pr_number, "previous_sha": current}, pending)
         Path(args.pr_body).write_text(body)
     for key, value in values.items():
         print(f"{key}: {value}")
@@ -275,8 +326,12 @@ def cmd_write(args) -> int:
 
 
 def cmd_update_blocked_prs(args) -> int:
-    git_fetch_main()
-    adoption = git_adoption_commit(adopted_sha(git_main_contract()))
+    pending = pending_sha()
+    current = adopted_sha(git_main_contract())
+    if not source_is_adopted(pending, current):
+        print(f"not adopted: newer torque source {pending} (current {current})")
+        return 0
+    adoption = git_adoption_commit(current)
     if not adoption:
         raise PrepareError("adoption commit for the current source_sha not found on origin/main")
     prs = gh_json(
