@@ -11,12 +11,13 @@ import { ensurePlanningBoardState } from './state.js';
 import { discoverGrindingScanSourceRowIds, grindingScanItems } from './write-scan-arrival.js';
 import { resolveCurrentProjectionInTransaction } from './write.js';
 
-async function firstGrindingItems(productNo: string, siteKey: string, includePieceOverrides = false) {
+// The candidate list and the completion write read the board the same way, piece overrides included.
+async function firstGrindingItems(productNo: string, siteKey: string) {
   const policy = await getResourceCategoryPolicy({ siteKey });
   const sourceRowIds = await discoverGrindingScanSourceRowIds(await listScheduleRowsByProductNo(productNo), policy);
   if (!sourceRowIds.length) return [];
   await ensurePlanningBoardState(siteKey);
-  const current = await resolveCurrentProjectionInTransaction({ client: prisma, siteKey, sourceRowIds, itemIds: [], policy, includePieceOverrides });
+  const current = await resolveCurrentProjectionInTransaction({ client: prisma, siteKey, sourceRowIds, itemIds: [], policy, includePieceOverrides: true });
   const items = grindingScanItems(current.byItemId.values(), (value) => value.trim() === productNo, policy);
   const first = new Map<string, GrindingPlanningBoardItem>();
   for (const item of items) {
@@ -45,7 +46,7 @@ export async function setGrindingScanCompletion(params: {
   orderNumber: string; rowId: string; siteKey: string; locationKey: string; intent: 'complete' | 'incomplete';
 }) {
   const { siteKey, locationKey, rowId, intent } = params;
-  const item = (await firstGrindingItems(params.orderNumber, siteKey, true)).find((entry) => completionRowId(entry) === rowId);
+  const item = (await firstGrindingItems(params.orderNumber, siteKey)).find((entry) => completionRowId(entry) === rowId);
   if (!item) throw new ApiError(404, '対象の研削工程が見つかりません', undefined, 'GRINDING_COMPLETION_ROW_NOT_FOUND');
   if (item.completionSource === 'import') {
     if (intent === 'incomplete') throw new ApiError(409, '外部完了は取消できません', undefined, 'EXTERNALLY_COMPLETED_ITEM');
