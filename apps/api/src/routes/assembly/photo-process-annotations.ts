@@ -61,7 +61,7 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
     return reply.code(201).send(await procedures.createDraftDocument(partNumber, actor));
   });
 
-  app.post(`${path}/parts/:partNumber/suggestions`, view, async (request, reply) => {
+  app.post(`${path}/parts/:partNumber/suggestions`, write, async (request, reply) => {
     const { partNumber: input } = z.object({ partNumber: label }).parse(request.params);
     const partNumber = normalizeWorkInstructionPartNumber(input);
     if (!partNumber) throw new ApiError(400, '品番が必要です');
