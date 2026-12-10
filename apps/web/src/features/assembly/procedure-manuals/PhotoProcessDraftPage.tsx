@@ -37,6 +37,9 @@ const photoKey = ({ rowId, publishedVersionId, step, assetId }: DraftPhoto) => J
 const draftKey = (part: string) => ['assembly', 'photo-process-draft', part] as const;
 
 type Selection = { key: string; openedAt: number; sequence: number; photo?: DraftPhoto };
+/** Machine names come from the production schedule as typed (full-width too); show them half-width, once each. */
+const machineLabels = (names: string[]) => [...new Set(names.map((name) => normalizeMachineName(name)).filter(Boolean))];
+
 type ConfirmInput = Parameters<typeof confirmDraftPhoto>[0];
 
 export function PhotoProcessDraftPage() {
@@ -65,7 +68,7 @@ export function PhotoProcessDraftPage() {
     const machineLabel = row.machineNames.map((value) => normalizeMachineName(value)).filter(Boolean).join('、');
     return { row, number, name, machine, machineLabel, all: [machine, number, name].join('\n') };
   }), [parts.data]);
-  const draft = useQuery({ queryKey: draftKey(part), queryFn: ({ signal }) => getPhotoDraft(part, signal), enabled: Boolean(part) });
+  const draft = useQuery({ queryKey: draftKey(part), queryFn: ({ signal }) => getPhotoDraft(part, signal).then((data) => ({ ...data, machineNames: machineLabels(data.machineNames) })), enabled: Boolean(part) });
   const photos = draft.data?.photos ?? [];
   const confirmedCount = photos.filter((photo) => photo.confirmation).length;
   const { refetch } = draft;

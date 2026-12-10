@@ -2,6 +2,8 @@ import clsx from 'clsx';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { normalizeFullMachineName, normalizeMachineName } from '../kiosk/productionSchedule/machineName';
+
 import { countAssemblyHomeBoard } from './assemblyHomeBoardPresentation';
 import {
   kioskAssemblyRecordApprovalPath,
@@ -182,8 +184,8 @@ export function AssemblyHomeBoard({ rows, loading, busySerialId, onReload, onSta
             return (
               <li key={row.id} className="border-b border-[#27313b] even:bg-white/[0.02] hover:bg-white/[0.05]">
                 <div className={clsx(GRID, 'min-h-[2.375rem]')}>
-                  <span className="min-w-0 self-center break-words px-3 py-1 font-bold" title={row.machineName}>
-                    {row.machineName}
+                  <span className="min-w-0 self-center break-words px-3 py-1 font-bold" title={normalizeFullMachineName(row.machineName)}>
+                    {normalizeMachineName(row.machineName)}
                   </span>
                   <span className="self-center truncate px-2.5 font-mono text-[0.8125rem] tabular-nums text-[#9fadb9]" title={row.productNo}>
                     {row.productNo}

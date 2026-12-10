@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { getProcedureManualAssignments, listAssemblyMachineNameCandidates, listProcedureManualPartCandidates, renameAssemblyProcedureDocument, replaceProcedureManualAssignments } from '../../../api/client';
 import { Dialog } from '../../../components/ui/Dialog';
 import { normalizeWorkInstructionPartNumber } from '../../../lib/workInstructionRules';
+import { normalizeMachineName } from '../../kiosk/productionSchedule/machineName';
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 
 import { procedureManualButtonBase, procedureManualButtonSelected, procedureManualButtonUnselected, procedureManualDialogAction } from './procedure-manual-button-styles';
@@ -164,14 +165,14 @@ export function ProcedureManualReattachPartDialog({ item, processes, currentPart
             {machinesLoading ? <p role="status" className="text-[#9fadb9]">検索中…</p> : machineError ? <p role="alert" className="text-red-400">{machineError}</p> : shownMachines.length === 0 ? <p className="text-[#9fadb9]">該当する機種がありません</p> : null}
             {shownMachines.map(machine => <button key={machine} type="button" aria-pressed={machineName === machine} disabled={busy}
               className={`${procedureManualButtonBase} min-h-14 shrink-0 break-all px-3.5 text-left font-mono text-[21px] font-bold disabled:opacity-40 ${machineName === machine ? procedureManualButtonSelected : procedureManualButtonUnselected}`}
-              onClick={() => selectMachine(machineName === machine ? '' : machine)}>{machine}</button>)}
+              onClick={() => selectMachine(machineName === machine ? '' : machine)}>{normalizeMachineName(machine)}</button>)}
           </div>
           {machinesHaveMore ? <p className="text-sm text-[#9fadb9]">数字を追加</p> : null}
         </section>
         <section aria-label="部品候補" className="flex h-[592px] min-h-0 min-w-0 flex-col gap-2 min-[900px]:h-auto">
           <h3 className="flex h-[30px] shrink-0 items-center gap-2.5 text-[15px] font-bold tracking-widest text-[#9fadb9]">部品
             {machineName ? <button type="button" aria-label="機種の絞り込みを外す" disabled={busy} onClick={() => selectMachine('')}
-              className={`${procedureManualButtonBase} ${procedureManualButtonSelected} h-[30px] !min-h-0 min-w-0 truncate !rounded-full px-3 font-mono text-base tracking-normal disabled:opacity-40`}>{machineName} ×</button> : null}
+              className={`${procedureManualButtonBase} ${procedureManualButtonSelected} h-[30px] !min-h-0 min-w-0 truncate !rounded-full px-3 font-mono text-base tracking-normal disabled:opacity-40`}>{normalizeMachineName(machineName)} ×</button> : null}
           </h3>
           <div className="grid min-h-0 grid-cols-2 content-start gap-2 overflow-auto pr-1 [&>button]:min-h-[72px] [&>button]:px-3.5 [&_.font-bold]:text-[21px] [&_.text-sm]:text-base">
             {loading ? <p role="status" className="col-span-2 text-[#9fadb9]">検索中…</p> : searchError ? <p role="alert" className="col-span-2 text-red-400">{searchError}</p> : candidates.length === 0 ? <p className="col-span-2 text-[#9fadb9]">該当する部品がありません</p> : null}

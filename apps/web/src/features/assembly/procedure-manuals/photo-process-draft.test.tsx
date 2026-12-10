@@ -338,4 +338,16 @@ describe('photo process draft', () => {
     fireEvent.click(dialog.getByRole('button', { name: '閉じる' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
+
+  it('shows machine names half-width and once each in the header and on the paper', async () => {
+    vi.mocked(getPhotoDraft).mockResolvedValue({ ...draft, machineNames: ['ｔｍ－２０ａ', 'TM-20A', 'ＫＸ５０'] });
+    show();
+    const paper = await selectPart();
+
+    const header = within(document.querySelector<HTMLElement>('.photo-process-top')!);
+    expect(header.getByText('TM-20A')).toBeInTheDocument();
+    expect(header.getByText('KX50')).toBeInTheDocument();
+    expect(header.queryByText('ｔｍ－２０ａ')).not.toBeInTheDocument();
+    expect(within(paper).getByText('TM-20A・KX50')).toBeInTheDocument();
+  });
 });
