@@ -529,8 +529,11 @@ it('opens all six screens from the menu and keeps schedule navigation inside the
   expect(screen.queryByRole('button', { name: '戻る' })).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: /FS100/ }));
   expect(await screen.findByRole('heading', { name: 'FS100' })).toBeInTheDocument();
+  const listReads = () => vi.mocked(api.get).mock.calls.filter(([path]) => path === '/mobile-placement/schedule-seibans').length;
+  const readsBeforeBack = listReads();
   fireEvent.click(screen.getByRole('button', { name: '戻る' }));
   expect(screen.getByRole('heading', { name: '日程' })).toBeInTheDocument();
+  await waitFor(() => expect(listReads()).toBe(readsBeforeBack + 1));
   await select('パレット');
   expect(await screen.findByRole('button', { name: 'パレット 16・0件' })).toBeInTheDocument();
   expect(screen.getByRole('group', { name: 'パレット番号' })).toHaveClass('grid-cols-8');
