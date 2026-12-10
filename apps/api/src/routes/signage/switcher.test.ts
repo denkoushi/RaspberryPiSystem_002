@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ verify: vi.fn(), list: vi.fn(), replace: vi.fn(), visualization: vi.fn() }));
+const mocks = vi.hoisted(() => ({ verify: vi.fn(), list: vi.fn(), replace: vi.fn(), visualization: vi.fn(), builtin: vi.fn() }));
 vi.mock('../../services/clients/client-device-auth.service.js', () => ({
   requireKioskClientDevice: async (key: unknown) => {
     if (key === 'tablet-key') return { clientDevice: { id: 'tablet' } };
@@ -19,10 +19,18 @@ vi.mock('../../services/signage/signage-switch.service.js', async (original) => 
   listSignageSwitchOptions: mocks.list,
   replaceSignageSchedules: mocks.replace,
 }));
-vi.mock('../../services/signage/signage.renderer.js', () => ({ SignageRenderer: class { renderVisualizationToBuffer = mocks.visualization; } }));
+vi.mock('../../services/signage/signage.renderer.js', async (original) => {
+  const { SignageRenderer } = await original<typeof import('../../services/signage/signage.renderer.js')>();
+  return { SignageRenderer: class extends SignageRenderer {
+    renderVisualizationToBuffer = mocks.visualization;
+    renderBuiltinPreviewToBuffer = mocks.builtin;
+  } };
+});
 
 import { signDueManagementToken, signKioskAccessToken } from '../../lib/auth.js';
+import { PdfStorage } from '../../lib/pdf-storage.js';
 import { prisma } from '../../lib/prisma.js';
+import { SignageService } from '../../services/signage/signage.service.js';
 import { signTestAccessToken } from '../../test/auth-session-fixture.js';
 import { registerSignageSwitchRoutes } from './switcher.js';
 
@@ -35,6 +43,14 @@ const payload = {
   displaySeconds: 30, clientDeviceIds: [id],
 };
 
+function managementHeaders(role: 'ADMIN' | 'MANAGER' | 'VIEWER' = 'MANAGER') {
+  const user = { id: 'user', username: 'user', role, status: 'ACTIVE', mfaEnabled: false };
+  vi.spyOn(prisma.authSession, 'findUnique').mockResolvedValue({
+    userId: user.id, user, expiresAt: new Date(Date.now() + 60_000), revokedAt: null,
+  } as never);
+  return { authorization: `Bearer ${signTestAccessToken(user as never)}` };
+}
+
 describe('signage switch entry points', () => {
   let app: ReturnType<typeof Fastify>;
   beforeEach(() => {
@@ -43,7 +59,7 @@ describe('signage switch entry points', () => {
     mocks.list.mockResolvedValue({ clients: [], schedules: [] });
     vi.spyOn(prisma.productionScheduleAccessPasswordConfig, 'findUnique').mockResolvedValue({ passwordChangedAt: pinVersion } as never);
     app = Fastify();
-    registerSignageSwitchRoutes(app, {} as never);
+    registerSignageSwitchRoutes(app, new SignageService());
   });
   afterEach(async () => { await app.close(); vi.restoreAllMocks(); });
 
@@ -72,6 +88,43 @@ describe('signage switch entry points', () => {
     expect(mocks.visualization).toHaveBeenCalledWith(id);
   });
 
+  it.each([
+    ['loans', 'default', {}],
+    ['self_inspection_machine_board', 'default', { targetMode: 'kiosk_active_sessions' }],
+    ['mobile_placement_parts_shelf_grid', 'default', {}],
+    ['kiosk_progress_overview', id, { deviceScopeKey: '工場' }],
+    ['kiosk_leader_order_cards', id, { deviceScopeKey: '工場', resourceCds: ['MC01'] }],
+  ] as const)('renders and caches %s for management and tablet use', async (kind, sourceId, config) => {
+    const layout = { layout: 'FULL', slots: [{ position: 'FULL', kind, config }] };
+    const findSchedule = vi.spyOn(prisma.signageSchedule, 'findUnique').mockResolvedValue({ enabled: false, layoutConfig: layout } as never);
+    mocks.builtin.mockResolvedValue(await sharp({ create: { width: 16, height: 9, channels: 3, background: '#ffffff' } }).png().toBuffer());
+    const url = `/thumbnail/${kind}/${sourceId}`;
+    const admin = await app.inject({ url: `/switcher${url}`, headers: managementHeaders() });
+    const tablet = await app.inject({ url: `${kiosk}${url}`, headers: {
+      ...device, 'x-signage-switch-token': signKioskAccessToken('signage-switch', 'tablet', '1h', pinVersion),
+    } });
+    expect(admin.statusCode).toBe(200);
+    expect(tablet.statusCode).toBe(200);
+    expect(admin.headers['content-type']).toBe('image/jpeg');
+    expect(tablet.rawPayload).toEqual(admin.rawPayload);
+    expect(await sharp(admin.rawPayload).metadata()).toMatchObject({ width: 320, height: 180 });
+    expect(mocks.builtin).toHaveBeenCalledExactlyOnceWith(layout);
+    if (sourceId === 'default') expect(findSchedule).not.toHaveBeenCalled();
+    else expect(findSchedule).toHaveBeenCalledExactlyOnceWith({ where: { id }, select: { layoutConfig: true } });
+  });
+
+  it('uses only the enabled PDF record values when converting the requested thumbnail', async () => {
+    const pdf = { id: 'stored-id', filePath: '/fixture/stored.pdf' };
+    const findPdf = vi.spyOn(prisma.signagePdf, 'findUnique').mockResolvedValueOnce(null).mockResolvedValueOnce(pdf as never);
+    const convert = vi.spyOn(PdfStorage, 'convertPdfToPages').mockResolvedValue([]);
+    const request = { url: `/switcher/thumbnail/pdf/${id}`, headers: managementHeaders() };
+    expect((await app.inject(request)).statusCode).toBe(404);
+    expect(convert).not.toHaveBeenCalled();
+    expect((await app.inject(request)).statusCode).toBe(404);
+    expect(findPdf).toHaveBeenLastCalledWith({ where: { id, enabled: true }, select: { id: true, filePath: true } });
+    expect(convert).toHaveBeenCalledExactlyOnceWith(pdf.id, pdf.filePath);
+  });
+
   it('keeps PIN rejection and rate limiting from the shared verifier', async () => {
     mocks.verify.mockResolvedValueOnce({ success: false }).mockRejectedValueOnce(Object.assign(new Error('Rate limited'), { statusCode: 429 }));
     const verify = () => app.inject({ method: 'POST', url: kiosk + '/verify', headers: device, payload: { password: '1234' } });
@@ -94,11 +147,7 @@ describe('signage switch entry points', () => {
   });
 
   it.each([['ADMIN', 200], ['MANAGER', 200], ['VIEWER', 403]] as const)('checks %s on the management route', async (role, status) => {
-    const user = { id: 'user', username: 'user', role, status: 'ACTIVE', mfaEnabled: false };
-    vi.spyOn(prisma.authSession, 'findUnique').mockResolvedValue({
-      userId: user.id, user, expiresAt: new Date(Date.now() + 60_000), revokedAt: null,
-    } as never);
-    const headers = { authorization: `Bearer ${signTestAccessToken(user as never)}` };
+    const headers = managementHeaders(role);
     expect((await app.inject({ method: 'POST', url: '/switcher/replace', headers, payload })).statusCode).toBe(status);
     expect(mocks.replace).toHaveBeenCalledTimes(role === 'VIEWER' ? 0 : 1);
   });

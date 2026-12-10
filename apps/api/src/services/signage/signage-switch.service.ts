@@ -3,7 +3,10 @@ import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
+
 import { repairLegacyScheduleTargets } from './schedule-targets.js';
+
+import type { SignageLayoutConfig } from './signage-layout.types.js';
 import type { SignageService } from './signage.service.js';
 
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
@@ -16,13 +19,14 @@ const builtinNames = {
 };
 
 export const signageThumbnailKind = z.enum(['web_page', 'pdf', 'csv_dashboard', 'visualization', 'chat']);
+export const signageBuiltinKind = z.enum(Object.keys(builtinNames) as Array<keyof typeof builtinNames>);
 
 export const signageSwitchSchema = z.object({
   contents: z.array(z.union([
     z.object({ type: signageThumbnailKind, id: z.string().guid() }).strict(),
     z.object({
       type: z.literal('builtin'),
-      kind: z.enum(Object.keys(builtinNames) as Array<keyof typeof builtinNames>),
+      kind: signageBuiltinKind,
       scheduleId: z.string().guid().optional(),
     }).strict(),
   ])).min(1).max(100),
@@ -32,7 +36,7 @@ export const signageSwitchSchema = z.object({
   ]),
   startsOn: z.iso.date().nullish(),
   endsOn: z.iso.date().nullish(),
-  displaySeconds: z.union([z.literal(15), z.literal(30), z.literal(60), z.literal(120)]),
+  displaySeconds: z.literal([30, 60, 120]),
   clientDeviceIds: z.array(z.string().guid()).min(1).max(500),
 }).refine(({ when }) => when.always || when.startTime < when.endTime, { path: ['when'], message: '終わりの時刻は、始まりより後にしてください' })
   .refine(({ startsOn, endsOn }) => !startsOn || !endsOn || startsOn <= endsOn, { path: ['endsOn'], message: '終わりの日は、始まりの日以降にしてください' });
@@ -86,7 +90,7 @@ export async function listSignageSwitchOptions(signage: SignageService) {
   };
 }
 
-/** null means the schedule remains unchanged; an empty remainder means delete. */
+/** null means the schedule remains unchanged; an empty remainder means disable. */
 export function planSignageReplacement(
   targetIds: string[],
   registered: ReadonlySet<string>,
@@ -97,6 +101,25 @@ export function planSignageReplacement(
   return candidates.filter((id) => registered.has(id) && !selectedIds.has(id));
 }
 
+export function resolveBuiltinLayout(kind: z.infer<typeof signageBuiltinKind>, layout?: Prisma.JsonValue) {
+  let config: Prisma.InputJsonObject = kind === 'self_inspection_machine_board'
+    ? { targetMode: 'kiosk_active_sessions' } : {};
+  if (kind === 'kiosk_progress_overview' || kind === 'kiosk_leader_order_cards') {
+    const slots = layout && typeof layout === 'object' && !Array.isArray(layout) ? layout.slots : null;
+    const slot = Array.isArray(slots) ? slots.find((entry) =>
+      entry && typeof entry === 'object' && !Array.isArray(entry) && entry.kind === kind,
+    ) : null;
+    const configured = slot && typeof slot === 'object' && !Array.isArray(slot) ? slot.config : null;
+    if (!configured || typeof configured !== 'object' || Array.isArray(configured) ||
+        typeof configured.deviceScopeKey !== 'string' || !configured.deviceScopeKey.trim()) return null;
+    const { resourceCds } = configured;
+    if (kind === 'kiosk_leader_order_cards' &&
+        (!Array.isArray(resourceCds) || !resourceCds.length || !resourceCds.every((cd) => typeof cd === 'string'))) return null;
+    config = configured;
+  }
+  return { layout: 'FULL', slots: [{ position: 'FULL', kind, config }] } satisfies SignageLayoutConfig;
+}
+
 function scheduleContent(
   content: Content,
   catalog: Awaited<ReturnType<typeof loadCatalog>>,
@@ -104,25 +127,12 @@ function scheduleContent(
 ): Pick<Prisma.SignageScheduleCreateManyInput, 'name' | 'contentType' | 'pdfId' | 'layoutConfig'> {
   if (content.type === 'builtin') {
     const { kind, scheduleId } = content;
-    let config: Prisma.InputJsonValue = kind === 'self_inspection_machine_board' ? { targetMode: 'kiosk_active_sessions' } : {};
-    if (kind === 'kiosk_progress_overview' || kind === 'kiosk_leader_order_cards') {
-      const layout = scheduleId ? schedules.get(scheduleId)?.layoutConfig : undefined;
-      const slots = layout && typeof layout === 'object' && !Array.isArray(layout) ? layout.slots : null;
-      const slot = Array.isArray(slots) ? slots.find((entry) =>
-        entry && typeof entry === 'object' && !Array.isArray(entry) && entry.kind === kind,
-      ) : null;
-      const configured = slot && typeof slot === 'object' && !Array.isArray(slot) ? slot.config : null;
-      if (!configured || typeof configured !== 'object' || Array.isArray(configured) ||
-          typeof configured.deviceScopeKey !== 'string' || !configured.deviceScopeKey.trim() ||
-          (kind === 'kiosk_leader_order_cards' && (!Array.isArray(configured.resourceCds) || !configured.resourceCds.length))) {
-        throw new ApiError(400, '選んだボードに設定がありません', undefined, 'INVALID_SIGNAGE_CONTENT');
-      }
-      config = configured as Prisma.InputJsonObject;
-    }
+    const layout = resolveBuiltinLayout(kind, scheduleId ? schedules.get(scheduleId)?.layoutConfig : undefined);
+    if (!layout) throw new ApiError(400, '選んだボードに設定がありません', undefined, 'INVALID_SIGNAGE_CONTENT');
     return {
-      name: builtinNames[content.kind],
+      name: builtinNames[kind],
       contentType: 'TOOLS',
-      layoutConfig: { layout: 'FULL', slots: [{ position: 'FULL', kind: content.kind, config }] },
+      layoutConfig: layout,
     };
   }
   const [web, pdfs, csv, visualization] = catalog;
@@ -153,7 +163,10 @@ function scheduleContent(
 
 export async function replaceSignageSchedules(input: SwitchInput): Promise<void> {
   const selected = new Set(input.clientDeviceIds);
-  const contents = new Map(input.contents.map((item) => [item.type === 'builtin' ? `builtin:${item.kind}` : `${item.type}:${item.id}`, item]));
+  const contents = new Map(input.contents.map((item) => [item.type === 'builtin'
+    ? `builtin:${item.kind}:${item.scheduleId ?? ''}` : `${item.type}:${item.id}`, item]));
+  const { when, startsOn, endsOn, displaySeconds } = input;
+  const permanent = when.always && !startsOn && !endsOn;
   const filters: CatalogFilters = {};
   const sourceIds: string[] = [];
   for (const item of contents.values()) {
@@ -171,29 +184,36 @@ export async function replaceSignageSchedules(input: SwitchInput): Promise<void>
         if ([...selected].some((id) => !byId.get(id)?.isSignage)) {
           throw new ApiError(400, 'サイネージ用に登録済みの端末を選んでください', undefined, 'INVALID_SIGNAGE_TARGET');
         }
-        await repairLegacyScheduleTargets(tx);
-        const schedules = await tx.signageSchedule.findMany({ where: { OR: [
+        if (permanent) await repairLegacyScheduleTargets(tx);
+        const source = { id: { in: sourceIds } };
+        const schedules = await tx.signageSchedule.findMany({ where: permanent ? { OR: [
           { enabled: true, OR: [{ targetClientDeviceIds: { isEmpty: true } }, { targetClientDeviceIds: { hasSome: [...selected] } }] },
-          { id: { in: sourceIds } },
-        ] } });
+          source,
+        ] } : source });
         const byScheduleId = new Map(schedules.map((schedule) => [schedule.id, schedule]));
         const catalog = await loadCatalog(tx, filters);
         const replacements = [...contents.values()].map((item) => scheduleContent(item, catalog, byScheduleId));
 
-        const removed: string[] = [];
-        for (const schedule of schedules) {
-          if (!schedule.enabled) continue;
-          const remainder = planSignageReplacement(schedule.targetClientDeviceIds, registered, selected);
-          if (remainder === null) continue;
-          if (remainder.length === 0) removed.push(schedule.id);
-          else await tx.signageSchedule.update({
-            where: { id: schedule.id },
-            data: { targetClientDeviceIds: remainder, targetClientKeys: remainder.map((id) => byId.get(id)!.apiKey) },
-          });
+        if (permanent) {
+          const signageIds = new Set(devices.filter((device) => device.isSignage).map(({ id }) => id));
+          for (const schedule of schedules) {
+            if (!schedule.enabled) continue;
+            const targets = schedule.targetClientDeviceIds;
+            const remainder = planSignageReplacement(targets, targets.length ? registered : signageIds, selected);
+            if (remainder === null) continue;
+            await tx.signageSchedule.update({
+              where: { id: schedule.id },
+              data: remainder.length === 0 ? { enabled: false }
+                : { targetClientDeviceIds: remainder, targetClientKeys: remainder.map((id) => byId.get(id)!.apiKey) },
+            });
+          }
         }
-        if (removed.length > 0) await tx.signageSchedule.deleteMany({ where: { id: { in: removed } } });
 
-        const { when, startsOn, endsOn, displaySeconds } = input;
+        // Reserve a distinct millisecond for this batch under the serializable transaction.
+        const latest = await tx.signageSchedule.findFirst({
+          where: { displaySeconds: { not: null } }, orderBy: { createdAt: 'desc' }, select: { createdAt: true },
+        });
+        const createdAt = new Date(Math.max(Date.now(), latest ? latest.createdAt.getTime() + 1 : 0));
         await tx.signageSchedule.createMany({
           data: replacements.map((content, index) => ({
             ...content,
@@ -205,6 +225,7 @@ export async function replaceSignageSchedules(input: SwitchInput): Promise<void>
             startsOn: startsOn ? new Date(startsOn) : null,
             endsOn: endsOn ? new Date(endsOn) : null,
             displaySeconds,
+            createdAt,
             priority: replacements.length - index - 1,
           })),
         });

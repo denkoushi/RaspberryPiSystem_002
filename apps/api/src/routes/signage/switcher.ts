@@ -1,4 +1,3 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import sharp from 'sharp';
 import { z } from 'zod';
 
@@ -9,14 +8,19 @@ import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.j
 import { requireKioskClientDevice } from '../../services/clients/client-device-auth.service.js';
 import { SHARED_DUE_MANAGEMENT_PASSWORD_LOCATION, verifyDueManagementAccessPasswordForToken } from '../../services/production-schedule/production-schedule-settings.service.js';
 import { signageCanvasLayoutSchema } from '../../services/signage/signage-canvas.js';
-import { listSignageSwitchOptions, replaceSignageSchedules, signageSwitchSchema, signageThumbnailKind } from '../../services/signage/signage-switch.service.js';
+import { listSignageSwitchOptions, replaceSignageSchedules, resolveBuiltinLayout, signageBuiltinKind, signageSwitchSchema, signageThumbnailKind } from '../../services/signage/signage-switch.service.js';
 import { SignageRenderer } from '../../services/signage/signage.renderer.js';
-import type { SignageService } from '../../services/signage/signage.service.js';
 import { VisualizationImageCache } from '../../services/signage/visualization-image-cache.js';
 import { getSignageWebCaptureService } from '../../services/signage/web-capture/signage-web-capture.service.js';
 
+import type { SignageService } from '../../services/signage/signage.service.js';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+
 const pinBody = z.object({ password: z.string().regex(/^\d{4}$/) });
-const thumbnailParams = z.object({ kind: signageThumbnailKind, id: z.string().guid() });
+const thumbnailParams = z.union([
+  z.object({ kind: signageThumbnailKind, id: z.string().guid() }),
+  z.object({ kind: signageBuiltinKind, id: z.union([z.literal('default'), z.string().guid()]) }),
+]);
 const purpose = 'signage-switch';
 
 async function authorizeTablet(request: FastifyRequest) {
@@ -46,9 +50,7 @@ export function registerSignageSwitchRoutes(app: FastifyInstance, signage: Signa
           }
           break;
         case 'pdf':
-          if (await prisma.signagePdf.findUnique({ where: { id, enabled: true }, select: { id: true } })) {
-            buffer = await renderer.renderPdfPreviewToBuffer(id);
-          }
+          buffer = await renderer.renderPdfPreviewToBuffer(id);
           break;
         case 'csv_dashboard':
           if (await prisma.csvDashboard.findUnique({ where: { id, enabled: true, configType: 'DASHBOARD' }, select: { id: true } })) {
@@ -65,6 +67,12 @@ export function registerSignageSwitchRoutes(app: FastifyInstance, signage: Signa
           const canvas = signageCanvasLayoutSchema.safeParse(schedule?.layoutConfig);
           if (canvas.success) buffer = await renderer.renderCanvasPreviewToBuffer(canvas.data);
           break;
+        }
+        default: {
+          const schedule = id === 'default' ? null : await prisma.signageSchedule.findUnique({ where: { id }, select: { layoutConfig: true } });
+          if (id !== 'default' && !schedule) break;
+          const layout = resolveBuiltinLayout(kind, schedule?.layoutConfig);
+          if (layout) buffer = await renderer.renderBuiltinPreviewToBuffer(layout);
         }
       }
       if (!buffer) throw unavailable();

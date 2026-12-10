@@ -27,6 +27,8 @@ describe('SignageSwitchForm', () => {
   it('shows the current assignment and confirms a dated, timed switch to multiple devices', async () => {
     const { onReplace, go } = setup();
     expect(go).toBeDisabled();
+    expect(within(screen.getByRole('region', { name: '期間・表示間隔' })).getAllByRole('button', { name: /^\d+秒$/ })
+      .map((button) => button.textContent)).toEqual(['30秒', '60秒', '120秒']);
     expect(screen.getByRole('checkbox', { name: 'キオスク進捗一覧' })).toBeDisabled();
     const currentCard = screen.getByRole('checkbox', { name: '持出一覧' }).closest('label')!;
     expect(within(currentCard).getByText(/マコ部屋/)).toBeInTheDocument();

@@ -4,7 +4,7 @@ import type { LibraryInputs, LibrarySource } from './hubModel';
 import type { QuickWhen } from './playlistModel';
 import type { SignageRotation } from '../../../api/client';
 
-export const DISPLAY_SECONDS = [15, 30, 60, 120] as const;
+export const DISPLAY_SECONDS = [30, 60, 120] as const;
 export type DisplaySeconds = typeof DISPLAY_SECONDS[number];
 
 export interface SignageSwitchClient {
@@ -15,7 +15,7 @@ export interface SignageSwitchClient {
 
 export function switchContent(source: LibrarySource) {
   switch (source.type) {
-    case 'builtin': return source;
+    case 'builtin': return { type: source.type, kind: source.kind, ...(source.scheduleId && { scheduleId: source.scheduleId }) };
     case 'chat': return { type: source.type, id: source.scheduleId };
     case 'web_page': return { type: source.type, id: source.webCaptureId };
     case 'pdf': return { type: source.type, id: source.pdfId };
@@ -51,7 +51,7 @@ export async function replaceSignage(input: SignageSwitchInput, token?: string) 
   await api.post(`${token ? kiosk : switcher}/replace`, input, { headers: token ? tokenHeaders(token) : undefined });
 }
 
-export async function loadSignageThumbnail(kind: Exclude<LibrarySource['type'], 'builtin'>, id: string, token: string | undefined, signal: AbortSignal) {
+export async function loadSignageThumbnail(kind: Exclude<LibrarySource['type'], 'builtin'> | Extract<LibrarySource, { type: 'builtin' }>['kind'], id: string, token: string | undefined, signal: AbortSignal) {
   const { data } = await api.get<Blob>(`${token ? kiosk : switcher}/thumbnail/${kind}/${encodeURIComponent(id)}`, {
     headers: token ? tokenHeaders(token) : undefined, responseType: 'blob', signal,
   });

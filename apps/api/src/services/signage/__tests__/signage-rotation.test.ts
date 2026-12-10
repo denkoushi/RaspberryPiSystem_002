@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { prisma } from '../../../lib/prisma.js';
 
 import { SignageService } from '../signage.service.js';
 
@@ -18,13 +20,29 @@ const schedule = (partial: Record<string, unknown>) => ({
   endTime: '23:59',
   priority: 0,
   enabled: true,
+  createdAt: new Date('2026-09-01'),
   ...partial,
 });
 
 function serviceWith(schedules: Array<Record<string, unknown>>) {
-  const db = { signageSchedule: { findMany: vi.fn().mockResolvedValue(schedules).mockResolvedValueOnce([]) }, clientDevice: { findMany: vi.fn() } };
+  const db = { signageSchedule: { findMany: vi.fn(async ({ where }) => where.targetClientKeys ? [] : schedules) } };
   return new SignageService(db as never);
 }
+
+function withContentSelection(schedules: Array<Record<string, unknown>>) {
+  vi.useFakeTimers();
+  vi.spyOn(prisma.signageEmergency, 'findFirst').mockResolvedValue(null);
+  const service = serviceWith(schedules);
+  vi.spyOn(service as unknown as {
+    buildScheduleResponse(row: { id: string }): Promise<unknown>;
+  }, 'buildScheduleResponse').mockImplementation(async ({ id }) => ({ scheduleId: id }));
+  return service;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe('SignageService.getRotationForClient', () => {
   it('rotates through the schedules that match now, highest priority first, and reports the time to the next switch', async () => {
@@ -75,5 +93,62 @@ describe('SignageService.getRotationForClient', () => {
 
     const empty = await serviceWith([]).getRotationForClient('key-a', NOW);
     expect(empty.scheduleIds).toEqual([]);
+  });
+});
+
+describe('signage switch priority in content and rotation', () => {
+  const device = 'key-a';
+  const legacy = schedule({ id: 'legacy', priority: 100 });
+  const overrides = { displaySeconds: 30, targetClientDeviceIds: [device] };
+
+  it.each([
+    ['time', { startTime: '14:30', endTime: '15:00' }, '2026-09-30T05:29:59Z', '2026-09-30T06:00:00Z'],
+    ['period', { startsOn: new Date('2026-09-30'), endsOn: new Date('2026-09-30') }, '2026-09-29T14:59:59Z', '2026-09-30T15:00:00Z'],
+  ] as const)('restores the earlier schedule outside the %s window', async (_name, window, before, after) => {
+    const service = withContentSelection([
+      legacy, schedule({ ...overrides, ...window, id: 'switch' }),
+    ]);
+    for (const [instant, id] of [[new Date(before), 'legacy'], [NOW, 'switch'], [new Date(after), 'legacy']] as const) {
+      vi.setSystemTime(instant);
+      expect(await service.getContent({ clientDeviceId: device })).toEqual({ scheduleId: id });
+      expect((await service.getRotationForClient(device, instant)).scheduleIds).toEqual([id]);
+    }
+  });
+
+  it('rotates only the latest matching batch, even when an older batch has higher priority', async () => {
+    const createdAt = new Date('2026-09-29');
+    const now = new Date('2026-09-30T05:32:30Z');
+    const service = withContentSelection([
+      legacy,
+      schedule({ ...overrides, id: 'old', priority: 90 }),
+      schedule({ ...overrides, id: 'new-short', priority: 1, createdAt }),
+      schedule({ ...overrides, id: 'new-long', createdAt, displaySeconds: 60 }),
+      schedule({ ...overrides, id: 'later-off-hours', createdAt: NOW, endTime: '08:00' }),
+    ]);
+    vi.setSystemTime(now);
+    expect(await service.getRotationForClient(device, now)).toEqual({
+      scheduleIds: ['new-short', 'new-long'], currentIndex: 1, secondsUntilSwitch: 30, isFallback: false,
+    });
+    expect(await service.getContent({ clientDeviceId: device })).toEqual({ scheduleId: 'new-long' });
+  });
+
+  it('preserves the legacy priority, rotation and split fallback on an untargeted device', async () => {
+    const service = withContentSelection([
+      legacy,
+      schedule({ id: 'split', contentType: 'SPLIT', priority: 1 }),
+      schedule({ ...overrides, id: 'switch' }),
+    ]);
+    const otherDevice = 'key-b';
+    vi.setSystemTime(NOW);
+    const rotation = await service.getRotationForClient(otherDevice, NOW);
+    expect(rotation).toEqual({ scheduleIds: ['legacy', 'split'], currentIndex: 0, secondsUntilSwitch: 20, isFallback: false });
+    expect(await service.getContent({ clientDeviceId: otherDevice })).toEqual({ scheduleId: 'legacy' });
+
+    const saturday = new Date('2026-10-03T05:32:10Z');
+    vi.setSystemTime(saturday);
+    expect(await service.getRotationForClient(otherDevice, saturday)).toEqual({
+      scheduleIds: ['split'], currentIndex: 0, secondsUntilSwitch: null, isFallback: true,
+    });
+    expect(await service.getContent({ clientDeviceId: otherDevice })).toEqual({ scheduleId: 'split' });
   });
 });

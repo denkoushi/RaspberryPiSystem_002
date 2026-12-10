@@ -15,8 +15,8 @@ export type LibrarySource =
   | { type: 'pdf'; pdfId: string }
   | { type: 'csv_dashboard'; csvDashboardId: string }
   | { type: 'visualization'; visualizationDashboardId: string }
-  | { type: 'builtin'; kind: BuiltinDataKind; scheduleId?: string }
-  | { type: 'chat'; scheduleId: string };
+  | { type: 'builtin'; kind: BuiltinDataKind; scheduleId?: string; configKey?: string }
+  | { type: 'chat'; scheduleId: string; layoutKey?: string };
 
 export type BuiltinDataKind =
   | 'loans'
@@ -54,6 +54,14 @@ export function slotsOfSchedule(schedule: Pick<SignageSchedule, 'contentType' | 
   return schedule.contentType === 'SPLIT' ? [loans, ...pdfSlot] : [loans];
 }
 
+function jsonKey(value: unknown): string {
+  return JSON.stringify(value, (_key, entry: unknown) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+    const fields = Object.entries(entry);
+    return Object.fromEntries(fields.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  });
+}
+
 export function slotMatchesSource(slot: SignageSlot, source: LibrarySource): boolean {
   const config = slot.config as SignageSlot['config'] & Record<string, unknown>;
   switch (source.type) {
@@ -66,14 +74,17 @@ export function slotMatchesSource(slot: SignageSlot, source: LibrarySource): boo
     case 'visualization':
       return slot.kind === 'visualization' && config.visualizationDashboardId === source.visualizationDashboardId;
     case 'builtin':
-      return slot.kind === source.kind;
+      return slot.kind === source.kind && (source.configKey === undefined || jsonKey(slot.config) === source.configKey);
     case 'chat':
       return false;
   }
 }
 
 export function scheduleMatchesSource(schedule: SignageLibrarySchedule, source: LibrarySource): boolean {
-  return source.type === 'chat' ? schedule.id === source.scheduleId : slotsOfSchedule(schedule).some((slot) => slotMatchesSource(slot, source));
+  if (source.type === 'chat') {
+    return source.layoutKey === undefined ? schedule.id === source.scheduleId : jsonKey(schedule.layoutConfig) === source.layoutKey;
+  }
+  return slotsOfSchedule(schedule).some((slot) => slotMatchesSource(slot, source));
 }
 
 export function countUsage(schedules: SignageLibrarySchedule[], source: LibrarySource): number {
@@ -132,17 +143,19 @@ export function buildContentLibrary(inputs: LibraryInputs): LibraryItem[] {
   }
   for (const builtin of BUILTIN_DATA_ITEMS) {
     const needsConfig = builtin.kind === 'kiosk_progress_overview' || builtin.kind === 'kiosk_leader_order_cards';
-    const configured = needsConfig ? schedules.find((schedule) =>
-      slotsOfSchedule(schedule).some((slot) => slot.kind === builtin.kind),
-    ) : undefined;
-    push({
-      key: `builtin:${builtin.kind}`,
-      kind: 'data',
-      name: builtin.name,
-      meta: 'データ',
-      warning: null,
-      source: { type: 'builtin', kind: builtin.kind, ...(configured && { scheduleId: configured.id }) },
-    });
+    const configs = new Map<string, string>();
+    if (needsConfig) for (const schedule of schedules) {
+      const config = slotsOfSchedule(schedule).find((slot) => slot.kind === builtin.kind)?.config;
+      if (!config?.deviceScopeKey?.trim() || (builtin.kind === 'kiosk_leader_order_cards' && !config.resourceCds?.length)) continue;
+      const key = jsonKey(config);
+      if (!configs.has(key)) configs.set(key, schedule.id);
+    }
+    const source: LibrarySource = { type: 'builtin', kind: builtin.kind };
+    const item = { key: `builtin:${builtin.kind}`, kind: 'data', name: builtin.name, meta: 'データ', warning: null } as const;
+    if (configs.size === 0) push({ ...item, source });
+    else for (const [configKey, scheduleId] of configs) {
+      push({ ...item, key: `${item.key}:${scheduleId}`, source: { ...source, scheduleId, configKey } });
+    }
   }
   for (const pdf of inputs.pdfs) {
     push({
@@ -154,15 +167,21 @@ export function buildContentLibrary(inputs: LibraryInputs): LibraryItem[] {
       source: { type: 'pdf', pdfId: pdf.id },
     });
   }
+  const chats = new Map<string, SignageLibrarySchedule>();
   for (const schedule of schedules) {
     if (classifyScheduleContent(schedule) !== 'chat') continue;
+    const layoutKey = jsonKey(schedule.layoutConfig);
+    const prior = chats.get(layoutKey);
+    if (!prior || (!prior.enabled && schedule.enabled)) chats.set(layoutKey, schedule);
+  }
+  for (const [layoutKey, schedule] of chats) {
     push({
       key: `chat:${schedule.id}`,
       kind: 'chat',
       name: schedule.name,
       meta: schedule.enabled ? 'Chat で作成' : 'Chat で作成 · 無効',
       warning: null,
-      source: { type: 'chat', scheduleId: schedule.id },
+      source: { type: 'chat', scheduleId: schedule.id, layoutKey },
     });
   }
 
