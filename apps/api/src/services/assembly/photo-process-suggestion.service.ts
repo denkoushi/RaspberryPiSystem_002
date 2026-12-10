@@ -3,7 +3,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
 import type { TextCompletionPort } from '../inference/ports/text-completion.port.js';
-import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
+import { createBusinessHermesSession } from '../inference/runtime/business-hermes-session.js';
 import { normalizeFhincd } from '../part-measurement/template-candidate-rules.js';
 import { normalizeWorkInstructionPartNumber } from '../work-instructions/domain/normalization.js';
 
@@ -112,9 +112,8 @@ export class PhotoProcessSuggestionService {
     const badges = await this.readBadges();
     const dimensionsByPart = new Map<string, DrawingDimension[]>();
     const background = env.BUSINESS_HERMES_BACKGROUND_ENABLED === 'true';
-    let runtime: ReturnType<typeof getLocalLlmRuntimeController> | undefined;
+    const session = createBusinessHermesSession({ skip: Boolean(this.text) || background });
     let port = this.text;
-    let ready = false;
     try {
       for (const photo of photos) {
         signal?.throwIfAborted();
@@ -130,11 +129,7 @@ export class PhotoProcessSuggestionService {
         let failed = false;
         try {
           port ??= getInferenceRuntime().createTextCompletionPort();
-          if (!this.text && !background) runtime ??= getLocalLlmRuntimeController();
-          if (runtime && !ready) {
-            await runtime.ensureReady('business_hermes');
-            ready = true;
-          }
+          await session.ensureReady();
           generated = await this.generate(photo, badges, dimensions, port, { background, learning, version, signal });
           if (!generated.suggestion) {
             logger.warn({ partNumber: photo.partNumber, shootingTarget: photo.shootingTarget }, 'invalid photo process suggestion');
@@ -147,7 +142,7 @@ export class PhotoProcessSuggestionService {
         yield { photo, ...generated, failed };
       }
     } finally {
-      if (ready) await runtime?.release('business_hermes');
+      await session.release();
     }
   }
 
