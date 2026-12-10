@@ -116,3 +116,13 @@ internal class GrindingIdle(private val timeoutMs: Long) {
         return true
     }
 }
+
+internal object GrindingLowBattery {
+    const val THRESHOLD_PERCENT = 10
+
+    /** Two short flashes, then a pause. */
+    val PATTERN = listOf(true to 300L, false to 300L, true to 300L, false to 4_100L)
+
+    fun shouldBlink(level: Int, scale: Int, plugged: Boolean): Boolean =
+        !plugged && level >= 0 && scale > 0 && level * 100 <= THRESHOLD_PERCENT * scale
+}
