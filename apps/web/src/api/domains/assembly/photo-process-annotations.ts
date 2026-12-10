@@ -1,0 +1,112 @@
+import { api } from '../../http';
+
+export const photoProcessBadgeColors = [
+  '#8ecae6', '#ffb703', '#fb8500', '#90be6d', '#c77dff', '#f28482',
+  '#4cc9f0', '#e9c46a', '#a3b18a', '#ff99c8', '#bde0fe', '#cdb4db',
+] as const;
+
+export type BadgeColor = (typeof photoProcessBadgeColors)[number];
+
+type BadgeField = {
+  id: string;
+  name: string;
+  unit: string;
+  retired: boolean;
+  definitionVersion: number;
+};
+
+export type ProcessBadge = {
+  id: string;
+  name: string;
+  color: BadgeColor;
+  enabled: boolean;
+  fields: BadgeField[];
+};
+
+export type PhotoFieldValue = {
+  fieldId: string;
+  definitionVersion: number;
+  value: string;
+  source: 'DRAWING' | 'PROCEDURE' | 'MEASURED' | null;
+};
+
+export type PhotoConfirmation = {
+  id: number;
+  badgeId: string;
+  values: PhotoFieldValue[];
+  text: string;
+};
+
+type PhotoLocation = {
+  partNumber: string;
+  shootingTarget: string;
+  rowId: string;
+  publishedVersionId: string;
+  step: number;
+  assetId: string;
+  sha256: string;
+};
+
+export type DraftPhoto = PhotoLocation & {
+  memo: string;
+  confirmation: PhotoConfirmation | null;
+};
+
+export type PhotoDraft = {
+  partNumber: string;
+  partName: string | null;
+  machineNames: string[];
+  photos: DraftPhoto[];
+};
+
+type ConfirmPhotoInput = {
+  photo: DraftPhoto;
+  badgeId: string;
+  values: PhotoFieldValue[];
+  text: string;
+  elapsedSeconds: number;
+  employeeTagUid?: string;
+};
+
+type BadgeChange = Partial<Pick<ProcessBadge, 'name' | 'color' | 'enabled'>> & { move?: 'up' | 'down' };
+
+const path = '/assembly/photo-process-annotations';
+
+export async function listPhotoDraftParts(q: string, offset: number, signal: AbortSignal) {
+  const { data } = await api.get<{ parts: string[]; hasMore: boolean }>(`${path}/parts`, { params: { q, offset }, signal });
+  return data;
+}
+
+export async function getPhotoDraft(partNumber: string, signal: AbortSignal) {
+  const { data } = await api.get<PhotoDraft>(`${path}/draft`, { params: { partNumber }, signal });
+  return data;
+}
+
+export async function getPhotoDraftImage(assetId: string) {
+  const { data } = await api.get<Blob>(`${path}/photos/${encodeURIComponent(assetId)}`, { responseType: 'blob' });
+  return data;
+}
+
+export async function confirmDraftPhoto({ photo, ...input }: ConfirmPhotoInput) {
+  const { partNumber, shootingTarget, rowId, publishedVersionId, step, assetId, sha256 } = photo;
+  const { data } = await api.post<PhotoConfirmation>(`${path}/confirmations`, {
+    ...input,
+    photo: { partNumber, shootingTarget, rowId, publishedVersionId, step, assetId, sha256 },
+  });
+  return data;
+}
+
+export async function listPhotoProcessBadges() {
+  const { data } = await api.get<ProcessBadge[]>(`${path}/badges`);
+  return data;
+}
+
+export async function addPhotoProcessBadge(input: Pick<ProcessBadge, 'name' | 'color'>) {
+  const { data } = await api.post<ProcessBadge>(`${path}/badges`, input);
+  return data;
+}
+
+export async function changePhotoProcessBadge(id: string, change: BadgeChange) {
+  const { data } = await api.patch<ProcessBadge[]>(`${path}/badges/${encodeURIComponent(id)}`, change);
+  return data;
+}

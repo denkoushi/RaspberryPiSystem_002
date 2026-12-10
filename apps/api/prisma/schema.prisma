@@ -7222,3 +7222,78 @@ model StocktakeSetting {
   enabled   Boolean  @default(true)
   updatedAt DateTime @updatedAt
 }
+
+model ProcessBadge {
+  id            String                     @id @default(uuid())
+  name          String                     @db.VarChar(80)
+  color         String                     @db.VarChar(7)
+  enabled       Boolean                    @default(true)
+  sortOrder     Int
+  owner         String                     @default("core")
+  fields        BadgeField[]
+  confirmations PhotoProcessConfirmation[]
+
+  @@index([sortOrder, id])
+}
+
+model BadgeField {
+  id                String       @id
+  badgeId           String
+  name              String
+  unit              String       @default("")
+  valueType         String       @default("TEXT")
+  sortOrder         Int
+  retired           Boolean      @default(false)
+  definitionVersion Int          @default(1)
+  badge             ProcessBadge @relation(fields: [badgeId], references: [id], onDelete: Restrict)
+
+  @@index([badgeId, sortOrder])
+}
+
+model PhotoProcessAnnotation {
+  id             String                         @id @default(uuid())
+  sha256         String                         @db.VarChar(64)
+  shootingTarget String                         @db.VarChar(200)
+  crossPartKey   String?
+  sources        PhotoProcessAnnotationSource[]
+  confirmations  PhotoProcessConfirmation[]
+
+  @@unique([sha256, shootingTarget])
+}
+
+/// Snapshots of the published photo locations used in confirmations.
+model PhotoProcessAnnotationSource {
+  id                 String                     @id @default(uuid())
+  annotationId       String
+  partNumber         String                     @db.VarChar(200)
+  rowId              String
+  publishedVersionId String
+  step               BigInt
+  assetId            String
+  mimeType           String                     @db.VarChar(64)
+  memo               String
+  annotation         PhotoProcessAnnotation     @relation(fields: [annotationId], references: [id], onDelete: Restrict)
+  confirmations      PhotoProcessConfirmation[]
+
+  @@unique([annotationId, rowId, publishedVersionId, step, assetId], map: "PhotoProcessAnnotationSource_location_key")
+  @@index([partNumber])
+  @@index([assetId])
+}
+
+model PhotoProcessConfirmation {
+  id             Int                          @id @default(autoincrement())
+  annotationId   String
+  sourceId       String
+  badgeId        String
+  values         Json
+  text           String
+  clientDeviceId String
+  employeeId     String?
+  confirmedAt    DateTime                     @default(now())
+  elapsedSeconds Int
+  annotation     PhotoProcessAnnotation       @relation(fields: [annotationId], references: [id], onDelete: Restrict)
+  source         PhotoProcessAnnotationSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  badge          ProcessBadge                 @relation(fields: [badgeId], references: [id], onDelete: Restrict)
+
+  @@index([annotationId, id])
+}

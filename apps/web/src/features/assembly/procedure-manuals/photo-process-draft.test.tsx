@@ -1,0 +1,145 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  addPhotoProcessBadge, changePhotoProcessBadge, confirmDraftPhoto, getPhotoDraft, getPhotoDraftImage,
+  listPhotoDraftParts, listPhotoProcessBadges, type DraftPhoto, type ProcessBadge,
+} from '../../../api/domains/assembly/photo-process-annotations';
+import { PhotoProcessDraftPage } from './PhotoProcessDraftPage';
+
+vi.mock('../../../api/domains/assembly/photo-process-annotations', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../api/domains/assembly/photo-process-annotations')>(),
+  addPhotoProcessBadge: vi.fn(), changePhotoProcessBadge: vi.fn(), confirmDraftPhoto: vi.fn(),
+  getPhotoDraft: vi.fn(), getPhotoDraftImage: vi.fn(), listPhotoDraftParts: vi.fn(), listPhotoProcessBadges: vi.fn(),
+}));
+
+const partNumber = 'TEST-A';
+const makePhoto = (id: number, shootingTarget: string, step: number): DraftPhoto => ({
+  partNumber, shootingTarget, step, rowId: `row-${id}`, publishedVersionId: `version-${id}`,
+  assetId: `asset-${id}`, sha256: `hash-${id}`, memo: `メモ${id}`, confirmation: null,
+});
+const photos = [
+  makePhoto(1, '切削', 1), makePhoto(2, '切削', 2), makePhoto(3, '研削', 1),
+  makePhoto(4, '研削', 2), makePhoto(5, '研削', 3),
+];
+const first: ProcessBadge = {
+  id: 'b2', name: '切削', color: '#ffb703', enabled: true,
+  fields: [{ id: 'b2-f4', name: '切込み', unit: 'mm', definitionVersion: 1, retired: false }],
+};
+const second: ProcessBadge = { id: 'b3', name: '研削', color: '#fb8500', enabled: true, fields: [] };
+
+function show() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><PhotoProcessDraftPage /></MemoryRouter></QueryClientProvider>);
+}
+
+async function selectPart() {
+  await screen.findByRole('option', { name: partNumber });
+  fireEvent.change(screen.getByRole('combobox', { name: '品番' }), { target: { value: partNumber } });
+  return screen.findByRole('region', { name: '下書き 1/2' });
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(listPhotoDraftParts).mockResolvedValue({ parts: [partNumber], hasMore: false });
+  vi.mocked(getPhotoDraft).mockResolvedValue({ partNumber, partName: '試験部品', machineNames: ['試験機'], photos });
+  vi.mocked(listPhotoProcessBadges).mockResolvedValue([first, second]);
+  vi.mocked(getPhotoDraftImage).mockResolvedValue(new Blob(['image']));
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:photo-process-test';
+    static revokeObjectURL = () => undefined;
+  });
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('photo process draft', () => {
+  it('searches and selects a part, shows four step-ordered photos per sheet, and advances when confirmed', async () => {
+    vi.mocked(confirmDraftPhoto).mockImplementation(async (input) => ({
+      id: 90, badgeId: input.badgeId, values: input.values, text: input.text,
+    }));
+    show();
+    fireEvent.change(screen.getByRole('searchbox', { name: '品番検索' }), { target: { value: 'TEST' } });
+    await waitFor(() => expect(listPhotoDraftParts).toHaveBeenCalledWith('TEST', 0, expect.any(AbortSignal)));
+    const page = await selectPart();
+    expect(screen.getAllByText('試験機')).toHaveLength(3);
+    expect(within(page).getAllByRole('button').map((row) => row.getAttribute('aria-label')))
+      .toEqual(['切削 手順1', '切削 手順2', '研削 手順1', '研削 手順2']);
+    const nextPage = screen.getByRole('region', { name: '下書き 2/2' });
+    expect(within(nextPage).getByRole('heading', { name: '研削' })).toBeInTheDocument();
+    expect(within(nextPage).getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByLabelText('確定数')).toHaveTextContent('0 / 5');
+
+    fireEvent.click(within(page).getByRole('button', { name: '切削 手順1' }));
+    const editor = within(screen.getByRole('complementary', { name: '写真の確定' }));
+    expect(editor.getByText(/切削・手順1.*メモ1/)).toBeInTheDocument();
+    expect(editor.getByRole('button', { name: '確定' })).toBeDisabled();
+    fireEvent.click(editor.getByRole('button', { name: '切削' }));
+    fireEvent.change(editor.getByLabelText('切込み'), { target: { value: '0.25' } });
+    fireEvent.change(editor.getByLabelText('切込みの出どころ'), { target: { value: 'MEASURED' } });
+    fireEvent.change(editor.getByLabelText('文章'), { target: { value: '切込み0.25mmで加工する。' } });
+    fireEvent.click(editor.getByRole('button', { name: '確定' }));
+    expect(await editor.findByText(/切削・手順2.*メモ2/)).toBeInTheDocument();
+    expect(screen.getByLabelText('確定数')).toHaveTextContent('1 / 5');
+    expect(confirmDraftPhoto).toHaveBeenCalledOnce();
+    expect(vi.mocked(confirmDraftPhoto).mock.calls[0][0]).toMatchObject({
+      photo: photos[0], elapsedSeconds: expect.any(Number), badgeId: 'b2', text: '切込み0.25mmで加工する。',
+      values: [{ fieldId: 'b2-f4', definitionVersion: 1, value: '0.25', source: 'MEASURED' }],
+    });
+
+    fireEvent.click(within(page).getByRole('button', { name: '切削 手順1' }));
+    expect(editor.getByLabelText('切込み')).toHaveValue('0.25');
+    expect(editor.getByLabelText('切込みの出どころ')).toHaveValue('MEASURED');
+    expect(editor.getByLabelText('文章')).toHaveValue('切込み0.25mmで加工する。');
+  });
+
+  it('retains the open form and count when confirmation fails', async () => {
+    vi.mocked(confirmDraftPhoto).mockRejectedValue(new Error('写真を保存できませんでした'));
+    show();
+    const page = await selectPart();
+    fireEvent.click(within(page).getByRole('button', { name: '切削 手順1' }));
+    const editor = within(screen.getByRole('complementary', { name: '写真の確定' }));
+    fireEvent.click(editor.getByRole('button', { name: '研削' }));
+    fireEvent.change(editor.getByLabelText('文章'), { target: { value: '入力中' } });
+    fireEvent.click(editor.getByRole('button', { name: '確定' }));
+    expect(await editor.findByRole('alert')).toHaveTextContent('写真を保存できませんでした');
+    expect(editor.getByLabelText('文章')).toHaveValue('入力中');
+    expect(screen.getByLabelText('確定数')).toHaveTextContent('0 / 5');
+  });
+
+  it('edits name, color, enabled state, display order and adds a badge in the candidate dialog', async () => {
+    let badges = [first, second];
+    vi.mocked(changePhotoProcessBadge).mockImplementation(async (id, { move, ...patch }) => {
+      badges = badges.map((badge) => badge.id === id ? { ...badge, ...patch } : badge);
+      if (move) badges = [...badges].reverse();
+      return badges;
+    });
+    vi.mocked(addPhotoProcessBadge).mockResolvedValue({ ...second, id: 'new', name: '新しいバッジ' });
+    show();
+    const open = screen.getByRole('button', { name: 'バッジ候補' });
+    await waitFor(() => expect(open).toBeEnabled());
+    fireEvent.click(open);
+    const dialog = within(screen.getByRole('dialog', { name: 'バッジ候補' }));
+    const name = dialog.getByLabelText('名前');
+    fireEvent.change(name, { target: { value: '粗切削' } });
+    fireEvent.blur(name);
+    expect(await dialog.findByRole('button', { name: '粗切削' })).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: '色 #90be6d' }));
+    await waitFor(() => expect(dialog.getByRole('button', { name: '色 #90be6d' })).toHaveAttribute('aria-pressed', 'true'));
+    fireEvent.click(dialog.getByRole('button', { name: '使う' }));
+    expect(await dialog.findByRole('button', { name: '使わない' })).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: '下へ' }));
+    await waitFor(() => expect(dialog.getByRole('button', { name: '下へ' })).toBeDisabled());
+    expect(changePhotoProcessBadge.mock.calls).toEqual([
+      ['b2', { name: '粗切削' }], ['b2', { color: '#90be6d' }], ['b2', { enabled: false }], ['b2', { move: 'down' }],
+    ]);
+    expect(dialog.getByRole('button', { name: '上へ' })).toBeEnabled();
+    fireEvent.click(dialog.getByRole('button', { name: '追加' }));
+    expect(await dialog.findByRole('button', { name: '新しいバッジ' })).toHaveAttribute('aria-current', 'true');
+    expect(addPhotoProcessBadge).toHaveBeenCalledOnce();
+    fireEvent.click(dialog.getByRole('button', { name: '閉じる' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+});

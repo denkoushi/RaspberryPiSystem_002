@@ -1,0 +1,334 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+
+import { resolveAssemblyOperatorNfc } from '../../../api/client';
+import {
+  confirmDraftPhoto, getPhotoDraft, getPhotoDraftImage, listPhotoDraftParts, listPhotoProcessBadges,
+  type DraftPhoto, type PhotoDraft, type PhotoFieldValue, type ProcessBadge,
+} from '../../../api/domains/assembly/photo-process-annotations';
+import { useArmedNfcRead } from '../../kiosk/inventory/setup/useArmedNfcRead';
+import { WorkInstructionEditorIcon } from '../../work-instructions/WorkInstructionEditorControls';
+import { kioskAssemblyManualsWorkshopPath } from '../assemblyRoutes';
+import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
+import { PhotoProcessBadgeDialog, photoProcessBadgesKey } from './PhotoProcessBadgeDialog';
+import { ProcedureMaterialPhotoCache } from './procedure-material-photo-cache';
+
+import './photo-process-draft.css';
+
+const photosPerPage = 4;
+const partsPerPage = 60;
+const sources = [
+  { id: '', label: '' },
+  { id: 'DRAWING', label: '図面' },
+  { id: 'PROCEDURE', label: '手順書' },
+  { id: 'MEASURED', label: '実測' },
+] as const;
+
+const photoKey = ({ rowId, publishedVersionId, step, assetId }: DraftPhoto) => JSON.stringify([rowId, publishedVersionId, step, assetId]);
+const draftKey = (part: string) => ['assembly', 'photo-process-draft', part] as const;
+
+type Selection = { key: string; openedAt: number; sequence: number };
+type ConfirmInput = Parameters<typeof confirmDraftPhoto>[0];
+
+export function PhotoProcessDraftPage() {
+  const location = useLocation();
+  const queryClient = useQueryClient();
+  const [part, setPart] = useState('');
+  const [selection, setSelection] = useState<Selection>();
+  const [showBadges, setShowBadges] = useState(false);
+  const [cache] = useState(() => new ProcedureMaterialPhotoCache());
+  const side = useRef<HTMLElement>(null);
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  const scrollOnOpen = useRef(false);
+  const sequence = useRef(0);
+  const badges = useQuery({ queryKey: photoProcessBadgesKey, queryFn: listPhotoProcessBadges });
+  const draft = useQuery({ queryKey: draftKey(part), queryFn: ({ signal }) => getPhotoDraft(part, signal), enabled: Boolean(part) });
+  const photos = draft.data?.photos ?? [];
+  const selected = photos.find((photo) => photoKey(photo) === selection?.key);
+  const workshop = kioskAssemblyManualsWorkshopPath() + (typeof location.state?.workshopSearch === 'string' ? location.state.workshopSearch : '');
+
+  useEffect(() => () => cache.clear(), [cache]);
+  useEffect(() => {
+    if (!selection || !scrollOnOpen.current) return;
+    scrollOnOpen.current = false;
+    const narrow = window.matchMedia?.('(max-width: 1000px)').matches;
+    (narrow ? side.current : selectedRow.current)?.scrollIntoView?.({ block: 'nearest' });
+  }, [selection]);
+
+  function open(photo: DraftPhoto) {
+    confirmation.reset();
+    scrollOnOpen.current = true;
+    setSelection({ key: photoKey(photo), openedAt: performance.now(), sequence: ++sequence.current });
+  }
+
+  const confirmation = useMutation({
+    mutationFn: confirmDraftPhoto,
+    onMutate: async ({ photo }) => {
+      await queryClient.cancelQueries({ queryKey: draftKey(photo.partNumber) });
+    },
+    onSuccess: (saved, { photo }) => {
+      const key = draftKey(photo.partNumber);
+      const previous = queryClient.getQueryData<PhotoDraft>(key);
+      if (!previous) return;
+      const updated = previous.photos.map((item) => item.sha256 === photo.sha256 && item.shootingTarget === photo.shootingTarget
+        ? { ...item, confirmation: saved } : item);
+      queryClient.setQueryData(key, { ...previous, photos: updated });
+      const index = updated.findIndex((item) => photoKey(item) === photoKey(photo));
+      const next = [...updated.slice(index + 1), ...updated.slice(0, index)].find((item) => !item.confirmation);
+      if (next) open(next);
+    },
+  });
+  const busy = confirmation.isPending;
+  const badgeList = badges.data ?? [];
+
+  return (
+    <section className="photo-process photo-process-screen" aria-label="写真の工程バッジ">
+      <header className="photo-process-top">
+        <Link to={workshop}>戻る</Link>
+        <PartPicker part={part} disabled={busy} onSelect={(next) => {
+          setPart(next);
+          setSelection(undefined);
+          confirmation.reset();
+        }} />
+        {draft.data?.machineNames.map((name) => <span className="photo-process-model" key={name}>{name}</span>)}
+        <output className="photo-process-count" aria-label="確定数">{photos.filter((photo) => photo.confirmation).length} / {photos.length}</output>
+        <button type="button" disabled={!badges.data || busy} onClick={() => setShowBadges(true)}>バッジ候補</button>
+        {badges.isError && <span role="alert">{readAssemblyApiErrorMessage(badges.error, 'バッジを取得できませんでした')}</span>}
+      </header>
+      <div className="photo-process-main">
+        <div className="photo-process-desk">
+          {draft.isError && <p role="alert">{readAssemblyApiErrorMessage(draft.error, '下書きを取得できませんでした')}</p>}
+          {draft.isLoading && <p role="status">読込中…</p>}
+          {draft.data && (photos.length > 0
+            ? <DraftPapers draft={draft.data} badges={badgeList} selection={selection?.key}
+                selectedRow={selectedRow} cache={cache} disabled={busy} onOpen={open} />
+            : <p role="status">写真がありません</p>)}
+        </div>
+        <aside className="photo-process-side" ref={side} aria-label="写真の確定">
+          {selected && selection && (
+            <PhotoEditor key={selection.sequence} photo={selected} openedAt={selection.openedAt} badges={badgeList} cache={cache}
+              busy={busy} error={confirmation.error} onConfirm={(input) => confirmation.mutate(input)} />
+          )}
+        </aside>
+      </div>
+      {showBadges && <PhotoProcessBadgeDialog badges={badgeList} onClose={() => setShowBadges(false)} />}
+    </section>
+  );
+}
+
+function PartPicker({ part, disabled, onSelect }: { part: string; disabled: boolean; onSelect: (part: string) => void }) {
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [offset, setOffset] = useState(0);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setQuery(search.trim());
+      setOffset(0);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const parts = useQuery({
+    queryKey: ['assembly', 'photo-process-parts', query, offset],
+    queryFn: ({ signal }) => listPhotoDraftParts(query, offset, signal),
+  });
+  const items = parts.data?.parts ?? [];
+  const searching = search.trim() !== query || parts.isPending;
+
+  return (
+    <div className="photo-process-part-picker">
+      <input aria-label="品番検索" placeholder="品番検索" type="search" value={search} maxLength={200}
+        disabled={disabled} onChange={(event) => setSearch(event.target.value)} />
+      <select aria-label="品番" value={part} disabled={disabled || searching} onChange={(event) => onSelect(event.target.value)}>
+        <option value="">品番</option>
+        {part && !items.includes(part) && <option value={part}>{part}</option>}
+        {items.map((item) => <option key={item} value={item}>{item}</option>)}
+      </select>
+      {offset > 0 && <button type="button" disabled={disabled || searching} onClick={() => setOffset(offset - partsPerPage)}>前へ</button>}
+      {parts.data?.hasMore && <button type="button" disabled={disabled || searching} onClick={() => setOffset(offset + partsPerPage)}>次へ</button>}
+      {parts.isError && <span role="alert">{readAssemblyApiErrorMessage(parts.error, '品番を取得できませんでした')}</span>}
+    </div>
+  );
+}
+
+function DraftPapers({ draft, badges, selection, selectedRow, cache, disabled, onOpen }: {
+  draft: PhotoDraft;
+  badges: ProcessBadge[];
+  selection?: string;
+  selectedRow: RefObject<HTMLButtonElement | null>;
+  cache: ProcedureMaterialPhotoCache;
+  disabled: boolean;
+  onOpen: (photo: DraftPhoto) => void;
+}) {
+  const pages = Math.ceil(draft.photos.length / photosPerPage);
+  const byId = new Map(badges.map((badge) => [badge.id, badge]));
+  return Array.from({ length: pages }, (_, page) => {
+    const start = page * photosPerPage;
+    const photos = draft.photos.slice(start, start + photosPerPage);
+    return (
+      <section key={page} className="photo-process-paper" aria-label={`下書き ${page + 1}/${pages}`}>
+        <header className="photo-process-paper-header">
+          <b>{draft.partNumber}{draft.partName && `　${draft.partName}`}</b>
+          <span>{draft.machineNames.join('・')}</span>
+          <span>{page + 1}/{pages}</span>
+        </header>
+        {photos.map((photo, index) => {
+          const key = photoKey(photo);
+          const active = selection === key;
+          const saved = photo.confirmation;
+          const badge = saved ? byId.get(saved.badgeId) : undefined;
+          const values = badge?.fields.flatMap((field) => {
+            const value = saved?.values.find((item) => item.fieldId === field.id)?.value;
+            return value ? [`${field.name} ${value}${field.unit}`] : [];
+          }) ?? [];
+          return (
+            <div className="photo-process-paper-step" key={key}>
+              {(index === 0 || photo.shootingTarget !== photos[index - 1].shootingTarget) &&
+                <h2>{photo.shootingTarget}</h2>}
+              <button ref={active ? selectedRow : undefined} type="button" className="photo-process-row"
+                aria-label={`${photo.shootingTarget} 手順${photo.step}`} aria-current={active} disabled={disabled} onClick={() => onOpen(photo)}>
+                <DraftImage assetId={photo.assetId} cache={cache} />
+                <span className="photo-process-paper-text">
+                  <span className="photo-process-paper-badge">
+                    <b>{photo.step}</b>
+                    <span className="photo-process-pill" style={badge ? { backgroundColor: badge.color } : undefined}>{badge?.name ?? '未'}</span>
+                    {saved && <span className="photo-process-check" aria-label="確定済み">✓</span>}
+                  </span>
+                  <span className={saved?.text ? undefined : 'photo-process-memo'}>{saved?.text || photo.memo}</span>
+                  {values.length > 0 && <span className="photo-process-values">{values.join('　')}</span>}
+                </span>
+              </button>
+            </div>
+          );
+        })}
+      </section>
+    );
+  });
+}
+
+function DraftImage({ assetId, cache, expanded = false }: { assetId: string; cache: ProcedureMaterialPhotoCache; expanded?: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [url, setUrl] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let request: ReturnType<ProcedureMaterialPhotoCache['request']> | undefined;
+    function load() {
+      if (request || !active) return;
+      request = cache.request(assetId, () => getPhotoDraftImage(assetId));
+      void request.promise.then((objectUrl) => { if (active) setUrl(objectUrl); })
+        .catch(() => { if (active) setFailed(true); });
+    }
+    const observer = !expanded && typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          load();
+          observer?.disconnect();
+        }
+      })
+      : undefined;
+    if (observer && ref.current) observer.observe(ref.current);
+    else load();
+    return () => { active = false; observer?.disconnect(); request?.release(); };
+  }, [assetId, cache, expanded]);
+
+  return <span className="photo-process-image" ref={ref}>
+    {url ? <img src={url} alt={expanded ? '作業指示の写真' : ''} /> : failed ? '写真を取得できません' : null}
+  </span>;
+}
+
+function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }: {
+  photo: DraftPhoto;
+  openedAt: number;
+  badges: ProcessBadge[];
+  cache: ProcedureMaterialPhotoCache;
+  busy: boolean;
+  error: unknown;
+  onConfirm: (input: ConfirmInput) => void;
+}) {
+  const formId = useId();
+  const [badgeId, setBadgeId] = useState(photo.confirmation?.badgeId);
+  const [text, setText] = useState(photo.confirmation?.text ?? '');
+  const [values, setValues] = useState<Record<string, PhotoFieldValue>>(
+    () => Object.fromEntries(photo.confirmation?.values.map((value) => [value.fieldId, value]) ?? []),
+  );
+  const [armed, setArmed] = useState(false);
+  const [scannedEmployee, setScannedEmployee] = useState<{ uid: string; name: string }>();
+  const [employeeError, setEmployeeError] = useState<string>();
+  const tag = useArmedNfcRead(armed);
+  useEffect(() => {
+    if (!tag) return;
+    let active = true;
+    void resolveAssemblyOperatorNfc(tag.uid).then((employee) => {
+      if (active) setScannedEmployee({ uid: tag.uid, name: employee.displayName });
+    }).catch(() => {
+      if (active) setEmployeeError('社員タグを確認できませんでした');
+    }).finally(() => { if (active) setArmed(false); });
+    return () => { active = false; };
+  }, [tag]);
+
+  const badge = badges.find((item) => item.id === badgeId);
+  const fields = badge?.fields.filter((field) => !field.retired) ?? [];
+  const fieldValue = (field: (typeof fields)[number]): PhotoFieldValue => values[field.id] ?? {
+    fieldId: field.id, definitionVersion: field.definitionVersion, value: '', source: null,
+  };
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!badge?.enabled || busy) return;
+    onConfirm({
+      photo, badgeId: badge.id, text,
+      values: fields.map((field) => ({ ...fieldValue(field), definitionVersion: field.definitionVersion })),
+      elapsedSeconds: Math.max(0, Math.floor((performance.now() - openedAt) / 1000)),
+      ...(scannedEmployee && { employeeTagUid: scannedEmployee.uid }),
+    });
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <DraftImage assetId={photo.assetId} cache={cache} expanded />
+      <p className="photo-process-step-label">{photo.shootingTarget}・手順{photo.step}　{photo.memo}</p>
+      <div className="photo-process-pick">
+        {badges.filter((item) => item.enabled).map((item) => (
+          <button type="button" key={item.id} disabled={busy} aria-pressed={item.id === badgeId}
+            style={item.id === badgeId ? { backgroundColor: item.color } : undefined}
+            onClick={() => setBadgeId(item.id)}>{item.name}</button>
+        ))}
+      </div>
+      {fields.map((field) => {
+        const value = fieldValue(field);
+        const id = `${formId}-${field.id}`;
+        return (
+          <div className="photo-process-field" key={field.id}>
+            <label htmlFor={id}>{field.name}</label>
+            <input id={id} value={value.value} maxLength={500} disabled={busy || !badge?.enabled}
+              onChange={(event) => setValues({ ...values, [field.id]: { ...value, value: event.target.value } })} />
+            <span>{field.unit}</span>
+            <select aria-label={`${field.name}の出どころ`} value={value.source ?? ''} disabled={busy || !badge?.enabled}
+              onChange={(event) => {
+                const source = sources.find((item) => item.id === event.target.value)?.id || null;
+                setValues({ ...values, [field.id]: { ...value, source } });
+              }}>
+              {sources.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select>
+          </div>
+        );
+      })}
+      {badge && <textarea aria-label="文章" value={text} maxLength={5000} disabled={busy} onChange={(event) => setText(event.target.value)} />}
+      {employeeError && <p role="status">{employeeError}</p>}
+      {Boolean(error) && <p role="alert">{readAssemblyApiErrorMessage(error, '確定できませんでした')}</p>}
+      <div className="photo-process-actions">
+        <button type="button" aria-label="社員タグ" title="社員タグ" aria-pressed={armed || Boolean(scannedEmployee)} disabled={busy}
+          onClick={() => {
+            setEmployeeError(undefined);
+            setScannedEmployee(undefined);
+            setArmed(!armed && !scannedEmployee);
+          }}>
+          <WorkInstructionEditorIcon name="nfc" className="h-6 w-6" />
+          {scannedEmployee?.name}
+        </button>
+        <button type="submit" disabled={busy || !badge?.enabled}>確定</button>
+      </div>
+    </form>
+  );
+}
