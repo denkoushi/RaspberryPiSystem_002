@@ -155,20 +155,87 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
     expect((await annotations.readDraft(part)).photos).toEqual([expect.objectContaining({ suggestion: null })]);
   });
 
-  it('continues after an inference failure and replaces an older suggestion in place', async () => {
+  it('saves inference failures and invalid output once per prompt version, then replaces an older suggestion', async () => {
     env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'true';
     const part = `${partPrefix}-REPLACE`;
-    await addPhoto(part, 'A-FAILURE', 'improvement');
-    const older = await addPhoto(part, 'B-OLDER', 'improvement');
+    const failed = await addPhoto(part, 'A-FAILURE', 'improvement');
+    const malformed = await addPhoto(part, 'B-MALFORMED', 'improvement');
+    const older = await addPhoto(part, 'C-OLDER', 'improvement');
     const previous = await seedSuggestion(older, 'older');
     const complete = vi.fn<TextCompletionPort['complete']>().mockRejectedValueOnce(new Error('test failure'))
+      .mockResolvedValueOnce({ ...completion, rawText: 'broken' })
       .mockResolvedValue(completion);
-    await new PhotoProcessSuggestionService(db, annotations, { complete }).generateForPart(part);
+    const service = new PhotoProcessSuggestionService(db, annotations, { complete });
+    await service.generateForPart(part);
+    await service.generateForPart(part);
 
-    expect(complete).toHaveBeenCalledTimes(2);
+    expect(complete).toHaveBeenCalledTimes(3);
+    const draft = await annotations.readDraft(part);
+    for (const [photo, model] of [[failed, 'business_hermes'], [malformed, completion.model]] as const) {
+      expect(draft.photos.find(({ shootingTarget }) => shootingTarget === photo.shootingTarget)?.suggestion).toEqual({
+        badgeId: null, values: [], text: '', checks: [],
+        generator: { model, promptVersion: PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION },
+      });
+    }
     expect(await db.photoProcessSuggestion.findUniqueOrThrow({ where: { id: previous.id } })).toMatchObject({
       badgeId: 'b3', generator: { model: completion.model, promptVersion: PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION },
     });
+  });
+
+  it('queues different parts across service instances and joins duplicate waiting requests', async () => {
+    env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'true';
+    const first = `${partPrefix}-QUEUE-A`;
+    const second = `${partPrefix}-QUEUE-B`;
+    await addPhoto(first, 'QUEUE-A', 'improvement');
+    await addPhoto(second, 'QUEUE-B', 'improvement');
+    const readDraft = vi.fn((part: string) => annotations.readDraft(part));
+    let start!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { start = resolve; });
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const complete = vi.fn<TextCompletionPort['complete']>().mockImplementationOnce(async () => {
+      start();
+      await blocked;
+      return completion;
+    }).mockResolvedValue(completion);
+    const firstService = new PhotoProcessSuggestionService(db, { readDraft }, { complete });
+    const secondService = new PhotoProcessSuggestionService(db, { readDraft }, { complete });
+
+    const jobs = [
+      firstService.generateForPart(first),
+      secondService.generateForPart(second),
+      firstService.generateForPart(` ${second.toLowerCase()} `),
+    ];
+    await Promise.race([started, Promise.all(jobs)]);
+    const draftReadsWhileBlocked = readDraft.mock.calls.map(([part]) => part);
+    const callsWhileBlocked = complete.mock.calls.length;
+    release();
+    await Promise.all(jobs);
+
+    expect(draftReadsWhileBlocked).toEqual([first]);
+    expect(callsWhileBlocked).toBe(1);
+    expect(readDraft.mock.calls).toEqual([[first], [second]]);
+    expect(complete.mock.calls.map(([request]) => JSON.parse(request.messages[1].content.split('\n').at(-1)!).partNumber))
+      .toEqual([first, second]);
+  });
+
+  it('reads drawing dimensions for a part number with surrounding spaces and lowercase letters', async () => {
+    const part = `${partPrefix}-DIMENSION`;
+    const template = await db.partMeasurementTemplate.create({ data: {
+      fhincd: part, processGroup: 'GRINDING', resourceCd: 'TEST', name: '図面',
+      items: { create: {
+        sortOrder: 1, datumSurface: '', measurementPoint: '外径', measurementLabel: '仕上げ寸法',
+        nominalValue: 20, unit: 'mm',
+      } },
+    } });
+    try {
+      const complete = vi.fn<TextCompletionPort['complete']>().mockResolvedValue(completion);
+      await new PhotoProcessSuggestionService(db, annotations, { complete })
+        .generateForEvaluation([{ partNumber: ` ${part.toLowerCase()} `, shootingTarget: '研削', memo }]);
+      expect(complete.mock.calls[0][0].messages[1].content).toContain('"nominalValue":"20"');
+    } finally {
+      await db.partMeasurementTemplate.delete({ where: { id: template.id } });
+    }
   });
 
   it('generates a holdout candidate from the confirmation source without saving it', async () => {
