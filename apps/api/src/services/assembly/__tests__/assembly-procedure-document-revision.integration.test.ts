@@ -5,13 +5,14 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 vi.mock('../../../config/env/load-dotenv.js', () => ({}));
 
 import type { AssemblyProcedureAssetGcService } from '../../../services/assembly-procedure-assets/index.js';
+import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 
-const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim();
+const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl();
 const hasTestDatabase = Boolean(testDatabaseUrl);
 const originalDatabaseUrl = process.env.DATABASE_URL;
 
 // The API test setup intentionally has a localhost fallback. This focused
-// integration test opts in only to an explicitly supplied test database.
+// integration test opts in only to an explicitly supplied test database or the CI worker DB.
 if (testDatabaseUrl) process.env.DATABASE_URL = testDatabaseUrl;
 
 const { prisma } = await import('../../../lib/prisma.js');

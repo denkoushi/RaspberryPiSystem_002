@@ -15,9 +15,10 @@ import { KnowledgeWorker } from '../knowledge-worker.js';
 import { ProcedureWorker } from '../procedure-worker.js';
 import type { DurableFileStorePort } from '../../file-storage/durable-file-store.port.js';
 import type { PdfKnowledgeImporter } from '../pdf-knowledge-importer.js';
+import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 
-const enabled = process.env.KNOWLEDGE_DATABASE_TEST === '1';
-const db = createPrismaClient('postgresql://postgres:disposable-test@127.0.0.1:25433/knowledge_test');
+const enabled = process.env.KNOWLEDGE_DATABASE_TEST === '1' || Boolean(ciWorkerDatabaseUrl());
+const db = createPrismaClient(ciWorkerDatabaseUrl() ?? 'postgresql://postgres:disposable-test@127.0.0.1:25433/knowledge_test');
 const repository = new PrismaKnowledgeIntakeRepository(db); const triage = new PrismaTriageRepository(db);
 const materials = new PrismaProcedureMaterialRepository(db); const procedures = new PrismaKnowledgeProcedureRepository(db);
 const subjects = new PrismaKnowledgeSubjectRepository(db);

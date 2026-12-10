@@ -12,6 +12,7 @@ import type {
 
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
+import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 
 /**
  * This suite is deliberately opt-in. It must run only against a disposable
@@ -42,7 +43,7 @@ const hasLocalDedicatedDatabase = Boolean(testDatabaseUrl) &&
   databaseName.startsWith('planning_due_scope_') &&
   ['localhost', '127.0.0.1', '::1'].includes(databaseHost);
 const hasExplicitCiDatabase = hasExplicitCiOptIn &&
-  testDatabaseUrl === 'postgresql://postgres:postgres@localhost:5432/borrow_return';
+  testDatabaseUrl === ciWorkerDatabaseUrl();
 const hasDedicatedDatabase = hasLocalDedicatedDatabase || hasExplicitCiDatabase;
 const originalDatabaseUrl = process.env.DATABASE_URL;
 
@@ -713,7 +714,9 @@ describeIntegration('grinding planning board due scope API and writeback integra
     expect(itemFor(unsetRankedBoard, (item) => item.sourceRowId === unsetRowId)).toMatchObject({ effectiveDueDate: null, alternateRank: 5 });
     await putPlanningOverride(unsetDevice, unsetRankedBoard, itemFor(unsetRankedBoard, (item) => item.sourceRowId === unsetRowId), { kind: 'restore' });
     const unsetRestoredBoard = await getMainBoard(unsetDevice);
-    expect(itemFor(unsetRestoredBoard, (item) => item.sourceRowId === unsetRowId)).toMatchObject({ effectiveDueDate: null, alternateRank: 5 });
+    // Since #2570 this item is the parent row (legacy split dates and ranks are ignored), so restore
+    // drops the override and shows the row's original due, like the CSV-fallback row above.
+    expect(itemFor(unsetRestoredBoard, (item) => item.sourceRowId === unsetRowId)).toMatchObject({ effectiveDueDate: '2026-09-21', alternateRank: null });
     expect(await captureSource(unsetFixture)).toEqual(unsetSource);
   });
 
