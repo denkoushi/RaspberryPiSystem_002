@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  schedule: vi.fn(), run: vi.fn(), stop: vi.fn(),
+  schedule: vi.fn(), run: vi.fn(), photoLearning: vi.fn(), stop: vi.fn(),
   env: { NODE_ENV: 'development', ASSEMBLY_PROCEDURE_TERM_LEARNING_ENABLED: 'true' }
 }));
 vi.mock('node-cron', () => ({ default: { schedule: mocks.schedule } }));
 vi.mock('../../../config/env.js', () => ({ env: mocks.env }));
 vi.mock('../../../lib/logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn() } }));
+vi.mock('../photo-process-learning.service.js', () => ({ runPhotoProcessLearningOnce: mocks.photoLearning }));
 vi.mock('../procedure-term-learning.service.js', () => ({ runProcedureTermLearningOnce: mocks.run }));
 import { ProcedureTermLearningScheduler, getProcedureTermLearningScheduler } from '../procedure-term-learning.scheduler.js';
 
@@ -49,9 +50,24 @@ describe('procedure term learning scheduler', () => {
     finish([]);
     await stop;
     expect(mocks.stop).toHaveBeenCalledOnce();
+    expect(mocks.photoLearning).not.toHaveBeenCalled();
     scheduler.start();
     expect(mocks.schedule).toHaveBeenCalledTimes(2);
     await scheduler.stop();
+  });
+  it('runs photo-process learning after term learning on the same tick', async () => {
+    mocks.run.mockResolvedValue([]);
+    const scheduler = new ProcedureTermLearningScheduler();
+    scheduler.start();
+    try {
+      mocks.schedule.mock.calls[0][1]();
+      await vi.waitFor(() => expect(mocks.photoLearning).toHaveBeenCalledOnce());
+      const { now, signal } = mocks.run.mock.calls[0][0];
+      expect(mocks.photoLearning).toHaveBeenCalledWith(now, { signal });
+      expect(mocks.photoLearning).toHaveBeenCalledAfter(mocks.run);
+    } finally {
+      await scheduler.stop();
+    }
   });
   it('contains job failure and permits the following run', async () => {
     mocks.run.mockRejectedValue(new Error('failed'));

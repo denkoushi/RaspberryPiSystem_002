@@ -5,6 +5,7 @@ import { ApiError } from '../../lib/errors.js';
 import { PhotoProcessAnnotationService } from '../../services/assembly/photo-process-annotation.service.js';
 import { photoProcessBadgeColors, PhotoProcessBadgeService } from '../../services/assembly/photo-process-badge.service.js';
 import { photoProcessAiSuggestionSchema, photoProcessSuggestionSchema } from '../../services/assembly/photo-process-evaluation.js';
+import { readPhotoProcessMetrics } from '../../services/assembly/photo-process-metrics.service.js';
 import { PhotoProcessProcedureService } from '../../services/assembly/photo-process-procedure.service.js';
 import { PhotoProcessSuggestionService } from '../../services/assembly/photo-process-suggestion.service.js';
 import { normalizeWorkInstructionPartNumber } from '../../services/work-instructions/domain/normalization.js';
@@ -49,6 +50,8 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
   const path = '/assembly/photo-process-annotations';
   const view = { preHandler: options.allowView };
   const write = { preHandler: options.allowWriteKiosk };
+
+  app.get(`${path}/metrics`, view, async () => readPhotoProcessMetrics());
 
   app.get(`${path}/parts`, view, async () => annotations.listParts());
 

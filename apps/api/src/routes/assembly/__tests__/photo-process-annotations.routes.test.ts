@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { registerErrorHandler } from '../../../plugins/error-handler.js';
+import { photoProcessSplit } from '../../../services/assembly/photo-process-evaluation.js';
 import { registerPhotoProcessAnnotationRoutes } from '../photo-process-annotations.js';
 
 const base = '/assembly/photo-process-annotations';
@@ -95,8 +96,67 @@ describe('photo process annotation routes', () => {
     expect(annotations.confirm).toHaveBeenCalledExactlyOnceWith({ ...payload, aiSuggestion }, 'registered-terminal');
   });
 
-  afterEach(async () => { await app.close(); vi.restoreAllMocks(); });
+  afterEach(async () => { await app.close(); vi.useRealTimers(); vi.restoreAllMocks(); });
   const headers = { 'x-client-key': 'test-kiosk-key' };
+
+  it('reads twelve JST weeks and the latest snapshot behind the existing view guard', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const now = new Date('2026-12-07T16:00:00Z');
+    vi.setSystemTime(now);
+    const sha256 = photo.sha256;
+    const targets = Array.from({ length: 100 }, (_, index) => `工程${index}`);
+    const target = targets.find((item) => photoProcessSplit(sha256, item) === 'improvement')!;
+    const holdout = targets.find((item) => photoProcessSplit(sha256, item) === 'holdout')!;
+    const ai = {
+      badgeId: 'b3', values: [], text: '研削する。', generator: { model: 'test', promptVersion: '1' },
+    };
+    const baseRow = {
+      confirmedAt: new Date('2026-12-06T15:00:00Z'),
+      elapsedSeconds: 4, badgeId: ai.badgeId, text: ai.text, aiSuggestion: ai,
+      values: [{ ...payload.values[0], value: '' }], annotation: { sha256, shootingTarget: target },
+    };
+    const confirmations = vi.spyOn(prisma.photoProcessConfirmation, 'findMany').mockResolvedValue([
+      baseRow,
+      { ...baseRow, text: '修正後', elapsedSeconds: 6 },
+      { ...baseRow, elapsedSeconds: 10, annotation: { sha256, shootingTarget: holdout } },
+      { ...baseRow, elapsedSeconds: 12, aiSuggestion: null },
+      { ...baseRow, confirmedAt: new Date('2026-12-06T14:59:59Z'), elapsedSeconds: 20, aiSuggestion: null },
+    ] as never);
+    const snapshot = vi.spyOn(prisma.photoProcessLearningSnapshot, 'findFirst').mockResolvedValue({
+      date: new Date('2026-12-07T00:00:00Z'),
+      corrections: { badgeConfusions: [{ count: 3 }, { count: 2 }], valueEdits: [{}], textEdits: 4 },
+      adoption: { adopted: false, baseline: { cases: 2 } },
+      documentEdits: { removedPhotos: 1, editedTexts: 0, addedPhotos: 2 },
+    } as never);
+
+    expect((await app.inject(`${base}/metrics`)).statusCode).toBe(401);
+    expect(confirmations).not.toHaveBeenCalled();
+    expect(snapshot).not.toHaveBeenCalled();
+    const response = await app.inject({ url: `${base}/metrics`, headers });
+    expect(response.statusCode).toBe(200);
+    const data = response.json();
+    expect(data.weeks).toHaveLength(12);
+    expect(data.weeks[0]).toEqual({
+      weekStart: '2026-09-21', confirmations: 0, medianElapsedSeconds: null, assistedConfirmations: 0,
+      keptRate: null, keptIgnoringTextRate: null,
+    });
+    expect(data.weeks.at(-2)).toEqual({
+      weekStart: '2026-11-30', confirmations: 1, medianElapsedSeconds: 20, assistedConfirmations: 0,
+      keptRate: null, keptIgnoringTextRate: null,
+    });
+    expect(data.weeks.at(-1)).toEqual({
+      weekStart: '2026-12-07', confirmations: 4, medianElapsedSeconds: 8, assistedConfirmations: 2,
+      keptRate: 0.5, keptIgnoringTextRate: 1,
+    });
+    expect(data.latestSnapshot).toEqual({
+      date: '2026-12-07', corrections: { badgeEdits: 5, valueEdits: 1, textEdits: 4 }, adopted: false,
+      documentEdits: { removedPhotos: 1, editedTexts: 0, addedPhotos: 2 },
+    });
+    expect(confirmations).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      where: { confirmedAt: { gte: new Date('2026-09-20T15:00:00Z'), lte: now } },
+    }));
+    expect(snapshot).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ orderBy: { date: 'desc' } }));
+  });
 
   it('lists parts with names, reads the draft, and serves the photo with its MIME type', async () => {
     expect((await app.inject(`${base}/parts`)).statusCode).toBe(401);

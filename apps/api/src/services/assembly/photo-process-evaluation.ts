@@ -38,8 +38,9 @@ type EvaluationDb = Pick<Prisma.TransactionClient, 'photoProcessAnnotation'>;
 
 export async function loadPhotoProcessGold(db: EvaluationDb, onlySplit?: PhotoProcessSplit): Promise<PhotoProcessGold[]> {
   return (await loadPhotoProcessGoldWithSource(db, onlySplit)).map((row) => {
-    const { source, ...gold } = row;
+    const { source, sha256, ...gold } = row;
     void source;
+    void sha256;
     return gold;
   });
 }
@@ -68,6 +69,7 @@ export async function loadPhotoProcessGoldWithSource(db: EvaluationDb, onlySplit
     if (!latest || (split === 'holdout' && latest.aiSuggestion !== null)) return [];
     return [{
       annotationKey: photoProcessAnnotationKey(annotation),
+      sha256: annotation.sha256,
       split,
       badgeId: latest.badgeId,
       values: photoProcessSuggestionSchema.shape.values.parse(latest.values),

@@ -7322,3 +7322,13 @@ model PhotoProcessProcedureDraft {
   createdAt  DateTime                  @default(now())
   document   AssemblyProcedureDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
 }
+
+model PhotoProcessLearningSnapshot {
+  id            String   @id @default(uuid())
+  date          DateTime @unique @db.Date
+  corrections   Json
+  candidates    Json
+  adoption      Json?
+  documentEdits Json
+  createdAt     DateTime @default(now())
+}

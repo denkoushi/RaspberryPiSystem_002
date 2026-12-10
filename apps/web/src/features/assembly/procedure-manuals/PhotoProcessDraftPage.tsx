@@ -18,6 +18,7 @@ import { kioskAssemblyManualsWorkshopPath, kioskAssemblyProcedureDocumentEditPat
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 
 import { PhotoProcessBadgeDialog, photoProcessBadgesKey } from './PhotoProcessBadgeDialog';
+import { PhotoProcessMetricsDialog } from './PhotoProcessMetricsDialog';
 import { ProcedureMaterialPhotoCache } from './procedure-material-photo-cache';
 
 import './photo-process-draft.css';
@@ -47,6 +48,7 @@ export function PhotoProcessDraftPage() {
   const [searchingParts, setSearchingParts] = useState(false);
   const [selection, setSelection] = useState<Selection>();
   const [showBadges, setShowBadges] = useState(false);
+  const [showMetrics, setShowMetrics] = useState(false);
   const [cache] = useState(() => new ProcedureMaterialPhotoCache());
   const side = useRef<HTMLElement>(null);
   const selectedRow = useRef<HTMLButtonElement>(null);
@@ -137,6 +139,7 @@ export function PhotoProcessDraftPage() {
         <button type="button" disabled={!confirmedCount || busy} onClick={() => procedure.mutate(part)}>要領書の下書きを作る</button>
         {procedure.isError && <span role="alert">{readAssemblyApiErrorMessage(procedure.error, '要領書の下書きを作成できませんでした')}</span>}
         <button type="button" disabled={!badges.data || busy} onClick={() => setShowBadges(true)}>バッジ候補</button>
+        <button type="button" disabled={busy} onClick={() => setShowMetrics(true)}>集計</button>
         {badges.isError && <span role="alert">{readAssemblyApiErrorMessage(badges.error, 'バッジを取得できませんでした')}</span>}
       </header>
       <div className="photo-process-main" inert={searchingParts}>
@@ -159,6 +162,7 @@ export function PhotoProcessDraftPage() {
         </aside>
       </div>
       {showBadges && <PhotoProcessBadgeDialog badges={badgeList} onClose={() => setShowBadges(false)} />}
+      {showMetrics && <PhotoProcessMetricsDialog onClose={() => setShowMetrics(false)} />}
       {searchingParts && <div className="photo-process-part-search">
         <SearchKeyboardOverlay fields={partSearchFields} index={partIndex} initialWords={partSearchWords}
           onClose={() => setSearchingParts(false)}

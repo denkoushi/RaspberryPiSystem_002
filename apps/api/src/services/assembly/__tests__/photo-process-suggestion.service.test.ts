@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { env } from '../../../config/env.js';
 import { createPrismaClient } from '../../../lib/prisma-client.js';
+import { toJstDate } from '../../../lib/jst-date.js';
 import { FileStorageIntegrityCatalog } from '../../file-storage/file-storage-integrity-catalog.js';
 import { LocalDurableFileStore } from '../../file-storage/local-durable-file-store.js';
 import type { TextCompletionPort } from '../../inference/ports/text-completion.port.js';
@@ -16,6 +17,7 @@ import { WorkInstructionFileStoreAdapter } from '../../work-instructions/work-in
 import { WorkInstructionReadService } from '../../work-instructions/work-instruction-read.service.js';
 import { PhotoProcessAnnotationService } from '../photo-process-annotation.service.js';
 import { loadPhotoProcessGoldWithSource, photoProcessSplit, type PhotoProcessSplit } from '../photo-process-evaluation.js';
+import { runPhotoProcessLearningOnce } from '../photo-process-learning.service.js';
 import { PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION } from '../photo-process-suggestion.js';
 import { PhotoProcessSuggestionService } from '../photo-process-suggestion.service.js';
 
@@ -251,5 +253,84 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
     expect(suggestions).toEqual([expect.objectContaining({ badgeId: 'b3' })]);
     expect(complete.mock.calls[0][0].messages[1].content).toContain(memo);
     expect(await db.photoProcessSuggestion.count({ where: { sha256: photo.sha256, shootingTarget: photo.shootingTarget } })).toBe(0);
+  });
+
+  it('upserts the daily correction snapshot without calling the LLM when disabled', async () => {
+    env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'false';
+    const part = `${partPrefix}-LEARNING-OFF`;
+    const photo = await addPhoto(part, part, 'improvement');
+    await annotations.confirm({
+      photo, badgeId: 'b3', values: [], text: '人が確定', elapsedSeconds: 7,
+      aiSuggestion: { badgeId: 'b2', values: [], text: 'AI 案', generator: { model: 'test', promptVersion: '1' } },
+    }, randomUUID());
+    await confirm(photo); // A later manual confirmation must not erase the earlier correction.
+    const complete = vi.fn<TextCompletionPort['complete']>();
+    const now = new Date('2099-12-09T19:30:00Z');
+    const date = toJstDate(now);
+    try {
+      const first = await runPhotoProcessLearningOnce(now, { db, text: { complete } });
+      await runPhotoProcessLearningOnce(now, { db, text: { complete } });
+      const stored = await db.photoProcessLearningSnapshot.findUniqueOrThrow({ where: { date } });
+      expect(stored.id).toBe(first.id);
+      expect(stored.date.toISOString()).toBe('2099-12-10T00:00:00.000Z');
+      expect(stored.adoption).toBeNull();
+      expect(stored.candidates).toContainEqual(expect.objectContaining({ shootingTarget: photo.shootingTarget, badgeId: 'b3' }));
+      expect(stored.corrections).toMatchObject({
+        badgeConfusions: expect.arrayContaining([expect.objectContaining({ aiBadgeId: 'b2', humanBadgeId: 'b3' })]),
+      });
+      expect(complete).not.toHaveBeenCalled();
+    } finally {
+      await db.photoProcessLearningSnapshot.deleteMany({ where: { date } });
+    }
+  });
+
+  it('compares both prompts on improvement gold, rejecting a regression and using the version of an adopted tie', async () => {
+    env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'true';
+    const part = `${partPrefix}-LEARNING-ON`;
+    const photos = await Promise.all([
+      addPhoto(part, `${part}-GOLD`, 'improvement'),
+      addPhoto(part, `${part}-HOLDOUT`, 'holdout'),
+      addPhoto(part, `${part}-PENDING`, 'improvement'),
+    ]);
+    const [gold, holdout, pending] = photos;
+    const text = `${gold.shootingTarget}：研削。`;
+    await annotations.confirm({
+      photo: gold, badgeId: 'b3', values: [], text, elapsedSeconds: 12,
+      aiSuggestion: { badgeId: 'b2', values: [], text: 'AI 案', generator: { model: 'test', promptVersion: '1' } },
+    }, randomUUID());
+    await confirm(holdout);
+    let regress = true;
+    const complete = vi.fn<TextCompletionPort['complete']>().mockImplementation(async ({ messages }) => {
+      const prompt = messages[1].content;
+      const input = JSON.parse(prompt.split('\n').at(-1)!);
+      const badgeId = regress && input.shootingTarget === gold.shootingTarget && prompt.includes('"examples"') ? 'b2' : 'b3';
+      return { model: 'test-hermes', rawText: JSON.stringify({ badgeId, values: [] }) };
+    });
+    const now = new Date('2099-12-10T19:30:00Z');
+    const date = toJstDate(now);
+    try {
+      const rejected = await runPhotoProcessLearningOnce(now, { db, text: { complete } });
+      expect(rejected.adoption).toMatchObject({ adopted: false, wins: 0, losses: 1 });
+      const prompts = complete.mock.calls.map(([request]) => request.messages[1].content);
+      expect(prompts.filter((prompt) => prompt.split('\n').at(-1)?.includes(gold.shootingTarget)))
+        .toEqual([expect.not.stringContaining('"examples"'), expect.stringContaining('"examples"')]);
+      expect(prompts.every((prompt) => !prompt.includes(holdout.shootingTarget))).toBe(true);
+
+      regress = false;
+      const adopted = await runPhotoProcessLearningOnce(now, { db, text: { complete } });
+      expect(adopted.adoption).toMatchObject({ adopted: true, wins: 0, losses: 0 });
+
+      complete.mockClear();
+      const service = new PhotoProcessSuggestionService(db, annotations, { complete });
+      await seedSuggestion(pending, PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION);
+      await service.generateForPart(part);
+      await service.generateForPart(part);
+      expect(complete).toHaveBeenCalledOnce();
+      expect(complete.mock.calls[0][0].messages[1].content).toContain('"examples"');
+      expect((await annotations.readDraft(part)).photos.find(({ shootingTarget }) => shootingTarget === pending.shootingTarget)
+        ?.suggestion?.generator.promptVersion).toBe('1+examples.2099-12-11');
+    } finally {
+      await db.photoProcessLearningSnapshot.deleteMany({ where: { date } });
+    }
   });
 });
