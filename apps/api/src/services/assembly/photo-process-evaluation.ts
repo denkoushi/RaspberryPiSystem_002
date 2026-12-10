@@ -130,6 +130,11 @@ export function scorePhotoProcess(
     const expectedNumber = numericValue(expectedValue);
     if (expectedNumber !== null && numericValue(proposedValue) !== expectedNumber) numericErrors++;
   }
+  // A number proposed where the answer has none is a numeric error, not a harmless extra.
+  const expectedFilled = new Set(expected.values.filter(({ value }) => value.trim()).map(({ fieldId }) => fieldId));
+  for (const [fieldId, value] of values) {
+    if (!expectedFilled.has(fieldId) && numericValue(value) !== null) numericErrors++;
+  }
   return {
     badgeMatch,
     kept: suggestion !== null && badgeMatch && valuesMatch && suggestion.text.trim() === expected.text.trim(),

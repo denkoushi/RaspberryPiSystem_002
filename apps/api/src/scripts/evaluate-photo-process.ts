@@ -26,10 +26,13 @@ function evaluateSplit(
     templateBaseline: scorePhotoProcess(expected, template),
     elapsedSeconds: expected.elapsedSeconds,
   }));
-  const summarize = (kind: 'candidate' | 'emptyBaseline' | 'templateBaseline') =>
-    summarizePhotoProcessScores(cases.map((row) => ({ ...row[kind], elapsedSeconds: row.elapsedSeconds })));
+  // Generated runs score every case (a failed generation counts against it). Recorded runs score only
+  // confirmations where a suggestion was shown, so human-only confirmations do not dilute the AI score.
+  const scored = generated ? cases : cases.filter((_, index) => gold[index].aiSuggestion !== null);
+  const summarize = (kind: 'candidate' | 'emptyBaseline' | 'templateBaseline', rows = cases) =>
+    summarizePhotoProcessScores(rows.map((row) => ({ ...row[kind], elapsedSeconds: row.elapsedSeconds })));
   const compare = (baseline: 'emptyBaseline' | 'templateBaseline') =>
-    summarizePhotoProcessEvaluation(cases.map((row) => ({ baseline: row[baseline], candidate: row.candidate })));
+    summarizePhotoProcessEvaluation(scored.map((row) => ({ baseline: row[baseline], candidate: row.candidate })));
 
   return {
     ...(generated ? {
@@ -38,8 +41,8 @@ function evaluateSplit(
       models: [...new Set(candidates.flatMap((candidate) => candidate ? [candidate.generator.model] : []))],
       generatedSuggestion: summarize('candidate'),
     } : {
-      recordedAiSuggestionCount: candidates.filter((candidate) => candidate !== null).length,
-      recordedAiSuggestion: summarize('candidate'),
+      recordedAiSuggestionCount: scored.length,
+      recordedAiSuggestion: summarize('candidate', scored),
     }),
     emptyBaseline: summarize('emptyBaseline'),
     templateBaseline: summarize('templateBaseline'),

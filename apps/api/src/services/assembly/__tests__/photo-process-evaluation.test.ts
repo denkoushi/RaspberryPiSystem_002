@@ -63,6 +63,14 @@ describe('photo process scoring', () => {
     expect(scorePhotoProcess(expected, withDuplicate).kept).toBe(false);
   });
 
+  it('counts a number proposed for a field the answer leaves empty or does not have', () => {
+    const [diameter] = expected.values;
+    const extra = { ...expected, values: [...expected.values, { ...diameter, fieldId: 'extra', value: '5' }] };
+    expect(scorePhotoProcess(expected, extra).numericErrors).toBe(1);
+    const extraText = { ...expected, values: [...expected.values, { ...diameter, fieldId: 'extra', value: '砥石' }] };
+    expect(scorePhotoProcess(expected, extraText).numericErrors).toBe(0);
+  });
+
   it('summarizes rates, error totals and the median elapsed time', () => {
     const empty = scorePhotoProcess(expected, emptyPhotoProcessBaseline);
     expect(empty).toEqual({ badgeMatch: false, kept: false, numericErrors: 0, fieldOmissions: 3 });
