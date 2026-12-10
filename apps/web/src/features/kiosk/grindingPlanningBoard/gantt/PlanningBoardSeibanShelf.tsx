@@ -383,7 +383,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     cancelDrag: () => { suppressClick.current = true; clearDrag(); },
     clickTile: (id: string) => {
       if (!bars.get(id)?.item.isCompleted) {
-        if (!selected.has(id) && placedIds.has(id)) onRevealItem?.(id);
+        // A click that ends a drag only clears the drag; it must not scroll back to the old bar.
+        if (!suppressClick.current && !selected.has(id) && placedIds.has(id)) onRevealItem?.(id);
         toggle([id]);
         return;
       }
