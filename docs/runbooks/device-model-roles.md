@@ -48,7 +48,8 @@ M0（2026-11-01）で各ホストの `free -m` を読み取り専用で確認し
 | 役割 | `feh` で静止画を表示するサイネージ専用端末。標準台帳の `clients.signage`、`device_type: pi3`（[inventory.yml](../../infrastructure/ansible/inventory.yml)）。 |
 | 動かしてよいもの | `signage-lite.service` と画像更新・watchdog・再起動の timer、軽い Python の `status-agent`（[release defaults](../../infrastructure/ansible/roles/release_signage/defaults/main.yml)、[表示 unit](../../infrastructure/ansible/roles/signage/templates/signage-lite.service.j2)、[表示スクリプト](../../infrastructure/ansible/roles/signage/templates/signage-display.sh.j2)）。 |
 | 動かしてはいけないもの | Docker、Chromium、Pi4 用 NFC・バーコード・トルクの agent、サーバー機能。標準の Pi3 payload にこれらを追加しない（上記 release defaults）。NFC・バーコードを追加する場合は後述の直接 Python の設計を使う。 |
-| 常時の実測メモリ | total 416MB、used 293MB、available 約123MB。swap は415MB中244MB使用。swap 使用を含めて余裕が小さいものとして扱う。 |
+| 常時の実測メモリ | 2026-12-09 実測: total 415MB、used 290MB、available 124MB。swap は414MB中217MB使用、画面用の CMA は256MB中約178MB使用。swap 使用を含めて余裕が小さいものとして扱う。 |
+| 画面のデスクトップ | タスクバー、ファイル管理、VNC、印刷、モデム管理、音声は [host-desktop-trim.yml](../../infrastructure/ansible/roles/release_signage/tasks/host-desktop-trim.yml) で止め、セッションは `raspisys-signage` にする。`release_signage_desktop_trim_enabled: false` で元に戻る。 |
 | 更新中のメモリ | 未測定。標準更新は転送前に `lightdm` と表示関連 service を止めて資源を空ける（[prepare.yml](../../infrastructure/ansible/roles/release_signage/tasks/prepare.yml)）。 |
 | 保存先 | 画像キャッシュは `/run/signage`（揮発領域。上記表示スクリプト）。配備物は `/opt/raspisystem-signage`、転送用 tar は `/var/tmp/raspisystem-signage-stage`（上記 release defaults）。画像の揮発化はルート全体の読み取り専用化を意味しない。 |
 

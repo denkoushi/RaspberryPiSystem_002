@@ -1,0 +1,388 @@
+---
+# Pi3 has 415MB RAM. Signage needs only labwc + Xwayland + feh + kanshi, so a minimal labwc session
+# replaces the full Raspberry Pi desktop (panel, file manager, VNC, printing, audio).
+# This runs after health, so a failure here never rolls back the release; it only reports.
+- name: Trim the Pi3 Signage desktop to a minimal labwc session
+  block:
+    - name: Set the desktop trim facts
+      ansible.builtin.set_fact:
+        release_signage_dt_user: "{{ ansible_user }}"
+        release_signage_dt_nl: "\n"
+        release_signage_dt_config_dir: /etc/xdg/raspisys-signage-labwc
+        release_signage_dt_wrapper: /usr/local/bin/raspisys-signage-session
+        release_signage_dt_session_file: /usr/share/wayland-sessions/raspisys-signage.desktop
+        release_signage_dt_lightdm_conf: /etc/lightdm/lightdm.conf
+        release_signage_dt_state_dir: /var/lib/raspisys-signage-desktop-trim
+        release_signage_dt_failed_marker: /var/lib/raspisys-signage-desktop-trim/failed
+        release_signage_dt_units_before: /var/lib/raspisys-signage-desktop-trim/units-before.txt
+        release_signage_dt_system_units:
+          - wayvnc.service
+          - wayvnc-control.service
+          - cups.service
+          - cups.socket
+          - cups.path
+          - cups-browsed.service
+          - ModemManager.service
+        release_signage_dt_user_units:
+          - pipewire.service
+          - pipewire.socket
+          - pipewire-pulse.service
+          - pipewire-pulse.socket
+          - wireplumber.service
+
+    - name: Check whether the trimmed session was applied before
+      ansible.builtin.stat:
+        path: "{{ release_signage_dt_config_dir }}/autostart"
+      register: release_signage_dt_applied
+
+    - name: Check whether the trimmed session failed before
+      ansible.builtin.stat:
+        path: "{{ release_signage_dt_failed_marker }}"
+      register: release_signage_dt_failed
+
+    - name: Warn that the trimmed session is skipped after an earlier failure
+      ansible.builtin.debug:
+        msg: >-
+          The trimmed Signage session failed on {{ inventory_hostname }} before and is skipped.
+          Remove {{ release_signage_dt_failed_marker }} to retry.
+      when:
+        - release_signage_desktop_trim_enabled | bool
+        - release_signage_dt_failed.stat.exists
+
+    - name: Apply the trimmed session
+      when:
+        - release_signage_desktop_trim_enabled | bool
+        - not release_signage_dt_failed.stat.exists
+      block:
+        - name: Create the trimmed labwc config directory
+          ansible.builtin.file:
+            path: "{{ release_signage_dt_config_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: Install the trimmed labwc autostart
+          ansible.builtin.copy:
+            dest: "{{ release_signage_dt_config_dir }}/autostart"
+            owner: root
+            group: root
+            mode: '0644'
+            content: |
+              # Managed by Ansible (roles/release_signage/tasks/host-desktop-trim.yml).
+              /usr/bin/kanshi &
+              /usr/bin/lxsession-xdg-autostart
+
+        - name: Read the stock labwc environment
+          ansible.builtin.slurp:
+            src: /etc/xdg/labwc/environment
+          register: release_signage_dt_stock_env
+
+        - name: Build the labwc environment with the jp keyboard layout
+          ansible.builtin.set_fact:
+            release_signage_dt_env_text: >-
+              {{ ((release_signage_dt_stock_env.content | b64decode).splitlines()
+              | map('regex_replace', '^XKB_DEFAULT_LAYOUT=.*$', 'XKB_DEFAULT_LAYOUT=jp') | list
+              + ([] if (release_signage_dt_stock_env.content | b64decode) is search('(?m)^XKB_DEFAULT_LAYOUT=')
+              else ['XKB_DEFAULT_LAYOUT=jp'])) | join(release_signage_dt_nl) ~ release_signage_dt_nl }}
+
+        - name: Install the trimmed labwc environment
+          ansible.builtin.copy:
+            dest: "{{ release_signage_dt_config_dir }}/environment"
+            owner: root
+            group: root
+            mode: '0644'
+            content: "{{ release_signage_dt_env_text }}"
+
+        - name: Check the stock labwc rc.xml
+          ansible.builtin.stat:
+            path: /etc/xdg/labwc/rc.xml
+          register: release_signage_dt_stock_rc
+
+        - name: Copy the stock labwc rc.xml
+          ansible.builtin.copy:
+            src: /etc/xdg/labwc/rc.xml
+            dest: "{{ release_signage_dt_config_dir }}/rc.xml"
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0644'
+          when: release_signage_dt_stock_rc.stat.exists
+
+        - name: Install the session wrapper
+          ansible.builtin.copy:
+            dest: "{{ release_signage_dt_wrapper }}"
+            owner: root
+            group: root
+            mode: '0755'
+            content: |
+              #!/bin/sh
+              # Managed by Ansible (roles/release_signage/tasks/host-desktop-trim.yml).
+              . /usr/bin/setup_env
+              exec /usr/bin/labwc -C /etc/xdg/raspisys-signage-labwc
+
+        - name: Install the session entry
+          ansible.builtin.copy:
+            dest: "{{ release_signage_dt_session_file }}"
+            owner: root
+            group: root
+            mode: '0644'
+            content: |
+              [Desktop Entry]
+              Type=Application
+              Name=RaspiSystem Signage
+              Exec=/usr/local/bin/raspisys-signage-session
+
+        - name: List the installed system unit files
+          ansible.builtin.command:
+            argv: [systemctl, list-unit-files, --no-legend, --no-pager]
+          register: release_signage_dt_unit_files
+          changed_when: false
+
+        - name: Pick the desktop system units that exist
+          ansible.builtin.set_fact:
+            release_signage_dt_existing_units: >-
+              {{ release_signage_dt_system_units
+              | intersect(release_signage_dt_unit_files.stdout_lines | map('regex_replace', '\s.*$', '') | list) }}
+
+        - name: Create the desktop trim state directory
+          ansible.builtin.file:
+            path: "{{ release_signage_dt_state_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: Check whether the prior unit states were recorded
+          ansible.builtin.stat:
+            path: "{{ release_signage_dt_units_before }}"
+          register: release_signage_dt_before_stat
+
+        - name: Read the prior enable state of each existing unit
+          ansible.builtin.command:
+            argv: [systemctl, is-enabled, "{{ item }}"]
+          loop: "{{ release_signage_dt_existing_units }}"
+          register: release_signage_dt_is_enabled
+          changed_when: false
+          failed_when: false
+          when: not release_signage_dt_before_stat.stat.exists
+
+        - name: Record the prior unit states once
+          ansible.builtin.copy:
+            dest: "{{ release_signage_dt_units_before }}"
+            owner: root
+            group: root
+            mode: '0644'
+            content: |
+              {% for r in release_signage_dt_is_enabled.results %}
+              {{ r.item }} {{ (r.stdout | default('unknown')).splitlines() | first | default('unknown') }}
+              {% endfor %}
+          when: not release_signage_dt_before_stat.stat.exists
+
+        - name: Stop and disable the desktop system units that exist
+          ansible.builtin.systemd:
+            name: "{{ item }}"
+            state: stopped
+            enabled: false
+          loop: "{{ release_signage_dt_existing_units }}"
+
+        - name: Mask the audio user units for all users
+          ansible.builtin.command:
+            argv: "{{ ['systemctl', '--global', 'mask'] + release_signage_dt_user_units }}"
+          register: release_signage_dt_mask
+          changed_when: "'Created symlink' in (release_signage_dt_mask.stdout ~ release_signage_dt_mask.stderr)"
+
+        - name: Look up the signage user id
+          ansible.builtin.command:
+            argv: [id, -u, "{{ release_signage_dt_user }}"]
+          register: release_signage_dt_uid
+          changed_when: false
+
+        - name: Stop the running audio user units now
+          ansible.builtin.command:
+            argv: "{{ ['systemctl', '--user', 'stop'] + release_signage_dt_user_units }}"
+          become: true
+          become_user: "{{ release_signage_dt_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ release_signage_dt_uid.stdout | trim }}"
+          changed_when: false
+          failed_when: false
+
+        - name: Select the trimmed session in LightDM
+          ansible.builtin.lineinfile:
+            path: "{{ release_signage_dt_lightdm_conf }}"
+            regexp: "{{ item.regexp }}"
+            line: "{{ item.line }}"
+          loop:
+            - {regexp: '^user-session=', line: 'user-session=raspisys-signage'}
+            - {regexp: '^autologin-session=', line: 'autologin-session=raspisys-signage'}
+          register: release_signage_dt_lightdm
+
+        - name: Check whether the desktop panel is still running
+          ansible.builtin.command:
+            argv: [pgrep, -x, wf-panel-pi]
+          register: release_signage_dt_panel
+          changed_when: false
+          failed_when: false
+
+        - name: Restart the session when it changed or still shows the panel, then verify
+          block:
+            - name: Restart LightDM into the trimmed session
+              ansible.builtin.systemd:
+                name: lightdm.service
+                state: restarted
+              when: >-
+                (release_signage_dt_lightdm.results | selectattr('changed') | list | length > 0)
+                or release_signage_dt_panel.rc == 0
+
+            - name: Restart the signage display
+              ansible.builtin.systemd:
+                name: signage-lite.service
+                state: restarted
+              when: >-
+                (release_signage_dt_lightdm.results | selectattr('changed') | list | length > 0)
+                or release_signage_dt_panel.rc == 0
+
+            - name: Verify labwc, feh and kanshi run without the desktop panel
+              ansible.builtin.shell: |
+                pgrep -x labwc >/dev/null && pgrep -x feh >/dev/null \
+                  && pgrep -u {{ release_signage_dt_user }} -x kanshi >/dev/null \
+                  && ! pgrep -x wf-panel-pi >/dev/null \
+                  && systemctl is-active --quiet signage-lite.service
+              register: release_signage_dt_verify
+              until: release_signage_dt_verify.rc == 0
+              retries: 18
+              delay: 5
+              changed_when: false
+          rescue:
+            - name: Put the full desktop session back in LightDM
+              ansible.builtin.lineinfile:
+                path: "{{ release_signage_dt_lightdm_conf }}"
+                regexp: "{{ item.regexp }}"
+                line: "{{ item.line }}"
+              loop:
+                - {regexp: '^user-session=', line: 'user-session=rpd-labwc'}
+                - {regexp: '^autologin-session=', line: 'autologin-session=rpd-labwc'}
+
+            - name: Restart LightDM into the full desktop
+              ansible.builtin.systemd:
+                name: lightdm.service
+                state: restarted
+
+            - name: Restart the signage display on the full desktop
+              ansible.builtin.systemd:
+                name: signage-lite.service
+                state: restarted
+
+            - name: Verify feh and the signage display run on the full desktop
+              ansible.builtin.shell: |
+                pgrep -x feh >/dev/null && systemctl is-active --quiet signage-lite.service
+              register: release_signage_dt_restored
+              until: release_signage_dt_restored.rc == 0
+              retries: 18
+              delay: 5
+              changed_when: false
+
+            - name: Create the desktop trim state directory
+              ansible.builtin.file:
+                path: "{{ release_signage_dt_state_dir }}"
+                state: directory
+                owner: root
+                group: root
+                mode: '0755'
+
+            - name: Record that the trimmed session failed
+              ansible.builtin.copy:
+                dest: "{{ release_signage_dt_failed_marker }}"
+                owner: root
+                group: root
+                mode: '0644'
+                content: "{{ lookup('ansible.builtin.pipe', 'date') }}\n"
+
+            - name: Report that the trimmed session failed and was rolled back
+              ansible.builtin.debug:
+                msg: "The trimmed Signage session failed on {{ inventory_hostname }}; the full desktop was restored and the release continues."
+
+    - name: Revert the trimmed session
+      when:
+        - not (release_signage_desktop_trim_enabled | bool)
+        - release_signage_dt_applied.stat.exists
+      block:
+        - name: Put the full desktop session back in LightDM
+          ansible.builtin.lineinfile:
+            path: "{{ release_signage_dt_lightdm_conf }}"
+            regexp: "{{ item.regexp }}"
+            line: "{{ item.line }}"
+          loop:
+            - {regexp: '^user-session=', line: 'user-session=rpd-labwc'}
+            - {regexp: '^autologin-session=', line: 'autologin-session=rpd-labwc'}
+          register: release_signage_dt_lightdm_revert
+
+        - name: Check whether the desktop panel is running
+          ansible.builtin.command:
+            argv: [pgrep, -x, wf-panel-pi]
+          register: release_signage_dt_panel_revert
+          changed_when: false
+          failed_when: false
+
+        - name: Restart LightDM into the full desktop
+          ansible.builtin.systemd:
+            name: lightdm.service
+            state: restarted
+          when: >-
+            (release_signage_dt_lightdm_revert.results | selectattr('changed') | list | length > 0)
+            or release_signage_dt_panel_revert.rc != 0
+
+        - name: Restart the signage display
+          ansible.builtin.systemd:
+            name: signage-lite.service
+            state: restarted
+          when: >-
+            (release_signage_dt_lightdm_revert.results | selectattr('changed') | list | length > 0)
+            or release_signage_dt_panel_revert.rc != 0
+
+        - name: Unmask the audio user units for all users
+          ansible.builtin.command:
+            argv: "{{ ['systemctl', '--global', 'unmask'] + release_signage_dt_user_units }}"
+          register: release_signage_dt_unmask
+          changed_when: "'Removed' in (release_signage_dt_unmask.stdout ~ release_signage_dt_unmask.stderr)"
+
+        - name: Check whether the prior unit states were recorded
+          ansible.builtin.stat:
+            path: "{{ release_signage_dt_units_before }}"
+          register: release_signage_dt_before_revert
+
+        - name: Read the prior unit states
+          ansible.builtin.slurp:
+            src: "{{ release_signage_dt_units_before }}"
+          register: release_signage_dt_before_content
+          when: release_signage_dt_before_revert.stat.exists
+
+        - name: Enable and start the units that were enabled before
+          ansible.builtin.systemd:
+            name: "{{ item.split(' ')[0] }}"
+            state: started
+            enabled: true
+          loop: "{{ (release_signage_dt_before_content.content | b64decode).splitlines() | select('search', ' enabled$') | list }}"
+          when: release_signage_dt_before_revert.stat.exists
+
+        - name: Note that no prior unit states were recorded
+          ansible.builtin.debug:
+            msg: "No prior unit states were recorded on {{ inventory_hostname }}; no desktop system unit was re-enabled."
+          when: not release_signage_dt_before_revert.stat.exists
+
+        - name: Remove the session files and the state directory
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ release_signage_dt_session_file }}"
+            - "{{ release_signage_dt_wrapper }}"
+            - "{{ release_signage_dt_state_dir }}"
+            - "{{ release_signage_dt_config_dir }}"
+  rescue:
+    - name: Report that the desktop trim was not applied
+      ansible.builtin.debug:
+        msg: >-
+          Desktop trim not applied on {{ inventory_hostname }}; release continues.
+          Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}
