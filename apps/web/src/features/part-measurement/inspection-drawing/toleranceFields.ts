@@ -46,7 +46,7 @@ function parseRequiredFinite(raw: string, label: string): number | { error: stri
   return n;
 }
 
-function round6(n: number): number {
+export function round6(n: number): number {
   return Math.round(n * 1_000_000) / 1_000_000;
 }
 
