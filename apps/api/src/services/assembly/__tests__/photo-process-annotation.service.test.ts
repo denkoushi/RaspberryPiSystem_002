@@ -200,6 +200,7 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
       data: { imageAssetId: null, imageDeletedAt: new Date() },
     });
     await store.delete(asset.storageKey, { integrity: true });
+    expect((await service.listParts()).parts.map((part) => part.partNumber)).toContain(otherPart);
     expect((await service.readDraft(otherPart)).photos).toEqual([
       expect.objectContaining({ ...samePhoto, confirmation: updated }),
     ]);

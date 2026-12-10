@@ -91,29 +91,32 @@ export class PhotoProcessAnnotationService {
   ) {}
 
   async listParts() {
-    const parts = await this.db.workInstructionSourceVersion.groupBy({
-      by: ['partNumber'],
-      where: {
-        partNumber: { not: null },
-        shootingTarget: { not: null },
-        publicPointers: { some: {} },
-        // Only parts that have a photo to badge, the same condition as readDraft.
-        steps: { some: activeImage },
-      },
-      orderBy: { partNumber: 'asc' },
-    });
-    const partNumbers = parts.map(({ partNumber }) => partNumber!);
+    const [published, retained] = await Promise.all([
+      this.db.workInstructionSourceVersion.groupBy({
+        by: ['partNumber'],
+        where: {
+          partNumber: { not: null },
+          shootingTarget: { not: null },
+          publicPointers: { some: {} },
+          // Only parts that have a photo to badge, the same condition as readDraft.
+          steps: { some: activeImage },
+        },
+      }),
+      // readDraft also restores confirmed photos whose source photo was later deleted.
+      this.db.photoProcessAnnotationSource.findMany({ distinct: ['partNumber'], select: { partNumber: true } }),
+    ]);
+    const partNumbers = [...new Set([...published.map(({ partNumber }) => partNumber!), ...retained.map(({ partNumber }) => partNumber)])]
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     if (partNumbers.length === 0) return { parts: [] };
 
-    const [names, machines] = await Promise.all([
+    const [names, machinesByNumber] = await Promise.all([
       this.db.productionSchedulePartNameLookup.findMany({
         where: { partNumberKey: { in: partNumbers } },
         select: { partNumberKey: true, partName: true },
       }),
-      this.readPartListMachineNames(partNumbers),
+      this.readMachineNames(partNumbers, { statementTimeoutMs: 3_000, transactionTimeoutMs: 4_000 }),
     ]);
     const namesByNumber = new Map(names.map(({ partNumberKey, partName }) => [partNumberKey, partName?.trim() || null]));
-    const machinesByNumber = new Map(machines.map(({ partNumber, machineNames }) => [partNumber, machineNames]));
     return { parts: partNumbers.map((partNumber) => ({
       partNumber,
       partName: namesByNumber.get(partNumber) ?? null,
@@ -121,10 +124,13 @@ export class PhotoProcessAnnotationService {
     })) };
   }
 
-  private async readPartListMachineNames(partNumbers: string[]) {
+  private async readMachineNames(
+    partNumbers: string[],
+    { statementTimeoutMs, transactionTimeoutMs }: { statementTimeoutMs: number; transactionTimeoutMs: number },
+  ) {
     try {
-      return await this.db.$transaction(async (tx) => {
-        await tx.$executeRaw`SET LOCAL statement_timeout = '3s'`;
+      const rows = await this.db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT set_config('statement_timeout', ${String(statementTimeoutMs)}, true)`;
         return tx.$queryRaw<Array<{ partNumber: string; machineNames: string[] }>>`
           WITH serials AS MATERIALIZED (
             SELECT DISTINCT UPPER(TRIM(NORMALIZE("rowData"->>'FHINCD', NFKC))) AS "partNumber",
@@ -144,37 +150,11 @@ export class PhotoProcessAnnotationService {
           WHERE "machineName" <> ''
           GROUP BY "partNumber"
         `;
-      }, { maxWait: 300, timeout: 4_000 });
+      }, { maxWait: 300, timeout: transactionTimeoutMs });
+      return new Map(rows.map(({ partNumber, machineNames }) => [partNumber, machineNames]));
     } catch (error) {
-      logger.warn({ err: error }, 'photo process draft: part list machine name lookup failed');
-      return [];
-    }
-  }
-
-  private async readMachineNames(partNumber: string) {
-    try {
-      const rows = await this.db.$transaction(async (tx) => {
-        await tx.$executeRaw`SET LOCAL statement_timeout = '300ms'`;
-        return tx.$queryRaw<Array<{ machineName: string }>>`
-          WITH serials AS MATERIALIZED (
-            SELECT DISTINCT NULLIF(TRIM("rowData"->>'FSEIBAN'), '') AS "fseiban"
-            FROM "CsvDashboardRow"
-            WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-              AND "supersededAt" IS NULL
-              AND UPPER(TRIM(NORMALIZE("rowData"->>'FHINCD', NFKC))) = ${partNumber}
-          ), latest AS (
-            SELECT DISTINCT ON (m."fseiban") m."fseiban", m."machineName"
-            FROM serials
-            JOIN "ProductionScheduleSeibanMachineNameSupplement" m USING ("fseiban")
-            ORDER BY m."fseiban", m."updatedAt" DESC, m."id"
-          )
-          SELECT DISTINCT "machineName" FROM latest WHERE "machineName" <> '' ORDER BY "machineName"
-        `;
-      }, { maxWait: 300, timeout: 800 });
-      return rows.map(({ machineName }) => machineName);
-    } catch (error) {
-      logger.warn({ err: error, partNumber }, 'photo process draft: machine name lookup failed');
-      return [];
+      logger.warn({ err: error, partCount: partNumbers.length }, 'photo process draft: machine name lookup failed');
+      return new Map<string, string[]>();
     }
   }
 
@@ -192,7 +172,7 @@ export class PhotoProcessAnnotationService {
         include: { annotation: { include: { confirmations: latestConfirmation } } },
       }),
       this.db.productionSchedulePartNameLookup.findUnique({ where: { partNumberKey: partNumber }, select: { partName: true } }),
-      this.readMachineNames(partNumber),
+      this.readMachineNames([partNumber], { statementTimeoutMs: 300, transactionTimeoutMs: 800 }),
     ]);
     const groups = await this.reader().readPublishedGroupsByKeys(
       targets.map(({ shootingTarget }) => ({ partNumber, shootingTarget: shootingTarget! })),
@@ -249,7 +229,7 @@ export class PhotoProcessAnnotationService {
     return {
       partNumber,
       partName: partName?.partName ?? null,
-      machineNames,
+      machineNames: machineNames.get(partNumber) ?? [],
       photos: photos.map((photo) => ({ ...photo, confirmation: byIdentity.get(identity(photo)) ?? null })),
     };
   }
