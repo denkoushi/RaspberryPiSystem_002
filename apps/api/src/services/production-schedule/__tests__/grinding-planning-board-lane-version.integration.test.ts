@@ -1330,6 +1330,7 @@ const dependencies: Record<string, { handler: string; unversioned?: string } | {
   ProductionScheduleSeibanMachineNameSupplement: a3Handler,
   Alert: { excluded: 'Operational notification and ingest bookkeeping.' },
   ClientDevice: { excluded: 'Resolves the site identity for requests and scans.' },
+  HaizenScanEvent: { excluded: 'Edge scan result kept per clientRecordId so resends return the first result; not read by the projection.' },
   DepartmentMasterEntry: { excluded: 'LSLH send-out destination label only.' },
   DueManagementOperatorDecisionEvent: { excluded: 'Due-management learning event.' },
   DueManagementOutcomeEvent: { excluded: 'Due-management learning event.' },
