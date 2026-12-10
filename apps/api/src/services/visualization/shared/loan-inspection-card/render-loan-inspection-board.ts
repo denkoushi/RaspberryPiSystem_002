@@ -105,11 +105,20 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
   const cardsAreaHeight = height - cardsTop - (compact ? 20 * scale : padding);
   const cardGap = 14 * scale;
   const cardsAreaWidth = width - padding * 2;
-  // 貸出中も返却も0件の人は出さない。
+  const hasVisibleLoanStateOf = (row: LoanInspectionTableRow): boolean => {
+    const activeLoanCount = toNumber(row[activeCountColumn], 0);
+    const returnedLoanCount = toNumber(row[returnedCountColumn], 0);
+    return resolveHasVisibleLoanState
+      ? resolveHasVisibleLoanState(
+          row,
+          { activeLoanCount, returnedLoanCount },
+          { inspectionCountColumn: sortOptions?.inspectionCountColumn },
+        )
+      : activeLoanCount > 0 || returnedLoanCount > 0;
+  };
+  // 使っていない人(表示する状態が無い人)は出さない。
   const sortedRows = sortLoanInspectionRowsForDisplay(
-    ((table.rows ?? []) as readonly LoanInspectionTableRow[]).filter(
-      (row) => toNumber(row[activeCountColumn], 0) > 0 || toNumber(row[returnedCountColumn], 0) > 0,
-    ),
+    ((table.rows ?? []) as readonly LoanInspectionTableRow[]).filter(hasVisibleLoanStateOf),
     activeCountColumn,
     sortOptions,
   );
@@ -172,13 +181,7 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
       const employeeName = String(row['従業員名'] ?? '-');
       const activeLoanCount = toNumber(row[activeCountColumn], 0);
       const returnedLoanCount = toNumber(row[returnedCountColumn], 0);
-      const hasVisibleLoanState = resolveHasVisibleLoanState
-        ? resolveHasVisibleLoanState(
-            row,
-            { activeLoanCount, returnedLoanCount },
-            { inspectionCountColumn: sortOptions?.inspectionCountColumn },
-          )
-        : activeLoanCount > 0 || returnedLoanCount > 0;
+      const hasVisibleLoanState = hasVisibleLoanStateOf(row);
       const chrome = resolveLoanInspectionCardChrome(t, hasVisibleLoanState);
       return buildLoanInspectionCardSvgFragment({
         x,
