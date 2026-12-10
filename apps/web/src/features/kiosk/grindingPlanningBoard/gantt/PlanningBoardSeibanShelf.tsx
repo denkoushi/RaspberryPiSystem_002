@@ -78,8 +78,8 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
   onSelectionPreview?: (selection: ShelfSelection | null) => void;
   /** The insertion target the selection arrow currently points at. */
   selectionDrop?: ForwardDragPreview['drop'];
-  /** Called once a placed piece's new position has been confirmed. */
-  onPlaced?: (itemId: string) => void;
+  /** Scrolls the gantt to a piece's bar: after a placement is confirmed, and when a placed tile is selected. */
+  onRevealItem?: (itemId: string) => void;
   onDragPreview?: (preview: ForwardDragPreview | null) => void;
   seibanColors: ReadonlyMap<string, string>;
   focusedSeiban: string | null;
@@ -90,7 +90,7 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
 
 export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(function PlanningBoardSeibanShelf({
   resourceActionsRef, extraChipHeight = 0,
-  category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, topToggle = false, disabled = false, writePending = false, onDragPreview, onSearchingChange, onSelectionPreview, selectionDrop = null, onPlaced
+  category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, topToggle = false, disabled = false, writePending = false, onDragPreview, onSearchingChange, onSelectionPreview, selectionDrop = null, onRevealItem
 }, ref) {
   const [showResourceChips, setShowResourceChips] = usePersistedPlanningBoardResourceChips();
   const seibanDrawer = useContext(PlanningBoardSeibanDrawerContext);
@@ -136,6 +136,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       arrivalPending, due: column.due, start: null, end: null, unknown: true, tone: tile.late ? 'late' : 'planned', overlaps: [], flagged: false };
     return [tile.item.itemId, bar] as const;
   })))), [columns, category, canRecordArrival, canRecordFirstProcessArrival]);
+  const placedIds = useMemo(() => new Set(columns.flatMap(column => column.parts.flatMap(part => part.units.flat()
+    .filter(tile => tile.placed).map(tile => tile.item.itemId)))), [columns]);
   const signature = (bar: GanttBar) => JSON.stringify([bar.item.itemRevision, bar.item.version]);
   useEffect(() => {
     if (enteredOnly && entered?.selectedBars.size) { setSelected(current => current.size ? new Set() : current); setCompletedSelected(null); }
@@ -215,7 +217,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       }
       const id = batch.waiting.id;
       setSelected(current => { const next = new Set(current); next.delete(id); return next; });
-      onPlaced?.(id);
+      onRevealItem?.(id);
       batch.waiting = undefined;
       if (placementFrame.current !== null) cancelAnimationFrame(placementFrame.current);
       placementFrame.current = null;
@@ -380,7 +382,12 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     placeSelected: () => { if (selectionDrop) place([...activeSelected], selectionDrop); },
     cancelDrag: () => { suppressClick.current = true; clearDrag(); },
     clickTile: (id: string) => {
-      if (!bars.get(id)?.item.isCompleted) { toggle([id]); return; }
+      if (!bars.get(id)?.item.isCompleted) {
+        // A click that ends a drag only clears the drag; it must not scroll back to the old bar.
+        if (!suppressClick.current && !selected.has(id) && placedIds.has(id)) onRevealItem?.(id);
+        toggle([id]);
+        return;
+      }
       if (suppressClick.current) { suppressClick.current = false; return; }
       if (completion.beacons?.ids.has(id)) {
         if (completedSelected === id) setCompletedSelected(null);
