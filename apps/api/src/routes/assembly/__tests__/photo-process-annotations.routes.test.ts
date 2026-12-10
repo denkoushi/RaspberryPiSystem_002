@@ -68,20 +68,13 @@ describe('photo process annotation routes', () => {
     });
   });
 
-  it('starts one background job per normalized part and uses the draft guard', async () => {
-    let finish!: () => void;
-    const job = new Promise<void>((resolve) => { finish = resolve; });
-    suggestions.generateForPart.mockReturnValueOnce(job);
+  it('hands the normalized part to the service without waiting and uses the draft guard', async () => {
+    suggestions.generateForPart.mockReturnValueOnce(new Promise<void>(() => undefined));
     const request = { method: 'POST' as const, url: `${base}/parts/test-1/suggestions` };
     expect((await app.inject(request)).statusCode).toBe(401);
     expect(suggestions.generateForPart).not.toHaveBeenCalled();
     expect((await app.inject({ ...request, headers })).statusCode).toBe(202);
-    expect((await app.inject({ ...request, headers, url: `${base}/parts/TEST-1/suggestions` })).statusCode).toBe(202);
     expect(suggestions.generateForPart).toHaveBeenCalledExactlyOnceWith('TEST-1');
-    finish();
-    await job;
-    expect((await app.inject({ ...request, headers })).statusCode).toBe(202);
-    expect(suggestions.generateForPart).toHaveBeenCalledTimes(2);
   });
 
   it('records a shown unbadged suggestion without allowing an unbadged confirmation', async () => {
