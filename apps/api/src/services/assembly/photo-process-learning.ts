@@ -9,6 +9,7 @@ import {
   photoProcessLearningSplit, summarizePhotoProcessEvaluation,
   type PhotoProcessAiSuggestion, type PhotoProcessSuggestionLike, type scorePhotoProcess,
 } from './photo-process-evaluation.js';
+import { compareStrings } from './procedure-published-examples.js';
 import { photoProcessProcedureCaption, type PhotoProcessProcedureStep } from './photo-process-procedure.js';
 import { photoProcessPromptExamplesSchema, type PhotoProcessPromptExample, type SuggestionPhoto } from './photo-process-suggestion.js';
 
@@ -69,13 +70,15 @@ export function collectPhotoProcessCorrections(
     if (canUseExample && !badgeChanged && valueEdits.length > priorValueEdits) valueOnlyExamples.push(example);
     if (text.trim() !== aiSuggestion.text.trim()) textEdits++;
   }
+  const compareBadgePair = (a: { humanBadgeId: string; aiBadgeId: string | null }, b: { humanBadgeId: string; aiBadgeId: string | null }) =>
+    compareStrings(a.humanBadgeId, b.humanBadgeId) || compareStrings(a.aiBadgeId ?? '', b.aiBadgeId ?? '');
   const ranked = [...confusions.values()].sort((a, b) => b.count - a.count
-    || a.humanBadgeId.localeCompare(b.humanBadgeId) || (a.aiBadgeId ?? '').localeCompare(b.aiBadgeId ?? ''));
+    || compareBadgePair(a, b));
   return {
     badgeConfusions: ranked.map(({ aiBadgeId, humanBadgeId, count }) => ({ aiBadgeId, humanBadgeId, count })),
     valueEdits, textEdits,
     examples: [...ranked.sort((a, b) => b.examples.length - a.examples.length
-      || a.humanBadgeId.localeCompare(b.humanBadgeId) || (a.aiBadgeId ?? '').localeCompare(b.aiBadgeId ?? ''))
+      || compareBadgePair(a, b))
       .flatMap(({ examples }) => examples), ...valueOnlyExamples],
   };
 }
