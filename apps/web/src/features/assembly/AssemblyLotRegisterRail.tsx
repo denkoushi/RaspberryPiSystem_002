@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import { normalizeFullMachineName, normalizeMachineName } from '../kiosk/productionSchedule/machineName';
+import { normalizeFullMachineName } from '../kiosk/productionSchedule/machineName';
 
 import { AssemblyKeypad } from './AssemblyKeypad';
 import { kioskAssemblyLibraryPath } from './assemblyRoutes';
@@ -131,7 +131,7 @@ export function AssemblyLotRegisterRail({
               >
                 <span className="font-mono text-sm font-semibold tabular-nums">{candidate.fseiban}</span>
                 <span className="min-w-0 break-words text-sm font-bold" title={normalizeFullMachineName(candidate.machineName)}>
-                  {normalizeMachineName(candidate.machineName)}
+                  {normalizeFullMachineName(candidate.machineName)}
                 </span>
                 {candidate.activeTemplate ? <span aria-hidden="true" /> : (
                   <span className="text-xs font-bold text-[#ff7d61]">手順なし</span>
@@ -146,7 +146,7 @@ export function AssemblyLotRegisterRail({
         <div className="grid shrink-0 gap-2 border-t border-[#27313b] pt-2.5">
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3">
             <p className="min-w-0 break-words text-[0.9375rem] font-bold" title={normalizeFullMachineName(selectedCandidate.machineName)}>
-              {normalizeMachineName(selectedCandidate.machineName)}
+              {normalizeFullMachineName(selectedCandidate.machineName)}
             </p>
             <div className="row-span-2 text-right">
               {lotQtyLoading ? (

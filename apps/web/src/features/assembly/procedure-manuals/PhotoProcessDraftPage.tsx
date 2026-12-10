@@ -38,7 +38,7 @@ const draftKey = (part: string) => ['assembly', 'photo-process-draft', part] as 
 
 type Selection = { key: string; openedAt: number; sequence: number; photo?: DraftPhoto };
 /** Machine names come from the production schedule as typed (full-width too); show them half-width, once each. */
-const machineLabels = (names: string[]) => [...new Set(names.map((name) => normalizeMachineName(name)).filter(Boolean))];
+const machineLabels = (names: string[]) => [...new Set(names.map((name) => normalizeFullMachineName(name)).filter(Boolean))];
 
 type ConfirmInput = Parameters<typeof confirmDraftPhoto>[0];
 
