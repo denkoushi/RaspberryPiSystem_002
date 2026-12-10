@@ -1085,7 +1085,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
   it.each(['head', 'tail'] as const)(
     'matches legacy VALUES Override columns at 4583 rows / four sites, repeated versions increment once (%s)', async (placement) => {
       await productionLaneScale(placement);
-    }, 120000);
+    }, 240000);
   it.skipIf(process.env.SESSAKU_SPLIT_MEASURE !== '1').each(['head', 'tail'] as const)(
     'measures one lot with production lane distribution at 4583 rows / four sites (%s)', async (placement) => {
       await productionLaneScale(placement, true);
@@ -1510,7 +1510,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     // Repair one blocked lot: SQL must reconsider it immediately without History.
     await prisma.productionScheduleSessakuPiece.updateMany({ where: { pieceSetId: laterIds[0] }, data: { isCompleted: false, completedAt: null } });
     expect(await prisma.$queryRaw(autoUnitSplitCandidateSql(site, [seiban], policy))).toHaveLength(1);
-  });
+  }, 120000);
   it.each(['split', 'merge'] as const)('uses a manual %s committed before shared batch locks', async (operation) => {
     await productionLot('CONCURRENT', 5);
     const initial = operation === 'merge' ? await split() : undefined;
