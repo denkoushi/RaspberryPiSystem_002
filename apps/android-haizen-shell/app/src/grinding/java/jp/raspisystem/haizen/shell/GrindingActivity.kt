@@ -64,7 +64,7 @@ class GrindingActivity : ComponentActivity() {
     private var completeMode = false
     private var choosingOrder: String? = null
     private var choiceGeneration = 0
-    private val idle = GrindingIdle(60_000)
+    private val idle = GrindingIdle(30_000)
     private val idleCheck = Runnable { checkIdle() }
     private lateinit var dark: View
     private lateinit var updater: AppUpdater
