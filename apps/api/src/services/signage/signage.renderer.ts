@@ -29,6 +29,8 @@ import { WebCaptureStorage } from './web-capture/web-capture-storage.js';
 import { CsvDashboardTemplateRenderer } from '../csv-dashboard/csv-dashboard-template-renderer.js';
 import { CsvDashboardService } from '../csv-dashboard/index.js';
 import { VisualizationService } from '../visualization/index.js';
+import { darkSplitPane } from '../visualization/shared/signage-dark.js';
+import { composeDarkSplit, computeDarkSplitPaneSize, isDarkSplitRendererPair } from './signage-dark-split.js';
 import { getProductionScheduleProgressOverview } from '../production-schedule/progress-overview-query.service.js';
 import { computeSplitPaneGeometry } from './signage-layout-math.js';
 import { getRotatingSlideIndex, type SignageSlideRotationState } from './signage-slide-rotation.js';
@@ -59,7 +61,7 @@ import {
   buildManualSelfInspectionMachineBoardRotationViewModel,
   type SelfInspectionMachineBoardRotationViewModel,
 } from '../part-measurement/self-inspection-machine-board-rotation.service.js';
-import { buildSelfInspectionMachineBoardSvg } from './self-inspection-machine-board/self-inspection-machine-board-svg.js';
+import { buildDenseSelfInspectionMachineBoardSvg, buildSelfInspectionMachineBoardSvg } from './self-inspection-machine-board/self-inspection-machine-board-svg.js';
 import {
   buildAutoTargetScanCapNote,
   buildScheduleRowCapNote,
@@ -72,6 +74,7 @@ import {
   MAX_SELF_INSPECTION_MACHINE_BOARD_PARTS_PER_PAGE,
 } from './self-inspection-machine-board/layout-contracts.js';
 import {
+  repaginateDenseSelfInspectionSignage,
   resolveMachineBoardPage,
   sanitizeSelfInspectionMachineBoardDetailTopN,
   sanitizeSelfInspectionMachineBoardPartsPerPage,
@@ -87,6 +90,7 @@ import { createLoanGridRasterizer } from './loan-grid/create-loan-grid-rasterize
 import type { ToolGridConfig } from './loan-grid/tool-grid-config.js';
 import type { LoanGridRasterizerPort } from './loan-grid/loan-grid-rasterizer.port.js';
 import type { SvgLoanGridDependencies } from './loan-grid/svg-loan-grid-dependencies.js';
+type VisualizationDashboardRow = Awaited<ReturnType<typeof prisma.visualizationDashboard.findUnique>>;
 
 // 環境変数で解像度を設定可能（デフォルト: 1920x1080、4K: 3840x2160）
 // 50インチモニタで近くから見る場合は4K推奨
@@ -901,9 +905,9 @@ export class SignageRenderer {
    */
   private async renderVisualizationDashboard(
     dashboardId: string,
-    options?: { canvasWidth?: number; canvasHeight?: number }
+    options?: { canvasWidth?: number; canvasHeight?: number; dashboard?: VisualizationDashboardRow; darkSplit?: boolean }
   ): Promise<Buffer> {
-    const dashboard = await prisma.visualizationDashboard.findUnique({
+    const dashboard = options && 'dashboard' in options ? options.dashboard : await prisma.visualizationDashboard.findUnique({
       where: { id: dashboardId },
     });
 
@@ -923,7 +927,9 @@ export class SignageRenderer {
         dataSourceType: dashboard.dataSourceType,
         rendererType: dashboard.rendererType,
         dataSourceConfig: dashboard.dataSourceConfig as Record<string, unknown>,
-        rendererConfig: dashboard.rendererConfig as Record<string, unknown>,
+        rendererConfig: options?.darkSplit
+          ? { ...(dashboard.rendererConfig as Record<string, unknown>), width: targetWidth, height: targetHeight, [darkSplitPane]: true }
+          : dashboard.rendererConfig as Record<string, unknown>,
       },
       {
         width: targetWidth,
@@ -931,6 +937,8 @@ export class SignageRenderer {
         title: dashboard.name,
       }
     );
+
+    if (options?.darkSplit) return output.buffer;
 
     const normalized =
       output.contentType === 'image/jpeg'
@@ -1137,6 +1145,8 @@ export class SignageRenderer {
       );
     }
 
+    const pages = repaginateDenseSelfInspectionSignage(vm.pages, cappedPartsPerPage, HEIGHT);
+    const dense = pages !== vm.pages;
     const scopeKey = (resolved.deviceScopeKey ?? '').trim();
     const resourceKey = (resolved.resourceCds ?? []).join(',');
     const stateKeyParts = [
@@ -1155,7 +1165,7 @@ export class SignageRenderer {
     const stateKey = stateKeyParts.join(':');
     const pageIndex = getRotatingSlideIndex(this.selfInspectionMachineBoardSlideState, {
       stateKey,
-      totalPages: vm.totalPages,
+      totalPages: pages.length,
       displayMode: 'SLIDESHOW',
       slideIntervalSeconds,
       logContext: {
@@ -1165,12 +1175,14 @@ export class SignageRenderer {
       },
     });
 
-    const page = resolveMachineBoardPage(vm.pages, pageIndex);
+    const page = resolveMachineBoardPage(pages, pageIndex);
     if (!page) {
       return await this.renderMessage('自主検査ボード: ページ解決エラー');
     }
 
-    const svg = buildSelfInspectionMachineBoardSvg(page, WIDTH, HEIGHT);
+    const svg = dense && page.kind === 'summary'
+      ? buildDenseSelfInspectionMachineBoardSvg(page, WIDTH, HEIGHT)
+      : buildSelfInspectionMachineBoardSvg(page, WIDTH, HEIGHT);
     return await sharp(Buffer.from(svg), { density: 220 })
       .resize(WIDTH, HEIGHT, { fit: 'fill' })
       .jpeg({ quality: 90, mozjpeg: true })
@@ -1196,6 +1208,25 @@ export class SignageRenderer {
       visualizationDashboardId?: string;
     }
   ): Promise<Buffer> {
+    const loadDashboard = (pane: typeof leftPane) =>
+      pane.kind === 'visualization' && pane.visualizationDashboardId
+        ? prisma.visualizationDashboard.findUnique({ where: { id: pane.visualizationDashboardId } })
+        : null;
+    // 両方が対象レンダラーの場合だけ外枠を切り替え、混在する既存の分割は現行経路で描画する。
+    const [leftDashboard, rightDashboard] = leftPane.kind === 'visualization' && rightPane.kind === 'visualization'
+      ? await Promise.all([loadDashboard(leftPane), loadDashboard(rightPane)])
+      : [undefined, undefined];
+    if (leftDashboard?.enabled && rightDashboard?.enabled
+      && isDarkSplitRendererPair(leftDashboard.rendererType, rightDashboard.rendererType)) {
+      const { paneWidth, paneHeight } = computeDarkSplitPaneSize(WIDTH, HEIGHT);
+      const panes = await Promise.all([leftDashboard, rightDashboard].map((dashboard) =>
+        this.renderVisualizationDashboard(dashboard.id, {
+          canvasWidth: paneWidth, canvasHeight: paneHeight, dashboard, darkSplit: true,
+        })
+      ));
+      return composeDarkSplit(panes, WIDTH, HEIGHT);
+    }
+
     // buildSplitWithPanesSvg と同じレイアウト計算で、CSV/可視化をペインサイズに合わせてレンダリングする
     const geometry = computeSplitPaneGeometry({ width: WIDTH, height: HEIGHT });
     const paneContentHeight = geometry.paneContentHeight;
@@ -1223,6 +1254,7 @@ export class SignageRenderer {
       const visualizationBuffer = await this.renderVisualizationDashboard(leftPane.visualizationDashboardId, {
         canvasWidth: leftPaneContentWidth,
         canvasHeight: paneContentHeight,
+        ...(leftDashboard !== undefined ? { dashboard: leftDashboard } : {}),
       });
       leftImageBase64 = `data:image/jpeg;base64,${visualizationBuffer.toString('base64')}`;
     }
@@ -1244,6 +1276,7 @@ export class SignageRenderer {
       const visualizationBuffer = await this.renderVisualizationDashboard(rightPane.visualizationDashboardId, {
         canvasWidth: rightPaneContentWidth,
         canvasHeight: paneContentHeight,
+        ...(rightDashboard !== undefined ? { dashboard: rightDashboard } : {}),
       });
       rightImageBase64 = `data:image/jpeg;base64,${visualizationBuffer.toString('base64')}`;
     }

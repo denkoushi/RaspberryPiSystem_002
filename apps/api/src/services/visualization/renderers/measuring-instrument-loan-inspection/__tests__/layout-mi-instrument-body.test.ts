@@ -7,7 +7,7 @@ import {
 } from '../layout-mi-instrument-body.js';
 
 describe('layout-mi-instrument-body', () => {
-  it('renders active instruments as management number line then name line', () => {
+  it('renders active instruments as management number and name on the same line', () => {
     const lines = buildBodyLinesForEntrySlice(
       [{ kind: 'active', managementNumber: 'MG-1', name: 'デジタルノギス' }],
       1,
@@ -21,22 +21,26 @@ describe('layout-mi-instrument-body', () => {
     expect(lines[1]!.text).toContain('デジタルノギス');
     expect(lines[0]!.fontSize).toBe(Math.round(13 * ACTIVE_BODY_FONT_SCALE));
     expect(lines[1]!.fontSize).toBe(lines[0]!.fontSize);
+    expect(lines[0]!.lineHeight).toBe(0);
+    expect(lines[1]!.xOffset).toBeGreaterThan(0);
   });
 
-  it('renders each active instrument on separate management and name lines', () => {
+  it('wraps only the name when the number and name exceed the available width', () => {
     const lines = buildBodyLinesForEntrySlice(
       [
         { kind: 'active', managementNumber: 'M33E', name: 'ナイロンスリング' },
         { kind: 'active', managementNumber: 'M02E', name: 'ナイロンスリング' },
       ],
       2,
-      400,
+      185,
       13,
       1,
       4,
     );
     expect(lines.length).toBe(5);
     expect(lines[0]!.text).toBe('M33E');
+    expect(lines[0]!.lineHeight).toBeGreaterThan(0);
+    expect(lines[1]!.xOffset).toBe(0);
     expect(lines[3]!.text).toBe('M02E');
   });
 

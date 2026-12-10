@@ -9,7 +9,14 @@ import {
   statusColor,
   statusLabel,
 } from './self-inspection-machine-board-format.js';
-import { buildSelfInspectionMachineBoardSummarySvg } from './self-inspection-machine-board-svg.js';
+import { buildDenseSelfInspectionMachineBoardSvg, buildSelfInspectionMachineBoardSummarySvg } from './self-inspection-machine-board-svg.js';
+
+import { buildFlatMachineBoardPages, repaginateDenseSelfInspectionSignage } from './pagination.js';
+
+function textY(svg: string, value: string): number {
+  const node = [...svg.matchAll(/<text [^>]*y="([\d.]+)"[^>]*>([^<]*)<\/text>/g)].find((match) => match[2] === value);
+  return Number(node?.[1]);
+}
 
 type DisplayResource = SelfInspectionMachineBoardResourceProgress & {
   resourceDisplayName?: string;
@@ -132,88 +139,74 @@ describe('self-inspection-machine-board SVG', () => {
     expect(svg).not.toContain('H-1-SECRET');
     expect(svg).not.toContain('ヒートストリップ');
     expect(svg).not.toContain('凡例');
-    expect(svg).toContain('fill="#a855f7"');
-    expect(svg).toContain('fill="#ffffff"');
-    expect(svg).toContain('font-size="36"');
-    expect(svg).toContain('font-size="31"');
-    expect(svg).toContain('font-size="27"');
-    expect(svg).toContain('font-size="16"');
-
-    const fseibanX = Number(
-      svg.match(/<text x="([\d.]+)" y="136" fill="#ffffff" font-size="36"[^>]*>S-1/)?.[1]
-    );
-    const machineX = Number(
-      svg.match(/<text x="([\d.]+)" y="136" fill="#ffffff" font-size="16"[^>]*>L300KP/)?.[1]
-    );
-    const dateX = Number(
-      svg.match(/<text x="([\d.]+)" y="136" fill="#ffffff" font-size="27"[^>]*>2026\/06\/09 10:02/)?.[1]
-    );
-    const badgeX = Number(svg.match(/<rect x="([\d.]+)" y="120" width="112" height="32"/)?.[1]);
-    const progressBar = svg.match(
-      /<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="[\d.]+" rx="[\d.]+" fill="#1e293b" \/>/
-    );
-    expect(machineX - fseibanX).toBeCloseTo(96.8, 5);
-    expect(dateX).toBeLessThan(badgeX);
-    expect(Number(progressBar?.[1])).toBeGreaterThan(425);
-    expect(Number(progressBar?.[2])).toBeCloseTo(432 * 0.7, 0);
-
-    expect(svg).toContain(
-      'font-size="36" font-family="sans-serif" font-weight="700" dominant-baseline="middle">S-1'
-    );
-    expect(svg).toContain(
-      'font-size="16" font-family="sans-serif" dominant-baseline="middle">L300KP'
-    );
-    expect(svg).toContain(
-      'font-size="27" font-family="sans-serif" text-anchor="end" dominant-baseline="middle">2026/06/09 10:02'
-    );
-    expect(svg).toContain(
-      'font-size="16" font-family="sans-serif" font-weight="700" text-anchor="middle" dominant-baseline="middle">判定待ち'
-    );
+    expect(svg).toContain('fill="url(#dark-violet)"');
+    expect(svg).toContain('fill="#b79cff" fill-opacity="0.16"');
+    expect(svg).toContain('font-family="Noto Sans CJK JP, sans-serif"');
+    expect(textY(svg, 'S-1')).toBe(230);
+    expect(textY(svg, 'L300KP')).toBe(textY(svg, 'S-1'));
+    expect(textY(svg, '2026/06/09 10:02')).toBe(textY(svg, 'S-1'));
+    expect(textY(svg, '品名A')).toBeGreaterThan(textY(svg, 'S-1'));
   });
 
-  it('renders standard 40px resource rows with centered text, bar, and count', () => {
+  it('centers the 52px resource row and colors its progress fill', () => {
     const svg = buildSelfInspectionMachineBoardSummarySvg(
-      makeSummaryPage([makeResource('R01', '立型')]),
-      1920,
-      1080
+      makeSummaryPage([makeResource('R01', '立型')]), 1920, 1080
     );
-    const resourceY = Number(
-      svg.match(/<text x="44" y="([\d.]+)" fill="#ffffff" font-size="31"/)?.[1]
-    );
-    const progressY = Number(
-      svg.match(/<text x="935" y="([\d.]+)" fill="#ffffff" font-size="36"/)?.[1]
-    );
-    const barY = Number(
-      svg.match(/<rect x="536" y="([\d.]+)" width="[\d.]+" height="13"/)?.[1]
-    );
-
-    expect(resourceY).toBe(228);
-    expect(progressY).toBe(resourceY);
-    expect(barY).toBe(221);
+    const bar = svg.match(/<rect x="[\d.]+" y="([\d.]+)" width="([\d.]+)" height="10" rx="5" fill="#ffffff" fill-opacity="0.08"/);
+    expect(textY(svg, '立型') - 30 * 0.32).toBeCloseTo(Number(bar?.[1]) + 5);
+    expect(textY(svg, '1/2') - 36 * 0.32).toBeCloseTo(Number(bar?.[1]) + 5);
+    expect(svg).toContain(`width="${Number(bar?.[2]) / 2}" height="10" rx="5" fill="#ffb444"`);
   });
 
-  it('renders minimum 36px resource rows without clipping', () => {
+  it('renders a tall 21-resource card without clipping at a shorter canvas height', () => {
     const resources = Array.from({ length: 21 }, (_, index) =>
       makeResource(`R${index + 1}`, `立型${index + 1}`)
     );
     const svg = buildSelfInspectionMachineBoardSummarySvg(makeSummaryPage(resources), 1920, 1008);
-    const resourceYs = [
-      ...svg.matchAll(/<text x="44" y="([\d.]+)" fill="#ffffff" font-size="31"/g),
-    ].map((match) => Number(match[1]));
-    const barYs = [
-      ...svg.matchAll(
-        /<rect x="536" y="([\d.]+)" width="[\d.]+" height="12" rx="[\d.]+" fill="#1e293b" \/>/g
-      ),
-    ].map((match) => Number(match[1]));
+    const resourceYs = resources.map((resource) => textY(svg, resource.resourceDisplayName!));
+    const bars = [...svg.matchAll(/<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)" rx="[\d.]+" fill="#ffffff" fill-opacity="0.08"/g)];
 
-    expect(resourceYs).toHaveLength(21);
-    expect(barYs).toHaveLength(21);
-    expect(resourceYs[0]).toBe(226);
-    expect(resourceYs[20]).toBe(946);
-    expect(barYs[0]).toBe(220);
-    expect(barYs[20]).toBe(940);
-    expect(barYs[20]! + 12).toBeLessThanOrEqual(952);
+    expect(bars).toHaveLength(21);
+    expect(resourceYs[0]).toBeGreaterThan(textY(svg, '品名A'));
+    expect(resourceYs[20]).toBeLessThan(1008 - 48);
+    expect(Number(bars[20]?.[1]) + Number(bars[20]?.[2])).toBeLessThan(1008 - 48);
   });
+
+  it.each([
+    { partCount: 6, resourceCount: 1, partsPerPage: 6, cardsPerPage: [6], columns: 2 },
+    { partCount: 7, resourceCount: 1, partsPerPage: 6, cardsPerPage: [7], columns: 3 },
+    { partCount: 19, resourceCount: 1, partsPerPage: 6, cardsPerPage: [9, 9, 1], columns: 3 },
+    { partCount: 8, resourceCount: 1, partsPerPage: 4, cardsPerPage: [4, 4], columns: 2 },
+    { partCount: 4, resourceCount: 10, partsPerPage: 6, cardsPerPage: [2, 2], columns: 2 },
+  ])(
+    'renders $partCount parts with $resourceCount resources each in $columns columns (page limit $partsPerPage)',
+    ({ partCount, resourceCount, partsPerPage, cardsPerPage, columns }) => {
+      const sample = makeSummaryPage(Array.from({ length: resourceCount }, (_, i) =>
+        makeResource(`R${i + 1}`, `立型${i + 1}`),
+      ));
+      const parts = Array.from({ length: partCount }, (_, i) => ({
+        ...sample.scheduled[0]!.parts[0]!,
+        fseiban: `S-${100 + i}`,
+        fhinmei: `部品${100 + i}`,
+      }));
+      const originalPages = buildFlatMachineBoardPages({
+        orderedParts: parts, machineName: sample.machineName, updatedAt: sample.updatedAt,
+        partsPerPage, detailPages: [],
+      });
+      const pages = repaginateDenseSelfInspectionSignage(originalPages, partsPerPage);
+      expect(pages === originalPages).toBe(columns === 2);
+      const svgs = pages.map((page) => {
+        if (page.kind !== 'summary') throw new Error('Expected summary');
+        return columns === 3
+          ? buildDenseSelfInspectionMachineBoardSvg(page, 1920, 1080)
+          : buildSelfInspectionMachineBoardSummarySvg(page, 1920, 1080);
+      });
+      expect(svgs.map((svg) => [...svg.matchAll(/data-simb-card="true"/g)].length)).toEqual(cardsPerPage);
+      const cardXs = [...svgs[0]!.matchAll(/<g data-simb-card="true">\s*<rect x="([\d.]+)"/g)].map((match) => match[1]);
+      expect(new Set(cardXs).size).toBe(columns);
+      for (const part of parts) expect(svgs.join('')).toContain(`>${part.fhinmei}</text>`);
+    }
+  );
 
   it('centers the smaller resource block inside equalized left/right SVG cards', () => {
     const page = makeSummaryPage([makeResource('LEFT-R01', '左資源')]);
@@ -237,22 +230,10 @@ describe('self-inspection-machine-board SVG', () => {
     ];
 
     const svg = buildSelfInspectionMachineBoardSummarySvg(page, 1920, 1080);
-    const cardGroups = [...svg.matchAll(/<g data-simb-card="true">([\s\S]*?)<\/g>/g)].map(
-      (match) => match[1] ?? ''
-    );
-    const leftResourceY = Number(
-      cardGroups[0]?.match(/<text x="44" y="([\d.]+)" fill="#ffffff" font-size="31"/)?.[1]
-    );
-    const rightResourceYs = [
-      ...(cardGroups[1]?.matchAll(
-        /<text x="985" y="([\d.]+)" fill="#ffffff" font-size="31"/g
-      ) ?? []),
-    ].map((match) => Number(match[1]));
-
-    expect(cardGroups).toHaveLength(2);
-    expect(leftResourceY).toBe(268);
-    expect(rightResourceYs).toEqual([228, 268, 308]);
-    expect(leftResourceY - rightResourceYs[0]!).toBe(40);
+    const leftResourceY = textY(svg, '左資源');
+    expect(leftResourceY).toBe(textY(svg, '右資源2'));
+    expect(leftResourceY - textY(svg, '右資源1')).toBe(52);
+    expect(textY(svg, '右資源3') - leftResourceY).toBe(52);
   });
 
   it('uses a card update timestamp when one is available', () => {
@@ -288,12 +269,7 @@ describe('self-inspection-machine-board SVG', () => {
     expect(svg).not.toContain('R-MISSING');
     expect(svg).not.toContain('R-LONG');
 
-    const resourceYs = [...svg.matchAll(/<text x="44" y="([\d.]+)" fill="#ffffff" font-size="31"/g)].map(
-      (match) => Number(match[1])
-    );
-    expect(resourceYs).toHaveLength(3);
-    expect(resourceYs[1]! - resourceYs[0]!).toBeGreaterThanOrEqual(36);
-    expect(resourceYs[2]! - resourceYs[1]!).toBeGreaterThanOrEqual(36);
+    expect(textY(svg, '名称未登録') - textY(svg, '立型 · 立型予備')).toBe(52);
   });
 
   it('uses the fixed Japanese status labels', () => {
@@ -304,7 +280,7 @@ describe('self-inspection-machine-board SVG', () => {
     expect(statusLabel('review_pending')).toBe('判定待ち');
     expect(statusLabel('in_progress')).toBe('検査中');
     expect(statusLabel('not_started')).toBe('未検査');
-    expect(statusColor('review_pending')).toBe('#a855f7');
+    expect(statusColor('review_pending')).toBe('#b79cff');
   });
 
   it('shows the kiosk active-session limit without the legacy schedule-row wording', () => {

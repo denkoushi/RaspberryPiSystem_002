@@ -3,6 +3,7 @@ import { normalizeMachineNameForSignage } from '../../../signage/kiosk-progress-
 import { daysBetween, formatCyclePill } from '../../data-sources/hydraulic-oil-exchange/cycle-date.js';
 import type { RenderConfig, RenderOutput, TableVisualizationData, VisualizationData } from '../../visualization.types.js';
 import { escapeSvgText } from '../_design-system/index.js';
+import { dark, darkBackground, darkDefs, type DarkTint } from '../../shared/signage-dark.js';
 import type { Renderer } from '../renderer.interface.js';
 
 type Row = TableVisualizationData['rows'][number];
@@ -23,15 +24,14 @@ function fit(value: string, width: number, size: number, minRatio = 0.78): { tex
 }
 
 const C = {
-  bg: '#06080c', poolA: '#0c4a5c', poolB: '#1a2f63',
-  ink: '#f1f5f9', sub: '#93a0b2', mute: '#566173', hair: '#ffffff',
-  overdue: '#ff6464', soon: '#ffb444', ok: '#3fe0a0', none: '#566173',
+  ink: dark.ink, sub: dark.sub, mute: dark.mute, hair: '#ffffff',
+  overdue: dark.red, soon: dark.amber, ok: dark.green, none: dark.mute,
 };
+const STATE_TINT: Record<string, DarkTint> = { overdue: 'red', soon: 'amber', ok: 'green' };
 const stateColor = (st: unknown) => (st === 'overdue' ? C.overdue : st === 'soon' ? C.soon : st === 'ok' ? C.ok : C.none);
 const dateText = (v: unknown) => String(v ?? '—').replaceAll('-', '/');
 const machineName = (r: Row) => normalizeMachineNameForSignage(String(r.machineName ?? ''));
 
-const TINTED = new Set(['overdue', 'soon', 'ok']);
 
 /** Height and grid of the "次回から" tiles. */
 function noneLayout(count: number, areaW: number, hasRecords: boolean, rail: boolean, s: number) {
@@ -97,19 +97,10 @@ export function buildHydraulicOilExchangeSvg(data: VisualizationData, config: Re
   const F = `font-family="Noto Sans CJK JP, sans-serif"`;
   const T = (v: unknown, x: number, y: number, size: number, color = C.ink, weight = 400, anchor = 'start', extra = '') =>
     `<text x="${x}" y="${y}" font-size="${size}" fill="${color}" font-weight="${weight}" text-anchor="${anchor}"${extra}>${escapeSvgText(String(v ?? ''))}</text>`;
-  const defs = `<defs>
-    <radialGradient id="pa" cx="0.12" cy="0.08" r="0.75"><stop offset="0" stop-color="${C.poolA}" stop-opacity="0.85"/><stop offset="1" stop-color="${C.poolA}" stop-opacity="0"/></radialGradient>
-    <radialGradient id="pb" cx="0.92" cy="0.95" r="0.7"><stop offset="0" stop-color="${C.poolB}" stop-opacity="0.8"/><stop offset="1" stop-color="${C.poolB}" stop-opacity="0"/></radialGradient>
-    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.085"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.03"/></linearGradient>
-    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0.07"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.12"/></linearGradient>
-    <linearGradient id="tileGlass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.05"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.022"/></linearGradient>
-    ${['overdue', 'soon', 'ok'].map((st) => `<radialGradient id="tint-${st}" cx="0" cy="0" r="1.1"><stop offset="0" stop-color="${stateColor(st)}" stop-opacity="${st === 'ok' ? 0.10 : st === 'soon' ? 0.14 : 0.22}"/><stop offset="1" stop-color="${stateColor(st)}" stop-opacity="0"/></radialGradient>`).join('')}
-    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="${9 * s}"/></filter>
-    <filter id="shadow" x="-10%" y="-10%" width="120%" height="140%"><feGaussianBlur stdDeviation="${18 * s}"/></filter>
-  </defs>`;
+  const defs = darkDefs(`<filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="${9 * s}"/></filter>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="140%"><feGaussianBlur stdDeviation="${18 * s}"/></filter>`);
   const frame = (content: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" ${F}>${defs}
-    <rect width="100%" height="100%" fill="${C.bg}"/>
-    <rect width="100%" height="100%" fill="url(#pa)"/><rect width="100%" height="100%" fill="url(#pb)"/>
+    ${darkBackground()}
     ${content}</svg>`;
 
   const pad = 64 * s;
@@ -188,7 +179,7 @@ export function buildHydraulicOilExchangeSvg(data: VisualizationData, config: Re
       const x = area.x + (i % cols) * (tileW + g);
       const y = y0 + headH + Math.floor(i / cols) * (tileH + g);
       const nm = fit(machineName(r), tileW - 40 * s, (rec.length ? 25 : 30) * s, 0.55);
-      noneSvg += `<g data-card="${rec.length + i}"><rect x="${x}" y="${y}" width="${tileW}" height="${tileH}" rx="${tileH / 2.6}" fill="url(#tileGlass)" stroke="${C.hair}" stroke-opacity="0.09" stroke-width="${1.5 * s}"/>`
+      noneSvg += `<g data-card="${rec.length + i}"><rect x="${x}" y="${y}" width="${tileW}" height="${tileH}" rx="${tileH / 2.6}" fill="url(#dark-tile)" stroke="${C.hair}" stroke-opacity="0.09" stroke-width="${1.5 * s}"/>`
         + T(nm.text, x + 20 * s, y + tileH / 2 + nm.size * 0.36, nm.size, '#c9d2dd', 400) + '</g>';
     });
   }
@@ -218,9 +209,9 @@ export function buildHydraulicOilExchangeSvg(data: VisualizationData, config: Re
       const nameMax = cw - ins * 2 - (pillBeside ? pw + 14 * s : 0);
       const nm = fit(machineName(r), nameMax, (big ? 40 : mid ? 32 : Math.min(26 * s, ch * 0.2) / s) * s, 0.42);
       const top = y + ins;
-      let body = `<rect x="${x}" y="${y}" width="${cw}" height="${ch}" rx="${rad}" fill="url(#glass)"/>`
-        + (TINTED.has(String(r.state)) ? `<rect x="${x}" y="${y}" width="${cw}" height="${ch}" rx="${rad}" fill="url(#tint-${String(r.state)})"/>` : '')
-        + `<rect x="${x}" y="${y}" width="${cw}" height="${ch}" rx="${rad}" fill="none" stroke="${r.state === 'overdue' ? C.overdue : 'url(#edge)'}" stroke-opacity="${r.state === 'overdue' ? 0.7 : 1}" stroke-width="${1.6 * s}"/>`;
+      let body = `<rect x="${x}" y="${y}" width="${cw}" height="${ch}" rx="${rad}" fill="url(#dark-glass)"/>`
+        + (STATE_TINT[String(r.state)] ? `<rect x="${x}" y="${y}" width="${cw}" height="${ch}" rx="${rad}" fill="url(#dark-${STATE_TINT[String(r.state)]})"/>` : '')
+        + `<rect x="${x}" y="${y}" width="${cw}" height="${ch}" rx="${rad}" fill="none" stroke="${r.state === 'overdue' ? C.overdue : 'url(#dark-edge)'}" stroke-opacity="${r.state === 'overdue' ? 0.7 : 1}" stroke-width="${1.6 * s}"/>`;
       body += T(nm.text, x + ins, top + nm.size * 0.9, nm.size, C.ink, 700);
       const pill = (px: number, baseline: number) => `<rect x="${px}" y="${baseline - ph * 0.74}" width="${pw}" height="${ph}" rx="${ph / 2}" fill="#ffffff" fill-opacity="0.06" stroke="${C.hair}" stroke-opacity="0.16" stroke-width="${1.2 * s}"/>`
         + T(cycle, px + pw / 2, baseline - ph * 0.74 + ph * 0.7, pf, C.sub, 700, 'middle');

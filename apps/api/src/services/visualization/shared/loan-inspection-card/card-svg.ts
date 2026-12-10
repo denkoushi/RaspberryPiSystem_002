@@ -1,33 +1,14 @@
 import type { Md3Tokens } from '../../renderers/_design-system/md3.js';
-import { escapeSvgText } from '../../renderers/_design-system/index.js';
+import { dark, darkCard, darkText, fitDarkTextSize } from '../signage-dark.js';
 import type { LoanInspectionBodyLine } from './display.types.js';
 import {
   LOAN_INSPECTION_CARD_CORNER_RADIUS_PX,
   LOAN_INSPECTION_CARD_INNER_PAD_PX,
-  LOAN_INSPECTION_HEADER_BAND_END_YPX,
   LOAN_INSPECTION_NAME_HEADER_BASELINE_YPX,
   LOAN_INSPECTION_NAMES_START_YPX,
 } from './card-metrics.js';
 import type { LoanInspectionCardChrome } from './card-palette.js';
-import { resolveBodyFill } from './body-fill.js';
-
-function escapeXml(value: string): string {
-  return escapeSvgText(value);
-}
-
-function buildTopRoundedBarPathD(x: number, y: number, w: number, h: number, rx: number, ry: number): string {
-  const r = Math.min(rx, ry, w / 2, h / 2);
-  return [
-    `M ${x + r} ${y}`,
-    `H ${x + w - r}`,
-    `A ${r} ${r} 0 0 1 ${x + w} ${y + r}`,
-    `V ${y + h}`,
-    `H ${x}`,
-    `V ${y + r}`,
-    `A ${r} ${r} 0 0 1 ${x + r} ${y}`,
-    'Z',
-  ].join(' ');
-}
+import { estimateTextWidth } from './instrument-name-text.js';
 
 type BuildCardParams = {
   x: number;
@@ -44,59 +25,33 @@ type BuildCardParams = {
 };
 
 export function buildLoanInspectionCardSvgFragment(params: BuildCardParams): string {
-  const { x, y, cardWidth, cardHeight, scale, t, chrome, employeeName, activeLoanCount, returnedLoanCount, bodyLines } =
+  const { x, y, cardWidth, cardHeight, scale, chrome, employeeName, activeLoanCount, returnedLoanCount, bodyLines } =
     params;
-  const hasVisibleLoanState = chrome.hasLoans;
-  const innerPad = Math.max(1, Math.round(LOAN_INSPECTION_CARD_INNER_PAD_PX * scale));
-  const maxRadius = Math.max(0, Math.floor(cardWidth / 2) - 1);
-  const rx = Math.max(0, Math.min(Math.round(LOAN_INSPECTION_CARD_CORNER_RADIUS_PX * scale), maxRadius));
-  const ry = rx;
-  const nameHeaderBaselineY = Math.round(LOAN_INSPECTION_NAME_HEADER_BASELINE_YPX * scale);
-  const namesStartY = Math.round(LOAN_INSPECTION_NAMES_START_YPX * scale);
-  const bandEndY = Math.round(LOAN_INSPECTION_HEADER_BAND_END_YPX * scale);
-  const countFontSize = Math.max(13, Math.round(14 * scale));
+  const hasActive = activeLoanCount > 0 || bodyLines.some((line) => line.tone === 'primary');
+  const hasEntries = chrome.hasLoans || hasActive || returnedLoanCount > 0 || bodyLines.some((line) => line.tone === 'muted');
+  const innerPad = LOAN_INSPECTION_CARD_INNER_PAD_PX * scale;
   const textLeft = x + innerPad;
   const textRight = x + cardWidth - innerPad;
-  const headerBaselineOnCard = y + nameHeaderBaselineY;
+  const contentWidth = textRight - textLeft;
+  const headerY = y + LOAN_INSPECTION_NAME_HEADER_BASELINE_YPX * scale;
+  const counts = `貸出中 ${activeLoanCount} / 返却 ${returnedLoanCount}`;
+  const countSize = fitDarkTextSize(counts, contentWidth * 0.57, 16 * scale);
+  const nameSize = fitDarkTextSize(employeeName, contentWidth - estimateTextWidth(counts, countSize) * 1.08 - 10 * scale, 22 * scale);
 
-  const bodySvg = (() => {
-    let lineY = y + namesStartY;
-    return bodyLines
-      .map((line) => {
-        const fill = line.isSpacer ? 'transparent' : resolveBodyFill(line.tone, hasVisibleLoanState, t);
-        const advance = line.lineHeight;
-        if (line.isSpacer) {
-          lineY += advance;
-          return '';
-        }
-        const textContent = escapeXml(line.text);
-        const yPos = lineY;
-        lineY += advance;
-        return `<text x="${textLeft}" y="${yPos}"
-              font-size="${line.fontSize}" font-weight="600" fill="${fill}" font-family="sans-serif">
-              ${textContent}
-            </text>`;
-      })
-      .filter(Boolean)
-      .join('\n');
-  })();
-
-  const bandH = Math.min(bandEndY, cardHeight);
-  const bandPath = buildTopRoundedBarPathD(x, y, cardWidth, bandH, rx, ry);
+  let lineY = y + LOAN_INSPECTION_NAMES_START_YPX * scale;
+  const body = bodyLines.map((line, index) => {
+    const lineHeight = line.lineHeight || bodyLines[index + 1]?.lineHeight || 0;
+    const baseline = lineY + lineHeight * 0.76;
+    lineY += line.lineHeight;
+    if (line.isSpacer) return '';
+    const fill = line.tone === 'primary' ? dark.blue : line.tone === 'muted' ? dark.sub : hasEntries ? dark.ink : dark.mute;
+    return darkText(line.text, textLeft + (line.xOffset ?? 0), baseline, line.fontSize, fill, line.tone === 'primary' ? 700 : 500);
+  }).join('');
 
   return `<g>
-            <rect x="${x}" y="${y}" width="${cardWidth}" height="${cardHeight}"
-              rx="${rx}" ry="${ry}"
-              fill="${chrome.cardFill}" stroke="${chrome.cardStroke}" />
-            <path d="${bandPath}" fill="${chrome.bandFill}" />
-            <text x="${textLeft}" y="${headerBaselineOnCard}"
-              font-size="${Math.max(17, Math.round(19 * scale))}" font-weight="700" fill="${chrome.nameFill}" font-family="sans-serif">
-              ${escapeXml(employeeName)}
-            </text>
-            <text x="${textRight}" y="${headerBaselineOnCard}"
-              text-anchor="end" font-size="${countFontSize}" font-weight="700" fill="${chrome.countFill}" font-family="sans-serif">
-              貸出中 ${activeLoanCount} ・ 返却 ${returnedLoanCount}
-            </text>
-            ${bodySvg}
-          </g>`;
+    ${darkCard(x, y, cardWidth, cardHeight, LOAN_INSPECTION_CARD_CORNER_RADIUS_PX, hasActive ? 'blue' : undefined, hasEntries)}
+    ${darkText(employeeName, textLeft, headerY, nameSize, hasEntries ? dark.ink : dark.sub, 700)}
+    ${darkText(counts, textRight, headerY, countSize, hasActive ? dark.blue : dark.sub, 500, 'end')}
+    ${body}
+  </g>`;
 }

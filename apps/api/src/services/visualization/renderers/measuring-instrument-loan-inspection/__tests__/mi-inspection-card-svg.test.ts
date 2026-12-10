@@ -6,7 +6,7 @@ import { MI_LOAN_ACTIVE_BAND_WARNING_MIX } from '../mi-instrument-card-metrics.j
 import { buildEmptyBodyLines } from '../layout-mi-instrument-body.js';
 
 describe('buildMiInspectionCardSvgFragment', () => {
-  it('draws top band path and header/body text for an active loan card', () => {
+  it('draws blue glass and header/body text for an active loan card', () => {
     const t = createMd3Tokens({ width: 1920, height: 1080 });
     const scale = t.scale;
     const chrome = resolveMiCardChrome(t, true);
@@ -24,10 +24,10 @@ describe('buildMiInspectionCardSvgFragment', () => {
       returnedLoanCount: 0,
       bodyLines,
     });
-    expect(svg).toContain('<path d="M');
-    expect(svg).toContain('fill="' + t.colors.status.infoContainer + '"');
+    expect(svg).toContain('fill="url(#dark-glass)"');
+    expect(svg).toContain('fill="url(#dark-blue)"');
     expect(svg).toContain('テスト 氏名');
-    expect(svg).toContain('貸出中 1 ・ 返却 0');
+    expect(svg).toContain('貸出中 1 / 返却 0');
   });
 });
 

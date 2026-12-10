@@ -1,8 +1,9 @@
 import sharp from 'sharp';
 
 import type { RenderConfig, RenderOutput, TableVisualizationData, VisualizationData } from '../../visualization.types.js';
-import { createMd3Tokens, escapeSvgText } from '../../renderers/_design-system/index.js';
+import { createMd3Tokens } from '../../renderers/_design-system/index.js';
 import { planLoanInspectionCardPlacements, type LoanInspectionCardColumns, type LayoutBodyWithinMaxHeightFn } from './card-layout.js';
+import { dark, darkBackground, darkDefs, darkFont, darkSplitPane, darkText, fitDarkTextSize } from '../signage-dark.js';
 import { resolveLoanInspectionCardChrome } from './card-palette.js';
 import { buildLoanInspectionCardSvgFragment } from './card-svg.js';
 import { sortLoanInspectionRowsForDisplay } from './row-priority.js';
@@ -16,10 +17,6 @@ type LoanInspectionMetadata = {
   error?: string;
 };
 
-function escapeXml(value: string): string {
-  return escapeSvgText(value);
-}
-
 function toNumber(value: unknown, fallback = 0): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string') {
@@ -29,18 +26,11 @@ function toNumber(value: unknown, fallback = 0): number {
   return fallback;
 }
 
-function buildMessageSvg(message: string, width: number, height: number): string {
-  const t = createMd3Tokens({ width, height });
-  const fontSize = Math.max(24, Math.round(width / 40));
-  return `
-    <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
-      <rect width="100%" height="100%" fill="${t.colors.surface.background}" />
-      <text x="50%" y="50%" text-anchor="middle" dominant-baseline="middle"
-        font-size="${fontSize}" font-weight="600" fill="${t.colors.text.primary}" font-family="sans-serif">
-        ${escapeXml(message)}
-      </text>
-    </svg>
-  `;
+function buildMessageSvg(message: string, width: number, height: number, split: boolean): string {
+  return `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg" font-family="${darkFont}">
+    ${darkDefs()}${split ? '' : darkBackground()}
+    ${darkText(message, width / 2, height / 2, Math.max(24, width / 40), dark.ink, 600, 'middle')}
+  </svg>`;
 }
 
 export type LoanInspectionBoardRenderParams = {
@@ -51,6 +41,7 @@ export type LoanInspectionBoardRenderParams = {
   activeCountColumn: string;
   returnedCountColumn: string;
   columns: LoanInspectionCardColumns;
+  numColumns?: number;
   sortOptions?: {
     employeeNameColumn?: string;
     inspectionCountColumn?: string;
@@ -72,61 +63,104 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
     activeCountColumn,
     returnedCountColumn,
     columns,
+    numColumns = 3,
     sortOptions,
     layoutBodyWithinMaxHeight,
     resolveHasVisibleLoanState,
   } = params;
 
+  const { width, height } = config;
+  const split = darkSplitPane in config;
+  const rasterize = async (svg: string): Promise<RenderOutput> => {
+    const image = sharp(Buffer.from(svg));
+    return split
+      ? { buffer: await image.png().toBuffer(), contentType: 'image/png' }
+      : { buffer: await image.jpeg({ quality: 90 }).toBuffer(), contentType: 'image/jpeg' };
+  };
+
   if (data.kind !== 'table') {
-    const svg = buildMessageSvg('可視化データが不正です', config.width, config.height);
-    const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
-    return { buffer, contentType: 'image/jpeg' };
+    return rasterize(buildMessageSvg('可視化データが不正です', width, height, split));
   }
 
   const table = data as TableVisualizationData;
-  const metadata = ((table.metadata ?? {}) as LoanInspectionMetadata) ?? {};
+  const metadata = (table.metadata ?? {}) as LoanInspectionMetadata;
   if (metadata.error) {
-    const svg = buildMessageSvg(`${errorPrefix}: ${metadata.error}`, config.width, config.height);
-    const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
-    return { buffer, contentType: 'image/jpeg' };
+    return rasterize(buildMessageSvg(`${errorPrefix}: ${metadata.error}`, width, height, split));
   }
 
-  const width = config.width;
-  const height = config.height;
   const title = (config.title ?? defaultTitle).replace('（点検可視化）', '').trim();
   const t = createMd3Tokens({ width, height });
-  const scale = t.scale;
-  const padding = Math.round(12 * scale);
+  const compact = width < height * 1.3;
+  const scale = Math.min(width / (compact ? 954 : 1920), height / (split ? 1032 : 1080));
+  const padding = (compact ? 24 : 64) * scale;
   const targetDate = typeof metadata.targetDate === 'string' ? metadata.targetDate : '-';
-  const titleFontSize = Math.max(20, Math.round(30 * scale));
-  const dateFontSize = Math.max(16, Math.round(24 * scale));
-  const headerBaselineY = padding + Math.round(36 * scale);
-  const cardsTop = padding + Math.round(52 * scale) + Math.round(10 * scale);
-  const cardsAreaHeight = height - cardsTop - padding;
-  const cardGap = Math.round(12 * scale);
-  const numColumns = 4;
+  const titleFontSize = (compact ? 40 : 60) * scale;
+  const dateFontSize = (compact ? 24 : 30) * scale;
+  const headerBaselineY = (split ? 56 : compact ? 64 : 112) * scale;
+  const cardsTop = (split ? 84 : compact ? 96 : 168) * scale;
+  const cardsAreaHeight = height - cardsTop - (compact ? 20 * scale : padding);
+  const cardGap = 14 * scale;
   const cardsAreaWidth = width - padding * 2;
-  const cardWidth = Math.floor((cardsAreaWidth - cardGap * (numColumns - 1)) / numColumns);
   const sortedRows = sortLoanInspectionRowsForDisplay(
     (table.rows ?? []) as readonly LoanInspectionTableRow[],
     activeCountColumn,
     sortOptions,
   );
-  const { placements, truncated, totalRows, placedCount } = planLoanInspectionCardPlacements({
+  let columnCount = numColumns;
+  let cardScale = (numColumns === 4 ? 1.35 : 1.1) * scale;
+  const planAtScale = () => planLoanInspectionCardPlacements({
     rows: sortedRows,
     columns,
     cardsTop,
     cardsAreaHeight,
     padding,
-    cardWidth,
+    cardWidth: Math.max(1, (cardsAreaWidth - cardGap * (columnCount - 1)) / columnCount),
     cardGap,
-    numColumns,
-    scale,
+    numColumns: columnCount,
+    scale: cardScale,
     layoutBodyWithinMaxHeight,
   });
-  const cardsSvg = placements
+  let plan = planAtScale();
+  const minCardScale = 0.6 * scale;
+  const shrinkTo = (minimumScale: number) => {
+    while (cardScale > minimumScale && plan.truncated) {
+      cardScale = Math.max(minimumScale, cardScale - 0.02 * scale);
+      plan = planAtScale();
+    }
+  };
+  shrinkTo(minCardScale);
+  if (plan.truncated) {
+    // カードの設計上の最小幅を、通常の下限倍率で確保する。
+    const minCardWidth = 240 * minCardScale;
+    const maxColumns = Math.max(numColumns, Math.min(
+      sortedRows.length,
+      Math.floor((cardsAreaWidth + cardGap) / (minCardWidth + cardGap)),
+    ));
+    for (columnCount = numColumns + 1; columnCount <= maxColumns; columnCount += 1) {
+      cardScale = scale;
+      plan = planAtScale();
+      shrinkTo(minCardScale);
+      if (!plan.truncated) break;
+    }
+    if (plan.truncated) {
+      let best: { scale: number; plan: typeof plan } | undefined;
+      for (columnCount = numColumns; columnCount <= maxColumns; columnCount += 1) {
+        cardScale = minCardScale;
+        plan = planAtScale();
+        shrinkTo(0.4 * scale);
+        if (!plan.truncated && (!best || cardScale > best.scale)) {
+          best = { scale: cardScale, plan };
+        }
+      }
+      if (best) {
+        cardScale = best.scale;
+        plan = best.plan;
+      }
+    }
+  }
+  const cardsSvg = plan.placements
     .map((p) => {
-      const { x, y, height: cardHeight, bodyLines } = p;
+      const { x, y, width: cardWidth, height: cardHeight, bodyLines } = p;
       const row = p.row;
       const employeeName = String(row['従業員名'] ?? '-');
       const activeLoanCount = toNumber(row[activeCountColumn], 0);
@@ -144,7 +178,7 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
         y,
         cardWidth,
         cardHeight,
-        scale,
+        scale: cardScale,
         t,
         chrome,
         employeeName,
@@ -154,34 +188,24 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
       });
     })
     .join('\n');
-  const emptyMessage =
-    sortedRows.length === 0
-      ? `<text x="${padding}" y="${cardsTop + Math.round(34 * scale)}"
-            font-size="${Math.max(14, Math.round(18 * scale))}" fill="${t.colors.text.secondary}" font-family="sans-serif">
-            対象従業員がありません
-          </text>`
-      : '';
-  const warnTruncated =
-    truncated
-      ? `<text x="${width - padding}" y="${height - padding}"
-            text-anchor="end" font-size="${Math.max(12, Math.round(16 * scale))}" font-weight="600" fill="#fcd34d" font-family="sans-serif">
-            以降 ${totalRows - placedCount} 名は1画面に収まりません
-          </text>`
-      : '';
-  const svg = `
-      <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
-        <rect width="100%" height="100%" fill="${t.colors.surface.background}" />
-        <text x="${padding}" y="${headerBaselineY}" font-size="${titleFontSize}" font-weight="700" fill="${t.colors.text.primary}" font-family="sans-serif">
-          ${escapeXml(title)}
-        </text>
-        <text x="${width - padding}" y="${headerBaselineY}" text-anchor="end" font-size="${dateFontSize}" font-weight="700" fill="${t.colors.text.secondary}" font-family="sans-serif">
-          ${escapeXml(targetDate)}
-        </text>
-        ${cardsSvg}
-        ${emptyMessage}
-        ${warnTruncated}
-      </svg>
-    `;
-  const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
-  return { buffer, contentType: 'image/jpeg' };
+  const emptyMessage = sortedRows.length === 0
+    ? darkText('対象従業員がありません', padding, cardsTop + 34 * scale, 18 * scale, dark.sub)
+    : '';
+  const clippedCount = plan.truncated
+    ? plan.placements.filter((card) => card.y + card.height > height).length
+    : 0;
+  const overflowMessage = clippedCount > 0
+    ? `<g stroke="${dark.bg}" stroke-width="${3 * scale}" paint-order="stroke">${darkText(
+      `以降 ${clippedCount} 名は1画面に収まりません`, width - padding, height - 6 * scale, 16 * scale, dark.amber, 600, 'end',
+    )}</g>`
+    : '';
+  const dateWidth = dateFontSize * targetDate.length;
+  return rasterize(`<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg" font-family="${darkFont}">
+    ${darkDefs()}${split ? '' : darkBackground()}
+    ${darkText(title, padding, headerBaselineY, fitDarkTextSize(title, width - padding * 2 - dateWidth, titleFontSize), dark.ink, 700)}
+    ${darkText(targetDate, width - padding, headerBaselineY, dateFontSize, dark.sub, 500, 'end')}
+    ${cardsSvg}
+    ${emptyMessage}
+    ${overflowMessage}
+  </svg>`);
 }

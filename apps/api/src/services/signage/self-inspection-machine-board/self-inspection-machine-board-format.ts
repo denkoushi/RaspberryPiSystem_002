@@ -1,3 +1,4 @@
+import { dark } from '../../visualization/shared/signage-dark.js';
 import type {
   HeatstripCellTone,
   SelfInspectionMachineBoardPartStatus
@@ -45,17 +46,17 @@ export function statusColor(
   switch (status) {
     case 'pass':
     case 'completed':
-      return '#22c55e';
+      return dark.green;
     case 'rejected':
-      return '#ef4444';
+      return dark.red;
     case 'review_pending':
     case 'pending':
-      return '#a855f7';
+      return dark.violet;
     case 'in_progress':
-      return '#f59e0b';
+      return dark.amber;
     case 'not_started':
     default:
-      return '#64748b';
+      return dark.sub;
   }
 }
 

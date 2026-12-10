@@ -1,5 +1,6 @@
 import {
   DEFAULT_SELF_INSPECTION_MACHINE_BOARD_DETAIL_TOP_N,
+  SUMMARY_PART_ROWS_PER_PAGE,
   DEFAULT_SELF_INSPECTION_MACHINE_BOARD_PARTS_PER_PAGE,
   MAX_SELF_INSPECTION_MACHINE_BOARD_DETAIL_TOP_N,
   MAX_SELF_INSPECTION_MACHINE_BOARD_PARTS_PER_PAGE,
@@ -7,6 +8,9 @@ import {
   SELF_INSPECTION_MACHINE_BOARD_MAX_ROWS_PER_PAGE,
   SELF_INSPECTION_MACHINE_BOARD_MIN_RESOURCE_ROW_HEIGHT,
   SELF_INSPECTION_MACHINE_BOARD_PAGE_BODY_HEIGHT,
+  SELF_INSPECTION_SIGNAGE_BODY_TOP,
+  SELF_INSPECTION_SIGNAGE_BOTTOM_PAD,
+  SELF_INSPECTION_SIGNAGE_CARD_LAYOUT,
 } from './layout-contracts.js';
 import type {
   SelfInspectionMachineBoardDetailPage,
@@ -311,4 +315,45 @@ export function resolveMachineBoardPage(
   }
   const normalized = ((pageIndex % pages.length) + pages.length) % pages.length;
   return pages[normalized] ?? null;
+}
+
+/** 3列に詰め直してページ数が減るときだけ、サイネージを3列にする。 */
+export function repaginateDenseSelfInspectionSignage(
+  pages: SelfInspectionMachineBoardPage[],
+  partsPerPage: number,
+  canvasHeight = 1080,
+): SelfInspectionMachineBoardPage[] {
+  const summaryPages = pages.filter((page) => page.kind === 'summary');
+  if (summaryPages.length < 2 || summaryPages.length !== pages.length) return pages;
+
+  const { columns, gap, header, resourceRow } = SELF_INSPECTION_SIGNAGE_CARD_LAYOUT.dense;
+  const maxCards = partsPerPage < SUMMARY_PART_ROWS_PER_PAGE
+    ? partsPerPage
+    : columns * SELF_INSPECTION_MACHINE_BOARD_MAX_ROWS_PER_PAGE;
+  const bodyHeight = canvasHeight - SELF_INSPECTION_SIGNAGE_BODY_TOP - SELF_INSPECTION_SIGNAGE_BOTTOM_PAD;
+  const packed: SelfInspectionMachineBoardSummaryPage[] = [];
+  const firstPage = summaryPages[0]!;
+  let cards: MachineBoardPageParts = [];
+  const flush = () => {
+    if (cards.length === 0) return;
+    packed.push({ ...firstPage, ...groupPartsBySeiban(cards, 'input') });
+    cards = [];
+  };
+
+  for (const page of summaryPages) {
+    for (const card of flattenSummaryPageParts(page)) {
+      const nextCards = [...cards, card];
+      const ordered = flattenSummaryPageParts(groupPartsBySeiban(nextCards, 'input'));
+      let used = -gap;
+      for (let index = 0; index < ordered.length; index += columns) {
+        const row = ordered.slice(index, index + columns);
+        used += header + gap + resourceRow * Math.max(...row.map(countSelfInspectionMachineBoardCardResources));
+      }
+      if (cards.length >= maxCards || (cards.length > 0 && used > bodyHeight)) flush();
+      cards.push(card);
+    }
+  }
+  flush();
+  if (packed.length >= pages.length) return pages;
+  return packed.map((page, index) => ({ ...page, pageIndex: index, pageCount: packed.length }));
 }
