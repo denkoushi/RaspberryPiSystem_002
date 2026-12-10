@@ -1,0 +1,94 @@
+import Fastify from 'fastify';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '../../../lib/errors.js';
+import { prisma } from '../../../lib/prisma.js';
+import { registerErrorHandler } from '../../../plugins/error-handler.js';
+import { registerPhotoProcessAnnotationRoutes } from '../photo-process-annotations.js';
+
+const base = '/assembly/photo-process-annotations';
+const assetId = '11111111-1111-4111-8111-111111111111';
+const photo = {
+  partNumber: 'TEST-1', shootingTarget: '研削', rowId: assetId, publishedVersionId: assetId, step: 1, assetId, sha256: 'a'.repeat(64),
+};
+const payload = {
+  photo, badgeId: 'b3', values: [{ fieldId: 'b3-f2', definitionVersion: 1, value: '0.3', source: 'DRAWING' }],
+  text: '研削する。', elapsedSeconds: 7,
+};
+
+describe('photo process annotation routes', () => {
+  let app: ReturnType<typeof Fastify>;
+  const findDevice = () => vi.spyOn(prisma.clientDevice, 'findUnique')
+    .mockResolvedValue({ id: 'registered-terminal' } as never);
+
+  const annotations = {
+    listParts: vi.fn().mockResolvedValue({ parts: [photo.partNumber], hasMore: false }),
+    readDraft: vi.fn().mockResolvedValue({ partNumber: photo.partNumber, photos: [photo] }),
+    readImage: vi.fn().mockResolvedValue({ mimeType: 'image/png', bytes: Buffer.from('png bytes') }),
+    confirm: vi.fn().mockResolvedValue({ id: 41 }),
+  };
+  const badges = {
+    list: vi.fn().mockResolvedValue([{ id: 'b3', fields: [] }]),
+    add: vi.fn().mockResolvedValue({ id: assetId }),
+    change: vi.fn().mockResolvedValue([]),
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    app = Fastify();
+    registerErrorHandler(app);
+    registerPhotoProcessAnnotationRoutes(app, {
+      annotations, badges,
+      allowView: async (request) => {
+        if (!request.headers['x-client-key']) throw new ApiError(401, 'クライアントキーが必要です');
+      },
+      allowWriteKiosk: async (request) => {
+        if (!request.headers['x-client-key']) throw new ApiError(401, 'クライアントキーが必要です');
+      },
+    });
+  });
+
+  afterEach(async () => { await app.close(); vi.restoreAllMocks(); });
+  const headers = { 'x-client-key': 'test-kiosk-key' };
+
+  it('lists and searches parts, reads the draft, and serves the photo with its MIME type', async () => {
+    expect((await app.inject(`${base}/parts`)).statusCode).toBe(401);
+    expect((await app.inject({ url: `${base}/parts?q=TEST&offset=2`, headers })).json()).toEqual({ parts: ['TEST-1'], hasMore: false });
+    expect(annotations.listParts).toHaveBeenCalledExactlyOnceWith('TEST', 2);
+    expect((await app.inject({ url: `${base}/draft?partNumber=TEST-1`, headers })).json().photos).toHaveLength(1);
+    const image = await app.inject({ url: `${base}/photos/${assetId}`, headers });
+    expect(image.headers['content-type']).toBe('image/png');
+    expect(image.headers['x-content-type-options']).toBe('nosniff');
+    expect(image.body).toBe('png bytes');
+  });
+
+  it('requires a valid registered device and records the server-resolved ID without a JWT role', async () => {
+    const device = findDevice().mockResolvedValueOnce(null);
+    const request = { method: 'POST' as const, url: `${base}/confirmations`, payload };
+    expect((await app.inject(request)).statusCode).toBe(401);
+    expect((await app.inject({ ...request, headers })).statusCode).toBe(401);
+    const saved = await app.inject({ ...request, headers });
+    expect(saved.statusCode).toBe(201);
+    expect(device).toHaveBeenCalledWith({ where: { apiKey: 'test-kiosk-key' } });
+    expect(annotations.confirm).toHaveBeenCalledExactlyOnceWith(payload, 'registered-terminal');
+  });
+
+  it('rejects a supplied device ID and invalid value source before reaching the service', async () => {
+    findDevice();
+    const request = { method: 'POST' as const, url: `${base}/confirmations`, headers };
+    expect((await app.inject({ ...request, payload: { ...payload, clientDeviceId: 'forged' } })).statusCode).toBe(400);
+    expect((await app.inject({ ...request, payload: { ...payload, values: [{ ...payload.values[0], source: 'OTHER' }] } })).statusCode).toBe(400);
+    expect(annotations.confirm).not.toHaveBeenCalled();
+  });
+
+  it('uses the existing read and write guards for the badge list and editor', async () => {
+    const path = `${base}/badges`;
+    const add = { method: 'POST' as const, url: path, payload: { name: '仕上げ', color: '#90be6d' } };
+    expect((await app.inject(add)).statusCode).toBe(401);
+    expect((await app.inject({ ...add, headers })).statusCode).toBe(201);
+    expect((await app.inject({ url: path, headers })).json()).toEqual([{ id: 'b3', fields: [] }]);
+    const patch = { enabled: false, move: 'down', name: '粗研削', color: '#fb8500' };
+    expect((await app.inject({ method: 'PATCH', url: `${path}/b3`, headers, payload: patch })).statusCode).toBe(200);
+    expect(badges.change).toHaveBeenCalledExactlyOnceWith('b3', patch);
+  });
+});

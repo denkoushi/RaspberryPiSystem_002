@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import type { PrismaClient } from '@prisma/client';
 
+import { escapeLikePrefix } from '../../../lib/sql-like.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../production-schedule/constants.js';
 import { normalizeWorkInstructionPartNumber } from '../domain/normalization.js';
 
@@ -10,7 +11,7 @@ type Db = Pick<PrismaClient, '$queryRaw'>;
 export function matchingPartNumbersByNameSql(query: string): Prisma.Sql | null {
   const normalized = query.normalize('NFKC').trim();
   if (Array.from(normalized).length < 2) return null;
-  const pattern = '%' + normalized.replace(/[\\%_]/g, (char) => '\\' + char) + '%';
+  const pattern = '%' + escapeLikePrefix(normalized) + '%';
   return Prisma.sql`
     SELECT DISTINCT UPPER(TRIM(NORMALIZE("rowData"->>'FHINCD', NFKC))) COLLATE "C" AS "partNumber"
     FROM "CsvDashboardRow"

@@ -1,4 +1,5 @@
 import { prisma } from '../../lib/prisma.js';
+import { isMissingFileError } from '../../lib/fs-errors.js';
 import type { DurableFileStorePort } from '../file-storage/durable-file-store.port.js';
 import { FileStorageInvalidPathError } from '../file-storage/file-storage-errors.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
@@ -18,7 +19,7 @@ export class ProcedureMaterialGcService {
       catch (error) {
         // Listing includes files and symlinks as well as candidate directories.
         if (error instanceof FileStorageInvalidPathError || (error as NodeJS.ErrnoException).code === 'ENOTDIR') continue;
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        if (isMissingFileError(error)) {
           const thumbnails = (await this.store.list(`procedure-materials/${entry}`)).filter(name => /^thumbnail-\d+\.webp$/.test(name));
           if (!thumbnails.length) continue;
           originalMissing = true;

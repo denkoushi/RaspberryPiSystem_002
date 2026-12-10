@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import sharp from 'sharp';
 
 import { ApiError } from '../../lib/errors.js';
+import { isMissingFileError } from '../../lib/fs-errors.js';
 import { prisma as defaultPrisma } from '../../lib/prisma.js';
 import type { DurableFileStorePort } from '../file-storage/durable-file-store.port.js';
 import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-errors.js';
@@ -124,7 +125,7 @@ export class ProcedureMaterialKnowledgeService {
   async readImage(imageId: string) {
     if (!this.enabled() || !(await this.candidates()).imageIds.has(imageId)) throw new ApiError(404, '写真がありません');
     try { return await this.runtime().assets.readDisplay(imageId); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new ApiError(404, '写真がありません'); throw error; }
+    catch (error) { if (isMissingFileError(error)) throw new ApiError(404, '写真がありません'); throw error; }
   }
 
   private async saveOriginal(key: string, bytes: Buffer) {
@@ -150,7 +151,7 @@ export class ProcedureMaterialKnowledgeService {
       if (candidate.originalKey) {
         // readOriginal takes the original hash, while imageId is the display JPEG hash.
         try { bytes = await assets.readOriginal(candidate.originalKey.split('/')[1]!); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+        catch (error) { if (!isMissingFileError(error)) throw error; }
       }
       if (!bytes) {
         bytes = await assets.readDisplay(candidate.imageId!);
@@ -172,7 +173,7 @@ export class ProcedureMaterialKnowledgeService {
     if (bytes) {
       // As in Gmail ingestion, restore an original GC removed before the row existed.
       try { await this.store.stat(data.storageKey!); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; await this.saveOriginal(data.storageKey!, bytes); }
+      catch (error) { if (!isMissingFileError(error)) throw error; await this.saveOriginal(data.storageKey!, bytes); }
     }
     return 'imported';
   }

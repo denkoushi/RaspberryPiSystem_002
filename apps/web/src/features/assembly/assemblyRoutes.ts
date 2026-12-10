@@ -97,6 +97,7 @@ export function parseAssemblyProcedureOrderSettingsSearch(search: string): { mac
 }
 
 export const KIOSK_ASSEMBLY_MANUALS_PATH = `${KIOSK_ASSEMBLY_PATH_PREFIX}/manuals`;
+export const KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH = `${KIOSK_ASSEMBLY_MANUALS_PATH}/photo-process-draft`;
 export const KIOSK_ASSEMBLY_MANUALS_WORKSHOP_PATH = `${KIOSK_ASSEMBLY_MANUALS_PATH}/workshop`;
 
 function manualsPath(path: string, params?: { model?: string | null; part?: string | null; common?: string | null; process?: string | null }): string {

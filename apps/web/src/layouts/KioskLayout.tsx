@@ -12,7 +12,7 @@ import {
   VIEWPORT_HEIGHT_FULL,
   VIEWPORT_MIN_HEIGHT_FULL
 } from '../constants/viewportLayout';
-import { KIOSK_ASSEMBLY_ARRIVAL_PATH, KIOSK_ASSEMBLY_CHECK_SHEETS_PATH, KIOSK_ASSEMBLY_MANUALS_PATH, KIOSK_ASSEMBLY_MANUALS_WORKSHOP_PATH } from '../features/assembly/assemblyRoutes';
+import { KIOSK_ASSEMBLY_ARRIVAL_PATH, KIOSK_ASSEMBLY_CHECK_SHEETS_PATH, KIOSK_ASSEMBLY_MANUALS_PATH, KIOSK_ASSEMBLY_MANUALS_WORKSHOP_PATH, KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH } from '../features/assembly/assemblyRoutes';
 import { PLANNING_BOARD_BANNER_SLOT } from '../features/kiosk/grindingPlanningBoard/offline/PlanningBoardConnectivityBanner';
 import { useInventoryOutboxReplay } from '../features/kiosk/inventory/offline/useInventoryOutboxReplay';
 import { InventoryNfcRouter } from '../features/kiosk/InventoryNfcRouter';
@@ -162,7 +162,7 @@ export function KioskLayout() {
           portalControls={isPortal ? <KioskPortalControls clientKey={clientKey} largeScreen={portalLargeScreen} onToggleLargeScreen={toggleLargeScreen} /> : undefined}
         />
       </header>
-      <main className={clsx('flex min-h-0 flex-1 flex-col', isPortal || [KIOSK_ASSEMBLY_ARRIVAL_PATH, KIOSK_ASSEMBLY_CHECK_SHEETS_PATH, KIOSK_ASSEMBLY_MANUALS_PATH, KIOSK_ASSEMBLY_MANUALS_WORKSHOP_PATH].includes(location.pathname.replace(/\/$/, '')) ? 'overflow-hidden' : 'gap-4 overflow-auto px-4 py-4')}>
+      <main className={clsx('flex min-h-0 flex-1 flex-col', isPortal || [KIOSK_ASSEMBLY_ARRIVAL_PATH, KIOSK_ASSEMBLY_CHECK_SHEETS_PATH, KIOSK_ASSEMBLY_MANUALS_PATH, KIOSK_ASSEMBLY_MANUALS_WORKSHOP_PATH, KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH].includes(location.pathname.replace(/\/$/, '')) ? 'overflow-hidden' : 'gap-4 overflow-auto px-4 py-4')}>
         <h1 className="sr-only">キオスク</h1>
         <Outlet context={{ portalLargeScreen }} />
       </main>

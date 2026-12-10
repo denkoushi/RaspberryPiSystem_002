@@ -18,6 +18,7 @@ import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-errors.js';
 import type { ProcedureMaterialVideo } from './procedure-material-gmail-packet-resolver.js';
 import { lockByTextKey } from '../../lib/advisory-lock.js';
+import { isMissingFileError } from '../../lib/fs-errors.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { AssemblyTemplateAccessService } from './assembly-template-access.service.js';
 
@@ -227,7 +228,7 @@ export class ProcedureVideoService {
     if (!scene?.posterStorageKey) throw new ApiError(404, '場面のポスターがありません');
     try { return await this.store.read(scene.posterStorageKey, { verifyIntegrity: true }); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new ApiError(404, '場面のポスターがありません');
+      if (isMissingFileError(error)) throw new ApiError(404, '場面のポスターがありません');
       throw error;
     }
   }

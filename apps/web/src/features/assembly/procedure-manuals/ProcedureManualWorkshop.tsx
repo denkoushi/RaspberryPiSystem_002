@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { listProcedureManualCommon, discardAssemblyProcedureDocumentRevision, deleteAssemblyProcedureDocument, getProcedureManualAssignments, getProcedureManualOverview, getAssemblyProcedureDocument, listAssemblyMachineNameCandidates, listProcedureManualPartCandidates, listProcedureManualModels, listProcedureManualProcesses, countProcedureMaterials, countProcedureVideos, replaceProcedureManualAssignments } from '../../../api/client';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import { IconActionTooltip } from '../../../components/ui/IconActionTooltip';
 import { normalizeWorkInstructionPartNumber } from '../../../lib/workInstructionRules';
-import { kioskAssemblyManualsWorkshopPath, kioskAssemblyProcedureDocumentEditPath, kioskAssemblyTemplateNewPath } from '../assemblyRoutes';
+import { KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH, kioskAssemblyManualsWorkshopPath, kioskAssemblyProcedureDocumentEditPath, kioskAssemblyTemplateNewPath } from '../assemblyRoutes';
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 
 
@@ -41,6 +41,7 @@ const normalizeModels = (rows: ProcedureManualModelDto[]) => [...new Map(rows.ma
 })).values()].filter(row => row.modelCodeKey);
 
 export function ProcedureManualWorkshop() {
+  const location = useLocation();
   const shelfResources = useShelfResources();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -318,6 +319,7 @@ export function ProcedureManualWorkshop() {
       <div className="ml-auto flex gap-4">
         <button className={`${action} gap-2 text-[19px]`} onClick={() => { clearManualLists(); setMaterialOpen(true); }}><svg aria-hidden="true" className="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 10h18" /></svg>素材 {materialCount ?? '—'}</button>
         <button className={`${action} gap-2 text-[19px]`} onClick={() => { clearManualLists(); setVideoOpen(true); }}><svg aria-hidden="true" className="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="M16 10l5-3v10l-5-3z" /></svg>動画 {videoCount ?? '—'}</button>
+        <Link to={KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH} state={{ workshopSearch: location.search }} className={`${action} gap-2 text-[19px]`}>写真の工程バッジ</Link>
         <Link to="/kiosk/assembly" className={`${action} gap-2 text-[19px]`}>組立へ戻る</Link>
       </div>
     </header>

@@ -39,6 +39,7 @@ import type {
   WorkInstructionPublishedTextSearchQuery,
   WorkInstructionRowsQuery
 } from './work-instruction-repository.port.js';
+import { escapeLikePrefix } from '../../../lib/sql-like.js';
 
 function binaryCompare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -620,10 +621,6 @@ type PartCandidateRecord = {
   shootingTarget: string;
   partName: string | null;
 };
-
-function escapeLikePrefix(value: string): string {
-  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
-}
 
 async function readPublishedPartCandidatesAtPrefix(
   db: PrismaClient,
