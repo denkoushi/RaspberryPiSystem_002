@@ -1,0 +1,9 @@
+---
+- name: Copy status-agent systemd service file
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../../clients/status-agent/status-agent.service"
+    dest: /etc/systemd/system/status-agent.service
+    owner: root
+    group: root
+    mode: '0644'
+  register: status_agent_service_result
