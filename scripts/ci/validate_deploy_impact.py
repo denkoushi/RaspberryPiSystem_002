@@ -14,9 +14,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from deploy_impact_contract import (  # noqa: E402
+    DEPENDABOT_DECLARATION_NOTE,
+    START_MARKER,
     ImpactContractError,
     assess,
+    dependabot_declaration_table,
+    is_dependabot_triggered_by_other,
     parse_table,
+    qualifies_for_dependabot_declaration,
     render_summary,
 )
 
@@ -79,9 +84,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         classification = _validate_classification(
             _load_json(args.classification_json)
         )
+        generated = START_MARKER not in body and qualifies_for_dependabot_declaration(
+            event, classification
+        )
+        if generated:
+            body = dependabot_declaration_table(classification)
+        elif START_MARKER not in body and is_dependabot_triggered_by_other(event):
+            raise ImpactContractError(
+                "Dependabot PR event was triggered by another account; comment "
+                "'@dependabot rebase' or re-run a Dependabot-triggered run, or add "
+                "a Deploy impact table"
+            )
         declaration = parse_table(body)
         assessment = assess(declaration, classification)
         summary = render_summary(assessment)
+        if generated:
+            summary += DEPENDABOT_DECLARATION_NOTE + "\n"
         if args.markdown_file:
             _append_summary(args.markdown_file, summary)
         print(summary, end="")
