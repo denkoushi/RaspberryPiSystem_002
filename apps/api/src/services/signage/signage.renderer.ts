@@ -33,7 +33,8 @@ import { darkSplitPane } from '../visualization/shared/signage-dark.js';
 import { composeDarkSplit, computeDarkSplitPaneSize, isDarkSplitRendererPair } from './signage-dark-split.js';
 import { getProductionScheduleProgressOverview } from '../production-schedule/progress-overview-query.service.js';
 import { computeSplitPaneGeometry } from './signage-layout-math.js';
-import { escapeXml, formatBorrowedAt, isOver12Hours } from './signage-text-format.js';
+import { formatBorrowedAt, isOver12Hours } from './signage-text-format.js';
+import { escapeSvgText as escapeXml } from '../visualization/renderers/_design-system/svg-primitives.js';
 import { getRotatingSlideIndex, type SignageSlideRotationState } from './signage-slide-rotation.js';
 import { buildKioskProgressOverviewSvg } from './kiosk-progress-overview/kiosk-progress-overview-svg.js';
 import {

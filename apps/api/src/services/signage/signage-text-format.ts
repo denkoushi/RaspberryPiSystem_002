@@ -1,14 +1,5 @@
 import { env } from '../../config/env.js';
 
-export function escapeXml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 export function formatBorrowedAt(isoDate?: string | null): string | null {
   if (!isoDate) {
     return null;
