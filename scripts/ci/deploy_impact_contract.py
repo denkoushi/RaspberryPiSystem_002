@@ -421,13 +421,29 @@ def render_summary(assessment: ImpactAssessment) -> str:
 # selection comes from the classification, so the declaration cannot reduce it.
 DEPENDABOT_LOGIN = "dependabot[bot]"
 DEPENDABOT_USER_ID = 49699333
-DEPENDABOT_MANIFEST_BASENAMES = frozenset({"package.json"})
+# Exact tracked paths only, so a new directory is never admitted implicitly.
 DEPENDABOT_MANIFEST_PATHS = frozenset(
     {
+        "package.json",
         "pnpm-lock.yaml",
+        "apps/api/package.json",
+        "apps/web/package.json",
+        "packages/kiosk-sop-core/package.json",
+        "packages/part-search-core/package.json",
+        "packages/shared-types/package.json",
+        "packages/shelf-layout-core/package.json",
+        "packages/slip-match-core/package.json",
+        "scripts/hermes-search/package.json",
+        "scripts/hermes-search/package-lock.json",
+        "clients/barcode-agent/pyproject.toml",
+        "clients/barcode-agent/poetry.lock",
+        "clients/haizen-agent/pyproject.toml",
+        "clients/nfc-agent/pyproject.toml",
+        "clients/nfc-agent/poetry.lock",
         "clients/torque-agent/pyproject.toml",
         "clients/torque-agent/poetry.lock",
         ".github/ansible-ci/requirements.txt",
+        "services/hermes-answer-cache/requirements.txt",
     }
 )
 DEPENDABOT_DECLARATION_NOTE = (
@@ -445,15 +461,14 @@ def _is_dependabot_user(user: Any) -> bool:
     )
 
 
-def _is_dependency_manifest_path(path: Any) -> bool:
-    if not isinstance(path, str):
-        return False
-    if path in DEPENDABOT_MANIFEST_PATHS:
-        return True
-    parts = path.split("/")
+def is_dependabot_triggered_by_other(event: Mapping[str, Any]) -> bool:
+    """Return whether a Dependabot-authored PR event was triggered by someone else."""
+
+    pull_request = event.get("pull_request")
     return (
-        parts[-1] in DEPENDABOT_MANIFEST_BASENAMES
-        and all(part not in {"", ".", ".."} for part in parts)
+        isinstance(pull_request, Mapping)
+        and _is_dependabot_user(pull_request.get("user"))
+        and not _is_dependabot_user(event.get("sender"))
     )
 
 
@@ -478,7 +493,7 @@ def qualifies_for_dependabot_declaration(
             return False
         if change.get("status") != "M" or "previousPath" in change:
             return False
-        if not _is_dependency_manifest_path(change.get("path")):
+        if change.get("path") not in DEPENDABOT_MANIFEST_PATHS:
             return False
     return True
 

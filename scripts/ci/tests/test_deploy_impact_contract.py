@@ -11,6 +11,7 @@ from deploy_impact_contract import (
     ImpactContractError,
     assess,
     dependabot_declaration_table,
+    is_dependabot_triggered_by_other,
     parse_table,
     qualifies_for_dependabot_declaration,
 )
@@ -452,9 +453,6 @@ class DeployImpactContractTests(unittest.TestCase):
             )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 DEPENDABOT_USER = {"login": "dependabot[bot]", "type": "Bot", "id": 49699333}
 
@@ -503,6 +501,9 @@ class DependabotDeclarationTests(unittest.TestCase):
             ("pnpm-lock.yaml",),
             ("clients/torque-agent/pyproject.toml", "clients/torque-agent/poetry.lock"),
             (".github/ansible-ci/requirements.txt",),
+            ("scripts/hermes-search/package.json", "scripts/hermes-search/package-lock.json"),
+            ("clients/nfc-agent/pyproject.toml", "clients/nfc-agent/poetry.lock"),
+            ("services/hermes-answer-cache/requirements.txt",),
         )
         for paths in cases:
             with self.subTest(paths=paths):
@@ -561,6 +562,7 @@ class DependabotDeclarationTests(unittest.TestCase):
             [Change("M", "infrastructure/docker/Dockerfile.web")],
             [Change("M", "pnpm-workspace.yaml")],
             [Change("M", "apps/api/x-package.json")],
+            [Change("M", "infrastructure/docker/tool/package.json")],
             [Change("A", "apps/new/package.json")],
             [Change("D", "packages/shared-types/package.json")],
             [Change("R100", "pnpm-lock.yaml", "old/pnpm-lock.yaml")],
@@ -576,6 +578,16 @@ class DependabotDeclarationTests(unittest.TestCase):
                 code, _ = self.run_validator(dependabot_event(), ci_classification)
                 self.assertEqual(code, 1)
 
+    def test_dependabot_pr_triggered_by_other_account_is_named(self) -> None:
+        human = {"login": "someone", "type": "User", "id": 1}
+        self.assertTrue(is_dependabot_triggered_by_other(dependabot_event(sender=human)))
+        self.assertFalse(is_dependabot_triggered_by_other(dependabot_event()))
+        self.assertFalse(
+            is_dependabot_triggered_by_other(
+                {"pull_request": {"body": "", "user": human}, "sender": human}
+            )
+        )
+
     def test_empty_diff_is_not_qualified(self) -> None:
         self.assertFalse(
             qualifies_for_dependabot_declaration(
@@ -590,3 +602,7 @@ class DependabotDeclarationTests(unittest.TestCase):
         )
         self.assertEqual(code, 1)
         self.assertNotIn("Declaration source", summary)
+
+
+if __name__ == "__main__":
+    unittest.main()

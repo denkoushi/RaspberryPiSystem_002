@@ -19,6 +19,7 @@ from deploy_impact_contract import (  # noqa: E402
     ImpactContractError,
     assess,
     dependabot_declaration_table,
+    is_dependabot_triggered_by_other,
     parse_table,
     qualifies_for_dependabot_declaration,
     render_summary,
@@ -88,6 +89,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         if generated:
             body = dependabot_declaration_table(classification)
+        elif START_MARKER not in body and is_dependabot_triggered_by_other(event):
+            raise ImpactContractError(
+                "Dependabot PR event was triggered by another account; comment "
+                "'@dependabot rebase' or re-run a Dependabot-triggered run, or add "
+                "a Deploy impact table"
+            )
         declaration = parse_table(body)
         assessment = assess(declaration, classification)
         summary = render_summary(assessment)
