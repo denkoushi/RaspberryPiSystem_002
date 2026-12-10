@@ -91,3 +91,28 @@ internal class GrindingOutbox(
         }
     }.getOrElse { emptyList() }
 }
+
+internal class GrindingIdle(private val timeoutMs: Long) {
+    private var lastActive = 0L
+    var asleep = false
+        private set
+
+    fun active(now: Long) {
+        if (!asleep) lastActive = now
+    }
+
+    fun remaining(now: Long): Long = (lastActive + timeoutMs - now).coerceAtLeast(0)
+
+    fun sleepIfIdle(now: Long): Boolean {
+        if (asleep || remaining(now) > 0) return false
+        asleep = true
+        return true
+    }
+
+    fun wake(now: Long): Boolean {
+        if (!asleep) return false
+        asleep = false
+        lastActive = now
+        return true
+    }
+}

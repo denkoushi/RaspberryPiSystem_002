@@ -5,6 +5,11 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -13,7 +18,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import java.time.OffsetDateTime
@@ -55,6 +64,20 @@ class GrindingActivity : ComponentActivity() {
     private var completeMode = false
     private var choosingOrder: String? = null
     private var choiceGeneration = 0
+    private val idle = GrindingIdle(60_000)
+    private val idleCheck = Runnable { checkIdle() }
+    private lateinit var dark: View
+    private lateinit var sensors: SensorManager
+    private val proximity: Sensor? by lazy { sensors.getDefaultSensor(Sensor.TYPE_PROXIMITY) }
+    private val proximityEvents = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            if (event.values[0] >= event.sensor.maximumRange) return
+            wake()
+            idle.active(SystemClock.elapsedRealtime())
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
+    }
 
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else showError(GrindingFeedback.INVALID)
@@ -83,8 +106,17 @@ class GrindingActivity : ComponentActivity() {
         window.statusBarColor = android.graphics.Color.parseColor("#0f1115")
         window.navigationBarColor = window.statusBarColor
         volumeControlStream = AudioManager.STREAM_MUSIC
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         screen = GrindingScreen(this)
-        setContentView(screen)
+        dark = View(this).apply {
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+        }
+        setContentView(FrameLayout(this).apply {
+            addView(screen)
+            addView(dark)
+        })
+        sensors = getSystemService(SensorManager::class.java)
         screen.title.setOnLongClickListener { editKey(); true }
         screen.arrival.setOnClickListener { setCompleteMode(false) }
         screen.complete.setOnClickListener { setCompleteMode(true) }
@@ -160,8 +192,54 @@ class GrindingActivity : ComponentActivity() {
         screen.showMode(enabled)
     }
 
+    override fun onResume() {
+        super.onResume()
+        proximity?.let { sensors.registerListener(proximityEvents, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        wake()
+        idle.active(SystemClock.elapsedRealtime())
+        checkIdle()
+    }
+
+    override fun onPause() {
+        sensors.unregisterListener(proximityEvents)
+        main.removeCallbacks(idleCheck)
+        super.onPause()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!idle.asleep) return super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) wake()
+        return true
+    }
+
+    private fun checkIdle() {
+        main.removeCallbacks(idleCheck)
+        val now = SystemClock.elapsedRealtime()
+        if (editingKey) idle.active(now)
+        if (idle.sleepIfIdle(now)) {
+            if (cameraStarted) camera.stop()
+            dark.visibility = View.VISIBLE
+            setBrightness(0.01f)
+        } else if (!idle.asleep) {
+            main.postDelayed(idleCheck, idle.remaining(now))
+        }
+    }
+
+    private fun wake() {
+        if (!idle.wake(SystemClock.elapsedRealtime())) return
+        dark.visibility = View.GONE
+        setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+        if (cameraStarted) camera.start(this, screen.preview)
+        checkIdle()
+    }
+
+    private fun setBrightness(value: Float) {
+        window.attributes = window.attributes.apply { screenBrightness = value }
+    }
+
     override fun onUserInteraction() {
         super.onUserInteraction()
+        idle.active(SystemClock.elapsedRealtime())
         if (choosingOrder != null) resetChoiceTimeout()
     }
 
@@ -173,6 +251,7 @@ class GrindingActivity : ComponentActivity() {
     private fun onBarcode(orders: List<String>) {
         val now = SystemClock.elapsedRealtime()
         val order = orders.filter { cooldown.accept(it, now) }.firstOrNull() ?: return
+        idle.active(now)
         if (editingKey || clientKey.isEmpty() || choosingOrder != null) return
         if (completeMode) loadCandidates(order)
         else submit(operation(GrindingAction.ARRIVAL, order))
@@ -314,6 +393,7 @@ class GrindingActivity : ComponentActivity() {
         keepHistory: Boolean = true,
         silent: Boolean = false
     ) {
+        idle.active(SystemClock.elapsedRealtime())
         val result = GrindingResult(entry, feedback)
         last = result
         if (keepHistory) {
