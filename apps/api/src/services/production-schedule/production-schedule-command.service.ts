@@ -122,6 +122,7 @@ export async function driveProductionScheduleRowCompletion(params: {
   drive: ProductionScheduleCompletionDrive;
   debugSessionId?: string;
   verifyMount?: MountCompletionGuard;
+  expectedUnsplit?: true;
 }): Promise<ProductionScheduleCompletionResult> {
   const { rowId, locationKey, drive, debugSessionId } = params;
   const debugEnabled = debugSessionId === '30be23';
@@ -196,6 +197,7 @@ export async function driveProductionScheduleRowCompletion(params: {
         if (winner?.id !== row.id) throw new ApiError(409, '元行が更新されています', undefined, 'SOURCE_ITEM_MISSING');
       }
       if (set?.pieces.length) {
+        if (params.expectedUnsplit) throw new ApiError(409, '工程が分割されました。もう一度スキャンしてください', undefined, 'PIECES_REQUIRE_PIECE_TARGET');
         pieceHandled = true;
         const external = await tx.productionScheduleExternalCompletion.findUnique({ where: { csvDashboardRowId: row.id } });
         if (external?.isExternallyCompleted && !nextIsCompleted) throw new ApiError(409, '外部完了は取消できません', undefined, 'EXTERNALLY_COMPLETED_ITEM');
@@ -329,6 +331,7 @@ export async function setProductionScheduleRowCompletionIntent(params: {
   intent: 'complete' | 'incomplete';
   debugSessionId?: string;
   verifyMount?: MountCompletionGuard;
+  expectedUnsplit?: true;
 }): Promise<ProductionScheduleCompletionResult> {
   const { intent, ...completion } = params;
   return driveProductionScheduleRowCompletion({

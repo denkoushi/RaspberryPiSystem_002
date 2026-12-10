@@ -6,3 +6,11 @@
 export function isHaizenEdgeDevice(device: { haizenEdgeEnabled: boolean }): boolean {
   return device.haizenEdgeEnabled === true;
 }
+
+export const GRINDING_EDGE_EVENT_PREFIX = 'grinding-edge:';
+
+/** 研削の着・完スキャンで使える拠点か。共有・既定の拠点では使えない。 */
+export function isGrindingScanSiteKey(siteKey: string): boolean {
+  const normalized = siteKey.trim().toLowerCase();
+  return normalized.length > 0 && !['shared', 'default'].includes(normalized);
+}

@@ -1,0 +1,62 @@
+import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+
+import { ApiError } from '../../../lib/errors.js';
+import { prisma } from '../../../lib/prisma.js';
+import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
+import { setProductionScheduleRowCompletionIntent } from '../production-schedule-command.service.js';
+import { listScheduleRowsByProductNo } from '../production-schedule-lookup.service.js';
+import { setSessakuPieceCompletion } from '../sessaku-pieces/sessaku-pieces.service.js';
+import { alignPlanningBoardMountTiming } from './mount-auto-completion.js';
+import { ensurePlanningBoardState } from './state.js';
+import { discoverGrindingScanSourceRowIds, grindingScanItems } from './write-scan-arrival.js';
+import { resolveCurrentProjectionInTransaction } from './write.js';
+
+// The candidate list and the completion write read the board the same way, piece overrides included.
+async function firstGrindingItems(productNo: string, siteKey: string) {
+  const policy = await getResourceCategoryPolicy({ siteKey });
+  const sourceRowIds = await discoverGrindingScanSourceRowIds(await listScheduleRowsByProductNo(productNo), policy);
+  if (!sourceRowIds.length) return [];
+  await ensurePlanningBoardState(siteKey);
+  const current = await resolveCurrentProjectionInTransaction({ client: prisma, siteKey, sourceRowIds, itemIds: [], policy, includePieceOverrides: true });
+  const items = grindingScanItems(current.byItemId.values(), (value) => value.trim() === productNo, policy);
+  const first = new Map<string, GrindingPlanningBoardItem>();
+  for (const item of items) {
+    // Operation ranges share a piece; the base item is the whole-piece completion target.
+    if (item.pieceId && item.itemId !== `piece:${item.pieceId}`) continue;
+    const existing = first.get(item.sourceRowId);
+    if (!existing || (item.piecePosition ?? 0) < (existing.piecePosition ?? 0)) first.set(item.sourceRowId, item);
+  }
+  return [...first.values()];
+}
+
+const completionRowId = (item: GrindingPlanningBoardItem) => item.pieceId ? item.itemId : item.sourceRowId;
+const isCompleted = (item: GrindingPlanningBoardItem) => item.pieceId
+  ? item.manualIsCompleted || item.completionSource === 'import' : item.isCompleted;
+
+export async function listGrindingCompletionCandidates(productNo: string, siteKey: string) {
+  const items = await firstGrindingItems(productNo, siteKey);
+  return { productNo, candidates: items.filter((item) => !isCompleted(item)).map((item) => ({
+    rowId: completionRowId(item),
+    resourceCd: normalizeProductionScheduleResourceCd(item.originalResourceCd ?? ''),
+    processOrder: item.processOrder
+  })) };
+}
+
+export async function setGrindingScanCompletion(params: {
+  orderNumber: string; rowId: string; siteKey: string; locationKey: string; intent: 'complete' | 'incomplete';
+}) {
+  const { siteKey, locationKey, rowId, intent } = params;
+  const item = (await firstGrindingItems(params.orderNumber, siteKey)).find((entry) => completionRowId(entry) === rowId);
+  if (!item) throw new ApiError(404, '対象の研削工程が見つかりません', undefined, 'GRINDING_COMPLETION_ROW_NOT_FOUND');
+  if (item.completionSource === 'import') {
+    if (intent === 'incomplete') throw new ApiError(409, '外部完了は取消できません', undefined, 'EXTERNALLY_COMPLETED_ITEM');
+  } else if (item.pieceId && item.pieceSetVersion != null) {
+    await setSessakuPieceCompletion({
+      siteKey, pieceId: item.pieceId, expectedPieceSetVersion: item.pieceSetVersion, itemRevision: item.itemRevision, intent
+    });
+  } else {
+    await setProductionScheduleRowCompletionIntent({ rowId, locationKey, intent, expectedUnsplit: true });
+  }
+  await alignPlanningBoardMountTiming(siteKey);
+  return { success: true };
+}

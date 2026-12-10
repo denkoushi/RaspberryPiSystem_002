@@ -1,0 +1,340 @@
+package jp.raspisystem.haizen.shell
+
+import android.Manifest
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.InputType
+import android.widget.EditText
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+import java.util.concurrent.Executors
+
+// The shared WebView sources still compile in this flavor, but have no launcher.
+object ScanIntent {
+    @Suppress("UNUSED_PARAMETER")
+    fun create(context: Context): Intent? = null
+}
+
+class GrindingActivity : ComponentActivity() {
+    private lateinit var screen: GrindingScreen
+    private lateinit var camera: GrindingCamera
+    private lateinit var connectivity: ConnectivityManager
+    private lateinit var outbox: GrindingOutbox
+    private val prefs by lazy { getSharedPreferences("grinding", MODE_PRIVATE) }
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private val cooldown = GrindingScanCooldown()
+    private val beeper = GrindingBeeper()
+    private val retry = Runnable { flush() }
+    private val expireChoice = Runnable { setCompleteMode(false) }
+    private val history = mutableListOf<GrindingResult>()
+    private val pendingUndos = mutableSetOf<String>()
+    private var last: GrindingResult? = null
+    private var clientKey = ""
+    private var keyGeneration = 0
+    private var editingKey = false
+    private var cameraStarted = false
+    private var online = false
+    private var sending = false
+    private var sendBlocked = false
+    private var consecutiveConflicts = 0
+    private var reportedWaiting = false
+    private var closed = false
+    private var completeMode = false
+    private var choosingOrder: String? = null
+    private var choiceGeneration = 0
+
+    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startCamera() else showError(GrindingFeedback.INVALID)
+    }
+    private val networkEvents = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            main.post {
+                if (closed) return@post
+                online = true
+                renderConnection()
+                flush()
+            }
+        }
+
+        override fun onLost(network: Network) {
+            main.post {
+                if (closed) return@post
+                if (connectivity.activeNetwork == null) online = false
+                renderConnection()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.parseColor("#0f1115")
+        window.navigationBarColor = window.statusBarColor
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        screen = GrindingScreen(this)
+        setContentView(screen)
+        screen.title.setOnLongClickListener { editKey(); true }
+        screen.arrival.setOnClickListener { setCompleteMode(false) }
+        screen.complete.setOnClickListener { setCompleteMode(true) }
+        outbox = GrindingOutbox(prefs.getString("pending", null)) { saved ->
+            prefs.edit().putString("pending", saved).commit()
+        }
+        clientKey = prefs.getString("clientKey", "").orEmpty()
+        sendBlocked = prefs.getBoolean("sendBlocked", false)
+        connectivity = getSystemService(ConnectivityManager::class.java)
+        online = connectivity.activeNetwork != null
+        renderConnection()
+        connectivity.registerDefaultNetworkCallback(networkEvents)
+        if (clientKey.isEmpty()) editKey() else prepareCamera()
+        if (sendBlocked) outbox.first()?.let { showError(GrindingFeedback.ERROR, it) }
+        flush()
+    }
+
+    private fun editKey() {
+        if (editingKey) return
+        editingKey = true
+        setCompleteMode(false)
+        val field = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("クライアントキー")
+            .setView(field)
+            .setPositiveButton("保存", null)
+            .setNegativeButton("やめる", null)
+            .create()
+        dialog.setOnDismissListener {
+            editingKey = false
+            renderConnection()
+            flush()
+        }
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val entered = field.text.toString().trim()
+            if (entered.isEmpty()) {
+                field.error = "クライアントキーを入力してください"
+            } else if (prefs.edit().putString("clientKey", entered).remove("sendBlocked").commit()) {
+                clientKey = entered
+                keyGeneration++
+                sendBlocked = false
+                dialog.dismiss()
+                prepareCamera()
+            } else {
+                field.error = "保存できません"
+            }
+        }
+    }
+
+    private fun prepareCamera() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
+        else cameraPermission.launch(Manifest.permission.CAMERA)
+    }
+
+    private fun startCamera() {
+        if (cameraStarted) return
+        cameraStarted = true
+        camera = GrindingCamera(this, ::onBarcode) { showError(GrindingFeedback.INVALID) }
+        camera.start(this, screen.preview)
+    }
+
+    private fun setCompleteMode(enabled: Boolean) {
+        if (enabled == completeMode) return
+        completeMode = enabled
+        choiceGeneration++
+        choosingOrder = null
+        main.removeCallbacks(expireChoice)
+        screen.hideCandidates()
+        screen.showMode(enabled)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (choosingOrder != null) resetChoiceTimeout()
+    }
+
+    private fun resetChoiceTimeout() {
+        main.removeCallbacks(expireChoice)
+        main.postDelayed(expireChoice, 30_000)
+    }
+
+    private fun onBarcode(orders: List<String>) {
+        val now = SystemClock.elapsedRealtime()
+        val order = orders.filter { cooldown.accept(it, now) }.firstOrNull() ?: return
+        if (editingKey || clientKey.isEmpty() || choosingOrder != null) return
+        if (completeMode) loadCandidates(order)
+        else submit(operation(GrindingAction.ARRIVAL, order))
+    }
+
+    private fun loadCandidates(order: String) {
+        val generation = ++choiceGeneration
+        choosingOrder = order
+        resetChoiceTimeout()
+        request({ candidates(order) }) { result ->
+            updateConnectivity(result)
+            if (generation == choiceGeneration) {
+                val rows = result.getOrNull()
+                if (rows.isNullOrEmpty()) {
+                    choosingOrder = null
+                    main.removeCallbacks(expireChoice)
+                    val entry = operation(GrindingAction.COMPLETE, order)
+                    if (rows == null) showError(GrindingFeedback.ERROR, entry)
+                    else showResult(entry, GrindingFeedback.NONE)
+                } else {
+                    resetChoiceTimeout()
+                    beeper.play(GrindingSound.READ)
+                    screen.showCandidates(order, rows, { pick ->
+                        if (generation == choiceGeneration) {
+                            setCompleteMode(false)
+                            submit(operation(GrindingAction.COMPLETE, order).copy(rowId = pick.rowId, resourceCd = pick.resourceCd))
+                        }
+                    }, { setCompleteMode(false) })
+                }
+            }
+        }
+    }
+
+    private fun operation(action: GrindingAction, order: String) =
+        GrindingOperation(UUID.randomUUID().toString(), action, order,
+            OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+
+    private fun undo(entry: GrindingOperation) {
+        if (editingKey || clientKey.isEmpty() || entry.historyId in pendingUndos) return
+        val undo = operation(GrindingAction.UNDO, entry.orderNumber).copy(
+            rowId = entry.rowId, resourceCd = entry.resourceCd, historyId = entry.historyId
+        )
+        submit(undo)
+    }
+
+    private fun submit(entry: GrindingOperation) {
+        val waiting = outbox.size > 0 || !online
+        if (!outbox.append(entry)) {
+            showError(GrindingFeedback.ERROR, entry)
+            return
+        }
+        if (entry.action == GrindingAction.UNDO) pendingUndos.add(entry.historyId)
+        if (waiting) showResult(entry, GrindingFeedback.QUEUED) else renderResults()
+        renderConnection()
+        flush()
+    }
+
+    private fun flush() {
+        main.removeCallbacks(retry)
+        if (sending || closed || editingKey || sendBlocked || clientKey.isEmpty()) return
+        val entry = outbox.first() ?: return
+        val sentWithKeyGeneration = keyGeneration
+        sending = true
+        request({ send(entry) }) { result ->
+            sending = false
+            updateConnectivity(result)
+            val rejection = result.exceptionOrNull() as? GrindingApi.Rejected
+            val status = rejection?.status
+            consecutiveConflicts = if (status == 409) consecutiveConflicts + 1 else 0
+            if (status == 401 || status == 403) {
+                if (sentWithKeyGeneration == keyGeneration) {
+                    sendBlocked = true
+                    prefs.edit().putBoolean("sendBlocked", true).apply()
+                    showError(GrindingFeedback.ERROR, entry)
+                } else {
+                    flush()
+                }
+                return@request
+            }
+            if (result.isSuccess || (rejection != null && (status != 409 || consecutiveConflicts >= 5))) {
+                if (outbox.removeFirst(entry.id)) {
+                    consecutiveConflicts = 0
+                    reportedWaiting = false
+                    pendingUndos.remove(entry.historyId)
+                    if (result.isFailure) {
+                        if (entry.action == GrindingAction.UNDO) {
+                            showResult(entry.copy(action = GrindingAction.COMPLETE), GrindingFeedback.COMPLETED, silent = true)
+                        }
+                        showError(GrindingFeedback.ERROR, entry, keepHistory = entry.action != GrindingAction.UNDO)
+                    } else {
+                        val resource = result.getOrNull()
+                        val feedback = when (entry.action) {
+                            GrindingAction.ARRIVAL -> if (resource == null) GrindingFeedback.NONE else GrindingFeedback.ARRIVED
+                            GrindingAction.COMPLETE -> GrindingFeedback.COMPLETED
+                            GrindingAction.UNDO -> GrindingFeedback.UNDONE
+                        }
+                        showResult(entry.copy(resourceCd = resource.orEmpty()), feedback)
+                    }
+                    renderConnection()
+                    flush()
+                } else {
+                    showError(GrindingFeedback.ERROR, entry)
+                    main.postDelayed(retry, 5_000)
+                }
+            } else {
+                if (!reportedWaiting && history.none { it.entry.id == entry.id && it.feedback == GrindingFeedback.QUEUED }) {
+                    showResult(entry, GrindingFeedback.QUEUED)
+                }
+                reportedWaiting = true
+                main.postDelayed(retry, 5_000)
+            }
+        }
+    }
+
+    private fun <T> request(call: GrindingApi.() -> T, done: (Result<T>) -> Unit) {
+        val key = clientKey
+        worker.execute {
+            val result = runCatching { GrindingApi(key).call() }
+            main.post { if (!closed) done(result) }
+        }
+    }
+
+    private fun updateConnectivity(result: Result<*>) {
+        online = result.isSuccess || result.exceptionOrNull() is GrindingApi.Rejected
+        renderConnection()
+    }
+
+    private fun showError(
+        feedback: GrindingFeedback,
+        entry: GrindingOperation = operation(GrindingAction.ARRIVAL, ""),
+        keepHistory: Boolean = false
+    ) {
+        showResult(entry, feedback, keepHistory = keepHistory)
+    }
+
+    private fun showResult(
+        entry: GrindingOperation,
+        feedback: GrindingFeedback,
+        keepHistory: Boolean = true,
+        silent: Boolean = false
+    ) {
+        val result = GrindingResult(entry, feedback)
+        last = result
+        if (keepHistory) {
+            val index = history.indexOfFirst { it.entry.historyId == entry.historyId }
+            if (index >= 0) history[index] = result else history.add(0, result)
+            if (history.size > 5) history.removeAt(5)
+        }
+        if (!silent) beeper.play(feedback.sound)
+        renderResults()
+    }
+
+    private fun renderConnection() = screen.showConnection(online && clientKey.isNotEmpty(), outbox.size)
+    private fun renderResults() = screen.showResults(last, history, pendingUndos, ::undo)
+
+    override fun onDestroy() {
+        closed = true
+        connectivity.unregisterNetworkCallback(networkEvents)
+        main.removeCallbacksAndMessages(null)
+        if (cameraStarted) camera.close()
+        worker.shutdownNow()
+        beeper.close()
+        super.onDestroy()
+    }
+}

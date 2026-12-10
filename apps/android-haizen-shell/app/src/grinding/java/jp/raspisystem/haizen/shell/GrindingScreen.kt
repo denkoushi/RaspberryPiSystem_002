@@ -1,0 +1,251 @@
+package jp.raspisystem.haizen.shell
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.os.Build
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.camera.view.PreviewView
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+
+internal enum class GrindingFeedback(
+    val title: String, val label: String, val background: String, val foreground: String, val sound: GrindingSound
+) {
+    ARRIVED("着", "着", "#1f6f43", "#8fe3a8", GrindingSound.ARRIVAL),
+    COMPLETED("完了", "完", "#1d4fd1", "#9db4ff", GrindingSound.COMPLETE),
+    UNDONE("取り消しました", "取消済み", "#3a4252", "#c8cfdb", GrindingSound.UNDO),
+    QUEUED("送信待ち", "送信待ち", "#7a4a10", "#ffb366", GrindingSound.QUEUED),
+    NONE("研削の工程なし", "工程なし", "#8a1c1c", "#ff8a8a", GrindingSound.ERROR),
+    INVALID("読み取れません", "読取エラー", "#8a1c1c", "#ff8a8a", GrindingSound.ERROR),
+    ERROR("送信エラー", "エラー", "#8a1c1c", "#ff8a8a", GrindingSound.ERROR)
+}
+
+internal data class GrindingResult(val entry: GrindingOperation, val feedback: GrindingFeedback) {
+    val title: String get() = if (feedback == GrindingFeedback.QUEUED) {
+        when (entry.action) {
+            GrindingAction.ARRIVAL -> "着(送信待ち)"
+            GrindingAction.COMPLETE -> "完了(送信待ち)"
+            GrindingAction.UNDO -> "取消(送信待ち)"
+        }
+    } else feedback.title
+}
+
+internal class GrindingScreen(context: Context) : LinearLayout(context) {
+    val title = text("研削", 16, 700, "#c8cfdb")
+    val preview = PreviewView(context).apply {
+        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        scaleType = PreviewView.ScaleType.FILL_CENTER
+    }
+    val arrival = button("着", 44)
+    val complete = button("完", 44)
+
+    private val connection = text("", 16, 700)
+    private val frame = FrameLayout(context)
+    private val frameStroke = View(context)
+    private val modeLabel = text("着", 22, 900)
+    private val results = column()
+    private val selection = column()
+    private val card = column()
+    private val status = text("", 32, 900)
+    private val order = text("", 32, 900).apply { letterSpacing = 0.03f }
+    private val resource = text("", 18, 700)
+    private val history = column()
+    private val timeFormat = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+    init {
+        orientation = VERTICAL
+        setBackgroundColor(color("#0f1115"))
+        setPadding(dp(16), dp(14), dp(16), dp(16))
+
+        val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(title, LayoutParams(0, MATCH_PARENT, 1f))
+        title.gravity = Gravity.CENTER_VERTICAL
+        connection.gravity = Gravity.CENTER_VERTICAL
+        header.addView(connection, LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+        addView(header, LayoutParams(MATCH_PARENT, dp(24)))
+
+        frame.background = box("#1b1f27", 20)
+        frame.clipToOutline = true
+        frame.addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val guide = View(context).apply {
+            background = box(Color.TRANSPARENT, 10).apply { setStroke(dp(2), color("#5b6477"), dp(7).toFloat(), dp(4).toFloat()) }
+        }
+        frame.addView(guide, FrameLayout.LayoutParams(dp(280), dp(96), Gravity.CENTER))
+        frame.addView(View(context).apply { setBackgroundColor(color("#ccff5a5a")) },
+            FrameLayout.LayoutParams(MATCH_PARENT, dp(2), Gravity.CENTER).apply {
+                leftMargin = dp(60)
+                rightMargin = dp(60)
+            }
+        )
+        frame.addView(frameStroke, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        frame.addView(modeLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+            leftMargin = dp(16)
+            topMargin = dp(10)
+        })
+        addView(frame, LayoutParams(MATCH_PARENT, dp(230)).apply { topMargin = dp(12) })
+
+        card.minimumHeight = dp(128)
+        card.setPadding(dp(18), dp(14), dp(18), dp(14))
+        card.addView(status)
+        card.addView(order, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+        card.addView(resource, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+        results.addView(card)
+        val historyScroll = scroll(history)
+        results.addView(historyScroll, LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
+        addView(results, LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
+        addView(selection, LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
+        selection.visibility = GONE
+        val modes = LinearLayout(context)
+        modes.addView(arrival, LayoutParams(0, dp(96), 1f).apply { rightMargin = dp(12) })
+        modes.addView(complete, LayoutParams(0, dp(96), 1f))
+        addView(modes, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        showMode(false)
+        showResults(null, emptyList(), emptySet()) {}
+    }
+
+    fun showConnection(online: Boolean, pending: Int) {
+        val waiting = !online || pending > 0
+        connection.text = if (waiting) "送信待ち ${pending}件" else "接続中"
+        connection.setTextColor(color(if (waiting) "#ffb366" else "#8fe3a8"))
+    }
+
+    fun showMode(isComplete: Boolean) {
+        val green = "#3fbf75"
+        val blue = "#4f7cff"
+        val frameColor = if (isComplete) blue else green
+        frameStroke.background = box(Color.TRANSPARENT, 20, frameColor, 4)
+        modeLabel.text = if (isComplete) "完" else "着"
+        modeLabel.setTextColor(color(frameColor))
+        arrival.isSelected = !isComplete
+        complete.isSelected = isComplete
+        styleButton(arrival, 18, if (isComplete) "#1b1f27" else "#1f6f43", if (isComplete) "#3a4252" else green, 4)
+        styleButton(complete, 18, if (isComplete) "#1d4fd1" else "#1b1f27", if (isComplete) blue else "#3a4252", 4)
+    }
+
+    fun showResults(last: GrindingResult?, recent: List<GrindingResult>, pendingUndos: Set<String>, undo: (GrindingOperation) -> Unit) {
+        card.background = box(last?.feedback?.background ?: "#181c23", 20)
+        status.text = last?.title.orEmpty()
+        order.text = last?.entry?.orderNumber.orEmpty()
+        resource.text = last?.entry?.resourceCd.orEmpty().let { if (it.isEmpty()) "" else "資源CD $it" }
+        history.removeAllViews()
+        for ((index, result) in recent.withIndex()) {
+            val entry = result.entry
+            val row = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = box("#181c23", 12)
+                setPadding(dp(12), 0, dp(6), 0)
+            }
+            row.addView(text(OffsetDateTime.parse(entry.scannedAt).format(timeFormat), 16, 400, "#c8cfdb"))
+            row.addView(text(entry.orderNumber, 18, 800), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { leftMargin = dp(8) })
+            val label = text(result.feedback.label, 18, 800, result.feedback.foreground).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                maxLines = 2
+                setAutoSizeTextTypeUniformWithConfiguration(11, 18, 1, TypedValue.COMPLEX_UNIT_SP)
+                if (result.feedback == GrindingFeedback.COMPLETED && entry.resourceCd.isNotEmpty()) append(" ${entry.resourceCd}")
+            }
+            row.addView(label, LayoutParams(0, MATCH_PARENT, 1f).apply { leftMargin = dp(8) })
+            if (result.feedback == GrindingFeedback.COMPLETED) {
+                val undoButton = button("取消", 16)
+                styleButton(undoButton, 10, "#232833", "#5b6477", 2)
+                undoButton.isEnabled = entry.historyId !in pendingUndos
+                undoButton.setOnClickListener { undo(entry) }
+                row.addView(undoButton, LayoutParams(dp(64), dp(40)))
+            }
+            history.addView(row, LayoutParams(MATCH_PARENT, dp(48)).apply { if (index > 0) topMargin = dp(6) })
+        }
+    }
+
+    fun showCandidates(
+        productNo: String,
+        candidates: List<GrindingCandidate>,
+        pick: (GrindingCandidate) -> Unit,
+        cancel: () -> Unit
+    ) {
+        results.visibility = GONE
+        selection.visibility = VISIBLE
+        selection.removeAllViews()
+        val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(text(productNo, 30, 900), LayoutParams(0, WRAP_CONTENT, 1f))
+        header.addView(text("資源CD", 18, 700, "#9db4ff"))
+        selection.addView(header)
+        val grid = column()
+        val labels = grindingButtonLabels(candidates)
+        for ((rowIndex, values) in candidates.chunked(2).withIndex()) {
+            val row = LinearLayout(context)
+            for ((col, candidate) in values.withIndex()) {
+                val label = labels[rowIndex * 2 + col]
+                val choice = button(label, if ('\n' in label) 24 else 32)
+                styleButton(choice, 16, "#1a2a55", "#4f7cff", 3)
+                choice.setOnClickListener { pick(candidate) }
+                row.addView(choice, LayoutParams(0, dp(88), 1f).apply { if (col == 0) rightMargin = dp(10) })
+            }
+            if (values.size == 1) row.addView(View(context), LayoutParams(0, dp(88), 1f))
+            grid.addView(row, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (rowIndex > 0) topMargin = dp(10) })
+        }
+        selection.addView(scroll(grid), LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) })
+        val back = button("やめる", 20)
+        styleButton(back, 14, "#1b1f27", "#3a4252", 2)
+        back.setOnClickListener { cancel() }
+        selection.addView(back, LayoutParams(MATCH_PARENT, dp(56)).apply { topMargin = dp(10) })
+    }
+
+    fun hideCandidates() {
+        selection.visibility = GONE
+        results.visibility = VISIBLE
+    }
+
+    private fun color(value: String) = Color.parseColor(value)
+    private fun dp(value: Int) = (resources.displayMetrics.density * value + 0.5f).toInt()
+    private fun column() = LinearLayout(context).apply { orientation = VERTICAL }
+    private fun scroll(content: View) = ScrollView(context).apply {
+        addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+
+    private fun applyText(view: TextView, value: String, size: Int, weight: Int, foreground: String) {
+        view.text = value
+        view.setTextColor(color(foreground))
+        view.textSize = size.toFloat()
+        view.includeFontPadding = false
+        view.typeface = if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, weight, false)
+            else if (weight >= 700) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    }
+
+    private fun text(value: String, size: Int, weight: Int, foreground: String = "#f2f4f8") =
+        TextView(context).also { applyText(it, value, size, weight, foreground) }
+
+    private fun button(value: String, size: Int) = Button(context).apply {
+        applyText(this, value, size, 900, "#ffffff")
+        isAllCaps = false
+        stateListAnimator = null
+        minHeight = 0
+        minWidth = 0
+        setPadding(0, 0, 0, 0)
+    }
+
+    private fun box(fill: String, radius: Int) = box(color(fill), radius)
+
+    private fun box(fill: Int, radius: Int, stroke: String? = null, width: Int = 0) = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = dp(radius).toFloat()
+        if (stroke != null) setStroke(dp(width), color(stroke))
+    }
+
+    private fun styleButton(button: Button, radius: Int, fill: String, stroke: String, width: Int) {
+        button.background = RippleDrawable(
+            ColorStateList.valueOf(color("#38ffffff")), box(color(fill), radius, stroke, width), null
+        )
+    }
+}

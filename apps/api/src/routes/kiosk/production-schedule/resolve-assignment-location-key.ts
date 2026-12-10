@@ -2,7 +2,8 @@ import { env } from '../../../config/env.js';
 import { ApiError } from '../../../lib/errors.js';
 import { assertRegisteredDeviceScopeKey } from '../../../lib/manual-order-device-scope.js';
 import { resolveSiteKeyForScopeKey } from '../../../lib/site-directory.js';
-import { canProxyTargetLocation } from '../shared.js';
+import { canProxyTargetLocation, type LocationScopeContext } from '../shared.js';
+import { toLegacyLocationKeyFromDeviceScope } from './shared.js';
 
 /**
  * 生産スケジュールの手動順番（assignment）参照・更新で使う location（deviceScopeKey）を解決する。
@@ -42,4 +43,13 @@ export async function resolveProductionScheduleAssignmentLocationKey(params: {
     );
   }
   return resolveSiteKeyForScopeKey(actor);
+}
+
+/** 完了の保存先キー。キオスクの完了と研削スキャンの完了で共通。 */
+export function resolveProductionScheduleCompletionLocationKey(
+  scope: Pick<LocationScopeContext, 'siteKey' | 'deviceScopeKey'>
+): string {
+  return env.KIOSK_MANUAL_ORDER_DEVICE_SCOPE_V2_ENABLED
+    ? scope.siteKey
+    : toLegacyLocationKeyFromDeviceScope(scope.deviceScopeKey);
 }

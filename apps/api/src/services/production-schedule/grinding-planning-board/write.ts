@@ -36,7 +36,7 @@ export async function readLivePieceKeys(client: Prisma.TransactionClient, rowIds
   return [...sets.values()].filter((set) => set.pieces.length);
 }
 
-export async function resolveCurrentProjectionInTransaction(params: { dueSource?: 'excel' | 'scaw'; allowPieceParent?: boolean; placementOnly?: boolean; client: Prisma.TransactionClient; siteKey: string; sourceRowIds: readonly string[]; itemIds: readonly string[]; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; includeAllOverrides?: boolean; resourceCapacity?: GrindingPlanningBoardResourceCapacityResponse; preloaded?: { rows: WinnerRow[]; state: PlanningState; overrides: Map<string, ProductionScheduleGrindingPlanningBoardOverride>; pieceSets?: Awaited<ReturnType<typeof readSessakuPieceSets>>; progressScope?: readonly WinnerRow[] } }): Promise<CurrentProjection> {
+export async function resolveCurrentProjectionInTransaction(params: { dueSource?: 'excel' | 'scaw'; allowPieceParent?: boolean; placementOnly?: boolean; client: Prisma.TransactionClient; siteKey: string; sourceRowIds: readonly string[]; itemIds: readonly string[]; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; includeAllOverrides?: boolean; includePieceOverrides?: boolean; resourceCapacity?: GrindingPlanningBoardResourceCapacityResponse; preloaded?: { rows: WinnerRow[]; state: PlanningState; overrides: Map<string, ProductionScheduleGrindingPlanningBoardOverride>; pieceSets?: Awaited<ReturnType<typeof readSessakuPieceSets>>; progressScope?: readonly WinnerRow[] } }): Promise<CurrentProjection> {
   assertWritablePlanningItemIds([...params.itemIds, ...params.sourceRowIds]);
   const state = params.preloaded?.state ?? await readState(params.client, params.siteKey);
   const rows = params.preloaded?.rows ?? await readWinnerRowsByIds(params.client, params.sourceRowIds);
@@ -53,7 +53,7 @@ export async function resolveCurrentProjectionInTransaction(params: { dueSource?
   const parentItemIds = rows.map((row) => buildGrindingPlanningBoardRowItemId(asRowData(row.rowData)));
   // A later bar's revision also covers its piece's own override, and saving a leading bar changes the later bars' revisions.
   const requestedPieceIds = new Set(params.itemIds.map(sessakuPieceIdFromItemId));
-  const pieceItemIds = [...pieceSets.values()].flatMap((set) => set.pieces.filter((piece) => requestedPieceIds.has(piece.id)).flatMap(sessakuPieceItemIds));
+  const pieceItemIds = [...pieceSets.values()].flatMap((set) => set.pieces.filter((piece) => params.includePieceOverrides || requestedPieceIds.has(piece.id)).flatMap(sessakuPieceItemIds));
   const overrides = params.preloaded?.overrides ?? await readOverrides(
     params.client,
     params.siteKey,

@@ -3,6 +3,8 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../production-schedule/constan
 import { resolveSeibanMachineDisplayNamesBatched } from '../production-schedule/seiban-machine-display-names.service.js';
 import { normalizePurchaseFhinCdForMatching } from '../purchase-order-lookup/purchase-fhincd-normalize.js';
 
+import { GRINDING_EDGE_EVENT_PREFIX } from './haizen-edge-device.policy.js';
+
 import type { MachinePalletEventActionType, Prisma } from '@prisma/client';
 
 export type HaizenOrderTrail = {
@@ -150,7 +152,8 @@ async function palletEvents(order: string): Promise<TrailEvent[]> {
 
 async function zero2wEvents(order: string): Promise<TrailEvent[]> {
   const rows = await prisma.haizenScanEvent.findMany({
-    where: { manufacturingOrderBarcodeRaw: order }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], take: LIMIT
+    where: { manufacturingOrderBarcodeRaw: order, NOT: { id: { startsWith: GRINDING_EDGE_EVENT_PREFIX } } },
+    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], take: LIMIT
   });
   return rows.map(row => event('Zero2W', row.id, row.createdAt, `${row.presetShelfCodeRaw} を読んだ`, '棚スキャナ', processOrder(row.scheduleSnapshot)));
 }

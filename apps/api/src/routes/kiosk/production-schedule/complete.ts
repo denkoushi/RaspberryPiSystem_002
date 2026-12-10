@@ -1,6 +1,5 @@
 import type { FastifyInstance } from 'fastify';
 
-import { env } from '../../../config/env.js';
 import { alignPlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import {
   completeProductionScheduleRow,
@@ -9,9 +8,9 @@ import {
 import {
   productionScheduleCompleteParamsSchema,
   productionScheduleCompletionIntentBodySchema,
-  toLegacyLocationKeyFromDeviceScope,
   type KioskRouteDeps
 } from './shared.js';
+import { resolveProductionScheduleCompletionLocationKey } from './resolve-assignment-location-key.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../../lib/terminal-route-rate-limit.js';
 
 export async function registerProductionScheduleCompleteRoute(
@@ -21,13 +20,10 @@ export async function registerProductionScheduleCompleteRoute(
   app.put('/kiosk/production-schedule/:rowId/complete', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const locationScopeContext = deps.resolveLocationScopeContext(clientDevice);
-    const deviceScopeKey = locationScopeContext.deviceScopeKey;
     const params = productionScheduleCompleteParamsSchema.parse(request.params);
     const debugSessionHeader = request.headers['x-cursor-debug-session'];
     const debugSessionId = typeof debugSessionHeader === 'string' ? debugSessionHeader : undefined;
-    const assignmentLocationKey = env.KIOSK_MANUAL_ORDER_DEVICE_SCOPE_V2_ENABLED
-      ? locationScopeContext.siteKey
-      : toLegacyLocationKeyFromDeviceScope(deviceScopeKey);
+    const assignmentLocationKey = resolveProductionScheduleCompletionLocationKey(locationScopeContext);
 
     const result = await completeProductionScheduleRow({
       rowId: params.rowId,
@@ -42,14 +38,11 @@ export async function registerProductionScheduleCompleteRoute(
   app.put('/kiosk/production-schedule/:rowId/completion', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const locationScopeContext = deps.resolveLocationScopeContext(clientDevice);
-    const deviceScopeKey = locationScopeContext.deviceScopeKey;
     const params = productionScheduleCompleteParamsSchema.parse(request.params);
     const body = productionScheduleCompletionIntentBodySchema.parse(request.body ?? {});
     const debugSessionHeader = request.headers['x-cursor-debug-session'];
     const debugSessionId = typeof debugSessionHeader === 'string' ? debugSessionHeader : undefined;
-    const assignmentLocationKey = env.KIOSK_MANUAL_ORDER_DEVICE_SCOPE_V2_ENABLED
-      ? locationScopeContext.siteKey
-      : toLegacyLocationKeyFromDeviceScope(deviceScopeKey);
+    const assignmentLocationKey = resolveProductionScheduleCompletionLocationKey(locationScopeContext);
 
     const result = await setProductionScheduleRowCompletionIntent({
       rowId: params.rowId,
