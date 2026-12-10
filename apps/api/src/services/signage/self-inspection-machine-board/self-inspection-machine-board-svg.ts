@@ -225,7 +225,7 @@ function buildPageSvg(args: {
   const available = Math.max(1, bodyHeight - Math.max(0, rows.length - 1) * gap);
   const total = naturalHeights.reduce((sum, rowHeight) => sum + rowHeight, 0);
   const cardScale = total > available ? available / total : 1;
-  const extra = !args.dense && rows.length === 3 ? Math.max(0, available - total) / rows.length : 0;
+  const extra = rows.length === 3 ? Math.max(0, available - total) / rows.length : 0;
   let y = bodyTop;
   const cardsSvg = rows.map((row, i) => {
     const rowHeight = naturalHeights[i]! * cardScale + extra;
