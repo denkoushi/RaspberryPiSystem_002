@@ -76,6 +76,13 @@ describe('photo process scoring', () => {
     expect(scorePhotoProcess(expected, extraText).numericErrors).toBe(0);
   });
 
+  it('ignores blank fields saved by the editor on either side', () => {
+    const blank = { ...expected.values[0], fieldId: 'blank', value: ' ' };
+    const withBlank = { ...expected, values: [...expected.values, blank] };
+    expect(scorePhotoProcess(withBlank, expected)).toMatchObject({ kept: true, fieldOmissions: 0 });
+    expect(scorePhotoProcess(expected, withBlank)).toMatchObject({ kept: true, numericErrors: 0 });
+  });
+
   it('summarizes rates, error totals and the median elapsed time', () => {
     const empty = scorePhotoProcess(expected, emptyPhotoProcessBaseline);
     expect(empty).toEqual({ badgeMatch: false, kept: false, keptIgnoringText: false, numericErrors: 0, fieldOmissions: 3 });

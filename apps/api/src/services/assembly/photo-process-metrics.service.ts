@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { DAY_MS, JST_OFFSET_MS, toJstDate } from '../../lib/jst-date.js';
+import { DAY_MS, JST_OFFSET_MS, jstMondayOf } from '../../lib/jst-date.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 
@@ -26,8 +26,7 @@ const metricsSnapshotSchema = z.object({
 });
 
 export async function readPhotoProcessMetrics(now = new Date()) {
-  const today = toJstDate(now);
-  const monday = today.getTime() - ((today.getUTCDay() + 6) % 7) * DAY_MS;
+  const monday = jstMondayOf(now).getTime();
   const firstMonday = monday - (weeksToShow - 1) * weekMs;
   const start = firstMonday - JST_OFFSET_MS;
   const [confirmations, snapshots] = await Promise.all([
@@ -55,8 +54,7 @@ export async function readPhotoProcessMetrics(now = new Date()) {
     const { aiSuggestion: ai } = parsed;
     if (!ai) continue;
     // The editor saves blank fields. Empty fields and omitted fields display the same value.
-    const values = parsed.values.filter(({ value }) => value.trim());
-    const score = scorePhotoProcess({ ...row, values }, { ...ai, values: ai.values.filter(({ value }) => value.trim()) });
+    const score = scorePhotoProcess({ ...row, values: parsed.values }, ai);
     week.assisted.push({ ...score, elapsedSeconds: row.elapsedSeconds });
   }
 

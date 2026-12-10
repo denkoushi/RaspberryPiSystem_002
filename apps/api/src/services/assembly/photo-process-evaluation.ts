@@ -121,8 +121,12 @@ function numericValue(value: string): number | null {
 
 export function scorePhotoProcess(
   expected: PhotoProcessSuggestionLike,
-  suggestion: Omit<PhotoProcessAiSuggestion, 'generator'> | null,
+  answer: Omit<PhotoProcessAiSuggestion, 'generator'> | null,
 ): PhotoProcessScore {
+  // The editor saves blank fields; compare filled values only on both sides.
+  const filled = <T extends { value: string }>(values: readonly T[]) => values.filter(({ value }) => value.trim());
+  expected = { ...expected, values: filled(expected.values) };
+  const suggestion = answer && { ...answer, values: filled(answer.values) };
   const badgeMatch = suggestion?.badgeId === expected.badgeId;
   const values = new Map(suggestion?.values.map(({ fieldId, value }) => [fieldId, value.trim()]));
   let valuesMatch = values.size === expected.values.length && values.size === suggestion?.values.length;

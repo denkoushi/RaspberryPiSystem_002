@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { authorizeRoles } from '../../lib/auth.js';
 import { ApiError } from '../../lib/errors.js';
-import { DAY_MS, toJstDate } from '../../lib/jst-date.js';
+import { jstMondayOf } from '../../lib/jst-date.js';
 import {
   listWeeklySummaryDeliveries, logWeeklySummaryError, requestWeeklySummaryRetry,
 } from '../../services/reports/weekly-summary/weekly-summary-delivery.js';
@@ -38,8 +38,7 @@ export function registerWeeklySummaryRoutes(app: FastifyInstance): void {
   app.post(`${route}/test-send`, admin, async (request) => {
     const { localPart } = trialSchema.parse(request.body);
     const recipient = weeklySummaryTrialAddress(localPart);
-    const today = toJstDate(new Date());
-    const monday = new Date(+today - ((today.getUTCDay() + 6) % 7) * DAY_MS);
+    const monday = jstMondayOf(new Date());
     await sendWeeklySummaryTrial(monday.toISOString().slice(0, 10), recipient);
     return { recipient, sentAt: new Date().toISOString() };
   });
