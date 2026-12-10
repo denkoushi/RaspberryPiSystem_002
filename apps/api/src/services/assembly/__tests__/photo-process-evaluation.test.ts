@@ -1,0 +1,196 @@
+import { createHash } from 'node:crypto';
+
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  countPhotoProcessStepOmissions,
+  emptyPhotoProcessBaseline,
+  evaluatePhotoProcessProcedureSteps,
+  photoProcessAnnotationKey,
+  photoProcessAiSuggestionSchema,
+  photoProcessSplit,
+  photoProcessTemplateBaseline,
+  scorePhotoProcess,
+  summarizePhotoProcessEvaluation,
+  summarizePhotoProcessScores,
+  type PhotoProcessGold,
+  type PhotoProcessSuggestionLike,
+} from '../photo-process-evaluation.js';
+
+const expected: PhotoProcessSuggestionLike = {
+  badgeId: 'b3',
+  values: [
+    { fieldId: 'diameter', definitionVersion: 1, value: '0.02', source: 'DRAWING' },
+    { fieldId: 'speed', definitionVersion: 2, value: '120', source: 'PROCEDURE' },
+    { fieldId: 'finish', definitionVersion: 1, value: '研削', source: null },
+  ],
+  text: '外径を研削する。',
+};
+
+describe('photo process scoring', () => {
+  it('compares trimmed values by field ID and ignores field order, definition version and source', () => {
+    const suggestion = {
+      ...expected,
+      values: [...expected.values].reverse().map((field) => ({
+        ...field, value: ` ${field.value}\n`, definitionVersion: 3, source: null,
+      })),
+      text: `\t${expected.text}\n`,
+    };
+    expect(scorePhotoProcess(expected, suggestion)).toEqual({
+      badgeMatch: true, kept: true, keptIgnoringText: true, numericErrors: 0, fieldOmissions: 0,
+    });
+    expect(scorePhotoProcess(expected, { ...suggestion, text: '別の文。' }))
+      .toMatchObject({ kept: false, keptIgnoringText: true });
+    expect(scorePhotoProcess(expected, { ...suggestion, badgeId: 'b4' }))
+      .toMatchObject({ badgeMatch: false, kept: false, keptIgnoringText: false });
+  });
+
+  it('counts wrong numeric values separately from missing and blank fields', () => {
+    const [diameter, speed, finish] = expected.values;
+    const suggestion = { ...expected, values: [{ ...diameter, value: '0.03' }, { ...speed, value: '  ' }] };
+    expect(scorePhotoProcess(expected, suggestion)).toEqual({
+      badgeMatch: true, kept: false, keptIgnoringText: false, numericErrors: 1, fieldOmissions: 2,
+    });
+    expect(scorePhotoProcess(expected, { ...expected, values: [{ ...diameter, value: '不明' }, speed, finish] })
+      .numericErrors).toBe(1);
+    expect(scorePhotoProcess(expected, { ...expected, values: [diameter, speed, { ...finish, value: '120' }] })
+      .numericErrors).toBe(0);
+    expect(scorePhotoProcess(expected, { ...expected, values: [{ ...diameter, value: '0.020' }, speed, finish] }))
+      .toMatchObject({ kept: false, numericErrors: 0, fieldOmissions: 0 });
+  });
+
+  it('does not mark an extra or duplicate field as kept', () => {
+    const [diameter] = expected.values;
+    const withExtra = { ...expected, values: [...expected.values, { ...diameter, fieldId: 'extra' }] };
+    const withDuplicate = { ...expected, values: [...expected.values, diameter] };
+    expect(scorePhotoProcess(expected, withExtra).kept).toBe(false);
+    expect(scorePhotoProcess(expected, withDuplicate).kept).toBe(false);
+  });
+
+  it('counts a number proposed for a field the answer leaves empty or does not have', () => {
+    const [diameter] = expected.values;
+    const extra = { ...expected, values: [...expected.values, { ...diameter, fieldId: 'extra', value: '5' }] };
+    expect(scorePhotoProcess(expected, extra).numericErrors).toBe(1);
+    const extraText = { ...expected, values: [...expected.values, { ...diameter, fieldId: 'extra', value: '砥石' }] };
+    expect(scorePhotoProcess(expected, extraText).numericErrors).toBe(0);
+  });
+
+  it('summarizes rates, error totals and the median elapsed time', () => {
+    const empty = scorePhotoProcess(expected, emptyPhotoProcessBaseline);
+    expect(empty).toEqual({ badgeMatch: false, kept: false, keptIgnoringText: false, numericErrors: 0, fieldOmissions: 3 });
+    const wrongNumber = scorePhotoProcess(expected, { ...expected, values: [{ ...expected.values[0], value: '0.01' }] });
+    const scores = [
+      { ...scorePhotoProcess(expected, expected), elapsedSeconds: 41 },
+      { ...empty, elapsedSeconds: 100 },
+      { ...wrongNumber, elapsedSeconds: 12 },
+      { ...scorePhotoProcess(expected, { ...expected, text: '別の文。' }), elapsedSeconds: 20 },
+    ];
+    expect(summarizePhotoProcessScores(scores)).toEqual({
+      cases: 4, badgeMatchRate: 0.75, keptRate: 0.25, keptIgnoringTextRate: 0.5,
+      numericErrors: 1, fieldOmissions: 5, medianElapsedSeconds: 30.5,
+    });
+    expect(summarizePhotoProcessScores(scores.slice(0, 3)).medianElapsedSeconds).toBe(41);
+    expect(summarizePhotoProcessScores([])).toEqual({
+      cases: 0, badgeMatchRate: null, keptRate: null, keptIgnoringTextRate: null,
+      numericErrors: 0, fieldOmissions: 0, medianElapsedSeconds: null,
+    });
+  });
+
+  it('requires more wins than losses and no increase in numeric errors for adoption', () => {
+    const baseline = scorePhotoProcess(expected, emptyPhotoProcessBaseline);
+    const kept = scorePhotoProcess(expected, expected);
+    const win = { baseline, candidate: kept };
+    const loss = { baseline: kept, candidate: baseline };
+    const tie = { baseline, candidate: baseline };
+    expect(summarizePhotoProcessEvaluation([win, win, loss, tie])).toMatchObject({ cases: 4, wins: 2, losses: 1, adopted: true });
+    expect(summarizePhotoProcessEvaluation([win, loss]).adopted).toBe(false);
+    expect(summarizePhotoProcessEvaluation([]).adopted).toBe(false);
+    const candidate = scorePhotoProcess(expected, { ...expected, values: [{ ...expected.values[0], value: '0.03' }] });
+    expect(summarizePhotoProcessEvaluation([win, { baseline, candidate }])).toMatchObject({
+      wins: 2, losses: 0, baselineNumericErrors: 0, candidateNumericErrors: 1, adopted: false,
+    });
+  });
+
+  it('counts ordered step omissions with repeated steps and extra proposed steps', () => {
+    expect(countPhotoProcessStepOmissions(['setup', 'inspect', 'finish'], ['setup', 'finish', 'inspect'])).toBe(1);
+    expect(countPhotoProcessStepOmissions(['setup', 'inspect', 'inspect'], ['setup', 'clean', 'inspect'])).toBe(1);
+    expect(countPhotoProcessStepOmissions(['setup', 'finish'], ['clean', 'setup', 'inspect', 'finish'])).toBe(0);
+    expect(countPhotoProcessStepOmissions(['setup', 'finish'], [])).toBe(2);
+    expect(countPhotoProcessStepOmissions([], ['extra'])).toBe(0);
+  });
+});
+
+describe('photo process procedure step omissions', () => {
+  const hashes = ['a', 'b', 'c', 'd'].map((digit) => digit.repeat(64));
+  const steps = hashes.slice(0, 3).map((sha256) => ({
+    sha256, annotationKey: photoProcessAnnotationKey({ sha256, shootingTarget: '研削' }),
+  }));
+  const image = (sha256: string, original?: string) => ({
+    asset: { sha256, derivedFromAsset: original ? { sha256: original } : null },
+  });
+  const head = (overlayElements: ReturnType<typeof image>[]) => ({ document: { overlayElements } });
+  const draft = (...revisionRoots: ReturnType<typeof head>[]) => ({ steps, document: { revisionRoots } });
+
+  function evaluate(...drafts: ReturnType<typeof draft>[]) {
+    const db = { photoProcessProcedureDraft: { findMany: vi.fn().mockResolvedValue(drafts) } };
+    return evaluatePhotoProcessProcedureSteps(db);
+  }
+
+  it('counts a removed image and recognizes a retained image from its original asset', async () => {
+    const afterRemoval = head([image(hashes[0]), image(hashes[3], hashes[2])]);
+    await expect(evaluate(draft(afterRemoval))).resolves.toEqual({ total: 1, count: 1 });
+  });
+
+  it('skips drafts without a head or traceable images and counts a fully cleared draft', async () => {
+    const unknown = head([image(hashes[3])]);
+    const afterRemoval = head([image(hashes[0]), image(hashes[3]), image(hashes[2])]);
+    await expect(evaluate(draft(), draft(unknown), draft(head([])), draft(afterRemoval)))
+      .resolves.toEqual({ total: 4, count: 2 });
+  });
+});
+
+describe('photo process evaluation data', () => {
+  it('uses the most frequent improvement badge with stable ties and builds template text per target', () => {
+    const example = (badgeId: string, split: PhotoProcessGold['split']): PhotoProcessGold => ({
+      ...expected, annotationKey: `${badgeId}-${split}`, split, badgeId, elapsedSeconds: 12, aiSuggestion: null,
+    });
+    const holdout = [example('b1', 'holdout'), example('b1', 'holdout'), example('b1', 'holdout')];
+    const improvement = [example('b2', 'improvement'), example('b3', 'improvement'), example('b3', 'improvement')];
+    const names = new Map([['b2', '切削'], ['b3', '研削']]);
+    const template = photoProcessTemplateBaseline([...holdout, ...improvement], names);
+    expect(template?.forTarget('外径')).toEqual({ badgeId: 'b3', values: [], text: '外径：研削。' });
+    expect(template?.forTarget('端面')).toEqual({ badgeId: 'b3', values: [], text: '端面：研削。' });
+    const tied = [...improvement, example('b2', 'improvement')];
+    expect(photoProcessTemplateBaseline(tied, names)?.badgeId).toBe('b2');
+    expect(photoProcessTemplateBaseline([...tied].reverse(), names)?.badgeId).toBe('b2');
+    expect(photoProcessTemplateBaseline(holdout, names)).toBeNull();
+  });
+
+  it('keeps a deterministic split close to 20 percent on synthetic annotation keys', () => {
+    const fingerprints = Array.from({ length: 1000 }, (_, index) => createHash('sha256').update(String(index)).digest('hex'));
+    const target = '外径研削';
+    const split = fingerprints.map((sha256) => photoProcessSplit(sha256, target));
+    const holdout = split.filter((side) => side === 'holdout').length;
+    expect(holdout).toBeGreaterThanOrEqual(170);
+    expect(holdout).toBeLessThanOrEqual(230);
+    expect(fingerprints.map((sha256) => photoProcessSplit(sha256, target))).toEqual(split);
+    expect(fingerprints.some((sha256, index) => photoProcessSplit(sha256, '検査') !== split[index])).toBe(true);
+
+    const expectedSplit = fingerprints.map((sha256) => {
+      const hash = createHash('sha256').update(sha256).update(Buffer.from([0])).update(target).digest('hex');
+      return Number.parseInt(hash.slice(0, 2), 16) % 5 === 0 ? 'holdout' : 'improvement';
+    });
+    expect(split).toEqual(expectedSplit);
+  });
+
+  it('validates the suggestion snapshot including generator metadata and strict nested objects', () => {
+    const aiSuggestion = { ...expected, generator: { model: 'test-model', promptVersion: 'v1' } };
+    expect(photoProcessAiSuggestionSchema.parse(aiSuggestion)).toEqual(aiSuggestion);
+    expect(photoProcessAiSuggestionSchema.safeParse(expected).success).toBe(false);
+    expect(photoProcessAiSuggestionSchema.safeParse({ ...aiSuggestion, generator: { model: 'test-model' } }).success).toBe(false);
+    expect(photoProcessAiSuggestionSchema.safeParse({ ...aiSuggestion, generator: { ...aiSuggestion.generator, extra: 1 } }).success)
+      .toBe(false);
+    expect(photoProcessAiSuggestionSchema.safeParse({ ...aiSuggestion, values: [{ ...expected.values[0], source: 'OTHER' }] }).success)
+      .toBe(false);
+  });
+});

@@ -3775,6 +3775,7 @@ model AssemblyProcedureDocument {
   pages                  AssemblyProcedureDocumentPage[]
   overlayElements        AssemblyProcedureOverlayElement[]
   revisionMetadata       AssemblyProcedureDocumentRevision?
+  photoProcessDraft      PhotoProcessProcedureDraft?
   editLease              AssemblyProcedureDocumentEditLease?
   readingFeedback        AssemblyProcedureDocumentFeedback[]
   revisionRoots          AssemblyProcedureDocumentRevision[]    @relation("AssemblyProcedureDocumentRevisionRoot")
@@ -7250,6 +7251,20 @@ model BadgeField {
   @@index([badgeId, sortOrder])
 }
 
+model PhotoProcessSuggestion {
+  id             String   @id @default(uuid())
+  sha256         String   @db.VarChar(64)
+  shootingTarget String   @db.VarChar(200)
+  badgeId        String?
+  values         Json
+  text           String
+  checks         Json
+  generator      Json
+  createdAt      DateTime @default(now())
+
+  @@unique([sha256, shootingTarget])
+}
+
 model PhotoProcessAnnotation {
   id             String                         @id @default(uuid())
   sha256         String                         @db.VarChar(64)
@@ -7286,6 +7301,7 @@ model PhotoProcessConfirmation {
   sourceId       String
   badgeId        String
   values         Json
+  aiSuggestion   Json?
   text           String
   clientDeviceId String
   employeeId     String?
@@ -7296,4 +7312,13 @@ model PhotoProcessConfirmation {
   badge          ProcessBadge                 @relation(fields: [badgeId], references: [id], onDelete: Restrict)
 
   @@index([annotationId, id])
+}
+
+model PhotoProcessProcedureDraft {
+  id         String                    @id @default(uuid())
+  partNumber String                    @db.VarChar(200)
+  documentId String                    @unique
+  steps      Json
+  createdAt  DateTime                  @default(now())
+  document   AssemblyProcedureDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
 }

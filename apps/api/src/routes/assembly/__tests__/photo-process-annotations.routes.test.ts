@@ -34,13 +34,15 @@ describe('photo process annotation routes', () => {
     add: vi.fn().mockResolvedValue({ id: assetId }),
     change: vi.fn().mockResolvedValue([]),
   };
+  const suggestions = { generateForPart: vi.fn().mockResolvedValue(undefined) };
+  const procedures = { createDraftDocument: vi.fn().mockResolvedValue({ documentId: assetId }) };
 
   beforeEach(() => {
     vi.clearAllMocks();
     app = Fastify();
     registerErrorHandler(app);
     registerPhotoProcessAnnotationRoutes(app, {
-      annotations, badges,
+      annotations, badges, suggestions, procedures,
       allowView: async (request) => {
         if (!request.headers['x-client-key']) throw new ApiError(401, 'クライアントキーが必要です');
       },
@@ -48,6 +50,49 @@ describe('photo process annotation routes', () => {
         if (!request.headers['x-client-key']) throw new ApiError(401, 'クライアントキーが必要です');
       },
     });
+  });
+
+  it('creates a procedure draft with kiosk write permission and a server-resolved actor', async () => {
+    const device = findDevice().mockResolvedValueOnce(null);
+    const request = { method: 'POST' as const, url: `${base}/parts/TEST-1/procedure-draft` };
+    expect((await app.inject(request)).statusCode).toBe(401);
+    expect((await app.inject({ ...request, headers })).statusCode).toBe(401);
+    expect(procedures.createDraftDocument).not.toHaveBeenCalled();
+
+    device.mockResolvedValueOnce({ id: 'registered-terminal', name: '試験端末' } as never);
+    const response = await app.inject({ ...request, headers });
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toEqual({ documentId: assetId });
+    expect(procedures.createDraftDocument).toHaveBeenCalledExactlyOnceWith('TEST-1', {
+      holderKey: 'client:registered-terminal', holderLabel: '試験端末',
+    });
+  });
+
+  it('starts one background job per normalized part and uses the draft guard', async () => {
+    let finish!: () => void;
+    const job = new Promise<void>((resolve) => { finish = resolve; });
+    suggestions.generateForPart.mockReturnValueOnce(job);
+    const request = { method: 'POST' as const, url: `${base}/parts/test-1/suggestions` };
+    expect((await app.inject(request)).statusCode).toBe(401);
+    expect(suggestions.generateForPart).not.toHaveBeenCalled();
+    expect((await app.inject({ ...request, headers })).statusCode).toBe(202);
+    expect((await app.inject({ ...request, headers, url: `${base}/parts/TEST-1/suggestions` })).statusCode).toBe(202);
+    expect(suggestions.generateForPart).toHaveBeenCalledExactlyOnceWith('TEST-1');
+    finish();
+    await job;
+    expect((await app.inject({ ...request, headers })).statusCode).toBe(202);
+    expect(suggestions.generateForPart).toHaveBeenCalledTimes(2);
+  });
+
+  it('records a shown unbadged suggestion without allowing an unbadged confirmation', async () => {
+    findDevice();
+    const aiSuggestion = {
+      badgeId: null, values: [], text: '', generator: { model: 'test-model', promptVersion: '1' },
+    };
+    const request = { method: 'POST' as const, url: `${base}/confirmations`, headers };
+    expect((await app.inject({ ...request, payload: { ...payload, badgeId: null, aiSuggestion } })).statusCode).toBe(400);
+    expect((await app.inject({ ...request, payload: { ...payload, aiSuggestion } })).statusCode).toBe(201);
+    expect(annotations.confirm).toHaveBeenCalledExactlyOnceWith({ ...payload, aiSuggestion }, 'registered-terminal');
   });
 
   afterEach(async () => { await app.close(); vi.restoreAllMocks(); });

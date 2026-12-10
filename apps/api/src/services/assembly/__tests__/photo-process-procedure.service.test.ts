@@ -1,0 +1,171 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import sharp from 'sharp';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../../config/env/load-dotenv.js', () => ({}));
+
+const databaseUrl = process.env.TEST_DATABASE_URL?.trim();
+if (databaseUrl) process.env.DATABASE_URL = databaseUrl;
+
+const { prisma } = await import('../../../lib/prisma.js');
+const { getFileStorageRuntime } = await import('../../file-storage/file-storage-runtime.js');
+const { PrismaWorkInstructionRepository } = await import('../../work-instructions/repositories/prisma-work-instruction.repository.js');
+const { WorkInstructionFileStoreAdapter } = await import('../../work-instructions/work-instruction-file-store.adapter.js');
+const { WorkInstructionReadService } = await import('../../work-instructions/work-instruction-read.service.js');
+const { AssemblyProcedureDocumentService } = await import('../assembly-procedure-document.service.js');
+const { AssemblyProcedureDocumentRevisionService, serializeAssemblyProcedureDocumentRevision } =
+  await import('../assembly-procedure-document-revision.service.js');
+const { PhotoProcessAnnotationService } = await import('../photo-process-annotation.service.js');
+const { PhotoProcessProcedureService } = await import('../photo-process-procedure.service.js');
+const { evaluatePhotoProcessProcedureSteps, photoProcessAnnotationKey } = await import('../photo-process-evaluation.js');
+
+describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', () => {
+  const partNumber = `M4-${randomUUID().toUpperCase()}`;
+  const shootingTarget = '研削';
+  const deviceId = randomUUID();
+  const actor = { holderKey: `client:${deviceId}`, holderLabel: 'M4試験端末' };
+  const badgeId = randomUUID();
+  const assetIds: string[] = [];
+  const hashes: string[] = [];
+  const confirmationIds: number[] = [];
+  const documentIds: string[] = [];
+  const captions = ['外径を測る', 'ワークを固定する', '砥石を合わせる', '研削する', '仕上がりを確認する'];
+  let root: string | undefined;
+  let rowId: string | undefined;
+  let service: InstanceType<typeof PhotoProcessProcedureService>;
+
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), 'photo-process-procedure-test-'));
+    vi.stubEnv('FILE_STORAGE_ROOT', root);
+    const { store } = getFileStorageRuntime();
+    const reader = new WorkInstructionReadService(
+      new PrismaWorkInstructionRepository({ db: prisma }), new WorkInstructionFileStoreAdapter(store),
+    );
+    const annotations = new PhotoProcessAnnotationService(prisma, store, () => reader);
+    service = new PhotoProcessProcedureService(annotations);
+    const snapshot = {
+      partNumber, shootingTarget, contentHash: createHash('sha256').update(partNumber).digest('hex'),
+      sourceModified: new Date(), rawManifest: {},
+    };
+    const row = await prisma.workInstructionRow.create({
+      data: {
+        ...snapshot, sourceSystem: 'test', sourceList: partNumber,
+        sourceItemId: randomBytes(6).readUIntBE(0, 6),
+      },
+    });
+    rowId = row.id;
+    await prisma.processBadge.create({ data: { id: badgeId, name: partNumber, color: '#8ecae6', sortOrder: 0 } });
+    const fixtures = [];
+    for (let index = 0; index <= captions.length; index++) {
+      const bytes = await sharp(randomBytes(16 * 16 * 3), { raw: { width: 16, height: 16, channels: 3 } }).png().toBuffer();
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      const storageKey = `work-instruction-assets/${randomUUID()}`;
+      const asset = await prisma.workInstructionAsset.create({
+        data: { sha256, sizeBytes: bytes.length, mimeType: 'image/png', status: 'ACTIVE', storageKey },
+      });
+      assetIds.push(asset.id);
+      hashes.push(sha256);
+      await store.write({ key: storageKey, data: bytes, integrity: true, mode: 'create' });
+      fixtures.push({ step: (index + 1) * 2, text: '作業指示', imageAssetId: asset.id, imageSha256: sha256 });
+    }
+    const version = await prisma.workInstructionSourceVersion.create({
+      data: { ...snapshot, rowId, steps: { create: [...fixtures].reverse() } },
+    });
+    await prisma.workInstructionSourcePublication.create({
+      data: { rowId, latestVersionId: version.id, publishedVersionId: version.id },
+    });
+    for (const [index, text] of captions.entries()) {
+      const photo = {
+        partNumber, shootingTarget, rowId, publishedVersionId: version.id, step: fixtures[index].step,
+        assetId: assetIds[index], sha256: hashes[index],
+      };
+      const input = { photo, badgeId, values: [], text, elapsedSeconds: 5 };
+      if (index === 0) await annotations.confirm({ ...input, text: '古い確定文' }, deviceId);
+      const confirmation = await annotations.confirm(input, deviceId);
+      confirmationIds.push(confirmation.id);
+    }
+  });
+
+  afterAll(async () => {
+    try {
+      for (const id of documentIds) await new AssemblyProcedureDocumentService().deleteIfUnused(id, actor);
+      const annotation = { sha256: { in: hashes } };
+      await prisma.photoProcessConfirmation.deleteMany({ where: { annotation } });
+      await prisma.photoProcessAnnotationSource.deleteMany({ where: { annotation } });
+      await prisma.photoProcessAnnotation.deleteMany({ where: annotation });
+      if (rowId) {
+        await prisma.workInstructionSourcePublication.deleteMany({ where: { rowId } });
+        await prisma.workInstructionSourceVersion.deleteMany({ where: { rowId } });
+        await prisma.workInstructionRow.delete({ where: { id: rowId } });
+      }
+      await prisma.workInstructionAsset.deleteMany({ where: { id: { in: assetIds } } });
+      await prisma.processBadge.deleteMany({ where: { id: badgeId } });
+    } finally {
+      await prisma.$disconnect();
+      vi.unstubAllEnvs();
+      if (root) await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  async function createDocument() {
+    const { documentId } = await service.createDraftDocument(partNumber, actor);
+    documentIds.push(documentId);
+    return documentId;
+  }
+
+  it('creates an unpublished, unassigned A4 draft with the photos and latest captions in order', async () => {
+    const documentId = await createDocument();
+    const document = await prisma.assemblyProcedureDocument.findUniqueOrThrow({
+      where: { id: documentId },
+      include: { pages: { orderBy: { pageIndex: 'asc' } }, editLease: true },
+    });
+    expect(document).toMatchObject({ status: 'DRAFT', publishedAt: null, editLease: null, name: `${partNumber} 写真の工程(下書き)` });
+    expect(document.pages.map(({ pageIndex }) => pageIndex)).toEqual([0, 1]);
+    const { AssemblyProcedureImageStorage } = await import('../../../lib/assembly-procedure-image-storage.js');
+    const blank = await AssemblyProcedureImageStorage.readImage(document.pages[0].imageRelativePath);
+    expect(await sharp(blank.buffer).metadata()).toMatchObject({ width: 1240, height: 1754 });
+    expect(await prisma.procedureManualAssignment.count({ where: { assemblyProcedureDocumentId: documentId } })).toBe(0);
+
+    const overlays = await prisma.assemblyProcedureOverlayElement.findMany({
+      where: { documentId }, orderBy: [{ pageIndex: 'asc' }, { zIndex: 'asc' }], include: { asset: true },
+    });
+    const images = overlays.filter(({ kind }) => kind === 'IMAGE');
+    expect(images.map(({ asset }) => [asset?.kind, asset?.sha256]))
+      .toEqual(hashes.slice(0, captions.length).map((sha256) => ['OVERLAY_IMAGE', sha256]));
+    expect(images.map(({ pageIndex, xRatio, yRatio }) => [pageIndex, Number(xRatio), Number(yRatio)]))
+      .toEqual([[0, 0.05, 0.05], [0, 0.52, 0.05], [0, 0.05, 0.52], [0, 0.52, 0.52], [1, 0.05, 0.05]]);
+    expect(overlays.filter(({ kind }) => kind === 'TEXT').map(({ text }) => text)).toEqual(captions);
+    expect(await prisma.photoProcessProcedureDraft.findUniqueOrThrow({ where: { documentId } })).toMatchObject({
+      partNumber, steps: captions.map((text, index) => ({
+        annotationKey: photoProcessAnnotationKey({ sha256: hashes[index], shootingTarget }),
+        confirmationId: confirmationIds[index], sha256: hashes[index], badgeId, text, shootingTarget,
+      })),
+    });
+  });
+
+  it('returns 409 and creates no document for a part without a confirmation', async () => {
+    const emptyPart = `${partNumber}-EMPTY`;
+    await expect(service.createDraftDocument(emptyPart, actor)).rejects.toMatchObject({ statusCode: 409 });
+    expect(await prisma.assemblyProcedureDocument.count({ where: { name: { startsWith: emptyPart } } })).toBe(0);
+  });
+
+  it('counts one missing step after a human removes one image via the editor save API', async () => {
+    const documentId = await createDocument();
+    const before = await evaluatePhotoProcessProcedureSteps(prisma, partNumber);
+    const revisions = new AssemblyProcedureDocumentRevisionService();
+    const document = serializeAssemblyProcedureDocumentRevision((await revisions.getById(documentId))!);
+    const elements = document.pages.flatMap(({ overlays }) => overlays);
+    const firstImage = elements.find(({ kind }) => kind === 'IMAGE');
+    expect(firstImage).toBeDefined();
+    await revisions.saveOverlays({
+      documentId, expectedEditVersion: document.editVersion,
+      elements: elements.filter((element) => element.id !== firstImage?.id),
+    });
+    expect(await evaluatePhotoProcessProcedureSteps(prisma, partNumber)).toEqual({ total: 1, count: before.count });
+    expect(before.total).toBe(0);
+  });
+});
