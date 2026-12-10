@@ -1,5 +1,6 @@
 package jp.raspisystem.haizen.shell
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -16,7 +17,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
-class AppUpdater(private val activity: MainActivity, private val banner: TextView) {
+class AppUpdater(
+    private val activity: Activity,
+    private val banner: TextView,
+    private val clientKey: () -> String?
+) {
     private val executor = Executors.newSingleThreadExecutor()
     private var lastCheck: Long? = null
     private var checking = false
@@ -41,7 +46,7 @@ class AppUpdater(private val activity: MainActivity, private val banner: TextVie
 
     fun check() {
         if (closed || downloading || checking) return
-        val key = LocalDataPrefetchWorker.clientKey(activity)?.takeIf { it.isNotBlank() } ?: return
+        val key = clientKey()?.takeIf { it.isNotBlank() } ?: return
         val now = SystemClock.elapsedRealtime()
         if (lastCheck?.let { now - it < 10 * 60 * 1000 } == true) return
         checking = true
@@ -65,7 +70,7 @@ class AppUpdater(private val activity: MainActivity, private val banner: TextVie
         if (closed || downloading) return
         val version = available ?: return
         pendingInstall?.takeIf { it.name == "haizen-${version.versionCode}.apk" }?.let { install(it); return }
-        val key = LocalDataPrefetchWorker.clientKey(activity)?.takeIf { it.isNotBlank() } ?: return
+        val key = clientKey()?.takeIf { it.isNotBlank() } ?: return
         downloading = true
         banner.isEnabled = false
         banner.alpha = 0.5f
@@ -132,7 +137,8 @@ class AppUpdater(private val activity: MainActivity, private val banner: TextVie
     }
 
     private fun <T> request(route: String, key: String, read: (HttpURLConnection) -> T): T {
-        val query = if (BuildConfig.HAIZEN_VIEWER) "?flavor=viewer" else ""
+        val flavor = BuildConfig.FLAVOR
+        val query = if (flavor == "phone") "" else "?flavor=$flavor"
         val connection = URL("${BuildConfig.HAIZEN_ORIGIN}/api/kiosk/mobile-app/$route$query").openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 10_000
@@ -140,8 +146,8 @@ class AppUpdater(private val activity: MainActivity, private val banner: TextVie
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("x-client-key", key)
             if (connection.responseCode != 200) throw IOException("Update unavailable")
-            if (BuildConfig.HAIZEN_VIEWER && connection.getHeaderField("X-Haizen-App-Flavor") != "viewer") {
-                throw IOException("Viewer update unavailable")
+            if (flavor != "phone" && connection.getHeaderField("X-Haizen-App-Flavor") != flavor) {
+                throw IOException("Flavor update unavailable")
             }
             return read(connection)
         } finally { connection.disconnect() }

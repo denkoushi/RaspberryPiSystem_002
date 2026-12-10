@@ -141,3 +141,22 @@ category: knowledge-base
 - 最初の工程は `FirstProcessArrival` を `arrived` にし、「外」も着へ戻す。
 - 以降の工程は日付を問わず既存の着記録を保ち、未記録なら当日JSTで保存する。
 - 対象なしは 200 / `UNRESOLVED`。棚用途へ戻すには `haizenScanMode` を `shelf` にする（既存端末の既定値）。
+
+## 研削の着・完スキャン端末(Xperia、2026-12-10)
+
+Zero 2W の研削の着は音が出ず結果が分かりにくいため、Xperia 10 IV を研削の着・完の端末にした(#3490、#3498)。端末名 `xperia-kensaku01`、場所「研削」、`siteKey` 第2工場、`haizenScanMode` `grinding_arrival`。
+
+### 入れ方
+
+- 最初の1回: `apps/android-haizen-shell` で `JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./gradlew testGrindingDebugUnitTest assembleGrindingDebug`。`app/build/outputs/apk/grinding/debug/app-grinding-debug.apk` を USB の `adb install -r` で入れ、`adb shell appops set jp.raspisystem.haizen.grinding REQUEST_INSTALL_PACKAGES allow` で更新の入れ直しを許可する。
+- 更新: `app/build.gradle.kts` の grinding の `versionCode` を上げ、`scripts/publish-to-pi5.sh raspi5-tailscale /opt/RaspberryPiSystem_002/storage/haizen-app grinding` で Pi5 の `haizen-app/grinding/` に置く(`/api/kiosk/mobile-app/*?flavor=grinding`)。アプリは起動時と暗い画面から戻るとき(10分に1回まで)に確かめ、上に「新しい版があります」を出す。押すと OS の更新確認が出るので「更新」を押す。標準デプロイでは配らない。
+- Tailscale: ストアは使わず、aiwa のタブレットと同じく pkgs.tailscale.com の APK を sha256 を確かめて `adb install`。Tailnet Lock のため Mac で `tailscale lock sign nodekey:...` を行う。
+- 端末の登録: 管理画面に新規作成のボタンが無いため、管理者でログイン(TOTP あり)して `POST /api/clients` → `PUT /api/clients/:id {haizenEdgeEnabled:true, haizenScanMode:"grinding_arrival", siteKey}` を行う。スクリプトの写しは Mac の `~/tools/xperia-frontcam-test/register-xperia-grinding.sh`(秘密は持たない。ログイン情報はその場で入力)。
+- クライアントキーは画面に出さず、`adb shell run-as jp.raspisystem.haizen.grinding` で `shared_prefs/grinding.xml` の `clientKey` に直接書く。画面の「研削」を長押しすると手入力もできる。
+- 端末の設定: 常時接続 VPN を Tailscale(`always_on_vpn_app=com.tailscale.ipn`)、電池の最適化から外す(`deviceidle whitelist`、`RUN_ANY_IN_BACKGROUND allow`)。
+
+### 動き
+
+- 着モードで伝票(Code128 の製造オーダー番号)を読むと着、完モードでは未完の研削工程の資源CDボタンから選んで完。直後の完は取消できる。着に取消は無い。
+- 同じ番号は5秒間読み直さない。送れない記録は端末に保存して5秒ごとに送り直す。先頭が 401/403 なら止めてエラー表示、409 は5回まで送り直す。圏外の間は完の資源CD候補を出せない。
+- アプリ前面の間は画面を消させない。無操作60秒で黒い表示・明るさ最小・カメラ停止にし、近接センサー(手をかざす)か画面タッチで戻る。暗い間のタッチは復帰だけでボタンは押さない。送り直しは暗い間も続ける。

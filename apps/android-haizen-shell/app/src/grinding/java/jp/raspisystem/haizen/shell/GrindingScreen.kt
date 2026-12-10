@@ -50,6 +50,7 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         scaleType = PreviewView.ScaleType.FILL_CENTER
     }
     val arrival = button("着", 44)
+    val update = text("", 18, 700)
     val complete = button("完", 44)
 
     private val connection = text("", 16, 700)
@@ -75,6 +76,7 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         title.gravity = Gravity.CENTER_VERTICAL
         connection.gravity = Gravity.CENTER_VERTICAL
         header.addView(connection, LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+        addView(update, LayoutParams(MATCH_PARENT, dp(48)).apply { bottomMargin = dp(12) })
         addView(header, LayoutParams(MATCH_PARENT, dp(24)))
 
         frame.background = box("#1b1f27", 20)

@@ -31,11 +31,13 @@ internal class GrindingCamera(
     private val provider = ProcessCameraProvider.getInstance(context)
     private var analysis: ImageAnalysis? = null
     private var closed = false
+    private var running = false
 
     @SuppressLint("UnsafeOptInUsageError")
     fun start(owner: LifecycleOwner, view: PreviewView) {
+        running = true
         provider.addListener({
-            if (closed) return@addListener
+            if (closed || !running) return@addListener
             try {
                 val preview = Preview.Builder().build().apply { setSurfaceProvider(view.surfaceProvider) }
                 val analysisUseCase = ImageAnalysis.Builder()
@@ -70,11 +72,17 @@ internal class GrindingCamera(
                         frame.close()
                     }
                 }
+                provider.get().unbindAll()
                 provider.get().bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysisUseCase)
             } catch (_: Exception) {
                 onCameraError()
             }
         }, main)
+    }
+
+    fun stop() {
+        running = false
+        if (provider.isDone) provider.get().unbindAll()
     }
 
     fun close() {
