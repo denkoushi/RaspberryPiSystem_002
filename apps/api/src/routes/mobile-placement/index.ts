@@ -15,6 +15,7 @@ import { requireClientDevice } from '../kiosk/shared.js';
 import { resolveCredentialIdentity, resolveSiteKey } from '../../lib/location-scope-resolver.js';
 import { registerMobileScanFrameRoutes } from './scan-frames.js';
 import { registerMobileVerifyRecordRoutes } from './verify-records.js';
+import { registerGrindingCompletionRoutes } from './grinding-completions.js';
 import { registerOrderTrailRoutes } from './order-trail.js';
 import { registerMobilePlacementScheduleRoute } from './schedule-list.js';
 import { registerMobilePlacementScheduleSeibansRoutes } from './schedule-seibans.js';
@@ -176,6 +177,7 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
   await registerMobileScanFrameRoutes(app);
   await registerMobileVerifyRecordRoutes(app);
   await registerOrderTrailRoutes(app);
+  await registerGrindingCompletionRoutes(app);
 
   /**
    * 登録済み棚番候補（`MobilePlacementShelf` + 構造化メタ）
@@ -475,12 +477,15 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
   }, async (request) => {
     const { clientDevice } = await requireClientDevice(request.headers['x-client-key']);
     const body = edgeScanBodySchema.parse(request.body);
+    const { clientDeviceId } = resolveCredentialIdentity(clientDevice);
     // The current shelf-scanner agent posts here, so the grinding mode must branch here as well as on haizen-scans.
     if (clientDevice.haizenEdgeEnabled && clientDevice.haizenScanMode === 'grinding_arrival') {
-      return applyGrindingPlanningBoardScanArrival({ clientDevice, manufacturingOrderBarcodeRaw: body.orderNumber });
+      return applyGrindingPlanningBoardScanArrival({
+        clientDevice, manufacturingOrderBarcodeRaw: body.orderNumber,
+        edgeRecord: { clientDeviceId, clientRecordId: body.clientRecordId, scannedAt: body.scannedAt }
+      });
     }
-    const identity = resolveCredentialIdentity(clientDevice);
-    return registerEdgeScan({ ...body, clientDeviceId: identity.clientDeviceId });
+    return registerEdgeScan({ ...body, clientDeviceId });
   });
 
   app.post('/mobile-placement/register-order-placement', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {

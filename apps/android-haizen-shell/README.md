@@ -21,6 +21,13 @@ Windowsでは `gradlew.bat` を使用します。アプリ名は「配膳」、�
 `jp.raspisystem.haizen.shell` です。旧OCR計測スパイクとは別アプリになります。
 同じ署名鍵を保持して更新してください。
 
+## 研削端末
+
+`./gradlew testGrindingDebugUnitTest assembleGrindingDebug` で研削 APK をビルドします。
+`adb install -r app/build/outputs/apk/grinding/debug/app-grinding-debug.apk` でインストールします。
+「研削」の初回起動時に、研削スキャン・エッジ有効・拠点設定済みの端末のクライアントキーを入力し、カメラを許可します。
+キーを入れ直すには画面上部の「研削」を長押しします。
+
 ## バックグラウンド取得（0.2）
 
 この機能には APK の入れ直し（上記 `adb install -r` による更新）が必要です。アイコンも棚の絵に変わります。

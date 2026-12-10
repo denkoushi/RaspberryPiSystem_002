@@ -28,6 +28,13 @@ android {
             buildConfigField("String", "HAIZEN_START_PATH", "\"/kiosk/viewer\"")
             buildConfigField("boolean", "HAIZEN_VIEWER", "true")
         }
+        create("grinding") {
+            dimension = "app"
+            applicationId = "jp.raspisystem.haizen.grinding"
+            resValue("string", "app_name", "研削")
+            buildConfigField("String", "HAIZEN_START_PATH", "\"/kiosk/mobile-placement\"")
+            buildConfigField("boolean", "HAIZEN_VIEWER", "false")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -44,5 +51,10 @@ dependencies {
     "phoneImplementation"("androidx.camera:camera-lifecycle:1.3.4")
     "phoneImplementation"("androidx.camera:camera-view:1.3.4")
     "phoneImplementation"("com.google.mlkit:text-recognition:16.0.1")
+    "grindingImplementation"("androidx.camera:camera-core:1.3.4")
+    "grindingImplementation"("androidx.camera:camera-camera2:1.3.4")
+    "grindingImplementation"("androidx.camera:camera-lifecycle:1.3.4")
+    "grindingImplementation"("androidx.camera:camera-view:1.3.4")
+    "grindingImplementation"("com.google.mlkit:barcode-scanning:17.2.0")
     testImplementation("junit:junit:4.13.2")
 }

@@ -78,6 +78,9 @@ describe('order trail', () => {
     expect(trail.events.find(row => row.id === '工程:hours:actual')).toMatchObject({ title: '切削 実績', detail: '実績 45.5分', processOrder: '2', at: null });
     expect(trail.events.find(row => row.id === 'パレット:pallet')?.title).toBe('切削 パレット3 に積んだ');
     expect(trail.events.find(row => row.id === 'Zero2W:zero')).toMatchObject({ title: '南1 を読んだ', detail: '棚スキャナ' });
+    expect(prisma.haizenScanEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { manufacturingOrderBarcodeRaw: order, NOT: { id: { startsWith: 'grinding-edge:' } } }
+    }));
     expect(trail.events.find(row => row.id === '購買:purchase')).toMatchObject({ title: '全数入荷済', detail: '製番 FS1 · 品番 MD1(A)-002 の注文', loose: true, at: null, processOrder: null });
     expect(prisma.purchaseOrderLookupRow.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { seiban: 'FS1', purchasePartCodeMatchKey: 'MD1' } }));
     expect(prisma.productionScheduleActualHoursCanonical.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ lotNo: order, isExcluded: false }) }));

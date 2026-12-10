@@ -4,12 +4,15 @@ import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 const mocks = vi.hoisted(() => ({
   tx: {
     $transaction: vi.fn(),
+    $executeRaw: vi.fn(),
+    haizenScanEvent: { findUnique: vi.fn(), create: vi.fn() },
     productionScheduleGrindingPlanningBoardArrival: { findFirst: vi.fn(), create: vi.fn() },
     productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn() }
   },
   lookup: vi.fn(), bySeiban: vi.fn(), purchases: vi.fn(), rows: vi.fn(), discover: vi.fn(), projection: vi.fn(), pieces: vi.fn(),
-  pieceLocks: vi.fn(), stateLock: vi.fn(), parentLock: vi.fn(), ensureState: vi.fn(), enrich: vi.fn(), policy: vi.fn()
+  pieceLocks: vi.fn(), stateLock: vi.fn(), parentLock: vi.fn(), ensureState: vi.fn(), enrich: vi.fn(), policy: vi.fn(), complete: vi.fn(), completePiece: vi.fn(), align: vi.fn()
 }));
+vi.mock('../../../config/env/load-dotenv.js', () => ({}));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.tx }));
 vi.mock('../production-schedule-lookup.service.js', () => ({ listScheduleRowsByProductNo: mocks.lookup, listScheduleRowsByFseiban: mocks.bySeiban }));
 vi.mock('../../purchase-order-lookup/purchase-order-lookup-query.service.js', () => ({ findPurchaseOrderLookupRows: mocks.purchases }));
@@ -25,6 +28,10 @@ vi.mock('../sessaku-pieces/piece-key.js', async importOriginal => ({
 }));
 vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: mocks.parentLock }));
 vi.mock('../process-arrival.service.js', () => ({ enrichRowsWithProcessArrival: mocks.enrich }));
+vi.mock('../production-schedule-command.service.js', () => ({ setProductionScheduleRowCompletionIntent: mocks.complete }));
+vi.mock('../sessaku-pieces/sessaku-pieces.service.js', () => ({ setSessakuPieceCompletion: mocks.completePiece }));
+vi.mock('../grinding-planning-board/mount-auto-completion.js', () => ({ alignPlanningBoardMountTiming: mocks.align }));
+import { listGrindingCompletionCandidates, setGrindingScanCompletion } from '../grinding-planning-board/scan-completion.js';
 import { applyGrindingPlanningBoardScanArrival } from '../grinding-planning-board/write-scan-arrival.js';
 import { buildGrindingPlanningBoardRowItemId, projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
 import { planningBoardArrivalDate } from '../grinding-planning-board/shared.js';
@@ -183,5 +190,79 @@ describe('grinding arrival scans', () => {
     expect(result).toMatchObject({ resolutionStatus: 'UNRESOLVED' });
     expect(mocks.bySeiban).not.toHaveBeenCalled();
     expect(arrival.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('grinding edge replay', () => {
+  it('returns the original response after the next process changes', async () => {
+    const events = mocks.tx.haizenScanEvent;
+    events.create.mockImplementation(async ({ data }) => events.findUnique.mockResolvedValue(data));
+    const edgeRecord = { clientDeviceId: 'scanner', clientRecordId: '6f1c2b0e-4d3a-4f5b-9c1d-2e3f4a5b6c7d', scannedAt: new Date().toISOString() };
+    const firstResult = await applyGrindingPlanningBoardScanArrival({ ...input, edgeRecord });
+    mocks.projection.mockResolvedValue({ byItemId: new Map([['next', item('next', '30')]]) });
+    expect(await applyGrindingPlanningBoardScanArrival({ ...input, edgeRecord })).toEqual(firstResult);
+    expect(firstResult).toMatchObject({ resolutionStatus: 'RESOLVED', arrival: { itemKey: 'r', resourceCd: 'G1' } });
+    expect(mocks.tx.$executeRaw).toHaveBeenCalledOnce();
+    expect(arrival.create).toHaveBeenCalledOnce();
+    expect(events.create).toHaveBeenCalledOnce();
+  });
+});
+
+describe('grinding completion scans', () => {
+  const order = '0000012345';
+  const operation = { orderNumber: order, siteKey: 'factory', locationKey: 'factory - scanner' };
+  const operationItem = (id: string, process: string, completed = false, resource = 'G1') =>
+    ({ ...item(id, process, completed, resource), productNo: order });
+  const piece = (id: string, position: number, completed = false) => ({
+    ...operationItem('split', '20', completed), itemId: `piece:${id}`, kind: 'piece' as const,
+    pieceId: id, piecePosition: position, manualIsCompleted: completed, pieceSetVersion: 4, itemRevision: 'latest'
+  });
+  const project = (...items: GrindingPlanningBoardItem[]) =>
+    mocks.projection.mockResolvedValue({ byItemId: new Map(items.map((entry) => [entry.itemId, entry])) });
+
+  it('lists only open grinding winner rows in process order and keeps only the first piece', async () => {
+    mocks.lookup.mockResolvedValue([{ rowId: 'r', fsigencd: 'G1' }, { rowId: 'loser', fsigencd: 'G1' }]);
+    project(operationItem('last', '100'), piece('second', 2), operationItem('done', '5', true),
+      operationItem('cut', '8', false, 'CUT'), operationItem('early', '9'), piece('first', 1),
+      { ...operationItem('another-order', '7'), productNo: '0000099999' });
+    expect(await listGrindingCompletionCandidates(order, 'factory')).toEqual({ productNo: order, candidates: [
+      { rowId: 'early', resourceCd: 'G1', processOrder: '9' },
+      { rowId: 'piece:first', resourceCd: 'G1', processOrder: '20' },
+      { rowId: 'last', resourceCd: 'G1', processOrder: '100' }
+    ] });
+    expect(mocks.discover).toHaveBeenCalledExactlyOnceWith([buildGrindingPlanningBoardRowItemId(row('r', '020').rowData)]);
+  });
+
+  it('does not promote the second piece after the first is complete', async () => {
+    project(piece('second', 2), piece('first', 1, true));
+    expect(await listGrindingCompletionCandidates(order, 'factory')).toEqual({ productNo: order, candidates: [] });
+    await expect(setGrindingScanCompletion({ ...operation, rowId: 'piece:second', intent: 'complete' }))
+      .rejects.toMatchObject({ statusCode: 404 });
+    expect(mocks.completePiece).not.toHaveBeenCalled();
+  });
+
+  it.each(['complete', 'incomplete'] as const)('sends %s to the same command even when already in that state', async (intent) => {
+    project(operationItem('r', '20', intent === 'complete'));
+    expect(await setGrindingScanCompletion({ ...operation, rowId: 'r', intent })).toEqual({ success: true });
+    expect(mocks.complete).toHaveBeenCalledExactlyOnceWith({ rowId: 'r', locationKey: 'factory - scanner', intent, expectedUnsplit: true });
+    expect(mocks.align).toHaveBeenCalledExactlyOnceWith('factory');
+  });
+
+  it.each(['complete', 'incomplete'] as const)('applies %s to the same first piece with its current revision', async (intent) => {
+    project(piece('second', 2), piece('first', 1, intent === 'complete'));
+    expect(await setGrindingScanCompletion({ ...operation, rowId: 'piece:first', intent })).toEqual({ success: true });
+    expect(mocks.completePiece).toHaveBeenCalledExactlyOnceWith({
+      pieceId: 'first', siteKey: 'factory', expectedPieceSetVersion: 4, itemRevision: 'latest', intent
+    });
+    expect(mocks.complete).not.toHaveBeenCalled();
+    expect(mocks.align).toHaveBeenCalledExactlyOnceWith('factory');
+  });
+
+  it('rejects a row from another order before calling a writer', async () => {
+    project({ ...operationItem('other', '20'), productNo: '0000099999' });
+    await expect(setGrindingScanCompletion({ ...operation, rowId: 'other', intent: 'complete' }))
+      .rejects.toMatchObject({ statusCode: 404, code: 'GRINDING_COMPLETION_ROW_NOT_FOUND' });
+    expect(mocks.complete).not.toHaveBeenCalled();
+    expect(mocks.align).not.toHaveBeenCalled();
   });
 });

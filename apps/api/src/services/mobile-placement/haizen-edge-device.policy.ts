@@ -6,3 +6,5 @@
 export function isHaizenEdgeDevice(device: { haizenEdgeEnabled: boolean }): boolean {
   return device.haizenEdgeEnabled === true;
 }
+
+export const GRINDING_EDGE_EVENT_PREFIX = 'grinding-edge:';

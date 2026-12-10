@@ -1,0 +1,45 @@
+import type { FastifyInstance } from 'fastify';
+import { isManufacturingOrderNo } from '@raspi-system/shared-types';
+import { z } from 'zod';
+
+import { env } from '../../config/env.js';
+import { ApiError } from '../../lib/errors.js';
+import { resolveLocationScopeContext } from '../../lib/location-scope-resolver.js';
+import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
+import { listGrindingCompletionCandidates, setGrindingScanCompletion } from '../../services/production-schedule/grinding-planning-board/scan-completion.js';
+import { productionScheduleCompletionIntentBodySchema, toLegacyLocationKeyFromDeviceScope } from '../kiosk/production-schedule/shared.js';
+import { requireClientDevice } from '../kiosk/shared.js';
+
+const orderQuery = z.object({ orderNumber: z.string().refine(isManufacturingOrderNo) });
+const completionBody = orderQuery.merge(productionScheduleCompletionIntentBodySchema).extend({
+  rowId: z.string().refine((id) => z.string().guid().safeParse(id.replace(/^piece:/, '')).success)
+});
+
+async function requireGrindingScope(clientKey: unknown) {
+  const { clientDevice } = await requireClientDevice(clientKey);
+  if (clientDevice.haizenScanMode !== 'grinding_arrival') {
+    throw new ApiError(403, 'この端末は研削スキャンに設定されていません', undefined, 'HAIZEN_SCAN_MODE_MISMATCH');
+  }
+  const scope = resolveLocationScopeContext(clientDevice);
+  if (!clientDevice.siteKey?.trim() || ['shared', 'default'].includes(scope.siteKey.toLowerCase())) {
+    throw new ApiError(400, '研削の完了スキャンには端末の拠点設定が必要です', undefined, 'HAIZEN_SCAN_SITE_REQUIRED');
+  }
+  return scope;
+}
+
+export async function registerGrindingCompletionRoutes(app: FastifyInstance) {
+  const options = { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } };
+  app.get('/mobile-placement/grinding-completion-candidates', options, async (request) => {
+    const { siteKey } = await requireGrindingScope(request.headers['x-client-key']);
+    const { orderNumber } = orderQuery.parse(request.query);
+    return listGrindingCompletionCandidates(orderNumber, siteKey);
+  });
+
+  app.post('/mobile-placement/grinding-completions', options, async (request) => {
+    const { siteKey, deviceScopeKey } = await requireGrindingScope(request.headers['x-client-key']);
+    const body = completionBody.parse(request.body);
+    const locationKey = env.KIOSK_MANUAL_ORDER_DEVICE_SCOPE_V2_ENABLED
+      ? siteKey : toLegacyLocationKeyFromDeviceScope(deviceScopeKey);
+    return setGrindingScanCompletion({ ...body, siteKey, locationKey });
+  });
+}
