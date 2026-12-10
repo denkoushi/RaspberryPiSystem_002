@@ -35,19 +35,36 @@ describe('photo process annotation routes', () => {
     change: vi.fn().mockResolvedValue([]),
   };
   const suggestions = { generateForPart: vi.fn().mockResolvedValue(undefined) };
+  const procedures = { createDraftDocument: vi.fn().mockResolvedValue({ documentId: assetId }) };
 
   beforeEach(() => {
     vi.clearAllMocks();
     app = Fastify();
     registerErrorHandler(app);
     registerPhotoProcessAnnotationRoutes(app, {
-      annotations, badges, suggestions,
+      annotations, badges, suggestions, procedures,
       allowView: async (request) => {
         if (!request.headers['x-client-key']) throw new ApiError(401, 'クライアントキーが必要です');
       },
       allowWriteKiosk: async (request) => {
         if (!request.headers['x-client-key']) throw new ApiError(401, 'クライアントキーが必要です');
       },
+    });
+  });
+
+  it('creates a procedure draft with kiosk write permission and a server-resolved actor', async () => {
+    const device = findDevice().mockResolvedValueOnce(null);
+    const request = { method: 'POST' as const, url: `${base}/parts/TEST-1/procedure-draft` };
+    expect((await app.inject(request)).statusCode).toBe(401);
+    expect((await app.inject({ ...request, headers })).statusCode).toBe(401);
+    expect(procedures.createDraftDocument).not.toHaveBeenCalled();
+
+    device.mockResolvedValueOnce({ id: 'registered-terminal', name: '試験端末' } as never);
+    const response = await app.inject({ ...request, headers });
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toEqual({ documentId: assetId });
+    expect(procedures.createDraftDocument).toHaveBeenCalledExactlyOnceWith('TEST-1', {
+      holderKey: 'client:registered-terminal', holderLabel: '試験端末',
     });
   });
 

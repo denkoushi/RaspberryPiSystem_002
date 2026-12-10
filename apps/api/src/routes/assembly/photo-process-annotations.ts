@@ -5,9 +5,11 @@ import { ApiError } from '../../lib/errors.js';
 import { PhotoProcessAnnotationService } from '../../services/assembly/photo-process-annotation.service.js';
 import { photoProcessBadgeColors, PhotoProcessBadgeService } from '../../services/assembly/photo-process-badge.service.js';
 import { photoProcessAiSuggestionSchema, photoProcessSuggestionSchema } from '../../services/assembly/photo-process-evaluation.js';
+import { PhotoProcessProcedureService } from '../../services/assembly/photo-process-procedure.service.js';
 import { PhotoProcessSuggestionService } from '../../services/assembly/photo-process-suggestion.service.js';
 import { normalizeWorkInstructionPartNumber } from '../../services/work-instructions/domain/normalization.js';
 import { requireClientDevice } from '../kiosk/shared.js';
+import { resolveAssemblyProcedureEditActor } from './procedure-document-edit-leases.js';
 
 const label = z.string().trim().min(1).max(200);
 const id = z.string().guid();
@@ -38,10 +40,12 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
   annotations?: Pick<PhotoProcessAnnotationService, 'listParts' | 'readDraft' | 'readImage' | 'confirm'>;
   badges?: Pick<PhotoProcessBadgeService, 'list' | 'add' | 'change'>;
   suggestions?: Pick<PhotoProcessSuggestionService, 'generateForPart'>;
+  procedures?: Pick<PhotoProcessProcedureService, 'createDraftDocument'>;
 }) {
   const annotations = options.annotations ?? new PhotoProcessAnnotationService();
   const badges = options.badges ?? new PhotoProcessBadgeService();
   const suggestions = options.suggestions ?? new PhotoProcessSuggestionService(undefined, annotations);
+  const procedures = options.procedures ?? new PhotoProcessProcedureService();
   const path = '/assembly/photo-process-annotations';
   const view = { preHandler: options.allowView };
   const write = { preHandler: options.allowWriteKiosk };
@@ -50,6 +54,13 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
 
   app.get(`${path}/draft`, view, async (request) =>
     annotations.readDraft(z.object({ partNumber: label }).parse(request.query).partNumber));
+
+  app.post(`${path}/parts/:partNumber/procedure-draft`, write, async (request, reply) => {
+    const { partNumber } = z.object({ partNumber: label }).parse(request.params);
+    const actor = await resolveAssemblyProcedureEditActor(request);
+    if (!actor) throw new ApiError(401, '認証が必要です');
+    return reply.code(201).send(await procedures.createDraftDocument(partNumber, actor));
+  });
 
   app.post(`${path}/parts/:partNumber/suggestions`, view, async (request, reply) => {
     const { partNumber: input } = z.object({ partNumber: label }).parse(request.params);

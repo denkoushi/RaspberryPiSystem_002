@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   countPhotoProcessStepOmissions,
   emptyPhotoProcessBaseline,
+  evaluatePhotoProcessProcedureSteps,
+  photoProcessAnnotationKey,
   photoProcessAiSuggestionSchema,
   photoProcessSplit,
   photoProcessTemplateBaseline,
@@ -111,6 +113,35 @@ describe('photo process scoring', () => {
     expect(countPhotoProcessStepOmissions(['setup', 'finish'], ['clean', 'setup', 'inspect', 'finish'])).toBe(0);
     expect(countPhotoProcessStepOmissions(['setup', 'finish'], [])).toBe(2);
     expect(countPhotoProcessStepOmissions([], ['extra'])).toBe(0);
+  });
+});
+
+describe('photo process procedure step omissions', () => {
+  const hashes = ['a', 'b', 'c', 'd'].map((digit) => digit.repeat(64));
+  const steps = hashes.slice(0, 3).map((sha256) => ({
+    sha256, annotationKey: photoProcessAnnotationKey({ sha256, shootingTarget: '研削' }),
+  }));
+  const image = (sha256: string, original?: string) => ({
+    asset: { sha256, derivedFromAsset: original ? { sha256: original } : null },
+  });
+  const head = (overlayElements: ReturnType<typeof image>[]) => ({ document: { overlayElements } });
+  const draft = (...revisionRoots: ReturnType<typeof head>[]) => ({ steps, document: { revisionRoots } });
+
+  function evaluate(...drafts: ReturnType<typeof draft>[]) {
+    const db = { photoProcessProcedureDraft: { findMany: vi.fn().mockResolvedValue(drafts) } };
+    return evaluatePhotoProcessProcedureSteps(db);
+  }
+
+  it('counts a removed image and recognizes a retained image from its original asset', async () => {
+    const afterRemoval = head([image(hashes[0]), image(hashes[3], hashes[2])]);
+    await expect(evaluate(draft(afterRemoval))).resolves.toEqual({ total: 1, count: 1 });
+  });
+
+  it('skips drafts without a head or traceable images and counts a fully cleared draft', async () => {
+    const unknown = head([image(hashes[3])]);
+    const afterRemoval = head([image(hashes[0]), image(hashes[3]), image(hashes[2])]);
+    await expect(evaluate(draft(), draft(unknown), draft(head([])), draft(afterRemoval)))
+      .resolves.toEqual({ total: 4, count: 2 });
   });
 });
 

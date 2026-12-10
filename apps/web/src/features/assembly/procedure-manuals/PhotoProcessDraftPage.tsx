@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { resolveAssemblyOperatorNfc } from '../../../api/client';
 import {
-  confirmDraftPhoto, getPhotoDraft, getPhotoDraftImage, listPhotoDraftParts, listPhotoProcessBadges,
+  confirmDraftPhoto, createPhotoProcessProcedureDraft, getPhotoDraft, getPhotoDraftImage, listPhotoDraftParts, listPhotoProcessBadges,
   requestPhotoProcessSuggestions,
   type DraftPhoto, type PhotoDraft, type PhotoFieldValue, type ProcessBadge,
 } from '../../../api/domains/assembly/photo-process-annotations';
@@ -14,7 +14,7 @@ import { normalizeFullMachineName, normalizeMachineName } from '../../kiosk/prod
 import { normalizeViewerValue } from '../../kiosk/viewer/viewerSearch';
 import { SearchKeyboardOverlay } from '../../kiosk/viewer/ViewerSearchOverlay';
 import { WorkInstructionEditorIcon } from '../../work-instructions/WorkInstructionEditorControls';
-import { kioskAssemblyManualsWorkshopPath } from '../assemblyRoutes';
+import { kioskAssemblyManualsWorkshopPath, kioskAssemblyProcedureDocumentEditPath } from '../assemblyRoutes';
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 
 import { PhotoProcessBadgeDialog, photoProcessBadgesKey } from './PhotoProcessBadgeDialog';
@@ -40,6 +40,7 @@ type ConfirmInput = Parameters<typeof confirmDraftPhoto>[0];
 
 export function PhotoProcessDraftPage() {
   const location = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [part, setPart] = useState('');
   const [searchingParts, setSearchingParts] = useState(false);
@@ -64,6 +65,7 @@ export function PhotoProcessDraftPage() {
   }), [parts.data]);
   const draft = useQuery({ queryKey: draftKey(part), queryFn: ({ signal }) => getPhotoDraft(part, signal), enabled: Boolean(part) });
   const photos = draft.data?.photos ?? [];
+  const confirmedCount = photos.filter((photo) => photo.confirmation).length;
   const selected = photos.find((photo) => photoKey(photo) === selection?.key);
   const workshop = kioskAssemblyManualsWorkshopPath() + (typeof location.state?.workshopSearch === 'string' ? location.state.workshopSearch : '');
 
@@ -107,16 +109,26 @@ export function PhotoProcessDraftPage() {
       if (next) open(next);
     },
   });
-  const busy = confirmation.isPending;
+  const procedure = useMutation({
+    mutationFn: createPhotoProcessProcedureDraft,
+    onSuccess: ({ documentId }) => {
+      navigate(kioskAssemblyProcedureDocumentEditPath(documentId), {
+        state: { returnTo: location.pathname + location.search },
+      });
+    },
+  });
+  const busy = confirmation.isPending || procedure.isPending;
   const badgeList = badges.data ?? [];
 
   return (
     <section className="photo-process photo-process-screen" aria-label="写真の工程バッジ">
       <header className="photo-process-top" inert={searchingParts}>
         <Link to={workshop}>戻る</Link>
-        <button type="button" disabled={busy} onClick={() => setSearchingParts(true)}>{part || '品番'}</button>
+        <button type="button" disabled={busy} onClick={() => { procedure.reset(); setSearchingParts(true); }}>{part || '品番'}</button>
         {draft.data?.machineNames.map((name) => <span className="photo-process-model" key={name}>{name}</span>)}
-        <output className="photo-process-count" aria-label="確定数">{photos.filter((photo) => photo.confirmation).length} / {photos.length}</output>
+        <output className="photo-process-count" aria-label="確定数">{confirmedCount} / {photos.length}</output>
+        <button type="button" disabled={!confirmedCount || busy} onClick={() => procedure.mutate(part)}>要領書の下書きを作る</button>
+        {procedure.isError && <span role="alert">{readAssemblyApiErrorMessage(procedure.error, '要領書の下書きを作成できませんでした')}</span>}
         <button type="button" disabled={!badges.data || busy} onClick={() => setShowBadges(true)}>バッジ候補</button>
         {badges.isError && <span role="alert">{readAssemblyApiErrorMessage(badges.error, 'バッジを取得できませんでした')}</span>}
       </header>

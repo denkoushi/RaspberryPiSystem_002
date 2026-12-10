@@ -222,3 +222,60 @@ export function countPhotoProcessStepOmissions(expected: readonly string[], prop
   }
   return expected.length - matched[proposed.length];
 }
+
+const procedureStepsForScoring = z.array(z.object({
+  annotationKey: z.string(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+})).min(1);
+
+export async function evaluatePhotoProcessProcedureSteps(
+  db: Pick<Prisma.TransactionClient, 'photoProcessProcedureDraft'>,
+  partNumber?: string,
+) {
+  const drafts = await db.photoProcessProcedureDraft.findMany({
+    where: { partNumber },
+    select: {
+      steps: true,
+      document: {
+        select: {
+          revisionRoots: {
+            where: { isRevisionHead: true, document: { isActive: true } },
+            select: {
+              document: {
+                select: {
+                  overlayElements: {
+                    where: { kind: 'IMAGE' },
+                    orderBy: [{ pageIndex: 'asc' }, { yRatio: 'asc' }, { xRatio: 'asc' }, { zIndex: 'asc' }, { id: 'asc' }],
+                    select: {
+                      asset: { select: { sha256: true, derivedFromAsset: { select: { sha256: true } } } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  let total = 0;
+  let count = 0;
+  for (const draft of drafts) {
+    const steps = procedureStepsForScoring.safeParse(draft.steps);
+    const [head] = draft.document.revisionRoots;
+    if (!steps.success || !head || draft.document.revisionRoots.length !== 1) continue;
+    const byHash = new Map(steps.data.map(({ sha256, annotationKey }) => [sha256, annotationKey]));
+    const images = head.document.overlayElements;
+    const proposed = images.flatMap(({ asset }) => {
+      if (!asset) return [];
+      const key = byHash.get(asset.sha256) ?? byHash.get(asset.derivedFromAsset?.sha256 ?? '');
+      return key === undefined ? [] : [key];
+    });
+    // An empty page can be scored as removal. An existing but wholly untraceable set of images cannot.
+    if (images.length && !proposed.length) continue;
+    total += countPhotoProcessStepOmissions(steps.data.map(({ annotationKey }) => annotationKey), proposed);
+    count++;
+  }
+  return { total, count };
+}

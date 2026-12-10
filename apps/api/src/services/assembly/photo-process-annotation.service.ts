@@ -265,7 +265,7 @@ export class PhotoProcessAnnotationService {
     }
   }
 
-  private async readRetainedImage(sha256: string) {
+  async readRetainedImage(sha256: string) {
     try {
       return await this.store.read(originalKey(sha256), { verifyIntegrity: true });
     } catch (error) {

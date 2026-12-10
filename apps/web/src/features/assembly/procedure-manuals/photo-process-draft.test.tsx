@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -9,6 +9,7 @@ import {
 } from '../../../api/domains/assembly/photo-process-annotations';
 
 import { PhotoProcessDraftPage } from './PhotoProcessDraftPage';
+import { api } from '../../../api/http';
 
 vi.mock('../../../api/domains/assembly/photo-process-annotations', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../api/domains/assembly/photo-process-annotations')>(),
@@ -34,7 +35,14 @@ const second: ProcessBadge = { id: 'b3', name: '研削', color: '#fb8500', enabl
 
 function show() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}><MemoryRouter><PhotoProcessDraftPage /></MemoryRouter></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><MemoryRouter><Routes>
+    <Route path="/" element={<PhotoProcessDraftPage />} />
+    <Route path="/kiosk/assembly/procedure-documents/:documentId/edit" element={<EditorLocation />} />
+  </Routes></MemoryRouter></QueryClientProvider>);
+}
+
+function EditorLocation() {
+  return <h1>要領書 {useParams().documentId}</h1>;
 }
 
 async function selectPart(search = false) {
@@ -78,9 +86,33 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('photo process draft', () => {
+  it('disables document creation for a part with no confirmations', async () => {
+    const post = vi.spyOn(api, 'post');
+    show();
+    await selectPart();
+    const create = screen.getByRole('button', { name: '要領書の下書きを作る' });
+    expect(create).toBeDisabled();
+    fireEvent.click(create);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('posts the selected part and opens the created document in the editor route', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: { documentId: 'new-draft' } });
+    const confirmed = { ...photos[0], confirmation: { id: 9, badgeId: first.id, text: '削る', values: [] } };
+    vi.mocked(getPhotoDraft).mockResolvedValue({
+      partNumber, partName: '試験部品', machineNames: ['試験機'], photos: [confirmed, ...photos.slice(1)],
+    });
+    show();
+    await selectPart();
+    const create = screen.getByRole('button', { name: '要領書の下書きを作る' });
+    expect(create).toBeEnabled();
+    fireEvent.click(create);
+    expect(await screen.findByRole('heading', { name: '要領書 new-draft' })).toBeInTheDocument();
+    expect(post).toHaveBeenCalledExactlyOnceWith(`/assembly/photo-process-annotations/parts/${partNumber}/procedure-draft`);
+  });
   it('searches and selects a part, shows four step-ordered photos per sheet, and advances when confirmed', async () => {
     vi.mocked(confirmDraftPhoto).mockImplementation(async (input) => ({
       id: 90, badgeId: input.badgeId, values: input.values, text: input.text,

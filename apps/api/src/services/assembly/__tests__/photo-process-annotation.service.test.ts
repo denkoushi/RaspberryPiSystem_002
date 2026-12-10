@@ -203,9 +203,9 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
       expect(split.recordedAiSuggestion.cases).toBe(split.recordedAiSuggestionCount);
       expect(split.templateBaseline.cases).toBe(split.emptyBaseline.cases);
       expect(split.emptyBaseline).toMatchObject({ keptRate: 0, badgeMatchRate: 0, numericErrors: 0 });
-      expect(split.stepOmissions).toBeNull();
     }
     expect(report.holdout.recordedAiSuggestion.cases).toBe(0);
+    expect(report.stepOmissions).toMatchObject({ total: expect.any(Number), count: expect.any(Number) });
     expect(report.holdout.comparedToEmpty).toMatchObject({ cases: 0, adopted: false });
   });
 
