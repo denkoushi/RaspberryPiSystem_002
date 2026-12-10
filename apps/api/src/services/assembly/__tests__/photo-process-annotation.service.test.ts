@@ -1,7 +1,10 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -15,6 +18,10 @@ import { WorkInstructionFileStoreAdapter } from '../../work-instructions/work-in
 import { WorkInstructionReadService } from '../../work-instructions/work-instruction-read.service.js';
 import { PhotoProcessAnnotationService, type ConfirmPhotoInput } from '../photo-process-annotation.service.js';
 import { PhotoProcessBadgeService } from '../photo-process-badge.service.js';
+import {
+  loadPhotoProcessGold, loadPhotoProcessLearningExamples, photoProcessAnnotationKey, photoProcessSplit,
+  type PhotoProcessAiSuggestion, type PhotoProcessSplit,
+} from '../photo-process-evaluation.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL || (process.env.CI ? process.env.DATABASE_URL : undefined);
 
@@ -122,6 +129,84 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
     expect(draft.machineNames).toEqual([]);
     expect(await service.readImage(asset.id)).toMatchObject({ bytes, mimeType: 'image/png' });
     await expect(store.stat(key())).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  function addEvaluationPhoto(split: PhotoProcessSplit, label: string) {
+    for (let index = 0; ; index++) {
+      const target = `${partNumber}-${label}-${index}`;
+      if (photoProcessSplit(asset.sha256, target) === split) return addPhoto(target, `M2-${partNumber}`, 1000 + rowIds.length);
+    }
+  }
+
+  const aiSuggestion: PhotoProcessAiSuggestion = {
+    badgeId: 'b4',
+    values: [{ fieldId: 'b4-f1', definitionVersion: 1, value: '0.03', source: null }],
+    text: 'AI の提案。',
+    generator: { model: 'test-model', promptVersion: 'test-v1' },
+  };
+
+  it('stores the shown AI suggestion alongside the independently confirmed values', async () => {
+    const photo = await addEvaluationPhoto('improvement', 'AI');
+    const confirmation = input(photo);
+    const saved = await service.confirm({ ...confirmation, aiSuggestion }, deviceId);
+    expect(await db.photoProcessConfirmation.findUniqueOrThrow({ where: { id: saved.id } })).toMatchObject({
+      badgeId: confirmation.badgeId, values: confirmation.values, text: confirmation.text, aiSuggestion,
+    });
+    expect(await loadPhotoProcessLearningExamples(db)).toContainEqual({
+      annotationKey: photoProcessAnnotationKey(photo), split: 'improvement', badgeId: confirmation.badgeId,
+      values: confirmation.values, text: confirmation.text, elapsedSeconds: confirmation.elapsedSeconds, aiSuggestion,
+    });
+  });
+
+  it('uses only the latest human-only holdout confirmation and never returns holdout as learning examples', async () => {
+    const photo = await addEvaluationPhoto('holdout', 'HUMAN');
+    const first = await service.confirm(input(photo), deviceId);
+    const latest = { ...input(photo), text: '再確認した値。', elapsedSeconds: 24 };
+    await service.confirm(latest, deviceId);
+    const annotationKey = photoProcessAnnotationKey(photo);
+
+    expect(first.aiSuggestion).toBeNull();
+    expect((await loadPhotoProcessGold(db)).filter((row) => row.annotationKey === annotationKey)).toEqual([{
+      annotationKey, split: 'holdout', badgeId: latest.badgeId, values: latest.values,
+      text: latest.text, elapsedSeconds: latest.elapsedSeconds, aiSuggestion: null,
+    }]);
+    const examples = await loadPhotoProcessLearningExamples(db);
+    expect(examples.every((row) => row.split === 'improvement')).toBe(true);
+    expect(examples.filter((row) => row.annotationKey === annotationKey)).toHaveLength(0);
+  });
+
+  it('excludes a holdout with a latest AI-assisted confirmation even when an older human-only row exists', async () => {
+    const photo = await addEvaluationPhoto('holdout', 'ASSISTED');
+    await service.confirm(input(photo), deviceId);
+    await service.confirm({ ...input(photo), aiSuggestion }, deviceId);
+    const annotationKey = photoProcessAnnotationKey(photo);
+
+    expect((await loadPhotoProcessGold(db)).filter((row) => row.annotationKey === annotationKey)).toHaveLength(0);
+    expect((await loadPhotoProcessLearningExamples(db)).filter((row) => row.annotationKey === annotationKey)).toHaveLength(0);
+  });
+
+  it('prints both splits and both baselines as JSON with a read-only PostgreSQL connection', async () => {
+    const photo = await addEvaluationPhoto('improvement', 'CLI');
+    const holdout = await addEvaluationPhoto('holdout', 'CLI');
+    await service.confirm({ ...input(photo), aiSuggestion }, deviceId);
+    await service.confirm(input(holdout), deviceId);
+    const script = fileURLToPath(new URL('../../../scripts/evaluate-photo-process.ts', import.meta.url));
+    const cwd = fileURLToPath(new URL('../../../../', import.meta.url));
+    const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', script], {
+      cwd, env: { ...process.env, DATABASE_URL: databaseUrl, PGOPTIONS: '-c default_transaction_read_only=on' },
+    });
+    const report = JSON.parse(stdout);
+    expect(report.improvement.recordedAiSuggestionCount).toBeGreaterThan(0);
+    expect(report.holdout.recordedAiSuggestionCount).toBe(0);
+    for (const split of [report.improvement, report.holdout]) {
+      expect(split.emptyBaseline.cases).toBeGreaterThan(0);
+      expect(split.recordedAiSuggestion.cases).toBe(split.recordedAiSuggestionCount);
+      expect(split.templateBaseline.cases).toBe(split.emptyBaseline.cases);
+      expect(split.emptyBaseline).toMatchObject({ keptRate: 0, badgeMatchRate: 0, numericErrors: 0 });
+      expect(split.stepOmissions).toBeNull();
+    }
+    expect(report.holdout.recordedAiSuggestion.cases).toBe(0);
+    expect(report.holdout.comparedToEmpty).toMatchObject({ cases: 0, adopted: false });
   });
 
   it('returns the lookup part name and all current machine names in the parts list', async () => {
