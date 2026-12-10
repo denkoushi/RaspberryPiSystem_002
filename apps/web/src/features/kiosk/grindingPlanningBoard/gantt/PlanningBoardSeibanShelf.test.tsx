@@ -735,3 +735,14 @@ it('steps the Gantt text size from 11 and keeps it per terminal', () => {
   fireEvent(window, new StorageEvent('storage', { key: 'kiosk-planning-board-gantt-font' }));
   expect(screen.getByRole('button', { name: 'ガントの文字を大きく' })).toBeDisabled();
 });
+
+it('scrolls the gantt to a placed tile when it is selected, but not when deselected or unplaced', () => {
+  const onRevealItem = vi.fn();
+  render(<PlanningBoardSeibanShelf {...props} onRevealItem={onRevealItem} />);
+  fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));
+  expect(onRevealItem).toHaveBeenCalledExactlyOnceWith('a');
+  fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));
+  fireEvent.click(screen.getByTestId('planning-shelf-tile-b'));
+  expect(onRevealItem).toHaveBeenCalledOnce();
+  expect(screen.getByTestId('planning-shelf-tile-b')).toHaveAttribute('aria-pressed', 'true');
+});
