@@ -122,32 +122,40 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
   });
   let plan = planAtScale();
   const minCardScale = 0.6 * scale;
-  const fits = () => plan.placements.every((card) => card.y + card.height <= cardsTop + cardsAreaHeight);
   const shrinkTo = (minimumScale: number) => {
-    while (cardScale > minimumScale && !fits()) {
+    while (cardScale > minimumScale && plan.truncated) {
       cardScale = Math.max(minimumScale, cardScale - 0.02 * scale);
       plan = planAtScale();
     }
   };
   shrinkTo(minCardScale);
-  if (!fits()) {
+  if (plan.truncated) {
     // カードの設計上の最小幅を、通常の下限倍率で確保する。
     const minCardWidth = 240 * minCardScale;
     const maxColumns = Math.max(numColumns, Math.min(
       sortedRows.length,
       Math.floor((cardsAreaWidth + cardGap) / (minCardWidth + cardGap)),
     ));
-    for (const { firstColumnCount, startScale, minimumScale } of [
-      { firstColumnCount: numColumns + 1, startScale: scale, minimumScale: minCardScale },
-      { firstColumnCount: numColumns, startScale: minCardScale, minimumScale: 0.4 * scale },
-    ]) {
-      for (columnCount = firstColumnCount; columnCount <= maxColumns; columnCount += 1) {
-        cardScale = startScale;
+    for (columnCount = numColumns + 1; columnCount <= maxColumns; columnCount += 1) {
+      cardScale = scale;
+      plan = planAtScale();
+      shrinkTo(minCardScale);
+      if (!plan.truncated) break;
+    }
+    if (plan.truncated) {
+      let best: { scale: number; plan: typeof plan } | undefined;
+      for (columnCount = numColumns; columnCount <= maxColumns; columnCount += 1) {
+        cardScale = minCardScale;
         plan = planAtScale();
-        shrinkTo(minimumScale);
-        if (fits()) break;
+        shrinkTo(0.4 * scale);
+        if (!plan.truncated && (!best || cardScale > best.scale)) {
+          best = { scale: cardScale, plan };
+        }
       }
-      if (fits()) break;
+      if (best) {
+        cardScale = best.scale;
+        plan = best.plan;
+      }
     }
   }
   const cardsSvg = plan.placements
@@ -183,6 +191,14 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
   const emptyMessage = sortedRows.length === 0
     ? darkText('対象従業員がありません', padding, cardsTop + 34 * scale, 18 * scale, dark.sub)
     : '';
+  const clippedCount = plan.truncated
+    ? plan.placements.filter((card) => card.y + card.height > height).length
+    : 0;
+  const overflowMessage = clippedCount > 0
+    ? `<g stroke="${dark.bg}" stroke-width="${3 * scale}" paint-order="stroke">${darkText(
+      `以降 ${clippedCount} 名は1画面に収まりません`, width - padding, height - 6 * scale, 16 * scale, dark.amber, 600, 'end',
+    )}</g>`
+    : '';
   const dateWidth = dateFontSize * targetDate.length;
   return rasterize(`<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg" font-family="${darkFont}">
     ${darkDefs()}${split ? '' : darkBackground()}
@@ -190,5 +206,6 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
     ${darkText(targetDate, width - padding, headerBaselineY, dateFontSize, dark.sub, 500, 'end')}
     ${cardsSvg}
     ${emptyMessage}
+    ${overflowMessage}
   </svg>`);
 }

@@ -92,5 +92,6 @@ export function planLoanInspectionCardPlacements(params: {
     used += card.height + cardGap;
     return placement;
   });
-  return { placements, truncated: false, placedCount: placements.length, totalRows: rows.length };
+  const truncated = placements.some((card) => card.y + card.height > cardsTop + cardsAreaHeight);
+  return { placements, truncated, placedCount: placements.length, totalRows: rows.length };
 }

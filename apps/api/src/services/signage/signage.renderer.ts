@@ -30,7 +30,6 @@ import { CsvDashboardTemplateRenderer } from '../csv-dashboard/csv-dashboard-tem
 import { CsvDashboardService } from '../csv-dashboard/index.js';
 import { VisualizationService } from '../visualization/index.js';
 import { darkSplitPane } from '../visualization/shared/signage-dark.js';
-type VisualizationDashboardRow = Awaited<ReturnType<typeof prisma.visualizationDashboard.findUnique>>;
 import { composeDarkSplit, computeDarkSplitPaneSize, isDarkSplitRendererPair } from './signage-dark-split.js';
 import { getProductionScheduleProgressOverview } from '../production-schedule/progress-overview-query.service.js';
 import { computeSplitPaneGeometry } from './signage-layout-math.js';
@@ -91,6 +90,7 @@ import { createLoanGridRasterizer } from './loan-grid/create-loan-grid-rasterize
 import type { ToolGridConfig } from './loan-grid/tool-grid-config.js';
 import type { LoanGridRasterizerPort } from './loan-grid/loan-grid-rasterizer.port.js';
 import type { SvgLoanGridDependencies } from './loan-grid/svg-loan-grid-dependencies.js';
+type VisualizationDashboardRow = Awaited<ReturnType<typeof prisma.visualizationDashboard.findUnique>>;
 
 // 環境変数で解像度を設定可能（デフォルト: 1920x1080、4K: 3840x2160）
 // 50インチモニタで近くから見る場合は4K推奨
@@ -1145,7 +1145,7 @@ export class SignageRenderer {
       );
     }
 
-    const pages = repaginateDenseSelfInspectionSignage(vm.pages, cappedPartsPerPage);
+    const pages = repaginateDenseSelfInspectionSignage(vm.pages, cappedPartsPerPage, HEIGHT);
     const dense = pages !== vm.pages;
     const scopeKey = (resolved.deviceScopeKey ?? '').trim();
     const resourceKey = (resolved.resourceCds ?? []).join(',');

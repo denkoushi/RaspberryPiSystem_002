@@ -3,6 +3,7 @@ import { normalizeMachineNameForSignage } from '../../../signage/kiosk-progress-
 import { daysBetween, formatCyclePill } from '../../data-sources/hydraulic-oil-exchange/cycle-date.js';
 import type { RenderConfig, RenderOutput, TableVisualizationData, VisualizationData } from '../../visualization.types.js';
 import { escapeSvgText } from '../_design-system/index.js';
+import { dark } from '../../shared/signage-dark.js';
 import type { Renderer } from '../renderer.interface.js';
 
 type Row = TableVisualizationData['rows'][number];
@@ -23,9 +24,9 @@ function fit(value: string, width: number, size: number, minRatio = 0.78): { tex
 }
 
 const C = {
-  bg: '#06080c', poolA: '#0c4a5c', poolB: '#1a2f63',
-  ink: '#f1f5f9', sub: '#93a0b2', mute: '#566173', hair: '#ffffff',
-  overdue: '#ff6464', soon: '#ffb444', ok: '#3fe0a0', none: '#566173',
+  bg: dark.bg, poolA: dark.poolA, poolB: dark.poolB,
+  ink: dark.ink, sub: dark.sub, mute: dark.mute, hair: '#ffffff',
+  overdue: dark.red, soon: dark.amber, ok: dark.green, none: dark.mute,
 };
 const stateColor = (st: unknown) => (st === 'overdue' ? C.overdue : st === 'soon' ? C.soon : st === 'ok' ? C.ok : C.none);
 const dateText = (v: unknown) => String(v ?? '—').replaceAll('-', '/');

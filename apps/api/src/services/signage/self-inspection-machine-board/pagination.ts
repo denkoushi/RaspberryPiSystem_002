@@ -317,10 +317,11 @@ export function resolveMachineBoardPage(
   return pages[normalized] ?? null;
 }
 
-/** 既存の2列で複数ページになるときだけ、サイネージ表示用に3列で詰め直す。 */
+/** 3列に詰め直してページ数が減るときだけ、サイネージを3列にする。 */
 export function repaginateDenseSelfInspectionSignage(
   pages: SelfInspectionMachineBoardPage[],
   partsPerPage: number,
+  canvasHeight = 1080,
 ): SelfInspectionMachineBoardPage[] {
   const summaryPages = pages.filter((page) => page.kind === 'summary');
   if (summaryPages.length < 2 || summaryPages.length !== pages.length) return pages;
@@ -329,7 +330,7 @@ export function repaginateDenseSelfInspectionSignage(
   const maxCards = partsPerPage < SUMMARY_PART_ROWS_PER_PAGE
     ? partsPerPage
     : columns * SELF_INSPECTION_MACHINE_BOARD_MAX_ROWS_PER_PAGE;
-  const bodyHeight = 1080 - SELF_INSPECTION_SIGNAGE_BODY_TOP - SELF_INSPECTION_SIGNAGE_BOTTOM_PAD;
+  const bodyHeight = canvasHeight - SELF_INSPECTION_SIGNAGE_BODY_TOP - SELF_INSPECTION_SIGNAGE_BOTTOM_PAD;
   const packed: SelfInspectionMachineBoardSummaryPage[] = [];
   const firstPage = summaryPages[0]!;
   let cards: MachineBoardPageParts = [];
@@ -353,5 +354,6 @@ export function repaginateDenseSelfInspectionSignage(
     }
   }
   flush();
+  if (packed.length >= pages.length) return pages;
   return packed.map((page, index) => ({ ...page, pageIndex: index, pageCount: packed.length }));
 }

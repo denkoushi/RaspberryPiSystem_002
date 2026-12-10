@@ -172,10 +172,18 @@ describe('self-inspection-machine-board SVG', () => {
     expect(Number(bars[20]?.[1]) + Number(bars[20]?.[2])).toBeLessThan(1008 - 48);
   });
 
-  it.each([[6, [6], 2], [7, [7], 3], [19, [9, 9, 1], 3]])(
-    'selects the signage columns for %i parts and renders every part',
-    (partCount, cardsPerPage, columns) => {
-      const sample = makeSummaryPage([makeResource('R01', '立型')]);
+  it.each([
+    { partCount: 6, resourceCount: 1, partsPerPage: 6, cardsPerPage: [6], columns: 2 },
+    { partCount: 7, resourceCount: 1, partsPerPage: 6, cardsPerPage: [7], columns: 3 },
+    { partCount: 19, resourceCount: 1, partsPerPage: 6, cardsPerPage: [9, 9, 1], columns: 3 },
+    { partCount: 8, resourceCount: 1, partsPerPage: 4, cardsPerPage: [4, 4], columns: 2 },
+    { partCount: 4, resourceCount: 10, partsPerPage: 6, cardsPerPage: [2, 2], columns: 2 },
+  ])(
+    'renders $partCount parts with $resourceCount resources each in $columns columns (page limit $partsPerPage)',
+    ({ partCount, resourceCount, partsPerPage, cardsPerPage, columns }) => {
+      const sample = makeSummaryPage(Array.from({ length: resourceCount }, (_, i) =>
+        makeResource(`R${i + 1}`, `立型${i + 1}`),
+      ));
       const parts = Array.from({ length: partCount }, (_, i) => ({
         ...sample.scheduled[0]!.parts[0]!,
         fseiban: `S-${100 + i}`,
@@ -183,9 +191,9 @@ describe('self-inspection-machine-board SVG', () => {
       }));
       const originalPages = buildFlatMachineBoardPages({
         orderedParts: parts, machineName: sample.machineName, updatedAt: sample.updatedAt,
-        partsPerPage: 6, detailPages: [],
+        partsPerPage, detailPages: [],
       });
-      const pages = repaginateDenseSelfInspectionSignage(originalPages, 6);
+      const pages = repaginateDenseSelfInspectionSignage(originalPages, partsPerPage);
       expect(pages === originalPages).toBe(columns === 2);
       const svgs = pages.map((page) => {
         if (page.kind !== 'summary') throw new Error('Expected summary');

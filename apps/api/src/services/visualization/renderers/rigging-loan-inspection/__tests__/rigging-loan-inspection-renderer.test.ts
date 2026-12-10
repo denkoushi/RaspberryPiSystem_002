@@ -85,6 +85,23 @@ describe('lossless loan inspection SVG', () => {
     { renderer: new RiggingLoanInspectionRenderer(), detail: '吊具明細', count: '貸出中吊具数', columns: 4 },
   ];
   const cardRect = /<rect x="([\d.]+)" y="([\d.]+)" width="[\d.]+" height="([\d.]+)" rx="[\d.]+" fill="url\(#dark-(?:glass|tile)\)"/g;
+  const splitConfig = { width: 930, height: 1016, [darkSplitPane]: true };
+
+  function makeDenseTable(detail: string, count: string, people: number) {
+    const entries = JSON.stringify([
+      { kind: 'active', managementNumber: 'K-01', name: 'ノギス' },
+      { kind: 'active', managementNumber: 'K-02', name: 'マイクロメータ' },
+    ]);
+    return {
+      kind: 'table' as const,
+      columns: ['従業員名', detail, count],
+      rows: Array.from({ length: people }, (_, i) => ({
+        従業員名: `従業員 ${100 + i}`,
+        [detail]: entries,
+        [count]: 2,
+      })),
+    };
+  }
 
   it.each([
     { ...renderers[0]!, width: 954 },
@@ -167,5 +184,33 @@ describe('lossless loan inspection SVG', () => {
     const positions = [...svg.matchAll(cardRect)];
     expect(positions).toHaveLength(1);
     expect(Number(positions[0]?.[2]) + Number(positions[0]?.[3])).toBeLessThanOrEqual(1080);
+  });
+
+  it.each(renderers)('uses five columns for larger $detail text with 60 people', async ({ renderer, detail, count }) => {
+    await renderer.render(makeDenseTable(detail, count, 60), splitConfig);
+    const svg = String(vi.mocked(sharp).mock.lastCall?.[0]);
+    const positions = [...svg.matchAll(cardRect)];
+
+    expect(positions).toHaveLength(60);
+    expect(new Set(positions.map((card) => card[1])).size).toBe(5);
+    expect(svg).toMatch(/font-size="11"[^>]*>K-01(?: ・ K-02)?<\/text>/);
+    expect(Math.max(...positions.map((card) => Number(card[2]) + Number(card[3])))).toBeLessThan(splitConfig.height);
+    expect(svg).not.toContain('名は1画面に収まりません');
+  });
+
+  it.each(renderers)('warns about the clipped $detail cards when rendering all 100 people', async ({ renderer, detail, count }) => {
+    const data = makeDenseTable(detail, count, 100);
+    await renderer.render(data, splitConfig);
+    const svg = String(vi.mocked(sharp).mock.lastCall?.[0]);
+    const positions = [...svg.matchAll(cardRect)];
+    const clippedCount = positions.filter((card) => Number(card[2]) + Number(card[3]) > splitConfig.height).length;
+
+    expect(positions).toHaveLength(100);
+    expect(new Set(positions.map((card) => card[1])).size).toBe(5);
+    for (const row of data.rows) expect(svg).toContain(`>${row.従業員名}</text>`);
+    expect(clippedCount).toBe(20);
+    const notice = svg.match(/<text x="[\d.]+" y="([\d.]+)" font-size="([\d.]+)"[^>]*>以降 20 名は1画面に収まりません<\/text>/);
+    expect(notice).not.toBeNull();
+    expect(Number(notice?.[1]) + Number(notice?.[2]) * 0.25).toBeLessThan(splitConfig.height);
   });
 });

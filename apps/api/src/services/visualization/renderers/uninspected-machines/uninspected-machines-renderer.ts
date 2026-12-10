@@ -81,10 +81,11 @@ export class UninspectedMachinesRenderer implements Renderer {
     const kpiHeight = 112 * scale;
     const kpiGap = 14 * scale;
     const kpiWidth = (contentWidth - 2 * kpiGap) / 3;
+    const uninspected = toNumber(metadata.uninspectedCount, table.rows.length);
     const kpis = [
       { label: '稼働中', value: toNumber(metadata.totalRunningMachines), accent: dark.ink },
       { label: '点検済み', value: toNumber(metadata.inspectedRunningCount), accent: dark.green },
-      { label: '未点検', value: toNumber(metadata.uninspectedCount, table.rows.length), accent: dark.red },
+      { label: '未点検', value: uninspected, accent: uninspected > 0 ? dark.red : dark.green },
     ];
     const kpiSvg = kpis.map(({ label, value, accent }, i) => {
       const x = padding + i * (kpiWidth + kpiGap);
