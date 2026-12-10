@@ -65,6 +65,13 @@ describe('classifyScheduleContent', () => {
 });
 
 describe('buildWeekTimelineBlocks', () => {
+  it('shows a bounded schedule only on the included JST dates', () => {
+    const timeline = buildWeekTimelineBlocks([
+      schedule({ startsOn: '2026-09-30T00:00:00.000Z', endsOn: '2026-10-01T00:00:00.000Z' }),
+    ], 'key-a', WED_1432_JST);
+    expect(timeline.days.filter(({ blocks }) => blocks.length > 0).map(({ label }) => label)).toEqual(['水', '木']);
+  });
+
   it('lays out Monday-first days, marks today, on-air and past blocks', () => {
     const timeline = buildWeekTimelineBlocks(
       [

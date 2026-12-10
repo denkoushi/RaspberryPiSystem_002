@@ -242,6 +242,12 @@ export class SignageRenderer {
     return await this.renderCsvDashboard(dashboardId, data);
   }
 
+  async renderPdfPreviewToBuffer(pdfId: string): Promise<Buffer | null> {
+    const [page] = await this.signageService.getPdfPages(pdfId);
+    const pagePath = page && this.resolvePdfPageLocalPath(page);
+    return pagePath ? sharp(pagePath).resize(320, 180, { fit: 'contain', background: BACKGROUND }).jpeg().toBuffer() : null;
+  }
+
   async renderCanvasPreviewToBuffer(layout: SignageCanvasLayoutConfig): Promise<Buffer> {
     return await this.renderCanvasLayout(layout, { failOnVisualizationError: true });
   }

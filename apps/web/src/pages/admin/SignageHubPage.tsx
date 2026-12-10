@@ -8,14 +8,15 @@ import { DEFAULT_SCHEDULE_FORM_DATA } from '../../features/admin/signage/signage
 import { useSignageScheduleEditor } from '../../features/admin/signage/useSignageScheduleEditor';
 import { ContentLibrary } from '../../features/admin/signage-hub/ContentLibrary';
 import { EmergencyPanel } from '../../features/admin/signage-hub/EmergencyPanel';
-import { buildContentLibrary, formatAgo, judgeDelivery, type LibraryItem } from '../../features/admin/signage-hub/hubModel';
+import { buildContentLibrary, type LibraryItem } from '../../features/admin/signage-hub/hubModel';
 import { HubStage } from '../../features/admin/signage-hub/HubStage';
 import { PdfPanel } from '../../features/admin/signage-hub/PdfPanel';
-import { buildPlaylist, nextInRotation } from '../../features/admin/signage-hub/playlistModel';
+import { buildPlaylist } from '../../features/admin/signage-hub/playlistModel';
 import { PlaylistPanel } from '../../features/admin/signage-hub/PlaylistPanel';
 import { QuickAddDialog } from '../../features/admin/signage-hub/QuickAddDialog';
 import { SchedulePanel } from '../../features/admin/signage-hub/SchedulePanel';
-import { useSignageClientImage } from '../../features/admin/signage-hub/useSignageClientImage';
+import { replaceSignage } from '../../features/admin/signage-hub/signageSwitchApi';
+import { SignageSwitchForm } from '../../features/admin/signage-hub/SignageSwitchForm';
 import { useWebCaptureEditor } from '../../features/admin/signage-hub/useWebCaptureEditor';
 import { WebCapturePanel } from '../../features/admin/signage-hub/WebCapturePanel';
 import { buildWeekTimelineBlocks, listOffTimelineSchedules } from '../../features/admin/signage-hub/weekTimelineModel';
@@ -25,7 +26,7 @@ import { listSignageDisplayClientDevicesSorted } from '../../lib/signageTargetCl
 import '../../features/admin/signage-hub/theme';
 
 /** ふだんは閉じている、2 番手の機能 */
-type Sheet = 'none' | 'quick' | 'week' | 'emergency' | 'library' | 'web-capture' | 'pdf';
+type Sheet = 'none' | 'playlist' | 'quick' | 'week' | 'emergency' | 'library' | 'web-capture' | 'pdf';
 
 function sheetFromQuery(value: string | null): Sheet {
   if (value === 'emergency') return 'emergency';
@@ -38,13 +39,6 @@ function formatClock(iso: string | null | undefined): string {
   return new Date(iso).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-const DELIVERY_TEXT = { ok: '端末は受信中', stale: '端末が応答なし', never: '端末の受信記録なし' } as const;
-
-/**
- * サイネージ: 「映すものを選ぶ → 画面 → 映す」を前面に置いた 1 画面。
- * ふだん見えるのは、いま映っているものと、その画面で順番に映すものだけ。
- * 週間の見え方・素材の整理・緊急表示・細かい設定は、必要なときだけ開く。
- */
 export function SignageHubPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const editor = useSignageScheduleEditor();
@@ -78,22 +72,13 @@ export function SignageHubPage() {
   const schedules = useMemo(() => editor.schedulesQuery.data ?? [], [editor.schedulesQuery.data]);
   const overview = overviewQuery.data;
   const overviewEntry = overview?.clients.find((entry) => entry.clientDeviceId === selectedClientDeviceId);
-  const interval = overview?.renderIntervalSeconds ?? 30;
   const switchSeconds = overview?.scheduleSwitchIntervalSeconds ?? 30;
   const playlist = useMemo(
     () => buildPlaylist(schedules, selectedClientDeviceId, overviewEntry?.rotation),
     [schedules, selectedClientDeviceId, overviewEntry?.rotation],
   );
-  const onAir = playlist.find((item) => item.isOnAir) ?? null;
-  const next = nextInRotation(overviewEntry?.rotation);
-  const nextName = next ? (schedules.find((schedule) => schedule.id === next.scheduleId)?.name ?? null) : null;
-
-  const { imageUrl, error: imageError } = useSignageClientImage(selectedClientDeviceId, 30_000, imageRefreshToken);
   const emergencyActive = emergencyQuery.data?.enabled ?? false;
   const isAdvancedEditing = editor.isCreating || editor.editingId !== null;
-  const deliveryOf = (clientDeviceId: string) =>
-    judgeDelivery(overview?.clients.find((entry) => entry.clientDeviceId === clientDeviceId)?.lastFetchedAt ?? null, now, interval);
-  const delivery = selectedClientDeviceId ? deliveryOf(selectedClientDeviceId) : null;
 
   const timeline = useMemo(() => buildWeekTimelineBlocks(schedules, selectedClientDeviceId, now), [schedules, selectedClientDeviceId, now]);
   const offTimeline = useMemo(() => listOffTimelineSchedules(schedules, selectedClientDeviceId), [schedules, selectedClientDeviceId]);
@@ -187,98 +172,58 @@ export function SignageHubPage() {
         </div>
       )}
 
-      <div className="sh-head" style={{ minHeight: 76 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 24, flexWrap: 'wrap' }}>
-          <h1>サイネージ</h1>
-          <div role="tablist" aria-label="画面" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {clients.map((client) => (
-              <button
-                key={client.id}
-                type="button"
-                role="tab"
-                className="sh-screen-tab"
-                aria-selected={client.id === selectedClientDeviceId}
-                data-state={deliveryOf(client.id).state}
-                onClick={() => setSelectedClientDeviceId(client.id)}
-              >
-                <i aria-hidden="true" />
-                {client.name}
-              </button>
-            ))}
-            {!editor.clientsForSignageQuery.isLoading && clients.length === 0 && (
-              <span className="sh-hint">サイネージ用の端末がありません。クライアント管理で登録してください。</span>
-            )}
-          </div>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <button type="button" className={emergencyActive ? 'sh-btn sh-btn-danger' : 'sh-btn sh-btn-danger-outline'} onClick={() => openSheet('emergency')}>
-            {emergencyActive ? '緊急表示中' : '緊急表示'}
-          </button>
-          <button type="button" className="sh-go" onClick={() => openSheet('quick')}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            映す
-          </button>
-        </div>
+      <div className="sh-head sh-switch-head">
+        <h1>サイネージ</h1>
+        <button type="button" className={emergencyActive ? 'sh-btn sh-btn-danger' : 'sh-btn sh-btn-danger-outline'} onClick={() => openSheet('emergency')}>
+          {emergencyActive ? '緊急表示中' : '緊急表示'}
+        </button>
       </div>
 
-      <div className="sh-quick-grid">
-        <section aria-label="いま映っているもの" className="sh-col" style={{ gap: 14 }}>
-          <div className="sh-row-between" style={{ minHeight: 28, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-              <span className={emergencyActive ? 'sh-chip sh-chip-emergency' : 'sh-chip sh-chip-onair'}>{emergencyActive ? '緊急' : 'ON AIR'}</span>
-              <span style={{ fontSize: 15, fontWeight: 600 }}>
-                {selectedClient ? selectedClient.name : '画面を選んでください'}
-                {emergencyActive ? ' ／ 緊急表示' : onAir ? ` ／ ${onAir.name}` : ''}
-              </span>
-            </div>
-            <span className="sh-mono" style={{ fontSize: 12, color: 'var(--sh-muted)' }}>
-              {emergencyActive
-                ? '解除すると、順番の表示に戻ります'
-                : next && nextName
-                  ? `次は ${nextName} · あと ${next.secondsUntilSwitch}秒`
-                  : overviewEntry?.rotation.isFallback
-                    ? 'いまの時間に映すものがないため、代わりを表示中'
-                    : ''}
-            </span>
-          </div>
+      <SignageSwitchForm
+        items={libraryItems}
+        schedules={schedules}
+        clients={clients.map((client) => ({ ...client, rotation: overview?.clients.find((entry) => entry.clientDeviceId === client.id)?.rotation }))}
+        emergencyActive={emergencyActive}
+        refreshToken={imageRefreshToken}
+        ready={Boolean(overview && editor.schedulesQuery.data)}
+        onReplace={async (input) => {
+          await replaceSignage(input);
+          await Promise.all([editor.schedulesQuery.refetch(), overviewQuery.refetch()]);
+          setImageRefreshToken((value) => value + 1);
+        }}
+      />
+      {editor.schedulesQuery.isError || overviewQuery.isError ? <p role="alert">予定を読み込めませんでした</p> : null}
+      <div className="sh-quiet-row">
+        <button type="button" className="sh-quiet" onClick={() => openSheet('week')}>週間の見え方</button>
+        <button type="button" className="sh-quiet" onClick={() => openSheet('library')}>素材を整理</button>
+        <button type="button" className="sh-quiet" onClick={() => openSheet('playlist')}>予定</button>
+        <button type="button" className="sh-quiet" onClick={() => startAdvancedCreate()}>細かい設定で作る</button>
+        <Link to="/admin/data-boards" className="sh-quiet">データボード</Link>
+        <button type="button" className="sh-quiet" onClick={() => void handleRender()} disabled={editor.renderMutation.isPending}>
+          {editor.renderMutation.isPending ? '映し直し中…' : '今すぐ映し直す'}
+        </button>
+        {notice && <span className="sh-hint" role="status">{notice}</span>}
+      </div>
 
-          <HubStage
-            imageUrl={imageUrl}
-            alt={selectedClient ? `${selectedClient.name} に映っている画面` : '映っている画面'}
-            emptyText={imageError ?? (selectedClient ? '画面を読み込み中…' : '端末がありません')}
-          />
-
-          <div className="sh-quiet-row">
-            {delivery && (
-              <span className="sh-quiet" data-state={delivery.state}>
-                <i aria-hidden="true" />
-                {DELIVERY_TEXT[delivery.state]}
-                {delivery.secondsAgo !== null ? ` · ${formatAgo(delivery.secondsAgo)}` : ''}
-              </span>
-            )}
-            <button type="button" className="sh-quiet" onClick={() => openSheet('week')}>
-              週間の見え方
-            </button>
-            <button type="button" className="sh-quiet" onClick={() => openSheet('library')}>
-              素材を整理
-            </button>
-            <Link to="/admin/data-boards" className="sh-quiet">
-              データボード
-            </Link>
-            <button type="button" className="sh-quiet" onClick={() => void handleRender()} disabled={editor.renderMutation.isPending}>
-              {editor.renderMutation.isPending ? '映し直し中…' : '今すぐ映し直す'}
-            </button>
-            {notice && (
-              <span className="sh-hint" role="status">
-                {notice}
-              </span>
-            )}
-          </div>
-        </section>
-
-        <PlaylistPanel
+      <Dialog isOpen={sheet === 'week' || sheet === 'playlist'} onClose={() => setSheet('none')}
+        title={sheet === 'week' ? '週間の見え方' : '予定'} size={sheet === 'week' ? 'full' : 'lg'} className="signage-hub sh-dialog">
+        <div role="group" aria-label="画面" className="sh-filter">
+          {clients.map((client) => <button key={client.id} type="button" className="sh-pill"
+            aria-pressed={client.id === selectedClientDeviceId} onClick={() => setSelectedClientDeviceId(client.id)}>{client.name}</button>)}
+        </div>
+        {sheet === 'week' ? <WeekTimelineView
+          timeline={timeline}
+          clientName={selectedClient?.name ?? null}
+          selectedScheduleId={null}
+          onSelectSchedule={(scheduleId) => {
+            const schedule = schedules.find((entry) => entry.id === scheduleId);
+            if (schedule) {
+              setSheet('none');
+              editor.handleEdit(schedule);
+            }
+          }}
+          offTimeline={offTimeline}
+        /> : <PlaylistPanel
           items={playlist}
           schedules={schedules}
           clientDeviceId={selectedClientDeviceId}
@@ -286,9 +231,9 @@ export function SignageHubPage() {
           switchSeconds={switchSeconds}
           justAddedId={justAddedId}
           onAdd={() => openSheet('quick')}
-          onAdvanced={(schedule) => editor.handleEdit(schedule)}
-        />
-      </div>
+          onAdvanced={(schedule) => { setSheet('none'); editor.handleEdit(schedule); }}
+        />}
+      </Dialog>
 
       <QuickAddDialog
         isOpen={sheet === 'quick'}
@@ -311,25 +256,6 @@ export function SignageHubPage() {
 
       <Dialog isOpen={sheet === 'emergency'} onClose={() => setSheet('none')} ariaLabel="緊急表示" size="md" className="signage-hub sh-dialog sh-dialog-panel">
         {sheet === 'emergency' && <EmergencyPanel onBack={() => setSheet('none')} />}
-      </Dialog>
-
-      <Dialog isOpen={sheet === 'week'} onClose={() => setSheet('none')} title="週間の見え方" size="full" className="signage-hub sh-dialog">
-        <WeekTimelineView
-          timeline={timeline}
-          clientName={selectedClient?.name ?? null}
-          selectedScheduleId={null}
-          onSelectSchedule={(scheduleId) => {
-            const schedule = schedules.find((entry) => entry.id === scheduleId);
-            if (schedule) {
-              setSheet('none');
-              editor.handleEdit(schedule);
-            }
-          }}
-          offTimeline={offTimeline}
-        />
-        <p className="sh-hint" style={{ margin: '12px 0 0' }}>
-          枠を押すと、その予定の詳しい設定を開きます。同じ時間に重なるものは、{switchSeconds}秒ずつ順番に映ります。
-        </p>
       </Dialog>
 
       <Dialog isOpen={sheet === 'library'} onClose={() => setSheet('none')} ariaLabel="素材を整理" size="md" className="signage-hub sh-dialog sh-dialog-panel">

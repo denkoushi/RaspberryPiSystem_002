@@ -1,3 +1,5 @@
+import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
+
 import type { SignageSchedule } from '../../../api/client';
 
 /** タイムラインの色分けに使うコンテンツの種類 */
@@ -106,7 +108,7 @@ function assignLanes(blocks: WeekTimelineBlock[]): void {
 
 /**
  * 週間スケジュールの描画データを作る（純関数）。
- * 同じ時間に複数の予定が当たる場合、サーバーは一定間隔で交互に表示するので、段を分けて両方見せる。
+ * 同じ時間に複数の予定が当たる場合、サーバーは順番に表示するので、段を分けて両方見せる。
  */
 export function buildWeekTimelineBlocks(
   schedules: SignageSchedule[],
@@ -115,15 +117,20 @@ export function buildWeekTimelineBlocks(
   timeZone = 'Asia/Tokyo',
 ): WeekTimeline {
   const current = getSignageNow(now, timeZone);
+  const todayInJst = new Date(formatTokyoDateTime(now).slice(0, 10));
+  const monday = todayInJst.getTime() - ((todayInJst.getUTCDay() + 6) % 7) * 86_400_000;
   const visible = schedules.filter((schedule) => schedule.enabled && scheduleTargetsClient(schedule, clientDeviceId));
   let startMinute = DEFAULT_START_MINUTE;
   let endMinute = DEFAULT_END_MINUTE;
 
   const days = DAY_ORDER.map((dayOfWeek): WeekTimelineDay => {
     const isToday = dayOfWeek === current.dayOfWeek;
+    const date = new Date(monday + ((dayOfWeek + 6) % 7) * 86_400_000).toISOString().slice(0, 10);
     const blocks: WeekTimelineBlock[] = [];
     for (const schedule of visible) {
       if (!schedule.dayOfWeek.includes(dayOfWeek)) continue;
+      if ((schedule.startsOn && schedule.startsOn.slice(0, 10) > date) ||
+          (schedule.endsOn && schedule.endsOn.slice(0, 10) < date)) continue;
       const start = parseTimeToMinutes(schedule.startTime);
       const end = parseTimeToMinutes(schedule.endTime);
       if (start === null || end === null || end <= start) continue;

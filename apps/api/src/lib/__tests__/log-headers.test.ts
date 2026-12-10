@@ -10,6 +10,7 @@ describe('redactHeadersForLog', () => {
       'x-client-key': 'key',
       'x-due-management-token': 'token',
       'x-kiosk-access-password': '1234',
+      'x-signage-switch-token': 'token',
       'user-agent': 'kiosk',
     });
 
@@ -19,6 +20,7 @@ describe('redactHeadersForLog', () => {
       'x-client-key': '[REDACTED]',
       'x-due-management-token': '[REDACTED]',
       'x-kiosk-access-password': '[REDACTED]',
+      'x-signage-switch-token': '[REDACTED]',
       'user-agent': 'kiosk',
     });
   });

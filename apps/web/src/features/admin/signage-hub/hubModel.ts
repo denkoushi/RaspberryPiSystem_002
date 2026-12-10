@@ -15,7 +15,7 @@ export type LibrarySource =
   | { type: 'pdf'; pdfId: string }
   | { type: 'csv_dashboard'; csvDashboardId: string }
   | { type: 'visualization'; visualizationDashboardId: string }
-  | { type: 'builtin'; kind: BuiltinDataKind }
+  | { type: 'builtin'; kind: BuiltinDataKind; scheduleId?: string }
   | { type: 'chat'; scheduleId: string };
 
 export type BuiltinDataKind =
@@ -72,23 +72,24 @@ export function slotMatchesSource(slot: SignageSlot, source: LibrarySource): boo
   }
 }
 
-export function countUsage(schedules: SignageSchedule[], source: LibrarySource): number {
-  if (source.type === 'chat') {
-    return schedules.some((schedule) => schedule.id === source.scheduleId && schedule.enabled) ? 1 : 0;
-  }
-  return schedules.filter(
-    (schedule) => schedule.enabled && slotsOfSchedule(schedule).some((slot) => slotMatchesSource(slot, source)),
-  ).length;
+export function scheduleMatchesSource(schedule: SignageLibrarySchedule, source: LibrarySource): boolean {
+  return source.type === 'chat' ? schedule.id === source.scheduleId : slotsOfSchedule(schedule).some((slot) => slotMatchesSource(slot, source));
+}
+
+export function countUsage(schedules: SignageLibrarySchedule[], source: LibrarySource): number {
+  return schedules.filter((schedule) => schedule.enabled && scheduleMatchesSource(schedule, source)).length;
 }
 
 const REFRESH_LABEL: Record<number, string> = { 60: '1分ごと', 300: '5分ごと', 900: '15分ごと' };
 
+export type SignageLibrarySchedule = Pick<SignageSchedule, 'id' | 'name' | 'contentType' | 'layoutConfig' | 'pdfId' | 'enabled'>;
+
 export interface LibraryInputs {
-  schedules: SignageSchedule[];
-  webCaptures: SignageWebCapture[];
-  pdfs: SignagePdf[];
-  csvDashboards: CsvDashboard[];
-  visualizationDashboards: VisualizationDashboard[];
+  schedules: SignageLibrarySchedule[];
+  webCaptures: Pick<SignageWebCapture, 'id' | 'name' | 'enabled' | 'refreshIntervalSeconds' | 'lastStatus'>[];
+  pdfs: Pick<SignagePdf, 'id' | 'name' | 'enabled' | 'displayMode' | 'slideInterval'>[];
+  csvDashboards: Pick<CsvDashboard, 'id' | 'name' | 'enabled'>[];
+  visualizationDashboards: Pick<VisualizationDashboard, 'id' | 'name' | 'enabled'>[];
 }
 
 /** 右列のコンテンツ一覧を組み立てる（純関数）。使用中のものを先に、種類ごとにまとめて並べる。 */
@@ -130,13 +131,17 @@ export function buildContentLibrary(inputs: LibraryInputs): LibraryItem[] {
     });
   }
   for (const builtin of BUILTIN_DATA_ITEMS) {
+    const needsConfig = builtin.kind === 'kiosk_progress_overview' || builtin.kind === 'kiosk_leader_order_cards';
+    const configured = needsConfig ? schedules.find((schedule) =>
+      slotsOfSchedule(schedule).some((slot) => slot.kind === builtin.kind),
+    ) : undefined;
     push({
       key: `builtin:${builtin.kind}`,
       kind: 'data',
       name: builtin.name,
       meta: 'データ',
       warning: null,
-      source: { type: 'builtin', kind: builtin.kind },
+      source: { type: 'builtin', kind: builtin.kind, ...(configured && { scheduleId: configured.id }) },
     });
   }
   for (const pdf of inputs.pdfs) {

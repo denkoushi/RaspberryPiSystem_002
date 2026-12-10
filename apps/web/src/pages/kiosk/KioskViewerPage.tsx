@@ -28,7 +28,7 @@ import { useViewerData, useViewerDataUpdatedAt } from './viewer/useViewerData';
 
 import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 import type { HaizenVerifyRecord } from '../../features/kiosk/haizen/haizenRecordTypes';
-import type { ViewerMenuTab } from '../../features/kiosk/viewer/ViewerMoreMenu';
+import type { ViewerMenuTab, ViewerMoreTab } from '../../features/kiosk/viewer/ViewerMoreMenu';
 import type { ViewerSearchWords } from '../../features/kiosk/viewer/viewerSearch';
 import type { ViewerWorkTab } from '../../features/kiosk/viewer/ViewerWorkScreens';
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
@@ -37,6 +37,7 @@ import type { ComponentProps } from 'react';
 
 const isNative = isHaizenNativeAvailable;
 const ViewerMobileScreens = lazy(() => import('./viewer/ViewerMobileScreens'));
+const ViewerSignageSwitch = lazy(() => import('../../features/kiosk/viewer/ViewerSignageSwitch'));
 const ViewerMoreMenu = lazy(() => import('../../features/kiosk/viewer/ViewerMoreMenu'));
 const TabletInspectionDrawingLibrary = lazy(() => import('../../features/part-measurement/inspection-drawing/TabletInspectionDrawingLibrary'));
 let loadedStocktakePanel: typeof import('./viewer/StocktakePanel').StocktakePanel | undefined;
@@ -268,7 +269,7 @@ export function KioskViewerPage() {
   const query = useViewerData();
   const online = useMobileLinkStatus();
   const tailscaleOff = useServerUnreachableOnWifi();
-  const [view, setView] = useState<'haizen' | 'history' | 'stocktake' | ViewerWorkTab | ViewerMenuTab>('haizen');
+  const [view, setView] = useState<'haizen' | 'history' | 'stocktake' | ViewerWorkTab | ViewerMoreTab | 'inspectionDrawing'>('haizen');
   const [historyStarted, setHistoryStarted] = useState(false);
   const workTab = view === 'verify' || view === 'place' ? view : null;
   const stocktake = view === 'stocktake';
@@ -277,12 +278,17 @@ export function KioskViewerPage() {
   const [mobileStarted, setMobileStarted] = useState(false);
   const [workPrewarmed, setWorkPrewarmed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [signageOpen, setSignageOpen] = useState(false);
   const mobileTab = workTab || moreTab;
   const selectMobile = (tab: ViewerWorkTab | ViewerMenuTab) => {
-    setView(tab);
-    if (tab !== 'inspectionDrawing') setMobileStarted(true);
     setSearchOpen(false);
     setMenuOpen(false);
+    if (tab === 'signage') {
+      setSignageOpen(true);
+      return;
+    }
+    setView(tab);
+    if (tab !== 'inspectionDrawing') setMobileStarted(true);
   };
   const [shelfCode, setShelfCode] = useState<string | null>(null);
   const queryClient = useQueryClient();
@@ -403,6 +409,7 @@ export function KioskViewerPage() {
   const moreSelected = menuOpen || moreTab !== null;
 
   return <section className="relative -m-4 flex min-h-0 flex-1 flex-col overflow-hidden bg-inv-bg text-inv-text [color-scheme:dark] [font-feature-settings:'palt']">
+    <div className="contents" inert={signageOpen}>
     <div className={inspectionDrawing ? 'hidden' : 'order-1 flex h-[72px] shrink-0 items-center gap-2 border-t border-inv-line bg-inv-s1 pl-3 pr-[76px]'}>
       {inShelf ? <>
         <button type="button" className={`${navButton} px-3.5`} onClick={() => setShelfCode(null)}>‹ 棚の一覧</button>
@@ -446,6 +453,12 @@ export function KioskViewerPage() {
     {!stocktake && searchOpen && <ViewerSearchOverlay index={searchIndex} shelves={shelves} initialWords={words} onPick={pickHit} onClose={() => setSearchOpen(false)} />}
     {targetError && <p role="alert" className="pointer-events-none absolute bottom-[126px] right-5 z-20 rounded-2xl bg-inv-text px-6 py-3.5 text-[26px] font-black text-inv-bg">{targetError}</p>}
     {menuOpen && <Suspense fallback={null}><ViewerMoreMenu onClose={() => setMenuOpen(false)} onSelect={selectMobile} /></Suspense>}
+    </div>
+    {signageOpen && <div className="absolute inset-0 z-30 flex min-h-0 flex-col overflow-hidden bg-inv-bg">
+      <Suspense fallback={<p role="status" className="p-4 text-inv-muted">読込中…</p>}>
+        <ViewerSignageSwitch onBack={() => setSignageOpen(false)} />
+      </Suspense>
+    </div>}
     <TailscaleOffBand />
   </section>;
 }

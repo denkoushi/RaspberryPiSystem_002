@@ -45,6 +45,27 @@ describe('SignageService.getRotationForClient', () => {
     expect(rotation.secondsUntilSwitch).toBe(30 - (second % 30));
   });
 
+  it('excludes out-of-period schedules from both rotation and fallback', async () => {
+    const future = schedule({ id: 'future', startsOn: new Date('2026-10-01') });
+    const expired = schedule({ id: 'expired', endsOn: new Date('2026-09-29') });
+    const offHours = schedule({ id: 'off-hours', displaySeconds: 15, endTime: '08:00' });
+    const today = schedule({ id: 'today', startsOn: new Date('2026-09-30'), endsOn: new Date('2026-09-30') });
+
+    const rotation = await serviceWith([future, expired, offHours, today]).getRotationForClient('key-a', NOW);
+    expect(rotation).toEqual({ scheduleIds: ['today'], currentIndex: 0, secondsUntilSwitch: null, isFallback: false });
+    const fallback = await serviceWith([future, expired, offHours]).getRotationForClient('key-a', NOW);
+    expect(fallback).toEqual({ scheduleIds: [], currentIndex: 0, secondsUntilSwitch: null, isFallback: true });
+  });
+
+  it('applies the same weighted position and countdown to the device overview', async () => {
+    const rotation = await serviceWith([
+      schedule({ id: 'short', displaySeconds: 15, priority: 1 }),
+      schedule({ id: 'long', displaySeconds: 60 }),
+    ]).getRotationForClient('key-a', new Date('2026-09-30T05:32:00.000Z'));
+    // 05:32:00Z is 45 seconds into the 75-second cycle.
+    expect(rotation).toEqual({ scheduleIds: ['short', 'long'], currentIndex: 1, secondsUntilSwitch: 30, isFallback: false });
+  });
+
   it('has no countdown with a single match and falls back to the first schedule when nothing matches', async () => {
     const single = await serviceWith([schedule({ id: 'only' })]).getRotationForClient('key-a', NOW);
     expect(single).toEqual({ scheduleIds: ['only'], currentIndex: 0, secondsUntilSwitch: null, isFallback: false });

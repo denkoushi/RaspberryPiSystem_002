@@ -48,12 +48,12 @@ export function signRefreshToken(user: User, sessionId?: string, tokenId?: strin
   return jwt.sign(payload, secret, options);
 }
 
-export type KioskAccessPurpose = 'due-management' | 'assembly-record-approval';
+export type KioskAccessPurpose = 'due-management' | 'assembly-record-approval' | 'signage-switch';
 
 function kioskAccessTokenContext(purpose: KioskAccessPurpose) {
   return {
     code: purpose.replaceAll('-', '_').toUpperCase(),
-    label: purpose === 'due-management' ? '納期管理' : '組立記録確認'
+    label: { 'due-management': '納期管理', 'assembly-record-approval': '組立記録確認', 'signage-switch': 'サイネージ' }[purpose]
   };
 }
 
