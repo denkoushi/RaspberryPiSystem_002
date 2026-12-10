@@ -116,6 +116,7 @@ describe('edge scan mode routing', () => {
 });
 
 describe('grinding completion routes', () => {
+  const grindingDevice = { ...device, haizenEdgeEnabled: true, haizenScanMode: 'grinding_arrival' };
   const orderNumber = '0005554987';
   const rowId = '6f1c2b0e-4d3a-4f5b-9c1d-2e3f4a5b6c7d';
   const headers = { 'x-client-key': 'key' };
@@ -124,7 +125,7 @@ describe('grinding completion routes', () => {
     payload: { orderNumber, rowId, intent: 'incomplete' } };
 
   it('lists candidates and forwards a completion intent for a grinding terminal', async () => {
-    vi.mocked(requireClientDevice).mockResolvedValue({ clientDevice: { ...device, location: 'other - scanner', haizenScanMode: 'grinding_arrival' } } as never);
+    vi.mocked(requireClientDevice).mockResolvedValue({ clientDevice: { ...grindingDevice, location: 'other - scanner' } } as never);
     vi.mocked(listGrindingCompletionCandidates).mockResolvedValue({ productNo: orderNumber, candidates: [{ rowId, resourceCd: 'G1', processOrder: '20' }] });
     vi.mocked(setGrindingScanCompletion).mockResolvedValue({ success: true });
     const app = await appForTest();
@@ -140,9 +141,10 @@ describe('grinding completion routes', () => {
 
   it.each([
     [{ haizenScanMode: 'shelf' }, 403, 'HAIZEN_SCAN_MODE_MISMATCH'],
-    [{ haizenScanMode: 'grinding_arrival', siteKey: null }, 400, 'HAIZEN_SCAN_SITE_REQUIRED']
+    [{ haizenEdgeEnabled: false }, 403, 'HAIZEN_SCAN_MODE_MISMATCH'],
+    [{ siteKey: null }, 400, 'HAIZEN_SCAN_SITE_REQUIRED']
   ] as const)('rejects both endpoints for %j', async (settings, status, code) => {
-    vi.mocked(requireClientDevice).mockResolvedValue({ clientDevice: { ...device, ...settings } } as never);
+    vi.mocked(requireClientDevice).mockResolvedValue({ clientDevice: { ...grindingDevice, ...settings } } as never);
     const app = await appForTest();
     try {
       for (const options of [get, post]) {

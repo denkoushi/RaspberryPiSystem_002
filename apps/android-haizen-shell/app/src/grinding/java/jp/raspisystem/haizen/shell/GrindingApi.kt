@@ -6,7 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 internal class GrindingApi(private val key: String) {
-    class Rejected : IOException()
+    class Rejected(val status: Int? = null) : IOException()
 
     fun candidates(order: String): List<GrindingCandidate> {
         val rows = request("grinding-completion-candidates?orderNumber=$order").getJSONArray("candidates")
@@ -48,7 +48,7 @@ internal class GrindingApi(private val key: String) {
             }
             val status = connection.responseCode
             // 429 is a temporary refusal: keep the entry queued and send it again later.
-            if (status != 429 && (status in 400..499 || status in 300..399)) throw Rejected()
+            if (status != 429 && status in 300..499) throw Rejected(status)
             if (status !in 200..299) throw IOException("HTTP $status")
             return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
         } finally {

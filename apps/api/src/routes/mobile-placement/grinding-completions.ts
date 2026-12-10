@@ -6,6 +6,7 @@ import { env } from '../../config/env.js';
 import { ApiError } from '../../lib/errors.js';
 import { resolveLocationScopeContext } from '../../lib/location-scope-resolver.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
+import { isHaizenEdgeDevice } from '../../services/mobile-placement/haizen-edge-device.policy.js';
 import { listGrindingCompletionCandidates, setGrindingScanCompletion } from '../../services/production-schedule/grinding-planning-board/scan-completion.js';
 import { productionScheduleCompletionIntentBodySchema, toLegacyLocationKeyFromDeviceScope } from '../kiosk/production-schedule/shared.js';
 import { requireClientDevice } from '../kiosk/shared.js';
@@ -17,7 +18,7 @@ const completionBody = orderQuery.merge(productionScheduleCompletionIntentBodySc
 
 async function requireGrindingScope(clientKey: unknown) {
   const { clientDevice } = await requireClientDevice(clientKey);
-  if (clientDevice.haizenScanMode !== 'grinding_arrival') {
+  if (!isHaizenEdgeDevice(clientDevice) || clientDevice.haizenScanMode !== 'grinding_arrival') {
     throw new ApiError(403, 'この端末は研削スキャンに設定されていません', undefined, 'HAIZEN_SCAN_MODE_MISMATCH');
   }
   const scope = resolveLocationScopeContext(clientDevice);

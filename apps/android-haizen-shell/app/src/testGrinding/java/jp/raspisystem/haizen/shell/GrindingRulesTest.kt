@@ -16,12 +16,24 @@ class GrindingRulesTest {
     }
 
     @Test
-    fun acceptsEachOrderOnlyOnceInFiveSecondsEvenWhenOrdersAlternate() {
+    fun waitsFiveSecondsSinceEachOrderWasLastSeenEvenWhenOrdersAlternate() {
         val cooldown = GrindingScanCooldown()
         assertTrue(cooldown.accept("0012345678", 100))
         assertTrue(cooldown.accept("0012345679", 200))
         assertFalse(cooldown.accept("0012345678", 5099))
-        assertTrue(cooldown.accept("0012345678", 5100))
+        assertTrue(cooldown.accept("0012345679", 5200))
+        assertFalse(cooldown.accept("0012345678", 10098))
+        assertTrue(cooldown.accept("0012345678", 15098))
+    }
+
+    @Test
+    fun suppressesAnOrderThatStaysInViewBeyondFiveSeconds() {
+        val cooldown = GrindingScanCooldown()
+        assertTrue(cooldown.accept("0012345678", 0))
+        for (now in 100L..30_000L step 100) {
+            assertFalse(cooldown.accept("0012345678", now))
+        }
+        assertTrue(cooldown.accept("0012345678", 35_000))
     }
 
     @Test

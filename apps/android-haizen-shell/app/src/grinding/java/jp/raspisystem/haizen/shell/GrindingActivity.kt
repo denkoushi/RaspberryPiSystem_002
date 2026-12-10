@@ -38,14 +38,18 @@ class GrindingActivity : ComponentActivity() {
     private val cooldown = GrindingScanCooldown()
     private val beeper = GrindingBeeper()
     private val retry = Runnable { flush() }
+    private val expireChoice = Runnable { setCompleteMode(false) }
     private val history = mutableListOf<GrindingResult>()
     private val pendingUndos = mutableSetOf<String>()
     private var last: GrindingResult? = null
     private var clientKey = ""
+    private var keyGeneration = 0
     private var editingKey = false
     private var cameraStarted = false
     private var online = false
     private var sending = false
+    private var sendBlocked = false
+    private var consecutiveConflicts = 0
     private var reportedWaiting = false
     private var closed = false
     private var completeMode = false
@@ -88,11 +92,13 @@ class GrindingActivity : ComponentActivity() {
             prefs.edit().putString("pending", saved).commit()
         }
         clientKey = prefs.getString("clientKey", "").orEmpty()
+        sendBlocked = prefs.getBoolean("sendBlocked", false)
         connectivity = getSystemService(ConnectivityManager::class.java)
         online = connectivity.activeNetwork != null
         renderConnection()
         connectivity.registerDefaultNetworkCallback(networkEvents)
         if (clientKey.isEmpty()) editKey() else prepareCamera()
+        if (sendBlocked) outbox.first()?.let { showError(GrindingFeedback.ERROR, it) }
         flush()
     }
 
@@ -120,8 +126,10 @@ class GrindingActivity : ComponentActivity() {
             val entered = field.text.toString().trim()
             if (entered.isEmpty()) {
                 field.error = "クライアントキーを入力してください"
-            } else if (prefs.edit().putString("clientKey", entered).commit()) {
+            } else if (prefs.edit().putString("clientKey", entered).remove("sendBlocked").commit()) {
                 clientKey = entered
+                keyGeneration++
+                sendBlocked = false
                 dialog.dismiss()
                 prepareCamera()
             } else {
@@ -147,18 +155,25 @@ class GrindingActivity : ComponentActivity() {
         completeMode = enabled
         choiceGeneration++
         choosingOrder = null
+        main.removeCallbacks(expireChoice)
         screen.hideCandidates()
         screen.showMode(enabled)
     }
 
-    private fun onBarcode(raw: String?) {
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (choosingOrder != null) resetChoiceTimeout()
+    }
+
+    private fun resetChoiceTimeout() {
+        main.removeCallbacks(expireChoice)
+        main.postDelayed(expireChoice, 30_000)
+    }
+
+    private fun onBarcode(orders: List<String>) {
+        val now = SystemClock.elapsedRealtime()
+        val order = orders.filter { cooldown.accept(it, now) }.firstOrNull() ?: return
         if (editingKey || clientKey.isEmpty() || choosingOrder != null) return
-        val order = grindingOrderNumber(raw)
-        if (!cooldown.accept(order.orEmpty(), SystemClock.elapsedRealtime())) return
-        if (order == null) {
-            showError(GrindingFeedback.INVALID)
-            return
-        }
         if (completeMode) loadCandidates(order)
         else submit(operation(GrindingAction.ARRIVAL, order))
     }
@@ -166,16 +181,19 @@ class GrindingActivity : ComponentActivity() {
     private fun loadCandidates(order: String) {
         val generation = ++choiceGeneration
         choosingOrder = order
+        resetChoiceTimeout()
         request({ candidates(order) }) { result ->
             updateConnectivity(result)
             if (generation == choiceGeneration) {
                 val rows = result.getOrNull()
                 if (rows.isNullOrEmpty()) {
                     choosingOrder = null
+                    main.removeCallbacks(expireChoice)
                     val entry = operation(GrindingAction.COMPLETE, order)
                     if (rows == null) showError(GrindingFeedback.ERROR, entry)
                     else showResult(entry, GrindingFeedback.NONE)
                 } else {
+                    resetChoiceTimeout()
                     beeper.play(GrindingSound.READ)
                     screen.showCandidates(order, rows, { pick ->
                         if (generation == choiceGeneration) {
@@ -214,14 +232,29 @@ class GrindingActivity : ComponentActivity() {
 
     private fun flush() {
         main.removeCallbacks(retry)
-        if (sending || closed || editingKey || clientKey.isEmpty()) return
+        if (sending || closed || editingKey || sendBlocked || clientKey.isEmpty()) return
         val entry = outbox.first() ?: return
+        val sentWithKeyGeneration = keyGeneration
         sending = true
         request({ send(entry) }) { result ->
             sending = false
             updateConnectivity(result)
-            if (result.isSuccess || result.exceptionOrNull() is GrindingApi.Rejected) {
+            val rejection = result.exceptionOrNull() as? GrindingApi.Rejected
+            val status = rejection?.status
+            consecutiveConflicts = if (status == 409) consecutiveConflicts + 1 else 0
+            if (status == 401 || status == 403) {
+                if (sentWithKeyGeneration == keyGeneration) {
+                    sendBlocked = true
+                    prefs.edit().putBoolean("sendBlocked", true).apply()
+                    showError(GrindingFeedback.ERROR, entry)
+                } else {
+                    flush()
+                }
+                return@request
+            }
+            if (result.isSuccess || (rejection != null && (status != 409 || consecutiveConflicts >= 5))) {
                 if (outbox.removeFirst(entry.id)) {
+                    consecutiveConflicts = 0
                     reportedWaiting = false
                     pendingUndos.remove(entry.historyId)
                     if (result.isFailure) {

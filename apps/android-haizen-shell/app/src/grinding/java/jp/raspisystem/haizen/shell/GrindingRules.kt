@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.time.OffsetDateTime
 import java.util.Base64
 
 private val orderNumberPattern = Regex("[0-9]{10}")
@@ -16,9 +17,7 @@ internal class GrindingScanCooldown {
 
     fun accept(value: String, nowMs: Long): Boolean {
         seen.entries.removeAll { nowMs - it.value >= 5_000 }
-        if (value in seen) return false
-        seen[value] = nowMs
-        return true
+        return seen.put(value, nowMs) == null
     }
 }
 
@@ -77,15 +76,18 @@ internal class GrindingOutbox(
         return true
     }
 
-    private fun decode(saved: String): List<GrindingOperation> =
+    private fun decode(saved: String): List<GrindingOperation> = runCatching {
         DataInputStream(ByteArrayInputStream(Base64.getDecoder().decode(saved))).use { input ->
             buildList {
                 while (input.available() > 0) {
-                    add(GrindingOperation(
+                    val entry = GrindingOperation(
                         input.readUTF(), GrindingAction.valueOf(input.readUTF()), input.readUTF(),
                         input.readUTF(), input.readUTF(), input.readUTF(), input.readUTF()
-                    ))
+                    )
+                    OffsetDateTime.parse(entry.scannedAt)
+                    add(entry)
                 }
             }
         }
+    }.getOrElse { emptyList() }
 }

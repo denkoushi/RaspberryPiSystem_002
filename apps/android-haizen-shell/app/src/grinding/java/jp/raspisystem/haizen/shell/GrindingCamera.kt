@@ -20,7 +20,7 @@ import java.util.concurrent.Executors
 
 internal class GrindingCamera(
     context: Context,
-    private val onBarcode: (String?) -> Unit,
+    private val onBarcode: (List<String>) -> Unit,
     private val onCameraError: () -> Unit
 ) {
     private val main = ContextCompat.getMainExecutor(context)
@@ -59,12 +59,11 @@ internal class GrindingCamera(
                         scanner.process(InputImage.fromMediaImage(image, frame.imageInfo.rotationDegrees))
                             .addOnCompleteListener(main) { result ->
                                 frame.close()
-                                if (!closed) {
-                                    if (result.isSuccessful) {
-                                        val codes = result.result.filter { it.format == Barcode.FORMAT_CODE_128 }
-                                        val valid = codes.firstOrNull { grindingOrderNumber(it.rawValue) != null }
-                                        if (codes.isNotEmpty()) onBarcode(valid?.rawValue)
+                                if (!closed && result.isSuccessful) {
+                                    val orders = result.result.mapNotNull { barcode ->
+                                        if (barcode.format == Barcode.FORMAT_CODE_128) grindingOrderNumber(barcode.rawValue) else null
                                     }
+                                    if (orders.isNotEmpty()) onBarcode(orders)
                                 }
                             }
                     } catch (_: IllegalStateException) {

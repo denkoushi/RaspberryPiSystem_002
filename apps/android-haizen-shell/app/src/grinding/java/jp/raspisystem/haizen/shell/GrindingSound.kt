@@ -8,12 +8,12 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 internal enum class GrindingSound(private val gain: Double, private val square: Boolean, private vararg val tones: Tone) {
-    ARRIVAL(0.15, false, Tone(1760, 0, 100)),
-    COMPLETE(0.15, false, Tone(1320, 0, 90), Tone(1760, 120, 140)),
-    UNDO(0.15, false, Tone(1760, 0, 90), Tone(1175, 120, 140)),
-    READ(0.08, false, Tone(1568, 0, 50)),
-    QUEUED(0.08, false, Tone(880, 0, 70)),
-    ERROR(0.15, true, Tone(262, 0, 450));
+    ARRIVAL(0.6, false, Tone(1760, 0, 100)),
+    COMPLETE(0.6, false, Tone(1320, 0, 90), Tone(1760, 120, 140)),
+    UNDO(0.6, false, Tone(1760, 0, 90), Tone(1175, 120, 140)),
+    READ(0.3, false, Tone(1568, 0, 50)),
+    QUEUED(0.3, false, Tone(880, 0, 70)),
+    ERROR(0.6, true, Tone(262, 0, 450));
 
     data class Tone(val hz: Int, val startMs: Int, val durationMs: Int)
     val durationMs = tones.maxOf { it.startMs + it.durationMs }
@@ -38,7 +38,7 @@ internal class GrindingBeeper {
         audio.execute {
             try {
                 val track = AudioTrack.Builder()
-                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                     .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .setSampleRate(48_000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
@@ -52,10 +52,8 @@ internal class GrindingBeeper {
                 } finally {
                     track.release()
                 }
-            } catch (_: IllegalArgumentException) {
+            } catch (_: RuntimeException) {
                 // Sound output is unavailable on this device.
-            } catch (_: IllegalStateException) {
-                // A disconnected audio output can invalidate the track.
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
