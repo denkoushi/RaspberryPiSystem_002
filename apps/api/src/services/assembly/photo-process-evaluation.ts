@@ -3,30 +3,18 @@ import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
+import { logger } from '../../lib/logger.js';
+
+import { readPhotoProcessDraftHeads } from './photo-process-draft-heads.js';
 import { median } from './procedure-layout.js';
+import {
+  photoProcessAiSuggestionSchema, photoProcessSuggestionSchema, photoProcessSuggestionText, readNumber,
+  type PhotoProcessAiSuggestion, type PhotoProcessSuggestionLike,
+} from './photo-process-suggestion.js';
 
-const annotationValueSources = ['DRAWING', 'PROCEDURE', 'MEASURED'] as const;
+export { photoProcessAiSuggestionSchema, photoProcessSuggestionSchema };
+export type { PhotoProcessAiSuggestion, PhotoProcessSuggestionLike };
 
-export const photoProcessSuggestionSchema = z.strictObject({
-  badgeId: z.string().min(1).max(80),
-  values: z.array(z.strictObject({
-    fieldId: z.string().min(1).max(100),
-    definitionVersion: z.number().int().positive().max(2_147_483_647),
-    value: z.string().max(500),
-    source: z.enum(annotationValueSources).nullable(),
-  })).max(50),
-  text: z.string().max(5000),
-});
-
-export const photoProcessAiSuggestionSchema = photoProcessSuggestionSchema.extend({
-  generator: z.strictObject({
-    model: z.string().trim().min(1).max(200),
-    promptVersion: z.string().trim().min(1).max(200),
-  }),
-});
-
-export type PhotoProcessSuggestionLike = z.infer<typeof photoProcessSuggestionSchema>;
-export type PhotoProcessAiSuggestion = z.infer<typeof photoProcessAiSuggestionSchema>;
 export type PhotoProcessSplit = 'improvement' | 'holdout';
 export type PhotoProcessGold = PhotoProcessSuggestionLike & {
   annotationKey: string;
@@ -45,13 +33,38 @@ export function photoProcessAnnotationKey({ sha256, shootingTarget }: { sha256: 
 
 // Keep the input encoding and bucket rule fixed across runs and model versions.
 export function photoProcessSplit(sha256: string, shootingTarget: string): PhotoProcessSplit {
-  const bucket = createHash('sha256').update(`${sha256}\0${shootingTarget}`).digest()[0];
-  return bucket % 5 === 0 ? 'holdout' : 'improvement';
+  return photoProcessLearningSplit(sha256, shootingTarget) === 'holdout' ? 'holdout' : 'improvement';
+}
+
+export function photoProcessLearningSplit(sha256: string, shootingTarget: string): 'holdout' | 'examples' | 'scoring' {
+  const fingerprint = createHash('sha256').update(`${sha256}\0${shootingTarget}`).digest();
+  if (fingerprint[0] % 5 === 0) return 'holdout';
+  return fingerprint[1] % 2 === 0 ? 'examples' : 'scoring';
+}
+
+const savedConfirmationSchema = z.object({
+  values: photoProcessSuggestionSchema.shape.values,
+  aiSuggestion: photoProcessAiSuggestionSchema.nullable(),
+});
+
+export function readPhotoProcessConfirmation(row: { id: number; values: unknown; aiSuggestion: unknown }) {
+  const parsed = savedConfirmationSchema.safeParse(row);
+  if (!parsed.success) logger.warn({ confirmationId: row.id }, 'invalid_photo_process_confirmation');
+  return parsed.data;
 }
 
 type EvaluationDb = Pick<Prisma.TransactionClient, 'photoProcessAnnotation'>;
 
 export async function loadPhotoProcessGold(db: EvaluationDb, onlySplit?: PhotoProcessSplit): Promise<PhotoProcessGold[]> {
+  return (await loadPhotoProcessGoldWithSource(db, onlySplit)).map((row) => {
+    const { source, sha256, ...gold } = row;
+    void source;
+    void sha256;
+    return gold;
+  });
+}
+
+export async function loadPhotoProcessGoldWithSource(db: EvaluationDb, onlySplit?: PhotoProcessSplit) {
   const annotations = await db.photoProcessAnnotation.findMany({
     where: { confirmations: { some: {} } },
     select: {
@@ -59,29 +72,33 @@ export async function loadPhotoProcessGold(db: EvaluationDb, onlySplit?: PhotoPr
       shootingTarget: true,
       confirmations: {
         ...latestPhotoProcessConfirmation,
-        select: { badgeId: true, values: true, text: true, elapsedSeconds: true, aiSuggestion: true },
+        select: {
+          id: true, badgeId: true, values: true, text: true, elapsedSeconds: true, aiSuggestion: true,
+          source: { select: { partNumber: true, memo: true } },
+        },
       },
     },
   });
 
-  const gold: PhotoProcessGold[] = [];
-  for (const annotation of annotations) {
+  return annotations.flatMap((annotation) => {
     const split = photoProcessSplit(annotation.sha256, annotation.shootingTarget);
-    if (onlySplit && split !== onlySplit) continue;
+    if (onlySplit && split !== onlySplit) return [];
     const [latest] = annotation.confirmations;
     // Select the latest first, so an assisted confirmation cannot expose a stale human-only answer.
-    if (!latest || (split === 'holdout' && latest.aiSuggestion !== null)) continue;
-    gold.push({
+    if (!latest) return [];
+    const parsed = readPhotoProcessConfirmation(latest);
+    if (!parsed || (split === 'holdout' && parsed.aiSuggestion !== null)) return [];
+    return [{
       annotationKey: photoProcessAnnotationKey(annotation),
+      sha256: annotation.sha256,
       split,
       badgeId: latest.badgeId,
-      values: photoProcessSuggestionSchema.shape.values.parse(latest.values),
+      ...parsed,
       text: latest.text,
       elapsedSeconds: latest.elapsedSeconds,
-      aiSuggestion: photoProcessAiSuggestionSchema.nullable().parse(latest.aiSuggestion),
-    });
-  }
-  return gold;
+      source: { ...latest.source, shootingTarget: annotation.shootingTarget },
+    }];
+  });
 }
 
 export function loadPhotoProcessLearningExamples(db: EvaluationDb): Promise<PhotoProcessGold[]> {
@@ -91,18 +108,24 @@ export function loadPhotoProcessLearningExamples(db: EvaluationDb): Promise<Phot
 type PhotoProcessScore = {
   badgeMatch: boolean;
   kept: boolean;
+  keptIgnoringText: boolean;
   numericErrors: number;
   fieldOmissions: number;
 };
 
 function numericValue(value: string): number | null {
-  const normalized = value.normalize('NFKC').replace(/−/g, '-');
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(normalized)) return null;
-  const number = Number(normalized);
-  return Number.isFinite(number) ? number : null;
+  const read = readNumber(value, '');
+  return read && read.unit === '' ? read.number : null;
 }
 
-export function scorePhotoProcess(expected: PhotoProcessSuggestionLike, suggestion: PhotoProcessSuggestionLike | null): PhotoProcessScore {
+export function scorePhotoProcess(
+  expected: PhotoProcessSuggestionLike,
+  answer: Omit<PhotoProcessAiSuggestion, 'generator'> | null,
+): PhotoProcessScore {
+  // The editor saves blank fields; compare filled values only on both sides.
+  const filled = <T extends { value: string }>(values: readonly T[]) => values.filter(({ value }) => value.trim());
+  expected = { ...expected, values: filled(expected.values) };
+  const suggestion = answer && { ...answer, values: filled(answer.values) };
   const badgeMatch = suggestion?.badgeId === expected.badgeId;
   const values = new Map(suggestion?.values.map(({ fieldId, value }) => [fieldId, value.trim()]));
   let valuesMatch = values.size === expected.values.length && values.size === suggestion?.values.length;
@@ -125,9 +148,11 @@ export function scorePhotoProcess(expected: PhotoProcessSuggestionLike, suggesti
   for (const [fieldId, value] of values) {
     if (!expectedFilled.has(fieldId) && numericValue(value) !== null) numericErrors++;
   }
+  const keptIgnoringText = badgeMatch && valuesMatch;
   return {
     badgeMatch,
-    kept: suggestion !== null && badgeMatch && valuesMatch && suggestion.text.trim() === expected.text.trim(),
+    kept: suggestion !== null && keptIgnoringText && suggestion.text.trim() === expected.text.trim(),
+    keptIgnoringText,
     numericErrors,
     fieldOmissions,
   };
@@ -136,11 +161,13 @@ export function scorePhotoProcess(expected: PhotoProcessSuggestionLike, suggesti
 export function summarizePhotoProcessScores(scores: readonly (PhotoProcessScore & { elapsedSeconds: number })[]) {
   let badgeMatches = 0;
   let kept = 0;
+  let keptIgnoringText = 0;
   let numericErrors = 0;
   let fieldOmissions = 0;
   for (const score of scores) {
     badgeMatches += Number(score.badgeMatch);
     kept += Number(score.kept);
+    keptIgnoringText += Number(score.keptIgnoringText);
     numericErrors += score.numericErrors;
     fieldOmissions += score.fieldOmissions;
   }
@@ -149,6 +176,7 @@ export function summarizePhotoProcessScores(scores: readonly (PhotoProcessScore 
     cases,
     badgeMatchRate: cases ? badgeMatches / cases : null,
     keptRate: cases ? kept / cases : null,
+    keptIgnoringTextRate: cases ? keptIgnoringText / cases : null,
     numericErrors,
     fieldOmissions,
     medianElapsedSeconds: cases ? median(scores.map(({ elapsedSeconds }) => elapsedSeconds)) : null,
@@ -157,7 +185,9 @@ export function summarizePhotoProcessScores(scores: readonly (PhotoProcessScore 
 
 export const emptyPhotoProcessBaseline = null;
 
-export function photoProcessTemplateBaseline(learningExamples: readonly PhotoProcessGold[]): PhotoProcessSuggestionLike | null {
+export function photoProcessTemplateBaseline(
+  learningExamples: readonly PhotoProcessGold[], badgeNames: ReadonlyMap<string, string>,
+) {
   const counts = new Map<string, number>();
   for (const { badgeId, split } of learningExamples) {
     if (split === 'improvement') counts.set(badgeId, (counts.get(badgeId) ?? 0) + 1);
@@ -170,7 +200,15 @@ export function photoProcessTemplateBaseline(learningExamples: readonly PhotoPro
       mostFrequentCount = count;
     }
   }
-  return mostFrequentBadge === null ? null : { badgeId: mostFrequentBadge, values: [], text: '' };
+  const badgeId = mostFrequentBadge;
+  if (badgeId === null) return null;
+  const badgeName = badgeNames.get(badgeId) ?? null;
+  return {
+    badgeId,
+    forTarget: (shootingTarget: string): PhotoProcessSuggestionLike => ({
+      badgeId, values: [], text: photoProcessSuggestionText(shootingTarget, badgeName, []),
+    }),
+  };
 }
 
 export function summarizePhotoProcessEvaluation(pairs: readonly { baseline: PhotoProcessScore; candidate: PhotoProcessScore }[]) {
@@ -211,4 +249,39 @@ export function countPhotoProcessStepOmissions(expected: readonly string[], prop
     }
   }
   return expected.length - matched[proposed.length];
+}
+
+function procedurePhotoCell(x: number, y: number, width: number, height: number): number {
+  return (y + height / 2 < 0.5 ? 0 : 2) + (x + width / 2 < 0.5 ? 0 : 1);
+}
+
+export async function evaluatePhotoProcessProcedureSteps(
+  db: Pick<Prisma.TransactionClient, 'photoProcessProcedureDraft'>,
+  partNumber?: string,
+) {
+  const heads = await readPhotoProcessDraftHeads(db, { partNumber, orderBy: [{ zIndex: 'asc' }, { id: 'asc' }] });
+
+  let total = 0;
+  let count = 0;
+  for (const { steps, head } of heads) {
+    // The generated root already used one save to place the initial overlays.
+    if (head.editVersion <= (head.revisionNumber === 1 ? 1 : 0)) continue;
+    const byHash = new Map(steps.map(({ sha256, annotationKey }) => [sha256, annotationKey]));
+    const images = head.document.overlayElements.filter(({ kind }) => kind === 'IMAGE').map(({ id, asset, pageIndex, xRatio, yRatio, widthRatio, heightRatio }) => {
+      const x = Number(xRatio);
+      const y = Number(yRatio);
+      const cell = procedurePhotoCell(x, y, Number(widthRatio), Number(heightRatio));
+      const key = byHash.get(asset?.sha256 ?? '') ?? byHash.get(asset?.derivedFromAsset?.sha256 ?? '');
+      return { pageIndex, cell, x, y, key: key ?? `image:${id}` };
+    });
+    images.sort((a, b) => a.pageIndex - b.pageIndex || a.cell - b.cell || a.y - b.y || a.x - b.x);
+    const expected = images.map(({ key }) => key);
+    const proposed = steps.map(({ annotationKey }) => annotationKey);
+    const retained = new Set(expected);
+    // Count generated steps the editor removed as well as omissions from the corrected sequence.
+    const removed = proposed.filter((key) => !retained.has(key)).length;
+    total += countPhotoProcessStepOmissions(expected, proposed) + removed;
+    count++;
+  }
+  return { total, count };
 }

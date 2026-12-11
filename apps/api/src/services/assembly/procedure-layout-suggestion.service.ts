@@ -8,7 +8,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { AssemblyProcedureImageStorage } from '../../lib/assembly-procedure-image-storage.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
-import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
+import { createBusinessHermesSession } from '../inference/runtime/business-hermes-session.js';
 import type { TextCompletionPort } from '../inference/ports/text-completion.port.js';
 import type { VisionCompletionPort } from '../inference/ports/vision-completion.port.js';
 import type { AccessPasswordCaller } from '../production-schedule/production-schedule-settings.service.js';
@@ -167,13 +167,12 @@ export class ProcedureLayoutSuggestionService {
     const addedElementIds: string[] = [];
     const texts = elements.filter((element): element is OverlayTextElement => element.kind === 'TEXT');
     // Hold the runtime across the text and photo calls, like the knowledge worker does.
-    const runtime = getLocalLlmRuntimeController();
-    let held = false;
+    const session = createBusinessHermesSession({ skip: false });
     let llmAvailable = true;
     try {
     try {
       params.signal.throwIfAborted();
-      if (runtime) { await runtime.ensureReady('business_hermes'); held = true; }
+      await session.ensureReady();
     } catch {
       params.signal.throwIfAborted();
       llmAvailable = false;
@@ -254,7 +253,7 @@ export class ProcedureLayoutSuggestionService {
         } catch { params.signal.throwIfAborted(); }
       }
     }
-    } finally { if (held && runtime) await runtime.release('business_hermes'); }
+    } finally { await session.release(); }
     try {
       params.signal.throwIfAborted();
       const result = arrangeProcedureLayout({ elements, page: pageSize, rows, originalElements: params.elements });

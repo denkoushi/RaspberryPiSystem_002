@@ -25,6 +25,7 @@ try:  # Direct systemd execution has no package context.
         DEFAULT_REPOSITORY,
         DEFAULT_RESERVE_BYTES,
         CapacityReport,
+        InsufficientCapacityError,
         ResticMaintenanceError,
         ResticRepository,
         ResticRepositoryConfig,
@@ -54,6 +55,7 @@ except ImportError:  # pragma: no cover - exercised by the installed script.
         DEFAULT_REPOSITORY,
         DEFAULT_RESERVE_BYTES,
         CapacityReport,
+        InsufficientCapacityError,
         ResticMaintenanceError,
         ResticRepository,
         ResticRepositoryConfig,
@@ -381,9 +383,13 @@ class Runner:
                     else artifact.total_bytes
                 )
                 try:
-                    self.repository.remote_capacity(required_bytes)
+                    capacity = self.repository.remote_capacity(required_bytes)
+                except InsufficientCapacityError as error:
+                    self._record_capacity(error.report)
+                    raise RunnerError("Google Drive capacity is insufficient", EXIT_CAPACITY) from error
                 except ResticRepositoryError as error:
                     raise RunnerError("Google Drive capacity is insufficient", EXIT_CAPACITY) from error
+                self._record_capacity(capacity)
                 self._raise_if_interrupted()
                 if not repository_already_exists:
                     self.repository.init()
@@ -438,26 +444,38 @@ class Runner:
                 raise RunnerError("restic backup failed", EXIT_SNAPSHOT) from error
 
     def _record_success(self) -> None:
-        """Record the last success time for the API's stale-backup notice."""
+        self._write_notice_status(
+            "backup-status-google-drive-dr.json",
+            {"lastSuccessAt": datetime.now(timezone.utc).isoformat(timespec="seconds")},
+            "success_marker_failed",
+        )
 
+    def _record_capacity(self, report: CapacityReport) -> None:
+        self._write_notice_status(
+            "backup-capacity-google-drive-dr.json",
+            {
+                "freeBytes": report.free_bytes,
+                "minimumFreeBytes": report.required_bytes + report.reserve_bytes,
+            },
+            "capacity_marker_failed",
+        )
+
+    def _write_notice_status(self, filename: str, fields: dict[str, str | int], failure_stage: str) -> None:
         directory = self.config.project_root / "alerts"
         temporary: str | None = None
         try:
             directory.mkdir(exist_ok=True)
-            payload = {
-                "contractVersion": 1,
-                "lastSuccessAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            }
+            payload = {"contractVersion": 1, **fields}
             descriptor, temporary = tempfile.mkstemp(
                 prefix=".backup-status-", suffix=".tmp", dir=directory
             )
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 json.dump(payload, handle, separators=(",", ":"))
             os.chmod(temporary, 0o644)
-            os.replace(temporary, directory / "backup-status-google-drive-dr.json")
+            os.replace(temporary, directory / filename)
             temporary = None
         except OSError:
-            emit("success_marker_failed")
+            emit(failure_stage)
         finally:
             if temporary is not None:
                 with contextlib.suppress(OSError):

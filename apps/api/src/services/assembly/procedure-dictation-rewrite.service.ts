@@ -1,7 +1,7 @@
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
-import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
+import { createBusinessHermesSession } from '../inference/runtime/business-hermes-session.js';
 import type { TextCompletionPort } from '../inference/ports/text-completion.port.js';
 import { buildProcedureDictationMessages, type ProcedureDictationLearning, type ProcedureDictationRewriteInput } from './procedure-dictation-prompt.js';
 import { loadAdoptedDictationLearning } from './procedure-dictation-learning.js';
@@ -46,14 +46,13 @@ export class ProcedureDictationRewriteService {
       input.signal.throwIfAborted();
       const learning = input.documentId ? await loadAdoptedDictationLearning(input.documentId, input.signal) : undefined;
       input.signal.throwIfAborted();
-      const runtime = getLocalLlmRuntimeController();
-      let held = false;
+      const session = createBusinessHermesSession({ skip: false });
       try {
-        if (runtime) { await runtime.ensureReady('business_hermes'); held = true; }
+        await session.ensureReady();
         input.signal.throwIfAborted();
         return { text: await completeProcedureDictation(this.text ?? getInferenceRuntime().createTextCompletionPort(), { ...input, learning }) };
       } finally {
-        if (held && runtime) await runtime.release('business_hermes');
+        await session.release();
       }
     } catch (error) {
       logger.warn({ err: error, mode: input.mode, aborted: input.signal.aborted }, 'assembly_procedure_dictation_rewrite_failed');

@@ -16,9 +16,11 @@ import type { WorkInstructionReadService } from '../work-instructions/work-instr
 import { getWorkInstructionServices } from '../work-instructions/work-instruction-service.factory.js';
 import { resolveActiveAssemblyOperatorNfcUid } from './assembly-operator-nfc-resolve.service.js';
 import {
-  latestPhotoProcessConfirmation, photoProcessAnnotationKey,
+  latestPhotoProcessConfirmation, photoProcessAnnotationKey, photoProcessSplit,
   type PhotoProcessAiSuggestion, type PhotoProcessSuggestionLike,
 } from './photo-process-evaluation.js';
+import { storedPhotoProcessSuggestionSchema } from './photo-process-suggestion.js';
+import { compareStrings } from './procedure-published-examples.js';
 
 type Reader = Pick<WorkInstructionReadService, 'readPublishedGroup' | 'readPublishedGroupsByKeys' | 'readAsset'>;
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
@@ -94,7 +96,7 @@ export class PhotoProcessAnnotationService {
       this.db.photoProcessAnnotationSource.findMany({ distinct: ['partNumber'], select: { partNumber: true } }),
     ]);
     const partNumbers = [...new Set([...published.map(({ partNumber }) => partNumber!), ...retained.map(({ partNumber }) => partNumber)])]
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      .sort(compareStrings);
     if (partNumbers.length === 0) return { parts: [] };
 
     const [names, machinesByNumber] = await Promise.all([
@@ -214,11 +216,26 @@ export class PhotoProcessAnnotationService {
     const rank = (photo: DraftPhoto) => rowRank.get(photo.rowId) ?? Number.MAX_SAFE_INTEGER;
     photos.sort((a, b) => a.shootingTarget.localeCompare(b.shootingTarget, 'ja') || rank(a) - rank(b)
       || a.rowId.localeCompare(b.rowId) || a.step - b.step);
+    const suggestionKeys = new Set(photos.filter(({ sha256, shootingTarget }) =>
+      photoProcessSplit(sha256, shootingTarget) !== 'holdout').map(photoProcessAnnotationKey));
+    const rows = suggestionKeys.size ? await this.db.photoProcessSuggestion.findMany({
+      where: { sha256: { in: [...new Set(photos.map(({ sha256 }) => sha256))] } },
+      select: { sha256: true, shootingTarget: true, badgeId: true, values: true, text: true, checks: true, generator: true },
+    }) : [];
+    const suggestions = new Map(rows.flatMap(({ sha256, shootingTarget, ...suggestion }) => {
+      const key = photoProcessAnnotationKey({ sha256, shootingTarget });
+      if (!suggestionKeys.has(key)) return [];
+      const parsed = storedPhotoProcessSuggestionSchema.safeParse(suggestion);
+      return parsed.success ? [[key, parsed.data] as const] : [];
+    }));
     return {
       partNumber,
       partName: partName?.partName ?? null,
       machineNames: machineNames.get(partNumber) ?? [],
-      photos: photos.map((photo) => ({ ...photo, confirmation: byIdentity.get(photoProcessAnnotationKey(photo)) ?? null })),
+      photos: photos.map((photo) => {
+        const key = photoProcessAnnotationKey(photo);
+        return { ...photo, confirmation: byIdentity.get(key) ?? null, suggestion: suggestions.get(key) ?? null };
+      }),
     };
   }
 
@@ -249,7 +266,7 @@ export class PhotoProcessAnnotationService {
     }
   }
 
-  private async readRetainedImage(sha256: string) {
+  async readRetainedImage(sha256: string) {
     try {
       return await this.store.read(originalKey(sha256), { verifyIntegrity: true });
     } catch (error) {

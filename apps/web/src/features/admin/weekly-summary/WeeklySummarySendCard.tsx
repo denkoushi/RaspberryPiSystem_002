@@ -183,7 +183,7 @@ export function WeeklySummarySendCard() {
           <section className={paneClass}>
             <div className="mb-2.5 flex items-baseline justify-between gap-2">
               <h3 className="font-bold text-slate-700">宛先</h3>
-              <span className="text-[13px] tabular-nums text-slate-500">宛先 {toCount}件 ・ Cc {recipients.length - toCount}件</span>
+              <span className="text-[13px] tabular-nums text-slate-500">{kindLabel.to} {toCount}件 ・ {kindLabel.cc} {recipients.length - toCount}件</span>
             </div>
             <div className="flex max-h-[212px] flex-col gap-1.5 overflow-y-auto pr-0.5">
               {recipients.length === 0 && <p className="rounded-lg border border-dashed border-slate-500 p-4 text-center text-slate-500">宛先がありません</p>}
@@ -213,7 +213,7 @@ export function WeeklySummarySendCard() {
             )}>
               <select aria-label="宛先か Cc か" value={kind} onChange={(event) => setKind(event.target.value === 'cc' ? 'cc' : 'to')}
                 className="h-[38px] shrink-0 rounded-l-md border-r border-slate-200 bg-slate-100 px-1 text-sm font-bold">
-                <option value="to">宛先</option><option value="cc">Cc</option>
+                {(['to', 'cc'] as const).map((option) => <option key={option} value={option}>{kindLabel[option]}</option>)}
               </select>
               <input ref={addInput} aria-label="追加する宛先" aria-invalid={!!addError} placeholder="アドレスの@より前" inputMode="email" spellCheck={false}
                 className="h-[38px] min-w-0 flex-1 px-2 text-base font-semibold"

@@ -1,10 +1,16 @@
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
 
+import { ApiError } from '../../lib/errors.js';
 import { PhotoProcessAnnotationService } from '../../services/assembly/photo-process-annotation.service.js';
 import { photoProcessBadgeColors, PhotoProcessBadgeService } from '../../services/assembly/photo-process-badge.service.js';
 import { photoProcessAiSuggestionSchema, photoProcessSuggestionSchema } from '../../services/assembly/photo-process-evaluation.js';
+import { readPhotoProcessMetrics } from '../../services/assembly/photo-process-metrics.service.js';
+import { PhotoProcessProcedureService } from '../../services/assembly/photo-process-procedure.service.js';
+import { PhotoProcessSuggestionService } from '../../services/assembly/photo-process-suggestion.service.js';
+import { normalizeWorkInstructionPartNumber } from '../../services/work-instructions/domain/normalization.js';
 import { requireClientDevice } from '../kiosk/shared.js';
+import { resolveAssemblyProcedureEditActor } from './procedure-document-edit-leases.js';
 
 const label = z.string().trim().min(1).max(200);
 const id = z.string().guid();
@@ -33,17 +39,40 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
   allowWriteKiosk: preHandlerHookHandler;
   annotations?: Pick<PhotoProcessAnnotationService, 'listParts' | 'readDraft' | 'readImage' | 'confirm'>;
   badges?: Pick<PhotoProcessBadgeService, 'list' | 'add' | 'change'>;
+  suggestions?: Pick<PhotoProcessSuggestionService, 'generateForPart'>;
+  procedures?: Pick<PhotoProcessProcedureService, 'createDraftDocument'>;
 }) {
   const annotations = options.annotations ?? new PhotoProcessAnnotationService();
   const badges = options.badges ?? new PhotoProcessBadgeService();
+  const suggestions = options.suggestions ?? new PhotoProcessSuggestionService(undefined, annotations);
+  const procedures = options.procedures ?? new PhotoProcessProcedureService();
   const path = '/assembly/photo-process-annotations';
   const view = { preHandler: options.allowView };
   const write = { preHandler: options.allowWriteKiosk };
+
+  app.get(`${path}/metrics`, view, async () => readPhotoProcessMetrics());
 
   app.get(`${path}/parts`, view, async () => annotations.listParts());
 
   app.get(`${path}/draft`, view, async (request) =>
     annotations.readDraft(z.object({ partNumber: label }).parse(request.query).partNumber));
+
+  app.post(`${path}/parts/:partNumber/procedure-draft`, write, async (request, reply) => {
+    const { partNumber } = z.object({ partNumber: label }).parse(request.params);
+    const actor = await resolveAssemblyProcedureEditActor(request);
+    if (!actor) throw new ApiError(401, '認証が必要です');
+    return reply.code(201).send(await procedures.createDraftDocument(partNumber, actor));
+  });
+
+  app.post(`${path}/parts/:partNumber/suggestions`, write, async (request, reply) => {
+    const { partNumber: input } = z.object({ partNumber: label }).parse(request.params);
+    const partNumber = normalizeWorkInstructionPartNumber(input);
+    if (!partNumber) throw new ApiError(400, '品番が必要です');
+    // The service joins a request for a part that is already waiting or running.
+    void suggestions.generateForPart(partNumber)
+      .catch((err) => request.log.warn({ err, partNumber }, 'photo process suggestion job failed'));
+    return reply.code(202).send();
+  });
 
   app.get(`${path}/photos/:assetId`, {
     ...view, config: { rateLimit: { max: 600, timeWindow: '1 minute' } },

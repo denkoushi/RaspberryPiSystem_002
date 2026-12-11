@@ -406,3 +406,23 @@
     margin-inline-start: 0;
   }
 }
+
+.photo-process-part-search-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  padding: 0;
+  border: 0;
+  background: rgb(0 0 0 / 45%);
+  cursor: default;
+}
+.photo-process-part-search-panel {
+  position: absolute;
+  z-index: 11;
+  width: min(604px, calc(100% - 16px));
+  overflow: auto;
+  border: 1px solid #324059;
+  border-radius: 12px;
+  background: #050810;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 55%);
+}

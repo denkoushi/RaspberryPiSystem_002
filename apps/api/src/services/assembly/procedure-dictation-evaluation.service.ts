@@ -4,7 +4,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
 import { InferenceDeferredError, type TextCompletionPort } from '../inference/ports/text-completion.port.js';
-import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
+import { createBusinessHermesSession } from '../inference/runtime/business-hermes-session.js';
 import {
   dictationCaseSplit, dictationFeedbackCase, scoreDictation, summarizeDictationEvaluation, type DictationCase, type DictationEvaluationSnapshot,
 } from './procedure-dictation-evaluation.js';
@@ -54,13 +54,9 @@ export async function evaluateProcedureDictation(
     ]);
     learning = candidateLearning;
     signal?.throwIfAborted();
-    const runtime = options.manageRuntime === false ? null : getLocalLlmRuntimeController();
-    let held = false;
+    const session = createBusinessHermesSession({ skip: options.manageRuntime === false || !cases.length || background });
     try {
-      if (cases.length && runtime && !background) {
-        await runtime.ensureReady('business_hermes');
-        held = true;
-      }
+      await session.ensureReady();
       const text = options.text ?? getInferenceRuntime().createTextCompletionPort();
       let deferred = false;
       const measure = async (test: DictationCase, learning?: ProcedureDictationLearning) => {
@@ -83,7 +79,7 @@ export async function evaluateProcedureDictation(
         if (deferred || signal?.aborted) break;
       }
     } finally {
-      if (held && runtime) await runtime.release('business_hermes');
+      await session.release();
     }
     signal?.throwIfAborted();
   } catch (error) {

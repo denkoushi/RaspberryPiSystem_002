@@ -15,15 +15,15 @@ const BLANK = '\u3000';
 export const keyBase = 'h-[60px] rounded-[10px] border border-inv-line2 bg-inv-s2 p-0 font-extrabold disabled:border-[#141a24] disabled:bg-transparent disabled:text-[#3a4558]';
 const functionKeys = new Set(['゛', '゜', 'ー', '-', 'クリア', '⌫']);
 
-export function ViewerSearchKeyboard({ keys, isEnabled, onKey, large = false }: {
-  keys: string[]; isEnabled: (key: string) => boolean; onKey: (key: string) => void; large?: boolean;
+export function ViewerSearchKeyboard({ keys, isEnabled, onKey, large = false, compact = false }: {
+  keys: string[]; isEnabled: (key: string) => boolean; onKey: (key: string) => void; large?: boolean; compact?: boolean;
 }) {
-  const base = large ? keyBase + ' !h-[68px]' : keyBase;
-  return <div className={large ? 'grid grid-cols-10 gap-2' : 'grid grid-cols-10 gap-1.5'}>
+  const base = large ? keyBase + ' !h-[68px]' : compact ? keyBase + ' !h-[52px]' : keyBase;
+  return <div className={large ? 'grid grid-cols-10 gap-2' : compact ? 'grid grid-cols-[repeat(10,minmax(0,52px))] gap-1.5' : 'grid grid-cols-10 gap-1.5'}>
     {keys.map((key, position) => key === BLANK
       ? <button key={position} type="button" tabIndex={-1} aria-hidden="true" disabled className={`${base} invisible`} />
       : <button key={position} type="button" aria-label={key === '⌫' ? '1文字消す' : undefined} disabled={!isEnabled(key)} onClick={() => onKey(key)}
-        className={`${base} ${functionKeys.has(key) ? `${key === 'クリア' && !large ? 'text-lg' : 'text-xl'} text-[#c9d2e0]` : large ? 'text-[32px] text-inv-text' : 'text-2xl text-inv-text'}`}>{key}</button>)}
+        className={`${base} ${functionKeys.has(key) ? `${key === 'クリア' && !large ? (compact ? 'text-sm' : 'text-lg') : compact ? 'text-lg' : 'text-xl'} text-[#c9d2e0]` : large ? 'text-[32px] text-inv-text' : compact ? 'text-[22px] text-inv-text' : 'text-2xl text-inv-text'}`}>{key}</button>)}
   </div>;
 }
 
@@ -35,9 +35,11 @@ type SearchKeyboardProps<F extends string, E extends Record<F, string>> = {
   fieldKeys?: (field: F) => string[][] | null;
   renderHit: (entry: E, words: Record<F, string>) => ReactElement;
   onClose: (words: Record<F, string>) => void;
+  /** Mouse screens: fixed 52px keys in a panel the caller sizes, instead of filling the screen. */
+  compact?: boolean;
 };
 
-export function SearchKeyboardOverlay<F extends string, E extends Record<F, string>>({ fields, index, initialWords, fieldKeys, renderHit, onClose }: SearchKeyboardProps<F, E>) {
+export function SearchKeyboardOverlay<F extends string, E extends Record<F, string>>({ fields, index, initialWords, fieldKeys, renderHit, onClose, compact = false }: SearchKeyboardProps<F, E>) {
   const [words, setWords] = useState(initialWords);
   const [active, setActive] = useState<F>(() => fields.find(([field]) => !initialWords[field])?.[0] ?? fields[0][0]);
   const [kana, setKana] = useState(true);
@@ -60,28 +62,28 @@ export function SearchKeyboardOverlay<F extends string, E extends Record<F, stri
     setWords(current => ({ ...current, [active]: key === '⌫' ? current[active].slice(0, -1) : pressViewerKey(current[active], key) }));
   };
   const keys = (ownKeys ?? (kana ? kanaRows : alnumRows)).flat();
-  return <div className="absolute inset-0 z-10 flex flex-col bg-[#050810]">
-    <div className="min-h-0 flex-1 overflow-y-auto border-b border-inv-line">
+  return <div className={compact ? 'flex flex-col bg-[#050810]' : 'absolute inset-0 z-10 flex flex-col bg-[#050810]'}>
+    <div className={compact ? 'h-[336px] overflow-y-auto border-b border-inv-line' : 'min-h-0 flex-1 overflow-y-auto border-b border-inv-line'}>
       {hits.slice(0, MAX_SHOWN_HITS).map(entry => renderHit(entry, words))}
     </div>
     <div className="flex shrink-0 flex-col gap-2 bg-[#0b1019] px-3 pb-3.5 pt-2.5">
       <div className="flex items-center gap-2">
-        <div role="group" aria-label="探す項目" className="grid min-w-0 flex-1 grid-cols-5 gap-1.5">
+        <div role="group" aria-label="探す項目" className={`grid min-w-0 flex-1 gap-1.5 ${compact ? 'grid-cols-4' : 'grid-cols-5'}`}>
           {fields.map(([field, label]) => {
             const on = active === field;
             const labelColor = on ? 'text-[#c4baff]' : 'text-inv-muted';
             return <button key={field} type="button" aria-pressed={on} onClick={() => setActive(field)}
-              className={`flex h-[60px] min-w-0 flex-col justify-center rounded-xl border-2 px-2.5 py-0.5 text-left ${on ? 'border-inv-violet bg-inv-violet/[.12]' : 'border-inv-line2 bg-[#090d14]'}`}>
+              className={`flex ${compact ? 'h-[52px]' : 'h-[60px]'} min-w-0 flex-col justify-center rounded-xl border-2 px-2.5 py-0.5 text-left ${on ? 'border-inv-violet bg-inv-violet/[.12]' : 'border-inv-line2 bg-[#090d14]'}`}>
               {words[field]
-                ? <><span className={`text-[15px] font-bold ${labelColor}`}>{label}</span><span className="truncate text-[22px] font-extrabold leading-tight text-inv-text">{words[field]}</span></>
-                : <span className={`text-lg font-bold ${labelColor}`}>{label}</span>}
+                ? <><span className={`${compact ? 'text-[13px]' : 'text-[15px]'} font-bold ${labelColor}`}>{label}</span><span className={`truncate ${compact ? 'text-[17px]' : 'text-[22px]'} font-extrabold leading-tight text-inv-text`}>{words[field]}</span></>
+                : <span className={`${compact ? 'text-base' : 'text-lg'} font-bold ${labelColor}`}>{label}</span>}
             </button>;
           })}
         </div>
-        <button type="button" className="h-14 w-[76px] shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 text-xl font-extrabold text-inv-text disabled:border-[#141a24] disabled:bg-transparent disabled:text-[#3a4558]" disabled={ownKeys !== null} onClick={() => setKana(value => !value)}>{kana ? '英数' : 'かな'}</button>
-        <button type="button" aria-label="やめる" className="h-14 w-[60px] shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 text-[30px] font-bold text-inv-text" onClick={() => onClose(words)}>×</button>
+        <button type="button" className={`${compact ? 'h-[52px] w-16 text-[17px]' : 'h-14 w-[76px] text-xl'} shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 font-extrabold text-inv-text disabled:border-[#141a24] disabled:bg-transparent disabled:text-[#3a4558]`} disabled={ownKeys !== null} onClick={() => setKana(value => !value)}>{kana ? '英数' : 'かな'}</button>
+        <button type="button" aria-label="やめる" className={`${compact ? 'h-[52px] w-[52px] text-[26px]' : 'h-14 w-[60px] text-[30px]'} shrink-0 rounded-xl border border-inv-line2 bg-inv-s2 p-0 font-bold text-inv-text`} onClick={() => onClose(words)}>×</button>
       </div>
-      <ViewerSearchKeyboard keys={keys} isEnabled={isEnabled} onKey={press} />
+      <ViewerSearchKeyboard keys={keys} isEnabled={isEnabled} onKey={press} compact={compact} />
     </div>
   </div>;
 }
