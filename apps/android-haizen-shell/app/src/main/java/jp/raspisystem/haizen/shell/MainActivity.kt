@@ -9,11 +9,15 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.view.WindowManager
@@ -39,6 +43,11 @@ import java.io.FileNotFoundException
 import java.util.concurrent.FutureTask
 
 class MainActivity : ComponentActivity() {
+    private val nightIdle = ViewerNightIdle()
+    private val nightHandler = Handler(Looper.getMainLooper())
+    private val nightCheck = Runnable { checkNight() }
+    private var nightDark: View? = null
+    private var nightShown = false
     private lateinit var appUpdater: AppUpdater
     private lateinit var webView: WebView
     private var scanning = false
@@ -172,6 +181,13 @@ class MainActivity : ComponentActivity() {
         val updateBanner = TextView(this)
         layout.addView(updateBanner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
             (40 * resources.displayMetrics.density).toInt(), Gravity.TOP))
+        if (BuildConfig.HAIZEN_VIEWER) {
+            nightDark = View(this).apply {
+                setBackgroundColor(Color.BLACK)
+                visibility = View.GONE
+            }
+            layout.addView(nightDark, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
         appUpdater = AppUpdater(this, updateBanner) { LocalDataPrefetchWorker.clientKey(this) }
         setContentView(layout)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -187,7 +203,37 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (::appUpdater.isInitialized) appUpdater.onResume()
-        if (BuildConfig.HAIZEN_VIEWER) LocalDataPrefetchWorker.fetchOnce(this)
+        if (BuildConfig.HAIZEN_VIEWER) {
+            LocalDataPrefetchWorker.fetchOnce(this)
+            checkNight()
+        }
+    }
+
+    private fun checkNight() {
+        nightHandler.removeCallbacks(nightCheck)
+        val dark = nightIdle.shouldBeDark(ViewerNightSchedule.isDarkNow(), SystemClock.elapsedRealtime())
+        if (dark != nightShown) {
+            nightShown = dark
+            nightDark?.visibility = if (dark) View.VISIBLE else View.GONE
+            window.attributes = window.attributes.apply {
+                screenBrightness = if (dark) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            }
+        }
+        nightHandler.postDelayed(nightCheck, 60_000L)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!BuildConfig.HAIZEN_VIEWER || !nightShown) return super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            nightIdle.wake(SystemClock.elapsedRealtime())
+            checkNight()
+        }
+        return true
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (BuildConfig.HAIZEN_VIEWER) nightIdle.active(SystemClock.elapsedRealtime())
     }
 
     private fun localDataResponse(request: WebResourceRequest): WebResourceResponse? {
@@ -398,6 +444,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        nightHandler.removeCallbacks(nightCheck)
         // A permission dialog may pause us before a recognizer exists. Its launcher
         // owns that request; cancel only a running recognizer here.
         if (speechRecognizer != null) cancelSpeech()
