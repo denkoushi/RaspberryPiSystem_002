@@ -1,6 +1,4 @@
-import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ZodError } from 'zod';
 
 import { ApiError } from '../../../../lib/errors.js';
 
@@ -18,37 +16,8 @@ vi.mock('../../../../services/production-schedule/grinding-planning-board/pairs.
   getPlanningPairSuggestions: mocks.suggestions
 }));
 
-import { createInMemoryLeaderboardShellSnapshotStore } from '../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js';
-import { registerProductionScheduleGrindingPlanningBoardRoute } from '../grinding-planning-board.js';
+import { createApp } from './planning-board-route-test-app.js';
 
-function createApp(requireClientDevice: (rawClientKey: unknown) => Promise<unknown>, siteKey = 'site-a') {
-  const app = Fastify();
-  app.setErrorHandler((error, _request, reply) => {
-    const statusCode = error instanceof ZodError
-      ? 400
-      : typeof (error as { statusCode?: unknown }).statusCode === 'number'
-      ? (error as { statusCode: number }).statusCode
-      : 500;
-    void reply.code(statusCode).send({ error: error.message });
-  });
-  const clientDevice = { id: 'device-1', apiKey: 'key-1', name: 'terminal-1', location: 'site-a', statusClientId: null };
-  const scope = {
-    deviceScopeKey: 'site-a - terminal-1',
-    siteKey,
-    deviceName: 'terminal-1',
-    infraHost: 'terminal-1',
-    credentialIdentity: { clientDeviceId: 'device-1', apiKey: 'key-1', statusClientId: null }
-  };
-  return registerProductionScheduleGrindingPlanningBoardRoute(app, {
-    requireClientDevice: async (rawClientKey) => ({
-      clientKey: String(rawClientKey ?? ''),
-      clientDevice: await requireClientDevice(rawClientKey) as typeof clientDevice
-    }),
-    resolveLocationScopeContext: () => scope,
-    resolveTargetLocation: ({ actorLocation }) => actorLocation,
-    leaderboardShellSnapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 })
-  }).then(() => app);
-}
 
 const base = '/kiosk/production-schedule/grinding-planning-board/pairs';
 const ok = async () => ({ id: 'device-1' });
