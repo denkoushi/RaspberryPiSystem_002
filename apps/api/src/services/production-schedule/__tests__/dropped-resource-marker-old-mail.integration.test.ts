@@ -34,19 +34,28 @@ describe('古いメールの再取り込みでは資源を隠さない (PostgreS
     await prisma.csvDashboard.create({
       data: { id: D, name: 'ProductionSchedule_Test', columnDefinitions: [], templateConfig: {} },
     });
+    await prisma.productionScheduleRowSeen.deleteMany({ where: { dataHash: { in: ['hash-26M', 'hash-27M'] } } });
     for (const FSIGENCD of ['26M', '27M']) {
       await prisma.csvDashboardRow.create({
-        data: { csvDashboardId: D, occurredAt: new Date(), rowData: { ...base, FSIGENCD } },
+        data: { csvDashboardId: D, occurredAt: new Date(), dataHash: `hash-${FSIGENCD}`, rowData: { ...base, FSIGENCD } },
       });
     }
   });
 
   afterAll(async () => {
+    await prisma.productionScheduleRowSeen.deleteMany({ where: { dataHash: { in: ['hash-26M', 'hash-27M'] } } });
     await prisma.csvDashboard.deleteMany({ where: { id: D } });
     await prisma.$disconnect();
   });
 
-  it('受信の新しい run が取り込み済みなら、新しい資源の行に印を付けない', async () => {
+  it('受信の新しいメールで届いている行には、古いメールの照合で印を付けない', async () => {
+    // 新しいメールで 27M が届いた(行ごとの最後の受信時刻が新しい)。
+    await prisma.productionScheduleRowSeen.create({ data: { dataHash: 'hash-27M', lastSeenAt: newMailAt } });
+    await refreshAsOldMail(oldMailAt);
+    expect(await reasonOf('27M')).toEqual({ supersededAt: null, supersededReason: null });
+  });
+
+  it('同じ朝の別の通(別のオーダー)が先に取り込まれていても、自分のオーダーの照合は止めない', async () => {
     await prisma.csvDashboardIngestRun.create({
       data: {
         csvDashboardId: D, status: 'COMPLETED', rowsProcessed: 2, sourceReceivedAt: newMailAt,
@@ -54,7 +63,7 @@ describe('古いメールの再取り込みでは資源を隠さない (PostgreS
       },
     });
     await refreshAsOldMail(oldMailAt);
-    expect(await reasonOf('27M')).toEqual({ supersededAt: null, supersededReason: null });
+    expect(await reasonOf('27M')).toMatchObject({ supersededReason: 'DROPPED_RESOURCE' });
   });
 
   it('新しい run が無ければ、今まで通り無い資源の行に DROPPED_RESOURCE を付ける', async () => {
