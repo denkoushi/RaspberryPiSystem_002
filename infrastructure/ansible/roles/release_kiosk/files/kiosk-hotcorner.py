@@ -126,9 +126,22 @@ class WaylandCorner:
 
         if not GtkLayerShell.is_supported():
             raise RuntimeError("Wayland layer shell is unavailable")
-        self.gtk = Gtk
+        self.gdk, self.gtk, self.layer = Gdk, Gtk, GtkLayerShell
         self.inside = False
         self.closed = False
+        self.window = None
+        self.rebuild_at = None
+        # Measured on labwc 0.20 (2026-12-11): after the output is turned off
+        # and on (monitor standby, wlr-randr) the old surface still draws but
+        # never gets pointer enter again, and no closed event arrives. Build a
+        # fresh surface once the outputs settle.
+        display = self.display = Gdk.Display.get_default()
+        display.connect("monitor-added", self.schedule_rebuild)
+        display.connect("monitor-removed", self.schedule_rebuild)
+        self.build()
+
+    def build(self):
+        Gdk, Gtk, GtkLayerShell = self.gdk, self.gtk, self.layer
         window = self.window = Gtk.Window(decorated=False, accept_focus=False)
         window.set_default_size(4, 4)
         window.set_opacity(0)
@@ -149,21 +162,41 @@ class WaylandCorner:
         window.connect("destroy", self.mark_closed)
         window.show_all()
 
+    def schedule_rebuild(self, *_args):
+        self.rebuild_at = time.monotonic() + 1.0
+
+    def rebuild(self):
+        self.rebuild_at = None
+        old, self.window = self.window, None
+        self.inside = False
+        if old is not None:
+            old.destroy()
+        # With no monitor (HDMI unplugged at night) wait for monitor-added.
+        if self.display.get_n_monitors() == 0:
+            print("corner surface waiting for an output", flush=True)
+            return
+        self.build()
+        print("corner surface rebuilt after output change", flush=True)
+
     def set_inside(self, _window, _event, inside):
         self.inside = inside
 
-    def mark_closed(self, _window):
-        self.closed = True
+    def mark_closed(self, window):
+        if window is self.window:
+            self.closed = True
 
     def query(self):
         while self.gtk.events_pending():
             self.gtk.main_iteration_do(False)
         if self.closed:
             raise RuntimeError("Wayland corner surface was closed")
+        if self.rebuild_at is not None and time.monotonic() >= self.rebuild_at:
+            self.rebuild()
         return (0, 0, 0) if self.inside else (None, None, 0)
 
     def close(self):
-        self.window.destroy()
+        if self.window is not None:
+            self.window.destroy()
 
 
 def panel_processes(proc_root=Path("/proc")):

@@ -46,6 +46,11 @@ journalctl -u kiosk-hotcorner -n 50 --no-pager
 systemd が 3 秒後に再起動する。Wayland ソケットはユーザーの runtime directory
 内で探索する。コーナー、ショートカット、ページクリック、Wi-Fi 入力中の維持を実機で確認する。
 
+Wayland 方式の端末では、画面出力が消えて戻ると(モニターの省電力など)古い隅の面にマウスが入っても
+知らせが来なくなる(labwc 0.20、2026-12-11 に kensaku-stonebase01 で確認)。センサーは出力の増減を受けて
+約 1 秒後に隅の面を作り直し、`corner surface rebuilt after output change` を記録する。
+出力が 1 つも無い間は作らずに待ち、`corner surface waiting for an output` を記録する。
+
 ## ブラウザを閉じるキー
 
 モニターの省電力で HDMI 出力が消えて戻ると、それ以前から開いていたブラウザがパネルの窓一覧に出なくなることがある
