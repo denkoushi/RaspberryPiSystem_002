@@ -103,11 +103,11 @@ function bboxBetweenPoints(
   return clampToUnit ? normalizeInteractiveBBox(bbox, minimumWidthRatio, minimumHeightRatio) : bbox;
 }
 
-function bboxEqual(left: OverlayBBox, right: OverlayBBox): boolean {
+export function bboxEqual(left: OverlayBBox, right: OverlayBBox, positionOnly = false): boolean {
   return Math.abs(left.xRatio - right.xRatio) < 1e-9
     && Math.abs(left.yRatio - right.yRatio) < 1e-9
-    && Math.abs(left.widthRatio - right.widthRatio) < 1e-9
-    && Math.abs(left.heightRatio - right.heightRatio) < 1e-9;
+    && (positionOnly || (Math.abs(left.widthRatio - right.widthRatio) < 1e-9
+      && Math.abs(left.heightRatio - right.heightRatio) < 1e-9));
 }
 
 function pointInLayer(event: Pick<ReactPointerEvent<HTMLElement>, 'clientX' | 'clientY'>, layer: HTMLElement | null): OverlayPoint | null {

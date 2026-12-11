@@ -1,3 +1,5 @@
+import type { ProcedurePhotoShootingTarget } from '@raspi-system/shared-types';
+import { copyProcedurePagesWithPhotoBadges, procedurePhotoConfirmationSelect, saveProcedureOverlayPhotoBadges } from './assembly-procedure-photo-badges.js';
 import { AssemblyProcedureDocumentEditLeaseService, type AssemblyProcedureEditActor } from './assembly-procedure-document-edit-lease.service.js';
 import { procedureVideoLinksInclude } from './procedure-video.service.js';
 import { procedureManualApprovalInclude } from './assembly-procedure-document-revision.serializer.js';
@@ -38,7 +40,7 @@ import { deleteProcedurePageRows } from './assembly-procedure-document-page-dele
 import { moveProcedurePageRows } from './assembly-procedure-document-page-move.js';
 import { prepareReorientedProcedurePage, procedureEditConflict, updateReorientedProcedurePage } from './assembly-procedure-document-page-orientation.js';
 import { AssemblyProcedureDocumentService } from './assembly-procedure-document.service.js';
-import { copyProcedurePages, shiftProcedurePages } from './assembly-procedure-document-page-copy.js';
+import { shiftProcedurePages } from './assembly-procedure-document-page-copy.js';
 
 const revisionDocumentInclude = {
   pages: {
@@ -50,9 +52,7 @@ const revisionDocumentInclude = {
       { zIndex: 'asc' as const },
       { createdAt: 'asc' as const }
     ],
-    include: {
-      asset: { include: { derivedFromAsset: true } }
-    }
+    include: { asset: { include: { derivedFromAsset: true } }, photoProcessConfirmation: { select: procedurePhotoConfirmationSelect } }
   },
   ownedAssets: { include: { derivedFromAsset: true } },
   procedureVideoLinks: procedureVideoLinksInclude,
@@ -219,6 +219,7 @@ export class AssemblyProcedureDocumentRevisionService {
       const created = await tx.assemblyProcedureDocument.create({
         data: {
           name: sourceRecord.name,
+          photoProcessShootingTarget: sourceRecord.photoProcessShootingTarget,
           imageRelativePath: sourceRecord.imageRelativePath,
           status: 'DRAFT',
           publishedAt: null,
@@ -236,7 +237,7 @@ export class AssemblyProcedureDocumentRevisionService {
           sourceAssetId: source.sourceAssetId
         }
       });
-      await copyProcedurePages(tx, created.id, sourceRecord);
+      await copyProcedurePagesWithPhotoBadges(tx, created.id, sourceRecord);
       const result = await tx.assemblyProcedureDocument.findUnique({
         where: { id: created.id },
         include: revisionDocumentInclude
@@ -339,7 +340,7 @@ export class AssemblyProcedureDocumentRevisionService {
 
       await shiftProcedurePages(tx, doc.id, afterPageIndex, sourcePageIndexes.length, '後ろのページがテンプレートで使われているため、ページを差し込めません');
       const pageIndexes = new Map(sourcePageIndexes.map((index, offset) => [index, afterPageIndex + 1 + offset]));
-      await copyProcedurePages(tx, doc.id, source, pageIndexes);
+      await copyProcedurePagesWithPhotoBadges(tx, doc.id, source, pageIndexes);
       if (afterPageIndex === -1) {
         await tx.assemblyProcedureDocument.update({
           where: { id: doc.id }, data: { imageRelativePath: sourcePages.get(sourcePageIndexes[0])!.imageRelativePath }
@@ -419,6 +420,7 @@ export class AssemblyProcedureDocumentRevisionService {
     documentId: string;
     expectedEditVersion: number;
     elements: AssemblyProcedureOverlayElementInput[];
+    shootingTarget?: ProcedurePhotoShootingTarget;
     appliedCaptionElementIds?: string[];
     accessPassword?: string;
   }): Promise<AssemblyProcedureDocumentRevisionRecord> {
@@ -448,18 +450,12 @@ export class AssemblyProcedureDocumentRevisionService {
         .filter((element): element is Extract<typeof element, { kind: 'IMAGE' }> => element.kind === 'IMAGE')
         .map((element) => element.assetId);
       const originalAssetIds: string[] = [];
+      const assets = imageAssetIds.length ? await tx.assemblyProcedureAsset.findMany({
+        where: { id: { in: [...new Set(imageAssetIds)] }, kind: 'OVERLAY_IMAGE' },
+        select: { id: true, sha256: true, contentType: true, derivedFromAsset: { select: { sha256: true } }, derivedFromAssetId: true,
+          ownerDocumentId: true, ownerDocument: { select: { id: true, status: true, isActive: true } } }
+      }) : [];
       if (imageAssetIds.length > 0) {
-        const assets = await tx.assemblyProcedureAsset.findMany({
-          where: { id: { in: [...new Set(imageAssetIds)] }, kind: 'OVERLAY_IMAGE' },
-          select: {
-            id: true,
-            derivedFromAssetId: true,
-            ownerDocumentId: true,
-            ownerDocument: {
-              select: { id: true, status: true, isActive: true }
-            }
-          }
-        });
         if (assets.length !== new Set(imageAssetIds).size) {
           throw new ApiError(400, 'overlay画像assetが存在しません');
         }
@@ -479,12 +475,12 @@ export class AssemblyProcedureDocumentRevisionService {
           );
         }
       }
-      const previousImageElements = await tx.assemblyProcedureOverlayElement.findMany({
-        where: { documentId: doc.id, kind: 'IMAGE' },
-        select: { assetId: true, asset: { select: { derivedFromAssetId: true } } }
+      const { previousElements, confirmations } = await saveProcedureOverlayPhotoBadges(tx, {
+        documentId: doc.id, elements: normalized, assets, shootingTarget: params.shootingTarget,
+        clientDeviceId: params.clientDeviceId ?? params.holderKey ?? 'procedure-editor',
       });
       replacedAssetIds = [...new Set(
-        previousImageElements
+        previousElements
           // Leave the detached variant to scheduled GC so it remains available to editor history.
           .filter(({ asset }) => !asset?.derivedFromAssetId || !imageAssetIds.includes(asset.derivedFromAssetId))
           .map((element) => element.assetId)
@@ -493,7 +489,9 @@ export class AssemblyProcedureDocumentRevisionService {
       await tx.assemblyProcedureOverlayElement.deleteMany({ where: { documentId: doc.id } });
       if (normalized.length > 0) {
         await tx.assemblyProcedureOverlayElement.createMany({
-          data: normalized.map((element) => elementToCreateData(doc.id, element))
+          data: normalized.map(element => ({
+            ...elementToCreateData(doc.id, element), photoProcessConfirmationId: confirmations.get(element.id),
+          }))
         });
       }
       if (imageAssetIds.length > 0) {

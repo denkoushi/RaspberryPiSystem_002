@@ -190,6 +190,88 @@ describeIntegration('AssemblyProcedureDocumentRevisionService real Postgres inte
     }
   });
 
+  it('inherits a work confirmation by original hash, appends only changed editor data, and remaps copied links', async () => {
+    const documentId = randomUUID();
+    const originalId = randomUUID();
+    const assetId = randomUUID();
+    const badgeId = randomUUID();
+    const sha256 = originalId.replaceAll('-', '').repeat(2);
+    const documentIds = [documentId];
+    const service = new AssemblyProcedureDocumentRevisionService(accessService, assetGc);
+    const { readProcedurePhotoBadges } = await import('../assembly-procedure-photo-badges.js');
+    const photo = { ...textOverlay(''), kind: 'IMAGE' as const, id: randomUUID(), assetId };
+    const caption = { ...textOverlay('元の文章'), id: randomUUID(), linkedPhotoId: photo.id };
+    const badge = { badgeId, values: [] };
+    const save = (expectedEditVersion: number, elements: Parameters<typeof service.saveOverlays>[0]['elements'],
+      shootingTarget?: '研削' | '切削') => service.saveOverlays({
+      documentId, clientDeviceId: 'test-device', accessPassword: ACCESS_PASSWORD, expectedEditVersion, elements, shootingTarget,
+    });
+    const history = () => prisma.photoProcessConfirmation.findMany({ where: { source: { documentId } }, orderBy: { id: 'asc' } });
+
+    try {
+      await prisma.assemblyProcedureDocument.create({ data: {
+        id: documentId, name: 'photo badge integration', imageRelativePath: '/page.png',
+        pages: { create: { pageIndex: 0, imageRelativePath: '/page.png' } },
+        revisionMetadata: { create: { revisionRootId: documentId, revisionNumber: 1 } },
+      } });
+      const upload = { kind: 'OVERLAY_IMAGE' as const, byteSize: 1, contentType: 'image/png' };
+      await prisma.assemblyProcedureAsset.create({ data: { ...upload, id: originalId, storageKey: originalId, sha256 } });
+      await prisma.assemblyProcedureAsset.create({ data: {
+        ...upload, id: assetId, storageKey: assetId, sha256: assetId.replaceAll('-', '').repeat(2), derivedFromAssetId: originalId,
+      } });
+      await prisma.processBadge.create({ data: { id: badgeId, name: '試験', color: '#fb8500', sortOrder: 1 } });
+      const work = await prisma.photoProcessAnnotation.create({ data: { sha256, shootingTarget: '研削' } });
+      const source = await prisma.photoProcessAnnotationSource.create({ data: {
+        annotationId: work.id, rowId: 'row', publishedVersionId: 'version', step: 1n, partNumber: 'part',
+        assetId: 'work-photo', mimeType: 'image/png', memo: '元の文章',
+      } });
+      const confirmed = await prisma.photoProcessConfirmation.create({ data: {
+        annotationId: work.id, sourceId: source.id, ...badge, text: caption.text, clientDeviceId: 'work-device', elapsedSeconds: 10,
+      } });
+      await save(0, [caption, photo]);
+      expect(await readProcedurePhotoBadges(prisma, documentId)).toEqual({ [assetId]: { 研削: { id: confirmed.id, ...badge } } });
+
+      const selected = { ...photo, photoProcessBadge: badge };
+      const first = await save(1, [caption, selected], '研削');
+      expect(first.photoProcessShootingTarget).toBe('研削');
+      expect(first.overlayElements.find(element => element.id === photo.id)?.photoProcessConfirmationId).toBe(confirmed.id);
+      expect(await history()).toHaveLength(0);
+
+      const changed = { ...caption, text: '新しい文章' };
+      await expect(save(2, [changed, selected], '切削')).rejects.toMatchObject({ statusCode: 422 });
+      await save(2, [changed, selected], '研削');
+      await save(3, [changed, selected], '研削');
+      expect(await history()).toEqual([expect.objectContaining({
+        annotationId: work.id, text: changed.text, clientDeviceId: 'test-device', employeeId: null, elapsedSeconds: 0,
+      })]);
+      expect(await prisma.photoProcessAnnotationSource.findFirst({ where: { documentId } })).toMatchObject({ elementId: photo.id, assetId });
+
+      await prisma.assemblyProcedureDocument.update({ where: { id: documentId }, data: { status: 'PUBLISHED' } });
+      const revision = await service.createRevision(documentId);
+      documentIds.push(revision.id);
+      const copiedPhoto = revision.overlayElements.find(element => element.kind === 'IMAGE')!;
+      expect(copiedPhoto.id).not.toBe(photo.id);
+      expect(revision.photoProcessShootingTarget).toBe('研削');
+      expect(revision.overlayElements.find(element => element.kind === 'TEXT')?.linkedPhotoId).toBe(copiedPhoto.id);
+
+      const revisedCaption = { ...changed, id: revision.overlayElements.find(element => element.kind === 'TEXT')!.id, linkedPhotoId: copiedPhoto.id };
+      const saveRevision = (expectedEditVersion: number, elements: Parameters<typeof service.saveOverlays>[0]['elements']) =>
+        service.saveOverlays({ documentId: revision.id, accessPassword: ACCESS_PASSWORD, shootingTarget: '研削', expectedEditVersion, elements });
+      await saveRevision(0, [revisedCaption, { ...selected, id: copiedPhoto.id, photoProcessBadge: null }]);
+      expect(await prisma.photoProcessConfirmation.findFirst({ where: { source: { documentId: revision.id } } })).toMatchObject({ badgeRemoved: true });
+      const removed = await saveRevision(1, [revisedCaption]);
+      expect(removed.overlayElements[0].linkedPhotoId).toBeNull();
+    } finally {
+      await cleanFixtures({ documentIds, templateId: randomUUID() });
+      await prisma.photoProcessConfirmation.deleteMany({ where: { badgeId } });
+      await prisma.photoProcessAnnotationSource.deleteMany({ where: { annotation: { sha256 } } });
+      await prisma.photoProcessAnnotation.deleteMany({ where: { sha256 } });
+      await prisma.processBadge.deleteMany({ where: { id: badgeId } });
+      await prisma.assemblyProcedureAsset.deleteMany({ where: { id: assetId } });
+      await prisma.assemblyProcedureAsset.deleteMany({ where: { id: originalId } });
+    }
+  });
+
   it.each(['source', 'destination'] as const)('retains a shared background and overlay asset after deleting the %s document', async side => {
     const sourceId = randomUUID();
     const destinationId = randomUUID();

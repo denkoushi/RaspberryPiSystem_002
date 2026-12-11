@@ -1,5 +1,5 @@
 import type { ProcedureVideoSummaryDto } from './procedure-manuals/procedure-video-types';
-import type { AssemblyProcedureOverlayAssetMetadata, AssemblyProcedureOverlayElement } from '@raspi-system/shared-types';
+import type { AssemblyProcedureOverlayAssetMetadata, AssemblyProcedureOverlayElement, ProcedurePhotoShootingTarget } from '@raspi-system/shared-types';
 
 export type AssemblyProcedureOverlayAssetDto = AssemblyProcedureOverlayAssetMetadata & {
   url?: string;
@@ -47,6 +47,7 @@ export type AssemblyProcedureDocumentDto = {
   isRevisionHead?: boolean;
   editVersion?: number;
   sourceAssetId?: string | null;
+  photoProcessShootingTarget?: ProcedurePhotoShootingTarget;
   assets?: Record<string, AssemblyProcedureOverlayAssetDto>;
   pages: AssemblyProcedureDocumentPageDto[];
   createdAt: string;

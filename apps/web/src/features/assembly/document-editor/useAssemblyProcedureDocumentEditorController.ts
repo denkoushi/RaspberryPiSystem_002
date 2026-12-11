@@ -18,7 +18,7 @@ import {
   updateOverlayBBox
 } from './assemblyDocumentEditorDraft';
 import { readDocumentEditorConflict } from './documentEditorConflict';
-import { historyReducer } from './documentEditorHistory';
+import { historyReducer, type OverlayHistory, type OverlayHistoryAction } from './documentEditorHistory';
 import { matchesMaterialPlacement, removeMaterialPlacements } from './documentEditorMaterialPlacements';
 import {
   selectDocumentElement,
@@ -37,10 +37,11 @@ import { useDocumentEditorHistoryCommands } from './useDocumentEditorHistoryComm
 import { useDocumentEditorImageRotation } from './useDocumentEditorImageRotation';
 import { useDocumentEditorMaterialPlacements } from './useDocumentEditorMaterialPlacements';
 import { useDocumentEditorPageCommands } from './useDocumentEditorPageCommands';
+import { procedurePhotoAssetIds, useProcedurePhotoBadges } from './useProcedurePhotoBadges';
 
 import type { InlineTextElement, InlineTextFlush } from './InlineTextEditor';
 import type { AssemblyProcedureDocumentDto, AssemblyProcedureTextCandidateDto } from '../types';
-import type { AssemblyProcedureOverlayBBox, AssemblyProcedureOverlayElement, OverlayTextElement } from '@raspi-system/shared-types';
+import type { AssemblyProcedureOverlayBBox, AssemblyProcedureOverlayElement, OverlayTextElement, ProcedurePhotoShootingTarget } from '@raspi-system/shared-types';
 
 // Event callbacks keep their identity while reading the latest editor state.
 function useEditorCallback<Args extends unknown[], Result>(callback: (...args: Args) => Result) {
@@ -57,8 +58,18 @@ type ControllerInput = {
 
 export function useAssemblyProcedureDocumentEditorController(input: ControllerInput) {
   const [document, setDocument] = useState<AssemblyProcedureDocumentDto | null>(null);
-  const [history, dispatch] = useReducer(historyReducer, { past: [], present: [], future: [], dragStart: null });
+  const [draftShootingTarget, setDraftShootingTarget] = useState<ProcedurePhotoShootingTarget>();
+  const shootingTarget = document?.photoProcessShootingTarget ?? draftShootingTarget;
+  const [accessGranted, setAccessGranted] = useState(false);
+  const photoLinksEnabledRef = useRef(false);
+  const [history, dispatch] = useReducer((state: OverlayHistory, action: OverlayHistoryAction) =>
+    historyReducer(state, action, photoLinksEnabledRef.current), { past: [], present: [], future: [], dragStart: null });
   const elements = history.present;
+  const photoAssetKey = procedurePhotoAssetIds(elements).join(',');
+  const photoAssetIds = useMemo(() => photoAssetKey ? photoAssetKey.split(',') : [], [photoAssetKey]);
+  const { photoBadges, photoLinksEnabled } = useProcedurePhotoBadges(accessGranted ? document?.id : undefined,
+    document?.editVersion, shootingTarget, document?.photoProcessShootingTarget, photoAssetIds);
+  photoLinksEnabledRef.current = photoLinksEnabled;
   const inlineTextFlush = useRef<InlineTextFlush | null>(null);
   const registerInlineTextFlush = useCallback((flush: InlineTextFlush | null) => { inlineTextFlush.current = flush; }, []);
   const flushInlineText = useEditorCallback(() => {
@@ -70,7 +81,6 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
   const commitInlineText = useEditorCallback((element: AssemblyProcedureOverlayElement) => { if (!busyRef.current) dispatch({ type: 'update', element }); });
   const [baselineSnapshot, setBaselineSnapshot] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [accessGranted, setAccessGranted] = useState(false);
   const [busy, setBusyState] = useState(false);
   const busyRef = useRef(false);
   const setBusy = useCallback((value: import('react').SetStateAction<boolean>) => {
@@ -97,7 +107,8 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
   const [conflictEditVersion, setConflictEditVersion] = useState<number | null>(null);
   const draftElements = useMemo(() => inlineDraft ? elements.map(element => element.id === inlineDraft.id ? inlineDraft : element) : elements, [elements, inlineDraft]);
   const snapshot = useMemo(() => overlayDraftSnapshot(draftElements), [draftElements]);
-  const isDirty = baselineSnapshot != null && baselineSnapshot !== snapshot;
+  const isDirty = baselineSnapshot != null && (baselineSnapshot !== snapshot ||
+    Boolean(draftShootingTarget && !document?.photoProcessShootingTarget));
   const selectedPage = useMemo(() => selectDocumentPage(document, selectedPageIndex), [document, selectedPageIndex]);
   const selectedElement = useMemo(
     () => selectDocumentElement(elements, selectedOverlayId),
@@ -116,6 +127,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     baseUpdatedAt: document?.updatedAt ?? null,
     editVersion: document?.editVersion ?? 0,
     elements: draftElements,
+    shootingTarget: draftShootingTarget,
     materialPlacements,
     onDiscardMaterials: discardMaterialPlacements,
     enabled: accessGranted,
@@ -165,7 +177,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
         setDocument(current => ({ ...next, assets: { ...next.assets, ...current?.assets } }));
         const insert = (elements: AssemblyProcedureOverlayElement[]) => shiftOverlayPages(elements, selectedPageIndex);
         const split = { type: 'splitLayout' as const, pageIndex: selectedPageIndex, elements: proposed, nextPageElements };
-        const nextElements = overlayDraftReducer(insert(draftElements), split);
+        const nextElements = overlayDraftReducer(insert(draftElements), split, undefined, photoLinksEnabled);
         const { nextBaseline, hasUnsavedChanges } = rebaseOverlayBaseline(baselineSnapshot, nextElements, insert);
         setBaselineSnapshot(nextBaseline);
         dispatch({ type: 'transformPages', transform: insert });
@@ -190,6 +202,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
   const readOnly = baseReadOnly || layoutSuggestions.locked;
   const revisionSession = useMemo(() => ({
     appliedCaptionElementIds: layoutSuggestions.appliedCaptionElementIds,
+    shootingTarget,
     document,
     elements,
     busy,
@@ -213,6 +226,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     onNavigateAfterPublish: input.onNavigateAfterPublish
   }), [
     layoutSuggestions.appliedCaptionElementIds,
+    shootingTarget,
     setBusy,
     busy,
     conflictEditVersion,
@@ -294,6 +308,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     setAccessGranted(false);
     setMessage(null);
     setDocument(null);
+    setDraftShootingTarget(undefined);
     dispatch({ type: 'clear' });
     setBaselineSnapshot(null);
     setConflictEditVersion(null);
@@ -331,6 +346,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     const recovered = recovery.restore();
     if (!recovered) return;
     dispatch({ type: 'replace', elements: recovered });
+    setDraftShootingTarget(recovery.pending?.shootingTarget);
     setMessage('端末に残っていた下書きを復元しました。保存して確定してください。');
   }, [recovery, setMessage, pendingMaterials]);
 
@@ -528,6 +544,10 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     replaceSelectedImageMaterial: overlayCommands.replaceSelectedImageMaterial,
     ...imageRotation,
     document,
+    shootingTarget,
+    photoBadges,
+    photoLinksEnabled,
+    setDraftShootingTarget,
     pages: selectDocumentPages(document),
     loading,
     accessGranted,

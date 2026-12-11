@@ -31,7 +31,7 @@ export async function readPhotoProcessMetrics(now = new Date()) {
   const start = firstMonday - JST_OFFSET_MS;
   const [confirmations, snapshots] = await Promise.all([
     prisma.photoProcessConfirmation.findMany({
-      where: { confirmedAt: { gte: new Date(start), lte: now } },
+      where: { source: { documentId: null }, confirmedAt: { gte: new Date(start), lte: now } },
       select: {
         id: true, confirmedAt: true, elapsedSeconds: true, badgeId: true, values: true, text: true, aiSuggestion: true,
         annotation: { select: { sha256: true, shootingTarget: true } },

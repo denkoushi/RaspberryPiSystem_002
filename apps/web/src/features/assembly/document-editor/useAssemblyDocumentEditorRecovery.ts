@@ -12,13 +12,14 @@ import {
 
 
 import type { PendingMaterialPlacement } from './documentEditorMaterialPlacements';
-import type { AssemblyProcedureOverlayElement } from '@raspi-system/shared-types';
+import type { AssemblyProcedureOverlayElement, ProcedurePhotoShootingTarget } from '@raspi-system/shared-types';
 
 export function useAssemblyDocumentEditorRecovery(input: {
   documentId: string;
   baseUpdatedAt: string | null;
   editVersion: number;
   elements: AssemblyProcedureOverlayElement[];
+  shootingTarget?: ProcedurePhotoShootingTarget;
   materialPlacements?: PendingMaterialPlacement[];
   onDiscardMaterials?: (placements: PendingMaterialPlacement[]) => Promise<void>;
   enabled: boolean;
@@ -32,6 +33,7 @@ export function useAssemblyDocumentEditorRecovery(input: {
     baseUpdatedAt,
     editVersion,
     elements,
+    shootingTarget,
     materialPlacements,
     onDiscardMaterials,
     enabled,
@@ -97,6 +99,7 @@ export function useAssemblyDocumentEditorRecovery(input: {
           editVersion,
           savedAt: new Date().toISOString(),
           elements,
+          shootingTarget,
           materialPlacements
         });
       } catch {
@@ -127,13 +130,14 @@ export function useAssemblyDocumentEditorRecovery(input: {
     clearThrottleTimer,
     editVersion,
     elements,
+    shootingTarget,
     materialPlacements,
     onDiscardMaterials,
     enabled,
     onStorageError
   ]);
 
-  const saveImmediately = useCallback((next: Pick<AssemblyDocumentEditorRecoveryMatch, 'baseUpdatedAt' | 'editVersion'>, flushedElements?: AssemblyProcedureOverlayElement[], placements = materialPlacements) => {
+  const saveImmediately = useCallback((next: Pick<AssemblyDocumentEditorRecoveryMatch, 'baseUpdatedAt' | 'editVersion'>, flushedElements?: AssemblyProcedureOverlayElement[], placements = materialPlacements, target = shootingTarget) => {
     if (typeof window === 'undefined') return;
     try {
       writeAssemblyDocumentEditorRecovery(window.localStorage, {
@@ -142,6 +146,7 @@ export function useAssemblyDocumentEditorRecovery(input: {
         ...next,
         savedAt: new Date().toISOString(),
         elements: flushedElements ?? elements,
+        shootingTarget: target,
         materialPlacements: placements
       });
       lastImmediateSave.current = { documentId, ...next };
@@ -153,7 +158,7 @@ export function useAssemblyDocumentEditorRecovery(input: {
         onStorageError?.();
       }
     }
-  }, [documentId, elements, materialPlacements, onStorageError]);
+  }, [documentId, elements, materialPlacements, onStorageError, shootingTarget]);
 
   useEffect(() => {
     if (!enabled || !dirty) return;
@@ -180,7 +185,7 @@ export function useAssemblyDocumentEditorRecovery(input: {
   };
 
   const rebasePending = (adjusted: AssemblyDocumentEditorRecoveryRecord) => {
-    saveImmediately({ baseUpdatedAt: adjusted.baseUpdatedAt, editVersion: adjusted.editVersion }, adjusted.elements, adjusted.materialPlacements ?? []);
+    saveImmediately({ baseUpdatedAt: adjusted.baseUpdatedAt, editVersion: adjusted.editVersion }, adjusted.elements, adjusted.materialPlacements ?? [], adjusted.shootingTarget);
     // Keep offering the adjusted draft across this session's version change.
     pendingAfterPageChange.current = adjusted;
     setPending(adjusted);

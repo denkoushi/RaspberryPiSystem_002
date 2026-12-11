@@ -3776,6 +3776,7 @@ model AssemblyProcedureDocument {
   overlayElements        AssemblyProcedureOverlayElement[]
   revisionMetadata       AssemblyProcedureDocumentRevision?
   photoProcessDraft      PhotoProcessProcedureDraft?
+  photoProcessShootingTarget String?                     @db.VarChar(200)
   editLease              AssemblyProcedureDocumentEditLease?
   readingFeedback        AssemblyProcedureDocumentFeedback[]
   revisionRoots          AssemblyProcedureDocumentRevision[]    @relation("AssemblyProcedureDocumentRevisionRoot")
@@ -4111,6 +4112,11 @@ model AssemblyProcedureOverlayElement {
   assetId          String?
   objectFit        String?
   transcript       Json?
+  linkedPhotoId    String?
+  photoProcessConfirmationId Int?
+  linkedPhoto      AssemblyProcedureOverlayElement?    @relation("AssemblyProcedurePhotoText", fields: [linkedPhotoId], references: [id], onDelete: SetNull)
+  linkedTexts      AssemblyProcedureOverlayElement[]   @relation("AssemblyProcedurePhotoText")
+  photoProcessConfirmation PhotoProcessConfirmation?   @relation(fields: [photoProcessConfirmationId], references: [id], onDelete: Restrict)
   shapeKind        AssemblyProcedureOverlayShapeKind?
   strokeColor      String?
   fillColor        String?
@@ -4127,6 +4133,8 @@ model AssemblyProcedureOverlayElement {
 
   @@index([documentId, pageIndex, zIndex], map: "AssemblyProcedureOverlayElement_idx_document_page_z")
   @@index([assetId], map: "AssemblyProcedureOverlayElement_idx_asset")
+  @@index([linkedPhotoId])
+  @@index([photoProcessConfirmationId])
 }
 
 /// 組立キオスク: 機種名ごとのPDF要領書閲覧順設定。
@@ -7288,14 +7296,16 @@ model PhotoProcessAnnotation {
   @@unique([sha256, shootingTarget])
 }
 
-/// Snapshots of the published photo locations used in confirmations.
+/// Snapshots of work-instruction or procedure-document photo locations.
 model PhotoProcessAnnotationSource {
   id                 String                     @id @default(uuid())
   annotationId       String
-  partNumber         String                     @db.VarChar(200)
-  rowId              String
-  publishedVersionId String
-  step               BigInt
+  partNumber         String?                    @db.VarChar(200)
+  rowId              String?
+  publishedVersionId String?
+  step               BigInt?
+  documentId         String?
+  elementId          String?
   assetId            String
   mimeType           String                     @db.VarChar(64)
   memo               String
@@ -7303,6 +7313,7 @@ model PhotoProcessAnnotationSource {
   confirmations      PhotoProcessConfirmation[]
 
   @@unique([annotationId, rowId, publishedVersionId, step, assetId], map: "PhotoProcessAnnotationSource_location_key")
+  @@unique([annotationId, documentId, elementId, assetId], map: "PhotoProcessAnnotationSource_document_location_key")
   @@index([partNumber])
   @@index([assetId])
 }
@@ -7319,6 +7330,8 @@ model PhotoProcessConfirmation {
   employeeId     String?
   confirmedAt    DateTime                     @default(now())
   elapsedSeconds Int
+  badgeRemoved   Boolean                      @default(false)
+  procedureOverlays AssemblyProcedureOverlayElement[]
   annotation     PhotoProcessAnnotation       @relation(fields: [annotationId], references: [id], onDelete: Restrict)
   source         PhotoProcessAnnotationSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
   badge          ProcessBadge                 @relation(fields: [badgeId], references: [id], onDelete: Restrict)

@@ -91,6 +91,7 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
   const [cleanViewRequested, setCleanViewRequested] = useState(false);
   const canShowCleanView = cleanSteps.length > 0;
   const cleanView = cleanViewRequested && canShowCleanView;
+  const { photoBadges, photoLinksEnabled } = controller;
   useEffect(() => {
     if (!canShowCleanView) setCleanViewRequested(false);
   }, [canShowCleanView]);
@@ -445,6 +446,8 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
                   onInteractionEnd={() => { overlayInteractionActive.current = false; controller.endOverlayDrag(); }}
                   onRangeSelected={controller.handleRangeSelected}
                   assets={controller.document?.assets}
+                  photoBadges={photoBadges}
+                  photoLinksEnabled={photoLinksEnabled}
                   className="h-full w-full !bg-[#0a0d10]"
                 />
               </div>;
@@ -488,6 +491,8 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
           documentId={controller.document?.id}
           holderToken={controller.editLeaseToken}
           readPhotoText={readPhotoText}
+          photoBadges={photoBadges}
+          onPhotoShootingTarget={controller.setDraftShootingTarget}
           element={controller.selectedElement}
           onClose={closeInspector}
           onDuplicate={controller.duplicateSelectedOverlay}

@@ -286,7 +286,7 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
     expect(separate.annotationId).not.toBe(first.annotationId);
     expect(separate.employeeId).toBeNull();
     expect(await db.photoProcessConfirmation.findMany({ where: { annotationId: first.annotationId }, orderBy: { id: 'asc' } }))
-      .toEqual([first, updated]);
+      .toEqual([first, updated].map(row => ({ ...row, badgeRemoved: false })));
 
     await db.workInstructionSourceVersionStep.updateMany({
       where: { sourceVersionId: { in: [photo.publishedVersionId, samePhoto.publishedVersionId, otherRetained.publishedVersionId] } },

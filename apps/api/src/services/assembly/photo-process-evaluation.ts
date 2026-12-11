@@ -27,6 +27,17 @@ export const latestPhotoProcessConfirmation = {
   orderBy: { id: 'desc' }, take: 1,
 } satisfies Prisma.PhotoProcessAnnotation$confirmationsArgs;
 
+export const latestWorkInstructionPhotoProcessConfirmation = {
+  ...latestPhotoProcessConfirmation,
+  where: { source: { documentId: null } },
+  omit: { badgeRemoved: true },
+} satisfies Prisma.PhotoProcessAnnotation$confirmationsArgs;
+
+/** A photo's own hash first, then the hash of the photo it was cropped from. */
+export function photoProcessAssetHashes(asset: { sha256: string; derivedFromAsset: { sha256: string } | null }): string[] {
+  return [...new Set([asset.sha256, asset.derivedFromAsset?.sha256 ?? asset.sha256])];
+}
+
 export function photoProcessAnnotationKey({ sha256, shootingTarget }: { sha256: string; shootingTarget: string }): string {
   return JSON.stringify([sha256, shootingTarget]);
 }
@@ -66,12 +77,13 @@ export async function loadPhotoProcessGold(db: EvaluationDb, onlySplit?: PhotoPr
 
 export async function loadPhotoProcessGoldWithSource(db: EvaluationDb, onlySplit?: PhotoProcessSplit) {
   const annotations = await db.photoProcessAnnotation.findMany({
-    where: { confirmations: { some: {} } },
+    where: { confirmations: { some: { source: { documentId: null } } } },
     select: {
       sha256: true,
       shootingTarget: true,
       confirmations: {
         ...latestPhotoProcessConfirmation,
+        where: latestWorkInstructionPhotoProcessConfirmation.where,
         select: {
           id: true, badgeId: true, values: true, text: true, elapsedSeconds: true, aiSuggestion: true,
           source: { select: { partNumber: true, memo: true } },
@@ -85,7 +97,7 @@ export async function loadPhotoProcessGoldWithSource(db: EvaluationDb, onlySplit
     if (onlySplit && split !== onlySplit) return [];
     const [latest] = annotation.confirmations;
     // Select the latest first, so an assisted confirmation cannot expose a stale human-only answer.
-    if (!latest) return [];
+    if (!latest || latest.source.partNumber === null) return [];
     const parsed = readPhotoProcessConfirmation(latest);
     if (!parsed || (split === 'holdout' && parsed.aiSuggestion !== null)) return [];
     return [{
@@ -96,7 +108,7 @@ export async function loadPhotoProcessGoldWithSource(db: EvaluationDb, onlySplit
       ...parsed,
       text: latest.text,
       elapsedSeconds: latest.elapsedSeconds,
-      source: { ...latest.source, shootingTarget: annotation.shootingTarget },
+      source: { ...latest.source, partNumber: latest.source.partNumber, shootingTarget: annotation.shootingTarget },
     }];
   });
 }
@@ -271,7 +283,7 @@ export async function evaluatePhotoProcessProcedureSteps(
       const x = Number(xRatio);
       const y = Number(yRatio);
       const cell = procedurePhotoCell(x, y, Number(widthRatio), Number(heightRatio));
-      const key = byHash.get(asset?.sha256 ?? '') ?? byHash.get(asset?.derivedFromAsset?.sha256 ?? '');
+      const key = asset ? photoProcessAssetHashes(asset).map(hash => byHash.get(hash)).find(Boolean) : undefined;
       return { pageIndex, cell, x, y, key: key ?? `image:${id}` };
     });
     images.sort((a, b) => a.pageIndex - b.pageIndex || a.cell - b.cell || a.y - b.y || a.x - b.x);

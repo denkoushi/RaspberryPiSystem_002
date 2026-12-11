@@ -147,13 +147,20 @@ export function summarizePhotoProcessDocumentEdits(
   const captions = new Map<DocumentElement, string[]>();
   for (const text of texts) {
     const center = text.xRatio + text.widthRatio / 2;
-    // Match the nearest photo above the text in the same column and on the same page.
-    let owner: DocumentElement | undefined;
+    const middle = text.yRatio + text.heightRatio / 2;
+    // Drafts put the text right of its photo (older drafts: below it, in the same column).
+    // Prefer the nearest photo to the left in the same row, else the nearest photo above.
+    let beside: DocumentElement | undefined;
+    let above: DocumentElement | undefined;
     for (const image of images) {
-      if (image.pageIndex === text.pageIndex && image.yRatio + image.heightRatio <= text.yRatio
+      if (image.pageIndex !== text.pageIndex) continue;
+      if (image.xRatio + image.widthRatio <= text.xRatio && image.yRatio <= middle && middle <= image.yRatio + image.heightRatio
+        && (!beside || image.xRatio > beside.xRatio)) beside = image;
+      if (image.yRatio + image.heightRatio <= text.yRatio
         && image.xRatio <= center && center <= image.xRatio + image.widthRatio
-        && (!owner || image.yRatio > owner.yRatio)) owner = image;
+        && (!above || image.yRatio > above.yRatio)) above = image;
     }
+    const owner = beside ?? above;
     if (owner && text.text?.trim()) {
       const parts = captions.get(owner) ?? [];
       parts.push(text.text.trim());

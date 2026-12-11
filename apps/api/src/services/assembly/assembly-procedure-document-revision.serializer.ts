@@ -1,3 +1,4 @@
+import { procedurePhotoBadge, procedurePhotoConfirmationSelect } from './assembly-procedure-photo-badges.js';
 import { videosForPage, type ProcedureVideoSummary, type ProcedureVideoPageLink } from './procedure-video.service.js';
 import {
   type AssemblyProcedureImageObjectFit,
@@ -8,7 +9,7 @@ import {
 } from '@raspi-system/shared-types';
 
 import type { AssemblyProcedureOverlayElementRow } from './assembly-procedure-overlay.persistence.js';
-import type { ProcedureManualApproval, AssemblyProcedureAsset } from '@prisma/client';
+import type { Prisma, ProcedureManualApproval, AssemblyProcedureAsset } from '@prisma/client';
 
 export const procedureManualApprovalInclude = {
   orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }],
@@ -27,7 +28,12 @@ export type ProcedureAssetWithOriginal = ProcedureAssetSummary & {
   derivedFromAsset?: ProcedureAssetSummary | null;
 };
 
+type OverlayWithPhotoBadge = AssemblyProcedureOverlayElementRow & {
+  photoProcessConfirmation?: Prisma.PhotoProcessConfirmationGetPayload<{ select: typeof procedurePhotoConfirmationSelect }> | null;
+};
+
 type AssemblyProcedureDocumentRevisionSerializationInput = {
+  photoProcessShootingTarget?: string | null;
   procedureManualApprovals?: ProcedureManualApprovalSnapshot[];
   procedureVideoLinks?: ProcedureVideoPageLink[];
   id: string;
@@ -42,7 +48,7 @@ type AssemblyProcedureDocumentRevisionSerializationInput = {
     pageIndex: number;
     imageRelativePath: string;
   }>;
-  overlayElements: Array<AssemblyProcedureOverlayElementRow & { asset: ProcedureAssetWithOriginal | null }>;
+  overlayElements: Array<OverlayWithPhotoBadge & { asset: ProcedureAssetWithOriginal | null }>;
   ownedAssets?: ProcedureAssetWithOriginal[];
   revisionMetadata: {
     revisionRootId: string;
@@ -58,6 +64,7 @@ function numberValue(value: unknown): number {
 }
 
 export type AssemblyProcedureDocumentRevisionDto = {
+  photoProcessShootingTarget?: string | null;
   id: string;
   name: string;
   imageRelativePath: string;
@@ -117,7 +124,7 @@ export function serializeAssemblyProcedureAssets(doc: {
 }
 
 export function serializeAssemblyProcedureOverlayElement(
-  row: AssemblyProcedureOverlayElementRow
+  row: OverlayWithPhotoBadge
 ): AssemblyProcedureOverlayElement {
   const base = {
     id: row.id,
@@ -139,6 +146,7 @@ export function serializeAssemblyProcedureOverlayElement(
       ...base,
       kind: 'TEXT',
       text: row.text ?? '',
+      ...(row.linkedPhotoId ? { linkedPhotoId: row.linkedPhotoId } : {}),
       style: (row.textStyle ?? undefined) as AssemblyProcedureOverlayTextStyle | undefined
     };
   }
@@ -147,6 +155,7 @@ export function serializeAssemblyProcedureOverlayElement(
       ...base,
       kind: 'IMAGE',
       assetId: row.assetId ?? '',
+      ...(row.photoProcessConfirmation ? { photoProcessBadge: procedurePhotoBadge(row.photoProcessConfirmation) } : {}),
       objectFit: (row.objectFit as AssemblyProcedureImageObjectFit | null) ?? 'contain',
       transcript: row.transcript as OverlayImageTranscript | null
     };
@@ -181,6 +190,7 @@ export function serializeAssemblyProcedureDocumentRevision(
   }
   return {
     lastApproval: serializeLastProcedureManualApproval(doc.procedureManualApprovals),
+    ...(doc.photoProcessShootingTarget ? { photoProcessShootingTarget: doc.photoProcessShootingTarget } : {}),
     id: doc.id,
     name: doc.name,
     imageRelativePath: doc.imageRelativePath,

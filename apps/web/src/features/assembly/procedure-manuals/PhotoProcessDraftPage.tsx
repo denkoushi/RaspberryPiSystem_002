@@ -17,6 +17,7 @@ import { WorkInstructionEditorIcon } from '../../work-instructions/WorkInstructi
 import { kioskAssemblyManualsWorkshopPath, kioskAssemblyProcedureDocumentEditPath } from '../assemblyRoutes';
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 
+import { PhotoProcessBadgeField, PhotoProcessBadgePill } from './PhotoProcessBadgeControls';
 import { PhotoProcessBadgeDialog, photoProcessBadgesKey } from './PhotoProcessBadgeDialog';
 import { PhotoProcessMetricsDialog } from './PhotoProcessMetricsDialog';
 import { ProcedureMaterialPhotoCache } from './procedure-material-photo-cache';
@@ -293,7 +294,7 @@ function DraftPapers({ draft, badges, selection, selectedRow, cache, disabled, o
                 <span className="photo-process-paper-text">
                   <span className="photo-process-paper-badge">
                     <b>{photo.step}</b>
-                    <span className="photo-process-pill" style={badge ? { backgroundColor: badge.color } : undefined}>{badge?.name ?? '未'}</span>
+                    <PhotoProcessBadgePill badge={badge} />
                     {saved && <span className="photo-process-check" aria-label="確定済み">✓</span>}
                   </span>
                   <span className={saved?.text ? undefined : 'photo-process-memo'}>{saved?.text || photo.memo}</span>
@@ -412,15 +413,15 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
         const checks = editedFields.has(field.id) ? [] : visibleChecks.filter(({ fieldId }) => fieldId === field.id);
         return (
           <div className="photo-process-field" key={field.id}>
-            <label htmlFor={id}>{field.name}</label>
-            <input id={id} value={value.value} maxLength={500} disabled={busy || !badge?.enabled}
-              className={filledByAi ? aiValueClass : undefined}
-              aria-describedby={checks.length ? `${id}-checks` : undefined}
-              onChange={(event) => {
+            <PhotoProcessBadgeField field={field} input={{
+              id, value: value.value, disabled: busy || !badge?.enabled,
+              className: filledByAi ? aiValueClass : undefined,
+              'aria-describedby': checks.length ? `${id}-checks` : undefined,
+              onChange: (event) => {
                 setEditedFields((previous) => new Set(previous).add(field.id));
                 setValues({ ...values, [field.id]: { ...value, value: event.target.value } });
-              }} />
-            <span>{field.unit}</span>
+              },
+            }} />
             <select aria-label={`${field.name}の出どころ`} value={value.source ?? ''} disabled={busy || !badge?.enabled}
               onChange={(event) => {
                 const source = sources.find((item) => item.id === event.target.value)?.id || null;

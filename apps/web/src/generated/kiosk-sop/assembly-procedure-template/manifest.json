@@ -1,8 +1,8 @@
 {
   "artifacts": {
-    "manual.html": "d4b0dec3a8a32c59b5fb5e4fb4f6c58acccd01dfae5bc7cf722e441edd68e576",
-    "screens/assembly-document-editor-conflict.png": "c41d7e9eaad03dc16db68ddb3b3e4bb9cd8527d5ea27caf312da0685bbf5a76f",
-    "screens/assembly-document-editor-image-properties.png": "a47913f7bb9ba58582c95c8742134da8b222283c882f6187ffafb533cb74da82",
+    "manual.html": "6e17065b44429a904978603b144e5749040298e46887bc707052080c36109bb2",
+    "screens/assembly-document-editor-conflict.png": "0c16ca00f3d98020662a8c7af8bd2906719e7c38133c001f7e95102b022d4b01",
+    "screens/assembly-document-editor-image-properties.png": "faa2bb56aa776da0055666c41a3b79a53d295567add32b65bd14fc1327d4c870",
     "screens/assembly-document-editor-publish.png": "27955a454a8b80c9e45cfab3faf6db620650a8b85351069407a09a772f9c7eec",
     "screens/assembly-document-editor-range.png": "efbfee948c6c1404182683ba32b0bf237ee8ceef8a378b7d4088c735b931ab76",
     "screens/assembly-document-editor-shape-properties.png": "2e4e7b863d327a9c711d4994772a5411f94c6330aedc076f5d9f40a04a9def45",
@@ -18,8 +18,8 @@
     "screens/assembly-template-markers.png": "7c5f6b0b17a80ca5bb2207a6340d4d8f2e6cfff11d1daf0501df4688c495c9e7",
     "screens/assembly-template-procedure.png": "7c5f6b0b17a80ca5bb2207a6340d4d8f2e6cfff11d1daf0501df4688c495c9e7",
     "screens/assembly-template-save.png": "5ee1b9eaa2a734813db9b61ecd0deea888f6d741c5297a6c741ef36faa150acc",
-    "sheets/assembly-document-editor-conflict.png": "4781941ce5a1c29d39fb6b613ee8b0ba2e9cc195b1dc73c10b10bd5fefa68586",
-    "sheets/assembly-document-editor-image-properties.png": "9dcc8016cd600df4d12d114577738a18653e1718e1d2fdbabb0251e513d82e81",
+    "sheets/assembly-document-editor-conflict.png": "03fdaff51a3cd4f61c6874df50483ddf984afc5a29d99f6e637a60de4265a814",
+    "sheets/assembly-document-editor-image-properties.png": "39a847e670ca4617aa2d5f811cf8de982f90eea2ffcbe2915357c1f7b7806055",
     "sheets/assembly-document-editor-publish.png": "43049736f4fb823528a580309ce565251340e789ce0ce93c1e822f89bee8ff33",
     "sheets/assembly-document-editor-range.png": "f9434316e07c2fa2b20a65cf4f18aea143d695b5d9af193f10b972929b451087",
     "sheets/assembly-document-editor-shape-properties.png": "f47e30f70f15d5d9e5de7c92338f3b2832dc43ce2a2732f77ec981b21545b0a5",
@@ -481,7 +481,7 @@
       }
     ]
   },
-  "htmlSha256": "d4b0dec3a8a32c59b5fb5e4fb4f6c58acccd01dfae5bc7cf722e441edd68e576",
+  "htmlSha256": "6e17065b44429a904978603b144e5749040298e46887bc707052080c36109bb2",
   "schemaVersion": 1,
-  "sourceSha256": "e9d1c8c9cd137fa420cac5efe6bfbff4d0eaff67a4c4e3b9c9d3367b61007a74"
+  "sourceSha256": "1c0eb9d88ee666bff6e34e0b9ee4848446dd15f3e37415a4bc10488f1d0de21b"
 }

@@ -27,7 +27,7 @@ import type {
   AssemblyProcedureDocumentDto
 } from '../types';
 import type {
-  AssemblyProcedureOverlayElement
+  AssemblyProcedureOverlayElement, ProcedurePhotoShootingTarget
 } from '@raspi-system/shared-types';
 import type { Dispatch, SetStateAction } from 'react';
 
@@ -37,6 +37,7 @@ export type AssemblyProcedureDocumentRevisionCommandSession = {
   document: AssemblyProcedureDocumentDto | null;
   elements: AssemblyProcedureOverlayElement[];
   appliedCaptionElementIds?: string[];
+  shootingTarget?: ProcedurePhotoShootingTarget;
   busy: boolean;
   isDirty: boolean;
   readOnly: boolean;
@@ -101,6 +102,7 @@ export function useAssemblyProcedureDocumentRevisionCommands(
         id: document.id,
         expectedEditVersion: document.editVersion ?? 0,
         elements,
+        ...(session.shootingTarget ? { shootingTarget: session.shootingTarget } : {}),
         ...(session.appliedCaptionElementIds ? { appliedCaptionElementIds: session.appliedCaptionElementIds.slice(-200) } : {})
       });
       const nextElements = selectDocumentOverlayElements(saved);
@@ -158,6 +160,7 @@ export function useAssemblyProcedureDocumentRevisionCommands(
         id: document.id,
         expectedEditVersion: conflictEditVersion,
         elements,
+        ...(session.shootingTarget ? { shootingTarget: session.shootingTarget } : {}),
         ...(session.appliedCaptionElementIds ? { appliedCaptionElementIds: session.appliedCaptionElementIds.slice(-200) } : {})
       });
       const nextElements = selectDocumentOverlayElements(saved);

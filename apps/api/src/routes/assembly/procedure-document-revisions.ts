@@ -1,3 +1,4 @@
+import { readProcedurePhotoBadges } from '../../services/assembly/assembly-procedure-photo-badges.js';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
@@ -32,6 +33,13 @@ import {
   PROCEDURE_MEETING_MAX_BYTES, PROCEDURE_MEETING_RETENTION_MS, getProcedureMeetingAudioDir, procedureMeetingTranscriptionWorker
 } from '../../services/assembly/procedure-meeting-transcription.worker.js';
 import { requireClientDevice } from '../kiosk/shared.js';
+
+/** Photos placed in the editor but not saved yet, as a comma-separated list of asset ids. */
+const photoBadgeQuerySchema = z.object({
+  // Unknown ids are ignored, so a bad id never hides the badges of the saved photos.
+  assetIds: z.string().optional()
+    .transform(value => (value ?? '').split(',').filter(id => id && id.length <= 64).slice(0, 200)),
+});
 
 const meetingRoute = '/assembly/procedure-documents/dictation/meetings';
 const meetingMimeTypes = new Set(['audio/webm', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/wave']);
@@ -474,6 +482,12 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
     }
   );
 
+  app.get('/assembly/procedure-documents/:id/photo-process-badges', { preHandler: options.allowView }, async (request) => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { assetIds } = photoBadgeQuerySchema.parse(request.query ?? {});
+    return { badges: await readProcedurePhotoBadges(prisma, id, assetIds) };
+  });
+
   app.put(
     '/assembly/procedure-documents/:id/overlays',
     { preHandler: [options.allowWriteKiosk, enforceAssemblyProcedureEditLease] },
@@ -486,6 +500,7 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
         accessPassword: body.accessPassword,
         expectedEditVersion: body.expectedEditVersion,
         elements: body.elements,
+        ...(body.shootingTarget ? { shootingTarget: body.shootingTarget } : {}),
         appliedCaptionElementIds: body.appliedCaptionElementIds
       });
       return { document: serializeAssemblyProcedureDocumentRevision(document) };
