@@ -14,7 +14,9 @@ import { AssemblyProcedureDocumentService } from './assembly-procedure-document.
 import type { AssemblyProcedureOverlayElementInput } from './assembly-procedure-overlay.persistence.js';
 import { PhotoProcessAnnotationService } from './photo-process-annotation.service.js';
 import { PhotoProcessBadgeService } from './photo-process-badge.service.js';
-import { assemblePhotoProcessProcedure, photoProcessProcedureCaption } from './photo-process-procedure.js';
+import {
+  assemblePhotoProcessProcedure, photoProcessProcedureCaption, photoProcessProcedureCellLayout,
+} from './photo-process-procedure.js';
 
 const pendingDrafts = new Map<string, Promise<{ documentId: string }>>();
 
@@ -71,19 +73,16 @@ export class PhotoProcessProcedureService {
           if (!bytes || !contentType) throw new ApiError(409, '確定済みの写真を取得できません');
           const { assetId } = await assets.uploadOverlayImage({ ...editor, bytes, contentType });
 
-          // Coordinates are fractions of the blank A4 page, with one caption per cell.
-          const xRatio = index % 2 === 0 ? 0.05 : 0.52;
-          const yRatio = index < 2 ? 0.05 : 0.52;
-          const widthRatio = 0.43;
+          // Coordinates are fractions of the blank A4 page, with the caption to the right of each photo.
+          const layout = photoProcessProcedureCellLayout(index);
           elements.push({
-            kind: 'IMAGE', assetId, pageIndex, zIndex: index * 2, objectFit: 'contain',
-            bbox: { xRatio, yRatio, widthRatio, heightRatio: 0.31 },
+            kind: 'IMAGE', assetId, pageIndex, zIndex: index * 2, objectFit: 'contain', bbox: layout.image,
           });
           const text = photoProcessProcedureCaption(step);
           if (text) {
             elements.push({
               kind: 'TEXT', text, pageIndex, zIndex: index * 2 + 1,
-              bbox: { xRatio, yRatio: yRatio + 0.32, widthRatio, heightRatio: 0.11 },
+              bbox: layout.text,
               style: { fontSizeRatio: 0.02 },
             });
           }

@@ -30,6 +30,18 @@ export function photoProcessProcedureCaption(step: Pick<PhotoProcessProcedureSte
 
 const photosPerPage = 4;
 
+/**
+ * Places the photo at `index` on its A4 portrait page the same way the badge screen shows it:
+ * one column of photos down the left side, each with its caption to its right.
+ */
+export function photoProcessProcedureCellLayout(index: number) {
+  const yRatio = Number((0.05 + index * 0.225).toFixed(3));
+  return {
+    image: { xRatio: 0.05, yRatio, widthRatio: 0.4, heightRatio: 0.21 },
+    text: { xRatio: 0.48, yRatio, widthRatio: 0.47, heightRatio: 0.21 },
+  };
+}
+
 export function assemblePhotoProcessProcedure(photos: readonly ProcedurePhoto[], badges: readonly SuggestionBadge[]) {
   const badgesById = new Map(badges.map((badge) => [badge.id, badge]));
   const seen = new Set<string>();
