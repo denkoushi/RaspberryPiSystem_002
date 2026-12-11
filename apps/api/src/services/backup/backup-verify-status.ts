@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { writeJsonFileAtomic } from '../../lib/write-json-file-atomic.js';
+import { atomicJson } from '../../lib/atomic-json.js';
 import { resolveAlertsDir } from '../alerts/alerts-config.js';
 
 // Read by kiosk-inquiry/pi5-backup-notice.ts. The names must not start with "alert-" (the alert inbox prefix).
@@ -21,7 +21,7 @@ export async function writeBackupVerifySuccess(
 ): Promise<void> {
   const name = Object.hasOwn(BACKUP_VERIFY_STATUS_FILES, mode) ? BACKUP_VERIFY_STATUS_FILES[mode] : undefined;
   if (!name) return;
-  await writeJsonFileAtomic(path.join(alertsDir, name), backupStatus(now));
+  await atomicJson(path.join(alertsDir, name), backupStatus(now));
 }
 
 // Creates the status file with "now" only when it does not exist yet.

@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { atomicJson } from '../../lib/atomic-json.js';
 import { securityReviewFindingSchema } from './report-schema.js';
+
+export { atomicJson };
 
 export const queueFolders = ['pending', 'claimed', 'done', 'failed', 'progress', 'invalid'] as const;
 const sha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
@@ -18,13 +20,6 @@ export const resultSchema = z.object({ version: z.literal(1), sha, committedAt: 
   findings: z.array(securityReviewFindingSchema), reportedAt: z.string().datetime({ offset: true }).nullable(),
 }).strict();
 export type QueueResult = z.infer<typeof resultSchema>;
-export async function atomicJson(filename: string, value: unknown) {
-  const temporary = `${filename}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
-    await rename(temporary, filename);
-  } finally { await rm(temporary, { force: true }); }
-}
 export async function ensureQueue(dataDir: string) {
   for (const folder of queueFolders) await mkdir(path.join(dataDir, 'queue', folder), { recursive: true, mode: 0o700 });
 }
