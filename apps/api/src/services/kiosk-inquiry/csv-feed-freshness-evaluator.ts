@@ -95,12 +95,23 @@ export async function evaluateCsvFeedFreshness(now = new Date()): Promise<void> 
         await prisma.csvFeedFreshnessState.upsert({ where: { csvDashboardId: dashboard.id },
           create: { csvDashboardId: dashboard.id, ...data }, update: data });
       }
+      // An empty CSV keeps no raw file, so a feed that turned empty never shows a change: fall back to the last run that carried rows.
+      let lastRowsAt: Date | null = null;
+      if (lastContentChangedAt === null && pending.length <= RUNS_PER_TICK) {
+        const [lastWithRows] = (await prisma.$queryRaw<{ runAt: Date }[]>(Prisma.sql`
+          SELECT * FROM (${completed} AND "rowsProcessed" > 0) AS runs ORDER BY "runAt" DESC, "id" DESC LIMIT 1`)) ?? [];
+        lastRowsAt = lastWithRows?.runAt ?? null;
+      }
+      const since = lastContentChangedAt ?? lastRowsAt;
       // Finish catch-up before issuing notices based on historical comparisons.
-      if (lastContentChangedAt === null || pending.length > RUNS_PER_TICK) continue;
-      const age = now.getTime() - lastContentChangedAt.getTime();
+      if (since === null || pending.length > RUNS_PER_TICK) continue;
+      const age = now.getTime() - since.getTime();
+      const days = Math.max(1, Math.floor(age / DAY_MS));
       const hasRecentRuns = recent.length > 0 && recent[0].runAt >= windowStart;
       await deliverSystemNotice({ key: `csv-feed:${dashboard.id}:frozen`, title,
-        body: `「${label}」のCSVが ${Math.max(1, Math.floor(age / DAY_MS))}日間 同じ中身のままです。元のPower BIレポートの自動更新が止まっていないか確認してください。`,
+        body: lastContentChangedAt === null
+          ? `「${label}」のCSVは届いていますが、${days}日間 中身が空です。送る側の設定や元データを確認してください。`
+          : `「${label}」のCSVが ${days}日間 同じ中身のままです。元のPower BIレポートの自動更新が止まっていないか確認してください。`,
         state: hasRecentRuns && age >= frozenAfterMs ? 'open' : 'recovered' }, now);
     } catch (err) {
       logger.warn({ err, csvDashboardId: dashboard.id }, '[CsvFeedFreshness] Evaluation failed');

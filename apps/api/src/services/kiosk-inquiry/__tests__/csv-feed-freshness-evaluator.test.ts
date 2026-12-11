@@ -126,6 +126,23 @@ describe('CSV feed freshness evaluator', () => {
     noNotice('frozen');
     expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: expect.objectContaining({ lastContentChangedAt: null }) }));
   });
+  it('opens frozen from the last run that carried rows when the feed turned empty', async () => {
+    const empty = (id: string, days: number) => ({ ...run(id, days), csvFilePath: null });
+    history([empty('a', 14), empty('b', 7), empty('c', 0)]);
+    mocks.query.mockResolvedValueOnce([{ runAt: ago(138) }]);
+    await evaluateCsvFeedFreshness(now);
+    expect(mocks.query.mock.calls.at(-1)![0].text).toContain('"rowsProcessed" > 0');
+    expect(mocks.deliver).toHaveBeenCalledWith(expect.objectContaining({ key: 'csv-feed:feed:frozen', state: 'open',
+      body: '「在庫一覧」のCSVは届いていますが、138日間 中身が空です。送る側の設定や元データを確認してください。' }), now);
+    expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: expect.objectContaining({ lastContentChangedAt: null }) }));
+  });
+  it('keeps frozen closed when the last run with rows is recent', async () => {
+    history([run('a', 2), run('b', 1), run('c', 0)]);
+    files({ a: 'h\na\n', b: 'h\na\n', c: 'h\na\n' });
+    mocks.query.mockResolvedValueOnce([{ runAt: ago(0) }]);
+    await evaluateCsvFeedFreshness(now);
+    notice('frozen', 'recovered');
+  });
   it.each(['before', 'new'])('advances without changing the last change timestamp when %s is unreadable', async (missing) => {
     mocks.state.mockResolvedValue(saved());
     history([run('new', 0)], run('before', 1));
