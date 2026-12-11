@@ -18,11 +18,15 @@ beforeEach(() => {
 
 const documentId = '00000000-0000-4000-8000-000000000001';
 const path = '/assembly/procedure-manuals/models/DFD1/processes/assembly';
+const overviewPath = '/assembly/procedure-manuals/overview';
+const mailDeliveryPath = `/assembly/procedure-manuals/documents/${documentId}/mail-delivery`;
 describe('procedure-manual routes', () => {
   let app: ReturnType<typeof Fastify>;
   afterEach(async () => { await app?.close(); vi.restoreAllMocks(); });
 
   function harness(writeDenied = false, viewDenied = false) {
+    vi.spyOn(prisma.assemblyProcedureDocumentRevision, 'findMany').mockResolvedValue([]);
+    vi.spyOn(prisma.assemblyProcedureDocumentMailDelivery, 'findMany').mockResolvedValue([]);
     const service = {
       listProcesses: vi.fn().mockResolvedValue([{ id: 'assembly', subjectKind: 'MODEL' }]),
       normalizeSubjectKey: vi.fn(async (value: string) => normalizeMachineNameForCompare(value).trim()),
@@ -157,7 +161,8 @@ describe('procedure-manual routes', () => {
       modelCode: 'ｄｆｄ１', modelCodeKey: 'DFD1', processId: 'assembly',
       assignmentId: 'one', sortOrder: 0, label: null, kind: 'assembly_procedure_document', documentId,
       title: '組立', status: 'published', publishedRevisionNumber: 1, approval: null,
-      draftRevision: null, unavailableReason: null, pageCount: 1, thumbnailPageUrl: null, otherAssignments: []
+      draftRevision: null, unavailableReason: null, pageCount: 1, thumbnailPageUrl: null, otherAssignments: [],
+      mailDeliveryEnabled: false
     }] }] };
     service.getOverview.mockResolvedValue(overview);
     const response = await app.inject({ method: 'GET', url: `/assembly/procedure-manuals/overview${processId ? `?processId=${processId}` : ''}` });
@@ -165,6 +170,60 @@ describe('procedure-manual routes', () => {
     expect(response.json()).toEqual(overview);
     expect(service.getOverview).toHaveBeenCalledWith(processId, false);
     expect(view).toHaveBeenCalledOnce();
+  });
+
+  it('defaults mail delivery to off for a published document with no setting', async () => {
+    const { service } = harness();
+    service.getOverview.mockResolvedValue({ processes: [{ items: [{ kind: 'assembly_procedure_document', documentId }] }] });
+    const response = await app.inject(overviewPath);
+    expect(response.statusCode).toBe(200);
+    expect(response.json().processes[0].items[0].mailDeliveryEnabled).toBe(false);
+    expect(prisma.assemblyProcedureDocumentMailDelivery.findMany).toHaveBeenCalledWith({
+      where: { revisionRootId: { in: [documentId] }, enabled: true },
+      select: { revisionRootId: true }
+    });
+  });
+
+  it('enables mail delivery for a legacy document and shows it in overview after a new revision', async () => {
+    const { service } = harness();
+    vi.spyOn(prisma, '$transaction').mockImplementation(async work => work(prisma));
+    vi.spyOn(prisma, '$queryRaw').mockResolvedValue([{ status: 'PUBLISHED', isActive: true }]);
+    vi.spyOn(prisma.assemblyProcedureDocumentRevision, 'findUnique').mockResolvedValue(null);
+    const delivery = { revisionRootId: documentId, enabled: true, createdAt: new Date(), updatedAt: new Date() };
+    const upsert = vi.spyOn(prisma.assemblyProcedureDocumentMailDelivery, 'upsert').mockResolvedValue(delivery);
+    const updated = await app.inject({ method: 'PUT', url: mailDeliveryPath, payload: { enabled: true } });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json()).toEqual({ mailDeliveryEnabled: true });
+    expect(upsert).toHaveBeenCalledWith({
+      where: { revisionRootId: documentId },
+      create: { revisionRootId: documentId, enabled: true },
+      update: { enabled: true },
+      select: { enabled: true }
+    });
+
+    const nextDocumentId = '00000000-0000-4000-8000-000000000002';
+    service.getOverview.mockResolvedValue({ processes: [{ items: [{ kind: 'assembly_procedure_document', documentId: nextDocumentId }] }] });
+    vi.mocked(prisma.assemblyProcedureDocumentRevision.findMany).mockResolvedValue([
+      { documentId: nextDocumentId, revisionRootId: documentId } as never
+    ]);
+    vi.mocked(prisma.assemblyProcedureDocumentMailDelivery.findMany).mockResolvedValue([delivery]);
+    const overview = await app.inject(overviewPath);
+    expect(overview.statusCode).toBe(200);
+    expect(overview.json().processes[0].items[0]).toMatchObject({ documentId: nextDocumentId, mailDeliveryEnabled: true });
+    expect(prisma.assemblyProcedureDocumentMailDelivery.findMany).toHaveBeenCalledWith({
+      where: { revisionRootId: { in: [documentId] }, enabled: true },
+      select: { revisionRootId: true }
+    });
+  });
+
+  it('rejects mail delivery changes for a draft without writing a setting', async () => {
+    harness();
+    vi.spyOn(prisma, '$transaction').mockImplementation(async work => work(prisma));
+    vi.spyOn(prisma, '$queryRaw').mockResolvedValue([{ status: 'DRAFT', isActive: true }]);
+    const upsert = vi.spyOn(prisma.assemblyProcedureDocumentMailDelivery, 'upsert').mockResolvedValue({} as never);
+    const response = await app.inject({ method: 'PUT', url: mailDeliveryPath, payload: { enabled: true } });
+    expect(response.statusCode).toBe(409);
+    expect(upsert).not.toHaveBeenCalled();
   });
 
   it('validates the optional overview process query before calling the service', async () => {

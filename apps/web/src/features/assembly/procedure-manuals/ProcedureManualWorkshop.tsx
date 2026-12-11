@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
-import { listProcedureManualCommon, discardAssemblyProcedureDocumentRevision, deleteAssemblyProcedureDocument, getProcedureManualAssignments, getProcedureManualOverview, getAssemblyProcedureDocument, listAssemblyMachineNameCandidates, listProcedureManualPartCandidates, listProcedureManualModels, listProcedureManualProcesses, countProcedureMaterials, countProcedureVideos, replaceProcedureManualAssignments } from '../../../api/client';
+import { listProcedureManualCommon, discardAssemblyProcedureDocumentRevision, deleteAssemblyProcedureDocument, getProcedureManualAssignments, getProcedureManualOverview, getAssemblyProcedureDocument, listAssemblyMachineNameCandidates, listProcedureManualPartCandidates, listProcedureManualModels, listProcedureManualProcesses, countProcedureMaterials, countProcedureVideos, replaceProcedureManualAssignments, setProcedureManualMailDelivery } from '../../../api/client';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import { IconActionTooltip } from '../../../components/ui/IconActionTooltip';
 import { normalizeWorkInstructionPartNumber } from '../../../lib/workInstructionRules';
@@ -289,6 +289,24 @@ export function ProcedureManualWorkshop() {
   const confirmDiscard = (item: ProcedureManualAssignmentOverviewItemDto) => {
     if (!busy && item.draftRevision && !item.draftRevision.editLease) setDiscarding(item);
   };
+  const toggleMailDelivery = async (item: ProcedureManualAssignmentOverviewItemDto) => {
+    if (busy) return;
+    setBusy(true);
+    setOperationMessage(null);
+    try {
+      const { mailDeliveryEnabled } = await setProcedureManualMailDelivery(item.documentId, !item.mailDeliveryEnabled);
+      commonSequence.current += 1;
+      clearManualLists({ preserveProcesses: true });
+      setOverviewLoading(false);
+      setItems(current => current.map(row =>
+        row.kind === item.kind && row.documentId === item.documentId ? { ...row, mailDeliveryEnabled } : row
+      ));
+    } catch (cause) {
+      setOperationMessage(readAssemblyApiErrorMessage(cause, 'メール配信を変更できません'));
+    } finally {
+      setBusy(false);
+    }
+  };
   const splitRowName = (item: ProcedureManualAssignmentOverviewItemDto) => {
     const fullName = item.label || item.title;
     const child = processes.find(process => process.id === item.processId);
@@ -305,7 +323,8 @@ export function ProcedureManualWorkshop() {
     rename: !isCommon && item.kind === 'assembly_procedure_document' && item.status !== 'unavailable' && !item.label,
     reattach: processes.find(row => row.id === item.processId)?.subjectKind === 'PART' && item.kind === 'assembly_procedure_document' && item.status === 'draft' && !item.draftRevision,
     use: item.kind === 'assembly_procedure_document' && item.status === 'published',
-    discard: Boolean(item.draftRevision)
+    discard: Boolean(item.draftRevision),
+    mailDelivery: item.kind === 'assembly_procedure_document' && item.status === 'published'
   });
   // Each action button is 44px wide with a 4px gap; size the column to the row that shows the most buttons.
   const maxActionButtons = Math.max(1, ...filteredItems.map(item => Object.values(rowActions(item)).filter(Boolean).length + 1));
@@ -334,7 +353,7 @@ export function ProcedureManualWorkshop() {
         kanaRow={kanaRow} onKanaRowChange={setKanaRow} loading={isCommon ? overviewLoading : searchLoading} error={searchError} hasMore={hasMore} />
       <section aria-label="要領書一覧" className={isCommon ? 'flex min-h-0 min-w-0 flex-col' : 'grid min-h-0 min-w-0 content-start overflow-auto px-4 py-3'}>
         {isCommon ? <ProcedureManualCommonList items={filteredItems} processes={processes} categoryId={processId} kanaRow={kanaRow} busy={busy || previewLoading}
-          onView={item => void view(item)} onFix={fix} onDiscard={confirmDiscard}
+          onView={item => void view(item)} onFix={fix} onDiscard={confirmDiscard} onToggleMail={item => void toggleMailDelivery(item)}
           onRename={item => { setOperationMessage(null); setCommonRenaming(item); }}
           onRemove={(item, deleteDocument) => { if (deleteDocument) setDeleting(item); else setRemoving(item); }} /> : <>
           <div className="mb-1.5 flex min-h-[52px] min-w-max items-center gap-3">
@@ -383,6 +402,15 @@ export function ProcedureManualWorkshop() {
               {actions.reattach ? <IconActionTooltip label="部品を付け直す" disabled={busy}><button aria-label="部品を付け直す" className={`${symbolAction} !border-[#f6b93b] !text-[#f6b93b]`} disabled={busy} onClick={() => { setOperationMessage(null); setReattaching(item); }}><svg aria-hidden="true" className="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M3 12V4h8l10 10-8 8z" /><circle cx="7.5" cy="8.5" r="1.4" /></svg></button></IconActionTooltip> : null}
               {actions.use ? <IconActionTooltip label="使う"><Link aria-label="使う" className={symbolAction} to={kioskAssemblyTemplateNewPath({ procedureDocumentId: item.documentId })}><svg aria-hidden="true" className="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><circle cx="12" cy="12" r="9" /><path d="M8 12l3 3 5-6" /></svg></Link></IconActionTooltip> : null}
               {actions.discard && item.draftRevision ? <IconActionTooltip label="改版を破棄" disabled={busy || Boolean(item.draftRevision.editLease)}><button aria-label="改版を破棄" className={symbolAction} disabled={busy || Boolean(item.draftRevision.editLease)} onClick={() => confirmDiscard(item)}><svg aria-hidden="true" className="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13" /></svg></button></IconActionTooltip> : null}
+              {actions.mailDelivery ? <IconActionTooltip label={item.mailDeliveryEnabled ? 'メール配信 オン' : 'メール配信 オフ'} disabled={busy}>
+                <button type="button" aria-label="メール配信" aria-pressed={Boolean(item.mailDeliveryEnabled)}
+                  className={`${symbolAction} ${item.mailDeliveryEnabled ? '!border-[#7cc4ff] bg-[#7cc4ff] !text-[#0f1317]' : '!border-[#344252] !text-[#5d6b78]'}`}
+                  disabled={busy} onClick={() => void toggleMailDelivery(item)}>
+                  <svg aria-hidden="true" className="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" />
+                  </svg>
+                </button>
+              </IconActionTooltip> : null}
               {canDelete(item) ? <IconActionTooltip label="削除" disabled={busy}><button aria-label="削除" className={symbolAction} disabled={busy} onClick={() => setDeleting(item)}><svg aria-hidden="true" className="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13" /></svg></button></IconActionTooltip> : <IconActionTooltip label="外す" disabled={busy}><button aria-label="外す" className={symbolAction} disabled={busy} onClick={() => setRemoving(item)}><svg aria-hidden="true" className="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><circle cx="12" cy="12" r="9" /><path d="M8 12h8" /></svg></button></IconActionTooltip>}
             </div>
           </div>; })}
