@@ -985,6 +985,7 @@ model ClientLog {
   @@index([createdAt])
 }
 
+/// DB トリガー: passwordHash か status を更新すると、その人のログイン(AuthSession)が失効する。関数 revoke_auth_sessions_on_user_credentials_change(migrations/20261108200000_auth_session)。
 model User {
   id                          String         @id @default(uuid())
   username                    String         @unique
@@ -1652,6 +1653,8 @@ model CsvFeedFreshnessState {
   updatedAt            DateTime     @updatedAt
 }
 
+/// DB トリガー: 追加・更新で FKOJUNST_Status の生データの版(CsvDashboardRawRevision)が進む。関数 bump_fkojunst_status_mail_raw_revision_*(migrations/20260912100000_add_fkojunst_status_mail_raw_revision)。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model CsvDashboardIngestRun {
   id                       String                   @id @default(uuid())
   csvDashboardId           String
@@ -1696,6 +1699,9 @@ enum CsvDashboardRowSupersededReason {
   ORDER_STATUS_X_AND_DROPPED_RESOURCE
 }
 
+/// DB トリガー: rowData か supersededAt を更新すると、その行の製番ボードの取り付けが消える(戻らない)。関数 clear_planning_board_mount_for_source_change(migrations/20261202140000_add_planning_board_mount)。
+/// DB トリガー: 行の追加・更新・削除で、生産日程と FKOJUNST_Status の生データの版(CsvDashboardRawRevision)が進む。関数 bump_production_schedule_raw_revision_*(migrations/20261009120000_add_production_schedule_row_revision)、bump_fkojunst_status_mail_raw_revision_*(migrations/20260912100000_add_fkojunst_status_mail_raw_revision)。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model CsvDashboardRow {
   id                                   String                                @id @default(uuid())
   csvDashboardId                       String
@@ -1826,6 +1832,7 @@ model ScawStfutekigoRevision {
   @@index([partNumber, observedAt(sort: Desc)], map: "ScawStfutekigoRevision_part_changed_idx")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleOrderSupplement {
   id                          String    @id @default(uuid())
   csvDashboardId              String
@@ -1950,6 +1957,7 @@ model ProductionScheduleProcessChangeResidualEvidence {
 }
 
 /// Gmail 件名 `FHINMEI_MH_SH` の補完CSV由来。同一取り込み実行内の重複 FSEIBAN は末尾行が正（同期処理で解決）。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleSeibanMachineNameSupplement {
   id                   String   @id @default(uuid())
   sourceCsvDashboardId String
@@ -2001,6 +2009,7 @@ model PurchaseOrderLookupRow {
   @@index([sourceCsvDashboardId], map: "POLookup_idx_sourceDashboard")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleRowNote {
   id                String    @id @default(uuid())
   csvDashboardId    String
@@ -2081,6 +2090,7 @@ model ProductionScheduleOrderSplitAuditLog {
   @@index([createdAt], map: "PSOrderSplitAudit_idx_created")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleOrderAssignment {
   id                String   @id @default(uuid())
   csvDashboardId    String
@@ -2120,6 +2130,7 @@ model ProductionScheduleManualOrderResourceAssignment {
 }
 
 /// CSVの行から独立した、製番ボードのサイト共有テスト加工。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardTestBar {
   id             String   @id(map: "PSGrindingPlanningTestBar_pkey") @default(uuid())
   csvDashboardId String
@@ -2157,6 +2168,7 @@ model ProductionScheduleGrindingPlanningBoardTestBarPartName {
   @@index([csvDashboardId, siteKey, usedAt], map: "PSGrindingPlanningTestBarPartName_used_idx")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardPair {
   id             String   @id(map: "PSGrindingPlanningPair_pkey") @default(uuid())
   csvDashboardId String
@@ -2173,6 +2185,7 @@ model ProductionScheduleGrindingPlanningBoardPair {
 }
 
 /// キオスク研削順位ボード専用のサイト共有状態。既存順位ボードの順位・割当は変更しない。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardState {
   id             String   @id @default(uuid())
   csvDashboardId String
@@ -2202,11 +2215,13 @@ model ProductionScheduleGrindingPlanningBoardLaneVersion {
 }
 
 /// One row arms the deferred lane-version flush for the writing transaction.
+/// DB トリガー: DB 内部の待ち行列。行を足すと flush_planning_board_lane_changes が製番ボードの列の版を進めて行を消す(migrations/20261207140000_planning_board_lane_version_deferred 以降)。アプリから書かない。
 model PlanningBoardLaneChange {
   id    BigInt  @id @default(autoincrement())
   flush Boolean
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleSameModelResourceGroup {
   id        String   @id @default(uuid())
   siteKey   String   @db.VarChar(100)
@@ -2218,6 +2233,7 @@ model ProductionScheduleSameModelResourceGroup {
   @@index([siteKey], map: "PSSameModelGroup_site_idx")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleSameModelResourceMember {
   groupId    String
   siteKey    String @db.VarChar(100)
@@ -2228,6 +2244,7 @@ model ProductionScheduleSameModelResourceMember {
   @@index([groupId, siteKey], map: "PSSameModelMember_group_idx")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardResourceMinutesSource {
   id             String   @id @default(uuid())
   csvDashboardId String
@@ -2242,6 +2259,7 @@ model ProductionScheduleGrindingPlanningBoardResourceMinutesSource {
   @@unique([csvDashboardId, siteKey, resourceCd], map: "PSGrindingPlanningMinutesSource_site_resource_key")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardResourcePartMinutes {
   id             String   @id @default(uuid())
   csvDashboardId String
@@ -2259,6 +2277,7 @@ model ProductionScheduleGrindingPlanningBoardResourcePartMinutes {
   @@unique([csvDashboardId, siteKey, resourceCd, fhincd], map: "PSGrindingPlanningPartMinutes_site_resource_key")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardResourceCapacity {
   id             String   @id @default(uuid())
   csvDashboardId String
@@ -2276,6 +2295,7 @@ model ProductionScheduleGrindingPlanningBoardResourceCapacity {
 }
 
 /// 製番ボードの手動着。日付で失効せず、arrivalDateは記録した日のJST暦日を表す。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardArrival {
   id             String   @id @default(uuid())
   csvDashboardId String
@@ -2290,6 +2310,7 @@ model ProductionScheduleGrindingPlanningBoardArrival {
 }
 
 /// 製番ボードの最初の工程の着/外。日付による失効はしない。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardFirstProcessArrival {
   id             String   @id(map: "PSGrindingPlanningFirstArrival_pkey") @default(uuid())
   csvDashboardId String
@@ -2304,6 +2325,7 @@ model ProductionScheduleGrindingPlanningBoardFirstProcessArrival {
 }
 
 /// 研削順位ボードの行/分割片 override。元CSV・元順位は保存せず、常に正本から再解決する。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardOverride {
   id                  String    @id @default(uuid())
   csvDashboardId      String
@@ -2332,6 +2354,7 @@ model ProductionScheduleGrindingPlanningBoardOverride {
   @@index([csvDashboardId, siteKey, overrideResourceCd], map: "PSGrindingPlanningOverride_resource_idx")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardMount {
   itemKey           String    @db.VarChar(1000)
   sourceRowId       String
@@ -2350,6 +2373,7 @@ model ProductionScheduleGrindingPlanningBoardMount {
   @@index([pieceId], map: "PSPlanningMount_piece_idx")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardCompletionBlink {
   sourceRowId String
   itemKey     String    @db.VarChar(1000)
@@ -2367,6 +2391,7 @@ model ProductionScheduleGrindingPlanningBoardCompletionBlink {
 
 /// 研削planning boardの製番/表面処理別納期。元CSV・既存順位ボードの納期は変更しない。
 /// dueDate=null は明示クリアを表し、競合検出のため行とversionを保持する。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardDueScope {
   id             String    @id @default(uuid())
   csvDashboardId String
@@ -2386,6 +2411,8 @@ model ProductionScheduleGrindingPlanningBoardDueScope {
   @@index([csvDashboardId, siteKey, fseiban], map: "PSGrindingPlanningDueScope_dashboard_site_seiban_idx")
 }
 
+/// DB トリガー: isCompleted を true にすると、その行の製番ボードの取り付けが消え、完了の点滅(ProductionScheduleGrindingPlanningBoardCompletionBlink)が記録される。関数 clear_planning_board_mount_for_row_completion(最新の定義は migrations/20261204110000_add_planning_board_completion_blink)。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleProgress {
   // 1:1で固定（csvDashboardRowIdを主キーにすることで、DB側で別ID生成が不要）
   csvDashboardRowId String   @id
@@ -2400,6 +2427,8 @@ model ProductionScheduleProgress {
 }
 
 /// FKOJUNST_Status 由来の外部完了を winner 単位で保持する。本体 rowData は変更しない。
+/// DB トリガー: isExternallyCompleted を true にすると、その行の製番ボードの取り付けが消え、完了の点滅(ProductionScheduleGrindingPlanningBoardCompletionBlink)が記録される。関数 clear_planning_board_mount_for_row_completion(最新の定義は migrations/20261204110000_add_planning_board_completion_blink)。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleExternalCompletion {
   csvDashboardRowId                             String   @id
   csvDashboardId                                String
@@ -2470,6 +2499,7 @@ model ProductionScheduleDScheduleMinutesImportRun {
   @@index([status, createdAt], map: "PSDScheduleRun_status_created_idx")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleDScheduleMinutes {
   id                       String    @id @default(uuid())
   csvDashboardId           String
@@ -2495,6 +2525,7 @@ model ProductionScheduleDScheduleMinutes {
   @@index([sourceRunId], map: "PSDScheduleMinutes_run_idx")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleDScheduleMinutesKindMembership {
   id              String   @id @default(uuid())
   csvDashboardId  String
@@ -2511,6 +2542,7 @@ model ProductionScheduleDScheduleMinutesKindMembership {
   @@index([csvDashboardId, kind], map: "PSDScheduleKindMember_dashboard_kind_idx")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleSeibanDueDate {
   id             String   @id @default(uuid())
   csvDashboardId String
@@ -2523,6 +2555,7 @@ model ProductionScheduleSeibanDueDate {
   @@index([csvDashboardId, dueDate])
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleSeibanProcessingDueDate {
   id             String   @id @default(uuid())
   csvDashboardId String
@@ -2551,6 +2584,7 @@ model ProductionSchedulePartPriority {
   @@index([csvDashboardId, location, fseiban])
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionSchedulePartProcessingType {
   id             String   @id @default(uuid())
   csvDashboardId String
@@ -2578,6 +2612,7 @@ model ProductionScheduleProcessingTypeOption {
   @@index([location, enabled, priority], map: "ProductionScheduleProcessingTypeOption_idx_location")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleResourceCategoryConfig {
   id                         String   @id @default(uuid())
   csvDashboardId             String
@@ -2590,6 +2625,7 @@ model ProductionScheduleResourceCategoryConfig {
   @@index([csvDashboardId, location], map: "ProductionScheduleResourceCategoryConfig_idx_location")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleResourceMaster {
   id              String   @id @default(uuid())
   resourceCd      String   @db.VarChar(20)
@@ -6956,6 +6992,7 @@ model KnowledgeProcedureBoardAi {
   @@index([boardId, boardVersion, kind])
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleSessakuPieceSet {
   id String @id @default(uuid())
   csvDashboardId String
@@ -6981,6 +7018,8 @@ model ProductionScheduleSessakuPieceSet {
   @@index([sourcePieceSetId], map: "PSSPieceSet_source_idx")
 }
 
+/// DB トリガー: isCompleted を true にすると、その片の製番ボードの取り付けが消え、完了の点滅が記録される。関数 clear_planning_board_mount_for_piece_completion(最新の定義は migrations/20261204110000_add_planning_board_completion_blink)。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleSessakuPiece {
   id String @id @default(uuid())
   pieceSetId String
@@ -7117,6 +7156,7 @@ model AuthSession {
   @@index([revokedAt])
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleGrindingPlanningBoardResourcePartOpMinutes {
   id String @id(map: "PSGrindingPlanningOpMinutes_pkey") @default(uuid())
   partMinutesId String
@@ -7127,6 +7167,8 @@ model ProductionScheduleGrindingPlanningBoardResourcePartOpMinutes {
   @@unique([partMinutesId, opNo], map: "PSGrindingPlanningOpMinutes_part_op_key")
 }
 
+/// DB トリガー: 行を足すと、その工程の製番ボードの取り付けが消え、完了の点滅が記録される。関数 clear_planning_board_mount_for_op_completion(最新の定義は migrations/20261204110000_add_planning_board_completion_blink)。
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleSessakuPieceOpCompletion {
   id String @id @default(uuid())
   pieceId String
@@ -7137,6 +7179,7 @@ model ProductionScheduleSessakuPieceOpCompletion {
 }
 
 // Retain a logical-key marker even when an adopted later-process set is removed.
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleSessakuPieceHistory {
   id String @id @default(uuid())
   csvDashboardId String
@@ -7150,6 +7193,7 @@ model ProductionScheduleSessakuPieceHistory {
   @@unique([csvDashboardId, fseiban, fhincd, fsigencd, fkojun, productNo], map: "PSSPieceHistory_logical_key")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleSessakuPieceOpSplit {
   id String @id @default(uuid())
   pieceId String
@@ -7162,6 +7206,7 @@ model ProductionScheduleSessakuPieceOpSplit {
 }
 
 /// Read-only board evidence, atomically replaced from retained status mail rows.
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleMissingStandardHoursProcess {
   id                String   @id @default(uuid())
   csvDashboardId    String
@@ -7177,6 +7222,7 @@ model ProductionScheduleMissingStandardHoursProcess {
   @@index([csvDashboardId, updatedAt], map: "PSMissingStandardHours_idx_generation")
 }
 
+/// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleRowSeen {
   dataHash   String   @id
   lastSeenAt DateTime

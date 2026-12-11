@@ -1,5 +1,7 @@
 # ADR 002: サービス層の導入
 
+Status: accepted(2026-12-11 に今のコードと照合: サービス層は今も使っている。本文の `routes/tools/employees.ts` と `routes/employees.ts` は当時のファイル名で、今は ADR 001 の構成どおり `apps/api/src/routes/tools/employees/` に分かれている)
+
 ## 状況
 
 ルートハンドラーにPrismaクエリとビジネスロジックが直接記述されており、以下の問題があった：
