@@ -1,5 +1,5 @@
 Title: ADR-20260217: Tailscale ACL grants形式の採用と横移動面削減
-Status: accepted
+Status: accepted(2026-12-11 に今のコードと照合: grants 形式と localhost 優先は今も成り立つ。NFC の接続先を決める処理は References の `apps/web/src/hooks/useNfcStream.ts` から `apps/web/src/features/nfc/`(`nfcRuntimeContract.ts`)へ移った)
 Context:
   - Tailscale VPN内で端末間の横移動（lateral movement）が可能な状態だった
   - Pi4キオスクのNFC Agent（`0.0.0.0:7071`）がTailnet上でアクセス可能で、認証なしの制御API（`reboot`、`poweroff`）が暴露されていた

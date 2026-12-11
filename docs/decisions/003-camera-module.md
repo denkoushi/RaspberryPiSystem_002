@@ -10,6 +10,8 @@ update-frequency: low
 
 # ADR 003: カメラ機能のモジュール化
 
+Status: accepted(2026-12-11 に今のコードと照合: `apps/api/src/services/camera/` の構成は本文のとおり。Raspberry Pi カメラのドライバは本文の注記どおり未作成)
+
 ## 状況
 
 写真撮影持出機能（FR-009）を実装するにあたり、カメラ機能を他の追加機能でも再利用可能にする必要があった。また、カメラの仕様と接続方法（Raspberry Pi Camera Module、USBカメラなど）はまだ検討中であり、将来的に異なるカメラタイプに対応できる設計が必要だった。

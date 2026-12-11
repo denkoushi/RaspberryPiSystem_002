@@ -13,6 +13,8 @@ related: [KB-276]
 
 **accepted** (2026-02-28)
 
+2026-12-11 に今のコードと照合: 決定の中身は今も成り立つ。`tasks/ibus.yml` はその後さらに `ibus-process-owner.yml` と `ibus-settings.yml` を `import_tasks` する3つに分かれている。
+
 ## Context
 
 KB-276 で `ibus-daemon` の二重起動と UI 表示は一度解消したが、後日に「キー入力ごとに ibus-ui ウィンドウが出現する」事象が再発した。
