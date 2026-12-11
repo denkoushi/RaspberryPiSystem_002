@@ -128,6 +128,7 @@ describe('procedure-material routes with mocked Prisma', () => {
     const work = { ...material, id: 'work', kind: 'PHOTO', workInstructionRef: { partNumber: 'DFD1' }, subjectHint: null };
     const mail = { ...material, id: 'mail', subjectHint: 'DFD1 の資料', workInstructionRef: null };
     db.$queryRaw.mockResolvedValueOnce([{ id: 'work', partNumber: 'DFD1' }, { id: 'mail', partNumber: 'DFD1' }])
+      .mockResolvedValueOnce([{ id: 1 }])
       .mockResolvedValueOnce([{ partNumber: 'DFD1', partName: '軸受ホルダー' }])
       .mockResolvedValueOnce([{ partNumber: 'DFD1', machineNames: ['ＤＡ', 'db', 'DA'] }]);
     db.procedureMaterial.findMany.mockResolvedValueOnce([]).mockImplementationOnce(async ({ where }) => {
@@ -139,7 +140,7 @@ describe('procedure-material routes with mocked Prisma', () => {
     expect(response.json().materials.map(({ id, partName }: { id: string; partName: string | null }) => [id, partName]))
       .toEqual([['work', '軸受ホルダー'], ['mail', '軸受ホルダー']]);
     for (const row of response.json().materials) expect(row).toMatchObject({ partNumber: 'DFD1', machineNames: ['DA', 'DB'] });
-    expect(db.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(db.$queryRaw).toHaveBeenCalledTimes(4);
     expect(db.$queryRaw.mock.calls[0][0].sql).toContain('LIMIT 2000');
   });
   it.each(['unplaced', 'placed'])('skips reverse lookup for one normalized character in %s', async (state) => {
@@ -156,7 +157,7 @@ describe('procedure-material routes with mocked Prisma', () => {
       { ...material, id: 'name-only', subjectHint: 'KNOWN-WITHOUT-MACHINE' },
       { ...material, id: 'unknown', subjectHint: 'UNKNOWN' },
     ]);
-    db.$queryRaw.mockResolvedValueOnce([
+    db.$queryRaw.mockResolvedValueOnce([{ id: 1 }]).mockResolvedValueOnce([
       { partNumber: 'DFD1', partName: 'ホルダー' }, { partNumber: 'DFD2-3', partName: null }, { partNumber: 'KNOWN-WITHOUT-MACHINE', partName: '単品' },
     ]).mockResolvedValueOnce([{ partNumber: 'DFD2-3', machineNames: [' ＤＡ ', 'db', 'DA'] }]);
     expect((await app.inject(base)).json().materials).toEqual([
@@ -166,8 +167,8 @@ describe('procedure-material routes with mocked Prisma', () => {
       expect.objectContaining({ id: 'name-only', partNumber: 'KNOWN-WITHOUT-MACHINE', partName: '単品' }),
       expect.objectContaining({ id: 'unknown', partName: null }),
     ]);
-    expect(db.$queryRaw).toHaveBeenCalledTimes(2);
-    const [lookup, machine] = db.$queryRaw.mock.calls.map(([query]) => query);
+    expect(db.$queryRaw).toHaveBeenCalledTimes(3);
+    const [, lookup, machine] = db.$queryRaw.mock.calls.map(([query]) => query);
     expect(lookup.sql).toContain('FROM "ProductionSchedulePartNameLookup"');
     expect(lookup.values).toEqual(expect.arrayContaining(['DFD1', 'DFD2-3', 'REPORT', 'UNKNOWN']));
     expect(machine.values.slice(1, -1)).toEqual(['DFD1', 'DFD2-3', 'EXPLICIT', 'KNOWN-WITHOUT-MACHINE']);
