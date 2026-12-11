@@ -137,6 +137,18 @@
               ansible.builtin.debug:
                 msg: "Kiosk USB audio input policy was not applied on {{ inventory_hostname }}; the release continues. Reason: {{ ansible_failed_result.msg | default('unknown') }}"
 
+        - name: Converge the Pi4 kiosk Mozc keymap
+          when: manage_kiosk_browser | default(false) | bool
+          block:
+            - name: Apply the shared kiosk Mozc keymap
+              ansible.builtin.include_role:
+                name: kiosk
+                tasks_from: mozc-keymap
+          rescue:
+            - name: Report the unapplied Mozc keymap without failing the release
+              ansible.builtin.debug:
+                msg: "Kiosk Mozc keymap was not applied on {{ inventory_hostname }}; the release continues. Reason: {{ ansible_failed_result.msg | default('unknown') }}"
+
         - name: Persist completed first-install identity after verified health
           ansible.builtin.copy:
             dest: "{{ release_kiosk_run_root }}/completed-{{ inventory_hostname }}.json"
