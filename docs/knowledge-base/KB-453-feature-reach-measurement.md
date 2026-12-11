@@ -117,10 +117,10 @@ cycles は輪のファイル数の降順であり、トークン量の順では�
 変更の多さと広さは、上の量の測定とは別に週1回数える(2026-11-16 追加、2026-11-23 に月1回から週1回へ。読むだけで5秒前後で、`pnpm install` も要らない)。起点は測る日の4週間前にし、その日の 00:00 から数える。`REV` に測る時点の main の SHA を渡す(省くと手元の `origin/main` を数え、後で同じ数を再現できない)。結果は下の「変更の多さと広さ」の表に1行足す。
 
 ```sh
-REV=$(git rev-parse origin/main) sh scripts/analysis/feature-reach/change-width.sh <4週間前の日付> apps/web/src/features/kiosk/grindingPlanningBoard apps/api/src/services/production-schedule/grinding-planning-board apps/web/src/features/assembly apps/api/src/services/assembly apps/api/src/services/imports apps/api/src/services/signage apps/api/src/services/business-hermes apps/web/src/features/kiosk/grindingPlanningBoard/gantt/PlanningBoardGanttView.tsx apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx scripts/deploy infrastructure/ansible apps/api/src/services/part-measurement apps/api/src/routes/part-measurement apps/web/src/features/part-measurement apps/api/src/routes/assembly apps/web/src/features/assembly/document-editor
+REV=$(git rev-parse origin/main) sh scripts/analysis/feature-reach/change-width.sh <4週間前の日付> apps/web/src/features/kiosk/grindingPlanningBoard apps/api/src/services/production-schedule/grinding-planning-board apps/web/src/features/assembly apps/api/src/services/assembly apps/api/src/services/imports apps/api/src/services/signage apps/api/src/services/business-hermes apps/web/src/features/kiosk/grindingPlanningBoard/gantt/PlanningBoardGanttView.tsx apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx scripts/deploy infrastructure/ansible apps/api/src/services/part-measurement apps/api/src/routes/part-measurement apps/web/src/features/part-measurement apps/api/src/routes/assembly apps/web/src/features/assembly/document-editor apps/web/src/features/mobile-placement apps/api/src/routes/mobile-placement
 ```
 
-最後の4つのうち、ガントの画面とページは計画書の段階2bの効き目を見るための列、`scripts/deploy` と `infrastructure/ansible` はデプロイ周り(2026-11-23 追加)である。最後の5つは部品測定・自主検査(services、routes、画面)と要領書エディタ(routes、画面。services は組立の列と同じ `apps/api/src/services/assembly`)で、1回の直しが広い領域として 2026-12-08 に追加した。
+最後の4つのうち、ガントの画面とページは計画書の段階2bの効き目を見るための列、`scripts/deploy` と `infrastructure/ansible` はデプロイ周り(2026-11-23 追加)である。最後の5つは部品測定・自主検査(services、routes、画面)と要領書エディタ(routes、画面。services は組立の列と同じ `apps/api/src/services/assembly`)で、1回の直しが広い領域として 2026-12-08 に追加した。最後の2つはモバイルの置き場所(mobile-placement の画面と routes)で、2026-11-12 からの4週間で30件、1回の直しのファイル数の中央値9・最大92と広いのに一覧に無かったため、2026-12-11 に追加した。
 
 同じ回に、同じ期間の直しの PR の件名を、数えたパスごとに読み、同じ型の不具合が2回以上あれば表の下に1行書く。件数や割合は比べない。
 
