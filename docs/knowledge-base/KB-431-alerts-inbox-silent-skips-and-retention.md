@@ -39,6 +39,12 @@ API tests cover strict parsing warnings, age boundaries, filename and file-type 
 - The standard release does not run the server role ([list of changes it does not deliver](../guides/deployment.md#標準の反映で届かない変更)), so Pi5's `/etc/logrotate.d/raspisys-security` kept the alerts stanza. The task moved to `malware.yml`; apply it with `playbooks/prepare-pi5-security-scans.yml`.
 - A broken file stays in the newest-N ingest window for weeks, so the warning is now logged once per file per process.
 
+## Follow-up: Unparseable File Notice (2026-12-11)
+
+The warning above appears only in logs, so a new broken file could again go unnoticed. The system notice evaluator, which runs every 5 minutes, now scans every `alert-*.json` file in the inbox, not only the newest-N ingest window. It skips empty files and files modified in the last 10 minutes, which may still be being written. If any remaining file is not strict JSON, it opens the 「通知の受付箱」 notice, using the same delivery as the other system notices. The state is derived from the directory on every run, so an API restart or the ingest window does not close the notice early.
+
+Cleanup never deletes unparseable files, so the notice repeats every 24 hours until a person acts. To clear it, find the paths in the `[AlertsIngestor] Failed to read/parse alert file` warning or scan the inbox. Fix the writer, then move each broken file out of the inbox (archive it as in the production result above). The notice closes with 「復旧しました。」 on the next evaluation.
+
 ## Open Items
 
 The cleanup does not delete Alert database rows.
