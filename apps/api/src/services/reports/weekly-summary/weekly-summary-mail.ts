@@ -30,7 +30,7 @@ export function weeklySummaryPreparationError(kind: WeeklySummaryKind) {
 }
 
 export async function notifyWeeklySummary(
-  kind: WeeklySummaryKind, periodEnd: Date, notice: 'delivery' | 'review' | 'skipped', body: string,
+  kind: WeeklySummaryKind, periodEnd: Date, notice: 'delivery' | 'review' | 'skipped' | 'trial-skipped', body: string,
   state: 'open' | 'recovered' = 'open', repeatMs = 0,
 ) {
   const date = weeklySummaryDate(periodEnd);
@@ -45,10 +45,11 @@ export async function notifyWeeklySummary(
 
 export async function notifySkippedProcedureManuals(
   periodEnd: Date, skipped: Awaited<ReturnType<ProcedureManualWeeklyZipService['build']>>['skipped'],
+  notice: 'skipped' | 'trial-skipped' = 'skipped',
 ) {
   if (!skipped.length) return;
   const details = skipped.map(({ name, reason }) => `・${name}：${reason}`).join('\n');
-  await notifyWeeklySummary('procedure-manuals', periodEnd, 'skipped', `添付できなかった要領書\n${details}`)
+  await notifyWeeklySummary('procedure-manuals', periodEnd, notice, `添付できなかった要領書\n${details}`)
     .catch((error: unknown) => logWeeklySummaryError('要領書の通知を記録できませんでした。', error, periodEnd));
 }
 
@@ -148,7 +149,8 @@ export async function sendWeeklySummaryTrial(sendDate: string, recipient: string
     logWeeklySummaryError('週次サマリーの試し送信の添付を作成できませんでした', error);
     throw new ApiError(500, weeklySummaryPreparationError(kind).replace(/。$/, ''));
   });
-  await notifySkippedProcedureManuals(periodEnd, skipped);
+  // 試し送信の通知は本番の送信の通知と別に出す(どちらも1回きりのため)。
+  await notifySkippedProcedureManuals(periodEnd, skipped, 'trial-skipped');
   const [first, ...rest] = mails;
   if (!first) {
     if (skipped.length) throw new ApiError(500, NO_PROCEDURE_MANUAL_ZIPS);

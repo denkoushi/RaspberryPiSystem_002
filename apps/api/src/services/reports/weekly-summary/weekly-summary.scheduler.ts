@@ -5,6 +5,9 @@ import {
 import { loadWeeklySummarySendSettings } from './weekly-summary-send-settings.js';
 import { WEEKLY_SUMMARY_KINDS, type WeeklySummaryKind } from './weekly-summary.config.js';
 
+// 要領書は1冊ずつ PDF を作る(1冊75秒まで)。冊数が多い週も打ち切られないよう長く待つ。
+const PROCEDURE_MANUALS_TIMEOUT_MS = 45 * 60_000;
+
 function createWeeklySummaryScheduler(kind: WeeklySummaryKind) {
   let started = false;
   let scheduledCron: string | undefined;
@@ -20,7 +23,7 @@ function createWeeklySummaryScheduler(kind: WeeklySummaryKind) {
       if (cron === config.cron) await runWeeklySummary(signal, now, config, kind);
     },
     onDone: () => {},
-    timeoutMs: 10 * 60_000,
+    timeoutMs: kind === 'default' ? 10 * 60_000 : PROCEDURE_MANUALS_TIMEOUT_MS,
     onError: (error) => logWeeklySummaryError('[WeeklySummary] 定期送信を完了できませんでした', error),
   });
   const recovery = new CronBatchJob({
@@ -32,7 +35,7 @@ function createWeeklySummaryScheduler(kind: WeeklySummaryKind) {
       if (config) await recoverWeeklySummaryDeliveries(signal, new Date(), config, kind);
     },
     onDone: () => {},
-    timeoutMs: 12 * 60_000,
+    timeoutMs: kind === 'default' ? 12 * 60_000 : PROCEDURE_MANUALS_TIMEOUT_MS,
     onError: (error) => logWeeklySummaryError('[WeeklySummary] 送信記録の回復処理を完了できませんでした', error),
   });
 
