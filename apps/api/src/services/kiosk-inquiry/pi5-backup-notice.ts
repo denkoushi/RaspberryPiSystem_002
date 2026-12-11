@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { logger } from '../../lib/logger.js';
 import { resolveAlertsDir } from '../alerts/alerts-config.js';
-import { BACKUP_VERIFY_STATUS_FILES } from '../backup/backup-verify-status.js';
+import { BACKUP_VERIFY_STATUS_FILES, seedBackupStatusFile } from '../backup/backup-verify-status.js';
 
 import { deliverSystemNotice } from './system-notice.service.js';
 
@@ -28,14 +28,6 @@ const SOURCES = [
   { file: BACKUP_VERIFY_STATUS_FILES.quarterly, key: 'pi5-backup:verify-quarterly:stale', title: 'Pi5 バックアップの検証', body: '四半期のバックアップ検証が100日以上成功していません。', staleMs: 100 * DAY_MS, seedIfMissing: true },
 ] as const;
 
-const seedStatusFile = async (filePath: string, now: Date): Promise<void> => {
-  try {
-    await fs.writeFile(filePath, JSON.stringify({ contractVersion: 1, lastSuccessAt: now.toISOString() }), { flag: 'wx' });
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-  }
-};
-
 export async function evaluatePi5BackupNotices(
   now = new Date(),
   alertsDir = resolveAlertsDir(),
@@ -47,7 +39,7 @@ export async function evaluatePi5BackupNotices(
         raw = await fs.readFile(path.join(alertsDir, file), 'utf8');
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-        if (seedIfMissing) await seedStatusFile(path.join(alertsDir, file), now);
+        if (seedIfMissing) await seedBackupStatusFile(path.join(alertsDir, file), now);
         continue;
       }
       const result = statusSchema.safeParse(JSON.parse(raw));
