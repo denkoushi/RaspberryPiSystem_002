@@ -9,7 +9,7 @@ import { haizenShelfName } from '../haizen/haizenShelfName';
 import { normalizeFullMachineName, normalizeMachineName } from '../productionSchedule/machineName';
 
 import { alnumRows, dakuten, handakuten, kanaRows, nextViewerChars, normalizeViewerValue, pressViewerKey, viewerShelfKeyRows } from './viewerSearch';
-import { ViewerSearchKeyboard } from './ViewerSearchOverlay';
+import { MAX_SHOWN_HITS, ViewerSearchKeyboard } from './ViewerSearchOverlay';
 
 import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
 import type { RegisteredShelfEntryDto } from '../../mobile-placement/registeredShelves/types';
@@ -123,7 +123,7 @@ export function StocktakePartPicker({ placements, targets, onPick, onScan, onClo
   const serverCandidates = useMemo(() => serverIndex.filter(matchesOtherFields), [serverIndex, matchesOtherFields]);
   const shown = useMemo(() => {
     const hits = candidates.filter(entry => entry[active].includes(needle));
-    const list = hits.slice(0, 100);
+    const list = hits.slice(0, MAX_SHOWN_HITS);
     const seen = new Set(hits.map(({ part }) => stocktakePartKey(part)));
     for (const entry of serverCandidates) {
       const key = stocktakePartKey(entry.part);

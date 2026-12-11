@@ -220,6 +220,7 @@ DB 統合テスト2ファイル・242件は専用 `TEST_DATABASE_URL` が未設�
 - **PR / マージ（済）**: [PR #259](https://github.com/denkoushi/RaspberryPiSystem_002/pull/259)（**`main` squash**・**`e47ad84c`**）。**本番反映**: **Pi5 API のみ** [deployment.md](../guides/deployment.md) 標準（`./scripts/update-all-clients.sh main … --limit raspberrypi5`・**デプロイ実績は別記**）。
 - **2026-10-06 追記（空の CSV はエラーにしない）**: 計測機器持出（週末 129 通すべて）と吊具点検（平日 51 通中 17 通）でも BOM のみの添付が続き、level 50 のログが本当の異常を埋もれさせていた。`ingestTargets` は保存と取込の前に空を判定し（[`csv-empty-content.ts`](../../apps/api/src/services/csv-dashboard/csv-empty-content.ts)）、空なら列の照合へ進まない。
   - **空の定義**: BOM と空白・改行を除くと何も残らないもの（0 バイトを含む）。ヘッダー行だけの CSV は空ではなく、列を照合して 0 件の取込になる。ヘッダーが合わない CSV は今までどおり `CSV_HEADER_MISMATCH`。
+  - ヘッダー行だけ(0 件)の取込では、お客様名(CustomerSCAW)と製番の機種名補完の対応表を消さずに残す。次に行のある CSV が届いたときに置き換わる(2026-12-11、全消しで顧客名・機種名が出なくなる不具合の修正)。
   - **記録**: info ログ 1 行（`Empty CSV skipped`）、`CsvDashboardIngestRun` 1 件（`COMPLETED`・0 件・`csvFilePath` なし・`errorMessage` に `[ingest-audit] postProcessState=skipped_empty`）、実行結果の `debug.skippedEmptyMessageIdSuffixes`。raw フォルダには保存しない（中身が無く、履歴で事実を追えるため）。メールは既読にしてゴミ箱へ移す。
   - **対象外**: 手動アップロードの空ファイルは今までどおり 400 を返す。
 - **トラブルシュート**: **「添付はあるのに取れない」**→ 管理実行の **`debug`**（`downloadedMessageIdSuffixes` / `disposedMessageIdSuffixes` 等）と **保存された raw CSV サイズ**を確認。**開発用 localhost への計測 POST** は **本番に含めない**（調査後はコードから除去する）。

@@ -82,7 +82,8 @@ beforeEach(async () => {
     processCsvImportFromTargets: vi.fn(() => { throw new Error('Unexpected CSV parsing'); }),
   });
   mocks.load.mockResolvedValue({ ...config, csvImports: [row] });
-  alert = vi.spyOn(ImportAlertService.prototype, 'generateFailureAlert').mockResolvedValue();
+  alert = vi.spyOn(ImportAlertService.prototype, 'notifyFailureIfPersistent').mockResolvedValue();
+  vi.spyOn(ImportAlertService.prototype, 'notifyRecovered').mockResolvedValue();
 });
 
 function execute() { return execution.execute({ config, importSchedule: row, skipRetry: true }); }
@@ -127,13 +128,13 @@ describe('D schedule Gmail intake and scheduler history', () => {
     expect(mocks.write.mock.calls[0][0].data).toBe(buffer);
   });
 
-  it('marks fatal workbooks read, fails history and fires the existing failure alert without apply', async () => {
+  it('marks fatal workbooks read, fails history without apply', async () => {
     const fixture = buildWorkbook(); fixture.sheet.getCell(3, 22).value = null;
     buffer = Buffer.from(await fixture.workbook.xlsx.writeBuffer());
     await expect(scheduler().runImport(row.id)).rejects.toThrow('読み取れません');
     expect(mocks.write).toHaveBeenCalledOnce(); expect(apply).not.toHaveBeenCalled();
     expect(mocks.histories[0]).toMatchObject({ status: 'FAILED', errorMessage: expect.stringContaining('読み取れません') });
-    expect(alert).toHaveBeenCalledWith(expect.objectContaining({ scheduleId: row.id, historyId: '0' }));
+    expect(alert).not.toHaveBeenCalled(); // 手動実行の失敗は画面に出る
     expect(gmail.trashMessage).not.toHaveBeenCalled(); expect(gmail.markAsRead).toHaveBeenCalledExactlyOnceWith('mail-1');
     expect(mocks.createNotice).not.toHaveBeenCalled();
   });
@@ -153,7 +154,7 @@ describe('D schedule Gmail intake and scheduler history', () => {
     vi.clearAllMocks();
     await expect(scheduler().runImport(row.id)).rejects.toThrow(reason);
     expect(mocks.histories[0]).toMatchObject({ status: 'FAILED', errorMessage: expect.stringContaining(reason) });
-    expect(alert).toHaveBeenCalledOnce();
+    expect(alert).not.toHaveBeenCalled();
     expect(gmail.markAsRead).toHaveBeenCalledExactlyOnceWith('mail-1');
     expect(gmail.searchMessagesLimited).toHaveBeenCalledOnce();
   });
@@ -193,7 +194,7 @@ describe('D schedule Gmail intake and scheduler history', () => {
     expect(gmail.markAsRead).toHaveBeenCalledWith('mail-1');
     expect(mocks.histories[0]).toMatchObject({ status: 'FAILED', errorMessage: expect.stringContaining('fatal-mail:') });
     expect(mocks.histories[0].errorMessage).toContain('ZERO_BLOCKS');
-    expect(alert).toHaveBeenCalledOnce();
+    expect(alert).not.toHaveBeenCalled();
   });
 
   it('names every failed message and reason after attempting the whole cycle', async () => {
@@ -245,7 +246,7 @@ describe('D schedule Gmail intake and scheduler history', () => {
     await expect(scheduler().runImport(row.id)).rejects.toThrow('取込に失敗');
     await scheduler().runImport(row.id);
     expect(mocks.histories.map((history) => history.status)).toEqual(['FAILED', 'COMPLETED']);
-    expect(alert).toHaveBeenCalledOnce();
+    expect(alert).not.toHaveBeenCalled();
     expect(gmail.getMessage).toHaveBeenCalledOnce();
     expect(gmail.markAsRead).toHaveBeenCalledOnce();
     expect(gmail.trashMessage).not.toHaveBeenCalled();
