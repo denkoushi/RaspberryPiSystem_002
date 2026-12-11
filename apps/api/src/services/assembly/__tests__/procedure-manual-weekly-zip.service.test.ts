@@ -6,6 +6,7 @@ import type { ProcedureManualPrintPage } from '@raspi-system/shared-types';
 import { AssemblyProcedureImageStorage } from '../../../lib/assembly-procedure-image-storage.js';
 import { getAssemblyProcedureAssetStorage } from '../../assembly-procedure-assets/index.js';
 import { getResourceNameMapByResourceCds } from '../../production-schedule/resource-master.service.js';
+import { resolveSeibanMachineDisplayNamesBatched } from '../../production-schedule/seiban-machine-display-names.service.js';
 import { WEEKLY_SUMMARY_ATTACHMENT_LIMIT } from '../../reports/weekly-summary/weekly-summary-mail.js';
 import { loadWeeklyProcedureManualAttributes } from '../procedure-manual-weekly-attributes.js';
 import { buildWeeklyProcedureManualPages } from '../procedure-manual-weekly-json.js';
@@ -13,6 +14,9 @@ import { ProcedureManualWeeklyZipService, selectWeeklyProcedureManuals } from '.
 
 vi.mock('../../production-schedule/resource-master.service.js', () => ({
   getResourceNameMapByResourceCds: vi.fn().mockResolvedValue({}),
+}));
+vi.mock('../../production-schedule/seiban-machine-display-names.service.js', () => ({
+  resolveSeibanMachineDisplayNamesBatched: vi.fn().mockResolvedValue({ machineNames: {} }),
 }));
 
 const pageUrl = '/api/storage/assembly-procedure-images/page.png';
@@ -179,7 +183,10 @@ describe('weekly procedure manual ZIP', () => {
       { partKey: 'P1', seiban: 'S1', name: '部品', resourceCd: 'AB' },
       { partKey: 'P2', seiban: 'S2', name: '部品', resourceCd: 'ab' },
       { partKey: 'P2', seiban: 'S2', name: '部品', resourceCd: '581' },
-    ]).mockResolvedValueOnce([{ name: ' ｍ０１' }, { name: 'M02' }, { name: 'M03' }, { name: 'M01' }]);
+    ]);
+    vi.mocked(resolveSeibanMachineDisplayNamesBatched).mockResolvedValueOnce({ machineNames: {
+      S1: ' ｍ０１', S2: 'M02', S3: 'M03', S4: 'M01', S5: '機種名未登録', S6: null,
+    } });
     vi.mocked(getResourceNameMapByResourceCds).mockResolvedValueOnce({ '305': ['研削盤'], AB: ['専用機'] });
     expect(await loadWeeklyProcedureManualAttributes('series', typedDb)).toEqual([
       { label: '機種名', value: 'M01・M02・M03・ほか' },
@@ -192,6 +199,7 @@ describe('weekly procedure manual ZIP', () => {
       where: { assemblyProcedureDocumentId: 'series' },
     }));
     expect(getResourceNameMapByResourceCds).toHaveBeenCalledWith(['305', 'AB']);
+    expect(resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledWith(['S1', 'S2']);
   });
 
   it('splits by actual ZIP bytes and skips a book that exceeds the limit by itself', async () => {

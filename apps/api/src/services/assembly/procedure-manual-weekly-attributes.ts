@@ -3,7 +3,7 @@ import type { ProcedureManualPrintPayload } from '@raspi-system/shared-types';
 
 import { prisma } from '../../lib/prisma.js';
 import { normalizeMachineNameForCompare } from '../production-schedule/machine-name-compare.js';
-import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../production-schedule/constants.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID, SEIBAN_MACHINE_NAME_UNREGISTERED_LABEL } from '../production-schedule/constants.js';
 import { STRING_TRIM_CHARACTERS } from '../production-schedule/grinding-planning-board/shared.js';
 import {
   DEFAULT_CUTTING_EXCLUDED_RESOURCE_CDS,
@@ -13,6 +13,7 @@ import {
   normalizeProductionScheduleResourceCd,
 } from '../production-schedule/policies/resource-category-policy.service.js';
 import { getResourceNameMapByResourceCds } from '../production-schedule/resource-master.service.js';
+import { resolveSeibanMachineDisplayNamesBatched } from '../production-schedule/seiban-machine-display-names.service.js';
 
 const resourcePolicy = {
   grindingResourceCds: [...STATIC_GRINDING_RESOURCE_CDS],
@@ -61,13 +62,10 @@ export async function loadWeeklyProcedureManualAttributes(
     `;
     const seibans = [...new Set(schedule.flatMap((row) => row.seiban ? [row.seiban] : []))];
     if (seibans.length) {
-      const models = await db.$queryRaw<{ name: string | null }[]>`
-        SELECT DISTINCT "rowData"->>'FHINMEI' AS "name"
-        FROM "CsvDashboardRow"
-        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-          AND ${seiban} IN (${Prisma.join(seibans)}) AND ${partKey} LIKE 'MH%'
-      `;
-      for (const { name } of models) modelNames.push(normalizeMachineNameForCompare(name));
+      const { machineNames } = await resolveSeibanMachineDisplayNamesBatched(seibans);
+      for (const name of Object.values(machineNames)) {
+        if (name && name !== SEIBAN_MACHINE_NAME_UNREGISTERED_LABEL) modelNames.push(normalizeMachineNameForCompare(name));
+      }
     }
     const resourceCds = new Set<string>();
     for (const row of schedule) {
