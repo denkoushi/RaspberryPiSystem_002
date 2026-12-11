@@ -1,0 +1,27 @@
+---
+# The standard release runs the server role in host-config-only mode, so this
+# does not reach Pi5. Apply this playbook when time-server.yml or the template
+# change. The security-monitor allowed-port change (adding 123) is delivered by
+# harden-server-ports.yml, so run that one first.
+- name: Install the Pi5 LAN time server
+  hosts: server
+  gather_facts: false
+  become: true
+  serial: 1
+  vars:
+    repo_path: /opt/RaspberryPiSystem_002
+
+  pre_tasks:
+    - name: Require time server delivery approval
+      ansible.builtin.assert:
+        that:
+          - pi5_time_server_delivery_approved | default(false) | bool
+        fail_msg: >-
+          Set pi5_time_server_delivery_approved=true only for the
+          separately approved time server delivery.
+
+  tasks:
+    - name: Deploy chrony and the LAN time server drop-in
+      ansible.builtin.import_role:
+        name: server
+        tasks_from: time-server.yml

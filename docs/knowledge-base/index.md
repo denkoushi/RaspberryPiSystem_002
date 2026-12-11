@@ -273,6 +273,7 @@ update-frequency: high
 | [KB-462](./KB-462-kensakumain-4k-60hz-output.md) | kensakuMain の 4K モニタが 30Hz で出ていて、製番ボードの操作が重く感じた(60Hz に変更) | ✅ 実機で変更済み(設定の保持は反映待ち) |
 | [KB-463](./KB-463-pi4-display-output-stuck-off-self-heal.md) | Pi4 キオスクでモニターの信号が切れたあと画面出力がオフのまま戻らない(30秒おきに自動で戻す) | ✅ 反映済み |
 | [KB-464](./KB-464-kiosk-wayland-ime-needs-ibus-restart.md) | Wayland 方式に切り替えた Pi4 キオスクで、半角/全角キーを押しても日本語にならない(IBus の起動し直しで直す) | ✅ 8台とも対処済み |
+| [KB-465](./KB-465-pi5-lan-time-server.md) | Pi5 を工場 LAN の時刻の元にする(インターネットが切れても Pi4 が時刻を合わせられるように) | ⏳ 本番反映待ち |
 | [KB-388](../archive/knowledge-base/KB-388-cursor-state-db-corruption-external-ssd-recovery.md) | Cursor `state.vscdb` 破損・肥大化と外部SSD運用下での復旧（2026-06-06） | ✅ 復旧済み（監視継続） |
 
 ### フロントエンド関連

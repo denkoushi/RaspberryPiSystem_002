@@ -1,0 +1,46 @@
+---
+- name: Install chrony
+  ansible.builtin.apt:
+    name: chrony
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Read chrony.conf
+  ansible.builtin.slurp:
+    src: /etc/chrony/chrony.conf
+  register: pi5_chrony_conf
+
+- name: Require the conf.d drop-in directory to be read by chrony
+  ansible.builtin.assert:
+    that:
+      - (pi5_chrony_conf.content | b64decode) is search('(?m)^\s*confdir\s+/etc/chrony/conf\.d\b')
+    fail_msg: /etc/chrony/chrony.conf has no confdir line for /etc/chrony/conf.d, so the drop-in would not be read.
+
+- name: Deploy chrony LAN time server drop-in
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/pi5-chrony-time-server.conf.j2"
+    dest: /etc/chrony/conf.d/raspi-time-server.conf
+    owner: root
+    group: root
+    mode: '0644'
+  register: pi5_chrony_dropin
+
+- name: Allow NTP from LAN networks
+  ansible.builtin.command: "ufw allow from {{ item }} to any port 123 proto udp"
+  register: ufw_allow_ntp_nets_result
+  changed_when: "'Skipping' not in (ufw_allow_ntp_nets_result.stdout | default(''))"
+  loop: "{{ pi5_time_server_allowed_networks | default([]) }}"
+  when: ufw_enabled | default(false)
+
+- name: Enable and start chrony
+  ansible.builtin.systemd:
+    name: chrony
+    enabled: true
+    state: started
+
+- name: Restart chrony when the drop-in changed
+  ansible.builtin.systemd:
+    name: chrony
+    state: restarted
+  when: pi5_chrony_dropin is changed
