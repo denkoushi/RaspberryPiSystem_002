@@ -129,7 +129,7 @@ describe('self-inspection-machine-board SVG (card list)', () => {
     expect(textY(svg, 'L300KP')).toBeGreaterThan(textY(svg, '品名A'));
   });
 
-  it('sorts all seven statuses, then by newest update or newest pass time', () => {
+  it('sorts by status and pass completion time, keeping other ties in input order', () => {
     const older = new Date('2026-12-11T00:00:00Z');
     const newer = new Date('2026-12-11T01:00:00Z');
     const cards = [
@@ -147,7 +147,7 @@ describe('self-inspection-machine-board SVG (card list)', () => {
     expect(pages).toHaveLength(1);
     const page = pages[0] as SelfInspectionMachineBoardSummaryPage;
     const ordered = flattenSummaryPageParts(page).map((card) => card.fseiban);
-    expect(ordered).toEqual(['R2', 'R1', 'W', 'M', 'I', 'G', 'N', 'P2', 'P1']);
+    expect(ordered).toEqual(['R1', 'R2', 'W', 'M', 'I', 'G', 'N', 'P2', 'P1']);
     const svg = buildSelfInspectionMachineBoardSummarySvg(page, 1920, 1080);
     const ys = ordered.map((fseiban) => textY(svg, fseiban));
     expect(ys).toEqual([...ys].sort((a, b) => a - b));

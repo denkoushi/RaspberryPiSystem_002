@@ -103,9 +103,19 @@ function outcomeInputForRow(
 function resolveResourceOutcome(
   rows: SelfInspectionMachineBoardAggregationRow[]
 ): SelfInspectionMachineBoardOutcomeStatus {
-  const sessionOutcomes = rows.flatMap((row) =>
-    row.sessionId && typeof row.outcome === 'string' ? [row.outcome] : []
-  );
+  const sessionOutcomes = rows.flatMap((row) => {
+    const outcome = row.outcome;
+    if (row.sessionId && typeof outcome === 'string') return [outcome];
+    if (outcome && typeof outcome === 'object' && outcome.inspectorMeasurementState !== undefined) {
+      const confirmed = finiteNonNegative(row.confirmedEntryCount ?? row.completedEntryCount, 0);
+      const required = Math.max(1, finiteNonNegative(row.requiredEntryCount, 1));
+      return [resolveSelfInspectionMachineBoardOutcome(
+        outcomeInputForRow(row, confirmed, required),
+        outcome.inspectorMeasurementState
+      )];
+    }
+    return [];
+  });
   if (sessionOutcomes.length === rows.length && sessionOutcomes.length > 0) {
     if (sessionOutcomes.includes('rejected')) return 'rejected';
     if (sessionOutcomes.every((status) => status === 'pass')) return 'pass';

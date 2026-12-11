@@ -77,7 +77,10 @@ const sessionByOutcome: Record<SelfInspectionMachineBoardOutcomeStatus, SelfInsp
     completedAt: inspectedAt,
   }),
   pending: session({
-    entries: [{ ...firstEntry, values: [{ ...firstEntry.values[0]!, reviewStatus: 'PENDING' }] }],
+    entries: [
+      { ...firstEntry, values: [{ ...firstEntry.values[0]!, reviewStatus: 'PENDING' }] },
+      confirmedEntries[1]!,
+    ],
   }),
   measured: session({ entries: confirmedEntries, inspectorRemeasurementRequiredAt: inspectedAt }),
   inspecting: session({

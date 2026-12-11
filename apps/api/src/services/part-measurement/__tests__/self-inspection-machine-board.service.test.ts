@@ -195,9 +195,10 @@ describe('buildSelfInspectionMachineBoardViewModel', () => {
     expect(resource?.resourceDisplayName).toBe('研削一号機');
   });
 
-  it('propagates the selected manual session updatedAt to the card', async () => {
+  it('keeps completed manual sessions visible with their timestamps', async () => {
     const row = makeRow('row-updated-at', null, { FSIGENCD: 'R01' });
     const updatedAt = new Date('2026-08-25T02:00:00.000Z');
+    const completedAt = new Date('2026-08-24T02:00:00.000Z');
     scanProductionScheduleRowsForSignageMachineBoard.mockImplementation(async (_params, onPage) => {
       await onPage([row]);
       return { scheduleExhausted: true, hitScanCap: false, maxRows: 2000 };
@@ -222,6 +223,8 @@ describe('buildSelfInspectionMachineBoardViewModel', () => {
             expectedEntryCount: 2,
             confirmedEntryCount: 1,
             updatedAt,
+            completedAt,
+            inspectorMeasurementState: 'not_required',
           },
         ],
       ])
@@ -233,6 +236,6 @@ describe('buildSelfInspectionMachineBoardViewModel', () => {
       ? [...summary.scheduled, ...summary.unscheduled][0]?.parts[0]
       : undefined;
 
-    expect(card?.updatedAt).toBe(updatedAt);
+    expect(card).toMatchObject({ outcome: 'pass', updatedAt, completedAt });
   });
 });

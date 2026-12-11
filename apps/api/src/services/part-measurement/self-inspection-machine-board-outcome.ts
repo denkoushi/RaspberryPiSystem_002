@@ -45,6 +45,7 @@ export type SelfInspectionMachineBoardOutcomeInput = {
   finalizationPending?: boolean | null;
   /** 作業者入力後の検査員測定が未完了。 */
   inspectorMeasurementInProgress?: boolean | null;
+  inspectorMeasurementState?: SelfInspectionInspectorMeasurementState;
 };
 
 function normalizeStatus(value: string | null | undefined): string {
@@ -94,7 +95,7 @@ function finiteNonNegative(value: number | null | undefined, fallback: number): 
 /**
  * 判定列と進捗数からカード状態を解決する。
  *
- * 検査員の状態を渡した場合は、キオスクの1セッションとして判定する。
+ * 検査員の状態を渡した場合は、1セッションとして判定する。
  * `APPROVED` は PENDING ではなく、必要件数がそろった場合に pass を妨げない。
  */
 export function resolveSelfInspectionMachineBoardOutcome(
@@ -145,10 +146,13 @@ export function resolveSelfInspectionMachineBoardOutcome(
 
   if (inspectorMeasurementState !== undefined) {
     if (input.completedAt != null) return 'pass';
-    if (pending || inspectorMeasurementState === 'complete') return 'pending';
+    if (confirmedEntryCount < requiredEntryCount) {
+      return confirmedEntryCount > 0 ? 'in_progress' : 'not_started';
+    }
     if (inspectorMeasurementState === 'in_progress') return 'inspecting';
-    if (confirmedEntryCount >= requiredEntryCount) return 'measured';
-    return confirmedEntryCount > 0 ? 'in_progress' : 'not_started';
+    if (inspectorMeasurementState === 'complete') return 'pending';
+    if (inspectorMeasurementState === 'pending') return 'measured';
+    return pending ? 'pending' : 'measured';
   }
 
   if (pending) {

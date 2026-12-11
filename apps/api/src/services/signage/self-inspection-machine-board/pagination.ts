@@ -331,10 +331,9 @@ function compareSignageCards(
   const bStatus = signageOutcome(b);
   const statusDiff = compareSelfInspectionMachineBoardOutcomeStatus(aStatus, bStatus);
   if (statusDiff) return statusDiff;
-  const completedDiff = aStatus === 'pass'
+  return aStatus === 'pass' && bStatus === 'pass'
     ? (b.completedAt?.getTime() ?? 0) - (a.completedAt?.getTime() ?? 0)
     : 0;
-  return completedDiff || (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0);
 }
 
 /** 一覧では1部品=1枚にするため、VM が分けた続きカードを1枚に戻す。 */

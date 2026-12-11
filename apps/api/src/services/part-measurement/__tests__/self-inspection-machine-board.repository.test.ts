@@ -80,10 +80,10 @@ describe('self-inspection-machine-board.repository', () => {
   });
 
   it.each([
-    ['in_progress', savedAt, []],
-    ['pending', savedAt, [{ entryIndex: 0, values: [measuredValue] }]],
-    ['pending', null, []],
-  ] as const)('U26: reports %s at the required operator count', async (status, requiredAt, inspectorEntries) => {
+    ['in_progress', 'pending', savedAt, []],
+    ['pending', 'complete', savedAt, [{ entryIndex: 0, values: [measuredValue] }]],
+    ['pending', 'not_required', null, []],
+  ] as const)('U26: reports %s and exposes inspector state %s', async (status, inspectorState, requiredAt, inspectorEntries) => {
     findMany.mockResolvedValue([{
       ...session,
       inspectorRemeasurementRequiredAt: requiredAt,
@@ -93,6 +93,7 @@ describe('self-inspection-machine-board.repository', () => {
     const records = await fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRowIds(['row-1']);
     const record = records.get('row-1')!;
 
+    expect(record.inspectorMeasurementState).toBe(inspectorState);
     expect(resolveSelfInspectionMachineBoardOutcome({ ...record, requiredEntryCount: 1 })).toBe(status);
   });
 

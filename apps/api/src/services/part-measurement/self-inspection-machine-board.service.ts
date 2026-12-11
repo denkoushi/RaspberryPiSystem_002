@@ -186,6 +186,7 @@ function mergeRepositoryOutcomes(
       requiredEntryCount,
       inspectorProgress: outcome.inspectorProgress,
       ...(outcome.updatedAt ? { updatedAt: outcome.updatedAt } : {}),
+      ...(outcome.completedAt ? { completedAt: outcome.completedAt } : {}),
       outcome: {
         ...outcome,
         confirmedEntryCount,
