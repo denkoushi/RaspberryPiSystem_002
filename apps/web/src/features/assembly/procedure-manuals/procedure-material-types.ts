@@ -18,6 +18,7 @@ export type ProcedureMaterialDto = {
   createdAt: string; updatedAt: string;
 };
 export type ProcedureMaterialIngestResult = {
+  shelfOrigins?: Array<'GMAIL' | 'APP'>;
   scanned: number; processed: number; saved: number; checkSheets: number; duplicate: number; skipped: number; retryable: number; deferred: number;
   skippedAttachments: number; errors: string[];
   messages: Array<{

@@ -64,20 +64,25 @@ export class ProcedureMaterialService {
       where.AND = [{ OR: [...queries.flatMap((q) => [{ subjectHint: { contains: q, mode: 'insensitive' as const } }, { originalFileName: { contains: q, mode: 'insensitive' as const } }]), ...textMatches, ...partMatches, ...(messageIds.length ? [{ gmailMessageId: { in: messageIds } }] : [])] }];
     }
     const materials = await this.db.procedureMaterial.findMany({ where, orderBy: [{ receivedAt: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }], take: options.limit });
-    const partCandidates = new Map(materials.map((material) => {
-      const known = materialPartNumber(material.workInstructionRef) ?? matchedParts.get(material.id);
+    const partCandidates = materials.map((material) => {
+      const explicit = materialPartNumber(material.workInstructionRef);
+      if (explicit) return { explicit, hints: [] };
       const filename = material.originalFileName?.replace(/\.[^.]+$/, '');
-      const hints = normalizeWorkInstructionPartNumber([material.subjectHint, filename].filter(Boolean).join(' '));
-      return [material.id, known ? [known] : (hints?.match(/[A-Z0-9]+(?:[-._/][A-Z0-9]+)*/g) ?? []).filter((part) => part.length > 1)];
-    }));
-    const machineNames = await readMachineNamesByPartNumbers(this.db, [...partCandidates.values()].flat());
-    for (const [id, candidates] of partCandidates) {
-      const part = candidates.find((candidate) => machineNames.has(candidate));
-      if (part && !matchedParts.has(id)) matchedParts.set(id, part);
+      const hintText = normalizeWorkInstructionPartNumber([material.subjectHint, filename].filter(Boolean).join(' '));
+      const words = (hintText?.match(/[A-Z0-9]+(?:[-._/][A-Z0-9]+)*/g) ?? []).filter((part) => part.length > 1);
+      const matched = matchedParts.get(material.id);
+      return { explicit, hints: matched ? [matched, ...words] : words };
+    });
+    const partNames = await readPartNamesByPartNumbers(this.db, partCandidates.flatMap(({ explicit, hints }) => explicit ? [explicit] : hints), { indexedOnly: true });
+    const materialParts = new Map<string, string>();
+    for (const [index, { explicit, hints }] of partCandidates.entries()) {
+      const partNumber = explicit ?? hints.find((part) => partNames.has(part));
+      if (partNumber) materialParts.set(materials[index].id, partNumber);
     }
-    const described = await this.describeMaterials(materials, matchedParts);
+    const machineNames = await readMachineNamesByPartNumbers(this.db, [...materialParts.values()]);
+    const described = await this.describeMaterials(materials, materialParts, partNames);
     return described.map((material, index) => {
-      const partNumber = materialPartNumber(material.workInstructionRef) ?? matchedParts.get(material.id);
+      const partNumber = materialParts.get(material.id);
       const names = partNumber ? machineNames.get(partNumber) : undefined;
       const body = materials[index].kind === 'TEXT' ? null : materials[index].text;
       return { ...material, ...(partNumber ? { partNumber } : {}), ...(names?.length ? { machineNames: names } : {}), ...(body ? { body } : {}) };
@@ -166,9 +171,9 @@ export class ProcedureMaterialService {
     return { employee: { employeeCode: employee.employeeCode, displayName: employee.displayName }, materials: await this.describeMaterials(limited) };
   }
 
-  private async describeMaterials(materials: ProcedureMaterial[], matchedParts = new Map<string, string>()) {
+  private async describeMaterials(materials: ProcedureMaterial[], matchedParts = new Map<string, string>(), indexedPartNames?: Map<string, string | null>) {
     const partNumberFor = (material: ProcedureMaterial) => materialPartNumber(material.workInstructionRef) ?? matchedParts.get(material.id);
-    const partNames = await readPartNamesByPartNumbers(this.db, materials.flatMap((material) => partNumberFor(material) ?? []));
+    const partNames = indexedPartNames ?? await readPartNamesByPartNumbers(this.db, materials.flatMap((material) => partNumberFor(material) ?? []));
     const numbers = [...new Set(materials.flatMap(material => normalizeEmployeeNumber(materialAppText(material, 'nameId')) ?? []))];
     const employeeCodes = [...new Set(numbers.flatMap(number => [number, number.padStart(4, '0')]))];
     const employees = employeeCodes.length ? await this.db.employee.findMany({

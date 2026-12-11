@@ -36,7 +36,9 @@ export type ProcedureMaterialMessageResult = {
   messageId: string; status: 'saved' | 'duplicate' | 'skipped' | 'retryable'; reason?: string;
   saved: number; checkSheets: number; duplicate: number; skippedAttachments: number; trashed: boolean; warnings: string[];
 };
+type ShelfOrigin = 'GMAIL' | 'APP';
 export type ProcedureMaterialCycleSummary = {
+  shelfOrigins?: ShelfOrigin[];
   scanned: number; processed: number; saved: number; checkSheets: number; duplicate: number; skipped: number; retryable: number; deferred: number;
   skippedAttachments: number; errors: string[]; messages: ProcedureMaterialMessageResult[];
 };
@@ -65,6 +67,7 @@ export class ProcedureMaterialGmailIngestionService {
     if (this.running) throw new Error('procedure material ingest is already running');
     const summary: ProcedureMaterialCycleSummary = { scanned: 0, processed: 0, saved: 0, checkSheets: 0, duplicate: 0, skipped: 0, retryable: 0, deferred: 0, skippedAttachments: 0, errors: [], messages: [] };
     if (!options.manual && !options.config.procedureMaterialGmailIngest?.enabled) return summary;
+    const shelfOrigins = new Set<ShelfOrigin>();
     const loggedMessages: Array<Pick<ProcedureMaterialMessageResult, 'messageId' | 'status' | 'reason'> & { errorName?: string }> = [];
     this.running = true;
     const senderSession = GmailSenderVerificationSession.forRun(options.config);
@@ -80,7 +83,7 @@ export class ProcedureMaterialGmailIngestionService {
       });
       for (const id of options.manual ? eligible : eligible.slice(0, BATCH_LIMIT)) {
         // eslint-disable-next-line no-await-in-loop
-        const { errorName, ...result } = await this.processMessage(gmail, id, options.config);
+        const { errorName, ...result } = await this.processMessage(gmail, id, options.config, shelfOrigins);
         summary.messages.push(result);
         loggedMessages.push({ messageId: result.messageId, status: result.status,
           ...(result.status === 'retryable' ? { errorName: errorName ?? 'Error' } : { reason: result.reason }),
@@ -96,6 +99,7 @@ export class ProcedureMaterialGmailIngestionService {
         }
         if (result.status === 'retryable') { summary.retryable++; summary.errors.push(`${id}: ${result.reason}`); }
       }
+      if (shelfOrigins.size) summary.shelfOrigins = [...shelfOrigins];
       return summary;
     } finally {
       this.running = false;
@@ -116,7 +120,7 @@ export class ProcedureMaterialGmailIngestionService {
     }
   }
 
-  private async processMessage(gmail: ProcedureMaterialGmailPort, messageId: string, config: BackupConfig): Promise<ProcedureMaterialMessageResult & { errorName?: string }> {
+  private async processMessage(gmail: ProcedureMaterialGmailPort, messageId: string, config: BackupConfig, shelfOrigins: Set<ShelfOrigin>): Promise<ProcedureMaterialMessageResult & { errorName?: string }> {
     const result: ProcedureMaterialMessageResult = { messageId, status: 'skipped', saved: 0, checkSheets: 0, duplicate: 0, skippedAttachments: 0, trashed: false, warnings: [] };
     try {
       const message = await gmail.getMessage(messageId);
@@ -140,7 +144,13 @@ export class ProcedureMaterialGmailIngestionService {
       result.warnings = packet.warnings;
       const common = { gmailMessageId: messageId, fromEmail, subjectHint: getProcedureMaterialSubjectHint(subject), receivedAt: new Date(message.internalDateMs) };
       const save = async (data: Prisma.ProcedureMaterialCreateInput) => {
-        try { await this.db.procedureMaterial.create({ data }); result.saved++; return true; }
+        try {
+          await this.db.procedureMaterial.create({ data });
+          result.saved++;
+          if (data.origin !== 'APP') shelfOrigins.add('GMAIL');
+          else if (data.kind !== 'TEXT') shelfOrigins.add('APP');
+          return true;
+        }
         catch (error) {
           if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
           const raced = await this.db.procedureMaterial.findUnique({ where: { gmailDedupeKey: data.gmailDedupeKey } });

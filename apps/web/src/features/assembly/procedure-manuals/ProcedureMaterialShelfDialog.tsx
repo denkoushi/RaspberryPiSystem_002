@@ -12,7 +12,7 @@ import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 import { groupMaterials, groupShelfCards, groupWorkInstructionCandidates, materialSource, shelfItemId } from './procedure-material-grouping';
 import { ProcedureMaterialPhotoCache } from './procedure-material-photo-cache';
 import { MaterialPhoto, MaterialPhotoStrip } from './procedure-material-photo-strip';
-import { emptyShelfFilters, emptyShelfWords, prefetchShelfWorkInstructions, filterShelfKnowledge, filterShelfMaterials, filterShelfWorkInstructions, indexShelfItem, ShelfFilterChips, ShelfHighlight, normalizeShelfQuery, normalizeShelfKeyboardText, shelfAlnumRows, shelfItemBody, shelfKanaFields, shelfMailBodies, shelfMachineNames, shelfPartNumber, shelfSearchFields, shelfTabLabels, shelfTabs, useShelfLists, workHasDates } from './procedure-material-shelf-search';
+import { emptyShelfFilters, emptyShelfWords, prefetchShelfWorkInstructions, filterShelfKnowledge, filterShelfMaterials, filterShelfWorkInstructions, indexShelfItem, ShelfFilterChips, ShelfHighlight, normalizeShelfQuery, shelfAlnumRows, shelfItemBody, shelfKanaFields, shelfMailBodies, shelfMachineNames, shelfPartNumber, shelfSearchFields, shelfTabLabels, shelfTabs, useShelfLists, workHasDates } from './procedure-material-shelf-search';
 import { MaterialSplitContents, MaterialSplitLoadingChip, useMaterialSplitSuggestions } from './procedure-material-split-suggestions';
 
 import type { ShelfItem } from './procedure-material-grouping';
@@ -20,23 +20,14 @@ import type { CardPhoto } from './procedure-material-photo-strip';
 import type { ShelfFilters, ShelfTab, ShelfResources, ShelfSearchTab, ShelfSearchWords } from './procedure-material-shelf-search';
 import type { ProcedureWorkInstructionCandidate, ProcedureKnowledgeCandidate, ProcedureKnowledgeImportResult, ProcedureMaterialDto, ProcedureMaterialIngestResult } from './procedure-material-types';
 import type { ReactNode } from 'react';
-
-function useShelfSearch(value: string, composing: boolean) {
-  const [query, setQuery] = useState(value);
-  useEffect(() => {
-    if (composing) return;
-    const timer = window.setTimeout(() => setQuery(value), 300);
-    return () => window.clearTimeout(timer);
-  }, [value, composing]);
-  return query;
-}
-
 function MaterialCard({ title, label = title, query = '', source, date, checked, disabled, onChange, children, detail, semantic = false, tab, multiPhoto }: {
-  title: string; query?: string; source: string; date?: string; checked: boolean; disabled: boolean;
+  title: string; query?: string | string[]; source: string; date?: string; checked: boolean; disabled: boolean;
   onChange: (checked: boolean) => void; children?: ReactNode; detail?: ReactNode; semantic?: boolean;
   label?: string; tab?: string; multiPhoto?: boolean;
 }) {
-  return <li className={`relative overflow-hidden rounded-xl border border-[#344252] bg-[#1b222a] ${checked ? 'outline outline-[3px] -outline-offset-[3px] outline-[#3ba776]' : ''}`}>
+  return <li onClick={(event) => {
+    if (!disabled && event.target instanceof Element && !event.target.closest('button,input')) onChange(!checked);
+  }} className={`relative overflow-hidden rounded-xl border border-[#344252] bg-[#1b222a] ${disabled ? '' : 'cursor-pointer'} ${checked ? 'outline outline-[3px] -outline-offset-[3px] outline-[#3ba776]' : ''}`}>
     {children}
     {tab || semantic ? <div className="pointer-events-none absolute right-2.5 top-2.5 flex flex-wrap justify-end gap-1">
       {tab ? <span className="rounded-full border border-[#344252] bg-[#161c22]/90 px-2.5 py-0.5 text-sm font-bold">{tab}</span> : null}
@@ -51,7 +42,6 @@ function MaterialCard({ title, label = title, query = '', source, date, checked,
     {detail ? <div className="whitespace-pre-wrap px-3 pb-2 text-sm text-[#9fadb9] [overflow-wrap:anywhere]">{detail}</div> : null}
   </li>;
 }
-
 async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
@@ -68,7 +58,6 @@ async function copyText(text: string): Promise<boolean> {
     try { return document.execCommand('copy'); } catch { return false; } finally { area.remove(); }
   }
 }
-
 function CopyNoteButton({ text }: { text: string }) {
   const [copied, setCopied] = useState<boolean | null>(null);
   useEffect(() => {
@@ -80,15 +69,14 @@ function CopyNoteButton({ text }: { text: string }) {
     {copied === null ? 'メモをコピー' : copied ? 'コピーしました' : 'コピーできません'}
   </button>;
 }
-
-function MaterialBundle({ title, query = '', subtitle, count, photoCount, open, onToggle, onSelectAll, disabled, children, judging = false, note }: {
-  title: string; query?: string; subtitle: string; count: number; photoCount?: boolean; open: boolean;
+function MaterialBundle({ title, subtitle, count, photoCount, open, onToggle, onSelectAll, disabled, children, judging = false, note }: {
+  title: string; subtitle: string; count: number; photoCount?: boolean; open: boolean;
   onToggle: () => void; onSelectAll?: () => void; disabled: boolean; children: ReactNode; judging?: boolean; note?: string | null;
 }) {
   return <details open={open} className="rounded-xl border border-[#344252] bg-[#1b222a]">
     <summary role="button" tabIndex={0} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onToggle(); } }} aria-expanded={open} className="grid min-h-[52px] cursor-pointer list-none grid-cols-[28px_minmax(0,1fr)_auto_auto_auto] items-center gap-3 px-3.5 text-[19px] font-bold [&::-webkit-details-marker]:hidden" onClick={(event) => { event.preventDefault(); onToggle(); }}>
       <span aria-hidden="true" className="text-sm text-[#9fadb9]">{open ? '▼' : '▶'}</span>
-      <span className="min-w-0"><ShelfHighlight text={title} query={query} /> <span className="text-base font-medium text-[#9fadb9]">{subtitle}</span>{judging ? <MaterialSplitLoadingChip /> : null}</span>
+      <span className="min-w-0">{title} <span className="text-base font-medium text-[#9fadb9]">{subtitle}</span>{judging ? <MaterialSplitLoadingChip /> : null}</span>
       <span className="rounded-full bg-[#27313b] px-3 py-0.5 text-base font-semibold tabular-nums">{count} {photoCount ? '枚' : '件'}</span>
       {note ? <CopyNoteButton text={note} /> : <span />}
       {onSelectAll ? <button type="button" disabled={disabled} className="relative h-9 rounded-lg border border-[#344252] px-3 text-[15px] font-normal text-[#9fadb9] before:absolute before:-inset-y-1 before:inset-x-0 disabled:opacity-40" onClick={(event) => { event.stopPropagation(); onSelectAll(); }}>束を全部選ぶ</button> : null}
@@ -96,7 +84,6 @@ function MaterialBundle({ title, query = '', subtitle, count, photoCount, open, 
     {open ? children : null}
   </details>;
 }
-
 const shelfSizeKey = 'procedure-material-shelf-size';
 type ShelfSize = 'small' | 'medium' | 'large';
 const shelfColumns = { small: 6, medium: 4, large: 3 };
@@ -105,8 +92,8 @@ const emptyWork: ProcedureWorkInstructionCandidate[] = [];
 const emptyKnowledge: ProcedureKnowledgeCandidate[] = [];
 const tabsWithAll = [['all', 'すべて'], ...shelfTabs] as const;
 const materialTabs = ['unplaced', 'app', 'placed'] as const;
-
-
+const MAX_SHOWN_HITS = 100;
+const unplacedTab = (material: ProcedureMaterialDto) => material.origin === 'APP' ? 'app' : 'unplaced';
 export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onCreatedDocument, mode = 'place' }: { resources?: ShelfResources; onCreatedDocument?: (documentId: string) => void; onClose: () => void; onSelect?: (material: ProcedureMaterialDto) => Promise<void>; mode?: 'place' | 'replace' }) {
   const selectionMode = Boolean(onSelect);
   const [size, setSize] = useState<ShelfSize>(() => {
@@ -145,51 +132,58 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
   const keyboardLabel = shelfSearchFields.flatMap(([field, label]) => words[field] ? [field === 'all' ? words[field] : `${label} ${words[field]}`] : []).join('・');
   const crossSearch = Boolean(keyboardLabel) && state !== 'discarded';
   const [composing, setComposing] = useState(false);
-  const query = useShelfSearch(q, composing).trim();
+  const query = q.trim();
+  const [shownHits, setShownHits] = useState(MAX_SHOWN_HITS);
+  const listRef = useRef<HTMLDivElement>(null);
+  const resetHits = () => {
+    setShownHits(MAX_SHOWN_HITS);
+    if (listRef.current) listRef.current.scrollTop = 0;
+  };
   const [filters, setFilters] = useState<ShelfFilters>(emptyShelfFilters);
-  const filtered = Boolean(query || filters.sources.length || filters.kinds.length || filters.days);
+  const filtered = Boolean(filters.sources.length || filters.kinds.length || filters.days);
   const [openGroups, setOpenGroups] = useState<Map<string, boolean>>(() => new Map());
   useEffect(() => { setOpenGroups(new Map()); }, [state]);
   const [selected, setSelected] = useState<string[]>([]);
   const [discarded, setDiscarded] = useState<string[]>([]);
-  const retainSelectionOnRefresh = useRef(false);
-  useEffect(() => { setDiscarded([]); }, [q, state, words, filters]);
+  useEffect(() => { setDiscarded([]); }, [state, words, filters]);
   const closeShelf = () => { setDiscarded([]); onClose(); };
   const [knowledgeResult, setKnowledgeResult] = useState<ProcedureKnowledgeImportResult | null>(null);
-  const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdMessage, setCreatedMessage] = useState<string | null>(null);
   const [result, setResult] = useState<ProcedureMaterialIngestResult | null>(null);
-  const lists = useShelfLists(state, query, version, resources);
-  const [semanticResult, setSemanticResult] = useState<Awaited<ReturnType<typeof semanticSearchProcedureMaterials>> | null>(null);
+  const lists = useShelfLists(state, resources);
+  const [semanticResult, setSemanticResult] = useState<(Awaited<ReturnType<typeof semanticSearchProcedureMaterials>> & { query: string }) | null>(null);
   const [semanticLoading, setSemanticLoading] = useState(false);
   const [semanticError, setSemanticError] = useState<string | null>(null);
   const semanticSequence = useRef(0);
   const resetSemantic = useCallback(() => { semanticSequence.current++; setSemanticResult(null); setSemanticLoading(false); setSemanticError(null); }, []);
-  useEffect(() => { resetSemantic(); return resetSemantic; }, [version, query, resetSemantic]);
-  const changeQuery = (value: string) => { resetSemantic(); setQ(value); };
+  useEffect(() => resetSemantic, [resetSemantic]);
+  const refreshLists = (tabs: Iterable<Exclude<ShelfTab, 'all'>>) => {
+    resetSemantic();
+    lists.refresh(tabs);
+  };
   const changeTab = (value: ShelfTab) => {
     resetSemantic();
     if (state !== value && (!crossSearch || value === 'discarded')) {
       setSelected([]); setError(null); retained.current.clear();
     }
     if (value === 'discarded') setKeyboardOpen(false);
+    if (state !== value) resetHits();
+    lists.retry(value);
     setState(value);
   };
   const changeWords = (next: ShelfSearchWords) => {
     const searching = Object.values(next).some(Boolean);
     resetSemantic();
     setWords(next);
+    resetHits();
     if (searching && !crossSearch) setState('all');
-    if (!searching && state === 'all') {
-      setState('unplaced');
-      setSelected([]);
-    }
+    if (!searching && state === 'all') setState('unplaced');
   };
   const semanticActive = Boolean(semanticResult && semanticResult.mode !== 'lexical');
   const semanticScope = state === 'all' ? 'unplaced' : state === 'unplaced' || state === 'placed' ? state : null;
-  const materialQuery = semanticResult ? q.trim() : query;
+  const materialQuery = semanticResult?.query ?? '';
   const isVisibleMaterial = useCallback((material: ProcedureMaterialDto) => !selectionMode || material.origin !== 'APP' || !material.nameId?.trim(), [selectionMode]);
   const fetchedMaterials = semanticResult?.items ?? lists.data?.materials ?? emptyMaterials;
   const materials = useMemo(() => fetchedMaterials.filter(isVisibleMaterial), [fetchedMaterials, isVisibleMaterial]);
@@ -220,7 +214,7 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
   const crossHits = useMemo(() => {
     const hits = new Map<ShelfSearchTab, Set<string>>();
     if (!crossSearch) return hits;
-    const needles = normalizeViewerWords(words, normalizeShelfKeyboardText);
+    const needles = normalizeViewerWords(words, normalizeShelfQuery);
     for (const entry of crossIndex) {
       if (!matchesViewerSearch(entry, needles)) continue;
       const cards = hits.get(entry.tab) ?? new Set();
@@ -231,16 +225,17 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
   }, [crossIndex, crossSearch, words]);
   const loading = crossSearch ? base.loading : lists.loading;
   const listError = crossSearch ? base.error : lists.error;
-  const semanticEnabled = Boolean(semanticScope) && query.length >= 2 && !busy && !semanticLoading;
+  const semanticEnabled = Boolean(semanticScope) && (query.length >= 2 || semanticActive) && !composing && !busy && !semanticLoading;
   const searchSemantic = async () => {
     if (!semanticEnabled || !semanticScope) return;
-    if (semanticActive) { resetSemantic(); return; }
+    if (semanticActive && (query === materialQuery || query.length < 2)) { resetSemantic(); resetHits(); return; }
     const sequence = ++semanticSequence.current;
+    resetHits();
     setSemanticLoading(true); setSemanticError(null);
     try {
       const next = await semanticSearchProcedureMaterials({ q: query, state: semanticScope });
       if (sequence !== semanticSequence.current) return;
-      if (next.available) setSemanticResult(next);
+      if (next.available) setSemanticResult({ ...next, query });
       else { setSemanticResult(null); setSemanticError('意味で探すは今使えません'); }
     } catch (e) {
       if (sequence !== semanticSequence.current) return;
@@ -250,22 +245,18 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
   const visibleMaterials = filterShelfMaterials(materials, filters);
   const visibleKnowledge = filterShelfKnowledge(knowledge?.items ?? [], filters);
   const visibleWork = filterShelfWorkInstructions(workInstructions?.items ?? [], filters);
-  const cardsIn = (items: ShelfItem[], tab: ShelfTab) => groupShelfCards(items, mode === 'replace', crossSearch && tab !== 'all' && tab !== 'discarded' ? crossHits.get(tab) ?? new Set() : undefined);
-  const crossVisible = crossSearch ? shelfTabs.flatMap(([tab]) => (state === 'all' || state === tab) ? cardsIn(crossItems[tab], tab) : []) : [];
-  const visibleItems = crossSearch ? crossVisible.flat() : state === 'knowledge' ? visibleKnowledge : state === 'workInstruction' ? visibleWork : visibleMaterials;
+  const crossVisible = useMemo(() => crossSearch ? shelfTabs.flatMap(([tab]) => (state === 'all' || state === tab)
+    ? groupShelfCards<ShelfItem>(crossItems[tab], mode === 'replace', crossHits.get(tab) ?? new Set()).map((card) => ({ card, tab }))
+    : []) : [], [crossHits, crossItems, crossSearch, mode, state]);
+  const visibleItems = crossSearch ? crossVisible.flatMap(({ card }) => card) : state === 'knowledge' ? visibleKnowledge : state === 'workInstruction' ? visibleWork : visibleMaterials;
   const visibleIds = new Set(visibleItems.map(shelfItemId));
   const visibleSelected = selected.filter((id) => visibleIds.has(id));
   const hiddenSelectedCount = selected.length - visibleSelected.length;
   const discardIds = new Set(visibleItems.flatMap((item) => 'id' in item && !item.documentId && !item.placedAt && !item.discardedAt ? [item.id] : []));
   const discardSelectedIds = visibleSelected.filter((id) => discardIds.has(id));
-  const discardReady = !composing && (crossSearch || q.trim() === query) && !loading && !semanticLoading && discardSelectedIds.length > 0;
+  const discardReady = !loading && !semanticLoading && discardSelectedIds.length > 0;
   const visibleCount = crossSearch ? crossVisible.length : visibleItems.length;
-  const semanticEmpty = !crossSearch && !loading && !semanticLoading && !semanticResult && !visibleCount && semanticEnabled;
   const retained = useRef(new Map<string, { material?: ProcedureMaterialDto; knowledge?: ProcedureKnowledgeCandidate; work?: ProcedureWorkInstructionCandidate }>());
-  useEffect(() => {
-    if (retainSelectionOnRefresh.current) { retainSelectionOnRefresh.current = false; return; }
-    setSelected([]); setError(null); retained.current.clear();
-  }, [version]);
   useEffect(() => {
     for (const tab of materialTabs) {
       for (const material of base.data[tab]?.materials ?? []) retained.current.set(material.id, { material });
@@ -275,8 +266,7 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
     for (const material of materials) retained.current.set(material.id, { material });
     for (const candidate of knowledge?.items ?? []) retained.current.set(candidate.candidateKey, { knowledge: candidate });
     for (const candidate of workInstructions?.items ?? []) retained.current.set(candidate.candidateKey, { work: candidate });
-  }, [base, materials, knowledge, workInstructions, state, version]);
-
+  }, [base, materials, knowledge, workInstructions, state]);
   const importWork = selected.flatMap((id) => {
     const candidate = retained.current.get(id)?.work;
     return candidate ? [{ candidateKey: candidate.candidateKey, partNumber: candidate.partNumber, shootingTarget: candidate.shootingTarget }] : [];
@@ -288,30 +278,36 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
     setBusy(true); setError(null); setKnowledgeResult(null);
     const next: ProcedureKnowledgeImportResult = { imported: 0, duplicate: 0, failed: [] };
     let completed = false;
-    const importBatch = async (ids: string[], submit: () => Promise<ProcedureKnowledgeImportResult>) => {
+    const changed = new Set<ShelfSearchTab>();
+    const importBatch = async (tab: ShelfSearchTab, ids: string[], submit: () => Promise<ProcedureKnowledgeImportResult>) => {
       if (!ids.length) return;
       const result = await submit();
       completed = true;
+      if (result.imported || result.duplicate) changed.add(tab);
+      if (result.imported) changed.add('unplaced');
       next.imported += result.imported;
       next.duplicate += result.duplicate;
       next.failed.push(...result.failed);
       setSelected((current) => current.filter((id) => !ids.includes(id)));
     };
     try {
-      await importBatch(importWork.map(({ candidateKey }) => candidateKey), () => importProcedureWorkInstructions(importWork));
-      await importBatch(importKnowledge, () => importProcedureKnowledge(importKnowledge));
-      if (!crossSearch && !next.failed.length) { changeQuery(''); changeTab('unplaced'); }
+      await importBatch('workInstruction', importWork.map(({ candidateKey }) => candidateKey), () => importProcedureWorkInstructions(importWork));
+      await importBatch('knowledge', importKnowledge, () => importProcedureKnowledge(importKnowledge));
+      if (!crossSearch && !next.failed.length) { setQ(''); changeTab('unplaced'); }
     } catch (e) { setError(isAxiosError(e) && e.response?.status === 403 ? '権限がありません' : readAssemblyApiErrorMessage(e, '取込に失敗しました')); }
     finally {
-      if (completed) {
-        setKnowledgeResult(next); retainSelectionOnRefresh.current = true; setVersion((v) => v + 1);
-      }
+      if (completed) setKnowledgeResult(next);
+      if (changed.size) refreshLists(changed);
       setBusy(false);
     }
   };
   const runNow = async () => {
     setBusy(true); setError(null); setResult(null);
-    try { setResult(await ingestProcedureMaterialsGmail()); setVersion((v) => v + 1); }
+    try {
+      const result = await ingestProcedureMaterialsGmail();
+      setResult(result);
+      if (result.shelfOrigins?.length) refreshLists(result.shelfOrigins.map((origin) => origin === 'APP' ? 'app' : 'unplaced'));
+    }
     catch (e) { setError(isAxiosError(e) && e.response?.status === 403 ? '権限がありません' : readAssemblyApiErrorMessage(e, '取込に失敗しました')); }
     finally { setBusy(false); }
   };
@@ -322,72 +318,86 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
       const document = await createProcedureMaterialDocument(material.id);
       setCreatedMessage(`要領書『${document.name}』を作成しました`);
       setSelected((ids) => ids.filter((id) => id !== material.id));
-      setVersion((v) => v + 1);
+      refreshLists([unplacedTab(material), 'placed']);
       onCreatedDocument?.(document.id);
     } catch (e) { setError(isAxiosError(e) && e.response?.status === 403 ? '権限がありません' : readAssemblyApiErrorMessage(e, '要領書を作成できません')); }
     finally { setBusy(false); }
   };
-  const toggleDiscard = async (items: ProcedureMaterialDto[]) => {
+  const restoreCards = async (items: ProcedureMaterialDto[]) => {
     setBusy(true); setError(null);
-    let changed = false;
+    const changed = new Set<Exclude<ShelfTab, 'all'>>();
     try {
       for (const material of items) {
-        if (material.documentId || material.placedAt) await unplaceProcedureMaterial(material.id);
-        else if (material.discardedAt) await restoreProcedureMaterial(material.id);
-        else await discardProcedureMaterial(material.id);
-        changed = true;
+        const placed = material.documentId || material.placedAt;
+        if (placed) await unplaceProcedureMaterial(material.id);
+        else await restoreProcedureMaterial(material.id);
+        changed.add(unplacedTab(material));
+        changed.add(placed ? 'placed' : 'discarded');
       }
     } catch (e) { setError(isAxiosError(e) && e.response?.status === 403 ? '権限がありません' : readAssemblyApiErrorMessage(e, '素材を変更できません')); }
     finally {
-      if (changed) { retainSelectionOnRefresh.current = true; setVersion((v) => v + 1); }
+      if (changed.size) refreshLists(changed);
       setBusy(false);
     }
   };
   const placeSelected = async () => {
     if (!onSelect || busy) return;
     setBusy(true); setError(null);
+    const changed = new Set<ShelfSearchTab>();
     try {
       for (const id of selectedMaterials) {
         const material = retained.current.get(id)?.material;
         if (!material || material.kind === 'PDF') continue;
         await onSelect(material);
         setSelected((ids) => ids.filter((item) => item !== id));
-        if (!material.documentId && !material.placedAt && state !== 'placed') lists.removeUnplaced(id, true);
+        if (!material.documentId && !material.placedAt) {
+          changed.add(unplacedTab(material));
+          changed.add('placed');
+        }
       }
       if (!importWork.length && !importKnowledge.length) closeShelf();
     } catch (e) { setError(isAxiosError(e) && e.response?.status === 403 ? '権限がありません' : readAssemblyApiErrorMessage(e, '素材を配置できません')); }
-    finally { setBusy(false); }
+    finally {
+      if (changed.size) refreshLists(changed);
+      setBusy(false);
+    }
   };
   const discardSelected = async () => {
     if (busy || !discardReady) { setDiscardConfirm(false); return; }
     setDiscardConfirm(false); setBusy(true); setError(null); setDiscarded([]);
     const completed: string[] = [];
+    const changed = new Set<Exclude<ShelfTab, 'all'>>(['discarded']);
     try {
       for (const id of discardSelectedIds) {
+        const material = retained.current.get(id)?.material;
+        if (!material) continue;
         await discardProcedureMaterial(id);
         completed.push(id);
+        changed.add(unplacedTab(material));
         setSelected((ids) => ids.filter((item) => item !== id));
-        lists.removeUnplaced(id);
       }
     } catch (e) { setError(readAssemblyApiErrorMessage(e, '素材を変更できません')); }
     finally {
-      if (completed.length) { setDiscarded(completed); retainSelectionOnRefresh.current = true; setVersion((v) => v + 1); }
+      if (completed.length) { setDiscarded(completed); refreshLists(changed); }
       setBusy(false);
     }
   };
   const undoDiscard = async () => {
     if (busy || !discarded.length) return;
     setBusy(true); setError(null);
-    const completed: string[] = [];
+    const changed = new Set<Exclude<ShelfTab, 'all'>>();
     try {
       for (const id of discarded) {
+        const material = retained.current.get(id)?.material;
+        if (!material) continue;
         await restoreProcedureMaterial(id);
-        completed.push(id);
+        changed.add(unplacedTab(material));
+        changed.add('discarded');
         setDiscarded((ids) => ids.filter((item) => item !== id));
       }
     } catch (e) { setError(isAxiosError(e) && e.response?.status === 403 ? '権限がありません' : readAssemblyApiErrorMessage(e, '素材を変更できません')); }
     finally {
-      if (completed.length) { retainSelectionOnRefresh.current = true; setVersion((v) => v + 1); }
+      if (changed.size) refreshLists(changed);
       setBusy(false);
     }
   };
@@ -407,7 +417,7 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
   const gridStyle = { gridTemplateColumns: keyboardOpen
     ? `repeat(auto-fill, minmax(max(min(100%, 200px), calc((100% - ${(openColumns - 1) * 14}px) / ${openColumns})), 1fr))`
     : `repeat(${shelfColumns[size]}, minmax(0, 1fr))` };
-  const renderCards = (items: ShelfItem[], tab: ShelfTab) => cardsIn(items, tab).map((card) => {
+  const renderCard = (card: ShelfItem[], tab: ShelfTab) => {
     const item = card[0];
     const material = 'id' in item ? item : null;
     const work = 'assetId' in item ? item : null;
@@ -418,7 +428,7 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
     const tabLabel = state === 'all' && tab !== 'all' && tab !== 'discarded' ? shelfTabLabels[tab] : undefined;
     const source = material ? materialSource(material) : work ? '加工' : 'ナレッジ';
     const date = 'assetId' in item ? item.sourceModified : item.receivedAt;
-    const fieldQuery = (field: keyof ShelfSearchWords) => crossSearch ? words[field] || words.all : material ? materialQuery : query;
+    const fieldQuery = (field: keyof ShelfSearchWords) => (crossSearch ? words[field] || words.all : '') || (tab === semanticScope ? materialQuery : '');
     const machines = [...new Set(card.flatMap(shelfMachineNames))].join(' / ');
     const bodies = [...new Set(card.flatMap((member) => shelfItemBody(member, mailBodies)))];
     const notes = [...new Set(card.flatMap((member) => {
@@ -440,21 +450,24 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
     const semantic = Boolean(material && tab === semanticScope && semanticActive && ![title, machines, ...bodies, ...notes].some((value) =>
       normalizeShelfQuery(value).includes(normalizeShelfQuery(materialQuery))));
     const canRestore = tab === 'discarded' || (tab === 'placed' && !selectionMode && material?.kind !== 'PDF');
-    const titleQuery = crossSearch ? words.part || words.name || words.all : fieldQuery('all');
+    const titleQuery = crossSearch && (words.part || words.name) ? [words.part, words.name] : fieldQuery('all');
+    const paper = 'kind' in item && item.kind === 'TEXT';
+    const bodyContent = bodies.map((body) => <p key={body}><ShelfHighlight text={body} query={fieldQuery('body')} /></p>);
     return <MaterialCard key={shelfItemId(item)} title={title} label={label} query={titleQuery} tab={tabLabel}
       source={source} date={date} checked={checked}
       disabled={busy || !ids.length || (!checked && overImportLimit)} multiPhoto={photos.length > 1} semantic={semantic}
       onChange={(next) => toggleSelected(ids, next, !work && mode === 'replace')} detail={<>
         {machines ? <p><ShelfHighlight text={machines} query={fieldQuery('machine')} /></p> : null}
         {notes.map((note) => <p key={note}><ShelfHighlight text={note} query={fieldQuery('all')} /></p>)}
-        {bodies.map((body) => <p key={body}><ShelfHighlight text={body} query={fieldQuery('body')} /></p>)}
+        {paper ? null : bodyContent}
         {material?.kind === 'PDF' ? <Button variant="ghostOnDark" className="min-h-11" disabled={busy || Boolean(material.documentId || material.placedAt || material.discardedAt)} onClick={() => void createDocument(material)}>要領書を作る</Button> : null}
-        {material && canRestore ? <Button variant="ghostOnDark" className="min-h-11" disabled={busy} onClick={() => void toggleDiscard(card.filter((member): member is ProcedureMaterialDto => 'id' in member))}>{tab === 'placed' ? '配置を取り消す' : '戻す'}</Button> : null}
+        {material && canRestore ? <Button variant="ghostOnDark" className="min-h-11" disabled={busy} onClick={() => void restoreCards(card.filter((member): member is ProcedureMaterialDto => 'id' in member))}>{tab === 'placed' ? '配置を取り消す' : '戻す'}</Button> : null}
       </>}>
-      {photos.length ? <MaterialPhotoStrip photos={photos} cache={photoCache} onZoom={zoom} /> : material?.kind === 'PDF' ? <div className="flex aspect-[4/3] items-center justify-center bg-[#27313b] text-3xl font-bold">PDF</div> : null}
+      {photos.length ? <MaterialPhotoStrip photos={photos} cache={photoCache} onZoom={zoom} /> : material?.kind === 'PDF' ? <div className="flex aspect-[4/3] items-center justify-center bg-[#27313b] text-3xl font-bold">PDF</div>
+        : paper ? <div className="min-h-32 whitespace-pre-wrap bg-[#fdfcf7] p-4 pt-14 text-[19px] leading-normal text-[#1a1a1a] [overflow-wrap:anywhere] [&_mark]:text-[#78530d]">{bodyContent}</div> : null}
     </MaterialCard>;
-  });
-  const renderCrossTab = (tab: ShelfSearchTab) => renderCards(crossItems[tab], tab);
+  };
+  const renderCards = (items: ShelfItem[], tab: ShelfTab) => groupShelfCards(items, mode === 'replace').map((card) => renderCard(card, tab));
   const toolClass = 'h-11 shrink-0 rounded-lg border border-[#344252] px-3.5 text-[19px] font-bold disabled:opacity-40';
   const semanticButton = <button type="button" disabled={!semanticEnabled} aria-pressed={semanticActive} className={`${toolClass} whitespace-nowrap !border-[#e2b44c] ${semanticActive ? 'bg-[#e2b44c] text-[#1f1703]' : 'text-[#e2b44c]'}`} onClick={() => void searchSemantic()}><span aria-hidden="true">✦</span> 意味で探す</button>;
   return (
@@ -470,8 +483,8 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
             onClick={() => { changeWords(emptyShelfWords); setKeyboardReset((value) => value + 1); keyboardButton.current?.focus(); }}>×</button> : null}
         </div>
         <div className="relative w-80 max-w-[40vw]">
-          <Input type="search" disabled={busy} aria-label="素材を探す" placeholder="品番・品名・本文" className="h-11 !w-full pr-11 text-xl [&::-webkit-search-cancel-button]:hidden" maxLength={200} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} value={q} onChange={(e) => changeQuery(e.target.value)} />
-          {q ? <button aria-label="検索語を消す" disabled={busy} className="absolute right-0 top-0 h-11 w-11 text-[#9fadb9]" onClick={() => changeQuery('')}>✕</button> : null}
+          <Input type="search" disabled={busy} aria-label="意味で探す言葉" className="h-11 !w-full pr-11 text-xl [&::-webkit-search-cancel-button]:hidden" maxLength={200} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} value={q} onChange={(e) => { setQ(e.target.value); setSemanticError(null); }} />
+          {q ? <button aria-label="検索語を消す" disabled={busy} className="absolute right-0 top-0 h-11 w-11 text-[#9fadb9]" onClick={() => { setQ(''); resetSemantic(); resetHits(); }}>✕</button> : null}
         </div>
         {semanticButton}
         <div role="group" aria-label="表示サイズ" className="ml-auto flex items-center gap-1 text-[17px] text-[#9fadb9]">表示 {([['small', '小'], ['medium', '中'], ['large', '大']] as const).map(([value, label]) => <button key={value} aria-pressed={size === value} className={`h-11 w-11 rounded-lg border border-[#344252] text-base font-bold text-[#eef3f6] ${size === value ? 'bg-[#27313b]' : ''}`} onClick={() => changeSize(value)}>{label}</button>)}</div>
@@ -483,7 +496,7 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
           <div role="tablist" aria-label="素材の種類" className="flex shrink-0 items-center gap-1">
             {(crossSearch ? tabsWithAll : shelfTabs).map(([value, label]) => {
               const count = crossSearch ? value === 'all' ? [...crossHits.values()].reduce((sum, hits) => sum + hits.size, 0) : crossHits.get(value)?.size ?? 0 : (() => {
-                const data = lists.getData(value);
+                const data = value === 'all' ? undefined : lists.getData(value);
                 if (!data) return undefined;
                 if (value === 'knowledge') return filterShelfKnowledge(data.knowledge?.items ?? emptyKnowledge, filters).length;
                 if (value === 'workInstruction') return filterShelfWorkInstructions(data.workInstructions?.items ?? emptyWork, filters).length;
@@ -495,7 +508,7 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
                   : !filtered && (value === 'unplaced' || value === 'app') && state === value && !loading ? ` (${materials.length}${materials.length === 500 ? '+' : ''})` : ''}</button>;
             })}
           </div>
-          <ShelfFilterChips tab={state} hasWorkDates={workHasDates(crossSearch ? base.data.workInstruction?.workInstructions?.items ?? emptyWork : workInstructions?.items ?? emptyWork)} filters={filters} disabled={busy} onChange={setFilters} />
+          <ShelfFilterChips tab={state} hasWorkDates={workHasDates(crossSearch ? base.data.workInstruction?.workInstructions?.items ?? emptyWork : workInstructions?.items ?? emptyWork)} filters={filters} disabled={busy} onChange={(next) => { setFilters(next); resetHits(); }} />
         </div>
         {!selectionMode ? <button className={`${toolClass} border-transparent text-[#9fadb9]`} aria-pressed={state === 'discarded'} disabled={busy} onClick={() => changeTab('discarded')}>捨てた素材</button> : null}
       </div>
@@ -513,19 +526,22 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
           {m.warnings.map((warning, index) => <p key={`${index}:${warning}`} className="break-all">{warning}</p>)}
         </div>)}
       </div> : null}
-      {semanticError ? <p role="alert" className="shrink-0 text-sm text-[#9fadb9]">{semanticError}</p> : !loading && !semanticLoading && !listError ? <p role="status" aria-label="一致件数" className="shrink-0 text-sm text-[#9fadb9]">{visibleCount || semanticActive || semanticEmpty ? `${visibleCount} 件` : '見つかりません'}{semanticActive ? <span className="ml-2 text-[#e2b44c]">✦ 近い順</span> : null}</p> : null}
+      {semanticError ? <p role="alert" className="shrink-0 text-sm text-[#9fadb9]">{semanticError}</p> : !loading && !semanticLoading && !listError ? <p role="status" aria-label="一致件数" className="shrink-0 text-sm text-[#9fadb9]">{visibleCount || semanticActive ? `${visibleCount} 件` : '見つかりません'}{semanticActive ? <span className="ml-2 text-[#e2b44c]">✦ 近い順</span> : null}</p> : null}
       <div className="flex min-h-0 flex-1 items-start gap-4 max-[1000px]:flex-col">
-        <fieldset hidden={!keyboardOpen} disabled={busy} className="ml-[76px] max-h-full min-w-0 w-[min(720px,50%)] shrink-0 overflow-y-auto max-[1000px]:ml-0 max-[1000px]:max-h-[55%] max-[1000px]:w-full">
+        <fieldset hidden={!keyboardOpen} disabled={busy} className="max-h-full min-w-0 w-[min(720px,50%)] shrink-0 overflow-y-auto max-[1000px]:max-h-[55%] max-[1000px]:w-full">
           <SearchKeyboardPanel key={keyboardReset} fields={shelfSearchFields} index={crossIndex} words={words} onChange={changeWords}
             onClose={() => { setKeyboardOpen(false); keyboardButton.current?.focus(); }} defaultField="machine" kanaFields={shelfKanaFields}
-            normalize={normalizeShelfKeyboardText} alphanumericRows={shelfAlnumRows} closeLabel="キーボードを閉じる"
+            normalize={normalizeShelfQuery} alphanumericRows={shelfAlnumRows} closeLabel="キーボードを閉じる"
             className="rounded-xl border border-[#344252]" />
         </fieldset>
-        <div className="h-full min-h-0 min-w-0 flex-1 self-stretch overflow-auto" aria-label="素材一覧">
+        <div ref={listRef} className="h-full min-h-0 min-w-0 flex-1 self-stretch overflow-auto" aria-label="素材一覧" onScroll={({ currentTarget }) => {
+          if (state === 'all' && shownHits < crossVisible.length && currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight <= 1) {
+            setShownHits((count) => count + MAX_SHOWN_HITS);
+          }
+        }}>
         {semanticLoading ? <p role="status">✦ 探しています…</p> : loading ? <p role="status">読込中…</p> : state === 'knowledge' && (crossSearch ? base.data.knowledge?.knowledge : knowledge)?.enabled === false ? <p>ナレッジ機能は無効です</p> : null}
-        {semanticEmpty ? <div className="flex items-center gap-3"><span>見つかりません</span>{semanticButton}</div> : null}
         {semanticLoading ? null : crossSearch ? <ul className="grid content-start gap-3.5 pr-1" style={gridStyle}>
-          {shelfTabs.flatMap(([tab]) => (state === 'all' || state === tab) ? renderCrossTab(tab) : [])}
+          {(state === 'all' ? crossVisible.slice(0, shownHits) : crossVisible).map(({ card, tab }) => renderCard(card, tab))}
         </ul> : (filtered && state !== 'app') || semanticResult ? <ul className="grid content-start gap-3.5 pr-1" style={gridStyle}>
           {state === 'workInstruction' ? renderCards([...visibleWork].sort((a, b) => (Date.parse(b.sourceModified ?? '') || 0) - (Date.parse(a.sourceModified ?? '') || 0)), state)
             : state === 'knowledge' ? renderCards(visibleKnowledge, state)
@@ -534,7 +550,7 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
           {groupWorkInstructionCandidates(workInstructions?.items ?? []).map(({ key, title, subtitle, items }, index) => {
             const open = openGroups.get(key) ?? index === 0;
             const selectable = items.filter((item) => !workInstructionDisabled(item)).map((item) => item.candidateKey);
-            return <MaterialBundle query={query} key={key} title={title} subtitle={subtitle} count={items.length} photoCount open={open} onToggle={() => { setOpenGroups((groups) => new Map(groups).set(key, !open)); }} onSelectAll={mode === 'replace' ? undefined : () => toggleGroup(selectable, 50 + selected.length - importWork.length)} disabled={!selectable.length}>
+            return <MaterialBundle key={key} title={title} subtitle={subtitle} count={items.length} photoCount open={open} onToggle={() => { setOpenGroups((groups) => new Map(groups).set(key, !open)); }} onSelectAll={mode === 'replace' ? undefined : () => toggleGroup(selectable, 50 + selected.length - importWork.length)} disabled={!selectable.length}>
               <ul className="grid content-start gap-3.5 px-3.5 pb-3.5" style={gridStyle}>{renderCards(items, state)}</ul>
             </MaterialBundle>;
           })}
@@ -543,7 +559,7 @@ export function ProcedureMaterialShelfDialog({ resources, onClose, onSelect, onC
             const open = openGroups.get(key) ?? index === 0;
             const selectable = items.filter((item) => !busy && !materialDisabled(item, state)).map((item) => item.id);
             const suggestions = splitSuggestions.get(key, items);
-            return <MaterialBundle query={query} key={key} title={title} subtitle={subtitle} count={items.length} open={open} judging={suggestions?.loading} note={items[0]?.origin === 'APP' ? items[0].note?.trim() : null} onToggle={() => { setOpenGroups((groups) => new Map(groups).set(key, !open)); }} onSelectAll={mode === 'replace' ? undefined : () => toggleGroup(selectable)} disabled={!selectable.length}>
+            return <MaterialBundle key={key} title={title} subtitle={subtitle} count={items.length} open={open} judging={suggestions?.loading} note={items[0]?.origin === 'APP' ? items[0].note?.trim() : null} onToggle={() => { setOpenGroups((groups) => new Map(groups).set(key, !open)); }} onSelectAll={mode === 'replace' ? undefined : () => toggleGroup(selectable)} disabled={!selectable.length}>
               <ul className="grid content-start gap-3.5 px-3.5 pb-3.5" style={gridStyle}>{suggestions?.boundaries.length ? <MaterialSplitContents items={items} entry={suggestions} choose={(beforeId, choice) => splitSuggestions.choose(key, items, beforeId, choice)} renderMaterials={(pages) => renderCards(pages, state)} disabled={(item) => busy || materialDisabled(item, state)} onSelect={mode === 'replace' ? undefined : (pages) => toggleGroup(pages.map(page => page.id))} /> : renderCards(items, state)}</ul>
             </MaterialBundle>;
           })}

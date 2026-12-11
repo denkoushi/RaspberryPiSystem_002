@@ -56,13 +56,17 @@ export async function readMaterialMatchesByPartName(db: Db, query: string, scope
   `);
 }
 
-export async function readPartNamesByPartNumbers(db: Db, partNumbers: string[]): Promise<Map<string, string | null>> {
+export async function readPartNamesByPartNumbers(
+  db: Db, partNumbers: string[], { indexedOnly = false } = {},
+): Promise<Map<string, string | null>> {
   const normalized = [...new Set(partNumbers.flatMap((part) => normalizeWorkInstructionPartNumber(part) ?? []))];
   if (!normalized.length) return new Map();
-  const states = await db.$queryRaw<Array<{ id: number }>>(Prisma.sql`
-    SELECT "id" FROM "ProductionSchedulePartNameLookupState" WHERE "id" = 1
-  `);
-  if (!states.length) return readPartNamesByPartNumbersLegacy(db, partNumbers);
+  if (!indexedOnly) {
+    const states = await db.$queryRaw<Array<{ id: number }>>(Prisma.sql`
+      SELECT "id" FROM "ProductionSchedulePartNameLookupState" WHERE "id" = 1
+    `);
+    if (!states.length) return readPartNamesByPartNumbersLegacy(db, partNumbers);
+  }
   const records = await db.$queryRaw<Array<{ partNumber: string; partName: string | null }>>(Prisma.sql`
     SELECT "partNumberKey" AS "partNumber", "partName"
     FROM "ProductionSchedulePartNameLookup"

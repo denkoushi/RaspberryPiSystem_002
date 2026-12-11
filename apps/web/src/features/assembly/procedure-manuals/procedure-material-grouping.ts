@@ -5,6 +5,9 @@ export type ShelfItem = ProcedureMaterialDto | ProcedureKnowledgeCandidate | Pro
 
 export const shelfItemId = (item: ShelfItem) => 'id' in item ? item.id : item.candidateKey;
 
+export const isMailPdfPage = (item: ProcedureMaterialDto) => item.kind === 'PHOTO' && item.origin === 'GMAIL'
+  && (/:p\d+$/.test(item.gmailDedupeKey ?? '') || /\sp\d+\.jpg$/i.test(item.originalFileName ?? ''));
+
 export function shelfCardKey(item: ShelfItem, singlePhoto: boolean): string {
   const individual = `item:${shelfItemId(item)}`;
   if (singlePhoto || ('kind' in item && item.kind !== 'PHOTO')) return individual;
@@ -13,9 +16,9 @@ export function shelfCardKey(item: ShelfItem, singlePhoto: boolean): string {
     ?? sourceKey?.match(/^(work-instruction:.+):\d+:image:[^:]+$/)?.[1];
   if (source) return source;
   if ('id' in item) {
-    const pdf = item.origin === 'GMAIL' ? item.gmailDedupeKey?.match(/^(.+):p\d+$/)?.[1] : undefined;
-    if (pdf) return `pdf:${pdf}`;
-    if (item.gmailMessageId) return `mail:${item.origin}:${item.gmailMessageId}`;
+    if (!isMailPdfPage(item) && (item.origin === 'GMAIL' || item.origin === 'APP') && item.gmailMessageId) {
+      return `mail:${item.origin}:${item.gmailMessageId}`;
+    }
   }
   return individual;
 }
@@ -34,8 +37,6 @@ export function groupShelfCards<T extends ShelfItem>(items: T[], singlePhoto: bo
     if ('id' in a && 'id' in b) {
       if (a.appRef && b.appRef) return a.appRef.photoIndex - b.appRef.photoIndex;
       if (a.workInstructionRef && b.workInstructionRef) return a.workInstructionRef.step - b.workInstructionRef.step;
-      const page = (item: ProcedureMaterialDto) => Number(item.gmailDedupeKey?.match(/:p(\d+)$/)?.[1] ?? 0);
-      return page(a) - page(b);
     }
     return 0;
   }));
