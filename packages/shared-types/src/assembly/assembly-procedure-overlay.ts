@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 import {
   overlayBBoxSchema,
-  overlayElementInputSchema,
   overlayElementSchema,
   overlayRegionBBoxSchema,
   overlayRegionInputSchema,
@@ -16,8 +15,6 @@ import {
 
 import type {
   OverlayBBox,
-  OverlayElement,
-  OverlayElementInput,
   OverlayImageElement,
   OverlayImageObjectFit,
   OverlayMask,
@@ -49,21 +46,42 @@ export type AssemblyProcedureOverlayShapeKind = OverlayShapeKind;
 
 export const assemblyProcedureOverlayBBoxSchema = overlayBBoxSchema;
 export const assemblyProcedureRegionBBoxSchema = overlayRegionBBoxSchema;
-export const assemblyProcedureOverlayElementSchema = overlayElementSchema;
-export const assemblyProcedureOverlayElementInputSchema = overlayElementInputSchema;
+export const procedurePhotoShootingTargets = ['研削', '切削'] as const;
+export type ProcedurePhotoShootingTarget = (typeof procedurePhotoShootingTargets)[number];
+
+export const photoProcessBadgeSelectionSchema = z.strictObject({
+  badgeId: z.string().min(1).max(80),
+  values: z.array(z.strictObject({
+    fieldId: z.string().min(1).max(100),
+    definitionVersion: z.number().int().positive().max(2_147_483_647),
+    value: z.string().max(500),
+    source: z.enum(['DRAWING', 'PROCEDURE', 'MEASURED']).nullable(),
+  })).max(50),
+});
+export type PhotoProcessBadgeSelection = z.infer<typeof photoProcessBadgeSelectionSchema>;
+
+export const assemblyProcedureOverlayElementSchema = overlayElementSchema.and(z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('TEXT'), linkedPhotoId: z.string().trim().min(1).max(120).nullish() }),
+  z.object({ kind: z.literal('IMAGE'), photoProcessBadge: photoProcessBadgeSelectionSchema.nullish() }),
+  z.object({ kind: z.literal('SHAPE') }),
+]));
+export const assemblyProcedureOverlayElementInputSchema = assemblyProcedureOverlayElementSchema;
 export const assemblyProcedureOverlaySaveInputSchema = overlaySaveInputSchema.extend({
-  appliedCaptionElementIds: z.array(z.string().min(1).max(120)).max(200).optional()
+  elements: z.array(assemblyProcedureOverlayElementInputSchema),
+  shootingTarget: z.enum(procedurePhotoShootingTargets).optional(),
+  appliedCaptionElementIds: z.array(z.string().min(1).max(120)).max(200).optional(),
 });
 export const assemblyProcedureOverlayRegionInputSchema = overlayRegionInputSchema;
 
 export const ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX = 'text-erase-';
 
-export type AssemblyProcedureOverlayElementInput = OverlayElementInput;
+export type AssemblyProcedureOverlayElementInput = z.input<typeof assemblyProcedureOverlayElementInputSchema>;
 
-export type AssemblyProcedureTextOverlayElement = OverlayTextElement;
-export type AssemblyProcedureImageOverlayElement = OverlayImageElement;
+export type AssemblyProcedureTextOverlayElement = OverlayTextElement & { linkedPhotoId?: string | null };
+export type AssemblyProcedureImageOverlayElement = OverlayImageElement & { photoProcessBadge?: PhotoProcessBadgeSelection | null };
 export type AssemblyProcedureShapeOverlayElement = OverlayShapeElement;
-export type AssemblyProcedureOverlayElement = OverlayElement;
+export type AssemblyProcedureOverlayElement =
+  | AssemblyProcedureTextOverlayElement | AssemblyProcedureImageOverlayElement | AssemblyProcedureShapeOverlayElement;
 
 export const isValidAssemblyProcedureOverlayBBox = isValidOverlayBBox;
 

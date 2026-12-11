@@ -211,11 +211,30 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     expect(hook.result.current.elements).toEqual([
       { ...expectedPreview[0], assetId: newPhoto.assetId },
       { ...expectedPreview[1], assetId: newPatch.assetId },
-      expectedPreview[2]
+      { ...expectedPreview[2], linkedPhotoId: photo.id }
     ]);
     await act(async () => hook.result.current.undo());
     expect(hook.result.current.elements).toEqual(initial);
     expect(hook.result.current.canUndo).toBe(false);
+  });
+
+  it('sends the first shooting target and photo badge together with the existing save command', async () => {
+    const document = makeDocument({ pages: [{ pageIndex: 0, imageRelativePath: '/pages/1.png', overlays: [photo] }] });
+    const { result } = renderEditor(document);
+    await authenticate(result);
+    await waitFor(() => expect(result.current.editLeaseMine).toBe(true));
+    act(() => result.current.setDraftShootingTarget('研削'));
+    expect(result.current.isDirty).toBe(true);
+    const badged = { ...photo, photoProcessBadge: { badgeId: 'grind', values: [] } };
+    act(() => result.current.updateElement(badged));
+    apiMocks.saveOverlays.mockResolvedValue({ ...document, editVersion: 1, photoProcessShootingTarget: '研削',
+      pages: [{ ...document.pages[0], overlays: [badged] }] });
+    await act(async () => { await result.current.save(); });
+    expect(apiMocks.saveOverlays).toHaveBeenLastCalledWith(expect.objectContaining({
+      shootingTarget: '研削', elements: [badged], expectedEditVersion: 0,
+    }));
+    expect(result.current.shootingTarget).toBe('研削');
+    expect(result.current.isDirty).toBe(false);
   });
 
   it('toggles sharpening on one overlay with undo, redo and dirty state', async () => {
@@ -801,7 +820,8 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     act(() => hook.result.current.layoutSuggestions.showBefore(true));
     expect(hook.result.current.layoutSuggestions.previewElements).toBeNull();
     act(() => hook.result.current.layoutSuggestions.apply());
-    expect(hook.result.current.selectedPageElements).toEqual(proposal);
+    expect(hook.result.current.selectedPageElements).toEqual(proposal.map(element =>
+      element.kind === 'TEXT' ? { ...element, linkedPhotoId: image.id } : element));
     expect(hook.result.current.elements.find(element => element.id === 'other')).toEqual(other);
     expect(hook.result.current.message).toBe('整えました。元に戻せます');
     expect(apiMocks.saveOverlays).not.toHaveBeenCalled();
@@ -888,7 +908,9 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     expect(apiMocks.addBlankPage).toHaveBeenCalledExactlyOnceWith({ id: document.id, holderToken: 'session-token', expectedEditVersion: 0, afterPageIndex: 0 });
     expect(hook.result.current.selectedPageIndex).toBe(0);
     expect(hook.result.current.selectedPageElements).toEqual(split.elements);
-    expect(hook.result.current.elements.filter(element => element.pageIndex === 1)).toEqual(split.nextPageElements);
+    const linkedNextPage = split.nextPageElements.map(element => element.kind === 'TEXT'
+      ? { ...element, linkedPhotoId: image.id } : element);
+    expect(hook.result.current.elements.filter(element => element.pageIndex === 1)).toEqual(linkedNextPage);
     expect(hook.result.current.elements.find(element => element.id === 'other')).toEqual({ ...draftOther, pageIndex: 2 });
     expect(hook.result.current.document?.assets?.photo).toEqual(document.assets?.photo);
     expect(hook.result.current.document?.editVersion).toBe(1);
@@ -908,7 +930,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     apiMocks.saveOverlays.mockResolvedValue({ ...hook.result.current.document, editVersion: 2 });
     await act(async () => hook.result.current.save());
     expect(apiMocks.saveOverlays).toHaveBeenCalledWith(expect.objectContaining({ expectedEditVersion: 1, appliedCaptionElementIds: ['added'],
-      elements: expect.arrayContaining([...split.elements, ...split.nextPageElements, { ...draftOther, pageIndex: 2 }]) }));
+      elements: expect.arrayContaining([...split.elements, ...linkedNextPage, { ...draftOther, pageIndex: 2 }]) }));
   });
 
   it('keeps the draft intact and handles an insert edit-version conflict', async () => {

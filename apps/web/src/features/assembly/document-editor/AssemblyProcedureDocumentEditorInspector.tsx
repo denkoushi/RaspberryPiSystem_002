@@ -12,13 +12,15 @@ import {
   lineEndpointsForDirection,
   updateOverlayBBox
 } from './assemblyDocumentEditorDraft';
+import { AssemblyProcedurePhotoBadgeFields } from './AssemblyProcedurePhotoBadgeFields';
 import { AssemblyProcedurePhotoTranscriptFields, type ReadPhotoText } from './AssemblyProcedurePhotoTranscriptFields';
 import { ProcedureVoiceInput } from './ProcedureVoiceInput';
 import { useProcedureVoiceInput, type useProcedureMeetingInput } from './useProcedureVoiceInput';
 
 import type { ImageRotationDirection } from './assemblyDocumentEditorDraft';
 import type { useProcedureLiveMeeting } from './useProcedureLiveMeeting';
-import type { AssemblyProcedureOverlayElement } from '@raspi-system/shared-types';
+import type { ProcedurePhotoBadges } from './useProcedurePhotoBadges';
+import type { AssemblyProcedureOverlayElement, ProcedurePhotoShootingTarget } from '@raspi-system/shared-types';
 
 function numberValue(value: string, fallback: number): number {
   if (value.trim() === '') return fallback;
@@ -61,6 +63,8 @@ export const AssemblyProcedureDocumentEditorInspector = memo(function AssemblyPr
   voiceContext,
   documentId,
   readPhotoText,
+  photoBadges,
+  onPhotoShootingTarget,
   holderToken
 }: {
   element: AssemblyProcedureOverlayElement | null;
@@ -85,6 +89,8 @@ export const AssemblyProcedureDocumentEditorInspector = memo(function AssemblyPr
   voiceContext?: string;
   documentId?: string;
   readPhotoText?: ReadPhotoText;
+  photoBadges?: ProcedurePhotoBadges;
+  onPhotoShootingTarget?: (target: ProcedurePhotoShootingTarget) => void;
   holderToken?: string | null;
 }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -229,6 +235,15 @@ export const AssemblyProcedureDocumentEditorInspector = memo(function AssemblyPr
           </label>
         </fieldset>
       ) : null}
+
+      {photoBadges && onPhotoShootingTarget && isPhoto(element) ? <AssemblyProcedurePhotoBadgeFields
+        key={`${element.id}:${element.assetId}`}
+        image={element}
+        view={photoBadges}
+        disabled={busy || readOnly}
+        onTarget={onPhotoShootingTarget}
+        onChange={photoProcessBadge => onUpdate({ ...element, photoProcessBadge })}
+      /> : null}
 
       {isPhoto(element) ? <AssemblyProcedurePhotoTranscriptFields
         key={JSON.stringify([documentId, element.id, element.assetId, element.transcript])}

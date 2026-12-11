@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { Prisma } from '@prisma/client';
+import type { PhotoProcessBadgeSelection } from '@raspi-system/shared-types';
 
 import { ApiError } from '../../lib/errors.js';
 import { isMissingFileError } from '../../lib/fs-errors.js';
@@ -16,7 +17,7 @@ import type { WorkInstructionReadService } from '../work-instructions/work-instr
 import { getWorkInstructionServices } from '../work-instructions/work-instruction-service.factory.js';
 import { resolveActiveAssemblyOperatorNfcUid } from './assembly-operator-nfc-resolve.service.js';
 import {
-  latestPhotoProcessConfirmation, photoProcessAnnotationKey, photoProcessSplit,
+  latestWorkInstructionPhotoProcessConfirmation, photoProcessAnnotationKey, photoProcessSplit,
   type PhotoProcessAiSuggestion, type PhotoProcessSuggestionLike,
 } from './photo-process-evaluation.js';
 import { storedPhotoProcessSuggestionSchema } from './photo-process-suggestion.js';
@@ -94,13 +95,14 @@ export class PhotoProcessAnnotationService {
       }),
       // readDraft also restores confirmed photos whose source photo was later deleted.
       this.db.photoProcessAnnotationSource.findMany({
+        where: { documentId: null },
         distinct: ['partNumber', 'annotationId'],
         select: { partNumber: true, annotation: { select: { shootingTarget: true } } },
       }),
     ]);
     const pairs = [
       ...published.map(({ partNumber, shootingTarget }) => ({ partNumber: partNumber!, shootingTarget: shootingTarget! })),
-      ...retained.map(({ partNumber, annotation }) => ({ partNumber, shootingTarget: annotation.shootingTarget })),
+      ...retained.map(({ partNumber, annotation }) => ({ partNumber: partNumber!, shootingTarget: annotation.shootingTarget })),
     ];
     const groups = [...new Map(pairs.map((pair) => [JSON.stringify([pair.partNumber, pair.shootingTarget]), pair])).values()]
       .sort((a, b) => compareStrings(a.partNumber, b.partNumber) || compareStrings(a.shootingTarget, b.shootingTarget));
@@ -179,7 +181,7 @@ export class PhotoProcessAnnotationService {
       this.db.photoProcessAnnotationSource.findMany({
         where: { partNumber, ...(shootingTarget && { annotation: { shootingTarget } }) },
         orderBy: [{ publishedVersionId: 'asc' }, { id: 'asc' }],
-        include: { annotation: { include: { confirmations: latestPhotoProcessConfirmation } } },
+        include: { annotation: { include: { confirmations: latestWorkInstructionPhotoProcessConfirmation } } },
       }),
     ]);
     const groups = await this.reader().readPublishedGroupsByKeys(
@@ -206,7 +208,7 @@ export class PhotoProcessAnnotationService {
     if (hashesByTarget.size) {
       const matching = await this.db.photoProcessAnnotation.findMany({
         where: { OR: [...hashesByTarget].map(([shootingTarget, hashes]) => ({ shootingTarget, sha256: { in: [...hashes] } })) },
-        include: { confirmations: latestPhotoProcessConfirmation },
+        include: { confirmations: latestWorkInstructionPhotoProcessConfirmation },
       });
       for (const annotation of matching) {
         byIdentity.set(photoProcessAnnotationKey(annotation), annotation.confirmations[0] ?? null);
@@ -221,7 +223,7 @@ export class PhotoProcessAnnotationService {
     const restored = new Set<string>();
     for (const { annotation, step, partNumber, rowId, publishedVersionId, assetId, mimeType, memo } of retained) {
       const photo = {
-        partNumber, rowId, publishedVersionId, assetId, mimeType, memo,
+        partNumber: partNumber!, rowId: rowId!, publishedVersionId: publishedVersionId!, assetId, mimeType, memo,
         step: Number(step), sha256: annotation.sha256, shootingTarget: annotation.shootingTarget,
       };
       // Keep one retained copy of each missing photo within the same step.
@@ -254,7 +256,7 @@ export class PhotoProcessAnnotationService {
 
   async readImage(assetId: string) {
     const retained = await this.db.photoProcessAnnotationSource.findFirst({
-      where: { assetId }, include: { annotation: true },
+      where: { assetId, documentId: null }, include: { annotation: true },
     });
     if (retained) {
       const bytes = await this.readRetainedImage(retained.annotation.sha256);
@@ -338,10 +340,10 @@ export class PhotoProcessAnnotationService {
   async confirm(input: ConfirmPhotoInput, clientDeviceId: string) {
     // Resolve and validate the badge before copying a photo. Recheck it inside the
     // transaction so a change made while copying cannot use a stale definition.
-    await this.validateValues(this.db, input);
+    await validatePhotoProcessBadgeValues(this.db, input);
     const photo = await this.resolvePhoto(input.photo);
     return this.db.$transaction(async (tx) => {
-      const values = await this.validateValues(tx, input);
+      const values = await validatePhotoProcessBadgeValues(tx, input);
       const employeeId = input.employeeTagUid ? await this.resolveEmployee(tx, input.employeeTagUid) : null;
       const { sha256, shootingTarget, ...source } = photo;
       const annotation = await tx.photoProcessAnnotation.upsert({
@@ -357,28 +359,13 @@ export class PhotoProcessAnnotationService {
         update: { memo: source.memo },
       });
       return tx.photoProcessConfirmation.create({
+        omit: { badgeRemoved: true },
         data: {
           annotationId: annotation.id, sourceId: savedSource.id, badgeId: input.badgeId, values,
           aiSuggestion: input.aiSuggestion ?? Prisma.DbNull,
           text: input.text, clientDeviceId, employeeId, elapsedSeconds: input.elapsedSeconds,
         },
       });
-    });
-  }
-
-  private async validateValues(db: Pick<Prisma.TransactionClient, 'processBadge'>, input: ConfirmPhotoInput) {
-    const badge = await db.processBadge.findUnique({
-      where: { id: input.badgeId }, include: { fields: { where: { retired: false } } },
-    });
-    if (!badge?.enabled) throw new ApiError(409, '使えるバッジを選んでください');
-    const fields = new Map(badge.fields.map((field) => [field.id, field]));
-    return input.values.map((value) => {
-      const field = fields.get(value.fieldId);
-      if (!field || field.definitionVersion !== value.definitionVersion) {
-        throw new ApiError(409, 'バッジの欄が変更されました');
-      }
-      fields.delete(value.fieldId);
-      return { ...value, definitionVersion: field.definitionVersion };
     });
   }
 
@@ -390,4 +377,20 @@ export class PhotoProcessAnnotationService {
       throw error;
     }
   }
+}
+
+export async function validatePhotoProcessBadgeValues(db: Pick<Prisma.TransactionClient, 'processBadge'>, input: PhotoProcessBadgeSelection) {
+  const badge = await db.processBadge.findUnique({
+    where: { id: input.badgeId }, include: { fields: { where: { retired: false } } },
+  });
+  if (!badge?.enabled) throw new ApiError(409, '使えるバッジを選んでください');
+  const fields = new Map(badge.fields.map((field) => [field.id, field]));
+  return input.values.map((value) => {
+    const field = fields.get(value.fieldId);
+    if (!field || field.definitionVersion !== value.definitionVersion) {
+      throw new ApiError(409, 'バッジの欄が変更されました');
+    }
+    fields.delete(value.fieldId);
+    return { ...value, definitionVersion: field.definitionVersion };
+  });
 }

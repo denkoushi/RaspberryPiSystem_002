@@ -40,7 +40,7 @@ import { useDocumentEditorPageCommands } from './useDocumentEditorPageCommands';
 
 import type { InlineTextElement, InlineTextFlush } from './InlineTextEditor';
 import type { AssemblyProcedureDocumentDto, AssemblyProcedureTextCandidateDto } from '../types';
-import type { AssemblyProcedureOverlayBBox, AssemblyProcedureOverlayElement, OverlayTextElement } from '@raspi-system/shared-types';
+import type { AssemblyProcedureOverlayBBox, AssemblyProcedureOverlayElement, OverlayTextElement, ProcedurePhotoShootingTarget } from '@raspi-system/shared-types';
 
 // Event callbacks keep their identity while reading the latest editor state.
 function useEditorCallback<Args extends unknown[], Result>(callback: (...args: Args) => Result) {
@@ -57,6 +57,8 @@ type ControllerInput = {
 
 export function useAssemblyProcedureDocumentEditorController(input: ControllerInput) {
   const [document, setDocument] = useState<AssemblyProcedureDocumentDto | null>(null);
+  const [draftShootingTarget, setDraftShootingTarget] = useState<ProcedurePhotoShootingTarget>();
+  const shootingTarget = document?.photoProcessShootingTarget ?? draftShootingTarget;
   const [history, dispatch] = useReducer(historyReducer, { past: [], present: [], future: [], dragStart: null });
   const elements = history.present;
   const inlineTextFlush = useRef<InlineTextFlush | null>(null);
@@ -97,7 +99,8 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
   const [conflictEditVersion, setConflictEditVersion] = useState<number | null>(null);
   const draftElements = useMemo(() => inlineDraft ? elements.map(element => element.id === inlineDraft.id ? inlineDraft : element) : elements, [elements, inlineDraft]);
   const snapshot = useMemo(() => overlayDraftSnapshot(draftElements), [draftElements]);
-  const isDirty = baselineSnapshot != null && baselineSnapshot !== snapshot;
+  const isDirty = baselineSnapshot != null && (baselineSnapshot !== snapshot ||
+    Boolean(draftShootingTarget && !document?.photoProcessShootingTarget));
   const selectedPage = useMemo(() => selectDocumentPage(document, selectedPageIndex), [document, selectedPageIndex]);
   const selectedElement = useMemo(
     () => selectDocumentElement(elements, selectedOverlayId),
@@ -116,6 +119,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     baseUpdatedAt: document?.updatedAt ?? null,
     editVersion: document?.editVersion ?? 0,
     elements: draftElements,
+    shootingTarget: draftShootingTarget,
     materialPlacements,
     onDiscardMaterials: discardMaterialPlacements,
     enabled: accessGranted,
@@ -190,6 +194,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
   const readOnly = baseReadOnly || layoutSuggestions.locked;
   const revisionSession = useMemo(() => ({
     appliedCaptionElementIds: layoutSuggestions.appliedCaptionElementIds,
+    shootingTarget,
     document,
     elements,
     busy,
@@ -213,6 +218,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     onNavigateAfterPublish: input.onNavigateAfterPublish
   }), [
     layoutSuggestions.appliedCaptionElementIds,
+    shootingTarget,
     setBusy,
     busy,
     conflictEditVersion,
@@ -294,6 +300,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     setAccessGranted(false);
     setMessage(null);
     setDocument(null);
+    setDraftShootingTarget(undefined);
     dispatch({ type: 'clear' });
     setBaselineSnapshot(null);
     setConflictEditVersion(null);
@@ -331,6 +338,7 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     const recovered = recovery.restore();
     if (!recovered) return;
     dispatch({ type: 'replace', elements: recovered });
+    setDraftShootingTarget(recovery.pending?.shootingTarget);
     setMessage('端末に残っていた下書きを復元しました。保存して確定してください。');
   }, [recovery, setMessage, pendingMaterials]);
 
@@ -528,6 +536,8 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
     replaceSelectedImageMaterial: overlayCommands.replaceSelectedImageMaterial,
     ...imageRotation,
     document,
+    shootingTarget,
+    setDraftShootingTarget,
     pages: selectDocumentPages(document),
     loading,
     accessGranted,

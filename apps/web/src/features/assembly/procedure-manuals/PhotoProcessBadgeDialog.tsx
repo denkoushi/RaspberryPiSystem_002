@@ -10,6 +10,8 @@ import {
 import { Dialog } from '../../../components/ui/Dialog';
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 
+import { PhotoProcessBadgePill } from './PhotoProcessBadgeControls';
+
 export const photoProcessBadgesKey = ['assembly', 'photo-process-badges'] as const;
 
 type BadgeChange = Parameters<typeof changePhotoProcessBadge>[1];
@@ -75,7 +77,7 @@ export function PhotoProcessBadgeDialog({ badges, onClose }: {
           {badges.map((badge) => (
             <button type="button" key={badge.id} aria-current={badge === current} disabled={busy}
               onClick={() => void afterSaving(() => { change.reset(); add.reset(); setSelectedId(badge.id); })}>
-              <span className="photo-process-pill" data-disabled={!badge.enabled} style={{ backgroundColor: badge.color }}>{badge.name}</span>
+              <PhotoProcessBadgePill badge={badge} disabled={!badge.enabled} />
             </button>
           ))}
         </div>

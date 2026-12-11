@@ -1,15 +1,7 @@
 import { z } from 'zod';
+import { photoProcessBadgeSelectionSchema } from '@raspi-system/shared-types';
 
-const annotationValueSources = ['DRAWING', 'PROCEDURE', 'MEASURED'] as const;
-
-export const photoProcessSuggestionSchema = z.strictObject({
-  badgeId: z.string().min(1).max(80),
-  values: z.array(z.strictObject({
-    fieldId: z.string().min(1).max(100),
-    definitionVersion: z.number().int().positive().max(2_147_483_647),
-    value: z.string().max(500),
-    source: z.enum(annotationValueSources).nullable(),
-  })).max(50),
+export const photoProcessSuggestionSchema = photoProcessBadgeSelectionSchema.extend({
   text: z.string().max(5000),
 });
 

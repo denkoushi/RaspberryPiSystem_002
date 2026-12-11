@@ -163,7 +163,7 @@ describe('photo process annotation routes', () => {
       documentEdits: { removedPhotos: 1, editedTexts: 0, addedPhotos: 2 },
     });
     expect(confirmations).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      where: { confirmedAt: { gte: new Date('2026-09-20T15:00:00Z'), lte: now } },
+      where: { source: { documentId: null }, confirmedAt: { gte: new Date('2026-09-20T15:00:00Z'), lte: now } },
     }));
     expect(snapshot).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ orderBy: { date: 'desc' } }));
   });

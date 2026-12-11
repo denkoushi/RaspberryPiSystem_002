@@ -1,3 +1,4 @@
+import { readProcedurePhotoBadges } from '../../services/assembly/assembly-procedure-photo-badges.js';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
@@ -474,6 +475,11 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
     }
   );
 
+  app.get('/assembly/procedure-documents/:id/photo-process-badges', { preHandler: options.allowView }, async (request) => {
+    const { id } = idParamsSchema.parse(request.params);
+    return { badges: await readProcedurePhotoBadges(prisma, id) };
+  });
+
   app.put(
     '/assembly/procedure-documents/:id/overlays',
     { preHandler: [options.allowWriteKiosk, enforceAssemblyProcedureEditLease] },
@@ -486,6 +492,7 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
         accessPassword: body.accessPassword,
         expectedEditVersion: body.expectedEditVersion,
         elements: body.elements,
+        ...(body.shootingTarget ? { shootingTarget: body.shootingTarget } : {}),
         appliedCaptionElementIds: body.appliedCaptionElementIds
       });
       return { document: serializeAssemblyProcedureDocumentRevision(document) };

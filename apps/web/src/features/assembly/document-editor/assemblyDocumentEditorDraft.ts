@@ -2,6 +2,8 @@ import { ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX, assemblyProcedureOverlayBBoxCe
 
 import { OVERLAY_TEXT_PLACEHOLDER } from '../../overlays/overlayDraft';
 
+import { nearestProcedurePhoto } from './procedureTextPhotoLink';
+
 import type { AssemblyProcedureDocumentDto } from '../types';
 import type {
   AssemblyProcedureOverlayBBox,
@@ -209,6 +211,39 @@ function nudgeElement(
 }
 
 export function overlayDraftReducer(
+  state: AssemblyProcedureOverlayElement[],
+  action: OverlayDraftAction,
+  attachmentElements?: AssemblyProcedureOverlayElement[]
+): AssemblyProcedureOverlayElement[] {
+  const next = applyOverlayAction(state, action, attachmentElements);
+  if (next === state || action.type === 'replace' || action.type === 'clear') return next;
+
+  const previous = new Map(state.map(element => [element.id, element]));
+  const photos = new Map(next.filter(isPhoto).map(photo => [photo.id, photo.pageIndex]));
+  const applyingLayout = action.type === 'applyLayout' || action.type === 'splitLayout';
+  return next.map(element => {
+    const before = previous.get(element.id);
+    if (applyingLayout && element.kind === 'IMAGE' && before?.kind === 'IMAGE' && before.photoProcessBadge !== undefined) {
+      return { ...element, photoProcessBadge: before.photoProcessBadge };
+    }
+    if (element.kind !== 'TEXT') return element;
+    if (action.type === 'duplicate' && element.linkedPhotoId) {
+      const copiedPhotoId = element.linkedPhotoId === action.sourceId ? action.id : action.attachedIds.get(element.linkedPhotoId);
+      if (!before && copiedPhotoId && photos.get(copiedPhotoId) === element.pageIndex) {
+        return { ...element, linkedPhotoId: copiedPhotoId };
+      }
+    }
+    const existingLink = (applyingLayout && before?.kind === 'TEXT' ? before.linkedPhotoId : element.linkedPhotoId) ?? null;
+    const moved = !before || before.pageIndex !== element.pageIndex ||
+      before.bbox.xRatio !== element.bbox.xRatio || before.bbox.yRatio !== element.bbox.yRatio ||
+      before.bbox.widthRatio !== element.bbox.widthRatio || before.bbox.heightRatio !== element.bbox.heightRatio;
+    const link = moved ? nearestProcedurePhoto(element, next)
+      : existingLink && photos.get(existingLink) === element.pageIndex ? existingLink : null;
+    return link === (element.linkedPhotoId ?? null) ? element : { ...element, linkedPhotoId: link };
+  });
+}
+
+function applyOverlayAction(
   state: AssemblyProcedureOverlayElement[],
   action: OverlayDraftAction,
   attachmentElements?: AssemblyProcedureOverlayElement[]
