@@ -53,9 +53,9 @@ If the implementation chooses another test directory, replace only the Vitest pa
 
 Before adding SQL fixtures, confirm that the wrapper printed a unique container name, container ID, port, and temporary file-storage root. Load only synthetic rows or an explicitly approved local fixture. Do not copy production CSVs or secrets into the worktree or Docker volume.
 
-For a migration candidate, run the expand-only and deploy contract checks after the isolated database check:
+For a migration candidate, run the migration and deploy contract checks after the isolated database check ([migration contract](../guides/migration-contract.md)):
 
-    scripts/deploy/validate-candidate-migrations.sh origin/main HEAD
+    python3 scripts/ci/check_new_migrations.py --base-ref origin/main --candidate-ref HEAD
     scripts/deploy/tests/test-postgres-role-boundaries.sh
     scripts/deploy/tests/test-production-database-wiring.sh
 
@@ -131,5 +131,5 @@ The implementation plan should link the final focused test output, SQL plans, cl
 
 - [SCAW nonconformity ExecPlan](../plans/scaw-nonconformity-self-inspection-execplan.md)
 - [Safe disposable work-instruction PostgreSQL wrapper](../../scripts/test/work-instructions-validation.sh)
-- [Candidate migration validator](../../scripts/deploy/validate-candidate-migrations.sh)
+- [Migration contract](../guides/migration-contract.md)
 - [Google Drive disaster-recovery runbook: isolated PostgreSQL restore](./google-drive-disaster-recovery.md)
