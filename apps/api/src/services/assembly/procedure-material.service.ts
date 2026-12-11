@@ -10,7 +10,7 @@ import type { DurableFileStorePort } from '../file-storage/durable-file-store.po
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 
 import { normalizeWorkInstructionPartNumber } from '../work-instructions/domain/normalization.js';
-import { readPartNamesByPartNumbers, readMaterialMatchesByPartName } from '../work-instructions/repositories/prisma-work-instruction-part-names.js';
+import { readMachineNamesByPartNumbers, readPartNamesByPartNumbers, readMaterialMatchesByPartName } from '../work-instructions/repositories/prisma-work-instruction-part-names.js';
 
 function materialPartNumber(ref: Prisma.JsonValue | undefined): string | null {
   return ref && typeof ref === 'object' && !Array.isArray(ref) && typeof ref.partNumber === 'string' ? normalizeWorkInstructionPartNumber(ref.partNumber) : null;
@@ -64,7 +64,24 @@ export class ProcedureMaterialService {
       where.AND = [{ OR: [...queries.flatMap((q) => [{ subjectHint: { contains: q, mode: 'insensitive' as const } }, { originalFileName: { contains: q, mode: 'insensitive' as const } }]), ...textMatches, ...partMatches, ...(messageIds.length ? [{ gmailMessageId: { in: messageIds } }] : [])] }];
     }
     const materials = await this.db.procedureMaterial.findMany({ where, orderBy: [{ receivedAt: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }], take: options.limit });
-    return this.describeMaterials(materials, matchedParts);
+    const partCandidates = new Map(materials.map((material) => {
+      const known = materialPartNumber(material.workInstructionRef) ?? matchedParts.get(material.id);
+      const filename = material.originalFileName?.replace(/\.[^.]+$/, '');
+      const hints = normalizeWorkInstructionPartNumber([material.subjectHint, filename].filter(Boolean).join(' '));
+      return [material.id, known ? [known] : (hints?.match(/[A-Z0-9]+(?:[-._/][A-Z0-9]+)*/g) ?? []).filter((part) => part.length > 1)];
+    }));
+    const machineNames = await readMachineNamesByPartNumbers(this.db, [...partCandidates.values()].flat());
+    for (const [id, candidates] of partCandidates) {
+      const part = candidates.find((candidate) => machineNames.has(candidate));
+      if (part && !matchedParts.has(id)) matchedParts.set(id, part);
+    }
+    const described = await this.describeMaterials(materials, matchedParts);
+    return described.map((material, index) => {
+      const partNumber = materialPartNumber(material.workInstructionRef) ?? matchedParts.get(material.id);
+      const names = partNumber ? machineNames.get(partNumber) : undefined;
+      const body = materials[index].kind === 'TEXT' ? null : materials[index].text;
+      return { ...material, ...(partNumber ? { partNumber } : {}), ...(names?.length ? { machineNames: names } : {}), ...(body ? { body } : {}) };
+    });
   }
 
   async listByEmployeeTag(uid: string, limit = 500) {

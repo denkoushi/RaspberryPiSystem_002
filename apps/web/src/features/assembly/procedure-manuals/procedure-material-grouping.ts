@@ -1,6 +1,45 @@
-import type { ProcedureMaterialDto, ProcedureWorkInstructionCandidate } from './procedure-material-types';
+import type { ProcedureKnowledgeCandidate, ProcedureMaterialDto, ProcedureWorkInstructionCandidate } from './procedure-material-types';
 
 export type MaterialGroup<T> = { key: string; title: string; subtitle: string; items: T[] };
+export type ShelfItem = ProcedureMaterialDto | ProcedureKnowledgeCandidate | ProcedureWorkInstructionCandidate;
+
+export const shelfItemId = (item: ShelfItem) => 'id' in item ? item.id : item.candidateKey;
+
+export function shelfCardKey(item: ShelfItem, singlePhoto: boolean): string {
+  const individual = `item:${shelfItemId(item)}`;
+  if (singlePhoto || ('kind' in item && item.kind !== 'PHOTO')) return individual;
+  const sourceKey = 'id' in item ? item.gmailDedupeKey : item.candidateKey;
+  const source = sourceKey?.match(/^(knowledge:.+):image:[^:]+$/)?.[1]
+    ?? sourceKey?.match(/^(work-instruction:.+):\d+:image:[^:]+$/)?.[1];
+  if (source) return source;
+  if ('id' in item) {
+    const pdf = item.origin === 'GMAIL' ? item.gmailDedupeKey?.match(/^(.+):p\d+$/)?.[1] : undefined;
+    if (pdf) return `pdf:${pdf}`;
+    if (item.gmailMessageId) return `mail:${item.origin}:${item.gmailMessageId}`;
+  }
+  return individual;
+}
+
+export function groupShelfCards<T extends ShelfItem>(items: T[], singlePhoto: boolean, hits?: Set<string>): T[][] {
+  const cards = new Map<string, T[]>();
+  for (const item of items) {
+    const key = shelfCardKey(item, singlePhoto);
+    if (hits && !hits.has(key)) continue;
+    const card = cards.get(key) ?? [];
+    card.push(item);
+    cards.set(key, card);
+  }
+  return [...cards.values()].map((card) => card.sort((a, b) => {
+    if ('assetId' in a && 'assetId' in b) return a.step - b.step;
+    if ('id' in a && 'id' in b) {
+      if (a.appRef && b.appRef) return a.appRef.photoIndex - b.appRef.photoIndex;
+      if (a.workInstructionRef && b.workInstructionRef) return a.workInstructionRef.step - b.workInstructionRef.step;
+      const page = (item: ProcedureMaterialDto) => Number(item.gmailDedupeKey?.match(/:p(\d+)$/)?.[1] ?? 0);
+      return page(a) - page(b);
+    }
+    return 0;
+  }));
+}
 
 export function materialSource(material: ProcedureMaterialDto): string {
   return material.origin === 'APP' ? 'アプリ' : material.origin === 'WORK_INSTRUCTION' ? '加工' : material.origin === 'KNOWLEDGE' ? 'ナレッジ' : 'メール';

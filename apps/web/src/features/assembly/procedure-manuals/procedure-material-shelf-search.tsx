@@ -1,32 +1,65 @@
+import { katakanaToHiragana } from '@raspi-system/part-search-core';
 import { isAxiosError } from 'axios';
 import { useEffect, useMemo, useState } from 'react';
 
 import { listProcedureKnowledgeCandidates, listProcedureMaterials, listProcedureWorkInstructionCandidates } from '../../../api/client';
+import { normalizeFullMachineName } from '../../kiosk/productionSchedule/machineName';
+import { alnumRows } from '../../kiosk/viewer/viewerSearch';
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 
-import { materialSource } from './procedure-material-grouping';
+import { materialSource, shelfCardKey } from './procedure-material-grouping';
 import { ProcedureMaterialPhotoCache } from './procedure-material-photo-cache';
 
-
+import type { ShelfItem } from './procedure-material-grouping';
 import type { ProcedureKnowledgeCandidate, ProcedureKnowledgeCandidatesResult, ProcedureMaterialDto, ProcedureMaterialState, ProcedureWorkInstructionCandidate, ProcedureWorkInstructionCandidatesResult } from './procedure-material-types';
 
-export type ShelfTab = ProcedureMaterialState | 'app' | 'knowledge' | 'workInstruction';
 export const shelfTabs = [['unplaced', '未配置'], ['app', 'アプリから'], ['placed', '配置済み'], ['knowledge', 'ナレッジから'], ['workInstruction', '加工の写真']] as const;
+export type ShelfSearchTab = typeof shelfTabs[number][0];
+export type ShelfTab = ProcedureMaterialState | ShelfSearchTab;
+export const shelfTabLabels = Object.fromEntries(shelfTabs) as Record<ShelfSearchTab, string>;
+type ShelfListTab = Exclude<ShelfTab, 'all'>;
 type ShelfData = { materials?: ProcedureMaterialDto[]; knowledge?: ProcedureKnowledgeCandidatesResult; workInstructions?: ProcedureWorkInstructionCandidatesResult };
 type ShelfEntry = { data?: ShelfData; error?: string; promise: Promise<void> };
 export type ShelfFilters = { sources: string[]; kinds: string[]; days: number | null };
 export const emptyShelfFilters: ShelfFilters = { sources: [], kinds: [], days: null };
 export const normalizeShelfQuery = (value: string) => value.normalize('NFKC').toLowerCase().trim();
 
-export function shelfMatchExcerpt(text: string, query: string) {
-  const needle = normalizeShelfQuery(query);
-  const normalized = text.normalize('NFKC').toLowerCase();
-  const index = needle ? normalized.indexOf(needle) : -1;
-  if (index === -1) return null;
-  if (normalized.length !== text.length || [...text].some((char) => char.normalize('NFKC').length !== char.length)) return text;
-  const start = Math.max(0, index - 8);
-  const end = Math.min(text.length, index + needle.length + 40);
-  return `${start ? '...' : ''}${text.slice(start, end).replace(/[\r\n]+/g, ' ')}${end < text.length ? '...' : ''}`;
+type ShelfSearchField = 'all' | 'machine' | 'part' | 'name' | 'body';
+export type ShelfSearchWords = Record<ShelfSearchField, string>;
+export const shelfSearchFields: [ShelfSearchField, string][] = [['all', 'すべて'], ['machine', '機種名'], ['part', '品番'], ['name', '品名'], ['body', '本文']];
+export const emptyShelfWords: ShelfSearchWords = { all: '', machine: '', part: '', name: '', body: '' };
+export const shelfKanaFields = ['name', 'body'] as const;
+export const shelfAlnumRows = alnumRows.map((row, index) => index === 3 ? [...row.slice(0, 7), '.', ...row.slice(8)] : row);
+export const normalizeShelfKeyboardText = (text: string) => katakanaToHiragana(text.normalize('NFKC').toUpperCase()).replace(/\s+/g, '');
+export const shelfMachineNames = (item: ShelfItem) => [...new Set(item.machineNames?.map(normalizeFullMachineName).filter(Boolean))];
+export const shelfPartNumber = (item: ShelfItem) => item.partNumber ?? ('id' in item ? item.workInstructionRef?.partNumber : undefined);
+
+export function shelfMailBodies(materials: ProcedureMaterialDto[]) {
+  const bodies = new Map<string, string>();
+  for (const material of materials) {
+    if (material.kind === 'TEXT' && material.gmailMessageId && material.text) bodies.set(material.gmailMessageId, material.text);
+  }
+  return bodies;
+}
+
+export function shelfItemBody(item: ShelfItem, mailBodies: Map<string, string>): string[] {
+  const values = 'assetId' in item ? [item.body ?? item.memo] : !('id' in item)
+    ? [item.body, item.preview === item.body?.slice(0, 200) ? '' : item.preview, item.summary]
+    : [item.text, item.body, item.workInstructionRef?.memo, item.note, item.gmailMessageId ? mailBodies.get(item.gmailMessageId) : undefined];
+  return [...new Set(values.filter((value): value is string => Boolean(value)))];
+}
+
+export function indexShelfItem(item: ShelfItem, tab: ShelfSearchTab, singlePhoto: boolean, mailBodies: Map<string, string>) {
+  const fields = {
+    machine: shelfMachineNames(item).map(normalizeShelfKeyboardText).join('\n'),
+    part: normalizeShelfKeyboardText(shelfPartNumber(item) ?? ''),
+    name: normalizeShelfKeyboardText(item.partName ?? ''),
+    body: shelfItemBody(item, mailBodies).map(normalizeShelfKeyboardText).join('\n'),
+  };
+  const labels = 'id' in item ? [item.subjectHint, item.originalFileName]
+    : 'assetId' in item ? [item.shootingTarget] : [item.title, item.sourceLabel];
+  return { ...fields, all: [...Object.values(fields), ...labels.map((value) => normalizeShelfKeyboardText(value ?? ''))].join('\n'),
+    tab, card: shelfCardKey(item, singlePhoto) };
 }
 
 export function ShelfHighlight({ text, query }: { text: string; query: string }) {
@@ -57,7 +90,7 @@ function loadWorkInstructions(query: string, resources?: ShelfResources, consume
     if (resources?.workInstructions.get(query) === request) resources.workInstructions.delete(query);
     throw error;
   });
-  if (!query) resources?.workInstructions.set(query, request);
+  if (!query && !consume) resources?.workInstructions.set(query, request);
   return request;
 }
 
@@ -74,35 +107,49 @@ export function useShelfResources(enabled = true) {
   return resources;
 }
 
-export function useShelfLists(tab: ShelfTab, query: string, filtered: boolean, version: number, resources?: ShelfResources) {
-  const { entries: cache } = useMemo(() => ({ version, entries: new Map<string, ShelfEntry>() }), [version]);
+export function useShelfLists(tab: ShelfTab, query: string, version: number, resources?: ShelfResources) {
+  const { cache, removed } = useMemo(() => ({ version, cache: new Map<string, ShelfEntry>(), removed: new Set<string>() }), [version]);
   useEffect(() => { if (version) resources?.workInstructions.clear(); }, [version, resources]);
-  const [, update] = useState(0);
+  const [revision, update] = useState(0);
   const [stale, setStale] = useState(0);
-  const key = (value: ShelfTab) => JSON.stringify([value, query]);
+  const key = (value: ShelfTab, q: string) => JSON.stringify([value, q]);
   useEffect(() => {
     let cancelled = false;
-    const tabs: ShelfTab[] = filtered ? [...shelfTabs.map(([value]) => value), ...(tab === 'discarded' ? [tab] : [])] : [tab];
-    for (const value of tabs) {
-      const entryKey = JSON.stringify([value, query]);
+    const tabs: ShelfListTab[] = shelfTabs.map(([value]) => value);
+    const requests: [ShelfListTab, string][] = tabs.map((value) => [value, '']);
+    if (query) requests.push(...tabs.map((value): [ShelfListTab, string] => [value, query]));
+    if (tab === 'discarded') requests.push([tab, query]);
+    for (const [value, q] of requests) {
+      const entryKey = key(value, q);
       let entry = cache.get(entryKey);
       if (!entry || entry.error) {
         const next: ShelfEntry = { promise: Promise.resolve() };
-        next.promise = (value === 'knowledge' ? listProcedureKnowledgeCandidates({ q: query, limit: 100 }).then((knowledge) => ({ knowledge }))
-          : value === 'workInstruction' ? loadWorkInstructions(query, resources, true).then((workInstructions) => ({ workInstructions }))
-            : listProcedureMaterials({ state: value === 'app' ? 'unplaced' : value, ...(value === 'app' ? { origin: 'APP' as const } : {}), q: query, limit: 500 }).then((materials) => ({ materials })))
+        next.promise = (value === 'knowledge' ? listProcedureKnowledgeCandidates({ q, limit: 100 }).then((knowledge) => ({ knowledge }))
+          : value === 'workInstruction' ? loadWorkInstructions(q, resources, true).then((workInstructions) => ({ workInstructions }))
+            : listProcedureMaterials({ state: value === 'app' ? 'unplaced' : value, ...(value === 'app' ? { origin: 'APP' as const } : {}), q, limit: 500 })
+              .then((materials) => ({ materials: value === 'unplaced' || value === 'app' ? materials.filter(({ id }) => !removed.has(id)) : materials })))
           .then((data) => { next.data = data; }).catch((e: unknown) => { next.error = isAxiosError(e) && e.response?.status === 403 ? '権限がありません' : readAssemblyApiErrorMessage(e, value === 'knowledge' || value === 'workInstruction' ? '候補を取得できません' : '素材を取得できません'); });
         cache.set(entryKey, next); entry = next;
       }
       void entry.promise.then(() => { if (!cancelled) update((n) => n + 1); });
     }
     return () => { cancelled = true; };
-  }, [cache, filtered, query, stale, tab, resources]);
-  const current = cache.get(key(tab));
-  return { data: current?.data, loading: !current?.data && !current?.error, error: current?.error, getData: (value: ShelfTab) => cache.get(key(value))?.data, removeUnplaced: (id: string) => {
+  }, [cache, query, removed, stale, tab, resources]);
+  const base = useMemo(() => {
+    // Requests and removals mutate the cache in place. Rebuild the snapshot on either notification.
+    void revision;
+    void stale;
+    const entries = shelfTabs.map(([value]) => [value, cache.get(key(value, ''))] as const);
+    return { data: Object.fromEntries(entries.map(([value, entry]) => [value, entry?.data])) as Record<ShelfSearchTab, ShelfData | undefined>,
+      loading: entries.some(([, entry]) => !entry?.data && !entry?.error), error: entries.find(([, entry]) => entry?.error)?.[1]?.error };
+  }, [cache, revision, stale]);
+  const current = cache.get(key(tab, query));
+  return { base, data: current?.data, loading: !current?.data && !current?.error, error: current?.error, getData: (value: ShelfTab) => cache.get(key(value, query))?.data, removeUnplaced: (id: string, placed = false) => {
+    removed.add(id);
     for (const [entryKey, entry] of cache) {
-      if (!['unplaced', 'app'].includes(JSON.parse(entryKey)[0])) cache.delete(entryKey);
-      else if (entry.data?.materials) entry.data.materials = entry.data.materials.filter((item) => item.id !== id);
+      const value = JSON.parse(entryKey)[0];
+      if (placed && value === 'placed') cache.delete(entryKey);
+      if ((value === 'unplaced' || value === 'app') && entry.data?.materials) entry.data.materials = entry.data.materials.filter((item) => item.id !== id);
     }
     setStale((n) => n + 1);
   } };
@@ -132,7 +179,7 @@ export function ShelfFilterChips({ tab, hasWorkDates, filters, disabled, onChang
   const chipClass = 'h-11 shrink-0 whitespace-nowrap rounded-full border px-3.5 text-[17px] disabled:opacity-40';
   const chip = (label: string, active: boolean, action: () => void) => <button key={label} disabled={disabled} aria-pressed={active} className={`${chipClass} ${active ? 'border-[#3ba776] bg-[#1f3a2e] text-[#eef3f6]' : 'border-[#344252] text-[#9fadb9]'}`} onClick={action}>{label}</button>;
   const toggle = (group: 'sources' | 'kinds', value: string) => onChange({ ...filters, [group]: filters[group].includes(value) ? filters[group].filter((item) => item !== value) : [...filters[group], value] });
-  return <div aria-label="素材の絞り込み" className="flex shrink-0 items-center gap-2 overflow-x-auto">
+  return <div aria-label="素材の絞り込み" className="flex shrink-0 items-center gap-2">
     {sources.length > 1 ? <><span className="shrink-0 text-[15px] text-[#9fadb9]">出どころ</span>{sources.map((source) => chip(source, filters.sources.includes(source), () => toggle('sources', source)))}</> : null}
     {kinds.length > 1 ? <><span className="ml-2 shrink-0 text-[15px] text-[#9fadb9]">種類</span>{kinds.map(([kind, label]) => chip(label, filters.kinds.includes(kind), () => toggle('kinds', kind)))}</> : null}
     {tab !== 'knowledge' && (tab !== 'workInstruction' || hasWorkDates) ? <><span className="ml-2 shrink-0 text-[15px] text-[#9fadb9]">期間</span>{[[1, '今日'], [7, '7日'], [30, '30日']].map(([days, label]) => chip(String(label), filters.days === days, () => onChange({ ...filters, days: filters.days === days ? null : Number(days) })))}</> : null}

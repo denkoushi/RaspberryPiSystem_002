@@ -51,6 +51,79 @@ describe('procedure-manuals material shelf', () => {
     await waitFor(() => expect(mocks.list).toHaveBeenCalledWith({ state: 'unplaced', q: value.trim(), limit: 500 }));
     await waitFor(() => expect(screen.getByRole('button', { name: '意味で探す' })).toBeEnabled());
   };
+  it('searches all five tabs with the shared keyboard and keeps the query when it closes', async () => {
+    mocks.list.mockImplementation(async ({ state, origin }) => [{
+      ...photo, id: origin ?? state, origin: origin ?? 'GMAIL', subjectHint: origin ? 'アプリの写真' : state === 'placed' ? '配置済み写真' : 'メールの写真',
+      partNumber: 'P-1', partName: '部品', machineNames: origin ? ['ＤＢ'] : [' ｄａ ', 'DB'],
+    }]);
+    mocks.knowledge.mockResolvedValue({ enabled: true, items: [{
+      candidateKey: 'knowledge:candidate', kind: 'TEXT', title: 'ナレッジ候補', body: '取付の手順', preview: '取付の手順',
+      sourceLabel: 'Chat', machineNames: ['DA'], alreadyImported: false,
+    }] });
+    mocks.workInstructions.mockResolvedValue({ items: [{
+      candidateKey: 'work:candidate', partNumber: 'P-1', shootingTarget: '外径', step: 1, memo: 'カバーを付ける',
+      assetId: 'asset', machineNames: ['DA'], alreadyImported: false,
+    }] });
+    render(<ProcedureMaterialShelfDialog onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '検索' }));
+    expect(screen.getByRole('button', { name: '機種名' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'D', exact: true })).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Z', exact: true })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'D', exact: true }));
+    expect(screen.getByRole('tab', { name: /^すべて\s*5$/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'B', exact: true })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'A', exact: true }));
+    expect(screen.getByRole('tab', { name: /^すべて\s*4$/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^アプリから\s*0$/ })).toBeInTheDocument();
+    const list = within(screen.getByLabelText('素材一覧'));
+    for (const label of ['未配置', '配置済み', 'ナレッジから', '加工の写真']) expect(list.getByText(label)).toBeInTheDocument();
+    const mail = list.getByRole('checkbox', { name: 'メールの写真' }).closest('li')!;
+    expect(mail).toHaveTextContent('P-1 部品');
+    expect(mail).toHaveTextContent('DA / DB');
+    fireEvent.click(screen.getByRole('button', { name: '本文' }));
+    fireEvent.click(screen.getByRole('button', { name: 'か', exact: true }));
+    expect(screen.getByRole('tab', { name: /^すべて\s*1$/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'キーボードを閉じる' }));
+    expect(screen.getByRole('button', { name: '機種名 DA・本文 か' })).toHaveAttribute('aria-expanded', 'false');
+    expect(list.getByText('加工の写真')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '横断検索を消す' }));
+    expect(screen.queryByRole('tab', { name: /^すべて/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^未配置/ })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('pages through a photo card and places every member in attachment order', async () => {
+    const photos = [1, 2, 3].map(photoIndex => ({
+      ...photo, id: `app-${photoIndex}`, origin: 'APP', appRef: { photoIndex },
+      gmailMessageId: 'app-mail', subjectHint: 'アプリの写真', originalFileName: `写真${photoIndex}.png`, machineNames: ['DA'],
+    }));
+    const placed = new Set<string>();
+    mocks.list.mockImplementation(async ({ state, origin }) => state === 'placed'
+      ? photos.filter(({ id }) => placed.has(id)).map(item => ({ ...item, placedAt: '2026-10-06T04:00:00Z' }))
+      : origin === 'APP' ? [...photos].reverse().filter(({ id }) => !placed.has(id)) : []);
+    const onSelect = vi.fn(async ({ id }: { id: string }) => { placed.add(id); });
+    const onClose = vi.fn();
+    render(<ProcedureMaterialShelfDialog onClose={onClose} onSelect={onSelect} />);
+    fireEvent.click(screen.getByRole('button', { name: '検索' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'D', exact: true })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'D', exact: true }));
+    expect(screen.getByRole('tab', { name: /^アプリから\s*1$/ })).toBeInTheDocument();
+    const check = screen.getByRole('checkbox', { name: 'アプリの写真' });
+    const card = within(check.closest('li')!);
+    expect(check).toHaveClass('h-[22px]', 'w-[22px]');
+    expect(card.getByText('1/3')).toBeInTheDocument();
+    fireEvent.click(card.getByRole('button', { name: '次の写真' }));
+    expect(card.getByText('2/3')).toBeInTheDocument();
+    const strip = (await card.findByRole('img', { name: '写真2.png' })).parentElement!.parentElement!.parentElement!;
+    Object.defineProperty(strip, 'clientWidth', { value: 200 });
+    fireEvent.scroll(strip, { target: { scrollLeft: 400 } });
+    expect(card.getByText('3/3')).toBeInTheDocument();
+    fireEvent.click(check);
+    expect(screen.getByRole('status', { name: '選択中の素材' })).toHaveTextContent('3 件を選択中');
+    fireEvent.click(screen.getByRole('button', { name: '現在ページに配置' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(onSelect.mock.calls.map(([{ id }]) => id)).toEqual(photos.map(({ id }) => id));
+    await waitFor(() => expect(screen.getByRole('tab', { name: /^配置済み\s*1$/ })).toBeInTheDocument());
+    expect(screen.getByRole('tab', { name: /^アプリから\s*0$/ })).toBeInTheDocument();
+  });
   it('prefetches processing candidates before opening and retains photos until the owning screen unmounts', async () => {
     function Owner() {
       const resources = useShelfResources();
@@ -70,7 +143,7 @@ describe('procedure-manuals material shelf', () => {
     expect(mocks.thumbnail).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('tab', { name: /^加工の写真/ }));
     await waitFor(() => expect(screen.queryByText('読込中…')).not.toBeInTheDocument());
-    expect(mocks.workInstructions).toHaveBeenCalledOnce();
+    expect(mocks.workInstructions).toHaveBeenCalledTimes(2);
     view.unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:photo');
   });
@@ -218,7 +291,8 @@ describe('procedure-manuals material shelf', () => {
     expect(screen.queryByText('ここで分けますか')).not.toBeInTheDocument();
     expect(screen.queryByText('書類 1')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getAllByRole('checkbox')).toHaveLength(4);
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+    expect(screen.getByText('1/4')).toBeInTheDocument();
   });
   it('overlaps API batches for a bundle over 60 items without losing the boundary between batches', async () => {
     const pages = Array.from({ length: 61 }, (_, index) => ({ ...photo, id: `p${index + 1}`,
@@ -424,11 +498,14 @@ describe('procedure-manuals material shelf', () => {
     expect(screen.getByRole('checkbox', { name: '新しい結果' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '意味で探す' })).toHaveAttribute('aria-pressed', 'true');
   });
-  it('loads only the active list without filters, then fetches four tabs in parallel and reuses queries across tabs', async () => {
+  it('loads all tabs on open, then fetches and reuses lexical results across tabs', async () => {
     render(<ProcedureMaterialShelfDialog onClose={vi.fn()} />);
     await screen.findAllByRole('checkbox', { name: 'DFD1 組立' });
-    expect(mocks.list).toHaveBeenCalledExactlyOnceWith({ state: 'unplaced', q: '', limit: 500 });
-    expect(mocks.knowledge).not.toHaveBeenCalled(); expect(mocks.workInstructions).not.toHaveBeenCalled();
+    expect(mocks.list.mock.calls.map(([request]) => request)).toEqual([
+      { state: 'unplaced', q: '', limit: 500 }, { state: 'unplaced', origin: 'APP', q: '', limit: 500 }, { state: 'placed', q: '', limit: 500 },
+    ]);
+    expect(mocks.knowledge).toHaveBeenCalledExactlyOnceWith({ q: '', limit: 100 });
+    expect(mocks.workInstructions).toHaveBeenCalledExactlyOnceWith({ q: '', limit: 1000 });
     let resolveMaterial!: (items: unknown[]) => void;
     let resolveKnowledge!: (result: unknown) => void;
     let resolveWork!: (result: unknown) => void;
@@ -438,8 +515,8 @@ describe('procedure-manuals material shelf', () => {
     mocks.workInstructions.mockReturnValue(new Promise((resolve) => { resolveWork = resolve; }));
     const input = screen.getByRole('searchbox', { name: '素材を探す' });
     fireEvent.change(input, { target: { value: 'DFD1' } });
-    await waitFor(() => expect(mocks.workInstructions).toHaveBeenCalledExactlyOnceWith({ q: 'DFD1', limit: 1000 }));
-    expect(mocks.knowledge).toHaveBeenCalledExactlyOnceWith({ q: 'DFD1', limit: 100 });
+    await waitFor(() => expect(mocks.workInstructions).toHaveBeenLastCalledWith({ q: 'DFD1', limit: 1000 }));
+    expect(mocks.knowledge).toHaveBeenLastCalledWith({ q: 'DFD1', limit: 100 });
     expect(mocks.list).toHaveBeenCalledWith({ state: 'unplaced', q: 'DFD1', limit: 500 });
     expect(mocks.list).toHaveBeenCalledWith({ state: 'placed', q: 'DFD1', limit: 500 });
     await act(async () => { resolveMaterial([text, photo]); resolveKnowledge({ enabled: true, items: [] }); resolveWork({ items: [] }); });
@@ -451,15 +528,15 @@ describe('procedure-manuals material shelf', () => {
       fireEvent.click(screen.getByRole('tab', { name })); expect(input).toHaveValue('DFD1');
     }
     expect(screen.getAllByRole('searchbox')).toHaveLength(1);
-    expect(mocks.list).toHaveBeenCalledTimes(4); expect(mocks.knowledge).toHaveBeenCalledOnce(); expect(mocks.workInstructions).toHaveBeenCalledOnce();
+    expect(mocks.list).toHaveBeenCalledTimes(6); expect(mocks.knowledge).toHaveBeenCalledTimes(2); expect(mocks.workInstructions).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole('button', { name: '検索語を消す' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /^DFD1 組立/ })).toBeInTheDocument());
     fireEvent.change(input, { target: { value: 'DFD1' } });
     await waitFor(() => expect(screen.queryByRole('button', { name: /^DFD1 組立/ })).not.toBeInTheDocument());
-    expect(mocks.list).toHaveBeenCalledTimes(4);
+    expect(mocks.list).toHaveBeenCalledTimes(6);
     fireEvent.click(screen.getByRole('button', { name: '今すぐ取り込む' }));
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(7));
-    expect(mocks.knowledge).toHaveBeenCalledTimes(2); expect(mocks.workInstructions).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(12));
+    expect(mocks.knowledge).toHaveBeenCalledTimes(4); expect(mocks.workInstructions).toHaveBeenCalledTimes(4);
   });
   it('filters loaded lists and tab counts with multiple sources and kinds, and shows only supported chips', async () => {
     const recent = new Date(Date.now() - 60000).toISOString();
@@ -517,7 +594,7 @@ describe('procedure-manuals material shelf', () => {
     fireEvent.click(screen.getByRole('button', { name: '検索語を消す' }));
     expect(await screen.findByRole('button', { name: /^MH-4521 撮影対象/ })).toBeInTheDocument();
   });
-  it('shows a truncated highlighted part name on processing candidates and snapshot materials', async () => {
+  it('shows a full highlighted part name on processing candidates and snapshot materials', async () => {
     const partName = '軸受ホルダー';
     mocks.list.mockResolvedValue([{ ...photo, partName, origin: 'WORK_INSTRUCTION', workInstructionRef: { partNumber: 'DFD1', shootingTarget: '外径', step: 1, memo: '' } }]);
     mocks.workInstructions.mockResolvedValue({ items: [{ candidateKey: 'work:1', partNumber: 'DFD1', partName, shootingTarget: '外径', step: 1, memo: '', assetId: 'asset', alreadyImported: false }] });
@@ -525,12 +602,12 @@ describe('procedure-manuals material shelf', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ホル' } });
     await waitFor(() => expect(mocks.workInstructions).toHaveBeenCalledWith({ q: 'ホル', limit: 1000 }));
     const material = (await screen.findByRole('checkbox', { name: 'DFD1 組立' })).closest('li')!;
-    await waitFor(() => expect(material.querySelector('p[title="軸受ホルダー"] mark')).toHaveTextContent('ホル'));
-    expect(material.querySelector('p[title="軸受ホルダー"]')).toHaveClass('truncate');
+    await waitFor(() => expect(material.querySelector('b mark')).toHaveTextContent('ホル'));
+    expect(material.querySelector('b')).toHaveTextContent('DFD1 軸受ホルダー');
     fireEvent.click(screen.getByRole('tab', { name: /^加工の写真/ }));
     const candidate = (await screen.findByRole('checkbox', { name: 'DFD1 外径 手順 1' })).closest('li')!;
-    expect(candidate.querySelector('p[title="軸受ホルダー"] mark')).toHaveTextContent('ホル');
-    expect(candidate.querySelector('p[title="軸受ホルダー"]')).toHaveClass('truncate');
+    expect(candidate.querySelector('b mark')).toHaveTextContent('ホル');
+    expect(candidate.querySelector('b')).toHaveTextContent('DFD1 軸受ホルダー');
   });
   it('includes PDF originals and email page images in PDF counts while retaining pages under photos', async () => {
     mocks.list.mockResolvedValue([
@@ -570,8 +647,8 @@ describe('procedure-manuals material shelf', () => {
       await waitFor(() => expect(screen.getByRole('checkbox', { name: title }).closest('li')!.querySelector('mark')).toHaveTextContent('mh-4521'));
       const card = screen.getByRole('checkbox', { name: title }).closest('li')!;
       expect(card).toHaveTextContent('前の文 mh-4521 を締める。後の文');
-      expect(card).not.toHaveTextContent('冒頭の文章');
-      if (title !== '本文') expect(card.querySelector('p.truncate')).toBeInTheDocument();
+      expect(card).toHaveTextContent('冒頭の文章');
+      expect(card.querySelector('p.truncate')).toBeNull();
     }
     for (const title of ['別メール', 'メールなし']) expect(screen.getByRole('checkbox', { name: title }).closest('li')!.querySelector('mark')).toBeNull();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
@@ -650,16 +727,18 @@ describe('procedure-manuals material shelf', () => {
     if (onSelect) expect(onSelect).not.toHaveBeenCalled();
   });
   it('shows create errors and disables creation for placed or discarded PDFs', async () => {
-    mocks.list.mockResolvedValue([{ ...photo, id: 'pdf', kind: 'PDF' }]);
+    mocks.list.mockImplementation(async ({ state, origin }) => origin ? [] : [
+      { ...photo, id: 'pdf', kind: 'PDF',
+        ...(state === 'placed' ? { documentId: 'created', placedAt: '2026-10-07T06:00:00Z' } : {}),
+        ...(state === 'discarded' ? { discardedAt: '2026-10-07T06:00:00Z' } : {}) },
+    ]);
     mocks.createDocument.mockRejectedValue(new Error('failed'));
     render(<ProcedureMaterialShelfDialog onClose={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: '要領書を作る' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('failed');
-    mocks.list.mockResolvedValue([{ ...photo, id: 'pdf', kind: 'PDF', documentId: 'created', placedAt: '2026-10-07T06:00:00Z' }]);
     fireEvent.click(screen.getByRole('tab', { name: '配置済み' }));
     expect(await screen.findByRole('button', { name: '要領書を作る' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: '配置を取り消す' })).not.toBeInTheDocument();
-    mocks.list.mockResolvedValue([{ ...photo, id: 'pdf', kind: 'PDF', discardedAt: '2026-10-07T06:00:00Z' }]);
     fireEvent.click(screen.getByRole('button', { name: '捨てた素材' }));
     expect(await screen.findByRole('button', { name: '要領書を作る' })).toBeDisabled();
   });
@@ -667,7 +746,7 @@ describe('procedure-manuals material shelf', () => {
     localStorage.setItem('procedure-manuals-list-open', 'true'); render(<MemoryRouter><ProcedureManualWorkshop /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: /^素材/ }));
     expect(screen.getByRole('dialog', { name: '素材' })).toBeInTheDocument();
-    expect(await screen.findByText(/締付手順/)).toHaveClass('line-clamp-6');
+    expect(await screen.findByText(/締付手順/)).toHaveTextContent('三行目');
     expect(await screen.findByRole('img', { name: '手順.png' })).toHaveAttribute('src', 'blob:photo');
     expect(screen.getAllByText('DFD1 組立')).toHaveLength(3);
     expect(mocks.list).toHaveBeenCalledWith({ state: 'unplaced', q: '', limit: 500 });
@@ -676,7 +755,7 @@ describe('procedure-manuals material shelf', () => {
     fireEvent.click(screen.getByRole('button', { name: '今すぐ取り込む' }));
     expect(await screen.findByText('見つけた 2 通・取込 2件・チェックシート 1件・保存済み 0件・スキップ 1通・再試行 0通・再試行待ち 0通・除外添付 1件')).toBeInTheDocument(); expect(screen.getByText('本文が空で、対応する写真がありません')).toBeInTheDocument();
     expect(screen.queryByText('受信トレイに未読の対象メールがありません')).not.toBeInTheDocument();
-    expect(mocks.ingest).toHaveBeenCalledOnce(); await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(7));
+    expect(mocks.ingest).toHaveBeenCalledOnce(); await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(12));
     expect(screen.queryByRole('button', { name: '現在ページに配置' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '閉じる' })); expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
@@ -762,14 +841,14 @@ describe('procedure-manuals material shelf', () => {
     expect(screen.queryByRole('button', { name: '束を全部選ぶ' })).not.toBeInTheDocument();
   });
   it('tabs to a closed replacement bundle through the focus trap and toggles it with Enter and Space', async () => {
-    const offsetParent = vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockImplementation(function (this: HTMLElement) { return this.parentElement; });
+    const offsetParent = vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockImplementation(function (this: HTMLElement) { return this.closest('[hidden]') ? null : this.parentElement; });
     try {
       mocks.list.mockResolvedValue([text, { ...photo, subjectHint: '写真' }]);
       render(<ProcedureMaterialShelfDialog mode="replace" onClose={vi.fn()} onSelect={vi.fn()} />);
       const header = await screen.findByRole('button', { name: /^写真/, expanded: false });
       expect(header).toHaveAttribute('aria-expanded', 'false');
       expect(header).toHaveAttribute('tabindex', '0');
-      const first = screen.getByRole('searchbox', { name: '素材を探す' });
+      const first = screen.getByRole('button', { name: '検索' });
       first.focus();
       fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
       expect(header).toHaveFocus();
@@ -968,8 +1047,8 @@ describe('procedure-manuals material shelf', () => {
     expect(screen.getByRole('button', { name: '元に戻す' })).toBeDisabled();
     await act(async () => finishFirst());
     await waitFor(() => expect(mocks.restore).toHaveBeenNthCalledWith(2, 'photo'));
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(3));
-    expect(mocks.list).toHaveBeenLastCalledWith({ state: 'unplaced', q: '', limit: 500 });
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(9));
+    expect(mocks.list).toHaveBeenNthCalledWith(7, { state: 'unplaced', q: '', limit: 500 });
     await screen.findByRole('button', { name: /^DFD1 組立/ });
     expect(screen.queryByRole('button', { name: '元に戻す' })).not.toBeInTheDocument();
     expect(screen.queryByText('2 件を捨てました')).not.toBeInTheDocument();
@@ -1011,13 +1090,17 @@ describe('procedure-manuals material shelf', () => {
     expect(screen.getByRole('status', { name: '選択中の素材' })).toHaveTextContent('1 件を選択中');
     fireEvent.click(screen.getByRole('button', { name: '元に戻す' }));
     await waitFor(() => expect(mocks.restore).toHaveBeenCalledExactlyOnceWith('text'));
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(9));
     expect(screen.getByRole('checkbox')).toBeChecked();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
   it('retries only unrestored ids after a partial undo failure and keeps the error through refresh', async () => {
-    mocks.list.mockResolvedValueOnce([text, photo]).mockResolvedValueOnce([]).mockResolvedValueOnce([text]).mockResolvedValue([text, photo]);
-    mocks.restore.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('戻すエラー')).mockResolvedValueOnce(undefined);
+    const items = [text, photo];
+    const discarded = new Set(items.map(item => item.id));
+    mocks.list.mockImplementation(async ({ state, origin }) => state === 'unplaced' && !origin
+      ? (mocks.discard.mock.calls.length ? items.filter(item => !discarded.has(item.id)) : items) : []);
+    mocks.restore.mockImplementationOnce(async () => { discarded.delete(text.id); })
+      .mockRejectedValueOnce(new Error('戻すエラー')).mockImplementationOnce(async () => { discarded.delete(photo.id); });
     render(<ProcedureMaterialShelfDialog onClose={vi.fn()} />);
     for (const check of await screen.findAllByRole('checkbox')) fireEvent.click(check);
     fireEvent.click(screen.getByRole('button', { name: '捨てる' }));
@@ -1032,13 +1115,18 @@ describe('procedure-manuals material shelf', () => {
     expect(screen.getByRole('button', { name: '元に戻す' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: '元に戻す' }));
     await waitFor(() => expect(mocks.restore.mock.calls.map(([id]) => id)).toEqual(['text', 'photo', 'photo']));
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(12));
     expect(await screen.findAllByRole('checkbox')).toHaveLength(2);
     expect(screen.queryByRole('button', { name: '元に戻す' })).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
   it('discards then lists discarded materials and restores them', async () => {
-    mocks.list.mockResolvedValueOnce([text]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...text, discardedAt: '2026-10-05T04:00:00Z' }]).mockResolvedValueOnce([]);
+    let discarded = false;
+    let restored = false;
+    mocks.discard.mockImplementation(async () => { discarded = true; });
+    mocks.restore.mockImplementation(async () => { restored = true; });
+    mocks.list.mockImplementation(async ({ state, origin }) => restored || origin ? [] : state === 'discarded' && discarded
+      ? [{ ...text, discardedAt: '2026-10-05T04:00:00Z' }] : state === 'unplaced' && !discarded ? [text] : []);
     localStorage.setItem('procedure-manuals-list-open', 'true'); render(<MemoryRouter><ProcedureManualWorkshop /></MemoryRouter>); fireEvent.click(screen.getByRole('button', { name: /^素材/ }));
     fireEvent.click(await screen.findByRole('checkbox', { name: 'DFD1 組立' }));
     fireEvent.click(screen.getByRole('button', { name: '捨てる' }));
@@ -1069,7 +1157,7 @@ describe('procedure-manuals material shelf', () => {
   it('selects placed text/photos without unplace or discard actions and retains them after repeated placement', async () => {
     const placedText = { ...text, documentId: 'old-document', placedAt: '2026-10-05T04:00:00Z' };
     const placedPhoto = { ...photo, subjectHint: '配置済み写真', documentId: 'old-document', placedAt: '2026-10-05T04:00:00Z' };
-    mocks.list.mockResolvedValueOnce([]).mockResolvedValueOnce([placedText, placedPhoto]);
+    mocks.list.mockImplementation(async ({ state }) => state === 'placed' ? [placedText, placedPhoto] : []);
     const onSelect = vi.fn().mockResolvedValue(undefined);
     const onClose = vi.fn();
     render(<ProcedureMaterialShelfDialog onClose={onClose} onSelect={onSelect} />);
@@ -1098,7 +1186,10 @@ describe('procedure-manuals material shelf', () => {
     expect(mocks.unplace).not.toHaveBeenCalled(); expect(mocks.discard).not.toHaveBeenCalled();
   });
   it('returns placed materials to the shelf through the placed tab', async () => {
-    mocks.list.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...text, documentId: 'document', placedAt: '2026-10-05T04:00:00Z' }]).mockResolvedValueOnce([]);
+    let placed = true;
+    mocks.unplace.mockImplementation(async () => { placed = false; });
+    mocks.list.mockImplementation(async ({ state }) => state === 'placed' && placed
+      ? [{ ...text, documentId: 'document', placedAt: '2026-10-05T04:00:00Z' }] : []);
     localStorage.setItem('procedure-manuals-list-open', 'true'); render(<MemoryRouter><ProcedureManualWorkshop /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: /^素材/ }));
     await screen.findByText('見つかりません');
@@ -1216,7 +1307,7 @@ describe('procedure-manuals material shelf', () => {
     render(<ProcedureMaterialShelfDialog onClose={vi.fn()} onSelect={vi.fn()} />);
     await screen.findByText('見つかりません');
     fireEvent.click(screen.getByRole('tab', { name: '加工の写真' }));
-    expect(await screen.findByText('公開メモ')).toHaveClass('line-clamp-2');
+    expect(await screen.findByText('公開メモ')).toBeInTheDocument();
     expect(await screen.findByRole('img', { name: 'DFD1 外径 手順 1' })).toBeInTheDocument();
     expect(mocks.workInstructionThumbnail).toHaveBeenCalledWith('asset-1');
     expect(mocks.knowledgeThumbnail).not.toHaveBeenCalled();
@@ -1230,7 +1321,7 @@ describe('procedure-manuals material shelf', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: 'DFD1 外径 手順 1' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'DFD1 内径 手順 2' }));
     fireEvent.click(screen.getByRole('button', { name: '棚に取り込む' }));
-    expect(await screen.findByText('保存メモ')).toHaveClass('line-clamp-2');
+    expect(await screen.findByText('保存メモ')).toBeInTheDocument();
     expect(mocks.importWorkInstructions).toHaveBeenCalledExactlyOnceWith([
       { candidateKey: 'work:first', partNumber: 'DFD1', shootingTarget: '外径' },
       { candidateKey: 'work:second', partNumber: 'DFD1', shootingTarget: '内径' },
