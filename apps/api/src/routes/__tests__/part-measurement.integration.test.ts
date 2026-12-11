@@ -4041,6 +4041,22 @@ describe('part-measurement templates API', () => {
     expect(auditRows[0]?.entryCount).toBe(2);
     expect(auditRows[0]?.valueCount).toBe(2);
     expect(auditRows[0]?.completedAtWasSet).toBe(true);
+    const auditSnapshot = auditRows[0]?.sessionSnapshot as {
+      id: string;
+      deletedRecords: {
+        entries: Array<{ values: Array<{ templateItemId: string; value: string | null }> }>;
+        measurementActorAuthentications: unknown[];
+      };
+    };
+    expect(auditSnapshot.id).toBe(sessionId);
+    expect(auditSnapshot.deletedRecords.entries).toHaveLength(2);
+    expect(auditSnapshot.deletedRecords.entries.flatMap((entry) => entry.values)).toHaveLength(2);
+    expect(
+      auditSnapshot.deletedRecords.entries.flatMap((entry) => entry.values).every(
+        (value) => value.templateItemId === templateItemId && value.value != null
+      )
+    ).toBe(true);
+    expect(auditSnapshot.deletedRecords.measurementActorAuthentications.length).toBeGreaterThan(0);
   });
 
   it('lets the inspector record measurements and finalize operator NG points as OK or NG', async () => {

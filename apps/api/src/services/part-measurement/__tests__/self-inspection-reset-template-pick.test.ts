@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const tx = vi.hoisted(() => ({
-  selfInspectionSession: { findUnique: vi.fn(), delete: vi.fn(), create: vi.fn() },
+  selfInspectionSession: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), delete: vi.fn(), create: vi.fn() },
   productionScheduleOrderSupplement: { findFirst: vi.fn() },
   partMeasurementTemplate: { findFirst: vi.fn() },
   selfInspectionLotEntry: { count: vi.fn() },
@@ -83,6 +83,7 @@ describe('self-inspection reset template pick', () => {
     tx.productionScheduleOrderSupplement.findFirst.mockResolvedValue({ plannedQuantity: 5 });
     tx.selfInspectionLotEntry.count.mockResolvedValue(0);
     tx.selfInspectionMeasurementValue.count.mockResolvedValue(0);
+    tx.selfInspectionSession.findUniqueOrThrow.mockResolvedValue({ entries: [] });
     tx.selfInspectionSession.create.mockImplementation(async (args: { data: Record<string, unknown> }) => ({
       ...args.data,
       id: 'new',

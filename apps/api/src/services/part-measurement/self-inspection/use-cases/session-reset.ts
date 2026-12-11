@@ -1,3 +1,5 @@
+import type { Prisma } from '@prisma/client';
+
 import { ApiError } from '../../../../lib/errors.js';
 import { logger } from '../../../../lib/logger.js';
 import { prisma } from '../../../../lib/prisma.js';
@@ -131,6 +133,21 @@ export async function resetSelfInspectionSession(
     const valueCount = await tx.selfInspectionMeasurementValue.count({
       where: { entry: { sessionId } }
     });
+    // 削除で消える品質記録(測定値・検査員値・承認・認証・操作・紙帳票)を監査ログへ写す
+    const deletedRecords = await tx.selfInspectionSession.findUniqueOrThrow({
+      where: { id: sessionId },
+      select: {
+        entries: { include: { values: true, instrumentUsages: true } },
+        inspectorEntries: { include: { values: true, instrumentUsages: true } },
+        recordApproval: true,
+        measurementActorAuthentications: true,
+        measurementOperations: true,
+        paperReports: { include: { pages: true, ocrReviews: true } }
+      }
+    });
+    const auditSnapshot = JSON.parse(
+      JSON.stringify({ ...sessionSnapshot, deletedRecords })
+    ) as Prisma.InputJsonObject;
 
     await tx.selfInspectionSession.delete({ where: { id: sessionId } });
     const sessionBusinessKey = buildSessionBusinessKey({
@@ -181,7 +198,7 @@ export async function resetSelfInspectionSession(
         completedAtWasSet,
         entryCount,
         valueCount,
-        sessionSnapshot
+        sessionSnapshot: auditSnapshot
       }
     });
 
