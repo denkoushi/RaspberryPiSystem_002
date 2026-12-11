@@ -1,11 +1,10 @@
+import { isPhoto, type AssemblyProcedureImageOverlayElement, type AssemblyProcedureOverlayElement, type ProcedurePhotoShootingTarget } from '@raspi-system/shared-types';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
 import { listPhotoProcessBadges, type ProcessBadge } from '../../../api/domains/assembly/photo-process-annotations';
 import { getAssemblyProcedurePhotoBadges, type ProcedurePhotoInitialBadges } from '../../../api/domains/assembly/procedure-documents';
 import { photoProcessBadgesKey } from '../procedure-manuals/PhotoProcessBadgeDialog';
-
-import type { AssemblyProcedureImageOverlayElement, ProcedurePhotoShootingTarget } from '@raspi-system/shared-types';
 
 export type ProcedurePhotoBadges = {
   badges: ProcessBadge[];
@@ -14,10 +13,15 @@ export type ProcedurePhotoBadges = {
   savedShootingTarget?: ProcedurePhotoShootingTarget;
 };
 
-export function useProcedurePhotoBadges(documentId: string | undefined, editVersion: number | undefined, shootingTarget?: ProcedurePhotoShootingTarget, savedShootingTarget?: ProcedurePhotoShootingTarget) {
+/** Asset ids of the photos on the canvas, saved or not, as a stable query key. */
+export function procedurePhotoAssetIds(elements: readonly AssemblyProcedureOverlayElement[]) {
+  return [...new Set(elements.flatMap(element => isPhoto(element) && element.assetId ? [element.assetId] : []))].sort();
+}
+
+export function useProcedurePhotoBadges(documentId: string | undefined, editVersion: number | undefined, shootingTarget?: ProcedurePhotoShootingTarget, savedShootingTarget?: ProcedurePhotoShootingTarget, assetIds: readonly string[] = []) {
   const inherited = useQuery({
-    queryKey: ['assembly', 'procedure-photo-badges', documentId, editVersion],
-    queryFn: ({ signal }) => getAssemblyProcedurePhotoBadges(documentId!, signal),
+    queryKey: ['assembly', 'procedure-photo-badges', documentId, editVersion, assetIds.join(',')],
+    queryFn: ({ signal }) => getAssemblyProcedurePhotoBadges(documentId!, signal, assetIds),
     enabled: !!documentId,
     placeholderData: (previous, query) => query?.queryKey[2] === documentId ? previous : undefined,
   });

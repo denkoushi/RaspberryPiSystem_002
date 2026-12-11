@@ -37,7 +37,7 @@ import { useDocumentEditorHistoryCommands } from './useDocumentEditorHistoryComm
 import { useDocumentEditorImageRotation } from './useDocumentEditorImageRotation';
 import { useDocumentEditorMaterialPlacements } from './useDocumentEditorMaterialPlacements';
 import { useDocumentEditorPageCommands } from './useDocumentEditorPageCommands';
-import { useProcedurePhotoBadges } from './useProcedurePhotoBadges';
+import { procedurePhotoAssetIds, useProcedurePhotoBadges } from './useProcedurePhotoBadges';
 
 import type { InlineTextElement, InlineTextFlush } from './InlineTextEditor';
 import type { AssemblyProcedureDocumentDto, AssemblyProcedureTextCandidateDto } from '../types';
@@ -61,11 +61,15 @@ export function useAssemblyProcedureDocumentEditorController(input: ControllerIn
   const [draftShootingTarget, setDraftShootingTarget] = useState<ProcedurePhotoShootingTarget>();
   const shootingTarget = document?.photoProcessShootingTarget ?? draftShootingTarget;
   const [accessGranted, setAccessGranted] = useState(false);
-  const { photoBadges, photoLinksEnabled } = useProcedurePhotoBadges(accessGranted ? document?.id : undefined,
-    document?.editVersion, shootingTarget, document?.photoProcessShootingTarget);
+  const photoLinksEnabledRef = useRef(false);
   const [history, dispatch] = useReducer((state: OverlayHistory, action: OverlayHistoryAction) =>
-    historyReducer(state, action, photoLinksEnabled), { past: [], present: [], future: [], dragStart: null });
+    historyReducer(state, action, photoLinksEnabledRef.current), { past: [], present: [], future: [], dragStart: null });
   const elements = history.present;
+  const photoAssetKey = procedurePhotoAssetIds(elements).join(',');
+  const photoAssetIds = useMemo(() => photoAssetKey ? photoAssetKey.split(',') : [], [photoAssetKey]);
+  const { photoBadges, photoLinksEnabled } = useProcedurePhotoBadges(accessGranted ? document?.id : undefined,
+    document?.editVersion, shootingTarget, document?.photoProcessShootingTarget, photoAssetIds);
+  photoLinksEnabledRef.current = photoLinksEnabled;
   const inlineTextFlush = useRef<InlineTextFlush | null>(null);
   const registerInlineTextFlush = useCallback((flush: InlineTextFlush | null) => { inlineTextFlush.current = flush; }, []);
   const flushInlineText = useEditorCallback(() => {

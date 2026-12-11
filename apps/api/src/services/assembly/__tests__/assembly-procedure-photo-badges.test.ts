@@ -43,6 +43,17 @@ function fixture(imported = false) {
 }
 
 describe('procedure document photo badge confirmations', () => {
+  it('also loads inherited badges for photos placed but not saved yet', async () => {
+    const { db } = fixture();
+    const placed = { ...asset, id: 'placed' };
+    const findPlaced = vi.fn().mockResolvedValue([placed]);
+    (db as unknown as { assemblyProcedureAsset: unknown }).assemblyProcedureAsset = { findMany: findPlaced };
+    expect(await readProcedurePhotoBadges(db, 'document', ['crop', 'placed'])).toEqual({
+      crop: { 研削: { id: 1, ...badge } }, placed: { 研削: { id: 1, ...badge } },
+    });
+    expect(findPlaced).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['placed'] } } }));
+  });
+
   it('loads existing work-instruction confirmations for the derivative or its original hash', async () => {
     const { db, findAnnotations } = fixture();
     expect(await readProcedurePhotoBadges(db, 'document')).toEqual({ crop: { 研削: { id: 1, ...badge } } });

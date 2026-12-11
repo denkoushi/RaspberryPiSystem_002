@@ -51,9 +51,10 @@ export async function createAssemblyProcedureDocumentRevision(id: string) {
 
 export type ProcedurePhotoInitialBadges = Record<string, Partial<Record<ProcedurePhotoShootingTarget, PhotoProcessBadgeSelection & { id: number }>>>;
 
-export async function getAssemblyProcedurePhotoBadges(id: string, signal: AbortSignal) {
+export async function getAssemblyProcedurePhotoBadges(id: string, signal: AbortSignal, assetIds: readonly string[] = []) {
   const { data } = await api.get<{ badges: ProcedurePhotoInitialBadges | null }>(
-    `/assembly/procedure-documents/${encodeURIComponent(id)}/photo-process-badges`, { signal }
+    `/assembly/procedure-documents/${encodeURIComponent(id)}/photo-process-badges`,
+    { signal, ...(assetIds.length ? { params: { assetIds: assetIds.join(',') } } : {}) }
   );
   return data.badges;
 }

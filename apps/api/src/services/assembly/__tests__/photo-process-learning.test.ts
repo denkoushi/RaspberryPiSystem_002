@@ -145,4 +145,12 @@ describe('photo process document edits', () => {
     ])).toEqual({ removedPhotos: 1, editedTexts: 2, addedPhotos: 1 });
     expect(summarizePhotoProcessDocumentEdits(steps, [])).toEqual({ removedPhotos: 4, editedTexts: 0, addedPhotos: 0 });
   });
+
+  it('assigns a caption placed right of its photo in the same row', () => {
+    const steps = [{ sha256: 'first', text: '一つ目' }, { sha256: 'second', text: '二つ目' }].map((step) => ({ ...step, values: [] }));
+    expect(summarizePhotoProcessDocumentEdits(steps, [
+      image('first', 0.05, 0.05), caption('一つ目', 0.48, 0.05),
+      image('second', 0.05, 0.4), caption('直した', 0.48, 0.4),
+    ])).toEqual({ removedPhotos: 0, editedTexts: 1, addedPhotos: 0 });
+  });
 });

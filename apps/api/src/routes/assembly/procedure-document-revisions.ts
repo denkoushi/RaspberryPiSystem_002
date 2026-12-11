@@ -34,6 +34,13 @@ import {
 } from '../../services/assembly/procedure-meeting-transcription.worker.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 
+/** Photos placed in the editor but not saved yet, as a comma-separated list of asset ids. */
+const photoBadgeQuerySchema = z.object({
+  // Unknown ids are ignored, so a bad id never hides the badges of the saved photos.
+  assetIds: z.string().optional()
+    .transform(value => (value ?? '').split(',').filter(id => id && id.length <= 64).slice(0, 200)),
+});
+
 const meetingRoute = '/assembly/procedure-documents/dictation/meetings';
 const meetingMimeTypes = new Set(['audio/webm', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/wave']);
 
@@ -477,7 +484,8 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
 
   app.get('/assembly/procedure-documents/:id/photo-process-badges', { preHandler: options.allowView }, async (request) => {
     const { id } = idParamsSchema.parse(request.params);
-    return { badges: await readProcedurePhotoBadges(prisma, id) };
+    const { assetIds } = photoBadgeQuerySchema.parse(request.query ?? {});
+    return { badges: await readProcedurePhotoBadges(prisma, id, assetIds) };
   });
 
   app.put(

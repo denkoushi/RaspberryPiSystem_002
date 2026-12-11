@@ -62,14 +62,20 @@ async function readWorkInstructionConfirmations(db: Prisma.TransactionClient, as
   };
 }
 
-export async function readProcedurePhotoBadges(db: Prisma.TransactionClient, documentId: string) {
+/** Reads inherited badges for the saved photos, plus photos placed in the editor but not saved yet (`unsavedAssetIds`). */
+export async function readProcedurePhotoBadges(db: Prisma.TransactionClient, documentId: string, unsavedAssetIds: readonly string[] = []) {
   const context = await readProcedurePhotoBadgeContext(db, documentId);
   if (context.imported) return null;
+  const assetSelect = { include: { derivedFromAsset: { select: { sha256: true } } } } as const;
   const images = await db.assemblyProcedureOverlayElement.findMany({
     where: { documentId, kind: 'IMAGE', id: { not: { startsWith: ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX } } },
-    select: { asset: { include: { derivedFromAsset: { select: { sha256: true } } } } },
+    select: { asset: assetSelect },
   });
   const assets = images.flatMap(({ asset }) => asset ? [asset] : []);
+  const missing = [...new Set(unsavedAssetIds)].filter(id => !assets.some(asset => asset.id === id));
+  if (missing.length) {
+    assets.push(...await db.assemblyProcedureAsset.findMany({ where: { id: { in: missing } }, ...assetSelect }));
+  }
   const find = await readWorkInstructionConfirmations(db, assets, procedurePhotoShootingTargets);
   return Object.fromEntries(assets.map(asset => [asset.id, Object.fromEntries(procedurePhotoShootingTargets.flatMap(target => {
     const confirmation = find(asset, target);
