@@ -25,7 +25,7 @@ update-frequency: low
 - 止めるのは、稼働中のスロット(`api-blue` か `api-green` の、入口が指している方)の API の箱1つだけ。入口(`gateway`)、画面(`web-*`)、DB は触らない。
 - 止めるには `docker stop`、戻すには同じ箱に `docker start` を使う。`docker compose up`・`down`・`restart`、箱の作り直し、入口の設定の書き換えはしない。`up` は箱を作り直し、反映の仕組みが記録した箱と食い違うため。
 - この Runbook の `docker stop` / `docker start` は、練習のための例外である。[デプロイ停止・復旧 Runbook](./deploy-status-recovery.md#禁止事項) の「個別 container を操作して成功状態を作る」には使わない。
-- 練習の前から片付けが終わるまで、マージと反映を止めてもらう(進捗追跡の会話に頼む)。反映中に止めない。
+- 練習の前から片付けが終わるまで、マージと反映を止めてもらう(進捗追跡の会話に頼む)。そのとき、見張りの down 通知は練習によるもので対応不要と伝える。反映中に止めない。
 - process kill、lock・run 情報の手編集はしない。
 
 ## 止めている間に起きること
@@ -38,7 +38,7 @@ update-frequency: low
 
 ## 手順
 
-コマンドはすべて Pi5 の上で、運用者のユーザーで実行する。時刻は JST で記録表に書く。
+コマンドはすべて Pi5 の上で、運用者のユーザーで実行する。`docker` が permission denied になるときは、`docker` の前に `sudo` を付ける。時刻は JST で記録表に書く。
 
 ### 1. 前の確かめ
 
@@ -65,7 +65,7 @@ systemctl list-timers --no-pager | head -20
 - 健康確認が `200`。
 - 進捗追跡から、マージと反映を止めたと返事がある。
 
-ID は記録ファイル(`$RECORD`)にも残る。端末を閉じたら、`read ACTIVE CID < "$RECORD"` で読み直す。
+ID は記録ファイル(`~/api-stop-drill-日付.txt`)にも残る。4 は接続が切れた後でも、そのまま貼れば動く。
 
 ### 2. 止める
 
@@ -87,6 +87,10 @@ curl -sk -o /dev/null -w '%{http_code}\n' "$HEALTH_URL"
 ### 4. 戻す
 
 ```bash
+PROJECT_DIR=/opt/RaspberryPiSystem_002
+HEALTH_URL=https://localhost/api/system/health
+RECORD="$HOME/api-stop-drill-$(date +%Y%m%d).txt"
+read ACTIVE CID < "$RECORD"; echo "$ACTIVE $CID"
 date '+%F %T %Z' | tee -a "$RECORD"
 docker start "$CID"
 for i in $(seq 1 60); do
@@ -102,10 +106,10 @@ date '+%F %T %Z' | tee -a "$RECORD"
 次がそろえば戻っている。
 
 - 最後に `healthy`、健康確認が `200`。
-- 準備の確認が `200 true ready leader`。
+- 準備の確認が `200 true ready leader`。`standby` のときは、1分おいて同じ行を流し直す。
 - 稼働スロットが、1 で記録したものと同じ。
 
-5分たっても `healthy` にならない、または `docker start` が失敗したときは、`docker logs --tail 100 "$CID"` を記録に残す。箱を作り直さず、[デプロイ停止・復旧 Runbook](./deploy-status-recovery.md) に従い、今の版のまま Pi5 だけを対象にした標準デプロイで戻す(`--print-plan` で対象を確かめてから)。
+5分たっても `healthy` にならない、または `docker start` が失敗したときは、`docker logs --tail 100 "$CID"` を記録に残す。箱を作り直さず、反映も流さずに、そこで止めてオーナーに判断を仰ぐ。標準の反映は稼働中の API が動いていることを前提にしているので、止まった API を反映では戻せない。
 
 ### 5. 戻った後に見ること
 
@@ -126,6 +130,7 @@ date '+%F %T %Z' | tee -a "$RECORD"
 
 - 稼働スロットの解決、ID が1つ、`healthy unless-stopped` を確認した。
 - `docker stop` の後、箱は `exited`、入口からの健康確認は `502` だった。入口と画面の箱は動いたままだった。
+- 4 は 1・2 と別の新しいシェルで流し、記録ファイルから ID を読み直せることを確かめた。
 - `docker start` の後、同じ ID のまま `healthy` に戻り、入口からの健康確認は `200` に戻った。
 - 準備の確認のコマンドも通った。模型は決まった値を返すので、これは書き方の確かめで、中身の確かめではない。
 - 確かめていないこと: 本番のイメージでの起き上がり時間、スケジューラの leader の戻り、Pi5 の再起動をまたいだときの動き、端末と見張りの動き。これらは本番の練習で記録する。
