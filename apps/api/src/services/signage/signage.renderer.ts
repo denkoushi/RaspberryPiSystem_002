@@ -63,7 +63,7 @@ import {
   buildManualSelfInspectionMachineBoardRotationViewModel,
   type SelfInspectionMachineBoardRotationViewModel,
 } from '../part-measurement/self-inspection-machine-board-rotation.service.js';
-import { buildDenseSelfInspectionMachineBoardSvg, buildSelfInspectionMachineBoardSvg } from './self-inspection-machine-board/self-inspection-machine-board-svg.js';
+import { buildSelfInspectionMachineBoardSvg } from './self-inspection-machine-board/self-inspection-machine-board-svg.js';
 import {
   buildAutoTargetScanCapNote,
   buildScheduleRowCapNote,
@@ -76,7 +76,7 @@ import {
   MAX_SELF_INSPECTION_MACHINE_BOARD_PARTS_PER_PAGE,
 } from './self-inspection-machine-board/layout-contracts.js';
 import {
-  repaginateDenseSelfInspectionSignage,
+  repaginateSelfInspectionSignage,
   resolveMachineBoardPage,
   sanitizeSelfInspectionMachineBoardDetailTopN,
   sanitizeSelfInspectionMachineBoardPartsPerPage,
@@ -1158,8 +1158,7 @@ export class SignageRenderer {
       );
     }
 
-    const pages = repaginateDenseSelfInspectionSignage(vm.pages, cappedPartsPerPage, HEIGHT);
-    const dense = pages !== vm.pages;
+    const pages = repaginateSelfInspectionSignage(vm.pages, HEIGHT);
     const scopeKey = (resolved.deviceScopeKey ?? '').trim();
     const resourceKey = (resolved.resourceCds ?? []).join(',');
     const stateKeyParts = [
@@ -1193,9 +1192,7 @@ export class SignageRenderer {
       return await this.renderMessage('自主検査ボード: ページ解決エラー');
     }
 
-    const svg = dense && page.kind === 'summary'
-      ? buildDenseSelfInspectionMachineBoardSvg(page, WIDTH, HEIGHT)
-      : buildSelfInspectionMachineBoardSvg(page, WIDTH, HEIGHT);
+    const svg = buildSelfInspectionMachineBoardSvg(page, WIDTH, HEIGHT);
     return await sharp(Buffer.from(svg), { density: 220 })
       .resize(WIDTH, HEIGHT, { fit: 'fill' })
       .jpeg({ quality: 90, mozjpeg: true })
