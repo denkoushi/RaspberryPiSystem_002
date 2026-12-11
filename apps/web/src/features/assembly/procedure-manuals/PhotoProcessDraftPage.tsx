@@ -127,9 +127,8 @@ export function PhotoProcessDraftPage() {
   const procedure = useMutation({
     mutationFn: createPhotoProcessProcedureDraft,
     onSuccess: ({ documentId }) => {
-      navigate(kioskAssemblyProcedureDocumentEditPath(documentId), {
-        state: { returnTo: location.pathname + location.search },
-      });
+      // The editor's back button returns to the procedure list, as for any other document.
+      navigate(kioskAssemblyProcedureDocumentEditPath(documentId));
     },
   });
   const busy = confirmation.isPending || procedure.isPending;
@@ -305,7 +304,7 @@ function PhotoEditor({ photo, openedAt, badges, cache, busy, error, onConfirm }:
   });
   const initial = photo.confirmation ?? suggestion;
   const [badgeId, setBadgeId] = useState(initial?.badgeId ?? undefined);
-  const [text, setText] = useState(initial?.text ?? '');
+  const [text, setText] = useState(initial?.text || photo.memo);
   const [values, setValues] = useState<Record<string, PhotoFieldValue>>(
     () => Object.fromEntries(initial?.values.map(({ fieldId, definitionVersion, value, source }) =>
       [fieldId, { fieldId, definitionVersion, value, source }]) ?? []),

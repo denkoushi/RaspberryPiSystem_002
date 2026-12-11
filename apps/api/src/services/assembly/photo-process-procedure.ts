@@ -4,6 +4,8 @@ import { photoProcessSuggestionSchema, type SuggestionBadge } from './photo-proc
 type ProcedurePhoto = {
   sha256: string;
   shootingTarget: string;
+  /** The photo's own note from the work instruction, used when the confirmation has no text. */
+  memo?: string;
   confirmation: { id: number; badgeId: string; text: string; values: unknown } | null;
 };
 
@@ -32,7 +34,7 @@ export function assemblePhotoProcessProcedure(photos: readonly ProcedurePhoto[],
   const badgesById = new Map(badges.map((badge) => [badge.id, badge]));
   const seen = new Set<string>();
   const steps: PhotoProcessProcedureStep[] = [];
-  for (const { sha256, shootingTarget, confirmation } of photos) {
+  for (const { sha256, shootingTarget, memo, confirmation } of photos) {
     if (!confirmation || seen.has(sha256)) continue;
     seen.add(sha256);
     const badge = badgesById.get(confirmation.badgeId);
@@ -47,7 +49,7 @@ export function assemblePhotoProcessProcedure(photos: readonly ProcedurePhoto[],
         const field = fields.get(fieldId);
         return { fieldId, value, name: field?.name ?? fieldId, unit: field?.unit ?? '' };
       }),
-      text: confirmation.text,
+      text: confirmation.text.trim() ? confirmation.text : memo ?? '',
       shootingTarget,
     });
   }
