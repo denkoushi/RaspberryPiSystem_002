@@ -1,4 +1,10 @@
 {
   "version": 1,
-  "declarations": []
+  "declarations": [
+    {
+      "migration": "20261211120000_torque_records_restrict_session_delete",
+      "sha256": "8f3622703f1dbbb9dc3cbdc738ac4faa52fd64d5c56666e72742dc5d755f71eb",
+      "reason": "外部キーを付け替えるだけで表と列は消さない。前の版の API も作業セッションを削除しない(取り消しは status=CANCELLED)ので、前の版が動いたままでも困らない。"
+    }
+  ]
 }
