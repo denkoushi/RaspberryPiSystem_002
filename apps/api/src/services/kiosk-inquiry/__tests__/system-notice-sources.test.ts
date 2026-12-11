@@ -124,6 +124,13 @@ describe('alert notice bridges', () => {
       key: 'file:storage-backup-pi4-sd-failed', title: '端末のバックアップ', body: message, state: 'open', repeatMs: 1
     }, now);
   });
+  it('names the Pi5 scheduled job that failed', async () => {
+    const message = 'Pi5 の定期処理 security-monitor.service が失敗しました。';
+    await deliverFileAlertNotice('pi5-scheduled-job-failed', now, now, message);
+    expect(mocks.deliver).toHaveBeenCalledExactlyOnceWith({
+      key: 'file:pi5-scheduled-job-failed', title: 'Pi5 の定期処理', body: message, state: 'open'
+    }, now);
+  });
   it('checks the previous file occurrence at event time before storage', async () => {
     await expireFileAlertNotice('rkhunter-warning', now);
     expect(mocks.expire).toHaveBeenCalledWith(now, 'rkhunter-warning');

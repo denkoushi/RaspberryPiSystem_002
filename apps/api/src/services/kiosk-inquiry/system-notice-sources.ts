@@ -87,7 +87,10 @@ export async function deliverFileAlertNotice(type: string | undefined, timestamp
       : type === 'storage-backup-pi4-sd-failed'
         // The message names the terminals that were not backed up; each weekly failure appends its own.
         ? { title: '端末のバックアップ', body: message?.trim().slice(0, 500) || '端末のSDカードのバックアップが失敗しました。', repeatMs: 1 }
-        : fileAlertText.get(type) ?? { title: 'システムの確認', body: 'システムの確認が必要です。' };
+        : type === 'pi5-scheduled-job-failed'
+          // The message names the systemd unit that failed.
+          ? { title: 'Pi5 の定期処理', body: message?.trim().slice(0, 500) || 'Pi5 の定期処理が失敗しました。' }
+          : fileAlertText.get(type) ?? { title: 'システムの確認', body: 'システムの確認が必要です。' };
     await deliverSystemNotice({ key: `${FILE_NOTICE_PREFIX}${type}`, state: 'open', ...text }, timestamp);
   } catch (err) {
     logger.warn({ err, type }, '[SystemNotice] File alert notice failed');

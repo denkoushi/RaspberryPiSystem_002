@@ -17,6 +17,15 @@
     mode: "0755"
   when: security_monitor_enabled | default(false)
 
+- name: Deploy Pi5 scheduled job failure alert service
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/pi5-job-failure-alert@.service.j2"
+    dest: /etc/systemd/system/pi5-job-failure-alert@.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: pi5_job_failure_alert_unit
+
 - name: Deploy security monitor service
   ansible.builtin.template:
     src: "{{ playbook_dir }}/../templates/security-monitor.service.j2"
@@ -44,7 +53,7 @@
     daemon_reload: true
   when:
     - security_monitor_enabled | default(false)
-    - (security_monitor_service_unit is changed) or (security_monitor_timer_unit is changed)
+    - (pi5_job_failure_alert_unit is changed) or (security_monitor_service_unit is changed) or (security_monitor_timer_unit is changed)
 
 - name: Enable and start security monitor timer
   ansible.builtin.systemd:
@@ -78,7 +87,7 @@
   ansible.builtin.systemd:
     daemon_reload: true
   when:
-    - (storage_maintenance_service_unit is changed) or (storage_maintenance_timer_unit is changed)
+    - (pi5_job_failure_alert_unit is changed) or (storage_maintenance_service_unit is changed) or (storage_maintenance_timer_unit is changed)
 
 - name: Enable and start storage maintenance timer
   ansible.builtin.systemd:
