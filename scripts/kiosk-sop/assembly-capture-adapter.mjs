@@ -170,6 +170,9 @@ async function installApiFixtures(page, sheetId, unexpectedRequests) {
     if (path === '/api/assembly/procedure-documents/sop-procedure-revision-1' && request.method() === 'GET') {
       return json(route, { document: revisionDocument() });
     }
+    if (path === '/api/assembly/photo-process-annotations/badges' && request.method() === 'GET') {
+      return json(route, []);
+    }
     if (path.endsWith('/photo-process-badges') && request.method() === 'GET') {
       return json(route, { badges: {} });
     }
