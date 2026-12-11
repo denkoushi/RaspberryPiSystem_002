@@ -84,4 +84,4 @@ sudo -u kiosk-display env $E ibus engine mozc-jp
 - 配り方: 表を `config1.db`(Mozc の設定。session_keymap=CUSTOM と custom_keymap_table の2項目だけ)にし(`scripts/deploy/build_mozc_config.py`)、標準反映の健康確認の後に各キオスクの `~/.config/mozc/config1.db` へ置く(`roles/kiosk/tasks/mozc-keymap.yml`)。ファイルが変わったときだけ mozc_server を止める。ibus-mozc が次のキー入力で立ち上げ直し、新しい設定を読む。
 - 確かめたこと: robodrill01 で実際のキー入力を送って試した。半角/全角を1回・2回・入力の途中・英数モードから押しても `日本語` になり、無変換で `nihongo`(英字)になり、入力欄を移っても英字のままだった。Enter・Space・BackSpace は従来どおり動いた。2026-12-12 の反映(Pi4 run 20261211-224922-0e9364)の後、キオスク8台すべてで `config1.db` が同じ内容であることを確かめた。
 - 戻し方: 端末の `~/.config/mozc/config1.db` を消して mozc_server を止める。元々このファイルは無く、Mozc の既定(MS-IME 配列)に戻る。
-- 注意: `#3548` の後に Pi4 と関係のない PR が先にマージされると、Pi4 の部品が main の先頭の SHA で作られず、Pi4 へ反映できない。そのときは Pi4 に配るファイルに触れる小さな PR を先頭にして届け直す(今回の #3573)。
+- 注意: #3548 の後に Pi4 と関係のない PR が先にマージされると、Pi4 の部品が main の先頭の SHA で作られず、Pi4 へ反映できない。そのときは Pi4 に配るファイルに触れる小さな PR を先頭にして届け直す(今回の #3573)。
