@@ -188,6 +188,8 @@ scripts/update-all-clients.sh
 
 旧control planeや削除済みentrypointを標準手順の入力や操作として使用しない。
 
+機能を足すときは、`standard-ansible-release.py` に機能ごとの引数や分岐を足さない。Pi5 の試行用スイッチは `release_pi5/files/hermes-trial-settings.json` の一覧に、API・Web に渡す値は `release_pi5` の環境の束ね(下の「標準の反映で届かない変更」の 7)に足す。入口が機能を知るほど、機能が増えるたびに入口の変更と確認が増えるため。
+
 ## Pi4 キオスクの更新予告
 
 通常更新では、prepare 成功後に各キオスクへ60秒の保存予告を出し、メンテナンス中画面へ移ってからブラウザを再起動する。
@@ -276,7 +278,8 @@ PR がこの種類の変更を含むときは、デプロイ影響の表の `Req
      - `jpcert-advisories.yml`: `prepare-pi5-jpcert-advisories.yml`
      - `power-dispatcher.yml`: `prepare-pi5-power-dispatcher.yml`(`-e pi5_power_dispatcher_delivery_approved=true`)
      - `wifi-reconnect.yml`: `prepare-pi5-wifi-reconnect.yml`(`-e pi5_wifi_reconnect_delivery_approved=true`)
-     - `status-agent.yml`、`wayvnc.yml`、`ssh-loopback-authorized.yml`: 今は本番へ届ける手段が無い。専用 playbook が無く、server ロールを full で流す playbook も無い(`server-config-release.yml` は host-config-only で、これらを飛ばす)。届けるには専用 playbook を足す PR が要る。
+     - `status-agent.yml` のサービス定義(`status-agent-service.yml`): #3524 から `release_pi5` が呼ぶので、標準の反映で届く。単独では `deploy-pi5-status-agent-service.yml` でも届く。
+     - `status-agent.yml` の残り(設定ファイル、timer)、`wayvnc.yml`、`ssh-loopback-authorized.yml`: 今は本番へ届ける手段が無い。専用 playbook が無く、server ロールを full で流す playbook も無い(`server-config-release.yml` は host-config-only で、これらを飛ばす)。届けるには専用 playbook を足す PR が要る。
      - `main.yml` の `.env` の書き出しなど host-config-only の部分: `server-config-release.yml` で届く。標準の入口からは呼ばれない。
 3. Pi5 の一度きりの準備: `prepare-pi5-database-roles.yml`、`prepare-pi5-runtime-permissions.yml`、`prepare-pi5-admin-network-policy.yml`(それぞれ承認の変数 `-e ..._migration_approved=true` が要る)、DR の写しは `deploy-google-drive-disaster-recovery.yml`。手順は各 Runbook に従う。
 4. Pi5 の gateway の Compose 定義: [Pi5 gatewayの一度限りの再作成](#pi5-gatewayの一度限りの再作成)(`PI5_GATEWAY_RECREATE=true`)。API が数秒止まる。
@@ -290,8 +293,8 @@ PR がこの種類の変更を含むときは、デプロイ影響の表の `Req
 ### 今の本番の状態(2026-12-11 確認、読み取りだけ)
 
 - 未適用(12/11 確認): Pi5 の `/usr/local/bin/security-monitor.sh` に #1828(fail2ban の新しい行に Ban が無いと、その回の残りの点検を飛ばして失敗する不具合の修正)が入っていない。テンプレートを描画した結果との差はこの1か所だけ。`journalctl -u security-monitor.service` で 2026-11-19 以降に6回失敗しており、12/05 11:26 と 12/08 10:45 の回は、直前の fail2ban の新しい行に Ban が無い。届け方は 2 の `monitoring.yml`。
-- 未適用(12/11 確認): Pi5 の `/etc/systemd/system/status-agent.service` に #3081 の書き込み先の制限が入っていない(`systemctl show -p NoNewPrivileges,ProtectSystem status-agent.service` が `no`)。Pi4 は `release_kiosk` で届く。Pi5 へ届ける手段は今は無い(2 の `status-agent.yml`)。同じ task の `/etc/raspi-status-agent.conf` の `0600`(KB-417)は 12/11 に入っていることを確かめた。
-- 未適用(12/11 確認): Pi5 の `docker-db-1` にログの上限が無い(`docker inspect -f '{{json .HostConfig.LogConfig}}' docker-db-1` の `Config` が空。12/11 のログは約1.1MB)。原因は反映ではなく、`docker-compose.server.yml` と `docker-compose.replication-primary.yml` の `db` に `logging` が書かれていないこと。効かせるには、Compose に上限を足す PR と、その後の 1 の作り直しが要る。
+- 未適用(12/11 確認): Pi5 の `/etc/systemd/system/status-agent.service` に #3081 の書き込み先の制限が入っていない(`systemctl show -p NoNewPrivileges,ProtectSystem status-agent.service` が `no`)。Pi4 は `release_kiosk` で届く。Pi5 へは #3524 から標準の反映で届くので、#3524 を含む版を Pi5 へ反映した後に上のコマンドで効いたかを確かめる。同じ task の `/etc/raspi-status-agent.conf` の `0600`(KB-417)は 12/11 に入っていることを確かめた。
+- 未適用(12/11 確認): Pi5 の `docker-db-1` にログの上限が無い(`docker inspect -f '{{json .HostConfig.LogConfig}}' docker-db-1` の `Config` が空。12/11 のログは約1.1MB)。Compose の上限は #3522 で書いた。`db` は標準の反映で作り直されないので、効かせるには 1 の作り直しが要る。
 - 効いている: KB-459 の `db` の設定(`pg_settings` の `source` が `command line`)と image の digest、#1786、#1792(backup-verify の unit と logrotate)、#2429(logrotate)、#2805(clamd の停止)、gateway のログ上限(json-file 10m × 3)、#2963(API の環境に `ASSEMBLY_PROCEDURE_MAIL_DOMAIN` がある)。server ロールの監視・スキャン・Wi-Fi・電源・JPCERT のファイルは、上の2件以外はテンプレートと一致した(wayvnc の設定や `.env` など、秘密を含むファイルは比べていない)。
 - 効いている(Pi4 は `raspi4-kensaku-stonebase01` だけ確認): #2386(rkhunter が無く、週次の改ざん検査が 12/06 に完了)、#2408(週次の ClamAV 検査が 12/06 に完了)。
 
