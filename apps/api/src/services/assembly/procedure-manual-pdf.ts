@@ -1,4 +1,4 @@
-import { projectOverlayElementToCrop, type ProcedureManualPrintPayload } from '@raspi-system/shared-types';
+import { projectOverlayElementToCrop, type ProcedureManualPrintPage, type ProcedureManualPrintPayload } from '@raspi-system/shared-types';
 import sharp from 'sharp';
 import type { Browser } from 'playwright';
 
@@ -8,6 +8,13 @@ import { ASSEMBLY_PROCEDURE_ASSET_URL_PREFIX } from '../assembly-procedure-asset
 import { getAssemblyProcedureAssetStorage } from '../assembly-procedure-assets/local-assembly-procedure-asset-storage.adapter.js';
 import { getSharedChromium } from '../signage/loan-grid/playwright/playwright-browser-pool.js';
 
+import { ApiError } from '../../lib/errors.js';
+import { logger } from '../../lib/logger.js';
+import { PdfStorageRenderAdapter } from '../kiosk-documents/adapters/pdf-storage-render.adapter.js';
+import { mapAssemblyProcedureSequenceItem } from './assembly-procedure-sequence-item.js';
+import { buildProcedureSteps, toSequenceDocument } from './assembly-procedure-sequence.service.js';
+import type { resolvePublished } from './procedure-manual.service.js';
+
 export type PdfProfile = { quality: number; scale: number };
 export type PdfPageImage = { jpeg: Buffer; landscape: boolean };
 type ImageResponse = { buffer: Buffer; contentType: string };
@@ -15,6 +22,17 @@ type ImageResponse = { buffer: Buffer; contentType: string };
 export interface ProcedureManualPdfRenderer {
   render(pages: ProcedureManualPrintPayload[], profile: PdfProfile): Promise<Buffer>;
 }
+
+const maxPdfPages = 25;
+const renderTimeoutMs = 75_000;
+const targetPdfBytes = 12_000_000;
+const maxPdfBytes = 14_000_000;
+const pdfProfiles: PdfProfile[] = [
+  { quality: 90, scale: 2 },
+  { quality: 75, scale: 2 },
+  { quality: 60, scale: 1.5 },
+  { quality: 45, scale: 1.25 },
+];
 
 const imagePrefix = '/api/storage/assembly-procedure-images/';
 const portraitViewport = { width: 794, height: 1123 };
@@ -111,7 +129,7 @@ async function capturePages(
         if (!print.pageUrl.startsWith(imagePrefix)) throw new Error('Invalid procedure page image URL');
         const image = await AssemblyProcedureImageStorage.readImage(print.pageUrl);
         const { width, height } = (await sharp(image.buffer).metadata()).autoOrient;
-        const landscape = width * (print.crop?.widthRatio ?? 1) > height * (print.crop?.heightRatio ?? 1);
+        const landscape = isProcedureManualPrintLandscape({ width, height }, print.crop);
         await page.setViewportSize(landscape ? landscapeViewport : portraitViewport);
         sources = new Map([[print.pageUrl, async () => image]]);
         const visibleImageIds: string[] = [];
@@ -175,3 +193,81 @@ export const procedureManualPdfRenderer: ProcedureManualPdfRenderer = {
     return assembleProcedureManualPdf(browser, images);
   }
 };
+
+export function isProcedureManualPrintLandscape(
+  { width, height }: { width: number; height: number },
+  crop: ProcedureManualPrintPage['crop'],
+): boolean {
+  return width * (crop?.widthRatio ?? 1) > height * (crop?.heightRatio ?? 1);
+}
+
+export async function getProcedureManualPrintPages(document: NonNullable<Awaited<ReturnType<typeof resolvePublished>>>): Promise<ProcedureManualPrintPage[]> {
+  if (document.pages.length > maxPdfPages) {
+    throw new ApiError(413, `要領書が ${maxPdfPages} ページを超えています`, undefined, 'PROCEDURE_MAIL_TOO_MANY_PAGES');
+  }
+  const item = mapAssemblyProcedureSequenceItem({
+    id: document.id, sortOrder: 0, label: null,
+    assemblyProcedureDocumentId: document.id, assemblyProcedureDocument: document,
+    kioskDocumentId: null, kioskDocument: null,
+  });
+  const sequenceDocument = await toSequenceDocument(
+    item, new PdfStorageRenderAdapter(), new Map([[document.id, document.pages]]), new Map([[document.id, document.overlayElements]])
+  );
+  if (!sequenceDocument?.pages.length) {
+    throw new ApiError(422, '画像のある要領書だけ送信できます', undefined, 'PROCEDURE_MAIL_NO_PAGES');
+  }
+  // Like ProcedureManualService.getAssignments, the manuals viewer expands pages in order.
+  const { steps } = buildProcedureSteps([sequenceDocument], []);
+  const overlaysByPage = new Map(sequenceDocument.pages.map((page) => [page.pageIndex, page.overlays]));
+  return steps.map((step) => ({
+    pageUrl: step.pageUrl,
+    crop: step.viewMode === 'CROP' ? {
+      xRatio: step.cropXRatio!,
+      yRatio: step.cropYRatio!,
+      widthRatio: step.cropWidthRatio!,
+      heightRatio: step.cropHeightRatio!,
+    } : null,
+    overlays: overlaysByPage.get(step.pageIndex) ?? [],
+    assets: sequenceDocument.assets,
+  }));
+}
+
+export async function renderProcedureManualPdf(pages: ProcedureManualPrintPayload[], renderer: ProcedureManualPdfRenderer): Promise<Buffer> {
+  const timeoutError = new ApiError(504, 'PDF の作成が時間切れになりました', undefined, 'PROCEDURE_MAIL_RENDER_TIMEOUT');
+  const deadline = performance.now() + renderTimeoutMs;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(timeoutError);
+    }, renderTimeoutMs);
+  });
+
+  let acceptable: Buffer | undefined;
+  let profileIndex = 0;
+  try {
+    while (profileIndex < pdfProfiles.length) {
+      const profile = pdfProfiles[profileIndex]!;
+      const pdf = await Promise.race([renderer.render(pages, profile), timeout]);
+      if (performance.now() >= deadline) throw timeoutError;
+      if (pdf.length <= targetPdfBytes) return pdf;
+      if (pdf.length <= maxPdfBytes) acceptable ??= pdf;
+
+      // Use pixel area and JPEG quality as a rough guide, then check the actual PDF size.
+      const estimatedIndex = pdfProfiles.findIndex((next, index) =>
+        index > profileIndex && pdf.length * (next.scale / profile.scale) ** 2 * next.quality / profile.quality <= targetPdfBytes
+      );
+      if (profileIndex === pdfProfiles.length - 1) break;
+      profileIndex = estimatedIndex === -1 ? pdfProfiles.length - 1 : estimatedIndex;
+    }
+  } catch (error) {
+    if (error === timeoutError || performance.now() >= deadline) throw timeoutError;
+    logger?.error({ err: error }, 'Failed to render a procedure manual PDF');
+    if (!acceptable) {
+      throw new ApiError(503, '要領書の PDF を作成できませんでした', undefined, 'PROCEDURE_MAIL_RENDER_FAILED');
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  if (acceptable) return acceptable;
+  throw new ApiError(413, '要領書の PDF が添付上限の 14 MB を超えています', undefined, 'PROCEDURE_MAIL_PDF_TOO_LARGE');
+}

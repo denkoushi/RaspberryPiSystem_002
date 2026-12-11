@@ -1,30 +1,14 @@
 import { createHash } from 'node:crypto';
 
-import type { ProcedureManualPrintPage, ProcedureManualPrintPayload } from '@raspi-system/shared-types';
-
 import { env } from '../../config/env.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
-import { PdfStorageRenderAdapter } from '../kiosk-documents/adapters/pdf-storage-render.adapter.js';
 import { resolveActiveAssemblyOperatorNfcUid } from './assembly-operator-nfc-resolve.service.js';
-import { mapAssemblyProcedureSequenceItem } from './assembly-procedure-sequence-item.js';
-import { buildProcedureSteps, toSequenceDocument } from './assembly-procedure-sequence.service.js';
 import { procedureManualGmailSender, type ProcedureManualMailSender } from './procedure-manual-gmail-send.js';
 import { isProcedureManualMailLocalPart } from './procedure-manual-mail-address.js';
-import { procedureManualPdfRenderer, type PdfProfile, type ProcedureManualPdfRenderer } from './procedure-manual-pdf.js';
+import { getProcedureManualPrintPages, renderProcedureManualPdf, procedureManualPdfRenderer, type ProcedureManualPdfRenderer } from './procedure-manual-pdf.js';
 import { resolvePublished } from './procedure-manual.service.js';
-
-const maxPdfPages = 25;
-const renderTimeoutMs = 75_000;
-const targetPdfBytes = 12_000_000;
-const maxPdfBytes = 14_000_000;
-const pdfProfiles: PdfProfile[] = [
-  { quality: 90, scale: 2 },
-  { quality: 75, scale: 2 },
-  { quality: 60, scale: 1.5 },
-  { quality: 45, scale: 1.25 },
-];
 
 const tokyoDateTime = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Tokyo',
@@ -49,8 +33,6 @@ let sending = false;
 let activeRender: Promise<Buffer> | undefined;
 
 export class ProcedureManualMailService {
-  private readonly renderAdapter = new PdfStorageRenderAdapter();
-
   constructor(
     private readonly renderer: ProcedureManualPdfRenderer = procedureManualPdfRenderer,
     private readonly sender: ProcedureManualMailSender = procedureManualGmailSender,
@@ -87,37 +69,6 @@ export class ProcedureManualMailService {
     return document;
   }
 
-  private async getPages(document: Awaited<ReturnType<ProcedureManualMailService['requireCurrentPublished']>>): Promise<ProcedureManualPrintPage[]> {
-    if (document.pages.length > maxPdfPages) {
-      throw new ApiError(413, `要領書が ${maxPdfPages} ページを超えています`, undefined, 'PROCEDURE_MAIL_TOO_MANY_PAGES');
-    }
-    const item = mapAssemblyProcedureSequenceItem({
-      id: document.id, sortOrder: 0, label: null,
-      assemblyProcedureDocumentId: document.id, assemblyProcedureDocument: document,
-      kioskDocumentId: null, kioskDocument: null,
-    });
-    const sequenceDocument = await toSequenceDocument(
-      item, this.renderAdapter, new Map([[document.id, document.pages]]), new Map([[document.id, document.overlayElements]])
-    );
-    if (!sequenceDocument?.pages.length) {
-      throw new ApiError(422, '画像のある要領書だけ送信できます', undefined, 'PROCEDURE_MAIL_NO_PAGES');
-    }
-    // Like ProcedureManualService.getAssignments, the manuals viewer expands pages in order.
-    const { steps } = buildProcedureSteps([sequenceDocument], []);
-    const overlaysByPage = new Map(sequenceDocument.pages.map((page) => [page.pageIndex, page.overlays]));
-    return steps.map((step) => ({
-      pageUrl: step.pageUrl,
-      crop: step.viewMode === 'CROP' ? {
-        xRatio: step.cropXRatio!,
-        yRatio: step.cropYRatio!,
-        widthRatio: step.cropWidthRatio!,
-        heightRatio: step.cropHeightRatio!,
-      } : null,
-      overlays: overlaysByPage.get(step.pageIndex) ?? [],
-      assets: sequenceDocument.assets,
-    }));
-  }
-
   private async sendExclusively(input: SendInput, client: Client, recipient: string) {
     const document = await this.requireCurrentPublished(input);
     const employee = await resolveActiveAssemblyOperatorNfcUid(this.db, input.nfcUid).catch((error: unknown) => {
@@ -129,7 +80,7 @@ export class ProcedureManualMailService {
       }
       throw error;
     });
-    const pages = await this.getPages(document);
+    const pages = await getProcedureManualPrintPages(document);
     await this.sender.assertAvailable();
     const outputTime = formatProcedureManualMailTime(this.now());
     const revisionNumber = document.revisionMetadata?.revisionNumber ?? 1;
@@ -137,12 +88,18 @@ export class ProcedureManualMailService {
     // eslint-disable-next-line no-control-regex -- strip control characters from the title
     const title = document.name.replace(/[\u0000-\u001f\u007f]+/g, ' ');
     const revisionLabel = `第${revisionNumber}版(改版 ${revisionDate})`;
-    const pdf = await this.renderPdf(pages.map((page, index) => ({
+    const pdf = await renderProcedureManualPdf(pages.map((page, index) => ({
       ...page, title, revisionLabel,
       pageLabel: `${index + 1} / ${pages.length}`,
       informationLabel: `${outputTime} 時点の情報です。最新版はキオスクで確認してください。`,
       outputLabel: `出力 ${outputTime} 社員番号 ${employee.employeeCode} ${client.name} ${employee.displayName}`,
-    })));
+    })), {
+      render: (payload, profile) => {
+        // Keep the send slot occupied if the deadline elapses during a capture.
+        activeRender = this.renderer.render(payload, profile).finally(() => { activeRender = undefined; });
+        return activeRender;
+      },
+    });
 
     const pdfSha256 = createHash('sha256').update(pdf).digest('hex');
     const subject = `要領書の控え ${title} 第${revisionNumber}版`;
@@ -188,47 +145,5 @@ export class ProcedureManualMailService {
       logger?.error({ err: error, gmailMessageId }, 'Failed to record procedure manual Gmail delivery');
       throw new ApiError(500, 'メールは送信済みですが記録できませんでした。再送信せず管理者に連絡してください', undefined, 'PROCEDURE_MAIL_RECORD_FAILED');
     }
-  }
-
-  private async renderPdf(pages: ProcedureManualPrintPayload[]): Promise<Buffer> {
-    const timeoutError = new ApiError(504, 'PDF の作成が時間切れになりました', undefined, 'PROCEDURE_MAIL_RENDER_TIMEOUT');
-    const deadline = performance.now() + renderTimeoutMs;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        reject(timeoutError);
-      }, renderTimeoutMs);
-    });
-
-    let acceptable: Buffer | undefined;
-    let profileIndex = 0;
-    try {
-      while (profileIndex < pdfProfiles.length) {
-        const profile = pdfProfiles[profileIndex]!;
-        // Keep the render slot occupied if the deadline elapses during a capture.
-        activeRender = this.renderer.render(pages, profile).finally(() => { activeRender = undefined; });
-        const pdf = await Promise.race([activeRender, timeout]);
-        if (performance.now() >= deadline) throw timeoutError;
-        if (pdf.length <= targetPdfBytes) return pdf;
-        if (pdf.length <= maxPdfBytes) acceptable ??= pdf;
-
-        // Use pixel area and JPEG quality as a rough guide, then check the actual PDF size.
-        const estimatedIndex = pdfProfiles.findIndex((next, index) =>
-          index > profileIndex && pdf.length * (next.scale / profile.scale) ** 2 * next.quality / profile.quality <= targetPdfBytes
-        );
-        if (profileIndex === pdfProfiles.length - 1) break;
-        profileIndex = estimatedIndex === -1 ? pdfProfiles.length - 1 : estimatedIndex;
-      }
-    } catch (error) {
-      if (error === timeoutError || performance.now() >= deadline) throw timeoutError;
-      logger?.error({ err: error }, 'Failed to render a procedure manual PDF');
-      if (!acceptable) {
-        throw new ApiError(503, '要領書の PDF を作成できませんでした', undefined, 'PROCEDURE_MAIL_RENDER_FAILED');
-      }
-    } finally {
-      clearTimeout(timer);
-    }
-    if (acceptable) return acceptable;
-    throw new ApiError(413, '要領書の PDF が添付上限の 14 MB を超えています', undefined, 'PROCEDURE_MAIL_PDF_TOO_LARGE');
   }
 }
