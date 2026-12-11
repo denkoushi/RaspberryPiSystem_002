@@ -3471,18 +3471,16 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         self.assertEqual(play["connection"], "local")
         self.assertEqual(play["tags"], ["pi5"])
         self.assertTrue(play["become"])
-        self.assertEqual(play["vars_files"], ["../roles/server/defaults/main.yml"])
-        self.assertEqual(play["handlers"], [
-            {"ansible.builtin.import_tasks": "../roles/server/handlers/main.yml"},
-        ])
+        # import_role keeps server defaults at role precedence, so inventory
+        # group_vars (staging repo_path) still win over them.
+        self.assertNotIn("vars_files", play)
         guard, = play["tasks"]
         start, monitoring = guard["block"]
         self.assertIn("os-security-update-release-start.yml", start["ansible.builtin.import_tasks"])
         self.assertIn("os-security-update-release-end.yml", guard["always"][0]["ansible.builtin.import_tasks"])
-        self.assertEqual(
-            (ANSIBLE / "playbooks" / monitoring["ansible.builtin.import_tasks"]).resolve(),
-            ANSIBLE / "roles/server/tasks/monitoring.yml",
-        )
+        self.assertEqual(monitoring["ansible.builtin.import_role"], {
+            "name": "server", "tasks_from": "monitoring",
+        })
         self.assertEqual(guard["when"], [
             "inventory_hostname == 'raspberrypi5'",
             "release_pi5_healthy | default(false) | bool",

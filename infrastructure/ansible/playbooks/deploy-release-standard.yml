@@ -440,10 +440,6 @@
   become: true
   tags:
     - pi5
-  vars_files:
-    - ../roles/server/defaults/main.yml
-  handlers:
-    - ansible.builtin.import_tasks: ../roles/server/handlers/main.yml
   tasks:
     - name: Exclude weekly OS updates while the Pi5 monitoring files change
       when:
@@ -456,7 +452,9 @@
           ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/os-security-update-release-start.yml"
 
         - name: Apply the Business Pi5 monitoring tasks
-          ansible.builtin.import_tasks: ../roles/server/tasks/monitoring.yml
+          ansible.builtin.import_role:
+            name: server
+            tasks_from: monitoring
       always:
         - name: Clear the release marker after the Pi5 monitoring tasks
           ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/os-security-update-release-end.yml"
