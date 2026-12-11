@@ -36,6 +36,15 @@ describe('assemblePhotoProcessProcedure', () => {
     expect(pages).toEqual([steps.slice(0, 4), steps.slice(4)]);
   });
 
+  it('uses the photo memo when the confirmation has no text', () => {
+    const source = photo('a', 1);
+    const { steps } = assemblePhotoProcessProcedure([
+      { ...source, memo: '元のメモ', confirmation: { ...source.confirmation, text: ' ' } },
+      { ...photo('b', 2), memo: '使わないメモ' },
+    ], badges);
+    expect(steps.map(({ text }) => text)).toEqual(['元のメモ', '手順2']);
+  });
+
   it('returns no pages when no photo is confirmed', () => {
     expect(assemblePhotoProcessProcedure([{ ...photo('a', 1), confirmation: null }], badges)).toEqual({ steps: [], pages: [] });
   });

@@ -8,7 +8,7 @@ import {
   listPhotoDraftParts, listPhotoProcessBadges, requestPhotoProcessSuggestions, type DraftPhoto, type PhotoSuggestion, type ProcessBadge,
 } from '../../../api/domains/assembly/photo-process-annotations';
 import { api } from '../../../api/http';
-import { KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH } from '../assemblyRoutes';
+import { KIOSK_ASSEMBLY_LIBRARY_PATH, KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH } from '../assemblyRoutes';
 import { AssemblyProcedureDocumentEditorPage } from '../document-editor/AssemblyProcedureDocumentEditorFeature';
 
 import { PhotoProcessDraftPage } from './PhotoProcessDraftPage';
@@ -27,7 +27,7 @@ vi.mock('../document-editor/useAssemblyProcedureDocumentEditorController', () =>
 vi.mock('../document-editor/AssemblyProcedureDocumentEditorScreen', () => ({
   AssemblyProcedureDocumentEditorScreen: () => {
     const { documentId, onNavigateBack } = editorController.mock.lastCall![0];
-    return <><h1>要領書 {documentId}</h1><button onClick={onNavigateBack}>下書きへ戻る</button></>;
+    return <><h1>要領書 {documentId}</h1><button onClick={onNavigateBack}>一覧へ戻る</button></>;
   },
 }));
 
@@ -68,6 +68,7 @@ function show(search = '') {
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH + search]}>
     <CurrentSearch /><Routes>
     <Route path={KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH} element={<PhotoProcessDraftPage />} />
+    <Route path={KIOSK_ASSEMBLY_LIBRARY_PATH} element={<h1>要領書の一覧</h1>} />
     <Route path="/kiosk/assembly/procedure-documents/:documentId/edit" element={<AssemblyProcedureDocumentEditorPage />} />
   </Routes></MemoryRouter></QueryClientProvider>);
   return client;
@@ -213,7 +214,7 @@ describe('photo process draft', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('opens the created document in the editor and restores the selected part on return', async () => {
+  it('opens the created document in the editor and returns to the procedure list', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: { documentId: 'new-draft' } });
     const confirmed = { ...photos[0], confirmation: { id: 9, badgeId: first.id, text: '削る', values: [] } };
     vi.mocked(getPhotoDraft).mockResolvedValue({
@@ -226,10 +227,8 @@ describe('photo process draft', () => {
     fireEvent.click(create);
     expect(await screen.findByRole('heading', { name: '要領書 new-draft' })).toBeInTheDocument();
     expect(post).toHaveBeenCalledExactlyOnceWith(`/assembly/photo-process-annotations/parts/${partNumber}/procedure-draft`, { shootingTarget });
-    fireEvent.click(screen.getByRole('button', { name: '下書きへ戻る' }));
-    expect(await screen.findByRole('region', { name: '下書き 1/2' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: partNumber })).toBeInTheDocument();
-    expect(screen.getByLabelText('確定数')).toHaveTextContent('1 / 5');
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ戻る' }));
+    expect(await screen.findByRole('heading', { name: '要領書の一覧' })).toBeInTheDocument();
   });
   it('searches and selects a part, shows four step-ordered photos per sheet, and advances when confirmed', async () => {
     vi.mocked(confirmDraftPhoto).mockImplementation(async (input) => {
@@ -257,6 +256,7 @@ describe('photo process draft', () => {
     expect(await editor.findByText(/切削・手順1.*メモ1/)).toBeInTheDocument();
     expect(editor.getByRole('button', { name: '確定' })).toBeDisabled();
     fireEvent.click(editor.getByRole('button', { name: '切削' }));
+    expect(editor.getByLabelText('文章')).toHaveValue('メモ1');
     fireEvent.change(editor.getByLabelText('切込み'), { target: { value: '0.25' } });
     fireEvent.change(editor.getByLabelText('切込みの出どころ'), { target: { value: 'MEASURED' } });
     fireEvent.change(editor.getByLabelText('文章'), { target: { value: '切込み0.25mmで加工する。' } });
@@ -354,6 +354,7 @@ describe('photo process draft', () => {
     fireEvent.click(editor.getByRole('button', { name: '確定' }));
     await waitFor(() => expect(confirmDraftPhoto).toHaveBeenCalledOnce());
     expect(vi.mocked(confirmDraftPhoto).mock.calls[0][0]).not.toHaveProperty('aiSuggestion');
+    expect(vi.mocked(confirmDraftPhoto).mock.calls[0][0]).toMatchObject({ text: 'メモ1' });
   });
 
   it('refetches on photo open and keeps in-progress edits when a newer suggestion arrives', async () => {
