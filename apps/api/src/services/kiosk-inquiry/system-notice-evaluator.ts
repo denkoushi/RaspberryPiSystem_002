@@ -5,6 +5,7 @@ import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-h
 
 import { evaluateAlertsInboxNotice } from './alerts-inbox-notice.js';
 import { evaluateDgxBackupNotice } from './dgx-backup-notice.js';
+import { evaluateClientClockSkewNotices } from './client-clock-skew-notice.js';
 import { evaluatePi5BackupNotices } from './pi5-backup-notice.js';
 import { evaluatePi5ExpiryNotices } from './pi5-expiry-notice.js';
 import { terminalNoticeLabel } from './system-notice-sources.js';
@@ -29,6 +30,11 @@ export async function evaluateSystemNotices(now = new Date()): Promise<void> {
   }
   await evaluateAlertsInboxNotice(now);
   await evaluatePi5ExpiryNotices(now);
+  try {
+    await evaluateClientClockSkewNotices(now);
+  } catch (err) {
+    logger.warn({ err }, '[SystemNotice] Client clock skew evaluation failed');
+  }
   try {
     await resolveQuietKioskUiErrorNotices(now);
   } catch (err) {

@@ -3,6 +3,7 @@ const mocks = vi.hoisted(() => ({ backup: vi.fn(), statuses: vi.fn(), device: vi
 vi.mock('../dgx-backup-notice.js', () => ({ evaluateDgxBackupNotice: mocks.backup }));
 vi.mock('../pi5-backup-notice.js', () => ({ evaluatePi5BackupNotices: vi.fn() }));
 vi.mock('../alerts-inbox-notice.js', () => ({ evaluateAlertsInboxNotice: vi.fn() }));
+vi.mock('../client-clock-skew-notice.js', () => ({ evaluateClientClockSkewNotices: vi.fn() }));
 vi.mock('../pi5-expiry-notice.js', () => ({ evaluatePi5ExpiryNotices: vi.fn() }));
 vi.mock('../../../lib/logger.js', () => ({ logger: { warn: mocks.warn } }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {

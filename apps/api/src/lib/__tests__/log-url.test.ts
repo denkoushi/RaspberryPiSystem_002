@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream';
 import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';
-import { redactUrlForLog, serializeRequestForLog } from '../log-url.js';
+import { redactUrlForLog, redactUrlPasswordForLog, serializeRequestForLog } from '../log-url.js';
 
 describe('redactUrlForLog', () => {
   it('redacts credential query values and keeps the rest', () => {
@@ -39,5 +39,18 @@ describe('serializeRequestForLog', () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe('redactUrlPasswordForLog', () => {
+  it('hides the password of a connection string', () => {
+    const out = redactUrlPasswordForLog('postgresql://app:s3cret-value@db:5432/borrow?schema=public');
+    expect(out).not.toContain('s3cret-value');
+    expect(out).toBe('postgresql://app:***@db:5432/borrow?schema=public');
+  });
+
+  it('keeps values without a password or that are not URLs', () => {
+    expect(redactUrlPasswordForLog('postgresql://app@db:5432/borrow')).toBe('postgresql://app@db:5432/borrow');
+    expect(redactUrlPasswordForLog('/opt/RaspberryPiSystem_002/storage/photos')).toBe('/opt/RaspberryPiSystem_002/storage/photos');
   });
 });
