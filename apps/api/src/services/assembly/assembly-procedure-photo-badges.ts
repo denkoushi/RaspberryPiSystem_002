@@ -31,7 +31,7 @@ export async function readProcedurePhotoBadgeContext(db: Prisma.TransactionClien
   });
   if (!document) throw new ApiError(404, '手順書が見つかりません');
   return {
-    imported: !!(document.source || document.revisionMetadata?.sourceAssetId || document.revisionMetadata?.revisionRoot.source),
+    imported: !!(document.source || document.revisionMetadata?.sourceAssetId || document.revisionMetadata?.revisionRoot?.source),
     shootingTarget: document.photoProcessShootingTarget,
   };
 }
@@ -83,14 +83,15 @@ export async function saveProcedurePhotoBadges(tx: Prisma.TransactionClient, inp
   elements: AssemblyProcedureOverlayElement[];
   assets: PhotoAsset[];
   previous: ReadonlyMap<string, Confirmation>;
+  previouslyLinkedPhotoIds?: ReadonlySet<string>;
   shootingTarget?: ProcedurePhotoShootingTarget;
   clientDeviceId: string;
-}) {
+}, badgeContext?: Awaited<ReturnType<typeof readProcedurePhotoBadgeContext>>) {
   const { documentId, elements, assets, previous, clientDeviceId } = input;
   const ids = new Map<string, number>();
   const photos = elements.filter(isPhoto);
   if (!photos.length && !input.shootingTarget) return ids;
-  const context = await readProcedurePhotoBadgeContext(tx, documentId);
+  const context = badgeContext ?? await readProcedurePhotoBadgeContext(tx, documentId);
   if (context.imported) {
     if (input.shootingTarget || photos.some(photo => photo.photoProcessBadge !== undefined)) {
       throw new ApiError(400, '取り込んだ要領書には工程バッジを付けられません');
@@ -98,7 +99,7 @@ export async function saveProcedurePhotoBadges(tx: Prisma.TransactionClient, inp
     return ids;
   }
   if (input.shootingTarget && context.shootingTarget && input.shootingTarget !== context.shootingTarget) {
-    throw new ApiError(409, '撮影対象は設定済みです');
+    throw new ApiError(422, '撮影対象は設定済みです');
   }
   const shootingTarget = context.shootingTarget ?? input.shootingTarget;
   if (!shootingTarget) {
@@ -145,11 +146,12 @@ export async function saveProcedurePhotoBadges(tx: Prisma.TransactionClient, inp
     const previousBadge = baseline ? procedurePhotoBadge(baseline) : null;
     const sameBadge = isDeepStrictEqual(sortedValues(badge), sortedValues(previousBadge));
     if (!badge && !baseline) continue;
-    if (sameBadge && (!badge || text === baseline?.text)) {
+    const textChanged = text !== (baseline?.text ?? '') && (text !== '' || input.previouslyLinkedPhotoIds?.has(photo.id));
+    if (sameBadge && (!badge || !textChanged)) {
       if (baseline && (samePhoto || photo.photoProcessBadge !== undefined)) ids.set(photo.id, baseline.id);
       continue;
     }
-    const values = badge && !sameBadge ? await validatePhotoProcessBadgeValues(tx, badge) : badge?.values ?? [];
+    const values = badge && !sameBadge ? await validatePhotoProcessBadgeValues(tx, badge, 422) : badge?.values ?? [];
     const annotation = await tx.photoProcessAnnotation.upsert({
       where: { sha256_shootingTarget: { sha256, shootingTarget } },
       create: { sha256, shootingTarget }, update: { sha256 },
@@ -170,15 +172,17 @@ export async function saveProcedurePhotoBadges(tx: Prisma.TransactionClient, inp
   return ids;
 }
 
-/** Copies pages and keeps the source's shooting target and badges unless the destination is an imported document. */
 export async function copyProcedurePagesWithPhotoBadges(
   tx: Prisma.TransactionClient, documentId: string,
   source: Parameters<typeof copyProcedurePages>[2] & { photoProcessShootingTarget: string | null },
-  pageIndexes: ReadonlyMap<number, number>,
+  pageIndexes?: ReadonlyMap<number, number>,
 ) {
-  const context = source.photoProcessShootingTarget ? await readProcedurePhotoBadgeContext(tx, documentId) : undefined;
-  await copyProcedurePages(tx, documentId, source, pageIndexes, !context?.imported);
-  if (source.photoProcessShootingTarget && context && !context.imported && !context.shootingTarget) {
+  const context = await readProcedurePhotoBadgeContext(tx, documentId);
+  await copyProcedurePages(tx, documentId, source, pageIndexes, {
+    copyBadges: !context.imported && (!context.shootingTarget || context.shootingTarget === source.photoProcessShootingTarget),
+    copyLinks: !context.imported,
+  });
+  if (source.photoProcessShootingTarget && !context.imported && !context.shootingTarget) {
     await tx.assemblyProcedureDocument.update({
       where: { id: documentId }, data: { photoProcessShootingTarget: source.photoProcessShootingTarget },
     });
@@ -186,7 +190,7 @@ export async function copyProcedurePagesWithPhotoBadges(
 }
 
 /** Keeps each text linked to a photo on its page, then records changed photo badges before the overlays are rewritten. */
-export async function saveProcedureOverlayPhotoBadges(tx: Prisma.TransactionClient, input: Omit<Parameters<typeof saveProcedurePhotoBadges>[1], 'previous'>) {
+export async function saveProcedureOverlayPhotoBadges(tx: Prisma.TransactionClient, input: Omit<Parameters<typeof saveProcedurePhotoBadges>[1], 'previous' | 'previouslyLinkedPhotoIds'>) {
   const previousElements = await tx.assemblyProcedureOverlayElement.findMany({
     where: { documentId: input.documentId, OR: [{ kind: 'IMAGE' }, { linkedPhotoId: { not: null } }] },
     select: {
@@ -194,16 +198,18 @@ export async function saveProcedureOverlayPhotoBadges(tx: Prisma.TransactionClie
       photoProcessConfirmation: { select: procedurePhotoConfirmationSelect },
     },
   });
+  const context = await readProcedurePhotoBadgeContext(tx, input.documentId);
   const previousLinks = new Map(previousElements.map(element => [element.id, element.linkedPhotoId]));
   const photoPages = new Map(input.elements.filter(isPhoto).map(photo => [photo.id, photo.pageIndex]));
   for (const element of input.elements) {
     if (element.kind !== 'TEXT') continue;
     const link = element.linkedPhotoId === undefined ? previousLinks.get(element.id) : element.linkedPhotoId;
-    element.linkedPhotoId = link && photoPages.get(link) === element.pageIndex ? link : null;
+    element.linkedPhotoId = !context.imported && link && photoPages.get(link) === element.pageIndex ? link : null;
   }
   const confirmations = await saveProcedurePhotoBadges(tx, {
     ...input,
+    previouslyLinkedPhotoIds: new Set(previousElements.flatMap(row => row.linkedPhotoId ? [row.linkedPhotoId] : [])),
     previous: new Map(previousElements.flatMap(row => row.photoProcessConfirmation ? [[row.id, row.photoProcessConfirmation]] : [])),
-  });
+  }, context);
   return { previousElements, confirmations };
 }

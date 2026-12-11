@@ -32,7 +32,6 @@ import { buildCleanSteps } from './cleanViewSteps';
 import { DocumentEditorMaterials } from './DocumentEditorMaterials';
 import { useMaterialDrag } from './useMaterialDrag';
 import { useProcedureLiveMeeting } from './useProcedureLiveMeeting';
-import { useProcedurePhotoBadges } from './useProcedurePhotoBadges';
 import { useProcedureMeetingInput } from './useProcedureVoiceInput';
 import { useRotationImagePreload } from './useRotationImagePreload';
 
@@ -92,8 +91,7 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
   const [cleanViewRequested, setCleanViewRequested] = useState(false);
   const canShowCleanView = cleanSteps.length > 0;
   const cleanView = cleanViewRequested && canShowCleanView;
-  const photoBadges = useProcedurePhotoBadges(controller.accessGranted && !cleanView ? documentId : undefined,
-    controller.document?.editVersion, controller.shootingTarget);
+  const { photoBadges, photoLinksEnabled } = controller;
   useEffect(() => {
     if (!canShowCleanView) setCleanViewRequested(false);
   }, [canShowCleanView]);
@@ -449,6 +447,7 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
                   onRangeSelected={controller.handleRangeSelected}
                   assets={controller.document?.assets}
                   photoBadges={photoBadges}
+                  photoLinksEnabled={photoLinksEnabled}
                   className="h-full w-full !bg-[#0a0d10]"
                 />
               </div>;

@@ -1,8 +1,8 @@
 import type { Prisma } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 
-import { copyProcedurePages } from '../assembly-procedure-document-page-copy.js';
-import { readProcedurePhotoBadges, saveProcedurePhotoBadges } from '../assembly-procedure-photo-badges.js';
+import { copyProcedurePagesWithPhotoBadges, readProcedurePhotoBadges, saveProcedureOverlayPhotoBadges, saveProcedurePhotoBadges } from '../assembly-procedure-photo-badges.js';
+import { validatePhotoProcessBadgeValues } from '../photo-process-annotation.service.js';
 
 const originalHash = 'a'.repeat(64);
 const photo = { id: 'photo', assetId: 'crop', kind: 'IMAGE' as const, pageIndex: 0, zIndex: 0, bbox: {
@@ -26,7 +26,9 @@ function fixture(imported = false) {
   const saveAnnotation = vi.fn().mockResolvedValue({ id: 'annotation' });
   const saveSource = vi.fn().mockResolvedValue({ id: 'source' });
   const confirm = vi.fn().mockResolvedValue({ id: 2 });
+  const findBadge = vi.fn();
   const db = {
+    processBadge: { findUnique: findBadge },
     assemblyProcedureDocument: { findUnique, update },
     assemblyProcedureOverlayElement: { findMany: findAssets },
     photoProcessAnnotation: { findMany: findAnnotations, upsert: saveAnnotation },
@@ -37,7 +39,7 @@ function fixture(imported = false) {
     documentId: 'document', elements: [caption, { ...photo, photoProcessBadge: badge }],
     assets: [asset], previous: new Map(), shootingTarget: '研削', clientDeviceId: 'device', ...overrides,
   });
-  return { db, save, update, findAssets, findAnnotations, saveAnnotation, saveSource, confirm };
+  return { db, save, findUnique, findBadge, update, findAssets, findAnnotations, saveAnnotation, saveSource, confirm };
 }
 
 describe('procedure document photo badge confirmations', () => {
@@ -69,6 +71,50 @@ describe('procedure document photo badge confirmations', () => {
     expect(confirm).toHaveBeenLastCalledWith({ data: expect.objectContaining({ badgeRemoved: true }) });
   });
 
+  it.each([[[]], [[{ ...caption, text: workConfirmation.text }]]])(
+    'does not append history when only choosing the target with inherited badge and captions %j',
+    async (captions) => {
+      const { save, confirm } = fixture();
+      expect(await save({ elements: [photo, ...captions] })).toEqual(new Map());
+      expect(confirm).not.toHaveBeenCalled();
+    },
+  );
+
+  it('records clearing a previously linked caption from an inherited badge', async () => {
+    const { save, confirm } = fixture();
+    await save({ elements: [photo], previouslyLinkedPhotoIds: new Set([photo.id]) });
+    expect(confirm).toHaveBeenCalledWith({ data: expect.objectContaining({ text: '', badgeRemoved: false }) });
+  });
+
+  it('treats a saved target mismatch as an editor validation error', async () => {
+    const { findUnique, save } = fixture();
+    findUnique.mockResolvedValue({ photoProcessShootingTarget: '切削' });
+    await expect(save()).rejects.toMatchObject({ statusCode: 422, message: '撮影対象は設定済みです' });
+  });
+
+  it.each([
+    [false, '使えるバッジを選んでください'],
+    [true, 'バッジの欄が変更されました'],
+  ])('uses 422 only for the editor when badge enabled is %s', async (enabled, message) => {
+    const { db, findBadge, save } = fixture();
+    findBadge.mockResolvedValue({ enabled, fields: [{ id: 'depth', definitionVersion: 2 }] });
+    const selection = { ...badge, values: [{ fieldId: 'depth', definitionVersion: 1, value: '1', source: null }] };
+    await expect(save({ elements: [{ ...photo, photoProcessBadge: selection }] }))
+      .rejects.toMatchObject({ statusCode: 422, message });
+    await expect(validatePhotoProcessBadgeValues(db, selection)).rejects.toMatchObject({ statusCode: 409, message });
+  });
+
+  it('clears new and previously saved links for an imported document', async () => {
+    const { db, findAssets, confirm } = fixture(true);
+    findAssets.mockResolvedValue([{ id: 'existing', linkedPhotoId: photo.id }]);
+    const elements = [{ ...caption }, { ...caption, id: 'existing', linkedPhotoId: undefined }, photo];
+    await saveProcedureOverlayPhotoBadges(db, { documentId: 'document', elements, assets: [asset], clientDeviceId: 'device' });
+    expect(elements.slice(0, 2)).toEqual([
+      { ...caption, linkedPhotoId: null }, { ...caption, id: 'existing', linkedPhotoId: null },
+    ]);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
   it('hides the feature and refuses badge writes for imported documents', async () => {
     const { db, save, findAssets, confirm } = fixture(true);
     expect(await readProcedurePhotoBadges(db, 'document')).toBeNull();
@@ -78,13 +124,21 @@ describe('procedure document photo badge confirmations', () => {
   });
 });
 
-it('remaps only links to copied photos when importing selected pages', async () => {
+it.each([
+  [null, false, 7, true],
+  ['切削', false, null, true],
+  [null, true, null, false],
+])('copies selected pages to target %s (imported=%s)', async (target, imported, confirmationId, keepsLinks) => {
   const createMany = vi.fn<Prisma.TransactionClient['assemblyProcedureOverlayElement']['createMany']>();
+  const { db, findUnique } = fixture(imported);
+  findUnique.mockResolvedValue({ photoProcessShootingTarget: target, source: imported ? { id: 'mail' } : null });
   const tx = {
+    ...db,
     assemblyProcedureDocumentPage: { createMany: vi.fn() },
     assemblyProcedureOverlayElement: { createMany },
   } as unknown as Prisma.TransactionClient;
   const source = {
+    photoProcessShootingTarget: '研削',
     pages: [{ pageIndex: 0, imageRelativePath: '/one' }, { pageIndex: 1, imageRelativePath: '/two' }],
     overlayElements: [
       { id: 'photo', kind: 'IMAGE', pageIndex: 0, photoProcessConfirmationId: 7 },
@@ -92,11 +146,11 @@ it('remaps only links to copied photos when importing selected pages', async () 
       { id: 'orphan', kind: 'TEXT', pageIndex: 0, linkedPhotoId: 'excluded' },
       { id: 'excluded', kind: 'IMAGE', pageIndex: 1 },
     ],
-  } as Parameters<typeof copyProcedurePages>[2];
-  await copyProcedurePages(tx, 'destination', source, new Map([[0, 2]]));
+  } as Parameters<typeof copyProcedurePagesWithPhotoBadges>[2];
+  await copyProcedurePagesWithPhotoBadges(tx, 'destination', source, new Map([[0, 2]]));
   const [copied, linked, orphan] = createMany.mock.calls[0][0]!.data as Prisma.AssemblyProcedureOverlayElementCreateManyInput[];
-  expect(copied).toMatchObject({ pageIndex: 2, documentId: 'destination', kind: 'IMAGE', photoProcessConfirmationId: 7 });
+  expect(copied).toMatchObject({ pageIndex: 2, documentId: 'destination', kind: 'IMAGE', photoProcessConfirmationId: confirmationId });
   expect(copied.id).not.toBe('photo');
-  expect(linked).toMatchObject({ linkedPhotoId: copied.id, pageIndex: 2 });
+  expect(linked).toMatchObject({ linkedPhotoId: keepsLinks ? copied.id : null, pageIndex: 2 });
   expect(orphan.linkedPhotoId).toBeNull();
 });

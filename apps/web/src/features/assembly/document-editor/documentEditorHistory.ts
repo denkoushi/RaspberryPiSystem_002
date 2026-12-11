@@ -14,9 +14,9 @@ export type OverlayHistoryAction = OverlayDraftAction
   | { type: 'endDrag' };
 
 export type OverlayHistory = { past: AssemblyProcedureOverlayElement[][]; present: AssemblyProcedureOverlayElement[]; future: AssemblyProcedureOverlayElement[][]; dragStart: AssemblyProcedureOverlayElement[] | null };
-export function historyReducer(state: OverlayHistory, action: OverlayHistoryAction): OverlayHistory {
+export function historyReducer(state: OverlayHistory, action: OverlayHistoryAction, photoLinksEnabled = true): OverlayHistory {
   if (action.type === 'releaseMaterials') {
-    if (action.replacement) state = historyReducer(state, { type: 'update', element: action.replacement });
+    if (action.replacement) state = historyReducer(state, { type: 'update', element: action.replacement }, photoLinksEnabled);
     const remove = (items: AssemblyProcedureOverlayElement[]) => removeMaterialPlacements(items, action.placements);
     const present = remove(state.present);
     const compact = (items: AssemblyProcedureOverlayElement[][]) => items.filter((item, index) => overlayDraftSnapshot(item) !== overlayDraftSnapshot(index ? items[index - 1] : present));
@@ -62,7 +62,7 @@ export function historyReducer(state: OverlayHistory, action: OverlayHistoryActi
     return { dragStart: null, past: [...state.past, state.present], present: state.future[0], future: state.future.slice(1) };
   }
   if (action.type === 'rotateImage' && state.dragStart) state = historyReducer(state, { type: 'endDrag' });
-  const present = overlayDraftReducer(state.present, action, state.dragStart ?? undefined);
+  const present = overlayDraftReducer(state.present, action, state.dragStart ?? undefined, photoLinksEnabled);
   if (action.type === 'replace' && action.preserveHistory) return { ...state, present };
   if (action.type === 'replace' || action.type === 'clear') return { dragStart: null, past: [], present, future: [] };
   if (overlayDraftSnapshot(present) === overlayDraftSnapshot(state.present)) return state;

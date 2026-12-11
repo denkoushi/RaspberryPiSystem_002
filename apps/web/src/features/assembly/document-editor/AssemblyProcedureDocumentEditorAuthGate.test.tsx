@@ -2,6 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('./useProcedurePhotoBadges', async importOriginal => ({
+  ...await importOriginal<typeof import('./useProcedurePhotoBadges')>(),
+  useProcedurePhotoBadges: () => ({ photoLinksEnabled: true }),
+}));
+
 const apiMocks = vi.hoisted(() => ({ getDocument: vi.fn(), createRevision: vi.fn() }));
 vi.mock('../../../api/client', () => ({
   getAssemblyProcedureDocument: apiMocks.getDocument,

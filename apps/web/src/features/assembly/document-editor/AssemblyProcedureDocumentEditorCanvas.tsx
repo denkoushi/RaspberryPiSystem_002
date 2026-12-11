@@ -38,6 +38,7 @@ export const AssemblyProcedureDocumentEditorCanvas = memo(function AssemblyProce
   onRangeSelected,
   assets,
   photoBadges,
+  photoLinksEnabled,
   className,
   spreadPage,
   layerRef: externalLayerRef,
@@ -65,6 +66,7 @@ export const AssemblyProcedureDocumentEditorCanvas = memo(function AssemblyProce
   onRangeSelected: (bbox: AssemblyProcedureOverlayBBox) => void;
   assets?: Record<string, AssemblyProcedureOverlayAssetDto>;
   photoBadges?: ProcedurePhotoBadges;
+  photoLinksEnabled?: boolean;
   className?: string;
   spreadPage?: 'current' | 'adjacent';
   layerRef?: RefObject<HTMLDivElement | null>;
@@ -131,12 +133,13 @@ export const AssemblyProcedureDocumentEditorCanvas = memo(function AssemblyProce
   const shownGuides = materialPreview?.guides ?? guides;
   const local = (coordinate: number, axis: 'x' | 'y') => (coordinate - (axis === 'x' ? crop?.xRatio ?? 0 : crop?.yRatio ?? 0)) / (axis === 'x' ? crop?.widthRatio ?? 1 : crop?.heightRatio ?? 1);
   const selected = elements.find(element => element.id === selectedOverlayId);
-  const linkedPhotoId = selected?.kind === 'TEXT' ? selected.linkedPhotoId : selected && isPhoto(selected) ? selected.id : undefined;
+  const linkedPhotoId = !photoLinksEnabled ? undefined
+    : selected?.kind === 'TEXT' ? selected.linkedPhotoId : selected && isPhoto(selected) ? selected.id : undefined;
   const linkedPhoto = linkedPhotoId ? elements.find(element => element.id === linkedPhotoId) : undefined;
   const badgeFor = (element: AssemblyProcedureOverlayElement) => {
     if (!photoBadges || !isPhoto(element)) return undefined;
     const selection = editorPhotoBadge(element, photoBadges);
-    return photoBadges.badges.find(badge => badge.id === selection?.badgeId);
+    return photoBadges.badges.find(badge => badge.enabled && badge.id === selection?.badgeId);
   };
   const linkColor = linkedPhoto && badgeFor(linkedPhoto)?.color || '#5fc3e8';
   const overlay = (

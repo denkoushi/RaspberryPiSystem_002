@@ -379,16 +379,16 @@ export class PhotoProcessAnnotationService {
   }
 }
 
-export async function validatePhotoProcessBadgeValues(db: Pick<Prisma.TransactionClient, 'processBadge'>, input: PhotoProcessBadgeSelection) {
+export async function validatePhotoProcessBadgeValues(db: Pick<Prisma.TransactionClient, 'processBadge'>, input: PhotoProcessBadgeSelection, statusCode = 409) {
   const badge = await db.processBadge.findUnique({
     where: { id: input.badgeId }, include: { fields: { where: { retired: false } } },
   });
-  if (!badge?.enabled) throw new ApiError(409, '使えるバッジを選んでください');
+  if (!badge?.enabled) throw new ApiError(statusCode, '使えるバッジを選んでください');
   const fields = new Map(badge.fields.map((field) => [field.id, field]));
   return input.values.map((value) => {
     const field = fields.get(value.fieldId);
     if (!field || field.definitionVersion !== value.definitionVersion) {
-      throw new ApiError(409, 'バッジの欄が変更されました');
+      throw new ApiError(statusCode, 'バッジの欄が変更されました');
     }
     fields.delete(value.fieldId);
     return { ...value, definitionVersion: field.definitionVersion };

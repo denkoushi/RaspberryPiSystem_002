@@ -36,4 +36,26 @@ describe('procedure text and photo links', () => {
     expect(moved[2]).toMatchObject({ id: text.id, linkedPhotoId: bottom.id });
     expect(overlayDraftReducer(moved, { type: 'remove', id: bottom.id })[1]).toMatchObject({ id: text.id, linkedPhotoId: null });
   });
+
+  it('links only unlinked same-page text closest to the photo when choosing a badge', () => {
+    const existing = { ...text, id: 'already-linked', linkedPhotoId: bottom.id };
+    const lower = { ...text, id: 'lower', bbox: { ...text.bbox, yRatio: 0.65 } };
+    const otherPage = { ...text, id: 'other-page', pageIndex: 1 };
+    const state = [photo, bottom, text, existing, lower, otherPage];
+    const action = { type: 'update' as const, element: { ...photo, photoProcessBadge: { badgeId: 'badge', values: [] } } };
+    expect(overlayDraftReducer(state, action).slice(2)).toEqual([
+      { ...text, linkedPhotoId: photo.id }, existing, lower, otherPage,
+    ]);
+    expect(overlayDraftReducer(state, action, undefined, false)[2]).toEqual(text);
+    expect(overlayDraftReducer([photo], { type: 'add', element: text }, undefined, false)[1]).not.toHaveProperty('linkedPhotoId');
+  });
+
+  it('keeps the link when typing only changes the size of the text box', () => {
+    const linked = { ...text, linkedPhotoId: bottom.id };
+    const edited = { ...linked, text: '加筆した手順', bbox: { ...text.bbox, widthRatio: 0.4, heightRatio: 0.3 } };
+    const elements = [photo, bottom, linked];
+    expect(overlayDraftReducer(elements, { type: 'update', element: edited })[2]).toEqual(edited);
+    expect(overlayDraftReducer(elements, { type: 'nudge', id: text.id, dxRatio: -0.3, dyRatio: 0 })[2])
+      .toMatchObject({ linkedPhotoId: photo.id });
+  });
 });

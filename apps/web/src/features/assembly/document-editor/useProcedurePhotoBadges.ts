@@ -11,9 +11,10 @@ export type ProcedurePhotoBadges = {
   badges: ProcessBadge[];
   inherited: ProcedurePhotoInitialBadges;
   shootingTarget?: ProcedurePhotoShootingTarget;
+  savedShootingTarget?: ProcedurePhotoShootingTarget;
 };
 
-export function useProcedurePhotoBadges(documentId: string | undefined, editVersion: number | undefined, shootingTarget?: ProcedurePhotoShootingTarget) {
+export function useProcedurePhotoBadges(documentId: string | undefined, editVersion: number | undefined, shootingTarget?: ProcedurePhotoShootingTarget, savedShootingTarget?: ProcedurePhotoShootingTarget) {
   const inherited = useQuery({
     queryKey: ['assembly', 'procedure-photo-badges', documentId, editVersion],
     queryFn: ({ signal }) => getAssemblyProcedurePhotoBadges(documentId!, signal),
@@ -25,8 +26,10 @@ export function useProcedurePhotoBadges(documentId: string | undefined, editVers
     queryFn: listPhotoProcessBadges,
     enabled: !!inherited.data,
   });
-  return useMemo(() => inherited.data && badges.data ? { badges: badges.data, inherited: inherited.data, shootingTarget } : undefined,
-    [badges.data, inherited.data, shootingTarget]);
+  const photoBadges = useMemo(() => inherited.data && badges.data
+    ? { badges: badges.data, inherited: inherited.data, shootingTarget, savedShootingTarget } : undefined,
+  [badges.data, inherited.data, shootingTarget, savedShootingTarget]);
+  return { photoBadges, photoLinksEnabled: !!inherited.data };
 }
 
 export function editorPhotoBadge(image: AssemblyProcedureImageOverlayElement, view: ProcedurePhotoBadges) {

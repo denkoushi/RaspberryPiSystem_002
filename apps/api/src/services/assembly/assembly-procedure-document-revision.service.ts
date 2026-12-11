@@ -40,7 +40,7 @@ import { deleteProcedurePageRows } from './assembly-procedure-document-page-dele
 import { moveProcedurePageRows } from './assembly-procedure-document-page-move.js';
 import { prepareReorientedProcedurePage, procedureEditConflict, updateReorientedProcedurePage } from './assembly-procedure-document-page-orientation.js';
 import { AssemblyProcedureDocumentService } from './assembly-procedure-document.service.js';
-import { copyProcedurePages, shiftProcedurePages } from './assembly-procedure-document-page-copy.js';
+import { shiftProcedurePages } from './assembly-procedure-document-page-copy.js';
 
 const revisionDocumentInclude = {
   pages: {
@@ -237,7 +237,7 @@ export class AssemblyProcedureDocumentRevisionService {
           sourceAssetId: source.sourceAssetId
         }
       });
-      await copyProcedurePages(tx, created.id, sourceRecord);
+      await copyProcedurePagesWithPhotoBadges(tx, created.id, sourceRecord);
       const result = await tx.assemblyProcedureDocument.findUnique({
         where: { id: created.id },
         include: revisionDocumentInclude

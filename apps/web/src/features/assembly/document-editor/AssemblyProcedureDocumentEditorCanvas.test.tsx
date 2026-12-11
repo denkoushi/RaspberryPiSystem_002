@@ -95,7 +95,7 @@ describe('editor canvas interactions', () => {
 it('places the badge on the top centre and outlines linked overlays in both directions', () => {
   const image = { ...text, id: 'photo', kind: 'IMAGE' as const, assetId: 'asset', photoProcessBadge: { badgeId: 'badge', values: [] } };
   const photoBadges = { badges: [{ id: 'badge', name: '段取', color: '#8ecae6' as const, enabled: true, fields: [] }], inherited: {} };
-  const p = setup({ elements: [{ ...text, linkedPhotoId: image.id }, image], photoBadges });
+  const p = setup({ elements: [{ ...text, linkedPhotoId: image.id }, image], photoBadges, photoLinksEnabled: true });
   const surface = screen.getByTestId('document-editor-overlay-surface');
   expect(surface.querySelector('[data-linked-photo-text="photo"]')).toHaveStyle({ outline: '2px dashed #8ecae6' });
   expect(screen.getByText('段取')).toHaveClass('left-1/2', 'top-1');
@@ -103,4 +103,6 @@ it('places the badge on the top centre and outlines linked overlays in both dire
   p.view.rerender(<AssemblyProcedureDocumentEditorCanvas {...p.props} selectedOverlayId={image.id} />);
   expect(surface.querySelector('[data-linked-photo-text="text"]')).toBeInTheDocument();
   expect(surface.querySelector('[data-linked-photo-text="photo"]')).not.toBeInTheDocument();
+  p.view.rerender(<AssemblyProcedureDocumentEditorCanvas {...p.props} photoBadges={undefined} photoLinksEnabled={false} />);
+  expect(surface.querySelector('[data-linked-photo-text]')).not.toBeInTheDocument();
 });

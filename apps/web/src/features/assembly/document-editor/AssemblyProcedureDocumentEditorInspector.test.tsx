@@ -512,7 +512,7 @@ describe('photo transcript inspector', () => {
   });
 });
 
-it('chooses the document target once and edits or clears the photo badge in place', () => {
+it('can correct a draft target, then edits or clears the photo badge in place', () => {
   const onUpdate = vi.fn();
   const chooseTarget = vi.fn();
   const image = { ...base, kind: 'IMAGE' as const, assetId: 'asset' };
@@ -532,16 +532,23 @@ it('chooses the document target once and edits or clears the photo badge in plac
   fireEvent.click(screen.getByRole('button', { name: '切削' }));
   expect(chooseTarget).toHaveBeenCalledExactlyOnceWith('切削');
 
-  const eligible = { ...options, shootingTarget: '切削' as const };
+  view.rerender(<AssemblyProcedureDocumentEditorInspector {...props} element={image} photoBadges={{ ...options, shootingTarget: '切削' }} />);
+  expect(screen.getByRole('button', { name: '切削' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getAllByRole('button', { name: '研削' })[0]);
+  expect(chooseTarget).toHaveBeenLastCalledWith('研削');
+
+  const eligible = { ...options, shootingTarget: '切削' as const, savedShootingTarget: '切削' as const };
   view.rerender(<AssemblyProcedureDocumentEditorInspector {...props} element={image} photoBadges={eligible} />);
   expect(screen.queryByRole('button', { name: '切削' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '研削' }));
-  const selection = { badgeId: 'grind', values: [] };
-  expect(onUpdate).toHaveBeenLastCalledWith({ ...image, photoProcessBadge: selection });
+  expect(onUpdate).toHaveBeenLastCalledWith({ ...image, photoProcessBadge: { badgeId: 'grind', values: [] } });
+  const stale = { fieldId: 'depth', definitionVersion: 0, value: 'old', source: null };
+  const selection = { badgeId: 'grind', values: [stale, { ...stale, fieldId: 'missing', definitionVersion: 1 }] };
   view.rerender(<AssemblyProcedureDocumentEditorInspector {...props} element={image} photoBadges={{
     ...eligible, inherited: { asset: { 切削: { id: 1, ...selection } } },
   }} />);
   expect(screen.getByText('mm')).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: '切込み' })).toHaveValue('');
   fireEvent.change(screen.getByRole('textbox', { name: '切込み' }), { target: { value: '0.01' } });
   expect(onUpdate).toHaveBeenLastCalledWith({ ...image, photoProcessBadge: {
     badgeId: 'grind', values: [{ fieldId: 'depth', value: '0.01', source: null, definitionVersion: 1 }],
@@ -550,4 +557,19 @@ it('chooses the document target once and edits or clears the photo badge in plac
   fireEvent.click(screen.getByRole('button', { name: '外す' }));
   expect(onUpdate).toHaveBeenLastCalledWith({ ...image, photoProcessBadge: null });
   expect(within(screen.getByRole('group', { name: '工程バッジ' })).queryByRole('button', { name: '確定' })).not.toBeInTheDocument();
+});
+
+
+it('allows replacing an inherited disabled badge', () => {
+  const onUpdate = vi.fn();
+  const image = { ...base, kind: 'IMAGE' as const, assetId: 'asset' };
+  render(<AssemblyProcedureDocumentEditorInspector {...commonProps(onUpdate)} element={image} onPhotoShootingTarget={vi.fn()}
+    photoBadges={{
+      shootingTarget: '研削', savedShootingTarget: '研削',
+      inherited: { asset: { 研削: { id: 1, badgeId: 'retired', values: [] } } },
+      badges: [{ id: 'setup', name: '段取', color: '#8ecae6', enabled: true, fields: [] }],
+    }} />);
+  fireEvent.click(screen.getByRole('button', { name: '工程バッジ' }));
+  fireEvent.click(screen.getByRole('button', { name: '段取' }));
+  expect(onUpdate).toHaveBeenCalledWith({ ...image, photoProcessBadge: { badgeId: 'setup', values: [] } });
 });

@@ -2,6 +2,11 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { createElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('./useProcedurePhotoBadges', async importOriginal => ({
+  ...await importOriginal<typeof import('./useProcedurePhotoBadges')>(),
+  useProcedurePhotoBadges: () => ({ photoLinksEnabled: true }),
+}));
+
 const apiMocks = vi.hoisted(() => ({
   getDocument: vi.fn(),
   createRevision: vi.fn(),
@@ -211,7 +216,7 @@ describe('useAssemblyProcedureDocumentEditorController', () => {
     expect(hook.result.current.elements).toEqual([
       { ...expectedPreview[0], assetId: newPhoto.assetId },
       { ...expectedPreview[1], assetId: newPatch.assetId },
-      { ...expectedPreview[2], linkedPhotoId: photo.id }
+      expectedPreview[2]
     ]);
     await act(async () => hook.result.current.undo());
     expect(hook.result.current.elements).toEqual(initial);

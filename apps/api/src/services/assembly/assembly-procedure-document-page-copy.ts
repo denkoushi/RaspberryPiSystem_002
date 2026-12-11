@@ -17,7 +17,7 @@ export async function copyProcedurePages(
   documentId: string,
   source: ProcedurePagesToCopy,
   pageIndexes?: ReadonlyMap<number, number>,
-  copyBadges = true
+  { copyBadges = true, copyLinks = true }: { copyBadges?: boolean; copyLinks?: boolean } = {}
 ) {
   const destinationIndex = (pageIndex: number) => pageIndexes ? pageIndexes.get(pageIndex) : pageIndex;
   const pages = source.pages.flatMap(page => {
@@ -34,7 +34,7 @@ export async function copyProcedurePages(
     ...overlayToCreateDataFromRow(documentId, overlay),
     pageIndex: destinationIndex(overlay.pageIndex)!,
     id: ids.get(overlay.id)!,
-    linkedPhotoId: overlay.linkedPhotoId ? ids.get(overlay.linkedPhotoId) ?? null : null,
+    linkedPhotoId: copyLinks && overlay.linkedPhotoId ? ids.get(overlay.linkedPhotoId) ?? null : null,
     photoProcessConfirmationId: copyBadges ? overlay.photoProcessConfirmationId : null,
   }));
   if (overlays.length) await tx.assemblyProcedureOverlayElement.createMany({ data: overlays });

@@ -238,7 +238,7 @@ describeIntegration('AssemblyProcedureDocumentRevisionService real Postgres inte
       expect(await history()).toHaveLength(0);
 
       const changed = { ...caption, text: '新しい文章' };
-      await expect(save(2, [changed, selected], '切削')).rejects.toMatchObject({ statusCode: 409 });
+      await expect(save(2, [changed, selected], '切削')).rejects.toMatchObject({ statusCode: 422 });
       await save(2, [changed, selected], '研削');
       await save(3, [changed, selected], '研削');
       expect(await history()).toEqual([expect.objectContaining({
