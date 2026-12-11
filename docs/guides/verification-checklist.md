@@ -230,7 +230,7 @@ tail -20 /var/log/system-monitor.log
 
 #### 2.4 異常状態の検証
 
-> 当時の手順（現行: 本番 API は `docker-compose.phase3.yml` の blue/green 稼働スロットで動き、`docker-compose.server.yml` の `api` は使われないため、下記コマンドは使えない。本番 API を止めて監視を確かめる異常系検証の手順はリポジトリに未定義で、実施はオーナー判断とする）。
+> 当時の手順（現行: 本番 API は `docker-compose.phase3.yml` の blue/green 稼働スロットで動き、`docker-compose.server.yml` の `api` は使われないため、下記コマンドは使えない。本番 API を止めて監視を確かめる手順は [本番 API を止めて戻す練習 Runbook](../runbooks/pi5-api-stop-drill.md) を正本とし、実施はオーナー判断とする）。
 
 ```bash
 # ラズパイ5で実行
