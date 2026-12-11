@@ -705,6 +705,7 @@ DEV: `/dev/kiosk-inspection-drawing-create`（本番と同一コンポーネン�
 - API: `POST /api/part-measurement/self-inspection/sessions/:id/reset`
 - Body: `confirmDestructiveReset: true` 必須。完了済みは `confirmCompletedSessionReset: true` も必須。`requestId`（監査相関）必須。
 - サーバー: **`lockSessionRow` 後**に preflight → 削除 → **ロック時点の最新 active THREE_KEY テンプレ**で新セッション → `newSession`（**1 トランザクション**）。
+- 監査: `SelfInspectionSessionResetAuditLog.sessionSnapshot.deletedRecords` に、削除前の作業者入力・測定値・検査員入力・承認・NFC 認証・操作履歴・紙帳票(ページ・OCR 確認)をそのまま写す（2026-12-11 から。それ以前の行は件数だけ）。
 - UI: セッション画面上部 **初期化** → 2 段階確認 → 成功後 `replace` で新 `/sessions/:id` へ。保存中・完了中は無効。
 - 順位ボード: React Query 無効化 + **`purgeLeaderboardBoardCacheForScheduleRow(scheduleRowId)`**（該当 row の board cache のみ）。
 

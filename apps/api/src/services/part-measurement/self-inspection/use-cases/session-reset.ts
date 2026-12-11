@@ -1,5 +1,6 @@
 import { ApiError } from '../../../../lib/errors.js';
 import { logger } from '../../../../lib/logger.js';
+import { toInputJson } from '../../../../lib/prisma-json.js';
 import { prisma } from '../../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../../production-schedule/constants.js';
 import { isUnassignedProductionSeiban } from '../../../production-schedule/row-resolver/constants.js';
@@ -131,6 +132,19 @@ export async function resetSelfInspectionSession(
     const valueCount = await tx.selfInspectionMeasurementValue.count({
       where: { entry: { sessionId } }
     });
+    // 削除で消える品質記録(測定値・検査員値・承認・認証・操作・紙帳票)を監査ログへ写す
+    const deletedRecords = await tx.selfInspectionSession.findUniqueOrThrow({
+      where: { id: sessionId },
+      select: {
+        entries: { include: { values: true, instrumentUsages: true } },
+        inspectorEntries: { include: { values: true, instrumentUsages: true } },
+        recordApproval: true,
+        measurementActorAuthentications: true,
+        measurementOperations: true,
+        paperReports: { include: { pages: true, ocrReviews: true } }
+      }
+    });
+    const auditSnapshot = toInputJson({ ...sessionSnapshot, deletedRecords });
 
     await tx.selfInspectionSession.delete({ where: { id: sessionId } });
     const sessionBusinessKey = buildSessionBusinessKey({
@@ -181,7 +195,7 @@ export async function resetSelfInspectionSession(
         completedAtWasSet,
         entryCount,
         valueCount,
-        sessionSnapshot
+        sessionSnapshot: auditSnapshot
       }
     });
 

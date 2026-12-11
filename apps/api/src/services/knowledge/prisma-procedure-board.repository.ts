@@ -9,8 +9,8 @@ import { emptyLayout, layoutSchema, placeItem, type BoardLayout } from './proced
 import { isPageOperation, remapPageDecisions, boardConflict, boardItems, decisionsSchema, emptyDecisions, invalidBoard, same, validateLayoutEvent, suggestionStale, type PlacementDecision, type FormatDecision, type BoardEvent } from './procedure-board.service.js';
 import { applyFormatResult, boardAiKindSchema, boardAiStateSchema, validateFormatResult, validatePlacementResult, type BoardAiInput } from './procedure-board-inference.js';
 import { cumulativeStats, weeklyMetrics, type RecordedBoardEvent } from './procedure-board-metrics.js';
+import { toInputJson as asJson } from '../../lib/prisma-json.js';
 
-const asJson = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 function notFound(): never { throw new ApiError(404, '盤面または案件が見つかりません'); }
 const layoutHash = (layout: BoardLayout) => createHash('sha256').update(JSON.stringify(layoutSchema.parse(layout))).digest('hex');
 const decode = (board: KnowledgeProcedureBoard) => ({ boardId: board.id, procedureId: board.procedureId, version: board.version,

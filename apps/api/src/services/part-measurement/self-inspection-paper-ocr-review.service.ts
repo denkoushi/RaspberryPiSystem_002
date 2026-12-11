@@ -7,6 +7,7 @@ import type { SelfInspectionPaperOcrCandidateValue } from './self-inspection-pap
 import { assertSelfInspectionSessionActive } from './self-inspection-invalidation-errors.js';
 import { SelfInspectionPaperReportResolver } from './self-inspection-paper-report-resolver.service.js';
 import { lockSessionRow } from './self-inspection/mutation-guards.js';
+import { toInputJson } from '../../lib/prisma-json.js';
 
 export type CreateSelfInspectionPaperOcrReviewInput = {
   qrPayload: string;
@@ -71,5 +72,5 @@ function normalizeJson(value: unknown): Prisma.InputJsonValue {
   if (value === undefined) {
     throw new ApiError(400, 'OCR候補値が必要です');
   }
-  return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+  return toInputJson(value);
 }

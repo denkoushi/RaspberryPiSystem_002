@@ -1,11 +1,11 @@
-import type { Prisma, PrismaClient, KnowledgeTriage } from '@prisma/client';
+import type { PrismaClient, KnowledgeTriage } from '@prisma/client';
 
 import { resolveDestination, validateDestination } from './knowledge-destination.js';
 import { TRIAGE_STATES, type Triage, type TriageDestination, type TriageRepositoryPort, type TriageSuggestions } from './triage.port.js';
+import { toInputJson as asJson } from '../../lib/prisma-json.js';
 
 const LEASE_MS = 60_000;
 const MAX_ATTEMPTS = 5;
-const asJson = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 
 function decode(row: KnowledgeTriage): Triage {
   const state = TRIAGE_STATES.find(value => value === row.state);

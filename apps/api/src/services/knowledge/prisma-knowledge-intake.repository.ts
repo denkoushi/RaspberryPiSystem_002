@@ -4,8 +4,8 @@ import { resolveDestination } from './knowledge-destination.js';
 import { KNOWLEDGE_TOPIC, knowledgeSourceSchema, organizedNoteSchema } from './knowledge-source.js';
 import type { KnowledgeSource, OrganizedNote } from './knowledge-source.js';
 import type { Intake, IntakeReceipt, IntakeResult, KnowledgeAction, KnowledgeIntakeRepositoryPort } from './knowledge-intake.port.js';
+import { toInputJson as asJson } from '../../lib/prisma-json.js';
 
-const asJson = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 const decode = (row: KnowledgeIntake): Intake => ({ ...row,
   files: row.files as unknown as Intake['files'],
   sources: row.sources ? knowledgeSourceSchema.array().parse(row.sources) : null,
