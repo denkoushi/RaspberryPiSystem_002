@@ -10,6 +10,7 @@ import {
 import { prisma } from '../lib/prisma.js';
 import type { BackupConfig } from '../services/backup/backup-config.js';
 import type { BackupTargetInfo } from '../services/backup/backup-types.js';
+import { redactUrlPasswordForLog } from '../lib/log-url.js';
 import { logger } from '../lib/logger.js';
 import { BackupOperationType, BackupStatus } from '@prisma/client';
 
@@ -247,7 +248,7 @@ const run = async (): Promise<void> => {
       maxDownloadBytes,
       target
     });
-    report.results.push(result);
+    report.results.push({ ...result, source: redactUrlPasswordForLog(result.source) });
   }
 
   const failed = report.results.some((result) => result.issues.length > 0);

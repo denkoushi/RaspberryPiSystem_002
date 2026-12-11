@@ -60,3 +60,15 @@ export function serializeRequestForLog(request: FastifyRequest): {
     remotePort: request.socket ? request.socket.remotePort : undefined,
   };
 }
+
+// 接続文字列(postgresql://user:pass@host/db など)のパスワードを伏せる。URL でなければそのまま返す。
+export function redactUrlPasswordForLog(value: string): string {
+  try {
+    const url = new URL(value);
+    if (!url.password) return value;
+    url.password = '***';
+    return url.toString();
+  } catch {
+    return value;
+  }
+}
