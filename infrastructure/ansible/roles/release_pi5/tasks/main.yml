@@ -92,12 +92,17 @@
     - name: Warn before the Pi5 disk fills
       ansible.builtin.import_tasks: host-status-agent-storage.yml
 
+    - name: Apply the Business Pi5 status-agent service unit
+      ansible.builtin.import_tasks: ../../server/tasks/status-agent-service.yml
+      when: inventory_hostname == 'raspberrypi5'
+
     # The oneshot service reads the file on each invocation. Run it even on an
     # unchanged retry so a previous authentication failure cannot become success.
     - name: Run the Pi5 status-agent once with the rendered configuration
       ansible.builtin.systemd:
         name: status-agent.service
         state: restarted
+        daemon_reload: "{{ status_agent_service_result.changed | default(false) }}"
 
     # Host policy is post-health and survives application rollback.
     - name: Converge the Pi5 weekly OS security update policy

@@ -16,16 +16,9 @@
   when: status_agent_client_id is defined
   register: status_agent_config_result
 
-- name: Copy status-agent systemd service file
-  ansible.builtin.copy:
-    src: "{{ repo_path }}/clients/status-agent/status-agent.service"
-    dest: /etc/systemd/system/status-agent.service
-    owner: root
-    group: root
-    mode: '0644'
-    remote_src: true
+- name: Apply the status-agent service unit
+  ansible.builtin.import_tasks: status-agent-service.yml
   when: status_agent_client_id is defined
-  register: status_agent_service_result
 
 - name: Copy status-agent systemd timer file
   ansible.builtin.copy:
