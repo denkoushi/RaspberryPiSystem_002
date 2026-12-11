@@ -29,10 +29,12 @@ DESTRUCTIVE_PATTERNS = [
     re.compile(r"\bTRUNCATE\b", re.IGNORECASE),
     re.compile(r"\bRENAME\b", re.IGNORECASE),
     re.compile(
-        r"\bALTER\s+COLUMN\s+(?:Q|[A-Za-z_][A-Za-z0-9_$]*)\s+(?:SET\s+DATA\s+)?TYPE\b",
+        r"\bALTER\s+(?:COLUMN\s+)?(?:Q|[A-Za-z_][A-Za-z0-9_$]*)\s+(?:SET\s+DATA\s+)?TYPE\b",
         re.IGNORECASE,
     ),
     re.compile(r"\bSET\s+NOT\s+NULL\b", re.IGNORECASE),
+    re.compile(r"\bTHEN\s+DELETE\b", re.IGNORECASE),
+    re.compile(r"\bSET\s+SCHEMA\b", re.IGNORECASE),
 ]
 DO_STATEMENT = re.compile(r"^DO\b", re.IGNORECASE)
 # A trigger definition names TRUNCATE/DELETE as events but removes no data, and
@@ -41,21 +43,19 @@ TRIGGER_DEFINITION = re.compile(
     r"^CREATE\s+(?:OR\s+REPLACE\s+)?(?:CONSTRAINT\s+)?TRIGGER\b", re.IGNORECASE
 )
 ON_COMMIT_DROP = re.compile(r"\bON\s+COMMIT\s+DROP\b", re.IGNORECASE)
-DOLLAR_BODY = re.compile(r"(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)(.*)\1", re.DOTALL)
 
 
 def find_destructive(sql: str) -> list[str]:
     hits: list[str] = []
     for statement in validator.split_sql_statements(sql):
-        code = ON_COMMIT_DROP.sub(" ", statement.code)
+        # A DO block runs during the migration, and its body may build SQL in
+        # strings for EXECUTE, so read it unmasked (comments are already gone).
+        source = statement.text if DO_STATEMENT.match(statement.code) else statement.code
+        code = ON_COMMIT_DROP.sub(" ", source)
         if TRIGGER_DEFINITION.match(code) is None and any(
             pattern.search(code) for pattern in DESTRUCTIVE_PATTERNS
         ):
             hits.append(" ".join(statement.text.split())[:120])
-        if DO_STATEMENT.match(statement.code):
-            body = DOLLAR_BODY.search(statement.text)
-            if body is not None:
-                hits.extend(find_destructive(body.group(2)))
     return hits
 
 
@@ -86,7 +86,7 @@ def load_declarations(
             raise ValueError(f"invalid declared migration name at index {index}")
         if not isinstance(sha, str) or validator.CHECKSUM.fullmatch(sha) is None:
             raise ValueError(f"invalid sha256 for declaration {name}")
-        if not isinstance(reason, str) or not 10 <= len(reason) <= 300:
+        if not isinstance(reason, str) or not 10 <= len(reason.strip()) <= 300:
             raise ValueError(f"reason must contain 10-300 characters for {name}")
         if name in declared:
             raise ValueError(f"duplicate declaration: {name}")

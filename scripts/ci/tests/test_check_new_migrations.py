@@ -161,5 +161,51 @@ class CheckNewMigrationsTests(unittest.TestCase):
         )
         self.assertEqual(self.run_check().returncode, 0)
 
+    def test_short_type_change_merge_delete_and_set_schema_fail(self) -> None:
+        for sql in ('ALTER TABLE "T" ALTER "c" TYPE TEXT;\n',
+                    'ALTER TABLE t ALTER c SET DATA TYPE int USING c::int;\n',
+                    'MERGE INTO "T" USING "S" ON true WHEN MATCHED THEN DELETE;\n',
+                    'ALTER TABLE "T" SET SCHEMA archive;\n'):
+            with self.subTest(sql=sql):
+                self.repo.migration("20260102000000_more", sql)
+                self.assert_fails(self.run_check())
+
+    def test_do_block_strings_are_scanned(self) -> None:
+        for sql in ("DO $$ BEGIN EXECUTE 'DROP TABLE \"X\"'; END $$;\n",
+                    "DO $a$ BEGIN EXECUTE $b$DELETE FROM x$b$; END $a$;\n",
+                    "DO 'BEGIN DELETE FROM x; END';\n"):
+            with self.subTest(sql=sql):
+                self.repo.migration("20260102000000_do", sql)
+                self.assert_fails(self.run_check())
+
+    def test_repaired_base_migration_is_scanned(self) -> None:
+        old = self.repo.path / MIGRATIONS / "20260101000000_old/migration.sql"
+        old_sha = sha(old.read_text())
+        new_sql = 'DELETE FROM "T";\n'
+        self.repo.migration("20260101000000_old", new_sql)
+        self.repo.write("scripts/deploy/migration-repairs.json", json.dumps({
+            "version": 1,
+            "repairs": [{"migration": "20260101000000_old", "oldChecksum": old_sha,
+                         "newChecksum": sha(new_sql),
+                         "reason": "unapplied migration repaired for the test case"}],
+        }))
+        self.assertIn(sha(new_sql), self.assert_fails(self.run_check()))
+
+    def test_blank_reason_fails(self) -> None:
+        sql = 'DELETE FROM "X";\n'
+        self.repo.migration("20260102000000_del", sql)
+        self.repo.declare([{"migration": "20260102000000_del", "sha256": sha(sql),
+                            "reason": " " * 12}])
+        self.assert_fails(self.run_check())
+
+    def test_deploy_contract_job_runs_the_check(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  deploy-contract:\n", 1)[1].split("\n  container-runtime-rehearsal:\n", 1)[0]
+        self.assertIn(
+            'python3 scripts/ci/check_new_migrations.py --base-ref "$GITHUB_SHA^1" '
+            '--candidate-ref "$GITHUB_SHA"',
+            job,
+        )
+
 if __name__ == "__main__":
     unittest.main()
