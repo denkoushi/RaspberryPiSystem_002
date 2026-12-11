@@ -8,11 +8,15 @@ import { normalizeProductionScheduleResourceCd } from './policies/resource-categ
 // 機械でない資源。同じ工順に機械の行と並んで届くのが普通なので、付け替えの証拠にも、隠す対象にもしない。
 export const NON_MACHINE_RESOURCE_CDS = ['10', 'MSZ', 'KUMITATE1', 'KUMITATE2'];
 
-/** 取り込み完了と同じトランザクションで、今回届いた工順の機械の資源だけを照合する。 */
+/**
+ * 取り込み完了と同じトランザクションで、今回届いた工順の機械の資源だけを照合する。
+ * 受信の新しいメールが取り込み済みなら、遅れて届いた古いメールの資源は隠す根拠にしない(取り付けが消えて戻らないため)。
+ */
 export async function refreshDroppedProductionScheduleResources(
   tx: Prisma.TransactionClient,
   rows: ReadonlyArray<{ data: Record<string, unknown> }>,
   ingestStartedAt: Date,
+  sourceReceivedAt: Date | null,
 ): Promise<void> {
   const keys = rows.flatMap(({ data }) => {
     const productNo = toTrimmedString(data.ProductNo);
@@ -28,6 +32,18 @@ export async function refreshDroppedProductionScheduleResources(
   if (safeKeys.length === 0) return;
 
   await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+  if (sourceReceivedAt) {
+    const newerMail = await tx.csvDashboardIngestRun.findFirst({
+      where: {
+        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+        status: 'COMPLETED',
+        rowsProcessed: { gt: 0 },
+        sourceReceivedAt: { gt: sourceReceivedAt },
+      },
+      select: { id: true },
+    });
+    if (newerMail) return;
+  }
   await tx.$executeRaw(Prisma.sql`
     WITH incoming AS (
       SELECT "productNo", fkojun, ARRAY_AGG(DISTINCT resource) AS resources
