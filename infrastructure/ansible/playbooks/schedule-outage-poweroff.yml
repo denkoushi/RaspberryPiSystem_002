@@ -17,11 +17,20 @@
     outage_poweroff_guard_path: /usr/local/sbin/outage-poweroff-guard
 
   pre_tasks:
+    # Same exact-limit check as release_kiosk first_install_preflight: host
+    # names only (no groups, patterns or "all"). Runs on every host.
+    - name: Require an exact host-name --limit
+      ansible.builtin.assert:
+        that:
+          - ansible_limit | default('') is match('^[A-Za-z0-9_.-]+([:,][A-Za-z0-9_.-]+)*$')
+          - ansible_limit | replace(',', ':') | split(':') | difference(groups['all']) | length == 0
+          - inventory_hostname in (ansible_limit | replace(',', ':') | split(':'))
+        fail_msg: Pass --limit with exact host names only (no groups, patterns or all).
+
     - name: Require schedule approval, id format and an explicit limit
       ansible.builtin.assert:
         that:
           - outage_poweroff_schedule_approved | default(false) | bool
-          - ansible_limit is defined
           - outage_id | default('') is match('^[0-9]{8}(-[a-z0-9]+)?$')
           - outage_poweroff_window_start | default('') is match('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$')
           - outage_poweroff_window_end | default('') is match('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$')
@@ -94,9 +103,21 @@
         - timer
       register: outage_poweroff_units
 
+    # Older systemd rejects a time zone in OnCalendar; fail here instead of
+    # leaving a timer that never fires.
+    - name: Check that this host's systemd parses the window start
+      ansible.builtin.command:
+        argv:
+          - systemd-analyze
+          - calendar
+          - "{{ outage_poweroff_window_start }}:00 Asia/Tokyo"
+      changed_when: false
+      check_mode: false
+
+    # Restart when the units changed so a re-run with a new window takes effect.
     - name: Reload systemd and enable the timer
       ansible.builtin.systemd:
         name: "outage-poweroff-{{ outage_id }}.timer"
         daemon_reload: "{{ outage_poweroff_units.changed }}"
         enabled: true
-        state: started
+        state: "{{ 'restarted' if outage_poweroff_units.changed else 'started' }}"
