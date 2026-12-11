@@ -2,6 +2,7 @@
 Description=Storage maintenance (signage history, release-image retention, and Docker build cache pruning)
 After=docker.service
 Requires=docker.service
+OnFailure=pi5-job-failure-alert@%n.service
 
 [Service]
 Type=oneshot

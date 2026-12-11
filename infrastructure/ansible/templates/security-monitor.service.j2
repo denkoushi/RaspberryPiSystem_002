@@ -1,6 +1,7 @@
 [Unit]
 Description=Security log monitor
 ConditionPathExists={{ alert_script_path }}
+OnFailure=pi5-job-failure-alert@%n.service
 
 [Service]
 Type=oneshot
