@@ -73,7 +73,7 @@ export class ProcedureMaterialService {
       const matched = matchedParts.get(material.id);
       return { explicit, hints: matched ? [matched, ...words] : words };
     });
-    const partNames = await readPartNamesByPartNumbers(this.db, partCandidates.flatMap(({ explicit, hints }) => explicit ? [explicit] : hints), { indexedOnly: true });
+    const partNames = await readPartNamesByPartNumbers(this.db, partCandidates.flatMap(({ explicit, hints }) => explicit ? [explicit] : hints));
     const materialParts = new Map<string, string>();
     for (const [index, { explicit, hints }] of partCandidates.entries()) {
       const partNumber = explicit ?? hints.find((part) => partNames.has(part));
