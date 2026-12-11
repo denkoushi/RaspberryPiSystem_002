@@ -127,4 +127,33 @@ describe('ProductionScheduleSeibanMachineNameSupplementSyncService', () => {
       { fseiban: 'S-2', machineName: '別製番' },
     ]);
   });
+  it('見出しだけの CSV(追加 0 行)の取り込みでは、補完表を消さずに残す', async () => {
+    const startedAt = new Date('2026-04-18T04:00:00.000Z');
+    const ingestRun = await prisma.csvDashboardIngestRun.create({
+      data: {
+        csvDashboardId: PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID,
+        status: 'COMPLETED',
+        rowsProcessed: 0,
+        rowsAdded: 0,
+        rowsSkipped: 0,
+        startedAt,
+        completedAt: new Date('2026-04-18T04:00:10.000Z'),
+      },
+    });
+    await prisma.productionScheduleSeibanMachineNameSupplement.create({
+      data: {
+        sourceCsvDashboardId: PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID,
+        fseiban: 'KEEP',
+        machineName: '残す値',
+      },
+    });
+
+    const result = await service.syncFromSupplementDashboard({ ingestRunId: ingestRun.id });
+
+    expect(result).toMatchObject({ upserted: 0, pruned: 0 });
+    const rows = await prisma.productionScheduleSeibanMachineNameSupplement.findMany();
+    expect(rows.map((row) => ({ fseiban: row.fseiban, machineName: row.machineName }))).toEqual([
+      { fseiban: 'KEEP', machineName: '残す値' },
+    ]);
+  });
 });
