@@ -1,6 +1,5 @@
 import {
   DEFAULT_SELF_INSPECTION_MACHINE_BOARD_DETAIL_TOP_N,
-  SUMMARY_PART_ROWS_PER_PAGE,
   DEFAULT_SELF_INSPECTION_MACHINE_BOARD_PARTS_PER_PAGE,
   MAX_SELF_INSPECTION_MACHINE_BOARD_DETAIL_TOP_N,
   MAX_SELF_INSPECTION_MACHINE_BOARD_PARTS_PER_PAGE,
@@ -8,9 +7,8 @@ import {
   SELF_INSPECTION_MACHINE_BOARD_MAX_ROWS_PER_PAGE,
   SELF_INSPECTION_MACHINE_BOARD_MIN_RESOURCE_ROW_HEIGHT,
   SELF_INSPECTION_MACHINE_BOARD_PAGE_BODY_HEIGHT,
-  SELF_INSPECTION_SIGNAGE_BODY_TOP,
-  SELF_INSPECTION_SIGNAGE_BOTTOM_PAD,
-  SELF_INSPECTION_SIGNAGE_CARD_LAYOUT,
+  SELF_INSPECTION_SIGNAGE_LIST,
+  computeSelfInspectionSignageCardHeight,
 } from './layout-contracts.js';
 import type {
   SelfInspectionMachineBoardDetailPage,
@@ -134,7 +132,7 @@ export function groupPartsBySeiban(
   };
 }
 
-function sumResources(
+export function sumResources(
   resources: SelfInspectionMachineBoardResourceProgress[]
 ): Pick<SelfInspectionMachineBoardPartItem, 'completedEntryCount' | 'confirmedEntryCount' | 'requiredEntryCount' | 'progressLabel'> {
   const completedEntryCount = resources.reduce(
@@ -317,43 +315,94 @@ export function resolveMachineBoardPage(
   return pages[normalized] ?? null;
 }
 
-/** 3列に詰め直してページ数が減るときだけ、サイネージを3列にする。 */
-export function repaginateDenseSelfInspectionSignage(
+const SIGNAGE_STATUS_RANK: Record<string, number> = {
+  rejected: 0,
+  pending: 1,
+  review_pending: 1,
+  in_progress: 2,
+  not_started: 3,
+  pass: 4,
+  completed: 4,
+};
+
+/** 不合格 → 判定待ち → 検査中 → 未検査 → 合格。 */
+function signageStatusRank(card: SelfInspectionMachineBoardPartItem): number {
+  return SIGNAGE_STATUS_RANK[card.outcome ?? card.status] ?? SIGNAGE_STATUS_RANK.not_started!;
+}
+
+/** 一覧では1部品=1枚にするため、VM が分けた続きカードを1枚に戻す。 */
+function mergeContinuationCards(cards: SelfInspectionMachineBoardPartItem[]): SelfInspectionMachineBoardPartItem[] {
+  const merged: SelfInspectionMachineBoardPartItem[] = [];
+  const byKey = new Map<string, number>();
+  for (const card of cards) {
+    if (!card.continuationCount || card.continuationCount < 2) {
+      merged.push(card);
+      continue;
+    }
+    const key = card.cardKey ?? `${card.fseiban}::${card.fhincd}`;
+    const at = byKey.get(key);
+    if (at === undefined) {
+      byKey.set(key, merged.length);
+      merged.push(card);
+      continue;
+    }
+    const resources = [...(merged[at]!.resources ?? []), ...(card.resources ?? [])];
+    merged[at] = {
+      ...merged[at]!,
+      ...sumResources(resources),
+      resources,
+      resourceCds: resources.map((resource) => resource.resourceCd),
+      scheduleRowIds: [...new Set(resources.flatMap((resource) => resource.scheduleRowIds))],
+    };
+  }
+  return merged.map((card) => (card.continuationCount && card.continuationCount > 1
+    ? { ...card, continuationIndex: undefined, continuationCount: undefined, isContinuation: undefined }
+    : card));
+}
+
+/**
+ * サイネージ用に、全ページのカードを状態順に並べて画面の高さに入る分だけ1ページへ詰め直す。
+ * 並びは描画でも保たれるよう、各ページは1つのグループにまとめる(製番でまとめ直さない)。
+ */
+export function repaginateSelfInspectionSignage(
   pages: SelfInspectionMachineBoardPage[],
-  partsPerPage: number,
   canvasHeight = 1080,
 ): SelfInspectionMachineBoardPage[] {
-  const summaryPages = pages.filter((page) => page.kind === 'summary');
-  if (summaryPages.length < 2 || summaryPages.length !== pages.length) return pages;
+  const summaryPages = pages.filter((page): page is SelfInspectionMachineBoardSummaryPage => page.kind === 'summary');
+  const firstPage = summaryPages[0];
+  if (!firstPage) return pages;
 
-  const { columns, gap, header, resourceRow } = SELF_INSPECTION_SIGNAGE_CARD_LAYOUT.dense;
-  const maxCards = partsPerPage < SUMMARY_PART_ROWS_PER_PAGE
-    ? partsPerPage
-    : columns * SELF_INSPECTION_MACHINE_BOARD_MAX_ROWS_PER_PAGE;
-  const bodyHeight = canvasHeight - SELF_INSPECTION_SIGNAGE_BODY_TOP - SELF_INSPECTION_SIGNAGE_BOTTOM_PAD;
-  const packed: SelfInspectionMachineBoardSummaryPage[] = [];
-  const firstPage = summaryPages[0]!;
-  let cards: MachineBoardPageParts = [];
-  const flush = () => {
-    if (cards.length === 0) return;
-    packed.push({ ...firstPage, ...groupPartsBySeiban(cards, 'input') });
-    cards = [];
-  };
+  const cards = mergeContinuationCards(summaryPages.flatMap((page) => flattenSummaryPageParts(page)))
+    .map((card, index) => ({ card, index }))
+    .sort((a, b) => signageStatusRank(a.card) - signageStatusRank(b.card) || a.index - b.index)
+    .map(({ card }) => card);
+  const { bodyTop, padBottom, cardGap } = SELF_INSPECTION_SIGNAGE_LIST;
+  const bodyHeight = canvasHeight - bodyTop - padBottom;
 
-  for (const page of summaryPages) {
-    for (const card of flattenSummaryPageParts(page)) {
-      const nextCards = [...cards, card];
-      const ordered = flattenSummaryPageParts(groupPartsBySeiban(nextCards, 'input'));
-      let used = -gap;
-      for (let index = 0; index < ordered.length; index += columns) {
-        const row = ordered.slice(index, index + columns);
-        used += header + gap + resourceRow * Math.max(...row.map(countSelfInspectionMachineBoardCardResources));
-      }
-      if (cards.length >= maxCards || (cards.length > 0 && used > bodyHeight)) flush();
-      cards.push(card);
+  const packed: MachineBoardPageParts[] = [];
+  let current: MachineBoardPageParts = [];
+  let used = 0;
+  for (const card of cards) {
+    const height = computeSelfInspectionSignageCardHeight(countSelfInspectionMachineBoardCardResources(card));
+    if (current.length > 0 && used + cardGap + height > bodyHeight) {
+      packed.push(current);
+      current = [];
     }
+    used = current.length === 0 ? height : used + cardGap + height;
+    current.push(card);
   }
-  flush();
-  if (packed.length >= pages.length) return pages;
-  return packed.map((page, index) => ({ ...page, pageIndex: index, pageCount: packed.length }));
+  if (current.length > 0) packed.push(current);
+
+  const detailPages = pages.filter((page) => page.kind !== 'summary');
+  const pageCount = packed.length + detailPages.length;
+  return [
+    ...packed.map((parts, pageIndex): SelfInspectionMachineBoardSummaryPage => ({
+      ...firstPage,
+      scheduled: [{ fseiban: parts[0]!.fseiban, dueDate: parts[0]!.dueDate, parts }],
+      unscheduled: [],
+      pageIndex,
+      pageCount,
+    })),
+    ...detailPages.map((page, index) => ({ ...page, pageIndex: packed.length + index, pageCount })),
+  ];
 }

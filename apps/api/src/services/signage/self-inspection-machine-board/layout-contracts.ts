@@ -34,10 +34,28 @@ export const SELF_INSPECTION_MACHINE_BOARD_AUTO_BUILD_CONCURRENCY = 2;
 /** auto ローテーション ViewModel の render 跨ぎ TTL（候補走査 + 機種別ボード構築の再利用） */
 export const SELF_INSPECTION_MACHINE_BOARD_AUTO_ROTATION_VM_CACHE_TTL_MS = 60_000;
 
-/** サイネージのダークカード配置。既存 ViewModel のページ割りには影響させない。 */
-export const SELF_INSPECTION_SIGNAGE_BODY_TOP = 168;
-export const SELF_INSPECTION_SIGNAGE_BOTTOM_PAD = 48;
-export const SELF_INSPECTION_SIGNAGE_CARD_LAYOUT = {
-  standard: { columns: SELF_INSPECTION_MACHINE_BOARD_COLUMNS, gap: 24, header: 150, resourceRow: 52 },
-  dense: { columns: 3, gap: 20, header: 126, resourceRow: 36 },
-};
+/** サイネージ一覧(1部品=1枚の横長カード)の寸法。設計 px は幅 1920。 */
+export const SELF_INSPECTION_SIGNAGE_LIST = {
+  padX: 56,
+  padBottom: 28,
+  /** 見出し行の下端 = カード列の上端。 */
+  bodyTop: 138,
+  cardGap: 8,
+  cardPadX: 20,
+  /** 上下の内側(余白 9 + ふち 1)。 */
+  cardPadY: 10,
+  cardRadius: 14,
+  /** 品名+機種名の2行分の高さ。 */
+  textBlockHeight: 68,
+  /** 加工機1段の高さ。 */
+  resourceLineHeight: 38,
+  columns: { seiban: 165, name: 400, total: 100, status: 130 },
+  columnGap: 24,
+} as const;
+
+/** 加工機の数からカードの高さを求める。ページ詰めと描画で共通利用する。 */
+export function computeSelfInspectionSignageCardHeight(resourceCount: number): number {
+  const lines = Math.max(1, Math.ceil(resourceCount / 2));
+  const { textBlockHeight, resourceLineHeight, cardPadY } = SELF_INSPECTION_SIGNAGE_LIST;
+  return Math.max(textBlockHeight, lines * resourceLineHeight) + cardPadY * 2;
+}
