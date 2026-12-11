@@ -58,4 +58,31 @@ describe('Pi5 backup notice', () => {
     await evaluatePi5BackupNotices(now, dir);
     expect(mocks.deliver).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: 'pi5-backup:oracle:stale', state: 'open' }), now);
   });
+
+  it('seeds a missing verification status file without notifying', async () => {
+    await evaluatePi5BackupNotices(now, dir);
+    const seeded = JSON.parse(await fs.readFile(path.join(dir, 'backup-status-verify-monthly.json'), 'utf8'));
+    expect(seeded).toEqual({ contractVersion: 1, lastSuccessAt: now.toISOString() });
+    await expect(fs.access(path.join(dir, 'backup-status-verify-quarterly.json'))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(dir, drive))).rejects.toThrow();
+    expect(mocks.deliver).not.toHaveBeenCalled();
+  });
+
+  it('opens the monthly verification notice after 40 days', async () => {
+    await write('backup-status-verify-monthly.json', { contractVersion: 1, lastSuccessAt: hoursAgo(40 * 24) });
+    await write('backup-status-verify-quarterly.json', { contractVersion: 1, lastSuccessAt: hoursAgo(99 * 24) });
+    await evaluatePi5BackupNotices(now, dir);
+    expect(mocks.deliver).toHaveBeenCalledWith({
+      key: 'pi5-backup:verify-monthly:stale', title: 'Pi5 バックアップの検証', body: '月次のバックアップ検証が40日以上成功していません。', state: 'open',
+    }, now);
+    expect(mocks.deliver).toHaveBeenCalledWith(expect.objectContaining({ key: 'pi5-backup:verify-quarterly:stale', state: 'recovered' }), now);
+  });
+
+  it('does not overwrite an existing verification status file', async () => {
+    const old = { contractVersion: 1, lastSuccessAt: hoursAgo(50 * 24) };
+    await write('backup-status-verify-monthly.json', old);
+    await evaluatePi5BackupNotices(now, dir);
+    expect(JSON.parse(await fs.readFile(path.join(dir, 'backup-status-verify-monthly.json'), 'utf8'))).toEqual(old);
+    expect(mocks.deliver).toHaveBeenCalledWith(expect.objectContaining({ key: 'pi5-backup:verify-monthly:stale', state: 'open' }), now);
+  });
 });

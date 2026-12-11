@@ -2,6 +2,7 @@ import { BackupConfigLoader } from '../services/backup/backup-config.loader.js';
 import { BackupVerifier } from '../services/backup/backup-verifier.js';
 import { StorageProviderFactory } from '../services/backup/storage-provider-factory.js';
 import { BackupService } from '../services/backup/backup.service.js';
+import { writeBackupVerifySuccess } from '../services/backup/backup-verify-status.js';
 import {
   BACKUP_ENCRYPTION_OVERHEAD_BYTES,
   decryptBackupIfEncrypted,
@@ -263,6 +264,12 @@ const run = async (): Promise<void> => {
     process.exit(1);
   }
 
+  try {
+    await writeBackupVerifySuccess(mode);
+  } catch (error) {
+    // The verification itself passed; a missing status file only delays the stale notice.
+    logger?.warn({ err: error instanceof Error ? error.message : String(error) }, '[BackupVerify] Failed to record last success');
+  }
   logger?.info({ report }, '[BackupVerify] Backup verification completed');
   // eslint-disable-next-line no-console
   console.log(output);
