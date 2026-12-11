@@ -10,15 +10,13 @@ import { runAssemblyTransaction } from './assembly-transaction.js';
 import { readAssemblyProcedureAssetAsJpeg } from './procedure-asset-jpeg.js';
 import { createFeedbackTextCompletionPort } from './procedure-document-feedback-inference.js';
 import { loadAdoptedFeedbackAdditions } from './procedure-document-feedback-knowledge.js';
+import { resolveRevisionRootIds } from './procedure-document-revision-root.js';
 import { buildProcedureDocumentFeedbackPrompt, createNameRedactor, parseFeedback, PHOTO_PROMPT } from './procedure-document-feedback.prompt.js';
 
 async function resolveRevisionRootId(documentId: string) {
-  const document = await prisma.assemblyProcedureDocument.findUnique({
-    where: { id: documentId },
-    select: { revisionMetadata: { select: { revisionRootId: true } } },
-  });
+  const document = await prisma.assemblyProcedureDocument.findUnique({ where: { id: documentId }, select: { id: true } });
   if (!document) throw new DomainHttpError(404, '手順書が見つかりません');
-  return document.revisionMetadata?.revisionRootId ?? documentId;
+  return (await resolveRevisionRootIds([documentId])).get(documentId) ?? documentId;
 }
 
 export async function getProcedureDocumentFeedback(documentId: string): Promise<ProcedureDocumentFeedbackResponse> {
