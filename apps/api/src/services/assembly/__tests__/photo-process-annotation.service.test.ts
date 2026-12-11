@@ -116,15 +116,20 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
     expect(fields).toContainEqual(expect.objectContaining({ id: 'b3-f5', name: '公差', unit: '±mm' }));
   });
 
-  it('lists published parts and composes the draft in target, work-instruction row and step order without copying photos', async () => {
-    await addPhoto('B', partNumber, 11);
-    await addPhoto('A', partNumber, 12, [4, 2]);
-    await addPhoto('A', partNumber, 13, [1]);
+  it('lists each published part and target pair and reads only that target in row and step order', async () => {
+    await addPhoto('研削', partNumber, 11);
+    await addPhoto('切削', partNumber, 12, [4, 2]);
+    await addPhoto('切削', partNumber, 13, [1]);
     await addPhoto('C', `${partNumber}-PRIVATE`, 14, [1], false);
     const { parts } = await service.listParts();
-    expect(parts.filter((part) => part.partNumber.startsWith(partNumber))).toEqual([{ partNumber, partName: null, machineNames: [] }]);
-    const draft = await service.readDraft(partNumber);
-    expect(draft.photos.map(({ shootingTarget, step }) => [shootingTarget, step])).toEqual([['A', 2], ['A', 4], ['A', 1], ['B', 1]]);
+    expect(parts.filter((part) => part.partNumber.startsWith(partNumber))).toEqual([
+      { partNumber, shootingTarget: '切削', partName: null, machineNames: [] },
+      { partNumber, shootingTarget: '研削', partName: null, machineNames: [] },
+    ]);
+    const draft = await service.readDraft(partNumber, '切削');
+    expect(draft.shootingTarget).toBe('切削');
+    expect(draft.photos.map(({ shootingTarget, step }) => [shootingTarget, step])).toEqual([['切削', 2], ['切削', 4], ['切削', 1]]);
+    expect((await service.readDraft(partNumber, '研削')).photos).toEqual([expect.objectContaining({ shootingTarget: '研削' })]);
     expect(draft.photos[0]).toMatchObject({ sha256: asset.sha256, memo: '原本メモ 2', confirmation: null });
     expect(draft.machineNames).toEqual([]);
     expect(await service.readImage(asset.id)).toMatchObject({ bytes, mimeType: 'image/png' });
@@ -229,10 +234,11 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
       await db.productionScheduleSeibanMachineNameSupplement.create({
         data: { sourceCsvDashboardId: randomUUID(), fseiban: serials[0], machineName: '旧機種', updatedAt: new Date(0) },
       });
-      expect((await service.readDraft(partNumber)).machineNames).toEqual(['試験機1', '試験機2']);
-      expect((await service.listParts()).parts).toContainEqual({
-        partNumber, partName: '試験部品', machineNames: ['試験機1', '試験機2'],
-      });
+      expect((await service.readDraft(partNumber, 'C')).machineNames).toEqual(['試験機1', '試験機2']);
+      const parts = (await service.listParts()).parts.filter((part) => part.partNumber === partNumber);
+      expect(parts.map(({ shootingTarget }) => shootingTarget)).toEqual(['C', '切削', '研削']);
+      expect(parts.every(({ partName, machineNames }) =>
+        partName === '試験部品' && machineNames.join('・') === '試験機1・試験機2')).toBe(true);
     } finally {
       await db.productionSchedulePartNameLookup.deleteMany({ where: { partNumberKey: partNumber } });
       await db.productionScheduleSeibanMachineNameSupplement.deleteMany({ where: { fseiban: { in: serials } } });
@@ -253,7 +259,7 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
     await db.workInstructionSourcePublication.updateMany({
       where: { rowId: photo.rowId }, data: { latestVersionId: version.id, publishedVersionId: version.id },
     });
-    const draft = await service.readDraft(part);
+    const draft = await service.readDraft(part, photo.shootingTarget);
     expect(draft.photos.map(({ step, publishedVersionId }) => [step, publishedVersionId])).toEqual([[1, version.id]]);
     expect(draft.photos[0].confirmation?.id).toBe(confirmed.id);
   });
@@ -262,6 +268,7 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
     const photo = await addPhoto('研削', partNumber, 21);
     const samePhoto = await addPhoto('研削', otherPart, 22);
     const otherProcess = await addPhoto('検査', partNumber, 23);
+    const otherRetained = await addPhoto('切削', otherPart, 24);
     const employee = await db.employee.create({
       data: { employeeCode: employeeTagUid, nfcTagUid: employeeTagUid, displayName: 'テスト社員' },
     });
@@ -270,10 +277,11 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
     expect(first).toMatchObject({ clientDeviceId: deviceId, employeeId: null, elapsedSeconds: 12, values: input(photo).values });
     expect(first.confirmedAt).toBeInstanceOf(Date);
     expect(await store.read(key(), { verifyIntegrity: true })).toEqual(bytes);
-    expect((await service.readDraft(otherPart)).photos[0].confirmation?.id).toBe(first.id);
+    expect((await service.readDraft(otherPart, '研削')).photos[0].confirmation?.id).toBe(first.id);
 
     const updated = await service.confirm({ ...input(samePhoto), employeeTagUid, text: '再確定。' }, deviceId);
     const separate = await service.confirm({ ...input(otherProcess), employeeTagUid: randomUUID() }, deviceId);
+    const retainedCutting = await service.confirm(input(otherRetained), deviceId);
     expect(updated).toMatchObject({ annotationId: first.annotationId, employeeId: employee.id });
     expect(separate.annotationId).not.toBe(first.annotationId);
     expect(separate.employeeId).toBeNull();
@@ -281,13 +289,19 @@ describe.skipIf(!databaseUrl)('photo process annotations with migrated PostgreSQ
       .toEqual([first, updated]);
 
     await db.workInstructionSourceVersionStep.updateMany({
-      where: { sourceVersionId: { in: [photo.publishedVersionId, samePhoto.publishedVersionId] } },
+      where: { sourceVersionId: { in: [photo.publishedVersionId, samePhoto.publishedVersionId, otherRetained.publishedVersionId] } },
       data: { imageAssetId: null, imageDeletedAt: new Date() },
     });
     await store.delete(asset.storageKey, { integrity: true });
-    expect((await service.listParts()).parts.map((part) => part.partNumber)).toContain(otherPart);
-    expect((await service.readDraft(otherPart)).photos).toEqual([
+    expect((await service.listParts()).parts.filter(({ partNumber }) => partNumber === otherPart)).toEqual([
+      { partNumber: otherPart, shootingTarget: '切削', partName: null, machineNames: [] },
+      { partNumber: otherPart, shootingTarget: '研削', partName: null, machineNames: [] },
+    ]);
+    expect((await service.readDraft(otherPart, '研削')).photos).toEqual([
       expect.objectContaining({ ...samePhoto, confirmation: updated }),
+    ]);
+    expect((await service.readDraft(otherPart, '切削')).photos).toEqual([
+      expect.objectContaining({ ...otherRetained, confirmation: retainedCutting }),
     ]);
     expect(await service.readImage(asset.id)).toMatchObject({ bytes, mimeType: 'image/png' });
     const rechecked = await service.confirm(input(samePhoto), deviceId);

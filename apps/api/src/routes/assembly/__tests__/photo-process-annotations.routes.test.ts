@@ -24,9 +24,9 @@ describe('photo process annotation routes', () => {
 
   const annotations = {
     listParts: vi.fn().mockResolvedValue({
-      parts: [{ partNumber: photo.partNumber, partName: '試験部品', machineNames: ['試験機'] }],
+      parts: [{ partNumber: photo.partNumber, shootingTarget: photo.shootingTarget, partName: '試験部品', machineNames: ['試験機'] }],
     }),
-    readDraft: vi.fn().mockResolvedValue({ partNumber: photo.partNumber, photos: [photo] }),
+    readDraft: vi.fn().mockResolvedValue({ partNumber: photo.partNumber, shootingTarget: photo.shootingTarget, photos: [photo] }),
     readImage: vi.fn().mockResolvedValue({ mimeType: 'image/png', bytes: Buffer.from('png bytes') }),
     confirm: vi.fn().mockResolvedValue({ id: 41 }),
   };
@@ -61,12 +61,14 @@ describe('photo process annotation routes', () => {
     expect(procedures.createDraftDocument).not.toHaveBeenCalled();
 
     device.mockResolvedValueOnce({ id: 'registered-terminal', name: '試験端末' } as never);
-    const response = await app.inject({ ...request, headers });
+    const response = await app.inject({ ...request, headers, payload: { shootingTarget: '研削' } });
     expect(response.statusCode).toBe(201);
     expect(response.json()).toEqual({ documentId: assetId });
-    expect(procedures.createDraftDocument).toHaveBeenCalledExactlyOnceWith('TEST-1', {
+    expect(procedures.createDraftDocument).toHaveBeenCalledExactlyOnceWith('TEST-1', '研削', {
       holderKey: 'client:registered-terminal', holderLabel: '試験端末',
     });
+    expect((await app.inject({ ...request, headers, payload: { shootingTarget: ' ' } })).statusCode).toBe(400);
+    expect(procedures.createDraftDocument).toHaveBeenCalledOnce();
   });
 
   it('hands the normalized part to the service without waiting and needs kiosk write permission', async () => {
@@ -168,10 +170,15 @@ describe('photo process annotation routes', () => {
   it('lists parts with names, reads the draft, and serves the photo with its MIME type', async () => {
     expect((await app.inject(`${base}/parts`)).statusCode).toBe(401);
     expect((await app.inject({ url: `${base}/parts`, headers })).json()).toEqual({
-      parts: [{ partNumber: 'TEST-1', partName: '試験部品', machineNames: ['試験機'] }],
+      parts: [{ partNumber: 'TEST-1', shootingTarget: '研削', partName: '試験部品', machineNames: ['試験機'] }],
     });
     expect(annotations.listParts).toHaveBeenCalledExactlyOnceWith();
-    expect((await app.inject({ url: `${base}/draft?partNumber=TEST-1`, headers })).json().photos).toHaveLength(1);
+    const draftUrl = `${base}/draft?partNumber=TEST-1`;
+    expect((await app.inject({ url: draftUrl, headers })).statusCode).toBe(400);
+    const draft = await app.inject({ url: `${draftUrl}&shootingTarget=${encodeURIComponent('研削')}`, headers });
+    expect(draft.statusCode).toBe(200);
+    expect(draft.json()).toEqual({ partNumber: 'TEST-1', shootingTarget: '研削', photos: [photo] });
+    expect(annotations.readDraft).toHaveBeenCalledExactlyOnceWith('TEST-1', '研削');
     const image = await app.inject({ url: `${base}/photos/${assetId}`, headers });
     expect(image.headers['content-type']).toBe('image/png');
     expect(image.headers['x-content-type-options']).toBe('nosniff');

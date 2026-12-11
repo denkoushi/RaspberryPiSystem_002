@@ -63,10 +63,14 @@ export type DraftPhoto = PhotoLocation & {
   suggestion: PhotoSuggestion | null;
 };
 
-export type PhotoDraft = {
+type PhotoDraftPart = {
   partNumber: string;
+  shootingTarget: string;
   partName: string | null;
   machineNames: string[];
+};
+
+export type PhotoDraft = PhotoDraftPart & {
   photos: DraftPhoto[];
 };
 
@@ -85,12 +89,12 @@ type BadgeChange = Partial<Pick<ProcessBadge, 'name' | 'color' | 'enabled'>> & {
 const path = '/assembly/photo-process-annotations';
 
 export async function listPhotoDraftParts(signal: AbortSignal) {
-  const { data } = await api.get<{ parts: Array<{ partNumber: string; partName: string | null; machineNames: string[] }> }>(`${path}/parts`, { signal });
+  const { data } = await api.get<{ parts: PhotoDraftPart[] }>(`${path}/parts`, { signal });
   return data;
 }
 
-export async function getPhotoDraft(partNumber: string, signal: AbortSignal) {
-  const { data } = await api.get<PhotoDraft>(`${path}/draft`, { params: { partNumber }, signal });
+export async function getPhotoDraft(partNumber: string, shootingTarget: string, signal: AbortSignal) {
+  const { data } = await api.get<PhotoDraft>(`${path}/draft`, { params: { partNumber, shootingTarget }, signal });
   return data;
 }
 
@@ -98,8 +102,8 @@ export async function requestPhotoProcessSuggestions(partNumber: string) {
   await api.post(`${path}/parts/${encodeURIComponent(partNumber)}/suggestions`);
 }
 
-export async function createPhotoProcessProcedureDraft(partNumber: string) {
-  const { data } = await api.post<{ documentId: string }>(`${path}/parts/${encodeURIComponent(partNumber)}/procedure-draft`);
+export async function createPhotoProcessProcedureDraft({ partNumber, shootingTarget }: Pick<PhotoDraftPart, 'partNumber' | 'shootingTarget'>) {
+  const { data } = await api.post<{ documentId: string }>(`${path}/parts/${encodeURIComponent(partNumber)}/procedure-draft`, { shootingTarget });
   return data;
 }
 

@@ -33,16 +33,17 @@ function promptVersion(learning: SuggestionExamples | null) {
 export class PhotoProcessSuggestionService {
   constructor(
     private readonly db = prisma,
-    private readonly annotations?: Pick<PhotoProcessAnnotationService, 'readDraft'>,
+    private readonly annotations?: Pick<PhotoProcessAnnotationService, 'readDraftPhotos'>,
     private readonly text?: TextCompletionPort,
   ) {}
 
   async generateForPart(partNumber: string) {
     if (env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED !== 'true') return;
-    const key = normalizeWorkInstructionPartNumber(partNumber) ?? partNumber;
+    const key = normalizeWorkInstructionPartNumber(partNumber);
+    if (!key) return;
     const pending = pendingParts.get(key);
     if (pending) return pending;
-    const job = enqueueGeneration(() => this.generatePart(partNumber)).finally(() => {
+    const job = enqueueGeneration(() => this.generatePart(key)).finally(() => {
       pendingParts.delete(key);
     });
     pendingParts.set(key, job);
@@ -50,11 +51,11 @@ export class PhotoProcessSuggestionService {
   }
 
   private async generatePart(partNumber: string) {
-    const draft = await (this.annotations ?? new PhotoProcessAnnotationService(this.db)).readDraft(partNumber);
+    const photos = await (this.annotations ?? new PhotoProcessAnnotationService(this.db)).readDraftPhotos(partNumber);
     const learning = await this.readAdoptedExamples();
     const version = promptVersion(learning);
-    const candidates = new Map<string, (typeof draft.photos)[number]>();
-    for (const photo of draft.photos) {
+    const candidates = new Map<string, (typeof photos)[number]>();
+    for (const photo of photos) {
       if (photo.confirmation || photoProcessSplit(photo.sha256, photo.shootingTarget) === 'holdout'
         || photo.suggestion?.generator.promptVersion === version) continue;
       const key = photoProcessAnnotationKey(photo);
