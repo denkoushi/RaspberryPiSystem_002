@@ -1,0 +1,33 @@
+---
+- name: Look up the kiosk GUI account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ kiosk_gui_user | default(ansible_user) }}"
+
+- name: Set the kiosk Mozc target facts
+  ansible.builtin.set_fact:
+    kiosk_mozc_user: "{{ kiosk_gui_user | default(ansible_user) }}"
+    kiosk_mozc_home: "{{ ansible_facts.getent_passwd[kiosk_gui_user | default(ansible_user)][4] }}"
+
+- name: Create the kiosk Mozc configuration directory
+  ansible.builtin.file:
+    path: "{{ kiosk_mozc_home }}/.config/mozc"
+    state: directory
+    owner: "{{ kiosk_mozc_user }}"
+    group: "{{ kiosk_mozc_user }}"
+
+- name: Install the kiosk Mozc keymap configuration
+  ansible.builtin.copy:
+    src: mozc-config1.db
+    dest: "{{ kiosk_mozc_home }}/.config/mozc/config1.db"
+    owner: "{{ kiosk_mozc_user }}"
+    group: "{{ kiosk_mozc_user }}"
+    mode: '0644'
+  register: kiosk_mozc_config
+
+- name: Restart mozc_server so it reads the new keymap
+  ansible.builtin.command: "pkill -u {{ kiosk_mozc_user }} -x mozc_server"
+  register: kiosk_mozc_restart
+  changed_when: kiosk_mozc_restart.rc == 0
+  failed_when: kiosk_mozc_restart.rc not in [0, 1]
+  when: kiosk_mozc_config is changed

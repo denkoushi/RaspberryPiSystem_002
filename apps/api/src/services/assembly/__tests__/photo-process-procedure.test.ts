@@ -2,7 +2,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { photoProcessAnnotationKey } from '../photo-process-evaluation.js';
-import { assemblePhotoProcessProcedure } from '../photo-process-procedure.js';
+import { assemblePhotoProcessProcedure, photoProcessProcedureCellLayout } from '../photo-process-procedure.js';
 
 const photo = (sha256: string, id: number, shootingTarget = '研削') => ({
   sha256, shootingTarget, confirmation: { id, badgeId: 'b3', text: `手順${id}`, values: [] },
@@ -61,5 +61,20 @@ describe('assemblePhotoProcessProcedure', () => {
       expect(pages.flat()).toEqual(steps);
       expect(pages.every((page, index) => page.length === 4 || (index === pages.length - 1 && page.length < 4))).toBe(true);
     }));
+  });
+});
+
+describe('photoProcessProcedureCellLayout', () => {
+  it('stacks the four photos of a page in one left column with each caption to its right', () => {
+    const cells = [0, 1, 2, 3].map(photoProcessProcedureCellLayout);
+    expect(cells.map(({ image }) => image.xRatio)).toEqual([0.05, 0.05, 0.05, 0.05]);
+    expect(cells.map(({ image }) => image.yRatio)).toEqual([0.05, 0.275, 0.5, 0.725]);
+    for (const [index, { image, text }] of cells.entries()) {
+      expect(text.yRatio).toBe(image.yRatio);
+      expect(text.xRatio).toBeGreaterThan(image.xRatio + image.widthRatio);
+      expect(text.xRatio + text.widthRatio).toBeLessThanOrEqual(0.95);
+      if (index > 0) expect(image.yRatio).toBeGreaterThanOrEqual(cells[index - 1].image.yRatio + cells[index - 1].image.heightRatio);
+    }
+    expect(cells[3].image.yRatio + cells[3].image.heightRatio).toBeLessThanOrEqual(0.95);
   });
 });

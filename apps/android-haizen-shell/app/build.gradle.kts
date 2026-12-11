@@ -24,6 +24,8 @@ android {
         create("viewer") {
             dimension = "app"
             applicationId = "jp.raspisystem.haizen.viewer"
+            versionCode = 11
+            versionName = "0.11"
             resValue("string", "app_name", "閲覧")
             buildConfigField("String", "HAIZEN_START_PATH", "\"/kiosk/viewer\"")
             buildConfigField("boolean", "HAIZEN_VIEWER", "true")

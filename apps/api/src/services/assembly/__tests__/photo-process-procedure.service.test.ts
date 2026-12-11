@@ -149,20 +149,25 @@ describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', 
     const images = overlays.filter(({ kind }) => kind === 'IMAGE');
     expect(images.map(({ asset }) => [asset?.kind, asset?.sha256]))
       .toEqual(hashes.slice(0, captions.length).map((sha256) => ['OVERLAY_IMAGE', sha256]));
+    // One column of photos down the left side, as on the badge screen.
     expect(images.map(({ pageIndex, xRatio, yRatio }) => [pageIndex, Number(xRatio), Number(yRatio)]))
-      .toEqual([[0, 0.05, 0.05], [0, 0.52, 0.05], [0, 0.05, 0.52], [0, 0.52, 0.52], [1, 0.05, 0.05]]);
+      .toEqual([[0, 0.05, 0.05], [0, 0.05, 0.275], [0, 0.05, 0.5], [0, 0.05, 0.725], [1, 0.05, 0.05]]);
+    const texts = overlays.filter(({ kind }) => kind === 'TEXT');
+    expect(texts.map(({ pageIndex, xRatio, yRatio }) => [pageIndex, Number(xRatio), Number(yRatio)]))
+      .toEqual([[0, 0.48, 0.05], [0, 0.48, 0.275], [0, 0.48, 0.5], [0, 0.48, 0.725], [1, 0.48, 0.05]]);
     expect(overlays.filter(({ kind }) => kind === 'TEXT').map(({ pageIndex, zIndex, text }) => [pageIndex, zIndex, text]))
       .toEqual([
         [0, 1, '外径を測る\n外径 12.5mm、回転数 0rpm'],
-        [0, 3, '外径 12.5mm、回転数 0rpm'],
+        [0, 3, '作業指示\n外径 12.5mm、回転数 0rpm'],
         [0, 5, captions[2]],
+        [0, 7, '作業指示'],
         [1, 1, captions[4]],
       ]);
     const draft = await prisma.photoProcessProcedureDraft.findUniqueOrThrow({ where: { documentId } });
     expect(draft).toMatchObject({
       partNumber, shootingTarget, steps: captions.map((text, index) => ({
         annotationKey: photoProcessAnnotationKey({ sha256: hashes[index], shootingTarget }),
-        confirmationId: confirmationIds[index], sha256: hashes[index], badgeId, badgeName: partNumber, text, shootingTarget,
+        confirmationId: confirmationIds[index], sha256: hashes[index], badgeId, badgeName: partNumber, text: text || '作業指示', shootingTarget,
         values: index < 2 ? fields.map(({ id, name, unit }, fieldIndex) => ({
           fieldId: id, name, unit, value: confirmedValues[fieldIndex].value,
         })) : [],
