@@ -884,7 +884,7 @@ describe('GET /api/signage/current-image with layoutConfig', () => {
     expect(summarySvg).toContain('名称未登録');
     expect(summarySvg).not.toContain('資源CD');
     expect(summarySvg).not.toContain('RES-SIMB-INT');
-    expect(summarySvg).toContain('検査中');
+    expect(summarySvg).toContain('測定中');
     expect(summarySvg).not.toContain('寸法1');
 
     const scheduleResponse = await app.inject({

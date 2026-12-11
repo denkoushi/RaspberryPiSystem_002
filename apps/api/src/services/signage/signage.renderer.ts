@@ -1133,10 +1133,10 @@ export class SignageRenderer {
     if (vm.totalPages < 1) {
       if (resolved.targetMode === 'kiosk_active_sessions') {
         const activeNote = vm.activeSessionHasMore
-          ? `（最新${vm.activeSessionLimit ?? 200}件を表示・続きあり）`
+          ? `（${vm.activeSessionLimit ?? 200}件を表示・続きあり）`
           : '';
         return await this.renderMessage(
-          `自主検査ボード: 検査中・判定待ちの自主検査はありません${activeNote}`
+          `自主検査ボード: 表示する自主検査はありません${activeNote}`
         );
       }
       const capNote = buildScheduleRowCapNote({
