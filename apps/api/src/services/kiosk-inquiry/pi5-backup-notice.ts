@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { z } from 'zod';
 
+import { DAY_MS } from '../../lib/jst-date.js';
 import { logger } from '../../lib/logger.js';
 import { resolveAlertsDir } from '../alerts/alerts-config.js';
 import { BACKUP_VERIFY_STATUS_FILES, seedBackupStatusFile } from '../backup/backup-verify-status.js';
@@ -16,8 +17,6 @@ const statusSchema = z.object({
   contractVersion: z.literal(1),
   lastSuccessAt: z.string().datetime({ offset: true }),
 });
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Verification runs on the first Sunday of each month (gap up to 35 days) and of each quarter (gap up to 98 days).
 // The timer stopped firing silently in 2026-03 (#1564), so a missing file is seeded with "now" instead of being skipped.
