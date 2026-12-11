@@ -505,13 +505,12 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Check new migrations add only, or are declared
+        run: |
+          python3 scripts/ci/check_new_migrations.py --base-ref "$GITHUB_SHA^1" --candidate-ref "$GITHUB_SHA"
+
       - name: Setup pnpm workspace
         uses: ./.github/actions/setup-pnpm-monorepo
-
-      - name: Validate immutable candidate migrations before release tooling
-        run: |
-          git fetch --no-tags --depth=1 origin main
-          bash scripts/deploy/validate-candidate-migrations.sh origin/main "$GITHUB_SHA"
 
       - name: Install Ansible
         run: |

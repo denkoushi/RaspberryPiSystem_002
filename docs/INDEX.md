@@ -1692,6 +1692,7 @@
 | Ansibleエラーハンドリングを確認したい | [guides/ansible-error-handling.md](./guides/ansible-error-handling.md) |
 | Ansibleベストプラクティスを確認したい | [guides/ansible-best-practices.md](./guides/ansible-best-practices.md) |
 | git cleanの安全な使用方法を確認したい | [guides/git-clean-safety.md](./guides/git-clean-safety.md) |
+| migration で消す変更が要る・CI の migration 検査で落ちた | [guides/migration-contract.md](./guides/migration-contract.md) |
 | クライアント状態監視のExecPlanを確認したい | [plans/production-deployment-phase2-execplan.md](./plans/production-deployment-phase2-execplan.md) |
 | Raspberry Pi クライアントにSSH鍵を配布したい | [guides/ssh-setup.md](./guides/ssh-setup.md) |
 | **Raspberry Pi 4 再起動時のサービス起動** | [guides/raspberry-pi4-restart-commands.md](./archive/guides/raspberry-pi4-restart-commands.md) |
@@ -1951,6 +1952,7 @@ APIの概要と詳細。
 | [ansible-error-handling.md](./guides/ansible-error-handling.md) | **Ansibleエラーハンドリングガイド** |
 | [ansible-best-practices.md](./guides/ansible-best-practices.md) | **Ansibleベストプラクティス** |
 | [git-clean-safety.md](./guides/git-clean-safety.md) | **git cleanの安全な使用方法** |
+| [migration-contract.md](./guides/migration-contract.md) | **migration の決まりと、消す変更の宣言** |
 | [mac-storage-migration.md](./guides/mac-storage-migration.md) | **Macストレージ圧迫対策: Docker/Cursorデータの外付けSSD移行とGoogleドライブバックアップ** |
 
 ### トラブルシューティング（knowledge-base/, troubleshooting/）

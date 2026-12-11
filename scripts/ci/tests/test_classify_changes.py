@@ -111,8 +111,9 @@ class ClassifyChangesTests(unittest.TestCase):
         )
         self.assertEqual(
             self.selected(migration),
-            {"repo_policy", "workspace_quality", "api", "db_infra"},
+            {"repo_policy", "workspace_quality", "api", "db_infra", "deploy_contract"},
         )
+        self.assertIn("deploy_contract", self.selected(migration))
 
     def test_web_source_selects_e2e_but_unit_tests_and_generated_sop_do_not(self) -> None:
         web_only = {"repo_policy", "workspace_quality", "web", "kiosk_sop"}
