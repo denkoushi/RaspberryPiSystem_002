@@ -82,6 +82,19 @@ export async function resolveInactiveFileNotices(now = new Date(), type?: string
   }
 }
 
+/** 使わなくなったキーの開いたスレッドを、知らせを足さずに閉じる(キーを付け替えたときの置き去り防止)。 */
+export async function retireNoticeKeys(keys: string[], now = new Date()): Promise<void> {
+  const open = await prisma.kioskInquiryThread.findMany({
+    where: { kind: 'SYSTEM_NOTICE', noticeKey: { in: keys }, noticeResolvedAt: null }, select: { id: true, noticeKey: true }
+  });
+  for (const thread of open) {
+    await prisma.$transaction(async (tx) => {
+      await lockNotice(tx, thread.noticeKey!);
+      await tx.kioskInquiryThread.updateMany({ where: { id: thread.id, noticeResolvedAt: null }, data: { noticeResolvedAt: now } });
+    });
+  }
+}
+
 type QuietRule = {
   cutoff: Date;
   where: Prisma.ClientLogWhereInput;

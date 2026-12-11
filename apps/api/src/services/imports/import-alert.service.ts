@@ -11,13 +11,34 @@ const NOT_A_FAILURE = [/^Gmail API is rate limited; deferred/, /^No matching Gma
 
 type ScheduleRef = { scheduleId: string; scheduleName?: string };
 type FailureRow = { startedAt: Date; errorMessage: string | null };
+type HistoryDb = Pick<typeof prisma, 'csvImportHistory'>;
+export type PersistentImportFailure = { count: number; spanMs: number; lastError: string };
 
 export const csvImportNoticeKey = (scheduleId: string) => `csv-import:${scheduleId}:failed`;
 const noticeTitle = (ref: ScheduleRef) => `CSV取込 ${ref.scheduleName || ref.scheduleId}`;
 
+/** 最後の成功から失敗が続いているか。連続失敗の長さは取込履歴から測るので、API の再起動で数え直しにならない。 */
+export async function findPersistentImportFailure(db: HistoryDb, scheduleId: string, now: Date): Promise<PersistentImportFailure | null> {
+  const lastSuccess = await db.csvImportHistory.findFirst({
+    where: { scheduleId, status: 'COMPLETED' },
+    orderBy: { startedAt: 'desc' }, select: { startedAt: true }
+  });
+  const since = lastSuccess?.startedAt ?? new Date(now.getTime() - LOOKBACK_MS);
+  const rows: FailureRow[] = await db.csvImportHistory.findMany({
+    where: { scheduleId, status: 'FAILED', startedAt: { gt: since } },
+    orderBy: { startedAt: 'asc' }, select: { startedAt: true, errorMessage: true }, take: 1000
+  });
+  const failures = rows.filter((row) => !NOT_A_FAILURE.some((pattern) => pattern.test(row.errorMessage ?? '')));
+  if (failures.length < CSV_IMPORT_FAILURE_MIN_COUNT) return null;
+  const spanMs = now.getTime() - failures[0].startedAt.getTime();
+  if (spanMs < CSV_IMPORT_FAILURE_MIN_SPAN_MS) return null;
+  const lastError = (failures[failures.length - 1].errorMessage ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  return { count: failures.length, spanMs, lastError };
+}
+
 /**
  * CSV取込の失敗をフローティングチャットへ知らせる。
- * 連続失敗の長さは取込履歴から測るので、API の再起動で数え直しにならない。
+ * CSVダッシュボードへの取込は、届かない・同じ中身と合わせて取込ごとの知らせ(csv-feed-freshness-evaluator)が1本で知らせるので、ここは使わない。
  */
 export class ImportAlertService {
   constructor(private readonly deps: {
@@ -31,26 +52,15 @@ export class ImportAlertService {
   /** 定期実行の失敗の後に呼ぶ。失敗の履歴は記録済みであること。 */
   async notifyFailureIfPersistent(params: ScheduleRef & { errorMessage: string; now?: Date }): Promise<void> {
     const now = params.now ?? new Date();
-    const lastSuccess = await this.db.csvImportHistory.findFirst({
-      where: { scheduleId: params.scheduleId, status: 'COMPLETED' },
-      orderBy: { startedAt: 'desc' }, select: { startedAt: true }
-    });
-    const since = lastSuccess?.startedAt ?? new Date(now.getTime() - LOOKBACK_MS);
-    const rows: FailureRow[] = await this.db.csvImportHistory.findMany({
-      where: { scheduleId: params.scheduleId, status: 'FAILED', startedAt: { gt: since } },
-      orderBy: { startedAt: 'asc' }, select: { startedAt: true, errorMessage: true }, take: 1000
-    });
-    const failures = rows.filter((row) => !NOT_A_FAILURE.some((pattern) => pattern.test(row.errorMessage ?? '')));
-    if (failures.length < CSV_IMPORT_FAILURE_MIN_COUNT) return;
-    const spanMs = now.getTime() - failures[0].startedAt.getTime();
-    if (spanMs < CSV_IMPORT_FAILURE_MIN_SPAN_MS) return;
+    const failure = await findPersistentImportFailure(this.db, params.scheduleId, now);
+    if (!failure) return;
     const name = params.scheduleName || params.scheduleId;
     const error = params.errorMessage.replace(/\s+/g, ' ').trim().slice(0, 300);
     await this.deliver({
       key: csvImportNoticeKey(params.scheduleId), title: noticeTitle(params), state: 'open',
-      body: `「${name}」の取込が ${Math.floor(spanMs / 3_600_000)}時間 失敗し続けています（${failures.length}回）。最後のエラー: ${error}`
+      body: `「${name}」の取込が ${Math.floor(failure.spanMs / 3_600_000)}時間 失敗し続けています（${failure.count}回）。最後のエラー: ${error}`
     }, now);
-    logger?.warn({ scheduleId: params.scheduleId, failures: failures.length }, '[ImportAlertService] Persistent CSV import failure notice');
+    logger?.warn({ scheduleId: params.scheduleId, failures: failure.count }, '[ImportAlertService] Persistent CSV import failure notice');
   }
 
   /** 取込が成功したら呼ぶ。開いている知らせが無ければ何もしない。 */
