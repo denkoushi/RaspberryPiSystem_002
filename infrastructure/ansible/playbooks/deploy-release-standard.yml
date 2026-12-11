@@ -432,3 +432,31 @@
         tasks_from: restore-mptcp
   roles:
     - role: release_signage
+
+- name: Apply Pi5 monitoring after the client release waves
+  hosts: server
+  connection: local
+  gather_facts: false
+  become: true
+  tags:
+    - pi5
+  vars_files:
+    - ../roles/server/defaults/main.yml
+  handlers:
+    - ansible.builtin.import_tasks: ../roles/server/handlers/main.yml
+  tasks:
+    - name: Exclude weekly OS updates while the Pi5 monitoring files change
+      when:
+        - inventory_hostname == 'raspberrypi5'
+        - release_pi5_healthy | default(false) | bool
+        - not (release_torque_cutover | default(false) | bool)
+        - release_pi5_trial_maintenance | default('') not in ['on', 'off']
+      block:
+        - name: Mark the release and wait for an in-flight OS updater
+          ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/os-security-update-release-start.yml"
+
+        - name: Apply the Business Pi5 monitoring tasks
+          ansible.builtin.import_tasks: ../roles/server/tasks/monitoring.yml
+      always:
+        - name: Clear the release marker after the Pi5 monitoring tasks
+          ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/os-security-update-release-end.yml"

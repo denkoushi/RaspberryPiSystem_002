@@ -1882,6 +1882,7 @@ esac
                 pi4["hosts"],
                 "kiosk",
                 "signage",
+                "server",
             ],
         )
         self.assertTrue(all("torque-cutover" in play["tags"] for play in plays[:7]))
@@ -2135,6 +2136,7 @@ esac
     def test_pi4_preparation_barrier_and_canary_with_local_mock(self) -> None:
         plays = yaml.safe_load(PLAYBOOK)
         prepare, aggregate, wave = plays[8:11]
+        signage = next(play for play in plays if play.get("roles") == [{"role": "release_signage"}])
         self.assertEqual(prepare["strategy"], "free")
         self.assertIn("release_pi4_canary_host", wave["hosts"])
         earlier = wave["pre_tasks"][1]["vars"]["release_pi4_earlier_failures"]
@@ -2202,7 +2204,7 @@ esac
             {**aggregate, "become": False, "tasks": mocked(aggregate["tasks"])},
             {key: wave[key] for key in ("hosts", "strategy", "serial", "max_fail_percentage", "order")},
             {"hosts": "signage", "gather_facts": False,
-             "pre_tasks": [plays[-1]["pre_tasks"][0]],
+             "pre_tasks": [signage["pre_tasks"][0]],
              "tasks": [{"ansible.builtin.debug": {"msg": "PI3 SWITCH"}}]},
         ]
         simulated[2].update(gather_facts=False, pre_tasks=mocked(wave["pre_tasks"][:2]),
@@ -3457,6 +3459,37 @@ class WeeklySecurityUpgradeMigrationTests(unittest.TestCase):
 
 
 class Pi5CanonicalStandardRouteTests(unittest.TestCase):
+    def test_pi5_monitoring_follows_the_client_release_waves(self) -> None:
+        plays = yaml.safe_load(PLAYBOOK)
+        pi4 = next(i for i, play in enumerate(plays) if play.get("roles") == [{"role": "release_kiosk"}])
+        pi3 = next(i for i, play in enumerate(plays) if play.get("roles") == [{"role": "release_signage"}])
+        self.assertLess(pi4, pi3)
+        self.assertLess(pi3, len(plays) - 1)
+
+        play = plays[-1]
+        self.assertEqual(play["hosts"], "server")
+        self.assertEqual(play["connection"], "local")
+        self.assertEqual(play["tags"], ["pi5"])
+        self.assertTrue(play["become"])
+        self.assertEqual(play["vars_files"], ["../roles/server/defaults/main.yml"])
+        self.assertEqual(play["handlers"], [
+            {"ansible.builtin.import_tasks": "../roles/server/handlers/main.yml"},
+        ])
+        guard, = play["tasks"]
+        start, monitoring = guard["block"]
+        self.assertIn("os-security-update-release-start.yml", start["ansible.builtin.import_tasks"])
+        self.assertIn("os-security-update-release-end.yml", guard["always"][0]["ansible.builtin.import_tasks"])
+        self.assertEqual(
+            (ANSIBLE / "playbooks" / monitoring["ansible.builtin.import_tasks"]).resolve(),
+            ANSIBLE / "roles/server/tasks/monitoring.yml",
+        )
+        self.assertEqual(guard["when"], [
+            "inventory_hostname == 'raspberrypi5'",
+            "release_pi5_healthy | default(false) | bool",
+            "not (release_torque_cutover | default(false) | bool)",
+            "release_pi5_trial_maintenance | default('') not in ['on', 'off']",
+        ])
+
     def test_every_pi5_command_argv_item_is_a_string(self) -> None:
         # YAML 1.1 turns bare on/off/yes/no into booleans, so `ufw allow in on`
         # once ran as `ufw allow in True` and silently failed.
