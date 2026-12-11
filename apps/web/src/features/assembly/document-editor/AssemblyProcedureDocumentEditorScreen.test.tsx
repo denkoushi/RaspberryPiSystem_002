@@ -11,6 +11,10 @@ import { AssemblyProcedureDocumentEditorScreen } from './AssemblyProcedureDocume
 import type { AssemblyProcedureDocumentEditorController } from './useAssemblyProcedureDocumentEditorController';
 import type { AssemblyProcedureOverlayElement } from '@raspi-system/shared-types';
 
+vi.mock('./useProcedurePhotoBadges', async importOriginal => ({
+  ...await importOriginal<typeof import('./useProcedurePhotoBadges')>(), useProcedurePhotoBadges: () => undefined,
+}));
+
 const feedbackQuery = vi.hoisted(() => vi.fn());
 const feedbackTargetMutate = vi.hoisted(() => vi.fn());
 const feedbackRatingMutate = vi.hoisted(() => vi.fn());

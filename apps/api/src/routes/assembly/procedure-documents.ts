@@ -27,6 +27,7 @@ const optionalTrueOnlyBooleanSchema = z
   .transform((value) => value === true || value === 'true');
 
 type ProcedureDocumentLike = {
+  photoProcessShootingTarget?: string | null;
   procedureManualApprovals?: ProcedureManualApprovalSnapshot[];
   id: string;
   name: string;
@@ -71,6 +72,7 @@ export function serializeProcedureDocument(doc: ProcedureDocumentLike) {
   }
   return {
     lastApproval: serializeLastProcedureManualApproval(doc.procedureManualApprovals),
+    ...(doc.photoProcessShootingTarget ? { photoProcessShootingTarget: doc.photoProcessShootingTarget } : {}),
     id: doc.id,
     name: doc.name,
     imageRelativePath: doc.imageRelativePath,

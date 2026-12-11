@@ -389,7 +389,7 @@ export function useAssemblyProcedureDocumentOverlayCommands(
         session.cancelMaterialPlacement?.(material.id, element);
         throw new Error('画像素材を選択してください。');
       }
-      const replacement = { ...selectedElement, assetId: asset.assetId };
+      const replacement = { ...selectedElement, assetId: asset.assetId, photoProcessBadge: undefined };
       if (session.trackMaterialPlacement?.(material.id, replacement, session.materialPlacementScope ?? 0, selectedElement, material.employeeTagUid) === false) return;
       session.setDocument((current) => current ? {
         ...current,

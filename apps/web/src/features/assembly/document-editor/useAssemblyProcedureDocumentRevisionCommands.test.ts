@@ -80,6 +80,20 @@ describe('useAssemblyProcedureDocumentRevisionCommands', () => {
   });
 
 
+  it('shows badge validation errors and lets the editor save again', async () => {
+    const message = 'バッジの欄が変更されました';
+    apiMocks.saveOverlays.mockRejectedValueOnce({ isAxiosError: true, response: { status: 422, data: { message } } })
+      .mockResolvedValueOnce(documentFixture);
+    const session = makeSession({ setErrorMessage: vi.fn() });
+    const hook = renderHook(() => useAssemblyProcedureDocumentRevisionCommands(session));
+    await act(async () => { await hook.result.current.save(); });
+    expect(session.setErrorMessage).toHaveBeenCalledWith(message);
+    expect(session.setConflict).not.toHaveBeenCalledWith(true);
+    expect(session.setBusy).toHaveBeenLastCalledWith(false);
+    await act(async () => { await hook.result.current.save(); });
+    expect(session.recovery.clear).toHaveBeenCalledTimes(1);
+  });
+
   it('sends applied caption ids on normal saves and conflict retries without clearing them', async () => {
     apiMocks.saveOverlays.mockResolvedValue(documentFixture);
     const session = makeSession({ appliedCaptionElementIds: ['first', 'second'], conflictEditVersion: 4 });

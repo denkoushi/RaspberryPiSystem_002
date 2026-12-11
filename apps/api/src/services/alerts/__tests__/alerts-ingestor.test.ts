@@ -41,7 +41,8 @@ const mockResolveRouteKey = vi.hoisted(() =>
   })
 );
 
-vi.mock('../alerts-config.js', () => ({
+vi.mock('../alerts-config.js', async (importOriginal) => ({
+  isAlertFileName: (await importOriginal<typeof import('../alerts-config.js')>()).isAlertFileName,
   loadAlertsDispatcherConfig: mockLoadAlertsDispatcherConfig,
   resolveRouteKey: mockResolveRouteKey,
   AlertsRouteKey: {}

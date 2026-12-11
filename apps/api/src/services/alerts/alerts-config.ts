@@ -97,6 +97,11 @@ export function resolveRouteKey(
 }
 
 /** The host alerts directory, shared by alert files and the backup status files. */
+// Inbox alert files; rotated `.json.1` and status files are not alerts.
+export function isAlertFileName(name: string): boolean {
+  return name.startsWith('alert-') && name.endsWith('.json');
+}
+
 export function resolveAlertsDir(): string {
   return process.env.ALERTS_DIR ?? path.join(process.cwd(), 'alerts');
 }

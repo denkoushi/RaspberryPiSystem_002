@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AssemblyProcedureDocumentEditorInspector, percentToRatio, ratioToPercent } from './AssemblyProcedureDocumentEditorInspector';
@@ -510,4 +510,66 @@ describe('photo transcript inspector', () => {
       assetId: 'photo', kind: 'list', rows: [['7000']], sel: [], choices: [{ label: '7000シリーズ', color: '#ffd400', row: 0 }]
     } });
   });
+});
+
+it('can correct a draft target, then edits or clears the photo badge in place', () => {
+  const onUpdate = vi.fn();
+  const chooseTarget = vi.fn();
+  const image = { ...base, kind: 'IMAGE' as const, assetId: 'asset' };
+  const badges = [
+    { id: 'grind', name: '研削', color: '#fb8500' as const, enabled: true,
+      fields: [{ id: 'depth', name: '切込み', unit: 'mm', retired: false, definitionVersion: 1 }] },
+    { id: 'disabled', name: '無効', color: '#8ecae6' as const, enabled: false, fields: [] },
+  ];
+  const props = { ...commonProps(onUpdate), onPhotoShootingTarget: chooseTarget };
+  const view = render(<AssemblyProcedureDocumentEditorInspector {...props} element={image} />);
+  expect(screen.queryByRole('group', { name: '工程バッジ' })).not.toBeInTheDocument();
+
+  const options = { badges, inherited: {} };
+  view.rerender(<AssemblyProcedureDocumentEditorInspector {...props} element={image} photoBadges={options} />);
+  fireEvent.click(screen.getByRole('button', { name: '工程バッジ' }));
+  expect(screen.queryByRole('button', { name: '無効' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '切削' }));
+  expect(chooseTarget).toHaveBeenCalledExactlyOnceWith('切削');
+
+  view.rerender(<AssemblyProcedureDocumentEditorInspector {...props} element={image} photoBadges={{ ...options, shootingTarget: '切削' }} />);
+  expect(screen.getByRole('button', { name: '切削' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getAllByRole('button', { name: '研削' })[0]);
+  expect(chooseTarget).toHaveBeenLastCalledWith('研削');
+
+  const eligible = { ...options, shootingTarget: '切削' as const, savedShootingTarget: '切削' as const };
+  view.rerender(<AssemblyProcedureDocumentEditorInspector {...props} element={image} photoBadges={eligible} />);
+  expect(screen.queryByRole('button', { name: '切削' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '研削' }));
+  expect(onUpdate).toHaveBeenLastCalledWith({ ...image, photoProcessBadge: { badgeId: 'grind', values: [] } });
+  const stale = { fieldId: 'depth', definitionVersion: 0, value: 'old', source: null };
+  const selection = { badgeId: 'grind', values: [stale, { ...stale, fieldId: 'missing', definitionVersion: 1 }] };
+  view.rerender(<AssemblyProcedureDocumentEditorInspector {...props} element={image} photoBadges={{
+    ...eligible, inherited: { asset: { 切削: { id: 1, ...selection } } },
+  }} />);
+  expect(screen.getByText('mm')).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: '切込み' })).toHaveValue('');
+  fireEvent.change(screen.getByRole('textbox', { name: '切込み' }), { target: { value: '0.01' } });
+  expect(onUpdate).toHaveBeenLastCalledWith({ ...image, photoProcessBadge: {
+    badgeId: 'grind', values: [{ fieldId: 'depth', value: '0.01', source: null, definitionVersion: 1 }],
+  } });
+  fireEvent.click(screen.getByRole('button', { name: '研削' }));
+  fireEvent.click(screen.getByRole('button', { name: '外す' }));
+  expect(onUpdate).toHaveBeenLastCalledWith({ ...image, photoProcessBadge: null });
+  expect(within(screen.getByRole('group', { name: '工程バッジ' })).queryByRole('button', { name: '確定' })).not.toBeInTheDocument();
+});
+
+
+it('allows replacing an inherited disabled badge', () => {
+  const onUpdate = vi.fn();
+  const image = { ...base, kind: 'IMAGE' as const, assetId: 'asset' };
+  render(<AssemblyProcedureDocumentEditorInspector {...commonProps(onUpdate)} element={image} onPhotoShootingTarget={vi.fn()}
+    photoBadges={{
+      shootingTarget: '研削', savedShootingTarget: '研削',
+      inherited: { asset: { 研削: { id: 1, badgeId: 'retired', values: [] } } },
+      badges: [{ id: 'setup', name: '段取', color: '#8ecae6', enabled: true, fields: [] }],
+    }} />);
+  fireEvent.click(screen.getByRole('button', { name: '工程バッジ' }));
+  fireEvent.click(screen.getByRole('button', { name: '段取' }));
+  expect(onUpdate).toHaveBeenCalledWith({ ...image, photoProcessBadge: { badgeId: 'setup', values: [] } });
 });

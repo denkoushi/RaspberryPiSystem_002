@@ -1,6 +1,9 @@
 import { ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX, assemblyProcedureOverlayBBoxCenter, findAttachedOverlayIds, findAttachedOverlayPatches, isPhoto, OVERLAY_DEFAULT_FONT_SIZE_RATIO } from '@raspi-system/shared-types';
 
 import { OVERLAY_TEXT_PLACEHOLDER } from '../../overlays/overlayDraft';
+import { bboxEqual } from '../../overlays/OverlayLayer';
+
+import { nearestProcedurePhoto } from './procedureTextPhotoLink';
 
 import type { AssemblyProcedureDocumentDto } from '../types';
 import type {
@@ -209,6 +212,47 @@ function nudgeElement(
 }
 
 export function overlayDraftReducer(
+  state: AssemblyProcedureOverlayElement[],
+  action: OverlayDraftAction,
+  attachmentElements?: AssemblyProcedureOverlayElement[],
+  photoLinksEnabled = true
+): AssemblyProcedureOverlayElement[] {
+  const next = applyOverlayAction(state, action, attachmentElements);
+  if (next === state || action.type === 'replace' || action.type === 'clear') return next;
+
+  const previous = new Map(state.map(element => [element.id, element]));
+  const photos = new Map(next.filter(isPhoto).map(photo => [photo.id, photo.pageIndex]));
+  const applyingLayout = action.type === 'applyLayout' || action.type === 'splitLayout';
+  const badgedPhoto = action.type === 'update' && isPhoto(action.element) && action.element.photoProcessBadge
+    ? action.element : null;
+  const priorPhoto = badgedPhoto && previous.get(badgedPhoto.id);
+  const selectedBadge = badgedPhoto && (priorPhoto?.kind !== 'IMAGE' || badgedPhoto.photoProcessBadge !== priorPhoto.photoProcessBadge)
+    ? badgedPhoto : null;
+  return next.map(element => {
+    const before = previous.get(element.id);
+    if (applyingLayout && element.kind === 'IMAGE' && before?.kind === 'IMAGE' && before.photoProcessBadge !== undefined) {
+      return { ...element, photoProcessBadge: before.photoProcessBadge };
+    }
+    if (element.kind !== 'TEXT') return element;
+    // Leave links alone until the document is known to allow them; the API clears them for imported documents.
+    if (!photoLinksEnabled) return element;
+    if (action.type === 'duplicate' && element.linkedPhotoId) {
+      const copiedPhotoId = element.linkedPhotoId === action.sourceId ? action.id : action.attachedIds.get(element.linkedPhotoId);
+      if (!before && copiedPhotoId && photos.get(copiedPhotoId) === element.pageIndex) {
+        return { ...element, linkedPhotoId: copiedPhotoId };
+      }
+    }
+    const existingLink = (applyingLayout && before?.kind === 'TEXT' ? before.linkedPhotoId : element.linkedPhotoId) ?? null;
+    const moved = !before || before.pageIndex !== element.pageIndex || !bboxEqual(before.bbox, element.bbox, true);
+    let link = moved ? nearestProcedurePhoto(element, next)
+      : existingLink && photos.get(existingLink) === element.pageIndex ? existingLink : null;
+    if (selectedBadge && !existingLink && element.pageIndex === selectedBadge.pageIndex &&
+      nearestProcedurePhoto(element, next) === selectedBadge.id) link = selectedBadge.id;
+    return link === (element.linkedPhotoId ?? null) ? element : { ...element, linkedPhotoId: link };
+  });
+}
+
+function applyOverlayAction(
   state: AssemblyProcedureOverlayElement[],
   action: OverlayDraftAction,
   attachmentElements?: AssemblyProcedureOverlayElement[]

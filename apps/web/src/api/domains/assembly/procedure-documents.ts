@@ -5,7 +5,7 @@ import { api } from '../../http';
 import { procedureEditHeaders } from './shared';
 
 import type { AssemblyProcedureDocumentDto, AssemblyProcedureDocumentSummaryDto, AssemblyProcedureOverlayAssetDto, AssemblyProcedureTextCandidateDto, AssemblyProcedureGmailImportResultDto } from '../../../features/assembly/types';
-import type { AssemblyProcedureOverlayElement, AssemblyProcedurePageSize, OverlayRegionImage, ProcedureDocumentFeedbackRatingRequest, ProcedureLayoutSuggestionRequest } from '@raspi-system/shared-types';
+import type { AssemblyProcedureOverlayElement, AssemblyProcedurePageSize, OverlayRegionImage, PhotoProcessBadgeSelection, ProcedurePhotoShootingTarget, ProcedureDocumentFeedbackRatingRequest, ProcedureLayoutSuggestionRequest } from '@raspi-system/shared-types';
 
 export async function suggestAssemblyProcedureLayout(input: ProcedureLayoutSuggestionRequest & { id: string; holderToken?: string | null; signal: AbortSignal }) {
   const { data } = await api.post(
@@ -49,18 +49,30 @@ export async function createAssemblyProcedureDocumentRevision(id: string) {
   return data.document;
 }
 
+export type ProcedurePhotoInitialBadges = Record<string, Partial<Record<ProcedurePhotoShootingTarget, PhotoProcessBadgeSelection & { id: number }>>>;
+
+export async function getAssemblyProcedurePhotoBadges(id: string, signal: AbortSignal, assetIds: readonly string[] = []) {
+  const { data } = await api.get<{ badges: ProcedurePhotoInitialBadges | null }>(
+    `/assembly/procedure-documents/${encodeURIComponent(id)}/photo-process-badges`,
+    { signal, ...(assetIds.length ? { params: { assetIds: assetIds.join(',') } } : {}) }
+  );
+  return data.badges;
+}
+
 export async function saveAssemblyProcedureDocumentOverlays(input: {
   holderToken?: string | null;
   id: string;
   expectedEditVersion: number;
   elements: AssemblyProcedureOverlayElement[];
   appliedCaptionElementIds?: string[];
+  shootingTarget?: ProcedurePhotoShootingTarget;
 }) {
   const { data } = await api.put<{ document: AssemblyProcedureDocumentDto }>(
     `/assembly/procedure-documents/${encodeURIComponent(input.id)}/overlays`,
     {
       expectedEditVersion: input.expectedEditVersion,
       elements: input.elements,
+      ...(input.shootingTarget ? { shootingTarget: input.shootingTarget } : {}),
       ...(input.appliedCaptionElementIds ? { appliedCaptionElementIds: input.appliedCaptionElementIds } : {})
     },
     procedureEditHeaders(input.holderToken)

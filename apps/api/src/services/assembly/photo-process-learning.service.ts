@@ -7,6 +7,7 @@ import { prisma } from '../../lib/prisma.js';
 import type { TextCompletionPort } from '../inference/ports/text-completion.port.js';
 
 import { readPhotoProcessDraftHeads } from './photo-process-draft-heads.js';
+import { procedurePhotoBadge, procedurePhotoConfirmationSelect } from './assembly-procedure-photo-badges.js';
 import {
   latestPhotoProcessConfirmation, loadPhotoProcessGoldWithSource, photoProcessLearningSplit, readPhotoProcessConfirmation,
   scorePhotoProcess, summarizePhotoProcessScores,
@@ -19,9 +20,27 @@ import { PhotoProcessSuggestionService } from './photo-process-suggestion.servic
 import { compareStrings } from './procedure-published-examples.js';
 
 async function readDocumentEdits(db: typeof prisma) {
-  const heads = await readPhotoProcessDraftHeads(db, {
-    orderBy: [{ pageIndex: 'asc' }, { yRatio: 'asc' }, { xRatio: 'asc' }, { zIndex: 'asc' }, { id: 'asc' }],
-  });
+  const [heads, photos] = await Promise.all([
+    readPhotoProcessDraftHeads(db, {
+      orderBy: [{ pageIndex: 'asc' }, { yRatio: 'asc' }, { xRatio: 'asc' }, { zIndex: 'asc' }, { id: 'asc' }],
+    }),
+    db.assemblyProcedureOverlayElement.findMany({
+      where: {
+        kind: 'IMAGE', photoProcessConfirmation: { badgeRemoved: false },
+        document: { isActive: true, photoProcessShootingTarget: { not: null }, revisionMetadata: { isRevisionHead: true } },
+      },
+      orderBy: [{ documentId: 'asc' }, { pageIndex: 'asc' }, { yRatio: 'asc' }, { xRatio: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true, documentId: true, assetId: true,
+        photoProcessConfirmation: { select: procedurePhotoConfirmationSelect },
+        linkedTexts: {
+          where: { kind: 'TEXT' },
+          orderBy: [{ yRatio: 'asc' }, { xRatio: 'asc' }, { id: 'asc' }],
+          select: { text: true },
+        },
+      },
+    }),
+  ]);
   const total = { removedPhotos: 0, editedTexts: 0, addedPhotos: 0 };
   for (const { steps, head } of heads) {
     const edits = summarizePhotoProcessDocumentEdits(steps, head.document.overlayElements.map((element) => ({
@@ -33,7 +52,17 @@ async function readDocumentEdits(db: typeof prisma) {
     total.editedTexts += edits.editedTexts;
     total.addedPhotos += edits.addedPhotos;
   }
-  return total;
+  return {
+    ...total,
+    photos: photos.flatMap(({ id, documentId, assetId, photoProcessConfirmation: confirmation, linkedTexts }) => {
+      if (!confirmation) return [];
+      const badge = procedurePhotoBadge(confirmation);
+      return badge ? [{
+        documentId, elementId: id, assetId, ...confirmation.annotation, ...badge,
+        text: linkedTexts.map(({ text }) => text ?? '').filter(Boolean).join('\n'),
+      }] : [];
+    }),
+  };
 }
 
 export async function runPhotoProcessLearningOnce(now: Date, options: {
@@ -49,10 +78,10 @@ export async function runPhotoProcessLearningOnce(now: Date, options: {
       orderBy: [{ sha256: 'asc' }, { shootingTarget: 'asc' }],
       select: {
         sha256: true, shootingTarget: true,
-        sources: { select: { memo: true } },
+        sources: { where: { documentId: null }, select: { memo: true } },
         confirmations: {
           ...latestPhotoProcessConfirmation,
-          where: { aiSuggestion: { not: Prisma.AnyNull } },
+          where: { aiSuggestion: { not: Prisma.AnyNull }, source: { documentId: null } },
           select: {
             id: true, badgeId: true, values: true, text: true, aiSuggestion: true,
             source: { select: { memo: true } },
@@ -63,7 +92,8 @@ export async function runPhotoProcessLearningOnce(now: Date, options: {
     readDocumentEdits(db),
     readLatestPhotoProcessDecision(db, date),
   ]);
-  const holdout = annotations.filter(({ sha256, shootingTarget }) => photoProcessLearningSplit(sha256, shootingTarget) === 'holdout');
+  const holdout = annotations.filter(({ sha256, shootingTarget, sources }) =>
+    sources.length && photoProcessLearningSplit(sha256, shootingTarget) === 'holdout');
   const collected = collectPhotoProcessCorrections(annotations.flatMap(({ sha256, shootingTarget, confirmations }) => {
     const [row] = confirmations;
     if (!row) return [];

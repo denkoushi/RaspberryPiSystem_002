@@ -376,6 +376,10 @@ def _base_categories_for_path(path: str) -> frozenset[str] | None:
     ):
         return frozenset({"repo_policy"})
 
+    if _has_prefix(normalized, "apps/api/prisma/migrations"):
+        return frozenset(
+            {"repo_policy", "workspace_quality", "api", "db_infra", "deploy_contract"}
+        )
     if _has_prefix(normalized, "apps/api/prisma"):
         return frozenset({"repo_policy", "workspace_quality", "api", "db_infra"})
     if _has_prefix(normalized, "apps/api"):

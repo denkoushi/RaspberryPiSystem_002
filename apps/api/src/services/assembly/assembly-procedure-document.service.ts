@@ -1,3 +1,4 @@
+import { procedurePhotoConfirmationSelect } from './assembly-procedure-photo-badges.js';
 import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { AssemblyProcedureDocumentEditLeaseService, type AssemblyProcedureEditActor } from './assembly-procedure-document-edit-lease.service.js';
 import { procedureVideoLinksInclude } from './procedure-video.service.js';
@@ -27,7 +28,10 @@ const procedureDocumentInclude = {
       { zIndex: 'asc' as const },
       { createdAt: 'asc' as const }
     ],
-    include: { asset: { include: { derivedFromAsset: true } } }
+    include: {
+      asset: { include: { derivedFromAsset: true } },
+      photoProcessConfirmation: { select: procedurePhotoConfirmationSelect }
+    }
   },
   ownedAssets: { include: { derivedFromAsset: true } },
   procedureVideoLinks: procedureVideoLinksInclude,

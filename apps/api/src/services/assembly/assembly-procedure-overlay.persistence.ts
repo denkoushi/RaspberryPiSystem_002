@@ -200,6 +200,7 @@ export function elementToCreateData(
     return {
       ...common,
       text: element.text,
+      linkedPhotoId: element.linkedPhotoId ?? null,
       textStyle: normalizeTextStyle(element.style)
     };
   }

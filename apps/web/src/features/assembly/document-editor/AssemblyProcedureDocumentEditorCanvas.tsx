@@ -1,4 +1,5 @@
 import {
+  isPhoto, projectAssemblyProcedureOverlayBBoxToCrop,
   type AssemblyProcedureCropRect,
   type AssemblyProcedureOverlayBBox,
   type AssemblyProcedureOverlayElement
@@ -10,9 +11,11 @@ import { OverlayRangeSelectionSurface } from '../../overlays/OverlayRangeSelecti
 import { AssemblyProcedureCanvas } from '../AssemblyProcedureCanvas';
 import { AssemblyProcedureCropView } from '../AssemblyProcedureCropView';
 import { AssemblyProcedureOverlayLayer } from '../AssemblyProcedureOverlayLayer';
+import { PhotoProcessBadgePill } from '../procedure-manuals/PhotoProcessBadgeControls';
 
 import { InlineTextEditor, type InlineTextFlush, type InlineTextElement } from './InlineTextEditor';
 import { snapOverlayBBox, type SnapGuide, type SnapMode } from './overlaySnap';
+import { editorPhotoBadgeDefinition, type ProcedurePhotoBadges } from './useProcedurePhotoBadges';
 
 import type { MaterialDropPreview } from './useMaterialDrag';
 import type { AssemblyProcedureOverlayAssetDto } from '../types';
@@ -34,6 +37,8 @@ export const AssemblyProcedureDocumentEditorCanvas = memo(function AssemblyProce
   onInteractionEnd,
   onRangeSelected,
   assets,
+  photoBadges,
+  photoLinksEnabled,
   className,
   spreadPage,
   layerRef: externalLayerRef,
@@ -60,6 +65,8 @@ export const AssemblyProcedureDocumentEditorCanvas = memo(function AssemblyProce
   onUpdateOverlayBBox: (id: string, bbox: AssemblyProcedureOverlayBBox) => void;
   onRangeSelected: (bbox: AssemblyProcedureOverlayBBox) => void;
   assets?: Record<string, AssemblyProcedureOverlayAssetDto>;
+  photoBadges?: ProcedurePhotoBadges;
+  photoLinksEnabled?: boolean;
   className?: string;
   spreadPage?: 'current' | 'adjacent';
   layerRef?: RefObject<HTMLDivElement | null>;
@@ -125,6 +132,15 @@ export const AssemblyProcedureDocumentEditorCanvas = memo(function AssemblyProce
   const [guides, setGuides] = useState<SnapGuide[]>([]);
   const shownGuides = materialPreview?.guides ?? guides;
   const local = (coordinate: number, axis: 'x' | 'y') => (coordinate - (axis === 'x' ? crop?.xRatio ?? 0 : crop?.yRatio ?? 0)) / (axis === 'x' ? crop?.widthRatio ?? 1 : crop?.heightRatio ?? 1);
+  const selected = elements.find(element => element.id === selectedOverlayId);
+  const linkedPhotoId = !photoLinksEnabled ? undefined
+    : selected?.kind === 'TEXT' ? selected.linkedPhotoId : selected && isPhoto(selected) ? selected.id : undefined;
+  const linkedPhoto = linkedPhotoId ? elements.find(element => element.id === linkedPhotoId) : undefined;
+  const badgeFor = (element: AssemblyProcedureOverlayElement) => {
+    if (!photoBadges || !isPhoto(element)) return undefined;
+    return editorPhotoBadgeDefinition(element, photoBadges).badge;
+  };
+  const linkColor = linkedPhoto && badgeFor(linkedPhoto)?.color || '#5fc3e8';
   const overlay = (
     <div ref={layerRef} className="absolute inset-0" style={{ containerType: 'inline-size' }} data-testid="document-editor-overlay-surface"
       onPointerDownCapture={event => {
@@ -211,6 +227,23 @@ export const AssemblyProcedureDocumentEditorCanvas = memo(function AssemblyProce
         }}
         assets={assets}
       />
+      <div className="pointer-events-none absolute inset-0 overflow-hidden print:hidden" style={{ zIndex: 1_000_001 }}>
+        {elements.map(element => {
+          const linked = selected?.kind === 'TEXT' ? element.id === linkedPhotoId
+            : element.kind === 'TEXT' && !!linkedPhotoId && element.linkedPhotoId === linkedPhotoId;
+          const badge = badgeFor(element);
+          if (!linked && !badge) return null;
+          const bbox = crop ? projectAssemblyProcedureOverlayBBoxToCrop(element.bbox, crop) : element.bbox;
+          if (!bbox) return null;
+          return <div key={element.id} className="absolute" data-linked-photo-text={linked ? element.id : undefined} style={{
+            left: `${bbox.xRatio * 100}%`, top: `${bbox.yRatio * 100}%`,
+            width: `${bbox.widthRatio * 100}%`, height: `${bbox.heightRatio * 100}%`,
+            ...(linked ? { outline: `2px dashed ${linkColor}`, outlineOffset: 3 } : {}),
+          }}>
+            {badge ? <PhotoProcessBadgePill badge={badge} className="absolute left-1/2 top-1 max-w-[65%] -translate-x-1/2 truncate rounded-full px-2 font-extrabold text-slate-900 shadow ring-1 ring-black/20 [font-size:clamp(8px,1.5cqw,14px)]" /> : null}
+          </div>;
+        })}
+      </div>
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden" style={{ zIndex: 1_000_001 }}>
         {spreadPage ? <span className={clsx('absolute inset-0 ring-inset', spreadPage === 'current' ? 'ring-[3px] ring-[#5fc3e8]' : 'ring-1 ring-[#344252]')} /> : null}
         {shownGuides.map(guide => <span key={`${guide.axis}:${guide.coordinate}`} data-testid="overlay-snap-guide" className="absolute bg-blue-500" style={guide.axis === 'x' ? { left: `${local(guide.coordinate, 'x') * 100}%`, top: 0, width: 1, height: '100%' } : { top: `${local(guide.coordinate, 'y') * 100}%`, left: 0, height: 1, width: '100%' }} />)}

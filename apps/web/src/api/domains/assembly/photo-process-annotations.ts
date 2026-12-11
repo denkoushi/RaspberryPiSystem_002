@@ -1,5 +1,8 @@
 import { api } from '../../http';
 
+import type { PhotoProcessBadgeSelection } from '@raspi-system/shared-types';
+
+
 export const photoProcessBadgeColors = [
   '#8ecae6', '#ffb703', '#fb8500', '#90be6d', '#c77dff', '#f28482',
   '#4cc9f0', '#e9c46a', '#a3b18a', '#ff99c8', '#bde0fe', '#cdb4db',
@@ -23,12 +26,7 @@ export type ProcessBadge = {
   fields: BadgeField[];
 };
 
-export type PhotoFieldValue = {
-  fieldId: string;
-  definitionVersion: number;
-  value: string;
-  source: 'DRAWING' | 'PROCEDURE' | 'MEASURED' | null;
-};
+export type PhotoFieldValue = PhotoProcessBadgeSelection['values'][number];
 
 export type PhotoConfirmation = {
   id: number;

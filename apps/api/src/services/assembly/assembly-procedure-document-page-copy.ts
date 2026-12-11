@@ -16,7 +16,8 @@ export async function copyProcedurePages(
   tx: Prisma.TransactionClient,
   documentId: string,
   source: ProcedurePagesToCopy,
-  pageIndexes?: ReadonlyMap<number, number>
+  pageIndexes?: ReadonlyMap<number, number>,
+  { copyBadges = true, copyLinks = true }: { copyBadges?: boolean; copyLinks?: boolean } = {}
 ) {
   const destinationIndex = (pageIndex: number) => pageIndexes ? pageIndexes.get(pageIndex) : pageIndex;
   const pages = source.pages.flatMap(page => {
@@ -24,17 +25,18 @@ export async function copyProcedurePages(
     return pageIndex === undefined ? [] : [{ documentId, pageIndex, imageRelativePath: page.imageRelativePath }];
   });
   await tx.assemblyProcedureDocumentPage.createMany({ data: pages });
-  const overlays = source.overlayElements.flatMap(overlay => {
-    const pageIndex = destinationIndex(overlay.pageIndex);
-    return pageIndex === undefined ? [] : [{
-      ...overlayToCreateDataFromRow(documentId, overlay),
-      pageIndex,
-      // Keep the text-erase marker so the patch still renders without padding.
-      id: overlay.id.startsWith(ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX)
-        ? `${ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX}${randomUUID()}`
-        : randomUUID()
-    }];
-  });
+  const included = source.overlayElements.filter(overlay => destinationIndex(overlay.pageIndex) !== undefined);
+  // Keep the text-erase marker so the patch still renders without padding.
+  const ids = new Map(included.map(({ id }) => [
+    id, id.startsWith(ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX) ? `${ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX}${randomUUID()}` : randomUUID()
+  ]));
+  const overlays = included.map(overlay => ({
+    ...overlayToCreateDataFromRow(documentId, overlay),
+    pageIndex: destinationIndex(overlay.pageIndex)!,
+    id: ids.get(overlay.id)!,
+    linkedPhotoId: copyLinks && overlay.linkedPhotoId ? ids.get(overlay.linkedPhotoId) ?? null : null,
+    photoProcessConfirmationId: copyBadges ? overlay.photoProcessConfirmationId : null,
+  }));
   if (overlays.length) await tx.assemblyProcedureOverlayElement.createMany({ data: overlays });
   const links = (source.procedureVideoLinks ?? []).flatMap(link => {
     const pageIndex = destinationIndex(link.pageIndex);

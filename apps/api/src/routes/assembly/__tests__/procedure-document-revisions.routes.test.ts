@@ -354,12 +354,19 @@ describe('assembly procedure revision routes', () => {
         accessPassword: '2520',
         expectedEditVersion: 4,
         appliedCaptionElementIds: ['caption-id'],
+        shootingTarget: '研削',
         elements: [
           {
             kind: 'TEXT',
             pageIndex: 0,
             bbox: { xRatio: 0.1, yRatio: 0.1, widthRatio: 0.2, heightRatio: 0.1 },
-            text: '確認'
+            text: '確認',
+            linkedPhotoId: 'photo'
+          },
+          {
+            id: 'photo', kind: 'IMAGE', pageIndex: 0, assetId: 'asset',
+            bbox: { xRatio: 0.1, yRatio: 0.3, widthRatio: 0.2, heightRatio: 0.1 },
+            photoProcessBadge: { badgeId: 'grind', values: [] }
           }
         ]
       }
@@ -370,7 +377,11 @@ describe('assembly procedure revision routes', () => {
         documentId,
         accessPassword: '2520',
         expectedEditVersion: 4,
-        elements: [expect.objectContaining({ kind: 'TEXT', text: '確認' })],
+        shootingTarget: '研削',
+        elements: [
+          expect.objectContaining({ kind: 'TEXT', text: '確認', linkedPhotoId: 'photo' }),
+          expect.objectContaining({ kind: 'IMAGE', photoProcessBadge: { badgeId: 'grind', values: [] } })
+        ],
         appliedCaptionElementIds: ['caption-id']
       })
     );

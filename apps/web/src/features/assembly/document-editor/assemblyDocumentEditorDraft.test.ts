@@ -276,7 +276,8 @@ describe('photo text-rewrite attachments', () => {
   it.each([patch, text])('keeps other elements in place when moving $id by itself', attachment => {
     const moved = { ...attachment, bbox: { ...attachment.bbox, xRatio: 0.75 } };
     const next = overlayDraftReducer(group, { type: 'update', element: moved });
-    expect(next).toEqual(group.map(element => element.id === attachment.id ? moved : element));
+    const expected = moved.kind === 'TEXT' ? { ...moved, linkedPhotoId: photo.id } : moved;
+    expect(next).toEqual(group.map(element => element.id === attachment.id ? expected : element));
   });
 
   it('deletes only the photo group, and deletes an individual patch on its own', () => {

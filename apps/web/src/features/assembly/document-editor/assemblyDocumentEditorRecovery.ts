@@ -1,5 +1,6 @@
+import { procedurePhotoShootingTargets, type AssemblyProcedureOverlayElement, type ProcedurePhotoShootingTarget } from '@raspi-system/shared-types';
+
 import type { PendingMaterialPlacement } from './documentEditorMaterialPlacements';
-import type { AssemblyProcedureOverlayElement } from '@raspi-system/shared-types';
 
 export type AssemblyDocumentEditorRecoveryRecord = {
   version: 1;
@@ -8,6 +9,7 @@ export type AssemblyDocumentEditorRecoveryRecord = {
   editVersion: number;
   savedAt: string;
   elements: AssemblyProcedureOverlayElement[];
+  shootingTarget?: ProcedurePhotoShootingTarget;
   materialPlacements?: PendingMaterialPlacement[];
 };
 
@@ -33,7 +35,8 @@ export function readAssemblyDocumentEditorRecovery(
       value.version !== 1 ||
       value.documentId !== documentId ||
       !Array.isArray(value.elements) ||
-      typeof value.editVersion !== 'number'
+      typeof value.editVersion !== 'number' ||
+      (value.shootingTarget !== undefined && !procedurePhotoShootingTargets.includes(value.shootingTarget))
     ) {
       return null;
     }

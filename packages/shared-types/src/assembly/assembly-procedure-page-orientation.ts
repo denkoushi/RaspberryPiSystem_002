@@ -83,7 +83,7 @@ function isErasePatch(element: OverlayElement): boolean {
   return element.kind === 'IMAGE' && element.id.startsWith(ASSEMBLY_PROCEDURE_TEXT_ERASE_ID_PREFIX);
 }
 
-export function isPhoto(element: OverlayElement): element is Extract<OverlayElement, { kind: 'IMAGE' }> {
+export function isPhoto<T extends OverlayElement>(element: T): element is Extract<T, { kind: 'IMAGE' }> {
   return element.kind === 'IMAGE' && !isErasePatch(element);
 }
 

@@ -2,7 +2,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { logger } from '../../lib/logger.js';
 import { runExclusiveSchedulerTick } from '../../lib/exclusive-scheduler-tick.js';
-import { loadAlertsDispatcherConfig, type AlertsRouteKey, resolveRouteKey } from './alerts-config.js';
+import { isAlertFileName, loadAlertsDispatcherConfig, type AlertsRouteKey, resolveRouteKey } from './alerts-config.js';
 import { sendSlackWebhook } from './slack-sink.js';
 
 type SlackDeliveryState = {
@@ -186,7 +186,7 @@ export class AlertsDispatcher {
   private async listAlertFiles(alertsDir: string): Promise<string[]> {
     try {
       const entries = await fs.readdir(alertsDir);
-      const files = entries.filter((f) => f.startsWith('alert-') && f.endsWith('.json'));
+      const files = entries.filter(isAlertFileName);
       return files.map((f) => path.join(alertsDir, f)).sort();
     } catch {
       return [];

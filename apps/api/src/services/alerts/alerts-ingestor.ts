@@ -4,7 +4,7 @@ import { deliverFileAlertNotice, expireFileAlertNotice } from '../kiosk-inquiry/
 import { prisma } from '../../lib/prisma.js';
 import { logger } from '../../lib/logger.js';
 import { runExclusiveSchedulerTick } from '../../lib/exclusive-scheduler-tick.js';
-import { loadAlertsDispatcherConfig, resolveRouteKey } from './alerts-config.js';
+import { isAlertFileName, loadAlertsDispatcherConfig, resolveRouteKey } from './alerts-config.js';
 import { AlertSeverity, AlertChannel, AlertDeliveryStatus } from '@prisma/client';
 import { cleanupAlertsInbox } from './alerts-inbox-cleanup.js';
 
@@ -41,7 +41,7 @@ function parseTimestamp(timestamp: string | undefined): Date | null {
 async function listAlertFiles(alertsDir: string): Promise<string[]> {
   try {
     const entries = await fs.readdir(alertsDir);
-    const files = entries.filter((f) => f.startsWith('alert-') && f.endsWith('.json'));
+    const files = entries.filter(isAlertFileName);
     return files.map((f) => path.join(alertsDir, f)).sort();
   } catch {
     return [];

@@ -75,6 +75,7 @@ describe('nightly photo process learning', () => {
     const db = {
       photoProcessAnnotation: { findMany: vi.fn().mockImplementation(async () => rows) },
       photoProcessProcedureDraft: { findMany: vi.fn().mockResolvedValue([]) },
+      assemblyProcedureOverlayElement: { findMany: vi.fn().mockResolvedValue([]) },
       photoProcessLearningSnapshot: {
         findMany: vi.fn(({ where }) => snapshots.filter(({ adoption, date }) =>
           adoption != null && (!where.date || date <= where.date.lte))),
@@ -93,6 +94,21 @@ describe('nightly photo process learning', () => {
     env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'true';
     return { run, complete, service, db };
   }
+
+  it('includes the current badge and linked text from documents outside the draft counts', async () => {
+    const { run, db } = setup([]);
+    vi.mocked(db.assemblyProcedureOverlayElement.findMany).mockResolvedValueOnce([{
+      id: 'photo', documentId: 'ordinary-document', assetId: 'asset',
+      photoProcessConfirmation: { annotation: { sha256, shootingTarget: '研削' }, badgeId: 'b3', values: [], badgeRemoved: false },
+      linkedTexts: [{ text: '切込み 0.01mm' }, { text: '寸法を測る' }],
+    }] as unknown as Awaited<ReturnType<typeof db.assemblyProcedureOverlayElement.findMany>>);
+    const snapshot = await run(1);
+    expect(snapshot.documentEdits).toEqual({
+      addedPhotos: 0, editedTexts: 0, removedPhotos: 0,
+      photos: [{ documentId: 'ordinary-document', elementId: 'photo', assetId: 'asset', sha256,
+        shootingTarget: '研削', badgeId: 'b3', values: [], text: '切込み 0.01mm\n寸法を測る' }],
+    });
+  });
 
   it('scores the first 40 scoring annotations in a fixed order and leaves their answers out of the prompt examples', async () => {
     const example = annotation(100, 'examples');
