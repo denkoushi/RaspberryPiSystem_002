@@ -4537,7 +4537,7 @@ model AssemblyTorqueWrenchConfirmation {
   clientDeviceId                String?
   clientDeviceNameSnapshot      String?
   confirmedAt                   DateTime                    @default(now())
-  session                       AssemblyWorkSession         @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  session                       AssemblyWorkSession         @relation(fields: [sessionId], references: [id], onDelete: Restrict)
   templateBolt                  AssemblyTemplateBolt        @relation(fields: [templateBoltId], references: [id], onDelete: Restrict)
   torqueWrenchProfile           TorqueWrenchProfile         @relation(fields: [torqueWrenchProfileId], references: [id], onDelete: Restrict)
   settingHistory                TorqueWrenchSettingHistory? @relation(fields: [settingHistoryId], references: [id], onDelete: Restrict)
@@ -4585,7 +4585,7 @@ model AssemblyTorqueRecord {
   connectionLeaseGeneration    Int?
   recordedAt                   DateTime                      @default(now())
   createdAt                    DateTime                      @default(now())
-  session                      AssemblyWorkSession           @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  session                      AssemblyWorkSession           @relation(fields: [sessionId], references: [id], onDelete: Restrict)
   templateBolt                 AssemblyTemplateBolt          @relation(fields: [templateBoltId], references: [id], onDelete: Restrict)
   agentEvent                   AssemblyTorqueAgentEvent?
 

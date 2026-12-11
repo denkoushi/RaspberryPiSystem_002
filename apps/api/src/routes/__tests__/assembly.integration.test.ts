@@ -165,6 +165,7 @@ async function cleanAssemblyTables() {
   await prisma.assemblyWorkSessionApproval.deleteMany({});
   await prisma.assemblyAreaRestartLog.deleteMany({});
   await prisma.assemblyTorqueRecord.deleteMany({});
+  await prisma.assemblyTorqueWrenchConfirmation.deleteMany({});
   await prisma.assemblyWorkSession.deleteMany({});
   await prisma.assemblyLotSerial.deleteMany({});
   await prisma.assemblyLot.deleteMany({});
