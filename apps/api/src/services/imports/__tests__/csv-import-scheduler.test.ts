@@ -217,8 +217,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
     const mockCompleteHistory = vi.fn().mockResolvedValue(undefined);
     const mockFailHistory = vi.fn().mockResolvedValue(undefined);
 
-    const mockGenerateFailureAlert = vi.fn().mockResolvedValue(undefined);
-    const mockGenerateConsecutiveFailureAlert = vi.fn().mockResolvedValue(undefined);
+    const mockNotifyFailure = vi.fn().mockResolvedValue(undefined);
+    const mockNotifyRecovered = vi.fn().mockResolvedValue(undefined);
 
     const executionExecute = vi.fn().mockResolvedValue({
       employees: { processed: 1, created: 1, updated: 0 },
@@ -233,8 +233,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
         cleanupOldHistory: vi.fn(),
       } as any,
       alertService: {
-        generateFailureAlert: mockGenerateFailureAlert,
-        generateConsecutiveFailureAlert: mockGenerateConsecutiveFailureAlert,
+        notifyFailureIfPersistent: mockNotifyFailure,
+        notifyRecovered: mockNotifyRecovered,
       } as any,
       createExecutionService: () => ({ execute: executionExecute } as any),
       createAutoBackupService: () => ({ execute: autoBackupExecute } as any),
@@ -252,10 +252,11 @@ describe('CsvImportScheduler (DI-friendly)', () => {
     expect(mockCreateHistory).toHaveBeenCalled();
     expect(mockCompleteHistory).toHaveBeenCalled();
     expect(autoBackupExecute).toHaveBeenCalled();
-    expect(mockGenerateFailureAlert).not.toHaveBeenCalled();
+    expect(mockNotifyFailure).not.toHaveBeenCalled();
+    expect(mockNotifyRecovered).toHaveBeenCalledWith({ scheduleId: 'test-1', scheduleName: 'Test Import' });
   });
 
-  it('scheduled execution should count consecutive failures and alert on 3rd failure', async () => {
+  it('scheduled failures ask the notice service each time and keep the import error', async () => {
     const { CsvImportScheduler } = await import('../csv-import-scheduler.js');
 
     loadMock.mockResolvedValue({
@@ -273,8 +274,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
     });
 
     const executionExecute = vi.fn().mockRejectedValue(new Error('boom'));
-    const mockGenerateFailureAlert = vi.fn().mockResolvedValue(undefined);
-    const mockGenerateConsecutiveFailureAlert = vi.fn().mockResolvedValue(undefined);
+    const mockNotifyFailure = vi.fn().mockResolvedValue(undefined);
+    const mockNotifyRecovered = vi.fn().mockResolvedValue(undefined);
 
     const scheduler = new CsvImportScheduler({
       historyService: {
@@ -284,8 +285,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
         cleanupOldHistory: vi.fn(),
       } as any,
       alertService: {
-        generateFailureAlert: mockGenerateFailureAlert,
-        generateConsecutiveFailureAlert: mockGenerateConsecutiveFailureAlert,
+        notifyFailureIfPersistent: mockNotifyFailure,
+        notifyRecovered: mockNotifyRecovered,
       } as any,
       createExecutionService: () => ({ execute: executionExecute } as any),
     });
@@ -298,8 +299,33 @@ describe('CsvImportScheduler (DI-friendly)', () => {
     await expect(cb?.()).rejects.toThrow('boom');
     await expect(cb?.()).rejects.toThrow('boom');
 
-    expect(mockGenerateFailureAlert).toHaveBeenCalledTimes(3);
-    expect(mockGenerateConsecutiveFailureAlert).toHaveBeenCalledTimes(1);
+    expect(mockNotifyFailure).toHaveBeenCalledTimes(3);
+    expect(mockNotifyFailure).toHaveBeenCalledWith({ scheduleId: 'test-1', scheduleName: 'Test Import', errorMessage: 'boom' });
+    expect(mockNotifyRecovered).not.toHaveBeenCalled();
+
+    // 知らせが失敗しても、取込の元のエラーがそのまま返る
+    mockNotifyFailure.mockRejectedValueOnce(new Error('db down'));
+    await expect(cb?.()).rejects.toThrow('boom');
+  });
+
+  it('a failing recovery notice does not turn a completed import into a failure', async () => {
+    const { CsvImportScheduler } = await import('../csv-import-scheduler.js');
+    loadMock.mockResolvedValue({
+      storage: { provider: 'dropbox', options: { dropbox: { accessToken: 'dummy' } } },
+      csvImports: [{ id: 'test-1', name: 'Test Import', targets: [{ type: 'employees', source: '/backups/csv/employees.csv' }],
+        schedule: '0 4 * * *', enabled: true, replaceExisting: false }],
+    });
+    const completeHistory = vi.fn();
+    const failHistory = vi.fn();
+    const scheduler = new CsvImportScheduler({
+      historyService: { createHistory: vi.fn().mockResolvedValue('history-1'), completeHistory, failHistory, cleanupOldHistory: vi.fn() } as any,
+      alertService: { notifyFailureIfPersistent: vi.fn(), notifyRecovered: vi.fn().mockRejectedValue(new Error('db down')) } as any,
+      createExecutionService: () => ({ execute: vi.fn().mockResolvedValue({ employees: { processed: 1, created: 1, updated: 0 } }) } as any),
+    });
+    await scheduler.start();
+    await expect(callbacksBySchedule.get('0 4 * * *')?.[0]?.()).resolves.toBeUndefined();
+    expect(completeHistory).toHaveBeenCalled();
+    expect(failHistory).not.toHaveBeenCalled();
   });
 
   it('scheduled execution should suppress alerts on GmailRateLimitedDeferredError', async () => {
@@ -329,8 +355,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
     );
 
     const mockFailHistory = vi.fn().mockResolvedValue(undefined);
-    const mockGenerateFailureAlert = vi.fn().mockResolvedValue(undefined);
-    const mockGenerateConsecutiveFailureAlert = vi.fn().mockResolvedValue(undefined);
+    const mockNotifyFailure = vi.fn().mockResolvedValue(undefined);
+    const mockNotifyRecovered = vi.fn().mockResolvedValue(undefined);
 
     const scheduler = new CsvImportScheduler({
       historyService: {
@@ -340,8 +366,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
         cleanupOldHistory: vi.fn(),
       } as any,
       alertService: {
-        generateFailureAlert: mockGenerateFailureAlert,
-        generateConsecutiveFailureAlert: mockGenerateConsecutiveFailureAlert,
+        notifyFailureIfPersistent: mockNotifyFailure,
+        notifyRecovered: mockNotifyRecovered,
       } as any,
       createExecutionService: () => ({ execute: executionExecute } as any),
     });
@@ -354,8 +380,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
     await expect(cb?.()).resolves.toBeUndefined();
 
     expect(mockFailHistory).toHaveBeenCalledTimes(1);
-    expect(mockGenerateFailureAlert).not.toHaveBeenCalled();
-    expect(mockGenerateConsecutiveFailureAlert).not.toHaveBeenCalled();
+    expect(mockNotifyFailure).not.toHaveBeenCalled();
+    expect(mockNotifyRecovered).not.toHaveBeenCalled();
   });
 
   it('retention cron should call retention service cleanup', async () => {
@@ -405,7 +431,7 @@ describe('CsvImportScheduler (DI-friendly)', () => {
     });
 
     const executionExecute = vi.fn().mockRejectedValue(new GmailReauthRequiredError('Gmailの再認可が必要です（invalid_grant）'));
-    const mockGenerateFailureAlert = vi.fn().mockResolvedValue(undefined);
+    const mockNotifyFailure = vi.fn().mockResolvedValue(undefined);
     mockCreateAlert.mockResolvedValue({ id: 'alert-1' });
     mockCreateAlertDelivery.mockResolvedValue({ id: 'delivery-1' });
 
@@ -417,8 +443,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
         cleanupOldHistory: vi.fn(),
       } as any,
       alertService: {
-        generateFailureAlert: mockGenerateFailureAlert,
-        generateConsecutiveFailureAlert: vi.fn(),
+        notifyFailureIfPersistent: mockNotifyFailure,
+        notifyRecovered: vi.fn(),
       } as any,
       createExecutionService: () => ({ execute: executionExecute } as any),
     });
@@ -430,7 +456,7 @@ describe('CsvImportScheduler (DI-friendly)', () => {
     await expect(cb?.()).rejects.toThrow();
 
     // 通常の失敗アラートは生成される
-    expect(mockGenerateFailureAlert).toHaveBeenCalledTimes(1);
+    expect(mockNotifyFailure).toHaveBeenCalledTimes(1);
     // Gmail認証切れアラートも生成される（定期実行時のみ）
     expect(mockCreateAlert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -470,7 +496,7 @@ describe('CsvImportScheduler (DI-friendly)', () => {
     });
 
     const executionExecute = vi.fn().mockRejectedValue(new GmailReauthRequiredError('Gmailの再認可が必要です（invalid_grant）'));
-    const mockGenerateFailureAlert = vi.fn().mockResolvedValue(undefined);
+    const mockNotifyFailure = vi.fn().mockResolvedValue(undefined);
 
     const scheduler = new CsvImportScheduler({
       historyService: {
@@ -480,8 +506,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
         cleanupOldHistory: vi.fn(),
       } as any,
       alertService: {
-        generateFailureAlert: mockGenerateFailureAlert,
-        generateConsecutiveFailureAlert: vi.fn(),
+        notifyFailureIfPersistent: mockNotifyFailure,
+        notifyRecovered: vi.fn(),
       } as any,
       createExecutionService: () => ({ execute: executionExecute } as any),
     });
@@ -489,8 +515,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
     // 手動実行
     await expect(scheduler.runImport('test-1')).rejects.toThrow();
 
-    // 通常の失敗アラートは生成される
-    expect(mockGenerateFailureAlert).toHaveBeenCalledTimes(1);
+    // 手動実行の失敗は画面に出るのでチャットへは知らせない
+    expect(mockNotifyFailure).not.toHaveBeenCalled();
     // Gmail認証切れアラートは生成されない（手動実行時）
     expect(mockCreateAlert).not.toHaveBeenCalled();
   });
@@ -525,8 +551,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
         cleanupOldHistory: vi.fn(),
       } as any,
       alertService: {
-        generateFailureAlert: vi.fn(),
-        generateConsecutiveFailureAlert: vi.fn(),
+        notifyFailureIfPersistent: vi.fn(),
+        notifyRecovered: vi.fn(),
       } as any,
       createExecutionService: () => ({ execute: vi.fn(() => execution) } as any),
     });
@@ -567,8 +593,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
         cleanupOldHistory: vi.fn(),
       } as any,
       alertService: {
-        generateFailureAlert: vi.fn(),
-        generateConsecutiveFailureAlert: vi.fn(),
+        notifyFailureIfPersistent: vi.fn(),
+        notifyRecovered: vi.fn(),
       } as any,
       createExecutionService: () => ({ execute: vi.fn(() => execution) } as any),
     });
@@ -602,7 +628,7 @@ describe('CsvImportScheduler (DI-friendly)', () => {
 
     const executionExecute = vi.fn().mockResolvedValue({ csvDashboards: {} });
     const mockFailHistory = vi.fn().mockResolvedValue(undefined);
-    const mockGenerateFailureAlert = vi.fn().mockResolvedValue(undefined);
+    const mockNotifyFailure = vi.fn().mockResolvedValue(undefined);
 
     const scheduler = new CsvImportScheduler({
       historyService: {
@@ -612,14 +638,14 @@ describe('CsvImportScheduler (DI-friendly)', () => {
         cleanupOldHistory: vi.fn(),
       } as any,
       alertService: {
-        generateFailureAlert: mockGenerateFailureAlert,
-        generateConsecutiveFailureAlert: vi.fn(),
+        notifyFailureIfPersistent: mockNotifyFailure,
+        notifyRecovered: vi.fn(),
       } as any,
       createExecutionService: () => ({ execute: executionExecute } as any),
     });
 
     await expect(scheduler.runImport('test-1')).rejects.toThrow('No matching Gmail message found');
     expect(mockFailHistory).toHaveBeenCalledTimes(1);
-    expect(mockGenerateFailureAlert).toHaveBeenCalledTimes(1);
+    expect(mockNotifyFailure).not.toHaveBeenCalled();
   });
 });
