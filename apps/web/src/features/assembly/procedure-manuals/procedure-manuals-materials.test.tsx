@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
+import { mocks, photo, setupMaterialShelfTests, text } from './procedure-material-shelf-fixtures';
 import { useShelfResources } from './procedure-material-shelf-search';
-import { mocks, photo, setupMaterialShelfTests, text } from './procedure-material-shelf-test-fixtures';
 import { ProcedureManualWorkshop } from './ProcedureManualWorkshop';
 import { ProcedureMaterialShelfDialog } from './ProcedureMaterialShelfDialog';
 

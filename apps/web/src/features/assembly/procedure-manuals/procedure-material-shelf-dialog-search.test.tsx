@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { enterQuery, mocks, photo, pressShelfWord, setupMaterialShelfTests, text } from './procedure-material-shelf-test-fixtures';
+import { enterQuery, mocks, photo, pressShelfWord, setupMaterialShelfTests, text } from './procedure-material-shelf-fixtures';
 import { ProcedureMaterialShelfDialog } from './ProcedureMaterialShelfDialog';
 
 describe('procedure material shelf search', () => {

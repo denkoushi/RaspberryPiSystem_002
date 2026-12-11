@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
-import { mocks, photo, pressShelfWord, setupMaterialShelfTests, text } from './procedure-material-shelf-test-fixtures';
+import { mocks, photo, pressShelfWord, setupMaterialShelfTests, text } from './procedure-material-shelf-fixtures';
 import { ProcedureManualWorkshop } from './ProcedureManualWorkshop';
 import { ProcedureMaterialShelfDialog } from './ProcedureMaterialShelfDialog';
 
