@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -32,13 +32,14 @@ vi.mock('../document-editor/AssemblyProcedureDocumentEditorScreen', () => ({
 }));
 
 const partNumber = 'TEST-A';
+const shootingTarget = '切削';
 const makePhoto = (id: number, shootingTarget: string, step: number): DraftPhoto => ({
   partNumber, shootingTarget, step, rowId: `row-${id}`, publishedVersionId: `version-${id}`,
   assetId: `asset-${id}`, sha256: `hash-${id}`, memo: `メモ${id}`, confirmation: null, suggestion: null,
 });
 const photos = [
-  makePhoto(1, '切削', 1), makePhoto(2, '切削', 2), makePhoto(3, '研削', 1),
-  makePhoto(4, '研削', 2), makePhoto(5, '研削', 3),
+  makePhoto(1, shootingTarget, 1), makePhoto(2, shootingTarget, 2), makePhoto(3, shootingTarget, 3),
+  makePhoto(4, shootingTarget, 4), makePhoto(5, shootingTarget, 5),
 ];
 const first: ProcessBadge = {
   id: 'b2', name: '切削', color: '#ffb703', enabled: true,
@@ -55,11 +56,17 @@ const suggestion: PhotoSuggestion = {
   ],
   generator: { model: 'test-model', promptVersion: '1' },
 };
-const draft = { partNumber, partName: '試験部品', machineNames: ['試験機'], photos };
+const draft = { partNumber, shootingTarget, partName: '試験部品', machineNames: ['試験機'], photos };
+const partCandidate = { partNumber, shootingTarget, partName: '試験部品', machineNames: ['ｍ１', 'Ｚ２'] };
 
-function show() {
+function CurrentSearch() {
+  return <output aria-label="検索パラメータ">{useLocation().search}</output>;
+}
+
+function show(search = '') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH]}><Routes>
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH + search]}>
+    <CurrentSearch /><Routes>
     <Route path={KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH} element={<PhotoProcessDraftPage />} />
     <Route path={KIOSK_ASSEMBLY_LIBRARY_PATH} element={<h1>要領書の一覧</h1>} />
     <Route path="/kiosk/assembly/procedure-documents/:documentId/edit" element={<AssemblyProcedureDocumentEditorPage />} />
@@ -69,12 +76,12 @@ function show() {
 
 async function selectPart(search = false) {
   fireEvent.click(screen.getByRole('button', { name: '品番' }));
-  const candidate = await screen.findByRole('button', { name: `試験部品 ${partNumber} M1、Z2` });
+  const candidate = await screen.findByRole('button', { name: `試験部品 ${partNumber} M1、Z2 切削` });
   if (search) {
     const fields = within(screen.getByRole('group', { name: '探す項目' }));
     expect(fields.getByRole('button', { name: 'すべて' })).toHaveAttribute('aria-pressed', 'true');
     expect(fields.getAllByRole('button').map((button) => button.textContent)).toEqual(['すべて', '機種名', '品番', '品名']);
-    const other = screen.getByRole('button', { name: '— OTHER-1' });
+    const other = screen.getByRole('button', { name: '— OTHER-1 検査' });
     fireEvent.click(fields.getByRole('button', { name: '機種名' }));
     fireEvent.click(screen.getByRole('button', { name: '英数' }));
     fireEvent.click(screen.getByRole('button', { name: 'Z' }));
@@ -84,7 +91,7 @@ async function selectPart(search = false) {
     fireEvent.click(fields.getByRole('button', { name: '品番' }));
     expect(screen.getByRole('button', { name: 'Z' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'S' }));
-    expect(screen.queryByRole('button', { name: '— OTHER-1' })).not.toBeInTheDocument();
+    expect(other).not.toBeInTheDocument();
   }
   fireEvent.click(candidate);
   return screen.findByRole('region', { name: '下書き 1/2' });
@@ -94,8 +101,8 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(listPhotoDraftParts).mockResolvedValue({
     parts: [
-      { partNumber, partName: '試験部品', machineNames: ['ｍ１', 'Ｚ２'] },
-      { partNumber: 'OTHER-1', partName: null, machineNames: [] },
+      partCandidate,
+      { partNumber: 'OTHER-1', shootingTarget: '検査', partName: null, machineNames: [] },
     ],
   });
   vi.mocked(getPhotoDraft).mockResolvedValue(draft);
@@ -111,6 +118,60 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('photo process draft', () => {
+  it('offers both targets for a legacy part URL and loads only the selected target', async () => {
+    const grinding = '研削';
+    vi.mocked(listPhotoDraftParts).mockResolvedValue({
+      parts: [partCandidate, { ...partCandidate, shootingTarget: grinding }],
+    });
+    vi.mocked(getPhotoDraft).mockImplementation(async (_part, target) => target === grinding
+      ? { ...draft, shootingTarget: grinding, photos: [makePhoto(9, grinding, 1)] } : draft);
+
+    const client = show(`?part=${partNumber}&keep=1`);
+    const dialog = within(await screen.findByRole('dialog', { name: '品番を探す' }));
+    const cuttingRow = dialog.getByRole('button', { name: `試験部品 ${partNumber} M1、Z2 切削` });
+    const grindingRow = dialog.getByRole('button', { name: `試験部品 ${partNumber} M1、Z2 研削` });
+    expect(within(document.querySelector<HTMLElement>('.photo-process-top')!).getByText('品番')).toBeInTheDocument();
+    expect(getPhotoDraft).not.toHaveBeenCalled();
+    expect(requestPhotoProcessSuggestions).not.toHaveBeenCalled();
+    expect(within(cuttingRow).getByText('切削')).toHaveClass('bg-[#4a3413]', 'text-[#ffd08a]');
+    expect(within(grindingRow).getByText('研削')).toHaveClass('bg-[#1f3b5c]', 'text-[#9fd0ff]');
+
+    fireEvent.click(cuttingRow);
+    const paper = within(await screen.findByRole('region', { name: '下書き 1/2' }));
+    expect(paper.getByText(`${partNumber} 試験部品 切削`)).toBeInTheDocument();
+    expect(paper.getByRole('button', { name: '切削 手順1' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '研削 手順1' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: partNumber }));
+    fireEvent.click(screen.getByRole('button', { name: `試験部品 ${partNumber} M1、Z2 研削` }));
+    expect(await screen.findByRole('button', { name: '研削 手順1' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '切削 手順1' })).not.toBeInTheDocument();
+    expect(getPhotoDraft).toHaveBeenLastCalledWith(partNumber, grinding, expect.any(AbortSignal));
+    expect(client.getQueryData(['assembly', 'photo-process-draft', partNumber, shootingTarget])).toMatchObject({ shootingTarget });
+    expect(screen.getByRole('button', { name: partNumber }).nextElementSibling).toHaveTextContent(grinding);
+    const params = new URLSearchParams(screen.getByLabelText('検索パラメータ').textContent ?? '');
+    expect(Object.fromEntries(params)).toEqual({ part: partNumber, target: grinding, keep: '1' });
+    expect(requestPhotoProcessSuggestions).toHaveBeenCalledExactlyOnceWith(partNumber);
+  });
+
+  it('selects the only target for a legacy part URL', async () => {
+    show(`?part=${partNumber}`);
+    expect(await screen.findByRole('button', { name: '切削 手順1' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '品番を探す' })).not.toBeInTheDocument();
+    expect(getPhotoDraft).toHaveBeenCalledWith(partNumber, shootingTarget, expect.any(AbortSignal));
+    expect(new URLSearchParams(screen.getByLabelText('検索パラメータ').textContent ?? '').get('target')).toBe(shootingTarget);
+  });
+
+  it('opens and confirms a photo when the API canonicalizes the URL target', async () => {
+    vi.mocked(getPhotoDraft).mockResolvedValue({ ...draft, photos: [photos[0]] });
+    vi.mocked(confirmDraftPhoto).mockResolvedValue({ id: 92, badgeId: second.id, values: [], text: '' });
+    show(`?part=${partNumber}&target=${encodeURIComponent('切削工程')}`);
+    const editor = within(screen.getByRole('complementary', { name: '写真の確定' }));
+    fireEvent.click(await editor.findByRole('button', { name: '研削' }));
+    fireEvent.click(editor.getByRole('button', { name: '確定' }));
+    expect(await screen.findByLabelText('確定済み')).toBeInTheDocument();
+  });
+
   it('loads metrics when opened and displays weekly values, empty cells and the learning summary', async () => {
     const get = vi.spyOn(api, 'get').mockResolvedValueOnce({ data: {
       weeks: [
@@ -157,7 +218,7 @@ describe('photo process draft', () => {
     const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: { documentId: 'new-draft' } });
     const confirmed = { ...photos[0], confirmation: { id: 9, badgeId: first.id, text: '削る', values: [] } };
     vi.mocked(getPhotoDraft).mockResolvedValue({
-      partNumber, partName: '試験部品', machineNames: ['試験機'], photos: [confirmed, ...photos.slice(1)],
+      ...draft, photos: [confirmed, ...photos.slice(1)],
     });
     show();
     await selectPart();
@@ -165,7 +226,7 @@ describe('photo process draft', () => {
     expect(create).toBeEnabled();
     fireEvent.click(create);
     expect(await screen.findByRole('heading', { name: '要領書 new-draft' })).toBeInTheDocument();
-    expect(post).toHaveBeenCalledExactlyOnceWith(`/assembly/photo-process-annotations/parts/${partNumber}/procedure-draft`);
+    expect(post).toHaveBeenCalledExactlyOnceWith(`/assembly/photo-process-annotations/parts/${partNumber}/procedure-draft`, { shootingTarget });
     fireEvent.click(screen.getByRole('button', { name: '一覧へ戻る' }));
     expect(await screen.findByRole('heading', { name: '要領書の一覧' })).toBeInTheDocument();
   });
@@ -184,9 +245,9 @@ describe('photo process draft', () => {
     expect(listPhotoDraftParts).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
     expect(screen.getAllByText('試験機')).toHaveLength(3);
     expect(within(page).getAllByRole('button').map((row) => row.getAttribute('aria-label')))
-      .toEqual(['切削 手順1', '切削 手順2', '研削 手順1', '研削 手順2']);
+      .toEqual(['切削 手順1', '切削 手順2', '切削 手順3', '切削 手順4']);
     const nextPage = screen.getByRole('region', { name: '下書き 2/2' });
-    expect(within(nextPage).getByRole('heading', { name: '研削' })).toBeInTheDocument();
+    expect(within(nextPage).getByRole('button', { name: '切削 手順5' })).toBeInTheDocument();
     expect(within(nextPage).getAllByRole('button')).toHaveLength(1);
     expect(screen.getByLabelText('確定数')).toHaveTextContent('0 / 5');
 
@@ -218,7 +279,7 @@ describe('photo process draft', () => {
 
   it('clears the edited field warning, highlights AI text until edit, and saves the original suggestion', async () => {
     vi.mocked(getPhotoDraft).mockResolvedValue({
-      partNumber, partName: '試験部品', machineNames: [],
+      ...draft, machineNames: [],
       photos: [{ ...photos[0], suggestion }, ...photos.slice(1)],
     });
     vi.mocked(requestPhotoProcessSuggestions).mockRejectedValue(new Error('generation unavailable'));
@@ -309,7 +370,7 @@ describe('photo process draft', () => {
     fireEvent.click(within(page).getByRole('button', { name: '切削 手順2' }));
     const input = await editor.findByLabelText('切込み');
     expect(getPhotoDraft).toHaveBeenCalledTimes(3);
-    expect(getPhotoDraft).toHaveBeenLastCalledWith(partNumber, expect.any(AbortSignal));
+    expect(getPhotoDraft).toHaveBeenLastCalledWith(partNumber, shootingTarget, expect.any(AbortSignal));
     expect(input).toHaveValue('0.4');
     fireEvent.change(input, { target: { value: '0.25' } });
     fireEvent.change(editor.getByLabelText('文章'), { target: { value: '入力中' } });
@@ -318,7 +379,7 @@ describe('photo process draft', () => {
       ...draft,
       photos: [photos[0], { ...photos[1], suggestion: { ...suggestion, text: '新しい案。' } }, ...photos.slice(2)],
     });
-    await act(() => client.invalidateQueries({ queryKey: ['assembly', 'photo-process-draft', partNumber] }));
+    await act(() => client.invalidateQueries({ queryKey: ['assembly', 'photo-process-draft', partNumber, shootingTarget] }));
     expect(getPhotoDraft).toHaveBeenCalledTimes(4);
     expect(editor.getByLabelText('切込み')).toHaveValue('0.25');
     expect(editor.getByLabelText('文章')).toHaveValue('入力中');

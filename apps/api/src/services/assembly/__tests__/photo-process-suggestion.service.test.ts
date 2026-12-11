@@ -37,10 +37,10 @@ afterEach(() => {
 
 it('does no draft read or inference with generation disabled', async () => {
   env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED = 'false';
-  const readDraft = vi.fn();
+  const readDraftPhotos = vi.fn();
   const complete = vi.fn<TextCompletionPort['complete']>();
-  await new PhotoProcessSuggestionService(undefined, { readDraft }, { complete }).generateForPart('DISABLED');
-  expect(readDraft).not.toHaveBeenCalled();
+  await new PhotoProcessSuggestionService(undefined, { readDraftPhotos }, { complete }).generateForPart('DISABLED');
+  expect(readDraftPhotos).not.toHaveBeenCalled();
   expect(complete).not.toHaveBeenCalled();
 });
 
@@ -122,8 +122,8 @@ describe('nightly photo process learning', () => {
     const hash = createHash('sha256').update(JSON.stringify(first.candidates)).digest('hex').slice(0, 8);
     expect(result?.generator.promptVersion).toBe(`${PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION}+examples.${hash}`);
     complete.mockClear();
-    const readDraft = vi.fn().mockResolvedValue({ photos: [{ ...photo, sha256, suggestion: result }] });
-    await new PhotoProcessSuggestionService(db, { readDraft }, { complete }).generateForPart(photo.partNumber);
+    const readDraftPhotos = vi.fn().mockResolvedValue([{ ...photo, sha256, suggestion: result }]);
+    await new PhotoProcessSuggestionService(db, { readDraftPhotos }, { complete }).generateForPart(photo.partNumber);
     expect(complete).not.toHaveBeenCalled();
   });
 
@@ -298,8 +298,8 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
     expect(complete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       useCase: 'business_hermes', temperature: 0, jsonOutput: true,
     }));
-    const draft = await annotations.readDraft(part);
-    const suggestions = new Map(draft.photos.map((photo) => [photo.shootingTarget, photo.suggestion]));
+    const photos = await annotations.readDraftPhotos(part);
+    const suggestions = new Map(photos.map((photo) => [photo.shootingTarget, photo.suggestion]));
     expect(suggestions.get(pending.shootingTarget)).toEqual({
       badgeId: 'b3', values: [{ ...value, definitionVersion: 1 }],
       text: `${pending.shootingTarget}：研削（仕上げ寸法 20mm）。`, checks: [],
@@ -317,7 +317,7 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
     const part = `${partPrefix}-HIDE`;
     const holdout = await addPhoto(part, 'HIDDEN', 'holdout');
     await seedSuggestion(holdout, PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION);
-    expect((await annotations.readDraft(part)).photos).toEqual([expect.objectContaining({ suggestion: null })]);
+    expect((await annotations.readDraft(part, holdout.shootingTarget)).photos).toEqual([expect.objectContaining({ suggestion: null })]);
   });
 
   it('retries a failed call next time, saves invalid output once per prompt version, then replaces an older suggestion', async () => {
@@ -338,9 +338,9 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
     await service.generateForPart(part);
 
     expect(complete).toHaveBeenCalledTimes(4);
-    const draft = await annotations.readDraft(part);
+    const photos = await annotations.readDraftPhotos(part);
     const suggestionOf = (photo: { shootingTarget: string }) =>
-      draft.photos.find(({ shootingTarget }) => shootingTarget === photo.shootingTarget)?.suggestion;
+      photos.find(({ shootingTarget }) => shootingTarget === photo.shootingTarget)?.suggestion;
     // The retried photo receives the malformed reply, then the next photo gets a valid one.
     expect(suggestionOf(failed)).toEqual({
       badgeId: null, values: [], text: '', checks: [],
@@ -358,7 +358,7 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
     const second = `${partPrefix}-QUEUE-B`;
     await addPhoto(first, 'QUEUE-A', 'improvement');
     await addPhoto(second, 'QUEUE-B', 'improvement');
-    const readDraft = vi.fn((part: string) => annotations.readDraft(part));
+    const readDraftPhotos = vi.fn((part: string) => annotations.readDraftPhotos(part));
     let start!: () => void;
     let release!: () => void;
     const started = new Promise<void>((resolve) => { start = resolve; });
@@ -368,8 +368,8 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
       await blocked;
       return completion;
     }).mockResolvedValue(completion);
-    const firstService = new PhotoProcessSuggestionService(db, { readDraft }, { complete });
-    const secondService = new PhotoProcessSuggestionService(db, { readDraft }, { complete });
+    const firstService = new PhotoProcessSuggestionService(db, { readDraftPhotos }, { complete });
+    const secondService = new PhotoProcessSuggestionService(db, { readDraftPhotos }, { complete });
 
     const jobs = [
       firstService.generateForPart(first),
@@ -377,14 +377,14 @@ describe.skipIf(!databaseUrl)('photo process suggestions with migrated PostgreSQ
       firstService.generateForPart(` ${second.toLowerCase()} `),
     ];
     await Promise.race([started, Promise.all(jobs)]);
-    const draftReadsWhileBlocked = readDraft.mock.calls.map(([part]) => part);
+    const draftReadsWhileBlocked = readDraftPhotos.mock.calls.map(([part]) => part);
     const callsWhileBlocked = complete.mock.calls.length;
     release();
     await Promise.all(jobs);
 
     expect(draftReadsWhileBlocked).toEqual([first]);
     expect(callsWhileBlocked).toBe(1);
-    expect(readDraft.mock.calls).toEqual([[first], [second]]);
+    expect(readDraftPhotos.mock.calls).toEqual([[first], [second]]);
     expect(complete.mock.calls.map(([request]) => JSON.parse(request.messages[1].content.split('\n').at(-1)!).partNumber))
       .toEqual([first, second]);
   });
