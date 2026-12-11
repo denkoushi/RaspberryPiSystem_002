@@ -10,7 +10,7 @@ import {
 } from '../../../api/domains/assembly/photo-process-annotations';
 import { useNearViewportOnce } from '../../../hooks/useNearViewportOnce';
 import { useArmedNfcRead } from '../../kiosk/inventory/setup/useArmedNfcRead';
-import { normalizeFullMachineName, normalizeMachineName } from '../../kiosk/productionSchedule/machineName';
+import { normalizeFullMachineName, normalizeMachineName, uniqueFullMachineNames } from '../../kiosk/productionSchedule/machineName';
 import { normalizeViewerValue } from '../../kiosk/viewer/viewerSearch';
 import { SearchKeyboardOverlay } from '../../kiosk/viewer/ViewerSearchOverlay';
 import { WorkInstructionEditorIcon } from '../../work-instructions/WorkInstructionEditorControls';
@@ -26,6 +26,8 @@ import './photo-process-draft.css';
 const photosPerPage = 4;
 const aiValueClass = '!bg-amber-400 !text-slate-950';
 const partSearchWords = { all: '', machine: '', number: '', name: '' };
+/** Ten 52px keys, their gaps and the panel's padding (ViewerSearchKeyboard compact). */
+const partSearchPanelWidth = 604;
 const partSearchFields: [keyof typeof partSearchWords, string][] = [['all', 'すべて'], ['machine', '機種名'], ['number', '品番'], ['name', '品名']];
 const sources = [
   { id: '', label: '' },
@@ -47,6 +49,9 @@ export function PhotoProcessDraftPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const part = searchParams.get('part') ?? '';
   const [searchingParts, setSearchingParts] = useState(false);
+  const [partSearchAnchor, setPartSearchAnchor] = useState({ left: 0, top: 0 });
+  const screen = useRef<HTMLElement>(null);
+  const partButton = useRef<HTMLButtonElement>(null);
   const [selection, setSelection] = useState<Selection>();
   const [showBadges, setShowBadges] = useState(false);
   const [showMetrics, setShowMetrics] = useState(false);
@@ -67,7 +72,7 @@ export function PhotoProcessDraftPage() {
     const machineLabel = row.machineNames.map((value) => normalizeMachineName(value)).filter(Boolean).join('、');
     return { row, number, name, machine, machineLabel, all: [machine, number, name].join('\n') };
   }), [parts.data]);
-  const draft = useQuery({ queryKey: draftKey(part), queryFn: ({ signal }) => getPhotoDraft(part, signal), enabled: Boolean(part) });
+  const draft = useQuery({ queryKey: draftKey(part), queryFn: ({ signal }) => getPhotoDraft(part, signal).then((data) => ({ ...data, machineNames: uniqueFullMachineNames(data.machineNames) })), enabled: Boolean(part) });
   const photos = draft.data?.photos ?? [];
   const confirmedCount = photos.filter((photo) => photo.confirmation).length;
   const { refetch } = draft;
@@ -129,12 +134,23 @@ export function PhotoProcessDraftPage() {
   });
   const busy = confirmation.isPending || procedure.isPending;
   const badgeList = badges.data ?? [];
+  const openPartSearch = () => {
+    procedure.reset();
+    // The search opens as a panel right under the 品番 button, so the pointer stays near it.
+    const box = screen.current?.getBoundingClientRect();
+    const button = partButton.current?.getBoundingClientRect();
+    if (box && button) {
+      const left = Math.max(8, Math.min(button.left - box.left, box.width - partSearchPanelWidth - 8));
+      setPartSearchAnchor({ left, top: button.bottom - box.top + (screen.current?.scrollTop ?? 0) + 6 });
+    }
+    setSearchingParts(true);
+  };
 
   return (
-    <section className="photo-process photo-process-screen" aria-label="写真の工程バッジ">
+    <section ref={screen} className="photo-process photo-process-screen" aria-label="写真の工程バッジ">
       <header className="photo-process-top" inert={searchingParts}>
         <Link to={workshop}>戻る</Link>
-        <button type="button" disabled={busy} onClick={() => { procedure.reset(); setSearchingParts(true); }}>{part || '品番'}</button>
+        <button ref={partButton} type="button" disabled={busy} onClick={openPartSearch}>{part || '品番'}</button>
         {draft.data?.machineNames.map((name) => <span className="photo-process-model" key={name}>{name}</span>)}
         <output className="photo-process-count" aria-label="確定数">{confirmedCount} / {photos.length}</output>
         <button type="button" disabled={!confirmedCount || busy} onClick={() => procedure.mutate(part)}>要領書の下書きを作る</button>
@@ -165,11 +181,15 @@ export function PhotoProcessDraftPage() {
       {showBadges && <PhotoProcessBadgeDialog badges={badgeList} onClose={() => setShowBadges(false)} />}
       {showMetrics && <PhotoProcessMetricsDialog onClose={() => setShowMetrics(false)} />}
       {searchingParts && <div className="photo-process-part-search">
-        <SearchKeyboardOverlay fields={partSearchFields} index={partIndex} initialWords={partSearchWords}
+        <button type="button" tabIndex={-1} aria-label="閉じる" className="photo-process-part-search-backdrop"
+          style={{ top: partSearchAnchor.top - 6 }} onClick={() => setSearchingParts(false)} />
+        <div role="dialog" aria-label="品番を探す" className="photo-process-part-search-panel"
+          style={{ left: partSearchAnchor.left, top: partSearchAnchor.top, maxHeight: `calc(100% - ${partSearchAnchor.top + 8}px)` }}>
+        <SearchKeyboardOverlay compact fields={partSearchFields} index={partIndex} initialWords={partSearchWords}
           onClose={() => setSearchingParts(false)}
           renderHit={({ row, machineLabel }) => (
             <button key={row.partNumber} type="button" disabled={busy}
-              className="block w-full border-b border-inv-line px-4 py-3 text-left text-inv-text"
+              className="block w-full border-b border-inv-line px-3.5 py-2 text-left text-inv-text"
               onClick={() => {
                 setSearchParams((previous) => {
                   const next = new URLSearchParams(previous);
@@ -180,8 +200,8 @@ export function PhotoProcessDraftPage() {
                 confirmation.reset();
                 setSearchingParts(false);
               }}>
-              <span className="block truncate text-2xl font-black">{row.partName || '—'}</span>
-              <span className="text-lg text-inv-muted">
+              <span className="block truncate text-xl font-black">{row.partName || '—'}</span>
+              <span className="text-[15px] text-inv-muted">
                 <b className="font-mono text-inv-text">{row.partNumber}</b>{machineLabel && `\u3000${machineLabel}`}
               </span>
             </button>
@@ -190,6 +210,7 @@ export function PhotoProcessDraftPage() {
         {parts.isLoadingError && <p className="absolute left-4 top-3 z-20" role="alert">
           {readAssemblyApiErrorMessage(parts.error, '品番を取得できませんでした')}
         </p>}
+        </div>
       </div>}
     </section>
   );
