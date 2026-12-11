@@ -3914,6 +3914,13 @@ model AssemblyProcedureDocumentFeedbackOptOut {
   createdAt      DateTime @default(now())
 }
 
+model AssemblyProcedureDocumentMailDelivery {
+  revisionRootId String   @id
+  enabled        Boolean
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
+}
+
 /// 組立手順書の外部取込元。手動登録は行を持たず MANUAL と解釈する。
 model AssemblyProcedureDocumentSourceRecord {
   id                   String                          @id @default(uuid())

@@ -51,7 +51,14 @@ export type ProcedureManualOverviewItemDto = {
   thumbnailPageUrl: string | null;
 };
 
-export type ProcedureManualAssignmentOverviewItemDto = ProcedureManualOverviewItemDto & ProcedureManualModelDto & { processId: string; subjectKind?: 'COMMON'; category?: string; target?: string; kanaRow?: string | null };
+export type ProcedureManualAssignmentOverviewItemDto = ProcedureManualOverviewItemDto & ProcedureManualModelDto & {
+  processId: string;
+  mailDeliveryEnabled: boolean;
+  subjectKind?: 'COMMON';
+  category?: string;
+  target?: string;
+  kanaRow?: string | null;
+};
 
 export type ProcedureManualOverviewDto = {
   processes: { processId: string; count: number; items: ProcedureManualAssignmentOverviewItemDto[] }[];

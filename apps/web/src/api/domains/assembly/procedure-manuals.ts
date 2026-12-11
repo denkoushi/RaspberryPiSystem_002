@@ -64,6 +64,13 @@ export async function getProcedureManualOverview(processId?: string, published?:
   return data;
 }
 
+export async function setProcedureManualMailDelivery(documentId: string, enabled: boolean) {
+  const { data } = await api.put<{ mailDeliveryEnabled: boolean }>(
+    `/assembly/procedure-manuals/documents/${encodeURIComponent(documentId)}/mail-delivery`, { enabled }
+  );
+  return data;
+}
+
 export async function getProcedureManualModelOverview(modelCodeKey: string) {
   const { data } = await api.get<import('../../../features/assembly/types').ProcedureManualModelOverviewDto>(
     `/assembly/procedure-manuals/models/${encodeURIComponent(modelCodeKey)}/overview`

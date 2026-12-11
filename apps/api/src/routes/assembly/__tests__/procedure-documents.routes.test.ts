@@ -9,7 +9,10 @@ import {
   type AssemblyProcedureDocumentRouteOptions
 } from '../procedure-documents.js';
 
-beforeEach(() => { vi.spyOn(prisma.assemblyProcedureDocumentEditLease, 'findUnique').mockResolvedValue(null); });
+beforeEach(() => {
+  vi.spyOn(prisma.assemblyProcedureDocumentEditLease, 'findUnique').mockResolvedValue(null);
+  vi.spyOn(prisma.assemblyProcedureDocumentRevision, 'findMany').mockResolvedValue([]);
+});
 
 const documentId = '00000000-0000-4000-8000-000000000001';
 const now = new Date('2026-08-21T00:00:00.000Z');
@@ -91,6 +94,7 @@ describe('assembly procedure document routes', () => {
     const root = '00000000-0000-4000-8000-000000000002';
     const findDocument = vi.spyOn(prisma.assemblyProcedureDocument, 'findUnique')
       .mockResolvedValue({ revisionMetadata: { revisionRootId: root } } as never);
+    vi.mocked(prisma.assemblyProcedureDocumentRevision.findMany).mockResolvedValueOnce([{ documentId, revisionRootId: root }] as never);
     const sections = { questions: ['どこを測る？'], missing: [], unclear: [], ideas: [] };
     const findFeedback = vi.spyOn(prisma.assemblyProcedureDocumentFeedback, 'findFirst')
       .mockResolvedValue({ id: 'feedback-1', ratings: [{ section: 'questions', itemIndex: 0, verdict: 'useful' }], revisionNumber: 1, createdAt: now, ...sections } as never);
