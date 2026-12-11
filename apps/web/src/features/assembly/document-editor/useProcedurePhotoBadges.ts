@@ -38,3 +38,9 @@ export function editorPhotoBadge(image: AssemblyProcedureImageOverlayElement, vi
   if (view.shootingTarget) return inherited[view.shootingTarget];
   return Object.values(inherited).sort((a, b) => b.id - a.id)[0];
 }
+
+/** The enabled badge definition shown for a photo, shared by its tag on the canvas and the inspector section. */
+export function editorPhotoBadgeDefinition(image: AssemblyProcedureImageOverlayElement, view: ProcedurePhotoBadges) {
+  const selection = editorPhotoBadge(image, view);
+  return { selection, badge: view.badges.find(badge => badge.enabled && badge.id === selection?.badgeId) };
+}

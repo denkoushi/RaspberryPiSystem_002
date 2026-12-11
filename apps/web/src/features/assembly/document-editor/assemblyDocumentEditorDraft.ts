@@ -234,7 +234,8 @@ export function overlayDraftReducer(
       return { ...element, photoProcessBadge: before.photoProcessBadge };
     }
     if (element.kind !== 'TEXT') return element;
-    if (!photoLinksEnabled) return element.linkedPhotoId ? { ...element, linkedPhotoId: null } : element;
+    // Leave links alone until the document is known to allow them; the API clears them for imported documents.
+    if (!photoLinksEnabled) return element;
     if (action.type === 'duplicate' && element.linkedPhotoId) {
       const copiedPhotoId = element.linkedPhotoId === action.sourceId ? action.id : action.attachedIds.get(element.linkedPhotoId);
       if (!before && copiedPhotoId && photos.get(copiedPhotoId) === element.pageIndex) {

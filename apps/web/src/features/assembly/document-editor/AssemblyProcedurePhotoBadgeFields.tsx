@@ -3,7 +3,7 @@ import { useId, useState } from 'react';
 
 import { PhotoProcessBadgeField, PhotoProcessBadgePill } from '../procedure-manuals/PhotoProcessBadgeControls';
 
-import { editorPhotoBadge, type ProcedurePhotoBadges } from './useProcedurePhotoBadges';
+import { editorPhotoBadgeDefinition, type ProcedurePhotoBadges } from './useProcedurePhotoBadges';
 
 const pillClass = 'inline-flex min-h-9 w-full items-center justify-center rounded-full px-1 text-sm font-bold text-slate-900';
 
@@ -16,8 +16,7 @@ export function AssemblyProcedurePhotoBadgeFields({ image, view, disabled, onTar
 }) {
   const [open, setOpen] = useState(false);
   const fieldsId = useId();
-  const selection = editorPhotoBadge(image, view);
-  const badge = view.badges.find(item => item.enabled && item.id === selection?.badgeId);
+  const { selection, badge } = editorPhotoBadgeDefinition(image, view);
   const fields = badge?.fields.filter(field => !field.retired) ?? [];
   const values = selection?.values.filter(value => fields.some(field =>
     field.id === value.fieldId && field.definitionVersion === value.definitionVersion)) ?? [];

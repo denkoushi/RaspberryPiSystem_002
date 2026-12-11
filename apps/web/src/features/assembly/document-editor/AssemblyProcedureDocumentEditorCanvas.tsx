@@ -15,7 +15,7 @@ import { PhotoProcessBadgePill } from '../procedure-manuals/PhotoProcessBadgeCon
 
 import { InlineTextEditor, type InlineTextFlush, type InlineTextElement } from './InlineTextEditor';
 import { snapOverlayBBox, type SnapGuide, type SnapMode } from './overlaySnap';
-import { editorPhotoBadge, type ProcedurePhotoBadges } from './useProcedurePhotoBadges';
+import { editorPhotoBadgeDefinition, type ProcedurePhotoBadges } from './useProcedurePhotoBadges';
 
 import type { MaterialDropPreview } from './useMaterialDrag';
 import type { AssemblyProcedureOverlayAssetDto } from '../types';
@@ -138,8 +138,7 @@ export const AssemblyProcedureDocumentEditorCanvas = memo(function AssemblyProce
   const linkedPhoto = linkedPhotoId ? elements.find(element => element.id === linkedPhotoId) : undefined;
   const badgeFor = (element: AssemblyProcedureOverlayElement) => {
     if (!photoBadges || !isPhoto(element)) return undefined;
-    const selection = editorPhotoBadge(element, photoBadges);
-    return photoBadges.badges.find(badge => badge.enabled && badge.id === selection?.badgeId);
+    return editorPhotoBadgeDefinition(element, photoBadges).badge;
   };
   const linkColor = linkedPhoto && badgeFor(linkedPhoto)?.color || '#5fc3e8';
   const overlay = (

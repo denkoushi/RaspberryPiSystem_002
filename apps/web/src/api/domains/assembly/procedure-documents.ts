@@ -70,8 +70,7 @@ export async function saveAssemblyProcedureDocumentOverlays(input: {
     `/assembly/procedure-documents/${encodeURIComponent(input.id)}/overlays`,
     {
       expectedEditVersion: input.expectedEditVersion,
-      elements: input.elements.map(element => element.kind === 'TEXT'
-        ? { ...element, linkedPhotoId: element.linkedPhotoId ?? null } : element),
+      elements: input.elements,
       ...(input.shootingTarget ? { shootingTarget: input.shootingTarget } : {}),
       ...(input.appliedCaptionElementIds ? { appliedCaptionElementIds: input.appliedCaptionElementIds } : {})
     },
