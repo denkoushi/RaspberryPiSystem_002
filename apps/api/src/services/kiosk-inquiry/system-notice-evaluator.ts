@@ -3,6 +3,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-heartbeat-alert-policy.js';
 
+import { evaluateAlertsInboxNotice } from './alerts-inbox-notice.js';
 import { evaluateDgxBackupNotice } from './dgx-backup-notice.js';
 import { evaluateClientClockSkewNotices } from './client-clock-skew-notice.js';
 import { evaluatePi5BackupNotices } from './pi5-backup-notice.js';
@@ -27,6 +28,7 @@ export async function evaluateSystemNotices(now = new Date()): Promise<void> {
   } catch (err) {
     logger.warn({ err }, '[SystemNotice] Pi5 backup evaluation failed');
   }
+  await evaluateAlertsInboxNotice(now);
   await evaluatePi5ExpiryNotices(now);
   try {
     await evaluateClientClockSkewNotices(now);
