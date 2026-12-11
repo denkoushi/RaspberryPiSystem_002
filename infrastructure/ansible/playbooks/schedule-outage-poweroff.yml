@@ -1,0 +1,102 @@
+---
+# Standalone: not part of the standard deploy. Install a guarded one-shot
+# power off timer before a planned factory outage. Always use an exact --limit.
+#
+# Example:
+#   ansible-playbook -i inventory.yml playbooks/schedule-outage-poweroff.yml \
+#     --limit <host> -e outage_poweroff_schedule_approved=true \
+#     -e outage_id=20261205 \
+#     -e "outage_poweroff_window_start='2026-12-05 06:00'" \
+#     -e "outage_poweroff_window_end='2026-12-05 06:30'" \
+#     -e "outage_power_cut_at='2026-12-05 07:00'"
+- name: Schedule a guarded planned-outage power off
+  hosts: all
+  gather_facts: false
+  become: true
+  vars:
+    outage_poweroff_guard_path: /usr/local/sbin/outage-poweroff-guard
+
+  pre_tasks:
+    - name: Require schedule approval, id format and an explicit limit
+      ansible.builtin.assert:
+        that:
+          - outage_poweroff_schedule_approved | default(false) | bool
+          - ansible_limit is defined
+          - outage_id | default('') is match('^[0-9]{8}(-[a-z0-9]+)?$')
+          - outage_poweroff_window_start | default('') is match('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$')
+          - outage_poweroff_window_end | default('') is match('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$')
+          - outage_power_cut_at | default('') is match('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$')
+        fail_msg: >-
+          Set outage_poweroff_schedule_approved=true only for the approved
+          outage, pass an exact --limit, a valid outage_id and times as
+          'YYYY-MM-DD HH:MM' (Asia/Tokyo).
+      run_once: true
+
+    # Japan has no DST, so the fixed +09:00 offset equals Asia/Tokyo and needs
+    # no tzdata on the controller.
+    - name: Compute window epochs on the controller
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json, sys, time
+            from datetime import datetime, timedelta, timezone
+            jst = timezone(timedelta(hours=9))
+            def epoch(text):
+                return int(datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=jst).timestamp())
+            print(json.dumps({"start": epoch(sys.argv[1]), "end": epoch(sys.argv[2]),
+                              "cut": epoch(sys.argv[3]), "now": int(time.time())}))
+          - "{{ outage_poweroff_window_start }}"
+          - "{{ outage_poweroff_window_end }}"
+          - "{{ outage_power_cut_at }}"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      check_mode: false
+      changed_when: false
+      register: outage_poweroff_epoch_result
+
+    - name: Validate the power off window before touching hosts
+      ansible.builtin.assert:
+        that:
+          - outage_poweroff_epochs.start < outage_poweroff_epochs.end
+          - outage_poweroff_epochs.end - outage_poweroff_epochs.start <= 3600
+          - outage_poweroff_epochs.end <= outage_poweroff_epochs.cut
+          - outage_poweroff_epochs.start > outage_poweroff_epochs.now
+        fail_msg: >-
+          The window must be at most 1 hour, start in the future and end
+          before the power cut.
+      vars:
+        outage_poweroff_epochs: "{{ outage_poweroff_epoch_result.stdout | from_json }}"
+      run_once: true
+
+  tasks:
+    - name: Install the guard script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/outage-poweroff/outage-poweroff-guard.sh"
+        dest: "{{ outage_poweroff_guard_path }}"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Render the power off service and timer
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/outage-poweroff.{{ item }}.j2"
+        dest: "/etc/systemd/system/outage-poweroff-{{ outage_id }}.{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        outage_poweroff_epochs: "{{ outage_poweroff_epoch_result.stdout | from_json }}"
+      loop:
+        - service
+        - timer
+      register: outage_poweroff_units
+
+    - name: Reload systemd and enable the timer
+      ansible.builtin.systemd:
+        name: "outage-poweroff-{{ outage_id }}.timer"
+        daemon_reload: "{{ outage_poweroff_units.changed }}"
+        enabled: true
+        state: started

@@ -1,0 +1,11 @@
+[Unit]
+Description=Planned outage power off {{ outage_id }} window start
+
+[Timer]
+Unit=outage-poweroff-{{ outage_id }}.service
+OnCalendar={{ outage_poweroff_window_start }}:00 Asia/Tokyo
+Persistent=false
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

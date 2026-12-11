@@ -1,0 +1,10 @@
+[Unit]
+Description=Planned outage power off {{ outage_id }} (guarded)
+
+[Service]
+Type=oneshot
+Environment=LC_ALL=C TZ=Asia/Tokyo
+# Exit 1-254 from the guard skips the unit; that is the intended skip path.
+ExecCondition={{ outage_poweroff_guard_path }} {{ outage_poweroff_epochs.start }} {{ outage_poweroff_epochs.end }}
+ExecStart=/usr/bin/systemctl disable --now outage-poweroff-{{ outage_id }}.timer
+ExecStart=/usr/bin/systemctl poweroff
