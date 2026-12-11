@@ -6,8 +6,8 @@ import { ApiError } from '../../../lib/errors.js';
 import { DAY_MS } from '../../../lib/jst-date.js';
 import { prisma } from '../../../lib/prisma.js';
 import { parseWeeklySummaryRecipients } from './weekly-summary-mail.js';
+import type { WeeklySummaryKind } from './weekly-summary.config.js';
 
-const SETTINGS_KEY = 'default';
 const TIME_PATTERN = /^(?:[5-9]|1[0-2]):(?:00|30)$/;
 const NO_TO = '自動送信には宛先が1件以上要ります';
 const NO_DOMAIN = '送信先のドメインが設定されていません';
@@ -65,10 +65,14 @@ function legacySchedule(cron: string) {
   return { weekday: 1, time: '7:00' };
 }
 
-export async function loadWeeklySummarySendSettings() {
+export async function loadWeeklySummarySendSettings(kind: WeeklySummaryKind = 'default') {
   const domain = env.ASSEMBLY_PROCEDURE_MAIL_DOMAIN ?? null;
-  const row = await prisma.weeklySummarySendSettings.findUnique({ where: { key: SETTINGS_KEY } });
+  const row = await prisma.weeklySummarySendSettings.findUnique({ where: { key: kind } });
   if (!row) {
+    if (kind === 'procedure-manuals') {
+      const settings: WeeklySummarySendSettings = { enabled: false, weekday: 1, time: '7:00', recipients: [] };
+      return { settings, domain, cron: weeklySummaryCron(settings), to: [], cc: [], scheduleEffectiveFrom: null };
+    }
     const cron = env.WEEKLY_SUMMARY_CRON;
     const to = parseWeeklySummaryRecipients(env.WEEKLY_SUMMARY_RECIPIENTS, domain ?? undefined);
     const localParts = new Set(to.map((address) => address.split('@')[0]!.toLowerCase()));
@@ -87,11 +91,11 @@ export async function loadWeeklySummarySendSettings() {
   return { settings, domain, cron: weeklySummaryCron(settings), to: addresses('to'), cc: addresses('cc'), scheduleEffectiveFrom };
 }
 
-export async function saveWeeklySummarySendSettings(settings: WeeklySummarySendSettings) {
+export async function saveWeeklySummarySendSettings(settings: WeeklySummarySendSettings, kind: WeeklySummaryKind = 'default') {
   const domain = env.ASSEMBLY_PROCEDURE_MAIL_DOMAIN ?? null;
   if (settings.enabled && !domain) throw new ApiError(400, NO_DOMAIN);
   const { enabled, weekday, time, recipients } = settings;
-  const where = { key: SETTINGS_KEY };
+  const where = { key: kind };
   await prisma.$transaction(async ({ weeklySummarySendSettings }) => {
     // 宛先の upsert で行をロックしてから、有効時刻を変えるか判定する。
     const previous = await weeklySummarySendSettings.upsert({

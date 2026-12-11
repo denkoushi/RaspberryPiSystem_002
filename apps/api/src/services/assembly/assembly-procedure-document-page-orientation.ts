@@ -8,7 +8,7 @@ import { AssemblyProcedureImageStorage } from '../../lib/assembly-procedure-imag
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 
-import { createWhiteProcedurePage } from './assembly-procedure-document-blank.service.js';
+import { createWhiteProcedurePage, isBlankProcedurePageImage } from './assembly-procedure-document-blank.service.js';
 import { hasProcedurePageTemplateReferences } from './assembly-procedure-document-page-references.js';
 import { serializeAssemblyProcedureOverlayElement } from './assembly-procedure-document-revision.serializer.js';
 import { elementToCreateData } from './assembly-procedure-overlay.persistence.js';
@@ -47,9 +47,8 @@ async function saveReorientedProcedurePage(imagePath: string, buffer: Buffer) {
   const landscape = isAssemblyProcedurePageLandscape(from, imagePath);
   const to = { width: from.height, height: from.width };
 
-  // Legacy blank pages have no source-kind field. Check pixels so a PNG
-  // containing artwork, even at the standard A4 size, is always rotated.
-  const blank = format === 'png' && (await image.stats()).channels.every(channel => channel.min === 255);
+  // Check pixels so a PNG containing artwork, even at the standard A4 size, is always rotated.
+  const blank = await isBlankProcedurePageImage(image, format);
   const rotated = image.autoOrient().rotate(landscape ? -90 : 90);
   let contentType = format === 'jpeg' ? 'image/jpeg' : format === 'webp' ? 'image/webp' : 'image/png';
   let bytes = await (blank ? createWhiteProcedurePage(to.width, to.height)

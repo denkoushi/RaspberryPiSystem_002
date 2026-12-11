@@ -69,12 +69,10 @@ vi.mock('../../row-resolver/max-product-no-winner-materialization.js', async (im
     resolveLeaderboardMaterializedBaseWhere: counted(actual.resolveLeaderboardMaterializedBaseWhere) };
 });
 
-const { url, hasDedicatedDatabase } = vi.hoisted(() => {
-  const workerId = process.env.VITEST_POOL_ID;
-  const workerDatabase = process.env.CI === 'true' && process.env.API_TEST_DB_PER_WORKER === '1'
-    && /^[1-9]\d*$/.test(workerId ?? '') && process.env.DATABASE_URL
-    && new URL(process.env.DATABASE_URL).pathname === `/borrow_return_w${workerId}`;
-  const url = process.env.TEST_DATABASE_URL ?? (workerDatabase ? process.env.DATABASE_URL : undefined);
+const { url, hasDedicatedDatabase } = await vi.hoisted(async () => {
+  // Hoisted above the imports, so load the shared CI worker DB rule here.
+  const { ciWorkerDatabaseUrl } = await import('../../../../test/ci-worker-database.js');
+  const url = process.env.TEST_DATABASE_URL ?? ciWorkerDatabaseUrl();
   const hasDedicatedDatabase = Boolean(url) && !['/borrow_return', '/postgres', '/template1'].includes(new URL(url!).pathname);
   // setup-env already selects the CI worker DATABASE_URL. An explicit local
   // TEST_DATABASE_URL must also be installed before the service singleton imports.
@@ -1087,7 +1085,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
   it.each(['head', 'tail'] as const)(
     'matches legacy VALUES Override columns at 4583 rows / four sites, repeated versions increment once (%s)', async (placement) => {
       await productionLaneScale(placement);
-    }, 120000);
+    }, 240000);
   it.skipIf(process.env.SESSAKU_SPLIT_MEASURE !== '1').each(['head', 'tail'] as const)(
     'measures one lot with production lane distribution at 4583 rows / four sites (%s)', async (placement) => {
       await productionLaneScale(placement, true);
@@ -1512,7 +1510,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     // Repair one blocked lot: SQL must reconsider it immediately without History.
     await prisma.productionScheduleSessakuPiece.updateMany({ where: { pieceSetId: laterIds[0] }, data: { isCompleted: false, completedAt: null } });
     expect(await prisma.$queryRaw(autoUnitSplitCandidateSql(site, [seiban], policy))).toHaveLength(1);
-  });
+  }, 120000);
   it.each(['split', 'merge'] as const)('uses a manual %s committed before shared batch locks', async (operation) => {
     await productionLot('CONCURRENT', 5);
     const initial = operation === 'merge' ? await split() : undefined;

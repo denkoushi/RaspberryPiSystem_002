@@ -3,6 +3,7 @@ import { normalizeProcedureManualCommonSubject } from '@raspi-system/shared-type
 import { IconActionTooltip } from '../../../components/ui/IconActionTooltip';
 
 import { procedureManualButtonBase, procedureManualButtonUnselected, procedureManualSymbolAction } from './procedure-manual-button-styles';
+import { ProcedureManualMailDeliveryButton, isPublishedProcedureDocument } from './ProcedureManualMailDeliveryButton';
 
 import type { ProcedureManualAssignmentOverviewItemDto, ProcedureManualProcessDto } from '../types';
 
@@ -13,9 +14,10 @@ export function filterProcedureManualCommonItems(items: ProcedureManualAssignmen
     && normalizeProcedureManualCommonSubject(item.title).includes(query));
 }
 
-export function ProcedureManualCommonList({ items, processes, categoryId, kanaRow, onView, onFix, onRemove, onDiscard, onRename, busy }: {
+export function ProcedureManualCommonList({ items, processes, categoryId, kanaRow, onView, onFix, onRemove, onDiscard, onRename, onToggleMail, busy }: {
   items: ProcedureManualAssignmentOverviewItemDto[]; processes: ProcedureManualProcessDto[]; categoryId: string; kanaRow: string;
   onDiscard?: (item: ProcedureManualAssignmentOverviewItemDto) => void; onRename?: (item: ProcedureManualAssignmentOverviewItemDto) => void;
+  onToggleMail?: (item: ProcedureManualAssignmentOverviewItemDto) => void;
   onView: (item: ProcedureManualAssignmentOverviewItemDto) => void;
   onFix?: (item: ProcedureManualAssignmentOverviewItemDto) => void; onRemove?: (item: ProcedureManualAssignmentOverviewItemDto, deleteDocument: boolean) => void; busy?: boolean;
 }) {
@@ -27,7 +29,7 @@ export function ProcedureManualCommonList({ items, processes, categoryId, kanaRo
       <h2 className="rounded-full border border-[#344252] px-3.5 py-1.5 text-lg">共通{category ? ` › ${category}` : ''}{kanaRow ? ` › ${kanaRow}行` : ''}</h2><span>{items.length} 件</span>
     </div>
     <div role="table" aria-label="共通の手順" className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto">
-      {items.map(item => <div role="row" aria-label={item.title} key={item.assignmentId} className="grid h-[60px] shrink-0 items-center gap-3.5 rounded-lg border border-[#27313b] bg-[#161c22] px-3.5 text-xl" style={{ gridTemplateColumns: `minmax(0,1fr) 170px 110px 90px 64px${onFix ? ' 64px' : ''}${onRename ? ' 44px' : ''}${showDiscard ? ' 44px' : ''}${onRemove ? ' 56px' : ''}` }}>
+      {items.map(item => <div role="row" aria-label={item.title} key={item.assignmentId} className="grid h-[60px] shrink-0 items-center gap-3.5 rounded-lg border border-[#27313b] bg-[#161c22] px-3.5 text-xl" style={{ gridTemplateColumns: `minmax(0,1fr) 170px 110px 90px 64px${onFix ? ' 64px' : ''}${onRename ? ' 44px' : ''}${showDiscard ? ' 44px' : ''}${onToggleMail ? ' 44px' : ''}${onRemove ? ' 56px' : ''}` }}>
         <b role="cell" className="truncate">{item.title}</b>
         <span role="cell" className="truncate text-base text-[#9fadb9]">{item.category ?? processes.find(row => row.id === item.processId)?.name}</span>
         <span role="cell" className="text-base text-[#9fadb9]">{item.pageCount ?? '—'} ページ</span>
@@ -36,6 +38,7 @@ export function ProcedureManualCommonList({ items, processes, categoryId, kanaRo
         {onFix ? <button className={button} disabled={busy || item.kind !== 'assembly_procedure_document'} onClick={() => onFix(item)}>直す</button> : null}
         {onRename ? <div>{item.kind === 'assembly_procedure_document' && item.status !== 'unavailable' && item.label ? <IconActionTooltip label="名前を変える" disabled={busy || Boolean(item.draftRevision?.editLease)}><button aria-label="名前を変える" className={procedureManualSymbolAction} disabled={busy || Boolean(item.draftRevision?.editLease)} onClick={() => onRename(item)}><svg aria-hidden="true" className="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M4 7V5h12v2M10 5v14M7 19h6M16 13h5M18.5 13v6M17 19h3" /></svg></button></IconActionTooltip> : null}</div> : null}
         {showDiscard ? <div>{item.draftRevision ? <IconActionTooltip label="改版を破棄" disabled={busy || Boolean(item.draftRevision.editLease)}><button aria-label="改版を破棄" className={procedureManualSymbolAction} disabled={busy || Boolean(item.draftRevision.editLease)} onClick={() => onDiscard?.(item)}><svg aria-hidden="true" className="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13" /></svg></button></IconActionTooltip> : null}</div> : null}
+        {onToggleMail ? <div>{isPublishedProcedureDocument(item) ? <ProcedureManualMailDeliveryButton item={item} busy={Boolean(busy)} onToggle={() => onToggleMail(item)} /> : null}</div> : null}
         {onRemove ? <button className={button} disabled={busy} onClick={() => onRemove(item, item.kind === 'assembly_procedure_document' && item.status === 'draft' && !item.draftRevision && item.otherAssignments.length === 0)}>{item.kind === 'assembly_procedure_document' && item.status === 'draft' && !item.draftRevision && item.otherAssignments.length === 0 ? '削除' : '外す'}</button> : null}
       </div>)}
       {!items.length ? <p className="py-7 text-xl text-[#9fadb9]">ありません</p> : null}

@@ -378,16 +378,13 @@
       }}
     server_docker_build_needed: >-
       {{
-        (repo_prev_head | default('')) == ''
-        or (repo_new_head | default('')) == ''
-        or (repo_diff_files_raw.rc | default(0)) != 0
-        or (repo_diff_files_raw.stdout_lines | default([]) | select('match', '^apps/(api|web)/') | list | length > 0)
-        or (repo_diff_files_raw.stdout_lines | default([]) | select('match', '^packages/') | list | length > 0)
-        or (repo_diff_files_raw.stdout_lines | default([]) | select('match', '^pnpm-lock\\.yaml$') | list | length > 0)
-        or (repo_diff_files_raw.stdout_lines | default([]) | select('match', '^package\\.json$') | list | length > 0)
-        or (repo_diff_files_raw.stdout_lines | default([]) | select('match', '^pnpm-workspace\\.yaml$') | list | length > 0)
-        or (repo_diff_files_raw.stdout_lines | default([]) | select('match', '^infrastructure/docker/') | list | length > 0)
-        or (repo_diff_files_raw.stdout_lines | default([]) | select('match', '^apps/api/prisma/') | list | length > 0)
+        repo_diff_unavailable | bool
+        or (repo_changed_files | select('match', '^apps/(api|web)/') | list | length > 0)
+        or (repo_changed_files | select('match', '^packages/') | list | length > 0)
+        or (repo_changed_files | select('match', '^pnpm-lock\\.yaml$') | list | length > 0)
+        or (repo_changed_files | select('match', '^package\\.json$') | list | length > 0)
+        or (repo_changed_files | select('match', '^pnpm-workspace\\.yaml$') | list | length > 0)
+        or (repo_changed_files | select('match', '^infrastructure/docker/') | list | length > 0)
       }}
 
 - name: Configure Tailscale when enabled

@@ -63,7 +63,7 @@ import {
   buildManualSelfInspectionMachineBoardRotationViewModel,
   type SelfInspectionMachineBoardRotationViewModel,
 } from '../part-measurement/self-inspection-machine-board-rotation.service.js';
-import { buildDenseSelfInspectionMachineBoardSvg, buildSelfInspectionMachineBoardSvg } from './self-inspection-machine-board/self-inspection-machine-board-svg.js';
+import { buildSelfInspectionMachineBoardSvg } from './self-inspection-machine-board/self-inspection-machine-board-svg.js';
 import {
   buildAutoTargetScanCapNote,
   buildScheduleRowCapNote,
@@ -76,7 +76,7 @@ import {
   MAX_SELF_INSPECTION_MACHINE_BOARD_PARTS_PER_PAGE,
 } from './self-inspection-machine-board/layout-contracts.js';
 import {
-  repaginateDenseSelfInspectionSignage,
+  repaginateSelfInspectionSignage,
   resolveMachineBoardPage,
   sanitizeSelfInspectionMachineBoardDetailTopN,
   sanitizeSelfInspectionMachineBoardPartsPerPage,
@@ -1118,8 +1118,8 @@ export class SignageRenderer {
     detailTopN: number
   ): Promise<Buffer> {
     const resolved = resolveSelfInspectionMachineBoardConfig(config);
-    // The wire value is intentionally bounded at render time as well as at
-    // config parsing: a stale caller must not produce an overfull signage page.
+    // partsPerPage only shapes the view model and the slide state key. The signage
+    // list itself is repaginated by card height (repaginateSelfInspectionSignage).
     const cappedPartsPerPage = Math.min(
       sanitizeSelfInspectionMachineBoardPartsPerPage(partsPerPage),
       MAX_SELF_INSPECTION_MACHINE_BOARD_PARTS_PER_PAGE
@@ -1133,10 +1133,10 @@ export class SignageRenderer {
     if (vm.totalPages < 1) {
       if (resolved.targetMode === 'kiosk_active_sessions') {
         const activeNote = vm.activeSessionHasMore
-          ? `（最新${vm.activeSessionLimit ?? 200}件を表示・続きあり）`
+          ? `（${vm.activeSessionLimit ?? 200}件を表示・続きあり）`
           : '';
         return await this.renderMessage(
-          `自主検査ボード: 検査中・判定待ちの自主検査はありません${activeNote}`
+          `自主検査ボード: 表示する自主検査はありません${activeNote}`
         );
       }
       const capNote = buildScheduleRowCapNote({
@@ -1158,8 +1158,7 @@ export class SignageRenderer {
       );
     }
 
-    const pages = repaginateDenseSelfInspectionSignage(vm.pages, cappedPartsPerPage, HEIGHT);
-    const dense = pages !== vm.pages;
+    const pages = repaginateSelfInspectionSignage(vm.pages, HEIGHT);
     const scopeKey = (resolved.deviceScopeKey ?? '').trim();
     const resourceKey = (resolved.resourceCds ?? []).join(',');
     const stateKeyParts = [
@@ -1193,9 +1192,7 @@ export class SignageRenderer {
       return await this.renderMessage('自主検査ボード: ページ解決エラー');
     }
 
-    const svg = dense && page.kind === 'summary'
-      ? buildDenseSelfInspectionMachineBoardSvg(page, WIDTH, HEIGHT)
-      : buildSelfInspectionMachineBoardSvg(page, WIDTH, HEIGHT);
+    const svg = buildSelfInspectionMachineBoardSvg(page, WIDTH, HEIGHT);
     return await sharp(Buffer.from(svg), { density: 220 })
       .resize(WIDTH, HEIGHT, { fit: 'fill' })
       .jpeg({ quality: 90, mozjpeg: true })

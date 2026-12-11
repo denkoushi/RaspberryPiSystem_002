@@ -20,15 +20,11 @@ import type { DScheduleMinutesBlock } from '../../../../services/production-sche
 
 import { resolveLocationScopeContext } from '../../../../lib/location-scope-resolver.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID as dashboardId } from '../../../../services/production-schedule/constants.js';
+import { ciWorkerDatabaseUrl } from '../../../../test/ci-worker-database.js';
 
 // Same opt-in as the service integrations: never write to the default/shared DB.
 const originalDatabaseUrl = process.env.DATABASE_URL;
-const workerId = process.env.VITEST_POOL_ID;
-const ciWorkerUrl = process.env.CI === 'true' && process.env.API_TEST_DB_PER_WORKER === '1'
-  && /^[1-9]\d*$/.test(workerId ?? '') && process.env.DATABASE_URL
-  && new URL(process.env.DATABASE_URL).pathname === `/borrow_return_w${workerId}`
-  ? process.env.DATABASE_URL : undefined;
-const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() || ciWorkerUrl;
+const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl();
 const hasDedicatedDatabase = Boolean(testDatabaseUrl)
   && !['/borrow_return', '/postgres', '/template1', '/'].includes(new URL(testDatabaseUrl!).pathname);
 const describeDatabase = hasDedicatedDatabase ? describe : describe.skip;

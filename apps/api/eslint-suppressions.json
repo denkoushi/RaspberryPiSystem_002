@@ -1,0 +1,275 @@
+{
+  "src/config/env.ts": {
+    "import/no-cycle": {
+      "count": 2
+    }
+  },
+  "src/lib/__tests__/part-measurement-drawing-source-storage.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/lib/assembly-procedure-document-import.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/lib/assembly-procedure-image-storage.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/lib/csv-dashboard-storage.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/lib/device-or-viewer.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/lib/kiosk-settings-pin.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/lib/logger.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/lib/measuring-instrument-genre-image-storage.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/lib/pallet-machine-illustration-storage.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/lib/part-measurement-drawing-storage.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/lib/pdf-storage.ts": {
+    "import/no-restricted-paths": {
+      "count": 3
+    }
+  },
+  "src/lib/photo-storage.ts": {
+    "import/no-restricted-paths": {
+      "count": 3
+    }
+  },
+  "src/lib/prisma.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/lib/signage-render-storage.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/services/advisory-check/os-security-early-update.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/services/assembly/__tests__/assembly-seiban.integration.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/services/assembly/__tests__/procedure-document-placement.service.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/services/assembly/__tests__/procedure-manual-approval.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/services/assembly/assembly-template.service.ts": {
+    "import/no-cycle": {
+      "count": 2
+    }
+  },
+  "src/services/assembly/assembly-transaction.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/assembly/assembly-work-session-detail.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/assembly/assembly-work-session-lock.repository.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/assembly/kiosk-operation-guide-subject.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/assembly/kiosk-operation-guide.service.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/auth/jwt-secret-alert.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/clients/__tests__/client-telemetry.service.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/services/mobile-placement/__tests__/edge-scan.service.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/services/mobile-placement/__tests__/mobile-local-data.service.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/services/pallet-visualization/__tests__/pallet-offline-contract.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/__tests__/grinding-planning-board-write.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/d-schedule-minutes/due-source-contract.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/grinding-planning-board-missing-standard-hours-projection.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/grinding-planning-board-projection.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/grinding-planning-board/override-lanes.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/grinding-planning-board/shared.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/grinding-planning-board/state.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/grinding-planning-board/test-bars.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/grinding-planning-board/write.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/missing-standard-hours-process.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/order-supplement-sync.pipeline.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/sessaku-pieces/__tests__/sessaku-pieces.integration.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/sessaku-pieces/piece-audit.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/sessaku-pieces/piece-board-records.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/sessaku-pieces/piece-completion.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/sessaku-pieces/piece-key.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/sessaku-pieces/piece-quantity.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/production-schedule/sessaku-pieces/piece-sync.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/torque-wrenches/assembly-torque-traceability.service.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/torque-wrenches/index.ts": {
+    "import/export": {
+      "count": 2
+    },
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/torque-wrenches/torque-wrench-connection-lease.service.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/torque-wrenches/torque-wrench-master.service.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/services/work-instructions/__tests__/prisma-work-instruction-edit.integration.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/services/work-instructions/__tests__/work-instruction-gmail.scheduler.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  }
+}

@@ -67,6 +67,8 @@ The copy script first checks that the Pi5's restic password still opens the Goog
 
 Oracle Object Storage holds a second off-site copy that the Pi5's Oracle key cannot delete or overwrite. The copy runs nightly at 04:30 Asia/Tokyo and queues an operations alert if the service fails, including when the bucket exceeds 17 GiB. To stay within the 20 GB free tier, once a month the operator waits for the USB copy to finish with `RESULT=OK`, signs in to the Oracle console as the cleanup-only user `dr-cleanup` (with MFA, not the tenancy administrator), and runs `oci os object bulk-delete -bn raspi-dr-business-pi5 --force` in Oracle Cloud Shell. The `dr-cleanup` group can only list and delete objects in that one bucket and open Cloud Shell. It cannot create, overwrite, or change any other setting. The next nightly copy repopulates the bucket. Empty the entire bucket in this step because restic shares data between snapshots, and deleting individual objects by date can corrupt every snapshot. An Oracle Monitoring alarm, `dr-bucket-over-17gib`, emails the operator from outside the Pi5 when the bucket's stored size exceeds 17 GiB. Oracle alarms cannot watch for a once-a-day write: a `PutRequests ... absent(26h)` alarm fired even though that morning's copy had succeeded, so it was disabled. Check daily copy success in the Pi5 copy log.
 
+The Google Drive backup and the Oracle copy each write their last success time to `/opt/RaspberryPiSystem_002/alerts/backup-status-google-drive-dr.json` and `backup-status-oracle-dr-copy.json`. The API's system notice evaluator (every 5 minutes) opens a kiosk system notice when either is older than 36 hours and closes it when a new success is written; a missing file raises no notice. The runner and script changes reach the Pi5 only through the dedicated DR playbook.
+
 ## Prevention
 
 - Force the locale in every check that parses command output, and read results, not schedules.
@@ -88,8 +90,8 @@ Oracle Object Storage holds a second off-site copy that the Pi5's Oracle key can
 
 - Done. The offline copy script is in the repository, and the dedicated playbook installs the 30-day reminder. The owner still refreshes the copy by hand and has no paper copy of the repository password (password manager only).
 - The Pi5 bootloader EEPROM update is still offered and not applied. The OS package backlog on the Pi4 kiosks and the Pi3 is also open; there the kiosk browser version is being moved deliberately ([KB-413](./KB-413-kiosk-chromium-canary-stonebase01.md)).
-- Applying the server role for #1786 and #1792, after a dry run that shows the application environment files are not rewritten. The #1787 unit files were applied with the dedicated DR playbook on 2026-11-18.
-- A "no successful backup for N hours" alert, because a run that is skipped does not fail; a reboot-required notice; extending automatic security updates to the kiosks.
+- #1786 and #1792 are on the Pi5 (checked read-only on 2026-12-11). #1828 (security monitor) is not yet applied; the delivery route and the current state are in the [deployment guide](../guides/deployment.md#標準の反映で届かない変更). The #1787 unit files were applied with the dedicated DR playbook on 2026-11-18.
+- A reboot-required notice; extending automatic security updates to the kiosks.
 - The stale targets of the daily backup lane are owned by the session working on that lane.
 - Account checks outside the repository (two-factor on the network, storage and mail accounts; removing unused devices from the private network) are with the system owner.
 

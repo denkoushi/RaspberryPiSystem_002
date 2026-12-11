@@ -4,6 +4,9 @@ import { PROCEDURE_MANUAL_KANA_ROWS } from '@raspi-system/shared-types';
 import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
+import { loadMailDeliveryEnabledRevisionRootIds } from '../../services/assembly/procedure-manual-mail-delivery.service.js';
+import { runAssemblyTransaction } from '../../services/assembly/assembly-transaction.js';
+import { resolveRevisionRootIds } from '../../services/assembly/procedure-document-revision-root.js';
 import { ProcedureManualPartCandidatesService } from '../../services/assembly/procedure-manual-part-candidates.service.js';
 import { ProcedureManualService } from '../../services/assembly/procedure-manual.service.js';
 import type { AssemblyProcedureSequence } from '../../services/assembly/assembly-procedure-sequence.service.js';
@@ -72,7 +75,46 @@ export function registerProcedureManualRoutes(app: FastifyInstance, options: {
       published: z.enum(['true', 'false']).optional(),
       subjectKind: z.enum(['MODEL', 'PART', 'COMMON']).optional()
     }).parse(request.query);
-    return query.subjectKind ? service.getOverview(query.processId, query.published === 'true', query.subjectKind) : service.getOverview(query.processId, query.published === 'true');
+    const overview = await (query.subjectKind
+      ? service.getOverview(query.processId, query.published === 'true', query.subjectKind)
+      : service.getOverview(query.processId, query.published === 'true'));
+    const documentIds = [...new Set(overview.processes.flatMap(process =>
+      process.items.filter(item => item.kind === 'assembly_procedure_document').map(item => item.documentId)
+    ))];
+    const rootsByDocument = await resolveRevisionRootIds(documentIds);
+    const revisionRootIds = [...new Set(rootsByDocument.values())];
+    const enabledRoots = await loadMailDeliveryEnabledRevisionRootIds(revisionRootIds);
+    return {
+      processes: overview.processes.map(process => ({
+        ...process,
+        items: process.items.map(item => ({
+          ...item,
+          mailDeliveryEnabled: item.kind === 'assembly_procedure_document'
+            && enabledRoots.has(rootsByDocument.get(item.documentId) ?? item.documentId)
+        }))
+      }))
+    };
+  });
+  app.put('/assembly/procedure-manuals/documents/:documentId/mail-delivery', { preHandler: options.allowWriteKiosk }, async request => {
+    const { documentId } = z.object({ documentId: z.string().guid() }).parse(request.params);
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(request.body);
+    return runAssemblyTransaction(async tx => {
+      const [document] = await tx.$queryRaw<Array<{ status: string; isActive: boolean }>>`
+        SELECT "status", "isActive" FROM "AssemblyProcedureDocument" WHERE "id" = ${documentId} FOR UPDATE
+      `;
+      if (!document) throw new ApiError(404, '手順書が見つかりません');
+      if (!document.isActive || document.status !== 'PUBLISHED') {
+        throw new ApiError(409, '公開中の手順書だけメール配信を変更できます');
+      }
+      const revisionRootId = (await resolveRevisionRootIds([documentId], tx)).get(documentId) ?? documentId;
+      const delivery = await tx.assemblyProcedureDocumentMailDelivery.upsert({
+        where: { revisionRootId },
+        create: { revisionRootId, enabled },
+        update: { enabled },
+        select: { enabled: true }
+      });
+      return { mailDeliveryEnabled: delivery.enabled };
+    });
   });
   app.get('/assembly/procedure-manuals/models/:modelCodeKey/overview', { preHandler: options.allowView }, async (request) => {
     const params = paramsSchema.pick({ modelCodeKey: true }).parse(request.params);

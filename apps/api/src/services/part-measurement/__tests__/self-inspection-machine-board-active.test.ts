@@ -7,6 +7,7 @@ import {
   resolveSelfInspectionMachineBoardResourceDisplayName,
 } from '../self-inspection-machine-board-active.js';
 import { aggregateSelfInspectionMachineBoardCards } from '../self-inspection-machine-board-aggregation.js';
+import type { SelfInspectionMachineBoardOutcomeStatus } from '../self-inspection-machine-board.types.js';
 import type { SelfInspectionMachineBoardActiveSession } from '../self-inspection-machine-board-active.repository.js';
 
 function session(
@@ -54,6 +55,44 @@ function session(
   };
 }
 
+const inspectedAt = new Date('2026-08-25T00:00:00Z');
+const firstEntry = session().entries[0]!;
+const confirmedEntries = [firstEntry, { ...firstEntry, entryIndex: 1 }];
+const firstInspectorEntry = {
+  entryIndex: 0,
+  values: [{
+    templateItemId: 'item-1',
+    inspectorValue: new Prisma.Decimal(130.18),
+    inspectorJudgementResult: null,
+    finalJudgementStatus: null,
+  }],
+};
+
+const sessionByOutcome: Record<SelfInspectionMachineBoardOutcomeStatus, SelfInspectionMachineBoardActiveSession> = {
+  rejected: session({
+    entries: [{
+      ...firstEntry,
+      values: [{ ...firstEntry.values[0]!, judgementResult: 'FAIL', reviewStatus: 'PENDING' }],
+    }],
+    completedAt: inspectedAt,
+  }),
+  pending: session({
+    entries: [
+      { ...firstEntry, values: [{ ...firstEntry.values[0]!, reviewStatus: 'PENDING' }] },
+      confirmedEntries[1]!,
+    ],
+  }),
+  measured: session({ entries: confirmedEntries, inspectorRemeasurementRequiredAt: inspectedAt }),
+  inspecting: session({
+    entries: confirmedEntries,
+    inspectorRemeasurementRequiredAt: inspectedAt,
+    inspectorEntries: [firstInspectorEntry],
+  }),
+  in_progress: session(),
+  not_started: session({ entries: [] }),
+  pass: session({ completedAt: inspectedAt }),
+};
+
 describe('self-inspection-machine-board-active', () => {
   it('joins multiple resource master names and falls back to the CD when absent', () => {
     expect(
@@ -100,7 +139,7 @@ describe('self-inspection-machine-board-active', () => {
       requiredEntryCount: 2,
     });
     expect(cards[0]).toMatchObject({
-      outcome: 'in_progress',
+      outcome: 'not_started',
       completedEntryCount: 0,
       requiredEntryCount: 2,
     });
@@ -202,8 +241,91 @@ describe('self-inspection-machine-board-active', () => {
       },
     ]);
 
-    expect(rows[0]?.outcome).toMatchObject({ rejectedCount: 1 });
+    expect(rows[0]?.outcome).toBe('rejected');
     expect(aggregateSelfInspectionMachineBoardCards(rows)[0]?.outcome).toBe('rejected');
+  });
+
+  it.each(Object.entries(sessionByOutcome))('resolves a single session as %s', (outcome, input) => {
+    const rows = mapSelfInspectionMachineBoardActiveSessionsToAggregationRows([input]);
+    expect(rows[0]?.outcome).toBe(outcome);
+    const [card] = aggregateSelfInspectionMachineBoardCards(rows);
+    expect(card?.outcome).toBe(outcome);
+    expect(card?.resources[0]?.outcome).toBe(outcome);
+  });
+
+  it('marks fully measured sessions without remeasurement as measured', () => {
+    const rows = mapSelfInspectionMachineBoardActiveSessionsToAggregationRows([
+      session({ entries: confirmedEntries }),
+    ]);
+    expect(rows[0]?.outcome).toBe('measured');
+  });
+
+  it.each<{
+    states: SelfInspectionMachineBoardOutcomeStatus[];
+    expected: SelfInspectionMachineBoardOutcomeStatus;
+  }>([
+    { states: ['pending', 'rejected', 'pass'], expected: 'rejected' },
+    { states: ['pass', 'pass'], expected: 'pass' },
+    { states: ['pass', 'pending'], expected: 'pending' },
+    { states: ['pending', 'inspecting'], expected: 'inspecting' },
+    { states: ['inspecting', 'measured'], expected: 'measured' },
+    { states: ['measured', 'in_progress'], expected: 'in_progress' },
+    { states: ['not_started', 'not_started'], expected: 'not_started' },
+    { states: ['not_started', 'measured'], expected: 'in_progress' },
+    { states: ['not_started', 'pass'], expected: 'in_progress' },
+  ])('aggregates $states as $expected both per card and per resource', ({ states, expected }) => {
+    const inputs = states.map((status, index) => session({
+      ...sessionByOutcome[status],
+      id: `session-${index}`,
+      scheduleRowId: `row-${index}`,
+    }));
+    const sameResource = mapSelfInspectionMachineBoardActiveSessionsToAggregationRows(inputs);
+    const [card] = aggregateSelfInspectionMachineBoardCards(sameResource);
+    expect(card?.outcome).toBe(expected);
+    expect(card?.resources[0]?.outcome).toBe(expected);
+    const separateResources = mapSelfInspectionMachineBoardActiveSessionsToAggregationRows(
+      inputs.map((input, index) => ({ ...input, resourceCd: `R${index}` }))
+    );
+    expect(aggregateSelfInspectionMachineBoardCards(separateResources)[0]?.outcome).toBe(expected);
+  });
+
+  it('uses the latest completion time for both the card and the resource', () => {
+    const older = new Date(inspectedAt.getTime() - 60_000);
+    const rows = mapSelfInspectionMachineBoardActiveSessionsToAggregationRows([
+      session({ completedAt: older }),
+      session({ id: 'new', completedAt: inspectedAt, updatedAt: older }),
+    ]);
+    const [card] = aggregateSelfInspectionMachineBoardCards(rows);
+    expect(card?.completedAt).toEqual(inspectedAt);
+    expect(card?.resources[0]?.completedAt).toEqual(inspectedAt);
+  });
+
+  it('counts complete confirmed slots after completion and record approval', () => {
+    const rows = mapSelfInspectionMachineBoardActiveSessionsToAggregationRows([
+      session({
+        completedAt: inspectedAt,
+        inspectorRemeasurementRequiredAt: inspectedAt,
+        inspectorEntries: [firstInspectorEntry, { ...firstInspectorEntry, entryIndex: 1 }],
+      }),
+      session({
+        id: 'approved',
+        recordApproval: { id: 'approval' },
+        inspectorRemeasurementRequiredAt: inspectedAt,
+        entries: confirmedEntries,
+        inspectorEntries: [firstInspectorEntry, { entryIndex: 1, values: [] }],
+      }),
+      session({ id: 'not-required', entries: confirmedEntries, inspectorEntries: [firstInspectorEntry] }),
+    ]);
+    expect(rows.map((row) => row.inspectorProgress)).toEqual([
+      { confirmedEntryCount: 1, requiredEntryCount: 2 },
+      { confirmedEntryCount: 1, requiredEntryCount: 2 },
+      undefined,
+    ]);
+    const [card] = aggregateSelfInspectionMachineBoardCards(rows);
+    expect(card?.resources[0]?.inspectorProgress).toEqual({
+      confirmedEntryCount: 2,
+      requiredEntryCount: 4,
+    });
   });
 
   it('sorts active cards by newest updatedAt with a stable card-key tie-break', () => {

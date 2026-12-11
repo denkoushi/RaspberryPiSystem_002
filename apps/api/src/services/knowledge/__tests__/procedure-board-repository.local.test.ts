@@ -5,10 +5,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPrismaClient } from '../../../lib/prisma-client.js';
 import { emptyLayout, placeItem, type BoardItem } from '../procedure-board-layout.js';
 import { PrismaProcedureBoardRepository } from '../prisma-procedure-board.repository.js';
+import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 
-const enabled = process.env.KNOWLEDGE_DATABASE_TEST === '1';
-// Fixed disposable loopback database; never inherit the application's DATABASE_URL.
-const db = createPrismaClient('postgresql://postgres:disposable-test@127.0.0.1:25433/knowledge_test');
+const enabled = process.env.KNOWLEDGE_DATABASE_TEST === '1' || Boolean(ciWorkerDatabaseUrl());
+// Fixed disposable loopback database (or the disposable CI worker DB); never inherit the application's DATABASE_URL.
+const db = createPrismaClient(ciWorkerDatabaseUrl() ?? 'postgresql://postgres:disposable-test@127.0.0.1:25433/knowledge_test');
 let now = new Date('2026-11-01T00:00:00Z');
 const repository = new PrismaProcedureBoardRepository(db, () => now);
 const procedureId = `board-test-${randomUUID()}`;

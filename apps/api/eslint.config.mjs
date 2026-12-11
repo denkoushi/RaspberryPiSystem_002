@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { copyPatternBudgetConfigs } from '../../scripts/ci/eslint-copy-pattern-budget.mjs';
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
@@ -45,6 +46,17 @@ export default tseslint.config(
       parserOptions: {
         project: './tsconfig.eslint.json',
         tsconfigRootDir: import.meta.dirname
+      }
+    },
+    settings: {
+      // Resolve `./x.js` imports to `./x.ts` so the import/* boundary and cycle rules can see them.
+      // Violations that existed when this was turned on are recorded in eslint-suppressions.json
+      // (ESLint bulk suppressions): new ones fail lint. After fixing one, run
+      // `pnpm lint --prune-suppressions` so the recorded count goes down.
+      'import/resolver': {
+        [fileURLToPath(new URL('./eslint-import-resolver-js-to-ts.cjs', import.meta.url))]: {
+          extensions: ['.ts', '.cts', '.mts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']
+        }
       }
     },
     plugins: { 'unused-imports': unusedImports },

@@ -37,6 +37,16 @@ export type PhotoConfirmation = {
   text: string;
 };
 
+type AiSuggestion = Omit<PhotoConfirmation, 'id' | 'badgeId'> & {
+  badgeId: string | null;
+  generator: { model: string; promptVersion: string };
+};
+
+export type PhotoSuggestion = Omit<AiSuggestion, 'values'> & {
+  values: Array<PhotoFieldValue & { evidence: string | null }>;
+  checks: Array<{ fieldId: string | null; reason: string }>;
+};
+
 type PhotoLocation = {
   partNumber: string;
   shootingTarget: string;
@@ -50,12 +60,17 @@ type PhotoLocation = {
 export type DraftPhoto = PhotoLocation & {
   memo: string;
   confirmation: PhotoConfirmation | null;
+  suggestion: PhotoSuggestion | null;
 };
 
-export type PhotoDraft = {
+type PhotoDraftPart = {
   partNumber: string;
+  shootingTarget: string;
   partName: string | null;
   machineNames: string[];
+};
+
+export type PhotoDraft = PhotoDraftPart & {
   photos: DraftPhoto[];
 };
 
@@ -66,6 +81,7 @@ type ConfirmPhotoInput = {
   text: string;
   elapsedSeconds: number;
   employeeTagUid?: string;
+  aiSuggestion?: AiSuggestion;
 };
 
 type BadgeChange = Partial<Pick<ProcessBadge, 'name' | 'color' | 'enabled'>> & { move?: 'up' | 'down' };
@@ -73,17 +89,26 @@ type BadgeChange = Partial<Pick<ProcessBadge, 'name' | 'color' | 'enabled'>> & {
 const path = '/assembly/photo-process-annotations';
 
 export async function listPhotoDraftParts(signal: AbortSignal) {
-  const { data } = await api.get<{ parts: Array<{ partNumber: string; partName: string | null; machineNames: string[] }> }>(`${path}/parts`, { signal });
+  const { data } = await api.get<{ parts: PhotoDraftPart[] }>(`${path}/parts`, { signal });
   return data;
 }
 
-export async function getPhotoDraft(partNumber: string, signal: AbortSignal) {
-  const { data } = await api.get<PhotoDraft>(`${path}/draft`, { params: { partNumber }, signal });
+export async function getPhotoDraft(partNumber: string, shootingTarget: string, signal: AbortSignal) {
+  const { data } = await api.get<PhotoDraft>(`${path}/draft`, { params: { partNumber, shootingTarget }, signal });
   return data;
 }
 
-export async function getPhotoDraftImage(assetId: string) {
-  const { data } = await api.get<Blob>(`${path}/photos/${encodeURIComponent(assetId)}`, { responseType: 'blob' });
+export async function requestPhotoProcessSuggestions(partNumber: string) {
+  await api.post(`${path}/parts/${encodeURIComponent(partNumber)}/suggestions`);
+}
+
+export async function createPhotoProcessProcedureDraft({ partNumber, shootingTarget }: Pick<PhotoDraftPart, 'partNumber' | 'shootingTarget'>) {
+  const { data } = await api.post<{ documentId: string }>(`${path}/parts/${encodeURIComponent(partNumber)}/procedure-draft`, { shootingTarget });
+  return data;
+}
+
+export async function getPhotoDraftImage(assetId: string, size: 'card' | 'large') {
+  const { data } = await api.get<Blob>(`${path}/photos/${encodeURIComponent(assetId)}`, { params: { size }, responseType: 'blob' });
   return data;
 }
 
@@ -108,5 +133,27 @@ export async function addPhotoProcessBadge(input: Pick<ProcessBadge, 'name' | 'c
 
 export async function changePhotoProcessBadge(id: string, change: BadgeChange) {
   const { data } = await api.patch<ProcessBadge[]>(`${path}/badges/${encodeURIComponent(id)}`, change);
+  return data;
+}
+
+type PhotoProcessMetrics = {
+  weeks: Array<{
+    weekStart: string;
+    confirmations: number;
+    medianElapsedSeconds: number | null;
+    assistedConfirmations: number;
+    keptRate: number | null;
+    keptIgnoringTextRate: number | null;
+  }>;
+  latestSnapshot: {
+    date: string;
+    corrections: { badgeEdits: number; valueEdits: number; textEdits: number };
+    adopted: boolean | null;
+    documentEdits: { removedPhotos: number; editedTexts: number; addedPhotos: number };
+  } | null;
+};
+
+export async function getPhotoProcessMetrics(signal: AbortSignal) {
+  const { data } = await api.get<PhotoProcessMetrics>(`${path}/metrics`, { signal });
   return data;
 }

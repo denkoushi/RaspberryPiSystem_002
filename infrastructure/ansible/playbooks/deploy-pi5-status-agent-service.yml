@@ -1,0 +1,18 @@
+---
+- name: Deploy the Pi5 status-agent service unit
+  hosts: raspberrypi5
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: Apply the status-agent service unit
+      ansible.builtin.import_tasks: ../roles/server/tasks/status-agent-service.yml
+
+    - name: Reload systemd and restart status-agent after a unit change
+      ansible.builtin.systemd:
+        name: status-agent.service
+        daemon_reload: true
+        state: restarted
+      when:
+        - status_agent_service_result.changed
+        - not ansible_check_mode

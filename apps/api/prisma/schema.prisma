@@ -3775,6 +3775,7 @@ model AssemblyProcedureDocument {
   pages                  AssemblyProcedureDocumentPage[]
   overlayElements        AssemblyProcedureOverlayElement[]
   revisionMetadata       AssemblyProcedureDocumentRevision?
+  photoProcessDraft      PhotoProcessProcedureDraft?
   editLease              AssemblyProcedureDocumentEditLease?
   readingFeedback        AssemblyProcedureDocumentFeedback[]
   revisionRoots          AssemblyProcedureDocumentRevision[]    @relation("AssemblyProcedureDocumentRevisionRoot")
@@ -3910,6 +3911,13 @@ model AssemblyProcedureDocumentFeedbackCase {
 /// 行がある系列は、夜に AI が読む対象から外す。行が無ければ読む。
 model AssemblyProcedureDocumentFeedbackOptOut {
   revisionRootId String   @id
+  createdAt      DateTime @default(now())
+}
+
+model AssemblyProcedureDocumentMailDelivery {
+  revisionRootId String   @id
+  enabled        Boolean
+  updatedAt      DateTime @updatedAt
   createdAt      DateTime @default(now())
 }
 
@@ -6290,6 +6298,7 @@ enum WeeklySummaryDeliveryStatus {
   SENDING
   SENT
   FAILED
+  SKIPPED
 }
 
 model WeeklySummarySendSettings {
@@ -6303,7 +6312,8 @@ model WeeklySummarySendSettings {
 }
 
 model WeeklySummaryDelivery {
-  periodEnd              DateTime                    @id @db.Date
+  kind                   String                      @default("default") @db.VarChar(40)
+  periodEnd              DateTime                    @db.Date
   status                 WeeklySummaryDeliveryStatus
   recipients             String[]
   gmailMessageId         String?
@@ -6312,12 +6322,15 @@ model WeeklySummaryDelivery {
   pageCount              Int?
   pdfByteSize            Int?
   jsonByteSize           Int?
+  documentCount          Int?
+  zipByteSize            Int?
   attemptCount           Int                         @default(1)
   lastError              String?
   manualRetryRequestedAt DateTime?
   createdAt              DateTime                    @default(now())
   updatedAt              DateTime                    @updatedAt
 
+  @@id([kind, periodEnd])
   @@index([status, updatedAt])
 }
 
@@ -7250,6 +7263,20 @@ model BadgeField {
   @@index([badgeId, sortOrder])
 }
 
+model PhotoProcessSuggestion {
+  id             String   @id @default(uuid())
+  sha256         String   @db.VarChar(64)
+  shootingTarget String   @db.VarChar(200)
+  badgeId        String?
+  values         Json
+  text           String
+  checks         Json
+  generator      Json
+  createdAt      DateTime @default(now())
+
+  @@unique([sha256, shootingTarget])
+}
+
 model PhotoProcessAnnotation {
   id             String                         @id @default(uuid())
   sha256         String                         @db.VarChar(64)
@@ -7286,6 +7313,7 @@ model PhotoProcessConfirmation {
   sourceId       String
   badgeId        String
   values         Json
+  aiSuggestion   Json?
   text           String
   clientDeviceId String
   employeeId     String?
@@ -7296,4 +7324,26 @@ model PhotoProcessConfirmation {
   badge          ProcessBadge                 @relation(fields: [badgeId], references: [id], onDelete: Restrict)
 
   @@index([annotationId, id])
+}
+
+model PhotoProcessProcedureDraft {
+  id             String                    @id @default(uuid())
+  partNumber     String                    @db.VarChar(200)
+  shootingTarget String?                   @db.VarChar(200)
+  documentId     String                    @unique
+  steps          Json
+  createdAt      DateTime                  @default(now())
+  document       AssemblyProcedureDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([partNumber, shootingTarget])
+}
+
+model PhotoProcessLearningSnapshot {
+  id            String   @id @default(uuid())
+  date          DateTime @unique @db.Date
+  corrections   Json
+  candidates    Json
+  adoption      Json?
+  documentEdits Json
+  createdAt     DateTime @default(now())
 }

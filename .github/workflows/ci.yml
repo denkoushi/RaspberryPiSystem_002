@@ -23,6 +23,9 @@ on:
   schedule:
     # 02:30 JST is 17:30 UTC on the previous calendar day.
     - cron: '30 17 * * *'
+    # Merged main is otherwise tested only by the nightly run, so also run the full
+    # suite during working hours: 10:40, 14:40, 18:40 and 22:40 JST (01:40-13:40 UTC).
+    - cron: '40 1,5,9,13 * * *'
 
 jobs:
   change-classification:

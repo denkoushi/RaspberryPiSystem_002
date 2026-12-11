@@ -3,6 +3,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ProcedureManualMailService, formatProcedureManualMailTime } from '../procedure-manual-mail.service.js';
+import { renderProcedureManualPdf } from '../procedure-manual-pdf.js';
 import { ApiError } from '../../../lib/errors.js';
 import { isProcedureManualMailLocalPart, procedureManualMailDomainSchema } from '../procedure-manual-mail-address.js';
 
@@ -231,6 +232,27 @@ describe('ProcedureManualMailService', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('makes the weekly render wait for the kiosk and reports busy during the weekly render', async () => {
+    const { service, render } = setup();
+    let finishKiosk!: (buffer: Buffer) => void;
+    render.mockImplementationOnce(() => new Promise<Buffer>((resolve) => { finishKiosk = resolve; }));
+    const kiosk = service.send(request, client);
+    await vi.waitFor(() => expect(render).toHaveBeenCalledOnce());
+
+    let finishWeekly!: (buffer: Buffer) => void;
+    const renderWeekly = vi.fn(() => new Promise<Buffer>((resolve) => { finishWeekly = resolve; }));
+    const weekly = renderProcedureManualPdf([], { render: renderWeekly }, { wait: true });
+    expect(renderWeekly).not.toHaveBeenCalled();
+
+    finishKiosk(pdf);
+    await kiosk;
+    expect(renderWeekly).toHaveBeenCalledOnce();
+    await expect(service.send(request, client)).rejects.toMatchObject({ code: 'PROCEDURE_MAIL_BUSY', statusCode: 409 });
+    finishWeekly(pdf);
+    await expect(weekly).resolves.toBe(pdf);
+    await expect(service.send(request, client)).resolves.toMatchObject({ deliveryId: 'delivery-1' });
   });
 
   it('lowers JPEG quality to reach the target using the final PDF byte count', async () => {

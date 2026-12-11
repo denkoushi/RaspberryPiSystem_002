@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ backup: vi.fn(), statuses: vi.fn(), device: vi.fn(), devices: vi.fn(), deliver: vi.fn(), expire: vi.fn(), resolveUnmonitored: vi.fn(), resolveQuiet: vi.fn(), resolveStorage: vi.fn(), warn: vi.fn() }));
 vi.mock('../dgx-backup-notice.js', () => ({ evaluateDgxBackupNotice: mocks.backup }));
+vi.mock('../pi5-backup-notice.js', () => ({ evaluatePi5BackupNotices: vi.fn() }));
+vi.mock('../pi5-expiry-notice.js', () => ({ evaluatePi5ExpiryNotices: vi.fn() }));
 vi.mock('../../../lib/logger.js', () => ({ logger: { warn: mocks.warn } }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   clientStatus: { findMany: mocks.statuses }, clientDevice: { findFirst: mocks.device, findMany: mocks.devices }
 } }));
 vi.mock('../system-notice.service.js', () => ({ deliverSystemNotice: mocks.deliver, resolveInactiveFileNotices: mocks.expire, resolveUnmonitoredTerminalNotices: mocks.resolveUnmonitored, resolveQuietKioskUiErrorNotices: mocks.resolveQuiet, resolveQuietStorageNotices: mocks.resolveStorage, TERMINAL_STALE_MS: 15 * 60 * 1000 }));
 import { evaluateSystemNotices, getSystemNoticeEvaluator, TERMINAL_INACTIVE_MS, TERMINAL_STALE_MS } from '../system-notice-evaluator.js';
+import { evaluatePi5ExpiryNotices } from '../pi5-expiry-notice.js';
 const now = new Date('2026-10-13T00:00:00Z');
 const status = { clientId: 'raspi4-stone', lastSeen: now, diskUsage: 30, temperature: 40 };
 afterEach(() => { vi.unstubAllEnvs(); });
@@ -24,6 +27,7 @@ describe('system notice evaluator', () => {
     await evaluateSystemNotices(now);
     expect(mocks.backup).toHaveBeenCalledWith(now);
     expect(mocks.warn).toHaveBeenCalledWith({ err }, '[SystemNotice] DGX backup evaluation failed');
+    expect(evaluatePi5ExpiryNotices).toHaveBeenCalledWith(now);
     expect(mocks.resolveQuiet).toHaveBeenCalledWith(now);
     expect(mocks.deliver).toHaveBeenCalled();
     expect(mocks.expire).toHaveBeenCalledWith(now);

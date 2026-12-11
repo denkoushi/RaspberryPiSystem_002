@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { SelfInspectionMachineBoardResourceProgress } from '../../part-measurement/self-inspection-machine-board.types.js';
 import {
   buildFlatMachineBoardPages,
-  repaginateDenseSelfInspectionSignage,
+  repaginateSelfInspectionSignage,
   groupPartsBySeiban,
   paginateSelfInspectionMachineBoardParts,
   sanitizeSelfInspectionMachineBoardDetailTopN,
@@ -147,13 +147,18 @@ describe('self-inspection-machine-board pagination', () => {
       1920,
       1080
     );
-    expect(continuationSvg).toContain('続き 2/2');
     expect(continuationSvg).toContain('資源36');
     expect(continuationSvg).not.toContain('R36');
     expect(pageParts.some((part) => part.fseiban === 'S-SHORT')).toBe(true);
-    const densePages = repaginateDenseSelfInspectionSignage(pages, 6);
-    const denseParts = densePages.flatMap((page) => page.kind === 'summary' ? flattenSummaryPageParts(page) : []);
-    expect(denseParts).toEqual(pageParts);
+    const signagePages = repaginateSelfInspectionSignage(pages);
+    const signageParts = signagePages.flatMap((page) => page.kind === 'summary' ? flattenSummaryPageParts(page) : []);
+    // サイネージの一覧では、VM が分けた続きカードを1部品1枚に戻す。
+    const signageTall = signageParts.filter((part) => part.fseiban === 'S-TALL');
+    expect(signageTall).toHaveLength(1);
+    expect(signageTall[0]!.resources).toHaveLength(40);
+    expect(signageTall[0]!.progressLabel).toBe('40/80');
+    expect(signageTall[0]!.isContinuation).toBeUndefined();
+    expect(signageParts.filter((part) => part.fseiban === 'S-SHORT')).toHaveLength(1);
 
   });
 

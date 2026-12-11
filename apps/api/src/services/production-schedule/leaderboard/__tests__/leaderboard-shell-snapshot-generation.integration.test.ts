@@ -4,8 +4,9 @@ import { Prisma } from '@prisma/client';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID } from '../../constants.js';
+import { ciWorkerDatabaseUrl } from '../../../../test/ci-worker-database.js';
 
-const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() ?? '';
+const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl() || '';
 const databaseName = (() => {
   try {
     return new URL(testDatabaseUrl).pathname.replace(/^\//, '').split('?')[0] ?? '';

@@ -20,4 +20,8 @@ export type ProcedureManualPrintPayload = ProcedureManualPrintPage & {
   pageLabel: string;
   informationLabel: string;
   outputLabel: string;
+  frame?: {
+    attributes: { label: string; value: string }[];
+    asOfNotice: string;
+  };
 };

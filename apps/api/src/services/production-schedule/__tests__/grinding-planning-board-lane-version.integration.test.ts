@@ -28,18 +28,17 @@ import { lockOperationDefinitionPieces } from '../sessaku-pieces/piece-operation
 import { sessakuPieceKeyFromRow } from '../sessaku-pieces/piece-key.js';
 import { lockSessakuPieceSourceRows, synchronizeSessakuPieceSources } from '../sessaku-pieces/piece-sync.js';
 import { refreshSupersededProductionScheduleRows, statusByKeyFromDedupedMailRows } from '../superseded-order-marker.js';
+import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 
 // As in the board integration suite, use an explicitly dedicated DB or an isolated CI worker DB.
 const testDatabaseUrl = (() => {
-  const workerId = process.env.VITEST_POOL_ID;
   const explicitUrl = process.env.TEST_DATABASE_URL?.trim();
   const url = explicitUrl || process.env.DATABASE_URL;
   if (!url) return undefined;
   try {
     const { pathname } = new URL(url);
     if (explicitUrl && !['/', '/borrow_return', '/postgres', '/template0', '/template1'].includes(pathname)) return url;
-    if (process.env.CI === 'true' && process.env.API_TEST_DB_PER_WORKER === '1' &&
-        /^[1-9]\d*$/.test(workerId ?? '') && pathname === `/borrow_return_w${workerId}`) return url;
+    if (url === ciWorkerDatabaseUrl()) return url;
   } catch {
     return undefined;
   }

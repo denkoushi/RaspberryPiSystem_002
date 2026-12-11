@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   candidates: vi.fn(), findDocument: vi.fn(), employees: vi.fn(), save: vi.fn(),
   text: vi.fn(), vision: vi.fn(), read: vi.fn(), ensureReady: vi.fn(), release: vi.fn(),
   warn: vi.fn(), schedule: vi.fn(), stop: vi.fn(),
-  adopted: vi.fn(), findSeries: vi.fn(), findFeedback: vi.fn(), findOptOut: vi.fn(), upsertRating: vi.fn(), deleteRating: vi.fn(), createOptOut: vi.fn(), deleteOptOut: vi.fn(),
+  adopted: vi.fn(), findSeries: vi.fn(), findRevisions: vi.fn(), findFeedback: vi.fn(), findOptOut: vi.fn(), upsertRating: vi.fn(), deleteRating: vi.fn(), createOptOut: vi.fn(), deleteOptOut: vi.fn(),
 }));
 
 vi.mock('../../config/env.js', () => ({ env: mocks.env }));
@@ -25,6 +25,7 @@ vi.mock('../../lib/prisma.js', () => ({
     $transaction: (work: (tx: unknown) => unknown) => work({ assemblyProcedureDocument: { findUnique: mocks.findDocument } }),
     employee: { findMany: mocks.employees },
     assemblyProcedureDocument: { findUnique: mocks.findSeries },
+    assemblyProcedureDocumentRevision: { findMany: mocks.findRevisions },
     assemblyProcedureDocumentFeedback: { createMany: mocks.save, findFirst: mocks.findFeedback },
     assemblyProcedureDocumentFeedbackProposal: { findMany: mocks.adopted },
     assemblyProcedureDocumentFeedbackRating: { upsert: mocks.upsertRating, deleteMany: mocks.deleteRating },
@@ -177,7 +178,8 @@ describe('夜間の要領書への感想', () => {
   });
 
   it('夜に読む対象の切り替え: しないで行を作り、するで消し、取得でも返す', async () => {
-    mocks.findSeries.mockResolvedValue({ revisionMetadata: { revisionRootId: 'root' } });
+    mocks.findSeries.mockResolvedValue({ id: 'version-2' });
+    mocks.findRevisions.mockResolvedValue([{ documentId: 'version-2', revisionRootId: 'root' }]);
     mocks.findFeedback.mockResolvedValue(null);
     mocks.findOptOut.mockResolvedValue({ revisionRootId: 'root' });
     await expect(setProcedureDocumentFeedbackTarget('version-2', false)).resolves.toEqual({ feedback: null, nightlyTarget: false });
@@ -190,7 +192,8 @@ describe('夜間の要領書への感想', () => {
   });
 
   it('感想の評価: 付ける・消す、別の系列の感想は404、範囲外は400、確かめた後に消えた感想は404', async () => {
-    mocks.findSeries.mockResolvedValue({ revisionMetadata: { revisionRootId: 'root' } });
+    mocks.findSeries.mockResolvedValue({ id: 'version-2' });
+    mocks.findRevisions.mockResolvedValue([{ documentId: 'version-2', revisionRootId: 'root' }]);
     mocks.findOptOut.mockResolvedValue(null);
     const sections = { questions: ['q1'], missing: [], unclear: [], ideas: [] };
     mocks.findFeedback.mockResolvedValue({ id: 'f1', ratings: [], ...sections, revisionNumber: 1, createdAt: updatedAt });

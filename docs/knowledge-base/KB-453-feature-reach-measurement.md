@@ -117,16 +117,18 @@ cycles は輪のファイル数の降順であり、トークン量の順では�
 変更の多さと広さは、上の量の測定とは別に週1回数える(2026-11-16 追加、2026-11-23 に月1回から週1回へ。読むだけで5秒前後で、`pnpm install` も要らない)。起点は測る日の4週間前にし、その日の 00:00 から数える。`REV` に測る時点の main の SHA を渡す(省くと手元の `origin/main` を数え、後で同じ数を再現できない)。結果は下の「変更の多さと広さ」の表に1行足す。
 
 ```sh
-REV=$(git rev-parse origin/main) sh scripts/analysis/feature-reach/change-width.sh <4週間前の日付> apps/web/src/features/kiosk/grindingPlanningBoard apps/api/src/services/production-schedule/grinding-planning-board apps/web/src/features/assembly apps/api/src/services/assembly apps/api/src/services/imports apps/api/src/services/signage apps/api/src/services/business-hermes apps/web/src/features/kiosk/grindingPlanningBoard/gantt/PlanningBoardGanttView.tsx apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx scripts/deploy infrastructure/ansible apps/api/src/services/part-measurement apps/api/src/routes/part-measurement apps/web/src/features/part-measurement apps/api/src/routes/assembly apps/web/src/features/assembly/document-editor
+REV=$(git rev-parse origin/main) sh scripts/analysis/feature-reach/change-width.sh <4週間前の日付> apps/web/src/features/kiosk/grindingPlanningBoard apps/api/src/services/production-schedule/grinding-planning-board apps/web/src/features/assembly apps/api/src/services/assembly apps/api/src/services/imports apps/api/src/services/signage apps/api/src/services/business-hermes apps/web/src/features/kiosk/grindingPlanningBoard/gantt/PlanningBoardGanttView.tsx apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx scripts/deploy infrastructure/ansible apps/api/src/services/part-measurement apps/api/src/routes/part-measurement apps/web/src/features/part-measurement apps/api/src/routes/assembly apps/web/src/features/assembly/document-editor apps/web/src/features/mobile-placement apps/api/src/routes/mobile-placement
 ```
 
-最後の4つのうち、ガントの画面とページは計画書の段階2bの効き目を見るための列、`scripts/deploy` と `infrastructure/ansible` はデプロイ周り(2026-11-23 追加)である。最後の5つは部品測定・自主検査(services、routes、画面)と要領書エディタ(routes、画面。services は組立の列と同じ `apps/api/src/services/assembly`)で、1回の直しが広い領域として 2026-12-08 に追加した。
+最後の4つのうち、ガントの画面とページは計画書の段階2bの効き目を見るための列、`scripts/deploy` と `infrastructure/ansible` はデプロイ周り(2026-11-23 追加)である。最後の5つは部品測定・自主検査(services、routes、画面)と要領書エディタ(routes、画面。services は組立の列と同じ `apps/api/src/services/assembly`)で、1回の直しが広い領域として 2026-12-08 に追加した。最後の2つはモバイルの置き場所(mobile-placement の画面と routes)で、2026-11-12 からの4週間で30件、1回の直しのファイル数の中央値9・最大92と広いのに一覧に無かったため、2026-12-11 に追加した。
 
 同じ回に、同じ期間の直しの PR の件名を、数えたパスごとに読み、同じ型の不具合が2回以上あれば表の下に1行書く。件数や割合は比べない。
 
 ```sh
-git log origin/main --since="<4週間前の日付> 00:00" --no-merges --format='%h %s' -- <パス> | grep -E '^[0-9a-f]+ fix'
+git log origin/main --since="<4週間前の日付> 00:00" --no-merges --format='%h %s' -- <パス> | grep -E '^[0-9a-f]+ fix' | grep -vF 'で作り直した torque-agent イメージを採用する'
 ```
+
+`chore/torque-adopt-*` のブランチの PR(Torque Adoption のワークフローが自動で作る torque-agent の採用 PR。件名は「fix: #<番号> で作り直した torque-agent イメージを採用する」)は、手作業の直しにも同じ型のくり返しにも数えない(2026-12-10 追加)。採用 PR の作成は #3303(2026-12-05)から自動で、残る手作業はマージだけであり、これは意図して残す関門である。squash で入るとブランチ名が残らないので、件名で外す。`change-width.sh` もこの件名のコミットを数えない。2026-12-08 までの行は、これらを含めて数えた値のまま残す。
 
 コミットが多く、ファイル数の75%点が大きい機能が、区切り直しの次の候補になる。量の表は、その機能のどこを読むかを探すときに使う。
 

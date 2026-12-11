@@ -81,4 +81,22 @@ describe('resolveSelfInspectionMachineBoardOutcome', () => {
       })
     ).toBe('not_started');
   });
+
+  it.each([
+    ['rejected', 'complete', { confirmedEntryCount: 0, completedAt: new Date(0), directFailCount: 1 }],
+    ['pass', 'pending', { confirmedEntryCount: 0, completedAt: new Date(0), pendingReviewCount: 1 }],
+    ['in_progress', 'complete', { confirmedEntryCount: 1, pendingReviewCount: 1 }],
+    ['not_started', 'in_progress', { confirmedEntryCount: 0, pendingReviewCount: 1 }],
+    ['inspecting', 'in_progress', { pendingReviewCount: 1 }],
+    ['pending', 'complete', {}],
+    ['measured', 'pending', { pendingReviewCount: 1 }],
+    ['pending', 'not_required', { pendingReviewCount: 1 }],
+    ['measured', 'not_required', {}],
+  ] as const)('resolves %s with inspector state %s and overrides %j', (expected, state, overrides) => {
+    expect(resolveSelfInspectionMachineBoardOutcome({
+      confirmedEntryCount: 2,
+      requiredEntryCount: 2,
+      ...overrides,
+    }, state)).toBe(expected);
+  });
 });

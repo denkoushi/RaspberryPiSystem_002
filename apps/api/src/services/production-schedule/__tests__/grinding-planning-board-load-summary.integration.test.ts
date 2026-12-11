@@ -9,8 +9,9 @@ import { buildGrindingPlanningBoardRowItemId, projectGrindingPlanningBoard } fro
 import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
+import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 
-const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() ?? '';
+const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl() || '';
 const databaseName = (() => {
   try {
     return new URL(testDatabaseUrl).pathname.replace(/^\//, '').split('?')[0] ?? '';

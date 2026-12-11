@@ -10,11 +10,17 @@ import type { DurableFileStorePort } from '../file-storage/durable-file-store.po
 import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-errors.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../production-schedule/constants.js';
-import { normalizeWorkInstructionPartNumber } from '../work-instructions/domain/normalization.js';
+import { normalizeWorkInstructionGroupKey } from '../work-instructions/domain/normalization.js';
 import type { WorkInstructionGroupView } from '../work-instructions/domain/types.js';
 import type { WorkInstructionReadService } from '../work-instructions/work-instruction-read.service.js';
 import { getWorkInstructionServices } from '../work-instructions/work-instruction-service.factory.js';
 import { resolveActiveAssemblyOperatorNfcUid } from './assembly-operator-nfc-resolve.service.js';
+import {
+  latestPhotoProcessConfirmation, photoProcessAnnotationKey, photoProcessSplit,
+  type PhotoProcessAiSuggestion, type PhotoProcessSuggestionLike,
+} from './photo-process-evaluation.js';
+import { storedPhotoProcessSuggestionSchema } from './photo-process-suggestion.js';
+import { compareStrings } from './procedure-published-examples.js';
 
 type Reader = Pick<WorkInstructionReadService, 'readPublishedGroup' | 'readPublishedGroupsByKeys' | 'readAsset'>;
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
@@ -27,15 +33,6 @@ const photoNotFound = () => new ApiError(404, '写真が見つかりません');
 // Use the existing durable mount. Material GC only scans top-level hash directories.
 const originalKey = (sha256: string) => `procedure-materials/photo-process-annotations/${sha256}/original`;
 
-export const annotationValueSources = ['DRAWING', 'PROCEDURE', 'MEASURED'] as const;
-
-type FieldValue = {
-  fieldId: string;
-  definitionVersion: number;
-  value: string;
-  source: (typeof annotationValueSources)[number] | null;
-};
-
 type PhotoLocation = {
   partNumber: string;
   shootingTarget: string;
@@ -47,11 +44,9 @@ type PhotoLocation = {
 
 type DraftPhoto = PhotoLocation & { sha256: string; mimeType: string; memo: string };
 
-export type ConfirmPhotoInput = {
+export type ConfirmPhotoInput = PhotoProcessSuggestionLike & {
   photo: PhotoLocation & { sha256: string };
-  badgeId: string;
-  values: FieldValue[];
-  text: string;
+  aiSuggestion?: PhotoProcessAiSuggestion | null;
   elapsedSeconds: number;
   employeeTagUid?: string;
 };
@@ -76,12 +71,7 @@ function publicPhotos(group: WorkInstructionGroupView) {
   });
 }
 
-const identity = (photo: Pick<DraftPhoto, 'sha256' | 'shootingTarget'>) =>
-  JSON.stringify([photo.sha256, photo.shootingTarget]);
-
 const slot = (photo: PhotoLocation) => JSON.stringify([photo.shootingTarget, photo.rowId, photo.step]);
-
-const latestConfirmation = { orderBy: { id: 'desc' }, take: 1 } satisfies Prisma.PhotoProcessAnnotation$confirmationsArgs;
 
 export class PhotoProcessAnnotationService {
   constructor(
@@ -93,7 +83,7 @@ export class PhotoProcessAnnotationService {
   async listParts() {
     const [published, retained] = await Promise.all([
       this.db.workInstructionSourceVersion.groupBy({
-        by: ['partNumber'],
+        by: ['partNumber', 'shootingTarget'],
         where: {
           partNumber: { not: null },
           shootingTarget: { not: null },
@@ -103,10 +93,18 @@ export class PhotoProcessAnnotationService {
         },
       }),
       // readDraft also restores confirmed photos whose source photo was later deleted.
-      this.db.photoProcessAnnotationSource.findMany({ distinct: ['partNumber'], select: { partNumber: true } }),
+      this.db.photoProcessAnnotationSource.findMany({
+        distinct: ['partNumber', 'annotationId'],
+        select: { partNumber: true, annotation: { select: { shootingTarget: true } } },
+      }),
     ]);
-    const partNumbers = [...new Set([...published.map(({ partNumber }) => partNumber!), ...retained.map(({ partNumber }) => partNumber)])]
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const pairs = [
+      ...published.map(({ partNumber, shootingTarget }) => ({ partNumber: partNumber!, shootingTarget: shootingTarget! })),
+      ...retained.map(({ partNumber, annotation }) => ({ partNumber, shootingTarget: annotation.shootingTarget })),
+    ];
+    const groups = [...new Map(pairs.map((pair) => [JSON.stringify([pair.partNumber, pair.shootingTarget]), pair])).values()]
+      .sort((a, b) => compareStrings(a.partNumber, b.partNumber) || compareStrings(a.shootingTarget, b.shootingTarget));
+    const partNumbers = [...new Set(groups.map(({ partNumber }) => partNumber))];
     if (partNumbers.length === 0) return { parts: [] };
 
     const [names, machinesByNumber] = await Promise.all([
@@ -117,8 +115,9 @@ export class PhotoProcessAnnotationService {
       this.readMachineNames(partNumbers, { statementTimeoutMs: 3_000, transactionTimeoutMs: 4_000 }),
     ]);
     const namesByNumber = new Map(names.map(({ partNumberKey, partName }) => [partNumberKey, partName?.trim() || null]));
-    return { parts: partNumbers.map((partNumber) => ({
+    return { parts: groups.map(({ partNumber, shootingTarget }) => ({
       partNumber,
+      shootingTarget,
       partName: namesByNumber.get(partNumber) ?? null,
       machineNames: machinesByNumber.get(partNumber) ?? [],
     })) };
@@ -158,21 +157,30 @@ export class PhotoProcessAnnotationService {
     }
   }
 
-  async readDraft(rawPartNumber: string) {
-    const partNumber = normalizeWorkInstructionPartNumber(rawPartNumber);
-    if (!partNumber) throw new ApiError(400, '品番が必要です');
-    const [targets, retained, partName, machineNames] = await Promise.all([
-      this.db.workInstructionSourceVersion.groupBy({
-        by: ['shootingTarget'],
-        where: { partNumber, shootingTarget: { not: null }, publicPointers: { some: {} }, steps: { some: activeImage } },
-      }),
-      this.db.photoProcessAnnotationSource.findMany({
-        where: { partNumber },
-        orderBy: [{ publishedVersionId: 'asc' }, { id: 'asc' }],
-        include: { annotation: { include: { confirmations: latestConfirmation } } },
-      }),
+  async readDraft(rawPartNumber: string, rawShootingTarget: string) {
+    const group = normalizeWorkInstructionGroupKey(rawPartNumber, rawShootingTarget);
+    if (!group) throw new ApiError(400, '品番と撮影対象が必要です');
+    const { partNumber, shootingTarget } = group;
+    const [photos, partName, machineNames] = await Promise.all([
+      this.readDraftPhotos(partNumber, shootingTarget),
       this.db.productionSchedulePartNameLookup.findUnique({ where: { partNumberKey: partNumber }, select: { partName: true } }),
       this.readMachineNames([partNumber], { statementTimeoutMs: 300, transactionTimeoutMs: 800 }),
+    ]);
+    return { ...group, partName: partName?.partName ?? null, machineNames: machineNames.get(partNumber) ?? [], photos };
+  }
+
+  // Part-wide suggestion generation also uses the photos from every target.
+  async readDraftPhotos(partNumber: string, shootingTarget?: string) {
+    const [targets, retained] = await Promise.all([
+      this.db.workInstructionSourceVersion.groupBy({
+        by: ['shootingTarget'],
+        where: { partNumber, shootingTarget: shootingTarget ?? { not: null }, publicPointers: { some: {} }, steps: { some: activeImage } },
+      }),
+      this.db.photoProcessAnnotationSource.findMany({
+        where: { partNumber, ...(shootingTarget && { annotation: { shootingTarget } }) },
+        orderBy: [{ publishedVersionId: 'asc' }, { id: 'asc' }],
+        include: { annotation: { include: { confirmations: latestPhotoProcessConfirmation } } },
+      }),
     ]);
     const groups = await this.reader().readPublishedGroupsByKeys(
       targets.map(({ shootingTarget }) => ({ partNumber, shootingTarget: shootingTarget! })),
@@ -187,10 +195,10 @@ export class PhotoProcessAnnotationService {
       const sha256 = hashes.get(photo.assetId);
       return sha256 && fingerprint.test(sha256) ? [{ ...photo, sha256 }] : [];
     });
-    const byIdentity = new Map(retained.map(({ annotation }) => [identity(annotation), annotation.confirmations[0] ?? null]));
+    const byIdentity = new Map(retained.map(({ annotation }) => [photoProcessAnnotationKey(annotation), annotation.confirmations[0] ?? null]));
     const hashesByTarget = new Map<string, Set<string>>();
     for (const photo of photos) {
-      if (byIdentity.has(identity(photo))) continue;
+      if (byIdentity.has(photoProcessAnnotationKey(photo))) continue;
       const targetHashes = hashesByTarget.get(photo.shootingTarget) ?? new Set<string>();
       targetHashes.add(photo.sha256);
       hashesByTarget.set(photo.shootingTarget, targetHashes);
@@ -198,15 +206,15 @@ export class PhotoProcessAnnotationService {
     if (hashesByTarget.size) {
       const matching = await this.db.photoProcessAnnotation.findMany({
         where: { OR: [...hashesByTarget].map(([shootingTarget, hashes]) => ({ shootingTarget, sha256: { in: [...hashes] } })) },
-        include: { confirmations: latestConfirmation },
+        include: { confirmations: latestPhotoProcessConfirmation },
       });
       for (const annotation of matching) {
-        byIdentity.set(identity(annotation), annotation.confirmations[0] ?? null);
+        byIdentity.set(photoProcessAnnotationKey(annotation), annotation.confirmations[0] ?? null);
       }
     }
 
     const liveSlots = new Set(photos.map(slot));
-    const liveIdentities = new Set(photos.map(identity));
+    const liveIdentities = new Set(photos.map(photoProcessAnnotationKey));
     // Live photos are already in work-instruction row order, then step order.
     const rowRank = new Map<string, number>();
     photos.forEach((photo, index) => { if (!rowRank.has(photo.rowId)) rowRank.set(photo.rowId, index); });
@@ -219,19 +227,29 @@ export class PhotoProcessAnnotationService {
       // Keep one retained copy of each missing photo within the same step.
       const key = JSON.stringify([slot(photo), photo.sha256]);
       // A confirmed photo that is still published elsewhere is shown there only.
-      if (liveSlots.has(slot(photo)) || liveIdentities.has(identity(photo)) || restored.has(key)) continue;
+      if (liveSlots.has(slot(photo)) || liveIdentities.has(photoProcessAnnotationKey(photo)) || restored.has(key)) continue;
       restored.add(key);
       photos.push(photo);
     }
     const rank = (photo: DraftPhoto) => rowRank.get(photo.rowId) ?? Number.MAX_SAFE_INTEGER;
     photos.sort((a, b) => a.shootingTarget.localeCompare(b.shootingTarget, 'ja') || rank(a) - rank(b)
       || a.rowId.localeCompare(b.rowId) || a.step - b.step);
-    return {
-      partNumber,
-      partName: partName?.partName ?? null,
-      machineNames: machineNames.get(partNumber) ?? [],
-      photos: photos.map((photo) => ({ ...photo, confirmation: byIdentity.get(identity(photo)) ?? null })),
-    };
+    const suggestionKeys = new Set(photos.filter(({ sha256, shootingTarget }) =>
+      photoProcessSplit(sha256, shootingTarget) !== 'holdout').map(photoProcessAnnotationKey));
+    const rows = suggestionKeys.size ? await this.db.photoProcessSuggestion.findMany({
+      where: { sha256: { in: [...new Set(photos.map(({ sha256 }) => sha256))] } },
+      select: { sha256: true, shootingTarget: true, badgeId: true, values: true, text: true, checks: true, generator: true },
+    }) : [];
+    const suggestions = new Map(rows.flatMap(({ sha256, shootingTarget, ...suggestion }) => {
+      const key = photoProcessAnnotationKey({ sha256, shootingTarget });
+      if (!suggestionKeys.has(key)) return [];
+      const parsed = storedPhotoProcessSuggestionSchema.safeParse(suggestion);
+      return parsed.success ? [[key, parsed.data] as const] : [];
+    }));
+    return photos.map((photo) => {
+      const key = photoProcessAnnotationKey(photo);
+      return { ...photo, confirmation: byIdentity.get(key) ?? null, suggestion: suggestions.get(key) ?? null };
+    });
   }
 
   async readImage(assetId: string) {
@@ -261,7 +279,7 @@ export class PhotoProcessAnnotationService {
     }
   }
 
-  private async readRetainedImage(sha256: string) {
+  async readRetainedImage(sha256: string) {
     try {
       return await this.store.read(originalKey(sha256), { verifyIntegrity: true });
     } catch (error) {
@@ -341,6 +359,7 @@ export class PhotoProcessAnnotationService {
       return tx.photoProcessConfirmation.create({
         data: {
           annotationId: annotation.id, sourceId: savedSource.id, badgeId: input.badgeId, values,
+          aiSuggestion: input.aiSuggestion ?? Prisma.DbNull,
           text: input.text, clientDeviceId, employeeId, elapsedSeconds: input.elapsedSeconds,
         },
       });

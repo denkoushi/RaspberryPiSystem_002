@@ -4,15 +4,17 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
 import shutil
 import signal
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Self
 from zoneinfo import ZoneInfo
@@ -23,6 +25,7 @@ try:  # Direct systemd execution has no package context.
         DEFAULT_REPOSITORY,
         DEFAULT_RESERVE_BYTES,
         CapacityReport,
+        InsufficientCapacityError,
         ResticMaintenanceError,
         ResticRepository,
         ResticRepositoryConfig,
@@ -52,6 +55,7 @@ except ImportError:  # pragma: no cover - exercised by the installed script.
         DEFAULT_REPOSITORY,
         DEFAULT_RESERVE_BYTES,
         CapacityReport,
+        InsufficientCapacityError,
         ResticMaintenanceError,
         ResticRepository,
         ResticRepositoryConfig,
@@ -379,9 +383,13 @@ class Runner:
                     else artifact.total_bytes
                 )
                 try:
-                    self.repository.remote_capacity(required_bytes)
+                    capacity = self.repository.remote_capacity(required_bytes)
+                except InsufficientCapacityError as error:
+                    self._record_capacity(error.report)
+                    raise RunnerError("Google Drive capacity is insufficient", EXIT_CAPACITY) from error
                 except ResticRepositoryError as error:
                     raise RunnerError("Google Drive capacity is insufficient", EXIT_CAPACITY) from error
+                self._record_capacity(capacity)
                 self._raise_if_interrupted()
                 if not repository_already_exists:
                     self.repository.init()
@@ -399,6 +407,7 @@ class Runner:
                     total_bytes=result.bytes_processed or artifact.total_bytes,
                     snapshot_id=result.snapshot_id,
                 )
+                self._record_success()
                 return artifact
             except ResticMaintenanceError as error:
                 # The snapshot is durable even though a follow-up check or
@@ -433,6 +442,44 @@ class Runner:
                 if not upload_started:
                     self.builder.discard_staging(artifact.staging_dir)
                 raise RunnerError("restic backup failed", EXIT_SNAPSHOT) from error
+
+    def _record_success(self) -> None:
+        self._write_notice_status(
+            "backup-status-google-drive-dr.json",
+            {"lastSuccessAt": datetime.now(timezone.utc).isoformat(timespec="seconds")},
+            "success_marker_failed",
+        )
+
+    def _record_capacity(self, report: CapacityReport) -> None:
+        self._write_notice_status(
+            "backup-capacity-google-drive-dr.json",
+            {
+                "freeBytes": report.free_bytes,
+                "minimumFreeBytes": report.required_bytes + report.reserve_bytes,
+            },
+            "capacity_marker_failed",
+        )
+
+    def _write_notice_status(self, filename: str, fields: dict[str, str | int], failure_stage: str) -> None:
+        directory = self.config.project_root / "alerts"
+        temporary: str | None = None
+        try:
+            directory.mkdir(exist_ok=True)
+            payload = {"contractVersion": 1, **fields}
+            descriptor, temporary = tempfile.mkstemp(
+                prefix=".backup-status-", suffix=".tmp", dir=directory
+            )
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, separators=(",", ":"))
+            os.chmod(temporary, 0o644)
+            os.replace(temporary, directory / filename)
+            temporary = None
+        except OSError:
+            emit(failure_stage)
+        finally:
+            if temporary is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporary)
 
     def restore_check(self, target: Path) -> RestoreResult:
         target = Path(target)

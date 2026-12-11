@@ -8,6 +8,8 @@
 # 同じ数を後で再現できるよう、記録には REV に SHA を渡す。
 # 1つのコミットで触ったファイル数と区画の数は、そのコミット全体で数える(--full-diff)。
 # このため、指定したパスではテストだけを触ったコミットも、ほかで本体を触っていれば数に入る。
+# 自動で作られる torque-agent の採用 PR(chore/torque-adopt-* のブランチ。件名「…で作り直した torque-agent イメージを採用する」)は
+# 数えない。採用の値を書き換えるだけで、直しでも変更の広さでもないため。squash で入るのでブランチ名は残らず、件名で外す。
 # 数えないもの: テスト(__tests__/、tests/、test/、.test.、.spec.、.snap)、生成物(generated/)、文書(docs/、.md)、画像、pnpm-lock.yaml。
 # 区画は apps/<app>/src/<最上位フォルダ>(例: web/features、api/services)。それ以外は先頭2段(例: packages/shared-types、
 # apps/api、scripts/deploy、infrastructure/ansible)で、リポジトリ直下のファイルはまとめて1区画とする。
@@ -29,7 +31,9 @@ for p in "$@"; do
     echo "$rev にパスがありません: $p" >&2
     exit 2
   fi
-  log=$(git log "$rev" --since="$since 00:00" --no-merges --full-diff --format='@%h' --name-only -- "$p")
+  log=$(git log "$rev" --since="$since 00:00" --no-merges --full-diff \
+    --fixed-strings --invert-grep --grep='で作り直した torque-agent イメージを採用する' \
+    --format='@%h' --name-only -- "$p")
   printf '%s\n' "$log" |
     awk '
       function flush() { if (c != "" && n > 0) { m = 0; for (k in d) m++; print n, m } }

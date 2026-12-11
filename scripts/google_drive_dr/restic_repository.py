@@ -81,6 +81,12 @@ class CapacityReport:
         return self.free_bytes >= self.required_bytes + self.reserve_bytes
 
 
+class InsufficientCapacityError(ResticRepositoryError):
+    def __init__(self, report: CapacityReport):
+        self.report = report
+        super().__init__("Google Drive capacity is insufficient")
+
+
 @dataclass(frozen=True)
 class BackupResult:
     snapshot_id: str
@@ -173,8 +179,8 @@ class ResticRepository:
         )
         try:
             payload = json.loads(result.stdout.decode("utf-8"))
-            free_bytes = int(payload.get("free", 0))
-        except (AttributeError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
+            free_bytes = int(payload["free"])
+        except (AttributeError, KeyError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
             raise ResticRepositoryError("Google Drive capacity metadata is invalid") from error
         reserve_bytes = max(
             self.config.reserve_bytes,
@@ -182,7 +188,7 @@ class ResticRepository:
         )
         report = CapacityReport(free_bytes, required_bytes, reserve_bytes)
         if not report.sufficient:
-            raise ResticRepositoryError("Google Drive capacity is insufficient")
+            raise InsufficientCapacityError(report)
         return report
 
     def backup(

@@ -4,8 +4,9 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { createPrismaClient } from '../../../../lib/prisma-client.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID as dashboardId } from '../../constants.js';
 import { readSessakuPieceGeneration, type SessakuPieceLogicalKey } from '../piece-key.js';
+import { ciWorkerDatabaseUrl } from '../../../../test/ci-worker-database.js';
 
-const url = process.env.TEST_DATABASE_URL;
+const url = process.env.TEST_DATABASE_URL || ciWorkerDatabaseUrl();
 const dedicated = Boolean(url) && !['/borrow_return', '/postgres', '/template1'].includes(new URL(url!).pathname);
 const client = dedicated ? createPrismaClient(url) : undefined;
 const describeDatabase = dedicated ? describe : describe.skip;

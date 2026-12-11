@@ -660,6 +660,7 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         # The procedure speech-to-text flag reaches the API the same way, off unless the inventory sets it
         self.assertIn("procedure_speech_to_text_enabled | default(false)", bindings["PROCEDURE_SPEECH_TO_TEXT_ENABLED"])
         self.assertIn("procedure_speech_to_text_hints_enabled | default(true)", bindings["PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED"])
+        self.assertIn("assembly_photo_process_suggestion_enabled | default(false)", bindings["ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED"])
         self.assertIn("procedure_material_split_suggestion_enabled | default(false)", bindings["PROCEDURE_MATERIAL_SPLIT_SUGGESTION_ENABLED"])
         self.assertIn("inspection_drawing_transfer_jev_enabled | default(false)", bindings["INSPECTION_DRAWING_TRANSFER_JEV_ENABLED"])
         self.assertIn("inspection_drawing_reference_placement_enabled | default(false)", bindings["INSPECTION_DRAWING_REFERENCE_PLACEMENT_ENABLED"])
@@ -3492,11 +3493,15 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
             },
         )
         self.assertTrue(tasks[conf_index]["no_log"])
-        run = tasks[conf_index + 2]
+        run = tasks[conf_index + 3]
         self.assertEqual(run["name"], "Run the Pi5 status-agent once with the rendered configuration")
         self.assertEqual(
             run["ansible.builtin.systemd"],
-            {"name": "status-agent.service", "state": "restarted"},
+            {
+                "name": "status-agent.service",
+                "state": "restarted",
+                "daemon_reload": "{{ status_agent_service_result.changed | default(false) }}",
+            },
         )
         for task in (tasks[conf_index], run):
             for suppressed in ("when", "ignore_errors", "failed_when", "rescue"):
@@ -3512,6 +3517,37 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
             "Unit=status-agent.service",
             (ROOT / "clients/status-agent/status-agent.timer").read_text(),
         )
+
+    def test_pi5_status_agent_unit_is_shared_by_both_deploy_paths(self) -> None:
+        playbook = ANSIBLE / "playbooks/deploy-pi5-status-agent-service.yml"
+        play, = yaml.safe_load(playbook.read_text())
+        self.assertEqual(play["hosts"], "raspberrypi5")
+        self.assertTrue(play["become"])
+        deploy, activate = play["tasks"]
+        unit_tasks = playbook.parent / deploy["ansible.builtin.import_tasks"]
+        copy, = yaml.safe_load(unit_tasks.read_text())
+        self.assertEqual(copy["ansible.builtin.copy"], {
+            "src": "{{ playbook_dir }}/../../../clients/status-agent/status-agent.service",
+            "dest": "/etc/systemd/system/status-agent.service",
+            "owner": "root",
+            "group": "root",
+            "mode": "0644",
+        })
+        result = copy["register"]
+        self.assertEqual(activate["ansible.builtin.systemd"], {
+            "name": "status-agent.service", "daemon_reload": True, "state": "restarted",
+        })
+        self.assertEqual(activate["when"], [f"{result}.changed", "not ansible_check_mode"])
+
+        tasks = release_main_body(self.task_text("main"))
+        heartbeat = next(i for i, task in enumerate(tasks)
+                         if task["name"] == "Run the Pi5 status-agent once with the rendered configuration")
+        standard_deploy = tasks[heartbeat - 1]
+        self.assertEqual(
+            (ANSIBLE / "roles/release_pi5/tasks" / standard_deploy["ansible.builtin.import_tasks"]).resolve(),
+            unit_tasks.resolve(),
+        )
+        self.assertEqual(standard_deploy["when"], "inventory_hostname == 'raspberrypi5'")
 
     def test_pi5_rendered_status_agent_preserves_existing_settings(self) -> None:
         inventory = yaml.safe_load((ANSIBLE / "inventory.yml").read_text())

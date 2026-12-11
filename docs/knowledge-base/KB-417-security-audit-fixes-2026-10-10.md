@@ -56,7 +56,7 @@ Changes in [#1914](https://github.com/denkoushi/RaspberryPiSystem_002/pull/1914)
 
 - The kiosk operation password counter was not exercised on a real terminal, because failed attempts would lock that terminal for a while.
 - The barcode agent change reaches a kiosk only when that kiosk is released. One kiosk has the barcode agent enabled (`barcode_agent_enabled: true` in `infrastructure/ansible/inventory.yml`). No host sets `barcode_agent_rest_host`, and the production Web build connects through `localhost` (`group_vars/server/web-build.yml`), so no production path depends on the old bind address. After that release, check `http://127.0.0.1:7072/api/agent/status` and one barcode read.
-- The `0600` mode on the Pi5 is not applied by the standard release: `roles/server/tasks/status-agent.yml` runs only when `server_release_mode` is `full`, and the standard release uses `host-config-only`. It needs a separate apply.
+- The `0600` mode on the Pi5 is not applied by the standard release, which does not run the server role ([list of changes it does not deliver](../guides/deployment.md#標準の反映で届かない変更)). It was confirmed on the Pi5 on 2026-12-11.
 - The `0600` mode on the Pi4 kiosks and the Pi3 reaches each device at its next release.
 - The audit items that were not small enough for this pull request are tracked outside this public repository.
 
