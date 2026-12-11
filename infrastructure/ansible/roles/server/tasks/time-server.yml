@@ -6,12 +6,22 @@
     update_cache: true
     cache_valid_time: 3600
 
+- name: Check chrony.conf exists
+  ansible.builtin.stat:
+    path: /etc/chrony/chrony.conf
+  register: pi5_chrony_conf_stat
+
+# In --check mode on a host without chrony, apt does not install it, so the
+# conf does not exist yet. Skip the read and the check there; a real run still
+# requires the confdir line.
 - name: Read chrony.conf
   ansible.builtin.slurp:
     src: /etc/chrony/chrony.conf
   register: pi5_chrony_conf
+  when: pi5_chrony_conf_stat.stat.exists or not ansible_check_mode
 
 - name: Require the conf.d drop-in directory to be read by chrony
+  when: pi5_chrony_conf_stat.stat.exists or not ansible_check_mode
   ansible.builtin.assert:
     that:
       - (pi5_chrony_conf.content | b64decode) is search('(?m)^\s*confdir\s+/etc/chrony/conf\.d\b')
