@@ -6,7 +6,7 @@ Type=oneshot
 User=root
 Group=root
 Environment=WEBHOOK_URL=
-ExecStart=/bin/bash {{ alert_script_path }} pi5-scheduled-job-failed "Pi5 の定期処理 %i が失敗しました。" "service=%i;failureType=service-failed"
+ExecStart=/bin/bash {{ alert_script_path }} pi5-scheduled-job-failed:%i "Pi5 の定期処理 %i が失敗しました。" "service=%i;failureType=service-failed"
 TimeoutStartSec=30s
 NoNewPrivileges=true
 PrivateTmp=true

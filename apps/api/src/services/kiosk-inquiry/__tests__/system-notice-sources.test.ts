@@ -126,10 +126,12 @@ describe('alert notice bridges', () => {
   });
   it('names the Pi5 scheduled job that failed', async () => {
     const message = 'Pi5 の定期処理 security-monitor.service が失敗しました。';
-    await deliverFileAlertNotice('pi5-scheduled-job-failed', now, now, message);
-    expect(mocks.deliver).toHaveBeenCalledExactlyOnceWith({
-      key: 'file:pi5-scheduled-job-failed', title: 'Pi5 の定期処理', body: message, state: 'open'
-    }, now);
+    await deliverFileAlertNotice('pi5-scheduled-job-failed:security-monitor.service', now, now, message);
+    await deliverFileAlertNotice('pi5-scheduled-job-failed:storage-maintenance.service', now, now);
+    expect(mocks.deliver.mock.calls.map(([notice]) => notice)).toEqual([
+      { key: 'file:pi5-scheduled-job-failed:security-monitor.service', title: 'Pi5 の定期処理', body: message, state: 'open' },
+      { key: 'file:pi5-scheduled-job-failed:storage-maintenance.service', title: 'Pi5 の定期処理', body: 'Pi5 の定期処理が失敗しました。', state: 'open' },
+    ]);
   });
   it('checks the previous file occurrence at event time before storage', async () => {
     await expireFileAlertNotice('rkhunter-warning', now);

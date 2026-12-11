@@ -30,7 +30,7 @@ class Pi5JobFailureAlertUnitTests(unittest.TestCase):
             .render(alert_script_path="/opt/RaspberryPiSystem_002/scripts/generate-alert.sh")
         )
         self.assertIn(
-            'ExecStart=/bin/bash /opt/RaspberryPiSystem_002/scripts/generate-alert.sh pi5-scheduled-job-failed '
+            'ExecStart=/bin/bash /opt/RaspberryPiSystem_002/scripts/generate-alert.sh pi5-scheduled-job-failed:%i '
             '"Pi5 の定期処理 %i が失敗しました。" "service=%i;failureType=service-failed"',
             rendered,
         )

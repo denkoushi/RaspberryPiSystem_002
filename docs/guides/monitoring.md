@@ -132,7 +132,7 @@ curl -ksS https://localhost/api/system/metrics
 
 ### Pi5 の定期処理の失敗
 
-`security-monitor.service` と `storage-maintenance.service` が失敗すると、`OnFailure=` で `pi5-job-failure-alert@<ユニット名>.service` が動き、通知の受付箱に `pi5-scheduled-job-failed` を書く。管理画面とキオスクのチャットには「Pi5 の定期処理」として、失敗したユニット名つきで出る。2026-11-19 以降、`security-monitor.service` が6回失敗したのに誰にも知らされなかったため足した。原因は `journalctl -u <ユニット名>` で見る。ユニットは server ロールの `monitoring.yml` にあり、標準の反映では届かない(届け方は [deployment.md](deployment.md#標準の反映で届かない変更) の `harden-server-ports.yml`)。
+`security-monitor.service` と `storage-maintenance.service` が失敗すると、`OnFailure=` で `pi5-job-failure-alert@<ユニット名>.service` が動き、通知の受付箱に `pi5-scheduled-job-failed:<ユニット名>` を書く。管理画面とキオスクのチャットには「Pi5 の定期処理」として、ユニットごとに別の通知で出る(同じユニットは24時間に1回)。2026-11-19 以降、`security-monitor.service` が6回失敗したのに誰にも知らされなかったため足した。原因は `journalctl -u <ユニット名>` で見る。ユニットは server ロールの `monitoring.yml` にあり、標準の反映では届かない(届け方は [deployment.md](deployment.md#標準の反映で届かない変更) の `harden-server-ports.yml`)。
 
 ## 外部監視ツールとの連携
 

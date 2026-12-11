@@ -17,6 +17,7 @@
     mode: "0755"
   when: security_monitor_enabled | default(false)
 
+# Shared OnFailure target of security-monitor and storage-maintenance; each block below reloads systemd when it changes.
 - name: Deploy Pi5 scheduled job failure alert service
   ansible.builtin.template:
     src: "{{ playbook_dir }}/../templates/pi5-job-failure-alert@.service.j2"
