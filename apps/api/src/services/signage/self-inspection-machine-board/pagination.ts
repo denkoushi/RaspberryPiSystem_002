@@ -1,3 +1,4 @@
+import { compareSelfInspectionMachineBoardOutcomeStatus } from '../../part-measurement/self-inspection-machine-board-aggregation.js';
 import {
   DEFAULT_SELF_INSPECTION_MACHINE_BOARD_DETAIL_TOP_N,
   DEFAULT_SELF_INSPECTION_MACHINE_BOARD_PARTS_PER_PAGE,
@@ -315,19 +316,24 @@ export function resolveMachineBoardPage(
   return pages[normalized] ?? null;
 }
 
-const SIGNAGE_STATUS_RANK: Record<string, number> = {
-  rejected: 0,
-  pending: 1,
-  review_pending: 1,
-  in_progress: 2,
-  not_started: 3,
-  pass: 4,
-  completed: 4,
-};
+function signageOutcome(card: SelfInspectionMachineBoardPartItem) {
+  const status = card.outcome ?? card.status;
+  if (status === 'completed') return 'pass';
+  if (status === 'review_pending') return 'pending';
+  return status;
+}
 
-/** 不合格 → 判定待ち → 検査中 → 未検査 → 合格。 */
-function signageStatusRank(card: SelfInspectionMachineBoardPartItem): number {
-  return SIGNAGE_STATUS_RANK[card.outcome ?? card.status] ?? SIGNAGE_STATUS_RANK.not_started!;
+function compareSignageCards(
+  a: SelfInspectionMachineBoardPartItem,
+  b: SelfInspectionMachineBoardPartItem
+): number {
+  const aStatus = signageOutcome(a);
+  const bStatus = signageOutcome(b);
+  const statusDiff = compareSelfInspectionMachineBoardOutcomeStatus(aStatus, bStatus);
+  if (statusDiff) return statusDiff;
+  return aStatus === 'pass' && bStatus === 'pass'
+    ? (b.completedAt?.getTime() ?? 0) - (a.completedAt?.getTime() ?? 0)
+    : 0;
 }
 
 /** 一覧では1部品=1枚にするため、VM が分けた続きカードを1枚に戻す。 */
@@ -373,9 +379,7 @@ export function repaginateSelfInspectionSignage(
   if (!firstPage) return pages;
 
   const cards = mergeContinuationCards(summaryPages.flatMap((page) => flattenSummaryPageParts(page)))
-    .map((card, index) => ({ card, index }))
-    .sort((a, b) => signageStatusRank(a.card) - signageStatusRank(b.card) || a.index - b.index)
-    .map(({ card }) => card);
+    .sort(compareSignageCards);
   const { bodyTop, padBottom, cardGap } = SELF_INSPECTION_SIGNAGE_LIST;
   const bodyHeight = canvasHeight - bodyTop - padBottom;
 

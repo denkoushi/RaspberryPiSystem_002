@@ -2,6 +2,7 @@ import type {
   SelfInspectionMachineBoardDetailPage,
   SelfInspectionMachineBoardPartItem,
   SelfInspectionMachineBoardPartStatus,
+  SelfInspectionMachineBoardEntryProgress,
   SelfInspectionMachineBoardResourceProgress,
   SelfInspectionMachineBoardSummaryPage,
 } from '../../part-measurement/self-inspection-machine-board.types.js';
@@ -22,7 +23,6 @@ import {
 import {
   dark, darkBackground, darkDefs, darkFont, darkText, fitDarkTextSize,
 } from '../../visualization/shared/signage-dark.js';
-import { sumResources } from './pagination.js';
 import { estimateTextWidth } from '../../visualization/shared/loan-inspection-card/instrument-name-text.js';
 
 type BoardStatus = SelfInspectionMachineBoardPartStatus | SelfInspectionMachineBoardOutcomeStatus;
@@ -62,7 +62,6 @@ function resourceDisplayName(resource: SelfInspectionMachineBoardResourceProgres
 /** 完了(合格)カードの文字色。 */
 const DONE_INK = '#7d8895';
 const FULL_GREEN = '#1f9d63';
-const HEADING_INK = '#c3ccd5';
 const PAGE_INK = '#9fb0bf';
 const MACHINE_INK = '#9aa6b2';
 /** 太字の幅の見積もりに足す余裕。 */
@@ -76,30 +75,33 @@ function isDone(status: BoardStatus): boolean {
   return status === 'pass' || status === 'completed';
 }
 
-function totals(card: SelfInspectionMachineBoardPartItem): { confirmed: number; required: number } {
-  if (card.resources && card.resources.length > 0) {
-    const sum = sumResources(card.resources);
-    return { confirmed: sum.confirmedEntryCount ?? sum.completedEntryCount, required: sum.requiredEntryCount };
-  }
-  return {
-    confirmed: card.confirmedEntryCount ?? card.completedEntryCount,
-    required: card.requiredEntryCount,
-  };
-}
-
-/** 件数バッジ(丸い地+太字の数字)。right は右端の x、centerY は中心の y。 */
-function countBadge(args: {
-  confirmed: number; required: number; right: number; centerY: number; size: number; padX: number; padY: number; weight: number; ink: string;
-}): { svg: string; width: number } {
-  const label = `${args.confirmed}/${args.required}`;
-  const width = estimateTextWidth(label, args.size) * 1.04 + args.padX * 2;
-  const height = args.size + args.padY * 2;
-  const full = args.required > 0 && args.confirmed >= args.required;
-  const x = args.right - width;
+/** right はバッジの右端。検査対象外のときは同じ位置に文字だけを表示する。 */
+function countBadge(
+  prefix: '測' | '検',
+  progress: SelfInspectionMachineBoardEntryProgress | undefined,
+  right: number,
+  centerY: number,
+): { svg: string; width: number } {
+  const size = 24;
+  const prefixSize = 19;
+  const padX = 12;
+  const height = 34;
+  const label = progress ? `${progress.confirmedEntryCount}/${progress.requiredEntryCount}` : '−';
+  const labelWidth = estimateTextWidth(progress ? label : '0/0', size) * 1.04;
+  const width = prefixSize + 5 + labelWidth + 2 * padX;
+  const x = right - width;
+  const full = progress && progress.requiredEntryCount > 0 &&
+    progress.confirmedEntryCount >= progress.requiredEntryCount;
+  const ink = full ? '#ffffff' : progress ? dark.ink : dark.sub;
+  const baseline = centerY + size * 0.35;
+  const background = progress
+    ? `<rect x="${x}" y="${centerY - height / 2}" width="${width}" height="${height}" rx="${height / 2}" fill="${full ? FULL_GREEN : '#ffffff'}"${full ? '' : ' fill-opacity="0.16"'}/>`
+    : '';
   return {
     width,
-    svg: `<rect x="${x}" y="${args.centerY - height / 2}" width="${width}" height="${height}" rx="${height / 2}" fill="${full ? FULL_GREEN : '#ffffff'}"${full ? '' : ' fill-opacity="0.16"'}/>` +
-      darkText(label, x + width / 2, args.centerY + args.size * 0.35, args.size, full ? '#ffffff' : args.ink, args.weight, 'middle'),
+    svg: background +
+      darkText(prefix, x + padX, baseline, prefixSize, ink, 700) +
+      darkText(label, x + padX + prefixSize + 5 + labelWidth / 2, baseline, size, ink, 700, 'middle'),
   };
 }
 
@@ -118,15 +120,9 @@ function buildCardSvg(card: SelfInspectionMachineBoardPartItem, machineName: str
   const nameX = left + list.columns.seiban + gap;
   const resX = nameX + list.columns.name + gap;
   const statusX = x + cardWidth - list.cardPadX - list.columns.status;
-  const totalRight = statusX - gap;
   const top = y + list.cardPadY;
   const firstBaseline = top + 29;
-  const sum = totals(card);
-  const total = countBadge({
-    confirmed: sum.confirmed, required: sum.required, right: totalRight, centerY: top + 18.2, size: 26, padX: 14, padY: 6, weight: 800, ink: dark.ink,
-  });
-  // 合計の件数が長いときは、加工機の列を縮めて合計のバッジと重ならないようにする。
-  const resWidth = totalRight - Math.max(list.columns.total, total.width) - gap - resX;
+  const resWidth = statusX - gap - resX;
 
   const seibanSize = fitDarkTextSize(card.fseiban, list.columns.seiban / BOLD_MARGIN, 30);
   const partSize = fitDarkTextSize(card.fhinmei, list.columns.name / 1.06, 28);
@@ -137,13 +133,13 @@ function buildCardSvg(card: SelfInspectionMachineBoardPartItem, machineName: str
   const resourcesSvg = resources.map((resource, i) => {
     const cellX = resX + (i % 2) * (cellWidth + gap);
     const rowTop = top + Math.floor(i / 2) * list.resourceLineHeight;
-    const badge = countBadge({
-      confirmed: resource.confirmedEntryCount, required: resource.requiredEntryCount,
-      right: cellX + cellWidth, centerY: rowTop + 18.2, size: 24, padX: 12, padY: 5, weight: 700, ink: dark.ink,
-    });
+    const centerY = rowTop + 18.2;
+    const right = cellX + cellWidth;
+    const inspection = countBadge('検', resource.inspectorProgress, right, centerY);
+    const measurement = countBadge('測', resource, right - inspection.width - 8, centerY);
     const name = resourceDisplayName(resource);
-    const nameSize = fitDarkTextSize(name, (cellWidth - badge.width - 10) / 1.06, 28);
-    return darkText(name, cellX, rowTop + 29, nameSize, ink, 400) + badge.svg;
+    const nameSize = fitDarkTextSize(name, (cellWidth - measurement.width - inspection.width - 18) / 1.06, 28);
+    return darkText(name, cellX, rowTop + 29, nameSize, ink, 400) + measurement.svg + inspection.svg;
   }).join('');
 
   const svg = `<g data-simb-card="true">
@@ -152,7 +148,6 @@ function buildCardSvg(card: SelfInspectionMachineBoardPartItem, machineName: str
     ${darkText(card.fhinmei, nameX, firstBaseline, partSize, ink, 400)}
     ${machine ? darkText(machine, nameX, firstBaseline + 32, machineSize, done ? DONE_INK : MACHINE_INK, 400) : ''}
     ${resourcesSvg}
-    ${total.svg}
     ${darkText(statusLabel(status), statusX, firstBaseline, 28, rejected ? dark.red : ink, 700)}
   </g>`;
   return { svg, height };
@@ -211,9 +206,6 @@ function buildPageSvg(args: {
     ? `<g transform="translate(${list.padX} ${list.bodyTop}) scale(${scale}) translate(${-list.padX} 0)">${cardsSvg}</g>`
     : `<g transform="translate(0 ${list.bodyTop})">${cardsSvg}</g>`;
 
-  const gap = list.columnGap;
-  const resX = list.padX + list.cardPadX + list.columns.seiban + gap + list.columns.name + gap;
-  const totalRight = width - list.padX - list.cardPadX - list.columns.status - gap;
   const pageLabel = args.pageCount > 0 ? `${args.pageIndex + 1} / ${args.pageCount}` : '0 / 0';
   const pageText = pageLabel + (args.capNote ?? '');
   const pageSize = fitDarkTextSize(pageText, width - 2 * list.padX - 300, 28);
@@ -222,7 +214,6 @@ function buildPageSvg(args: {
     ${darkDefs()}${darkBackground()}
     ${darkText('自主検査', list.padX, 72, 48, dark.ink, 800)}
     ${darkText(pageText, width - list.padX, 72, pageSize, PAGE_INK, 400, 'end')}
-    ${cardsSvg ? `${darkText('検査済み / 検査する個数', resX, 123, 26, HEADING_INK)}${darkText('合計', totalRight, 123, 26, HEADING_INK, 400, 'end')}` : ''}
     ${cardsSvg ? cardsGroup : darkText('対象部品がありません', list.padX, list.bodyTop + 32, 24, dark.sub)}
   </svg>`;
 }

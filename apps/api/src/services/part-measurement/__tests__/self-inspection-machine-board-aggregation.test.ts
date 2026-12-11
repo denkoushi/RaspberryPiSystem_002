@@ -88,6 +88,37 @@ describe('self-inspection machine board aggregation', () => {
     expect(cards[0]?.resources.map((resource) => resource.status)).toEqual(['pass', 'rejected']);
   });
 
+  it('combines object outcomes by session state when every row has inspector state', () => {
+    const [card] = aggregateSelfInspectionMachineBoardCards([
+      row({
+        resourceCd: 'R1',
+        confirmedEntryCount: 2,
+        outcome: { inspectorMeasurementState: 'complete' },
+      }),
+      row({
+        resourceCd: 'R2',
+        confirmedEntryCount: 2,
+        outcome: { inspectorMeasurementState: 'in_progress', pendingReviewCount: 1 },
+      }),
+    ]);
+
+    expect(card?.status).toBe('inspecting');
+    expect(card?.resources.map((resource) => resource.status)).toEqual(['pending', 'inspecting']);
+  });
+
+  it('falls back to summed counts when a row lacks inspector state', () => {
+    const [card] = aggregateSelfInspectionMachineBoardCards([
+      row({ confirmedEntryCount: 2, outcome: { inspectorMeasurementState: 'pending' } }),
+      row({ scheduleRowId: 'row-2', confirmedEntryCount: 2, outcome: {} }),
+    ]);
+
+    expect(card).toMatchObject({
+      status: 'pass',
+      progressLabel: '4/4',
+      resources: [{ status: 'pass', progressLabel: '4/4' }],
+    });
+  });
+
   it('uses the newest row timestamp for a card spanning resources', () => {
     const older = new Date('2026-08-25T00:00:00.000Z');
     const newest = new Date('2026-08-25T01:00:00.000Z');

@@ -38,8 +38,7 @@ export const SELF_INSPECTION_MACHINE_BOARD_AUTO_ROTATION_VM_CACHE_TTL_MS = 60_00
 export const SELF_INSPECTION_SIGNAGE_LIST = {
   padX: 56,
   padBottom: 28,
-  /** 見出し行の下端 = カード列の上端。 */
-  bodyTop: 138,
+  bodyTop: 98,
   cardGap: 8,
   cardPadX: 20,
   /** 上下の内側(余白 9 + ふち 1)。 */
@@ -49,7 +48,7 @@ export const SELF_INSPECTION_SIGNAGE_LIST = {
   textBlockHeight: 68,
   /** 加工機1段の高さ。 */
   resourceLineHeight: 38,
-  columns: { seiban: 165, name: 400, total: 100, status: 130 },
+  columns: { seiban: 165, name: 400, status: 130 },
   columnGap: 24,
 } as const;
 

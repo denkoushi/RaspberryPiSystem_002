@@ -5,12 +5,10 @@
  * repository 境界でこの入力へ変換してから渡すこと。
  */
 
-export type SelfInspectionMachineBoardOutcomeStatus =
-  | 'rejected'
-  | 'pending'
-  | 'in_progress'
-  | 'pass'
-  | 'not_started';
+import type { SelfInspectionInspectorMeasurementState } from './self-inspection/shared.js';
+import type { SelfInspectionMachineBoardOutcomeStatus } from './self-inspection-machine-board.types.js';
+
+export type { SelfInspectionMachineBoardOutcomeStatus } from './self-inspection-machine-board.types.js';
 
 /** 同一 measurement value の判定列。配列の index をまたいで APPROVED を適用しない。 */
 export type SelfInspectionMachineBoardMeasurementOutcome = {
@@ -47,6 +45,7 @@ export type SelfInspectionMachineBoardOutcomeInput = {
   finalizationPending?: boolean | null;
   /** 作業者入力後の検査員測定が未完了。 */
   inspectorMeasurementInProgress?: boolean | null;
+  inspectorMeasurementState?: SelfInspectionInspectorMeasurementState;
 };
 
 function normalizeStatus(value: string | null | undefined): string {
@@ -96,11 +95,12 @@ function finiteNonNegative(value: number | null | undefined, fallback: number): 
 /**
  * 判定列と進捗数からカード状態を解決する。
  *
- * 優先順位は rejected/direct FAIL > PENDING > in-progress > pass > not-started。
+ * 検査員の状態を渡した場合は、1セッションとして判定する。
  * `APPROVED` は PENDING ではなく、必要件数がそろった場合に pass を妨げない。
  */
 export function resolveSelfInspectionMachineBoardOutcome(
-  input: SelfInspectionMachineBoardOutcomeInput
+  input: SelfInspectionMachineBoardOutcomeInput,
+  inspectorMeasurementState?: SelfInspectionInspectorMeasurementState
 ): SelfInspectionMachineBoardOutcomeStatus {
   const confirmedEntryCount = finiteNonNegative(
     input.confirmedEntryCount ?? input.completedEntryCount,
@@ -143,6 +143,17 @@ export function resolveSelfInspectionMachineBoardOutcome(
       }
       return normalizeStatus(value.reviewStatus) === 'PENDING';
     });
+
+  if (inspectorMeasurementState !== undefined) {
+    if (input.completedAt != null) return 'pass';
+    if (confirmedEntryCount < requiredEntryCount) {
+      return confirmedEntryCount > 0 ? 'in_progress' : 'not_started';
+    }
+    if (inspectorMeasurementState === 'in_progress') return 'inspecting';
+    if (inspectorMeasurementState === 'complete') return 'pending';
+    if (inspectorMeasurementState === 'pending') return 'measured';
+    return pending ? 'pending' : 'measured';
+  }
 
   if (pending) {
     return 'pending';

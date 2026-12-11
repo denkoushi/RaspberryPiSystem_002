@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const findMany = vi.hoisted(() => vi.fn());
 
@@ -11,9 +11,10 @@ vi.mock('../../../lib/prisma.js', () => ({
 import {
   fetchSelfInspectionMachineBoardActiveSessions,
   SELF_INSPECTION_MACHINE_BOARD_ACTIVE_SESSION_LIMIT,
+  type SelfInspectionMachineBoardActiveSession,
 } from '../self-inspection-machine-board-active.repository.js';
 
-function row(index: number) {
+function row(index: number): SelfInspectionMachineBoardActiveSession {
   return {
     id: `session-${index}`,
     sessionBusinessKey: `P-${index}::CUTTING::R1::row-${index}`,
@@ -50,11 +51,14 @@ function row(index: number) {
 
 describe('self-inspection-machine-board-active.repository', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    findMany.mockReset();
+    findMany.mockResolvedValue([]);
   });
 
+  afterEach(() => vi.useRealTimers());
+
   it('queries non-invalidated active sessions with DRAFT-presence and returns 200+hasMore', async () => {
-    findMany.mockResolvedValue(
+    findMany.mockResolvedValueOnce(
       Array.from({ length: SELF_INSPECTION_MACHINE_BOARD_ACTIVE_SESSION_LIMIT + 1 }, (_, i) =>
         row(i)
       )
@@ -65,6 +69,7 @@ describe('self-inspection-machine-board-active.repository', () => {
     expect(result.sessions).toHaveLength(SELF_INSPECTION_MACHINE_BOARD_ACTIVE_SESSION_LIMIT);
     expect(result.limit).toBe(SELF_INSPECTION_MACHINE_BOARD_ACTIVE_SESSION_LIMIT);
     expect(result.hasMore).toBe(true);
+    expect(findMany).toHaveBeenCalledTimes(1);
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -91,7 +96,7 @@ describe('self-inspection-machine-board-active.repository', () => {
   });
 
   it('caps caller limit at 200 and returns false when the DB result fits', async () => {
-    findMany.mockResolvedValue([row(1)]);
+    findMany.mockResolvedValueOnce([row(1)]);
 
     const result = await fetchSelfInspectionMachineBoardActiveSessions({ limit: 999 });
 
@@ -99,4 +104,65 @@ describe('self-inspection-machine-board-active.repository', () => {
     expect(result.hasMore).toBe(false);
     expect(result.sessions).toHaveLength(1);
   });
+
+  it('includes a pass at 11h59m and at 12h, and excludes a pass at 12h01m', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T12:00:00Z'));
+    const candidates = [
+      '2026-12-11T00:01:00Z',
+      '2026-12-11T00:00:00Z',
+      '2026-12-10T23:59:00Z',
+    ].map((time, index) => ({ ...row(index), completedAt: new Date(time) }));
+    findMany.mockResolvedValueOnce([row(3)]).mockImplementationOnce(async ({ where }) =>
+      candidates.filter(({ completedAt }) =>
+        completedAt >= where.completedAt.gte && completedAt <= where.completedAt.lte
+      )
+    );
+
+    const result = await fetchSelfInspectionMachineBoardActiveSessions();
+
+    expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: {
+        invalidatedAt: null,
+        entries: { some: {} },
+        completedAt: { gte: new Date('2026-12-11T00:00:00Z'), lte: new Date() },
+        id: { notIn: ['session-3'] },
+      },
+      orderBy: [{ completedAt: 'desc' }, { updatedAt: 'desc' }, { id: 'desc' }],
+    }));
+    expect(result.sessions.map(({ id }) => id)).toEqual(['session-3', 'session-0', 'session-1']);
+    expect(result.hasMore).toBe(false);
+  });
+
+  it('fills the spare slot with a pass despite newer completed rejections and pending reviews', async () => {
+    const completedAt = new Date();
+    const completed = (index: number, result: 'FAIL' | 'PENDING') => ({
+      ...row(index),
+      completedAt,
+      entries: [{
+        entryIndex: 0,
+        persistenceStatus: 'CONFIRMED',
+        values: [{
+          templateItemId: 'item-1',
+          judgementResult: result === 'FAIL' ? 'FAIL' : null,
+          reviewStatus: result === 'PENDING' ? 'PENDING' : 'NOT_REQUIRED',
+          finalReviewStatus: null,
+        }],
+      }],
+    });
+    findMany
+      .mockResolvedValueOnce([row(1)])
+      .mockResolvedValueOnce([completed(2, 'FAIL'), completed(3, 'PENDING'), completed(4, 'FAIL')])
+      .mockResolvedValueOnce([{ ...row(5), completedAt }, { ...row(6), completedAt }]);
+
+    const result = await fetchSelfInspectionMachineBoardActiveSessions({ limit: 2 });
+
+    expect(findMany).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      cursor: { id: 'session-4' },
+      skip: 1,
+    }));
+    expect(result.sessions.map(({ id }) => id)).toEqual(['session-1', 'session-5']);
+    expect(result.hasMore).toBe(true);
+  });
+
 });

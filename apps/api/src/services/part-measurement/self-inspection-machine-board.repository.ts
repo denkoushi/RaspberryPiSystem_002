@@ -18,6 +18,7 @@ import {
   MAX_HEATSTRIP_ENTRY_COLUMNS,
 } from '../signage/self-inspection-machine-board/layout-contracts.js';
 import type { SelfInspectionMachineBoardOutcomeInput } from './self-inspection-machine-board-outcome.js';
+import type { SelfInspectionMachineBoardEntryProgress } from './self-inspection-machine-board.types.js';
 import { toMachineBoardOutcomeInput } from './self-inspection-machine-board-active.js';
 import { machineBoardInspectorEntrySelect } from './self-inspection-machine-board-rejections.js';
 
@@ -74,6 +75,7 @@ export type SelfInspectionMachineBoardOutcomeRecord = SelfInspectionMachineBoard
   plannedQuantity: number;
   expectedEntryCount: number;
   confirmedEntryCount: number;
+  inspectorProgress?: SelfInspectionMachineBoardEntryProgress;
   updatedAt: Date;
 };
 

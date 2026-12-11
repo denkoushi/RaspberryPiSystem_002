@@ -5,7 +5,10 @@ import {
   templateConfigFromTemplate,
 } from './self-inspection/shared.js';
 import type { ProductionScheduleResourceNameMap } from '../production-schedule/resource-master.service.js';
-import type { SelfInspectionMachineBoardMeasurementOutcome } from './self-inspection-machine-board-outcome.js';
+import {
+  resolveSelfInspectionMachineBoardOutcome,
+  type SelfInspectionMachineBoardMeasurementOutcome,
+} from './self-inspection-machine-board-outcome.js';
 import type { SelfInspectionMachineBoardAggregationRow } from './self-inspection-machine-board-aggregation.js';
 import type { SelfInspectionMachineBoardCard } from './self-inspection-machine-board.types.js';
 import type { SelfInspectionMachineBoardActiveSession } from './self-inspection-machine-board-active.repository.js';
@@ -98,6 +101,15 @@ export function toMachineBoardOutcomeInput(
     reviewStatuses: values.map((value) => value.reviewStatus),
     finalReviewStatuses: values.map((value) => value.finalReviewStatus),
     measurementOutcomes,
+    inspectorMeasurementState: inspectorMeasurement.state,
+    inspectorProgress: session.inspectorRemeasurementRequiredAt
+      ? {
+          confirmedEntryCount: inspectorMeasurement.slotStates.filter(
+            (slot) => slot.operatorState === 'confirmed' && slot.inspectorState === 'complete'
+          ).length,
+          requiredEntryCount: inspectorMeasurement.requiredEntryCount,
+        }
+      : undefined,
     finalizationPending:
       session.completedAt == null &&
       (inspectorMeasurement.state === 'complete' ||
@@ -111,7 +123,7 @@ export function toMachineBoardOutcomeInput(
  * active session snapshot を既存カード集約の入力へ変換する DB 非依存関数。
  *
  * セッションの `machineName` は開始時 snapshot を優先し、欠損時だけ製番 lookup
- * を使う。DRAFT は active の存在判定へ残し、作業者の進捗・判定は CONFIRMED のみ集計する。
+ * を使う。作業者の進捗・判定は CONFIRMED のみ集計する。
  */
 export function mapSelfInspectionMachineBoardActiveSessionsToAggregationRows(
   sessions: readonly SelfInspectionMachineBoardActiveSession[],
@@ -131,12 +143,10 @@ export function mapSelfInspectionMachineBoardActiveSessionsToAggregationRows(
         1
       )
     );
-    const confirmedEntryCount = session.entries.filter((entry) =>
-      isConfirmed(entry.persistenceStatus)
-    ).length;
     const scheduleRowId = normalizeText(session.scheduleRowId) || `active-session:${session.id}`;
     const machineName = resolveMachineName(session, options.machineNameByFseiban);
-    const outcome = toMachineBoardOutcomeInput(session, requiredEntryCount);
+    const input = toMachineBoardOutcomeInput(session, requiredEntryCount);
+    const outcome = resolveSelfInspectionMachineBoardOutcome(input, input.inspectorMeasurementState);
 
     return {
       scheduleRowId,
@@ -153,10 +163,12 @@ export function mapSelfInspectionMachineBoardActiveSessionsToAggregationRows(
       ),
       dueDate: null,
       isScheduled: false,
-      confirmedEntryCount,
-      completedEntryCount: confirmedEntryCount,
+      confirmedEntryCount: input.confirmedEntryCount,
+      completedEntryCount: input.confirmedEntryCount,
       requiredEntryCount,
       outcome,
+      inspectorProgress: input.inspectorProgress,
+      completedAt: outcome === 'pass' ? session.completedAt ?? undefined : undefined,
       updatedAt: session.updatedAt,
       sessionId: session.id,
     };
