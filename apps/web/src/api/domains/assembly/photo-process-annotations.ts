@@ -107,8 +107,8 @@ export async function createPhotoProcessProcedureDraft({ partNumber, shootingTar
   return data;
 }
 
-export async function getPhotoDraftImage(assetId: string) {
-  const { data } = await api.get<Blob>(`${path}/photos/${encodeURIComponent(assetId)}`, { responseType: 'blob' });
+export async function getPhotoDraftImage(assetId: string, size: 'card' | 'large') {
+  const { data } = await api.get<Blob>(`${path}/photos/${encodeURIComponent(assetId)}`, { params: { size }, responseType: 'blob' });
   return data;
 }
 

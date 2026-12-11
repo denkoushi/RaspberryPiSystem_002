@@ -11,6 +11,8 @@ export class ProcedureMaterialThumbnailService {
   private readonly pending = new Map<string, Promise<Buffer>>();
   private byteSize = 0;
 
+  constructor(private readonly maxEdge = 640) {}
+
   async readStored(storageKey: string, store: DurableFileStorePort): Promise<Buffer> {
     if (!/^procedure-materials\/[a-f0-9]{64}\/original$/.test(storageKey)) {
       return this.read(await store.read(storageKey, { verifyIntegrity: true }));
@@ -43,7 +45,7 @@ export class ProcedureMaterialThumbnailService {
     const existing = this.pending.get(key);
     if (existing) return existing;
     const task = sharp(bytes, { limitInputPixels: PHOTO_MAX_INPUT_PIXELS }).rotate()
-      .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer()
+      .resize({ width: this.maxEdge, height: this.maxEdge, fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer()
       .then((thumbnail) => {
         this.cache.set(key, thumbnail); this.byteSize += thumbnail.length;
         while (this.cache.size > 128 || this.byteSize > 16 * 1024 * 1024) {
