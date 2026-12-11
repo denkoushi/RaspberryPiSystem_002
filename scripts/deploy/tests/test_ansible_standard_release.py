@@ -3543,8 +3543,8 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
                          if task["name"] == "Run the Pi5 status-agent once with the rendered configuration")
         standard_deploy = tasks[heartbeat - 1]
         self.assertEqual(
-            standard_deploy["ansible.builtin.import_tasks"],
-            "{{ playbook_dir }}/" + deploy["ansible.builtin.import_tasks"],
+            (ANSIBLE / "roles/release_pi5/tasks" / standard_deploy["ansible.builtin.import_tasks"]).resolve(),
+            unit_tasks.resolve(),
         )
         self.assertEqual(standard_deploy["when"], "inventory_hostname == 'raspberrypi5'")
 
