@@ -1,3 +1,8 @@
+export const WEEKLY_SUMMARY_KINDS = ['default', 'procedure-manuals'] as const;
+export type WeeklySummaryKind = typeof WEEKLY_SUMMARY_KINDS[number];
+
+export const WEEKLY_SUMMARY_ATTACHMENT_LIMIT = 14_000_000;
+
 /** 加工機日常点検の CSV ダッシュボード（固定 ID） */
 export const MACHINE_DAILY_INSPECTION_DASHBOARD_ID = '7d193f27-52f2-4c5f-be96-071a7208ac4a';
 

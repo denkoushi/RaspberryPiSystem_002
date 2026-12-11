@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     WEEKLY_SUMMARY_RECIPIENTS: '', ASSEMBLY_PROCEDURE_MAIL_DOMAIN: 'example.com',
   },
   findSettings: vi.fn(), upsertSettings: vi.fn(), updateSettings: vi.fn(), schedule: vi.fn(), load: vi.fn(), render: vi.fn(), send: vi.fn(),
-  findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(),
+  enabledRoots: vi.fn(), buildZip: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(),
 }));
 
 vi.mock('node-cron', () => ({ default: { schedule: mocks.schedule } }));
@@ -23,6 +23,7 @@ vi.mock('../../lib/prisma.js', () => {
   const weeklySummarySendSettings = { findUnique: mocks.findSettings, upsert: mocks.upsertSettings, update: mocks.updateSettings };
   return { prisma: {
     weeklySummarySendSettings,
+    assemblyProcedureDocumentMailDelivery: { findMany: mocks.enabledRoots },
     $transaction: (run: (tx: { weeklySummarySendSettings: typeof weeklySummarySendSettings }) => unknown) => run({ weeklySummarySendSettings }),
     weeklySummaryDelivery: { findMany: mocks.findMany, findUnique: mocks.findUnique, updateMany: mocks.updateMany },
   } };
@@ -32,19 +33,26 @@ vi.mock('../../lib/auth.js', () => ({
     if (!roles.includes(headers['x-test-role'])) throw new ApiError(403, '操作権限がありません');
   },
 }));
+vi.mock('../../services/assembly/procedure-manual-weekly-zip.service.js', () => ({
+  ProcedureManualWeeklyZipService: class { build = mocks.buildZip; },
+}));
 vi.mock('../../services/kiosk-inquiry/system-notice.service.js', () => ({ deliverSystemNotice: vi.fn() }));
 vi.mock('../../services/reports/weekly-summary/weekly-summary-report.service.js', () => ({ loadWeeklySummaryPageData: mocks.load }));
-vi.mock('../../services/reports/weekly-summary/weekly-summary-pdf.js', () => ({ renderWeeklySummaryPdf: mocks.render }));
+vi.mock('../../services/reports/weekly-summary/weekly-summary-pdf.js', async (load) => ({
+  ...await load<typeof import('../../services/reports/weekly-summary/weekly-summary-pdf.js')>(),
+  renderWeeklySummaryPdf: mocks.render,
+}));
 vi.mock('../../services/reports/weekly-summary/weekly-summary-json.js', () => ({ buildWeeklySummaryJson: () => ({}) }));
 vi.mock('../../services/signage/loan-grid/playwright/playwright-browser-pool.js', () => ({ getSharedChromium: vi.fn() }));
 vi.mock('../../services/assembly/procedure-manual-gmail-send.js', () => ({ procedureManualGmailSender: { send: mocks.send } }));
 
 const path = '/admin/weekly-summary';
+const manualsPath = path + '/procedure-manuals';
 const headers = { 'x-test-role': 'ADMIN' };
 const now = new Date('2026-12-08T16:05:00Z');
 const settings = { enabled: true, weekday: 5, time: '12:30', recipients: [{ localPart: 'to+test', kind: 'to' }] };
 const failed = {
-  periodEnd: new Date('2026-11-29'), status: 'FAILED', updatedAt: new Date('2026-11-29T23:00:00Z'),
+  kind: 'default', periodEnd: new Date('2026-11-29'), status: 'FAILED', updatedAt: new Date('2026-11-29T23:00:00Z'),
   lastError: 'CSV がありません', manualRetryRequestedAt: null, attemptCount: 3, pdfByteSize: null, jsonByteSize: null,
 };
 
@@ -56,14 +64,17 @@ describe('週次サマリー管理 API', () => {
     vi.setSystemTime(now);
     mocks.env.WEEKLY_SUMMARY_ENABLED = 'false';
     mocks.env.WEEKLY_SUMMARY_RECIPIENTS = '';
-    let row: WeeklySummarySendSettings | null = null;
-    mocks.findSettings.mockImplementation(async () => row);
-    mocks.upsertSettings.mockImplementation(async ({ create, update }) => {
-      row = { ...(row ? { ...row, ...update } : create), updatedAt: new Date() };
+    const rows = new Map<string, WeeklySummarySendSettings>();
+    mocks.findSettings.mockImplementation(async ({ where: { key } } = { where: { key: 'default' } }) => rows.get(key) ?? null);
+    mocks.upsertSettings.mockImplementation(async ({ where: { key }, create, update }) => {
+      const previous = rows.get(key);
+      const row = { ...(previous ? { ...previous, ...update } : create), updatedAt: new Date() };
+      rows.set(key, row);
       return row;
     });
-    mocks.updateSettings.mockImplementation(async ({ data }) => {
-      row = { ...row, ...data, updatedAt: new Date() };
+    mocks.updateSettings.mockImplementation(async ({ where: { key }, data }) => {
+      const row = { ...rows.get(key), ...data, updatedAt: new Date() };
+      rows.set(key, row);
       return row;
     });
     mocks.schedule.mockImplementation(() => ({ stop: vi.fn() }));
@@ -83,8 +94,10 @@ describe('週次サマリー管理 API', () => {
     ['GET', '/settings'], ['PUT', '/settings'], ['POST', '/test-send'],
     ['GET', '/deliveries'], ['POST', '/deliveries/2026-11-29/retry'],
   ] as const)('%s %s は管理者だけ実行できる', async (method, suffix) => {
-    const result = await app.inject({ method, url: path + suffix, headers: { 'x-test-role': 'VIEWER' } });
-    expect(result.statusCode).toBe(403);
+    for (const prefix of [path, manualsPath]) {
+      const result = await app.inject({ method, url: prefix + suffix, headers: { 'x-test-role': 'VIEWER' } });
+      expect(result.statusCode).toBe(403);
+    }
   });
 
   it('DB が空なら env の曜日・時刻と無効状態を返す', async () => {
@@ -134,7 +147,7 @@ describe('週次サマリー管理 API', () => {
   it('設定を保存すると予約を張り直し、オフにすると週次の予約を外す', async () => {
     mocks.env.WEEKLY_SUMMARY_ENABLED = 'true';
     await weeklySummaryScheduler.start();
-    expect(mocks.schedule.mock.calls.map(([expression]) => expression)).toEqual(['30 8 * * Wed', '* * * * *']);
+    expect(mocks.schedule.mock.calls.map(([expression]) => expression)).toEqual(['30 8 * * Wed', '* * * * *', '* * * * *']);
     const previous = mocks.schedule.mock.results[0]!.value;
 
     const result = await app.inject({ method: 'PUT', url: path + '/settings', headers, payload: settings });
@@ -144,11 +157,11 @@ describe('週次サマリー管理 API', () => {
     expect(mocks.schedule).toHaveBeenLastCalledWith('30 12 * * 5', expect.any(Function), { timezone: 'Asia/Tokyo' });
     expect((await app.inject({ url: path + '/settings', headers })).json()).toEqual(result.json());
 
-    const replacement = mocks.schedule.mock.results[2]!.value;
+    const replacement = mocks.schedule.mock.results[3]!.value;
     const disabled = await app.inject({ method: 'PUT', url: path + '/settings', headers, payload: { ...settings, enabled: false, recipients: [] } });
     expect(disabled.statusCode).toBe(200);
     expect(replacement.stop).toHaveBeenCalledOnce();
-    expect(mocks.schedule).toHaveBeenCalledTimes(3);
+    expect(mocks.schedule).toHaveBeenCalledTimes(4);
     expect(mocks.schedule.mock.results[1]!.value.stop).not.toHaveBeenCalled();
   });
 
@@ -165,6 +178,64 @@ describe('週次サマリー管理 API', () => {
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 
+  it('設定行のない要領書は旧環境変数を使わず、別のキーで保存する', async () => {
+    mocks.env.WEEKLY_SUMMARY_ENABLED = 'true';
+    mocks.env.WEEKLY_SUMMARY_RECIPIENTS = 'inspection@example.com';
+    const url = manualsPath + '/settings';
+    expect((await app.inject({ url, headers })).json()).toEqual({
+      domain: 'example.com', settings: { enabled: false, weekday: 1, time: '7:00', recipients: [] },
+    });
+    expect((await app.inject({ method: 'PUT', url, headers, payload: settings })).statusCode).toBe(200);
+    expect((await app.inject({ url, headers })).json().settings).toEqual(settings);
+    expect((await app.inject({ url: path + '/settings', headers })).json().settings.recipients)
+      .toEqual([{ localPart: 'inspection', kind: 'to' }]);
+  });
+
+  it('要領書はJSTの昨日までを試し送信し、空なら422を返す', async () => {
+    mocks.enabledRoots.mockResolvedValue([]);
+    mocks.buildZip.mockResolvedValue({ zips: [], skipped: [] });
+    const trial = () => app.inject({ method: 'POST', url: manualsPath + '/test-send', headers, payload: { localPart: 'worker' } });
+    const empty = await trial();
+    expect(empty.statusCode).toBe(422);
+    expect(empty.json()).toMatchObject({ message: '先週分に配信する要領書がありません' });
+    expect(mocks.buildZip.mock.calls[0]?.[0]).toEqual({
+      asOf: '2026-12-08', enabledRevisionRootIds: new Set(),
+      period: { start: new Date('2026-12-01T15:00:00Z'), end: new Date('2026-12-08T15:00:00Z') },
+    });
+    expect(mocks.send).not.toHaveBeenCalled();
+
+    const zip = { filename: 'manual.zip', buffer: Buffer.from('zip'), documents: [{ name: '組立', revisionNumber: 2 }] };
+    mocks.buildZip.mockResolvedValueOnce({ zips: [zip], skipped: [] }).mockResolvedValueOnce({ zips: [zip, zip], skipped: [] });
+    mocks.send.mockResolvedValue({ id: 'gmail-id' });
+    expect((await trial()).statusCode).toBe(200);
+    expect((await trial()).statusCode).toBe(200);
+    expect(mocks.send.mock.calls.map(([mail]) => mail.subject)).toEqual([
+      '週次サマリー_要領書_2026-12-08',
+      '週次サマリー_要領書_2026-12-08 (1/2)',
+      '週次サマリー_要領書_2026-12-08 (2/2)',
+    ]);
+    expect(mocks.findMany).not.toHaveBeenCalled();
+  });
+
+  it('要領書の履歴は送らずと冊数を返し、送り直しも種類を指定する', async () => {
+    mocks.findMany.mockResolvedValue([
+      { ...failed, status: 'SKIPPED', lastError: null, documentCount: 0 },
+      { ...failed, status: 'SENT', lastError: null, documentCount: 2, zipByteSize: 1000 },
+    ]);
+    const result = await app.inject({ url: manualsPath + '/deliveries', headers });
+    expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { kind: 'procedure-manuals' } }));
+    expect(result.json()).toMatchObject([
+      { status: 'skipped', canRetry: false, reason: '配信する要領書なし' },
+      { status: 'sent', documentCount: 2, attachmentBytes: 1000 },
+    ]);
+    mocks.findUnique.mockResolvedValue({ ...failed, status: 'SKIPPED' });
+    const retry = await app.inject({ method: 'POST', url: manualsPath + '/deliveries/2026-11-29/retry', headers });
+    expect(retry.statusCode).toBe(409);
+    expect(mocks.findUnique).toHaveBeenCalledWith({ where: {
+      kind_periodEnd: { kind: 'procedure-manuals', periodEnd: failed.periodEnd },
+    } });
+  });
+
   it('履歴に期間・状態・失敗理由・日時・添付サイズを返す', async () => {
     mocks.findMany.mockResolvedValue([
       { ...failed, status: 'SENT', lastError: null, pdfByteSize: 900, jsonByteSize: 100 },
@@ -174,7 +245,7 @@ describe('週次サマリー管理 API', () => {
     ]);
     const result = await app.inject({ url: path + '/deliveries', headers });
     expect(result.statusCode).toBe(200);
-    expect(mocks.findMany).toHaveBeenCalledExactlyOnceWith({ orderBy: { periodEnd: 'desc' }, take: 8 });
+    expect(mocks.findMany).toHaveBeenCalledExactlyOnceWith({ where: { kind: 'default' }, orderBy: { periodEnd: 'desc' }, take: 8 });
     expect(result.json()).toMatchObject([
       { status: 'sent', canRetry: false, attachmentBytes: 1000, attemptedAt: failed.updatedAt.toISOString() },
       { status: 'waiting', canRetry: false, reason: '次の1分以内に送ります' },
@@ -191,7 +262,7 @@ describe('週次サマリー管理 API', () => {
     const enqueue = () => app.inject({ method: 'POST', url, headers });
     expect((await enqueue()).statusCode).toBe(202);
     expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
-      where: { periodEnd: failed.periodEnd, status: 'FAILED', attemptCount: 3, updatedAt: failed.updatedAt, manualRetryRequestedAt: null },
+      where: { kind: 'default', periodEnd: failed.periodEnd, status: 'FAILED', attemptCount: 3, updatedAt: failed.updatedAt, manualRetryRequestedAt: null },
       data: { manualRetryRequestedAt: now, updatedAt: failed.updatedAt },
     });
     expect((await enqueue()).statusCode).toBe(409);

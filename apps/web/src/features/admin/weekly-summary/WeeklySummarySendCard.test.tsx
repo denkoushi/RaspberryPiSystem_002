@@ -24,7 +24,7 @@ const failed: WeeklySummaryDelivery = {
 
 async function open() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}><WeeklySummarySendCard /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><WeeklySummarySendCard summaryKind="default" /></QueryClientProvider>);
   await screen.findByRole('switch', { name: '自動送信' });
   return client;
 }
@@ -37,7 +37,7 @@ describe('週次サマリーの送信カード', () => {
     vi.setSystemTime(new Date('2026-12-06T21:59:00Z'));
     mocks.get.mockResolvedValue({ settings, domain });
     mocks.history.mockResolvedValue([]);
-    mocks.save.mockImplementation(async (submitted: WeeklySummarySettings) => ({ settings: submitted, domain }));
+    mocks.save.mockImplementation(async (_kind, submitted: WeeklySummarySettings) => ({ settings: submitted, domain }));
   });
 
   it('編集を保存済みの値に戻すと、その後の再取得を表示する', async () => {
@@ -79,7 +79,7 @@ describe('週次サマリーの送信カード', () => {
     expect(screen.getByText('12/2(水)〜12/8(火) 分', { exact: false })).toBeInTheDocument();
     expect(saveButton()).toBeEnabled();
     fireEvent.click(saveButton());
-    await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith({ ...settings, weekday: 3, time: '12:30' }, expect.anything()));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith('default', { ...settings, weekday: 3, time: '12:30' }));
     expect(await screen.findByRole('button', { name: '保存しました' })).toBeDisabled();
   });
 
@@ -107,9 +107,37 @@ describe('週次サマリーの送信カード', () => {
     fireEvent.click(screen.getByRole('switch', { name: '自動送信' }));
     expect(screen.getByText('停止中')).toBeInTheDocument();
     fireEvent.click(saveButton());
-    await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith({ ...settings, enabled: false,
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith('default', { ...settings, enabled: false,
       recipients: [{ localPart: 'quality+team', kind: 'cc' }],
-    }, expect.anything()));
+    }));
+  });
+
+  it('2枚のカードで設定と履歴を共有せず、要領書の送らずと冊数を表示する', async () => {
+    const manualSettings = { ...settings, enabled: false, time: '8:00', recipients: [] };
+    mocks.get.mockImplementation(async (kind) => ({ settings: kind === 'default' ? settings : manualSettings, domain }));
+    mocks.history.mockImplementation(async (kind) => kind === 'default' ? [] : [
+      { ...failed, status: 'skipped', canRetry: false, reason: '配信する要領書なし' },
+      { ...failed, periodEnd: '2026-12-06', status: 'sent', canRetry: false, reason: null, documentCount: 2 },
+    ]);
+    const client = new QueryClient();
+    render(<QueryClientProvider client={client}>
+      <section aria-label="検査点検記録"><WeeklySummarySendCard summaryKind="default" /></section>
+      <section aria-label="要領書"><WeeklySummarySendCard summaryKind="procedure-manuals" /></section>
+    </QueryClientProvider>);
+    const inspections = within(screen.getByRole('region', { name: '検査点検記録' }));
+    const manuals = within(screen.getByRole('region', { name: '要領書' }));
+    expect(await inspections.findByRole('combobox', { name: '時刻' })).toHaveValue('7:00');
+    const time = await manuals.findByRole('combobox', { name: '時刻' });
+    expect(time).toHaveValue('8:00');
+    expect(await manuals.findByText('送らず')).toBeInTheDocument();
+    expect(manuals.getByText('配信する要領書なし')).toBeInTheDocument();
+    expect(manuals.getByText(/^2件 ・ /)).toBeInTheDocument();
+    expect(inspections.queryByText('送らず')).not.toBeInTheDocument();
+
+    fireEvent.change(time, { target: { value: '9:00' } });
+    fireEvent.click(manuals.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith('procedure-manuals', { ...manualSettings, time: '9:00' }));
+    expect(inspections.getByRole('combobox', { name: '時刻' })).toHaveValue('7:00');
   });
 
   it('試し送信の結果を表示し、履歴の送り直しは待ち状態に更新する', async () => {
@@ -123,12 +151,12 @@ describe('週次サマリーの送信カード', () => {
     fireEvent.change(screen.getByRole('combobox', { name: '試し送信の宛先' }), { target: { value: 'quality' } });
     fireEvent.click(screen.getByRole('button', { name: '先週分を送る' }));
     expect(await screen.findByText('quality@example.com に送りました 12:04')).toBeInTheDocument();
-    expect(mocks.send).toHaveBeenCalledExactlyOnceWith('quality', expect.anything());
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith('default', 'quality');
     expect(mocks.save).not.toHaveBeenCalled();
     expect(screen.getByText(failed.reason!)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '送り直す' }));
     expect(await screen.findByText('送り直し待ち')).toBeInTheDocument();
-    expect(mocks.retry).toHaveBeenCalledExactlyOnceWith(failed.periodEnd, expect.anything());
+    expect(mocks.retry).toHaveBeenCalledExactlyOnceWith('default', failed.periodEnd);
     expect(screen.queryByRole('button', { name: '送り直す' })).not.toBeInTheDocument();
   });
 });

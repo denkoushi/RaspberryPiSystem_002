@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   getWeeklySummaryDeliveries, getWeeklySummarySettings, retryWeeklySummaryDelivery,
   saveWeeklySummarySettings, sendWeeklySummaryTest,
-  type WeeklySummaryRecipient, type WeeklySummarySettings,
+  type WeeklySummaryKind, type WeeklySummaryRecipient, type WeeklySummarySettings,
 } from '../../../api/domains/weekly-summary';
 import { getApiErrorMessage } from '../../../api/errors';
 import { Button } from '../../../components/ui/Button';
@@ -15,15 +15,16 @@ import { DAY_LABELS as weekdays } from '../csv-import/scheduleTimeline';
 import { EVERY_DAY } from '../signage-hub/scheduleDraftModel';
 
 const times = Array.from({ length: 16 }, (_, index) => `${5 + Math.floor(index / 2)}:${index % 2 ? '30' : '00'}`);
-const settingsKey = ['weekly-summary', 'settings'] as const;
-const deliveriesKey = ['weekly-summary', 'deliveries'] as const;
-const title = '週次サマリーの送信';
+const titles = {
+  default: '週次サマリー(検査点検記録)の送信',
+  'procedure-manuals': '週次サマリー(要領書)の送信',
+};
 const paneClass = 'min-w-0 rounded-[10px] border-2 border-slate-200 p-3.5';
 const headingClass = 'mb-2.5 font-bold text-slate-700';
 const selectClass = 'h-9 rounded-lg border-2 border-slate-500 bg-white px-2.5 font-bold';
 const errorClass = 'text-[13px] font-semibold text-red-600';
-const statusLabel = { sent: '送信済み', failed: '失敗', waiting: '送り直し待ち' };
-const statusColor = { sent: 'text-emerald-700', failed: 'text-red-600', waiting: 'text-amber-700' };
+const statusLabel = { sent: '送信済み', failed: '失敗', waiting: '送り直し待ち', skipped: '送らず' };
+const statusColor = { sent: 'text-emerald-700', failed: 'text-red-600', waiting: 'text-amber-700', skipped: 'text-slate-500' };
 const kindLabel = { to: '宛先', cc: 'Cc' };
 
 function shortDate(value: string) {
@@ -54,10 +55,13 @@ function attachmentSize(bytes: number | null) {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
-export function WeeklySummarySendCard() {
+export function WeeklySummarySendCard({ summaryKind }: { summaryKind: WeeklySummaryKind }) {
+  const title = titles[summaryKind];
+  const settingsKey = ['weekly-summary', 'settings', summaryKind] as const;
+  const deliveriesKey = ['weekly-summary', 'deliveries', summaryKind] as const;
   const queryClient = useQueryClient();
-  const saved = useQuery({ queryKey: settingsKey, queryFn: getWeeklySummarySettings });
-  const history = useQuery({ queryKey: deliveriesKey, queryFn: getWeeklySummaryDeliveries, refetchInterval: 30_000 });
+  const saved = useQuery({ queryKey: settingsKey, queryFn: () => getWeeklySummarySettings(summaryKind) });
+  const history = useQuery({ queryKey: deliveriesKey, queryFn: () => getWeeklySummaryDeliveries(summaryKind), refetchInterval: 30_000 });
   const [draft, setDraft] = useState<WeeklySummarySettings>();
   const [savedNotice, setSavedNotice] = useState(false);
   const [localPart, setLocalPart] = useState('');
@@ -68,7 +72,7 @@ export function WeeklySummarySendCard() {
   const timeId = useId();
 
   const save = useMutation({
-    mutationFn: saveWeeklySummarySettings,
+    mutationFn: (settings: WeeklySummarySettings) => saveWeeklySummarySettings(summaryKind, settings),
     onSuccess: (response, submitted) => {
       queryClient.setQueryData(settingsKey, response);
       setDraft((edited) => edited === submitted || JSON.stringify(edited) === JSON.stringify(response.settings) ? undefined : edited);
@@ -76,9 +80,9 @@ export function WeeklySummarySendCard() {
       return queryClient.invalidateQueries({ queryKey: deliveriesKey });
     },
   });
-  const trial = useMutation({ mutationFn: sendWeeklySummaryTest });
+  const trial = useMutation({ mutationFn: (localPart: string) => sendWeeklySummaryTest(summaryKind, localPart) });
   const retry = useMutation({
-    mutationFn: retryWeeklySummaryDelivery,
+    mutationFn: (periodEnd: string) => retryWeeklySummaryDelivery(summaryKind, periodEnd),
     onSettled: () => queryClient.invalidateQueries({ queryKey: deliveriesKey }),
   });
 
@@ -251,7 +255,7 @@ export function WeeklySummarySendCard() {
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {history.data?.map((delivery) => {
-                  const { periodStart, periodEnd, status, canRetry, attemptedAt, reason, attemptCount, attachmentBytes } = delivery;
+                  const { periodStart, periodEnd, status, canRetry, attemptedAt, reason, attemptCount, attachmentBytes, documentCount } = delivery;
                   const [date, at] = formatTokyoDateTime(new Date(attemptedAt)).split(' ');
                   return (
                     <tr key={periodEnd}>
@@ -260,7 +264,12 @@ export function WeeklySummarySendCard() {
                         <span className={clsx('inline-flex items-center gap-1 text-[13px] font-bold before:h-2 before:w-2 before:shrink-0 before:rounded-full before:bg-current', statusColor[status])}>{statusLabel[status]}</span>
                         {reason && <span className="block text-xs text-slate-500">{reason}</span>}
                         {status === 'sent' && attemptCount > 1 && <span className="block text-xs text-slate-500">{attemptCount}回目で届きました</span>}
-                        <time dateTime={attemptedAt} className="block text-xs text-slate-500">{dateWithDay(date)} {at.replace(/^0/, '')}</time>
+                        {status !== 'skipped' && (
+                          <time dateTime={attemptedAt} className="block text-xs text-slate-500">
+                            {status === 'sent' && documentCount != null && `${documentCount}件 ・ `}
+                            {dateWithDay(date)} {at.replace(/^0/, '')}
+                          </time>
+                        )}
                       </td>
                       <td className="hidden whitespace-nowrap px-1.5 py-2 text-right [@container_weekly-summary_(min-width:601px)]:table-cell">{attachmentSize(attachmentBytes)}</td>
                       <td className="py-2 text-right">

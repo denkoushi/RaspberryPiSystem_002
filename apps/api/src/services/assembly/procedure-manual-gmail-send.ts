@@ -11,7 +11,7 @@ import { wrapBase64ForRfc2045 } from '../reports/loan-report/loan-report-email-m
 type Attachment = {
   filename: string;
   content: Buffer;
-  contentType: 'application/pdf' | 'application/json';
+  contentType: 'application/pdf' | 'application/json' | 'application/zip';
 };
 
 type Mail = {

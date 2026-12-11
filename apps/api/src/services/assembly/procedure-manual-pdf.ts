@@ -232,7 +232,33 @@ export async function getProcedureManualPrintPages(document: NonNullable<Awaited
   }));
 }
 
-export async function renderProcedureManualPdf(pages: ProcedureManualPrintPayload[], renderer: ProcedureManualPdfRenderer): Promise<Buffer> {
+let activeRender: Promise<void> | undefined;
+
+export function isProcedureManualPdfRendering() {
+  return activeRender !== undefined;
+}
+
+export function procedureManualPdfBusyError() {
+  return new ApiError(409, '要領書を送信中です。少し待ってからもう一度お試しください', undefined, 'PROCEDURE_MAIL_BUSY');
+}
+
+export async function renderProcedureManualPdf(
+  pages: ProcedureManualPrintPayload[],
+  renderer: ProcedureManualPdfRenderer,
+  { wait = false, signal }: { wait?: boolean; signal?: AbortSignal } = {},
+): Promise<Buffer> {
+  while (activeRender) {
+    if (!wait) throw procedureManualPdfBusyError();
+    await activeRender;
+    signal?.throwIfAborted();
+  }
+  signal?.throwIfAborted();
+  let release!: () => void;
+  activeRender = new Promise<void>((resolve) => {
+    release = () => { activeRender = undefined; resolve(); };
+  });
+
+  let capture: Promise<Buffer> | undefined;
   const timeoutError = new ApiError(504, 'PDF の作成が時間切れになりました', undefined, 'PROCEDURE_MAIL_RENDER_TIMEOUT');
   const deadline = performance.now() + renderTimeoutMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -247,7 +273,8 @@ export async function renderProcedureManualPdf(pages: ProcedureManualPrintPayloa
   try {
     while (profileIndex < pdfProfiles.length) {
       const profile = pdfProfiles[profileIndex]!;
-      const pdf = await Promise.race([renderer.render(pages, profile), timeout]);
+      capture = renderer.render(pages, profile);
+      const pdf = await Promise.race([capture, timeout]);
       if (performance.now() >= deadline) throw timeoutError;
       if (pdf.length <= targetPdfBytes) return pdf;
       if (pdf.length <= maxPdfBytes) acceptable ??= pdf;
@@ -267,6 +294,9 @@ export async function renderProcedureManualPdf(pages: ProcedureManualPrintPayloa
     }
   } finally {
     clearTimeout(timer);
+    // A timed-out capture still holds the slot until the renderer settles.
+    if (capture) void capture.then(release, release);
+    else release();
   }
   if (acceptable) return acceptable;
   throw new ApiError(413, '要領書の PDF が添付上限の 14 MB を超えています', undefined, 'PROCEDURE_MAIL_PDF_TOO_LARGE');

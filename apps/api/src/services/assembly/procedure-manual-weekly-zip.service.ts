@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 
 import { jstDate } from '../../lib/jst-date.js';
 import { prisma } from '../../lib/prisma.js';
-import { WEEKLY_SUMMARY_ATTACHMENT_LIMIT } from '../reports/weekly-summary/weekly-summary-mail.js';
+import { WEEKLY_SUMMARY_ATTACHMENT_LIMIT } from '../reports/weekly-summary/weekly-summary.config.js';
 import {
   getProcedureManualPrintPages, procedureManualPdfRenderer, renderProcedureManualPdf,
   type ProcedureManualPdfRenderer,
@@ -92,7 +92,7 @@ export class ProcedureManualWeeklyZipService {
     private readonly db: WeeklyDb = prisma,
   ) {}
 
-  async build(input: WeeklyInput): Promise<{ zips: ZipAttachment[]; skipped: SkippedDocument[] }> {
+  async build(input: WeeklyInput, signal?: AbortSignal): Promise<{ zips: ZipAttachment[]; skipped: SkippedDocument[] }> {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.asOf)) throw new Error('asOf は YYYY-MM-DD 形式で指定してください');
     const [year, month, day] = input.asOf.split('-').map(Number);
     const basename = `週次サマリー_要領書_${input.asOf}`;
@@ -104,6 +104,7 @@ export class ProcedureManualWeeklyZipService {
     let accepted: Omit<ZipAttachment, 'filename'> | undefined;
 
     for (const { document, metadata, publishedAt } of await selectWeeklyProcedureManuals(input, this.db)) {
+      signal?.throwIfAborted();
       let pdf: Buffer;
       let contents: Awaited<ReturnType<typeof buildWeeklyProcedureManualPages>>;
       try {
@@ -116,9 +117,10 @@ export class ProcedureManualWeeklyZipService {
           pageLabel: `${index + 1} / ${pages.length}`,
           informationLabel: '', outputLabel: '',
           frame: { attributes, asOfNotice },
-        })), this.renderer);
+        })), this.renderer, { wait: true, signal });
         contents = await buildWeeklyProcedureManualPages(pages);
       } catch (error) {
+        signal?.throwIfAborted();
         skipped.push({ ...metadata, reason: error instanceof Error ? error.message : '要領書の ZIP 用データを作成できませんでした' });
         continue;
       }

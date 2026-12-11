@@ -4,7 +4,7 @@ import { PROCEDURE_MANUAL_KANA_ROWS } from '@raspi-system/shared-types';
 import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
-import { prisma } from '../../lib/prisma.js';
+import { loadMailDeliveryEnabledRevisionRootIds } from '../../services/assembly/procedure-manual-mail-delivery.service.js';
 import { runAssemblyTransaction } from '../../services/assembly/assembly-transaction.js';
 import { resolveRevisionRootIds } from '../../services/assembly/procedure-document-revision-root.js';
 import { ProcedureManualPartCandidatesService } from '../../services/assembly/procedure-manual-part-candidates.service.js';
@@ -83,11 +83,7 @@ export function registerProcedureManualRoutes(app: FastifyInstance, options: {
     ))];
     const rootsByDocument = await resolveRevisionRootIds(documentIds);
     const revisionRootIds = [...new Set(rootsByDocument.values())];
-    const enabledDeliveries = revisionRootIds.length ? await prisma.assemblyProcedureDocumentMailDelivery.findMany({
-      where: { revisionRootId: { in: revisionRootIds }, enabled: true },
-      select: { revisionRootId: true }
-    }) : [];
-    const enabledRoots = new Set(enabledDeliveries.map(delivery => delivery.revisionRootId));
+    const enabledRoots = await loadMailDeliveryEnabledRevisionRootIds(revisionRootIds);
     return {
       processes: overview.processes.map(process => ({
         ...process,
