@@ -59,6 +59,25 @@ describe('alerts inbox notice', () => {
     expect(delivered()).toEqual([expect.objectContaining({ state: 'recovered' })]);
   });
 
+  it('ignores links, as the inbox cleanup does', async () => {
+    await write('broken-target.txt', '{broken');
+    await fs.symlink(path.join(dir, 'broken-target.txt'), path.join(dir, 'alert-1.json'));
+    await evaluateAlertsInboxNotice(now, dir);
+    expect(delivered()).toEqual([expect.objectContaining({ state: 'recovered' })]);
+  });
+
+  it('reads the inbox the ingestor uses when no directory is given', async () => {
+    await write('alert-1.json', '{broken');
+    const previous = process.env.ALERTS_DIR;
+    process.env.ALERTS_DIR = dir;
+    try {
+      await evaluateAlertsInboxNotice(now);
+    } finally {
+      if (previous === undefined) delete process.env.ALERTS_DIR; else process.env.ALERTS_DIR = previous;
+    }
+    expect(delivered()).toEqual([expect.objectContaining({ state: 'open' })]);
+  });
+
   it('recovers once the broken file is fixed or removed, even after earlier runs', async () => {
     await write('alert-1.json', '{broken');
     await evaluateAlertsInboxNotice(now, dir);

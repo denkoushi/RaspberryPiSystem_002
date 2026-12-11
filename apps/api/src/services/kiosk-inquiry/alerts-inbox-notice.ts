@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { logger } from '../../lib/logger.js';
-import { resolveAlertsDir } from '../alerts/alerts-config.js';
+import { isAlertFileName, loadAlertsDispatcherConfig } from '../alerts/alerts-config.js';
 
 import { deliverSystemNotice } from './system-notice.service.js';
 
@@ -27,11 +27,13 @@ async function isBroken(filePath: string, size: number, mtimeMs: number): Promis
   return broken;
 }
 
-export async function evaluateAlertsInboxNotice(now = new Date(), alertsDir = resolveAlertsDir()): Promise<void> {
+// Defaults to the inbox the ingestor reads, including an alertsDir set in ALERTS_CONFIG_PATH.
+export async function evaluateAlertsInboxNotice(now = new Date(), inboxDir?: string): Promise<void> {
   try {
+    const alertsDir = inboxDir ?? (await loadAlertsDispatcherConfig()).alertsDir;
     let names: string[];
     try {
-      names = (await fs.readdir(alertsDir)).filter((name) => name.startsWith('alert-') && name.endsWith('.json'));
+      names = (await fs.readdir(alertsDir)).filter(isAlertFileName);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw err;
@@ -42,7 +44,8 @@ export async function evaluateAlertsInboxNotice(now = new Date(), alertsDir = re
       const filePath = path.join(alertsDir, name);
       seen.add(filePath);
       try {
-        const stat = await fs.stat(filePath);
+        // lstat like the inbox cleanup: a link is not an inbox file.
+        const stat = await fs.lstat(filePath);
         if (!stat.isFile() || stat.size === 0 || now.getTime() - stat.mtimeMs < ALERTS_INBOX_SETTLE_MS) continue;
         if (await isBroken(filePath, stat.size, stat.mtimeMs)) broken++;
       } catch (err) {
