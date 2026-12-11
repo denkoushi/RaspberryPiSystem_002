@@ -12,6 +12,9 @@ paths = [
   '''integration\.test\.ts$''',
   '''docs/''',
   '''apps/web/src/generated/kiosk-sop/.*/manifest\.json$''',
+  # Pi5 の試行用スイッチの一覧。"key" はスイッチの名前で秘密値ではない(generic-api-key の誤検知)。
+  # コミット指定の .gitleaksignore は squash マージで番号が変わると外れ、毎晩の全履歴の検査が落ちる。
+  '''infrastructure/ansible/roles/release_pi5/files/hermes-trial-settings\.json$''',
 ]
 regexes = [
   '''test-access-secret''',
