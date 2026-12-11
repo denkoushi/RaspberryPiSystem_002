@@ -6,7 +6,7 @@ import type { Prisma } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
 import { copyProcedurePages } from './assembly-procedure-document-page-copy.js';
 import { validatePhotoProcessBadgeValues } from './photo-process-annotation.service.js';
-import { latestWorkInstructionPhotoProcessConfirmation, photoProcessAnnotationKey } from './photo-process-evaluation.js';
+import { latestWorkInstructionPhotoProcessConfirmation, photoProcessAnnotationKey, photoProcessAssetHashes as photoHashes } from './photo-process-evaluation.js';
 import { compareStrings } from './procedure-published-examples.js';
 
 export const procedurePhotoConfirmationSelect = {
@@ -34,10 +34,6 @@ export async function readProcedurePhotoBadgeContext(db: Prisma.TransactionClien
     imported: !!(document.source || document.revisionMetadata?.sourceAssetId || document.revisionMetadata?.revisionRoot?.source),
     shootingTarget: document.photoProcessShootingTarget,
   };
-}
-
-function photoHashes(asset: PhotoAsset): string[] {
-  return [...new Set([asset.sha256, asset.derivedFromAsset?.sha256 ?? asset.sha256])];
 }
 
 async function readWorkInstructionConfirmations(db: Prisma.TransactionClient, assets: PhotoAsset[], targets: readonly string[]) {

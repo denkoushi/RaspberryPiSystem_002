@@ -33,6 +33,11 @@ export const latestWorkInstructionPhotoProcessConfirmation = {
   omit: { badgeRemoved: true },
 } satisfies Prisma.PhotoProcessAnnotation$confirmationsArgs;
 
+/** A photo's own hash first, then the hash of the photo it was cropped from. */
+export function photoProcessAssetHashes(asset: { sha256: string; derivedFromAsset: { sha256: string } | null }): string[] {
+  return [...new Set([asset.sha256, asset.derivedFromAsset?.sha256 ?? asset.sha256])];
+}
+
 export function photoProcessAnnotationKey({ sha256, shootingTarget }: { sha256: string; shootingTarget: string }): string {
   return JSON.stringify([sha256, shootingTarget]);
 }
@@ -278,7 +283,7 @@ export async function evaluatePhotoProcessProcedureSteps(
       const x = Number(xRatio);
       const y = Number(yRatio);
       const cell = procedurePhotoCell(x, y, Number(widthRatio), Number(heightRatio));
-      const key = byHash.get(asset?.sha256 ?? '') ?? byHash.get(asset?.derivedFromAsset?.sha256 ?? '');
+      const key = asset ? photoProcessAssetHashes(asset).map(hash => byHash.get(hash)).find(Boolean) : undefined;
       return { pageIndex, cell, x, y, key: key ?? `image:${id}` };
     });
     images.sort((a, b) => a.pageIndex - b.pageIndex || a.cell - b.cell || a.y - b.y || a.x - b.x);
