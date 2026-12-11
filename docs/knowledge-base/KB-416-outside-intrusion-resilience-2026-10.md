@@ -69,6 +69,8 @@ Oracle Object Storage holds a second off-site copy that the Pi5's Oracle key can
 
 The Google Drive backup and the Oracle copy each write their last success time to `/opt/RaspberryPiSystem_002/alerts/backup-status-google-drive-dr.json` and `backup-status-oracle-dr-copy.json`. The API's system notice evaluator (every 5 minutes) opens a kiosk system notice when either is older than 36 hours and closes it when a new success is written; a missing file raises no notice. The runner and script changes reach the Pi5 only through the dedicated DR playbook.
 
+The monthly and quarterly backup verification (`backup-verify-monthly` / `backup-verify-quarterly`) write `backup-status-verify-monthly.json` and `backup-status-verify-quarterly.json` in the same directory when they pass. The evaluator opens a notice when the monthly one is older than 40 days or the quarterly one older than 100 days. Because these timers once stopped firing silently from 2026-03 (#1564), a missing verification file is created with the current time instead of being ignored, so a timer that never runs after deploy still opens the notice. This change reaches the Pi5 through the standard API deploy.
+
 ## Prevention
 
 - Force the locale in every check that parses command output, and read results, not schedules.
