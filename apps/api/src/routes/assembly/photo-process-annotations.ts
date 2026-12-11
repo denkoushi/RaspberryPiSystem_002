@@ -2,6 +2,7 @@ import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
+import { ProcedureMaterialThumbnailService } from '../../services/assembly/procedure-material-thumbnail.service.js';
 import { PhotoProcessAnnotationService } from '../../services/assembly/photo-process-annotation.service.js';
 import { photoProcessBadgeColors, PhotoProcessBadgeService } from '../../services/assembly/photo-process-badge.service.js';
 import { photoProcessAiSuggestionSchema, photoProcessSuggestionSchema } from '../../services/assembly/photo-process-evaluation.js';
@@ -46,6 +47,7 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
   const badges = options.badges ?? new PhotoProcessBadgeService();
   const suggestions = options.suggestions ?? new PhotoProcessSuggestionService();
   const procedures = options.procedures ?? new PhotoProcessProcedureService();
+  const thumbnails = { card: new ProcedureMaterialThumbnailService(), large: new ProcedureMaterialThumbnailService(1920) };
   const path = '/assembly/photo-process-annotations';
   const view = { preHandler: options.allowView };
   const write = { preHandler: options.allowWriteKiosk };
@@ -81,7 +83,12 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
     ...view, config: { rateLimit: { max: 600, timeWindow: '1 minute' } },
   }, async (request, reply) => {
     const { assetId } = z.object({ assetId: id }).parse(request.params);
+    const { size } = z.object({ size: z.enum(['card', 'large']).optional() }).parse(request.query);
     const image = await annotations.readImage(assetId);
+    if (size) {
+      return reply.header('Cache-Control', 'private, max-age=3600').header('X-Content-Type-Options', 'nosniff')
+        .type('image/webp').send(await thumbnails[size].read(image.bytes));
+    }
     return reply.header('Cache-Control', 'private, no-cache')
       .header('X-Content-Type-Options', 'nosniff').type(image.mimeType).send(image.bytes);
   });

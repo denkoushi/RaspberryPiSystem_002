@@ -316,11 +316,12 @@ function DraftImage({ assetId, cache, expanded = false }: { assetId: string; cac
   useEffect(() => {
     if (!isNear) return;
     let active = true;
-    const request = cache.request(assetId, () => getPhotoDraftImage(assetId));
+    const size = expanded ? 'large' : 'card';
+    const request = cache.request(`${size}:${assetId}`, () => getPhotoDraftImage(assetId, size));
     void request.promise.then((objectUrl) => { if (active) setUrl(objectUrl); })
       .catch(() => { if (active) setFailed(true); });
     return () => { active = false; request.release(); };
-  }, [assetId, cache, isNear]);
+  }, [assetId, cache, expanded, isNear]);
 
   return <span className="photo-process-image" ref={ref}>
     {url ? <img src={url} alt={expanded ? '作業指示の写真' : ''} /> : failed ? '写真を取得できません' : null}

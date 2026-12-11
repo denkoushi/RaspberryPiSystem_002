@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../../lib/errors.js';
@@ -183,6 +184,23 @@ describe('photo process annotation routes', () => {
     expect(image.headers['content-type']).toBe('image/png');
     expect(image.headers['x-content-type-options']).toBe('nosniff');
     expect(image.body).toBe('png bytes');
+  });
+
+  it('serves card and large webp sizes and the original bytes without size', async () => {
+    const jpeg = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: '#468' } }).jpeg().toBuffer();
+    annotations.readImage.mockResolvedValue({ mimeType: 'image/jpeg', bytes: jpeg });
+    for (const [size, edge] of [['card', 640], ['large', 1920]] as const) {
+      const res = await app.inject({ url: `${base}/photos/${assetId}?size=${size}`, headers });
+      expect(res.headers['content-type']).toBe('image/webp');
+      expect(res.headers['cache-control']).toBe('private, max-age=3600');
+      const meta = await sharp(res.rawPayload).metadata();
+      expect(meta.format).toBe('webp');
+      expect(Math.max(meta.width!, meta.height!)).toBe(edge);
+    }
+    const original = await app.inject({ url: `${base}/photos/${assetId}`, headers });
+    expect(original.headers['content-type']).toBe('image/jpeg');
+    expect(original.rawPayload.equals(jpeg)).toBe(true);
+    expect((await app.inject({ url: `${base}/photos/${assetId}?size=huge`, headers })).statusCode).toBe(400);
   });
 
   it('requires a valid registered device and records the server-resolved ID without a JWT role', async () => {
