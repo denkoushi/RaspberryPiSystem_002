@@ -1,7 +1,6 @@
-import type { Prisma } from '@prisma/client';
-
 import { ApiError } from '../../../../lib/errors.js';
 import { logger } from '../../../../lib/logger.js';
+import { toInputJson } from '../../../../lib/prisma-json.js';
 import { prisma } from '../../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../../production-schedule/constants.js';
 import { isUnassignedProductionSeiban } from '../../../production-schedule/row-resolver/constants.js';
@@ -145,9 +144,7 @@ export async function resetSelfInspectionSession(
         paperReports: { include: { pages: true, ocrReviews: true } }
       }
     });
-    const auditSnapshot = JSON.parse(
-      JSON.stringify({ ...sessionSnapshot, deletedRecords })
-    ) as Prisma.InputJsonObject;
+    const auditSnapshot = toInputJson({ ...sessionSnapshot, deletedRecords });
 
     await tx.selfInspectionSession.delete({ where: { id: sessionId } });
     const sessionBusinessKey = buildSessionBusinessKey({

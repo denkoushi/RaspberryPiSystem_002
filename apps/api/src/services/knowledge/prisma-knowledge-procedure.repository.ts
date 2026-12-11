@@ -8,8 +8,8 @@ import { resolveKnowledgeEmployee } from './prisma-knowledge-reviewer.repository
 import type { KnowledgeReviewEmployee } from './knowledge-position-rank.js';
 import { reviewCommentSchema } from './procedure-review-input.js';
 import { procedureContentSchema, procedureHeaderSchema, PROCEDURE_REVIEW_TIERS, PROCEDURE_REVISION_STATES } from './procedure-content.js';
+import { toInputJson as asJson } from '../../lib/prisma-json.js';
 
-const asJson = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 const orUndefined = (value: string | null) => value ?? undefined;
 
 function identifiers(row: KnowledgeProcedure) {

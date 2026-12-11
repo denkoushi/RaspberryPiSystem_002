@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
-import type { Prisma, PrismaClient, KnowledgeProcedureMaterial } from '@prisma/client';
+import type { PrismaClient, KnowledgeProcedureMaterial } from '@prisma/client';
 
 import { knowledgeSourceSchema, organizedNoteSchema } from './knowledge-source.js';
 import { PROCEDURE_MATERIAL_STATES, type ProcedureMaterial, type ProcedureMaterialRepositoryPort } from './procedure-material.port.js';
+import { toInputJson as asJson } from '../../lib/prisma-json.js';
 
-const asJson = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 
 function decode(row: KnowledgeProcedureMaterial): ProcedureMaterial {
   const state = PROCEDURE_MATERIAL_STATES.find(value => value === row.state);
