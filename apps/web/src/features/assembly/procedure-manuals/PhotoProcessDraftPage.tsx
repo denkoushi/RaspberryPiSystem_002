@@ -173,14 +173,14 @@ export function PhotoProcessDraftPage() {
     }, { replace: true, state: location.state });
   }, [location.state, setSearchParams]);
   const legacyMatches = useMemo(() => requestedPart && !shootingTarget
-    ? parts.data?.parts.filter((row) => row.partNumber === requestedPart) : undefined,
+    ? parts.data?.parts.filter((row) => normalizeViewerValue(row.partNumber) === normalizeViewerValue(requestedPart)) : undefined,
   [parts.data, requestedPart, shootingTarget]);
   const legacyTarget = legacyMatches?.length === 1 ? legacyMatches[0].shootingTarget : undefined;
   const ambiguousPart = (legacyMatches?.length ?? 0) > 1 ? requestedPart : undefined;
   useEffect(() => {
-    if (legacyTarget) selectPart(requestedPart, legacyTarget);
+    if (legacyTarget && legacyMatches) selectPart(legacyMatches[0].partNumber, legacyTarget);
     if (ambiguousPart) openPartSearch();
-  }, [ambiguousPart, legacyTarget, openPartSearch, requestedPart, selectPart]);
+  }, [ambiguousPart, legacyMatches, legacyTarget, openPartSearch, selectPart]);
 
   return (
     <section ref={screen} className="photo-process photo-process-screen" aria-label="写真の工程バッジ">
@@ -226,7 +226,7 @@ export function PhotoProcessDraftPage() {
           style={{ top: partSearchAnchor.top - 6 }} onClick={() => setSearchingParts(false)} />
         <div role="dialog" aria-label="品番を探す" className="photo-process-part-search-panel"
           style={{ left: partSearchAnchor.left, top: partSearchAnchor.top, maxHeight: `calc(100% - ${partSearchAnchor.top + 8}px)` }}>
-        <SearchKeyboardOverlay compact fields={partSearchFields} index={partIndex} initialWords={partSearchWords}
+        <SearchKeyboardOverlay compact fields={partSearchFields} index={partIndex} initialWords={ambiguousPart ? { ...partSearchWords, number: ambiguousPart } : partSearchWords}
           onClose={() => setSearchingParts(false)}
           renderHit={({ row, machineLabel }) => (
             <button key={JSON.stringify([row.partNumber, row.shootingTarget])} type="button" disabled={busy}
