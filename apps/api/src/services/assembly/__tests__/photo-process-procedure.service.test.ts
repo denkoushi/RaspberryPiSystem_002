@@ -154,15 +154,16 @@ describe.skipIf(!databaseUrl)('photo process procedure drafts with PostgreSQL', 
     expect(overlays.filter(({ kind }) => kind === 'TEXT').map(({ pageIndex, zIndex, text }) => [pageIndex, zIndex, text]))
       .toEqual([
         [0, 1, '外径を測る\n外径 12.5mm、回転数 0rpm'],
-        [0, 3, '外径 12.5mm、回転数 0rpm'],
+        [0, 3, '作業指示\n外径 12.5mm、回転数 0rpm'],
         [0, 5, captions[2]],
+        [0, 7, '作業指示'],
         [1, 1, captions[4]],
       ]);
     const draft = await prisma.photoProcessProcedureDraft.findUniqueOrThrow({ where: { documentId } });
     expect(draft).toMatchObject({
       partNumber, shootingTarget, steps: captions.map((text, index) => ({
         annotationKey: photoProcessAnnotationKey({ sha256: hashes[index], shootingTarget }),
-        confirmationId: confirmationIds[index], sha256: hashes[index], badgeId, badgeName: partNumber, text, shootingTarget,
+        confirmationId: confirmationIds[index], sha256: hashes[index], badgeId, badgeName: partNumber, text: text || '作業指示', shootingTarget,
         values: index < 2 ? fields.map(({ id, name, unit }, fieldIndex) => ({
           fieldId: id, name, unit, value: confirmedValues[fieldIndex].value,
         })) : [],
