@@ -291,7 +291,7 @@ Pi3 が 32bit の OS で動いている場合は、さらに2つ問題がある�
 
 - 機種ごとの役割とメモリの実測が `docs/runbooks/device-model-roles.md` にある。
 - SD の摩耗の日次報告がある（`docs/guides/status-agent.md:113`）。ただし INFO 扱いで、通知にはならない。
-- 低電圧と温度の制限は status-agent が検出する（`clients/status-agent/storage_health.py:307-325`）。停電や電源操作の後の戻し方は `docs/runbooks/kiosk-power-operation-recovery.md` にある。
+- 低電圧と温度の制限は status-agent が検出する（`clients/status-agent/storage_health.py:307-325`）。停電の前後の手順は `docs/runbooks/power-outage-and-restart.md`、画面の電源操作の不具合は `docs/runbooks/kiosk-power-operation-recovery.md` にある。
 - 予備機への差し替え手順は `docs/runbooks/pi4-spare-swap.md` にある。予備の保管場所と台数、古い Tailscale ノードの無効化は、そこと100台計画の M6 で扱っている。
 - KB-428 は、SD の故障の記録と、残り2枚を USB SSD の試験と合わせて替える方針を持っている。
 
