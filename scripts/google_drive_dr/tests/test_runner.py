@@ -18,6 +18,7 @@ from google_drive_dr.command_port import CommandError, CommandResult
 from google_drive_dr.restic_repository import (
     BackupResult,
     CapacityReport,
+    InsufficientCapacityError,
     ResticMaintenanceError,
     ResticRepositoryError,
     RestoreResult,
@@ -62,7 +63,7 @@ class BackupRepository:
         self.capacity_requests.append(required_bytes)
         report = CapacityReport(self.free_bytes, required_bytes, 0)
         if not report.sufficient:
-            raise ResticRepositoryError("test capacity gate")
+            raise InsufficientCapacityError(report)
         return report
 
     def init(self):
@@ -259,6 +260,7 @@ class RunnerTests(unittest.TestCase):
             builder.policy = SimpleNamespace(credential_root=root / "credentials")
             repository = mock.Mock()
             repository.repository_exists.return_value = True
+            repository.remote_capacity.return_value = CapacityReport(1000, 0, 100)
             result = BackupResult(snapshot_id="abc123", bytes_processed=42)
             repository.backup.side_effect = ResticMaintenanceError(result, operation)
             runner = Runner(
@@ -282,7 +284,7 @@ class RunnerTests(unittest.TestCase):
             events = [json.loads(line) for line in output.getvalue().splitlines()]
             return events, builder, stage
 
-    def _execute_backup(self, root: Path, *, fail_backup: bool = False) -> int:
+    def _execute_backup(self, root: Path, *, fail_backup: bool = False, free_bytes: int = 100) -> int:
         stage = root / "staging/run"
         builder = mock.Mock()
         builder.build.return_value = SimpleNamespace(
@@ -291,6 +293,10 @@ class RunnerTests(unittest.TestCase):
         builder.policy = SimpleNamespace(credential_root=root / "credentials")
         repository = mock.Mock()
         repository.repository_exists.return_value = True
+        report = CapacityReport(free_bytes, 40, 60)
+        repository.remote_capacity.return_value = report
+        if not report.sufficient:
+            repository.remote_capacity.side_effect = InsufficientCapacityError(report)
         if fail_backup:
             repository.backup.side_effect = ResticRepositoryError("test failure")
         else:
@@ -316,6 +322,16 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(payload["contractVersion"], 1)
             recorded = datetime.fromisoformat(payload["lastSuccessAt"])
             self.assertIsNotNone(recorded.tzinfo)
+            capacity = json.loads((root / "alerts/backup-capacity-google-drive-dr.json").read_text())
+            self.assertEqual(capacity, {"contractVersion": 1, "freeBytes": 100, "minimumFreeBytes": 100})
+
+    def test_insufficient_capacity_records_measurement_without_recording_backup_success(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertEqual(self._execute_backup(root, free_bytes=99), EXIT_CAPACITY)
+            capacity = json.loads((root / "alerts/backup-capacity-google-drive-dr.json").read_text())
+            self.assertEqual(capacity, {"contractVersion": 1, "freeBytes": 99, "minimumFreeBytes": 100})
+            self.assertFalse((root / "alerts/backup-status-google-drive-dr.json").exists())
 
     def test_success_marker_write_failure_does_not_fail_backup(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

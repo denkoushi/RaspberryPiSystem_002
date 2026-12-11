@@ -5,6 +5,7 @@ import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-h
 
 import { evaluateDgxBackupNotice } from './dgx-backup-notice.js';
 import { evaluatePi5BackupNotices } from './pi5-backup-notice.js';
+import { evaluatePi5ExpiryNotices } from './pi5-expiry-notice.js';
 import { terminalNoticeLabel } from './system-notice-sources.js';
 import { deliverSystemNotice, resolveInactiveFileNotices, resolveQuietKioskUiErrorNotices, resolveQuietStorageNotices, resolveUnmonitoredTerminalNotices, TERMINAL_STALE_MS } from './system-notice.service.js';
 
@@ -25,6 +26,7 @@ export async function evaluateSystemNotices(now = new Date()): Promise<void> {
   } catch (err) {
     logger.warn({ err }, '[SystemNotice] Pi5 backup evaluation failed');
   }
+  await evaluatePi5ExpiryNotices(now);
   try {
     await resolveQuietKioskUiErrorNotices(now);
   } catch (err) {
