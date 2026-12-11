@@ -51,4 +51,22 @@ describe('LocalStorageProvider path containment', () => {
     await fs.mkdir(`${baseDir}-other`, { recursive: true });
     await expect(provider.upload(Buffer.from('x'), '../backups-other/x')).rejects.toThrow('Invalid backup path');
   });
+  it('does not leave a partial file in the listing when a large-file upload fails midway', async () => {
+    await provider.upload(Buffer.from('ok'), 'database/2026-12-01/ok.sql.gz');
+
+    await expect(
+      provider.uploadFromFile(path.join(rootDir, 'missing-dump.sql.gz'), 'database/2026-12-02/broken.sql.gz')
+    ).rejects.toThrow();
+
+    const listed = (await provider.list('')).map((entry) => entry.path);
+    expect(listed).toEqual(['database/2026-12-01/ok.sql.gz']);
+    expect(await fs.readdir(path.join(baseDir, 'database/2026-12-02')).catch(() => [])).toEqual([]);
+  });
+
+  it('does not list leftover partial files from an interrupted write', async () => {
+    await fs.mkdir(path.join(baseDir, 'database/2026-12-03'), { recursive: true });
+    await fs.writeFile(path.join(baseDir, 'database/2026-12-03/a.sql.gz.partial-123-abc'), 'half');
+
+    expect(await provider.list('')).toEqual([]);
+  });
 });
