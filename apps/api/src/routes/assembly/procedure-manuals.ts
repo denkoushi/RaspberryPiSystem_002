@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { runAssemblyTransaction } from '../../services/assembly/assembly-transaction.js';
+import { resolveRevisionRootIds } from '../../services/assembly/procedure-document-revision-root.js';
 import { ProcedureManualPartCandidatesService } from '../../services/assembly/procedure-manual-part-candidates.service.js';
 import { ProcedureManualService } from '../../services/assembly/procedure-manual.service.js';
 import type { AssemblyProcedureSequence } from '../../services/assembly/assembly-procedure-sequence.service.js';
@@ -80,12 +81,8 @@ export function registerProcedureManualRoutes(app: FastifyInstance, options: {
     const documentIds = [...new Set(overview.processes.flatMap(process =>
       process.items.filter(item => item.kind === 'assembly_procedure_document').map(item => item.documentId)
     ))];
-    const revisions = documentIds.length ? await prisma.assemblyProcedureDocumentRevision.findMany({
-      where: { documentId: { in: documentIds } },
-      select: { documentId: true, revisionRootId: true }
-    }) : [];
-    const rootsByDocument = new Map(revisions.map(revision => [revision.documentId, revision.revisionRootId]));
-    const revisionRootIds = [...new Set(documentIds.map(id => rootsByDocument.get(id) ?? id))];
+    const rootsByDocument = await resolveRevisionRootIds(documentIds);
+    const revisionRootIds = [...new Set(rootsByDocument.values())];
     const enabledDeliveries = revisionRootIds.length ? await prisma.assemblyProcedureDocumentMailDelivery.findMany({
       where: { revisionRootId: { in: revisionRootIds }, enabled: true },
       select: { revisionRootId: true }
@@ -113,10 +110,7 @@ export function registerProcedureManualRoutes(app: FastifyInstance, options: {
       if (!document.isActive || document.status !== 'PUBLISHED') {
         throw new ApiError(409, '公開中の手順書だけメール配信を変更できます');
       }
-      const revision = await tx.assemblyProcedureDocumentRevision.findUnique({
-        where: { documentId }, select: { revisionRootId: true }
-      });
-      const revisionRootId = revision?.revisionRootId ?? documentId;
+      const revisionRootId = (await resolveRevisionRootIds([documentId], tx)).get(documentId) ?? documentId;
       const delivery = await tx.assemblyProcedureDocumentMailDelivery.upsert({
         where: { revisionRootId },
         create: { revisionRootId, enabled },

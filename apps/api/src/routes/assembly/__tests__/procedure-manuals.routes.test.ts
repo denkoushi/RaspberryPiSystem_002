@@ -188,7 +188,7 @@ describe('procedure-manual routes', () => {
     const { service } = harness();
     vi.spyOn(prisma, '$transaction').mockImplementation(async work => work(prisma));
     vi.spyOn(prisma, '$queryRaw').mockResolvedValue([{ status: 'PUBLISHED', isActive: true }]);
-    vi.spyOn(prisma.assemblyProcedureDocumentRevision, 'findUnique').mockResolvedValue(null);
+    vi.mocked(prisma.assemblyProcedureDocumentRevision.findMany).mockResolvedValue([]);
     const delivery = { revisionRootId: documentId, enabled: true, createdAt: new Date(), updatedAt: new Date() };
     const upsert = vi.spyOn(prisma.assemblyProcedureDocumentMailDelivery, 'upsert').mockResolvedValue(delivery);
     const updated = await app.inject({ method: 'PUT', url: mailDeliveryPath, payload: { enabled: true } });
