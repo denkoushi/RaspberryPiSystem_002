@@ -10,7 +10,10 @@ export function GmailConfigPage() {
   return (
     <div className="grid min-w-0 items-start gap-4 min-[1260px]:grid-cols-[minmax(0,470px)_minmax(0,1fr)]">
       <GmailConfigCard />
-      <WeeklySummarySendCard />
+      <div className="grid min-w-0 gap-4">
+        <WeeklySummarySendCard summaryKind="default" />
+        <WeeklySummarySendCard summaryKind="procedure-manuals" />
+      </div>
     </div>
   );
 }

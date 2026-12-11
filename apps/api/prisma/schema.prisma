@@ -6298,6 +6298,7 @@ enum WeeklySummaryDeliveryStatus {
   SENDING
   SENT
   FAILED
+  SKIPPED
 }
 
 model WeeklySummarySendSettings {
@@ -6311,7 +6312,8 @@ model WeeklySummarySendSettings {
 }
 
 model WeeklySummaryDelivery {
-  periodEnd              DateTime                    @id @db.Date
+  kind                   String                      @default("default") @db.VarChar(40)
+  periodEnd              DateTime                    @db.Date
   status                 WeeklySummaryDeliveryStatus
   recipients             String[]
   gmailMessageId         String?
@@ -6320,12 +6322,15 @@ model WeeklySummaryDelivery {
   pageCount              Int?
   pdfByteSize            Int?
   jsonByteSize           Int?
+  documentCount          Int?
+  zipByteSize            Int?
   attemptCount           Int                         @default(1)
   lastError              String?
   manualRetryRequestedAt DateTime?
   createdAt              DateTime                    @default(now())
   updatedAt              DateTime                    @updatedAt
 
+  @@id([kind, periodEnd])
   @@index([status, updatedAt])
 }
 

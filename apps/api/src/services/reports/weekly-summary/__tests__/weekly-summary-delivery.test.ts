@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
     ASSEMBLY_PROCEDURE_MAIL_DOMAIN: 'example.com',
   },
   findUnique: vi.fn(), findMany: vi.fn(), createMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(),
-  findSettings: vi.fn(),
+  findSettings: vi.fn(), enabledRoots: vi.fn(), buildZip: vi.fn(),
   ingests: vi.fn(), load: vi.fn(), render: vi.fn(), send: vi.fn(), notice: vi.fn(),
 }));
 vi.mock('../../../../config/env.js', () => ({ env: mocks.env }));
@@ -26,8 +26,12 @@ vi.mock('../../../../lib/prisma.js', () => ({
       findUnique: mocks.findUnique, findMany: mocks.findMany, createMany: mocks.createMany,
       update: mocks.update, updateMany: mocks.updateMany, deleteMany: mocks.deleteMany,
     },
+    assemblyProcedureDocumentMailDelivery: { findMany: mocks.enabledRoots },
     csvDashboardIngestRun: { findMany: mocks.ingests },
   },
+}));
+vi.mock('../../../assembly/procedure-manual-weekly-zip.service.js', () => ({
+  ProcedureManualWeeklyZipService: class { build = mocks.buildZip; },
 }));
 vi.mock('../../../kiosk-inquiry/system-notice.service.js', () => ({ deliverSystemNotice: mocks.notice }));
 vi.mock('../../../signage/loan-grid/playwright/playwright-browser-pool.js', () => ({ getSharedChromium: vi.fn() }));
@@ -40,6 +44,10 @@ vi.mock('../weekly-summary-pdf.js', async (load) => ({
 
 const monday = new Date('2026-12-06T22:00:00Z');
 const periodEnd = new Date('2026-12-06T00:00:00Z');
+const manualKind = 'procedure-manuals';
+const manual = { name: '段取交換', revisionNumber: 5, documentId: 'doc', revisionRootId: 'root', kind: '改訂' };
+const part = { filename: 'part.zip', buffer: Buffer.from('zip'), documents: [manual] };
+const manualSettings = { enabled: true, weekday: 1, time: '7:00', recipients: [{ localPart: 'assembly', kind: 'to' }] };
 const signal = new AbortController().signal;
 const pdf = Buffer.from('%PDF-1.4\n<< /Type /Page >>');
 const beforeSend = async (_mail: unknown, callback: () => Promise<void>) => { await callback(); };
@@ -58,7 +66,7 @@ describe('週次サマリーの定期送信', () => {
     mocks.findUnique.mockImplementation(async () => row && { ...row });
     mocks.createMany.mockImplementation(async ({ data }) => {
       if (row) return { count: 0 };
-      row = { pdfSha256: null, jsonSha256: null, pageCount: null, pdfByteSize: null, jsonByteSize: null, ...data, gmailMessageId: null, createdAt: new Date(), updatedAt: new Date() };
+      row = { pdfSha256: null, jsonSha256: null, pageCount: null, pdfByteSize: null, jsonByteSize: null, documentCount: null, zipByteSize: null, ...data, gmailMessageId: null, createdAt: new Date(), updatedAt: new Date() };
       return { count: 1 };
     });
     mocks.updateMany.mockImplementation(async ({ where, data }) => {
@@ -171,6 +179,7 @@ describe('週次サマリーの定期送信', () => {
     expect(mocks.load).toHaveBeenCalledWith('2026-12-07');
     expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({
       to: ['one@example.com', 'two@example.com'],
+      subject: '週次サマリー_検査点検記録_2026-12-06',
       attachments: [expect.objectContaining({ contentType: 'application/pdf' }), expect.objectContaining({ contentType: 'application/json' })],
     }), expect.any(Function));
     expect(row).toMatchObject({
@@ -179,6 +188,69 @@ describe('週次サマリーの定期送信', () => {
       jsonByteSize: expect.any(Number), pdfSha256: expect.stringMatching(/^[a-f0-9]{64}$/), jsonSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     expect(mocks.notice).not.toHaveBeenCalled();
+  });
+
+  it('要領書はJSTで選び、CSVを確認せず、ZIPごとに送信して冊数を記録する', async () => {
+    mocks.findSettings.mockResolvedValue(manualSettings);
+    mocks.enabledRoots.mockResolvedValue([{ revisionRootId: 'root' }]);
+    mocks.buildZip.mockResolvedValue({
+      zips: [part, { ...part, filename: 'part2.zip' }],
+      skipped: [{ ...manual, name: '破損した冊', reason: '画像がありません' }],
+    });
+
+    await runWeeklySummary(signal, monday, undefined, manualKind);
+
+    expect(mocks.ingests).not.toHaveBeenCalled();
+    expect(mocks.enabledRoots).toHaveBeenCalledExactlyOnceWith({
+      where: { enabled: true }, select: { revisionRootId: true },
+    });
+    expect(mocks.buildZip).toHaveBeenCalledExactlyOnceWith({
+      period: { start: new Date('2026-11-29T15:00:00Z'), end: new Date('2026-12-06T15:00:00Z') },
+      enabledRevisionRootIds: new Set(['root']), asOf: '2026-12-06',
+    }, signal);
+    expect(mocks.findUnique).toHaveBeenCalledWith({ where: { kind_periodEnd: { kind: manualKind, periodEnd } } });
+    expect(mocks.send.mock.calls.map(([mail]) => mail)).toEqual(['part.zip', 'part2.zip'].map((filename, index) => ({
+      to: ['assembly@example.com'],
+      subject: `週次サマリー_要領書_2026-12-06 (${index + 1}/2)`,
+      text: '先週分の要領書(1件)を添付しました。\n・段取交換 第5版',
+      attachments: [{ filename, content: part.buffer, contentType: 'application/zip' }],
+    })));
+    expect(row).toMatchObject({ kind: manualKind, status: 'SENT', documentCount: 2, zipByteSize: 6 });
+    expect(mocks.notice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      body: expect.stringContaining('破損した冊：画像がありません'),
+    }));
+  });
+
+  it.each([false, true])('ZIPが0個なら対象の有無で送らず・失敗を区別する（対象あり=%s）', async (hasManual) => {
+    mocks.findSettings.mockResolvedValue(manualSettings);
+    mocks.enabledRoots.mockResolvedValue([]);
+    mocks.buildZip.mockResolvedValue({
+      zips: [], skipped: hasManual ? [{ ...manual, reason: '画像がありません' }] : [],
+    });
+
+    await runWeeklySummary(signal, monday, undefined, manualKind);
+    await runWeeklySummary(signal, monday, undefined, manualKind);
+
+    expect(row).toMatchObject({ kind: manualKind, status: hasManual ? 'FAILED' : 'SKIPPED', attemptCount: 1 });
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.notice).toHaveBeenCalledTimes(hasManual ? 2 : 0);
+  });
+
+  it('分割の途中で送信が拒否された場合は同じ週の全通を送り直す', async () => {
+    mocks.findSettings.mockResolvedValue(manualSettings);
+    mocks.enabledRoots.mockResolvedValue([{ revisionRootId: 'root' }]);
+    mocks.buildZip.mockResolvedValue({ zips: [part, part], skipped: [] });
+    mocks.send.mockResolvedValueOnce({ id: 'first' }).mockImplementationOnce(async (mail, callback) => {
+      await beforeSend(mail, callback);
+      throw new ApiError(502, 'rejected', undefined, 'GMAIL_SEND_REJECTED');
+    });
+
+    await runWeeklySummary(signal, monday, undefined, manualKind);
+    expect(row).toMatchObject({ status: 'FAILED', attemptCount: 1 });
+    vi.setSystemTime(new Date(+monday + 30 * 60_000));
+    await recoverWeeklySummaryDeliveries(signal, new Date(), undefined, manualKind);
+    expect(row).toMatchObject({ status: 'SENT', attemptCount: 2 });
+    expect(mocks.send.mock.calls.map(([mail]) => mail.subject.slice(-5))).toEqual(['(1/2)', '(2/2)', '(1/2)', '(2/2)']);
   });
 
   it('取り込み完了を前日のJST 0時以上、当日0時未満で確認し、1件欠けたら止める', async () => {

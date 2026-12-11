@@ -7,7 +7,10 @@ import { prisma } from '../../lib/prisma.js';
 import { resolveActiveAssemblyOperatorNfcUid } from './assembly-operator-nfc-resolve.service.js';
 import { procedureManualGmailSender, type ProcedureManualMailSender } from './procedure-manual-gmail-send.js';
 import { isProcedureManualMailLocalPart } from './procedure-manual-mail-address.js';
-import { getProcedureManualPrintPages, renderProcedureManualPdf, procedureManualPdfRenderer, type ProcedureManualPdfRenderer } from './procedure-manual-pdf.js';
+import {
+  getProcedureManualPrintPages, isProcedureManualPdfRendering, procedureManualPdfBusyError,
+  renderProcedureManualPdf, procedureManualPdfRenderer, type ProcedureManualPdfRenderer,
+} from './procedure-manual-pdf.js';
 import { resolvePublished } from './procedure-manual.service.js';
 
 const tokyoDateTime = new Intl.DateTimeFormat('sv-SE', {
@@ -30,7 +33,6 @@ type SendInput = {
 type Client = { id: string; name: string };
 
 let sending = false;
-let activeRender: Promise<Buffer> | undefined;
 
 export class ProcedureManualMailService {
   constructor(
@@ -49,8 +51,8 @@ export class ProcedureManualMailService {
     if (!isProcedureManualMailLocalPart(input.localPart)) {
       throw new ApiError(400, 'メールアドレスの @ より前を正しく入力してください', undefined, 'PROCEDURE_MAIL_INVALID_LOCAL_PART');
     }
-    if (sending || activeRender) {
-      throw new ApiError(409, '要領書を送信中です。少し待ってからもう一度お試しください', undefined, 'PROCEDURE_MAIL_BUSY');
+    if (sending || isProcedureManualPdfRendering()) {
+      throw procedureManualPdfBusyError();
     }
 
     sending = true;
@@ -93,13 +95,7 @@ export class ProcedureManualMailService {
       pageLabel: `${index + 1} / ${pages.length}`,
       informationLabel: `${outputTime} 時点の情報です。最新版はキオスクで確認してください。`,
       outputLabel: `出力 ${outputTime} 社員番号 ${employee.employeeCode} ${client.name} ${employee.displayName}`,
-    })), {
-      render: (payload, profile) => {
-        // Keep the send slot occupied if the deadline elapses during a capture.
-        activeRender = this.renderer.render(payload, profile).finally(() => { activeRender = undefined; });
-        return activeRender;
-      },
-    });
+    })), this.renderer);
 
     const pdfSha256 = createHash('sha256').update(pdf).digest('hex');
     const subject = `要領書の控え ${title} 第${revisionNumber}版`;
