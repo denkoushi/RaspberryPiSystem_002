@@ -71,6 +71,8 @@ The Google Drive backup and the Oracle copy each write their last success time t
 
 The monthly and quarterly backup verification (`backup-verify-monthly` / `backup-verify-quarterly`) write `backup-status-verify-monthly.json` and `backup-status-verify-quarterly.json` in the same directory when they pass. The evaluator opens a notice when the monthly one is older than 40 days or the quarterly one older than 100 days. Because these timers once stopped firing silently from 2026-03 (#1564), a missing verification file is created with the current time instead of being ignored, so a timer that never runs after deploy still opens the notice. This change reaches the Pi5 through the standard API deploy.
 
+Kiosk reboot and power-off requests wait in `/opt/RaspberryPiSystem_002/power-actions/` until `pi5-power-dispatcher` (#1903) hands them to Ansible and moves them to `processed/` or `failed/`. The same evaluator opens one notice when a top-level request is older than 15 minutes (the dispatcher expires requests after 5 minutes, and a reboot run waits at most another 5) and a separate notice when a request moved to `failed/` (failed, invalid, or expired) in the last 24 hours. `failed/` is never pruned, so only the last day counts, judged by the request file's own time, which `mv` keeps. The notices carry counts only, not file names. This change reaches the Pi5 through the standard API deploy.
+
 ## Prevention
 
 - Force the locale in every check that parses command output, and read results, not schedules.

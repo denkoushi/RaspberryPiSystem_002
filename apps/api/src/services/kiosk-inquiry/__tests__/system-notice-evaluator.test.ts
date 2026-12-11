@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ backup: vi.fn(), statuses: vi.fn(), device: vi.fn(), devices: vi.fn(), deliver: vi.fn(), expire: vi.fn(), resolveUnmonitored: vi.fn(), resolveQuiet: vi.fn(), resolveStorage: vi.fn(), warn: vi.fn() }));
 vi.mock('../dgx-backup-notice.js', () => ({ evaluateDgxBackupNotice: mocks.backup }));
 vi.mock('../pi5-backup-notice.js', () => ({ evaluatePi5BackupNotices: vi.fn() }));
+vi.mock('../power-dispatcher-notice.js', () => ({ evaluatePowerDispatcherNotices: vi.fn() }));
 vi.mock('../alerts-inbox-notice.js', () => ({ evaluateAlertsInboxNotice: vi.fn() }));
 vi.mock('../client-clock-skew-notice.js', () => ({ evaluateClientClockSkewNotices: vi.fn() }));
 vi.mock('../pi5-expiry-notice.js', () => ({ evaluatePi5ExpiryNotices: vi.fn() }));
