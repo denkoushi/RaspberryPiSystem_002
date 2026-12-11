@@ -5,6 +5,7 @@ import {
 import sharp from 'sharp';
 
 import { AssemblyProcedureImageStorage } from '../../lib/assembly-procedure-image-storage.js';
+import { isBlankProcedurePageImage } from './assembly-procedure-document-blank.service.js';
 import { readAssemblyProcedureAssetAsJpeg } from './procedure-asset-jpeg.js';
 import { isProcedureManualPrintLandscape } from './procedure-manual-pdf.js';
 
@@ -46,8 +47,7 @@ export async function buildWeeklyProcedureManualPages(pages: ProcedureManualPrin
       const { buffer } = await AssemblyProcedureImageStorage.readImage(page.pageUrl);
       const image = sharp(buffer);
       const { format, autoOrient: size } = await image.metadata();
-      // Blank canvases are white PNGs and have no persisted source-kind field.
-      const blank = format === 'png' && (await image.stats()).channels.every(({ min }) => min === 255);
+      const blank = await isBlankProcedurePageImage(image, format);
       background = { size };
       if (!blank) {
         background.filename = `photos/p${pageNumber}_0.jpg`;

@@ -123,6 +123,12 @@ export class ProcedureManualWeeklyZipService {
         continue;
       }
 
+      // A PDF or photos over the limit alone cannot fit when stored without recompression.
+      if (pdf.length + [...contents.photos.values()].reduce((bytes, photo) => bytes + photo.length, 0) > WEEKLY_SUMMARY_ATTACHMENT_LIMIT) {
+        skipped.push({ ...metadata, reason: '1冊の ZIP が添付上限の 14 MB を超えています' });
+        continue;
+      }
+
       const folder = `${basename}/${reserveFolderName(metadata, usedFolders)}`;
       const addBook = (archive: JSZip) => {
         const book = archive.folder(folder)!;
@@ -135,12 +141,6 @@ export class ProcedureManualWeeklyZipService {
         for (const [filename, buffer] of contents.photos) photos.file(filename.slice('photos/'.length), buffer);
         return archive.generateAsync({ type: 'nodebuffer' });
       };
-
-      // A PDF or photos over the limit alone cannot fit when stored without recompression.
-      if (pdf.length + [...contents.photos.values()].reduce((bytes, photo) => bytes + photo.length, 0) > WEEKLY_SUMMARY_ATTACHMENT_LIMIT) {
-        skipped.push({ ...metadata, reason: '1冊の ZIP が添付上限の 14 MB を超えています' });
-        continue;
-      }
 
       let buffer = await addBook(zip);
       if (buffer.length <= WEEKLY_SUMMARY_ATTACHMENT_LIMIT) {

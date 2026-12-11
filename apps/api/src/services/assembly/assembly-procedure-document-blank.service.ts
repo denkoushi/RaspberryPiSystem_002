@@ -14,6 +14,12 @@ export async function saveBlankProcedurePage(referenceImagePath?: string) {
   return AssemblyProcedureImageStorage.saveImage(bytes, 'image/png');
 }
 
+// Legacy blank pages have no source-kind field, so a page counts as blank only
+// when it is a PNG whose every pixel is white.
+export async function isBlankProcedurePageImage(image: ReturnType<typeof sharp>, format: string | undefined): Promise<boolean> {
+  return format === 'png' && (await image.stats()).channels.every(channel => channel.min === 255);
+}
+
 export function createWhiteProcedurePage(width: number, height: number): Promise<Buffer> {
   return sharp({ create: { width, height, channels: 3, background: '#ffffff' } }).png().toBuffer();
 }
