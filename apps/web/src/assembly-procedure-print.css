@@ -41,3 +41,84 @@ footer.procedure-print-band {
   overflow: hidden;
 }
 
+
+.procedure-print-framed {
+  display: block;
+  box-sizing: border-box;
+  padding: 23px;
+  color: #111;
+}
+
+.procedure-print-frame {
+  box-sizing: border-box;
+  height: 100%;
+  border: 2.2px solid #111;
+  outline: .8px solid #111;
+  outline-offset: -5px;
+  padding: 9px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.procedure-print-frame-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  border: 1.2px solid #111;
+}
+
+.procedure-print-frame-kind {
+  border-right: 1px solid #111;
+  padding: 7px 12px;
+  display: flex;
+  align-items: center;
+  font: 700 14px/1.2 "Noto Serif JP", "Noto Serif CJK JP", serif;
+  letter-spacing: .15em;
+  white-space: nowrap;
+}
+
+.procedure-print-frame-attributes {
+  margin: 0;
+  display: flex;
+}
+
+.procedure-print-frame-attributes > div {
+  flex: 1 1 auto;
+  min-width: 3.5em;
+  padding: 3px 10px;
+  border-left: 1px solid #111;
+}
+
+.procedure-print-frame-attributes > div:first-child {
+  border-left: 0;
+}
+
+.procedure-print-frame-attributes dt {
+  color: #555;
+  font-size: 9.5px;
+}
+
+.procedure-print-frame-attributes dd {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.procedure-print-frame-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-top: 1.2px solid #111;
+  padding-top: 5px;
+  font-size: 8.2px;
+  font-weight: 500;
+  white-space: nowrap;
+  letter-spacing: -.01em;
+}
+
+.procedure-print-frame-foot .procedure-print-field {
+  margin-right: 6px;
+  font-weight: 400;
+  color: #333;
+}

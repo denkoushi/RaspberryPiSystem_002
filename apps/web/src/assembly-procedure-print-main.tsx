@@ -38,6 +38,42 @@ function BandText({ text, grow = false, right = false }: { text: string; grow?: 
 }
 
 function PrintPage(print: ProcedureManualPrintPayload) {
+  const page = (
+    <div className="procedure-print-page">
+      <AssemblyProcedureCropView pageUrl={print.pageUrl} crop={print.crop} overlay={
+        <AssemblyProcedureOverlayLayer elements={print.overlays} crop={print.crop} assets={print.assets} />
+      } />
+    </div>
+  );
+  if (print.frame) {
+    return (
+      <main className="procedure-print procedure-print-framed" data-procedure-print>
+        <div className="procedure-print-frame">
+          <header className="procedure-print-frame-head">
+            <div className="procedure-print-frame-kind">作業要領書</div>
+            <dl className="procedure-print-frame-attributes">
+              {print.frame.attributes.map(({ label, value }) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd><BandText text={value} /></dd>
+                </div>
+              ))}
+            </dl>
+          </header>
+          {page}
+          <footer className="procedure-print-frame-foot">
+            <span>THKインテックス株式会社</span>
+            <span>審査：加工担当部署 係長</span>
+            <span>承認：加工担当部署 部署長</span>
+            <BandText text={print.frame.asOfNotice} grow right />
+            <span>{print.revisionLabel}</span>
+            <span>{print.pageLabel}</span>
+          </footer>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="procedure-print" data-procedure-print>
       <header className="procedure-print-band">
@@ -45,11 +81,7 @@ function PrintPage(print: ProcedureManualPrintPayload) {
         <BandText text={print.revisionLabel} />
         <BandText text={print.pageLabel} right />
       </header>
-      <div className="procedure-print-page">
-        <AssemblyProcedureCropView pageUrl={print.pageUrl} crop={print.crop} overlay={
-          <AssemblyProcedureOverlayLayer elements={print.overlays} crop={print.crop} assets={print.assets} />
-        } />
-      </div>
+      {page}
       <footer className="procedure-print-band">
         <BandText text={print.informationLabel} grow />
         <BandText text={print.outputLabel} right />
