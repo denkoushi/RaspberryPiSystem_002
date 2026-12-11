@@ -1,8 +1,10 @@
 ---
 # The Pi 5 restarted at about 03:36 on 2026-09-30 and the journal of the previous boot was gone,
 # so the cause could not be read. Keep the system journal across reboots, capped so it cannot
-# crowd the disk. 200M kept only about three days of deploy runs (2026-11-22), so the cap is 2G;
-# the Pi5 disk had 774G free that day. This runs after the release lifecycle, so a failure here never rolls back the
+# crowd the disk. 200M kept only about three days of deploy runs (2026-11-22), so the cap became 2G.
+# On 2026-12-11 the journal held 1.4G for 22 days (about 64M a day), so 2G kept only about a month
+# and a quarter of deploy runs could not be reviewed. 8G keeps about four months; the Pi5 disk had
+# 771G free that day. This runs after the release lifecycle, so a failure here never rolls back the
 # API; it only reports.
 - name: Keep the Pi5 system journal across reboots
   block:
@@ -24,7 +26,7 @@
           # Managed by Ansible (roles/release_pi5/tasks/host-journald.yml).
           [Journal]
           Storage=persistent
-          SystemMaxUse=2G
+          SystemMaxUse=8G
       register: release_pi5_journald_dropin
 
     - name: Restart journald only when its drop-in changed
