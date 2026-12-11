@@ -69,8 +69,41 @@ class GuardBehaviour(unittest.TestCase):
 class TemplateContracts(unittest.TestCase):
     def test_service_checks_guard_before_poweroff(self):
         text = SERVICE.read_text()
-        self.assertIn("ExecCondition=", text)
-        self.assertLess(text.index("ExecCondition="), text.index("systemctl poweroff"))
+        self.assertNotIn("ExecCondition=", text)
+        self.assertEqual(text.count("ExecStart="), 1)
+        self.assertLess(text.index("outage_poweroff_guard_path"), text.index("systemctl poweroff"))
+
+    def run_exec_start(self, guard_body: str) -> list[str]:
+        import shlex
+        text = SERVICE.read_text()
+        line = next(l for l in text.splitlines() if l.startswith("ExecStart="))
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            guard = tmp_path / "guard"
+            guard.write_text("#!/bin/sh\n" + guard_body + "\n")
+            guard.chmod(0o755)
+            log = tmp_path / "calls"
+            fake = tmp_path / "systemctl"
+            fake.write_text(f"#!/bin/sh\necho \"$*\" >> {log}\n")
+            fake.chmod(0o755)
+            rendered = (line.removeprefix("ExecStart=")
+                        .replace("{{ outage_poweroff_guard_path }}", str(guard))
+                        .replace("{{ outage_poweroff_epochs.start }}", "1000")
+                        .replace("{{ outage_poweroff_epochs.end }}", "2000")
+                        .replace("{{ outage_id }}", "20261205")
+                        .replace("/usr/bin/systemctl", str(fake)))
+            result = subprocess.run(shlex.split(rendered), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return log.read_text().splitlines() if log.exists() else []
+
+    def test_exec_start_does_not_power_off_when_guard_denies(self):
+        for body in ("exit 1", "exit 2", "exit 127"):
+            with self.subTest(body=body):
+                self.assertEqual(self.run_exec_start(body), [])
+
+    def test_exec_start_disables_timer_then_powers_off_when_guard_allows(self):
+        self.assertEqual(self.run_exec_start("exit 0"),
+                         ["disable --now outage-poweroff-20261205.timer", "poweroff"])
 
     def test_timer_is_not_persistent(self):
         self.assertIn("Persistent=false", TIMER.read_text())
