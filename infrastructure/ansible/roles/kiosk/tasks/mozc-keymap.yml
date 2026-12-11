@@ -1,4 +1,6 @@
 ---
+# 半角/全角を常に日本語、無変換で英字にする Mozc の配列(KB-464)。
+# 戻すときは端末の ~/.config/mozc/config1.db を消して mozc_server を止める(元々このファイルは無い)。
 - name: Look up the kiosk GUI account
   ansible.builtin.getent:
     database: passwd
