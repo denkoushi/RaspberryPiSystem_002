@@ -102,21 +102,22 @@ function pageOf(cards: SelfInspectionMachineBoardPartItem[]): SelfInspectionMach
 const countCards = (svg: string) => [...svg.matchAll(/data-simb-card="true"/g)].length;
 
 describe('self-inspection-machine-board SVG (card list)', () => {
-  it('renders the heading, column headings and one wide card per part', () => {
+  it('renders the title and one wide card per part without column headings or totals', () => {
     const svg = buildSelfInspectionMachineBoardSummarySvg(
       makeSummaryPage([makeResource('R01', '立型')]), 1920, 1080
     );
     expect(svg).toContain('>自主検査</text>');
     expect(svg).toContain('>1 / 2</text>');
-    expect(svg).toContain('>検査済み / 検査する個数</text>');
-    expect(svg).toContain('>合計</text>');
+    expect(svg).not.toContain('>検査済み / 検査する個数</text>');
+    expect(svg).not.toContain('>合計</text>');
+    expect(svg).not.toMatch(/<line\b/);
     expect(svg).not.toContain('部品別進捗');
     expect(svg).not.toContain('2026/06/09');
     expect(svg).toContain('S-1');
     expect(svg).toContain('品名A');
     expect(svg).toContain('L300KP');
     expect(svg).toContain('立型');
-    expect(svg).toContain('判定待ち');
+    expect(svg).toContain('検査完了');
     expect(svg).not.toContain('R01');
     expect(svg).not.toContain('P-1-SECRET');
     expect(svg).not.toContain('H-1-SECRET');
@@ -128,17 +129,26 @@ describe('self-inspection-machine-board SVG (card list)', () => {
     expect(textY(svg, 'L300KP')).toBeGreaterThan(textY(svg, '品名A'));
   });
 
-  it('sorts cards rejected, pending, in progress, not started, pass and keeps the input order within a status', () => {
+  it('sorts all seven statuses, then by newest update or newest pass time', () => {
+    const older = new Date('2026-12-11T00:00:00Z');
+    const newer = new Date('2026-12-11T01:00:00Z');
     const cards = [
-      makeCard('P1', 'pass'), makeCard('N1', 'not_started'), makeCard('G1', 'in_progress'),
-      makeCard('W1', 'pending'), makeCard('R1', 'rejected'), makeCard('N2', 'not_started'),
-      makeCard('R2', 'rejected'), makeCard('G2', 'in_progress'),
+      { ...makeCard('P1', 'pass'), completedAt: older, updatedAt: newer },
+      { ...makeCard('P2', 'pass'), completedAt: newer, updatedAt: older },
+      makeCard('N', 'not_started'),
+      makeCard('G', 'in_progress'),
+      makeCard('W', 'pending'),
+      { ...makeCard('R1', 'rejected'), updatedAt: older },
+      makeCard('I', 'inspecting'),
+      { ...makeCard('R2', 'rejected'), updatedAt: newer },
+      makeCard('M', 'measured'),
     ];
     const pages = repaginateSelfInspectionSignage([pageOf(cards)]);
     expect(pages).toHaveLength(1);
-    const ordered = flattenSummaryPageParts(pages[0] as SelfInspectionMachineBoardSummaryPage).map((card) => card.fseiban);
-    expect(ordered).toEqual(['R1', 'R2', 'W1', 'G1', 'G2', 'N1', 'N2', 'P1']);
-    const svg = buildSelfInspectionMachineBoardSummarySvg(pages[0] as SelfInspectionMachineBoardSummaryPage, 1920, 1080);
+    const page = pages[0] as SelfInspectionMachineBoardSummaryPage;
+    const ordered = flattenSummaryPageParts(page).map((card) => card.fseiban);
+    expect(ordered).toEqual(['R2', 'R1', 'W', 'M', 'I', 'G', 'N', 'P2', 'P1']);
+    const svg = buildSelfInspectionMachineBoardSummarySvg(page, 1920, 1080);
     const ys = ordered.map((fseiban) => textY(svg, fseiban));
     expect(ys).toEqual([...ys].sort((a, b) => a - b));
   });
@@ -172,38 +182,38 @@ describe('self-inspection-machine-board SVG (card list)', () => {
     const pages = repaginateSelfInspectionSignage([pageOf([makeCard('A', 'not_started'), makeCard('B', 'not_started', tallResources), makeCard('C', 'not_started')])]);
     expect(pages).toHaveLength(3);
     const svg = buildSelfInspectionMachineBoardSummarySvg(pages[1] as SelfInspectionMachineBoardSummaryPage, 1920, 1080);
-    expect(svg).toMatch(/<g transform="translate\(56 138\) scale\(0\.\d+\)/);
+    expect(svg).toMatch(/<g transform="translate\(56 98\) scale\(0\.\d+\)/);
   });
 
-  it('colors only completed counts green', () => {
-    const full = makeResource('R1', '立型');
-    Object.assign(full, { confirmedEntryCount: 2, completedEntryCount: 2, requiredEntryCount: 2 });
-    const partial = makeResource('R2', '横型');
-    const svg = buildSelfInspectionMachineBoardSummarySvg(pageOf([makeCard('S-1', 'in_progress', [full, partial])]), 1920, 1080);
-    // 加工機の件数: 緑は 2/2 だけ。合計 3/4 は緑にならない。
-    expect([...svg.matchAll(/fill="#1f9d63"/g)]).toHaveLength(1);
-    expect(svg).toContain('>2/2</text>');
-    expect(svg).toContain('>1/2</text>');
-    expect(svg).toContain('>3/4</text>');
-
-    const allFull = makeResource('R3', '立型');
-    Object.assign(allFull, { confirmedEntryCount: 2, completedEntryCount: 2, requiredEntryCount: 2 });
-    const svg2 = buildSelfInspectionMachineBoardSummarySvg(pageOf([makeCard('S-2', 'in_progress', [allFull])]), 1920, 1080);
-    expect([...svg2.matchAll(/fill="#1f9d63"/g)]).toHaveLength(2);
+  it('renders two badges per machine and colors only complete counts green', () => {
+    const first = {
+      ...makeResource('R1', '立型'),
+      confirmedEntryCount: 2,
+      inspectorProgress: { confirmedEntryCount: 1, requiredEntryCount: 2 },
+    };
+    const second = {
+      ...makeResource('R2', '横型'),
+      inspectorProgress: { confirmedEntryCount: 1, requiredEntryCount: 1 },
+    };
+    const svg = buildSelfInspectionMachineBoardSummarySvg(
+      pageOf([makeCard('S-1', 'in_progress', [first, second])]), 1920, 1080
+    );
+    const badges = [...svg.matchAll(/<rect [^>]*height="34"[^>]*fill="([^"]+)"[^>]*\/><text [^>]*font-size="19"[^>]*>(測|検)<\/text><text [^>]*font-size="24"[^>]*>([^<]+)<\/text>/g)]
+      .map((match) => match.slice(1));
+    expect(badges).toEqual([
+      ['#1f9d63', '測', '2/2'],
+      ['#ffffff', '検', '1/2'],
+      ['#ffffff', '測', '1/2'],
+      ['#1f9d63', '検', '1/1'],
+    ]);
+    expect(svg).not.toContain('>3/4</text>');
   });
 
-  it('keeps a long total badge clear of the machine badges', () => {
-    const a = makeResource('R1', '立型');
-    Object.assign(a, { confirmedEntryCount: 50, completedEntryCount: 50, requiredEntryCount: 50 });
-    const b = makeResource('R2', '横型');
-    Object.assign(b, { confirmedEntryCount: 50, completedEntryCount: 50, requiredEntryCount: 50 });
-    const svg = buildSelfInspectionMachineBoardSummarySvg(pageOf([makeCard('S-1', 'in_progress', [a, b])]), 1920, 1080);
-    const rects = [...svg.matchAll(/<rect x="([\d.]+)" y="[\d.-]+" width="([\d.]+)"[^>]*fill="#1f9d63"/g)]
-      .map((m) => ({ left: Number(m[1]), right: Number(m[1]) + Number(m[2]) }))
-      .sort((p, q) => p.left - q.left);
-    expect(rects).toHaveLength(3);
-    expect(svg).toContain('>100/100</text>');
-    expect(rects[1]!.right).toBeLessThanOrEqual(rects[2]!.left);
+  it('renders a muted inspection dash without a badge background', () => {
+    const resource = makeResource('R1', '立型');
+    const svg = buildSelfInspectionMachineBoardSummarySvg(makeSummaryPage([resource]), 1920, 1080);
+    expect(svg.match(/<rect [^>]*height="34"/g)).toHaveLength(1);
+    expect(svg).toMatch(/<text [^>]*fill="#93a0b2"[^>]*>検<\/text><text [^>]*fill="#93a0b2"[^>]*>−<\/text>/);
   });
 
   it('draws rejected cards with a red edge and red status, and pass cards dimmed', () => {
@@ -257,10 +267,12 @@ describe('self-inspection-machine-board SVG (card list)', () => {
     expect(statusLabel('pass')).toBe('合格');
     expect(statusLabel('completed')).toBe('合格');
     expect(statusLabel('rejected')).toBe('不合格');
-    expect(statusLabel('pending')).toBe('判定待ち');
-    expect(statusLabel('review_pending')).toBe('判定待ち');
-    expect(statusLabel('in_progress')).toBe('検査中');
-    expect(statusLabel('not_started')).toBe('未検査');
+    expect(statusLabel('pending')).toBe('検査完了');
+    expect(statusLabel('review_pending')).toBe('検査完了');
+    expect(statusLabel('measured')).toBe('測定完了');
+    expect(statusLabel('inspecting')).toBe('検査中');
+    expect(statusLabel('in_progress')).toBe('測定中');
+    expect(statusLabel('not_started')).toBe('未測定');
     expect(statusColor('review_pending')).toBe('#b79cff');
   });
 
@@ -275,9 +287,9 @@ describe('self-inspection-machine-board SVG (card list)', () => {
     const note = buildSelfInspectionMachineBoardPageCapNotes(page);
     const svg = buildSelfInspectionMachineBoardSummarySvg(page, 1920, 1080);
 
-    expect(note).toContain('最新200件を表示・続きあり');
+    expect(note).toContain('200件を表示・続きあり');
     expect(note).not.toContain('日程上限');
-    expect(svg).toContain('最新200件を表示・続きあり');
+    expect(svg).toContain('200件を表示・続きあり');
     expect(svg).not.toContain('日程上限');
   });
 });

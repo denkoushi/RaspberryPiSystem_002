@@ -1,9 +1,5 @@
 export type SelfInspectionMachineBoardPartStatus =
-  | 'not_started'
-  | 'in_progress'
-  | 'pending'
-  | 'rejected'
-  | 'pass'
+  | SelfInspectionMachineBoardOutcomeStatus
   /** 旧 renderer / stored fixture 互換。新 VM は pending/pass を返す。 */
   | 'review_pending'
   | 'completed';
@@ -12,8 +8,15 @@ export type SelfInspectionMachineBoardOutcomeStatus =
   | 'rejected'
   | 'pending'
   | 'in_progress'
+  | 'measured'
+  | 'inspecting'
   | 'pass'
   | 'not_started';
+
+export type SelfInspectionMachineBoardEntryProgress = {
+  confirmedEntryCount: number;
+  requiredEntryCount: number;
+};
 
 /** 資源CD単位の自主検査進捗。カード内の同一CD行はここへ合算する。 */
 export type SelfInspectionMachineBoardResourceProgress = {
@@ -28,6 +31,8 @@ export type SelfInspectionMachineBoardResourceProgress = {
   status: SelfInspectionMachineBoardOutcomeStatus;
   outcome: SelfInspectionMachineBoardOutcomeStatus;
   scheduleRowIds: string[];
+  inspectorProgress?: SelfInspectionMachineBoardEntryProgress;
+  completedAt?: Date;
 };
 
 export type SelfInspectionMachineBoardPartItem = {
@@ -60,6 +65,7 @@ export type SelfInspectionMachineBoardPartItem = {
   isContinuation?: boolean;
   /** カード内セッションの最終更新時刻。旧 fixture では省略可。 */
   updatedAt?: Date;
+  completedAt?: Date;
 };
 
 export type SelfInspectionMachineBoardCard = SelfInspectionMachineBoardPartItem & {

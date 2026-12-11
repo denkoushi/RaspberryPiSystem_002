@@ -1,16 +1,20 @@
 import type {
   InspectionResult,
   PartMeasurementProcessGroup,
+  Prisma,
   SelfInspectionEntryPersistenceStatus,
   SelfInspectionMeasurementReviewStatus,
   SelfInspectionMode,
 } from '@prisma/client';
 
 import { prisma } from '../../lib/prisma.js';
+import { toMachineBoardOutcomeInput } from './self-inspection-machine-board-active.js';
+import { resolveSelfInspectionMachineBoardOutcome } from './self-inspection-machine-board-outcome.js';
 import { machineBoardInspectorEntrySelect, type MachineBoardInspectorEntry } from './self-inspection-machine-board-rejections.js';
 
-/** キオスク自主検査一覧と同じ、仕掛中セッションの取得上限。 */
+/** キオスク自主検査一覧と同じ、仕掛中セッションの表示上限。 */
 export const SELF_INSPECTION_MACHINE_BOARD_ACTIVE_SESSION_LIMIT = 200;
+const PASS_DISPLAY_DURATION_MS = 12 * 60 * 60 * 1000;
 
 export type SelfInspectionMachineBoardActiveSession = {
   id: string;
@@ -66,77 +70,95 @@ function resolveLimit(value: number | undefined): number {
   );
 }
 
+const activeSessionSelect = {
+  id: true,
+  sessionBusinessKey: true,
+  productNo: true,
+  processGroup: true,
+  resourceCd: true,
+  scheduleRowId: true,
+  fseiban: true,
+  fhincd: true,
+  fhinmei: true,
+  machineName: true,
+  plannedQuantity: true,
+  expectedEntryCount: true,
+  completedAt: true,
+  inspectorRemeasurementRequiredAt: true,
+  updatedAt: true,
+  recordApproval: { select: { id: true } },
+  template: {
+    select: {
+      selfInspectionMode: true,
+      selfInspectionFixedCount: true,
+      selfInspectionSampleSize: true,
+      items: { select: { id: true } },
+    },
+  },
+  entries: {
+    orderBy: { entryIndex: 'asc' },
+    select: {
+      entryIndex: true,
+      persistenceStatus: true,
+      values: {
+        select: {
+          templateItemId: true,
+          judgementResult: true,
+          reviewStatus: true,
+          finalReviewStatus: true,
+        },
+      },
+    },
+  },
+  inspectorEntries: {
+    orderBy: { entryIndex: 'asc' },
+    select: machineBoardInspectorEntrySelect,
+  },
+} satisfies Prisma.SelfInspectionSessionSelect;
+
 /**
- * キオスク自主検査画面の通常表示に対応する active session 集合を取得する。
+ * 未完了セッションを優先し、空き枠に直近の合格セッションを追加する。
  *
  * `entries: { some: {} }` は DRAFT-only を落とさないための意図的な条件である。
- * 取得後の判定列は active-board の純粋変換で行い、CONFIRMED のみ進捗へ反映する。
  */
 export async function fetchSelfInspectionMachineBoardActiveSessions(input: {
   limit?: number;
 } = {}): Promise<SelfInspectionMachineBoardActiveSessionList> {
   const limit = resolveLimit(input.limit);
-  const rows = await prisma.selfInspectionSession.findMany({
-    where: {
-      invalidatedAt: null,
-      completedAt: null,
-      entries: { some: {} },
-    },
+  const now = new Date();
+  const where = { invalidatedAt: null, entries: { some: {} } };
+  const sessions = await prisma.selfInspectionSession.findMany({
+    where: { ...where, completedAt: null },
     orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
     take: limit + 1,
-    select: {
-      id: true,
-      sessionBusinessKey: true,
-      productNo: true,
-      processGroup: true,
-      resourceCd: true,
-      scheduleRowId: true,
-      fseiban: true,
-      fhincd: true,
-      fhinmei: true,
-      machineName: true,
-      plannedQuantity: true,
-      expectedEntryCount: true,
-      completedAt: true,
-      inspectorRemeasurementRequiredAt: true,
-      updatedAt: true,
-      recordApproval: { select: { id: true } },
-      template: {
-        select: {
-          selfInspectionMode: true,
-          selfInspectionFixedCount: true,
-          selfInspectionSampleSize: true,
-          items: { select: { id: true } },
-        },
-      },
-      entries: {
-        orderBy: { entryIndex: 'asc' },
-        select: {
-          entryIndex: true,
-          persistenceStatus: true,
-          values: {
-            select: {
-              templateItemId: true,
-              judgementResult: true,
-              reviewStatus: true,
-              finalReviewStatus: true,
-            },
-          },
-        },
-      },
-      inspectorEntries: {
-        orderBy: { entryIndex: 'asc' },
-        select: machineBoardInspectorEntrySelect,
-      },
-    },
+    select: activeSessionSelect,
   });
 
-  const hasMore = rows.length > limit;
-  return {
-    sessions: (hasMore ? rows.slice(0, limit) : rows) as SelfInspectionMachineBoardActiveSession[],
-    limit,
-    hasMore,
-  };
+  const completedAt = { gte: new Date(now.getTime() - PASS_DISPLAY_DURATION_MS), lte: now };
+  const unfinishedIds = sessions.map((session) => session.id);
+  const take = limit + 1;
+  let cursor: string | undefined;
+  while (sessions.length <= limit) {
+    const completed = await prisma.selfInspectionSession.findMany({
+      where: { ...where, completedAt, id: { notIn: unfinishedIds } },
+      orderBy: [{ completedAt: 'desc' }, { updatedAt: 'desc' }, { id: 'desc' }],
+      take,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      select: activeSessionSelect,
+    });
+    // 完了済みの不合格・判定待ちは枠に含めず、必要なら次の候補を読む。
+    for (const session of completed) {
+      const input = toMachineBoardOutcomeInput(session, session.expectedEntryCount);
+      if (session.completedAt && resolveSelfInspectionMachineBoardOutcome(input) === 'pass') {
+        sessions.push(session);
+        if (sessions.length > limit) break;
+      }
+    }
+    if (completed.length < take) break;
+    cursor = completed[completed.length - 1]!.id;
+  }
+
+  return { sessions: sessions.slice(0, limit), limit, hasMore: sessions.length > limit };
 }
 
 export const listSelfInspectionMachineBoardActiveSessions =

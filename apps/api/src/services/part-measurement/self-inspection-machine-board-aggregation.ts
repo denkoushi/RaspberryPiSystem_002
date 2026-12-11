@@ -7,6 +7,7 @@ import {
 } from './self-inspection-machine-board-outcome.js';
 import type {
   SelfInspectionMachineBoardCard,
+  SelfInspectionMachineBoardEntryProgress,
   SelfInspectionMachineBoardResourceProgress,
 } from './self-inspection-machine-board.types.js';
 
@@ -37,6 +38,8 @@ export type SelfInspectionMachineBoardAggregationRow = {
   measurementOutcomes?: SelfInspectionMachineBoardMeasurementOutcome[];
   /** カード表示用。active session は session.updatedAt、manual は repository から渡す。 */
   updatedAt?: Date;
+  completedAt?: Date;
+  inspectorProgress?: SelfInspectionMachineBoardEntryProgress;
   sessionId?: string;
 };
 
@@ -45,9 +48,11 @@ export type { SelfInspectionMachineBoardCard } from './self-inspection-machine-b
 const OUTCOME_PRIORITY: Record<SelfInspectionMachineBoardOutcomeStatus, number> = {
   rejected: 0,
   pending: 1,
-  in_progress: 2,
-  pass: 3,
-  not_started: 4,
+  measured: 2,
+  inspecting: 3,
+  in_progress: 4,
+  not_started: 5,
+  pass: 6,
 };
 
 function normalizeText(value: string | null | undefined): string {
@@ -98,6 +103,20 @@ function outcomeInputForRow(
 function resolveResourceOutcome(
   rows: SelfInspectionMachineBoardAggregationRow[]
 ): SelfInspectionMachineBoardOutcomeStatus {
+  const sessionOutcomes = rows.flatMap((row) =>
+    row.sessionId && typeof row.outcome === 'string' ? [row.outcome] : []
+  );
+  if (sessionOutcomes.length === rows.length && sessionOutcomes.length > 0) {
+    if (sessionOutcomes.includes('rejected')) return 'rejected';
+    if (sessionOutcomes.every((status) => status === 'pass')) return 'pass';
+    const progress = sessionOutcomes.filter((status) => status !== 'pass');
+    if (sessionOutcomes.every((status) => status === 'not_started')) return 'not_started';
+    if (progress.includes('not_started') || progress.includes('in_progress')) return 'in_progress';
+    if (progress.includes('measured')) return 'measured';
+    if (progress.includes('inspecting')) return 'inspecting';
+    return 'pending';
+  }
+
   let confirmedEntryCount = 0;
   let requiredEntryCount = 0;
   let directFailCount = 0;
@@ -153,17 +172,18 @@ function buildProgressLabel(completed: number, required: number): string {
   return `${completed}/${required}`;
 }
 
-function newestUpdatedAt(
-  rows: SelfInspectionMachineBoardAggregationRow[]
+function newestTimestamp(
+  rows: SelfInspectionMachineBoardAggregationRow[],
+  field: 'updatedAt' | 'completedAt'
 ): Date | undefined {
   let newest: Date | undefined;
   for (const row of rows) {
-    const updatedAt = row.updatedAt;
-    if (!updatedAt || !Number.isFinite(updatedAt.getTime())) {
+    const timestamp = row[field];
+    if (!timestamp || !Number.isFinite(timestamp.getTime())) {
       continue;
     }
-    if (!newest || updatedAt.getTime() > newest.getTime()) {
-      newest = updatedAt;
+    if (!newest || timestamp.getTime() > newest.getTime()) {
+      newest = timestamp;
     }
   }
   return newest;
@@ -204,6 +224,7 @@ export function aggregateSelfInspectionMachineBoardResources(
     requiredEntryCount: number;
     scheduleRowIds: string[];
     resourceDisplayNames: string[];
+    inspectorProgress?: SelfInspectionMachineBoardEntryProgress;
   };
 
   const buckets = new Map<string, ResourceBucket>();
@@ -217,7 +238,7 @@ export function aggregateSelfInspectionMachineBoardResources(
       0
     );
     const requiredEntryCount = Math.max(1, finiteNonNegative(row.requiredEntryCount, 1));
-    const bucket = buckets.get(resourceCd) ?? {
+    const bucket: ResourceBucket = buckets.get(resourceCd) ?? {
       resourceCd,
       rows: [],
       confirmedEntryCount: 0,
@@ -228,6 +249,11 @@ export function aggregateSelfInspectionMachineBoardResources(
     bucket.rows.push(row);
     bucket.confirmedEntryCount += confirmedEntryCount;
     bucket.requiredEntryCount += requiredEntryCount;
+    if (row.inspectorProgress) {
+      bucket.inspectorProgress ??= { confirmedEntryCount: 0, requiredEntryCount: 0 };
+      bucket.inspectorProgress.confirmedEntryCount += row.inspectorProgress.confirmedEntryCount;
+      bucket.inspectorProgress.requiredEntryCount += row.inspectorProgress.requiredEntryCount;
+    }
     if (!bucket.scheduleRowIds.includes(row.scheduleRowId)) {
       bucket.scheduleRowIds.push(row.scheduleRowId);
     }
@@ -246,6 +272,7 @@ export function aggregateSelfInspectionMachineBoardResources(
     .map((bucket) => {
       const status = resolveResourceOutcome(bucket.rows);
       const resourceDisplayName = bucket.resourceDisplayNames.join(' / ');
+      const completedAt = newestTimestamp(bucket.rows, 'completedAt');
       return {
         resourceCd: bucket.resourceCd,
         ...(resourceDisplayName ? { resourceDisplayName } : {}),
@@ -259,6 +286,8 @@ export function aggregateSelfInspectionMachineBoardResources(
         status,
         outcome: status,
         scheduleRowIds: bucket.scheduleRowIds,
+        ...(bucket.inspectorProgress ? { inspectorProgress: bucket.inspectorProgress } : {}),
+        ...(completedAt ? { completedAt } : {}),
       };
     });
 }
@@ -297,7 +326,8 @@ export function aggregateSelfInspectionMachineBoardCards(
     const machineName = normalizeText(first.machineName);
     const normalizedMachineName =
       normalizeText(first.normalizedMachineName) || normalizeMachineNameForCompare(machineName);
-    const updatedAt = newestUpdatedAt(group);
+    const updatedAt = newestTimestamp(group, 'updatedAt');
+    const completedAt = newestTimestamp(group, 'completedAt');
     const dueDates = group
       .map((row) => row.dueDate)
       .filter((value): value is Date => value != null)
@@ -315,6 +345,7 @@ export function aggregateSelfInspectionMachineBoardCards(
       machineName,
       normalizedMachineName,
       ...(updatedAt ? { updatedAt } : {}),
+      ...(completedAt ? { completedAt } : {}),
       status,
       outcome: status,
       completedEntryCount: confirmedEntryCount,

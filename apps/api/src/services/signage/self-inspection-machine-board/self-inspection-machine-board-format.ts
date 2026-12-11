@@ -53,6 +53,8 @@ export function statusColor(
     case 'pending':
       return dark.violet;
     case 'in_progress':
+    case 'measured':
+    case 'inspecting':
       return dark.amber;
     case 'not_started':
     default:
@@ -71,12 +73,16 @@ export function statusLabel(
       return '不合格';
     case 'review_pending':
     case 'pending':
-      return '判定待ち';
-    case 'in_progress':
+      return '検査完了';
+    case 'measured':
+      return '測定完了';
+    case 'inspecting':
       return '検査中';
+    case 'in_progress':
+      return '測定中';
     case 'not_started':
     default:
-      return '未検査';
+      return '未測定';
   }
 }
 
@@ -123,7 +129,7 @@ export function buildActiveSessionCapNote(args: {
   if (!args.activeSessionHasMore || args.activeSessionLimit == null) {
     return '';
   }
-  return ` · 最新${args.activeSessionLimit}件を表示・続きあり`;
+  return ` · ${args.activeSessionLimit}件を表示・続きあり`;
 }
 
 export function buildSelfInspectionMachineBoardPageCapNotes(
