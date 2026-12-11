@@ -69,4 +69,17 @@ describe('client clock skew notices', () => {
     expect(delivered(PI5_CLOCK_SKEW_KEY)[0].state).toBe('recovered');
     expect(mocks.deliver.mock.calls.filter(([n]) => n.state === 'open')).toHaveLength(2);
   });
+
+  it('ignores terminals outside the monitored pattern', async () => {
+    mocks.findMany.mockResolvedValue([row('staging-pi4-kiosk01', 10 * min), row('raspi4-a', 0)]);
+    await evaluateClientClockSkewNotices(now);
+    expect(delivered('status:staging-pi4-kiosk01:clock-skew')).toEqual([]);
+  });
+
+  it('notifies each terminal when they lag by different amounts', async () => {
+    mocks.findMany.mockResolvedValue([row('raspi4-a', -3 * min), row('raspi4-b', -20 * min)]);
+    await evaluateClientClockSkewNotices(now);
+    expect(delivered(PI5_CLOCK_SKEW_KEY)[0].state).toBe('recovered');
+    expect(mocks.deliver.mock.calls.filter(([n]) => n.state === 'open')).toHaveLength(2);
+  });
 });
