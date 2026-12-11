@@ -10,7 +10,7 @@ import type { DurableFileStorePort } from '../file-storage/durable-file-store.po
 import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-errors.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../production-schedule/constants.js';
-import { normalizeWorkInstructionPartNumber } from '../work-instructions/domain/normalization.js';
+import { normalizeWorkInstructionGroupKey } from '../work-instructions/domain/normalization.js';
 import type { WorkInstructionGroupView } from '../work-instructions/domain/types.js';
 import type { WorkInstructionReadService } from '../work-instructions/work-instruction-read.service.js';
 import { getWorkInstructionServices } from '../work-instructions/work-instruction-service.factory.js';
@@ -83,7 +83,7 @@ export class PhotoProcessAnnotationService {
   async listParts() {
     const [published, retained] = await Promise.all([
       this.db.workInstructionSourceVersion.groupBy({
-        by: ['partNumber'],
+        by: ['partNumber', 'shootingTarget'],
         where: {
           partNumber: { not: null },
           shootingTarget: { not: null },
@@ -93,10 +93,18 @@ export class PhotoProcessAnnotationService {
         },
       }),
       // readDraft also restores confirmed photos whose source photo was later deleted.
-      this.db.photoProcessAnnotationSource.findMany({ distinct: ['partNumber'], select: { partNumber: true } }),
+      this.db.photoProcessAnnotationSource.findMany({
+        distinct: ['partNumber', 'annotationId'],
+        select: { partNumber: true, annotation: { select: { shootingTarget: true } } },
+      }),
     ]);
-    const partNumbers = [...new Set([...published.map(({ partNumber }) => partNumber!), ...retained.map(({ partNumber }) => partNumber)])]
-      .sort(compareStrings);
+    const pairs = [
+      ...published.map(({ partNumber, shootingTarget }) => ({ partNumber: partNumber!, shootingTarget: shootingTarget! })),
+      ...retained.map(({ partNumber, annotation }) => ({ partNumber, shootingTarget: annotation.shootingTarget })),
+    ];
+    const groups = [...new Map(pairs.map((pair) => [JSON.stringify([pair.partNumber, pair.shootingTarget]), pair])).values()]
+      .sort((a, b) => compareStrings(a.partNumber, b.partNumber) || compareStrings(a.shootingTarget, b.shootingTarget));
+    const partNumbers = [...new Set(groups.map(({ partNumber }) => partNumber))];
     if (partNumbers.length === 0) return { parts: [] };
 
     const [names, machinesByNumber] = await Promise.all([
@@ -107,8 +115,9 @@ export class PhotoProcessAnnotationService {
       this.readMachineNames(partNumbers, { statementTimeoutMs: 3_000, transactionTimeoutMs: 4_000 }),
     ]);
     const namesByNumber = new Map(names.map(({ partNumberKey, partName }) => [partNumberKey, partName?.trim() || null]));
-    return { parts: partNumbers.map((partNumber) => ({
+    return { parts: groups.map(({ partNumber, shootingTarget }) => ({
       partNumber,
+      shootingTarget,
       partName: namesByNumber.get(partNumber) ?? null,
       machineNames: machinesByNumber.get(partNumber) ?? [],
     })) };
@@ -148,21 +157,30 @@ export class PhotoProcessAnnotationService {
     }
   }
 
-  async readDraft(rawPartNumber: string) {
-    const partNumber = normalizeWorkInstructionPartNumber(rawPartNumber);
-    if (!partNumber) throw new ApiError(400, '品番が必要です');
-    const [targets, retained, partName, machineNames] = await Promise.all([
+  async readDraft(rawPartNumber: string, rawShootingTarget: string) {
+    const group = normalizeWorkInstructionGroupKey(rawPartNumber, rawShootingTarget);
+    if (!group) throw new ApiError(400, '品番と撮影対象が必要です');
+    const { partNumber, shootingTarget } = group;
+    const [photos, partName, machineNames] = await Promise.all([
+      this.readDraftPhotos(partNumber, shootingTarget),
+      this.db.productionSchedulePartNameLookup.findUnique({ where: { partNumberKey: partNumber }, select: { partName: true } }),
+      this.readMachineNames([partNumber], { statementTimeoutMs: 300, transactionTimeoutMs: 800 }),
+    ]);
+    return { ...group, partName: partName?.partName ?? null, machineNames: machineNames.get(partNumber) ?? [], photos };
+  }
+
+  // Part-wide suggestion generation also uses the photos from every target.
+  async readDraftPhotos(partNumber: string, shootingTarget?: string) {
+    const [targets, retained] = await Promise.all([
       this.db.workInstructionSourceVersion.groupBy({
         by: ['shootingTarget'],
-        where: { partNumber, shootingTarget: { not: null }, publicPointers: { some: {} }, steps: { some: activeImage } },
+        where: { partNumber, shootingTarget: shootingTarget ?? { not: null }, publicPointers: { some: {} }, steps: { some: activeImage } },
       }),
       this.db.photoProcessAnnotationSource.findMany({
-        where: { partNumber },
+        where: { partNumber, ...(shootingTarget && { annotation: { shootingTarget } }) },
         orderBy: [{ publishedVersionId: 'asc' }, { id: 'asc' }],
         include: { annotation: { include: { confirmations: latestPhotoProcessConfirmation } } },
       }),
-      this.db.productionSchedulePartNameLookup.findUnique({ where: { partNumberKey: partNumber }, select: { partName: true } }),
-      this.readMachineNames([partNumber], { statementTimeoutMs: 300, transactionTimeoutMs: 800 }),
     ]);
     const groups = await this.reader().readPublishedGroupsByKeys(
       targets.map(({ shootingTarget }) => ({ partNumber, shootingTarget: shootingTarget! })),
@@ -228,15 +246,10 @@ export class PhotoProcessAnnotationService {
       const parsed = storedPhotoProcessSuggestionSchema.safeParse(suggestion);
       return parsed.success ? [[key, parsed.data] as const] : [];
     }));
-    return {
-      partNumber,
-      partName: partName?.partName ?? null,
-      machineNames: machineNames.get(partNumber) ?? [],
-      photos: photos.map((photo) => {
-        const key = photoProcessAnnotationKey(photo);
-        return { ...photo, confirmation: byIdentity.get(key) ?? null, suggestion: suggestions.get(key) ?? null };
-      }),
-    };
+    return photos.map((photo) => {
+      const key = photoProcessAnnotationKey(photo);
+      return { ...photo, confirmation: byIdentity.get(key) ?? null, suggestion: suggestions.get(key) ?? null };
+    });
   }
 
   async readImage(assetId: string) {

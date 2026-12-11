@@ -1,8 +1,10 @@
+import { Prisma } from '@prisma/client';
+
 import { AssemblyProcedureImageStorage } from '../../lib/assembly-procedure-image-storage.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
-import { normalizeWorkInstructionPartNumber } from '../work-instructions/domain/normalization.js';
+import { normalizeWorkInstructionGroupKey, type WorkInstructionGroupKey } from '../work-instructions/domain/normalization.js';
 
 import { AssemblyProcedureDocumentAssetsService } from './assembly-procedure-document-assets.service.js';
 import { saveBlankProcedurePage } from './assembly-procedure-document-blank.service.js';
@@ -19,27 +21,28 @@ const pendingDrafts = new Map<string, Promise<{ documentId: string }>>();
 export class PhotoProcessProcedureService {
   constructor(private readonly annotations = new PhotoProcessAnnotationService()) {}
 
-  async createDraftDocument(rawPartNumber: string, actor: { holderKey: string; holderLabel: string }) {
-    const partNumber = normalizeWorkInstructionPartNumber(rawPartNumber);
-    if (!partNumber) throw new ApiError(400, '品番が必要です');
-    const pending = pendingDrafts.get(partNumber);
+  async createDraftDocument(rawPartNumber: string, rawShootingTarget: string, actor: { holderKey: string; holderLabel: string }) {
+    const group = normalizeWorkInstructionGroupKey(rawPartNumber, rawShootingTarget);
+    if (!group) throw new ApiError(400, '品番と撮影対象が必要です');
+    const key = JSON.stringify([group.partNumber, group.shootingTarget]);
+    const pending = pendingDrafts.get(key);
     if (pending) return pending;
-    const job = this.findOrCreateDraftDocument(partNumber, actor).finally(() => {
-      pendingDrafts.delete(partNumber);
+    const job = this.findOrCreateDraftDocument(group, actor).finally(() => {
+      pendingDrafts.delete(key);
     });
-    pendingDrafts.set(partNumber, job);
+    pendingDrafts.set(key, job);
     return job;
   }
 
-  private async findOrCreateDraftDocument(partNumber: string, actor: { holderKey: string; holderLabel: string }) {
+  private async findOrCreateDraftDocument(group: WorkInstructionGroupKey, actor: { holderKey: string; holderLabel: string }) {
+    const { partNumber, shootingTarget } = group;
     // Deleting a document cascades to its draft record.
-    const existing = await prisma.photoProcessProcedureDraft.findFirst({
-      where: { partNumber }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { documentId: true },
-    });
+    const lookup = { where: { partNumber_shootingTarget: group }, select: { documentId: true } } as const;
+    const existing = await prisma.photoProcessProcedureDraft.findUnique(lookup);
     if (existing) return existing;
 
     const [draft, badges] = await Promise.all([
-      this.annotations.readDraft(partNumber), new PhotoProcessBadgeService().list(),
+      this.annotations.readDraft(partNumber, shootingTarget), new PhotoProcessBadgeService().list(),
     ]);
     const { steps, pages } = assemblePhotoProcessProcedure(draft.photos, badges);
     if (!steps.length) throw new ApiError(409, '確定済みの写真がありません');
@@ -56,7 +59,7 @@ export class PhotoProcessProcedureService {
         const blank = await saveBlankProcedurePage();
         blankPages.push({ imageRelativePath: blank.relativeUrl });
       }
-      const document = await documents.create({ name: `${draft.partNumber} 写真の工程(下書き)`, pages: blankPages });
+      const document = await documents.create({ name: `${partNumber} ${shootingTarget} 写真の工程(下書き)`, pages: blankPages });
       documentId = document.id;
       ({ holderToken } = await leases.acquire(documentId, actor));
       const editor = { documentId, holderKey: actor.holderKey, holderToken };
@@ -89,7 +92,7 @@ export class PhotoProcessProcedureService {
       await new AssemblyProcedureDocumentRevisionService().saveOverlays({
         ...editor, expectedEditVersion: 0, elements,
       });
-      await prisma.photoProcessProcedureDraft.create({ data: { partNumber: draft.partNumber, documentId, steps } });
+      await prisma.photoProcessProcedureDraft.create({ data: { ...group, documentId, steps } });
       return { documentId };
     } catch (error) {
       if (documentId) {
@@ -100,6 +103,10 @@ export class PhotoProcessProcedureService {
         }
       } else {
         await Promise.all(blankPages.map(({ imageRelativePath }) => AssemblyProcedureImageStorage.deleteImage(imageRelativePath)));
+      }
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const concurrent = await prisma.photoProcessProcedureDraft.findUnique(lookup);
+        if (concurrent) return concurrent;
       }
       throw error;
     } finally {

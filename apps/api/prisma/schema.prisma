@@ -7315,12 +7315,15 @@ model PhotoProcessConfirmation {
 }
 
 model PhotoProcessProcedureDraft {
-  id         String                    @id @default(uuid())
-  partNumber String                    @db.VarChar(200)
-  documentId String                    @unique
-  steps      Json
-  createdAt  DateTime                  @default(now())
-  document   AssemblyProcedureDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  id             String                    @id @default(uuid())
+  partNumber     String                    @db.VarChar(200)
+  shootingTarget String?                   @db.VarChar(200)
+  documentId     String                    @unique
+  steps          Json
+  createdAt      DateTime                  @default(now())
+  document       AssemblyProcedureDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([partNumber, shootingTarget])
 }
 
 model PhotoProcessLearningSnapshot {

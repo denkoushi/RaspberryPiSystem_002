@@ -44,7 +44,7 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
 }) {
   const annotations = options.annotations ?? new PhotoProcessAnnotationService();
   const badges = options.badges ?? new PhotoProcessBadgeService();
-  const suggestions = options.suggestions ?? new PhotoProcessSuggestionService(undefined, annotations);
+  const suggestions = options.suggestions ?? new PhotoProcessSuggestionService();
   const procedures = options.procedures ?? new PhotoProcessProcedureService();
   const path = '/assembly/photo-process-annotations';
   const view = { preHandler: options.allowView };
@@ -54,14 +54,17 @@ export function registerPhotoProcessAnnotationRoutes(app: FastifyInstance, optio
 
   app.get(`${path}/parts`, view, async () => annotations.listParts());
 
-  app.get(`${path}/draft`, view, async (request) =>
-    annotations.readDraft(z.object({ partNumber: label }).parse(request.query).partNumber));
+  app.get(`${path}/draft`, view, async (request) => {
+    const { partNumber, shootingTarget } = z.object({ partNumber: label, shootingTarget: label }).parse(request.query);
+    return annotations.readDraft(partNumber, shootingTarget);
+  });
 
   app.post(`${path}/parts/:partNumber/procedure-draft`, write, async (request, reply) => {
     const { partNumber } = z.object({ partNumber: label }).parse(request.params);
     const actor = await resolveAssemblyProcedureEditActor(request);
     if (!actor) throw new ApiError(401, '認証が必要です');
-    return reply.code(201).send(await procedures.createDraftDocument(partNumber, actor));
+    const { shootingTarget } = z.object({ shootingTarget: label }).parse(request.body);
+    return reply.code(201).send(await procedures.createDraftDocument(partNumber, shootingTarget, actor));
   });
 
   app.post(`${path}/parts/:partNumber/suggestions`, write, async (request, reply) => {
