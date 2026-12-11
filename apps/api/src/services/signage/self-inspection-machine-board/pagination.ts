@@ -132,7 +132,7 @@ export function groupPartsBySeiban(
   };
 }
 
-function sumResources(
+export function sumResources(
   resources: SelfInspectionMachineBoardResourceProgress[]
 ): Pick<SelfInspectionMachineBoardPartItem, 'completedEntryCount' | 'confirmedEntryCount' | 'requiredEntryCount' | 'progressLabel'> {
   const completedEntryCount = resources.reduce(

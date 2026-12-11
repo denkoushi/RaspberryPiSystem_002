@@ -22,6 +22,7 @@ import {
 import {
   dark, darkBackground, darkDefs, darkFont, darkText, fitDarkTextSize,
 } from '../../visualization/shared/signage-dark.js';
+import { sumResources } from './pagination.js';
 import { estimateTextWidth } from '../../visualization/shared/loan-inspection-card/instrument-name-text.js';
 
 type BoardStatus = SelfInspectionMachineBoardPartStatus | SelfInspectionMachineBoardOutcomeStatus;
@@ -77,10 +78,8 @@ function isDone(status: BoardStatus): boolean {
 
 function totals(card: SelfInspectionMachineBoardPartItem): { confirmed: number; required: number } {
   if (card.resources && card.resources.length > 0) {
-    return {
-      confirmed: card.resources.reduce((sum, resource) => sum + resource.confirmedEntryCount, 0),
-      required: card.resources.reduce((sum, resource) => sum + resource.requiredEntryCount, 0),
-    };
+    const sum = sumResources(card.resources);
+    return { confirmed: sum.confirmedEntryCount ?? sum.completedEntryCount, required: sum.requiredEntryCount };
   }
   return {
     confirmed: card.confirmedEntryCount ?? card.completedEntryCount,
@@ -120,9 +119,14 @@ function buildCardSvg(card: SelfInspectionMachineBoardPartItem, machineName: str
   const resX = nameX + list.columns.name + gap;
   const statusX = x + cardWidth - list.cardPadX - list.columns.status;
   const totalRight = statusX - gap;
-  const resWidth = totalRight - list.columns.total - gap - resX;
   const top = y + list.cardPadY;
   const firstBaseline = top + 29;
+  const sum = totals(card);
+  const total = countBadge({
+    confirmed: sum.confirmed, required: sum.required, right: totalRight, centerY: top + 18.2, size: 26, padX: 14, padY: 6, weight: 800, ink: dark.ink,
+  });
+  // 合計の件数が長いときは、加工機の列を縮めて合計のバッジと重ならないようにする。
+  const resWidth = totalRight - Math.max(list.columns.total, total.width) - gap - resX;
 
   const seibanSize = fitDarkTextSize(card.fseiban, list.columns.seiban / BOLD_MARGIN, 30);
   const partSize = fitDarkTextSize(card.fhinmei, list.columns.name / 1.06, 28);
@@ -141,11 +145,6 @@ function buildCardSvg(card: SelfInspectionMachineBoardPartItem, machineName: str
     const nameSize = fitDarkTextSize(name, (cellWidth - badge.width - 10) / 1.06, 28);
     return darkText(name, cellX, rowTop + 29, nameSize, ink, 400) + badge.svg;
   }).join('');
-
-  const sum = totals(card);
-  const total = countBadge({
-    confirmed: sum.confirmed, required: sum.required, right: totalRight, centerY: top + 18.2, size: 26, padX: 14, padY: 6, weight: 800, ink: dark.ink,
-  });
 
   const svg = `<g data-simb-card="true">
     <rect x="${x + 0.5}" y="${y + 0.5}" width="${cardWidth - 1}" height="${height - 1}" rx="${list.cardRadius}" fill="#ffffff" fill-opacity="0.07"${rejected ? ` stroke="${dark.red}" stroke-opacity="0.7"` : ' stroke="#ffffff" stroke-opacity="0.1"'}/>

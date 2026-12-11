@@ -192,6 +192,20 @@ describe('self-inspection-machine-board SVG (card list)', () => {
     expect([...svg2.matchAll(/fill="#1f9d63"/g)]).toHaveLength(2);
   });
 
+  it('keeps a long total badge clear of the machine badges', () => {
+    const a = makeResource('R1', '立型');
+    Object.assign(a, { confirmedEntryCount: 50, completedEntryCount: 50, requiredEntryCount: 50 });
+    const b = makeResource('R2', '横型');
+    Object.assign(b, { confirmedEntryCount: 50, completedEntryCount: 50, requiredEntryCount: 50 });
+    const svg = buildSelfInspectionMachineBoardSummarySvg(pageOf([makeCard('S-1', 'in_progress', [a, b])]), 1920, 1080);
+    const rects = [...svg.matchAll(/<rect x="([\d.]+)" y="[\d.-]+" width="([\d.]+)"[^>]*fill="#1f9d63"/g)]
+      .map((m) => ({ left: Number(m[1]), right: Number(m[1]) + Number(m[2]) }))
+      .sort((p, q) => p.left - q.left);
+    expect(rects).toHaveLength(3);
+    expect(svg).toContain('>100/100</text>');
+    expect(rects[1]!.right).toBeLessThanOrEqual(rects[2]!.left);
+  });
+
   it('draws rejected cards with a red edge and red status, and pass cards dimmed', () => {
     const rejected = buildSelfInspectionMachineBoardSummarySvg(pageOf([makeCard('S-NG', 'rejected')]), 1920, 1080);
     expect(rejected).toContain('stroke="#ff6464" stroke-opacity="0.7"');
