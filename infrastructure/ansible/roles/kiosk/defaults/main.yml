@@ -54,6 +54,7 @@ kiosk_firefox_profile_dirname: "kiosk-system"
 
 # IBus kiosk defaults (KB-276 follow-up)
 ibus_engines_order: "['mozc-jp', 'xkb:jp::jpn']"
+# パネル(ibus-ui-gtk3)を止めているのでこのトリガーは効かない。半角/全角の動きは Mozc の配列(files/mozc-kiosk-keymap.tsv)で決まる(KB-464)。
 ibus_hotkey_triggers: "['<Control>space', 'Zenkaku_Hankaku']"
 ibus_panel_show_im_name: false
 ibus_panel_show: 0
