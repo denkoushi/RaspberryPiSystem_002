@@ -103,6 +103,7 @@ health checksを再実行する。inventoryのengine選択を意図的に戻す�
 ## 関連ドキュメント
 
 - [KB-investigation-kiosk-schedule-regression-20260301.md](../archive/knowledge-base/KB-investigation-kiosk-schedule-regression-20260301.md): 調査対象の不具合と診断結果記録
+- [KB-464](../knowledge-base/KB-464-kiosk-wayland-ime-needs-ibus-restart.md): Wayland 方式で半角/全角キーを押しても日本語にならない場合(IBus を起動し直す)
 - [KB-412](../knowledge-base/KB-412-kiosk-firefox-focus-testmode-blocks-ime.md): IBus は正常なのに半角/全角が効かない場合（Firefox プロファイルの自動操作用設定、IME ログの取り方）
 - [frontend.md#KB-276](../knowledge-base/frontend.md#kb-276-pi4キオスクの日本語入力モード切替問題とibus設定改善): IBus 設定の過去履歴
 - [kiosk-ime-remark-field-execplan.md](../plans/kiosk-ime-remark-field-execplan.md): 実行計画
