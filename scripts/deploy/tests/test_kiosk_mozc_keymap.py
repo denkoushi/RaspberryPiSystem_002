@@ -9,7 +9,7 @@ TSV = FILES / 'mozc-kiosk-keymap.tsv'
 DB = FILES / 'mozc-config1.db'
 RELEASE_TASKS = ROOT / 'infrastructure/ansible/roles/release_kiosk/tasks/main.yml'
 
-sys.path.insert(0, str(ROOT / 'scripts/ci'))
+sys.path.insert(0, str(ROOT / 'scripts/deploy'))
 import build_mozc_config  # noqa: E402
 
 
