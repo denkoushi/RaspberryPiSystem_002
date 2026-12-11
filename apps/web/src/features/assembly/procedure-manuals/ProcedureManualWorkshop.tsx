@@ -20,7 +20,7 @@ import { ProcedureManualCommonList, filterProcedureManualCommonItems } from './P
 import { ProcedureManualCommonRenameDialog } from './ProcedureManualCommonRenameDialog';
 import { ProcedureManualFilterPane } from './ProcedureManualFilterPane';
 import { ProcedureManualFullscreenPreview, procedureDocumentToSequence } from './ProcedureManualFullscreenPreview';
-import { ProcedureManualMailDeliveryButton, canToggleProcedureManualMailDelivery } from './ProcedureManualMailDeliveryButton';
+import { ProcedureManualMailDeliveryButton, isPublishedProcedureDocument } from './ProcedureManualMailDeliveryButton';
 import { ProcedureManualReattachPartDialog } from './ProcedureManualReattachPartDialog';
 import { ProcedureManualRenameDialog } from './ProcedureManualRenameDialog';
 import { ProcedureMaterialShelfDialog } from './ProcedureMaterialShelfDialog';
@@ -323,9 +323,9 @@ export function ProcedureManualWorkshop() {
     fix: item.kind === 'assembly_procedure_document' && item.status !== 'unavailable',
     rename: !isCommon && item.kind === 'assembly_procedure_document' && item.status !== 'unavailable' && !item.label,
     reattach: processes.find(row => row.id === item.processId)?.subjectKind === 'PART' && item.kind === 'assembly_procedure_document' && item.status === 'draft' && !item.draftRevision,
-    use: item.kind === 'assembly_procedure_document' && item.status === 'published',
+    use: isPublishedProcedureDocument(item),
     discard: Boolean(item.draftRevision),
-    mailDelivery: canToggleProcedureManualMailDelivery(item)
+    mailDelivery: isPublishedProcedureDocument(item)
   });
   // Each action button is 44px wide with a 4px gap; size the column to the row that shows the most buttons.
   const maxActionButtons = Math.max(1, ...filteredItems.map(item => Object.values(rowActions(item)).filter(Boolean).length + 1));

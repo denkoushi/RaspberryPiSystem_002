@@ -4,7 +4,7 @@ import { procedureManualSymbolAction } from './procedure-manual-button-styles';
 
 type MailDeliveryItem = { kind: string; status: string; mailDeliveryEnabled?: boolean };
 
-export function canToggleProcedureManualMailDelivery(item: MailDeliveryItem) {
+export function isPublishedProcedureDocument(item: MailDeliveryItem) {
   return item.kind === 'assembly_procedure_document' && item.status === 'published';
 }
 
