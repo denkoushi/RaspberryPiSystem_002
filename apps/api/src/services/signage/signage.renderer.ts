@@ -1118,8 +1118,8 @@ export class SignageRenderer {
     detailTopN: number
   ): Promise<Buffer> {
     const resolved = resolveSelfInspectionMachineBoardConfig(config);
-    // The wire value is intentionally bounded at render time as well as at
-    // config parsing: a stale caller must not produce an overfull signage page.
+    // partsPerPage only shapes the view model and the slide state key. The signage
+    // list itself is repaginated by card height (repaginateSelfInspectionSignage).
     const cappedPartsPerPage = Math.min(
       sanitizeSelfInspectionMachineBoardPartsPerPage(partsPerPage),
       MAX_SELF_INSPECTION_MACHINE_BOARD_PARTS_PER_PAGE
