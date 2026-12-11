@@ -2,7 +2,7 @@
 
 ## 一部廃止（2026-10-30）
 
-「棚を移す」「配置を変える」「再割当」「レイアウト」の画面と書き込み API を廃止し、画面幅に関係なく棚マスタを写真だけにした。サイネージ・登録棚・在庫などが使う読み取り用データと API は残す。以下の過去の記述は廃止前の記録として保持する。
+「棚を移す」「配置を変える」「再割当」「レイアウト」の画面と書き込み API を廃止し、画面幅に関係なく棚マスタを写真だけにした。サイネージ・登録棚・在庫などが使う読み取り用データと API は残す。以下の過去の記述は廃止前の記録として保持する。 廃止で消えたファイル(#2418)へのリンクは外し、パスだけを残している。
 
 ## Context
 
@@ -56,11 +56,11 @@
 
 | 項目 | 内容 |
 |------|------|
-| **対象 Dialog** | [`ShelfZoneLayoutDialog.tsx`](../../apps/web/src/features/mobile-placement/shelfMaster/components/ShelfZoneLayoutDialog.tsx)（編集）·[`ShelfZoneRelocateDialog.tsx`](../../apps/web/src/features/mobile-placement/shelfMaster/components/ShelfZoneRelocateDialog.tsx)（再割当） |
-| **共通シェル** | 新規 [`ShelfMasterZoneDialogFrame.tsx`](../../apps/web/src/features/mobile-placement/shelfMaster/components/ShelfMasterZoneDialogFrame.tsx) — **map / dock スロット**・寸法・スクロール境界のみ。`layoutEditorFlow`（Pi セレクトゲート含む）/ `relocateFlow` は各 Dialog に残す |
-| **テーマ** | [`shelfMasterTheme.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/theme/shelfMasterTheme.ts) — Dialog 内 `factoryMap` は **`max-w-[26rem]` + `aspect-square`**（俯瞰 9 マスの `macroOverviewGrid` / `miniMap` は別トークンで不変） |
+| **対象 Dialog** | `ShelfZoneLayoutDialog.tsx`（編集）·`ShelfZoneRelocateDialog.tsx`（再割当） |
+| **共通シェル** | 新規 `ShelfMasterZoneDialogFrame.tsx` — **map / dock スロット**・寸法・スクロール境界のみ。`layoutEditorFlow`（Pi セレクトゲート含む）/ `relocateFlow` は各 Dialog に残す |
+| **テーマ** | `shelfMasterTheme.ts` — Dialog 内 `factoryMap` は **`max-w-[26rem]` + `aspect-square`**（俯瞰 9 マスの `macroOverviewGrid` / `miniMap` は別トークンで不変） |
 | **Dialog 基盤** | [`Dialog.tsx`](../../apps/web/src/components/ui/Dialog.tsx) — 任意 **`titleClassName`**（後方互換） |
-| **触らない** | API / Prisma / 手順ゲート / 9 マス [`ShelfMacroOverviewGrid`](../../apps/web/src/features/mobile-placement/shelfMaster/components/ShelfMacroOverviewGrid.tsx) |
+| **触らない** | API / Prisma / 手順ゲート / 9 マス `ShelfMacroOverviewGrid` |
 
 **UI 寸法（正本）**:
 
@@ -85,9 +85,9 @@
 | **Zero2W 列を ON にしたがレイアウトが出ない** | **`haizenEdgeEnabled`** と **`shelfLayoutEditEnabled`** は別フラグ |
 | **編集 Dialog で地図が切れる・保存ボタンが出ない** | 旧 SPA（コンパクト化前）·Pi5 **`web`** 未更新·**強制リロード**未実施（[§コンパクト化デプロイ](#production-deploy--zone-dialog-compact-2026-05-23)） |
 | **再割当 Dialog だけレイアウトが崩れる** | 編集のみ更新された中間ビルド — **再割当も `ShelfMasterZoneDialogFrame` 共有**（`2e73aeed` 以降） |
-| **複数マスを結合割当した後、結合ブロックをタップしても選択されず「選択マスを解除」が disabled** | 旧 `useZoneLayoutDraft.toggleCell` が **`cells.length === 1` のみ**処理。割当後は [`ShelfFactoryMapView.tsx`](../../apps/web/src/features/mobile-placement/shelfMaster/components/ShelfFactoryMapView.tsx) が結合 entity の **全 `cellIndices`（長さ>1）** を渡すため **no-op** → `selectedCells` が空のまま（[§複数マス選択解除](#production-deploy--multi-cell-selection-clear-2026-05-23)） |
-| **複数マスに加工機を割当 →「未使用」→「確定」しても結合ブロックのまま残る** | 旧 `applyLayoutAssignment` の **`UNUSED` 分岐**が **`MACHINE` と同様に結合 `UNUSED` entity を新規作成**していた。正しくは [`releaseLayoutCells`](../../apps/web/src/features/mobile-placement/shelfMaster/model/layoutCellRelease.ts) で選択マスから entity を剥がし **1マスずつ空マス**（[§未使用→確定の結合解放](#unused-release-merged-cells-2026-05-24)） |
-| **編集 Dialog で Pi がグレーアウトし「担当なし」でも解除できない** | **オーファン preset** — `haizenPresetShelfCodeRaw` が **当区画ドラフトの SHELF 一覧に無い**（レイアウト変更・再配置後の不整合）。グレーアウトは他棚担当の仕様。**「担当を反映」** は **選択中棚に紐づく Pi のみ**解除対象。**対処**: 警告 **「この区画の地図にない担当棚」** → **担当を外す**（[`orphanZero2wDevices.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/zero2wPreset/orphanZero2wDevices.ts)） |
+| **複数マスを結合割当した後、結合ブロックをタップしても選択されず「選択マスを解除」が disabled** | 旧 `useZoneLayoutDraft.toggleCell` が **`cells.length === 1` のみ**処理。割当後は `ShelfFactoryMapView.tsx` が結合 entity の **全 `cellIndices`（長さ>1）** を渡すため **no-op** → `selectedCells` が空のまま（[§複数マス選択解除](#production-deploy--multi-cell-selection-clear-2026-05-23)） |
+| **複数マスに加工機を割当 →「未使用」→「確定」しても結合ブロックのまま残る** | 旧 `applyLayoutAssignment` の **`UNUSED` 分岐**が **`MACHINE` と同様に結合 `UNUSED` entity を新規作成**していた。正しくは `releaseLayoutCells` で選択マスから entity を剥がし **1マスずつ空マス**（[§未使用→確定の結合解放](#unused-release-merged-cells-2026-05-24)） |
+| **編集 Dialog で Pi がグレーアウトし「担当なし」でも解除できない** | **オーファン preset** — `haizenPresetShelfCodeRaw` が **当区画ドラフトの SHELF 一覧に無い**（レイアウト変更・再配置後の不整合）。グレーアウトは他棚担当の仕様。**「担当を反映」** は **選択中棚に紐づく Pi のみ**解除対象。**対処**: 警告 **「この区画の地図にない担当棚」** → **担当を外す**（`orphanZero2wDevices.ts`） |
 
 ## Investigation
 
@@ -126,8 +126,8 @@ curl -sk "https://<Pi5>/api/mobile-placement/shelf-layout" \
 - 権限変更時は **必ず `GET …/client-capabilities` を当該 `x-client-key` で確認**してから現場へ案内  
 - 管理画面の列名 **「棚レイアウト編集」** と **「Zero2W配膳」** を Runbook / 教育資料で分離  
 - CI: **`packages/shelf-layout-core`** を **Dockerfile.api / Dockerfile.web** でビルド（`security-docker` 回帰 — 下記 Surprises）
-- オーファン preset: **ドラフト SHELF 一覧と preset の突合**を Vitest で固定（[`orphanZero2wDevices.test.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/__tests__/orphanZero2wDevices.test.ts)）
-- **未使用→確定**: **`MACHINE`→`UNUSED` の結合解放**を [`layoutCellRelease.test.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/__tests__/layoutCellRelease.test.ts) / [`layoutDraftActions.test.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/__tests__/layoutDraftActions.test.ts) で固定（**明示 `UNUSED` entity は作らない**）
+- オーファン preset: **ドラフト SHELF 一覧と preset の突合**を Vitest で固定（`orphanZero2wDevices.test.ts`）
+- **未使用→確定**: **`MACHINE`→`UNUSED` の結合解放**を `layoutCellRelease.test.ts` / `layoutDraftActions.test.ts` で固定（**明示 `UNUSED` entity は作らない**）
 - ExecPlan: [mobile-placement-shelf-layout-master.md](../plans/mobile-placement-shelf-layout-master.md)・[ADR-20260523](../decisions/ADR-20260523-mobile-placement-shelf-layout-master.md)
 
 ## Production deploy & verification（2026-05-23 · 棚レイアウトマスタ機能）
@@ -200,8 +200,8 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 
 1. 割当前: 複数マス選択モードで `selectedCells` に複数インデックスが入り、割当 API 呼び出しは成功する。
 2. 割当後: 同一 entity は `cellIndices: [i, j, …]`（長さ > 1）で描画される。
-3. [`ShelfFactoryMapView`](../../apps/web/src/features/mobile-placement/shelfMaster/components/ShelfFactoryMapView.tsx) の `onCellClick` は **結合ブロック全体の `cellIndices` 配列**を `toggleCell` に渡す。
-4. 旧 [`useZoneLayoutDraft.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/hooks/useZoneLayoutDraft.ts) の `toggleCell` は **`if (cells.length !== 1) return prevSelected`** 相当で **早期 return** → クリックが no-op。
+3. `ShelfFactoryMapView` の `onCellClick` は **結合ブロック全体の `cellIndices` 配列**を `toggleCell` に渡す。
+4. 旧 `useZoneLayoutDraft.ts` の `toggleCell` は **`if (cells.length !== 1) return prevSelected`** 相当で **早期 return** → クリックが no-op。
 
 **根本原因**: 選択トグル契約が **「単一マスクリック」前提**のまま残り、**結合 entity（複数 `cellIndices`）** の UI 契約と不一致。
 
@@ -217,10 +217,10 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 
 | ファイル | 内容 |
 |----------|------|
-| 新規 [`layoutCellSelection.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/model/layoutCellSelection.ts) | 純粋関数 **`toggleLayoutCellSelection`**（境界に閉じた選択契約） |
-| 新規 [`layoutCellSelection.test.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/__tests__/layoutCellSelection.test.ts) | 単一 / 複数 / 結合ブロックの **7 ケース** |
-| [`useZoneLayoutDraft.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/hooks/useZoneLayoutDraft.ts) | `toggleCell` を上記に委譲・`useCallback([multiMode])` |
-| [`layoutDraftActions.test.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/__tests__/layoutDraftActions.test.ts) | 複数 `cellIndices` 全選択時の **一括解除** 回帰 |
+| 新規 `layoutCellSelection.ts` | 純粋関数 **`toggleLayoutCellSelection`**（境界に閉じた選択契約） |
+| 新規 `layoutCellSelection.test.ts` | 単一 / 複数 / 結合ブロックの **7 ケース** |
+| `useZoneLayoutDraft.ts` | `toggleCell` を上記に委譲・`useCallback([multiMode])` |
+| `layoutDraftActions.test.ts` | 複数 `cellIndices` 全選択時の **一括解除** 回帰 |
 
 **ブランチ**: `fix/kiosk-shelf-master-multi-cell-selection`  
 **代表コミット**: **`6adc89f7`** — `fix(kiosk): allow clearing multi-cell shelf layout assignments`  
@@ -300,10 +300,10 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 
 | 操作 | 意味 | 実装の要点 |
 |------|------|------------|
-| **選択解除** | **地図上の区画ハイライトのみ**外す（種別・Pi・複数区画モード等は維持しうる） | [`useZoneLayoutDraft.handleDeselectOnly`](../../apps/web/src/features/mobile-placement/shelfMaster/hooks/useZoneLayoutDraft.ts) — `cells` のみクリア |
-| **リセット** | ポップアップ内の **操作入力一式**を初期化（区画選択・種別・加工機・Pi・複数区画モード・保存待ち preset キュー） | [`layoutEditorFlow.resetFlow`](../../apps/web/src/features/mobile-placement/shelfMaster/flow/layoutEditorFlow.ts) + [`hasLayoutEditorFlowInput`](../../apps/web/src/features/mobile-placement/shelfMaster/flow/layoutEditorFlowInput.ts) + [`useShelfZero2wPreset.resetFlowInput`](../../apps/web/src/features/mobile-placement/shelfMaster/hooks/useShelfZero2wPreset.ts)。**ドラフト地図・`dirty` は維持** |
-| **確定** | 状況に応じ **1 アクション**（下記優先順）。**レイアウト保存成功後は Dialog 自動 close**（従来どおり） | [`resolveLayoutEditorConfirmAction`](../../apps/web/src/features/mobile-placement/shelfMaster/flow/layoutEditorConfirmAction.ts) · [`ShelfZoneLayoutDialog`](../../apps/web/src/features/mobile-placement/shelfMaster/components/ShelfZoneLayoutDialog.tsx) の `handleConfirm` |
-| ~~選択マスを解除~~ | **廃止** | 用途削除は **「未使用」→ 確定**（[`releaseLayoutCells`](../../apps/web/src/features/mobile-placement/shelfMaster/model/layoutCellRelease.ts) — 選択マスから entity を剥がし **1マス空**に戻す。DB に明示 UNUSED 行は残さない）。結合ブロックの選択だけ外す用途は **選択解除** または結合ブロック **再タップ**（[§複数マス](#multi-cell-selection-clear-2026-05-23)） |
+| **選択解除** | **地図上の区画ハイライトのみ**外す（種別・Pi・複数区画モード等は維持しうる） | `useZoneLayoutDraft.handleDeselectOnly` — `cells` のみクリア |
+| **リセット** | ポップアップ内の **操作入力一式**を初期化（区画選択・種別・加工機・Pi・複数区画モード・保存待ち preset キュー） | `layoutEditorFlow.resetFlow` + `hasLayoutEditorFlowInput` + `useShelfZero2wPreset.resetFlowInput`。**ドラフト地図・`dirty` は維持** |
+| **確定** | 状況に応じ **1 アクション**（下記優先順）。**レイアウト保存成功後は Dialog 自動 close**（従来どおり） | `resolveLayoutEditorConfirmAction` · `ShelfZoneLayoutDialog` の `handleConfirm` |
+| ~~選択マスを解除~~ | **廃止** | 用途削除は **「未使用」→ 確定**（`releaseLayoutCells` — 選択マスから entity を剥がし **1マス空**に戻す。DB に明示 UNUSED 行は残さない）。結合ブロックの選択だけ外す用途は **選択解除** または結合ブロック **再タップ**（[§複数マス](#multi-cell-selection-clear-2026-05-23)） |
 
 **統合「確定」の優先順**（`layoutEditorFlow` の `gates.emphasize === 'save'` 時を最優先）:
 
@@ -313,18 +313,18 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 
 **二重送信防止（コードレビューで追加）**: `isLayoutEditorConfirmPending` — **`save` 実行中** または **`zero2wPresetApply` 実行中**は **確定ボタン disabled**（Pi 反映中に保存が走る競合を防止）。`assign` は同期 UI のため pending 対象外。
 
-**オーファン panel**: 行ボタン表記を **「スキャナ割当解除」** に変更（[`ShelfZero2wOrphanPanel`](../../apps/web/src/features/mobile-placement/shelfMaster/components/ShelfZero2wOrphanPanel.tsx)）。挙動は従来の **「担当を外す」**（`preset-shelf` + `null`）と同じ。
+**オーファン panel**: 行ボタン表記を **「スキャナ割当解除」** に変更（`ShelfZero2wOrphanPanel`）。挙動は従来の **「担当を外す」**（`preset-shelf` + `null`）と同じ。
 
 **モジュール境界**:
 
 | ファイル | 責務 |
 |----------|------|
-| [`layoutEditorFlow.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/flow/layoutEditorFlow.ts) | ゲート（`save` / `assign` / `zero2wPresetApply` / `resetFlow`）。~~`clearCells`~~ 削除 |
-| [`layoutEditorFlowInput.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/flow/layoutEditorFlowInput.ts) | リセット有効条件（操作入力が空でない） |
-| [`layoutEditorConfirmAction.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/flow/layoutEditorConfirmAction.ts) | 確定アクション解決・pending 判定 |
-| [`ShelfLayoutEditorDock.tsx`](../../apps/web/src/features/mobile-placement/shelfMaster/components/ShelfLayoutEditorDock.tsx) | 4 列 UI |
-| [`layoutEditorDockTypes.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/components/layoutEditorDockTypes.ts) | Dock 列の型 |
-| [`ShelfLayoutEditorShell.tsx`](../../apps/web/src/features/mobile-placement/shelfMaster/components/ShelfLayoutEditorShell.tsx) / [`ShelfLayoutEditorControls.tsx`](../../apps/web/src/features/mobile-placement/shelfMaster/components/ShelfLayoutEditorControls.tsx) | Dock への委譲 |
+| `layoutEditorFlow.ts` | ゲート（`save` / `assign` / `zero2wPresetApply` / `resetFlow`）。~~`clearCells`~~ 削除 |
+| `layoutEditorFlowInput.ts` | リセット有効条件（操作入力が空でない） |
+| `layoutEditorConfirmAction.ts` | 確定アクション解決・pending 判定 |
+| `ShelfLayoutEditorDock.tsx` | 4 列 UI |
+| `layoutEditorDockTypes.ts` | Dock 列の型 |
+| `ShelfLayoutEditorShell.tsx` / `ShelfLayoutEditorControls.tsx` | Dock への委譲 |
 
 **ローカル検証**: `apps/web` で `pnpm exec vitest run src/features/mobile-placement/shelfMaster` → **43 PASS**（`layoutEditorFlow.test.ts` / `layoutEditorConfirmAction` 含む）·`pnpm exec tsc --noEmit` · `pnpm build` PASS
 
@@ -363,9 +363,9 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 **調査（CONFIRMED）**:
 
 1. [§編集 Dialog ドック UX](#layout-editor-dock-confirm-reset-2026-05) で ~~**「選択マスを解除」**~~ を廃止し、用途削除は **「未使用」→ 確定** に統一された。
-2. [`layoutDraftActions.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/model/layoutDraftActions.ts) の **`pendingKind === 'UNUSED'`** 分岐が、**`MACHINE` / `SHELF` / `AISLE` と同型**で **新規 `DraftEntity`（`kind: 'UNUSED'`・結合 `cellIndices`）** を `entities` に追加していた。
-3. [`buildRenderItems`](../../apps/web/src/features/mobile-placement/shelfMaster/model/shelfLayoutGrid.ts)（描画）は **entity があるマスを結合ブロックとして描画**するため、**「空マス」にならない**。
-4. 旧「選択マスを解除」相当の正しいドメイン操作は、選択マスを各 entity から **剥がして entity 自体を削除**すること（[`clearAssignmentsOnCells`](../../apps/web/src/features/mobile-placement/shelfMaster/model/layoutCellRelease.ts) の後方互換名 → 正名 **`releaseLayoutCells`**）。
+2. `layoutDraftActions.ts` の **`pendingKind === 'UNUSED'`** 分岐が、**`MACHINE` / `SHELF` / `AISLE` と同型**で **新規 `DraftEntity`（`kind: 'UNUSED'`・結合 `cellIndices`）** を `entities` に追加していた。
+3. `buildRenderItems`（描画）は **entity があるマスを結合ブロックとして描画**するため、**「空マス」にならない**。
+4. 旧「選択マスを解除」相当の正しいドメイン操作は、選択マスを各 entity から **剥がして entity 自体を削除**すること（`clearAssignmentsOnCells` の後方互換名 → 正名 **`releaseLayoutCells`**）。
 
 **根本原因**: **割当（assign）** と **解放（release）** の境界契約が `applyLayoutAssignment` 内で混在し、`UNUSED` が **「用途ラベル付き結合 entity の作成」** と誤解釈されていた。**`AISLE`（通路の複数マス結合）は仕様どおり entity 作成のまま**。
 
@@ -382,10 +382,10 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 
 | ファイル | 内容 |
 |----------|------|
-| 新規 [`layoutCellRelease.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/model/layoutCellRelease.ts) | **`stripSelectedCells`** · **`releaseLayoutCells`**（正名）· **`clearAssignmentsOnCells`**（deprecated エイリアス） |
-| [`layoutDraftActions.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/model/layoutDraftActions.ts) | **`UNUSED` → `releaseLayoutCells` のみ**。`MACHINE` / `SHELF` / `AISLE` は従来どおり |
-| [`layoutCellRelease.test.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/__tests__/layoutCellRelease.test.ts) | 全解放・部分解放・空選択 |
-| [`layoutDraftActions.test.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/__tests__/layoutDraftActions.test.ts) | **MACHINE→UNUSED 全解放**・部分解放・**AISLE 回帰** |
+| 新規 `layoutCellRelease.ts` | **`stripSelectedCells`** · **`releaseLayoutCells`**（正名）· **`clearAssignmentsOnCells`**（deprecated エイリアス） |
+| `layoutDraftActions.ts` | **`UNUSED` → `releaseLayoutCells` のみ**。`MACHINE` / `SHELF` / `AISLE` は従来どおり |
+| `layoutCellRelease.test.ts` | 全解放・部分解放・空選択 |
+| `layoutDraftActions.test.ts` | **MACHINE→UNUSED 全解放**・部分解放・**AISLE 回帰** |
 
 **ブランチ**: `fix/kiosk-shelf-master-release-cells-on-unused`  
 **代表コミット**: **`14e164d6`** — `fix(kiosk): release merged shelf layout cells on unused confirm`  
@@ -464,7 +464,7 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 
 | 項目 | 内容 |
 |------|------|
-| **Pi セレクト表示** | **部品置き場の新規割当待ち** または **既存 SHELF マス 1 件選択** 時（[`layoutEditorFlow.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/flow/layoutEditorFlow.ts) の `zero2wPiSelect`） |
+| **Pi セレクト表示** | **部品置き場の新規割当待ち** または **既存 SHELF マス 1 件選択** 時（`layoutEditorFlow.ts` の `zero2wPiSelect`） |
 | **他棚担当 Pi** | **グレーアウト**（`device.shelfCodeRaw !== 選択中棚番`）— 誤上書き防止 |
 | **既存棚** | **「担当を反映」** → 即時 `PUT …/haizen-target-devices/:id/preset-shelf`（棚番 or **`null` 解除**） |
 | **新規 SHELF + Pi** | **レイアウト保存成功後**に preset 自動反映（`MobilePlacementShelf` 登録後キュー） |
@@ -478,10 +478,10 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 **モジュール境界（`shelfMaster/zero2wPreset/`）**:
 
 - [`zero2wPiSelectOptions.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/zero2wPreset/zero2wPiSelectOptions.ts) — ドロップダウン・グレーアウト
-- [`shelfSelectionContext.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/zero2wPreset/shelfSelectionContext.ts) — SHELF 単一選択契約（混在選択は `none`）
-- [`resolveZero2wTargetShelf.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/zero2wPreset/resolveZero2wTargetShelf.ts) — 選択マスから棚番解決
-- [`pendingZero2wPreset.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/zero2wPreset/pendingZero2wPreset.ts) — 保存後キュー
-- [`useShelfZero2wPreset.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/hooks/useShelfZero2wPreset.ts) — API 呼び出し・メッセージ
+- `shelfSelectionContext.ts` — SHELF 単一選択契約（混在選択は `none`）
+- `resolveZero2wTargetShelf.ts` — 選択マスから棚番解決
+- `pendingZero2wPreset.ts` — 保存後キュー
+- `useShelfZero2wPreset.ts` — API 呼び出し・メッセージ
 
 **ローカル検証**: shelfMaster Vitest **32 PASS**（当時）·API unit+integration **40 PASS**
 
@@ -498,7 +498,7 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 - UI: Pi が **グレーアウト**（他棚担当のため）·**「担当なし」→「担当を反映」** は **選択棚に紐づく Pi がいない**ため失敗
 - **操作ミスではない** — レイアウト変更・再配置後の **preset と地図の不整合** + **解除経路の UI ギャップ**
 
-**オーファン定義（当区画）** — [`orphanZero2wDevices.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/zero2wPreset/orphanZero2wDevices.ts):
+**オーファン定義（当区画）** — `orphanZero2wDevices.ts`:
 
 1. 端末の preset 棚番が **non-null**
 2. **当区画ドラフト**の SHELF `shelfCodeRaw` 集合に **含まれない**（保存前地図と一致）
@@ -506,7 +506,7 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 
 **Fix（UI）**:
 
-- Pi セレクト直下に **[`ShelfZero2wOrphanPanel`](../../apps/web/src/features/mobile-placement/shelfMaster/components/ShelfZero2wOrphanPanel.tsx)** — 見出し **「この区画の地図にない担当棚」**・行ごと **「担当を外す」**
+- Pi セレクト直下に **`ShelfZero2wOrphanPanel`** — 見出し **「この区画の地図にない担当棚」**・行ごと **「担当を外す」**
 - **棚マス未選択でも表示**（詰まり解消のため）
 - `clearPresetForDevice(deviceId)` → 既存 API **`preset-shelf` + `null`**（新規 API 不要）
 - 解除中は **該当ボタンのみ** disabled（二重送信防止）
@@ -570,7 +570,7 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 | Pi4 だけ旧 UI | **Pi5 未先行デプロイ** |
 | preset は他区画（例 `西-北-01`） | **オーファン panel 対象外**（プレフィックス不一致）— 当該区画の編集では警告しない |
 
-**スコープ外（将来）**: レイアウト保存・再割当時の **preset と地図の自動整合**（[`shelf-relocate.service.ts`](../../apps/api/src/services/mobile-placement/shelf-relocate.service.ts) 強化）
+**スコープ外（将来）**: レイアウト保存・再割当時の **preset と地図の自動整合**（`shelf-relocate.service.ts` 強化）
 
 ### CI
 
@@ -598,8 +598,8 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 - Deploy（Zero2W インライン + オーファン）: [deployment.md](../archive/deployments/2026-05.md#kiosk-shelf-master-zero2w-inline-orphan-2026-05-24)
 - Zero2W インライン: [§zero2w-inline-preset-2026-05-24](#zero2w-inline-preset-2026-05-24)
 - オーファン解除: [§orphan-zero2w-preset-clear-2026-05-24](#orphan-zero2w-preset-clear-2026-05-24)
-- 選択契約実装: [`layoutCellSelection.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/model/layoutCellSelection.ts)
-- オーファン判定: [`orphanZero2wDevices.ts`](../../apps/web/src/features/mobile-placement/shelfMaster/zero2wPreset/orphanZero2wDevices.ts)
+- 選択契約実装: `layoutCellSelection.ts`
+- オーファン判定: `orphanZero2wDevices.ts`
 - Zero2W 関連: [KB-368](./KB-368-zero2w-haizen-placement-tracking.md)
 - 沉浸式ヘッダー: [KB-311](./KB-311-kiosk-immersive-header-allowlist.md)
 - 設計プレビュー: [design-previews/README.md](../design-previews/README.md)（`kiosk-shelf-master-*`）
