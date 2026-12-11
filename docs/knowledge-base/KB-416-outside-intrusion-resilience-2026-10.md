@@ -90,7 +90,7 @@ The Google Drive backup and the Oracle copy each write their last success time t
 
 - Done. The offline copy script is in the repository, and the dedicated playbook installs the 30-day reminder. The owner still refreshes the copy by hand and has no paper copy of the repository password (password manager only).
 - The Pi5 bootloader EEPROM update is still offered and not applied. The OS package backlog on the Pi4 kiosks and the Pi3 is also open; there the kiosk browser version is being moved deliberately ([KB-413](./KB-413-kiosk-chromium-canary-stonebase01.md)).
-- Applying the server role for #1786 and #1792, after a dry run that shows the application environment files are not rewritten. The #1787 unit files were applied with the dedicated DR playbook on 2026-11-18.
+- #1786 and #1792 are on the Pi5 (checked read-only on 2026-12-11). #1828 (security monitor) is not yet applied; the delivery route and the current state are in the [deployment guide](../guides/deployment.md#標準の反映で届かない変更). The #1787 unit files were applied with the dedicated DR playbook on 2026-11-18.
 - A reboot-required notice; extending automatic security updates to the kiosks.
 - The stale targets of the daily backup lane are owned by the session working on that lane.
 - Account checks outside the repository (two-factor on the network, storage and mail accounts; removing unused devices from the private network) are with the system owner.

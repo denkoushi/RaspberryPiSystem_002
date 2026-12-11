@@ -1,7 +1,7 @@
 # KB-430: Pi5 Wi-Fi no-secrets による切断継続と自動再接続
 
-- Status: ローカル実装済み・本番未反映
-- Scope: Pi5 server ロール（`server_release_mode == 'full'`）。標準デプロイ（host-config-only）では入らないため、専用 playbook `prepare-pi5-wifi-reconnect.yml` で配る
+- Status: 本番反映済み(Pi5 のスクリプトと unit がテンプレートと一致することを 2026-12-11 に読み取りで確認)
+- Scope: Pi5 server ロール（`server_release_mode == 'full'`）。標準デプロイは server ロールを通らないため入らず([届かない変更の一覧](../guides/deployment.md#標準の反映で届かない変更))、専用 playbook `prepare-pi5-wifi-reconnect.yml` で配る
 - Date: 2026-10-30
 
 ## Context / Root Cause
@@ -18,7 +18,7 @@
 
 ## Delivery
 
-標準デプロイは server ロールを `host-config-only` で動かすため、このタイマーは入らない。`templates/pi5-wifi-reconnect.*` を変えたときは、`playbooks/prepare-pi5-wifi-reconnect.yml` を `-e pi5_wifi_reconnect_delivery_approved=true --limit raspberrypi5` で、まず `--check --diff`、次に本適用する（`prepare-pi5-power-dispatcher.yml` と同じ方式）。
+標準デプロイは server ロールを通らないため、このタイマーは入らない([届かない変更の一覧](../guides/deployment.md#標準の反映で届かない変更))。`templates/pi5-wifi-reconnect.*` を変えたときは、`playbooks/prepare-pi5-wifi-reconnect.yml` を `-e pi5_wifi_reconnect_delivery_approved=true --limit raspberrypi5` で、まず `--check --diff`、次に本適用する（`prepare-pi5-power-dispatcher.yml` と同じ方式）。
 
 ## Validation / Open Items
 

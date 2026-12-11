@@ -34,6 +34,8 @@ category: knowledge-base
 
 ## 本番に効かせる方法(標準の反映とは別)
 
+標準の反映で届かない変更の一覧と、今の本番の状態は [デプロイメントガイド](../guides/deployment.md#標準の反映で届かない変更) にまとめている。
+
 標準の反映(`release_pi5`)は `docker-compose.phase3.yml` だけを使い、`db` を作り直さない。マージと反映だけでは本番の DB は古い設定のまま動き続ける。
 
 1. 前日の同じ時刻と比べて、1日あたりのあふれ(`pg_stat_database` の `temp_files`、`temp_bytes`)を記録する。
