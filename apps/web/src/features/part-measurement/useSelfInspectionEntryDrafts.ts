@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useUpsertSelfInspectionDraftEntry } from '../../api/hooks';
+import { raceWithTimeout } from '../../lib/raceWithTimeout';
 
 import { isSelfInspectionEntryDraftDirty } from './selfInspectionEntryDraft';
 import { buildSelfInspectionOutOfToleranceAcknowledgements } from './selfInspectionOutOfToleranceUiState';
@@ -119,8 +120,15 @@ export function useSelfInspectionEntryDrafts({
   const selectedIndexRef = useRef(selectedEntryIndex);
   selectedIndexRef.current = selectedEntryIndex;
   const autosaveInFlight = useRef<Promise<void> | null>(null);
+  /** 自動保存が返した記入。画面の検査票データが追いつく前に保存ボタンが押されたときに使う。 */
+  const autosavedEntriesRef = useRef<Partial<Record<number, SelfInspectionLotEntryDto>>>({});
   const sessionKey = session?.id;
   const focusedEntry = session?.focusedEntry;
+  // 保存ボタンが自動保存を待つ間に入力が変わっても、待った後は最新の入力で送る。
+  const latestDraftValuesRef = useRef(draftValuesByEntryIndex);
+  latestDraftValuesRef.current = draftValuesByEntryIndex;
+  const latestAcknowledgedRef = useRef(outOfToleranceAcknowledgedByEntryIndex);
+  latestAcknowledgedRef.current = outOfToleranceAcknowledgedByEntryIndex;
   const selectedDraft = draftValuesByEntryIndex[selectedEntryIndex];
   const valuesDirty = Boolean(session && selectedDraft && isSelfInspectionEntryDraftDirty(
     session, selectedEntryIndex, selectedDraft, savedDraftByEntryIndex[selectedEntryIndex]
@@ -131,9 +139,23 @@ export function useSelfInspectionEntryDrafts({
   const measurementActorAuthenticationId = activeMeasurementActorAuthentication?.id;
 
   const flushAutosave = useCallback(() => pendingAutosave.current?.(), []);
+  /**
+   * 送信中の自動保存が終わるまで待つ。保存ボタンが古い版で送って 409 になるのを防ぐ。
+   * 呼ぶ側は待つ前に persistInFlightRef を立て、新しい自動保存が始まらないようにする。
+   * 通信が止まって終わらないときは timeoutMs で待つのをやめる(従来どおり送る)。
+   */
+  const waitForAutosaveIdle = useCallback(async (timeoutMs = 5000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (autosaveInFlight.current) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return;
+      await raceWithTimeout(autosaveInFlight.current, remaining, undefined);
+    }
+  }, []);
   useEffect(() => {
     lastAutosavedDraftKeys.current = {};
     autosaveDraftOwners.current = {};
+    autosavedEntriesRef.current = {};
     setDraftAutosaveStatus('idle');
     setDraftAutosaveAtLabel(null);
     window.addEventListener('pagehide', flushAutosave);
@@ -206,6 +228,7 @@ export function useSelfInspectionEntryDrafts({
         }
         if (draftRevisionsRef.current[selectedEntryIndex] === revision) {
           draftRevisionsRef.current[selectedEntryIndex] = entry.updatedAt;
+          autosavedEntriesRef.current[selectedEntryIndex] = entry;
         }
         lastAutosavedDraftKeys.current[selectedEntryIndex] = draftKey;
         if (selectedIndexRef.current === selectedEntryIndex &&
@@ -364,16 +387,19 @@ export function useSelfInspectionEntryDrafts({
     draftValuesByEntryIndex[selectedEntryIndex] !== undefined;
 
   const getDraftForSave = (currentSession: SelfInspectionSessionDetailDto, entryIndex: number) => {
-    const draft = draftValuesByEntryIndex[entryIndex];
+    const draft = latestDraftValuesRef.current[entryIndex];
+    const acknowledged = latestAcknowledgedRef.current[entryIndex] ?? {};
     const revision = draftRevisionsRef.current[entryIndex];
     if (!draft || revision === undefined) return null;
 
-    const existing = currentSession.entries.find((entry) => entry.entryIndex === entryIndex);
+    const autosaved = autosavedEntriesRef.current[entryIndex];
+    const existing = currentSession.entries.find((entry) => entry.entryIndex === entryIndex) ??
+      (revision !== null && autosaved?.updatedAt === revision ? autosaved : undefined);
     if (Boolean(existing) !== (revision !== null)) {
       setActionError('他端末で更新されています。再読み込みしてください。');
       return null;
     }
-    return { draft, revision, existing };
+    return { draft, acknowledged, revision, existing };
   };
 
   const recordSavedDraft = (entryIndex: number, draft: Record<string, string>, savedEntry: SelfInspectionLotEntryDto) => {
@@ -407,6 +433,7 @@ export function useSelfInspectionEntryDrafts({
     getDraftForSave,
     recordSavedDraft,
     flushAutosave,
+    waitForAutosaveIdle,
     preserveInspectorDraftsForBorrow
   };
 }

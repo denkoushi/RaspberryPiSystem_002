@@ -36,7 +36,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     saveInspectorJudgementsMutation, completeSessionMutation, isEntryFreshnessPending,
     resetSessionMutation, isSessionReadOnly, isDrawingCanvasReady, guideMode, guideActionsEnabled,
     registrationDirty, actionError, guideHint, hasUnsavedRegistrationDrafts, isEntryFocusFetching,
-    setResetPhase, isSessionPlaceholderData, persistInFlightRef, getDraftForSave,
+    setResetPhase, isSessionPlaceholderData, persistInFlightRef, getDraftForSave, waitForAutosaveIdle,
     activeMeasurementActorAuthentication, recordSavedDraft, latestSessionRef,
     enterManualAfterPersist, prepareAutoAdvanceToEntry, setPendingOutOfToleranceCommit,
     handleCommitValue, pendingOutOfToleranceCommit, setOutOfToleranceAcknowledgedByEntryIndex,
@@ -309,9 +309,17 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     if (!session || !sessionActionContext || !isSessionIdentityReady || isSessionPlaceholderData || isEntryFreshnessPending || persistInFlightRef.current) {
       return null;
     }
-    const draftForSave = getDraftForSave(session, entryIndex);
+    // 待つ間は新しい自動保存を止める(押した時点の入力を、自動保存の後の版で送る)。
+    persistInFlightRef.current = true;
+    try {
+      await waitForAutosaveIdle();
+    } finally {
+      persistInFlightRef.current = false;
+    }
+    if (latestSessionRef.current?.id !== session.id) return null;
+    const draftForSave = getDraftForSave(latestSessionRef.current ?? session, entryIndex);
     if (!draftForSave) return null;
-    const { draft, revision, existing } = draftForSave;
+    const { draft, acknowledged: acknowledgedByPointId, revision, existing } = draftForSave;
     const isSelectedEntry = entryIndex === selectedEntryIndex;
     const saveState = resolveSelfInspectionSaveActionState({
       ...sessionActionContext,
@@ -335,7 +343,6 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     }
     persistInFlightRef.current = true;
     setActionError(null);
-    const acknowledgedByPointId = outOfToleranceAcknowledgedByEntryIndex[entryIndex] ?? {};
     const payload = {
       measurementActorAuthenticationId: activeMeasurementActorAuthentication.id,
       measuringInstrumentTagUid: isSelectedEntry ? registration.measuringInstrumentTagUid : null,
