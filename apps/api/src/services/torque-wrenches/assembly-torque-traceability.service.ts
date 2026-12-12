@@ -15,6 +15,7 @@ import {
 import { TorqueUnitConverter, UnsupportedTorqueUnitError } from './torque-unit-converter.js';
 import {
   countUpperLimitNgAttempts,
+  recordRequiresAreaRestart,
   UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD
 } from './torque-upper-limit-ng.policy.js';
 import {
@@ -841,17 +842,9 @@ export class AssemblyTorqueTraceabilityService {
     const rejected = record.judgement === 'IGNORED';
     // 再送でも、最初の応答と同じくやり直しが要るかを返す(最初の応答が届かなかったときのため)。その記録までの行で数える。
     const bolt = session.template.areas.flatMap((area) => area.bolts).find((candidate) => candidate.id === record.templateBoltId);
-    const requiresAreaRestart =
-      !rejected &&
-      !record.accepted &&
-      record.ignoredReason === null &&
-      bolt !== undefined &&
-      countUpperLimitNgAttempts(
-        session.torqueRecords.filter((candidate) => candidate.recordedAt.getTime() <= record.recordedAt.getTime()),
-        bolt.id,
-        bolt,
-        null
-      ) >= UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD;
+    const stored = session.torqueRecords.find((candidate) => candidate.id === record.id);
+    // 取り下げ(IGNORED)・受け付け済み・取り込み直し・管理者の例外入力は、recordRequiresAreaRestart が false を返す。
+    const requiresAreaRestart = bolt !== undefined && stored !== undefined && recordRequiresAreaRestart(session.torqueRecords, stored, bolt);
     return {
       session,
       outcome: {
