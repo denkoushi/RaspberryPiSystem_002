@@ -127,6 +127,26 @@ type GrindingArrivalResult =
   | { resolutionStatus: 'RESOLVED'; arrival: { productNo: string; siteKey: string; itemId: string; itemKey: string; isFirstProcess: boolean; resourceCd?: string } };
 const scanTransactionOptions = { timeout: 30000, maxWait: 15000 };
 
+type ArrivalKey = { csvDashboardId: string; siteKey: string; itemKey: string };
+/**
+ * What one scan itself added, so its undo removes only that and never an arrival recorded by someone else.
+ * Null when the item was already arrived before the scan.
+ */
+type ScanArrivalWrite =
+  | { table: 'arrival'; id: string }
+  | { table: 'firstProcess'; key: ArrivalKey; recordedAt: string; previous: { state: string; recordedAt: string } | null };
+type SavedScanArrival = GrindingArrivalResult & { written?: ScanArrivalWrite | null; undoneAt?: string };
+
+const grindingEdgeEventId = (clientDeviceId: string, clientRecordId: string) =>
+  `${GRINDING_EDGE_EVENT_PREFIX}${clientDeviceId}:${clientRecordId.toLowerCase()}`;
+
+function scanResponse(saved: SavedScanArrival): GrindingArrivalResult {
+  const response = { ...saved };
+  delete response.written;
+  delete response.undoneAt;
+  return response;
+}
+
 export async function applyGrindingPlanningBoardScanArrival(params: {
   clientDevice: ClientDeviceForScopeResolution;
   manufacturingOrderBarcodeRaw: string;
@@ -151,7 +171,7 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
     const { sourceRowIds, policy } = source;
     const pieceKeys = await readLivePieceKeys(prisma, sourceRowIds);
 
-    async function apply(client: Prisma.TransactionClient): Promise<GrindingArrivalResult> {
+    async function apply(client: Prisma.TransactionClient): Promise<SavedScanArrival> {
       await acquireSessakuPieceLogicalLocks(client, pieceKeys);
       if (pieceKeys.length) await lockState(client, siteKey);
       for (const rowId of sourceRowIds) await acquireProductionScheduleParentRowLockInTransaction(client, rowId);
@@ -167,20 +187,28 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
         rowData: { FSEIBAN: item.fseiban, FHINCD: item.fhincd, ProductNo: item.productNo, FKOJUN: item.processOrder }
       }], { siteKey, locationKey: siteKey, includeFirstProcess: true, placedProductNos: new Set(), client, policy });
       const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: arrivalItemKey(item) };
+      let written: ScanArrivalWrite | null = null;
       if (arrival?.isFirstProcess) {
+        const firstProcess = client.productionScheduleGrindingPlanningBoardFirstProcessArrival;
+        const previous = await firstProcess.findUnique({ where: { csvDashboardId_siteKey_itemKey: key }, select: { state: true, recordedAt: true } });
         const data = { state: 'arrived', recordedAt: new Date() };
-        await client.productionScheduleGrindingPlanningBoardFirstProcessArrival.upsert({
+        await firstProcess.upsert({
           where: { csvDashboardId_siteKey_itemKey: key }, create: { ...key, ...data }, update: data
         });
+        if (previous?.state !== 'arrived') {
+          written = { table: 'firstProcess', key, recordedAt: data.recordedAt.toISOString(),
+            previous: previous ? { state: previous.state, recordedAt: previous.recordedAt.toISOString() } : null };
+        }
       } else {
         const existing = await client.productionScheduleGrindingPlanningBoardArrival.findFirst({ where: key });
         if (!existing) {
-          await client.productionScheduleGrindingPlanningBoardArrival.create({
+          const created = await client.productionScheduleGrindingPlanningBoardArrival.create({
             data: { ...key, arrivalDate: new Date(`${planningBoardArrivalDate()}T00:00:00.000Z`) }
           });
+          written = { table: 'arrival', id: created.id };
         }
       }
-      return { resolutionStatus: 'RESOLVED' as const, arrival: {
+      return { written, resolutionStatus: 'RESOLVED' as const, arrival: {
         productNo, siteKey, itemId: item.itemId, itemKey: key.itemKey, isFirstProcess: Boolean(arrival?.isFirstProcess),
         ...(params.edgeRecord ? { resourceCd: normalizeProductionScheduleResourceCd(item.originalResourceCd ?? '') } : {})
       } };
@@ -193,17 +221,17 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
     const record = params.edgeRecord;
     if (!record) {
       const apply = await prepareArrival();
-      return apply ? prisma.$transaction(apply, scanTransactionOptions) : unresolved();
+      return apply ? scanResponse(await prisma.$transaction(apply, scanTransactionOptions)) : unresolved();
     }
 
-    const id = `${GRINDING_EDGE_EVENT_PREFIX}${record.clientDeviceId}:${record.clientRecordId.toLowerCase()}`;
+    const id = grindingEdgeEventId(record.clientDeviceId, record.clientRecordId);
     async function readPrevious(client: Prisma.TransactionClient) {
       const previous = await client.haizenScanEvent.findUnique({ where: { id } });
       if (!previous) return null;
       if (previous.manufacturingOrderBarcodeRaw !== productNo) {
         throw new ApiError(409, 'スキャンIDは別の伝票に使用されています', undefined, 'HAIZEN_SCAN_RECORD_CONFLICT');
       }
-      return previous.scheduleSnapshot as GrindingArrivalResult;
+      return scanResponse(previous.scheduleSnapshot as SavedScanArrival);
     }
     const previous = await readPrevious(prisma);
     if (previous) return previous;
@@ -218,9 +246,72 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
         id, clientDeviceId: record.clientDeviceId, manufacturingOrderBarcodeRaw: productNo,
         presetShelfCodeRaw: '', resolutionStatus: saved.resolutionStatus, scheduleSnapshot: saved, createdAt: new Date(record.scannedAt)
       } });
-      return saved;
+      return scanResponse(saved);
     }, scanTransactionOptions);
   }
 
   return run().catch((error: unknown) => rethrowWriteConflict(error, 'HAIZEN_SCAN_STALE_SOURCE', '同時更新がありました。もう一度スキャンしてください'));
+}
+
+const cannotUndo = (message: string, code: string) => new ApiError(422, message, undefined, code);
+
+/**
+ * Undoes one arrival scan of this device. Only the record that scan added is removed, and only while it is
+ * still as the scan left it, under the same locks as the board's own arrival writes. A completed process
+ * keeps its arrival. Repeating an undo that succeeded is harmless.
+ */
+export async function undoGrindingPlanningBoardScanArrival(params: {
+  clientDeviceId: string; arrivalRecordId: string; orderNumber: string;
+}) {
+  const id = grindingEdgeEventId(params.clientDeviceId, params.arrivalRecordId);
+  const productNo = normalizeSlipToken(params.orderNumber);
+  async function readScan(client: Prisma.TransactionClient) {
+    const event = await client.haizenScanEvent.findUnique({ where: { id } });
+    if (!event) throw new ApiError(404, '取り消す着が見つかりません', undefined, 'HAIZEN_SCAN_ARRIVAL_NOT_FOUND');
+    if (event.manufacturingOrderBarcodeRaw !== productNo) {
+      throw new ApiError(409, 'スキャンIDは別の伝票に使用されています', undefined, 'HAIZEN_SCAN_RECORD_CONFLICT');
+    }
+    const saved = event.scheduleSnapshot as SavedScanArrival;
+    if (saved.undoneAt) return { saved, written: null, done: true };
+    if (saved.resolutionStatus !== 'RESOLVED' || !saved.written) {
+      throw cannotUndo('この着はスキャンより前から付いていました', 'HAIZEN_SCAN_ARRIVAL_NOT_WRITTEN');
+    }
+    return { saved, written: saved.written, done: false, siteKey: saved.arrival.siteKey, itemId: saved.arrival.itemId };
+  }
+
+  const before = await readScan(prisma);
+  if (before.done) return { undone: true };
+  const { siteKey, itemId } = before as Required<typeof before>;
+  const sourceRowIds = await discoverSourceRows([itemId]);
+  await ensurePlanningBoardState(siteKey);
+  const policy = await getResourceCategoryPolicy({ siteKey });
+  const pieceKeys = await readLivePieceKeys(prisma, [...sourceRowIds.values()]);
+  return prisma.$transaction(async (client) => {
+    await lockByTextKey(client, id);
+    const { saved, written, done } = await readScan(client);
+    if (done || !written) return { undone: true };
+    const sourceRowId = sourceRowIds.get(itemId)!;
+    await acquireSessakuPieceLogicalLocks(client, pieceKeys);
+    if (pieceKeys.length) await lockState(client, siteKey);
+    await acquireProductionScheduleParentRowLockInTransaction(client, sourceRowId);
+    const current = await resolveCurrentProjectionInTransaction({
+      client, siteKey, sourceRowIds: [sourceRowId], itemIds: [itemId], policy, allowPieceParent: true
+    });
+    if (current.byItemId.get(itemId)?.isCompleted) {
+      throw cannotUndo('完了済みの工程です。先に完を取り消してください', 'COMPLETED_ITEM');
+    }
+    let removed: number;
+    if (written.table === 'arrival') {
+      ({ count: removed } = await client.productionScheduleGrindingPlanningBoardArrival.deleteMany({ where: { id: written.id } }));
+    } else {
+      const firstProcess = client.productionScheduleGrindingPlanningBoardFirstProcessArrival;
+      const where = { ...written.key, state: 'arrived', recordedAt: new Date(written.recordedAt) };
+      ({ count: removed } = written.previous
+        ? await firstProcess.updateMany({ where, data: { state: written.previous.state, recordedAt: new Date(written.previous.recordedAt) } })
+        : await firstProcess.deleteMany({ where }));
+    }
+    if (!removed) throw cannotUndo('この着はあとから変更されています', 'HAIZEN_SCAN_ARRIVAL_CHANGED');
+    await client.haizenScanEvent.update({ where: { id }, data: { scheduleSnapshot: { ...saved, undoneAt: new Date().toISOString() } } });
+    return { undone: true };
+  }, scanTransactionOptions).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
 }

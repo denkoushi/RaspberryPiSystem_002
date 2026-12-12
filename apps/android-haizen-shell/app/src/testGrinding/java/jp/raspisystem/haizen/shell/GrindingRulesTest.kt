@@ -66,6 +66,15 @@ class GrindingRulesTest {
     }
 
     @Test
+    fun restoresAnArrivalUndoOperation() {
+        var stored: String? = null
+        val outbox = GrindingOutbox(null) { stored = it; true }
+        val undo = GrindingOperation("undo", GrindingAction.UNDO_ARRIVAL, "0012345678", "2026-12-10T09:00:00+09:00", historyId = "arrival")
+        assertTrue(outbox.append(undo))
+        assertEquals(undo, GrindingOutbox(stored) { true }.first())
+    }
+
+    @Test
     fun keepsThePreviousQueueWhenPersistenceFails() {
         var writeAllowed = true
         val outbox = GrindingOutbox(null) { writeAllowed }
