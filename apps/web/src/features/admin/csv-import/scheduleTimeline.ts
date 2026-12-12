@@ -1,3 +1,5 @@
+import { minutesFromInterval } from './csvImportScheduleUtils';
+
 import type { CsvImportNight } from '../../../api/backup';
 
 /**
@@ -145,7 +147,7 @@ export function firesOn(entry: TimelineEntry, day: number): number[] {
   if (!entry.enabled || !entry.editable) return [];
   const hours = entry.hours ?? Array.from({ length: 24 }, (_, h) => h);
   const night = entry.hours === null ? entry.night : undefined;
-  const nightMinutes = night?.intervalMinutes ? minutesFromInterval(night.intervalMinutes, night.startMinute) : [];
+  const nightMinutes = night?.intervalMinutes ? minutesFromInterval(night.intervalMinutes, night.startMinute % night.intervalMinutes) : [];
   const fires: number[] = [];
   for (const h of hours) {
     const atNight = isNightHour(night, h);
@@ -261,15 +263,9 @@ export function shiftNight(night: CsvImportNight | undefined, delta: number): Cs
   return { ...night, startMinute: mod(night.startMinute + delta, night.intervalMinutes) };
 }
 
-function minutesFromInterval(interval: number, start: number): number[] {
-  const minutes: number[] = [];
-  for (let m = start % interval; m < 60; m += interval) minutes.push(m);
-  return minutes;
-}
-
 /** 毎時の取込の間隔を変える（最初の分は保つ） */
 export function withInterval<T extends ScheduleTiming>(timing: T, interval: number): T {
-  return { ...timing, hours: null, minutes: minutesFromInterval(interval, timing.minutes[0]) };
+  return { ...timing, hours: null, minutes: minutesFromInterval(interval, timing.minutes[0] % interval) };
 }
 
 export function toHourly<T extends ScheduleTiming>(timing: T): T {

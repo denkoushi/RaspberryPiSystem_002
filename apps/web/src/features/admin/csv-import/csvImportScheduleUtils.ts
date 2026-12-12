@@ -202,6 +202,13 @@ export function formatIntervalCronSchedule(intervalMinutes: number, daysOfWeek: 
   return `*/${intervalMinutes} * * * ${dayOfWeekStr}`;
 }
 
+/** 1時間の中で、開始分から間隔ごとに分を並べる */
+export function minutesFromInterval(interval: number, start: number): number[] {
+  const minutes: number[] = [];
+  for (let m = start; m < 60; m += interval) minutes.push(m);
+  return minutes;
+}
+
 /**
  * UI形式（間隔+開始分）からcron形式に変換
  *
@@ -225,11 +232,7 @@ export function formatOffsetIntervalCronSchedule(
     return `*/${interval} * * * ${dayOfWeekStr}`;
   }
 
-  const minutes: number[] = [];
-  for (let m = offset; m < 60; m += interval) {
-    minutes.push(m);
-  }
-  const minuteField = minutes.join(',');
+  const minuteField = minutesFromInterval(interval, offset).join(',');
   return `${minuteField} * * * ${dayOfWeekStr}`;
 }
 
