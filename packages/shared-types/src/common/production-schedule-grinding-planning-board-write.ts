@@ -331,3 +331,11 @@ export interface SessakuPiecesAutoUnitSplitResponse {
   hasMore: boolean;
 }
 export type SessakuPieceOpCompletionRequest = SessakuPieceCompletionRequest;
+
+/** The alternate rank saved with an override: an explicit rank wins; a resource change, or a due change of an item not yet entered, clears it. */
+export function savedPlanningBoardAlternateRank(params: {
+  requested: number | null | undefined; resourceChanged: boolean; dueChanged: boolean; entered: boolean | undefined; current: number | null;
+}): number | null {
+  if (params.requested !== undefined) return params.requested;
+  return params.resourceChanged || params.dueChanged && !params.entered ? null : params.current;
+}
