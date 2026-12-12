@@ -276,7 +276,7 @@ describe('OS update health delivery', () => {
   });
   it('does not route malformed recovery', async () => {
     const result = await report('INFO', { action: 'recovery', signal: 'unknown' });
-    expect(result.logsStored).toBe(0);
+    expect(result.response.logsStored).toBe(0);
     expect(deliverTelemetryNotice).not.toHaveBeenCalled();
     expect(deliveryCreate).not.toHaveBeenCalled();
   });
@@ -429,7 +429,7 @@ describe('kiosk UI logs', () => {
       clientId: 'pi4-actual', hostname: 'pi4', ipAddress: '192.0.2.1', cpuUsage: 0, memoryUsage: 0, diskUsage: 0,
       logs: [{ level: 'WARN', message: 'weak wifi', context: { category: 'network_health', signalDbm: -90, statusPostOk: false } }]
     } });
-    expect(result.logsStored).toBe(1);
+    expect(result.response.logsStored).toBe(1);
     expect(prisma.clientLog.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({
       clientId: 'pi4-actual', level: 'WARN', context: { category: 'network_health', signalDbm: -90, statusPostOk: false }
     })] });
