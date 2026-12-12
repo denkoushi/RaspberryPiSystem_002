@@ -13,7 +13,7 @@ import { replaceSiteItems, flushSiteItems, inheritReplacementPlacement } from '.
 import { rememberPieceHistory } from './piece-op-splits.js';
 import { sessakuPieceOpsConfigureSchema, sessakuPieceOpsClearSchema } from './sessaku-pieces.schemas.js';
 import type { PieceOpSplitDependencies } from './sessaku-pieces.service.js';
-import { isUnitSplitEnabled } from './unit-split-policy.js';
+import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 
 type Request = (SessakuPieceOpsConfigureRequest | SessakuPieceOpsClearRequest) & { siteKey: string; audit?: PieceAuditContext };
 
@@ -49,7 +49,7 @@ export async function mutateSessakuPieceOperationConfiguration(input: Request, d
       const firstSplit = [...(piece.opSplits ?? [])].sort((a, b) => a.fromOpNo - b.fromOpNo)[0];
       if (firstSplit && resolve(firstSplit.leadingSourceResourceCd ?? firstSplit.sourceResourceCd) !== ('resourceCd' in params ? resolve(params.resourceCd) : null)) conflict();
       const capacity = await getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey }, tx);
-      if (!piece.opSplits?.length && !isUnitSplitEnabled(item.effectiveResourceCd, capacity)) conflict('PIECE_NOT_UNIT');
+      if (!piece.opSplits?.length && !(item.effectiveResourceCd != null && isPlanningBoardUnitSplitEnabled(item.effectiveResourceCd, capacity.unitSplitEnabledByResource))) conflict('PIECE_NOT_UNIT');
     }
     // Configure units whose leading bars are on any member of the same-model group.
     const targets = configure ? c.set.pieces.filter((candidate) => candidate.quantity === 1 && !candidate.isCompleted && (candidate.id === piece.id

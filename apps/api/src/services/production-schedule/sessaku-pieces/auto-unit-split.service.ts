@@ -16,7 +16,7 @@ import { autoUnitSplitCandidateSql, isFirstAutoUnitSplitProcess, type AutoUnitSp
 import { runSessakuPieceOperation, pieceTimingStage, type PieceAuditContext } from './piece-audit.js';
 import { sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId, isGrindingPieceKey, readSessakuPieceSets } from './piece-key.js';
 import { runAutoUnitSplitBatch, runAutoUnitSplitLot, splitSessakuPieces } from './sessaku-pieces.service.js';
-import { isUnitSplitEnabled } from './unit-split-policy.js';
+import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 
 export const AUTO_UNIT_SPLIT_MAX_LOTS = 3;
 export const AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS = 8;
@@ -52,7 +52,7 @@ export function autoUnitSplitCandidates(items: readonly GrindingPlanningBoardIte
     && (item.kind === 'piece' || item.pieceSetVersion === undefined || !parentsWithPieces.has(item.itemId))
     && item.fseiban.trim() !== '********' && item.fseiban.trim() !== '' && item.fhincd.trim() !== '' && item.processOrder.trim() !== ''
     && item.originalResourceCd != null && isCutting(item.originalResourceCd)
-    && isUnitSplitEnabled(item.effectiveResourceCd, capacity) && !item.isCompleted && !item.quantityWarning
+    && item.effectiveResourceCd != null && isPlanningBoardUnitSplitEnabled(item.effectiveResourceCd, capacity.unitSplitEnabledByResource) && !item.isCompleted && !item.quantityWarning
     && (item.parentPlannedQuantity == null || item.parentPlannedQuantity >= 2 && item.parentPlannedQuantity <= 50)
     && Number.isSafeInteger(item.plannedQuantity) && item.plannedQuantity! >= 2 && item.plannedQuantity! <= 50
     && isFirstAutoUnitSplitProcess(item, items));

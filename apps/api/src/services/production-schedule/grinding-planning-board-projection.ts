@@ -7,13 +7,12 @@ import type {
   GrindingPlanningBoardProjectionInput
 } from './grinding-planning-board-projection-input.types.js';
 import { asRowData, buildMissingStandardHoursProjectionInput } from './grinding-planning-board-missing-standard-hours-projection.js';
-import { isUnitSplitEnabled } from './sessaku-pieces/unit-split-policy.js';
+import { isPlanningBoardUnitSplitEnabled, compareNullableIsoDate, planningBoardRankBand } from '@raspi-system/shared-types';
 import { indexRequiredMinutesByResource, resolveRequiredMinutes } from './grinding-planning-board-required-minutes.js';
 import { compareProcessOrder } from './process-order.js';
 import { isGrindingPlanningBoardDueOverrideActive, resolveBoardDueDate, type BoardDueSource } from './d-schedule-minutes/resolve-board-due-date.js';
 export { isGrindingPlanningBoardDueOverrideActive };
 import { createHash } from 'node:crypto';
-import { compareNullableIsoDate, planningBoardRankBand } from '@raspi-system/shared-types';
 
 import type {
   GrindingPlanningBoardCategory,
@@ -477,7 +476,7 @@ function expandSessakuPieces(
       const partMinutes = minutesByPart.get(JSON.stringify([effectiveResourceCd, parent.fhincd.trim()]));
       const ops = partMinutes?.ops ?? [];
       const opNos = new Set(ops.map((op) => op.opNo));
-      const unitFields = isUnitSplitEnabled(effectiveResourceCd, params.resourceCapacity) ? {
+      const unitFields = effectiveResourceCd != null && isPlanningBoardUnitSplitEnabled(effectiveResourceCd, params.resourceCapacity?.unitSplitEnabledByResource) ? {
         unitRequiredMinutes: resolvedMinutes.requiredMinutesSource === 'own' && partMinutes
           ? partMinutes.perUnitMinutes * piece.quantity : resolvedMinutes.originalRequiredMinutes,
         setupMinutes: includeSetup && resolvedMinutes.requiredMinutesSource === 'own' ? partMinutes?.setupMinutes ?? 0 : 0,

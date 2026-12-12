@@ -8,7 +8,7 @@ import { isAutoUnitSplitBusyError } from './piece-db-error.js';
 import { isFirstAutoUnitSplitProcess } from './auto-unit-split-candidates.js';
 import { readOperationDefinitionPieceKeys, readPieceOperationNumbers, syncWholePieceOperationCompletions } from './piece-operation-definitions.js';
 import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-board-resource-capacity.service.js';
-import { isUnitSplitEnabled } from './unit-split-policy.js';
+import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 import { getGrindingPlanningBoardResourceMinutes, resourcePartOpMinutesSchema } from '../grinding-planning-board-resource-minutes.service.js';
 import { sessakuPieceCompletionSchema } from './sessaku-pieces.schemas.js';
 import { readLaterProcesses, assertLaterProcessesEditable, nonGrindingLaterProcesses, type LaterProcess } from './piece-later-processes.js';
@@ -457,7 +457,7 @@ export async function splitSessakuPieces(params: SessakuPiecesSplitRequest & { s
       const item = params.targetPieceId
         ? c.current.pieces.find((item) => item.pieceId === params.targetPieceId)
         : c.current.parents.find((item) => item.itemId === params.parentItemId);
-      if (c.set?.autoUnitSplitHeldAt || !item || !isUnitSplitEnabled(item.effectiveResourceCd, c.current.resourceCapacity!)
+      if (c.set?.autoUnitSplitHeldAt || !item || !(item.effectiveResourceCd != null && isPlanningBoardUnitSplitEnabled(item.effectiveResourceCd, c.current.resourceCapacity!.unitSplitEnabledByResource))
         || !Number.isSafeInteger(c.plannedQuantity) || c.plannedQuantity! < 2 || c.plannedQuantity! > 50
         || !Number.isSafeInteger(item.plannedQuantity) || item.plannedQuantity! < 2 || item.plannedQuantity! > 50) {
         conflict('AUTO_UNIT_SPLIT_INELIGIBLE');
