@@ -36,6 +36,13 @@ function setup(fixture = productionFixture(30, 2), pageOptions: PageOptions = {}
   return { ...hook, requests, save, refresh, acknowledge };
 }
 
+function boardData(fixture: ReturnType<typeof productionFixture>, testBars: GrindingPlanningBoardTestBar[] = []): GrindingPlanningBoardResponse {
+  return { siteKey: 'site', category: 'grinding', view: 'resource', sourceRevision: 'source-0',
+    boardVersion: 1, registeredFseibans: fixture.seibans, uncheckedFseibans: [], seibanOrder: fixture.seibans,
+    resources: fixture.resources, items: fixture.items, testBars, load: [], unknownRequiredMinutesCount: 0,
+    seibanProgress: {}, snapshotId: 'snapshot-0', nextCursor: null };
+}
+
 function mixedLane() {
   const fixture = productionFixture(4, 1);
   fixture.items = fixture.items.map((item, index) => ({ ...item, itemId: ['S1', 'S2', 'A', 'B'][index],
@@ -44,10 +51,7 @@ function mixedLane() {
   const test: GrindingPlanningBoardTestBar = { kind: 'test', itemId: 'test:22a2ef84-772f-4822-b4e3-bc1c930a9c83',
     itemRevision: 'test:r1', version: 1, sequence: 1, name: 'T', resourceCd: '300', minutes: 30,
     alternateRank: 2, isCompleted: false, completedAt: null, deletedAt: null };
-  const data: GrindingPlanningBoardResponse = { siteKey: 'site', category: 'grinding', view: 'resource', sourceRevision: 'source-0',
-    boardVersion: 1, registeredFseibans: fixture.seibans, uncheckedFseibans: [], seibanOrder: fixture.seibans,
-    resources: fixture.resources, items: fixture.items, testBars: [test], load: [], unknownRequiredMinutesCount: 0,
-    seibanProgress: {}, snapshotId: 'snapshot-0', nextCursor: null };
+  const data = boardData(fixture, [test]);
   return { fixture, data, test, order: ['S1', 'S2', 'A', test.itemId, 'B'] };
 }
 
@@ -171,14 +175,12 @@ describe('gantt atomic resource move', () => {
   function moveSetup(options: PageOptions = {}) {
     const fixture = productionFixture(4, 2);
     fixture.items = fixture.items.map((item) => ({ ...item, specialDue: null }));
-    const data = { siteKey: 'site', category: 'grinding', view: 'resource', sourceRevision: 'source-0', boardVersion: 1,
-      registeredFseibans: fixture.seibans, seibanOrder: fixture.seibans, resources: fixture.resources, items: fixture.items,
-      testBars: [], load: [], unknownRequiredMinutesCount: 0, seibanProgress: {} } as const;
+    const data = boardData(fixture);
     let resolve!: (result: GrindingPlanningBoardResourceOrderResponse) => void;
     let reject!: (error: Error) => void;
     const move = vi.fn((_payload: GrindingPlanningBoardResourceMoveRequest) => new Promise<GrindingPlanningBoardResourceOrderResponse>((done, fail) => { resolve = done; reject = fail; }));
     const enqueueOverrides = vi.fn<NonNullable<PageOptions['enqueueOverrides']>>().mockReturnValue(true);
-    const h = setup(fixture, { data: data as unknown as GrindingPlanningBoardResponse, enqueueOverrides, updateResourceMoveAsync: move, ...options });
+    const h = setup(fixture, { data, enqueueOverrides, updateResourceMoveAsync: move, ...options });
     return { ...h, fixture, move, enqueueOverrides, finish: async (fail = false) => {
       await act(async () => {
         if (fail) reject(new Error('failed'));
@@ -300,10 +302,9 @@ describe('planning board order edge cases', () => {
     const limit = GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT;
     const fixture = productionFixture(limit + 1, 2);
     fixture.items = fixture.items.map((item, index) => ({ ...item, specialDue: null, originalResourceCd: index === 0 ? '300' : '301', effectiveResourceCd: null }));
-    const data = { siteKey: 'site', category: 'grinding', view: 'resource', sourceRevision: 'source-0', boardVersion: 1, registeredFseibans: fixture.seibans,
-      seibanOrder: fixture.seibans, resources: fixture.resources, items: fixture.items, testBars: [], load: [], unknownRequiredMinutesCount: 0, seibanProgress: {} };
+    const data = boardData(fixture);
     const notify = vi.fn(); const move = vi.fn(); const enqueueOverrides = vi.fn().mockReturnValue(true);
-    const h = setup(fixture, { data: data as unknown as GrindingPlanningBoardResponse, notify, updateResourceMoveAsync: move, enqueueOverrides });
+    const h = setup(fixture, { data, notify, updateResourceMoveAsync: move, enqueueOverrides });
     act(() => h.result.current.page.moveResourceInGantt(fixture.items[0]!, '301', null, 'after'));
     expect(notify).toHaveBeenCalledExactlyOnceWith(`移動する対象は資源ごとに${limit}件までです。表示を確認してください。`, 'error');
     expect(move).not.toHaveBeenCalled(); expect(enqueueOverrides).not.toHaveBeenCalled(); expect(h.save).not.toHaveBeenCalled();
