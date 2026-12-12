@@ -5,6 +5,7 @@ import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import type { FastifyInstance } from 'fastify';
 
+import { deliverTelemetryNotice } from '../../services/kiosk-inquiry/system-notice-sources.js';
 import { processOsSecurityUpdateStatus } from '../../services/advisory-check/os-security-early-update.js';
 import {
   getClientStatusesWithLatestLogs,
@@ -96,7 +97,8 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
     const { response, statusClientId, receivedAt } = await upsertClientStatus({
       clientKey,
       metrics,
-      requestId: request.id
+      requestId: request.id,
+      deliverNotice: deliverTelemetryNotice
     });
     const osSecurityUpdateRequests = await processOsSecurityUpdateStatus(statusClientId, osSecurityUpdate, receivedAt);
     return {
@@ -112,7 +114,8 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
       clientKey,
       clientId: payload.clientId,
       logs: payload.logs,
-      requestId: request.id
+      requestId: request.id,
+      deliverNotice: deliverTelemetryNotice
     });
   });
 
