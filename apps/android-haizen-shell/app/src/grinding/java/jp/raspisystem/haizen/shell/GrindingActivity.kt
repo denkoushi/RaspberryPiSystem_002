@@ -38,6 +38,7 @@ object ScanIntent {
 
 class GrindingActivity : ComponentActivity() {
     private lateinit var screen: GrindingScreen
+    private lateinit var voice: GrindingVoiceChat
     private lateinit var camera: GrindingCamera
     private lateinit var connectivity: ConnectivityManager
     private lateinit var outbox: GrindingOutbox
@@ -71,11 +72,21 @@ class GrindingActivity : ComponentActivity() {
     private lateinit var batteryAlert: GrindingBatteryAlert
     private lateinit var sensors: SensorManager
     private val proximity: Sensor? by lazy { sensors.getDefaultSensor(Sensor.TYPE_PROXIMITY) }
+    private var askedForMicrophone = false
+    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) screen.hideVoice() else askedForMicrophone = false
+    }
     private val proximityEvents = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
-            if (event.values[0] >= event.sensor.maximumRange) return
-            wake()
-            idle.active(SystemClock.elapsedRealtime())
+            val near = event.values[0] < event.sensor.maximumRange
+            val now = SystemClock.elapsedRealtime()
+            when (voice.state.proximity(near, now, idle.asleep, choosingOrder != null || editingKey || clientKey.isEmpty())) {
+                GrindingVoiceState.Gesture.WAKE -> wake(now)
+                GrindingVoiceState.Gesture.START -> startVoice()
+                GrindingVoiceState.Gesture.CANCEL -> voice.cancel()
+                GrindingVoiceState.Gesture.IGNORE -> Unit
+            }
+            if (near) idle.active(now)
         }
 
         override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
@@ -110,6 +121,10 @@ class GrindingActivity : ComponentActivity() {
         volumeControlStream = AudioManager.STREAM_MUSIC
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         screen = GrindingScreen(this)
+        voice = GrindingVoiceChat(this, main, screen, beeper) {
+            idle.active(SystemClock.elapsedRealtime())
+            if (voice.foreground) checkIdle()
+        }
         dark = View(this).apply {
             setBackgroundColor(Color.BLACK)
             visibility = View.GONE
@@ -139,7 +154,8 @@ class GrindingActivity : ComponentActivity() {
     }
 
     private fun editKey() {
-        if (editingKey) return
+        if (editingKey || voice.state.busy) return
+        voice.clear()
         editingKey = true
         setCompleteMode(false)
         val field = EditText(this).apply {
@@ -175,6 +191,18 @@ class GrindingActivity : ComponentActivity() {
         }
     }
 
+    private fun startVoice() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            voice.start(clientKey)
+        } else {
+            voice.showStatus("マイクの許可がありません")
+            if (!askedForMicrophone) {
+                askedForMicrophone = true
+                microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
     private fun prepareCamera() {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else cameraPermission.launch(Manifest.permission.CAMERA)
@@ -199,6 +227,8 @@ class GrindingActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        voice.foreground = true
+        voice.state.woke(SystemClock.elapsedRealtime())
         proximity?.let { sensors.registerListener(proximityEvents, it, SensorManager.SENSOR_DELAY_NORMAL) }
         wake()
         idle.active(SystemClock.elapsedRealtime())
@@ -208,6 +238,9 @@ class GrindingActivity : ComponentActivity() {
 
     override fun onPause() {
         sensors.unregisterListener(proximityEvents)
+        voice.foreground = false
+        voice.cancel()
+        voice.stopSpeech()
         main.removeCallbacks(idleCheck)
         super.onPause()
     }
@@ -221,8 +254,9 @@ class GrindingActivity : ComponentActivity() {
     private fun checkIdle() {
         main.removeCallbacks(idleCheck)
         val now = SystemClock.elapsedRealtime()
-        if (editingKey) idle.active(now)
+        if (editingKey || voice.state.busy || voice.speaking) idle.active(now)
         if (idle.sleepIfIdle(now)) {
+            voice.clear()
             if (cameraStarted) camera.stop()
             dark.visibility = View.VISIBLE
             setBrightness(0.01f)
@@ -231,8 +265,9 @@ class GrindingActivity : ComponentActivity() {
         }
     }
 
-    private fun wake() {
-        if (!idle.wake(SystemClock.elapsedRealtime())) return
+    private fun wake(now: Long = SystemClock.elapsedRealtime()) {
+        if (!idle.wake(now)) return
+        voice.state.woke(now)
         dark.visibility = View.GONE
         setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
         if (cameraStarted) camera.start(this, screen.preview)
@@ -256,10 +291,12 @@ class GrindingActivity : ComponentActivity() {
     }
 
     private fun onBarcode(orders: List<String>) {
+        if (idle.asleep) return
         val now = SystemClock.elapsedRealtime()
         val order = orders.filter { cooldown.accept(it, now) }.firstOrNull() ?: return
         idle.active(now)
         if (editingKey || clientKey.isEmpty() || choosingOrder != null) return
+        voice.clear()
         if (completeMode) loadCandidates(order)
         else submit(operation(GrindingAction.ARRIVAL, order))
     }
@@ -408,7 +445,7 @@ class GrindingActivity : ComponentActivity() {
             if (index >= 0) history[index] = result else history.add(0, result)
             if (history.size > 5) history.removeAt(5)
         }
-        if (!silent) beeper.play(feedback.sound)
+        if (!silent && voice.state.phase != GrindingVoiceState.Phase.RECORDING) beeper.play(feedback.sound)
         renderResults()
     }
 
@@ -421,6 +458,7 @@ class GrindingActivity : ComponentActivity() {
         main.removeCallbacksAndMessages(null)
         if (cameraStarted) camera.close()
         worker.shutdownNow()
+        voice.close()
         beeper.close()
         updater.close()
         batteryAlert.stop()

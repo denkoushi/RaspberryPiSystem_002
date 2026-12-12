@@ -12,6 +12,7 @@ internal enum class GrindingSound(private val gain: Double, private val square: 
     COMPLETE(0.6, false, Tone(1320, 0, 90), Tone(1760, 120, 140)),
     UNDO(0.6, false, Tone(1760, 0, 90), Tone(1175, 120, 140)),
     READ(0.3, false, Tone(1568, 0, 50)),
+    VOICE_END(0.3, false, Tone(1568, 0, 50), Tone(1568, 100, 50)),
     QUEUED(0.3, false, Tone(880, 0, 70)),
     ERROR(0.6, true, Tone(262, 0, 450));
 

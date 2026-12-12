@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
     <uses-feature android:name="android.hardware.camera" android:required="false"
         tools:replace="android:required" />
     <uses-feature android:name="android.hardware.camera.front" android:required="true" />
-    <queries tools:node="remove" />
+    <queries tools:node="replace">
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
     <application>
         <activity android:name=".MainActivity" tools:node="remove" />
         <activity android:name=".GrindingActivity" android:exported="true"
