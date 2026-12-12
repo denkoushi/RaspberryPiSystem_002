@@ -62,3 +62,20 @@ export function countUpperLimitNgAttempts(
   ).length;
   return previous + (current && exceedsUpperLimit(current, bolt) ? 1 : 0);
 }
+
+/**
+ * 記録済みの1行が、エリアやり直しの要る NG か。記録した時の応答(requiresAreaRestart)と同じく、
+ * その記録までの行(記録順に並んだ records の、その行まで)で数える。画面が後から作業データを読み直したときに使う。
+ */
+export function recordRequiresAreaRestart(
+  records: readonly (TorqueRecordForUpperLimitCount & { id: string })[],
+  record: TorqueRecordForUpperLimitCount & { id: string; accepted: boolean; overrideActorUsername: string | null },
+  bolt: BoltLimit
+): boolean {
+  // 管理者の例外入力は、記録した時の応答でもやり直しを返さない。
+  if (record.judgement !== 'NG' || record.accepted || record.ignoredReason !== null || record.overrideActorUsername !== null) {
+    return false;
+  }
+  const upTo = records.slice(0, records.findIndex((candidate) => candidate.id === record.id) + 1);
+  return countUpperLimitNgAttempts(upTo, record.templateBoltId, bolt, null) >= UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD;
+}

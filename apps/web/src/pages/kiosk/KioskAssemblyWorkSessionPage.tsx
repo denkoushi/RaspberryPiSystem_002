@@ -28,7 +28,7 @@ import {
 
 import { AssemblyWorkSessionGuidePanel } from './assemblyWorkSession/AssemblyWorkSessionGuidePanel';
 import { AssemblyWorkSessionProcedurePane } from './assemblyWorkSession/AssemblyWorkSessionProcedurePane';
-import { useAssemblyWorkSessionState } from './assemblyWorkSession/useAssemblyWorkSessionState';
+import { ASSEMBLY_TORQUE_AREA_RESTART_MESSAGE, useAssemblyWorkSessionState } from './assemblyWorkSession/useAssemblyWorkSessionState';
 
 export function KioskAssemblyWorkSessionPage() {
   const {
@@ -106,7 +106,7 @@ export function KioskAssemblyWorkSessionPage() {
       setTorqueValue('');
       if (result.outcome.kind === 'ignored_duplicate') setMessage('1秒以内の再送信として無視しました。');
       else if (result.outcome.kind === 'recorded_ng') {
-        setMessage(result.outcome.requiresAreaRestart ? 'NGです。上限超過が続いています。エリアやり直しを確認してください。' : 'NGです。同じ箇所で停止します。');
+        setMessage(result.outcome.requiresAreaRestart ? ASSEMBLY_TORQUE_AREA_RESTART_MESSAGE : 'NGです。同じ箇所で停止します。');
       } else {
         setMessage(result.outcome.areaCompleted ? 'エリア完了です。次工程へ進んでください。' : 'OKです。次の締付箇所へ進みました。');
       }

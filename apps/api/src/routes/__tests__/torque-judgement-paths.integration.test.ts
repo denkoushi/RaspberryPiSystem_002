@@ -354,6 +354,11 @@ describe('torque OK/NG judgement paths (characterization)', () => {
       }
       expect(outcomes.map((o) => o.kind)).toEqual(['recorded_ng', 'recorded_ng', 'recorded_ng']);
       expect(outcomes.map((o) => o.requiresAreaRestart)).toEqual([false, false, true]);
+      // キオスクは応答を受け取らず作業データを読み直すので、読み直した記録にも同じ印が付く。
+      const detail = await app.inject({ method: 'GET', url: `/api/assembly/work-sessions/${session.id}`, headers: kioskHeaders });
+      expect(detail.statusCode, detail.body).toBe(200);
+      const records = detail.json().session.torqueRecords as Array<{ requiresAreaRestart: boolean }>;
+      expect(records.map((record) => record.requiresAreaRestart)).toEqual([false, false, true]);
     });
 
     it('agent: a resend of the 3rd NG still requires an area restart', async () => {

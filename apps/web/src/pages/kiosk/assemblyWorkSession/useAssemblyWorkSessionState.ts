@@ -20,6 +20,8 @@ import type { BusinessHermesGuideResponse } from '../../../api/domains/assembly'
 import type { AssemblyProcedureSequencePageDto, AssemblyWorkSessionDto } from '../../../features/assembly/types';
 import type { UseTorqueWrenchConnectionResult } from '../../../features/torque-wrench-connection/useTorqueWrenchConnection';
 
+export const ASSEMBLY_TORQUE_AREA_RESTART_MESSAGE = 'NGです。上限超過が続いています。エリアやり直しを確認してください。';
+
 export function useAssemblyWorkSessionState() {
   const { sessionId } = useParams<{ sessionId: string }>();
   const location = useLocation();
@@ -152,7 +154,18 @@ export function useAssemblyWorkSessionState() {
     sessionId: session?.id ?? null,
     knownSourceEventKeys: knownTorqueSourceEventKeys,
     loadSession: getAssemblyWorkSession,
-    onSessionLoaded: setSession
+    onSessionLoaded: (next) => {
+      // 機器入力の新しい記録が届いたときだけ、手入力と同じやり直しの知らせを出す(読み直しのたびには出さない)。
+      const arrived = next.torqueRecords.filter(
+        (record) => record.sourceEventKey && !knownTorqueSourceEventKeys.has(record.sourceEventKey)
+      );
+      setSession(next);
+      // 取り込み直し(無視した記録)は判定に使わない。
+      const latest = arrived.filter((record) => record.judgement !== 'ignored' && record.ignoredReason === null).at(-1);
+      if (!latest) return;
+      if (latest.requiresAreaRestart) setMessage(ASSEMBLY_TORQUE_AREA_RESTART_MESSAGE);
+      else setMessage((current) => (current === ASSEMBLY_TORQUE_AREA_RESTART_MESSAGE ? null : current));
+    }
   });
 
   useEffect(() => {
