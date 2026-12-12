@@ -1,5 +1,6 @@
 import { serializeProcedureDocument } from './procedure-documents.js';
 import { normalizeTorqueWrenchSettingVerificationMode } from '../../services/torque-wrenches/index.js';
+import { recordRequiresAreaRestart } from '../../services/torque-wrenches/torque-upper-limit-ng.policy.js';
 import {
   AssemblyWorkSessionService,
   serializeAssemblyWorkSessionApproval,
@@ -390,7 +391,8 @@ export function serializeSession(session: AssemblyWorkSessionDetail, sessionServ
       tighteningId: record.templateBolt.tighteningId,
       markerNo: record.templateBolt.markerNo,
       areaId: record.templateBolt.areaId,
-      areaName: record.templateBolt.area.areaName
+      areaName: record.templateBolt.area.areaName,
+      requiresAreaRestart: recordRequiresAreaRestart(session.torqueRecords, record, record.templateBolt)
     })),
     restartLogs: session.restartLogs.map((log) => ({
       id: log.id,

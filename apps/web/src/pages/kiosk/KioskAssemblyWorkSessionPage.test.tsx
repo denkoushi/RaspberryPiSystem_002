@@ -712,6 +712,68 @@ describe('KioskAssemblyWorkSessionPage procedure sequence', () => {
     expect(mockGetAssemblyWorkSession).toHaveBeenCalledTimes(2);
   });
 
+  it('shows the manual-input area restart message when a device NG requiring a restart arrives', async () => {
+    class MockWebSocket {
+      static instance: MockWebSocket | null = null;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+
+      constructor(public readonly url: string) {
+        MockWebSocket.instance = this;
+      }
+
+      close() {
+        return undefined;
+      }
+    }
+
+    const ngRecord = (n: number, requiresAreaRestart: boolean) => ({
+      id: `record-${n}`,
+      sessionId: 'session-1',
+      templateBoltId: 'bolt-1',
+      attempt: n,
+      inputSource: 'agent' as const,
+      value: '12',
+      judgement: 'ng' as const,
+      accepted: false,
+      ignoredReason: null,
+      sourceEventKey: `event-${n}`,
+      recordedAt: `2026-07-24T00:00:0${n}.000Z`,
+      createdAt: `2026-07-24T00:00:0${n}.000Z`,
+      tighteningId: 'BOLT-1',
+      markerNo: 1,
+      areaId: 'area-1',
+      areaName: 'ストッパー取付',
+      requiresAreaRestart
+    });
+    const twoNg = { ...requiredSession, torqueRecords: [ngRecord(1, false), ngRecord(2, false)] };
+    const threeNg = { ...requiredSession, torqueRecords: [...twoNg.torqueRecords, ngRecord(3, true)] };
+    mockGetAssemblyWorkSession.mockResolvedValueOnce(twoNg).mockResolvedValue(threeNg);
+    mockListCompatibleTorqueWrenches.mockResolvedValue(compatibleTorqueWrenches);
+    mockListCurrentTorqueWrenchConfirmations.mockResolvedValue(reusableTorqueConfirmation);
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(agentStatus())));
+
+    renderPage();
+
+    await screen.findByText('同じ締付条件の現物確認を引継ぎ済み・使用開始が必要です');
+    expect(screen.queryByText('NGです。上限超過が続いています。エリアやり直しを確認してください。')).not.toBeInTheDocument();
+    await waitFor(() => expect(MockWebSocket.instance).not.toBeNull());
+    act(() => {
+      MockWebSocket.instance?.onmessage?.({
+        data: JSON.stringify({
+          type: 'torqueRecordCommitted',
+          sessionId: 'session-1',
+          sourceEventKey: 'event-3',
+          acknowledgedAt: '2026-07-24T00:00:03.050Z'
+        })
+      } as MessageEvent);
+    });
+
+    expect(await screen.findByText('NGです。上限超過が続いています。エリアやり直しを確認してください。')).toBeInTheDocument();
+  });
+
   it('enables and highlights manual torque recording only for a valid numeric value', async () => {
     renderPage();
     await screen.findByRole('heading', { name: '組立作業' });
