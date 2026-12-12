@@ -12,6 +12,17 @@
     - not (release_kiosk_first_install | bool)
     - release_kiosk_hotcorner_start_attempted | default(false) | bool
 
+# The guard of a fresh torque install would keep running from memory once its unit file is removed.
+- name: Stop the torque guard this release introduced before removing its files
+  ansible.builtin.systemd:
+    name: torque-bluetooth-guard.service
+    state: stopped
+    enabled: false
+  failed_when: false
+  when:
+    - not (release_kiosk_first_install | bool)
+    - release_kiosk_torque_guard_introduced | default(false) | bool
+
 - name: Restore backed-up Pi4 release files
   ansible.builtin.copy:
     src: "{{ item.backup_file }}"
@@ -98,6 +109,32 @@
   ansible.builtin.systemd:
     daemon_reload: true
   when: release_kiosk_services | length > 0 or (manage_kiosk_browser | default(false) | bool)
+
+# The restored rules and guard must be live before torque-agent comes back. A failure here must
+# not stop the restore of the other agents; it is reported at the end.
+- name: Apply the restored torque host files
+  when:
+    - not (release_kiosk_first_install | bool)
+    - release_kiosk_torque_host_changed | default(false) | bool
+  block:
+    - name: Reload and retrigger the restored torque udev rules
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - udevadm control --reload-rules
+        - udevadm trigger --subsystem-match=input --property-match=ID_BUS=bluetooth --action=add
+        - udevadm settle --timeout=30
+      changed_when: false
+
+    # Restarting the guard powers the controller OFF until a valid lease intent says otherwise.
+    - name: Restart the restored torque guard
+      ansible.builtin.systemd:
+        name: torque-bluetooth-guard.service
+        state: restarted
+      when: not (release_kiosk_torque_guard_introduced | default(false) | bool)
+  rescue:
+    - name: Remember that the restored torque host files are not applied yet
+      ansible.builtin.set_fact:
+        release_kiosk_rollback_torque_host_left: true
 
 - name: Verify rollback prerequisites before agent compose restore
   ansible.builtin.stat:
@@ -260,6 +297,8 @@
       previous files and agent images were restored.
       {{ 'An agent installed by this release could not be removed; the next release finds and handles it.'
          if release_kiosk_rollback_install_left | default(false) | bool else '' }}
+      {{ 'The restored torque udev rules or guard could not be applied; check torque-bluetooth-guard.service.'
+         if release_kiosk_rollback_torque_host_left | default(false) | bool else '' }}
   when:
     - not (release_kiosk_first_install | bool)
     - release_kiosk_rollback_terminal_failure | default(true) | bool

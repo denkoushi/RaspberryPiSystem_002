@@ -120,66 +120,10 @@
       - torque_bluetooth_controller_discovery.stdout | trim is match('^hci[0-9]+$')
     fail_msg: The exact configured external torque Bluetooth controller is unavailable or ambiguous.
 
-- name: Prepare and synchronously verify the exact torque Bluetooth controller
-  block:
-    - name: Start exact torque Bluetooth controller preparation without interruption
-      ansible.builtin.systemd:
-        name: "torque-bluetooth-adapter@{{ torque_bluetooth_controller_discovery.stdout | trim }}.service"
-        state: started
-  rescue:
-    - name: Read failed exact torque Bluetooth controller unit result
-      ansible.builtin.command: >-
-        systemctl show
-        torque-bluetooth-adapter@{{ torque_bluetooth_controller_discovery.stdout | trim }}.service
-        --property=Result --property=ExecMainCode --property=ExecMainStatus
-      register: torque_bluetooth_controller_failure_result
-      changed_when: false
-      failed_when: false
-
-    - name: Read bounded exact torque Bluetooth controller journal diagnostics
-      ansible.builtin.command: >-
-        journalctl
-        --unit=torque-bluetooth-adapter@{{ torque_bluetooth_controller_discovery.stdout | trim }}.service
-        --lines=80 --no-pager --output=short-iso
-      register: torque_bluetooth_controller_failure_journal
-      changed_when: false
-      failed_when: false
-
-    - name: Emit exact torque Bluetooth controller failure diagnostics
-      ansible.builtin.debug:
-        msg:
-          - "unit result: {{ torque_bluetooth_controller_failure_result.stdout_lines | default([]) }}"
-          - "unit journal: {{ torque_bluetooth_controller_failure_journal.stdout_lines | default([]) }}"
-
-    - name: Fail exact torque Bluetooth controller preparation with diagnostics
-      ansible.builtin.fail:
-        msg: >-
-          The exact external torque Bluetooth controller preparation unit failed;
-          see the bounded unit result and journal diagnostics above.
-
-- name: Read exact torque Bluetooth controller unit result
-  ansible.builtin.command: >-
-    systemctl show
-    torque-bluetooth-adapter@{{ torque_bluetooth_controller_discovery.stdout | trim }}.service
-    --property=Result --property=ExecMainCode --property=ExecMainStatus
-  register: torque_bluetooth_controller_unit_result
-  changed_when: false
-
-- name: Require successful exact torque Bluetooth controller preparation
-  ansible.builtin.assert:
-    that:
-      - "'Result=success' in torque_bluetooth_controller_unit_result.stdout_lines"
-      # systemd may retain CLD_EXITED (1) or clear the code to 0 after a
-      # successful non-RemainAfterExit oneshot becomes inactive. Result and
-      # ExecMainStatus establish success here; the exact powered-OFF state is
-      # verified below after the guard starts.
-      - >-
-        torque_bluetooth_controller_unit_result.stdout_lines
-        | select('match', '^ExecMainCode=(0|1)$')
-        | list
-        | length == 1
-      - "'ExecMainStatus=0' in torque_bluetooth_controller_unit_result.stdout_lines"
-    fail_msg: The exact external torque Bluetooth controller preparation unit did not complete successfully.
+- name: Power the exact torque Bluetooth controller OFF and require success
+  ansible.builtin.include_tasks: torque_controller_power_off.yml
+  vars:
+    torque_bluetooth_controller_name: "{{ torque_bluetooth_controller_discovery.stdout | trim }}"
 
 - name: Enable and start fail-closed torque Bluetooth guard during provisioning
   ansible.builtin.systemd:

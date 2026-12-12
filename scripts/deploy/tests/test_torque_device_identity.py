@@ -157,6 +157,9 @@ class TorqueDeviceIdentityContractTests(unittest.TestCase):
 
     def test_configuration_task_validates_and_installs_both_identity_adapters(self) -> None:
         tasks = (CLIENT_ROLE / "tasks/torque-agent.yml").read_text()
+        # The power-off unit start is shared with the standard release (M3).
+        self.assertIn("torque_controller_power_off.yml", tasks)
+        tasks += (CLIENT_ROLE / "tasks/torque_controller_power_off.yml").read_text()
         contract = (
             ROOT / "infrastructure/ansible/roles/torque_agent_contract/tasks/main.yml"
         ).read_text()
@@ -178,7 +181,8 @@ class TorqueDeviceIdentityContractTests(unittest.TestCase):
             "Discover the exact configured torque Bluetooth controller",
             "/usr/local/libexec/torque-bluetooth-adapter --discover",
             "Prepare and synchronously verify the exact torque Bluetooth controller",
-            "torque-bluetooth-adapter@{{ torque_bluetooth_controller_discovery.stdout | trim }}.service",
+            'torque_bluetooth_controller_name: "{{ torque_bluetooth_controller_discovery.stdout | trim }}"',
+            "torque-bluetooth-adapter@{{ torque_bluetooth_controller_name }}.service",
             "Require successful exact torque Bluetooth controller preparation",
             "^ExecMainCode=(0|1)$",
             "ExecMainStatus=0",

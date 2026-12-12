@@ -211,6 +211,20 @@ class TorqueBluetoothAdapterTests(unittest.TestCase):
             ["info", "on"] * 6,
         )
 
+    def test_discover_reports_no_adapter_and_two_adapters_with_the_count(self) -> None:
+        # release_kiosk (prepare.yml and torque_host.yml) lets "found 0" through and stops on any other failure.
+        found_one = self._run("--discover", "powered")
+        self.assertEqual((found_one.returncode, found_one.stdout.strip()), (0, "hci1"), found_one.stderr)
+        self._create_controller("hci2")
+        found_two = self._run("--discover", "powered")
+        self.assertNotEqual(found_two.returncode, 0)
+        self.assertIn("found 2", found_two.stderr)
+        for name in ("hci1", "hci2"):
+            (self.sys_root / "class" / "bluetooth" / name).unlink()
+        found_none = self._run("--discover", "powered")
+        self.assertNotEqual(found_none.returncode, 0)
+        self.assertIn("found 0", found_none.stderr)
+
     def test_new_power_commands_discover_exact_controller_and_are_idempotent(self) -> None:
         powered_status = self._run("--status", "powered")
         self.assertEqual(powered_status.returncode, 0, powered_status.stderr)

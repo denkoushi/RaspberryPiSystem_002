@@ -110,6 +110,10 @@
     - client_agents_hardened | default(false) | bool
     - not (release_torque_cutover | default(false) | bool)
 
+- name: Apply the torque host files before Compose recreation
+  ansible.builtin.include_tasks: torque_host.yml
+  when: release_kiosk_torque_host_managed | bool
+
 - name: Stage the torque candidate without starting ownership
   ansible.builtin.command: >-
     docker compose --project-name {{ release_kiosk_compose_project | quote }}

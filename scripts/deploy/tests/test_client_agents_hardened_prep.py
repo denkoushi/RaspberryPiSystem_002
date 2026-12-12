@@ -87,12 +87,16 @@ class ClientAgentsHardenedPrepTest(unittest.TestCase):
         switch = (TASKS / 'switch.yml').read_text()
         for boundary in ('create --force-recreate', 'up -d --no-build'):
             self.assertLess(switch.index('agents_hardened_prep.yml'), switch.index(boundary))
-        torque = self.tasks[1]['block'][1]
-        self.assertEqual(torque['when'], "'torque-agent' in release_kiosk_services")
-        text = yaml.safe_dump(torque)
-        for expected in ('torque-bluetooth-guard.service.j2', '99-torque-wrench-hid.rules.j2',
-                         'udevadm settle --timeout=30', 'daemon_reload: true'):
-            self.assertIn(expected, text)
+        # M3: the torque host files ride the staged file transaction and torque_host.yml applies them.
+        for boundary in ('create --force-recreate', 'up -d --no-build'):
+            self.assertLess(switch.index('torque_host.yml'), switch.index(boundary))
+        self.assertLess(switch.index('Install the staged Pi4 release files'), switch.index('torque_host.yml'))
+        vars_text = (TASKS.parent / 'vars/main.yml').read_text()
+        for expected in ('torque-bluetooth-guard.service.j2', '99-torque-wrench-hid.rules.j2'):
+            self.assertIn(expected, vars_text)
+        torque_host = (TASKS / 'torque_host.yml').read_text()
+        for expected in ('udevadm settle --timeout=30', 'daemon_reload: true'):
+            self.assertIn(expected, torque_host)
 
     def test_group_checks_only_require_enabled_services(self):
         task = next(task for task in self.tasks[0]['block']
@@ -327,7 +331,10 @@ class ClientAgentsHardenedPrepTest(unittest.TestCase):
         environment.filters['bool'] = bool
         expression = environment.compile_expression(
             task['ansible.builtin.set_fact']['torque_agent_hid_links'][3:-3])
-        templates = self.tasks[1]['block'][1]['block'][1]['loop']
+        host_files = yaml.safe_load((TASKS.parent / 'vars/main.yml').read_text())['release_kiosk_torque_host_files']
+        templates = [{'src': item['source'].removeprefix('templates/')} for item in host_files
+                     if item['source'] in ('templates/torque-bluetooth-guard.service.j2', 'templates/99-torque-wrench-hid.rules.j2')]
+        self.assertEqual(len(templates), 2)
         override = [{'vendor_id': '1234', 'product_id': '5678', 'name': 'wrench',
                      'uniq': 'aa:bb', 'link_name': 'torque-wrench'}]
         for variables in ({}, {'torque_agent_hid_links': override}):
@@ -356,10 +363,10 @@ class ClientAgentsHardenedPrepTest(unittest.TestCase):
         self.assertIn('Group=10001', guard)
 
     def test_guard_must_stay_running_after_hardened_start(self):
-        torque = self.tasks[1]['block'][1]['block']
+        torque = yaml.safe_load((TASKS / 'torque_host.yml').read_text())
         names = [task['name'] for task in torque]
-        start = names.index('Start the hardened torque guard before Compose recreation')
-        check = names.index('Require the hardened torque guard to stay running')
+        start = names.index('Start the torque guard before Compose recreation')
+        check = names.index('Require the torque guard to stay running')
         self.assertEqual(check, start + 1)
         self.assertTrue(torque[check]['ansible.builtin.include_tasks'].endswith('/client/tasks/torque_guard_running.yml'))
         running = yaml.safe_load((TASKS.parent.parent / 'client/tasks/torque_guard_running.yml').read_text())

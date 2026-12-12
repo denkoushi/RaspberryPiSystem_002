@@ -529,6 +529,47 @@
   no_log: true
   when: "'torque-agent' in release_kiosk_services"
 
+# The torque host files ride the staged file transaction: switch installs them with
+# backups and rollback restores them. Torque cutover stages only the candidate image.
+- name: Validate the torque-agent inventory before staging its host files
+  ansible.builtin.include_role:
+    name: torque_agent_contract
+  when: release_kiosk_torque_host_managed | bool
+
+- name: Stage the torque host files
+  ansible.builtin.template:
+    src: "{{ role_path }}/../client/{{ item.source }}"
+    dest: "{{ item.src }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop: "{{ release_kiosk_torque_host_files }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  when: release_kiosk_torque_host_managed | bool
+
+- name: Find the exact torque Bluetooth controller with the staged helper before any change
+  ansible.builtin.command:
+    argv: ["{{ release_kiosk_stage_dir }}/torque-bluetooth-adapter", --discover]
+  register: release_kiosk_torque_discovery
+  changed_when: false
+  failed_when: false
+  when: release_kiosk_torque_host_managed | bool
+
+- name: Refuse an ambiguous torque Bluetooth controller before any change
+  ansible.builtin.assert:
+    that:
+      - >-
+        release_kiosk_torque_discovery.rc == 0
+        and release_kiosk_torque_discovery.stdout | trim is match('^hci[0-9]+$')
+        or 'found 0' in release_kiosk_torque_discovery.stderr
+    fail_msg: >-
+      {{ inventory_hostname }}: the torque Bluetooth controller is ambiguous or unreadable
+      ({{ release_kiosk_torque_discovery.stderr | default('') | trim }}). Leave exactly one
+      configured adapter attached, or none, before releasing.
+    quiet: true
+  when: release_kiosk_torque_host_managed | bool
+
 - name: Prepare the kiosk hotcorner transaction
   ansible.builtin.import_tasks: prepare_hotcorner.yml
   when: manage_kiosk_browser | default(false) | bool
@@ -566,6 +607,7 @@
         + ([{'src': release_kiosk_candidate_compose, 'dest': '/etc/raspi-release/client-compose.yml', 'mode': '0600'}] if release_kiosk_services | length > 0 and not (release_torque_cutover | default(false) | bool) else [])
         + ([{'src': release_kiosk_stage_dir ~ '/nfc-agent.env', 'dest': release_kiosk_project_dir ~ '/clients/nfc-agent/.env', 'mode': '0600'}] if 'nfc-agent' in release_kiosk_services else [])
         + ([{'src': release_kiosk_stage_dir ~ '/barcode-agent.env', 'dest': release_kiosk_project_dir ~ '/clients/barcode-agent/.env', 'mode': '0600'}] if 'barcode-agent' in release_kiosk_services else [])
+        + (release_kiosk_torque_host_files if 'torque-agent' in release_kiosk_services and not (release_torque_cutover | default(false) | bool) else [])
         + ([{'src': release_kiosk_stage_dir ~ '/torque-agent.env', 'dest': release_kiosk_project_dir ~ '/clients/torque-agent/.env', 'mode': '0600'}] if 'torque-agent' in release_kiosk_services else [])
       }}
 
