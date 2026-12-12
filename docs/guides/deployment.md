@@ -272,7 +272,7 @@ PR がこの種類の変更を含むときは、デプロイ影響の表の `Req
 2. Pi5 の server ロール(`infrastructure/ansible/roles/server/`)
    - 届かない理由: 標準の経路は server ロールを通らない。`server-config-release.yml`(host-config-only)も標準の入口からは呼ばれない。
    - 届け方: 変えた task ファイルに合う専用 playbook を、Pi5 の checkout で `--limit raspberrypi5` を付け、まず `--check --diff`、次に本適用する(形は [夜間セキュリティレビュー Runbook](../runbooks/nightly-security-review.md) の例と同じ)。
-     - `malware.yml`(ClamAV、Trivy、改ざん検査、logrotate): `prepare-pi5-security-scans.yml`
+     - `malware-files.yml`(スキャンのスクリプト、cron、logrotate)は例外。`monitoring.yml` と同じく、標準反映の最後に届く。`malware.yml` の導入部分(ClamAV・Trivy の apt とダウンロード、サービスの停止): `prepare-pi5-security-scans.yml`
      - `monitoring.yml`(security-monitor、storage-maintenance、backup-verify)は例外。Pi5 を含む通常の標準反映で、Pi5 の更新成功後、対象の Pi4・Pi3 の play に続いて反映される。
      - `security.yml`(UFW、fail2ban、sshd、不要サービスの停止): `harden-server-ports.yml`。`monitoring.yml` も一緒に当たる。UFW の `ufw default` などは `command` で、`--check` では飛ばされて差分に出ないが、本適用では毎回 inventory の値どおりに流れ直す。`--check --diff` で確かめられるのはテンプレートのファイルの差分だけである。
      - `security-review.yml`: `prepare-pi5-security-review.yml`

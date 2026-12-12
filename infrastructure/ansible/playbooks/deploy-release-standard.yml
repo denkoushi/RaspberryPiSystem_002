@@ -433,7 +433,7 @@
   roles:
     - role: release_signage
 
-- name: Apply Pi5 monitoring after the client release waves
+- name: Apply Pi5 monitoring and malware scan files after the client release waves
   hosts: server
   connection: local
   gather_facts: false
@@ -446,7 +446,7 @@
     # Only raspberrypi5 runs this play, so staging paths are not affected.
     repo_path: /opt/RaspberryPiSystem_002
   tasks:
-    - name: Exclude weekly OS updates while the Pi5 monitoring files change
+    - name: Exclude weekly OS updates while the Pi5 monitoring and malware scan files change
       when:
         - inventory_hostname == 'raspberrypi5'
         - release_pi5_healthy | default(false) | bool
@@ -461,8 +461,13 @@
             name: server
             tasks_from: monitoring
 
-        - name: Restart changed monitoring timers before the release marker clears
+        - name: Restart changed monitoring timers before the scan files and the release marker
           ansible.builtin.meta: flush_handlers
+
+        - name: Apply the Business Pi5 malware scan scripts, cron schedules and logrotate config
+          ansible.builtin.import_role:
+            name: server
+            tasks_from: malware-files
       always:
-        - name: Clear the release marker after the Pi5 monitoring tasks
+        - name: Clear the release marker after the Pi5 monitoring and malware scan tasks
           ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/os-security-update-release-end.yml"

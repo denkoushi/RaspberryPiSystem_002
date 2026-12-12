@@ -3476,13 +3476,19 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         self.assertNotIn("vars_files", play)
         guard, = play["tasks"]
         self.assertEqual(play["vars"], {"repo_path": "/opt/RaspberryPiSystem_002"})
-        start, monitoring, flush = guard["block"]
+        start, monitoring, flush, malware_files = guard["block"]
         self.assertEqual(flush["ansible.builtin.meta"], "flush_handlers")
         self.assertIn("os-security-update-release-start.yml", start["ansible.builtin.import_tasks"])
         self.assertIn("os-security-update-release-end.yml", guard["always"][0]["ansible.builtin.import_tasks"])
         self.assertEqual(monitoring["ansible.builtin.import_role"], {
             "name": "server", "tasks_from": "monitoring",
         })
+        self.assertEqual(malware_files["ansible.builtin.import_role"], {
+            "name": "server", "tasks_from": "malware-files",
+        })
+        tasks = yaml.safe_load((ROOT / "infrastructure/ansible/roles/server/tasks/malware-files.yml").read_text())
+        forbidden = {"ansible.builtin." + m for m in ("apt", "get_url", "command", "shell", "apt_repository", "systemd")}
+        self.assertFalse([t["name"] for t in tasks if forbidden & set(t)])
         self.assertEqual(guard["when"], [
             "inventory_hostname == 'raspberrypi5'",
             "release_pi5_healthy | default(false) | bool",
