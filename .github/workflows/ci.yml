@@ -1513,7 +1513,7 @@ jobs:
 
       - name: Run retrieval tests
         working-directory: scripts/hermes-search
-        run: node --test retrieval/
+        run: node --test *.test.mjs retrieval/*.test.mjs
 
   ci-required:
     name: ci-required
