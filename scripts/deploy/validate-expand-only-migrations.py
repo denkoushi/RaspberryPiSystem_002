@@ -113,6 +113,14 @@ ALLOW_PROCEDURE_VIDEO_LINK_SCENE_FOREIGN_KEY = re.compile(
     r'(?i:REFERENCES)\s+"ProcedureVideoScene"\s*\(\s*"id"\s*\)\s+'
     r"(?i:ON)\s+(?i:DELETE)\s+(?i:RESTRICT)\s+(?i:ON)\s+(?i:UPDATE)\s+(?i:CASCADE)$"
 )
+_ALLOWED_EXACT_STATEMENTS = (
+    ALLOW_SETTING_HISTORY_DROP_NOT_NULL,
+    ALLOW_PROCEDURE_MATERIAL_PDF_ADD_VALUE,
+    ALLOW_PROCEDURE_MANUAL_COMMON_ADD_VALUE,
+    ALLOW_KNOWLEDGE_RANK_CHECK_EXPANSION,
+    ALLOW_PROCEDURE_MATERIAL_WORK_INSTRUCTION_ADD_VALUE,
+    ALLOW_PROCEDURE_VIDEO_LINK_SCENE_FOREIGN_KEY,
+)
 BUILTIN_COLUMN_TYPE = re.compile(
     r"^(?:(?:BOOL|BOOLEAN)|"
     r"(?:INT2|SMALLINT|INT4|INT|INTEGER|INT8|BIGINT)|"
@@ -366,16 +374,8 @@ def validate_statement(
     if not _balanced_parentheses(code):
         raise ValueError(f"unbalanced parentheses in {label}: {statement.text[:120]}")
 
-    if ALLOW_SETTING_HISTORY_DROP_NOT_NULL.fullmatch(statement.text.strip()) is not None:
-        return
-
-    if ALLOW_PROCEDURE_MATERIAL_PDF_ADD_VALUE.fullmatch(statement.text.strip()) is not None:
-        return
-
-    if ALLOW_PROCEDURE_MANUAL_COMMON_ADD_VALUE.fullmatch(statement.text.strip()) is not None:
-        return
-
-    if ALLOW_KNOWLEDGE_RANK_CHECK_EXPANSION.fullmatch(statement.text.strip()) is not None:
+    text = statement.text.strip()
+    if any(pattern.fullmatch(text) is not None for pattern in _ALLOWED_EXACT_STATEMENTS):
         return
 
     create_table = CREATE_TABLE.match(code)
@@ -412,14 +412,6 @@ def validate_statement(
             and not _has_top_level_comma(code)
         ):
             return
-
-    if (
-        ALLOW_PROCEDURE_MATERIAL_WORK_INSTRUCTION_ADD_VALUE.fullmatch(statement.text.strip())
-        is not None
-    ):
-        return
-    if ALLOW_PROCEDURE_VIDEO_LINK_SCENE_FOREIGN_KEY.fullmatch(statement.text.strip()) is not None:
-        return
 
     raise ValueError(f"disallowed statement in {label}: {statement.text[:120]}")
 
