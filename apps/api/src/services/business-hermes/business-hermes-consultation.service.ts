@@ -51,7 +51,7 @@ import {
   type ConsultationEvidence,
 } from './business-hermes-evidence.js';
 import { isSignageCanvasLayout } from '../signage/signage-layout.types.js';
-import { waitForRuntimeReady } from './business-hermes-runtime-ready.js';
+import { holdBusinessHermesRuntime } from './business-hermes-runtime-ready.js';
 import { businessHermesSourceDefinition, kioskOperationGuideSourceDefinition, businessHermesSourceDefinitionList } from './business-hermes-source-adapters.js';
 
 import { isOperationHowToQuestion, kioskOperationGuide, type KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
@@ -1033,7 +1033,9 @@ export class BusinessHermesConsultationService {
       const families = await this.resolveFamilies(voiceTurn.question);
       if (this.operationGuide.matchStrength(voiceTurn.question, { families }) !== 'none') retriedGuideFamilies = families;
     }
-    const sourceGrounding = scanValue || directGuide || directTrouble || continuedFamilies || retriedGuideFamilies || voiceTurn?.direct ? undefined : this.deps.openJevGrounder
+    // Only a voice answer that was actually produced skips grounding; a fallback grounds as usual.
+    const voiceText = voiceTurn?.direct ? await voiceAnswer.directText(voiceTurn, clientDeviceId) : null;
+    const sourceGrounding = scanValue || directGuide || directTrouble || continuedFamilies || retriedGuideFamilies || voiceText ? undefined : this.deps.openJevGrounder
       ? await this.deps.openJevGrounder({ request: groundingRequest, references: storedEvidenceForCase,
         history: consultation.messages.slice(-8).map(({ role, content, recordIds }) => ({ role, content, recordIds })) })
       : firstQuestion && this.deps.openJevIntentSelector ? undefined
@@ -1054,7 +1056,6 @@ export class BusinessHermesConsultationService {
     } });
     if (measurement) measurement.userMessageId = userMessage.id;
     if (externalSignal?.aborted) return this.failure(consultationId, 'HERMES_TIMEOUT');
-    const voiceText = voiceTurn?.direct ? await voiceAnswer.directText(voiceTurn, clientDeviceId) : null;
     if (voiceTurn && voiceText) return voiceAnswer.store({ db: this.db, get: (id) => this.get(id), failure: (id, code) => this.failure(id, code), appendReceipt: (route, question) => this.appendRouteReceipt(route, false, true, question) }, consultationId, voiceText, voiceTurn, measurement, firstQuestion ? voiceTurn.question : undefined);
     if (directTrouble && intentQuestion) {
       return this.handleTroubleReport(consultationId, intentQuestion, clientDeviceId, measurement);
@@ -1647,23 +1648,8 @@ export class BusinessHermesConsultationService {
     const timeout = setTimeout(() => controller.abort(), Math.max(500, Math.min(300_000, config.timeoutMs ?? 180_000)));
     try {
       if (runtime) {
-        controller.signal.throwIfAborted();
-        const ready = runtime.ensureReady('business_hermes');
-        try {
-          await waitForRuntimeReady(ready, controller.signal);
-          runtimeHeld = true;
-        } catch (error) {
-          if (error instanceof Error && error.name === 'AbortError') {
-            // The shared runtime preparation must finish for its own lease
-            // accounting, but this consultation no longer waits for it.
-            void ready.then(
-              () => runtime.release('business_hermes'),
-              () => undefined
-            ).catch(() => undefined);
-            throw error;
-          }
-          throw error;
-        }
+        await holdBusinessHermesRuntime(runtime, controller.signal);
+        runtimeHeld = true;
       }
       controller.signal.throwIfAborted();
       if (measurement) measurement.runtimeReadyMs = performance.now() - started;

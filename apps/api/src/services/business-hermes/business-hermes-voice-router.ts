@@ -6,7 +6,7 @@ import { getInferenceRuntime } from '../inference/inference-runtime.js';
 import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
 import type { LocalLlmRuntimeControllerPort } from '../inference/runtime/local-llm-runtime-control.port.js';
 import type { TextCompletionPort } from '../inference/ports/text-completion.port.js';
-import { waitForRuntimeReady } from './business-hermes-runtime-ready.js';
+import { holdBusinessHermesRuntime } from './business-hermes-runtime-ready.js';
 
 /**
  * 声の質問を、業務 LLM(今動いているモデルのどれでも)に1回だけ聞いて種類に振り分ける。
@@ -90,15 +90,8 @@ export class BusinessHermesVoiceRouter {
     let held = false;
     try {
       if (runtime) {
-        const ready = runtime.ensureReady('business_hermes');
-        try {
-          await waitForRuntimeReady(ready, controller.signal);
-          held = true;
-        } catch (error) {
-          // The shared preparation still finishes for its own lease accounting; release it then.
-          void ready.then(() => runtime.release('business_hermes'), () => undefined).catch(() => undefined);
-          throw error;
-        }
+        await holdBusinessHermesRuntime(runtime, controller.signal);
+        held = true;
       }
       const generated = await (this.deps.completion ?? getInferenceRuntime().createTextCompletionPort()).complete({
         useCase: 'business_hermes', maxTokens: 150, temperature: 0, enableThinking: false, jsonOutput: true,

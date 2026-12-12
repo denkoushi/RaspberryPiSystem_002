@@ -14,7 +14,7 @@ export type GrindingBoardItemView = Pick<GrindingPlanningBoardItem,
 
 export type GrindingAnswerDeps = {
   siteKeyForDevice?: (clientDeviceId: string) => Promise<string | null>;
-  readBoardItems?: (siteKey: string) => Promise<ReadonlyArray<GrindingBoardItemView>>;
+  readBoardItems?: (siteKey: string) => Promise<ReadonlyArray<GrindingBoardItemView> | null>;
 };
 
 const MACHINES_SPOKEN = 4;
@@ -29,7 +29,8 @@ async function defaultSiteKeyForDevice(clientDeviceId: string): Promise<string |
   return siteKey && isGrindingScanSiteKey(siteKey) ? siteKey : null;
 }
 
-async function defaultReadBoardItems(siteKey: string): Promise<ReadonlyArray<GrindingBoardItemView>> {
+/** null when the board could not be read whole (too many pages, or the snapshot changed between pages). */
+async function defaultReadBoardItems(siteKey: string): Promise<ReadonlyArray<GrindingBoardItemView> | null> {
   const items: GrindingBoardItemView[] = [];
   let cursor = 0;
   let snapshotId: string | undefined;
@@ -39,12 +40,13 @@ async function defaultReadBoardItems(siteKey: string): Promise<ReadonlyArray<Gri
       siteKey, category: 'grinding', view: 'resource', completionFilter: 'incomplete', includeLoad: false,
       pageSize: BOARD_PAGE_SIZE, cursor, snapshotId
     });
+    if (snapshotId && board.snapshotId !== snapshotId) return null;
     items.push(...board.items);
-    if (!board.nextCursor) break;
+    if (!board.nextCursor) return items;
     cursor = Number(board.nextCursor);
     snapshotId = board.snapshotId;
   }
-  return items;
+  return null;
 }
 
 function partLabel(item: GrindingBoardItemView): string {
@@ -62,7 +64,9 @@ export class BusinessHermesGrindingAnswer {
     if (!clientDeviceId) return null;
     const siteKey = await (this.deps.siteKeyForDevice ?? defaultSiteKeyForDevice)(clientDeviceId);
     if (!siteKey) return null;
-    const open = (await (this.deps.readBoardItems ?? defaultReadBoardItems)(siteKey)).filter((item) => !item.isCompleted);
+    const items = await (this.deps.readBoardItems ?? defaultReadBoardItems)(siteKey);
+    if (!items) return null;
+    const open = items.filter((item) => !item.isCompleted);
     const lead = `${restatement.replace(/[。.]$/u, '')}ですね。`;
     if (kind === 'grinding_arrived') {
       const arrived = open.filter((item) => item.arrived === true);
