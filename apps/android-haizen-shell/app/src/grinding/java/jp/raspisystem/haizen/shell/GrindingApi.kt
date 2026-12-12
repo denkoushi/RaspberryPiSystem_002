@@ -1,6 +1,5 @@
 package jp.raspisystem.haizen.shell
 
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -51,30 +50,23 @@ internal class GrindingApi(private val key: String) {
         return entry.resourceCd
     }
 
-    /** [alternatives] are same-reading domain readings of [text]; the chat picks one by context. */
-    class Transcript(val text: String, val alternatives: JSONArray?)
-
-    fun transcribe(wav: ByteArray): Transcript {
+    fun transcribe(wav: ByteArray): String {
         val boundary = UUID.randomUUID().toString()
         val header = "--$boundary\r\nContent-Disposition: form-data; name=\"context\"\r\n\r\ngrinding-chat\r\n" +
             "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
             "Content-Type: audio/wav\r\n\r\n"
-        val response = request("assembly/procedure-documents/dictation/transcribe",
+        return request("assembly/procedure-documents/dictation/transcribe",
             header.toByteArray() + wav + "\r\n--$boundary--\r\n".toByteArray(),
-            "multipart/form-data; boundary=$boundary", 30_000)
-        return Transcript(response.getString("text").trim(), response.optJSONArray("alternatives"))
+            "multipart/form-data; boundary=$boundary", 30_000).getString("text").trim()
     }
 
     fun createConsultation(): String =
         postJson("assembly/business-hermes/consultations", JSONObject().put("title", "研削の声"), 30_000)
             .getJSONObject("consultation").getString("id")
 
-    fun chat(id: String, text: String, alternatives: JSONArray?): String {
-        val body = JSONObject().put("consultationId", id).put("message", text).put("inputMode", "voice")
-        if (alternatives != null && alternatives.length() > 0) {
-            body.put("speechAlternatives", JSONArray(List(minOf(alternatives.length(), 3)) { alternatives.get(it) }))
-        }
-        val response = postJson("assembly/business-hermes/chat", body, 190_000)
+    fun chat(id: String, text: String): String {
+        val response = postJson("assembly/business-hermes/chat",
+            JSONObject().put("consultationId", id).put("message", text), 190_000)
         return sequenceOf("message", "clarificationMessage")
             .mapNotNull { response.opt(it) as? String }.firstOrNull { it.isNotBlank() } ?: throw Rejected()
     }
