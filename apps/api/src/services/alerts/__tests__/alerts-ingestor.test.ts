@@ -5,9 +5,7 @@ import os from 'os';
 import { AlertSeverity, AlertChannel, AlertDeliveryStatus } from '@prisma/client';
 
 const notices = vi.hoisted(() => ({ expire: vi.fn(), deliver: vi.fn() }));
-vi.mock('../../kiosk-inquiry/system-notice-sources.js', () => ({
-  expireFileAlertNotice: notices.expire, deliverFileAlertNotice: notices.deliver
-}));
+const noticeHandlers = { expireFileAlertNotice: notices.expire, deliverFileAlertNotice: notices.deliver };
 
 // Prismaのモック（AlertsIngestorのインポート前にモックを設定）
 const mockLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() }));
@@ -147,7 +145,7 @@ describe('AlertsIngestor (Phase2)', () => {
       updatedAt: new Date()
     } as any);
 
-    const ingestor = new AlertsIngestor();
+    const ingestor = new AlertsIngestor(noticeHandlers);
     await ingestor.ingestOnceNow();
 
     expect(mockAlertUpsert).toHaveBeenCalledTimes(1);
@@ -168,7 +166,7 @@ describe('AlertsIngestor (Phase2)', () => {
   it('expires the previous episode before persisting a new occurrence, then delivers it', async () => {
     const timestamp = new Date().toISOString();
     await writeAlert(tmpDir, 'alert-notice.json', { id: 'notice-test', type: 'rkhunter-warning', timestamp });
-    await new AlertsIngestor().ingestOnceNow();
+    await new AlertsIngestor(noticeHandlers).ingestOnceNow();
     expect(notices.expire).toHaveBeenCalledWith('rkhunter-warning', new Date(timestamp));
     expect(notices.deliver).toHaveBeenCalledWith('rkhunter-warning', new Date(timestamp), undefined, undefined);
     expect(notices.expire.mock.invocationCallOrder[0]).toBeLessThan(mockAlertUpsert.mock.invocationCallOrder[0]);
@@ -181,7 +179,7 @@ describe('AlertsIngestor (Phase2)', () => {
     await writeAlert(tmpDir, 'alert-recovered.json', {
       id: 'recovery', type: 'pi5-watchdog-recovered', message, timestamp
     });
-    await new AlertsIngestor().ingestOnceNow();
+    await new AlertsIngestor(noticeHandlers).ingestOnceNow();
     expect(mockAlertUpsert).toHaveBeenCalledOnce();
     expect(notices.deliver).toHaveBeenCalledWith('pi5-watchdog-recovered', new Date(timestamp), undefined, message);
     expect(mockAlertDeliveryUpsert).not.toHaveBeenCalled();
@@ -230,7 +228,7 @@ describe('AlertsIngestor (Phase2)', () => {
       updatedAt: new Date()
     } as any);
 
-    const ingestor = new AlertsIngestor();
+    const ingestor = new AlertsIngestor(noticeHandlers);
     await ingestor.ingestOnceNow();
 
     // 2回目も実行しても、upsertなので重複作成されない
@@ -248,7 +246,7 @@ describe('AlertsIngestor (Phase2)', () => {
       acknowledged: false
     });
 
-    const ingestor = new AlertsIngestor();
+    const ingestor = new AlertsIngestor(noticeHandlers);
     await ingestor.ingestOnceNow();
 
     expect(mockAlertUpsert).not.toHaveBeenCalled();
@@ -262,7 +260,7 @@ describe('AlertsIngestor (Phase2)', () => {
       acknowledged: false
     });
 
-    const ingestor = new AlertsIngestor();
+    const ingestor = new AlertsIngestor(noticeHandlers);
     await ingestor.ingestOnceNow();
 
     expect(mockAlertUpsert).not.toHaveBeenCalled();
@@ -271,7 +269,7 @@ describe('AlertsIngestor (Phase2)', () => {
   it('skips invalid JSON files', async () => {
     await fs.writeFile(path.join(tmpDir, 'alert-invalid.json'), 'invalid json content', 'utf-8');
 
-    const ingestor = new AlertsIngestor();
+    const ingestor = new AlertsIngestor(noticeHandlers);
     await ingestor.ingestOnceNow();
 
     expect(mockAlertUpsert).not.toHaveBeenCalled();
@@ -287,7 +285,7 @@ describe('AlertsIngestor (Phase2)', () => {
   it('warns about the same invalid file only once', async () => {
     await fs.writeFile(path.join(tmpDir, 'alert-invalid.json'), 'invalid json content', 'utf-8');
 
-    const ingestor = new AlertsIngestor();
+    const ingestor = new AlertsIngestor(noticeHandlers);
     await ingestor.ingestOnceNow();
     await ingestor.ingestOnceNow();
 
@@ -300,7 +298,7 @@ describe('AlertsIngestor (Phase2)', () => {
   it('keeps empty file skips at debug', async () => {
     const filePath = path.join(tmpDir, 'alert-empty.json');
     await fs.writeFile(filePath, '');
-    await new AlertsIngestor().ingestOnceNow();
+    await new AlertsIngestor(noticeHandlers).ingestOnceNow();
     expect(mockLogger.warn).not.toHaveBeenCalled();
     expect(mockLogger.debug).toHaveBeenCalledWith({ filePath }, '[AlertsIngestor] Empty alert file, skipping');
   });
@@ -308,7 +306,7 @@ describe('AlertsIngestor (Phase2)', () => {
   it('warns on read failure with the file path', async () => {
     const filePath = path.join(tmpDir, 'alert-unreadable.json');
     await fs.mkdir(filePath);
-    await new AlertsIngestor().ingestOnceNow();
+    await new AlertsIngestor(noticeHandlers).ingestOnceNow();
     expect(mockLogger.warn).toHaveBeenCalledWith(
       { filePath }, '[AlertsIngestor] Failed to read/parse alert file, skipping'
     );
@@ -317,7 +315,7 @@ describe('AlertsIngestor (Phase2)', () => {
   it('runs cleanup at most once per day and only when ingest is enabled', async () => {
     const now = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
-    const ingestor = new AlertsIngestor();
+    const ingestor = new AlertsIngestor(noticeHandlers);
     try {
       process.env.ALERTS_DB_INGEST_ENABLED = 'false';
       await ingestor.ingestOnceNow();
@@ -378,7 +376,7 @@ describe('AlertsIngestor (Phase2)', () => {
       updatedAt: new Date()
     } as any);
 
-    const ingestor = new AlertsIngestor();
+    const ingestor = new AlertsIngestor(noticeHandlers);
     await ingestor.ingestOnceNow();
 
     expect(mockAlertUpsert).toHaveBeenCalledTimes(1);

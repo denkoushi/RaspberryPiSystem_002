@@ -1,6 +1,5 @@
 import { promises as fs } from 'fs';
 import path from 'path';
-import { deliverFileAlertNotice, expireFileAlertNotice } from '../kiosk-inquiry/system-notice-sources.js';
 import { prisma } from '../../lib/prisma.js';
 import { logger } from '../../lib/logger.js';
 import { runExclusiveSchedulerTick } from '../../lib/exclusive-scheduler-tick.js';
@@ -57,7 +56,19 @@ async function readAlert(filePath: string): Promise<AlertFile | null> {
   }
 }
 
+export type AlertNoticeHandlers = {
+  expireFileAlertNotice: (type: string | undefined, timestamp: Date) => Promise<unknown>;
+  deliverFileAlertNotice: (
+    type: string | undefined,
+    timestamp: Date,
+    now: undefined,
+    message: string | undefined
+  ) => Promise<unknown>;
+};
+
 export class AlertsIngestor {
+  constructor(private readonly notices: AlertNoticeHandlers) {}
+
   private timer: NodeJS.Timeout | null = null;
   private isRunning = false;
   private readonly tickExclusive = { locked: false };
@@ -191,7 +202,7 @@ export class AlertsIngestor {
       }
 
       try {
-        await expireFileAlertNotice(alert.type, timestamp);
+        await this.notices.expireFileAlertNotice(alert.type, timestamp);
         // Alertをupsert（idで一意化）
         await prisma.alert.upsert({
           where: { id: alert.id },
@@ -223,7 +234,7 @@ export class AlertsIngestor {
           }
         });
 
-        await deliverFileAlertNotice(alert.type, timestamp, undefined, alert.message);
+        await this.notices.deliverFileAlertNotice(alert.type, timestamp, undefined, alert.message);
 
         // Mac watchdog recovery is Chat-only; existing alert delivery policies stay unchanged.
         if (alert.type === 'pi5-watchdog-recovered') {
@@ -274,9 +285,9 @@ export class AlertsIngestor {
 // Singleton instance (same pattern as other schedulers)
 let ingestorInstance: AlertsIngestor | null = null;
 
-export function getAlertsIngestor(): AlertsIngestor {
+export function getAlertsIngestor(notices: AlertNoticeHandlers): AlertsIngestor {
   if (!ingestorInstance) {
-    ingestorInstance = new AlertsIngestor();
+    ingestorInstance = new AlertsIngestor(notices);
   }
   return ingestorInstance;
 }
