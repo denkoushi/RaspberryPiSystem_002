@@ -822,14 +822,8 @@ export class AssemblyTorqueTraceabilityService {
 
   private async resultForExisting(
     sessionId: string,
-    record: {
-      id: string;
-      sessionId: string;
-      templateBoltId: string;
-      accepted: boolean;
-      judgement: string;
-      ignoredReason: string | null;
-    }
+    record: { id: string; sessionId: string; templateBoltId: string; accepted: boolean; judgement: string }
+      & { ignoredReason: string | null; recordedAt: Date }
   ): Promise<{ session: AssemblyWorkSessionDetail; outcome: TraceabilityOutcome }> {
     if (record.sessionId !== sessionId) {
       throw new ApiError(409, '同じ端末イベントIDが別の作業セッションで既に使用されています', undefined, 'EVENT_SESSION_MISMATCH');
@@ -837,14 +831,19 @@ export class AssemblyTorqueTraceabilityService {
     const session = await prisma.assemblyWorkSession.findUnique({ where: { id: sessionId }, include: assemblyWorkSessionDetailInclude });
     if (!session) throw new ApiError(404, '作業セッションが見つかりません');
     const rejected = record.judgement === 'IGNORED';
-    // 再送でも、最初の応答と同じくやり直しが要るかを返す(最初の応答が届かなかったときのため)。
+    // 再送でも、最初の応答と同じくやり直しが要るかを返す(最初の応答が届かなかったときのため)。その記録までの行で数える。
     const bolt = session.template.areas.flatMap((area) => area.bolts).find((candidate) => candidate.id === record.templateBoltId);
     const requiresAreaRestart =
       !rejected &&
       !record.accepted &&
       record.ignoredReason === null &&
       bolt !== undefined &&
-      countUpperLimitNgAttempts(session.torqueRecords, bolt.id, bolt, null) >= UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD;
+      countUpperLimitNgAttempts(
+        session.torqueRecords.filter((candidate) => candidate.recordedAt.getTime() <= record.recordedAt.getTime()),
+        bolt.id,
+        bolt,
+        null
+      ) >= UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD;
     return {
       session,
       outcome: {

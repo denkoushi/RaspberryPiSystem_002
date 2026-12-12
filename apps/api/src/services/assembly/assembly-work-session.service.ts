@@ -26,9 +26,9 @@ import {
 } from './assembly-transaction.js';
 import { lockAssemblyWorkId } from './assembly-work-id-lock.js';
 import { lockAssemblyWorkUnits } from './assembly-work-unit-lock.repository.js';
-import { TorqueUnitConverter, UnsupportedTorqueUnitError } from '../torque-wrenches/torque-unit-converter.js';
 import {
   countUpperLimitNgAttempts,
+  toNewtonMetresOrNull,
   UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD
 } from '../torque-wrenches/torque-upper-limit-ng.policy.js';
 export { assemblyWorkSessionDetailInclude, type AssemblyWorkSessionDetail } from './assembly-work-session-detail.js';
@@ -174,15 +174,6 @@ function allBoltsComplete(session: AssemblyWorkSessionDetail): boolean {
 
 function nextAttempt(session: AssemblyWorkSessionDetail, boltId: string): number {
   return session.torqueRecords.filter((record) => record.templateBoltId === boltId).length + 1;
-}
-
-function manualValueInNewtonMetres(value: number, boltUnit: string): Prisma.Decimal | null {
-  try {
-    return TorqueUnitConverter.toNewtonMetres(value, boltUnit);
-  } catch (error) {
-    if (error instanceof UnsupportedTorqueUnitError) return null;
-    throw error;
-  }
 }
 
 function recentlyAcceptedDuplicate(session: AssemblyWorkSessionDetail, now: Date): boolean {
@@ -577,7 +568,7 @@ export class AssemblyWorkSessionService {
       const attempt = nextAttempt(session, current.bolt.id);
       // 手入力の数字はボルトの単位で打つ約束。記録にはその単位と N·m の値も残す。
       const inputUnit = current.bolt.unit;
-      const valueNm = manualValueInNewtonMetres(input.value, inputUnit);
+      const valueNm = toNewtonMetresOrNull(input.value, inputUnit);
 
       if (recentlyAcceptedDuplicate(session, now)) {
         await tx.assemblyTorqueRecord.create({

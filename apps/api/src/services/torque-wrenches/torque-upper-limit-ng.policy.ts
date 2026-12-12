@@ -20,7 +20,8 @@ type TorqueRecordForUpperLimitCount = TorqueReading & {
   ignoredReason: string | null;
 };
 
-function toNewtonMetresOrNull(value: Prisma.Decimal.Value, unit: string): Prisma.Decimal | null {
+/** 換算できない単位のときは null。 */
+export function toNewtonMetresOrNull(value: Prisma.Decimal.Value, unit: string): Prisma.Decimal | null {
   try {
     return TorqueUnitConverter.toNewtonMetres(value, unit);
   } catch (error) {
