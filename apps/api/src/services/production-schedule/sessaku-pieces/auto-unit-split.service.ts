@@ -52,7 +52,7 @@ export function autoUnitSplitCandidates(items: readonly GrindingPlanningBoardIte
     && (item.kind === 'piece' || item.pieceSetVersion === undefined || !parentsWithPieces.has(item.itemId))
     && item.fseiban.trim() !== '********' && item.fseiban.trim() !== '' && item.fhincd.trim() !== '' && item.processOrder.trim() !== ''
     && item.originalResourceCd != null && isCutting(item.originalResourceCd)
-    && item.effectiveResourceCd != null && isPlanningBoardUnitSplitEnabled(item.effectiveResourceCd, capacity.unitSplitEnabledByResource) && !item.isCompleted && !item.quantityWarning
+    && isPlanningBoardUnitSplitEnabled(item.effectiveResourceCd, capacity.unitSplitEnabledByResource) && !item.isCompleted && !item.quantityWarning
     && (item.parentPlannedQuantity == null || item.parentPlannedQuantity >= 2 && item.parentPlannedQuantity <= 50)
     && Number.isSafeInteger(item.plannedQuantity) && item.plannedQuantity! >= 2 && item.plannedQuantity! <= 50
     && isFirstAutoUnitSplitProcess(item, items));

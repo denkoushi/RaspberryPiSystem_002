@@ -49,7 +49,7 @@ export async function mutateSessakuPieceOperationConfiguration(input: Request, d
       const firstSplit = [...(piece.opSplits ?? [])].sort((a, b) => a.fromOpNo - b.fromOpNo)[0];
       if (firstSplit && resolve(firstSplit.leadingSourceResourceCd ?? firstSplit.sourceResourceCd) !== ('resourceCd' in params ? resolve(params.resourceCd) : null)) conflict();
       const capacity = await getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey }, tx);
-      if (!piece.opSplits?.length && !(item.effectiveResourceCd != null && isPlanningBoardUnitSplitEnabled(item.effectiveResourceCd, capacity.unitSplitEnabledByResource))) conflict('PIECE_NOT_UNIT');
+      if (!piece.opSplits?.length && !isPlanningBoardUnitSplitEnabled(item.effectiveResourceCd, capacity.unitSplitEnabledByResource)) conflict('PIECE_NOT_UNIT');
     }
     // Configure units whose leading bars are on any member of the same-model group.
     const targets = configure ? c.set.pieces.filter((candidate) => candidate.quantity === 1 && !candidate.isCompleted && (candidate.id === piece.id

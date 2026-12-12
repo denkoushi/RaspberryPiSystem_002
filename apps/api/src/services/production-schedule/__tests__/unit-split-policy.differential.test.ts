@@ -6,7 +6,7 @@ import * as legacyApi from './legacy/planning-board-unit-split-policy.api.js';
 import * as kiosk from './legacy/planning-board-unit-split-policy.web.js';
 
 const sharedForApi = (cd: string | null, settings?: GrindingPlanningBoardResourceCapacityResponse) =>
-  cd != null && isPlanningBoardUnitSplitEnabled(cd, settings?.unitSplitEnabledByResource);
+  isPlanningBoardUnitSplitEnabled(cd, settings?.unitSplitEnabledByResource);
 
 const resourceCds = fc.oneof(
   fc.constantFrom('021', '022', '305', '21', ' 021', '021+022', '', 'constructor', 'toString', '__proto__', 'hasOwnProperty'),

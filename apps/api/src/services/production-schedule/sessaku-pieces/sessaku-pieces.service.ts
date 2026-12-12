@@ -457,7 +457,7 @@ export async function splitSessakuPieces(params: SessakuPiecesSplitRequest & { s
       const item = params.targetPieceId
         ? c.current.pieces.find((item) => item.pieceId === params.targetPieceId)
         : c.current.parents.find((item) => item.itemId === params.parentItemId);
-      if (c.set?.autoUnitSplitHeldAt || !item || !(item.effectiveResourceCd != null && isPlanningBoardUnitSplitEnabled(item.effectiveResourceCd, c.current.resourceCapacity!.unitSplitEnabledByResource))
+      if (c.set?.autoUnitSplitHeldAt || !item || !isPlanningBoardUnitSplitEnabled(item.effectiveResourceCd, c.current.resourceCapacity!.unitSplitEnabledByResource)
         || !Number.isSafeInteger(c.plannedQuantity) || c.plannedQuantity! < 2 || c.plannedQuantity! > 50
         || !Number.isSafeInteger(item.plannedQuantity) || item.plannedQuantity! < 2 || item.plannedQuantity! > 50) {
         conflict('AUTO_UNIT_SPLIT_INELIGIBLE');

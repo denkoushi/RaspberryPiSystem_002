@@ -476,7 +476,7 @@ function expandSessakuPieces(
       const partMinutes = minutesByPart.get(JSON.stringify([effectiveResourceCd, parent.fhincd.trim()]));
       const ops = partMinutes?.ops ?? [];
       const opNos = new Set(ops.map((op) => op.opNo));
-      const unitFields = effectiveResourceCd != null && isPlanningBoardUnitSplitEnabled(effectiveResourceCd, params.resourceCapacity?.unitSplitEnabledByResource) ? {
+      const unitFields = isPlanningBoardUnitSplitEnabled(effectiveResourceCd, params.resourceCapacity?.unitSplitEnabledByResource) ? {
         unitRequiredMinutes: resolvedMinutes.requiredMinutesSource === 'own' && partMinutes
           ? partMinutes.perUnitMinutes * piece.quantity : resolvedMinutes.originalRequiredMinutes,
         setupMinutes: includeSetup && resolvedMinutes.requiredMinutesSource === 'own' ? partMinutes?.setupMinutes ?? 0 : 0,
