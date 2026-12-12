@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import iconv from 'iconv-lite';
 
-import { PROCEDURE_SPEECH_HINTS } from '../src/services/assembly/procedure-speech-hints.js';
+import { getSpeechHintWords, PROCEDURE_SPEECH_HINTS } from '../src/services/assembly/procedure-speech-hints.js';
 
 const CONTEXTS = ['grinding-chat'] as const;
 const SMALL_KANA = new Set('ャュョァィゥェォヮ');
@@ -52,7 +52,7 @@ async function main(): Promise<void> {
   const contexts: Record<string, unknown> = {};
   for (const context of CONTEXTS) {
     const source = PROCEDURE_SPEECH_HINTS[context];
-    const words = source.split('、');
+    const words = getSpeechHintWords(context);
     const kept: { word: string; reading: string }[] = [];
     for (const word of words) {
       const tokens = tokenizer.tokenize(word);

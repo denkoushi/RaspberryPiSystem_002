@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { describe, expect, it } from 'vitest';
 
-import { PROCEDURE_SPEECH_HINTS } from '../procedure-speech-hints.js';
+import { getSpeechHintWords, PROCEDURE_SPEECH_HINTS } from '../procedure-speech-hints.js';
 import { PROCEDURE_SPEECH_HOMOPHONES } from '../procedure-speech-homophones.generated.js';
 import { resolveDomainHomophones } from '../procedure-speech-homophones.js';
 
@@ -35,7 +35,7 @@ describe('generated homophones', () => {
   it.each(Object.keys(PROCEDURE_SPEECH_HOMOPHONES) as (keyof typeof PROCEDURE_SPEECH_HOMOPHONES)[])('%s is fresh', context => {
     const hash = createHash('sha256').update(PROCEDURE_SPEECH_HINTS[context]).digest('hex');
     expect(PROCEDURE_SPEECH_HOMOPHONES[context].sourceHash, 'hints changed: rerun scripts/generate-speech-homophones.ts').toBe(hash);
-    const words = PROCEDURE_SPEECH_HINTS[context].split('、');
+    const words = getSpeechHintWords(context);
     for (const entry of PROCEDURE_SPEECH_HOMOPHONES[context].entries) expect(words).toContain(entry.word);
   });
   it('grinding-chat maps 検索 to 研削', () => {

@@ -3,7 +3,7 @@ import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { createHttpSpeechToTextAdapter } from '../inference/adapters/http-speech-to-text.adapter.js';
 import { SpeechToTextUpstreamError, type SpeechToTextPort } from '../inference/ports/speech-to-text.port.js';
-import { PROCEDURE_SPEECH_HINTS, toWhisperPrompt } from './procedure-speech-hints.js';
+import { getSpeechHintWords, PROCEDURE_SPEECH_HINTS, toWhisperPrompt } from './procedure-speech-hints.js';
 import { PROCEDURE_SPEECH_HOMOPHONES } from './procedure-speech-homophones.generated.js';
 import { resolveDomainHomophones } from './procedure-speech-homophones.js';
 
@@ -40,7 +40,7 @@ export class ProcedureSpeechToTextService {
       try {
         if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && hintKey && Object.hasOwn(PROCEDURE_SPEECH_HOMOPHONES, hintKey)) {
           const context = hintKey as keyof typeof PROCEDURE_SPEECH_HOMOPHONES;
-          const resolved = resolveDomainHomophones(heard, PROCEDURE_SPEECH_HOMOPHONES[context].entries, PROCEDURE_SPEECH_HINTS[context].split('、'));
+          const resolved = resolveDomainHomophones(heard, PROCEDURE_SPEECH_HOMOPHONES[context].entries, getSpeechHintWords(context));
           if (resolved.text !== heard) {
             logger.info({ context: hintKey, replacements: resolved.replacements }, 'assembly_procedure_speech_homophone_candidate');
             // The chat accepts at most 10 pairs per alternative.
