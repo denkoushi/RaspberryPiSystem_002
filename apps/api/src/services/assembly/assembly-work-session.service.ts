@@ -1,5 +1,5 @@
 import { assertClientDeviceOperationScope, type ClientDeviceOperationActor } from '../clients/client-device-resolution.service.js';
-import type { AssemblyTorqueInputSource, Prisma } from '@prisma/client';
+import { Prisma, type AssemblyTorqueInputSource } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import {
@@ -26,6 +26,11 @@ import {
 } from './assembly-transaction.js';
 import { lockAssemblyWorkId } from './assembly-work-id-lock.js';
 import { lockAssemblyWorkUnits } from './assembly-work-unit-lock.repository.js';
+import {
+  countUpperLimitNgAttempts,
+  toNewtonMetresOrNull,
+  UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD
+} from '../torque-wrenches/torque-upper-limit-ng.policy.js';
 export { assemblyWorkSessionDetailInclude, type AssemblyWorkSessionDetail } from './assembly-work-session-detail.js';
 
 export type AssemblyStartInput = {
@@ -169,17 +174,6 @@ function allBoltsComplete(session: AssemblyWorkSessionDetail): boolean {
 
 function nextAttempt(session: AssemblyWorkSessionDetail, boltId: string): number {
   return session.torqueRecords.filter((record) => record.templateBoltId === boltId).length + 1;
-}
-
-function countUpperLimitNgAttempts(session: AssemblyWorkSessionDetail, boltId: string, value: number, upperLimit: number): number {
-  const previous = session.torqueRecords.filter(
-    (record) =>
-      record.templateBoltId === boltId &&
-      record.judgement === 'NG' &&
-      record.value !== null &&
-      Number(record.value) > upperLimit
-  ).length;
-  return previous + (value > upperLimit ? 1 : 0);
 }
 
 function recentlyAcceptedDuplicate(session: AssemblyWorkSessionDetail, now: Date): boolean {
@@ -572,6 +566,9 @@ export class AssemblyWorkSessionService {
       const current = findBoltPosition(session.template, session.currentBoltId);
       if (!current) throw new ApiError(409, '現在の締付箇所がテンプレートに存在しません');
       const attempt = nextAttempt(session, current.bolt.id);
+      // 手入力の数字はボルトの単位で打つ約束。記録にはその単位と N·m の値も残す。
+      const inputUnit = current.bolt.unit;
+      const valueNm = toNewtonMetresOrNull(input.value, inputUnit);
 
       if (recentlyAcceptedDuplicate(session, now)) {
         await tx.assemblyTorqueRecord.create({
@@ -582,6 +579,8 @@ export class AssemblyWorkSessionService {
             inputSource: input.inputSource,
             rawPayload: input.rawPayload as Prisma.InputJsonValue | undefined,
             value: input.value,
+            inputUnit,
+            valueNm,
             judgement: 'IGNORED',
             accepted: false,
             ignoredReason: 'DUPLICATE_WITHIN_1S',
@@ -599,12 +598,10 @@ export class AssemblyWorkSessionService {
         };
       }
 
-      const lower = Number(current.bolt.lowerLimit);
-      const upper = Number(current.bolt.upperLimit);
-      const lo = Math.min(lower, upper);
-      const hi = Math.max(lower, upper);
-      const judgement = input.value >= lo && input.value <= hi ? 'OK' : 'NG';
-      const accepted = judgement === 'OK';
+      // 値と上下限は同じ単位なのでそのまま比べる。上下限は入れ替えない(機器入力と同じ)。
+      const measured = new Prisma.Decimal(input.value);
+      const accepted = measured.gte(current.bolt.lowerLimit) && measured.lte(current.bolt.upperLimit);
+      const judgement = accepted ? 'OK' : 'NG';
       await tx.assemblyTorqueRecord.create({
         data: {
           sessionId: session.id,
@@ -613,6 +610,8 @@ export class AssemblyWorkSessionService {
           inputSource: input.inputSource,
           rawPayload: input.rawPayload as Prisma.InputJsonValue | undefined,
           value: input.value,
+          inputUnit,
+          valueNm,
           judgement,
           accepted,
           recordedAt: now
@@ -620,7 +619,9 @@ export class AssemblyWorkSessionService {
       });
 
       if (!accepted) {
-        const requiresAreaRestart = countUpperLimitNgAttempts(session, current.bolt.id, input.value, hi) >= 3;
+        const requiresAreaRestart =
+          countUpperLimitNgAttempts(session.torqueRecords, current.bolt.id, current.bolt, { value: input.value, inputUnit }) >=
+          UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD;
         return {
           outcome: {
             kind: 'recorded_ng' as const,
