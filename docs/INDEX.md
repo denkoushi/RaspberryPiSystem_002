@@ -1862,6 +1862,7 @@
 | [ADR-20261011-procedure-voice-input.md](./decisions/ADR-20261011-procedure-voice-input.md) | 要領書音声入力: 既定OFFの工場GPU中継、端末内フォールバック、既存LLM書き直し（実機受入未実施） |
 | [ADR-20261116-refactoring-target-selection.md](./decisions/ADR-20261116-refactoring-target-selection.md) | リファクタリングは変更の多さと広さで対象を選び、テストで固定してから1 PR 1種類で進める |
 | [ADR-20261212-csv-dashboard-row-ownership.md](./decisions/ADR-20261212-csv-dashboard-row-ownership.md) | 生産日程の CSV 行の中身は生産日程が持ち、外の機能は窓口から読む。見出しだけの CSV では既存データを消さない(案) |
+| [ADR-20261212-ten-year-architecture-directions.md](./decisions/ADR-20261212-ten-year-architecture-directions.md) | 反映の仕組み・現場の端末側・データの作りを、次に触るときに寄せる方向(10年の保守のレビューから) |
 
 ### モジュール仕様（modules/）
 

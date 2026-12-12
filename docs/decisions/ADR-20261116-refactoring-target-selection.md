@@ -76,6 +76,7 @@
 
 - [区切り直しの計画書](../plans/feature-reach-refactor-execplan.md)(出典の一覧は Artifacts and Notes)
 - [KB-453: 週1回の測定](../knowledge-base/KB-453-feature-reach-measurement.md)
+- [ADR-20261212: 場所ごとの方向(反映の仕組み・現場の端末側・データの作り)](./ADR-20261212-ten-year-architecture-directions.md)
 - Anthropic「How Claude Code works in large codebases」: https://claude.com/blog/how-claude-code-works-in-large-codebases-best-practices-and-where-to-start
 - Anthropic「Effective context engineering for AI agents」: https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents
 - Chroma「Context Rot」: https://trychroma.com/research/context-rot
