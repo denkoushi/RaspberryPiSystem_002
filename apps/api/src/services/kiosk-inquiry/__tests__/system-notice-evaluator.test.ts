@@ -124,6 +124,12 @@ describe('system notice evaluator', () => {
     await evaluateSystemNotices(now);
     expect(mocks.deliver.mock.calls.map(([notice]) => notice.key)).toEqual(['status:raspi4-new:stale']);
   });
+  it.each(['zero-edge-cam-1', 'zero-edge-tanaban01'])('watches the Zero edge terminal %s for stale, disk and temperature', async (clientId) => {
+    mocks.statuses.mockResolvedValue([{ ...status, clientId, lastSeen: new Date(now.getTime() - TERMINAL_STALE_MS), diskUsage: 95, temperature: 85 }]);
+    await evaluateSystemNotices(now);
+    expect(mocks.deliver.mock.calls.map(([notice]) => [notice.key, notice.state])).toEqual(
+      ['stale', 'disk', 'temperature'].map((signal) => [`status:${clientId}:${signal}`, 'open']));
+  });
   it('does not start timers in tests', async () => {
     const timer = vi.spyOn(global, 'setInterval');
     getSystemNoticeEvaluator().start();

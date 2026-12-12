@@ -79,6 +79,15 @@ describe('alert notice bridges', () => {
       expect(mocks.deliver).toHaveBeenCalledOnce();
       expect(mocks.deliver.mock.calls[0][0]).not.toHaveProperty('repeatMs');
     });
+  it('keeps one read-only SD notice per terminal', async () => {
+    for (const clientId of ['raspi4-stone', 'raspi4-second']) {
+      await deliverTelemetryNotice(clientId, { level: 'ERROR', message: '', context: { category: 'storage_health', signal: 'root_filesystem_read_only' } });
+    }
+    expect(mocks.deliver.mock.calls.map(([notice]) => [notice.key, notice.repeatMs])).toEqual([
+      [JSON.stringify(['storage_health', 'raspi4-stone', 'root_filesystem_read_only']), 60 * 60 * 1000],
+      [JSON.stringify(['storage_health', 'raspi4-second', 'root_filesystem_read_only']), 60 * 60 * 1000]
+    ]);
+  });
   it('leaves disk usage notices to the periodic evaluator', async () => {
     await deliverTelemetryNotice('raspi4-stone', { level: 'ERROR', message: '',
       context: { category: 'storage_health', signal: 'root_disk_usage_high' } });
