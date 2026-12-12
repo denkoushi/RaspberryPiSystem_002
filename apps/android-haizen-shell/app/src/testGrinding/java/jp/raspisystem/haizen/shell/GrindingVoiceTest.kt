@@ -100,6 +100,29 @@ class GrindingVoiceTest {
         assertTrue(detector.hasSpeech)
     }
 
+    // 12/12 14:15 and 14:17 JST: speech for the first second, then a pause; the recording ended at 1.98 s
+    // with only the start of the question ("今日の研削" length) and never reached the business chat.
+    @Test fun questionDetectorWaitsTwoSecondsAfterAShortStartBeforeEnding() {
+        val question = GrindingSpeechDetector(shortSpeechSilenceMs = 2_000)
+        val pick = GrindingSpeechDetector()
+        repeat(16) { assertNull(question.frame(-55f)); assertNull(pick.frame(-55f)) }
+        repeat(33) { assertNull(question.frame(-38f)); assertNull(pick.frame(-38f)) }
+        repeat(49) { assertNull(question.frame(-55f)); assertNull(pick.frame(-55f)) }
+        assertEquals(End.SILENCE, pick.frame(-55f)) // 99 frames = 1.98 s, as on the device.
+        repeat(50) { assertNull(question.frame(-55f)) } // Still listening 1.5 s into the pause.
+        repeat(60) { assertNull(question.frame(-38f)) } // The rest of the question.
+        repeat(49) { assertNull(question.frame(-55f)) }
+        assertEquals(End.SILENCE, question.frame(-55f)) // After a long enough question, 1 s ends it.
+    }
+
+    @Test fun questionDetectorEndsAShortQuestionAfterTwoSecondsOfSilence() {
+        val detector = GrindingSpeechDetector(shortSpeechSilenceMs = 2_000)
+        repeat(16) { assertNull(detector.frame(-55f)) }
+        repeat(40) { assertNull(detector.frame(-38f)) }
+        repeat(99) { assertNull(detector.frame(-55f)) }
+        assertEquals(End.SILENCE, detector.frame(-55f))
+    }
+
     @Test fun detectorEndsAtSixSecondsWithoutSpeechAndFifteenWithSpeech() {
         val quiet = GrindingSpeechDetector()
         val speaking = GrindingSpeechDetector()
