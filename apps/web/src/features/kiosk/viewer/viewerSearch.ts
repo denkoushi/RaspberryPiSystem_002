@@ -69,9 +69,9 @@ export type ViewerSearchWords = Record<ViewerSearchField, string>;
 export const emptyViewerSearchWords: ViewerSearchWords = { all: '', machine: '', name: '', seiban: '', shelf: '' };
 
 /** Normalizes every word once, so a key press does not normalize per entry. */
-export function normalizeViewerWords<F extends string>(words: Record<F, string>): Record<F, string> {
+export function normalizeViewerWords<F extends string>(words: Record<F, string>, normalize = normalizeViewerValue): Record<F, string> {
   const result = {} as Record<F, string>;
-  for (const field of Object.keys(words) as F[]) result[field] = normalizeViewerValue(words[field]);
+  for (const field of Object.keys(words) as F[]) result[field] = normalize(words[field]);
   return result;
 }
 
@@ -81,8 +81,8 @@ export function matchesViewerSearch<F extends string>(entry: Record<F, string>, 
 }
 
 /** Characters that can follow the word of `field` in an entry that still matches the other words. */
-export function viewerNextChars<F extends string>(index: Record<F, string>[], words: Record<F, string>, field: F): Set<string> {
-  const needles = normalizeViewerWords(words);
+export function viewerNextChars<F extends string>(index: Record<F, string>[], words: Record<F, string>, field: F, normalize = normalizeViewerValue): Set<string> {
+  const needles = normalizeViewerWords(words, normalize);
   const own = needles[field];
   const others = { ...needles, [field]: '' };
   return nextViewerChars(index.filter(entry => matchesViewerSearch(entry, others)).map(entry => entry[field]), own);

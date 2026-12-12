@@ -73,7 +73,9 @@ describe('procedure-material work-instruction routes', () => {
     step.memoOverride = '';
     expect((await app.inject(`${base}/work-instruction-candidates`)).json().items[0].memo).toBe('');
     step.memoOverride = '長'.repeat(300);
-    expect((await app.inject(`${base}/work-instruction-candidates`)).json().items[0].memo).toHaveLength(200);
+    const candidate = (await app.inject(`${base}/work-instruction-candidates`)).json().items[0];
+    expect(candidate.memo).toHaveLength(200);
+    expect(candidate.body).toHaveLength(300);
   });
   it.each(['dfd', '外径'])('searches part number / target with the public search facade: %s', async (q) => {
     const { read } = await harness();
@@ -193,7 +195,7 @@ describe('procedure-material work-instruction routes', () => {
           if (q && summary.partNumber !== 'PART-2' && !memo.normalize('NFKC').toLowerCase().includes(q)) continue;
           const candidateKey = `work-instruction:${row.id}:${row.publication.publishedVersionId}:${step.step}:image:${step.imageAssetId}`;
           expected.push({ candidateKey, partNumber: current.partNumber, partName: current.partNumber === 'PART-1' ? '部品名' : null,
-            shootingTarget: current.shootingTarget, step: step.step, memo: memo.slice(0, 200), assetId: step.imageAssetId,
+            shootingTarget: current.shootingTarget, step: step.step, memo: memo.slice(0, 200), ...(memo.length > 200 ? { body: memo } : {}), assetId: step.imageAssetId,
             sourceModified: row.source.modified, alreadyImported: candidateKey === importedKey });
         }
       }

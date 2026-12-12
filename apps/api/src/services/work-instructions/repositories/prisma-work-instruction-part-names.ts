@@ -3,6 +3,8 @@ import type { PrismaClient } from '@prisma/client';
 
 import { escapeLikePrefix } from '../../../lib/sql-like.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../production-schedule/constants.js';
+import { normalizeMachineNameForCompare } from '../../production-schedule/machine-name-compare.js';
+import { buildMaxProductNoWinnerCondition } from '../../production-schedule/row-resolver/index.js';
 import { normalizeWorkInstructionPartNumber } from '../domain/normalization.js';
 
 type Db = Pick<PrismaClient, '$queryRaw'>;
@@ -80,6 +82,33 @@ export async function readPartNamesByPartNumbersLegacy(db: Db, partNumbers: stri
     GROUP BY UPPER(TRIM(NORMALIZE("rowData"->>'FHINCD', NFKC)))
   `);
   return new Map(records.map((record) => [record.partNumber, record.partName?.trim() || null]));
+}
+
+export async function readMachineNamesByPartNumbers(db: Db, partNumbers: string[]): Promise<Map<string, string[]>> {
+  const normalized = [...new Set(partNumbers.flatMap((part) => normalizeWorkInstructionPartNumber(part) ?? []))];
+  if (!normalized.length) return new Map();
+  // A component can occur under several serial numbers. Each MH/SH row names a machine for that serial number.
+  const rows = await db.$queryRaw<Array<{ partNumber: string; machineNames: string[] }>>(Prisma.sql`
+    WITH parts AS MATERIALIZED (
+      SELECT DISTINCT UPPER(TRIM(NORMALIZE(part."rowData"->>'FHINCD', NFKC))) AS "partNumber",
+        NULLIF(part."rowData"->>'FSEIBAN', '') AS "serialNumber"
+      FROM "CsvDashboardRow" AS part
+      WHERE part."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+        AND UPPER(TRIM(NORMALIZE(part."rowData"->>'FHINCD', NFKC))) IN (${Prisma.join(normalized)})
+        AND ${buildMaxProductNoWinnerCondition('part')}
+    )
+    SELECT parts."partNumber",
+      ARRAY_REMOVE(ARRAY_AGG(DISTINCT NULLIF(TRIM(machine."rowData"->>'FHINMEI'), '')), NULL) AS "machineNames"
+    FROM parts
+    LEFT JOIN "CsvDashboardRow" AS machine
+      ON machine."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+      AND machine."rowData"->>'FSEIBAN' = parts."serialNumber"
+      AND (UPPER(machine."rowData"->>'FHINCD') LIKE 'MH%' OR UPPER(machine."rowData"->>'FHINCD') LIKE 'SH%')
+      AND ${buildMaxProductNoWinnerCondition('machine')}
+    GROUP BY parts."partNumber"
+  `);
+  return new Map(rows.map(({ partNumber, machineNames }) =>
+    [partNumber, [...new Set((machineNames ?? []).map(normalizeMachineNameForCompare).filter(Boolean))].sort()]));
 }
 
 export async function readPartNumbersByPartName(db: Db, query: string, limit = 200): Promise<string[]> {

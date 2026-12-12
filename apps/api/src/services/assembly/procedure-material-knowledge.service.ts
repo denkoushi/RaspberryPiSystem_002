@@ -12,6 +12,8 @@ import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { getKnowledgeRuntime } from '../knowledge/knowledge-runtime.js';
 import { normalizeProcedureMaterialPdfText } from './procedure-material-pdf-text.service.js';
 import { procedureContentSchema } from '../knowledge/procedure-content.js';
+import { normalizeWorkInstructionPartNumber } from '../work-instructions/domain/normalization.js';
+import { readMachineNamesByPartNumbers, readPartNamesByPartNumbers } from '../work-instructions/repositories/prisma-work-instruction-part-names.js';
 
 type KnowledgeRuntime = ReturnType<typeof getKnowledgeRuntime>;
 type ReadonlyKnowledge = {
@@ -21,7 +23,7 @@ type ReadonlyKnowledge = {
 type KnowledgeRef = { kind: 'source' | 'procedure_step'; sourceId?: string; imageId?: string; procedureId?: string; revisionNumber?: number; stepId?: string; fromDisplay?: true };
 type Candidate = {
   candidateKey: string; kind: 'TEXT' | 'PHOTO'; title: string; summary?: string; preview: string; sourceLabel: string;
-  text: string; imageDescription?: string; imageId?: string; originalKey?: string; knowledgeRef: KnowledgeRef; subjectHint: string; receivedAt: Date; searchText: string;
+  text: string; body: string; partNumber?: string | null; imageDescription?: string; imageId?: string; originalKey?: string; knowledgeRef: KnowledgeRef; subjectHint: string; receivedAt: Date; searchText: string;
 };
 type CandidateSnapshot = { items: Candidate[]; imageIds: Set<string> };
 const textLimit = 10_000;
@@ -84,7 +86,7 @@ export class ProcedureMaterialKnowledgeService {
     for (const { source, organized } of sources) {
       const header = materials.find((m) => m.sourceId === source.id)?.procedure;
       const subjectHint = [organized.title, header?.partNumber, header?.processName].filter(Boolean).join(' ');
-      const common = { title: organized.title, sourceLabel: 'Chat 投稿', subjectHint, receivedAt: new Date(source.capturedAt),
+      const common = { title: organized.title, sourceLabel: 'Chat 投稿', subjectHint, receivedAt: new Date(source.capturedAt), partNumber: header?.partNumber, body: source.text,
         searchText: [organized.title, organized.summary, source.text, header?.title, header?.partNumber, header?.processName, header?.target, header?.workType].filter(Boolean).join('\n') };
       if (source.text.trim()) result.push({ ...common, candidateKey: `knowledge:source:${source.id}:text`, kind: 'TEXT', text: source.text, summary: organized.summary,
         preview: source.text.slice(0, 200), knowledgeRef: { kind: 'source', sourceId: source.id } });
@@ -100,7 +102,7 @@ export class ProcedureMaterialKnowledgeService {
         const text = [step.title, step.body, ...step.cautions].join('\n');
         const prefix = `knowledge:procedure:${document.id}:${revision.revisionNumber}:${step.id}`;
         const knowledgeRef: KnowledgeRef = { kind: 'procedure_step', procedureId: document.id, revisionNumber: revision.revisionNumber, stepId: step.id };
-        const common = { title: step.title, sourceLabel: `手順書: ${document.title}`, subjectHint, receivedAt: new Date(revision.createdAt),
+        const common = { title: step.title, sourceLabel: `手順書: ${document.title}`, subjectHint, receivedAt: new Date(revision.createdAt), partNumber: document.partNumber, body: text,
           searchText: [subjectHint, document.target, document.workType, text].filter(Boolean).join('\n') };
         result.push({ ...common, candidateKey: `${prefix}:text`, kind: 'TEXT', text, preview: text.slice(0, 200), knowledgeRef });
         for (const photo of step.photos) result.push({ ...common, candidateKey: `${prefix}:image:${photo.imageId}`, kind: 'PHOTO', text: '', imageId: photo.imageId, originalKey: originals.get(photo.imageId),
@@ -116,9 +118,18 @@ export class ProcedureMaterialKnowledgeService {
     const candidates = (await this.candidates()).items.filter((c) => !q || c.searchText.normalize('NFKC').toLowerCase().includes(q)).slice(0, Math.min(options.limit ?? 100, 300));
     const imported = await this.db.procedureMaterial.findMany({ where: { gmailDedupeKey: { in: candidates.map(firstDedupeKey) } }, select: { gmailDedupeKey: true } });
     const keys = new Set(imported.map((m) => m.gmailDedupeKey));
+    const parts = candidates.flatMap(({ partNumber }) => partNumber ?? []);
+    const [partNames, machineNames] = await Promise.all([
+      readPartNamesByPartNumbers(this.db, parts), readMachineNamesByPartNumbers(this.db, parts),
+    ]);
     return { enabled: true, items: candidates.map((candidate) => {
-      const { candidateKey, kind, title, preview, sourceLabel, imageId, summary } = candidate;
-      return { candidateKey, kind, title, preview, sourceLabel, ...(summary ? { summary } : {}), ...(imageId ? { imageId } : {}), alreadyImported: keys.has(firstDedupeKey(candidate)) };
+      const { candidateKey, kind, title, preview, sourceLabel, imageId, summary, body, receivedAt } = candidate;
+      const partNumber = normalizeWorkInstructionPartNumber(candidate.partNumber);
+      const partName = partNumber ? partNames.get(partNumber) : undefined;
+      const names = partNumber ? machineNames.get(partNumber) : undefined;
+      return { candidateKey, kind, title, preview, sourceLabel, body, receivedAt, ...(partNumber ? { partNumber } : {}),
+        ...(partName ? { partName } : {}), ...(names?.length ? { machineNames: names } : {}),
+        ...(summary ? { summary } : {}), ...(imageId ? { imageId } : {}), alreadyImported: keys.has(firstDedupeKey(candidate)) };
     }) };
   }
 
