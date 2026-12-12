@@ -200,7 +200,7 @@ class OSUpdateUnitTests(unittest.TestCase):
         # main; cover their rescue too.
         plays = tasks('playbooks/deploy-release-standard.yml')
         guarded = [play for play in plays if 'tasks' in play]
-        self.assertEqual(len(guarded), 10)
+        self.assertEqual(len(guarded), 11)
         shared = {'Prepare every selected normal Pi4 before switching waves',
                   'Require every normal Pi4 candidate before switching any kiosk'}
         for play in guarded:
