@@ -5,7 +5,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { loadBackupConfigWithFkojunstImportScheduleEnsured } from '../imports/fkojunst-import-schedule.ensure.js';
-import { csvImportNoticeKey, findPersistentImportFailure } from '../imports/import-alert.service.js';
+import { csvImportNoticeKey, findPersistentImportFailure, persistentFailureBody } from '../imports/import-alert.service.js';
 import { deliverSystemNotice, retireNoticeKeys } from './system-notice.service.js';
 
 export const CSV_FEED_EVALUATION_MS = 60 * 60 * 1000;
@@ -66,7 +66,7 @@ export async function evaluateCsvFeedFreshness(now = new Date()): Promise<void> 
       for (const scheduleId of scheduleIds) {
         const failure = await findPersistentImportFailure(prisma, scheduleId, now);
         if (failure) {
-          failedBody = `「${label}」の取込が ${Math.floor(failure.spanMs / 3_600_000)}時間 失敗し続けています（${failure.count}回）。最後のエラー: ${failure.lastError}`;
+          failedBody = persistentFailureBody(label, failure);
           break;
         }
       }
@@ -170,7 +170,7 @@ export async function evaluateCsvFeedFreshness(now = new Date()): Promise<void> 
     try {
       const failure = await findPersistentImportFailure(prisma, scheduleId, now);
       await deliverSystemNotice({ key: csvImportNoticeKey(scheduleId), title: `CSV取込 ${name}`, state: failure ? 'open' : 'recovered',
-        body: failure ? `「${name}」の取込が ${Math.floor(failure.spanMs / 3_600_000)}時間 失敗し続けています（${failure.count}回）。最後のエラー: ${failure.lastError}` : '復旧しました。' }, now);
+        body: failure ? persistentFailureBody(name, failure) : '復旧しました。' }, now);
     } catch (err) {
       logger.warn({ err, scheduleId }, '[CsvFeedFreshness] Import failure evaluation failed');
     }

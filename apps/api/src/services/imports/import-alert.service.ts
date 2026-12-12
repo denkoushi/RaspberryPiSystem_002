@@ -17,6 +17,10 @@ export type PersistentImportFailure = { count: number; spanMs: number; lastError
 export const csvImportNoticeKey = (scheduleId: string) => `csv-import:${scheduleId}:failed`;
 const noticeTitle = (ref: ScheduleRef) => `CSV取込 ${ref.scheduleName || ref.scheduleId}`;
 
+/** 失敗が続いている知らせの本文。取込ごとの知らせと取込の知らせで同じ文面にする。 */
+export const persistentFailureBody = (name: string, failure: PersistentImportFailure) =>
+  `「${name}」の取込が ${Math.floor(failure.spanMs / 3_600_000)}時間 失敗し続けています（${failure.count}回）。最後のエラー: ${failure.lastError}`;
+
 /** 最後の成功から失敗が続いているか。連続失敗の長さは取込履歴から測るので、API の再起動で数え直しにならない。 */
 export async function findPersistentImportFailure(db: HistoryDb, scheduleId: string, now: Date): Promise<PersistentImportFailure | null> {
   const lastSuccess = await db.csvImportHistory.findFirst({
@@ -55,10 +59,10 @@ export class ImportAlertService {
     const failure = await findPersistentImportFailure(this.db, params.scheduleId, now);
     if (!failure) return;
     const name = params.scheduleName || params.scheduleId;
-    const error = params.errorMessage.replace(/\s+/g, ' ').trim().slice(0, 300);
     await this.deliver({
       key: csvImportNoticeKey(params.scheduleId), title: noticeTitle(params), state: 'open',
-      body: `「${name}」の取込が ${Math.floor(failure.spanMs / 3_600_000)}時間 失敗し続けています（${failure.count}回）。最後のエラー: ${error}`
+      // The scheduler passes this run's error (it may carry more detail than the stored history row).
+      body: persistentFailureBody(name, { ...failure, lastError: params.errorMessage.replace(/\s+/g, ' ').trim().slice(0, 300) })
     }, now);
     logger?.warn({ scheduleId: params.scheduleId, failures: failure.count }, '[ImportAlertService] Persistent CSV import failure notice');
   }

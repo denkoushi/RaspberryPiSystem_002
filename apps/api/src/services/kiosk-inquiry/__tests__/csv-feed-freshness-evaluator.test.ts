@@ -7,7 +7,8 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   csvFeedFreshnessState: { findUnique: mocks.state, upsert: mocks.upsert }
 } }));
 vi.mock('../system-notice.service.js', () => ({ deliverSystemNotice: mocks.deliver, retireNoticeKeys: mocks.retire }));
-vi.mock('../../imports/import-alert.service.js', () => ({
+vi.mock('../../imports/import-alert.service.js', async (importOriginal) => ({
+  persistentFailureBody: (await importOriginal<typeof import('../../imports/import-alert.service.js')>()).persistentFailureBody,
   findPersistentImportFailure: mocks.failure, csvImportNoticeKey: (id: string) => `csv-import:${id}:failed`
 }));
 vi.mock('../../imports/fkojunst-import-schedule.ensure.js', () => ({ loadBackupConfigWithFkojunstImportScheduleEnsured: mocks.config }));
