@@ -260,6 +260,49 @@ describe('business Hermes routes', () => {
     expect(tooLong.statusCode).not.toBe(200);
     expect(consultationService.chat).not.toHaveBeenCalled();
   });
+  it('accepts bounded voice alternatives only for consultation chat without changing the service call', async () => {
+    const fixture = createApp();
+    const id = '00000000-0000-0000-0000-000000000011';
+    const consultationService = {
+      list: vi.fn(), create: vi.fn(), get: vi.fn(), update: vi.fn(),
+      chat: vi.fn().mockResolvedValue({ status: 'ready', message: '研削の今日の予定です', evidence: [], needsClarification: false, clarificationMessage: null, consultationId: id, consultation: {} }),
+      cancel: vi.fn()
+    };
+    await registerBusinessHermesRoutes(fixture.app, {
+      requireClientDevice: fixture.requireClientDevice,
+      service: fixture.service,
+      chatService: fixture.chatService,
+      consultationService: consultationService as never
+    });
+    const token = jwt.sign({ tokenType: 'access', sessionId: 'manager', sub: 'manager', username: 'manager', role: 'MANAGER' }, env.JWT_ACCESS_SECRET);
+    const send = (payload: Record<string, unknown>) => fixture.app.inject({
+      method: 'POST', url: '/assembly/business-hermes/chat', headers: { authorization: `Bearer ${token}` }, payload
+    });
+    const alternative = { text: '今日の研削の予定は', replacements: [{ from: '検索', to: '研削' }] };
+
+    const accepted = await send({ consultationId: id, message: '今日の検索の予定は', inputMode: 'voice', speechAlternatives: [alternative] });
+    expect(accepted.statusCode).toBe(200);
+    const call = consultationService.chat.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(call).toEqual(expect.objectContaining({ consultationId: id, message: '今日の検索の予定は' }));
+    expect(call).not.toHaveProperty('speechAlternatives');
+    expect(call).not.toHaveProperty('inputMode');
+
+    consultationService.chat.mockClear();
+    const rejected = [
+      { consultationId: id, message: 'q', speechAlternatives: [alternative, alternative, alternative, alternative] },
+      { consultationId: id, message: 'q', speechAlternatives: [{ text: 'x'.repeat(4_001), replacements: [] }] },
+      { consultationId: id, message: 'q', speechAlternatives: [{ text: 'q', replacements: Array.from({ length: 11 }, () => ({ from: 'a', to: 'b' })) }] },
+      { consultationId: id, message: 'q', speechAlternatives: [{ text: 'q', replacements: [{ from: 'x'.repeat(41), to: 'b' }] }] },
+      { consultationId: id, message: 'q', inputMode: 'text' },
+      { messages: [{ role: 'user', content: 'q' }], speechAlternatives: [alternative] },
+      { messages: [{ role: 'user', content: 'q' }], inputMode: 'voice' }
+    ];
+    for (const payload of rejected) {
+      expect((await send(payload)).statusCode).toBe(400);
+    }
+    expect(consultationService.chat).not.toHaveBeenCalled();
+    expect(fixture.chat).not.toHaveBeenCalled();
+  });
   async function ownerFixture(owner: 'user' | 'device' | 'legacy' = 'user') {
     const fixture = createApp();
     const row = {
