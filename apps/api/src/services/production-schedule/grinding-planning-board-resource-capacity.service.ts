@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
-import { defaultUnitSplitEnabled } from './sessaku-pieces/unit-split-policy.js';
+import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 
 export const resourceCdSchema = z.string().trim().min(1).max(20);
 export const resourceCapacityBodySchema = z.object({
@@ -30,7 +30,7 @@ export async function getGrindingPlanningBoardResourceCapacity(params: {
     select: { resourceCd: true, dailyHours: true, runsThroughBreaks: true, unitSplitEnabled: true }
   });
   return {
-    unitSplitEnabledByResource: { '021': true, '022': true, ...Object.fromEntries(rows.map((row) => [row.resourceCd, row.unitSplitEnabled ?? defaultUnitSplitEnabled(row.resourceCd)])) },
+    unitSplitEnabledByResource: { '021': true, '022': true, ...Object.fromEntries(rows.map((row) => [row.resourceCd, row.unitSplitEnabled ?? isPlanningBoardUnitSplitEnabled(row.resourceCd)])) },
     dailyHoursByResource: Object.fromEntries(rows.filter((row) =>
       row.dailyHours !== GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS
       && GRINDING_PLANNING_BOARD_RESOURCE_DAILY_HOURS.includes(row.dailyHours as GrindingPlanningBoardResourceDailyHours)
@@ -49,7 +49,7 @@ export async function updateGrindingPlanningBoardResourceCapacity(params: {
   const parsed = resourceCapacityBodySchema.safeParse(params);
   if (!parsed.success) throw new ApiError(400, '資源設定が不正です');
   const resourceCd = parsed.data.resourceCd;
-  const unitSplitEnabled = params.unitSplitEnabled === defaultUnitSplitEnabled(resourceCd) ? null : params.unitSplitEnabled;
+  const unitSplitEnabled = params.unitSplitEnabled === isPlanningBoardUnitSplitEnabled(resourceCd) ? null : params.unitSplitEnabled;
   const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, resourceCd };
   await prisma.productionScheduleGrindingPlanningBoardResourceCapacity.upsert({
     where: { csvDashboardId_siteKey_resourceCd: key },
@@ -61,7 +61,7 @@ export async function updateGrindingPlanningBoardResourceCapacity(params: {
   });
   await prisma.productionScheduleGrindingPlanningBoardResourceCapacity.deleteMany({
     where: { ...key, dailyHours: GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, runsThroughBreaks: false,
-      OR: [{ unitSplitEnabled: null }, { unitSplitEnabled: defaultUnitSplitEnabled(resourceCd) }] }
+      OR: [{ unitSplitEnabled: null }, { unitSplitEnabled: isPlanningBoardUnitSplitEnabled(resourceCd) }] }
   });
   return getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey });
 }

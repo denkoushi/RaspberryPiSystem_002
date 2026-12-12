@@ -8,7 +8,7 @@ import {
   getGrindingPlanningBoardResourceCapacity,
   updateGrindingPlanningBoardResourceCapacity
 } from '../grinding-planning-board-resource-capacity.service.js';
-import { isUnitSplitEnabled } from '../sessaku-pieces/unit-split-policy.js';
+import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 
 const siteKey = 'site-a';
 const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, resourceCd: '305' };
@@ -119,9 +119,9 @@ describe('grinding planning board resource capacity', () => {
     ]);
     const result = await getGrindingPlanningBoardResourceCapacity({ siteKey });
     expect(result.unitSplitEnabledByResource).toEqual({ '021': true, '022': false, '305': false, '306': true });
-    expect(isUnitSplitEnabled('021')).toBe(true);
-    expect(isUnitSplitEnabled('022')).toBe(true);
-    expect(isUnitSplitEnabled('999', result)).toBe(false);
+    expect(isPlanningBoardUnitSplitEnabled('021')).toBe(true);
+    expect(isPlanningBoardUnitSplitEnabled('022')).toBe(true);
+    expect(isPlanningBoardUnitSplitEnabled('999', result.unitSplitEnabledByResource)).toBe(false);
   });
   it.each([
     ['021', false, false], ['022', false, false], ['305', true, true],
@@ -156,7 +156,7 @@ describe('grinding planning board resource capacity', () => {
     await updateGrindingPlanningBoardResourceCapacity({ siteKey, resourceCd: 'G/01.切削', dailyHours: 10 });
     expect(capacity.upsert).toHaveBeenCalled();
     const result = await getGrindingPlanningBoardResourceCapacity({ siteKey });
-    for (const cd of ['constructor', 'toString', '__proto__']) expect(isUnitSplitEnabled(cd, result)).toBe(false);
+    for (const cd of ['constructor', 'toString', '__proto__']) expect(isPlanningBoardUnitSplitEnabled(cd, result.unitSplitEnabledByResource)).toBe(false);
   });
 
 });

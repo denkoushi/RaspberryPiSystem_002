@@ -1,7 +1,7 @@
+import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { planningBoardItemCategory } from './planningBoardPageModel';
-import { isPlanningBoardUnitSplitEnabled } from './planningBoardUnitSplitPolicy';
 
 import type { GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 

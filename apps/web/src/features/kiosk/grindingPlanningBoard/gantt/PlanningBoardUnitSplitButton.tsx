@@ -1,4 +1,4 @@
-import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
+import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 
 export function PlanningBoardUnitSplitButton({ resourceCd, flags, disabled, onChange }: {
   resourceCd: string;

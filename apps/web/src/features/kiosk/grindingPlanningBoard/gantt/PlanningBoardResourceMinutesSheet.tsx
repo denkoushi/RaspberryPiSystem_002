@@ -1,3 +1,4 @@
+import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 import { isAxiosError } from 'axios';
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -5,7 +6,6 @@ import { useKioskSameModelResourceGroups, useReplaceKioskSameModelResourceGroups
 import { normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoardItemResource';
-import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
 
 import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
 

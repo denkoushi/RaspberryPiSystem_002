@@ -10,7 +10,7 @@ import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-b
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { replaceSiteItems, flushSiteItems, inheritReplacementPlacement } from './piece-lane-writes.js';
 import { sessakuPieceIdFromItemId, resolveSessakuPieceItemKeys, sessakuPieceSetWhere, type SessakuPieceLogicalKey, sessakuPieceItemIds, sessakuPieceParentItemId } from './piece-key.js';
-import { isUnitSplitEnabled } from './unit-split-policy.js';
+import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 import type { PieceAuditContext } from './piece-audit.js';
 import type { PieceOpSplitContext, PieceOpSplitDependencies } from './sessaku-pieces.service.js';
 
@@ -34,7 +34,7 @@ export async function writePieceOpSplit(tx: Prisma.TransactionClient, c: PieceOp
       boundary = item.opRange.fromOpNo;
     } else {
       const capacity = await getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey }, tx);
-      if (piece.quantity !== 1 || (!splits.length && !isUnitSplitEnabled(source, capacity))) conflict('PIECE_NOT_UNIT');
+      if (piece.quantity !== 1 || (!splits.length && !isPlanningBoardUnitSplitEnabled(source, capacity.unitSplitEnabledByResource))) conflict('PIECE_NOT_UNIT');
       const available = (item.ops ?? []).map((op) => op.opNo).sort((a, b) => a - b);
       boundary = params.fromOpNo!;
       if (!Number.isInteger(boundary) || available.length < 2 || boundary <= available[0] || !available.includes(boundary)) {

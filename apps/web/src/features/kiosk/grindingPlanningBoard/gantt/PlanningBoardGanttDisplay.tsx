@@ -1,3 +1,4 @@
+import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { pageZoom } from '../pageZoom';
@@ -5,7 +6,6 @@ import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoa
 import { PlanningBoardSingleResourcePicker } from '../PlanningBoardSingleResourcePicker';
 import { PlanningBoardTestBarDialog } from '../PlanningBoardTestBarDialog';
 import { planningBoardPair, planningBoardResourceMatches } from '../planningBoardTwoMachine';
-import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
 import { usePersistedPlanningBoardPieceLinks } from '../usePersistedPlanningBoardPieceLinks';
 import { isPendingPlanningTestBar } from '../usePlanningBoardTestBars';
 

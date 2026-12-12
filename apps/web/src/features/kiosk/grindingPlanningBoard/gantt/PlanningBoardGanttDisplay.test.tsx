@@ -1,3 +1,4 @@
+import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { createRef, useState } from 'react';
@@ -6,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { productionFixture } from '../__perf__/fixture';
 import { PlanningBoardPageView } from '../PlanningBoardPageView';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../planningBoardProcessChips';
-import { isPlanningBoardUnitSplitEnabled } from '../planningBoardUnitSplitPolicy';
 import { DAY_GOAL_STORAGE_KEY, usePersistedPlanningBoardDayGoal } from '../usePersistedPlanningBoardDayGoal';
 import { FILL_HEIGHT_STORAGE_KEY } from '../usePersistedPlanningBoardFillHeight';
 

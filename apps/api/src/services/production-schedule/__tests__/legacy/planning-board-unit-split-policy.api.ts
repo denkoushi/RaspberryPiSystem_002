@@ -1,3 +1,5 @@
+// 移す前の API の写し
+
 import type { GrindingPlanningBoardResourceCapacityResponse } from '@raspi-system/shared-types';
 
 export function defaultUnitSplitEnabled(resourceCd: string): boolean {
