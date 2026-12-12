@@ -183,7 +183,7 @@ describe('order placement schedule snapshot compatibility', () => {
     const placedAt = new Date(now.getTime() - age);
     await registerOrderPlacement({ ...poInput, placedAt: placedAt.toISOString() });
     expect(tx.orderPlacementEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({
-      placedAt: age < -300000 || age > 604800000 ? now : placedAt
+      placedAt: age <= -300000 || age > 604800000 ? now : placedAt
     }) });
   });
 

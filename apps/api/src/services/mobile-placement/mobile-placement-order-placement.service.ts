@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
+import { resolveLoanReadAt } from '../../lib/read-at-resolution.js';
 import { listScheduleRowsByProductNo } from '../production-schedule/production-schedule-lookup.service.js';
 import { findProductionSchedulePlacementSnapshot } from '../production-schedule/production-schedule-snapshot.service.js';
 import { findPurchaseOrderLookupRows } from '../purchase-order-lookup/purchase-order-lookup-query.service.js';
@@ -137,9 +138,7 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
   const initialSnapshot = initialState ? null : await resolveSnapshot();
 
   const now = new Date();
-  const clientTime = input.placedAt ? new Date(input.placedAt) : now;
-  const age = now.getTime() - clientTime.getTime();
-  const placedAt = Number.isFinite(age) && age >= -5 * 60_000 && age <= 7 * 24 * 60 * 60_000 ? clientTime : now;
+  const { eventAt: placedAt } = resolveLoanReadAt(input.placedAt ? new Date(input.placedAt) : undefined, now);
 
   const shelfStored = input.shelfCodeRaw.trim();
 
