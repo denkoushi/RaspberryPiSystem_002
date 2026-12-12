@@ -400,7 +400,7 @@ class GrindingActivity : ComponentActivity() {
         val key = clientKey
         val candidates = autoCandidates
         speech.execute {
-            val text = runCatching { GrindingApi(key).transcribe(wav) }.getOrNull()
+            val text = runCatching { GrindingApi(key).transcribe(wav).text }.getOrNull()
             main.post {
                 if (closed || generation != autoGeneration || auto != Auto.PICK) return@post
                 val match = text?.let { grindingPickByVoice(it, candidates) }
