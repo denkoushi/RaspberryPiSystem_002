@@ -1,10 +1,14 @@
 package jp.raspisystem.haizen.shell
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
+
+internal data class GrindingSpeechAlternative(val text: String, val replacements: List<Pair<String, String>>)
+internal data class GrindingTranscript(val text: String, val alternatives: List<GrindingSpeechAlternative> = emptyList())
 
 internal class GrindingApi(private val key: String) {
     class Rejected(val status: Int? = null) : IOException()
@@ -55,23 +59,42 @@ internal class GrindingApi(private val key: String) {
         return entry.resourceCd
     }
 
-    fun transcribe(wav: ByteArray): String {
+    fun transcribe(wav: ByteArray): GrindingTranscript {
         val boundary = UUID.randomUUID().toString()
         val header = "--$boundary\r\nContent-Disposition: form-data; name=\"context\"\r\n\r\ngrinding-chat\r\n" +
             "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
             "Content-Type: audio/wav\r\n\r\n"
-        return request("assembly/procedure-documents/dictation/transcribe",
+        val response = request("assembly/procedure-documents/dictation/transcribe",
             header.toByteArray() + wav + "\r\n--$boundary--\r\n".toByteArray(),
-            "multipart/form-data; boundary=$boundary", 30_000).getString("text").trim()
+            "multipart/form-data; boundary=$boundary", 30_000)
+        val rows = response.optJSONArray("alternatives")
+        val alternatives = List(rows?.length() ?: 0) { index ->
+            val row = rows!!.getJSONObject(index)
+            val pairs = row.optJSONArray("replacements")
+            GrindingSpeechAlternative(row.optString("text").trim(), List(pairs?.length() ?: 0) { i ->
+                val pair = pairs!!.getJSONObject(i)
+                pair.optString("from") to pair.optString("to")
+            })
+        }.filter { it.text.isNotEmpty() }
+        return GrindingTranscript(response.getString("text").trim(), alternatives)
     }
 
     fun createConsultation(): String =
         postJson("assembly/business-hermes/consultations", JSONObject().put("title", "研削の声"), 30_000)
             .getJSONObject("consultation").getString("id")
 
-    fun chat(id: String, text: String): String {
-        val response = postJson("assembly/business-hermes/chat",
-            JSONObject().put("consultationId", id).put("message", text), 190_000)
+    fun chat(id: String, text: String, voice: Boolean = false,
+        alternatives: List<GrindingSpeechAlternative> = emptyList()): String {
+        val body = JSONObject().put("consultationId", id).put("message", text)
+        if (voice) body.put("inputMode", "voice")
+        if (voice && alternatives.isNotEmpty()) {
+            body.put("speechAlternatives", JSONArray(alternatives.take(3).map { alt ->
+                JSONObject().put("text", alt.text).put("replacements", JSONArray(alt.replacements.map {
+                    JSONObject().put("from", it.first).put("to", it.second)
+                }))
+            }))
+        }
+        val response = postJson("assembly/business-hermes/chat", body, 190_000)
         return sequenceOf("message", "clarificationMessage")
             .mapNotNull { response.opt(it) as? String }.firstOrNull { it.isNotBlank() } ?: throw Rejected()
     }

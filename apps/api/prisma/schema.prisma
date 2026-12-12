@@ -967,6 +967,7 @@ model BusinessHermesConsultation {
   createdAt            DateTime                            @default(now())
   updatedAt            DateTime                            @updatedAt
   messages             BusinessHermesConsultationMessage[]
+  speechVoiceTurns     ProcedureSpeechVoiceTurn[]
 
   @@index([updatedAt])
   @@index([createdByUserId, updatedAt])
@@ -983,6 +984,22 @@ model BusinessHermesConsultationMessage {
   evidence          Json?
   confirmation      Json?
   searchDiagnostics Json?
+  createdAt         DateTime                   @default(now())
+  consultation      BusinessHermesConsultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+
+  @@index([consultationId, createdAt])
+}
+
+/// Voice questions in the grinding chat; records whether a question repeats the previous one with a same-reading word changed.
+model ProcedureSpeechVoiceTurn {
+  id                String                     @id @default(uuid())
+  consultationId    String
+  questionText      String
+  alternatives      Json?
+  previousTurnId    String?
+  gapMs             Int?
+  similarity        Float?
+  homophoneRephrase Boolean                    @default(false)
   createdAt         DateTime                   @default(now())
   consultation      BusinessHermesConsultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
 

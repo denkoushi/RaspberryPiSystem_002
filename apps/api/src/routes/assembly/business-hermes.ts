@@ -15,6 +15,7 @@ import {
 } from '../../services/business-hermes/business-hermes-consultation.service.js';
 import type { requireClientDevice } from '../kiosk/shared.js';
 import { createReceiptLog, type ReceiptLog } from '../../services/business-hermes/hermes-search-receipt-log.js';
+import { recordVoiceQuestionTurn } from '../../services/assembly/procedure-speech-voice-turns.js';
 
 const paramsSchema = z.object({ id: z.string().guid() });
 const guideBodySchema = z.object({
@@ -66,6 +67,7 @@ export type BusinessHermesRouteDeps = {
   chatService?: Pick<BusinessHermesChatService, 'chat'>;
   consultationService?: Pick<BusinessHermesConsultationService, 'list' | 'create' | 'get' | 'update' | 'chat' | 'cancel'>
     & Partial<Pick<BusinessHermesConsultationService, 'getPage' | 'isEnabled' | 'feedback'>>;
+  recordVoiceTurn?: typeof recordVoiceQuestionTurn;
 };
 
 // The web app sends both headers. Preserve the signed-in actor for approval.
@@ -93,6 +95,7 @@ export async function registerBusinessHermesRoutes(
   const service = deps.service ?? new BusinessHermesService();
   const chatService = deps.chatService ?? new BusinessHermesChatService({ hermes: service });
   const consultationService = deps.consultationService ?? new BusinessHermesConsultationService({ receiptLog: deps.receiptLog ?? createReceiptLog() });
+  const recordVoiceTurn = deps.recordVoiceTurn ?? recordVoiceQuestionTurn;
 
   const consultationCaller = async (request: FastifyRequest): Promise<BusinessHermesConsultationCaller> => {
     if (request.headers.authorization && request.user) {
@@ -182,6 +185,8 @@ export async function registerBusinessHermesRoutes(
       try {
         const caller = await consultationCaller(request);
         const clientDeviceId = caller.kind === 'device' ? caller.clientDeviceId : undefined;
+        // 声の質問は答えを待たずに先に記録する(取りやめてすぐ言い直したときも、聞いた順に並ぶように)。失敗は記録側で warn だけ。
+        if (body.inputMode === 'voice') void recordVoiceTurn({ consultationId: body.consultationId, message: body.message, askedAt: new Date(), speechAlternatives: body.speechAlternatives });
         return await consultationService.chat({
           caller,
           ...(clientDeviceId ? { clientDeviceId } : {}),
