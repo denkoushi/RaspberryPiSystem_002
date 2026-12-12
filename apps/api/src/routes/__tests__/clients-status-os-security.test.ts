@@ -17,6 +17,7 @@ vi.mock('../../services/kiosk-inquiry/system-notice-sources.js', () => ({ delive
 vi.mock('../../services/alerts/alerts-config.js', () => ({ loadAlertsDispatcherConfig: vi.fn(), resolveRouteKey: vi.fn() }));
 
 import { logger } from '../../lib/logger.js';
+import { deliverTelemetryNotice } from '../../services/kiosk-inquiry/system-notice-sources.js';
 import { registerClientCoreRoutes } from '../clients/core.js';
 
 const metrics = { clientId: 'pi-1', hostname: 'pi', ipAddress: '192.0.2.1', cpuUsage: 1, memoryUsage: 1, diskUsage: 1 };
@@ -83,5 +84,20 @@ describe('POST /clients/status OS security update report', () => {
     expect(db.clientLog.createMany).toHaveBeenCalledOnce();
     expect(db.clientLog.createMany.mock.invocationCallOrder[0])
       .toBeLessThan(db.osSecurityUpdateClientReport.updateMany.mock.invocationCallOrder[0]);
+  });
+
+  it('hands the Chat notice function to status and log storage', async () => {
+    const recovery = { level: 'INFO', message: 'ok', context: {
+      category: 'os_update_health', action: 'recovery', signal: 'os_security_update_failed', mode: 'apply',
+      episodeId: '3d594650-3436-4a9f-bf51-2524200ea34e', observedAt: '2026-10-25T00:00:00Z', lastSuccessAt: null } };
+    await post({ logs: [recovery] });
+    expect(deliverTelemetryNotice).toHaveBeenCalledOnce();
+    expect(deliverTelemetryNotice).toHaveBeenLastCalledWith('pi-1', expect.objectContaining({ level: 'INFO' }));
+    const app = Fastify();
+    await registerClientCoreRoutes(app);
+    try {
+      await app.inject({ method: 'POST', url: '/clients/logs', headers: { 'x-client-key': 'key' }, payload: { clientId: 'pi-1', logs: [recovery] } });
+    } finally { await app.close(); }
+    expect(deliverTelemetryNotice).toHaveBeenCalledTimes(2);
   });
 });
