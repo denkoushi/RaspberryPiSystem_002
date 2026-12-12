@@ -346,9 +346,9 @@ describe('kiosk UI logs', () => {
   it('filters category with JSON path and preserves default querying', async () => {
     const { logListQuerySchema } = await import('../../../routes/clients/shared.js');
     expect(logListQuerySchema.parse({ category: 'kiosk_ui_error' }).category).toBe('kiosk_ui_error');
-    await listClientLogs({ requestId: 'req', deliverNotice: deliverTelemetryNotice, limit: 50, category: 'kiosk_ui_error' });
+    await listClientLogs({ requestId: 'req', limit: 50, category: 'kiosk_ui_error' });
     expect(prisma.clientLog.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ context: { path: ['category'], equals: 'kiosk_ui_error' } }) }));
-    await listClientLogs({ requestId: 'req', deliverNotice: deliverTelemetryNotice, limit: 50 });
+    await listClientLogs({ requestId: 'req', limit: 50 });
     expect(prisma.clientLog.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ context: undefined }) }));
   });
   it.each([
