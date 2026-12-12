@@ -283,6 +283,7 @@ export function toDaily<T extends ScheduleTiming>(timing: T, hour: number): T {
 /**
  * ほかの取込からいちばん離れた、重なりのない時刻を探す。
  * 候補は「全体を1〜59分ずらした形」。余裕（分）が最大のもの、同点なら今の時刻に近いものを返す。
+ * 夜も動く取込は昼と夜を別々にずらし、片方だけ重なっているときはその片方だけを動かす。
  * 重なりのない候補がなければ null。
  */
 export function findRoomiestTiming(entries: TimelineEntry[], id: string): TimelineEntry | null {
@@ -296,41 +297,62 @@ export function findRoomiestTiming(entries: TimelineEntry[], id: string): Timeli
       .filter((event) => event.start < targetEndWithGuard)
       .map((event) => shiftEvent(event, MINUTES_PER_DAY))
   ]);
-  const span = isSingleTime(target) ? 30 : target.night?.intervalMinutes ? 60 : intervalOf(target) ?? 60;
-  const deltas = isSingleTime(target)
-    ? Array.from({ length: span * 2 }, (_, i) => (i % 2 === 0 ? i / 2 + 1 : -(i + 1) / 2))
-    : Array.from({ length: span - 1 }, (_, i) => i + 1);
 
-  let best: { entry: TimelineEntry; room: number; distance: number } | null = null;
-  for (const delta of deltas) {
-    const candidate = { ...shiftTiming(target, delta), night: shiftNight(target.night, delta) };
+  /** 重なりがなければ余裕（分）、あれば null */
+  const roomOf = (candidate: TimelineEntry, inPart: (hour: number) => boolean): number | null => {
     let room = Infinity;
-    let clean = true;
     for (const day of ALL_DAYS) {
       for (const start of firesOn(candidate, day)) {
+        if (!inPart(Math.floor(start / 60))) continue;
         const mine: RunEvent = { id, start, end: start + candidate.durationSec / 60 };
-        if (boundaryEvents[day].some((other) => classify(mine, other) || classify(other, mine))) {
-          clean = false;
-          break;
-        }
+        const hits = (other: RunEvent) => classify(mine, other) || classify(other, mine);
+        if (boundaryEvents[day].some(hits) || othersByDay[day].some(hits)) return null;
         for (const other of othersByDay[day]) {
-          if (classify(mine, other) || classify(other, mine)) {
-            clean = false;
-            break;
-          }
           room = Math.min(room, mine.start < other.start ? other.start - mine.end : mine.start - other.end);
         }
-        if (!clean) break;
       }
-      if (!clean) break;
     }
-    if (!clean) continue;
-    const distance = isSingleTime(target) ? Math.abs(delta) : Math.min(delta, span - delta);
-    if (!best || room > best.room || (room === best.room && distance < best.distance)) {
-      best = { entry: candidate, room, distance };
+    return room;
+  };
+
+  const search = (
+    span: number,
+    shift: (delta: number) => TimelineEntry,
+    inPart: (hour: number) => boolean
+  ): TimelineEntry | null => {
+    const single = isSingleTime(target);
+    const deltas = single
+      ? Array.from({ length: span * 2 }, (_, i) => (i % 2 === 0 ? i / 2 + 1 : -(i + 1) / 2))
+      : Array.from({ length: span - 1 }, (_, i) => i + 1);
+    let best: { entry: TimelineEntry; room: number; distance: number } | null = null;
+    for (const delta of deltas) {
+      const candidate = shift(delta);
+      const room = roomOf(candidate, inPart);
+      if (room === null) continue;
+      const distance = single ? Math.abs(delta) : Math.min(delta, span - delta);
+      if (!best || room > best.room || (room === best.room && distance < best.distance)) {
+        best = { entry: candidate, room, distance };
+      }
     }
-  }
-  return best?.entry ?? null;
+    return best?.entry ?? null;
+  };
+
+  const { night } = target;
+  const daySpan = isSingleTime(target) ? 30 : intervalOf(target) ?? 60;
+  const shiftDay = (delta: number) => shiftTiming(target, delta);
+  if (target.hours !== null || !night?.intervalMinutes) return search(daySpan, shiftDay, () => true);
+
+  const atNight = (hour: number) => isNightHour(night, hour);
+  const atDay = (hour: number) => !atNight(hour);
+  const dayClean = roomOf(target, atDay) !== null;
+  const nightClean = roomOf(target, atNight) !== null;
+  const moveBoth = dayClean && nightClean;
+  const dayMoved = !dayClean || moveBoth ? search(daySpan, shiftDay, atDay) : null;
+  const nightMoved = !nightClean || moveBoth
+    ? search(night.intervalMinutes, (delta) => ({ ...target, night: shiftNight(night, delta) }), atNight)
+    : null;
+  if (!dayMoved && !nightMoved) return null;
+  return { ...target, minutes: (dayMoved ?? target).minutes, night: (nightMoved ?? target).night };
 }
 
 /**

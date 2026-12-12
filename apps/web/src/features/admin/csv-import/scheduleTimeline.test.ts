@@ -135,11 +135,23 @@ describe('night band', () => {
     const adjusted = autoAdjust(list);
     expect(adjusted.remaining).toBe(0);
     expect(adjusted.entries[0]).toEqual(first);
-    for (const row of adjusted.entries.slice(1)) {
-      const original = list.find((item) => item.id === row.id)!;
-      const delta = row.minutes[0] - original.minutes[0] + 60;
-      expect(row.night?.startMinute).toBe((original.night!.startMinute + delta) % row.night!.intervalMinutes!);
-    }
+  });
+
+  it('moves only the half that overlaps, and shifts day and night independently when both do', () => {
+    const quarterNight = { ...night, intervalMinutes: 15, startMinute: 0 };
+    const timed = entry('timed', '*/15 * * * *', { night: quarterNight });
+    const nightBlocker = entry('night-block', '0 20 * * *');
+    const nightOnly = findRoomiestTiming([timed, nightBlocker], 'timed')!;
+    expect(nightOnly.minutes).toEqual(timed.minutes);
+    expect(nightOnly.night!.startMinute).not.toBe(0);
+
+    // 昼は 10〜14 分、夜は 2〜6 分だけが空く。同じ分数のずらしでは解けない
+    const dayBlocker = entry('day-block', '0 10 * * *', { durationSec: 8 * 60 });
+    const lateNightBlocker = entry('late-block', '7 21 * * *', { durationSec: 8 * 60 });
+    const both = [timed, dayBlocker, nightBlocker, lateNightBlocker];
+    const adjusted = autoAdjust(both);
+    expect(adjusted.remaining).toBe(0);
+    expect(adjusted.movedIds).toEqual(['timed']);
   });
 
   it('checks both sides of midnight when choosing an adjustment', () => {

@@ -13,6 +13,7 @@ import {
   formatDuration,
   formatTimingShort,
   intervalOf,
+  isNightHour,
   pad2,
   shiftNight,
   toDaily,
@@ -178,7 +179,8 @@ export function CsvImportScheduleInspector({
     const sorted = [...times].sort((a, b) => a - b);
     if (sorted.length > 6) {
       const minutes = [...new Set(sorted.map((t) => formatClock(t).slice(-3)))].sort();
-      return `毎時 ${minutes.join(' ')}`;
+      const nightOnly = sorted.every((t) => isNightHour(entry.night, Number(formatClock(t).slice(0, 2))));
+      return `${nightOnly ? '夜' : '毎時'} ${minutes.join(' ')}`;
     }
     return sorted.map(formatClock).join(' ');
   };
