@@ -319,6 +319,25 @@ class AgentCoverageAnsibleTests(unittest.TestCase):
             ))
         self.assertEqual(outcomes, {(0, ("k1",), True, ())})
 
+    def test_maintenance_leases_are_read_the_way_status_agent_reads_them(self) -> None:
+        import datetime
+
+        expired = {"barcode-agent": {"reasonCode": "temporary-development-detach", "expiresAt": "2026-08-11T02:15:00Z"}}
+        result, out = self._check({"k1": {**self.NFC_BARCODE, "terminal_agent_maintenance_leases": expired}}, ["nfc-agent", "barcode-agent"])
+        self.assertEqual(result.returncode, 0, self._text(result))
+        self.assertEqual([path.stem for path in out.glob("*.json")], ["k1"])
+        malformed = {"barcode-agent": {"reasonCode": "temporary-development-detach"}}
+        result, out = self._check({"k1": {**self.NFC_BARCODE, "terminal_agent_maintenance_leases": malformed}}, ["nfc-agent", "barcode-agent"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("terminal_agent_maintenance_leases is invalid", self._text(result))
+        self.assertEqual(list(out.glob("*.json")), [])
+        soon = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        active = {"barcode-agent": {"reasonCode": "temporary-development-detach", "expiresAt": soon}}
+        result, out = self._check({"k1": {**self.NFC, "terminal_agent_maintenance_leases": active}}, ["nfc-agent"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("active lease for a disabled agent: barcode-agent", self._text(result))
+        self.assertEqual(list(out.glob("*.json")), [])
+
     def test_undefined_output_directory_fails(self) -> None:
         result = self._run(
             COVERAGE, self._inventory({"k1": self.NFC}),
@@ -389,6 +408,18 @@ class AgentCoverageAnsibleTests(unittest.TestCase):
             self.assertEqual(call[1], "--format")
             self.assertEqual(call[2], "{{.Config.Image}} {{.State.Status}}")
             self.assertEqual(len(call), 4)
+
+    def test_read_playbook_reports_the_installed_agent_record_raw_or_null(self) -> None:
+        record = self.directory / "installed-agents.json"
+        hosts = {"k1": {"ansible_connection": "local", "ansible_become": False}}
+        extra = {"release_kiosk_installed_agents_record": str(record)}
+        result, out, _log = self._images([], hosts, extra=extra)
+        self.assertEqual(result.returncode, 0, self._text(result))
+        self.assertIsNone(json.loads((out / "k1.json").read_text())["installedAgentsRecord"])
+        record.write_text('{"agents": ["nfc-agent"], "releaseSha": "broken"}\n', encoding="utf-8")
+        result, out, _log = self._images([], hosts, extra=extra)
+        self.assertEqual(result.returncode, 0, self._text(result))
+        self.assertEqual(json.loads((out / "k1.json").read_text())["installedAgentsRecord"].strip(), record.read_text().strip())
 
     def test_one_off_containers_are_not_counted(self) -> None:
         image = "ghcr.io/o/raspisys-nfc-agent:" + "a" * 40

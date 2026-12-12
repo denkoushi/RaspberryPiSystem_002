@@ -89,8 +89,8 @@
         volumes = docker('volume', 'ls', '--quiet',
                          '--filter', 'label=com.docker.compose.project=' + project,
                          '--filter', 'label=com.docker.compose.volume=' + service + '-data').decode().split()
-        containers = docker('ps', '--all', '--quiet',
-                            '--filter', 'label=com.docker.compose.project=' + project,
+        agent_filters = [arg for item in json.loads(os.environ['AGENT_CONTAINER_FILTERS']) for arg in ('--filter', item)]
+        containers = docker('ps', '--all', '--quiet', *agent_filters,
                             '--filter', 'label=com.docker.compose.service=' + service).decode().split()
         if not volumes:
             if containers:
@@ -177,6 +177,7 @@
         PY
       environment:
         AGENT_PROJECT: "{{ release_kiosk_compose_project }}"
+        AGENT_CONTAINER_FILTERS: "{{ release_kiosk_agent_container_filters | to_json }}"
         AGENT_SERVICE: "{{ item }}"
         AGENT_IMAGE: "{{ release_kiosk_candidate_images[item] }}"
       loop: "{{ release_kiosk_services | intersect(['nfc-agent', 'torque-agent']) }}"

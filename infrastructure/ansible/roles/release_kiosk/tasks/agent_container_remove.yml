@@ -1,0 +1,18 @@
+---
+# Remove the containers of the compose services in release_kiosk_container_remove_services.
+# Shared by agent_lifecycle_finish.yml and rollback.yml so both select the same containers.
+- name: Remove the containers of the given agent services
+  ansible.builtin.shell: |
+    set -euo pipefail
+    container_ids="$(docker ps --all {{ release_kiosk_agent_container_ps_filters }} \
+      --filter {{ ('label=com.docker.compose.service=' ~ item) | quote }} \
+      --quiet)"
+    for container_id in ${container_ids}; do
+      docker rm --force "${container_id}" >/dev/null
+      echo removed
+    done
+  args:
+    executable: /bin/bash
+  loop: "{{ release_kiosk_container_remove_services }}"
+  register: release_kiosk_agent_container_removal
+  changed_when: "'removed' in release_kiosk_agent_container_removal.stdout"

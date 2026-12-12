@@ -7,10 +7,8 @@
     set -euo pipefail
     inspect_format=$'\173\173.Config.Image\175\175 \173\173.State.Status\175\175'
     for service in {{ release_kiosk_known_agent_services | map('quote') | join(' ') }}; do
-      container_ids="$(docker ps --all \
-        --filter {{ ('label=com.docker.compose.project=' ~ release_kiosk_compose_project) | quote }} \
+      container_ids="$(docker ps --all {{ release_kiosk_agent_container_ps_filters }} \
         --filter "label=com.docker.compose.service=${service}" \
-        --filter "label=com.docker.compose.oneoff=False" \
         --quiet)"
       for container_id in ${container_ids}; do
         # Assign first: a failing docker inspect inside a command substitution argument would not stop set -e.
@@ -24,6 +22,17 @@
     LC_ALL: C.UTF-8
     LANG: C.UTF-8
   register: release_agent_images_read
+  changed_when: false
+  tags:
+    - always
+
+# The record written by the release (agent_lifecycle_finish.yml), shown as raw text so a broken file is visible too.
+- name: Read the installed-agent record of this Pi4
+  ansible.builtin.shell: |
+    set -eu
+    record={{ release_kiosk_installed_agents_record | quote }}
+    if [ -e "${record}" ]; then printf 'present\n'; cat "${record}"; else printf 'missing\n'; fi
+  register: release_agent_record_read
   changed_when: false
   tags:
     - always
@@ -48,7 +57,8 @@
         'host': inventory_hostname,
         'project': release_kiosk_compose_project,
         'expectedImages': report.expected,
-        'containers': report.containers
+        'containers': report.containers,
+        'installedAgentsRecord': (release_agent_record_read.stdout_lines[1:] | join('\n')) if release_agent_record_read.stdout_lines[0] == 'present' else none
       } | to_json }}
     dest: "{{ release_agent_guard_out_dir }}/{{ inventory_hostname }}.json"
     mode: "0600"

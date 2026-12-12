@@ -24,6 +24,17 @@
   ansible.builtin.set_fact:
     release_kiosk_switch_attempted: true
 
+# A Pi4 first installed with NFC only has no directory for the other agents.
+- name: Create the project directories of agents installed by this release
+  ansible.builtin.file:
+    path: "{{ release_kiosk_project_dir }}/clients/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop: "{{ release_kiosk_install_services }}"
+  when: not (release_kiosk_first_install | bool)
+
 - name: Ensure the kiosk user owns the labwc directory
   ansible.builtin.file:
     path: "{{ release_kiosk_labwc_dir }}"

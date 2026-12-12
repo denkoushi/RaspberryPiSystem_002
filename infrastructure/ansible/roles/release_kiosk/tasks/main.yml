@@ -56,6 +56,17 @@
         - name: Clear the Pi4 deploy-status display once health has passed
           ansible.builtin.import_tasks: notice-clear.yml
 
+        # Post-health: a failure here leaves the kiosk on the verified release and is retried by the next release.
+        - name: Record installed Pi4 agents and remove disabled ones
+          when: not (release_torque_cutover | default(false) | bool)
+          block:
+            - name: Apply the verified Pi4 agent plan
+              ansible.builtin.import_tasks: agent_lifecycle_finish.yml
+          rescue:
+            - name: Report the incomplete agent removal without failing the release
+              ansible.builtin.debug:
+                msg: "agent-removal-incomplete host={{ inventory_hostname }}; the next release retries it. Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}"
+
         # Host policy is post-health and survives application rollback.
         - name: Converge the Pi4 kiosk weekly OS security update policy
           block:

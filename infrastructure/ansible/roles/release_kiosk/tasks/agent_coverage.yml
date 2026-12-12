@@ -32,6 +32,9 @@
       tags:
         - always
 
+    - name: Check this Pi4's terminal maintenance leases the way status-agent reads them
+      ansible.builtin.import_tasks: maintenance_lease_check.yml
+
     - name: Report agents that this release leaves at their current version
       ansible.builtin.debug:
         msg: >-

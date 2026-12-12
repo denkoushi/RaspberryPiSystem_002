@@ -200,6 +200,8 @@ class ClientAgentsHardenedPrepTest(unittest.TestCase):
                                    stderr=(cp_error or '').encode())
 
         with mock.patch.dict(os.environ, AGENT_PROJECT='fixture-project', AGENT_SERVICE=service,
+                             AGENT_CONTAINER_FILTERS=json.dumps(['label=com.docker.compose.project=fixture-project',
+                                                                 'label=com.docker.compose.oneoff=False']),
                              AGENT_IMAGE='fixture-candidate'), mock.patch('subprocess.run', side_effect=run):
             try:
                 exec(compile(self.script, '<hardened-storage-task>', 'exec'), {})

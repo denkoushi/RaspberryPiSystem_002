@@ -116,28 +116,44 @@
   no_log: true
   when: not (release_kiosk_first_install | bool)
 
+# Its .env goes with the files above: it is not a rollback prerequisite, so the new file is removed.
+# A failure here must not stop the restore of the agents that were there before; it is reported at the end.
+- name: Remove agents this release installed for the first time
+  when:
+    - not (release_kiosk_first_install | bool)
+    - release_kiosk_switch_attempted | default(false) | bool
+  block:
+    - name: Remove the containers of agents this release installed for the first time
+      ansible.builtin.import_tasks: agent_container_remove.yml
+      vars:
+        release_kiosk_container_remove_services: "{{ release_kiosk_install_services | default([]) | reject('in', release_kiosk_restorable_services | default([])) | list }}"
+  rescue:
+    - name: Remember that an agent installed by this release is still there
+      ansible.builtin.set_fact:
+        release_kiosk_rollback_install_left: true
+
 - name: Restore Pi4 agents from the captured image tags without restarting torque ownership
   ansible.builtin.command: >-
     docker compose --project-name {{ release_kiosk_compose_project | quote }}
     -f {{ release_kiosk_rollback_compose | quote }}
-    create --force-recreate --no-build {{ release_kiosk_services | join(' ') }}
+    create --force-recreate --no-build {{ release_kiosk_restorable_services | join(' ') }}
   when:
     - not (release_kiosk_first_install | bool)
     - release_kiosk_switch_attempted | default(false) | bool
     - release_torque_cutover | default(false) | bool
-    - release_kiosk_services | length > 0
+    - release_kiosk_restorable_services | default([]) | length > 0
   changed_when: true
 
 - name: Restore Pi4 agents from the captured image tags
   ansible.builtin.command: >-
     docker compose --project-name {{ release_kiosk_compose_project | quote }}
     -f {{ release_kiosk_rollback_compose | quote }}
-    up -d --no-build {{ release_kiosk_services | join(' ') }}
+    up -d --no-build {{ release_kiosk_restorable_services | join(' ') }}
   when:
     - not (release_kiosk_first_install | bool)
     - release_kiosk_switch_attempted | default(false) | bool
     - not (release_torque_cutover | default(false) | bool)
-    - release_kiosk_services | length > 0
+    - release_kiosk_restorable_services | default([]) | length > 0
   changed_when: true
 
 - name: Restore the original labwc configuration
@@ -223,6 +239,8 @@
   ansible.builtin.import_tasks: health_checks.yml
   vars:
     release_kiosk_check_hotcorner: "{{ release_kiosk_hotcorner_previous.state | default('') == 'running' }}"
+    # Probe only the agents that were restored, not the ones this release tried to install.
+    release_kiosk_check_services: "{{ release_kiosk_restorable_services | default(release_kiosk_services) }}"
   when:
     - not (release_kiosk_first_install | bool)
     - not (release_torque_cutover | default(false) | bool)
@@ -240,6 +258,8 @@
     msg: >-
       Pi4 candidate failed health verification on {{ inventory_hostname }};
       previous files and agent images were restored.
+      {{ 'An agent installed by this release could not be removed; the next release finds and handles it.'
+         if release_kiosk_rollback_install_left | default(false) | bool else '' }}
   when:
     - not (release_kiosk_first_install | bool)
     - release_kiosk_rollback_terminal_failure | default(true) | bool
