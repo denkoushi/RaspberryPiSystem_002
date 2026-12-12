@@ -14,6 +14,10 @@ import {
 } from '../assembly/assembly-work-session-detail.js';
 import { TorqueUnitConverter, UnsupportedTorqueUnitError } from './torque-unit-converter.js';
 import {
+  countUpperLimitNgAttempts,
+  UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD
+} from './torque-upper-limit-ng.policy.js';
+import {
   TorqueWrenchEligibilityPolicy,
   torqueConditionFingerprint
 } from './torque-wrench-eligibility.policy.js';
@@ -593,13 +597,21 @@ export class AssemblyTorqueTraceabilityService {
           }
         });
         if (!accepted) {
+          // 手入力と同じく、同じ箇所で上限超えの NG が3回でエリアやり直し。取り込み直しの行は数えない。
+          const requiresAreaRestart =
+            countUpperLimitNgAttempts(
+              session.torqueRecords,
+              bolt.id,
+              bolt,
+              memoryReplay ? null : { value: input.value, valueNm }
+            ) >= UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD;
           return {
             kind: 'recorded_ng',
             torqueRecordId: record.id,
             movedToBoltId: bolt.id,
             areaCompleted: false,
             allBoltsCompleted: false,
-            requiresAreaRestart: false
+            requiresAreaRestart
           } satisfies TraceabilityOutcome;
         }
         const next = nextBoltInArea(session, bolt.id);

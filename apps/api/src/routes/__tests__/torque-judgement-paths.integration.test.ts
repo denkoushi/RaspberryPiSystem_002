@@ -24,7 +24,7 @@ type Expected = {
   kind: 'accepted_ok' | 'recorded_ng';
   judgement: 'OK' | 'NG';
   value: string;
-  // agent / override only; manual stores neither
+  // manual stores the bolt's unit (the number is typed in the bolt's unit) and its N·m value
   inputUnit?: string;
   valueNm?: string;
 };
@@ -46,21 +46,21 @@ const ng = (value: string, inputUnit?: string, valueNm?: string): Expected => ({
 });
 
 const CASES: Case[] = [
-  { name: 'B1 30 N·m', bolt: 'B1', value: 30, unit: 'N·m', manual: ok('30'), agent: ok('30', 'N·m', '30') },
-  { name: 'B1 28 N·m (on lower limit)', bolt: 'B1', value: 28, unit: 'N·m', manual: ok('28'), agent: ok('28', 'N·m', '28') },
-  { name: 'B1 32 N·m (on upper limit)', bolt: 'B1', value: 32, unit: 'N·m', manual: ok('32'), agent: ok('32', 'N·m', '32') },
-  { name: 'B1 27.9 N·m', bolt: 'B1', value: 27.9, unit: 'N·m', manual: ng('27.9'), agent: ng('27.9', 'N·m', '27.9') },
-  { name: 'B1 32.1 N·m', bolt: 'B1', value: 32.1, unit: 'N·m', manual: ng('32.1'), agent: ng('32.1', 'N·m', '32.1') },
-  // reversed bolt (lower 32 / upper 28): manual swaps the limits, agent/override do not
-  { name: 'B2 30 N·m (reversed limits)', bolt: 'B2', value: 30, unit: 'N·m', manual: ok('30'), agent: ng('30', 'N·m', '30'), override: ng('30', 'N·m', '30') },
-  { name: 'B2 27 N·m (reversed limits)', bolt: 'B2', value: 27, unit: 'N·m', manual: ng('27'), agent: ng('27', 'N·m', '27') },
-  { name: 'B2 33 N·m (reversed limits)', bolt: 'B2', value: 33, unit: 'N·m', manual: ng('33'), agent: ng('33', 'N·m', '33') },
-  { name: 'B3 300 kgf·cm', bolt: 'B3', value: 300, unit: 'kgf·cm', manual: ok('300'), agent: ok('300', 'kgf·cm', '29.41995'), override: ok('300', 'kgf·cm', '29.41995') },
-  { name: 'B3 280 kgf·cm (on lower limit)', bolt: 'B3', value: 280, unit: 'kgf·cm', manual: ok('280'), agent: ok('280', 'kgf·cm', '27.45862') },
-  { name: 'B3 320 kgf·cm (on upper limit)', bolt: 'B3', value: 320, unit: 'kgf·cm', manual: ok('320'), agent: ok('320', 'kgf·cm', '31.38128') },
-  { name: 'B3 279 kgf·cm', bolt: 'B3', value: 279, unit: 'kgf·cm', manual: ng('279'), agent: ng('279', 'kgf·cm', '27.360554') }, // DB column rounds valueNm to 6 decimals
-  // same physical torque typed in N·m: manual compares the bare number with the kgf·cm limits
-  { name: 'B3 29.4 N·m (manual types 29.4)', bolt: 'B3', value: 29.4, unit: 'N·m', manual: ng('29.4'), agent: ok('29.4', 'N·m', '29.4'), override: ok('29.4', 'N·m', '29.4') }
+  { name: 'B1 30 N·m', bolt: 'B1', value: 30, unit: 'N·m', manual: ok('30', 'N·m', '30'), agent: ok('30', 'N·m', '30') },
+  { name: 'B1 28 N·m (on lower limit)', bolt: 'B1', value: 28, unit: 'N·m', manual: ok('28', 'N·m', '28'), agent: ok('28', 'N·m', '28') },
+  { name: 'B1 32 N·m (on upper limit)', bolt: 'B1', value: 32, unit: 'N·m', manual: ok('32', 'N·m', '32'), agent: ok('32', 'N·m', '32') },
+  { name: 'B1 27.9 N·m', bolt: 'B1', value: 27.9, unit: 'N·m', manual: ng('27.9', 'N·m', '27.9'), agent: ng('27.9', 'N·m', '27.9') },
+  { name: 'B1 32.1 N·m', bolt: 'B1', value: 32.1, unit: 'N·m', manual: ng('32.1', 'N·m', '32.1'), agent: ng('32.1', 'N·m', '32.1') },
+  // reversed bolt (lower 32 / upper 28): no path swaps the limits, so nothing passes
+  { name: 'B2 30 N·m (reversed limits)', bolt: 'B2', value: 30, unit: 'N·m', manual: ng('30', 'N·m', '30'), agent: ng('30', 'N·m', '30'), override: ng('30', 'N·m', '30') },
+  { name: 'B2 27 N·m (reversed limits)', bolt: 'B2', value: 27, unit: 'N·m', manual: ng('27', 'N·m', '27'), agent: ng('27', 'N·m', '27') },
+  { name: 'B2 33 N·m (reversed limits)', bolt: 'B2', value: 33, unit: 'N·m', manual: ng('33', 'N·m', '33'), agent: ng('33', 'N·m', '33') },
+  { name: 'B3 300 kgf·cm', bolt: 'B3', value: 300, unit: 'kgf·cm', manual: ok('300', 'kgf·cm', '29.41995'), agent: ok('300', 'kgf·cm', '29.41995'), override: ok('300', 'kgf·cm', '29.41995') },
+  { name: 'B3 280 kgf·cm (on lower limit)', bolt: 'B3', value: 280, unit: 'kgf·cm', manual: ok('280', 'kgf·cm', '27.45862'), agent: ok('280', 'kgf·cm', '27.45862') },
+  { name: 'B3 320 kgf·cm (on upper limit)', bolt: 'B3', value: 320, unit: 'kgf·cm', manual: ok('320', 'kgf·cm', '31.38128'), agent: ok('320', 'kgf·cm', '31.38128') },
+  { name: 'B3 279 kgf·cm', bolt: 'B3', value: 279, unit: 'kgf·cm', manual: ng('279', 'kgf·cm', '27.360554'), agent: ng('279', 'kgf·cm', '27.360554') }, // DB column rounds valueNm to 6 decimals
+  // same physical torque typed as 29.4: manual reads the number in the bolt's unit (kgf·cm)
+  { name: 'B3 29.4 N·m (manual types 29.4)', bolt: 'B3', value: 29.4, unit: 'N·m', manual: ng('29.4', 'kgf·cm', '2.883155'), agent: ok('29.4', 'N·m', '29.4'), override: ok('29.4', 'N·m', '29.4') }
 ];
 
 describe('torque OK/NG judgement paths (characterization)', () => {
@@ -282,7 +282,7 @@ describe('torque OK/NG judgement paths (characterization)', () => {
       expect(outcomes.map((o) => o.requiresAreaRestart)).toEqual([false, false, true]);
     });
 
-    it('agent: requiresAreaRestart stays false on the 3rd NG', async () => {
+    it('agent: the 3rd NG requires an area restart', async () => {
       const session = await startSession('B1');
       const confirmationId = await confirm(session.id, 'B1');
       const outcomes: Array<Record<string, unknown>> = [];
@@ -292,7 +292,7 @@ describe('torque OK/NG judgement paths (characterization)', () => {
         outcomes.push(response.json().outcome);
       }
       expect(outcomes.map((o) => o.kind)).toEqual(['recorded_ng', 'recorded_ng', 'recorded_ng']);
-      expect(outcomes.map((o) => o.requiresAreaRestart)).toEqual([false, false, false]);
+      expect(outcomes.map((o) => o.requiresAreaRestart)).toEqual([false, false, true]);
     });
   });
 });
