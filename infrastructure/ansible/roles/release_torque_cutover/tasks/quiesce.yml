@@ -39,16 +39,6 @@
       - torque-agent
   changed_when: true
 
-- name: Remove any remaining torque guard intent
-  ansible.builtin.file:
-    path: /run/torque-bluetooth-guard/intent.json
-    state: absent
-
-- name: Restart the fail-closed torque Bluetooth guard
-  ansible.builtin.systemd:
-    name: torque-bluetooth-guard.service
-    state: restarted
-
 - name: Verify the old torque agent is stopped
   ansible.builtin.command:
     argv:
@@ -69,19 +59,5 @@
   changed_when: false
   failed_when: release_torque_old_agent_state.stdout | trim | length > 0
 
-- name: Verify the external torque Bluetooth controller is OFF
-  ansible.builtin.command: /usr/local/libexec/torque-bluetooth-adapter --status
-  register: release_torque_quiesced_bluetooth
-  changed_when: false
-  failed_when: (release_torque_quiesced_bluetooth.stdout | from_json).powered | bool
-
-- name: Wait for the previous eight-second server lease to expire
-  ansible.builtin.pause:
-    seconds: "{{ (release_torque_lease_ttl_seconds | int) + (release_torque_guard_grace_seconds | int) }}"
-  run_once: true
-
-- name: Verify the external torque Bluetooth controller remains OFF after fencing wait
-  ansible.builtin.command: /usr/local/libexec/torque-bluetooth-adapter --status
-  register: release_torque_quiesced_bluetooth_after_wait
-  changed_when: false
-  failed_when: (release_torque_quiesced_bluetooth_after_wait.stdout | from_json).powered | bool
+- name: Fence the torque Bluetooth guard and require the controller OFF
+  ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_guard_fence.yml"

@@ -1,4 +1,7 @@
 ---
+- name: Load the torque guard values
+  ansible.builtin.include_vars: "{{ role_path }}/../client/vars/torque_guard.yml"
+
 - name: Stop kiosk ownership after an aggregate cutover failure
   ansible.builtin.systemd:
     name: kiosk-browser.service
@@ -21,7 +24,7 @@
 
 - name: Remove aggregate failure guard intent
   ansible.builtin.file:
-    path: /run/torque-bluetooth-guard/intent.json
+    path: "{{ torque_guard_intent_path }}"
     state: absent
 
 - name: Restart the fail-closed guard after aggregate failure

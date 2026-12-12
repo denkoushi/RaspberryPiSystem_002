@@ -69,7 +69,6 @@
     release_kiosk_install_services: "{{ release_kiosk_services }}"
     release_kiosk_restorable_services: []
     release_kiosk_remove_services: []
-    release_kiosk_remove_deferred_services: []
     release_kiosk_installed_after: "{{ release_kiosk_known_agent_services | select('in', release_kiosk_services) | list }}"
     release_kiosk_installed_record_write: true
   when: release_kiosk_first_install | bool
