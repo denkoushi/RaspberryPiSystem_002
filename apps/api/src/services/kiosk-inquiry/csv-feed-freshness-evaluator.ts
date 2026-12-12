@@ -36,6 +36,18 @@ async function readLines(run: FeedRun): Promise<Set<string> | null> {
   }
 }
 
+// The three causes share one thread; a new cause is posted at once instead of waiting for the 24h re-post.
+const CAUSES = ['失敗し続けています', '届いていません', '中身が空です', '同じ中身のまま'];
+const causeOf = (body: string) => CAUSES.find(cause => body.includes(cause)) ?? null;
+async function causeChanged(key: string, body: string): Promise<boolean> {
+  const thread = await prisma.kioskInquiryThread.findFirst({
+    where: { kind: 'SYSTEM_NOTICE', noticeKey: key, noticeResolvedAt: null },
+    select: { messages: { where: { side: 'SYSTEM' }, orderBy: { createdAt: 'desc' }, take: 1, select: { body: true } } }
+  });
+  const last = thread?.messages[0]?.body;
+  return last !== undefined && causeOf(last) !== causeOf(body);
+}
+
 export async function evaluateCsvFeedFreshness(now = new Date()): Promise<void> {
   const { config } = await loadBackupConfigWithFkojunstImportScheduleEnsured();
   const schedulesByDashboard = new Map<string, string[]>();
@@ -61,7 +73,6 @@ export async function evaluateCsvFeedFreshness(now = new Date()): Promise<void> 
     const title = `CSV取込 ${label}`;
     try {
       const scheduleIds = [...new Set(schedulesByDashboard.get(dashboard.id) ?? [])];
-      await retireNoticeKeys(legacyKeys(dashboard.id, scheduleIds), now);
       // Highest first: an import failure explains a missing feed, and a missing feed explains unchanged content.
       for (const scheduleId of scheduleIds) {
         const failure = await findPersistentImportFailure(prisma, scheduleId, now);
@@ -88,11 +99,14 @@ export async function evaluateCsvFeedFreshness(now = new Date()): Promise<void> 
           missingBody = `「${label}」のCSVが ${Math.max(1, Math.floor(age / DAY_MS))}日 届いていません。メールで送っている自動フロー（Power Automate）が止まっていないか確認してください。`;
         }
       }
-      const deliver = (frozenBody: string | null) => {
+      const deliver = async (frozenBody: string | null) => {
         const body = failedBody ?? missingBody ?? frozenBody;
-        return deliverSystemNotice({ key: csvFeedNoticeKey(dashboard.id), title, body: body ?? '復旧しました。', state: body ? 'open' : 'recovered' }, now);
+        const key = csvFeedNoticeKey(dashboard.id);
+        await deliverSystemNotice({ key, title, body: body ?? '復旧しました。', state: body ? 'open' : 'recovered',
+          ...(body && await causeChanged(key, body) ? { repeatMs: 1 } : {}) }, now);
+        // Only after the merged state is known, so a still-open old thread is not dropped while catching up.
+        await retireNoticeKeys(legacyKeys(dashboard.id, scheduleIds), now);
       };
-
       const state = await prisma.csvFeedFreshnessState.findUnique({ where: { csvDashboardId: dashboard.id } });
       const after = state?.lastComparedRunAt
         ? Prisma.sql`("runAt", "id") > (${state.lastComparedRunAt}, ${state.lastComparedRunId ?? ''})`

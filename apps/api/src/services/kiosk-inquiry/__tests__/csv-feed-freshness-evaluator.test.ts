@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ dashboards: vi.fn(), query: vi.fn(), state: vi.fn(), upsert: vi.fn(),
-  config: vi.fn(), read: vi.fn(), deliver: vi.fn(), retire: vi.fn(), failure: vi.fn(), warn: vi.fn() }));
+  config: vi.fn(), read: vi.fn(), deliver: vi.fn(), retire: vi.fn(), failure: vi.fn(), warn: vi.fn(), thread: vi.fn() }));
 vi.mock('../../../lib/logger.js', () => ({ logger: { warn: mocks.warn } }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   csvDashboard: { findMany: mocks.dashboards }, $queryRaw: mocks.query,
-  csvFeedFreshnessState: { findUnique: mocks.state, upsert: mocks.upsert }
+  csvFeedFreshnessState: { findUnique: mocks.state, upsert: mocks.upsert }, kioskInquiryThread: { findFirst: mocks.thread }
 } }));
 vi.mock('../system-notice.service.js', () => ({ deliverSystemNotice: mocks.deliver, retireNoticeKeys: mocks.retire }));
 vi.mock('../../imports/import-alert.service.js', async (importOriginal) => ({
@@ -279,9 +279,18 @@ describe('CSV feed freshness evaluator', () => {
       ['csv-import:s2:failed', 'open', 'CSV取込 在庫取込'], ['csv-import:s2:failed', 'recovered', 'CSV取込 在庫取込']
     ]);
   });
-  it('retires the legacy keys at the start of each dashboard', async () => {
+  it('retires the legacy keys once the merged state is delivered', async () => {
     await evaluateCsvFeedFreshness(now);
     expect(mocks.retire).toHaveBeenCalledWith(['csv-feed:feed:missing', 'csv-feed:feed:frozen', 'csv-import:s1:failed'], now);
+    expect(mocks.retire.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.deliver.mock.invocationCallOrder[0]);
+  });
+  it('posts at once when the cause changes, and waits for the usual re-post when it does not', async () => {
+    mocks.failure.mockResolvedValue({ count: 3, spanMs: 30 * 3_600_000, lastError: 'timeout' });
+    mocks.thread.mockResolvedValueOnce({ messages: [{ body: '「在庫一覧」のCSVが 6日間 同じ中身のままです。' }] })
+      .mockResolvedValueOnce({ messages: [{ body: '「在庫一覧」の取込が 20時間 失敗し続けています（2回）。最後のエラー: x' }] });
+    await evaluateCsvFeedFreshness(now);
+    await evaluateCsvFeedFreshness(now);
+    expect(mocks.deliver.mock.calls.map(([notice]) => notice.repeatMs)).toEqual([1, undefined]);
   });
   it('delivers exactly one recovered notice when everything is clear', async () => {
     mocks.query.mockResolvedValueOnce([run('c', 0), run('b', 1), run('a', 2)]);
@@ -295,6 +304,8 @@ describe('CSV feed freshness evaluator', () => {
     mocks.query.mockResolvedValueOnce([run('c', 0), run('b', 1), run('a', 2)]).mockResolvedValueOnce(pending).mockResolvedValueOnce([]);
     await evaluateCsvFeedFreshness(now);
     expect(mocks.deliver).not.toHaveBeenCalled();
+    // An old "unchanged content" thread stays open until the catch-up finishes.
+    expect(mocks.retire).not.toHaveBeenCalled();
     mocks.query.mockResolvedValueOnce([run('c', 4), run('b', 5), run('a', 6)]).mockResolvedValueOnce(pending).mockResolvedValueOnce([]);
     await evaluateCsvFeedFreshness(now);
     notice('open');
