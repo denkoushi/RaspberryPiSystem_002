@@ -19,6 +19,8 @@ export type GrindingAnswerDeps = {
 
 const MACHINES_SPOKEN = 4;
 const ARRIVED_SPOKEN = 3;
+const BOARD_PAGE_SIZE = 640;
+const MAX_BOARD_PAGES = 20;
 
 async function defaultSiteKeyForDevice(clientDeviceId: string): Promise<string | null> {
   const device = await prisma.clientDevice.findUnique({ where: { id: clientDeviceId } });
@@ -28,10 +30,21 @@ async function defaultSiteKeyForDevice(clientDeviceId: string): Promise<string |
 }
 
 async function defaultReadBoardItems(siteKey: string): Promise<ReadonlyArray<GrindingBoardItemView>> {
-  const board = await getGrindingPlanningBoard({
-    siteKey, category: 'grinding', view: 'resource', completionFilter: 'incomplete', includeLoad: false, pageSize: 640
-  });
-  return board.items;
+  const items: GrindingBoardItemView[] = [];
+  let cursor = 0;
+  let snapshotId: string | undefined;
+  // Follow every page of the same snapshot, as the web board does, so totals and arrivals are complete.
+  for (let page = 0; page < MAX_BOARD_PAGES; page += 1) {
+    const board = await getGrindingPlanningBoard({
+      siteKey, category: 'grinding', view: 'resource', completionFilter: 'incomplete', includeLoad: false,
+      pageSize: BOARD_PAGE_SIZE, cursor, snapshotId
+    });
+    items.push(...board.items);
+    if (!board.nextCursor) break;
+    cursor = Number(board.nextCursor);
+    snapshotId = board.snapshotId;
+  }
+  return items;
 }
 
 function partLabel(item: GrindingBoardItemView): string {

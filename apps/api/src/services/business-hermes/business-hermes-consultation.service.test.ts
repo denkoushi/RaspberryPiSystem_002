@@ -2740,6 +2740,19 @@ describe('voice questions', () => {
     expect(result.confirmation).toBeUndefined();
     expect(fetchImpl).toHaveBeenCalled();
   });
+
+  it('does not route a voice reply to an open question from Hermes', async () => {
+    const fixture = dbFixture(false);
+    (fixture.row as { openQuestions: unknown }).openQuestions = ['どの機械ですか'];
+    const fetchImpl = vi.fn().mockImplementation(async () => new Response(`data: ${JSON.stringify({ type: 'response.completed', response: {
+      status: 'completed', output_text: JSON.stringify({ message: 'G1の回答', needsClarification: false }) } })}\n\n`));
+    const voice = voiceAnswer('grinding_schedule', true, '研削の今の予定ですね。');
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, voiceAnswer: voice as never,
+      config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'chat' } });
+    await service.chat({ caller: testCaller, consultationId, message: 'G1です', voice: {} });
+    expect(voice.route).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalled();
+  });
 });
 
 describe('modelState operation guide routing', () => {

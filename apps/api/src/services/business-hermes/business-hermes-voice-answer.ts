@@ -56,7 +56,8 @@ export class BusinessHermesVoiceAnswer {
       direct: route !== null && DIRECT_TYPES.includes(route.type),
       diagnostic: { type: route?.type ?? null, elapsedMs: performance.now() - started, corrected: Boolean(route?.correctedQuestion) }
     };
-    if (input.measurement) input.measurement.voiceRoute = turn.diagnostic;
+    // Voice skips the choice step, so the turn is timed as an answer.
+    if (input.measurement) { input.measurement.voiceRoute = turn.diagnostic; input.measurement.phase = 'answer'; }
     return turn;
   }
 

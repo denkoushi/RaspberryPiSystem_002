@@ -51,6 +51,7 @@ import {
   type ConsultationEvidence,
 } from './business-hermes-evidence.js';
 import { isSignageCanvasLayout } from '../signage/signage-layout.types.js';
+import { waitForRuntimeReady } from './business-hermes-runtime-ready.js';
 import { businessHermesSourceDefinition, kioskOperationGuideSourceDefinition, businessHermesSourceDefinitionList } from './business-hermes-source-adapters.js';
 
 import { isOperationHowToQuestion, kioskOperationGuide, type KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
@@ -189,27 +190,6 @@ type LearningMeasurement = {
   inferences: InferenceMeasurement[];
   sourceGuardFailure?: Record<string, unknown>;
 };
-
-function waitForRuntimeReady(promise: Promise<void>, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
-  return new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      signal.removeEventListener('abort', onAbort);
-      reject(new DOMException('The operation was aborted.', 'AbortError'));
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
-      () => {
-        signal.removeEventListener('abort', onAbort);
-        resolve();
-      },
-      (error) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(error);
-      }
-    );
-  });
-}
 
 const MAX_HISTORY = 40;
 const INTENT_CONFIRMATION_TITLE = '相談の目的';
@@ -1022,7 +1002,10 @@ export class BusinessHermesConsultationService {
       ...(priorConditions ? { previousConditions: priorConditions } : {})
     };
     // 研削アプリの声: 選択肢の段を飛ばし、業務 LLM の振り分けで決まった種類はすぐ答える。
-    const voiceTurn = voice && !selection && !scanValue && !pendingIntent && !pendingSignageConfirmation && !pendingSourceCandidate && !isSignageRequest(message) ? await (this.deps.voiceAnswer ?? defaultVoiceAnswer()).route({ message, voice, history: consultation.messages, signal: externalSignal, measurement }) : undefined;
+    const voiceAnswer = this.deps.voiceAnswer ?? defaultVoiceAnswer();
+    // A voice turn that answers Hermes's own open question stays on the existing path.
+    const voiceTurn = voice && !selection && !scanValue && !pendingIntent && !pendingSignageConfirmation && !pendingSourceCandidate && consultation.openQuestions.length === 0 && !isSignageRequest(message)
+      ? await voiceAnswer.route({ message, voice, history: consultation.messages, signal: externalSignal, measurement }) : undefined;
     const sourceCandidateQuestion = pendingSourceCandidateQuestion(consultation.messages, lastMessage);
     const groundingRequest = voiceTurn ? voiceTurn.question : sourceCandidateQuestion && selection
       ? [sourceCandidateQuestion, message].filter(Boolean).join('\n')
@@ -1046,7 +1029,10 @@ export class BusinessHermesConsultationService {
       // A how-to question typed after "no guide yet" is a new guide question; the LLM would only ask it back.
       const families = await this.resolveFamilies(message);
       if (this.operationGuide.matchStrength(message, { families }) !== 'none') retriedGuideFamilies = families;
-    } else if (voiceTurn?.route?.type === 'operation_guide' && this.operationGuide.isEnabled()) retriedGuideFamilies = await this.resolveFamilies(voiceTurn.question);
+    } else if (voiceTurn?.route?.type === 'operation_guide' && this.operationGuide.isEnabled()) {
+      const families = await this.resolveFamilies(voiceTurn.question);
+      if (this.operationGuide.matchStrength(voiceTurn.question, { families }) !== 'none') retriedGuideFamilies = families;
+    }
     const sourceGrounding = scanValue || directGuide || directTrouble || continuedFamilies || retriedGuideFamilies || voiceTurn?.direct ? undefined : this.deps.openJevGrounder
       ? await this.deps.openJevGrounder({ request: groundingRequest, references: storedEvidenceForCase,
         history: consultation.messages.slice(-8).map(({ role, content, recordIds }) => ({ role, content, recordIds })) })
@@ -1068,7 +1054,8 @@ export class BusinessHermesConsultationService {
     } });
     if (measurement) measurement.userMessageId = userMessage.id;
     if (externalSignal?.aborted) return this.failure(consultationId, 'HERMES_TIMEOUT');
-    const voiceText = voiceTurn?.direct ? await (this.deps.voiceAnswer ?? defaultVoiceAnswer()).directText(voiceTurn, clientDeviceId) : null; if (voiceTurn && voiceText) return (this.deps.voiceAnswer ?? defaultVoiceAnswer()).store({ db: this.db, get: (id) => this.get(id), failure: (id, code) => this.failure(id, code), appendReceipt: (route, question) => this.appendRouteReceipt(route, false, true, question) }, consultationId, voiceText, voiceTurn, measurement, firstQuestion ? voiceTurn.question : undefined);
+    const voiceText = voiceTurn?.direct ? await voiceAnswer.directText(voiceTurn, clientDeviceId) : null;
+    if (voiceTurn && voiceText) return voiceAnswer.store({ db: this.db, get: (id) => this.get(id), failure: (id, code) => this.failure(id, code), appendReceipt: (route, question) => this.appendRouteReceipt(route, false, true, question) }, consultationId, voiceText, voiceTurn, measurement, firstQuestion ? voiceTurn.question : undefined);
     if (directTrouble && intentQuestion) {
       return this.handleTroubleReport(consultationId, intentQuestion, clientDeviceId, measurement);
     }
@@ -1080,7 +1067,7 @@ export class BusinessHermesConsultationService {
       const families = [...new Set([...continuedFamilies, ...await this.resolveFamilies(message)])];
       return this.answerOperationGuide(consultationId, message, families, measurement, true);
     }
-    if (retriedGuideFamilies) return this.answerOperationGuide(consultationId, message, retriedGuideFamilies, measurement);
+    if (retriedGuideFamilies) return this.answerOperationGuide(consultationId, voiceTurn?.question ?? message, retriedGuideFamilies, measurement);
     if (this.deps.openJevGrounder && sourceGrounding && !sourceGrounding.conditions) {
       const candidateConfirmation = sourceCandidateConfirmation(sourceGrounding);
       if (candidateConfirmation) return this.askForSourceCandidate(consultationId, candidateConfirmation);

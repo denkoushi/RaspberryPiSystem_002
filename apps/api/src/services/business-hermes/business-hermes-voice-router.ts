@@ -1,10 +1,12 @@
 import { z } from 'zod';
 
 import { logger } from '../../lib/logger.js';
+import { stripJsonFence } from '../../lib/strip-json-fence.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
 import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
 import type { LocalLlmRuntimeControllerPort } from '../inference/runtime/local-llm-runtime-control.port.js';
 import type { TextCompletionPort } from '../inference/ports/text-completion.port.js';
+import { waitForRuntimeReady } from './business-hermes-runtime-ready.js';
 
 /**
  * 声の質問を、業務 LLM(今動いているモデルのどれでも)に1回だけ聞いて種類に振り分ける。
@@ -90,7 +92,7 @@ export class BusinessHermesVoiceRouter {
       if (runtime) {
         const ready = runtime.ensureReady('business_hermes');
         try {
-          await raceAbort(ready, controller.signal);
+          await waitForRuntimeReady(ready, controller.signal);
           held = true;
         } catch (error) {
           // The shared preparation still finishes for its own lease accounting; release it then.
@@ -104,7 +106,7 @@ export class BusinessHermesVoiceRouter {
         messages: [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: userPrompt(input) }]
       });
       controller.signal.throwIfAborted();
-      const parsed = routeSchema.parse(JSON.parse(generated.rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')));
+      const parsed = routeSchema.parse(JSON.parse(stripJsonFence(generated.rawText)));
       const corrected = parsed.question?.trim();
       return {
         type: parsed.type,
@@ -120,16 +122,4 @@ export class BusinessHermesVoiceRouter {
       if (held && runtime) await runtime.release('business_hermes').catch(() => undefined);
     }
   }
-}
-
-function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
-    signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
-      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
-      (error) => { signal.removeEventListener('abort', onAbort); reject(error); }
-    );
-  });
 }
