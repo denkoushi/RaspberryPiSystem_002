@@ -4,7 +4,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-heartbeat-alert-policy.js';
 
-import { deliverSystemNotice, STORAGE_ERROR_REPEAT_MS, STORAGE_NOTICE_QUIET_MS, storageSignalLogWhere, TERMINAL_STALE_MS } from './system-notice.service.js';
+import { deliverSystemNotice, lockNotice, STORAGE_ERROR_REPEAT_MS, STORAGE_NOTICE_QUIET_MS, storageSignalLogWhere, TERMINAL_STALE_MS } from './system-notice.service.js';
 
 /**
  * 同じ原因の SD カードの知らせを、端末ごとではなく1本にまとめる(11/25 に8台が同じ日に書き込めなくなり、1時間ごとの出し直しで112通になった)。
@@ -77,7 +77,7 @@ export async function resolveQuietStorageGroupNotices(now = new Date()): Promise
     const signal = key.slice(STORAGE_GROUP_NOTICE_PREFIX.length);
     try {
       await prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text`;
+        await lockNotice(tx, key);
         if ((await currentStorageGroupMembers(tx, signal, now)).length > 0) return;
         const members = await storageGroupMembers(tx, signal, thread.createdAt);
         const fresh = await tx.clientStatus.count({

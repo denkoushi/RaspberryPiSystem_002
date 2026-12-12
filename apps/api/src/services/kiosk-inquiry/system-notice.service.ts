@@ -31,7 +31,7 @@ export function storageSignalLogWhere(signal: string, since: Date): Prisma.Clien
 }
 export type SystemNotice = { key: string; title: string; body: string; state: 'open' | 'recovered'; repeatMs?: number; once?: boolean };
 
-async function lockNotice(tx: Prisma.TransactionClient, key: string) {
+export async function lockNotice(tx: Prisma.TransactionClient, key: string) {
   // Transaction-scoped, shared by all API processes; the partial unique index is a second guard.
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text`;
 }
