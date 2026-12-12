@@ -20,6 +20,16 @@
     - /usr/local/lib/raspi-status-agent
   when: release_kiosk_services | length > 0
 
+# A Pi4 that never had torque may lack it; the helper and the guard live there.
+- name: Create the torque helper directory
+  ansible.builtin.file:
+    path: /usr/local/libexec
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  when: release_kiosk_torque_host_managed | bool
+
 - name: Mark the Pi4 switch boundary
   ansible.builtin.set_fact:
     release_kiosk_switch_attempted: true
@@ -80,6 +90,20 @@
   register: release_kiosk_original_files
   no_log: true
 
+# Rollback puts the guard back to this running and enabled state.
+- name: Capture the torque guard state for rollback
+  ansible.builtin.command:
+    argv: [systemctl, show, torque-bluetooth-guard.service, -p, LoadState, -p, ActiveState, -p, UnitFileState]
+  register: release_kiosk_torque_guard_before
+  changed_when: false
+  when: release_kiosk_torque_host_managed | bool
+
+# Rollback stops a guard whose unit this release introduces, and returns an existing one to its state.
+- name: Remember whether this release introduces the torque guard
+  ansible.builtin.set_fact:
+    release_kiosk_torque_guard_introduced: "{{ 'LoadState=not-found' in release_kiosk_torque_guard_before.stdout_lines }}"
+  when: release_kiosk_torque_host_managed | bool
+
 - name: Install the staged Pi4 release files with standard backups
   ansible.builtin.copy:
     src: "{{ item.src }}"
@@ -109,6 +133,10 @@
   when:
     - client_agents_hardened | default(false) | bool
     - not (release_torque_cutover | default(false) | bool)
+
+- name: Apply the torque host files before Compose recreation
+  ansible.builtin.include_tasks: torque_host.yml
+  when: release_kiosk_torque_host_managed | bool
 
 - name: Stage the torque candidate without starting ownership
   ansible.builtin.command: >-

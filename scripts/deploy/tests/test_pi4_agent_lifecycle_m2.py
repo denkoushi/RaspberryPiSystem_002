@@ -404,9 +404,17 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
         self.assertEqual((self.dev.normal(TORQUE), self.dev.has_env(TORQUE)), (1, True))
         self.assertEqual(self.dev.read_record(), [NFC, TORQUE])
 
-    def test_11_torque_install_stops(self) -> None:
+    def test_11_torque_install_is_allowed_by_the_standard_release_since_m3(self) -> None:
         self.seed([NFC], record=[NFC])
-        self.assert_stopped(self.flow([NFC, TORQUE], [NFC, TORQUE]), "Cannot install torque-agent")
+        flow = self.flow([NFC, TORQUE], [NFC, TORQUE])
+        self.assert_ok(flow)
+        self.assertEqual(flow.facts["install"], [TORQUE])
+        self.assert_converged([NFC, TORQUE])
+        self.assertEqual(self.dev.read_record(), [NFC, TORQUE])
+
+    def test_11c_a_fresh_torque_install_during_torque_cutover_stops(self) -> None:
+        self.seed([NFC], record=[NFC])
+        self.assert_stopped(self.flow([TORQUE], [NFC, TORQUE], cutover=True), "Cannot install torque-agent")
 
     def test_11b_without_a_record_a_skipped_agent_is_recorded_only_with_a_container(self) -> None:
         self.seed([NFC])

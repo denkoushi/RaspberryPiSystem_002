@@ -106,16 +106,16 @@
   ansible.builtin.assert:
     that:
       - release_kiosk_agent_state.agents[item].containers <= 1
-      # A fresh torque install needs the adapter files and the controller OFF check of M3. One existing
-      # container (torque set up by roles/client before this release) is restored like any leftover.
-      - item != 'torque-agent' or release_kiosk_agent_state.agents[item].containers == 1
-      # Torque cutover replaces torque only; anything else is refused before any change.
-      - not (release_torque_cutover | default(false) | bool) or item == 'torque-agent'
+      # Torque cutover replaces torque only and never delivers the torque host files, so it may only
+      # restore a torque container left by an earlier release; anything else is refused before any change.
+      - >-
+        not (release_torque_cutover | default(false) | bool)
+        or (item == 'torque-agent' and release_kiosk_agent_state.agents[item].containers == 1)
     fail_msg: >-
       Cannot install {{ item }} on {{ inventory_hostname }} in this release
       ({{ release_kiosk_agent_state.agents[item].containers }} existing containers,
       torque cutover={{ release_torque_cutover | default(false) | bool }}).
-      An agent with 2 or more containers, a torque-agent install and any install during torque cutover are refused.
+      An agent with 2 or more containers and any fresh install during torque cutover are refused.
     quiet: true
   loop: "{{ release_kiosk_install_services }}"
 

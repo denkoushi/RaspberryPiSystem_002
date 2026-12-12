@@ -12,6 +12,42 @@
     - not (release_kiosk_first_install | bool)
     - release_kiosk_hotcorner_start_attempted | default(false) | bool
 
+# The guard of a fresh torque install would keep running from memory once its unit file is removed.
+# Its files go only after the guard is proven stopped and the adapter OFF; otherwise they stay.
+- name: Stop the torque guard this release introduced before removing its files
+  when:
+    - not (release_kiosk_first_install | bool)
+    - release_kiosk_torque_guard_introduced | default(false) | bool
+    # Set by torque_host.yml, the only step that starts the guard.
+    - release_kiosk_torque_host_changed is defined
+  block:
+    - name: Stop and disable the introduced torque guard
+      ansible.builtin.systemd:
+        name: torque-bluetooth-guard.service
+        state: stopped
+        enabled: false
+
+    - name: Require the introduced torque guard to be stopped
+      ansible.builtin.command:
+        argv: [systemctl, is-active, torque-bluetooth-guard.service]
+      register: release_kiosk_rollback_guard_active
+      changed_when: false
+      failed_when: release_kiosk_rollback_guard_active.stdout | trim == 'active'
+
+    - name: Require the adapter OFF before the helper is removed
+      ansible.builtin.command: /usr/local/libexec/torque-bluetooth-adapter --status
+      register: release_kiosk_rollback_torque_status
+      changed_when: false
+      failed_when: >-
+        release_kiosk_rollback_torque_status.rc != 0
+        or (release_kiosk_rollback_torque_status.stdout | from_json).powered | bool
+      when: release_kiosk_torque_controller | default('') | length > 0
+  rescue:
+    - name: Keep the torque host files of the guard that could not be proven stopped
+      ansible.builtin.set_fact:
+        release_kiosk_rollback_torque_keep_files: true
+        release_kiosk_rollback_torque_host_left: true
+
 - name: Restore backed-up Pi4 release files
   ansible.builtin.copy:
     src: "{{ item.backup_file }}"
@@ -55,6 +91,9 @@
     - item.backup_file is not defined
     - not release_kiosk_original_files.results[file_index].stat.exists
     - release_kiosk_first_install | bool or item.item.dest not in (release_kiosk_rollback_prerequisites | default([]))
+    - >-
+      not (release_kiosk_rollback_torque_keep_files | default(false) | bool)
+      or item.item.dest not in (release_kiosk_torque_host_files | map(attribute='dest') | list)
   no_log: true
 
 - name: Restore the original labwc directory ownership and mode
@@ -98,6 +137,60 @@
   ansible.builtin.systemd:
     daemon_reload: true
   when: release_kiosk_services | length > 0 or (manage_kiosk_browser | default(false) | bool)
+
+# The restored rules and guard must be live before torque-agent comes back. A failure here must
+# not stop the restore of the other agents; it is reported at the end. Rules and guard are
+# separate so a stuck udev settle still lets the guard return to its earlier state.
+- name: Apply the restored torque udev rules
+  when:
+    - not (release_kiosk_first_install | bool)
+    - release_kiosk_torque_host_changed | default(false) | bool
+  block:
+    - name: Reload and retrigger the restored torque udev rules
+      ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_udev_apply.yml"
+  rescue:
+    - name: Remember that the restored torque udev rules are not applied yet
+      ansible.builtin.set_fact:
+        release_kiosk_rollback_torque_host_left: true
+
+# Back to the running and enabled state captured before the switch. A (re)started guard powers
+# the controller OFF until a valid lease intent says otherwise.
+- name: Return the torque guard to its state before the release
+  when:
+    - not (release_kiosk_first_install | bool)
+    - release_kiosk_torque_guard_before.stdout_lines is defined
+    - not (release_kiosk_torque_guard_introduced | default(false) | bool)
+  vars:
+    release_kiosk_guard_was_active: "{{ 'ActiveState=active' in release_kiosk_torque_guard_before.stdout_lines }}"
+    release_kiosk_guard_file_state: >-
+      {{ release_kiosk_torque_guard_before.stdout_lines | select('match', '^UnitFileState=') | map('regex_replace', '^UnitFileState=', '') | first | default('') }}
+  block:
+    - name: Restore the torque guard running and enabled state
+      ansible.builtin.systemd:
+        name: torque-bluetooth-guard.service
+        enabled: "{{ (release_kiosk_guard_file_state == 'enabled') if release_kiosk_guard_file_state in ['enabled', 'disabled'] else omit }}"
+        state: >-
+          {{ ('restarted' if release_kiosk_torque_host_changed | default(false) | bool else 'started')
+             if release_kiosk_guard_was_active | bool else 'stopped' }}
+
+    - name: Require the restored torque guard to stay running
+      ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_guard_running.yml"
+      when: release_kiosk_guard_was_active | bool
+
+    - name: Require the restored torque guard to keep the controller OFF
+      ansible.builtin.command: /usr/local/libexec/torque-bluetooth-adapter --status
+      register: release_kiosk_rollback_restored_status
+      changed_when: false
+      failed_when: >-
+        release_kiosk_rollback_restored_status.rc != 0
+        or (release_kiosk_rollback_restored_status.stdout | from_json).powered | bool
+      when:
+        - release_kiosk_guard_was_active | bool
+        - release_kiosk_torque_controller | default('') | length > 0
+  rescue:
+    - name: Remember that the restored torque guard is not in its earlier state
+      ansible.builtin.set_fact:
+        release_kiosk_rollback_torque_host_left: true
 
 - name: Verify rollback prerequisites before agent compose restore
   ansible.builtin.stat:
@@ -260,6 +353,8 @@
       previous files and agent images were restored.
       {{ 'An agent installed by this release could not be removed; the next release finds and handles it.'
          if release_kiosk_rollback_install_left | default(false) | bool else '' }}
+      {{ 'The torque udev rules or guard could not be returned to their earlier state (or a new guard could not be proven stopped, so its files were kept); check torque-bluetooth-guard.service.'
+         if release_kiosk_rollback_torque_host_left | default(false) | bool else '' }}
   when:
     - not (release_kiosk_first_install | bool)
     - release_kiosk_rollback_terminal_failure | default(true) | bool

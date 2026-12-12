@@ -1,0 +1,71 @@
+---
+# Switch phase of the torque host files (M3). The files were installed with backups by the
+# staged file transaction just before; this applies them before Compose recreates torque-agent.
+# The controller is powered OFF and checked only when the files changed or torque-agent is
+# installed by this release; an unchanged release only keeps the guard running.
+- name: Find which torque host files this release changed
+  ansible.builtin.set_fact:
+    release_kiosk_torque_host_changed: >-
+      {{
+        release_kiosk_install.results | default([])
+        | selectattr('changed', 'equalto', true)
+        | map(attribute='item.dest')
+        | select('in', release_kiosk_torque_host_files | map(attribute='dest') | list)
+        | list | length > 0
+      }}
+    release_kiosk_torque_installing: "{{ 'torque-agent' in (release_kiosk_install_services | default([])) }}"
+
+- name: Apply the changed torque udev rules
+  ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_udev_apply.yml"
+  when: release_kiosk_torque_host_changed | bool
+
+- name: Find the exact torque Bluetooth controller
+  ansible.builtin.command: /usr/local/libexec/torque-bluetooth-adapter --discover
+  register: release_kiosk_torque_discovery
+  changed_when: false
+  failed_when: not (release_kiosk_torque_discovery_usable | bool)
+
+# No adapter attached: nothing can connect a wrench now, and the udev rule prepares the
+# adapter and starts the guard when one is plugged in.
+- name: Remember the exact torque Bluetooth controller
+  ansible.builtin.set_fact:
+    release_kiosk_torque_controller: >-
+      {{ release_kiosk_torque_discovery.stdout | trim if release_kiosk_torque_discovery.rc == 0 else '' }}
+
+- name: Report a torque install without an attached adapter
+  ansible.builtin.debug:
+    msg: >-
+      torque-adapter-absent host={{ inventory_hostname }}: no configured torque Bluetooth adapter is attached;
+      the udev rule prepares it and starts the guard when it is plugged in.
+  when:
+    - release_kiosk_torque_controller | length == 0
+    - release_kiosk_torque_installing | bool
+
+- name: Power the exact torque Bluetooth controller OFF for changed or new torque host files
+  ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_controller_power_off.yml"
+  vars:
+    torque_bluetooth_controller_name: "{{ release_kiosk_torque_controller }}"
+  when:
+    - release_kiosk_torque_controller | length > 0
+    - release_kiosk_torque_host_changed | bool or release_kiosk_torque_installing | bool
+
+- name: Start the torque guard before Compose recreation
+  ansible.builtin.systemd:
+    name: torque-bluetooth-guard.service
+    daemon_reload: true
+    enabled: true
+    state: "{{ 'restarted' if release_kiosk_torque_host_changed | bool else 'started' }}"
+
+- name: Require the torque guard to stay running
+  ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_guard_running.yml"
+
+- name: Require the torque guard to keep the controller OFF
+  ansible.builtin.command: /usr/local/libexec/torque-bluetooth-adapter --status
+  register: release_kiosk_torque_status
+  changed_when: false
+  failed_when: >-
+    release_kiosk_torque_status.rc != 0
+    or (release_kiosk_torque_status.stdout | from_json).powered | bool
+  when:
+    - release_kiosk_torque_controller | length > 0
+    - release_kiosk_torque_host_changed | bool or release_kiosk_torque_installing | bool
