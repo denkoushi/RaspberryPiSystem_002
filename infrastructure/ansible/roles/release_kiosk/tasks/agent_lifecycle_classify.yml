@@ -25,6 +25,9 @@
     agents = data.get("agents") if isinstance(data, dict) else None
     if not isinstance(agents, list) or not all(isinstance(a, str) and a in known for a in agents) or len(set(agents)) != len(agents):
         raise SystemExit("agents must be a list of distinct known agent names")
+    sha = data.get("releaseSha")
+    if not isinstance(sha, str) or len(sha) != 40 or any(c not in "0123456789abcdef" for c in sha):
+        raise SystemExit("releaseSha must be a 40-character commit SHA")
     print(json.dumps(agents))
     ' "${record}" {{ release_kiosk_known_agent_services | map('quote') | join(' ') }})" || {
         echo "The installed-agent record ${record} is unreadable or malformed. Compare it with the running agent containers, then fix or remove it." >&2
@@ -90,9 +93,14 @@
     that:
       - release_kiosk_agent_state.agents[item].containers == 1
     fail_msg: >-
-      {{ item }} was installed on {{ inventory_hostname }} but has
-      {{ release_kiosk_agent_state.agents[item].containers }} agent containers (expected exactly 1).
-      Check the containers with --agent-images before releasing again.
+      {{
+        (item ~ ' was installed on ' ~ inventory_hostname ~ ' but has '
+          ~ release_kiosk_agent_state.agents[item].containers ~ ' agent containers (expected exactly 1).'
+          ~ ' Check the containers with --agent-images before releasing again.')
+        if release_kiosk_agent_state.record is not none else
+        (inventory_hostname ~ ' has no installed-agent record yet, so enabled ' ~ item ~ ' is treated as installed and needs exactly 1 container (found '
+          ~ release_kiosk_agent_state.agents[item].containers ~ '). Release this Pi4 once without new agents to write the record, then add the agent.')
+      }}
     quiet: true
   loop: "{{ release_kiosk_continue_services }}"
 
@@ -100,9 +108,11 @@
   ansible.builtin.assert:
     that:
       - release_kiosk_agent_state.agents[item].containers <= 1
-      # Installing torque needs the adapter files and the controller OFF check of M3.
-      - item != 'torque-agent'
-      - not (release_torque_cutover | default(false) | bool)
+      # A fresh torque install needs the adapter files and the controller OFF check of M3. One existing
+      # container (torque set up by roles/client before this release) is restored like any leftover.
+      - item != 'torque-agent' or release_kiosk_agent_state.agents[item].containers == 1
+      # Torque cutover replaces torque only; anything else is refused before any change.
+      - not (release_torque_cutover | default(false) | bool) or item == 'torque-agent'
     fail_msg: >-
       Cannot install {{ item }} on {{ inventory_hostname }} in this release
       ({{ release_kiosk_agent_state.agents[item].containers }} existing containers,
@@ -113,22 +123,30 @@
 
 - name: Define the restorable, removable and recorded Pi4 agents
   ansible.builtin.set_fact:
-    # An install with one container left over (an interrupted earlier release) is restored like a continued agent.
+    # An install with one container and its .env left over (an interrupted earlier release, or an agent set up
+    # outside this role) is restored like a continued agent. Without its .env Compose cannot restart it.
     release_kiosk_restorable_services: >-
       {{
         release_kiosk_services | select('in',
           release_kiosk_continue_services
           + (release_kiosk_install_services | select('in',
-              release_kiosk_agent_state.agents | dict2items | selectattr('value.containers', 'equalto', 1) | map(attribute='key') | list) | list)
+              release_kiosk_agent_state.agents | dict2items
+              | selectattr('value.containers', 'equalto', 1) | selectattr('value.env') | map(attribute='key') | list) | list)
         ) | list
       }}
     # Torque removal needs the lease release and adapter OFF checks of M3; until then it is reported, not removed.
     release_kiosk_remove_services: "{{ release_kiosk_remove_candidates | reject('equalto', 'torque-agent') | list }}"
     release_kiosk_remove_deferred_services: "{{ release_kiosk_remove_candidates | select('equalto', 'torque-agent') | list }}"
+    # Without a record, an agent this release did not check (skipped) is recorded only if it has a container.
     release_kiosk_installed_after: >-
       {{
         release_kiosk_known_agent_services | select('in',
-          (release_kiosk_installed_before | reject('in', release_kiosk_remove_candidates | reject('equalto', 'torque-agent') | list) | list)
+          (release_kiosk_installed_before
+            | select('in',
+                release_kiosk_installed_before if release_kiosk_agent_state.record is not none
+                else release_kiosk_services
+                  + (release_kiosk_agent_state.agents | dict2items | selectattr('value.containers', 'gt', 0) | map(attribute='key') | list))
+            | reject('in', release_kiosk_remove_candidates | reject('equalto', 'torque-agent') | list) | list)
           + release_kiosk_install_services
         ) | list
       }}

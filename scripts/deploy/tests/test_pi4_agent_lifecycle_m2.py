@@ -84,9 +84,10 @@ class Device:
         self._count += 1
         (self.state / "containers" / f"{service}-c{self._count}").write_text(f"{service} {oneoff}\n", encoding="utf-8")
 
-    def env(self, service: str) -> None:
+    def env(self, service: str, mkdir: bool = True) -> None:
         directory = self.project / "clients" / service
-        directory.mkdir(parents=True, exist_ok=True)
+        if mkdir:
+            directory.mkdir(parents=True, exist_ok=True)
         (directory / ".env").write_text("X=1\n", encoding="utf-8")
 
     def has_env(self, service: str) -> bool:
@@ -120,7 +121,7 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
         self.runs = 0
 
     # ---- ansible plumbing ----
-    def ansible(self, tasks: Path | list[dict], variables: dict, dump: dict[str, str] | None = None) -> Run:
+    def ansible(self, tasks: Path | list[dict], variables: dict, dump: dict[str, str] | None = None, path_prefix: Path | None = None) -> Run:
         self.runs += 1
         work = self.root / f"run{self.runs}"
         work.mkdir()
@@ -139,11 +140,14 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
             "vars_files": [str(ROLE / "defaults/main.yml"), str(ROLE / "vars/main.yml")],
             "tasks": steps,
         }]
-        playbook = work / "play.yml"
+        # maintenance_lease_check.yml finds the parser at {{ playbook_dir }}/../../../scripts/deploy/rolling_release.
+        (work / "a/b/c").mkdir(parents=True)
+        (work / "scripts").symlink_to(ROOT / "scripts")
+        playbook = work / "a/b/c/play.yml"
         playbook.write_text(yaml.safe_dump(play), encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if k != "ANSIBLE_CONFIG"}
         env.update(
-            PATH=f"{FIXTURES}:{os.environ['PATH']}", STATE=str(self.dev.state), COMPOSE_PROJECT="docker",
+            PATH=f"{path_prefix}:" * bool(path_prefix) + f"{FIXTURES}:{os.environ['PATH']}", STATE=str(self.dev.state), COMPOSE_PROJECT="docker",
             ANSIBLE_NOCOLOR="1", ANSIBLE_PYTHON_INTERPRETER="auto_silent", ANSIBLE_LOCALHOST_WARNING="False",
         )
         done = subprocess.run(
@@ -180,17 +184,23 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
             return flow
         flow.facts = facts = flow.classify.data
         env_before = {agent: dev.has_env(agent) for agent in KNOWN}
-        for agent in facts["install"]:  # the switch: new .env and one new container
-            if not dev.has_env(agent):
-                dev.env(agent)
-            if dev.normal(agent) == 0:
-                dev.container(agent)
         variables = self.base_vars(services, enabled, cutover)
         variables.update({FACT_VARS[key]: value for key, value in facts.items()})
+        if facts["install"]:  # the switch: the real directory task, then a new .env and one new container
+            switch_task = task_named(TASKS / "switch.yml", "Create the project directories of agents installed by this release")
+            # The task sets owner/group root, which an unprivileged test run cannot do; the rest runs as written.
+            del switch_task["ansible.builtin.file"]["owner"], switch_task["ansible.builtin.file"]["group"]
+            run = self.ansible([switch_task], variables)
+            self.assertEqual(run.rc, 0, run.text)
+        for agent in facts["install"]:
+            if not dev.has_env(agent):
+                dev.env(agent, mkdir=False)
+            if dev.normal(agent) == 0:
+                dev.container(agent)
         if health_fail:
             rollback_task = task_named(TASKS / "rollback.yml", "Remove agents this release installed for the first time")
             prereq_task = task_named(TASKS / "prepare.yml", "Define files required by rollback runtime")
-            loop_expression = rollback_task["loop"].strip()[2:-2]
+            loop_expression = rollback_task["block"][0]["loop"].strip()[2:-2]
             dump = {"prerequisites": "release_kiosk_rollback_prerequisites", "removed": loop_expression}
             dump.update({f"probe:{agent}": when_expression(task_named(TASKS / "health_checks.yml", name)) for agent, name in HEALTH_TASKS.items()})
             variables.update(release_kiosk_switch_attempted=True, release_kiosk_check_services=facts["restorable"])
@@ -223,6 +233,29 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
                 self.assertEqual(self.dev.normal(agent), 0, agent)
                 self.assertFalse(self.dev.has_env(agent), agent)
 
+    def assert_compose_files(self, restorable: list[str]) -> None:
+        names = {"candidate": "Render the candidate Pi4 Compose file without build directives", "rollback": "Render the rollback Pi4 Compose file"}
+        tasks = []
+        for kind, name in names.items():
+            task = task_named(TASKS / "prepare.yml", name)
+            template = task["ansible.builtin.template"]
+            template["src"] = str(ROLE / "templates/client-compose.yml.j2")
+            template["dest"] = str(self.root / f"compose-{kind}.yml")
+            del template["owner"], template["group"]  # root:root cannot be set by a test run
+            tasks.append(task)
+        images = {agent: f"example.invalid/{agent}@sha256:{'a' * 64}" for agent in KNOWN}
+        variables = self.base_vars([NFC, BARCODE], [NFC, BARCODE])
+        variables.update(
+            client_agents_hardened=False, release_kiosk_candidate_images=images, release_kiosk_rollback_images=images,
+            release_kiosk_restorable_services=restorable,
+        )
+        run = self.ansible(tasks, variables)
+        self.assertEqual(run.rc, 0, run.text)
+        candidate = (self.root / "compose-candidate.yml").read_text(encoding="utf-8")
+        rollback = (self.root / "compose-rollback.yml").read_text(encoding="utf-8")
+        self.assertEqual([a for a in KNOWN if f"\n  {a}:\n" in candidate], [NFC, BARCODE])
+        self.assertEqual([a for a in KNOWN if f"\n  {a}:\n" in rollback], [NFC])
+
     def seed(self, running: list[str], record: list[str] | None = None, envs: list[str] | None = None) -> None:
         for agent in running:
             self.dev.container(agent)
@@ -244,6 +277,8 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
 
     def test_2_enabled_agent_without_container_stops_when_there_is_no_record(self) -> None:
         self.seed([NFC])
+        self.assert_stopped(self.flow([NFC, BARCODE], [NFC, BARCODE]), "no installed-agent record yet")
+        self.dev.write_record([NFC, BARCODE])
         self.assert_stopped(self.flow([NFC, BARCODE], [NFC, BARCODE]), "expected exactly 1")
 
     def test_3_enabling_barcode_installs_it_and_records_it(self) -> None:
@@ -253,6 +288,7 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
         self.assertEqual((flow.facts["install"], flow.facts["restorable"]), ([BARCODE], [NFC]))
         self.assertEqual(self.dev.read_record(), [NFC, BARCODE])
         self.assertTrue((self.dev.project / "clients" / BARCODE).is_dir())
+        self.assert_compose_files(flow.facts["restorable"])
         again = self.flow([NFC, BARCODE], [NFC, BARCODE])
         self.assert_ok(again)
         self.assertFalse(again.facts["record_write"])
@@ -278,19 +314,30 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
         self.assertEqual(self.dev.read_record(), [NFC, BARCODE])
         self.assert_converged([NFC, BARCODE])
 
-    def test_5_disabling_barcode_removes_it_and_an_interrupted_run_converges_next_time(self) -> None:
+    def test_5_disabling_barcode_removes_it_and_an_unwritable_record_keeps_it_until_the_next_run(self) -> None:
         self.seed([NFC, BARCODE], record=[NFC, BARCODE])
-        os.chmod(self.dev.etc, 0o555)  # the record write fails, so the finish step is interrupted
+        os.chmod(self.dev.etc, 0o555)  # the record write fails
         broken = self.flow([NFC], [NFC])
         os.chmod(self.dev.etc, 0o755)
-        self.assertNotEqual(broken.finish.rc, 0)
+        self.assert_ok(broken)
+        self.assertIn("agent-record-unwritten", broken.finish.text)
         self.assertEqual(self.dev.read_record(), [NFC, BARCODE])
-        self.assertEqual(self.dev.normal(BARCODE), 1)
+        self.assertEqual((self.dev.normal(BARCODE), self.dev.has_env(BARCODE)), (1, True))
         retry = self.flow([NFC], [NFC])
         self.assert_ok(retry)
+        self.assertNotIn("agent-record-unwritten", retry.finish.text)
         self.assertEqual(retry.facts["remove"], [BARCODE])
         self.assertEqual(self.dev.read_record(), [NFC])
         self.assert_converged([NFC])
+
+    def test_5b_an_env_that_is_a_directory_fails_the_finish_and_is_left_alone(self) -> None:
+        self.seed([NFC, BARCODE], record=[NFC, BARCODE], envs=[NFC])
+        leftover = self.dev.project / "clients" / BARCODE / ".env"
+        leftover.mkdir(parents=True)
+        (leftover / "keep").write_text("x", encoding="utf-8")
+        flow = self.flow([NFC], [NFC])
+        self.assertNotEqual(flow.finish.rc, 0)
+        self.assertTrue((leftover / "keep").is_file())
 
     def test_6_leftover_container_and_env_of_a_disabled_agent_are_removed(self) -> None:
         self.seed([NFC, BARCODE])
@@ -314,6 +361,12 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
         self.seed([NFC], record=[NFC])
         self.assert_stopped(self.flow([BARCODE], [NFC, BARCODE], cutover=True), "Cannot install barcode-agent")
 
+    def test_7c_an_existing_torque_container_is_restorable_and_cutover_may_install_torque(self) -> None:
+        self.seed([NFC, TORQUE], record=[NFC])
+        run = self.classify([TORQUE], [NFC, TORQUE], cutover=True)
+        self.assertEqual(run.rc, 0, run.text)
+        self.assertEqual((run.data["install"], run.data["restorable"], run.data["remove"]), ([TORQUE], [TORQUE], []))
+
     def test_8_agent_skip_leaves_the_skipped_agent_and_the_record_alone(self) -> None:
         self.seed([NFC, BARCODE], record=[NFC, BARCODE])
         before = self.dev.snapshot()
@@ -329,6 +382,13 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
         self.assertEqual(run.data["install"], [BARCODE])
         self.assertIn(BARCODE, run.data["restorable"])
 
+    def test_9b_a_leftover_container_without_its_env_is_not_restorable(self) -> None:
+        self.seed([NFC, BARCODE, TORQUE], record=[NFC], envs=[NFC, TORQUE])
+        run = self.classify([NFC, BARCODE, TORQUE], [NFC, BARCODE, TORQUE])
+        self.assertEqual(run.rc, 0, run.text)
+        self.assertEqual(run.data["install"], [BARCODE, TORQUE])
+        self.assertEqual(run.data["restorable"], [NFC, TORQUE])
+
     def test_10_disabled_torque_is_reported_not_removed(self) -> None:
         self.seed([NFC, TORQUE], record=[NFC, TORQUE])
         flow = self.flow([NFC], [NFC])
@@ -341,6 +401,16 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
         self.seed([NFC], record=[NFC])
         self.assert_stopped(self.flow([NFC, TORQUE], [NFC, TORQUE]), "Cannot install torque-agent")
 
+    def test_11b_without_a_record_a_skipped_agent_is_recorded_only_with_a_container(self) -> None:
+        self.seed([NFC])
+        run = self.classify([NFC], [NFC, BARCODE])  # --allow-agent-skip: barcode is enabled but not in this release
+        self.assertEqual(run.rc, 0, run.text)
+        self.assertEqual(run.data["installed_after"], [NFC])
+        self.dev.container(BARCODE)
+        run = self.classify([NFC], [NFC, BARCODE])
+        self.assertEqual(run.rc, 0, run.text)
+        self.assertEqual(run.data["installed_after"], [NFC, BARCODE])
+
     def test_12_docker_ps_failure_stops(self) -> None:
         self.seed([NFC], record=[NFC])
         (self.dev.state / "fail_ps").write_text("", encoding="utf-8")
@@ -348,7 +418,10 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
 
     def test_13_malformed_record_stops(self) -> None:
         self.seed([NFC])
-        for raw in ("not json", json.dumps({"agents": ["mystery-agent"]})):
+        for raw in (
+            "not json", json.dumps({"agents": ["mystery-agent"], "releaseSha": SHA}),
+            json.dumps({"agents": [NFC]}), json.dumps({"agents": [NFC], "releaseSha": "abc"}),
+        ):
             self.dev.write_record(raw=raw)
             self.assert_stopped(self.flow([NFC], [NFC]), "unreadable or malformed")
 
@@ -367,6 +440,33 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
         self.assert_ok(flow)
         self.assertFalse(flow.facts["record_write"])
         self.assertEqual(self.dev.read_record(), [NFC, BARCODE])
+
+    def test_17_a_failing_removal_of_a_new_agent_is_remembered_and_the_rollback_goes_on(self) -> None:
+        self.seed([NFC, BARCODE], record=[NFC])
+        wrapper = self.root / "wrapper"
+        wrapper.mkdir()
+        (wrapper / "docker").write_text(f'#!/usr/bin/env bash\n[[ "${{1:-}}" == rm ]] && exit 1\nexec {FIXTURES}/docker "$@"\n', encoding="utf-8")
+        (wrapper / "docker").chmod(0o755)
+        block = task_named(TASKS / "rollback.yml", "Remove agents this release installed for the first time")
+        variables = self.base_vars([NFC, BARCODE], [NFC, BARCODE])
+        variables.update(
+            release_kiosk_install_services=[BARCODE], release_kiosk_restorable_services=[NFC], release_kiosk_switch_attempted=True,
+        )
+        dummy = {"name": "A task after the block", "ansible.builtin.set_fact": {"after_block_ran": True}}
+        run = self.ansible([block, dummy], variables, {"left": "release_kiosk_rollback_install_left | default(false)", "ran": "after_block_ran"}, path_prefix=wrapper)
+        self.assertEqual(run.rc, 0, run.text)
+        self.assertEqual(run.data, {"left": True, "ran": True})
+        self.assertEqual(self.dev.normal(BARCODE), 1)
+
+    def test_18_the_lease_check_runs_on_its_own_and_prepare_runs_it_before_any_pi4_change(self) -> None:
+        run = self.ansible(
+            TASKS / "maintenance_lease_check.yml",
+            {"release_kiosk_enabled_agent_services": [NFC, BARCODE], "terminal_agent_maintenance_leases": {BARCODE: {"reasonCode": "temporary-development-detach"}}},
+        )
+        self.assertNotEqual(run.rc, 0)
+        self.assertIn("terminal_agent_maintenance_leases is invalid", run.text)
+        prepare = yaml.safe_load((TASKS / "prepare.yml").read_text(encoding="utf-8"))
+        self.assertEqual(prepare[1]["ansible.builtin.import_tasks"], "maintenance_lease_check.yml")
 
     def test_16_first_install_installs_everything_selected(self) -> None:
         task = task_named(TASKS / "prepare.yml", "Install every selected agent on a first install")

@@ -28,6 +28,17 @@
   tags:
     - always
 
+# The record written by the release (agent_lifecycle_finish.yml), shown as raw text so a broken file is visible too.
+- name: Read the installed-agent record of this Pi4
+  ansible.builtin.shell: |
+    set -eu
+    record={{ release_kiosk_installed_agents_record | quote }}
+    if [ -e "${record}" ]; then printf 'present\n'; cat "${record}"; else printf 'missing\n'; fi
+  register: release_agent_record_read
+  changed_when: false
+  tags:
+    - always
+
 - name: Check the host name for the result file
   ansible.builtin.import_tasks: agent_result_host.yml
 
@@ -48,7 +59,8 @@
         'host': inventory_hostname,
         'project': release_kiosk_compose_project,
         'expectedImages': report.expected,
-        'containers': report.containers
+        'containers': report.containers,
+        'installedAgentsRecord': (release_agent_record_read.stdout_lines[1:] | join('\n')) if release_agent_record_read.stdout_lines[0] == 'present' else none
       } | to_json }}
     dest: "{{ release_agent_guard_out_dir }}/{{ inventory_hostname }}.json"
     mode: "0600"

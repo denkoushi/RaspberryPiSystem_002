@@ -117,24 +117,31 @@
   when: not (release_kiosk_first_install | bool)
 
 # Its .env goes with the files above: it is not a rollback prerequisite, so the new file is removed.
+# A failure here must not stop the restore of the agents that were there before; it is reported at the end.
 - name: Remove agents this release installed for the first time
-  ansible.builtin.shell: |
-    set -euo pipefail
-    container_ids="$(docker ps --all \
-      --filter {{ ('label=com.docker.compose.project=' ~ release_kiosk_compose_project) | quote }} \
-      --filter {{ ('label=com.docker.compose.service=' ~ item) | quote }} \
-      --filter label=com.docker.compose.oneoff=False \
-      --quiet)"
-    for container_id in ${container_ids}; do
-      docker rm --force "${container_id}" >/dev/null
-    done
-  args:
-    executable: /bin/bash
-  loop: "{{ release_kiosk_install_services | default([]) | reject('in', release_kiosk_restorable_services | default([])) | list }}"
-  changed_when: true
   when:
     - not (release_kiosk_first_install | bool)
     - release_kiosk_switch_attempted | default(false) | bool
+  block:
+    - name: Remove the containers of agents this release installed for the first time
+      ansible.builtin.shell: |
+        set -euo pipefail
+        container_ids="$(docker ps --all \
+          --filter {{ ('label=com.docker.compose.project=' ~ release_kiosk_compose_project) | quote }} \
+          --filter {{ ('label=com.docker.compose.service=' ~ item) | quote }} \
+          --filter label=com.docker.compose.oneoff=False \
+          --quiet)"
+        for container_id in ${container_ids}; do
+          docker rm --force "${container_id}" >/dev/null
+        done
+      args:
+        executable: /bin/bash
+      loop: "{{ release_kiosk_install_services | default([]) | reject('in', release_kiosk_restorable_services | default([])) | list }}"
+      changed_when: true
+  rescue:
+    - name: Remember that an agent installed by this release is still there
+      ansible.builtin.set_fact:
+        release_kiosk_rollback_install_left: true
 
 - name: Restore Pi4 agents from the captured image tags without restarting torque ownership
   ansible.builtin.command: >-
@@ -262,6 +269,8 @@
     msg: >-
       Pi4 candidate failed health verification on {{ inventory_hostname }};
       previous files and agent images were restored.
+      {{ 'An agent installed by this release could not be removed; the next release finds and handles it.'
+         if release_kiosk_rollback_install_left | default(false) | bool else '' }}
   when:
     - not (release_kiosk_first_install | bool)
     - release_kiosk_rollback_terminal_failure | default(true) | bool

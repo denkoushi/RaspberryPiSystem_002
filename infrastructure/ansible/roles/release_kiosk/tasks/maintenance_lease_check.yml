@@ -1,0 +1,34 @@
+---
+# Used by the agent coverage check (before the release, skipped for torque cutover) and at the start of prepare
+# (every release path, torque cutover included). Runs on the controller only; nothing on the Pi4 changes.
+# status-agent stops on any lease it cannot read (decision 6 of docs/plans/pi4-peripheral-change-execplan.md),
+# so read the leases with the same parser before any Pi4 is touched.
+- name: Check this Pi4's terminal maintenance leases the way status-agent reads them
+  delegate_to: localhost
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - -c
+      - |
+        import json, sys
+        sys.path.insert(0, sys.argv[1])
+        import terminal_device_maintenance as leases
+        try:
+            active = leases.parse_active_leases_json(sys.argv[2])
+        except leases.MaintenanceLeaseError as error:
+            raise SystemExit(f"terminal_agent_maintenance_leases is invalid: {error}")
+        disabled = sorted(set(active) - set(json.loads(sys.argv[3])))
+        if disabled:
+            raise SystemExit("terminal_agent_maintenance_leases has an active lease for a disabled agent: " + ", ".join(disabled))
+      - "{{ playbook_dir }}/../../../scripts/deploy/rolling_release"
+      - "{{ terminal_agent_maintenance_leases | default({}) | to_json }}"
+      - "{{ release_kiosk_enabled_agent_services | to_json }}"
+  vars:
+    # The controller itself, even if an inventory lists localhost as an ssh host.
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    ansible_become: false
+  become: false
+  changed_when: false
+  tags:
+    - always

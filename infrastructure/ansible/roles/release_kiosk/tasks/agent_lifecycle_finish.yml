@@ -4,11 +4,22 @@
 # An interruption leaves a container or .env that the next release finds and removes again.
 # Volumes are kept (decision 3). The barcode agent keeps no unsent data on disk, so decision 4 has nothing to wait for.
 - name: Write the installed-agent record before removing anything
-  ansible.builtin.copy:
-    dest: "{{ release_kiosk_installed_agents_record }}"
-    content: "{{ {'agents': release_kiosk_installed_after, 'releaseSha': release_sha} | to_json }}\n"
-    mode: '0644'
   when: release_kiosk_installed_record_write | bool
+  block:
+    - name: Write the installed-agent record
+      ansible.builtin.copy:
+        dest: "{{ release_kiosk_installed_agents_record }}"
+        content: "{{ {'agents': release_kiosk_installed_after, 'releaseSha': release_sha} | to_json }}\n"
+        mode: '0644'
+  rescue:
+    # Nothing is removed without the record; the next release writes it again.
+    - name: Report the unwritten installed-agent record without failing the release
+      ansible.builtin.debug:
+        msg: "agent-record-unwritten host={{ inventory_hostname }}; disabled agents are kept until the record is written. Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}"
+
+    - name: Keep disabled agents while the record is unwritten
+      ansible.builtin.set_fact:
+        release_kiosk_installed_record_failed: true
 
 - name: Remove the containers of agents disabled in the inventory
   ansible.builtin.shell: |
@@ -25,14 +36,17 @@
   args:
     executable: /bin/bash
   loop: "{{ release_kiosk_remove_services }}"
+  when: not (release_kiosk_installed_record_failed | default(false) | bool)
   register: release_kiosk_agent_container_removal
   changed_when: "'removed' in release_kiosk_agent_container_removal.stdout"
 
+# rm without -r: anything but a file (a directory) fails here and is left for a person to look at.
 - name: Remove the settings of agents disabled in the inventory
-  ansible.builtin.file:
-    path: "{{ release_kiosk_project_dir }}/clients/{{ item }}/.env"
-    state: absent
+  ansible.builtin.command:
+    argv: [rm, -f, --, "{{ release_kiosk_project_dir }}/clients/{{ item }}/.env"]
   loop: "{{ release_kiosk_remove_services }}"
+  when: not (release_kiosk_installed_record_failed | default(false) | bool)
+  changed_when: true
 
 - name: Report disabled agents left in place until their removal is supported
   ansible.builtin.debug:

@@ -91,7 +91,8 @@
                          '--filter', 'label=com.docker.compose.volume=' + service + '-data').decode().split()
         containers = docker('ps', '--all', '--quiet',
                             '--filter', 'label=com.docker.compose.project=' + project,
-                            '--filter', 'label=com.docker.compose.service=' + service).decode().split()
+                            '--filter', 'label=com.docker.compose.service=' + service,
+                            '--filter', 'label=com.docker.compose.oneoff=False').decode().split()
         if not volumes:
             if containers:
                 # Release containers always mount this volume; anything else may hold

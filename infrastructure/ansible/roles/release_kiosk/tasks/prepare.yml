@@ -21,6 +21,9 @@
       Pi4 release requires an exact SHA, safe run ID, immutable OCI images,
       the supported torque protocol when selected, and an inventory host in the kiosk group.
 
+- name: Read the maintenance leases the way status-agent will, before any Pi4 change
+  ansible.builtin.import_tasks: maintenance_lease_check.yml
+
 - name: Reuse kiosk role browser executable resolution for release staging
   ansible.builtin.include_role:
     name: kiosk
@@ -252,7 +255,12 @@
         == (release_kiosk_restorable_services | length)
     fail_msg: >-
       Pi4 rollback image capture did not produce exactly one valid image for
-      every enabled service; refusing to continue before the switch boundary.
+      every restorable agent; refusing to continue before the switch boundary.
+      Failed: {{ release_kiosk_rollback_capture.results | default([])
+                 | rejectattr('rc', 'equalto', 0)
+                 | map(attribute='item') | join(', ') }}
+      ({{ (release_kiosk_rollback_capture.results | default([])
+           | rejectattr('rc', 'equalto', 0) | map(attribute='stderr') | join(' / ') | string)[:300] }})
   when: not (release_kiosk_first_install | bool)
 
 - name: Verify captured rollback image identities are locally recoverable
