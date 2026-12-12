@@ -3,6 +3,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { resetMobileConnectivityForTests } from '../connectivity';
+import { failMobileRequest } from '../connectivityTestUtils';
+
 import { HaizenShelfPhotoList, HaizenShelfPhotoPicker } from './HaizenShelfPhotoPicker';
 
 import type { RegisteredShelfEntryDto } from '../registeredShelves';
@@ -364,4 +367,21 @@ it('compact machine chips scroll to the first tile without filtering shelves', (
   fireEvent.click(screen.getByRole('button', { name: '50013_540AP', exact: true }));
   expect(scrollTo).toHaveBeenCalledWith({ top: 200, behavior: 'auto' });
   expect(screen.getAllByRole('button', { name: /^棚 / })).toHaveLength(shelves.length);
+});
+
+describe('棚を選ぶ画面がつながらないとき', () => {
+  afterEach(() => { resetMobileConnectivityForTests(); localStorage.clear(); });
+
+  it('保存した棚と読んだ時刻を残し、再読込で読み直す', async () => {
+    const readAt = new Date();
+    readAt.setHours(15, 21, 0, 0);
+    localStorage.setItem('mobile-placement-registered-shelves-v1-saved-at', String(readAt.getTime()));
+    const props = mount();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await act(() => failMobileRequest());
+    expect(screen.getByRole('alert')).toHaveTextContent('つながりません 15:21');
+    expect(screen.getAllByRole('button', { name: /^棚 / })).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: '再読込' }));
+    await waitFor(() => expect(props.onRetry).toHaveBeenCalledOnce());
+  });
 });

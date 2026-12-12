@@ -1,11 +1,14 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { Dialog } from '../../../components/ui/Dialog';
+import { retryMobileServer, useMobileConnectivity } from '../connectivity';
 import { isHaizenSpeechAvailable, recognizeSpeechNative, stopSpeechNative } from '../haizenNative';
 import { sortShelvesBySetting } from '../registeredShelves';
+import { readRegisteredShelvesSavedAt } from '../shelfListCache';
 import { ShelfPhoto } from '../shelfPhoto/ShelfPhoto';
 import { haizenPhoneStyle, haizenTabletStyle, hp } from '../ui/haizenPhoneTokens';
 
+import { HaizenConnectionNotice } from './HaizenConnectionNotice';
 import { HaizenHeader } from './HaizenHeader';
 import { HaizenShelfPhotoViewer } from './HaizenShelfPhotoViewer';
 import { matchShelfBySpeech } from './matchShelfBySpeech';
@@ -23,13 +26,14 @@ type ShelfPhotoListProps = {
 };
 
 /** Machine chips and the scrollable photo grid; shared by the full-screen picker and the 配膳 tab. */
-export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes, selected, loading, error, onRetry, onSelect, wide = false, compact = false, onView, disabled = false, onExpand, onScan, children, renderHeader, allShelvesToggle }: ShelfPhotoListProps & {
+export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes, selected, loading, error, onRetry, onSelect, wide = false, compact = false, onView, disabled = false, onExpand, onScan, children, renderHeader, notice, allShelvesToggle }: ShelfPhotoListProps & {
   onScan?: () => void; compact?: boolean; onView?: (shelf: RegisteredShelfEntryDto) => void;
   /** Dims the grid until the 移動票 is read. */ disabled?: boolean;
   /** Shows a button that opens the full-screen picker. */ onExpand?: () => void;
   /** Loading or retry state between the chips and the grid. */ children?: ReactNode;
   allShelvesToggle?: { pressed: boolean; onToggle: () => void };
   renderHeader?: (speechButton: ReactNode) => ReactNode;
+  /** Replaces the error message while the server cannot be reached. */ notice?: ReactNode;
 }) {
   const [viewer, setViewer] = useState<RegisteredShelfEntryDto | null>(null);
   const [filter, setFilter] = useState(!shelfCounts && previousShelfCodes.length && (!selected || previousShelfCodes.includes(selected)) ? 'previous' : 'all');
@@ -111,6 +115,7 @@ export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes,
   }, [selected, loading, error, shelves, filter, speechFilter]);
   return <>
     {renderHeader?.(speechButton)}
+    {notice}
     {!compact && <div className={`flex shrink-0 items-center gap-1.5 pb-2 ${pad} ${disabled ? 'opacity-35' : ''}`}>
       <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
         {filters.map((f) => <button key={f.key} type="button" className={hp.chip} aria-pressed={filter === f.key} disabled={disabled} onClick={() => { setSpeechFilter(null); setFilter(f.key); }}>{f.label}</button>)}
@@ -123,7 +128,7 @@ export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes,
       <button type="button" className={hp.chip} aria-label={`${speechFilter.text} の絞り込みを解除`} disabled={disabled} onClick={() => setSpeechFilter(null)}>{speechFilter.text} ×</button>
     </div>}
     {children}
-    {loading ? <p className={hp.empty}>読込中…</p> : error ? <div role="alert" className={hp.empty}>棚を取得できませんでした <button className={hp.mini} onClick={onRetry}>再試行</button></div>
+    {loading ? <p className={hp.empty}>読込中…</p> : error ? !notice && <div role="alert" className={hp.empty}>棚を取得できませんでした <button className={hp.mini} onClick={onRetry}>再試行</button></div>
       : <div ref={grid} aria-disabled={disabled || undefined} className={`grid min-h-0 flex-1 auto-rows-max content-start gap-2 overflow-y-auto ${disabled ? 'pointer-events-none opacity-35' : ''} ${wide ? 'grid-cols-3' : 'grid-cols-2'} ${compact ? 'pb-2' : `${pad} ${hp.hermesBottomPadding}`}`}>
         {[...groups].map(([machineName, group]) => <Fragment key={machineName === null ? 'other' : `machine:${machineName}`}>
           {!compact && !shelfCounts && <h3 className="col-span-full flex items-baseline gap-2 pt-2 text-base font-bold">
@@ -187,13 +192,23 @@ export function HaizenShelfPhotoPicker({ onClose, onScan, onMaster, wide, ...lis
   onClose: () => void; onScan: () => void; onMaster?: () => void;
 }) {
   const [viewer, setViewer] = useState<RegisteredShelfEntryDto | null>(null);
+  const connected = useMobileConnectivity();
+  const [retrying, setRetrying] = useState(false);
+  const retry = async () => {
+    setRetrying(true);
+    await retryMobileServer();
+    setRetrying(false);
+    list.onRetry();
+  };
   const palette = wide ? haizenTabletStyle : haizenPhoneStyle;
   return <div style={palette}><Dialog isOpen onClose={onClose} ariaLabel="棚を選ぶ" overlayZIndex={60}
     closeOnEsc={!viewer} trapFocus={!viewer}
     className={`!fixed !inset-0 !m-auto !flex !h-dvh !max-h-none !w-full ${wide ? '!max-w-none' : '!max-w-[480px]'} !flex-col !rounded-none !border-0 !bg-transparent !p-0`}>
     {/* The panel is portaled out of the outer div, so the palette and its colors live here. */}
     <div style={palette} className="flex min-h-0 flex-1 flex-col bg-[var(--hp-bg)] text-[var(--hp-ink)]">
-      <HaizenShelfPhotoList {...list} wide={wide} onView={setViewer} renderHeader={(speechButton) => <HaizenHeader title="棚を選ぶ" onBack={onClose}>
+      <HaizenShelfPhotoList {...list} wide={wide} onView={setViewer}
+        notice={!connected && <HaizenConnectionNotice readAt={readRegisteredShelvesSavedAt()} busy={retrying} onRetry={() => void retry()} />}
+        renderHeader={(speechButton) => <HaizenHeader title="棚を選ぶ" onBack={onClose}>
         <div className="ml-auto flex items-center gap-2.5">{speechButton}<button type="button" className={hp.mini} onClick={onScan}>QR</button></div>
       </HaizenHeader>} />
       {onMaster && <footer className={hp.dock}><button type="button" className={hp.mini} onClick={onMaster}>棚マスタ</button></footer>}

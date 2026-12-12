@@ -8,10 +8,11 @@ import { formatScheduleDate, scheduleDateColor } from './scheduleDisplay';
 
 import type { ScheduleSeibanDetail } from '../../../api/domains/schedule-seibans';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), detail: null as ScheduleSeibanDetail | null }));
-vi.mock('../../../api/hooks/schedule-seibans', () => ({
-  useScheduleSeibans: (view: unknown) => { mocks.list(view); return ({ data: { seibans: [mocks.detail, { ...mocks.detail, fseiban: 'READY', counts: { shelf: 2, verified: 0, pending: 0, done: 1 } }], truncated: false }, isPending: false }); },
-  useScheduleSeiban: () => ({ data: mocks.detail, isPending: false })
+const mocks = vi.hoisted(() => ({ list: vi.fn(), refetch: vi.fn(), failure: {} as object, detail: null as ScheduleSeibanDetail | null }));
+vi.mock('../../../api/hooks/schedule-seibans', async (original) => ({
+  ...await original<typeof import('../../../api/hooks/schedule-seibans')>(),
+  useScheduleSeibans: (view: unknown) => { mocks.list(view); return ({ data: { seibans: [mocks.detail, { ...mocks.detail, fseiban: 'READY', counts: { shelf: 2, verified: 0, pending: 0, done: 1 } }], truncated: false }, isPending: false, ...mocks.failure }); },
+  useScheduleSeiban: () => ({ data: mocks.detail, isPending: false, ...mocks.failure })
 }));
 vi.mock('../useRegisteredShelves', () => ({ useRegisteredShelves: () => ({ data: { shelves: [{ shelfCodeRaw: 'A', displayLabel: '北の棚', isStructured: false }] } }) }));
 vi.mock('../shelfPhoto/ShelfPhoto', () => ({ ShelfPhoto: ({ label }: { label: string }) => <span>{label} 写真</span> }));
@@ -29,6 +30,7 @@ function mount(path: string) {
 beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
+  mocks.failure = {};
   mocks.detail = {
     fseiban: 'S001', aliasFseibans: ['S002'], partsCompleteDate: '2026-11-06', sendOutDate: '2026-11-05', outsourceMarks: ['X', 'Y'], memo: 'メモ', machineName: '機種A',
     counts: { shelf: 4, verified: 1, pending: 1, done: 1 },
@@ -130,4 +132,27 @@ it('localStorageの読み書きが禁止されても既定値で開き、選択�
     expect(mocks.list).toHaveBeenLastCalledWith({ source: 'general', range: 'all' });
     expect(screen.getByRole('button', { name: '区分', exact: true })).toHaveTextContent('一般');
   } finally { read.mockRestore(); write.mockRestore(); }
+});
+
+describe('つながらないとき', () => {
+  const readAt = new Date();
+  readAt.setHours(15, 21, 0, 0);
+  const failure = { isError: true, error: new Error('timeout'), dataUpdatedAt: readAt.getTime(), isFetching: false, refetch: mocks.refetch };
+
+  it.each(['/kiosk/mobile-placement/schedule-seibans', '/kiosk/mobile-placement/schedule-seibans/S001'])('%s は読んだ時刻と再読込を出し、前の内容を残す', (path) => {
+    mocks.failure = failure;
+    mount(path);
+    expect(screen.getByRole('alert')).toHaveTextContent('つながりません 15:21');
+    expect(screen.getAllByText('機種A', { exact: false })[0]).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '再読込' }));
+    expect(mocks.refetch).toHaveBeenCalledOnce();
+  });
+
+  it('読んだことのない製番は通知だけを出す', () => {
+    mocks.failure = { ...failure, data: undefined, dataUpdatedAt: 0 };
+    mount('/kiosk/mobile-placement/schedule-seibans/NEW');
+    expect(screen.getByRole('alert')).toHaveTextContent(/^つながりません再読込$/);
+    expect(screen.queryByText('読込中…')).not.toBeInTheDocument();
+    expect(screen.queryByText('部品はありません')).not.toBeInTheDocument();
+  });
 });

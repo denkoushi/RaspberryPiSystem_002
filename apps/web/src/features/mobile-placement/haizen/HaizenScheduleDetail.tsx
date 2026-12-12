@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import { useScheduleSeiban } from '../../../api/hooks/schedule-seibans';
+import { isConnectionFailure, useScheduleSeiban } from '../../../api/hooks/schedule-seibans';
 import { haizenShelfName } from '../../kiosk/haizen/haizenShelfName';
 import { normalizeMachineName } from '../../kiosk/productionSchedule/machineName';
 import { ShelfPhoto } from '../shelfPhoto/ShelfPhoto';
 import { haizenSurface, hp } from '../ui/haizenPhoneTokens';
 import { useRegisteredShelves } from '../useRegisteredShelves';
 
+import { HaizenConnectionNotice } from './HaizenConnectionNotice';
 import { HaizenHeader } from './HaizenHeader';
 import { HaizenShelfPhotoViewer } from './HaizenShelfPhotoViewer';
 import { formatScheduleDate, scheduleDateColor, scheduleStateColors, scheduleStateLabels, scheduleVerifyPath } from './scheduleDisplay';
@@ -18,6 +19,7 @@ export function HaizenScheduleDetail({ embedded = false }: { embedded?: boolean 
   const { fseiban } = useParams<{ fseiban: string }>();
   const navigate = useNavigate();
   const query = useScheduleSeiban(fseiban);
+  const disconnected = isConnectionFailure(query.error);
   const shelves = useRegisteredShelves();
   const [state, setState] = useState<SchedulePartState>('pending');
   const [selectedShelf, setSelectedShelf] = useState<string | null>(null);
@@ -35,6 +37,7 @@ export function HaizenScheduleDetail({ embedded = false }: { embedded?: boolean 
   return <section style={surface.style} className={surface.className}>
     <div className={surface.contentClassName}>
       <HaizenHeader title={fseiban ?? '日程'} embedded={embedded} onBack={() => navigate('/kiosk/mobile-placement/schedule-seibans')} />
+      {disconnected && <HaizenConnectionNotice readAt={query.dataUpdatedAt} busy={query.isFetching} onRetry={() => void query.refetch()} />}
       {detail && <>
         <div className="px-3.5 pb-3">
           {detail.aliasFseibans.length > 0 && <p className={`break-all font-mono ${hp.muted}`}>{detail.aliasFseibans.join(' / ')}</p>}
@@ -46,7 +49,7 @@ export function HaizenScheduleDetail({ embedded = false }: { embedded?: boolean 
           {(['shelf', 'verified', 'pending', 'done'] as const).map(value => <button type="button" key={value} aria-label={`${scheduleStateLabels[value]} ${detail.counts[value]}`} aria-pressed={state === value} className={`${hp.segment} ${embedded ? '' : '!px-2'}`} onClick={() => setState(value)}><span aria-hidden className="mr-2 inline-block h-2.5 w-2.5 rounded-full" style={{ background: scheduleStateColors[value] }} />{detail.counts[value]}</button>)}
         </div>
       </>}
-      {query.isError && <p role="alert" className="px-3.5 text-[var(--hp-ng)]">日程を取得できません</p>}
+      {query.isError && !disconnected && <p role="alert" className="px-3.5 text-[var(--hp-ng)]">日程を取得できません</p>}
       <div className={`${hp.list} ${surface.listPadding}`}>
         {state === 'shelf' ? [...groups].sort((a, b) => b[1].length - a[1].length).map(([code, shelfParts]) => {
           const shelf = shelfFor(code);

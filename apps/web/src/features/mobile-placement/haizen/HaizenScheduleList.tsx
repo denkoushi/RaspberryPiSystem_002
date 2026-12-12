@@ -1,11 +1,12 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-import { useScheduleSeibans } from '../../../api/hooks/schedule-seibans';
+import { isConnectionFailure, useScheduleSeibans } from '../../../api/hooks/schedule-seibans';
 import { SCHEDULE_SOURCE_OPTIONS } from '../../kiosk/grindingPlanningBoard/usePlanningBoardScheduleSource';
 import { normalizeMachineName } from '../../kiosk/productionSchedule/machineName';
 import { haizenSurface, hp } from '../ui/haizenPhoneTokens';
 
+import { HaizenConnectionNotice } from './HaizenConnectionNotice';
 import { HaizenHeader } from './HaizenHeader';
 import { HaizenScheduleDropdown } from './HaizenScheduleDropdown';
 import { formatScheduleDate, scheduleDateColor, scheduleDetailPath, scheduleStateColors } from './scheduleDisplay';
@@ -17,6 +18,7 @@ export function HaizenScheduleList({ embedded = false }: { embedded?: boolean })
   const navigate = useNavigate();
   const { view, changeView } = useHaizenScheduleView();
   const query = useScheduleSeibans(view);
+  const disconnected = isConnectionFailure(query.error);
   const [incomplete, setIncomplete] = useState(false);
   const rows = useMemo(() => (query.data?.seibans ?? []).filter(row => !incomplete || row.counts.pending + row.counts.verified > 0), [query.data, incomplete]);
   // navigate changes with every page move; the rows keep one handler so going back from a seiban does not redraw them.
@@ -27,6 +29,7 @@ export function HaizenScheduleList({ embedded = false }: { embedded?: boolean })
   return <section style={surface.style} className={surface.className}>
     <div className={surface.contentClassName}>
       <HaizenHeader title="日程" embedded={embedded} onBack={embedded ? undefined : () => navigate('/kiosk/mobile-placement')} />
+      {disconnected && <HaizenConnectionNotice readAt={query.dataUpdatedAt} busy={query.isFetching} onRetry={() => void query.refetch()} />}
       <div className="flex max-w-full shrink-0 flex-nowrap gap-1.5 overflow-x-auto [scrollbar-width:none] px-3.5 pb-1 pt-3" role="group" aria-label="製番の絞り込み">
         <HaizenScheduleDropdown ariaLabel="区分" value={view.source}
           options={SCHEDULE_SOURCE_OPTIONS}
@@ -38,7 +41,7 @@ export function HaizenScheduleList({ embedded = false }: { embedded?: boolean })
           onChange={range => changeView({ ...view, range })} />
         {([false, true] as const).map(value => <button type="button" key={String(value)} aria-pressed={incomplete === value} className={`${hp.segment} !px-2.5 !text-[14px]`} onClick={() => setIncomplete(value)}>{value ? '揃っていない' : 'すべて'}</button>)}
       </div>
-      {query.isError && <p role="alert" className="px-3.5 text-[var(--hp-ng)]">日程を取得できません</p>}
+      {query.isError && !disconnected && <p role="alert" className="px-3.5 text-[var(--hp-ng)]">日程を取得できません</p>}
       <div className={`${hp.list} !pt-2 ${surface.listPadding}`}>
         <ScheduleRows rows={rows} embedded={embedded} onOpen={open} />
         {rows.length === 0 && !query.isError && <p className={hp.empty}>{query.isPending ? '読込中…' : '日程はありません'}</p>}
