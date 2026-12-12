@@ -15,6 +15,7 @@ import {
 } from '../../services/business-hermes/business-hermes-consultation.service.js';
 import type { requireClientDevice } from '../kiosk/shared.js';
 import { createReceiptLog, type ReceiptLog } from '../../services/business-hermes/hermes-search-receipt-log.js';
+import { recordVoiceQuestionTurn } from '../../services/assembly/procedure-speech-voice-turns.js';
 
 const paramsSchema = z.object({ id: z.string().guid() });
 const guideBodySchema = z.object({
@@ -37,8 +38,8 @@ const chatBodySchema = z.object({
     option: z.string().trim().min(1).max(120)
   }).optional(),
   scanValue: z.string().trim().min(1).max(500).optional(),
-  // 研削アプリの声の質問。聞き違いの候補(例: 検索→研削)を一緒に送れるように先に受け付ける。
-  // 答え方への反映は別の変更で行い、今は受け付けるだけ。
+  // 研削アプリの声の質問。inputMode=voice のときは選択肢の段を飛ばし、業務 LLM で種類に振り分けて答える。
+  // 聞き違いの候補(例: 検索→研削)は振り分けの手がかりにだけ使う。
   inputMode: z.enum(['voice']).optional(),
   speechAlternatives: z.array(z.object({
     text: z.string().trim().min(1).max(4_000),
@@ -66,6 +67,7 @@ export type BusinessHermesRouteDeps = {
   chatService?: Pick<BusinessHermesChatService, 'chat'>;
   consultationService?: Pick<BusinessHermesConsultationService, 'list' | 'create' | 'get' | 'update' | 'chat' | 'cancel'>
     & Partial<Pick<BusinessHermesConsultationService, 'getPage' | 'isEnabled' | 'feedback'>>;
+  recordVoiceTurn?: typeof recordVoiceQuestionTurn;
 };
 
 // The web app sends both headers. Preserve the signed-in actor for approval.
@@ -93,6 +95,7 @@ export async function registerBusinessHermesRoutes(
   const service = deps.service ?? new BusinessHermesService();
   const chatService = deps.chatService ?? new BusinessHermesChatService({ hermes: service });
   const consultationService = deps.consultationService ?? new BusinessHermesConsultationService({ receiptLog: deps.receiptLog ?? createReceiptLog() });
+  const recordVoiceTurn = deps.recordVoiceTurn ?? recordVoiceQuestionTurn;
 
   const consultationCaller = async (request: FastifyRequest): Promise<BusinessHermesConsultationCaller> => {
     if (request.headers.authorization && request.user) {
@@ -182,16 +185,21 @@ export async function registerBusinessHermesRoutes(
       try {
         const caller = await consultationCaller(request);
         const clientDeviceId = caller.kind === 'device' ? caller.clientDeviceId : undefined;
-        return await consultationService.chat({
+        const askedAt = new Date();
+        const result = await consultationService.chat({
           caller,
           ...(clientDeviceId ? { clientDeviceId } : {}),
           consultationId: body.consultationId,
           message: body.message,
           selection: body.selection,
           scanValue: body.scanValue,
+          ...(body.inputMode === 'voice' ? { voice: { speechAlternatives: body.speechAlternatives } } : {}),
           actor: request.user ? { userId: request.user.id, role: request.user.role } : undefined,
           signal: abortController.signal
         });
+        // 声の質問は答えを返した後に記録する(言い直しの印を付ける)。待たず、失敗は記録側で warn だけ。
+        if (body.inputMode === 'voice') void recordVoiceTurn({ consultationId: body.consultationId, message: body.message, askedAt, speechAlternatives: body.speechAlternatives });
+        return result;
       } finally {
         reply.raw.off('close', onClose);
       }

@@ -249,6 +249,8 @@ TORQUE_COMPOSITION_PATHS = frozenset(
         ".github/workflows/torque-release.yml",
         "scripts/deploy/release_artifact_contract.py",
         "scripts/deploy/torque_component_adoption.py",
+        "scripts/deploy/release_signature.py",
+        "infrastructure/docker/Dockerfile.release-signature",
         "scripts/deploy/standard-ansible-release.py",
         "scripts/update-all-clients.sh",
         "infrastructure/ansible/playbooks/deploy-release-standard.yml",
@@ -257,6 +259,7 @@ TORQUE_COMPOSITION_PATHS = frozenset(
     }
 )
 TORQUE_COMPOSITION_PREFIXES = (
+    "scripts/deploy/keys/torque-release-signing",
     "packages/shared-types/src/torque-wrenches",
     "apps/api/src/routes/torque-wrenches",
     "apps/api/src/routes/torque-training",

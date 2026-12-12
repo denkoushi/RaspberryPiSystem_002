@@ -300,10 +300,10 @@ jobs:
       - classify-torque-release
       - torque-release-compatibility
     runs-on: ubuntu-latest
+    # The project signing key is an Environment secret; the Environment admits main only.
+    environment: torque-release-signing
     permissions:
-      attestations: write
       contents: read
-      id-token: write
       packages: write
     outputs:
       repository: ${{ steps.identity.outputs.repository }}
@@ -399,13 +399,16 @@ jobs:
           ORIGIN_WORKFLOW: ${{ steps.adoption.outputs.origin_workflow }}
           ORIGIN_RUN_ID: ${{ steps.adoption.outputs.origin_run_id }}
           ORIGIN_JOB_ID: ${{ steps.adoption.outputs.origin_job_id }}
+          # The release set records the rehearsal attempt; a rerun of only the failed
+          # jobs keeps it. Bind the adoption to that attempt so Pi5 finds this signature.
+          COMPOSITION_RUN_ATTEMPT: ${{ needs.torque-release-compatibility.outputs.run_attempt }}
         run: |
           python3 scripts/deploy/torque_component_adoption.py \
             --repository-root . \
             --adoption-sha "$GITHUB_SHA" \
             --workflow .github/workflows/torque-release.yml \
             --run-id "$GITHUB_RUN_ID" \
-            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --run-attempt "$COMPOSITION_RUN_ATTEMPT" \
             --index-json torque-agent-index.json \
             > torque-agent-adoption.json
           {
@@ -420,28 +423,53 @@ jobs:
             echo "origin_job_id=$ORIGIN_JOB_ID"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Install the pinned release signing library in an isolated environment
+        uses: ./.github/actions/release-signing-python
+
       - name: Sign adoption of the existing immutable torque-agent digest
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ghcr.io/${{ steps.ghcr.outputs.owner }}/raspisys-torque-agent
-          subject-digest: ${{ steps.identity.outputs.index_digest }}
-          predicate-type: ${{ steps.identity.outputs.predicate_type }}
-          predicate-path: torque-agent-adoption.json
-          push-to-registry: true
+        env:
+          TORQUE_RELEASE_SIGNING_KEY: ${{ secrets.TORQUE_RELEASE_SIGNING_KEY }}
+          SUBJECT_NAME: ghcr.io/${{ steps.ghcr.outputs.owner }}/raspisys-torque-agent
+          SUBJECT_DIGEST: ${{ steps.identity.outputs.index_digest }}
+          PREDICATE_TYPE: ${{ steps.identity.outputs.predicate_type }}
+          COMPOSITION_RUN_ATTEMPT: ${{ needs.torque-release-compatibility.outputs.run_attempt }}
+        run: |
+          mkdir -p signature-context
+          "$SIGNING_PYTHON" scripts/deploy/release_signature.py sign \
+            --subject-name "$SUBJECT_NAME" \
+            --subject-digest "$SUBJECT_DIGEST" \
+            --predicate-type "$PREDICATE_TYPE" \
+            --predicate-file torque-agent-adoption.json \
+            > signature-context/signature.json
+          tag="$("$SIGNING_PYTHON" scripts/deploy/release_signature.py adoption-tag \
+            --adoption-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$COMPOSITION_RUN_ATTEMPT")"
+          docker buildx build \
+            --platform linux/arm64 \
+            --provenance=false \
+            --sbom=false \
+            --file infrastructure/docker/Dockerfile.release-signature \
+            --tag "$tag" \
+            --push \
+            signature-context
 
       - name: Verify the published component adoption signature
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EXACT_REFERENCE: ghcr.io/${{ steps.ghcr.outputs.owner }}/raspisys-torque-agent@${{ steps.identity.outputs.index_digest }}
-          PREDICATE_TYPE: ${{ steps.identity.outputs.predicate_type }}
+          SUBJECT_DIGEST: ${{ steps.identity.outputs.index_digest }}
+          COMPOSITION_RUN_ATTEMPT: ${{ needs.torque-release-compatibility.outputs.run_attempt }}
         run: |
-          gh attestation verify "oci://${EXACT_REFERENCE}" \
-            --bundle-from-oci \
-            --repo "$GITHUB_REPOSITORY" \
-            --source-digest "$GITHUB_SHA" \
-            --source-ref refs/heads/main \
-            --deny-self-hosted-runners \
-            --predicate-type "$PREDICATE_TYPE"
+          tag="$("$SIGNING_PYTHON" scripts/deploy/release_signature.py adoption-tag \
+            --adoption-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$COMPOSITION_RUN_ATTEMPT")"
+          scripts/deploy/read-image-file.sh "$tag" /signature.json published-signature.json
+          "$SIGNING_PYTHON" scripts/deploy/release_signature.py verify-adoption \
+            --envelope published-signature.json \
+            --digest "$SUBJECT_DIGEST" \
+            --sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$COMPOSITION_RUN_ATTEMPT"
 
   torque-release-set:
     name: torque-release-set
@@ -456,10 +484,10 @@ jobs:
       - torque-release-compatibility
       - torque-component-adoption
     runs-on: ubuntu-latest
+    # The project signing key is an Environment secret; the Environment admits main only.
+    environment: torque-release-signing
     permissions:
-      attestations: write
       contents: read
-      id-token: write
       packages: write
     steps:
       - name: Resolve lowercase GHCR owner
@@ -535,10 +563,7 @@ jobs:
             --source-digest "$GITHUB_SHA" \
             --source-ref refs/heads/main \
             --deny-self-hosted-runners
-          docker pull --platform linux/arm64 "$exact_reference"
-          container="$(docker create "$exact_reference" /release-set.json)"
-          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
-          docker cp "${container}:/release-set.json" release-set-v1.json
+          scripts/deploy/read-image-file.sh "$exact_reference" /release-set.json release-set-v1.json
           python3 scripts/deploy/release_artifact_contract.py verify \
             --repository "$GITHUB_REPOSITORY" \
             --sha "$GITHUB_SHA" \
@@ -614,11 +639,13 @@ jobs:
             --torque-rehearsal-evidence-digest '${{ needs.torque-release-compatibility.outputs.evidence_digest }}' \
             > release-set.json
 
+      - name: Install the pinned release signing library in an isolated environment
+        uses: ./.github/actions/release-signing-python
+
       - name: Check for an existing canonical torque release set
         id: existing
         env:
           CONFIG_HASH: ${{ steps.contract.outputs.config_hash }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           reference="ghcr.io/${{ steps.ghcr.outputs.owner }}/raspisys-release-set:${GITHUB_SHA}-${CONFIG_HASH}-torque-v2"
           if ! docker buildx imagetools inspect "$reference" \
@@ -633,23 +660,36 @@ jobs:
           PY
           )"
           exact_reference="ghcr.io/${{ steps.ghcr.outputs.owner }}/raspisys-release-set@${digest}"
-          gh attestation verify "oci://${exact_reference}" \
-            --bundle-from-oci \
-            --repo "$GITHUB_REPOSITORY" \
-            --source-digest "$GITHUB_SHA" \
-            --source-ref refs/heads/main \
-            --deny-self-hosted-runners
-          docker pull --platform linux/arm64 "$exact_reference"
-          container="$(docker create "$exact_reference" /release-set.json)"
-          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
-          docker cp "${container}:/release-set.json" release-set-existing.json
-          python3 scripts/deploy/release_artifact_contract.py verify-torque-reuse \
+          scripts/deploy/read-image-file.sh "$exact_reference" /release-set.json release-set-existing.json
+          signed=false
+          tag="$("$SIGNING_PYTHON" scripts/deploy/release_signature.py release-set-tag --subject-digest "$digest")"
+          # A missing or unreadable signature image means "unsigned", not a failure.
+          if scripts/deploy/read-image-file.sh "$tag" /signature.json existing-signature.json >/dev/null 2>&1 \
+            && "$SIGNING_PYTHON" scripts/deploy/release_signature.py verify-release-set \
+              --envelope existing-signature.json \
+              --digest "$digest" \
+              --sha "$GITHUB_SHA" \
+              --config-hash "$CONFIG_HASH"; then
+            signed=true
+          fi
+          if [[ "$signed" == true ]]; then
+            python3 scripts/deploy/release_artifact_contract.py verify-torque-reuse \
+              --existing release-set-existing.json \
+              --candidate release-set.json \
+              > /dev/null
+          elif ! python3 scripts/deploy/release_artifact_contract.py verify-identical \
             --existing release-set-existing.json \
-            --candidate release-set.json \
-            > /dev/null
+            --candidate release-set.json; then
+            # Never signed, so never deployable: replace it with this run's checked candidate.
+            echo 'exists=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Signed earlier, or published by this same composition and left unsigned
+          # (for example the signing step failed): an unsigned one is signed below.
           {
             echo 'exists=true'
             echo "digest=${digest}"
+            echo "signed=${signed}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Publish torque release set as an immutable OCI image
@@ -668,13 +708,83 @@ jobs:
           provenance: mode=min
           sbom: true
 
-      - name: Attest the torque release set after all fixed gates
-        if: ${{ steps.existing.outputs.exists != 'true' }}
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ghcr.io/${{ steps.ghcr.outputs.owner }}/raspisys-release-set
-          subject-digest: ${{ steps.publish.outputs.digest }}
-          push-to-registry: true
+      - name: Sign the torque release set with the project key after all fixed gates
+        if: ${{ steps.existing.outputs.signed != 'true' }}
+        env:
+          TORQUE_RELEASE_SIGNING_KEY: ${{ secrets.TORQUE_RELEASE_SIGNING_KEY }}
+          CONFIG_HASH: ${{ steps.contract.outputs.config_hash }}
+          SUBJECT_NAME: ghcr.io/${{ steps.ghcr.outputs.owner }}/raspisys-release-set
+          SUBJECT_DIGEST: ${{ steps.publish.outputs.digest || steps.existing.outputs.digest }}
+        run: |
+          mkdir -p signature-context
+          "$SIGNING_PYTHON" scripts/deploy/release_signature.py release-set-predicate \
+            --sha "$GITHUB_SHA" \
+            --config-hash "$CONFIG_HASH" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            > release-set-predicate.json
+          "$SIGNING_PYTHON" scripts/deploy/release_signature.py sign \
+            --subject-name "$SUBJECT_NAME" \
+            --subject-digest "$SUBJECT_DIGEST" \
+            --predicate-type "https://github.com/${GITHUB_REPOSITORY}/attestations/torque-release-set/v1" \
+            --predicate-file release-set-predicate.json \
+            > signature-context/signature.json
+          tag="$("$SIGNING_PYTHON" scripts/deploy/release_signature.py release-set-tag \
+            --subject-digest "$SUBJECT_DIGEST")"
+          docker buildx build \
+            --platform linux/arm64 \
+            --provenance=false \
+            --sbom=false \
+            --file infrastructure/docker/Dockerfile.release-signature \
+            --tag "$tag" \
+            --push \
+            signature-context
+
+      - name: Verify the published torque release set as Pi5 does
+        env:
+          CONFIG_HASH: ${{ steps.contract.outputs.config_hash }}
+          SUBJECT_DIGEST: ${{ steps.publish.outputs.digest || steps.existing.outputs.digest }}
+        run: |
+          read_file() { scripts/deploy/read-image-file.sh "$@"; }
+          read_file \
+            "$("$SIGNING_PYTHON" scripts/deploy/release_signature.py release-set-tag --subject-digest "$SUBJECT_DIGEST")" \
+            /signature.json published-signature.json
+          "$SIGNING_PYTHON" scripts/deploy/release_signature.py verify-release-set \
+            --envelope published-signature.json \
+            --digest "$SUBJECT_DIGEST" \
+            --sha "$GITHUB_SHA" \
+            --config-hash "$CONFIG_HASH"
+          read_file \
+            "ghcr.io/${{ steps.ghcr.outputs.owner }}/raspisys-release-set@${SUBJECT_DIGEST}" \
+            /release-set.json published-release-set.json
+          # Pi5 looks up the adoption signature from the published document's composition run.
+          eval "$(python3 - <<'PY'
+          import shlex
+          from pathlib import Path
+
+          from scripts.deploy.release_artifact_contract import parse_release_set
+
+          release = parse_release_set(Path("published-release-set.json").read_text(encoding="utf-8"))
+          composition = release.composition_workflow
+          print(f"ADOPTION_WORKFLOW={shlex.quote(composition.path)}")
+          print(f"ADOPTION_RUN_ID={int(composition.run_id)}")
+          print(f"ADOPTION_RUN_ATTEMPT={int(composition.run_attempt)}")
+          print(f"TORQUE_DIGEST={shlex.quote(release.torque_agent.index_digest)}")
+          PY
+          )"
+          read_file \
+            "$("$SIGNING_PYTHON" scripts/deploy/release_signature.py adoption-tag \
+              --adoption-sha "$GITHUB_SHA" \
+              --run-id "$ADOPTION_RUN_ID" \
+              --run-attempt "$ADOPTION_RUN_ATTEMPT")" \
+            /signature.json published-adoption-signature.json
+          "$SIGNING_PYTHON" scripts/deploy/release_signature.py verify-adoption \
+            --envelope published-adoption-signature.json \
+            --digest "$TORQUE_DIGEST" \
+            --sha "$GITHUB_SHA" \
+            --workflow "$ADOPTION_WORKFLOW" \
+            --run-id "$ADOPTION_RUN_ID" \
+            --run-attempt "$ADOPTION_RUN_ATTEMPT"
 
   torque-release-required:
     name: torque-release-required

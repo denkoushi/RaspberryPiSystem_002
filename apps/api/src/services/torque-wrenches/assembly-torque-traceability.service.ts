@@ -13,6 +13,7 @@ import {
   type AssemblyWorkSessionDetail
 } from '../assembly/assembly-work-session-detail.js';
 import { TorqueUnitConverter, UnsupportedTorqueUnitError } from './torque-unit-converter.js';
+import { isTorqueWithinLimits } from './torque-limit-judgement.policy.js';
 import {
   countUpperLimitNgAttempts,
   recordRequiresAreaRestart,
@@ -551,7 +552,7 @@ export class AssemblyTorqueTraceabilityService {
 
         const lowerNm = TorqueUnitConverter.toNewtonMetres(bolt.lowerLimit, bolt.unit);
         const upperNm = TorqueUnitConverter.toNewtonMetres(bolt.upperLimit, bolt.unit);
-        const accepted = valueNm.gte(lowerNm) && valueNm.lte(upperNm);
+        const accepted = isTorqueWithinLimits(valueNm, lowerNm, upperNm);
         const settingHistoryId = nullableSettingHistoryId(mode, latestSetting?.id);
         const snapshot = torqueWrenchSettingEvidenceSnapshot(mode, latestSetting);
         const deviceMemoryCounter = input.deviceMemoryCounter?.trim().slice(0, 120) || null;
@@ -766,7 +767,7 @@ export class AssemblyTorqueTraceabilityService {
       const valueNm = TorqueUnitConverter.toNewtonMetres(input.value, input.unit);
       const lowerNm = TorqueUnitConverter.toNewtonMetres(bolt.lowerLimit, bolt.unit);
       const upperNm = TorqueUnitConverter.toNewtonMetres(bolt.upperLimit, bolt.unit);
-      const accepted = valueNm.gte(lowerNm) && valueNm.lte(upperNm);
+      const accepted = isTorqueWithinLimits(valueNm, lowerNm, upperNm);
       const settingHistoryId = nullableSettingHistoryId(mode, latestSetting?.id);
       const settingSnapshot = torqueWrenchSettingEvidenceSnapshot(mode, latestSetting);
       const record = await tx.assemblyTorqueRecord.create({

@@ -25,6 +25,7 @@ from release_artifact_contract import (
     SIGNAGE_REPOSITORY,
     GHCR_NAMESPACE,
     SOURCE_REPOSITORY,
+    TORQUE_AGENT_REPOSITORY,
     PI4_AGENT_SERVICES,
     SAFE_COMPOSE_PROJECT_RE,
     ReleaseSet,
@@ -35,6 +36,16 @@ from release_artifact_contract import (
 )
 from release_build_contract import build_config_hash, parse_contract_json
 from torque_component_adoption import AdoptionError, validate_adoption_predicate
+from release_signature import (
+    RELEASE_SET_REPOSITORY,
+    SIGNATURE_FILE,
+    SignatureError,
+    adoption_signature_tag,
+    pinned_public_keys,
+    release_set_signature_tag,
+    verify_adoption as verify_adoption_signature,
+    verify_release_set as verify_release_set_signature,
+)
 from rolling_release.attestation_environment import (
     PUBLIC_ATTESTATION_TOKEN,
     isolated_attestation_environment,
@@ -1416,18 +1427,90 @@ def _verify_component_attestation_command(
         )
 
 
-def _read_release_set_from_image(reference: str) -> ReleaseSet:
-    """Read one signed release-set document from an exact OCI reference."""
-    container = run(["docker", "create", reference, "/release-set.json"]).stdout.strip()
-    if not container:
-        raise RuntimeError("release-set image did not produce a container")
+def _read_signature_envelope(tag: str) -> bytes | None:
+    """Read a project-key signature image, or None when the registry has none."""
+    if not registry_manifest_exists(tag, "torque release signature"):
+        return None
+    run(["docker", "image", "pull", tag])
+    return _read_file_from_image(tag, SIGNATURE_FILE)
+
+
+def verify_torque_release_set_signature(
+    exact_reference: str, sha: str, build_hash: str
+) -> None:
+    """Verify a torque-v2 release set signed with the pinned project key.
+
+    Release sets published before the project key carry only a Sigstore
+    attestation; they keep that check. A missing project signature never
+    weakens the check: the Sigstore one still has to pass.
+    """
+    repository, _, digest = exact_reference.partition("@")
+    if repository != RELEASE_SET_REPOSITORY:
+        raise RuntimeError("torque release set is not in the pinned repository")
+    envelope = _read_signature_envelope(release_set_signature_tag(digest))
+    if envelope is None:
+        verify_component_attestation(exact_reference, sha)
+        return
     try:
-        with tempfile.TemporaryDirectory(prefix="standard-release-set-") as directory:
-            path = Path(directory) / "release-set.json"
-            run(["docker", "cp", f"{container}:/release-set.json", str(path)])
-            return parse_release_set(path.read_text(encoding="utf-8"))
+        verify_release_set_signature(
+            envelope, pinned_public_keys(), digest=digest, sha=sha, config_hash=build_hash
+        )
+    except SignatureError as error:
+        raise RuntimeError(f"torque release set signature rejected: {error}") from error
+
+
+def verify_torque_adoption_signature(
+    torque_reference: str,
+    sha: str,
+    adoption_workflow: tuple[str, int, int],
+) -> None:
+    """Verify the adoption of the torque-agent image by this exact run."""
+    repository, _, digest = torque_reference.partition("@")
+    if repository != TORQUE_AGENT_REPOSITORY:
+        raise RuntimeError("torque-agent image is not in the pinned repository")
+    workflow, run_id, run_attempt = adoption_workflow
+    envelope = _read_signature_envelope(adoption_signature_tag(sha, run_id, run_attempt))
+    if envelope is None:
+        verify_component_attestation(
+            torque_reference,
+            sha,
+            predicate_type=TORQUE_ADOPTION_PREDICATE_TYPE,
+            adoption_workflow=adoption_workflow,
+        )
+        return
+    try:
+        verify_adoption_signature(
+            envelope,
+            pinned_public_keys(),
+            digest=digest,
+            sha=sha,
+            workflow=workflow,
+            run_id=run_id,
+            run_attempt=run_attempt,
+        )
+    except SignatureError as error:
+        raise RuntimeError(f"torque adoption signature rejected: {error}") from error
+
+
+def _read_file_from_image(reference: str, source: str) -> bytes:
+    """Copy one file out of a pulled image without running it."""
+    container = run(["docker", "create", reference, source]).stdout.strip()
+    if not container:
+        raise RuntimeError(f"image {reference} did not produce a container")
+    try:
+        with tempfile.TemporaryDirectory(prefix="standard-release-file-") as directory:
+            path = Path(directory) / Path(source).name
+            run(["docker", "cp", f"{container}:{source}", str(path)])
+            return path.read_bytes()
     finally:
         run(["docker", "rm", "-f", container], check=False)
+
+
+def _read_release_set_from_image(reference: str) -> ReleaseSet:
+    """Read one signed release-set document from an exact OCI reference."""
+    return parse_release_set(
+        _read_file_from_image(reference, "/release-set.json").decode("utf-8")
+    )
 
 
 def release_set_artifacts(
@@ -1449,7 +1532,10 @@ def release_set_artifacts(
     )
     run(["docker", "image", "pull", reference])
     exact_release_set = _exact_repo_digest(reference)
-    verify_component_attestation(exact_release_set, sha)
+    if require_torque:
+        verify_torque_release_set_signature(exact_release_set, sha, build_hash)
+    else:
+        verify_component_attestation(exact_release_set, sha)
     release = _read_release_set_from_image(exact_release_set)
     validate_release_set(
         release,
@@ -1501,11 +1587,10 @@ def release_set_artifacts(
                 raise RuntimeError(
                     "torque cutover requires schema-v2 composition workflow identity"
                 )
-            verify_component_attestation(
+            verify_torque_adoption_signature(
                 torque_reference,
                 sha,
-                predicate_type=TORQUE_ADOPTION_PREDICATE_TYPE,
-                adoption_workflow=(
+                (
                     composition_workflow.path,
                     composition_workflow.run_id,
                     composition_workflow.run_attempt,

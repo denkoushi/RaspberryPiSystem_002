@@ -262,6 +262,8 @@ describe('business Hermes routes', () => {
   });
   it('accepts bounded voice alternatives only for consultation chat without changing the service call', async () => {
     const fixture = createApp();
+    // 記録は待たない: 解決しない Promise でも答えは返る。
+    const recordVoiceTurn = vi.fn(() => new Promise<void>(() => {}));
     const id = '00000000-0000-0000-0000-000000000011';
     const consultationService = {
       list: vi.fn(), create: vi.fn(), get: vi.fn(), update: vi.fn(),
@@ -272,7 +274,8 @@ describe('business Hermes routes', () => {
       requireClientDevice: fixture.requireClientDevice,
       service: fixture.service,
       chatService: fixture.chatService,
-      consultationService: consultationService as never
+      consultationService: consultationService as never,
+      recordVoiceTurn
     });
     const token = jwt.sign({ tokenType: 'access', sessionId: 'manager', sub: 'manager', username: 'manager', role: 'MANAGER' }, env.JWT_ACCESS_SECRET);
     const send = (payload: Record<string, unknown>) => fixture.app.inject({
@@ -286,6 +289,15 @@ describe('business Hermes routes', () => {
     expect(call).toEqual(expect.objectContaining({ consultationId: id, message: '今日の検索の予定は' }));
     expect(call).not.toHaveProperty('speechAlternatives');
     expect(call).not.toHaveProperty('inputMode');
+    expect(call).toEqual(expect.objectContaining({ voice: { speechAlternatives: [alternative] } }));
+    expect(recordVoiceTurn).toHaveBeenCalledTimes(1);
+    expect(recordVoiceTurn).toHaveBeenCalledWith(expect.objectContaining({ consultationId: id, message: '今日の検索の予定は', speechAlternatives: [alternative], askedAt: expect.any(Date) }));
+
+    consultationService.chat.mockClear();
+    const typed = await send({ consultationId: id, message: '今日の検索の予定は' });
+    expect(typed.statusCode).toBe(200);
+    expect(consultationService.chat.mock.calls[0]?.[0]).not.toHaveProperty('voice');
+    expect(recordVoiceTurn).toHaveBeenCalledTimes(1);
 
     consultationService.chat.mockClear();
     const rejected = [
