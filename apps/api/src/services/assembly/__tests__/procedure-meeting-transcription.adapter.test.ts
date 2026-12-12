@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { env } from '../../../config/env.js';
 import { transcribeProcedureMeeting } from '../../inference/adapters/http-meeting-transcription.adapter.js';
-import { PROCEDURE_SPEECH_HINTS } from '../procedure-speech-hints.js';
 
 vi.mock('node:http', async importOriginal => ({ ...await importOriginal<typeof import('node:http')>(), request: vi.fn() }));
 vi.mock('../../inference/inference-runtime.js', () => ({
@@ -23,6 +22,7 @@ describe('meeting transcription DGX request', () => {
   let directory: string;
   let audioPath: string;
   const recording = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x00, 0xff]);
+  const prompt = 'テスト用のヒント、二つ目';
   const enabled = env.PROCEDURE_MEETING_TRANSCRIBE_ENABLED;
 
   function respond(statusCode: number, payload: unknown) {
@@ -56,7 +56,7 @@ describe('meeting transcription DGX request', () => {
   it('sends authenticated multipart audio with procedure hints and a 35-minute deadline', async () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout');
     const chunks = respond(200, { text: '<spk:0> 発言', model: 'nemotron-3.5-transcribe' });
-    await expect(transcribeProcedureMeeting({ audioPath, audioBytes: recording.length, mimeType: 'audio/webm' }, new AbortController().signal))
+    await expect(transcribeProcedureMeeting({ audioPath, audioBytes: recording.length, mimeType: 'audio/webm', prompt }, new AbortController().signal))
       .resolves.toBe('<spk:0> 発言');
     expect(timeout).toHaveBeenCalledWith(35 * 60_000);
     const [url, options] = requestMock.mock.calls[0] as unknown as [URL, import('node:http').RequestOptions];
@@ -73,7 +73,7 @@ describe('meeting transcription DGX request', () => {
     const body = Buffer.concat(chunks);
     expect(body.includes(recording)).toBe(true);
     expect(body.toString()).toContain('name="file"; filename="audio"\r\nContent-Type: audio/webm');
-    expect(body.toString()).toContain(`name="prompt"\r\n\r\n${PROCEDURE_SPEECH_HINTS['procedure-assembly']}`);
+    expect(body.toString()).toContain(`name="prompt"\r\n\r\n${prompt}\r\n--`);
   });
 
   it.each([
@@ -85,13 +85,13 @@ describe('meeting transcription DGX request', () => {
     [500, 'private-upstream-code', 'meeting_transcribe_failed', true]
   ])('maps DGX HTTP %d and code %s to %s (retryable %s)', async (status, upstream, code, retryable) => {
     respond(status, { error: { code: upstream, message: 'private upstream detail' } });
-    await expect(transcribeProcedureMeeting({ audioPath, audioBytes: recording.length, mimeType: 'audio/webm' }, new AbortController().signal))
+    await expect(transcribeProcedureMeeting({ audioPath, audioBytes: recording.length, mimeType: 'audio/webm', prompt }, new AbortController().signal))
       .rejects.toMatchObject({ code, message: code, retryable });
   });
 
   it.each([[403, false], [502, true]])('classifies non-JSON HTTP %d (retryable %s)', async (status, retryable) => {
     respond(status, '<html>proxy response</html>');
-    await expect(transcribeProcedureMeeting({ audioPath, audioBytes: recording.length, mimeType: 'audio/webm' }, new AbortController().signal))
+    await expect(transcribeProcedureMeeting({ audioPath, audioBytes: recording.length, mimeType: 'audio/webm', prompt }, new AbortController().signal))
       .rejects.toMatchObject({ code: 'meeting_transcribe_failed', retryable });
   });
 });
