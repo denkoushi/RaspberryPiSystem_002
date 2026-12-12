@@ -36,7 +36,8 @@ const mocks = vi.hoisted(() => {
     selfInspectionSession: { findUnique: vi.fn(), update: vi.fn() },
     selfInspectionItemInvalidation: { findUnique: vi.fn(), create: vi.fn() },
     selfInspectionPaperReport: { updateMany: vi.fn() },
-    partMeasurementTemplate: { findUnique: vi.fn() }
+    partMeasurementTemplate: { findUnique: vi.fn(), findFirst: vi.fn() },
+    csvDashboardRow: { findFirst: vi.fn() }
   };
   return {
     session,
@@ -173,5 +174,55 @@ describe('SelfInspectionItemLifecycleService', () => {
       actor: { username: null, clientDeviceId: null, clientDeviceNameSnapshot: null }
     })).rejects.toThrow('削除対象の自主検査情報が現在のセッションと一致しません');
     expect(mocks.tx.selfInspectionItemInvalidation.create).not.toHaveBeenCalled();
+  });
+
+  describe('unstarted schedule-row target column coercion', () => {
+    const scheduleRowData = {
+      ProductNo: 'PO-1', FSIGENCD: 'R1', FSEIBAN: 'FS-1', FHINCD: 'PART-1', FHINMEI: '品名'
+    };
+    const invalidateUnstarted = (rowData: Record<string, unknown> | null) => {
+      mocks.tx.selfInspectionSession.findUnique.mockResolvedValue(null);
+      mocks.tx.partMeasurementTemplate.findFirst.mockResolvedValue(null);
+      mocks.tx.csvDashboardRow.findFirst.mockResolvedValue({ rowData });
+      const service = new SelfInspectionItemLifecycleService({
+        requireAccessPassword: vi.fn().mockResolvedValue(undefined)
+      } as never);
+      return service.invalidate({
+        target: {
+          kind: 'schedule_row',
+          scheduleRowId: 'row-1',
+          templateId: 'template-planned-r1',
+          productNo: 'PO-1',
+          processGroup: 'CUTTING',
+          resourceCd: 'R1',
+          fseiban: 'FS-1',
+          fhincd: 'PART-1',
+          fhinmei: '品名'
+        },
+        requestId: 'request-unstarted',
+        accessPassword: '2520',
+        reason: '対象外',
+        actor: { username: null, clientDeviceId: null, clientDeviceNameSnapshot: null }
+      });
+    };
+
+    it('trims padded string columns and then reaches the template lookup', async () => {
+      await expect(invalidateUnstarted({ ...scheduleRowData, ProductNo: ' PO-1 ', FSEIBAN: 'FS-1 ' }))
+        .rejects.toThrow('現在有効な自主検査テンプレートが見つかりません');
+    });
+
+    it.each([
+      ['numeric ProductNo', { ProductNo: 1 }, '日程行の製造orderが削除対象と一致しません'],
+      ['JSON null FHINMEI', { FHINMEI: null }, '日程行の品名が削除対象と一致しません'],
+      ['missing FSIGENCD', { FSIGENCD: undefined }, '日程行の資源CDが削除対象と一致しません']
+    ])('rejects %s as a mismatch', async (_name, override, message) => {
+      await expect(invalidateUnstarted({ ...scheduleRowData, ...override })).rejects.toThrow(message);
+    });
+
+    it('keeps a JSON null rowData as an unexpected error, not a 400 mismatch', async () => {
+      const error = await invalidateUnstarted(null).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toHaveProperty('statusCode');
+    });
   });
 });

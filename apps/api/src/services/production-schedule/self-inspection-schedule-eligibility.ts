@@ -1,5 +1,7 @@
 import type { Prisma } from '@prisma/client';
 
+import { readProductionScheduleRowKeyFields } from './production-schedule-snapshot-fields.js';
+
 /** 補助テーブル `plannedQuantity` を自主検査の指示数として解釈する（欠損・0以下は不明） */
 export function resolveProductionSchedulePlannedQuantity(
   plannedQuantity: number | null | undefined
@@ -44,12 +46,12 @@ export function isSelfInspectionEligibleProductionScheduleRow(
   if (!entryPath || !row.partMeasurementProcessGroup) {
     return false;
   }
-  const rowData = (row.rowData ?? {}) as Record<string, unknown>;
-  const productNo = String(rowData.ProductNo ?? '').trim();
-  const resourceCd = String(rowData.FSIGENCD ?? '').trim();
-  const fhincd = String(rowData.FHINCD ?? '').trim();
-  const fhinmei = String(rowData.FHINMEI ?? '').trim();
-  const fseiban = String(rowData.FSEIBAN ?? '').trim();
+  const fields = readProductionScheduleRowKeyFields(row.rowData);
+  const productNo = String(fields.manufacturingOrderNo ?? '').trim();
+  const resourceCd = String(fields.resourceCode ?? '').trim();
+  const fhincd = String(fields.partCode ?? '').trim();
+  const fhinmei = String(fields.partName ?? '').trim();
+  const fseiban = String(fields.seiban ?? '').trim();
   return Boolean(productNo && resourceCd && fhincd && fhinmei && fseiban);
 }
 

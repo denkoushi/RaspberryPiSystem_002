@@ -95,6 +95,46 @@ describe('self-inspection schedule decoration FKOJUN selection', () => {
   });
 });
 
+describe('schedule row column coercion', () => {
+  it('trims padded strings and stringifies numbers for key fields', async () => {
+    const result = await buildLeaderboardDecorations(
+      [{ ...row, rowData: { ...row.rowData, FKOJUN: ' 10 ', FSIGENCD: ' R1 ', ProductNo: 77 } }],
+      {},
+      decorationCache([template('order-10', '10', 'group-10')])
+    );
+
+    expect(result[0]?.selfInspectionTemplateId).toBe('order-10');
+    expect(result[0]?.selfInspectionEntryPath).toContain('productNo=77');
+  });
+
+  it('treats JSON null FKOJUN as blank and drops rows whose required column is null or missing', async () => {
+    const nullFkojun = await buildLeaderboardDecorations(
+      [{ ...row, rowData: { ...row.rowData, FKOJUN: null } }],
+      {},
+      decorationCache([template('order-10', '10', 'group-10'), template('legacy', '', null)])
+    );
+    expect(nullFkojun[0]?.selfInspectionTemplateId).toBe('legacy');
+
+    const { FSEIBAN: _omit, ...withoutSeiban } = row.rowData;
+    const missing = await buildLeaderboardDecorations(
+      [{ ...row, rowData: withoutSeiban }, { ...row, rowData: { ...row.rowData, FHINMEI: null } }],
+      {},
+      decorationCache([template('legacy', '', null)])
+    );
+    expect(missing.map((item) => item.hasSelfInspectionDrawing)).toEqual([false, false]);
+  });
+
+  it('skips template lookup for rows without a resource code or part code', async () => {
+    findMany.mockReset();
+    const { FSIGENCD: _omit, ...withoutResource } = row.rowData;
+    await ensureSelfInspectionTemplatesForRows(decorationCache([]), [
+      { rowData: withoutResource },
+      { rowData: { ...row.rowData, FHINCD: null } }
+    ]);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+});
+
 describe('ensureSelfInspectionTemplatesForRows across batches', () => {
   beforeEach(() => {
     findMany.mockReset();

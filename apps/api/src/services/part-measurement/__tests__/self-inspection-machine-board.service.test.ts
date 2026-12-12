@@ -238,4 +238,45 @@ describe('buildSelfInspectionMachineBoardViewModel', () => {
 
     expect(card).toMatchObject({ outcome: 'pass', updatedAt, completedAt });
   });
+  async function summaryParts(rows: Array<ReturnType<typeof makeRow>>) {
+    scanProductionScheduleRowsForSignageMachineBoard.mockImplementation(async (_params, onPage) => {
+      await onPage(rows);
+      return { scheduleExhausted: true, hitScanCap: false, maxRows: 2000 };
+    });
+    buildLeaderboardDecorations.mockResolvedValue(
+      rows.map((row) => ({
+        id: row.id,
+        hasSelfInspectionDrawing: true,
+        selfInspectionStatus: 'in_progress',
+        completedEntryCount: 0,
+        resolvedRequiredEntryCount: 1,
+      }))
+    );
+    const vm = await buildSelfInspectionMachineBoardViewModel({ machineName: '機種A' });
+    const summary = vm.pages.find((page) => page.kind === 'summary');
+    return summary?.kind === 'summary'
+      ? [...summary.scheduled, ...summary.unscheduled].flatMap((group) => group.parts)
+      : [];
+  }
+
+  it('groups a row without FSIGENCD under the unspecified resource and trims padded values', async () => {
+    const parts = await summaryParts([
+      makeRow('row-1', null, { FSEIBAN: ' S1 ', FHINMEI: ' 品名 ' }),
+    ]);
+
+    expect(getResourceNameMapByResourceCds).toHaveBeenCalledWith(['__UNSPECIFIED__']);
+    expect(parts[0]).toMatchObject({ fseiban: 'S1', fhinmei: '品名' });
+  });
+
+  it('stringifies numeric ProductNo and drops rows with null or missing required columns', async () => {
+    const numeric = { ...makeRow('row-n', null, { FSIGENCD: 'R01' }), rowData: { ...makeRow('row-n', null).rowData, FSIGENCD: 'R01', ProductNo: 4321 } };
+    const nullSeiban = { ...makeRow('row-x', null, { FSIGENCD: 'R01' }), rowData: { ...makeRow('row-x', null).rowData, FSEIBAN: null } };
+    const missingHincd = makeRow('row-y', null, { FSIGENCD: 'R01' });
+    delete (missingHincd.rowData as Record<string, unknown>).FHINCD;
+
+    const parts = await summaryParts([numeric as never, nullSeiban as never, missingHincd]);
+
+    expect(parts.map((part) => part.scheduleRowId)).toEqual(['row-n']);
+    expect(parts[0]).toMatchObject({ productNo: '4321' });
+  });
 });

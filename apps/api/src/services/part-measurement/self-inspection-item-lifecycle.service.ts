@@ -26,6 +26,7 @@ import {
   normalizeText,
   templateConfigFromTemplate
 } from './self-inspection/shared.js';
+import { readProductionScheduleRowKeyFields } from '../production-schedule/production-schedule-snapshot-fields.js';
 
 export const SELF_INSPECTION_INVALIDATION_LIST_MAX = 200;
 export type SelfInspectionInvalidationActor = {
@@ -103,8 +104,7 @@ function requireReason(value: string): string {
   return reason;
 }
 
-function readRowField(rowData: Prisma.JsonValue, key: string): string {
-  const value = (rowData as Record<string, unknown>)[key];
+function trimmedStringOrEmpty(value: Prisma.JsonValue): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
@@ -484,11 +484,16 @@ export class SelfInspectionItemLifecycleService {
       }
     });
     if (!row) throw new ApiError(404, '日程行が見つかりません');
-    assertSame(readRowField(row.rowData, 'ProductNo'), target.productNo, '製造order');
-    assertSame(readRowField(row.rowData, 'FSIGENCD'), target.resourceCd, '資源CD');
-    assertSame(readRowField(row.rowData, 'FSEIBAN'), target.fseiban, '製番');
-    assertSame(readRowField(row.rowData, 'FHINCD'), target.fhincd, '品番');
-    assertSame(readRowField(row.rowData, 'FHINMEI'), target.fhinmei, '品名');
+    if (row.rowData === null) {
+      // 以前の直接読みと同じく、rowData が JSON の null の行は想定外として 500 にする。
+      throw new Error('日程行の rowData が null です');
+    }
+    const fields = readProductionScheduleRowKeyFields(row.rowData);
+    assertSame(trimmedStringOrEmpty(fields.manufacturingOrderNo), target.productNo, '製造order');
+    assertSame(trimmedStringOrEmpty(fields.resourceCode), target.resourceCd, '資源CD');
+    assertSame(trimmedStringOrEmpty(fields.seiban), target.fseiban, '製番');
+    assertSame(trimmedStringOrEmpty(fields.partCode), target.fhincd, '品番');
+    assertSame(trimmedStringOrEmpty(fields.partName), target.fhinmei, '品名');
 
     const template = await tx.partMeasurementTemplate.findFirst({
       where: {

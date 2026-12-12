@@ -64,7 +64,7 @@ const lockedSession = {
   entries: []
 };
 
-async function runReset(scheduleFkojun: string) {
+async function runReset(scheduleFkojun: string | number | null) {
   verifyRow.mockResolvedValue({ FKOJUN: scheduleFkojun });
   await resetSelfInspectionSession('s1', {
     confirmDestructiveReset: true,
@@ -116,5 +116,32 @@ describe('self-inspection reset template pick', () => {
     await runReset('');
     expect(tx.partMeasurementTemplate.findFirst).toHaveBeenCalledTimes(1);
     expect(tx.selfInspectionSession.create.mock.calls[0]?.[0].data.templateId).toBe('legacy');
+  });
+  it('treats a numeric schedule FKOJUN like its string form', async () => {
+    mockTemplates(fullTemplate('order-10', '10'), fullTemplate('legacy', ''));
+    await runReset(10);
+    expect(tx.selfInspectionSession.create.mock.calls[0]?.[0].data.templateId).toBe('order-10');
+  });
+
+  it('treats a JSON null or padded schedule FKOJUN as blank or trimmed', async () => {
+    mockTemplates(fullTemplate('order-10', '10'), fullTemplate('legacy', ''));
+    await runReset(null);
+    expect(tx.partMeasurementTemplate.findFirst).toHaveBeenCalledTimes(1);
+    expect(tx.selfInspectionSession.create.mock.calls[0]?.[0].data.templateId).toBe('legacy');
+
+    vi.clearAllMocks();
+    tx.selfInspectionSession.findUnique.mockResolvedValue(lockedSession);
+    tx.productionScheduleOrderSupplement.findFirst.mockResolvedValue({ plannedQuantity: 5 });
+    tx.selfInspectionLotEntry.count.mockResolvedValue(0);
+    tx.selfInspectionMeasurementValue.count.mockResolvedValue(0);
+    tx.selfInspectionSession.findUniqueOrThrow.mockResolvedValue({ entries: [] });
+    tx.selfInspectionSession.create.mockImplementation(async (args: { data: Record<string, unknown> }) => ({
+      ...args.data, id: 'new', startedAt: new Date(), createdAt: new Date(), updatedAt: new Date()
+    }));
+    vi.mocked(prisma.selfInspectionSession.findUnique).mockResolvedValue(lockedSession as never);
+    vi.mocked(prisma.$transaction).mockImplementation((async (fn: (t: unknown) => unknown) => fn(tx)) as never);
+    mockTemplates(fullTemplate('order-10', '10'), fullTemplate('legacy', ''));
+    await runReset(' 10 ');
+    expect(tx.selfInspectionSession.create.mock.calls[0]?.[0].data.templateId).toBe('order-10');
   });
 });
