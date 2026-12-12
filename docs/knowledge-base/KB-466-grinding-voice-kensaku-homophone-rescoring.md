@@ -46,6 +46,13 @@ DGX の本番 whisper-server に、業務の質問(`questions.tsv`、合成音�
 - 研削アプリはまだ `alternatives` を業務チャットへ送っていない(`speechAlternatives` は受け付けだけ実装済み)。
 - 手がかりの単語並びの形の見直し(上の FLEURS の混入)。
 
+## 追記 2026-12-12: Whisper の繰り返し崩れを数える
+- 事例: 研削の Xperia の声の質問が「一つ目の内容は、数値が分からないとき、数値が分からないとき、…」と同じ句の繰り返しになり、文字起こしに 6.1 秒(普段は 1 秒未満)かかった。音声は残っていない。
+- 本番の whisper-server(whisper.cpp v1.9.5)は既に、前の文脈を使わない(`no_context`)、崩れたら温度を 0.2 ずつ上げてやり直す(`entropy_thold` 2.4、`temperature_inc` 0.2)設定で動いている。6.1 秒はこのやり直しの分と見られる。VAD(無音・雑音を切る)と `suppress_nst` は使っていない。
+- DGX の評価台本で、合成音声 90 本(言いよどみ、末尾の無音 3〜6 秒、雑音)を手がかりあり/なしで流したが、繰り返しは 1 件も出なかった。再現しないため、直し方はまだ決めない。
+- 数え方: 句読点を除いた文で、3 回以上出る 4〜12 文字の句が占める割合。事例は 0.67、評価の 3,521 件は最大 0.30。0.5 以上で `assembly_procedure_speech_repetition_loop`(context、割合、文字数、recognitionMs。文は残さない)を記録する。gzip の圧縮率 2.4(OpenAI Whisper の基準)は日本語の普通の文でも 2.59 になり使えない。
+- 次: 記録の件数と recognitionMs を見て、DGX 側の VAD などを `DGXSparkControlPlane` の別 PR で試すか決める。
+
 ## References
 - `apps/api/src/services/assembly/procedure-speech-to-text.service.ts`、`procedure-speech-rescorer.ts`、`procedure-speech-homophones.generated.ts`
 - `scripts/analysis/voice-homophone/`(`run_eval.py` 認識、`rescore.py` 採点、`questions.tsv`、`holdout.tsv`。音声と結果は DGX の `~/voice-eval`)

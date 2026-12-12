@@ -6,6 +6,7 @@ import { SpeechToTextUpstreamError, type SpeechToTextPort } from '../inference/p
 import { getSpeechHintWords, PROCEDURE_SPEECH_HINTS, toWhisperPrompt } from './procedure-speech-hints.js';
 import { PROCEDURE_SPEECH_HOMOPHONES } from './procedure-speech-homophones.generated.js';
 import { resolveDomainHomophones, type ProcedureSpeechHomophone } from './procedure-speech-homophones.js';
+import { REPETITION_LOOP_COVERAGE, repetitionCoverage } from './procedure-speech-repetition.js';
 import { createBusinessLlmSentenceScorer, GRINDING_CHAT_SCORING_PREFIX, type SpeechSentenceScorer } from './procedure-speech-rescorer.js';
 
 export const PROCEDURE_AUDIO_MAX_BYTES = 2_000_000;
@@ -71,6 +72,11 @@ export class ProcedureSpeechToTextService {
       const recognitionMs = Math.round(performance.now() - recognitionStarted);
       signal.throwIfAborted();
       const heard = text.trim();
+      try {
+        const coverage = repetitionCoverage(heard);
+        // Counts Whisper loops in production without keeping the words.
+        if (coverage >= REPETITION_LOOP_COVERAGE) logger.warn({ context: hintKey ?? null, coverage, chars: heard.length, recognitionMs }, 'assembly_procedure_speech_repetition_loop');
+      } catch { /* Measurement must never interrupt dictation. */ }
       try {
         if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && hintKey && Object.hasOwn(PROCEDURE_SPEECH_HOMOPHONES, hintKey)) {
           const context = hintKey as keyof typeof PROCEDURE_SPEECH_HOMOPHONES;

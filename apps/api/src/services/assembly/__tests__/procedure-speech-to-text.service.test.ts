@@ -139,6 +139,13 @@ describe('procedure speech to text service', () => {
     expect(port.transcribe).toHaveBeenCalledExactlyOnceWith(audio, 'audio/webm', signal, undefined);
     expect(runtime).not.toHaveBeenCalled();
   });
+  it('logs a Whisper repetition loop without the words and still returns the text', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const loop = '数値が分からないとき、数値が分からないとき、数値が分からないとき、数値が分からないとき';
+    vi.mocked(port.transcribe).mockResolvedValue(loop);
+    expect(await service.transcribe(audio, 'audio/webm', signal, 'procedure-assembly')).toEqual({ text: loop });
+    expect(warn).toHaveBeenCalledExactlyOnceWith({ context: 'procedure-assembly', coverage: 1, chars: loop.length, recognitionMs: expect.any(Number) }, 'assembly_procedure_speech_repetition_loop');
+  });
   it('returns unavailable for no port or failed health', async () => {
     expect(await new ProcedureSpeechToTextService(null).isAvailable()).toBe(false);
     await expect(new ProcedureSpeechToTextService(null).transcribe(audio, 'audio/webm', signal)).rejects.toMatchObject({ statusCode: 503 });
