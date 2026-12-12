@@ -1,13 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { DAY_MS } from '../../lib/jst-date.js';
 import { POWER_ACTIONS_DIR } from '../../lib/power-actions-dir.js';
 
 import { deliverSystemNotice } from './system-notice.service.js';
 
 // A request is retired by the dispatcher within 300s (expiry) plus one reboot playbook (up to 300s), so 15 minutes is clearly stuck.
 export const POWER_REQUEST_STUCK_MS = 15 * 60 * 1000;
+// A failure is a single event that nobody on site can act on, so it is shown for about an hour and then closes by itself.
+export const POWER_REQUEST_FAILED_RECENT_MS = 60 * 60 * 1000;
+// One thread for the queue; maintenance-facing (system-notice-audience.ts), so it never counts as unread on terminals.
+export const POWER_NOTICE_KEY = 'pi5-power:queue';
 
 // File names carry device and request ids, so only counts leave this function.
 async function fileAges(dir: string, now: Date, accept: (name: string) => boolean): Promise<number[]> {
@@ -29,10 +32,12 @@ async function fileAges(dir: string, now: Date, accept: (name: string) => boolea
 export async function evaluatePowerDispatcherNotices(now = new Date(), queueDir = POWER_ACTIONS_DIR): Promise<void> {
   // Same files the dispatcher picks up: top-level *.json only.
   const stuck = (await fileAges(queueDir, now, (name) => name.endsWith('.json'))).filter((age) => age >= POWER_REQUEST_STUCK_MS).length;
-  await deliverSystemNotice({ key: 'pi5-power:stuck', title: 'Pi5 電源の受付',
-    body: `端末の再起動・電源断の依頼が ${stuck} 件、15分以上処理されていません。`, state: stuck > 0 ? 'open' : 'recovered' }, now);
-  // failed/ is never pruned; mv keeps the request's mtime, so the last day of requests decides the state.
-  const failed = (await fileAges(path.join(queueDir, 'failed'), now, () => true)).filter((age) => age < DAY_MS).length;
-  await deliverSystemNotice({ key: 'pi5-power:failed', title: 'Pi5 電源の受付',
-    body: `端末の再起動・電源断の依頼が ${failed} 件、失敗または期限切れになりました。`, state: failed > 0 ? 'open' : 'recovered' }, now);
+  // failed/ is never pruned; mv keeps the request's mtime, so only the last hour of requests counts.
+  const failed = (await fileAges(path.join(queueDir, 'failed'), now, () => true)).filter((age) => age < POWER_REQUEST_FAILED_RECENT_MS).length;
+  const body = [
+    ...(stuck > 0 ? [`端末の再起動・電源断の依頼が ${stuck} 件、15分以上処理されていません。`] : []),
+    ...(failed > 0 ? [`直近1時間に ${failed} 件が失敗または期限切れになりました。`] : []),
+  ].join('\n');
+  await deliverSystemNotice({ key: POWER_NOTICE_KEY, title: 'Pi5 電源の受付', body: body || '復旧しました。',
+    state: body ? 'open' : 'recovered' }, now);
 }

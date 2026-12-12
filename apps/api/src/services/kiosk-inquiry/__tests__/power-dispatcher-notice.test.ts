@@ -19,7 +19,7 @@ const put = async (relative: string, minutesAgo: number) => {
   const at = new Date(now.getTime() - minutesAgo * 60_000);
   await fs.utimes(file, at, at);
 };
-const states = () => Object.fromEntries(mocks.deliver.mock.calls.map(([notice]) => [notice.key, notice.state]));
+const delivered = () => mocks.deliver.mock.calls.map(([notice]) => ({ key: notice.key, state: notice.state, body: notice.body }));
 
 beforeEach(async () => {
   vi.resetAllMocks();
@@ -28,30 +28,36 @@ beforeEach(async () => {
 afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }); });
 
 describe('Pi5 power dispatcher notice', () => {
-  it('recovers both when the queue directory does not exist', async () => {
+  it('recovers the single notice when the queue directory does not exist', async () => {
     await evaluatePowerDispatcherNotices(now, path.join(dir, 'missing'));
-    expect(states()).toEqual({ 'pi5-power:stuck': 'recovered', 'pi5-power:failed': 'recovered' });
+    expect(delivered()).toEqual([{ key: 'pi5-power:queue', state: 'recovered', body: '復旧しました。' }]);
   });
 
-  it('ignores requests still within the normal handling time and old history', async () => {
+  it('ignores requests still within the normal handling time and failures older than an hour', async () => {
     await put('a.json', 14);
-    await put('failed/old.json', 25 * 60);
+    await put('failed/old.json', 61);
     await put('processed/done.json', 60);
     await evaluatePowerDispatcherNotices(now, dir);
-    expect(states()).toEqual({ 'pi5-power:stuck': 'recovered', 'pi5-power:failed': 'recovered' });
+    expect(delivered()).toEqual([{ key: 'pi5-power:queue', state: 'recovered', body: '復旧しました。' }]);
   });
 
-  it('opens separate notices for stuck and recently failed requests without file names', async () => {
+  it('opens one notice for stuck and recently failed requests without file names', async () => {
     await put('a.json', 16);
     await put('b.json', 20);
     await put('note.txt', 60);
     await put('failed/c.json.expired', 30);
     await evaluatePowerDispatcherNotices(now, dir);
-    expect(states()).toEqual({ 'pi5-power:stuck': 'open', 'pi5-power:failed': 'open' });
-    const bodies = mocks.deliver.mock.calls.map(([notice]) => notice.body);
-    expect(bodies).toEqual([
-      '端末の再起動・電源断の依頼が 2 件、15分以上処理されていません。',
-      '端末の再起動・電源断の依頼が 1 件、失敗または期限切れになりました。',
+    expect(delivered()).toEqual([{ key: 'pi5-power:queue', state: 'open',
+      body: '端末の再起動・電源断の依頼が 2 件、15分以上処理されていません。\n直近1時間に 1 件が失敗または期限切れになりました。' }]);
+  });
+
+  it('opens for a recent failure alone and closes once it is older than an hour', async () => {
+    await put('failed/c.json', 59);
+    await evaluatePowerDispatcherNotices(now, dir);
+    await evaluatePowerDispatcherNotices(new Date(now.getTime() + 2 * 60_000), dir);
+    expect(delivered()).toEqual([
+      { key: 'pi5-power:queue', state: 'open', body: '直近1時間に 1 件が失敗または期限切れになりました。' },
+      { key: 'pi5-power:queue', state: 'recovered', body: '復旧しました。' },
     ]);
   });
 });
