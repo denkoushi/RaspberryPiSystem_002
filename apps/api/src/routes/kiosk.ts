@@ -31,9 +31,9 @@ import {
   resolveLocationScopeContext,
   resolveTargetLocation
 } from './kiosk/shared.js';
+import { POWER_ACTIONS_DIR } from '../lib/power-actions-dir.js';
 import { leaderboardShellSnapshotStore } from '../services/production-schedule/leaderboard/kiosk-leaderboard-snapshot-store.js';
 
-const POWER_ACTIONS_DIR = process.env.POWER_ACTIONS_DIR ?? '/app/power-actions';
 
 export async function registerKioskRoutes(app: FastifyInstance): Promise<void> {
   await registerKioskEmployeesRoute(app, {
