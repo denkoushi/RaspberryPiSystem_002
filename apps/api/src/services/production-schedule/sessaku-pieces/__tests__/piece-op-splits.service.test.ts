@@ -749,11 +749,15 @@ describe('piece operation boundary mutations', () => {
     mocks.sets.mockImplementation(async () => new Map([[encodeSessakuPieceKey(key), set], [encodeSessakuPieceKey(laterKey), laterSet]]));
     mocks.tx.productionScheduleSessakuPieceSet.findMany.mockResolvedValue([laterSet]);
     mocks.logicalLocks.mockResolvedValue(new Set([encodeSessakuPieceKey(key), encodeSessakuPieceKey(laterKey)]));
+    // After the merge the service re-reads the set; the later process must receive the merged pieces, not the old ones.
+    const merged: SessakuPieceSet = { ...set, pieces: [{ ...set.pieces[0], id: 'merged', quantity: 2 }, { ...set.pieces[2], position: 3 }] };
+    mocks.tx.productionScheduleSessakuPiece.create.mockImplementation(async () => { mocks.readSet.mockImplementation(async () => merged); });
     const selected = set.pieces.slice(0, 2).map((piece) => current(`piece:${piece.id}`));
     await mergeSessakuPieces({ siteKey: 'site', parentItemId: sessakuPieceParentItemId(key), expectedPieceSetVersion: set.version,
       pieceIds: selected.map((item) => item.pieceId!), itemRevisions: Object.fromEntries(selected.map((item) => [item.itemId, item.itemRevision])) });
     expect(mocks.tx.productionScheduleSessakuPieceSet.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'later-set' } }));
-    expect(mocks.quantities).toHaveBeenCalledWith(mocks.tx, expect.objectContaining(laterKey), expect.anything(), true, expect.anything());
+    expect(mocks.quantities).toHaveBeenCalledWith(mocks.tx, expect.objectContaining(laterKey), expect.anything(), true,
+      expect.objectContaining({ set: expect.objectContaining({ pieces: [expect.objectContaining({ quantity: 2 }), expect.objectContaining({ quantity: 1 })] }) }));
     expect(mocks.progress).toHaveBeenCalledWith(mocks.tx, expect.objectContaining(laterKey), expect.objectContaining({ emptyIsIncomplete: true }));
   });
 
