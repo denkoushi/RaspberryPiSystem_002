@@ -40,7 +40,8 @@ internal class GrindingVoiceChat(
         state.start()
         showStatus("聞いています")
         beeper.play(GrindingSound.READ)
-        recorder = GrindingRecorder { result ->
+        // A question may pause after its first words; a picked number never does.
+        recorder = GrindingRecorder(shortSpeechSilenceMs = 2_000) { result ->
             main.post { if (id == attempt) recorded(key, result) }
         }.also { it.start() }
     }

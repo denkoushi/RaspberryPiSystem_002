@@ -10,14 +10,13 @@ import {
 } from '../client-telemetry.service.js';
 import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
-import { deliverTelemetryNotice } from '../../kiosk-inquiry/system-notice-sources.js';
 import { KIOSK_ALERT_COOLDOWN_MS, KIOSK_NETWORK_ALERT_COOLDOWN_MS } from '../client-telemetry-alert-policy.js';
 import { deployWindowEndedAt } from '../kiosk-deploy-window.js';
 import { resolveRouteKey } from '../../alerts/alerts-config.js';
 
 vi.mock('../kiosk-deploy-window.js', () => ({ deployWindowEndedAt: vi.fn(async () => null) }));
 
-vi.mock('../../kiosk-inquiry/system-notice-sources.js', () => ({ deliverTelemetryNotice: vi.fn() }));
+const deliverTelemetryNotice = vi.fn();
 
 vi.mock('../../../lib/prisma.js', () => ({
   prisma: {
@@ -92,7 +91,7 @@ describe('client-telemetry.service', () => {
   it('links a status-only report to the device authenticated by its client key', async () => {
     vi.mocked(prisma.clientDevice.update).mockResolvedValue({ id: 'device-1' } as never);
     vi.mocked(prisma.clientStatus.upsert).mockResolvedValue({ id: 'status-1' } as never);
-    await upsertClientStatus({ clientKey: 'registered-key', requestId: 'req-status-only', metrics: {
+    await upsertClientStatus({ clientKey: 'registered-key', requestId: 'req-status-only', deliverNotice: deliverTelemetryNotice, metrics: {
       clientId: 'raspi4-status-only', hostname: 'pi4', ipAddress: '192.0.2.1',
       cpuUsage: 0, memoryUsage: 0, diskUsage: 0
     } });
@@ -107,7 +106,7 @@ describe('client-telemetry.service', () => {
     vi.mocked(prisma.clientDevice.findUnique).mockResolvedValue({ id: 'device-1', statusClientId: 'stored-monitor' } as never);
     vi.mocked(prisma.clientDevice.update).mockResolvedValue({ id: 'device-1' } as never);
     vi.mocked(prisma.clientStatus.upsert).mockResolvedValue({ id: 'status-1' } as never);
-    await upsertClientStatus({ clientKey: 'key', requestId: 'req', metrics: {
+    await upsertClientStatus({ clientKey: 'key', requestId: 'req', deliverNotice: deliverTelemetryNotice, metrics: {
       clientId: payloadId, hostname: 'pi', ipAddress: '192.0.2.1', cpuUsage: 0, memoryUsage: 0, diskUsage: 0,
       logs: [{ level: 'INFO', message: 'status' }]
     } });
@@ -125,7 +124,7 @@ describe('client-telemetry.service', () => {
   it.each(['kiosk_ui_error', 'kiosk_net_stats', 'sessaku-pieces'])('overwrites status log device identity for %s', async category => {
     vi.mocked(prisma.clientDevice.update).mockResolvedValue({ id: 'device-1', name: 'real device' } as never);
     vi.mocked(prisma.clientStatus.upsert).mockResolvedValue({ id: 'status-1' } as never);
-    await upsertClientStatus({ clientKey: 'key', requestId: 'req', metrics: {
+    await upsertClientStatus({ clientKey: 'key', requestId: 'req', deliverNotice: deliverTelemetryNotice, metrics: {
       clientId: 'monitor', hostname: 'pi', ipAddress: '192.0.2.1', cpuUsage: 0, memoryUsage: 0, diskUsage: 0,
       logs: [{ level: 'INFO', message: 'ok', context: { category, clientDeviceId: 'spoof', clientDeviceName: 'spoof' } }]
     } });
@@ -134,7 +133,7 @@ describe('client-telemetry.service', () => {
 
   it('refuses a monitoring ID already registered to another device', async () => {
     vi.mocked(prisma.clientDevice.findFirst).mockResolvedValueOnce({ id: 'other-device' } as never);
-    await expect(upsertClientStatus({ clientKey: 'key', requestId: 'req', metrics: {
+    await expect(upsertClientStatus({ clientKey: 'key', requestId: 'req', deliverNotice: deliverTelemetryNotice, metrics: {
       clientId: 'existing-monitor', hostname: 'pi', ipAddress: '192.0.2.1', cpuUsage: 0, memoryUsage: 0, diskUsage: 0
     } })).rejects.toMatchObject({ statusCode: 409 });
     expect(prisma.clientStatus.upsert).not.toHaveBeenCalled();
@@ -179,7 +178,7 @@ describe('client-telemetry.service', () => {
     const result = await storeClientLogs({
       clientKey: 'client-key-1',
       clientId: 'client-1',
-      requestId: 'req-logs',
+      requestId: 'req-logs', deliverNotice: deliverTelemetryNotice,
       logs: [{ level: 'ERROR', message: longMessage }],
     });
 
@@ -245,7 +244,7 @@ describe('OS update health delivery', () => {
     });
   });
   async function report(level: 'WARN' | 'INFO', extra: Record<string, unknown> = {}) {
-    return upsertClientStatus({ clientKey: 'key', requestId: 'req', metrics: {
+    return upsertClientStatus({ clientKey: 'key', requestId: 'req', deliverNotice: deliverTelemetryNotice, metrics: {
       clientId: 'raspi5-server', hostname: 'pi5', ipAddress: '192.0.2.1', cpuUsage: 0, memoryUsage: 0, diskUsage: 0,
       logs: [{ level, message: 'do-not-store', context: { ...context, installed: ['do-not-store'], ...extra } }]
     } });
@@ -286,7 +285,7 @@ describe('OS update health delivery', () => {
 describe('kiosk UI logs', () => {
   it.each(['api_network', 'render_crash'])('suppresses %s without creating an Alert row during deploy', async (kind) => {
     vi.mocked(deployWindowEndedAt).mockResolvedValueOnce(new Date(Date.now() + 60_000));
-    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', logs: [
+    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', deliverNotice: deliverTelemetryNotice, logs: [
       { level: 'ERROR', message: 'failed', context: { category: 'kiosk_ui_error', kind, count: 99 } }
     ] });
     expect(deployWindowEndedAt).toHaveBeenCalledWith('pi4-real', expect.any(Date));
@@ -304,7 +303,7 @@ describe('kiosk UI logs', () => {
     vi.mocked(deployWindowEndedAt).mockResolvedValueOnce(end);
     vi.mocked(prisma.clientLog.findMany).mockResolvedValue([{ context: { kind: 'api_network', count: 3 } }] as never);
     vi.mocked(prisma.alert.findFirst).mockResolvedValue({ id: 'existing' } as never);
-    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', logs: [
+    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', deliverNotice: deliverTelemetryNotice, logs: [
       { level: 'ERROR', message: 'failed', context: { category: 'kiosk_ui_error', kind: 'api_network' } }
     ] });
     expect(prisma.clientLog.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -322,7 +321,7 @@ describe('kiosk UI logs', () => {
     vi.mocked(prisma.alert.findFirst).mockResolvedValue(null);
   });
   it('attributes all logs to the device and adds context for kiosk_ui_error', async () => {
-    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', logs: [
+    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', deliverNotice: deliverTelemetryNotice, logs: [
       { level: 'WARN', message: 'kiosk', context: { category: 'kiosk_ui_error', kind: 'api_4xx' } },
       { level: 'ERROR', message: 'legacy', context: { category: 'legacy' } }
     ] });
@@ -334,14 +333,14 @@ describe('kiosk UI logs', () => {
   it('uses the sent clientId while statusClientId is missing', async () => {
     vi.mocked(prisma.clientDevice.update).mockResolvedValue({ id: 'device-1', name: '端末', statusClientId: null } as never);
     vi.mocked(prisma.clientDevice.findFirst).mockResolvedValue(null);
-    await storeClientLogs({ clientKey: 'key', clientId: 'pi4-new', requestId: 'req', logs: [{ level: 'WARN', message: 'kiosk', context: { category: 'kiosk_ui_error' } }] });
+    await storeClientLogs({ clientKey: 'key', clientId: 'pi4-new', requestId: 'req', deliverNotice: deliverTelemetryNotice, logs: [{ level: 'WARN', message: 'kiosk', context: { category: 'kiosk_ui_error' } }] });
     expect(prisma.clientLog.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ clientId: 'pi4-new' })] });
   });
 
   it('rejects logs for a clientId registered to another device while statusClientId is missing', async () => {
     vi.mocked(prisma.clientDevice.update).mockResolvedValue({ id: 'device-1', name: '端末', statusClientId: null } as never);
     vi.mocked(prisma.clientDevice.findFirst).mockResolvedValue({ id: 'device-2' } as never);
-    await expect(storeClientLogs({ clientKey: 'key', clientId: 'pi4-other', requestId: 'req', logs: [{ level: 'WARN', message: 'kiosk' }] }))
+    await expect(storeClientLogs({ clientKey: 'key', clientId: 'pi4-other', requestId: 'req', deliverNotice: deliverTelemetryNotice, logs: [{ level: 'WARN', message: 'kiosk' }] }))
       .rejects.toMatchObject({ statusCode: 409 });
     expect(prisma.clientLog.createMany).not.toHaveBeenCalled();
   });
@@ -363,7 +362,7 @@ describe('kiosk UI logs', () => {
     const uptime = vi.spyOn(process, 'uptime').mockReturnValue(3600);
     vi.mocked(prisma.clientLog.findMany).mockResolvedValue([{ context: { kind, count: 2 } }, { context: { kind, count: 1 } }] as never);
     vi.mocked(prisma.alert.findFirst).mockResolvedValue({ id: 'already-sent' } as never);
-    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', logs: [{ level: 'ERROR', message: 'kiosk', context: { category: 'kiosk_ui_error', kind, count: 1 } }] });
+    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', deliverNotice: deliverTelemetryNotice, logs: [{ level: 'ERROR', message: 'kiosk', context: { category: 'kiosk_ui_error', kind, count: 1 } }] });
     expect(prisma.clientLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ level: 'ERROR', createdAt: { gte: new Date(now.getTime() - 10 * 60 * 1000) }, AND: [
       { context: { path: ['category'], equals: 'kiosk_ui_error' } }, { context: { path: ['clientDeviceId'], equals: 'device-1' } }
     ] }) }));
@@ -375,7 +374,7 @@ describe('kiosk UI logs', () => {
     vi.spyOn(process, 'uptime').mockReturnValue(3600);
     const otherKind = kind === 'api_5xx' ? 'api_network' : 'api_5xx';
     vi.mocked(prisma.clientLog.findMany).mockResolvedValue([{ context: { kind, count: 2 } }, { context: { kind: otherKind, count: 50 } }] as never);
-    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', logs: [{ level: 'ERROR', message: 'kiosk', context: { category: 'kiosk_ui_error', kind } }] });
+    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', deliverNotice: deliverTelemetryNotice, logs: [{ level: 'ERROR', message: 'kiosk', context: { category: 'kiosk_ui_error', kind } }] });
     expect(prisma.alert.findFirst).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
@@ -391,7 +390,7 @@ describe('kiosk UI logs', () => {
       if (typeof callback !== 'function') throw new Error('Expected transaction callback');
       return callback({ alert: { create: createAlert }, alertDelivery: { create: createDelivery } } as never);
     });
-    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', logs: ['api_timeout', 'api_5xx'].map((kind) => ({
+    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', deliverNotice: deliverTelemetryNotice, logs: ['api_timeout', 'api_5xx'].map((kind) => ({
       level: 'ERROR', message: 'kiosk', context: { category: 'kiosk_ui_error', kind, count: 1, urlPath: '/kiosk/config' }
     })) });
     expect(createAlert.mock.calls.map(([{ data }]) => ({ type: data.type, severity: data.severity, count: data.details.count }))).toEqual([
@@ -406,14 +405,14 @@ describe('kiosk UI logs', () => {
     const uptime = vi.spyOn(process, 'uptime').mockReturnValue(30);
     vi.mocked(prisma.clientLog.findMany).mockClear();
     vi.mocked(prisma.alert.findFirst).mockClear();
-    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', logs: [{ level: 'ERROR', message: 'kiosk', context: { category: 'kiosk_ui_error', kind, count: 9 } }] });
+    await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', deliverNotice: deliverTelemetryNotice, logs: [{ level: 'ERROR', message: 'kiosk', context: { category: 'kiosk_ui_error', kind, count: 9 } }] });
     expect(prisma.clientLog.createMany).toHaveBeenCalled();
     expect(prisma.clientLog.findMany).not.toHaveBeenCalled();
     expect(prisma.alert.findFirst).not.toHaveBeenCalled();
     uptime.mockRestore();
   });
   it.each(['kiosk_net_stats', 'sessaku-pieces'])('identifies %s by the registered device and never alerts', async (category) => {
-    await storeClientLogs({ clientKey: 'key', clientId: 'kiosk-web', requestId: 'req', logs: [
+    await storeClientLogs({ clientKey: 'key', clientId: 'kiosk-web', requestId: 'req', deliverNotice: deliverTelemetryNotice, logs: [
       { level: 'ERROR', message: 'stats', context: { category, requests: 100, failures: 90, clientDeviceId: 'spoof', clientDeviceName: 'spoof' } },
       { level: 'WARN', message: 'weak wifi', context: { category: 'network_health', signalDbm: -90 } }
     ] });
@@ -426,7 +425,7 @@ describe('kiosk UI logs', () => {
   });
   it('stores network_health through the existing status metrics path without Slack', async () => {
     vi.mocked(prisma.clientStatus.upsert).mockResolvedValue({ id: 'status-1' } as never);
-    const result = await upsertClientStatus({ clientKey: 'key', requestId: 'req', metrics: {
+    const result = await upsertClientStatus({ clientKey: 'key', requestId: 'req', deliverNotice: deliverTelemetryNotice, metrics: {
       clientId: 'pi4-actual', hostname: 'pi4', ipAddress: '192.0.2.1', cpuUsage: 0, memoryUsage: 0, diskUsage: 0,
       logs: [{ level: 'WARN', message: 'weak wifi', context: { category: 'network_health', signalDbm: -90, statusPostOk: false } }]
     } });

@@ -4,7 +4,6 @@ import { resolveSignagePreviewTargetInput } from './signage-preview-target.servi
 import { Prisma } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 
-import { deliverTelemetryNotice } from '../kiosk-inquiry/system-notice-sources.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
@@ -29,10 +28,13 @@ import { loadHeartbeatAlertConfig } from './client-heartbeat-alert-policy.js';
 const isKioskLog = (entry: ClientTelemetryLogEntry) =>
   entry.context?.category === 'kiosk_ui_error' || entry.context?.category === 'kiosk_net_stats' || entry.context?.category === 'sessaku-pieces';
 
+export type DeliverTelemetryNotice = (clientId: string, entry: ClientTelemetryLogEntry) => Promise<void>;
+
 async function createTelemetrySlackAlerts(params: {
   clientId: string;
   logs: ClientTelemetryLogEntry[];
   requestId: string;
+  deliverNotice: DeliverTelemetryNotice;
 }): Promise<void> {
   try {
     const config = await loadAlertsDispatcherConfig();
@@ -66,7 +68,7 @@ async function createTelemetrySlackAlerts(params: {
       const decision = resolveTelemetryAlertDecision(params.clientId, entry, recentCount, now, deployWindowEnd);
       const osUpdate = entry.context?.category === 'os_update_health';
       if ((entry.context?.category === 'terminal_agent_health' || osUpdate) && entry.context?.action === 'recovery') {
-        await deliverTelemetryNotice(params.clientId, entry);
+        await params.deliverNotice(params.clientId, entry);
       }
       if (!decision) continue;
 
@@ -82,7 +84,7 @@ async function createTelemetrySlackAlerts(params: {
         select: { id: true }
       });
       if (existingOpenAlert) {
-        await deliverTelemetryNotice(params.clientId, entry);
+        await params.deliverNotice(params.clientId, entry);
         continue;
       }
 
@@ -93,7 +95,7 @@ async function createTelemetrySlackAlerts(params: {
         requestId: params.requestId,
         skipDelivery: osUpdate
       });
-      await deliverTelemetryNotice(params.clientId, entry);
+      await params.deliverNotice(params.clientId, entry);
     }
   } catch (error) {
     logger.warn({ err: error, clientId: params.clientId }, '[ClientTelemetry] failed to create telemetry alert');
@@ -277,6 +279,7 @@ export async function upsertClientStatus(params: {
     logs?: ClientTelemetryLogEntry[];
   };
   requestId: string;
+  deliverNotice: DeliverTelemetryNotice;
 }) {
   const { clientKey, metrics, requestId } = params;
   const now = new Date();
@@ -344,7 +347,8 @@ export async function upsertClientStatus(params: {
     await createTelemetrySlackAlerts({
       clientId: statusClientId,
       logs: logEntries,
-      requestId
+      requestId,
+      deliverNotice: params.deliverNotice
     });
   }
 
@@ -365,6 +369,7 @@ export async function storeClientLogs(params: {
   clientId: string;
   logs: ClientTelemetryLogEntry[];
   requestId: string;
+  deliverNotice: DeliverTelemetryNotice;
 }) {
   const { clientKey, requestId } = params;
   const logs = params.logs
@@ -391,8 +396,8 @@ export async function storeClientLogs(params: {
       context: entry.context ? (entry.context as Prisma.InputJsonValue) : undefined
     }))
   });
-  await createTelemetrySlackAlerts({ clientId, logs: logs.filter((entry) => entry.context?.category !== 'kiosk_ui_error'), requestId });
-  await createTelemetrySlackAlerts({ clientId, logs: logs.filter((entry) => entry.context?.category === 'kiosk_ui_error'), requestId });
+  await createTelemetrySlackAlerts({ clientId, logs: logs.filter((entry) => entry.context?.category !== 'kiosk_ui_error'), requestId, deliverNotice: params.deliverNotice });
+  await createTelemetrySlackAlerts({ clientId, logs: logs.filter((entry) => entry.context?.category === 'kiosk_ui_error'), requestId, deliverNotice: params.deliverNotice });
 
   return { requestId, logsStored: logs.length };
 }

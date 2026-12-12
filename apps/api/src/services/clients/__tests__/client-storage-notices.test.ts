@@ -16,6 +16,7 @@ vi.mock('../../alerts/alerts-config.js', () => ({
 }));
 
 import { upsertClientStatus } from '../client-telemetry.service.js';
+import { deliverTelemetryNotice } from '../../kiosk-inquiry/system-notice-sources.js';
 
 const startedAt = new Date('2026-10-22T13:10:00Z');
 const hour = 60 * 60 * 1000;
@@ -54,7 +55,7 @@ describe('deduped telemetry notices', () => {
     db.kioskInquiryThread.findFirst.mockResolvedValue(thread);
     async function reportAt(elapsed: number) {
       vi.setSystemTime(new Date(startedAt.getTime() + elapsed));
-      await upsertClientStatus({ clientKey: 'key', requestId: 'req', metrics: {
+      await upsertClientStatus({ clientKey: 'key', requestId: 'req', deliverNotice: deliverTelemetryNotice, metrics: {
         clientId: 'raspi4-sessaku-01-kiosk1', hostname: 'pi4', ipAddress: '192.0.2.1', cpuUsage: 0, memoryUsage: 0, diskUsage: 0,
         logs: [{ level, message: 'health error', context }]
       } });

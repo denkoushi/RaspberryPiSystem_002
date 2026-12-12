@@ -1,10 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyPeripheralReports } from '../client-peripheral-state.service.js';
 import { prisma } from '../../../lib/prisma.js';
-import { deliverTelemetryNotice } from '../../kiosk-inquiry/system-notice-sources.js';
 import { metricSchema } from '../../../routes/clients/shared.js';
 
-vi.mock('../../kiosk-inquiry/system-notice-sources.js', () => ({ deliverTelemetryNotice: vi.fn() }));
 vi.mock('../../alerts/alerts-config.js', () => ({
   loadAlertsDispatcherConfig: vi.fn().mockResolvedValue({ routing: {} }),
   resolveRouteKey: vi.fn().mockReturnValue('ops')
@@ -23,11 +21,12 @@ let rows: Row[];
 let alertSeq: number;
 
 const t = new Date('2026-12-12T00:00:00Z');
+const deliverNotice = vi.fn().mockResolvedValue(undefined);
 const apply = (reports: { agent: string; connected: boolean | null; expected: boolean }[]) =>
-  applyPeripheralReports('c1', reports as never, t, 'req');
+  applyPeripheralReports('c1', reports as never, t, 'req', deliverNotice);
 const report = (connected: boolean | null, expected = true, agent = 'nfc') => [{ agent, connected, expected }];
 const notices = (action: string) =>
-  vi.mocked(deliverTelemetryNotice).mock.calls.filter(([, entry]) => entry.context?.action === action);
+  deliverNotice.mock.calls.filter(([, entry]) => entry.context?.action === action);
 
 beforeEach(() => {
   vi.clearAllMocks();
