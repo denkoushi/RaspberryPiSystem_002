@@ -6,12 +6,15 @@ import { DScheduleMinutesImportRuns } from './DScheduleMinutesImportRuns';
 import {
   ALL_DAYS,
   DAY_LABELS,
+  DEFAULT_NIGHT,
   INTERVAL_CHOICES,
+  NIGHT_INTERVAL_CHOICES,
   formatClock,
   formatDuration,
   formatTimingShort,
   intervalOf,
   pad2,
+  shiftNight,
   toDaily,
   toHourly,
   withInterval,
@@ -19,6 +22,7 @@ import {
 } from './scheduleTimeline';
 
 import type { CsvImportScheduleBoardController } from './useCsvImportScheduleBoard';
+import type { CsvImportNight } from '../../../api/backup';
 import type { ReactNode } from 'react';
 
 type CsvImportScheduleInspectorProps = {
@@ -63,6 +67,59 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
     <>
       <span className="text-xs font-semibold text-slate-600">{label}</span>
       {children}
+    </>
+  );
+}
+
+function NightFields({ night, onChange }: { night?: CsvImportNight; onChange: (night?: CsvImportNight) => void }) {
+  const stepHour = (field: 'startHour' | 'endHour', direction: number) => {
+    if (!night) return;
+    const limit = field === 'startHour' ? night.endHour : night.startHour;
+    const next = (night[field] + direction + 24) % 24;
+    onChange({ ...night, [field]: next === limit ? (next + direction + 24) % 24 : next });
+  };
+
+  return (
+    <>
+      <Field label="夜">
+        <div className="flex flex-col items-start gap-2">
+          <div className={segmentClassName} role="group" aria-label="夜">
+            {[false, true].map((enabled) => (
+              <button key={String(enabled)} type="button" aria-pressed={Boolean(night) === enabled}
+                onClick={() => onChange(enabled ? night ?? DEFAULT_NIGHT : undefined)}
+                className={segmentButton(Boolean(night) === enabled, 'px-2.5')}>
+                {enabled ? 'あり' : 'なし'}
+              </button>
+            ))}
+          </div>
+          {night && (
+            <div className="flex flex-wrap items-center gap-1">
+              <Stepper label="夜の始まり" value={`${pad2(night.startHour)}:00`} onStep={(direction) => stepHour('startHour', direction)} />
+              <span aria-hidden="true">〜</span>
+              <Stepper label="夜の終わり" value={`${pad2(night.endHour)}:00`} onStep={(direction) => stepHour('endHour', direction)} />
+            </div>
+          )}
+        </div>
+      </Field>
+      {night && (
+        <Field label="夜の間隔">
+          <div className={segmentClassName} role="group" aria-label="夜の間隔（分）">
+            {NIGHT_INTERVAL_CHOICES.map((choice) => (
+              <button key={choice ?? 'stop'} type="button" aria-pressed={night.intervalMinutes === choice}
+                onClick={() => onChange({ ...night, intervalMinutes: choice, startMinute: choice ? night.startMinute % choice : night.startMinute })}
+                className={segmentButton(night.intervalMinutes === choice, 'min-w-[30px] px-1.5')}>
+                {choice ?? '止める'}
+              </button>
+            ))}
+          </div>
+        </Field>
+      )}
+      {night?.intervalMinutes && (
+        <Field label="夜の開始">
+          <Stepper label="夜の開始の分" value={`:${pad2(night.startMinute)}`}
+            onStep={(direction) => onChange(shiftNight(night, direction))} />
+        </Field>
+      )}
     </>
   );
 }
@@ -120,8 +177,8 @@ export function CsvImportScheduleInspector({
   const describeTimes = (times: Set<number>) => {
     const sorted = [...times].sort((a, b) => a - b);
     if (sorted.length > 6) {
-      const minutes = [...new Set(sorted.map((t) => t % 60))].sort((a, b) => a - b);
-      return `毎時 ${minutes.map((m) => `:${pad2(m)}`).join(' ')}`;
+      const minutes = [...new Set(sorted.map((t) => formatClock(t).slice(-3)))].sort();
+      return `毎時 ${minutes.join(' ')}`;
     }
     return sorted.map(formatClock).join(' ');
   };
@@ -179,7 +236,7 @@ export function CsvImportScheduleInspector({
             )}
           </div>
 
-          <div className="grid grid-cols-[44px_1fr] items-center gap-x-2.5 gap-y-2">
+          <div className="grid grid-cols-[48px_1fr] items-center gap-x-2.5 gap-y-2">
             <Field label="周期">
               <div className={segmentClassName}>
                 <button
@@ -221,6 +278,7 @@ export function CsvImportScheduleInspector({
                 <Field label="開始">
                   <Stepper label="開始の分" value={`:${pad2(entry.minutes[0])}`} onStep={(direction) => board.nudge(entry.id, direction)} />
                 </Field>
+                <NightFields night={entry.night} onChange={(night) => board.patch(entry.id, () => ({ night }))} />
               </>
             )}
 

@@ -7,11 +7,13 @@ import {
   durationsFromHistory,
   findConflicts,
   findRoomiestTiming,
+  firesOn,
   formatCronTiming,
   formatTimingShort,
   moveMarker,
   parseCronTiming,
   shiftTiming,
+  toDaily,
   withInterval,
   type TimelineEntry
 } from './scheduleTimeline';
@@ -44,6 +46,7 @@ describe('parseCronTiming / formatCronTiming', () => {
     expect(parseCronTiming('*/30 * * * *')).toEqual({ minutes: [0, 30], hours: null, days: ALL_DAYS });
     expect(parseCronTiming('21,36,51 * * * 0,1,2,3,4,5,6')).toEqual({ minutes: [21, 36, 51], hours: null, days: ALL_DAYS });
     expect(parseCronTiming('25 6 * * 1,2,3,4,5,6')).toEqual({ minutes: [25], hours: [6], days: [1, 2, 3, 4, 5, 6] });
+    expect(parseCronTiming('25 * * * 1,2-6/2')?.days).toEqual([2, 4, 6]);
   });
 
   it('rejects crons the board cannot draw', () => {
@@ -85,6 +88,71 @@ describe('findConflicts', () => {
   });
 });
 
+describe('night band', () => {
+  const night = { startHour: 20, endHour: 8, intervalMinutes: 20, startMinute: 3 };
+  const inHour = (row: TimelineEntry, day: number, hour: number) =>
+    firesOn(row, day).filter((time) => Math.floor(time / 60) === hour).map((time) => time % 60);
+
+  it('keeps legacy timing, and leaves no fires in a stopped band', () => {
+    const legacy = entry('legacy', '5,35 * * * 6');
+    expect(firesOn(legacy, 6)).toHaveLength(48);
+    expect(inHour(legacy, 6, 20)).toEqual([5, 35]);
+    const stopped = { ...legacy, night: { ...night, intervalMinutes: null } };
+    expect(inHour(stopped, 6, 19)).toEqual([5, 35]);
+    expect(inHour(stopped, 6, 20)).toEqual([]);
+    expect(inHour(stopped, 0, 7)).toEqual([]);
+    expect(inHour(stopped, 6, 8)).toEqual([5, 35]);
+    expect(toDaily(stopped, 6).night).toBeUndefined();
+  });
+
+  it('assigns the hours after midnight to the weekday when night began', () => {
+    const timed = entry('sat', '5,35 * * * 6', { night });
+    expect(inHour(timed, 6, 7)).toEqual([]);
+    expect(inHour(timed, 6, 20)).toEqual([3, 23, 43]);
+    expect(inHour(timed, 0, 7)).toEqual([3, 23, 43]);
+    expect(inHour(timed, 0, 8)).toEqual([]);
+    expect(inHour(timed, 0, 20)).toEqual([]);
+  });
+
+  it('uses changed bounds in a band within one calendar day', () => {
+    const timed = entry('sat', '5,35 * * * 6', { night: { ...night, startHour: 1, endHour: 4 } });
+    expect(inHour(timed, 6, 0)).toEqual([5, 35]);
+    expect(inHour(timed, 6, 1)).toEqual([3, 23, 43]);
+    expect(inHour(timed, 6, 3)).toEqual([3, 23, 43]);
+    expect(inHour(timed, 6, 4)).toEqual([5, 35]);
+    expect(inHour(timed, 0, 1)).toEqual([]);
+  });
+
+  it('detects night overlaps and the guard across the night/day boundary, then adjusts hourly starts', () => {
+    const first = entry('long', '58 7 * * 0', { durationSec: 240 });
+    const timed = entry('timed', '3 * * * *', { night });
+    const other = entry('other', '9 * * * *', { night: { ...night, intervalMinutes: 60 } });
+    const list = [first, timed, other];
+    expect(findConflicts(list, 0)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ victimId: 'timed', causeId: 'long', at: 483, level: 'soft' }),
+      expect.objectContaining({ victimId: 'timed', causeId: 'other', at: 423, level: 'hard', same: true }),
+    ]));
+    const adjusted = autoAdjust(list);
+    expect(adjusted.remaining).toBe(0);
+    expect(adjusted.entries[0]).toEqual(first);
+    for (const row of adjusted.entries.slice(1)) {
+      const original = list.find((item) => item.id === row.id)!;
+      const delta = row.minutes[0] - original.minutes[0] + 60;
+      expect(row.night?.startMinute).toBe((original.night!.startMinute + delta) % row.night!.intervalMinutes!);
+    }
+  });
+
+  it('checks both sides of midnight when choosing an adjustment', () => {
+    const saturday = entry('sat', '59 23 * * 6', { durationSec: 120 });
+    const sunday = entry('sun', '0 * * * 0', { night: { ...night, startHour: 0, endHour: 1, startMinute: 0 } });
+    const list = [saturday, sunday];
+    expect(findConflicts(list, 0)).toEqual([
+      { victimId: 'sun', causeId: 'sat', at: 0, causeAt: -1, level: 'hard', same: false },
+    ]);
+    expect(autoAdjust(list).remaining).toBe(0);
+  });
+});
+
 describe('editing', () => {
   it('moves every hourly fire together', () => {
     const moved = moveMarker(parseCronTiming('*/30 * * * *')!, 0, 12);
@@ -104,6 +172,8 @@ describe('editing', () => {
     expect(formatTimingShort(parseCronTiming('12,42 * * * *')!)).toBe(':12 :42');
     expect(formatTimingShort(parseCronTiming('*/5 * * * *')!)).toBe('5分ごと');
     expect(formatTimingShort(parseCronTiming('25 6 * * 1,2,3,4,5,6')!)).toBe('月–土 06:25');
+    expect(formatTimingShort({ ...parseCronTiming('*/10 * * * *')!, night: { startHour: 20, endHour: 8, intervalMinutes: null, startMinute: 0 } })).toBe('10分ごと 夜20–08 止める');
+    expect(formatTimingShort({ ...parseCronTiming('12,42 * * * *')!, night: { startHour: 20, endHour: 8, intervalMinutes: 60, startMinute: 5 } })).toBe(':12 :42 夜20–08 60分ごと');
   });
 });
 

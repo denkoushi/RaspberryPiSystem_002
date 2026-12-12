@@ -1,6 +1,27 @@
+import { z } from 'zod';
+
 import type { BackupConfig, CsvImportTarget } from '../backup/backup-config.js';
 
 export const MIN_CSV_IMPORT_INTERVAL_MINUTES = 5;
+
+const hour = z.number().int().min(0).max(23);
+export const csvImportNightSchema = z.object({
+  startHour: hour,
+  endHour: hour,
+  intervalMinutes: z.literal([15, 20, 30, 60]).refine(
+    (value) => value >= MIN_CSV_IMPORT_INTERVAL_MINUTES,
+    `夜の間隔は${MIN_CSV_IMPORT_INTERVAL_MINUTES}分以上で指定してください`
+  ).nullable(),
+  startMinute: z.number().int().min(0).max(59),
+}).refine((night) => night.startHour !== night.endHour, {
+  path: ['endHour'],
+  message: '夜の始まりと終わりは異なる時刻を指定してください',
+}).refine((night) => night.intervalMinutes === null || night.startMinute < night.intervalMinutes, {
+  path: ['startMinute'],
+  message: '夜の開始の分は夜の間隔より小さくしてください',
+});
+
+type CsvImportNight = z.infer<typeof csvImportNightSchema>;
 
 function hasCsvDashboardTarget(schedule: { targets?: CsvImportTarget[] }): boolean {
   return Array.isArray(schedule.targets) && schedule.targets.some((target) => target.type === 'csvDashboards');
@@ -14,60 +35,79 @@ function isGmailCsvDashboardSchedule(
   return provider === 'gmail' && hasCsvDashboardTarget(schedule);
 }
 
-function expandCronPart(part: string, min: number, max: number): Set<number> | null {
-  const steppedRangeMatch = part.match(/^(\d+)-(\d+)(?:\/(\d+))?$/);
-  if (steppedRangeMatch) {
-    const start = Number.parseInt(steppedRangeMatch[1] ?? '', 10);
-    const end = Number.parseInt(steppedRangeMatch[2] ?? '', 10);
-    const step = steppedRangeMatch[3] ? Number.parseInt(steppedRangeMatch[3], 10) : 1;
-    if (!Number.isInteger(start) || !Number.isInteger(end) || !Number.isInteger(step) || step <= 0) {
-      return null;
-    }
+function expandCronPart(part: string, min: number, max: number): number[] | null {
+  const range = part.match(/^(\d+)-(\d+)$/);
+  if (range) {
+    const start = Number(range[1]);
+    const end = Number(range[2]);
     if (start < min || end > max || start > end) {
       return null;
     }
-    const values = new Set<number>();
-    for (let value = start; value <= end; value += step) {
-      values.add(value);
-    }
-    return values;
+    return Array.from({ length: end - start + 1 }, (_, index) => start + index);
   }
 
-  const value = Number.parseInt(part, 10);
+  if (!/^\d+$/.test(part)) return null;
+  const value = Number(part);
   if (!Number.isInteger(value) || value < min || value > max) {
     return null;
   }
-  return new Set([value]);
+  return [value];
 }
 
 function expandCronField(field: string, min: number, max: number): Set<number> | null {
-  if (field === '*') {
-    return new Set(Array.from({ length: max - min + 1 }, (_, index) => min + index));
-  }
-
-  if (field.startsWith('*/')) {
-    const step = Number.parseInt(field.slice(2), 10);
-    if (!Number.isInteger(step) || step <= 0) {
-      return null;
-    }
-    const values = new Set<number>();
-    for (let value = min; value <= max; value += step) {
-      values.add(value);
-    }
-    return values;
-  }
-
+  const stepped = field.match(/^(.+)\/(\d+)$/);
+  const base = stepped?.[1] ?? field;
+  const step = stepped ? Number(stepped[2]) : 1;
+  if (!Number.isSafeInteger(step) || step <= 0) return null;
+  const parts = base === '*' ? [`${min}-${max}`] : base.split(',');
   const values = new Set<number>();
-  for (const part of field.split(',')) {
+  for (const part of parts) {
     const expanded = expandCronPart(part.trim(), min, max);
     if (!expanded) {
       return null;
     }
     for (const value of expanded) {
-      values.add(value);
+      // node-cron applies the divisor to every value of the expanded field.
+      if (value % step === 0) values.add(value);
     }
   }
-  return values;
+  return values.size > 0 ? values : null;
+}
+
+/** 夜を設定できるのは盤面の「毎時」と同じ、日・月の指定がない毎時 cron。 */
+export function buildCsvImportCrons(schedule: string, night?: CsvImportNight): string[] | null {
+  if (!night) return [schedule];
+  const [minutes, hours, dom, month, weekdays, extra] = schedule.trim().split(/\s+/);
+  if (extra || hours !== '*' || dom !== '*' || month !== '*' || !weekdays || !expandCronField(minutes, 0, 59)?.size) {
+    return null;
+  }
+  const days = expandCronField(weekdays, 0, 6);
+  if (!days?.size) return null;
+
+  const crons: string[] = [];
+  const add = (minuteField: string, from: number, to: number, dayField: string) => {
+    if (from >= to) return;
+    const hourField = to - from === 1 ? String(from) : `${from}-${to - 1}`;
+    crons.push(`${minuteField} ${hourField} * * ${dayField}`);
+  };
+  const { startHour, endHour, intervalMinutes, startMinute } = night;
+  const wraps = startHour > endHour;
+  if (wraps) {
+    add(minutes, endHour, startHour, weekdays);
+  } else {
+    add(minutes, 0, startHour, weekdays);
+    add(minutes, endHour, 24, weekdays);
+  }
+  if (intervalMinutes !== null) {
+    const nightMinutes: number[] = [];
+    for (let m = startMinute; m < 60; m += intervalMinutes) nightMinutes.push(m);
+    add(nightMinutes.join(','), startHour, wraps ? 24 : endHour, weekdays);
+    if (wraps) {
+      const nextDays = [...days].map((day) => (day + 1) % 7).sort((a, b) => a - b);
+      add(nightMinutes.join(','), 0, endHour, nextDays.length === 7 ? '*' : nextDays.join(','));
+    }
+  }
+  return crons;
 }
 
 /** minute/hour/dayOfWeek の交差判定用。dayOfMonth/month は `*` のみ対応。 */
@@ -115,12 +155,13 @@ export function detectGmailScheduleMinuteCollisions(config: BackupConfig): strin
   const indeterminateScheduleIds: string[] = [];
 
   for (const schedule of activeSchedules) {
-    const triggers = expandGmailScheduleTriggerKeys(schedule.schedule);
-    if (!triggers) {
+    const crons = buildCsvImportCrons(schedule.schedule, schedule.night);
+    const triggers = crons?.map(expandGmailScheduleTriggerKeys);
+    if (!triggers || triggers.some((keys) => keys === null)) {
       indeterminateScheduleIds.push(schedule.id);
       continue;
     }
-    triggersByScheduleId.set(schedule.id, triggers);
+    triggersByScheduleId.set(schedule.id, new Set(triggers.flatMap((keys) => [...keys!])));
   }
 
   for (const scheduleId of indeterminateScheduleIds) {
