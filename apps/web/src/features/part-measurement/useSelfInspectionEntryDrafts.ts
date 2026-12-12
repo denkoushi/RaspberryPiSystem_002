@@ -133,9 +133,23 @@ export function useSelfInspectionEntryDrafts({
   const measurementActorAuthenticationId = activeMeasurementActorAuthentication?.id;
 
   const flushAutosave = useCallback(() => pendingAutosave.current?.(), []);
-  /** 送信中の自動保存が終わるまで待つ。保存ボタンが古い版で送って 409 になるのを防ぐ。 */
-  const waitForAutosaveIdle = useCallback(async () => {
-    while (autosaveInFlight.current) await autosaveInFlight.current;
+  /**
+   * 送信中の自動保存が終わるまで待つ。保存ボタンが古い版で送って 409 になるのを防ぐ。
+   * 呼ぶ側は待つ前に persistInFlightRef を立て、新しい自動保存が始まらないようにする。
+   * 通信が止まって終わらないときは timeoutMs で待つのをやめる(従来どおり送る)。
+   */
+  const waitForAutosaveIdle = useCallback(async (timeoutMs = 5000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (autosaveInFlight.current) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return;
+      let timer: number | undefined;
+      await Promise.race([
+        autosaveInFlight.current,
+        new Promise<void>((resolve) => { timer = window.setTimeout(resolve, remaining); })
+      ]);
+      window.clearTimeout(timer);
+    }
   }, []);
   useEffect(() => {
     lastAutosavedDraftKeys.current = {};

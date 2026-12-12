@@ -309,8 +309,14 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     if (!session || !sessionActionContext || !isSessionIdentityReady || isSessionPlaceholderData || isEntryFreshnessPending || persistInFlightRef.current) {
       return null;
     }
-    await waitForAutosaveIdle();
-    if (persistInFlightRef.current) return null;
+    // 待つ間は新しい自動保存を止める(押した時点の入力を、自動保存の後の版で送る)。
+    persistInFlightRef.current = true;
+    try {
+      await waitForAutosaveIdle();
+    } finally {
+      persistInFlightRef.current = false;
+    }
+    if (latestSessionRef.current?.id !== session.id) return null;
     const draftForSave = getDraftForSave(latestSessionRef.current ?? session, entryIndex);
     if (!draftForSave) return null;
     const { draft, revision, existing } = draftForSave;
