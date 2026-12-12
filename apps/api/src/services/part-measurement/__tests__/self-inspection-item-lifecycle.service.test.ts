@@ -180,7 +180,7 @@ describe('SelfInspectionItemLifecycleService', () => {
     const scheduleRowData = {
       ProductNo: 'PO-1', FSIGENCD: 'R1', FSEIBAN: 'FS-1', FHINCD: 'PART-1', FHINMEI: '品名'
     };
-    const invalidateUnstarted = (rowData: Record<string, unknown>) => {
+    const invalidateUnstarted = (rowData: Record<string, unknown> | null) => {
       mocks.tx.selfInspectionSession.findUnique.mockResolvedValue(null);
       mocks.tx.partMeasurementTemplate.findFirst.mockResolvedValue(null);
       mocks.tx.csvDashboardRow.findFirst.mockResolvedValue({ rowData });
@@ -217,6 +217,12 @@ describe('SelfInspectionItemLifecycleService', () => {
       ['missing FSIGENCD', { FSIGENCD: undefined }, '日程行の資源CDが削除対象と一致しません']
     ])('rejects %s as a mismatch', async (_name, override, message) => {
       await expect(invalidateUnstarted({ ...scheduleRowData, ...override })).rejects.toThrow(message);
+    });
+
+    it('keeps a JSON null rowData as an unexpected error, not a 400 mismatch', async () => {
+      const error = await invalidateUnstarted(null).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toHaveProperty('statusCode');
     });
   });
 });

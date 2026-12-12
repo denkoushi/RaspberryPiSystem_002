@@ -484,6 +484,10 @@ export class SelfInspectionItemLifecycleService {
       }
     });
     if (!row) throw new ApiError(404, '日程行が見つかりません');
+    if (row.rowData === null) {
+      // 以前の直接読みと同じく、rowData が JSON の null の行は想定外として 500 にする。
+      throw new Error('日程行の rowData が null です');
+    }
     const fields = readProductionScheduleRowKeyFields(row.rowData);
     assertSame(trimmedStringOrEmpty(fields.manufacturingOrderNo), target.productNo, '製造order');
     assertSame(trimmedStringOrEmpty(fields.resourceCode), target.resourceCd, '資源CD');

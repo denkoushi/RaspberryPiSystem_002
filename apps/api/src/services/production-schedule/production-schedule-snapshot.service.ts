@@ -1,7 +1,10 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
-import { extractOutsideDimensionsDisplay } from './production-schedule-snapshot-fields.js';
+import {
+  extractOutsideDimensionsDisplay,
+  readProductionScheduleRowKeyFields,
+} from './production-schedule-snapshot-fields.js';
 
 /** Historical snapshot values, preserved without string normalization. rowId is CsvDashboardRow.id. */
 export type ProductionSchedulePlacementSnapshot = {
@@ -98,7 +101,7 @@ export async function findProductionSchedulePalletSnapshot(
   const supplement = row.orderSupplements[0];
   return {
     ...toPlacementSnapshot(row),
-    resourceCode: fields.FSIGENCD ?? null,
+    resourceCode: readProductionScheduleRowKeyFields(row.rowData).resourceCode,
     plannedQuantity: supplement?.plannedQuantity ?? null,
     plannedStartDate: supplement?.plannedStartDate ?? null,
     outsideDimensionsDisplay: extractOutsideDimensionsDisplay(fields),
