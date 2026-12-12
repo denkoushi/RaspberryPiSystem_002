@@ -1,3 +1,5 @@
+import type { CsvImportNight } from '../../../api/backup';
+
 /**
  * CSV取込スケジュールを「1日の時刻表」として扱うための純粋関数群。
  *
@@ -9,6 +11,8 @@ export const MINUTES_PER_DAY = 1440;
 export const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 export const DAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
 export const INTERVAL_CHOICES = [5, 10, 15, 20, 30, 60];
+export const NIGHT_INTERVAL_CHOICES = [null, 15, 20, 30, 60];
+export const DEFAULT_NIGHT: CsvImportNight = { startHour: 20, endHour: 8, intervalMinutes: null, startMinute: 0 };
 
 /** 実績がない取込の仮の所要時間 */
 export const DEFAULT_DURATION_SEC = 60;
@@ -24,6 +28,7 @@ export type ScheduleTiming = {
   hours: number[] | null;
   /** 発火する曜日（昇順、0=日） */
   days: number[];
+  night?: CsvImportNight;
 };
 
 export type TimelineEntry = ScheduleTiming & {
@@ -54,15 +59,12 @@ export type Conflict = {
 };
 
 function expandPart(part: string, min: number, max: number): number[] | null {
-  const range = part.match(/^(\d+)-(\d+)(?:\/(\d+))?$/);
+  const range = part.match(/^(\d+)-(\d+)$/);
   if (range) {
     const start = Number(range[1]);
     const end = Number(range[2]);
-    const step = range[3] ? Number(range[3]) : 1;
-    if (step <= 0 || start < min || end > max || start > end) return null;
-    const values: number[] = [];
-    for (let v = start; v <= end; v += step) values.push(v);
-    return values;
+    if (start < min || end > max || start > end) return null;
+    return Array.from({ length: end - start + 1 }, (_, index) => start + index);
   }
   if (!/^\d+$/.test(part)) return null;
   const value = Number(part);
@@ -70,19 +72,21 @@ function expandPart(part: string, min: number, max: number): number[] | null {
 }
 
 function expandField(field: string, min: number, max: number): number[] | null {
+  const stepped = field.match(/^(.+)\/(\d+)$/);
+  const base = stepped?.[1] ?? field;
+  const step = stepped ? Number(stepped[2]) : 1;
+  if (!Number.isSafeInteger(step) || step <= 0) return null;
+  const parts = base === '*' ? [`${min}-${max}`] : base.split(',');
   const values = new Set<number>();
-  if (field === '*' || field.startsWith('*/')) {
-    const step = field === '*' ? 1 : Number(field.slice(2));
-    if (!Number.isInteger(step) || step <= 0) return null;
-    for (let v = min; v <= max; v += step) values.add(v);
-  } else {
-    for (const part of field.split(',')) {
-      const expanded = expandPart(part.trim(), min, max);
-      if (!expanded) return null;
-      expanded.forEach((v) => values.add(v));
+  for (const part of parts) {
+    const expanded = expandPart(part.trim(), min, max);
+    if (!expanded) return null;
+    for (const value of expanded) {
+      // node-cron applies the divisor to every value of the expanded field.
+      if (value % step === 0) values.add(value);
     }
   }
-  return [...values].sort((a, b) => a - b);
+  return values.size > 0 ? [...values].sort((a, b) => a - b) : null;
 }
 
 /** cron（分 時 日 月 曜日）を時刻表に変換する。日・月指定や不正な形は null */
@@ -122,15 +126,33 @@ export function formatCronTiming(timing: ScheduleTiming): string {
 }
 
 export function timingEquals(a: ScheduleTiming, b: ScheduleTiming): boolean {
-  return formatCronTiming(a) === formatCronTiming(b);
+  return formatCronTiming(a) === formatCronTiming(b) && nightEquals(a.night, b.night);
+}
+
+export function nightEquals(a?: CsvImportNight, b?: CsvImportNight): boolean {
+  return a?.startHour === b?.startHour && a?.endHour === b?.endHour
+    && a?.intervalMinutes === b?.intervalMinutes && a?.startMinute === b?.startMinute;
+}
+
+export function isNightHour(night: CsvImportNight | undefined, hour: number): boolean {
+  if (!night) return false;
+  const { startHour, endHour } = night;
+  return startHour < endHour ? hour >= startHour && hour < endHour : hour >= startHour || hour < endHour;
 }
 
 /** その曜日に発火する時刻（0時からの分、昇順） */
 export function firesOn(entry: TimelineEntry, day: number): number[] {
-  if (!entry.enabled || !entry.editable || !entry.days.includes(day)) return [];
+  if (!entry.enabled || !entry.editable) return [];
   const hours = entry.hours ?? Array.from({ length: 24 }, (_, h) => h);
+  const night = entry.hours === null ? entry.night : undefined;
+  const nightMinutes = night?.intervalMinutes ? minutesFromInterval(night.intervalMinutes, night.startMinute) : [];
   const fires: number[] = [];
-  for (const h of hours) for (const m of entry.minutes) fires.push(h * 60 + m);
+  for (const h of hours) {
+    const atNight = isNightHour(night, h);
+    const runDay = night && atNight && h < night.startHour ? mod(day - 1, 7) : day;
+    if (!entry.days.includes(runDay)) continue;
+    for (const m of atNight ? nightMinutes : entry.minutes) fires.push(h * 60 + m);
+  }
   return fires;
 }
 
@@ -158,19 +180,32 @@ function classify(victim: RunEvent, cause: RunEvent): Conflict | null {
       same: victim.start === cause.start
     };
   }
-  const isLong = cause.end - cause.start >= LONG_RUN_MINUTES;
-  if (isLong && cause.end <= victim.start && victim.start < cause.end + AFTER_LONG_GUARD_MINUTES) {
+  if (cause.end <= victim.start && victim.start < endWithGuard(cause)) {
     return { victimId: victim.id, causeId: cause.id, at: victim.start, causeAt: cause.start, level: 'soft', same: false };
   }
   return null;
 }
 
+function endWithGuard(event: RunEvent): number {
+  return event.end + (event.end - event.start >= LONG_RUN_MINUTES ? AFTER_LONG_GUARD_MINUTES : 0);
+}
+
+function shiftEvent(event: RunEvent, delta: number): RunEvent {
+  return { ...event, start: event.start + delta, end: event.end + delta };
+}
+
+function eventsFromPreviousDay(events: RunEvent[]): RunEvent[] {
+  return events.filter((event) => endWithGuard(event) > MINUTES_PER_DAY)
+    .map((event) => shiftEvent(event, -MINUTES_PER_DAY));
+}
+
 /** その曜日の重なり（hard）と、長い取込の直後（soft）を列挙する */
 export function findConflicts(entries: TimelineEntry[], day: number): Conflict[] {
   const events = gatedEvents(entries, day);
+  const causes = [...events, ...eventsFromPreviousDay(gatedEvents(entries, mod(day - 1, 7)))];
   const conflicts: Conflict[] = [];
   for (const victim of events) {
-    for (const cause of events) {
+    for (const cause of causes) {
       if (victim.id === cause.id) continue;
       const conflict = classify(victim, cause);
       if (conflict) conflicts.push(conflict);
@@ -221,11 +256,20 @@ export function moveMarker<T extends ScheduleTiming>(timing: T, fromMinute: numb
   return shiftTiming(timing, toMinute - fromMinute);
 }
 
+export function shiftNight(night: CsvImportNight | undefined, delta: number): CsvImportNight | undefined {
+  if (!night?.intervalMinutes) return night;
+  return { ...night, startMinute: mod(night.startMinute + delta, night.intervalMinutes) };
+}
+
+function minutesFromInterval(interval: number, start: number): number[] {
+  const minutes: number[] = [];
+  for (let m = start % interval; m < 60; m += interval) minutes.push(m);
+  return minutes;
+}
+
 /** 毎時の取込の間隔を変える（最初の分は保つ） */
 export function withInterval<T extends ScheduleTiming>(timing: T, interval: number): T {
-  const minutes: number[] = [];
-  for (let m = timing.minutes[0] % interval; m < 60; m += interval) minutes.push(m);
-  return { ...timing, hours: null, minutes };
+  return { ...timing, hours: null, minutes: minutesFromInterval(interval, timing.minutes[0]) };
 }
 
 export function toHourly<T extends ScheduleTiming>(timing: T): T {
@@ -233,7 +277,7 @@ export function toHourly<T extends ScheduleTiming>(timing: T): T {
 }
 
 export function toDaily<T extends ScheduleTiming>(timing: T, hour: number): T {
-  return { ...timing, hours: [hour], minutes: [timing.minutes[0]] };
+  return { ...timing, hours: [hour], minutes: [timing.minutes[0]], night: undefined };
 }
 
 /**
@@ -245,19 +289,30 @@ export function findRoomiestTiming(entries: TimelineEntry[], id: string): Timeli
   const target = entries.find((entry) => entry.id === id);
   if (!target || !target.gated || !target.editable) return null;
   const othersByDay = ALL_DAYS.map((day) => gatedEvents(entries, day, id));
-  const span = isSingleTime(target) ? 30 : intervalOf(target) ?? 60;
+  const targetEndWithGuard = endWithGuard({ id, start: 0, end: target.durationSec / 60 });
+  const boundaryEvents = ALL_DAYS.map((day) => [
+    ...eventsFromPreviousDay(othersByDay[mod(day - 1, 7)]),
+    ...othersByDay[mod(day + 1, 7)]
+      .filter((event) => event.start < targetEndWithGuard)
+      .map((event) => shiftEvent(event, MINUTES_PER_DAY))
+  ]);
+  const span = isSingleTime(target) ? 30 : target.night?.intervalMinutes ? 60 : intervalOf(target) ?? 60;
   const deltas = isSingleTime(target)
     ? Array.from({ length: span * 2 }, (_, i) => (i % 2 === 0 ? i / 2 + 1 : -(i + 1) / 2))
     : Array.from({ length: span - 1 }, (_, i) => i + 1);
 
   let best: { entry: TimelineEntry; room: number; distance: number } | null = null;
   for (const delta of deltas) {
-    const candidate = shiftTiming(target, delta);
+    const candidate = { ...shiftTiming(target, delta), night: shiftNight(target.night, delta) };
     let room = Infinity;
     let clean = true;
     for (const day of ALL_DAYS) {
       for (const start of firesOn(candidate, day)) {
         const mine: RunEvent = { id, start, end: start + candidate.durationSec / 60 };
+        if (boundaryEvents[day].some((other) => classify(mine, other) || classify(other, mine))) {
+          clean = false;
+          break;
+        }
         for (const other of othersByDay[day]) {
           if (classify(mine, other) || classify(other, mine)) {
             clean = false;
@@ -327,7 +382,7 @@ export function durationsFromHistory(histories: HistoryRun[]): Map<string, numbe
 }
 
 export const pad2 = (value: number) => String(value).padStart(2, '0');
-export const formatClock = (minuteOfDay: number) => `${pad2(Math.floor(minuteOfDay / 60))}:${pad2(minuteOfDay % 60)}`;
+export const formatClock = (minuteOfDay: number) => `${pad2(mod(Math.floor(minuteOfDay / 60), 24))}:${pad2(mod(minuteOfDay, 60))}`;
 
 export function formatDays(days: number[]): string {
   if (days.length === 7) return '';
@@ -336,14 +391,20 @@ export function formatDays(days: number[]): string {
   return days.map((d) => DAY_LABELS[d]).join('');
 }
 
+function formatNightShort(night: CsvImportNight | undefined): string {
+  if (!night) return '';
+  const span = `${pad2(night.startHour)}–${pad2(night.endHour)}`;
+  return night.intervalMinutes ? ` 夜${span} ${night.intervalMinutes}分ごと` : ` 夜${span} 止める`;
+}
+
 /** 一覧の行に出す短い時刻表記（例: ":12 :42"、"月–土 06:25"） */
 export function formatTimingShort(timing: ScheduleTiming): string {
   const days = formatDays(timing.days);
   const prefix = days ? `${days} ` : '';
   if (timing.hours === null) {
     const interval = intervalOf(timing);
-    if (timing.minutes.length > 4 && interval) return `${prefix}${interval}分ごと`;
-    return prefix + timing.minutes.map((m) => `:${pad2(m)}`).join(' ');
+    const day = timing.minutes.length > 4 && interval ? `${interval}分ごと` : timing.minutes.map((m) => `:${pad2(m)}`).join(' ');
+    return prefix + day + formatNightShort(timing.night);
   }
   const times = timing.hours.flatMap((h) => timing.minutes.map((m) => `${pad2(h)}:${pad2(m)}`));
   return prefix + (times.length > 3 ? `${times.slice(0, 3).join(' ')} …` : times.join(' '));

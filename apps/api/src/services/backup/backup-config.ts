@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { csvImportNightSchema } from '../imports/import-schedule-policy.js';
 import { MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID } from '../measuring-instruments/constants.js';
 
 /**
@@ -110,6 +111,7 @@ export const BackupConfigSchema = z.object({
     employeesPath: z.string().optional(), // Dropbox用: パス、Gmail用: 件名パターン
     itemsPath: z.string().optional(), // Dropbox用: パス、Gmail用: 件名パターン
     schedule: z.string(), // cron形式（例: "0 4 * * *"）
+    night: csvImportNightSchema.optional(),
     enabled: z.boolean().default(true),
     replaceExisting: z.boolean().default(false), // 既存データを置き換えるか
     retryConfig: z.object({

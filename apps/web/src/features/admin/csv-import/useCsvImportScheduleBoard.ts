@@ -12,6 +12,7 @@ import {
   firesOn,
   formatCronTiming,
   involves,
+  nightEquals,
   parseCronTiming,
   shiftTiming,
   timingEquals,
@@ -93,6 +94,7 @@ export function useCsvImportScheduleBoard(schedules: CsvImportSchedule[]) {
         const timing = parseCronTiming(schedule.schedule);
         return {
           ...(timing ?? FALLBACK_TIMING),
+          night: timing?.hours === null ? schedule.night ?? undefined : undefined,
           id: schedule.id,
           name: displayNameOf(schedule),
           enabled: schedule.enabled,
@@ -136,9 +138,9 @@ export function useCsvImportScheduleBoard(schedules: CsvImportSchedule[]) {
   const patch = (id: string, change: (entry: TimelineEntry) => Partial<Draft>) => {
     const entry = entries.find((e) => e.id === id);
     if (!entry) return;
-    const { minutes, hours, days, enabled } = { ...entry, ...change(entry) };
+    const { minutes, hours, days, enabled, night } = { ...entry, ...change(entry) };
     touch();
-    setDrafts((prev) => ({ ...prev, [id]: { minutes, hours, days, enabled } }));
+    setDrafts((prev) => ({ ...prev, [id]: { minutes, hours, days, enabled, night } }));
   };
 
   const nudge = (id: string, delta: number) => {
@@ -153,7 +155,7 @@ export function useCsvImportScheduleBoard(schedules: CsvImportSchedule[]) {
     setSelectedId(id);
     const entry = entries.find((e) => e.id === id);
     const fires = entry ? firesOn(entry, day) : [];
-    if (fires.length > 0 && !fires.some((t) => Math.floor(t / 60) === hour)) {
+    if (entry?.hours !== null && fires.length > 0 && !fires.some((t) => Math.floor(t / 60) === hour)) {
       setHourChoice(Math.floor(fires[0] / 60));
     }
   };
@@ -190,7 +192,8 @@ export function useCsvImportScheduleBoard(schedules: CsvImportSchedule[]) {
       const next = { ...prev };
       for (const entry of result.entries) {
         if (result.movedIds.includes(entry.id)) {
-          next[entry.id] = { minutes: entry.minutes, hours: entry.hours, days: entry.days, enabled: entry.enabled };
+          const { minutes, hours, days, enabled, night } = entry;
+          next[entry.id] = { minutes, hours, days, enabled, night };
         }
       }
       return next;
@@ -213,7 +216,9 @@ export function useCsvImportScheduleBoard(schedules: CsvImportSchedule[]) {
         const entry = entries.find((e) => e.id === id)!;
         const saved = savedEntries.find((e) => e.id === id)!;
         const body: Partial<CsvImportSchedule> = {};
-        if (!timingEquals(entry, saved)) body.schedule = formatCronTiming(entry);
+        const schedule = formatCronTiming(entry);
+        if (schedule !== formatCronTiming(saved)) body.schedule = schedule;
+        if (!nightEquals(entry.night, saved.night)) body.night = entry.night ?? null;
         if (entry.enabled !== saved.enabled) body.enabled = entry.enabled;
         await update.mutateAsync({ id, schedule: body });
         setDrafts((prev) => {

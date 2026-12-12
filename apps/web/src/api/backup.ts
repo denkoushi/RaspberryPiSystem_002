@@ -102,6 +102,8 @@ export interface CsvImportConfig {
   updatedAt: string;
 }
 
+export type CsvImportNight = { startHour: number; endHour: number; intervalMinutes: number | null; startMinute: number };
+
 // CSVインポートスケジュールの型定義
 export interface CsvImportSchedule {
   id: string;
@@ -113,6 +115,7 @@ export interface CsvImportSchedule {
   employeesPath?: string;
   itemsPath?: string;
   schedule: string;
+  night?: CsvImportNight | null;
   timezone?: string;
   enabled: boolean;
   replaceExisting: boolean;
