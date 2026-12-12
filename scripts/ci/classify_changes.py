@@ -30,6 +30,9 @@ CATEGORIES = (
     "kiosk_sop",
     "docker_security",
     "signage_artifact",
+    # Android app unit tests. apps/android-haizen-shell is still an unknown path,
+    # so it selects the full suite and this category with it.
+    "android",
 )
 FULL_SUITE = frozenset(CATEGORIES)
 DOCKER_MATRIX_ITEMS = {

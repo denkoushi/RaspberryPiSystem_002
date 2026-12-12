@@ -61,6 +61,7 @@ class ClassifyEventChangesTests(unittest.TestCase):
                 "kiosk_sop": False,
                 "docker_security": False,
                 "signage_artifact": False,
+                "android": False,
             },
         )
         self.assertFalse(result["codeql"])
