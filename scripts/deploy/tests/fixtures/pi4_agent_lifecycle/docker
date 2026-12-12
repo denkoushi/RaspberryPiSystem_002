@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Stateful fake docker. $STATE/containers/<id> holds "<service> <oneoff>". Unknown command -> exit 99.
+# $STATE/fail_stop, fail_start, no_volume make stop, start and the /data volume lookup fail; torque_outbox_count is the unsent row count.
 # $STATE/fail_ps makes `ps` fail like a dead daemon. `compose up` needs clients/<svc>/.env like the real compose file.
 set -u
 echo "$*" >> "$STATE/calls"
@@ -34,7 +35,15 @@ case "$cmd" in
       [[ -z "$oneoff" || "$oneoff" == "$one" ]] || continue
       if [[ "$mode" == service ]]; then echo "$svc"; else basename "$f"; fi
     done ;;
-  inspect) [[ -f "$c/${3:-}" ]] || exit 1; printf 'sha256:%064d\n' 0 | tr 0 a ;;
+  inspect)
+    [[ -f "$c/${3:-}" ]] || exit 1
+    if [[ "${2:-}" == *Mounts* ]]; then [[ -e "$STATE/no_volume" ]] || echo torque-data; else printf 'sha256:%064d\n' 0 | tr 0 a; fi ;;
+  stop) [[ -f "$c/${1:-}" && ! -e "$STATE/fail_stop" ]] || exit 1; echo "$1" >> "$STATE/stopped" ;;
+  start) [[ -f "$c/${1:-}" && ! -e "$STATE/fail_start" ]] || exit 1; echo "$1" >> "$STATE/started" ;;
+  run)
+    # Only the outbox count read: run --rm --network none --user 0:0 --entrypoint python -v <volume>:/data <image> -c <script>
+    [[ "${1:-}" == --rm && "${2:-}" == --network && "${3:-}" == none && "${4:-}" == --user && "${5:-}" == 0:0 && "${6:-}" == --entrypoint && "${7:-}" == python && "${8:-}" == -v && "${9:-}" == torque-data:/data ]] || exit 99
+    if [[ -f "$STATE/torque_outbox_count" ]]; then cat "$STATE/torque_outbox_count"; else echo 0; fi ;;
   image) [[ "${1:-}" == tag ]] || exit 99; echo "$2 $3" >> "$STATE/tags" ;;
   rm) [[ "${1:-}" == --force && -f "$c/${2:-}" ]] || exit 1; rm "$c/$2" ;;
   compose)

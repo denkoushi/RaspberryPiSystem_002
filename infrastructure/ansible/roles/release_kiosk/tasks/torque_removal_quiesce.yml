@@ -1,0 +1,75 @@
+---
+# Before torque-agent is removed (M3b): stop new input, require 0 unsent events, then require the adapter OFF
+# after the server lease expired. Every step fails closed; the caller keeps the agent when this file fails.
+- name: Stop the normal torque containers and list them
+  ansible.builtin.shell: |
+    set -euo pipefail
+    container_ids="$(docker ps --all {{ release_kiosk_agent_container_ps_filters }} \
+      --filter label=com.docker.compose.service=torque-agent --quiet)"
+    for container_id in ${container_ids}; do
+      echo "${container_id}"
+      docker stop "${container_id}" >/dev/null
+    done
+  args:
+    executable: /bin/bash
+  register: release_kiosk_torque_stop
+  changed_when: release_kiosk_torque_stop.stdout | trim | length > 0
+
+# One-off read of the outbox through a throwaway container on the same volume, without network.
+- name: Require no unsent torque events in the data volume
+  ansible.builtin.shell: |
+    set -euo pipefail
+    image="$(docker inspect --format '{% raw %}{{.Image}}{% endraw %}' {{ item | quote }})"
+    volume="$(docker inspect --format '{% raw %}{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}{% endraw %}' {{ item | quote }})"
+    if [[ -z "${image}" || -z "${volume}" ]]; then
+      echo "the image or the /data volume of container {{ item }} could not be read" >&2
+      exit 2
+    fi
+    count="$(docker run --rm --network none --user 0:0 --entrypoint python -v "${volume}:/data" "${image}" -c \
+      "import sqlite3; c = sqlite3.connect('file:/data/torque-events.sqlite3?mode=ro', uri=True); print(c.execute('SELECT COUNT(*) FROM torque_outbox').fetchone()[0])")"
+    if [[ "${count}" != 0 ]]; then
+      echo "${count} unsent torque events remain in ${volume}" >&2
+      exit 3
+    fi
+  args:
+    executable: /bin/bash
+  loop: "{{ release_kiosk_torque_stop.stdout_lines }}"
+  changed_when: false
+
+- name: Remove any remaining torque guard intent
+  ansible.builtin.file:
+    path: "{{ release_kiosk_torque_guard_intent }}"
+    state: absent
+
+- name: Find the torque Bluetooth adapter
+  ansible.builtin.command:
+    argv: ["{{ release_kiosk_torque_adapter_helper }}", --discover]
+  register: release_kiosk_torque_discovery
+  changed_when: false
+  failed_when: not (release_kiosk_torque_discovery_usable | bool)
+
+- name: Restart the fail-closed torque Bluetooth guard
+  ansible.builtin.command:
+    argv: ["{{ release_kiosk_systemctl }}", restart, "{{ release_kiosk_torque_guard_service }}"]
+  when: release_kiosk_torque_discovery.rc == 0
+  changed_when: true
+
+- name: Require the torque Bluetooth adapter to be OFF
+  ansible.builtin.command:
+    argv: ["{{ release_kiosk_torque_adapter_helper }}", --status]
+  register: release_kiosk_torque_adapter_status
+  when: release_kiosk_torque_discovery.rc == 0
+  changed_when: false
+  failed_when: (release_kiosk_torque_adapter_status.stdout | from_json).powered | bool
+
+- name: Wait for the previous server lease to expire
+  ansible.builtin.pause:
+    seconds: "{{ (release_kiosk_torque_lease_ttl_seconds | int) + (release_kiosk_torque_guard_grace_seconds | int) }}"
+
+- name: Require the torque Bluetooth adapter to still be OFF after the wait
+  ansible.builtin.command:
+    argv: ["{{ release_kiosk_torque_adapter_helper }}", --status]
+  register: release_kiosk_torque_adapter_status_after
+  when: release_kiosk_torque_discovery.rc == 0
+  changed_when: false
+  failed_when: (release_kiosk_torque_adapter_status_after.stdout | from_json).powered | bool

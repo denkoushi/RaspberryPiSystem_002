@@ -1,15 +1,60 @@
 ---
-# After verified health only (docs/plans/pi4-peripheral-change-execplan.md, M2 and decision 13 = A2):
-# write the installed-agent record first, then remove the containers and .env of disabled agents.
+# After verified health only (docs/plans/pi4-peripheral-change-execplan.md, M2/M3b and decision 13 = A2):
+# quiesce torque, write the installed-agent record, then remove the containers and .env of disabled agents.
 # An interruption leaves a container or .env that the next release finds and removes again.
 # Volumes are kept (decision 3). The barcode agent keeps no unsent data on disk, so decision 4 has nothing to wait for.
+- name: Quiesce torque-agent before removing it
+  when: "'torque-agent' in release_kiosk_remove_services"
+  block:
+    - name: Stop torque input, require no unsent events and the adapter OFF
+      ansible.builtin.include_tasks: torque_removal_quiesce.yml
+  rescue:
+    # The torque agent stays installed and is retried by the next release; the release itself continues.
+    - name: Start the torque containers stopped for the removal again
+      ansible.builtin.command:
+        argv: [docker, start, "{{ item }}"]
+      loop: "{{ release_kiosk_torque_stop.stdout_lines | default([]) }}"
+      failed_when: false
+      register: release_kiosk_torque_restart
+      changed_when: true
+
+    - name: Report the kept torque-agent without failing the release
+      ansible.builtin.debug:
+        msg: >-
+          agent-removal-incomplete host={{ inventory_hostname }} agent=torque-agent:
+          disabled in the inventory but kept and retried on the next release.
+          Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}
+          {{ 'The torque containers could not all be started again.' if release_kiosk_torque_restart.results | default([]) | selectattr('rc', 'ne', 0) | list | length > 0 }}
+
+    - name: Keep torque-agent
+      ansible.builtin.set_fact:
+        release_kiosk_torque_removal_failed: true
+
+- name: Decide what is removed and recorded after the torque checks
+  ansible.builtin.set_fact:
+    release_kiosk_effective_remove_services: >-
+      {{ release_kiosk_remove_services | reject('equalto', 'torque-agent') | list
+         if release_kiosk_torque_removal_failed | bool else release_kiosk_remove_services }}
+    release_kiosk_effective_record_agents: >-
+      {{ release_kiosk_known_agent_services | select('in', release_kiosk_installed_after + ['torque-agent']) | list
+         if release_kiosk_torque_removal_failed | bool else release_kiosk_installed_after }}
+
+- name: Decide whether the installed-agent record is written
+  ansible.builtin.set_fact:
+    release_kiosk_effective_record_write: >-
+      {{
+        (not (release_torque_cutover | default(false) | bool)
+         and release_kiosk_agent_state.record != release_kiosk_effective_record_agents)
+        if release_kiosk_torque_removal_failed | bool else release_kiosk_installed_record_write
+      }}
+
 - name: Write the installed-agent record before removing anything
-  when: release_kiosk_installed_record_write | bool
+  when: release_kiosk_effective_record_write | bool
   block:
     - name: Write the installed-agent record
       ansible.builtin.copy:
         dest: "{{ release_kiosk_installed_agents_record }}"
-        content: "{{ {'agents': release_kiosk_installed_after, 'releaseSha': release_sha} | to_json }}\n"
+        content: "{{ {'agents': release_kiosk_effective_record_agents, 'releaseSha': release_sha} | to_json }}\n"
         mode: '0644'
   rescue:
     # Nothing is removed without the record; the next release writes it again.
@@ -24,20 +69,13 @@
 - name: Remove the containers of agents disabled in the inventory
   ansible.builtin.import_tasks: agent_container_remove.yml
   vars:
-    release_kiosk_container_remove_services: "{{ release_kiosk_remove_services }}"
+    release_kiosk_container_remove_services: "{{ release_kiosk_effective_remove_services }}"
   when: not (release_kiosk_installed_record_failed | default(false) | bool)
 
 # rm without -r: anything but a file (a directory) fails here and is left for a person to look at.
 - name: Remove the settings of agents disabled in the inventory
   ansible.builtin.command:
     argv: [rm, -f, --, "{{ release_kiosk_project_dir }}/clients/{{ item }}/.env"]
-  loop: "{{ release_kiosk_remove_services }}"
+  loop: "{{ release_kiosk_effective_remove_services }}"
   when: not (release_kiosk_installed_record_failed | default(false) | bool)
   changed_when: true
-
-- name: Report disabled agents left in place until their removal is supported
-  ansible.builtin.debug:
-    msg: >-
-      agent-removal-deferred host={{ inventory_hostname }} agent={{ item }}:
-      disabled in the inventory but kept (torque-agent removal needs the lease release and adapter OFF checks of M3).
-  loop: "{{ release_kiosk_remove_deferred_services }}"

@@ -28,10 +28,10 @@ FACT_VARS = {
     "remove_candidates": "release_kiosk_remove_candidates",
     "restorable": "release_kiosk_restorable_services",
     "remove": "release_kiosk_remove_services",
-    "remove_deferred": "release_kiosk_remove_deferred_services",
     "installed_before": "release_kiosk_installed_before",
     "installed_after": "release_kiosk_installed_after",
     "record_write": "release_kiosk_installed_record_write",
+    "agent_state": "release_kiosk_agent_state | default(none)",
 }
 HEALTH_TASKS = {
     NFC: "Verify the Pi4 NFC agent",
@@ -108,6 +108,18 @@ class Device:
             return None
         return json.loads(self.record_path.read_text(encoding="utf-8"))["agents"]
 
+    def adapter(self, mode: str | None) -> None:
+        """mode: None (no adapter), "off" or "on"."""
+        path = self.state / "adapter"
+        if mode is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_text(mode, encoding="utf-8")
+
+    def calls(self) -> str:
+        path = self.state / "calls"
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+
     def normal(self, service: str) -> int:
         return sum(1 for f in (self.state / "containers").iterdir() if f.read_text().split() == [service, "False"])
 
@@ -175,6 +187,11 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
             "release_kiosk_installed_agents_record": str(self.dev.record_path),
             "release_kiosk_compose_project": "docker",
             "release_sha": SHA,
+            "release_kiosk_torque_adapter_helper": str(FIXTURES / "torque-adapter"),
+            "release_kiosk_torque_guard_intent": str(self.dev.root / "intent.json"),
+            "release_kiosk_systemctl": str(FIXTURES / "fake-systemctl"),
+            "release_kiosk_torque_lease_ttl_seconds": 0,
+            "release_kiosk_torque_guard_grace_seconds": 0,
         }
 
     def classify(self, services: list[str], enabled: list[str], cutover: bool = False) -> Run:
@@ -192,7 +209,7 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
         flow.facts = facts = flow.classify.data
         env_before = {agent: dev.has_env(agent) for agent in KNOWN}
         variables = self.base_vars(services, enabled, cutover)
-        variables.update({FACT_VARS[key]: value for key, value in facts.items()})
+        variables.update({FACT_VARS[key].split()[0]: value for key, value in facts.items()})
         if facts["install"]:  # the switch: the real directory task, then a new .env and one new container
             switch_task = task_named(TASKS / "switch.yml", "Create the project directories of agents installed by this release")
             # The task sets owner/group root, which an unprivileged test run cannot do; the rest runs as written.
@@ -396,13 +413,19 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
         self.assertEqual(run.data["install"], [BARCODE, TORQUE])
         self.assertEqual(run.data["restorable"], [NFC, TORQUE])
 
-    def test_10_disabled_torque_is_reported_not_removed(self) -> None:
+    def test_10_disabled_torque_with_0_unsent_and_adapter_off_is_removed(self) -> None:
         self.seed([NFC, TORQUE], record=[NFC, TORQUE])
+        self.dev.adapter("off")
+        intent = self.root / "intent.json"
+        intent.write_text("{}", encoding="utf-8")
         flow = self.flow([NFC], [NFC])
         self.assert_ok(flow)
-        self.assertEqual((flow.facts["remove_deferred"], flow.facts["remove"]), ([TORQUE], []))
-        self.assertEqual((self.dev.normal(TORQUE), self.dev.has_env(TORQUE)), (1, True))
-        self.assertEqual(self.dev.read_record(), [NFC, TORQUE])
+        self.assertEqual(flow.facts["remove"], [TORQUE])
+        self.assertEqual((self.dev.normal(TORQUE), self.dev.has_env(TORQUE)), (0, False))
+        self.assertEqual(self.dev.read_record(), [NFC])
+        self.assertFalse(intent.exists())
+        self.assertIn("systemctl restart torque-bluetooth-guard.service", self.dev.calls())
+        self.assertNotIn("agent-removal-deferred", flow.finish.text)
 
     def test_11_torque_install_is_allowed_by_the_standard_release_since_m3(self) -> None:
         self.seed([NFC], record=[NFC])
