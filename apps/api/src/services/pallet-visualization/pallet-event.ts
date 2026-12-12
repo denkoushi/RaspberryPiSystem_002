@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
-import { isUniqueConstraintViolation } from '../loan/loan-concurrency.js';
-import { resolveLoanReadAt } from '../loan/loan-event.js';
+import { isUniqueConstraintViolation } from '../../lib/prisma-errors.js';
+import { resolveLoanReadAt } from '../../lib/read-at-resolution.js';
 
 export interface PalletEventInput {
   eventKey?: string;
