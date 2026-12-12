@@ -185,7 +185,7 @@ describe('CsvDashboardPostIngestService', () => {
     const svc = new CsvDashboardPostIngestService();
     const other = await svc.runAfterSuccessfulIngest({
       dashboardId: '00000000-0000-0000-0000-000000000001',
-      ingestSource: 'manual',
+      ingestSource: 'manual', rowsProcessed: 1,
     });
     expect(other.orderSupplementSync).toBeNull();
     expect(other.fkojunstSync).toBeNull();
@@ -207,7 +207,7 @@ describe('CsvDashboardPostIngestService', () => {
 
     const hit = await svc.runAfterSuccessfulIngest({
       dashboardId: PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
-      ingestSource: 'gmail',
+      ingestSource: 'gmail', rowsProcessed: 1,
       ingestRunId: 'run-order-supplement',
     });
     expect(hit.orderSupplementSync).toEqual({
@@ -237,7 +237,7 @@ describe('CsvDashboardPostIngestService', () => {
     const svc = new CsvDashboardPostIngestService();
     const hit = await svc.runAfterSuccessfulIngest({
       dashboardId: PRODUCTION_SCHEDULE_FKOJUNST_DASHBOARD_ID,
-      ingestSource: 'manual',
+      ingestSource: 'manual', rowsProcessed: 1,
       ingestRunId: 'run-fkojunst',
     });
     expect(hit.fkojunstSync).toEqual({
@@ -268,7 +268,7 @@ describe('CsvDashboardPostIngestService', () => {
     const svc = new CsvDashboardPostIngestService();
     const hit = await svc.runAfterSuccessfulIngest({
       dashboardId: PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID,
-      ingestSource: 'gmail',
+      ingestSource: 'gmail', rowsProcessed: 1,
       ingestRunId: 'run-seiban-machine-name',
     });
     expect(hit.seibanMachineNameSupplementSync).toEqual({
@@ -302,7 +302,7 @@ describe('CsvDashboardPostIngestService', () => {
     const svc = new CsvDashboardPostIngestService();
     const hit = await svc.runAfterSuccessfulIngest({
       dashboardId: PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID,
-      ingestSource: 'gmail',
+      ingestSource: 'gmail', rowsProcessed: 1,
       ingestRunId: 'run-fkojunst-status-mail',
     });
     expect(hit.fkojunstMailSync).toEqual({
@@ -336,7 +336,7 @@ describe('CsvDashboardPostIngestService', () => {
     [PRODUCTION_SCHEDULE_FKOJUNST_DASHBOARD_ID, syncFromFkojunstDashboard],
     [PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID, syncFromStatusMailDashboard],
   ])('aligns mount timing once after the %s sync saves', async (dashboardId, sync) => {
-    await new CsvDashboardPostIngestService().runAfterSuccessfulIngest({ dashboardId, ingestSource: 'gmail' });
+    await new CsvDashboardPostIngestService().runAfterSuccessfulIngest({ dashboardId, ingestSource: 'gmail', rowsProcessed: 1 });
     expect(alignMountTiming).toHaveBeenCalledOnce();
     expect(sync).toHaveBeenCalledBefore(alignMountTiming);
   });
@@ -344,7 +344,7 @@ describe('CsvDashboardPostIngestService', () => {
   it('skips mount timing when the status mail sync fails', async () => {
     syncFromStatusMailDashboard.mockRejectedValueOnce(new Error('sync failed'));
     await expect(new CsvDashboardPostIngestService().runAfterSuccessfulIngest({
-      dashboardId: PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID, ingestSource: 'gmail',
+      dashboardId: PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID, ingestSource: 'gmail', rowsProcessed: 1,
     })).rejects.toThrow('sync failed');
     expect(alignMountTiming).not.toHaveBeenCalled();
   });
@@ -353,7 +353,7 @@ describe('CsvDashboardPostIngestService', () => {
     const svc = new CsvDashboardPostIngestService();
     const hit = await svc.runAfterSuccessfulIngest({
       dashboardId: PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID,
-      ingestSource: 'manual',
+      ingestSource: 'manual', rowsProcessed: 1,
       ingestRunId: 'run-fkobaino',
     });
     expect(hit.purchaseOrderLookupSync).toEqual({
@@ -383,7 +383,7 @@ describe('CsvDashboardPostIngestService', () => {
     const svc = new CsvDashboardPostIngestService();
     const hit = await svc.runAfterSuccessfulIngest({
       dashboardId: PRODUCTION_SCHEDULE_CUSTOMER_SCAW_DASHBOARD_ID,
-      ingestSource: 'gmail',
+      ingestSource: 'gmail', rowsProcessed: 1,
       ingestRunId: 'run-customer-scaw',
     });
     expect(hit.customerScawSync).toEqual({
@@ -414,7 +414,7 @@ describe('CsvDashboardPostIngestService', () => {
     const svc = new CsvDashboardPostIngestService();
     const hit = await svc.runAfterSuccessfulIngest({
       dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-      ingestSource,
+      ingestSource, rowsProcessed: 1,
       ingestRunId: 'run-production-schedule',
     });
     expect(hit.orderSupplementSync).toBeNull();
@@ -447,7 +447,7 @@ describe('CsvDashboardPostIngestService', () => {
     const svc = new CsvDashboardPostIngestService(undefined, { refreshSupersededRows });
     await expect(svc.runAfterSuccessfulIngest({
       dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-      ingestSource: 'gmail',
+      ingestSource: 'gmail', rowsProcessed: 1,
     })).resolves.toBeDefined();
     expect(refreshSupersededRows).toHaveBeenCalledOnce();
     expect(refreshSupersededRows).toHaveBeenCalledBefore(syncFromCurrentStatusMailDashboard);
@@ -462,7 +462,7 @@ describe('CsvDashboardPostIngestService', () => {
     syncFromCurrentStatusMailDashboard.mockRejectedValueOnce(new Error('projection failed'));
     await expect(new CsvDashboardPostIngestService().runAfterSuccessfulIngest({
       dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-      ingestSource: 'gmail',
+      ingestSource: 'gmail', rowsProcessed: 1,
     })).rejects.toThrow('projection failed');
     expect(markProductionScheduleResourceCdsCacheStale).toHaveBeenCalledTimes(1);
     expect(alignMountTiming).not.toHaveBeenCalled();
@@ -472,7 +472,7 @@ describe('CsvDashboardPostIngestService', () => {
     const svc = new CsvDashboardPostIngestService();
     const hit = await svc.runAfterSuccessfulIngest({
       dashboardId: RIGGING_SLINGS_INSPECTION_POWERAPPS_DASHBOARD_ID,
-      ingestSource: 'gmail',
+      ingestSource: 'gmail', rowsProcessed: 1,
       ingestRunId: 'run-rigging-inspection',
     });
     expect(hit.riggingInspectionSync).toEqual({
@@ -522,7 +522,7 @@ describe('append raw row pruning after successful sync', () => {
   it.each(cases)('prunes only after sync resolves: %s', async (dashboardId, sync) => {
     let resolve!: (result: object) => void;
     sync.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
-    const pending = new CsvDashboardPostIngestService().runAfterSuccessfulIngest({ dashboardId, ingestSource: 'gmail', ingestRunId: 'run-1' });
+    const pending = new CsvDashboardPostIngestService().runAfterSuccessfulIngest({ dashboardId, ingestSource: 'gmail', rowsProcessed: 1, ingestRunId: 'run-1' });
     expect(appendPrune).not.toHaveBeenCalled();
     resolve({ scanned: 1 });
     await pending;
@@ -532,13 +532,13 @@ describe('append raw row pruning after successful sync', () => {
 
   it.each(cases)('does not prune after sync rejects: %s', async (dashboardId, sync) => {
     sync.mockRejectedValueOnce(new Error('sync failed'));
-    await expect(new CsvDashboardPostIngestService().runAfterSuccessfulIngest({ dashboardId, ingestSource: 'gmail', ingestRunId: 'run-1' })).rejects.toThrow('sync failed');
+    await expect(new CsvDashboardPostIngestService().runAfterSuccessfulIngest({ dashboardId, ingestSource: 'gmail', rowsProcessed: 1, ingestRunId: 'run-1' })).rejects.toThrow('sync failed');
     expect(appendPrune).not.toHaveBeenCalled();
   });
 
   it.each(cases)('contains pruning exceptions after successful sync: %s', async (dashboardId) => {
     appendPrune.mockRejectedValueOnce(new Error('prune failed'));
-    await expect(new CsvDashboardPostIngestService().runAfterSuccessfulIngest({ dashboardId, ingestSource: 'manual', ingestRunId: 'run-1' })).resolves.toBeDefined();
+    await expect(new CsvDashboardPostIngestService().runAfterSuccessfulIngest({ dashboardId, ingestSource: 'manual', rowsProcessed: 1, ingestRunId: 'run-1' })).resolves.toBeDefined();
     expect(logError).toHaveBeenCalledWith(expect.objectContaining({ dashboardId, err: expect.any(Error) }), expect.any(String));
   });
 
@@ -547,17 +547,17 @@ describe('append raw row pruning after successful sync', () => {
     let finish!: (result: { deletedCount: number; hasRemaining: boolean }) => void;
     appendPrune.mockImplementationOnce(() => new Promise((done) => { finish = done; }));
     const service = new CsvDashboardPostIngestService();
-    await expect(service.runAfterSuccessfulIngest({ dashboardId, ingestSource: 'manual', ingestRunId: 'run-1' })).resolves.toBeDefined();
-    await service.runAfterSuccessfulIngest({ dashboardId, ingestSource: 'manual', ingestRunId: 'run-2' });
+    await expect(service.runAfterSuccessfulIngest({ dashboardId, ingestSource: 'manual', rowsProcessed: 1, ingestRunId: 'run-1' })).resolves.toBeDefined();
+    await service.runAfterSuccessfulIngest({ dashboardId, ingestSource: 'manual', rowsProcessed: 1, ingestRunId: 'run-2' });
     expect(appendPrune).toHaveBeenCalledTimes(1);
     finish({ deletedCount: 1, hasRemaining: false });
     await new Promise((done) => setImmediate(done));
-    await service.runAfterSuccessfulIngest({ dashboardId, ingestSource: 'manual', ingestRunId: 'run-3' });
+    await service.runAfterSuccessfulIngest({ dashboardId, ingestSource: 'manual', rowsProcessed: 1, ingestRunId: 'run-3' });
     expect(appendPrune).toHaveBeenCalledTimes(2);
   });
 
   it('does not prune an unrelated dashboard', async () => {
-    await new CsvDashboardPostIngestService().runAfterSuccessfulIngest({ dashboardId: 'unrelated', ingestSource: 'manual' });
+    await new CsvDashboardPostIngestService().runAfterSuccessfulIngest({ dashboardId: 'unrelated', ingestSource: 'manual', rowsProcessed: 1 });
     expect(appendPrune).not.toHaveBeenCalled();
   });
 });
@@ -565,7 +565,7 @@ describe('append raw row pruning after successful sync', () => {
 
 describe('FKOBAINO age pruning after successful sync', () => {
   const dashboardId = PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID;
-  const params = { dashboardId, ingestSource: 'manual' as const, ingestRunId: 'run-1' };
+  const params = { dashboardId, ingestSource: 'manual' as const, ingestRunId: 'run-1', rowsProcessed: 1 };
   beforeEach(() => {
     vi.clearAllMocks();
     agePrune.mockReset().mockResolvedValue({ deletedCount: 12, hasRemaining: true });
@@ -614,8 +614,8 @@ describe('FKOBAINO age pruning after successful sync', () => {
 
   it('does not prune unrelated dashboards or missing ingest runs', async () => {
     const service = new CsvDashboardPostIngestService();
-    await service.runAfterSuccessfulIngest({ dashboardId: 'unrelated', ingestSource: 'manual' });
-    await expect(service.runAfterSuccessfulIngest({ dashboardId, ingestSource: 'manual' })).rejects.toThrow('ingestRunId is required');
+    await service.runAfterSuccessfulIngest({ dashboardId: 'unrelated', ingestSource: 'manual', rowsProcessed: 1 });
+    await expect(service.runAfterSuccessfulIngest({ dashboardId, ingestSource: 'manual', rowsProcessed: 1 })).rejects.toThrow('ingestRunId is required');
     expect(agePrune).not.toHaveBeenCalled();
   });
 
@@ -629,7 +629,7 @@ describe('FKOBAINO age pruning after successful sync', () => {
       const svc = new CsvDashboardPostIngestService(
         undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, recheck
       );
-      await svc.runAfterSuccessfulIngest({ dashboardId, ingestSource: 'gmail', ingestRunId: 'run-recheck' });
+      await svc.runAfterSuccessfulIngest({ dashboardId, ingestSource: 'gmail', rowsProcessed: 1, ingestRunId: 'run-recheck' });
       expect(recheck).toHaveBeenCalledTimes(calls);
     });
 
@@ -638,7 +638,7 @@ describe('FKOBAINO age pruning after successful sync', () => {
       const svc = new CsvDashboardPostIngestService(
         undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, recheck
       );
-      await expect(svc.runAfterSuccessfulIngest({ dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, ingestSource: 'gmail' })).resolves.toBeDefined();
+      await expect(svc.runAfterSuccessfulIngest({ dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, ingestSource: 'gmail', rowsProcessed: 1 })).resolves.toBeDefined();
       expect(logError).toHaveBeenCalled();
     });
   });

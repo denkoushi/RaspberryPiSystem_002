@@ -188,6 +188,18 @@ describe('CsvDashboardImportService ingest behavior', () => {
     );
   });
 
+  it('passes zero data rows of a header-only CSV to the post-ingest step', async () => {
+    const { service, ingest } = setupMessages(['h1,h2\n']);
+    service.ingestor.ingestFromGmail.mockResolvedValue({
+      ingestRunId: 'header-only-run', rowsProcessed: 0, rowsAdded: 0, rowsSkipped: 0,
+    });
+    await ingest();
+    expect(service.ingestor.ingestFromGmail).toHaveBeenCalledTimes(1);
+    expect(service.postIngestService.runAfterSuccessfulIngest).toHaveBeenCalledWith(
+      expect.objectContaining({ ingestRunId: 'header-only-run', rowsProcessed: 0 })
+    );
+  });
+
   it('returns empty result when no matching Gmail message exists', async () => {
     const service = new CsvDashboardImportService() as any;
     service.subjectPatternProvider = {

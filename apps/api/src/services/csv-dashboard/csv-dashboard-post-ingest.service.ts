@@ -155,7 +155,7 @@ export class CsvDashboardPostIngestService {
     ingestSource: CsvDashboardIngestSource;
     ingestRunId?: string;
     /** 今回の CSV のデータ行の数(見出し行を除く)。0 のときは後の同期と掃除をしない。 */
-    rowsProcessed?: number;
+    rowsProcessed: number;
   }): Promise<CsvDashboardPostIngestResult> {
     // 見出しだけ(データ 0 行)の CSV は「全部消してよい」という合図にしない(ADR-20261212 の決定3)。
     // 後の同期は置き換えや全削除をするものがあるので、ここで1回だけ判定して今のデータを残す。
