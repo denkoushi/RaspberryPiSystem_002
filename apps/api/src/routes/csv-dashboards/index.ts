@@ -100,6 +100,7 @@ export function registerCsvDashboardRoutes(app: FastifyInstance): void {
         dashboardId: params.id,
         ingestSource: 'manual',
         ingestRunId: ingestResult.ingestRunId,
+        rowsProcessed: ingestResult.rowsProcessed,
       });
 
       return { result: ingestResult, postIngest: postIngestResult };

@@ -21,7 +21,7 @@ describe('scawSTFUTEKIGO post-ingest wiring', () => {
     const service = new CsvDashboardPostIngestService();
     const result = await service.runAfterSuccessfulIngest({
       dashboardId: SCAW_STFUTEKIGO_DASHBOARD_ID,
-      ingestSource: 'gmail',
+      ingestSource: 'gmail', rowsProcessed: 1,
       ingestRunId: 'run',
     });
     expect(sync).toHaveBeenCalledWith({ ingestRunId: 'run' });
@@ -31,7 +31,7 @@ describe('scawSTFUTEKIGO post-ingest wiring', () => {
   it('rejects a missing run id', async () => {
     const service = new CsvDashboardPostIngestService();
     await expect(
-      service.runAfterSuccessfulIngest({ dashboardId: SCAW_STFUTEKIGO_DASHBOARD_ID, ingestSource: 'manual' })
+      service.runAfterSuccessfulIngest({ dashboardId: SCAW_STFUTEKIGO_DASHBOARD_ID, ingestSource: 'manual', rowsProcessed: 1 })
     ).rejects.toThrow('ingestRunId is required');
   });
 });

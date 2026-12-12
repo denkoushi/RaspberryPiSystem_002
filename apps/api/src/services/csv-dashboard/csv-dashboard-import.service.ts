@@ -405,6 +405,7 @@ export class CsvDashboardImportService {
                 dashboardId,
                 ingestSource: 'gmail',
                 ingestRunId: ingestResult.ingestRunId,
+                rowsProcessed: ingestResult.rowsProcessed,
               });
 
               return ingestResult;

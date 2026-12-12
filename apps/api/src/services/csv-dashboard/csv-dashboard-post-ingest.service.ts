@@ -55,6 +55,19 @@ export type CsvDashboardPostIngestResult = {
   scawStfutekigoSync: ScawStfutekigoSyncResult | null;
 };
 
+function emptyPostIngestResult(): CsvDashboardPostIngestResult {
+  return {
+    orderSupplementSync: null,
+    fkojunstSync: null,
+    fkojunstMailSync: null,
+    seibanMachineNameSupplementSync: null,
+    customerScawSync: null,
+    purchaseOrderLookupSync: null,
+    riggingInspectionSync: null,
+    scawStfutekigoSync: null,
+  };
+}
+
 type ProductionScheduleStatusSync = {
   fkojunstSyncService: Pick<ProductionScheduleFkojunstSyncService, 'syncFromFkojunstDashboard'>;
   fkojunstMailStatusSyncService: Pick<ProductionScheduleFkojunstMailStatusSyncService, 'syncFromStatusMailDashboard'>;
@@ -141,7 +154,19 @@ export class CsvDashboardPostIngestService {
     dashboardId: string;
     ingestSource: CsvDashboardIngestSource;
     ingestRunId?: string;
+    /** 今回の CSV のデータ行の数(見出し行を除く)。0 のときは後の同期と掃除をしない。 */
+    rowsProcessed: number;
   }): Promise<CsvDashboardPostIngestResult> {
+    // 見出しだけ(データ 0 行)の CSV は「全部消してよい」という合図にしない(ADR-20261212 の決定3)。
+    // 後の同期は置き換えや全削除をするものがあるので、ここで1回だけ判定して今のデータを残す。
+    if (params.rowsProcessed === 0) {
+      logger.warn(
+        { dashboardId: params.dashboardId, ingestSource: params.ingestSource, ingestRunId: params.ingestRunId },
+        '[CsvDashboardPostIngestService] post-ingest skipped: CSV has no data rows (keep existing data)'
+      );
+      return emptyPostIngestResult();
+    }
+
     let orderSupplementSync: OrderSupplementSyncResult | null = null;
     let fkojunstSync: FkojunstSyncResult | null = null;
     let fkojunstMailSync: FkojunstMailSyncResult | null = null;
@@ -325,16 +350,7 @@ export class CsvDashboardPostIngestService {
       riggingInspectionSync === null &&
       scawStfutekigoSync === null
     ) {
-      return {
-        orderSupplementSync: null,
-        fkojunstSync: null,
-        fkojunstMailSync: null,
-        seibanMachineNameSupplementSync: null,
-        customerScawSync: null,
-        purchaseOrderLookupSync: null,
-        riggingInspectionSync: null,
-        scawStfutekigoSync: null,
-      };
+      return emptyPostIngestResult();
     }
 
     return {
