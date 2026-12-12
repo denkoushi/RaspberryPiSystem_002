@@ -14,6 +14,8 @@ import type { Prisma, CsvDashboard } from '@prisma/client';
 import { runCsvDashboardRetentionSweep } from './csv-dashboard-retention-sweep.js';
 import { assertCsvGmailSubjectPatternAllowed } from '../gmail/gmail-subject-reservation.policy.js';
 
+const MAX_COUNTED_PAGES = 100;
+
 export class CsvDashboardService {
   /**
    * CSVダッシュボード一覧を取得
@@ -323,27 +325,31 @@ export class CsvDashboardService {
     endOfTodayJst.setHours(23, 59, 59, 999);
     const endDateUtc = new Date(endOfTodayJst.getTime() - jstOffset);
 
-    // 期間内の行データを取得
-    const rows = await prisma.csvDashboardRow.findMany({
-      where: {
-        csvDashboardId: dashboardId,
-        occurredAt: {
-          gte: startDateUtc,
-          lte: endDateUtc,
-        },
-      },
-      orderBy: { occurredAt: 'desc' },
-    });
-
     // ページネーション
     const rowsPerPage =
       dashboard.templateType === 'TABLE'
         ? (templateConfig as { rowsPerPage?: number }).rowsPerPage || 10
         : (templateConfig as { cardsPerPage?: number }).cardsPerPage || 9;
-    const totalPages = Math.max(1, Math.ceil(rows.length / rowsPerPage));
-    const startIndex = (pageNumber - 1) * rowsPerPage;
-    const endIndex = startIndex + rowsPerPage;
-    const pageRows = rows.slice(startIndex, endIndex);
+
+    // 表示するページの行だけを DB から読む。件数は最大 MAX_COUNTED_PAGES ページ分までしか数えない
+    // (期間が長いダッシュボードは100万行を超え、全行をメモリに載せると API がメモリ不足で落ち、
+    //  全件を数えるだけでも20秒かかるため)
+    const where = {
+      csvDashboardId: dashboardId,
+      occurredAt: {
+        gte: startDateUtc,
+        lte: endDateUtc,
+      },
+    };
+    const totalRows = await prisma.csvDashboardRow.count({ where, take: rowsPerPage * MAX_COUNTED_PAGES });
+    const totalPages = Math.max(1, Math.ceil(totalRows / rowsPerPage));
+    const pageRows = await prisma.csvDashboardRow.findMany({
+      where,
+      orderBy: [{ occurredAt: 'desc' }, { id: 'asc' }],
+      skip: (pageNumber - 1) * rowsPerPage,
+      take: rowsPerPage,
+      select: { rowData: true },
+    });
 
     // 正規化された行データに変換
     const normalizedRows: NormalizedRowData[] = pageRows.map((row) => row.rowData as NormalizedRowData);
