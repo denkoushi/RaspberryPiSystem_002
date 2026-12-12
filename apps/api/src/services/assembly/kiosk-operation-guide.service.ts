@@ -4,7 +4,6 @@ import path from 'node:path';
 import { env } from '../../config/env.js';
 import { logger } from '../../lib/logger.js';
 import { GUIDE_FAMILY_ROUTES, type GuideFamily } from './kiosk-operation-guide-subject.js';
-import { BUSINESS_HERMES_SOURCE_DEFINITION_VERSION, type BusinessHermesSourceDefinition } from '../business-hermes/business-hermes-source-adapters.js';
 
 export type KioskOperationGuideMatch = 'screen' | 'keyword' | 'none';
 export type KioskOperationGuideLookupOptions = { families?: GuideFamily[] };
@@ -249,27 +248,3 @@ export function kioskOperationGuide(): KioskOperationGuideIndex {
 export function resetKioskOperationGuideForTests(): void {
   singleton = undefined;
 }
-
-export const kioskOperationGuideSourceDefinition: BusinessHermesSourceDefinition = {
-  version: BUSINESS_HERMES_SOURCE_DEFINITION_VERSION,
-  kind: 'system_operation_guide',
-  description: 'キオスク端末のシステム操作の説明(画面ごとの基本の手順と困ったときの対処)。製品の作業要領書や不適合記録ではない。',
-  requestHints: ['操作', '使い方', 'やり方', '始め方', 'ログイン', '画面', 'ボタン', '反応しない'],
-  recordUnit: '1件 = 1つの画面文書の1つの見出し(節)',
-  identity: { primary: 'id（file#節番号）', lookup: 'business_hermes_get_detail kind=system_operation_guide id=...で節を取得する' },
-  fields: [
-    { name: 'id', meaning: '節の識別子（file#節番号）' },
-    { name: 'screen', meaning: '画面名', searchable: true },
-    { name: 'routes', meaning: '画面のルート' },
-    { name: 'heading', meaning: '節の見出し', searchable: true },
-    { name: 'keywords', meaning: '画面の検索語', searchable: true },
-    { name: 'body', meaning: '節の操作説明本文', searchable: true }
-  ],
-  candidateFields: [],
-  relationKeys: [],
-  operations: [
-    { name: 'business_hermes_search', use: 'business_hermes_search kind=system_operation_guide query=...で操作説明を検索する' },
-    { name: 'business_hermes_get_detail', use: 'business_hermes_get_detail kind=system_operation_guide id=...で節の全文を取得する' }
-  ],
-  constraints: ['操作説明だけを返す', '製品の品番や不適合番号の条件は使えない', '該当が無ければ推測で手順を作らない']
-};
