@@ -7,10 +7,8 @@
     set -euo pipefail
     inspect_format=$'\173\173.Config.Image\175\175 \173\173.State.Status\175\175'
     for service in {{ release_kiosk_known_agent_services | map('quote') | join(' ') }}; do
-      container_ids="$(docker ps --all \
-        --filter {{ ('label=com.docker.compose.project=' ~ release_kiosk_compose_project) | quote }} \
+      container_ids="$(docker ps --all {{ release_kiosk_agent_container_ps_filters }} \
         --filter "label=com.docker.compose.service=${service}" \
-        --filter "label=com.docker.compose.oneoff=False" \
         --quiet)"
       for container_id in ${container_ids}; do
         # Assign first: a failing docker inspect inside a command substitution argument would not stop set -e.

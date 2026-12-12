@@ -4,10 +4,8 @@
 - name: Remove the containers of the given agent services
   ansible.builtin.shell: |
     set -euo pipefail
-    container_ids="$(docker ps --all \
-      --filter {{ ('label=com.docker.compose.project=' ~ release_kiosk_compose_project) | quote }} \
+    container_ids="$(docker ps --all {{ release_kiosk_agent_container_ps_filters }} \
       --filter {{ ('label=com.docker.compose.service=' ~ item) | quote }} \
-      --filter label=com.docker.compose.oneoff=False \
       --quiet)"
     for container_id in ${container_ids}; do
       docker rm --force "${container_id}" >/dev/null

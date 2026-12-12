@@ -6,6 +6,12 @@ release_run_id: ""
 release_kiosk_project_dir: "{{ project_root | default(repo_path | default('/opt/RaspberryPiSystem_002')) }}"
 release_kiosk_run_root: /var/lib/raspi-release/standard
 release_kiosk_compose_project: docker
+# The docker ps filters that pick this project's agent service containers (not `docker compose run` one-offs).
+# Every task that looks for agent containers uses these two, so the selection is written only here.
+release_kiosk_agent_container_filters:
+  - "label=com.docker.compose.project={{ release_kiosk_compose_project }}"
+  - label=com.docker.compose.oneoff=False
+release_kiosk_agent_container_ps_filters: "{{ release_kiosk_agent_container_filters | map('quote') | map('regex_replace', '^', '--filter ') | join(' ') }}"
 # Which agents this Pi4 has installed (docs/plans/pi4-peripheral-change-execplan.md, decision 13).
 release_kiosk_installed_agents_record: /etc/raspi-release/installed-agents.json
 release_kiosk_existing_compose: "{{ release_kiosk_project_dir }}/infrastructure/docker/docker-compose.client.yml"

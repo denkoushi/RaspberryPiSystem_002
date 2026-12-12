@@ -215,10 +215,8 @@
 - name: Capture current Pi4 agent images as temporary rollback tags
   ansible.builtin.shell: |
     set -euo pipefail
-    container_ids="$(docker ps --all \
-      --filter "label=com.docker.compose.project={{ release_kiosk_compose_project }}" \
-      --filter "label=com.docker.compose.service={{ item }}" \
-      --filter "label=com.docker.compose.oneoff=False" \
+    container_ids="$(docker ps --all {{ release_kiosk_agent_container_ps_filters }} \
+      --filter {{ ('label=com.docker.compose.service=' ~ item) | quote }} \
       --quiet)"
     container_count="$(printf '%s\n' "${container_ids}" | sed '/^$/d' | wc -l | tr -d ' ')"
     [[ "${container_count}" -eq 1 ]]

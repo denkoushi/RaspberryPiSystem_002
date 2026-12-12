@@ -7,9 +7,7 @@
     set -euo pipefail
     # One query for the whole project; one-off containers (docker compose run) are not agents.
     service_format=$'\173\173.Label "com.docker.compose.service"\175\175'
-    services="$(docker ps --all \
-      --filter {{ ('label=com.docker.compose.project=' ~ release_kiosk_compose_project) | quote }} \
-      --filter label=com.docker.compose.oneoff=False \
+    services="$(docker ps --all {{ release_kiosk_agent_container_ps_filters }} \
       --format "${service_format}")" || {
       echo 'docker ps failed: the Pi4 agent containers could not be read' >&2
       exit 2
