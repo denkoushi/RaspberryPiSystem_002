@@ -1,4 +1,4 @@
-import { machineTypeDisplayKey } from '../signage/mobile-placement-parts-shelf/normalizers.js';
+import { machineTypeDisplayKey } from '../../lib/string-normalize.js';
 import { normalizeOutsideDimensionsDisplay } from '../production-schedule/production-schedule-snapshot-fields.js';
 
 // Compatibility exports for existing callers; production schedule owns the CSV field interpretation.
