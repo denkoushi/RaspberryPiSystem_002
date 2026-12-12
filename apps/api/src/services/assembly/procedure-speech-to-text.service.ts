@@ -4,6 +4,8 @@ import { logger } from '../../lib/logger.js';
 import { createHttpSpeechToTextAdapter } from '../inference/adapters/http-speech-to-text.adapter.js';
 import { SpeechToTextUpstreamError, type SpeechToTextPort } from '../inference/ports/speech-to-text.port.js';
 import { PROCEDURE_SPEECH_HINTS, toWhisperPrompt } from './procedure-speech-hints.js';
+import { PROCEDURE_SPEECH_HOMOPHONES } from './procedure-speech-homophones.generated.js';
+import { resolveDomainHomophones } from './procedure-speech-homophones.js';
 
 export const PROCEDURE_AUDIO_MAX_BYTES = 2_000_000;
 export function procedureSpeechToTextError(status: number): ApiError {
@@ -20,7 +22,7 @@ export class ProcedureSpeechToTextService {
     catch { return false; }
   }
 
-  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string): Promise<{ text: string }> {
+  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string): Promise<{ text: string; heardText?: string }> {
     try {
       signal.throwIfAborted();
       if (audio.length > PROCEDURE_AUDIO_MAX_BYTES) throw procedureSpeechToTextError(413);
@@ -34,7 +36,18 @@ export class ProcedureSpeechToTextService {
       } catch { /* Vocabulary hints must never interrupt dictation. */ }
       const text = await port.transcribe(audio, contentType, signal, prompt);
       signal.throwIfAborted();
-      return { text: text.trim() };
+      const heard = text.trim();
+      try {
+        if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && hintKey && Object.hasOwn(PROCEDURE_SPEECH_HOMOPHONES, hintKey)) {
+          const context = hintKey as keyof typeof PROCEDURE_SPEECH_HOMOPHONES;
+          const resolved = resolveDomainHomophones(heard, PROCEDURE_SPEECH_HOMOPHONES[context].entries, PROCEDURE_SPEECH_HINTS[context].split('、'));
+          if (resolved.text !== heard) {
+            logger.info({ context: hintKey, replacements: resolved.replacements }, 'assembly_procedure_speech_homophone_resolved');
+            return { text: resolved.text, heardText: heard };
+          }
+        }
+      } catch { /* Homophone correction must never interrupt dictation. */ }
+      return { text: heard };
     } catch (error) {
       const status = signal.aborted ? 499 : error instanceof SpeechToTextUpstreamError && [400, 413, 429].includes(error.status) ? error.status : error instanceof ApiError ? error.statusCode : 503;
       const safe = procedureSpeechToTextError(status);

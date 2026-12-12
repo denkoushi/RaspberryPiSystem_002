@@ -7,6 +7,7 @@ import * as inferenceRuntime from '../../inference/inference-runtime.js';
 import { SpeechToTextUpstreamError, type SpeechToTextPort } from '../../inference/ports/speech-to-text.port.js';
 import * as runtimeController from '../../inference/runtime/get-local-llm-runtime-controller.js';
 import * as hints from '../procedure-speech-hints.js';
+import * as homophones from '../procedure-speech-homophones.js';
 import { ProcedureSpeechToTextService } from '../procedure-speech-to-text.service.js';
 
 const audio = Buffer.from('private audio');
@@ -39,6 +40,30 @@ describe('procedure speech to text service', () => {
     await expect(service.transcribe(audio, 'audio/webm', signal, 'procedure-grinding')).resolves.toEqual({ text: '棚に戻す。' });
     expect(port.transcribe).toHaveBeenCalledExactlyOnceWith(audio, 'audio/webm', signal, undefined);
     expect(log).not.toHaveBeenCalled();
+  });
+  describe('homophone resolution', () => {
+    const say = (text: string, key?: string) => { vi.mocked(port.transcribe).mockResolvedValue(text); return service.transcribe(audio, 'audio/webm', signal, key); };
+    it('replaces a same-reading word in grinding-chat and logs only the pair', async () => {
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
+      expect(await say('今日の検索の予定は?', 'grinding-chat')).toEqual({ text: '今日の研削の予定は?', heardText: '今日の検索の予定は?' });
+      expect(info).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', replacements: [{ from: '検索', to: '研削' }] }, 'assembly_procedure_speech_homophone_resolved');
+    });
+    it.each(['検査の進捗は?', '完了は何件?', '581', '5 8 1', '研削の着の件数は?'])('leaves %s unchanged in grinding-chat', async text => {
+      expect(await say(text, 'grinding-chat')).toEqual({ text });
+    });
+    it.each(['procedure-grinding', 'toString', '__proto__'])('does not correct in %s', async key => {
+      expect(await say('今日の検索の予定は?', key)).toEqual({ text: '今日の検索の予定は?' });
+    });
+    it('does not correct when the kill switch is off', async () => {
+      env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED = false;
+      expect(await say('今日の検索の予定は?', 'grinding-chat')).toEqual({ text: '今日の検索の予定は?' });
+    });
+    it('falls back to the raw text without logging when the resolver throws', async () => {
+      const warn = vi.spyOn(logger, 'warn');
+      vi.spyOn(homophones, 'resolveDomainHomophones').mockImplementation(() => { throw new Error('private'); });
+      expect(await say('今日の検索の予定は?', 'grinding-chat')).toEqual({ text: '今日の検索の予定は?' });
+      expect(warn).not.toHaveBeenCalled();
+    });
   });
   it('trims text and never acquires a runtime lease', async () => {
     const runtime = vi.spyOn(runtimeController, 'getLocalLlmRuntimeController');
