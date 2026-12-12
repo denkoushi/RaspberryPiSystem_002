@@ -160,7 +160,8 @@ export function useAssemblyWorkSessionState() {
         (record) => record.sourceEventKey && !knownTorqueSourceEventKeys.has(record.sourceEventKey)
       );
       setSession(next);
-      const latest = arrived.at(-1);
+      // 取り込み直し(無視した記録)は判定に使わない。
+      const latest = arrived.filter((record) => record.judgement !== 'ignored' && record.ignoredReason === null).at(-1);
       if (!latest) return;
       if (latest.requiresAreaRestart) setMessage(ASSEMBLY_TORQUE_AREA_RESTART_MESSAGE);
       else setMessage((current) => (current === ASSEMBLY_TORQUE_AREA_RESTART_MESSAGE ? null : current));

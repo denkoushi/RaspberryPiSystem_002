@@ -38,7 +38,7 @@ export type AssemblyTorqueRecordDto = {
   markerNo: number;
   areaId: string;
   areaName: string;
-  /** 上限超えの NG が続き、エリアやり直しが要る記録か(記録した時の応答と同じ判定)。 */
+  /** 上限超えの NG が続き、エリアやり直しが要る記録か(記録した時の応答の requiresAreaRestart と同じ判定)。 */
   requiresAreaRestart?: boolean;
 };
 

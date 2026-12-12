@@ -64,15 +64,18 @@ export function countUpperLimitNgAttempts(
 }
 
 /**
- * 記録済みの1行が、エリアやり直しの要る NG か。記録した時の応答(requiresAreaRestart)と同じ条件で、
- * その記録までの行を数える。画面が後から作業データを読み直したときに使う。
+ * 記録済みの1行が、エリアやり直しの要る NG か。記録した時の応答(requiresAreaRestart)と同じく、
+ * その記録までの行(記録順に並んだ records の、その行まで)で数える。画面が後から作業データを読み直したときに使う。
  */
 export function recordRequiresAreaRestart(
-  records: readonly (TorqueRecordForUpperLimitCount & { recordedAt: Date })[],
-  record: TorqueRecordForUpperLimitCount & { accepted: boolean; recordedAt: Date },
+  records: readonly (TorqueRecordForUpperLimitCount & { id: string })[],
+  record: TorqueRecordForUpperLimitCount & { id: string; accepted: boolean; overrideActorUsername: string | null },
   bolt: BoltLimit
 ): boolean {
-  if (record.judgement !== 'NG' || record.accepted || record.ignoredReason !== null) return false;
-  const upTo = records.filter((candidate) => candidate.recordedAt.getTime() <= record.recordedAt.getTime());
+  // 管理者の例外入力は、記録した時の応答でもやり直しを返さない。
+  if (record.judgement !== 'NG' || record.accepted || record.ignoredReason !== null || record.overrideActorUsername !== null) {
+    return false;
+  }
+  const upTo = records.slice(0, records.findIndex((candidate) => candidate.id === record.id) + 1);
   return countUpperLimitNgAttempts(upTo, record.templateBoltId, bolt, null) >= UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD;
 }

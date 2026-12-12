@@ -749,7 +749,8 @@ describe('KioskAssemblyWorkSessionPage procedure sequence', () => {
     });
     const twoNg = { ...requiredSession, torqueRecords: [ngRecord(1, false), ngRecord(2, false)] };
     const threeNg = { ...requiredSession, torqueRecords: [...twoNg.torqueRecords, ngRecord(3, true)] };
-    mockGetAssemblyWorkSession.mockResolvedValueOnce(twoNg).mockResolvedValue(threeNg);
+    let served: AssemblyWorkSessionDto = twoNg;
+    mockGetAssemblyWorkSession.mockImplementation(() => Promise.resolve(served));
     mockListCompatibleTorqueWrenches.mockResolvedValue(compatibleTorqueWrenches);
     mockListCurrentTorqueWrenchConfirmations.mockResolvedValue(reusableTorqueConfirmation);
     vi.stubGlobal('WebSocket', MockWebSocket);
@@ -760,18 +761,34 @@ describe('KioskAssemblyWorkSessionPage procedure sequence', () => {
     await screen.findByText('同じ締付条件の現物確認を引継ぎ済み・使用開始が必要です');
     expect(screen.queryByText('NGです。上限超過が続いています。エリアやり直しを確認してください。')).not.toBeInTheDocument();
     await waitFor(() => expect(MockWebSocket.instance).not.toBeNull());
-    act(() => {
+    const notify = (sourceEventKey: string) => act(() => {
       MockWebSocket.instance?.onmessage?.({
         data: JSON.stringify({
           type: 'torqueRecordCommitted',
           sessionId: 'session-1',
-          sourceEventKey: 'event-3',
-          acknowledgedAt: '2026-07-24T00:00:03.050Z'
+          sourceEventKey,
+          acknowledgedAt: '2026-07-24T00:00:09.050Z'
         })
       } as MessageEvent);
     });
+    const restartMessage = 'NGです。上限超過が続いています。エリアやり直しを確認してください。';
 
-    expect(await screen.findByText('NGです。上限超過が続いています。エリアやり直しを確認してください。')).toBeInTheDocument();
+    served = threeNg;
+    notify('event-3');
+    expect(await screen.findByText(restartMessage)).toBeInTheDocument();
+
+    // 取り込み直し(無視した記録)が届いても、知らせは消さない。
+    const replayed = { ...ngRecord(4, false), judgement: 'ignored' as const, ignoredReason: 'MEMORY_REPLAY' };
+    served = { ...threeNg, torqueRecords: [...threeNg.torqueRecords, replayed] };
+    notify('event-4');
+    await waitFor(() => expect(mockGetAssemblyWorkSession.mock.results.length).toBeGreaterThan(2));
+    await waitFor(() => expect(screen.getByText(restartMessage)).toBeInTheDocument());
+
+    // やり直し後に OK が届いたら、知らせを消す。
+    const ok = { ...ngRecord(5, false), value: '10', judgement: 'ok' as const, accepted: true };
+    served = { ...served, torqueRecords: [...served.torqueRecords, ok] };
+    notify('event-5');
+    await waitFor(() => expect(screen.queryByText(restartMessage)).not.toBeInTheDocument());
   });
 
   it('enables and highlights manual torque recording only for a valid numeric value', async () => {
