@@ -9,7 +9,7 @@ import { ensureRiggingSlingsInspectionCsvImportSchedule } from './slings-inspect
 import { ensureScawStfutekigoCsvImportSchedule } from './scaw-stfutekigo-import-schedule.policy.js';
 import { ensureItemInventoryGmailCsvImportSchedule } from './item-inventory-import-schedule.policy.js';
 import { ensureProcedureMaterialGmailCsvImportSchedule } from './procedure-material-import-schedule.policy.js';
-import { ensureMachineSignalGmailCsvImportSchedule } from './machine-signal-import-schedule.policy.js';
+import { ensureMachineSignalGmailCsvImportSchedule } from '../machine-signal/machine-signal-import-schedule.policy.js';
 
 import { buildDefaultDScheduleMinutesImportSchedule, D_SCHEDULE_MINUTES_SCHEDULE_ID } from './system-csv-import-schedule-builtin-rows.js';
 
