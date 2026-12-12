@@ -14,8 +14,6 @@ import type { Prisma, CsvDashboard } from '@prisma/client';
 import { runCsvDashboardRetentionSweep } from './csv-dashboard-retention-sweep.js';
 import { assertCsvGmailSubjectPatternAllowed } from '../gmail/gmail-subject-reservation.policy.js';
 
-const MAX_COUNTED_PAGES = 100;
-
 export class CsvDashboardService {
   /**
    * CSVダッシュボード一覧を取得
@@ -299,11 +297,13 @@ export class CsvDashboardService {
 
   /**
    * 表示用のページデータを取得
+   * countPages: false のときは件数を数えず totalPages を 1 で返す(ページ数を使わない縮小画像用)
    */
   async getPageData(
     dashboardId: string,
     pageNumber: number,
-    displayPeriodDays: number = 1
+    displayPeriodDays: number = 1,
+    options: { countPages?: boolean } = {}
   ): Promise<DashboardPageData> {
     const dashboard = await this.findById(dashboardId);
     const templateConfig = dashboard.templateConfig as { rowsPerPage?: number; cardsPerPage?: number };
@@ -331,9 +331,8 @@ export class CsvDashboardService {
         ? (templateConfig as { rowsPerPage?: number }).rowsPerPage || 10
         : (templateConfig as { cardsPerPage?: number }).cardsPerPage || 9;
 
-    // 表示するページの行だけを DB から読む。件数は最大 MAX_COUNTED_PAGES ページ分までしか数えない
-    // (期間が長いダッシュボードは100万行を超え、全行をメモリに載せると API がメモリ不足で落ち、
-    //  全件を数えるだけでも20秒かかるため)
+    // 表示するページの行だけを DB から読む
+    // (期間が長いダッシュボードは100万行を超え、全行をメモリに載せると API がメモリ不足で落ちるため)
     const where = {
       csvDashboardId: dashboardId,
       occurredAt: {
@@ -341,12 +340,12 @@ export class CsvDashboardService {
         lte: endDateUtc,
       },
     };
-    const totalRows = await prisma.csvDashboardRow.count({ where, take: rowsPerPage * MAX_COUNTED_PAGES });
+    const totalRows = options.countPages === false ? 0 : await prisma.csvDashboardRow.count({ where });
     const totalPages = Math.max(1, Math.ceil(totalRows / rowsPerPage));
     const pageRows = await prisma.csvDashboardRow.findMany({
       where,
       orderBy: [{ occurredAt: 'desc' }, { id: 'asc' }],
-      skip: (pageNumber - 1) * rowsPerPage,
+      skip: Math.max(0, pageNumber - 1) * rowsPerPage,
       take: rowsPerPage,
       select: { rowData: true },
     });
