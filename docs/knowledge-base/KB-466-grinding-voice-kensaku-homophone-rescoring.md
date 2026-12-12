@@ -32,6 +32,11 @@ DGX の本番 whisper-server に、業務の質問(`questions.tsv`、合成音�
 - 1.5 秒で答えが無い、業務 LLM が止まっている、失敗したときは、前の動き(聞いたままの `text` と置き換え候補)に戻り、`assembly_procedure_speech_homophone_scoring_failed` を記録する(文は記録しない)。
 - 業務 LLM は on_demand だが業務用途は止めない方針のため、普段は動いている。Pi5 や DGX の再起動の直後など、最初の業務チャットの前は採点されず「検索」のまま届くことがある。
 
+### 言い直しの記録(聞き違いを人に聞かずに集める)
+研削アプリは声の質問を業務チャットへ送るとき、`inputMode=voice` と文字起こしの候補(`speechAlternatives`、先頭3件)を付ける。業務チャットの route は答えを返した後に、待たずに `recordVoiceQuestionTurn`(`procedure-speech-voice-turns.ts`)を呼び、`ProcedureSpeechVoiceTurn` に質問文・候補・直前の質問(同じ相談で120秒以内)との間隔と似ている度合いを残す。直前の質問と比べて、同音語を揃えると同じで元の文が違うときは `homophoneRephrase=true`(聞き違えて言い直した印)。記録の失敗は warn だけで、答えには影響しない。
+- 文字起こし側で記録しないのは、研削アプリが声で候補を選ぶ操作でも同じ文字起こし(`grinding-chat`)を使い、質問と見分けられないため。
+- この記録は、業務の言葉の一覧と回帰テスト(合成音声)を増やすときの材料にする。
+
 ## Validation
 - 単体テスト: `apps/api/src/services/assembly/__tests__/procedure-speech-to-text.service.test.ts`、`procedure-speech-rescorer.test.ts`(「今日の検索の予定は?」→研削、「製番で検索して」→検索のまま、失敗時は元の動き)。
 - 本番モデルでの確認(DGX、`rescore.py` の `choose`): 「今日の検索の予定は?」→「今日の研削の予定は?」(-25.64 / -14.17)、「製番で検索して」→そのまま(-13.77 / -21.12)、「伝票を検索したい」→そのまま、「けんさくの予定」→「研削の予定」。
@@ -43,10 +48,10 @@ DGX の本番 whisper-server に、業務の質問(`questions.tsv`、合成音�
 - 同じ語が1文に2回出る文(例: 「検索の予定を製番で検索して」)は、全部置き換えるか全部そのままかの候補しか作らない。出現ごとの候補は読みが1音違う候補と合わせて後の PR で。
 - 採点だけを止めるスイッチは無い。止めるときは `PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED` で手がかりと候補ごと止める。
 - `scripts/analysis/voice-homophone/rescore.py` の表と前置きは API 側の写し。API を変えたら台本も直す。
-- 研削アプリはまだ `alternatives` を業務チャットへ送っていない(`speechAlternatives` は受け付けだけ実装済み)。
 - 手がかりの単語並びの形の見直し(上の FLEURS の混入)。
 
 ## References
+- `apps/api/src/services/assembly/procedure-speech-voice-turns.ts`(言い直しの記録)
 - `apps/api/src/services/assembly/procedure-speech-to-text.service.ts`、`procedure-speech-rescorer.ts`、`procedure-speech-homophones.generated.ts`
 - `scripts/analysis/voice-homophone/`(`run_eval.py` 認識、`rescore.py` 採点、`questions.tsv`、`holdout.tsv`。音声と結果は DGX の `~/voice-eval`)
 - `docs/decisions/ADR-20261011-procedure-voice-input.md`
