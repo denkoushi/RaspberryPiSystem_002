@@ -4,7 +4,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-heartbeat-alert-policy.js';
 
-import { deliverSystemNotice, STORAGE_NOTICE_QUIET_MS, TERMINAL_STALE_MS } from './system-notice.service.js';
+import { deliverSystemNotice, STORAGE_ERROR_REPEAT_MS, STORAGE_NOTICE_QUIET_MS, storageSignalLogWhere, TERMINAL_STALE_MS } from './system-notice.service.js';
 
 /**
  * 同じ原因の SD カードの知らせを、端末ごとではなく1本にまとめる(11/25 に8台が同じ日に書き込めなくなり、1時間ごとの出し直しで112通になった)。
@@ -15,20 +15,10 @@ export const GROUPED_STORAGE_SIGNALS: readonly string[] = ['root_filesystem_read
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
-function signalLogWhere(signal: string, since: Date): Prisma.ClientLogWhereInput {
-  return {
-    level: { in: ['WARN', 'ERROR'] }, createdAt: { gte: since },
-    AND: [
-      { context: { path: ['category'], equals: 'storage_health' } },
-      { context: { path: ['signal'], equals: signal } }
-    ]
-  };
-}
-
 async function monitoredClientsWithSignal(db: Db, signal: string, since: Date): Promise<string[]> {
   const config = loadHeartbeatAlertConfig();
   const rows = await db.clientLog.findMany({
-    where: signalLogWhere(signal, since), distinct: ['clientId'], select: { clientId: true }, orderBy: { clientId: 'asc' }
+    where: storageSignalLogWhere(signal, since), distinct: ['clientId'], select: { clientId: true }, orderBy: { clientId: 'asc' }
   });
   return rows.map((row) => row.clientId).filter((clientId) => isMonitoredClient(clientId, config));
 }
@@ -69,7 +59,7 @@ export async function deliverStorageGroupNotice(
     key, title,
     body: single ? text.body : `${members.length}台で${text.body}\n${labels.join('、')}`,
     state: 'open',
-    ...(joined ? { repeatMs: 1 } : error ? { repeatMs: 60 * 60 * 1000 } : {})
+    ...(joined ? { repeatMs: 1 } : error ? { repeatMs: STORAGE_ERROR_REPEAT_MS } : {})
   }, now);
 }
 
