@@ -1,3 +1,5 @@
+{# The candidate file lists this release's agents; the rollback file lists only agents that were there before. #}
+{% set compose_services = release_kiosk_compose_services | default(release_kiosk_services) %}
 x-default-logging: &default-logging
   driver: json-file
   options:
@@ -5,7 +7,7 @@ x-default-logging: &default-logging
     max-file: "3"
 
 services:
-{% if 'nfc-agent' in release_kiosk_services %}
+{% if 'nfc-agent' in compose_services %}
   nfc-agent:
     logging: *default-logging
     image: {{ release_kiosk_compose_images['nfc-agent'] | to_json }}
@@ -40,7 +42,7 @@ services:
 {% endif %}
     restart: unless-stopped
 {% endif %}
-{% if 'barcode-agent' in release_kiosk_services %}
+{% if 'barcode-agent' in compose_services %}
   barcode-agent:
     logging: *default-logging
     image: {{ release_kiosk_compose_images['barcode-agent'] | to_json }}
@@ -67,7 +69,7 @@ services:
 {% endif %}
     restart: unless-stopped
 {% endif %}
-{% if 'torque-agent' in release_kiosk_services %}
+{% if 'torque-agent' in compose_services %}
   torque-agent:
     logging: *default-logging
     image: {{ release_kiosk_compose_images['torque-agent'] | to_json }}
@@ -107,9 +109,9 @@ services:
 {% endif %}
 
 volumes:
-{% if 'nfc-agent' in release_kiosk_services %}
+{% if 'nfc-agent' in compose_services %}
   nfc-agent-data:
 {% endif %}
-{% if 'torque-agent' in release_kiosk_services %}
+{% if 'torque-agent' in compose_services %}
   torque-agent-data:
 {% endif %}

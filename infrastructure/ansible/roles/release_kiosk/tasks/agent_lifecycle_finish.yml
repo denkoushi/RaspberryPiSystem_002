@@ -1,0 +1,42 @@
+---
+# After verified health only (docs/plans/pi4-peripheral-change-execplan.md, M2 and decision 13 = A2):
+# write the installed-agent record first, then remove the containers and .env of disabled agents.
+# An interruption leaves a container or .env that the next release finds and removes again.
+# Volumes are kept (decision 3). The barcode agent keeps no unsent data on disk, so decision 4 has nothing to wait for.
+- name: Write the installed-agent record before removing anything
+  ansible.builtin.copy:
+    dest: "{{ release_kiosk_installed_agents_record }}"
+    content: "{{ {'agents': release_kiosk_installed_after, 'releaseSha': release_sha} | to_json }}\n"
+    mode: '0644'
+  when: release_kiosk_installed_record_write | bool
+
+- name: Remove the containers of agents disabled in the inventory
+  ansible.builtin.shell: |
+    set -euo pipefail
+    container_ids="$(docker ps --all \
+      --filter {{ ('label=com.docker.compose.project=' ~ release_kiosk_compose_project) | quote }} \
+      --filter {{ ('label=com.docker.compose.service=' ~ item) | quote }} \
+      --filter label=com.docker.compose.oneoff=False \
+      --quiet)"
+    for container_id in ${container_ids}; do
+      docker rm --force "${container_id}" >/dev/null
+      echo removed
+    done
+  args:
+    executable: /bin/bash
+  loop: "{{ release_kiosk_remove_services }}"
+  register: release_kiosk_agent_container_removal
+  changed_when: "'removed' in release_kiosk_agent_container_removal.stdout"
+
+- name: Remove the settings of agents disabled in the inventory
+  ansible.builtin.file:
+    path: "{{ release_kiosk_project_dir }}/clients/{{ item }}/.env"
+    state: absent
+  loop: "{{ release_kiosk_remove_services }}"
+
+- name: Report disabled agents left in place until their removal is supported
+  ansible.builtin.debug:
+    msg: >-
+      agent-removal-deferred host={{ inventory_hostname }} agent={{ item }}:
+      disabled in the inventory but kept (torque-agent removal needs the lease release and adapter OFF checks of M3).
+  loop: "{{ release_kiosk_remove_deferred_services }}"

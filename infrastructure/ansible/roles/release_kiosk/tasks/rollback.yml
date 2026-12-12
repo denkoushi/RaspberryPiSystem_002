@@ -116,28 +116,48 @@
   no_log: true
   when: not (release_kiosk_first_install | bool)
 
+# Its .env goes with the files above: it is not a rollback prerequisite, so the new file is removed.
+- name: Remove agents this release installed for the first time
+  ansible.builtin.shell: |
+    set -euo pipefail
+    container_ids="$(docker ps --all \
+      --filter {{ ('label=com.docker.compose.project=' ~ release_kiosk_compose_project) | quote }} \
+      --filter {{ ('label=com.docker.compose.service=' ~ item) | quote }} \
+      --filter label=com.docker.compose.oneoff=False \
+      --quiet)"
+    for container_id in ${container_ids}; do
+      docker rm --force "${container_id}" >/dev/null
+    done
+  args:
+    executable: /bin/bash
+  loop: "{{ release_kiosk_install_services | default([]) | reject('in', release_kiosk_restorable_services | default([])) | list }}"
+  changed_when: true
+  when:
+    - not (release_kiosk_first_install | bool)
+    - release_kiosk_switch_attempted | default(false) | bool
+
 - name: Restore Pi4 agents from the captured image tags without restarting torque ownership
   ansible.builtin.command: >-
     docker compose --project-name {{ release_kiosk_compose_project | quote }}
     -f {{ release_kiosk_rollback_compose | quote }}
-    create --force-recreate --no-build {{ release_kiosk_services | join(' ') }}
+    create --force-recreate --no-build {{ release_kiosk_restorable_services | join(' ') }}
   when:
     - not (release_kiosk_first_install | bool)
     - release_kiosk_switch_attempted | default(false) | bool
     - release_torque_cutover | default(false) | bool
-    - release_kiosk_services | length > 0
+    - release_kiosk_restorable_services | default([]) | length > 0
   changed_when: true
 
 - name: Restore Pi4 agents from the captured image tags
   ansible.builtin.command: >-
     docker compose --project-name {{ release_kiosk_compose_project | quote }}
     -f {{ release_kiosk_rollback_compose | quote }}
-    up -d --no-build {{ release_kiosk_services | join(' ') }}
+    up -d --no-build {{ release_kiosk_restorable_services | join(' ') }}
   when:
     - not (release_kiosk_first_install | bool)
     - release_kiosk_switch_attempted | default(false) | bool
     - not (release_torque_cutover | default(false) | bool)
-    - release_kiosk_services | length > 0
+    - release_kiosk_restorable_services | default([]) | length > 0
   changed_when: true
 
 - name: Restore the original labwc configuration
@@ -223,6 +243,8 @@
   ansible.builtin.import_tasks: health_checks.yml
   vars:
     release_kiosk_check_hotcorner: "{{ release_kiosk_hotcorner_previous.state | default('') == 'running' }}"
+    # Probe only the agents that were restored, not the ones this release tried to install.
+    release_kiosk_check_services: "{{ release_kiosk_restorable_services | default(release_kiosk_services) }}"
   when:
     - not (release_kiosk_first_install | bool)
     - not (release_torque_cutover | default(false) | bool)

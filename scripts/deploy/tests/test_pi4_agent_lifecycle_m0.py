@@ -229,7 +229,7 @@ class CurrentCaptureBehaviour(unittest.TestCase):
         captured = evaluate(record["ansible.builtin.set_fact"]["release_kiosk_captured_services"],
                             release_kiosk_rollback_capture={"results": [{"rc": rc, "item": NFC}]})
         check = role_task("prepare.yml", "Require every enabled Pi4 agent image capture to succeed")
-        ok = all(evaluate(c, release_kiosk_captured_services=captured, release_kiosk_services=[NFC])
+        ok = all(evaluate(c, release_kiosk_captured_services=captured, release_kiosk_restorable_services=[NFC])
                  for c in check["ansible.builtin.assert"]["that"])
         return captured, ok
 

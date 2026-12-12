@@ -319,6 +319,25 @@ class AgentCoverageAnsibleTests(unittest.TestCase):
             ))
         self.assertEqual(outcomes, {(0, ("k1",), True, ())})
 
+    def test_maintenance_leases_are_read_the_way_status_agent_reads_them(self) -> None:
+        import datetime
+
+        expired = {"barcode-agent": {"reasonCode": "temporary-development-detach", "expiresAt": "2026-08-11T02:15:00Z"}}
+        result, out = self._check({"k1": {**self.NFC_BARCODE, "terminal_agent_maintenance_leases": expired}}, ["nfc-agent", "barcode-agent"])
+        self.assertEqual(result.returncode, 0, self._text(result))
+        self.assertEqual([path.stem for path in out.glob("*.json")], ["k1"])
+        malformed = {"barcode-agent": {"reasonCode": "temporary-development-detach"}}
+        result, out = self._check({"k1": {**self.NFC_BARCODE, "terminal_agent_maintenance_leases": malformed}}, ["nfc-agent", "barcode-agent"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("terminal_agent_maintenance_leases is invalid", self._text(result))
+        self.assertEqual(list(out.glob("*.json")), [])
+        soon = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        active = {"barcode-agent": {"reasonCode": "temporary-development-detach", "expiresAt": soon}}
+        result, out = self._check({"k1": {**self.NFC, "terminal_agent_maintenance_leases": active}}, ["nfc-agent"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("active lease for a disabled agent: barcode-agent", self._text(result))
+        self.assertEqual(list(out.glob("*.json")), [])
+
     def test_undefined_output_directory_fails(self) -> None:
         result = self._run(
             COVERAGE, self._inventory({"k1": self.NFC}),

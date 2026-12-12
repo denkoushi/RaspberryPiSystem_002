@@ -34,15 +34,14 @@ Pi4 の機器の付け外しは、決定9が減らそうとしている「標準
 - [x] (2026-12-12) 第2版に書き直した。デプロイ評価の中での位置づけを加えた。
 - [x] (2026-12-12) 判断待ちの7点を親が見直して提案し、ユーザーが了承した(決定7〜13)。
 - [x] (2026-12-12) M0: 試作。偽の docker で今の停止、分け方、入れるの巻き戻し、8場面×4案の中断と再実行を試した(`scripts/deploy/tests/test_pi4_agent_lifecycle_m0.py`、13件合格)。結果で決定13を A2 に決めた。
-- [ ] M2: 試作(`scripts/deploy/tests/fixtures/pi4_agent_lifecycle/`)を `roles/release_kiosk` へ移す。
 - [ ] M1: 端末が今つながっている機器を送り続け、外れたら1回だけ知らせる(決定7・8)。
-- [ ] M2: 標準の反映で部品を「入れる」「続ける」「外す」を区別する(トルクの「入れる」は M3 まで止める)。
+- [x] (2026-12-12) M2: 標準の反映で部品を「入れる」「続ける」「外す」を区別する(トルクの「入れる」は M3 まで止め、トルクの「外す」は M3 まで報告だけにする)。実装は下の「M2 の仕様」。試験は `scripts/deploy/tests/test_pi4_agent_lifecycle_m2.py`(実際の roles のタスクを ansible-playbook で動かす)。M0 の試作と試験は、4案を比べた記録として残す。
 - [ ] M3: トルクの端末側の一式を標準の反映で届け、外すときと巻き戻すときの扱いを入れる(決定11)。
 - [ ] M4: バーコードを全台に入れ、by-id で指す。移すと機種替えの手順と受入条件(決定9)。
 - [ ] M5: 部品の種類の一覧を1か所にまとめる(決定12)。
 - [ ] M6: 手順書を今の仕組みに合わせる。
 
-作業フォルダは `/Users/tsudatakashi/Library/Cursor-SSD/RaspberryPiSystem_002-worktrees/fix--pi4-stop-disabled-agents`(branch `fix/pi4-stop-disabled-agents`、base `dd7e7ef7`、未コミット)。ここには「無効にした部品を health の後に消す」書きかけがある(`infrastructure/ansible/roles/release_kiosk/tasks/remove_disabled_agents.yml`、`tasks/main.yml` の import、`scripts/deploy/tests/test_ansible_standard_release.py` のテスト1件)。この書きかけは次の2点で誤っており、単独では出さない。消す対象が「既知 − 有効」なので NFC も消しうる。`agent_images.yml` が除く一時コンテナまで消しうる。M2 で作り直す。
+作業フォルダは `/Users/tsudatakashi/Library/Cursor-SSD/RaspberryPiSystem_002-worktrees/fix--pi4-stop-disabled-agents`(branch `fix/pi4-stop-disabled-agents`、base `dd7e7ef7`)。以前の書きかけ(`remove_disabled_agents.yml`、NFC も一時コンテナも消しうる誤りがあった)は M2 で消し、下の仕様で作り直した。
 
 ## Surprises & Discoveries
 
@@ -249,6 +248,19 @@ inventory の一時外しの印(`terminal_agent_maintenance_leases`)は、M1 の
 「外す」は、確認がすべて通った後、自分の block と rescue の中で行う。順序は、未送信0件の確認(決定4)、「部品を入れたか」の印の書き換え、コンテナと `.env` の削除。消す対象は決定3のとおり。NFC は対象にしない(決定10)。失敗したら、その端末を「外すのは未完了」として結果に残し、反映全体は止めない。次の反映で同じ手順をもう一度行う。
 
 反映前に、Pi5 側の検査で一時外しの印を既存の解析処理で丸ごと確かめる(決定6)。
+
+M2 の仕様(2026-12-12、親が決めた。M0 の A2 を roles に移したもの):
+
+- 分け方は準備の段の `tasks/agent_lifecycle_classify.yml` で、読み取りだけで行う。1つのシェルで、docker の問い合わせ1回(project と oneoff=False で絞る)、各部品の `.env` の有無、記録ファイルを読む。docker の失敗、記録の壊れ(JSON でない、知らない部品名、重複)は、それぞれの理由を示して止める。0個や2個以上とは別の止まり方にする。
+- 前回入れてあった部品(以下「前の集合」)は、記録があれば記録のとおり。記録が無い端末では、inventory で有効な部品と、コンテナが1つ以上ある部品を合わせたものとする。今の8台の最初の反映は、有効な部品がすべて「続ける」になり、今と同じくコンテナがちょうど1つでなければ止まる(トルクが「入れる」になって止まることはない)。
+- 「続ける」は今回の対象のうち前の集合にあるもの、「入れる」は今回の対象のうち前の集合に無いもの。「外す」の候補は、inventory で無効で、前の集合にあるか、コンテナか `.env` が残っている部品(NFC は除く)。cutover の回は候補を空にする。
+- 巻き戻せる部品は「続ける」と、コンテナが1つ残っていた「入れる」。札、巻き戻し用の compose、巻き戻しの前提ファイル、`rollback.yml` の起こし直し、巻き戻し後の確認(`release_kiosk_check_services`)はこの集合で動く。巻き戻しでは、新しく入れた部品の通常のコンテナを消す。その `.env` は前提ファイルに入らないので `rollback.yml:46-58` で消える。
+- 記録の新しい中身は「前の集合 − 外す + 入れる」。今回の対象からは作らないので、`--allow-agent-skip` で外れた部品も記録に残る。中身が変わるときだけ書く(構成を変えない反映では書かない)。
+- 確認が通った後、`tasks/agent_lifecycle_finish.yml` を自分の block と rescue の中で行う。記録を先に書き、次に外す部品の通常のコンテナ、最後に `.env` を消す。volume は消さない。失敗したら `agent-removal-incomplete` を1行出して反映は続け、次の反映で残りものとして見つけて消し直す。
+- M2 で実際に消すのはバーコードだけである。トルクは決定11の使用権の解放と OFF の実測が M3 で入るまで消さず、記録にも残し、`agent-removal-deferred` を1行出す。バーコードは未送信を端末に残さない(読んだ値はメモリ上の待ち行列だけ)ので、決定4の確認は該当がない。
+- 決定6は、反映前の部品の網羅確認(`tasks/agent_coverage.yml`、Pi5 の上だけで動く)で、status-agent と同じ解析処理と「無効な部品への期限内の印」の照合を行い、Pi4 に触る前に止める。今の StoneBase の期限切れの印は通る。
+
+反映の前に読み取りで確かめること: 先の実機の読み取りはコンテナだけだった。無効な部品の `.env` が残っている端末では、最初の反映でそれが消える(A2 のとおり)。反映前に各端末の `clients/*/.env` の有無を読み取りだけで確かめ、消えてよいものか見る。
 
 「入れる」を含む最初の反映(決定9のバーコードの全台展開)を出すのは、前回の情報が今の8台すべてで作られた後にする(記録が無い端末の扱いの境目を、構成変更と重ねないため)。
 

@@ -56,6 +56,21 @@
         else release_kiosk_enabled_services | intersect(release_kiosk_requested_services) | intersect(release_kiosk_service_allowlist)
       }}
 
+- name: Split this release's agents into continue, install and remove
+  ansible.builtin.include_tasks: agent_lifecycle_classify.yml
+  when: not (release_kiosk_first_install | bool)
+
+- name: Install every selected agent on a first install
+  ansible.builtin.set_fact:
+    release_kiosk_continue_services: []
+    release_kiosk_install_services: "{{ release_kiosk_services }}"
+    release_kiosk_restorable_services: []
+    release_kiosk_remove_services: []
+    release_kiosk_remove_deferred_services: []
+    release_kiosk_installed_after: "{{ release_kiosk_known_agent_services | select('in', release_kiosk_services) | list }}"
+    release_kiosk_installed_record_write: true
+  when: release_kiosk_first_install | bool
+
 - name: Check hardened agent access before the kiosk switch
   ansible.builtin.include_tasks: agents_hardened_prep.yml
   vars:
@@ -148,9 +163,9 @@
     release_kiosk_rollback_prerequisites: >-
       {{
         (['/etc/raspi-status-agent.conf'] if release_kiosk_services | length > 0 else [])
-        + ([release_kiosk_project_dir ~ '/clients/nfc-agent/.env'] if 'nfc-agent' in release_kiosk_services else [])
-        + ([release_kiosk_project_dir ~ '/clients/barcode-agent/.env'] if 'barcode-agent' in release_kiosk_services else [])
-        + ([release_kiosk_project_dir ~ '/clients/torque-agent/.env'] if 'torque-agent' in release_kiosk_services else [])
+        + ([release_kiosk_project_dir ~ '/clients/nfc-agent/.env'] if 'nfc-agent' in release_kiosk_restorable_services else [])
+        + ([release_kiosk_project_dir ~ '/clients/barcode-agent/.env'] if 'barcode-agent' in release_kiosk_restorable_services else [])
+        + ([release_kiosk_project_dir ~ '/clients/torque-agent/.env'] if 'torque-agent' in release_kiosk_restorable_services else [])
       }}
 
 - name: Define Pi4 run-scoped paths
@@ -200,6 +215,7 @@
     container_ids="$(docker ps --all \
       --filter "label=com.docker.compose.project={{ release_kiosk_compose_project }}" \
       --filter "label=com.docker.compose.service={{ item }}" \
+      --filter "label=com.docker.compose.oneoff=False" \
       --quiet)"
     container_count="$(printf '%s\n' "${container_ids}" | sed '/^$/d' | wc -l | tr -d ' ')"
     [[ "${container_count}" -eq 1 ]]
@@ -210,7 +226,7 @@
     docker image tag "${image_id}" {{ release_kiosk_rollback_images[item] | quote }}
   args:
     executable: /bin/bash
-  loop: "{{ release_kiosk_services }}"
+  loop: "{{ release_kiosk_restorable_services }}"
   register: release_kiosk_rollback_capture
   failed_when: false
   changed_when: true
@@ -233,7 +249,7 @@
     that:
       - >-
         (release_kiosk_captured_services | length)
-        == (release_kiosk_services | length)
+        == (release_kiosk_restorable_services | length)
     fail_msg: >-
       Pi4 rollback image capture did not produce exactly one valid image for
       every enabled service; refusing to continue before the switch boundary.
@@ -242,7 +258,7 @@
 - name: Verify captured rollback image identities are locally recoverable
   ansible.builtin.command:
     argv: [docker, image, inspect, --format, "{{ '{{.Id}}|{{.Os}}|{{.Architecture}}' }}", "{{ release_kiosk_rollback_images[item] }}"]
-  loop: "{{ release_kiosk_services }}"
+  loop: "{{ release_kiosk_restorable_services }}"
   register: release_kiosk_rollback_identity
   changed_when: false
   when: not (release_kiosk_first_install | bool)
@@ -332,6 +348,7 @@
     mode: '0600'
   vars:
     release_kiosk_compose_images: "{{ release_kiosk_candidate_images }}"
+    release_kiosk_compose_services: "{{ release_kiosk_services }}"
   when: release_kiosk_services | length > 0
 
 - name: Render the rollback Pi4 Compose file
@@ -343,8 +360,10 @@
     mode: '0600'
   vars:
     release_kiosk_compose_images: "{{ release_kiosk_rollback_images }}"
+    # Only agents that were there before: an agent installed by this release is removed on rollback.
+    release_kiosk_compose_services: "{{ release_kiosk_restorable_services }}"
   when:
-    - release_kiosk_services | length > 0
+    - release_kiosk_restorable_services | length > 0
     - not (release_kiosk_first_install | bool)
 
 - name: Render staged status-agent configuration

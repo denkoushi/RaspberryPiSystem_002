@@ -483,8 +483,8 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
             self.assertFalse(guard(release_kiosk_first_install=True))
         assertions = tasks["Require every enabled Pi4 agent image capture to succeed"]["ansible.builtin.assert"]["that"]
         complete = environment.compile_expression(assertions[0])
-        self.assertFalse(complete(release_kiosk_captured_services=[], release_kiosk_services=["nfc-agent"]))
-        self.assertTrue(complete(release_kiosk_captured_services=["nfc-agent"], release_kiosk_services=["nfc-agent"]))
+        self.assertFalse(complete(release_kiosk_captured_services=[], release_kiosk_restorable_services=["nfc-agent"]))
+        self.assertTrue(complete(release_kiosk_captured_services=["nfc-agent"], release_kiosk_restorable_services=["nfc-agent"]))
 
     def test_first_install_requires_kiosk_client_key_prefix(self) -> None:
         tasks = yaml.safe_load((ANSIBLE / "roles/release_kiosk/tasks/first_install_preflight.yml").read_text())
@@ -1485,7 +1485,8 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         ):
             task = prepare_names[name]
             expression = str(task.get("loop", "")) + " " + str(task.get("when", ""))
-            self.assertIn("release_kiosk_services", expression, name)
+            # The restorable agents are a subset of release_kiosk_services, so they are empty with it.
+            self.assertRegex(expression, r"release_kiosk_(restorable_)?services", name)
 
         for name in (
             "Stage the SHA-bound kiosk launcher",
@@ -1549,8 +1550,9 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         )
 
         rollback_names = {task["name"]: task for task in rollback}
+        # The restorable agents are a subset of release_kiosk_services, so they are empty with it.
         self.assertIn(
-            "release_kiosk_services",
+            "release_kiosk_restorable_services",
             str(rollback_names["Restore Pi4 agents from the captured image tags"]["when"]),
         )
         self.assertIn(

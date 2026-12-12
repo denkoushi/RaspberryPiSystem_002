@@ -1,0 +1,152 @@
+---
+# Split this release's Pi4 agents into continue / install / remove (docs/plans/pi4-peripheral-change-execplan.md, M2).
+# Read-only on the Pi4: one docker query, the agent .env files and the installed-agent record.
+# A docker failure, a malformed record or an unexpected container count stops here, before any mutation.
+- name: Read the Pi4 agent containers, agent settings and the installed-agent record
+  ansible.builtin.shell: |
+    set -euo pipefail
+    # One query for the whole project; one-off containers (docker compose run) are not agents.
+    service_format=$'\173\173.Label "com.docker.compose.service"\175\175'
+    services="$(docker ps --all \
+      --filter {{ ('label=com.docker.compose.project=' ~ release_kiosk_compose_project) | quote }} \
+      --filter label=com.docker.compose.oneoff=False \
+      --format "${service_format}")" || {
+      echo 'docker ps failed: the Pi4 agent containers could not be read' >&2
+      exit 2
+    }
+    record={{ release_kiosk_installed_agents_record | quote }}
+    recorded=null
+    if [[ -e "${record}" ]]; then
+      recorded="$(python3 -c '
+    import json, sys
+    known = sys.argv[2:]
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        data = json.load(handle)
+    agents = data.get("agents") if isinstance(data, dict) else None
+    if not isinstance(agents, list) or not all(isinstance(a, str) and a in known for a in agents) or len(set(agents)) != len(agents):
+        raise SystemExit("agents must be a list of distinct known agent names")
+    print(json.dumps(agents))
+    ' "${record}" {{ release_kiosk_known_agent_services | map('quote') | join(' ') }})" || {
+        echo "The installed-agent record ${record} is unreadable or malformed. Compare it with the running agent containers, then fix or remove it." >&2
+        exit 3
+      }
+    fi
+    printf '{"record": %s, "agents": {' "${recorded}"
+    separator=''
+    for service in {{ release_kiosk_known_agent_services | map('quote') | join(' ') }}; do
+      count="$(printf '%s\n' "${services}" | grep -cx -- "${service}" || true)"
+      env=false
+      if [[ -f {{ release_kiosk_project_dir | quote }}/clients/"${service}"/.env ]]; then env=true; fi
+      printf '%s"%s": {"containers": %s, "env": %s}' "${separator}" "${service}" "${count}" "${env}"
+      separator=', '
+    done
+    printf '}}\n'
+  args:
+    executable: /bin/bash
+  environment:
+    LC_ALL: C.UTF-8
+    LANG: C.UTF-8
+  register: release_kiosk_agent_state_read
+  changed_when: false
+
+- name: Keep the Pi4 agent state read
+  ansible.builtin.set_fact:
+    release_kiosk_agent_state: "{{ release_kiosk_agent_state_read.stdout | from_json }}"
+
+# Without a record (every Pi4 before its first M2 release) an enabled agent counts as installed, as today,
+# and so does any agent that still has a container; the first verified release writes the record.
+- name: Choose the agents this Pi4 had installed before this release
+  ansible.builtin.set_fact:
+    release_kiosk_installed_before: >-
+      {{
+        release_kiosk_agent_state.record
+        if release_kiosk_agent_state.record is not none
+        else release_kiosk_known_agent_services | select('in',
+          release_kiosk_enabled_services
+          + (release_kiosk_agent_state.agents | dict2items | selectattr('value.containers', 'gt', 0) | map(attribute='key') | list)
+        ) | list
+      }}
+
+- name: Split this release's Pi4 agents into continue, install and remove
+  ansible.builtin.set_fact:
+    release_kiosk_continue_services: "{{ release_kiosk_services | select('in', release_kiosk_installed_before) | list }}"
+    release_kiosk_install_services: "{{ release_kiosk_services | reject('in', release_kiosk_installed_before) | list }}"
+    # Disabled in the inventory and installed, or with a container or .env left over. NFC is never removed.
+    release_kiosk_remove_candidates: >-
+      {{
+        release_kiosk_known_agent_services
+        | reject('in', release_kiosk_enabled_services)
+        | reject('equalto', 'nfc-agent')
+        | select('in',
+            release_kiosk_installed_before
+            + (release_kiosk_agent_state.agents | dict2items | selectattr('value.containers', 'gt', 0) | map(attribute='key') | list)
+            + (release_kiosk_agent_state.agents | dict2items | selectattr('value.env') | map(attribute='key') | list))
+        | list
+        if not (release_torque_cutover | default(false) | bool) else []
+      }}
+
+- name: Require exactly one container for every continued agent
+  ansible.builtin.assert:
+    that:
+      - release_kiosk_agent_state.agents[item].containers == 1
+    fail_msg: >-
+      {{ item }} was installed on {{ inventory_hostname }} but has
+      {{ release_kiosk_agent_state.agents[item].containers }} agent containers (expected exactly 1).
+      Check the containers with --agent-images before releasing again.
+    quiet: true
+  loop: "{{ release_kiosk_continue_services }}"
+
+- name: Refuse agent installs this release cannot undo safely
+  ansible.builtin.assert:
+    that:
+      - release_kiosk_agent_state.agents[item].containers <= 1
+      # Installing torque needs the adapter files and the controller OFF check of M3.
+      - item != 'torque-agent'
+      - not (release_torque_cutover | default(false) | bool)
+    fail_msg: >-
+      Cannot install {{ item }} on {{ inventory_hostname }} in this release
+      ({{ release_kiosk_agent_state.agents[item].containers }} existing containers,
+      torque cutover={{ release_torque_cutover | default(false) | bool }}).
+      An agent with 2 or more containers, a torque-agent install and any install during torque cutover are refused.
+    quiet: true
+  loop: "{{ release_kiosk_install_services }}"
+
+- name: Define the restorable, removable and recorded Pi4 agents
+  ansible.builtin.set_fact:
+    # An install with one container left over (an interrupted earlier release) is restored like a continued agent.
+    release_kiosk_restorable_services: >-
+      {{
+        release_kiosk_services | select('in',
+          release_kiosk_continue_services
+          + (release_kiosk_install_services | select('in',
+              release_kiosk_agent_state.agents | dict2items | selectattr('value.containers', 'equalto', 1) | map(attribute='key') | list) | list)
+        ) | list
+      }}
+    # Torque removal needs the lease release and adapter OFF checks of M3; until then it is reported, not removed.
+    release_kiosk_remove_services: "{{ release_kiosk_remove_candidates | reject('equalto', 'torque-agent') | list }}"
+    release_kiosk_remove_deferred_services: "{{ release_kiosk_remove_candidates | select('equalto', 'torque-agent') | list }}"
+    release_kiosk_installed_after: >-
+      {{
+        release_kiosk_known_agent_services | select('in',
+          (release_kiosk_installed_before | reject('in', release_kiosk_remove_candidates | reject('equalto', 'torque-agent') | list) | list)
+          + release_kiosk_install_services
+        ) | list
+      }}
+
+- name: Decide whether the installed-agent record changes
+  ansible.builtin.set_fact:
+    release_kiosk_installed_record_write: >-
+      {{
+        not (release_torque_cutover | default(false) | bool)
+        and release_kiosk_agent_state.record != release_kiosk_installed_after
+      }}
+
+- name: Report the Pi4 agent plan
+  ansible.builtin.debug:
+    msg: >-
+      agent-plan host={{ inventory_hostname }}
+      continue={{ release_kiosk_continue_services | join(',') or '-' }}
+      install={{ release_kiosk_install_services | join(',') or '-' }}
+      remove={{ release_kiosk_remove_services | join(',') or '-' }}
+      remove-deferred={{ release_kiosk_remove_deferred_services | join(',') or '-' }}
+      record={{ 'missing' if release_kiosk_agent_state.record is none else 'present' }}
