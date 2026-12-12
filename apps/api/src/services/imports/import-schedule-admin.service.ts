@@ -14,7 +14,7 @@ import { SEIBAN_MACHINE_NAME_SUPPLEMENT_CSV_IMPORT_SCHEDULE_ID } from './seiban-
 import { RIGGING_SLINGS_INSPECTION_CSV_IMPORT_SCHEDULE_ID } from './slings-inspection-import-schedule.policy.js';
 import { PROCEDURE_MATERIAL_GMAIL_CSV_IMPORT_SCHEDULE_ID } from './procedure-material-import-schedule.policy.js';
 import { ITEM_INVENTORY_GMAIL_CSV_IMPORT_SCHEDULE_ID } from './item-inventory-import-schedule.policy.js';
-import { MACHINE_SIGNAL_GMAIL_CSV_IMPORT_SCHEDULE_ID } from './machine-signal-import-schedule.policy.js';
+import { MACHINE_SIGNAL_GMAIL_CSV_IMPORT_SCHEDULE_ID } from '../machine-signal/machine-signal-import-schedule.policy.js';
 import { D_SCHEDULE_MINUTES_SCHEDULE_ID } from './system-csv-import-schedule-builtin-rows.js';
 import { normalizeSystemCsvImportRowForPersistence } from './system-csv-import-schedule-invariants.js';
 import { assertCsvGmailSubjectPatternAllowed } from '../gmail/gmail-subject-reservation.policy.js';
