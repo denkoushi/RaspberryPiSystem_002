@@ -32,6 +32,7 @@ import {
   UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD
 } from '../torque-wrenches/torque-upper-limit-ng.policy.js';
 import { AssemblyTorqueTraceabilityService } from '../torque-wrenches/assembly-torque-traceability.service.js';
+import { isTorqueWithinLimits } from '../torque-wrenches/torque-limit-judgement.policy.js';
 export { assemblyWorkSessionDetailInclude, type AssemblyWorkSessionDetail } from './assembly-work-session-detail.js';
 
 export type AssemblyStartInput = {
@@ -618,8 +619,7 @@ export class AssemblyWorkSessionService {
         }
       }
       // 値と上下限は同じ単位なのでそのまま比べる。上下限は入れ替えない(機器入力と同じ)。
-      const measured = new Prisma.Decimal(input.value);
-      const accepted = measured.gte(current.bolt.lowerLimit) && measured.lte(current.bolt.upperLimit);
+      const accepted = isTorqueWithinLimits(input.value, current.bolt.lowerLimit, current.bolt.upperLimit);
       const judgement = accepted ? 'OK' : 'NG';
       await tx.assemblyTorqueRecord.create({
         data: {
