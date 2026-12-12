@@ -761,6 +761,18 @@ def canonical_release_set_json(release_set: ReleaseSet) -> str:
     )
 
 
+def release_set_documents_identical(existing_text: str, candidate_text: str) -> bool:
+    """True only when both documents parse as JSON and are equal value for value.
+
+    Used for an unsigned existing release set: it may be adopted (and then signed)
+    only when it is exactly this run's checked candidate; anything else is replaced.
+    """
+    try:
+        return json.loads(existing_text) == json.loads(candidate_text)
+    except ValueError:
+        return False
+
+
 def validate_torque_composition_reuse(
     existing: ReleaseSet, candidate: ReleaseSet
 ) -> None:
@@ -864,6 +876,9 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     reuse = subparsers.add_parser("verify-torque-reuse")
     reuse.add_argument("--existing", required=True)
     reuse.add_argument("--candidate", required=True)
+    identical = subparsers.add_parser("verify-identical")
+    identical.add_argument("--existing", required=True)
+    identical.add_argument("--candidate", required=True)
     subparsers.add_parser("torque-adoption-outputs")
     return parser.parse_args(argv)
 
@@ -873,6 +888,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "torque-adoption-outputs":
         _write_torque_adoption_outputs()
         return 0
+    if args.command == "verify-identical":
+        with open(args.existing, encoding="utf-8") as existing_file:
+            existing_text = existing_file.read()
+        with open(args.candidate, encoding="utf-8") as candidate_file:
+            candidate_text = candidate_file.read()
+        return 0 if release_set_documents_identical(existing_text, candidate_text) else 1
     if args.command == "create":
         torque_values = (
             args.torque_repository,

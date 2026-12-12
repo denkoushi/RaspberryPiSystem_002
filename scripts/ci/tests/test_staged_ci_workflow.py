@@ -568,7 +568,7 @@ class StagedCiWorkflowTests(unittest.TestCase):
             "Publish torque release set", 1
         )[0]
         # Unsigned registry data is reused only when it equals this run's candidate.
-        self.assertIn("existing == candidate", existing)
+        self.assertIn("verify-identical", existing)
         self.assertLess(existing.index("verify-release-set"), existing.index("verify-torque-reuse"))
         self.assertIn("github.event_name == 'push'", torque_release_set)
         self.assertNotIn("Attest exact ARM64 API image", torque_release_set)

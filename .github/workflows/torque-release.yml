@@ -424,12 +424,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Install the pinned release signing library in an isolated environment
-        run: |
-          python3 -m venv "$RUNNER_TEMP/release-signing"
-          "$RUNNER_TEMP/release-signing/bin/python" -m pip install \
-            --require-hashes --only-binary=:all: --no-deps \
-            -r .github/release-signing/requirements.txt
-          echo "SIGNING_PYTHON=$RUNNER_TEMP/release-signing/bin/python" >> "$GITHUB_ENV"
+        uses: ./.github/actions/release-signing-python
 
       - name: Sign adoption of the existing immutable torque-agent digest
         env:
@@ -468,10 +463,7 @@ jobs:
             --adoption-sha "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" \
             --run-attempt "$COMPOSITION_RUN_ATTEMPT")"
-          docker pull --platform linux/arm64 "$tag"
-          container="$(docker create "$tag" /signature.json)"
-          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
-          docker cp "${container}:/signature.json" published-signature.json
+          scripts/deploy/read-image-file.sh "$tag" /signature.json published-signature.json
           "$SIGNING_PYTHON" scripts/deploy/release_signature.py verify-adoption \
             --envelope published-signature.json \
             --digest "$SUBJECT_DIGEST" \
@@ -571,10 +563,7 @@ jobs:
             --source-digest "$GITHUB_SHA" \
             --source-ref refs/heads/main \
             --deny-self-hosted-runners
-          docker pull --platform linux/arm64 "$exact_reference"
-          container="$(docker create "$exact_reference" /release-set.json)"
-          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
-          docker cp "${container}:/release-set.json" release-set-v1.json
+          scripts/deploy/read-image-file.sh "$exact_reference" /release-set.json release-set-v1.json
           python3 scripts/deploy/release_artifact_contract.py verify \
             --repository "$GITHUB_REPOSITORY" \
             --sha "$GITHUB_SHA" \
@@ -651,12 +640,7 @@ jobs:
             > release-set.json
 
       - name: Install the pinned release signing library in an isolated environment
-        run: |
-          python3 -m venv "$RUNNER_TEMP/release-signing"
-          "$RUNNER_TEMP/release-signing/bin/python" -m pip install \
-            --require-hashes --only-binary=:all: --no-deps \
-            -r .github/release-signing/requirements.txt
-          echo "SIGNING_PYTHON=$RUNNER_TEMP/release-signing/bin/python" >> "$GITHUB_ENV"
+        uses: ./.github/actions/release-signing-python
 
       - name: Check for an existing canonical torque release set
         id: existing
@@ -676,39 +660,26 @@ jobs:
           PY
           )"
           exact_reference="ghcr.io/${{ steps.ghcr.outputs.owner }}/raspisys-release-set@${digest}"
-          docker pull --platform linux/arm64 "$exact_reference"
-          container="$(docker create "$exact_reference" /release-set.json)"
-          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
-          docker cp "${container}:/release-set.json" release-set-existing.json
+          scripts/deploy/read-image-file.sh "$exact_reference" /release-set.json release-set-existing.json
           signed=false
           tag="$("$SIGNING_PYTHON" scripts/deploy/release_signature.py release-set-tag --subject-digest "$digest")"
-          if docker pull --platform linux/arm64 "$tag" >/dev/null 2>&1; then
-            signature="$(docker create "$tag" /signature.json)"
-            docker cp "${signature}:/signature.json" existing-signature.json 2>/dev/null || true
-            docker rm -f "$signature" >/dev/null
-            if [[ -s existing-signature.json ]] && "$SIGNING_PYTHON" scripts/deploy/release_signature.py verify-release-set \
+          # A missing or unreadable signature image means "unsigned", not a failure.
+          if scripts/deploy/read-image-file.sh "$tag" /signature.json existing-signature.json >/dev/null 2>&1 \
+            && "$SIGNING_PYTHON" scripts/deploy/release_signature.py verify-release-set \
               --envelope existing-signature.json \
               --digest "$digest" \
               --sha "$GITHUB_SHA" \
               --config-hash "$CONFIG_HASH"; then
-              signed=true
-            fi
+            signed=true
           fi
           if [[ "$signed" == true ]]; then
             python3 scripts/deploy/release_artifact_contract.py verify-torque-reuse \
               --existing release-set-existing.json \
               --candidate release-set.json \
               > /dev/null
-          elif ! python3 - <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          existing = json.loads(Path("release-set-existing.json").read_text(encoding="utf-8"))
-          candidate = json.loads(Path("release-set.json").read_text(encoding="utf-8"))
-          sys.exit(0 if existing == candidate else 1)
-          PY
-          then
+          elif ! python3 scripts/deploy/release_artifact_contract.py verify-identical \
+            --existing release-set-existing.json \
+            --candidate release-set.json; then
             # Never signed, so never deployable: replace it with this run's checked candidate.
             echo 'exists=false' >> "$GITHUB_OUTPUT"
             exit 0
@@ -774,13 +745,7 @@ jobs:
           CONFIG_HASH: ${{ steps.contract.outputs.config_hash }}
           SUBJECT_DIGEST: ${{ steps.publish.outputs.digest || steps.existing.outputs.digest }}
         run: |
-          read_file() {
-            local reference="$1" source="$2" target="$3" container
-            docker pull --platform linux/arm64 "$reference"
-            container="$(docker create "$reference" "$source")"
-            docker cp "${container}:${source}" "$target"
-            docker rm -f "$container" >/dev/null
-          }
+          read_file() { scripts/deploy/read-image-file.sh "$@"; }
           read_file \
             "$("$SIGNING_PYTHON" scripts/deploy/release_signature.py release-set-tag --subject-digest "$SUBJECT_DIGEST")" \
             /signature.json published-signature.json

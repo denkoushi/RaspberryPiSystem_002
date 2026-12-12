@@ -475,6 +475,36 @@ class ReleaseArtifactContractTests(unittest.TestCase):
             canonical_release_set_json(parse_release_set(json.dumps(existing))) + "\n",
         )
 
+    def test_verify_identical_accepts_only_the_exact_same_document(self) -> None:
+        existing = valid_release_set_v2()
+        same_reordered = json.loads(json.dumps(existing))
+        changed = valid_release_set_v2()
+        changed["compositionWorkflow"]["runId"] = 6789  # type: ignore[index]
+        with tempfile.TemporaryDirectory() as directory:
+            existing_path = Path(directory) / "existing.json"
+            existing_path.write_text(json.dumps(existing, sort_keys=True), encoding="utf-8")
+            cases = {
+                "same": (json.dumps(same_reordered, indent=2), 0),
+                "changed": (json.dumps(changed), 1),
+                "malformed": ("{not json", 1),
+            }
+            for name, (text, expected) in cases.items():
+                with self.subTest(name):
+                    candidate_path = Path(directory) / f"{name}.json"
+                    candidate_path.write_text(text, encoding="utf-8")
+                    self.assertEqual(
+                        main(
+                            [
+                                "verify-identical",
+                                "--existing",
+                                str(existing_path),
+                                "--candidate",
+                                str(candidate_path),
+                            ]
+                        ),
+                        expected,
+                    )
+
     def test_v2_rejects_missing_armv7_and_tuple_substitution(self) -> None:
         missing = valid_release_set_v2()
         missing["components"]["torqueAgent"]["platforms"].pop()  # type: ignore[index]
