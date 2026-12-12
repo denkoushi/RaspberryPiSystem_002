@@ -573,15 +573,6 @@ export class AssemblyWorkSessionService {
       }
       const current = findBoltPosition(session.template, session.currentBoltId);
       if (!current) throw new ApiError(409, '現在の締付箇所がテンプレートに存在しません');
-      // 現物確認が必須の型紙では、機器入力と同じく、今のボルトの現物確認が済むまで受け付けない。
-      if (resolveAssemblyTraceabilityMode(session.template.traceabilityMode) === 'REQUIRED') {
-        const confirmed = session.clientDeviceId
-          ? (await this.torqueConfirmationGate.listUsableConfirmations(tx, session, session.clientDeviceId)).length > 0
-          : false;
-        if (!confirmed) {
-          throw new ApiError(409, '先に現物確認を完了してください。', undefined, 'CONFIRMATION_REQUIRED');
-        }
-      }
       const attempt = nextAttempt(session, current.bolt.id);
       // 手入力の数字はボルトの単位で打つ約束。記録にはその単位と N·m の値も残す。
       const inputUnit = current.bolt.unit;
@@ -615,6 +606,17 @@ export class AssemblyWorkSessionService {
         };
       }
 
+      // 現物確認が必須の型紙では、機器入力と同じく、今のボルトの現物確認が済むまで受け付けない。
+      if (resolveAssemblyTraceabilityMode(session.template.traceabilityMode) === 'REQUIRED') {
+        // 端末の付いていないセッションでは、操作した端末の現物確認で照合する(確認はその端末の ID で残るため)。
+        const deviceId = session.clientDeviceId ?? input.actorDevice?.id ?? null;
+        const confirmed = deviceId
+          ? (await this.torqueConfirmationGate.listUsableConfirmations(tx, session, deviceId)).length > 0
+          : false;
+        if (!confirmed) {
+          throw new ApiError(409, '先に現物確認を完了してください。', undefined, 'CONFIRMATION_REQUIRED');
+        }
+      }
       // 値と上下限は同じ単位なのでそのまま比べる。上下限は入れ替えない(機器入力と同じ)。
       const measured = new Prisma.Decimal(input.value);
       const accepted = measured.gte(current.bolt.lowerLimit) && measured.lte(current.bolt.upperLimit);

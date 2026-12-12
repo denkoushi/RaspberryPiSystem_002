@@ -193,12 +193,12 @@ describe('torque OK/NG judgement paths (characterization)', () => {
     return response.json().confirmation.id as string;
   };
 
-  const sendManual = (sessionId: string, value: number) =>
+  const sendManual = (sessionId: string, value: number, source: 'manual' | 'mock' = 'manual') =>
     app.inject({
       method: 'POST',
       url: `/api/assembly/work-sessions/${sessionId}/record-torque`,
       headers: kioskHeaders,
-      payload: { value, source: 'manual' }
+      payload: { value, source }
     });
 
   const sendAgent = (
@@ -234,9 +234,10 @@ describe('torque OK/NG judgement paths (characterization)', () => {
 
   const run = async (path: PathName, c: Case) => {
     const session = await startSession(c.bolt);
+    if (path === 'manual') await confirm(session.id, c.bolt);
     const response =
       path === 'manual'
-        ? (await confirm(session.id, c.bolt), await sendManual(session.id, c.value))
+        ? await sendManual(session.id, c.value)
         : path === 'agent'
           ? await sendAgent(session.id, c.bolt, await confirm(session.id, c.bolt), c.value, c.unit)
           : await sendOverride(session.id, await confirm(session.id, c.bolt), c.value, c.unit);
@@ -284,6 +285,30 @@ describe('torque OK/NG judgement paths (characterization)', () => {
       expect(refused.json().errorCode).toBe('CONFIRMATION_REQUIRED');
       expect(await prisma.assemblyTorqueRecord.count({ where: { sessionId: session.id } })).toBe(0);
 
+      await confirm(session.id, 'B1');
+      const accepted = await sendManual(session.id, 30);
+      expect(accepted.statusCode, accepted.body).toBe(200);
+      expect(accepted.json().outcome.kind).toBe('accepted_ok');
+    });
+
+    it('refuses mock input the same way', async () => {
+      const session = await startSession('B1');
+      const refused = await sendManual(session.id, 30, 'mock');
+      expect(refused.statusCode, refused.body).toBe(409);
+      expect(refused.json().errorCode).toBe('CONFIRMATION_REQUIRED');
+    });
+
+    it('accepts after the operating terminal confirms when the session has no terminal', async () => {
+      const session = await new AssemblyWorkSessionService().start({
+        templateId: templates.B1.id,
+        productNo: 'JUDGE-B1',
+        serialNo: `JUDGE-B1-NODEV-${randomUUID()}`,
+        operatorNfcTagUid,
+        requestId: randomUUID(),
+        targetUnit: 'JUDGE-PATHS'
+      });
+      expect(session.clientDeviceId).toBeNull();
+      expect((await sendManual(session.id, 30)).statusCode).toBe(409);
       await confirm(session.id, 'B1');
       const accepted = await sendManual(session.id, 30);
       expect(accepted.statusCode, accepted.body).toBe(200);
