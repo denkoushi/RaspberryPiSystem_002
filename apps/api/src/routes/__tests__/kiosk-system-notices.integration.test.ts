@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { buildServer } from '../../app.js';
 import { prisma } from '../../lib/prisma.js';
 import { evaluateSystemNotices } from '../../services/kiosk-inquiry/system-notice-evaluator.js';
-import { deliverSystemNotice, resolveInactiveFileNotices, FILE_NOTICE_EXPIRY_MS } from '../../services/kiosk-inquiry/system-notice.service.js';
+import { deliverSystemNotice, resolveInactiveFileNotices, retireNoticeKeys, FILE_NOTICE_EXPIRY_MS } from '../../services/kiosk-inquiry/system-notice.service.js';
 import { sendSlackNotification } from '../../services/notifications/slack-webhook.js';
 import { createAuthHeader, createTestClientDevice, createTestEmployee, createTestUser } from './helpers.js';
 
@@ -78,6 +78,49 @@ describe('system notice inbox API', () => {
       expect(sendSlackNotification).not.toHaveBeenCalled();
       expect((await prisma.kioskInquiryThread.findUniqueOrThrow({ where: { id: system.id } })).senderUnread).toBe(false);
     });
+
+  it('counts only people notices as unread, lists maintenance notices without an unread mark, and keeps them out of read-all', async () => {
+    device = await prisma.clientDevice.update({ where: { id: device.id }, data: { systemNoticeReceiverEnabled: true } });
+    const baseline = (await call('summary')).json().unreadCount;
+    const id = randomUUID();
+    const maintenance = [`status:test-${id}:clock-skew`, JSON.stringify(['kiosk_ui_error', `test-${id}`, 'device', 'network']),
+      'file:storage-backup-google-drive-dr-failed', `pi5-power:test-${id}`];
+    const people = [`status:test-${id}:stale`, JSON.stringify(['storage_health', `test-${id}`, 'root_filesystem_read_only']),
+      'file:storage-backup-pi4-sd-failed', `csv-feed:test-${id}`];
+    // Earlier tests or a dev database may already hold the shared file: keys.
+    await prisma.kioskInquiryThread.deleteMany({ where: { noticeKey: { in: ['file:storage-backup-google-drive-dr-failed', 'file:storage-backup-pi4-sd-failed'] } } });
+    for (const noticeKey of [...maintenance, ...people]) {
+      await deliverSystemNotice({ ...notice(), key: noticeKey });
+      threadIds.push((await prisma.kioskInquiryThread.findFirstOrThrow({ where: { noticeKey } })).id);
+    }
+    expect((await call('summary')).json().unreadCount).toBe(baseline + people.length);
+    const listed = await call('list', tag());
+    const byKey = new Map(await Promise.all(listed.json().threads.map(async (thread: { id: string; unread: boolean }) =>
+      [(await prisma.kioskInquiryThread.findUniqueOrThrow({ where: { id: thread.id } })).noticeKey, thread.unread] as const)));
+    for (const noticeKey of maintenance) expect(byKey.get(noticeKey)).toBe(false);
+    for (const noticeKey of people) expect(byKey.get(noticeKey)).toBe(true);
+    const unreadElsewhere: { id: string }[] = listed.json().unreadElsewhere;
+    const maintenanceIds = (await prisma.kioskInquiryThread.findMany({ where: { noticeKey: { in: maintenance } }, select: { id: true } })).map(({ id: threadId }) => threadId);
+    expect(unreadElsewhere.some(({ id: threadId }) => maintenanceIds.includes(threadId))).toBe(false);
+    const targets = [...listed.json().threads.filter((thread: { unread: boolean }) => thread.unread), ...unreadElsewhere]
+      .map(({ id: threadId, lastMessageAt }: { id: string; lastMessageAt: string }) => ({ id: threadId, lastMessageAt }));
+    expect((await call('read-all', { ...tag(), threads: targets })).statusCode).toBe(200);
+    expect(await prisma.kioskInquiryThread.count({ where: { noticeKey: { in: people }, receiverUnread: true } })).toBe(0);
+  });
+
+  it('retires open threads under replaced keys without a message or unread change', async () => {
+    const now = new Date();
+    const old = new Date(now.getTime() - 60_000);
+    const thread = await prisma.kioskInquiryThread.create({ data: {
+      kind: 'SYSTEM_NOTICE', noticeKey: key, page: '/kiosk', receiverUnread: true, lastMessageAt: old,
+      messages: { create: { side: 'SYSTEM', body: '確認してください。', createdAt: old } }
+    }, include: { messages: true } });
+    await retireNoticeKeys([key, `${key}:other`], now);
+    await retireNoticeKeys([key], new Date(now.getTime() + 1000));
+    const after = await prisma.kioskInquiryThread.findUniqueOrThrow({ where: { id: thread.id }, include: { messages: true } });
+    expect(after).toMatchObject({ noticeResolvedAt: now, receiverUnread: true, lastMessageAt: old });
+    expect(after.messages).toHaveLength(1);
+  });
 
   it('hides resolved notices from list and summary but still opens and marks them read', async () => {
     device = await prisma.clientDevice.update({ where: { id: device.id }, data: { inquiryReceiverEnabled: true, systemNoticeReceiverEnabled: true } });

@@ -4,7 +4,8 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ deliver: vi.fn(), warn: vi.fn() }));
+const mocks = vi.hoisted(() => ({ deliver: vi.fn(), warn: vi.fn(), alert: vi.fn() }));
+vi.mock('../../../lib/prisma.js', () => ({ prisma: { alert: { findFirst: mocks.alert } } }));
 vi.mock('../../../lib/logger.js', () => ({ logger: { warn: mocks.warn } }));
 vi.mock('../system-notice.service.js', () => ({ deliverSystemNotice: mocks.deliver }));
 
@@ -25,6 +26,17 @@ beforeEach(async () => {
 afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }); });
 
 describe('Pi5 backup notice', () => {
+  it('opens for a backup that never succeeded while its failures keep coming, and stays quiet without failures', async () => {
+    mocks.alert.mockImplementation(async ({ where }: { where: { type: string; timestamp: { gt: Date } } }) => {
+      expect(where.timestamp.gt).toEqual(new Date(now.getTime() - 36 * 3600_000));
+      return where.type === 'storage-backup-google-drive-dr-failed' ? { id: 'a1' } : null;
+    });
+    await evaluatePi5BackupNotices(now, dir);
+    expect(mocks.deliver.mock.calls.map(([notice]) => [notice.key, notice.state, notice.body])).toEqual([
+      ['pi5-backup:google-drive:stale', 'open', '夜間のバックアップが一度も成功していません。']
+    ]);
+  });
+
   it('does nothing when no status file exists', async () => {
     await evaluatePi5BackupNotices(now, dir);
     expect(mocks.deliver).not.toHaveBeenCalled();

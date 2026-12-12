@@ -455,8 +455,8 @@ describe('CsvImportScheduler (DI-friendly)', () => {
 
     await expect(cb?.()).rejects.toThrow();
 
-    // 通常の失敗アラートは生成される
-    expect(mockNotifyFailure).toHaveBeenCalledTimes(1);
+    // CSVダッシュボードへの取込の失敗は、取込ごとの知らせ(csv-feed-freshness-evaluator)が知らせる
+    expect(mockNotifyFailure).not.toHaveBeenCalled();
     // Gmail認証切れアラートも生成される（定期実行時のみ）
     expect(mockCreateAlert).toHaveBeenCalledWith(
       expect.objectContaining({

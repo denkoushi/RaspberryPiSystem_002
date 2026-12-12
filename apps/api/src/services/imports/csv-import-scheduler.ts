@@ -190,11 +190,14 @@ export class CsvImportScheduler {
         }
       }
 
-      try {
-        await this.alertService.notifyRecovered({ scheduleId: taskId, scheduleName: importSchedule.name });
-      } catch (noticeError) {
-        // 知らせの失敗で、成功した取込を失敗扱いにしない
-        logger?.error({ err: noticeError, taskId }, '[CsvImportScheduler] Failed to post CSV import recovery notice');
+      // CSVダッシュボードへの取込は、取込ごとの知らせ(csv-feed-freshness-evaluator)が失敗も含めて1本で知らせる。
+      if (!this.hasCsvDashboardTarget(importSchedule)) {
+        try {
+          await this.alertService.notifyRecovered({ scheduleId: taskId, scheduleName: importSchedule.name });
+        } catch (noticeError) {
+          // 知らせの失敗で、成功した取込を失敗扱いにしない
+          logger?.error({ err: noticeError, taskId }, '[CsvImportScheduler] Failed to post CSV import recovery notice');
+        }
       }
 
       return summary;
@@ -253,7 +256,8 @@ export class CsvImportScheduler {
       }
 
       // scheduledのみ: 失敗が続いたらフローティングチャットへ知らせる（手動は画面にエラーが出る）
-      if (!isManual) {
+      // CSVダッシュボードへの取込は、取込ごとの知らせが同じ判定で知らせる。
+      if (!isManual && !this.hasCsvDashboardTarget(importSchedule)) {
         try {
           await this.alertService.notifyFailureIfPersistent({
             scheduleId: taskId,

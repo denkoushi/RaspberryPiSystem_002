@@ -4,6 +4,8 @@ import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { EmployeeService } from '../tools/employee.service.js';
 
+import { isMaintenanceNoticeKey, peopleNoticeWhere } from './system-notice-audience.js';
+
 type InquiryDevice = { id: string; inquiryReceiverEnabled: boolean; systemNoticeReceiverEnabled: boolean };
 export type InquiryLoginUser = Pick<User, 'id' | 'role'>;
 const employees = new EmployeeService();
@@ -33,7 +35,8 @@ function presentThread(thread: ListedThread, isReceiver: boolean) {
     senderClientDeviceName: thread.senderClientDevice?.name ?? null,
     senderLocation: thread.senderClientDevice?.location ?? null,
     page: thread.page,
-    unread: isReceiver ? thread.receiverUnread : thread.senderUnread,
+    // 保守向けの知らせは一覧に出すが、未読としては見せない(未読の数と同じ扱い)。
+    unread: isReceiver ? thread.receiverUnread && !(thread.kind === 'SYSTEM_NOTICE' && isMaintenanceNoticeKey(thread.noticeKey)) : thread.senderUnread,
     lastMessageAt: thread.lastMessageAt,
     lastMessage: last ? { side: last.side, body: last.body, createdAt: last.createdAt } : null
   };
@@ -121,8 +124,9 @@ function unreadThreadWhere(device: InquiryDevice) {
 
 export async function getKioskInquirySummary(device: InquiryDevice, loginUser?: Pick<User, 'role'>) {
   const { inquiry, systemNotice } = unreadThreadWhere(device);
+  // 端末の未読の数に入れるのは人向けの知らせだけ。既読にする処理は保守向けも含めたまま。
   const unreadCount = await prisma.kioskInquiryThread.count({
-    where: { OR: systemNotice ? [inquiry, systemNotice] : [inquiry] }
+    where: { OR: systemNotice ? [inquiry, { AND: [systemNotice, peopleNoticeWhere] }] : [inquiry] }
   });
   return { isReceiver: isReceiver(device), unreadCount,
     loginUnlock: isReceiver(device) && (loginUser?.role === 'ADMIN' || loginUser?.role === 'MANAGER') };
@@ -157,8 +161,9 @@ export async function listKioskInquiries(device: InquiryDevice, employeeTagUid?:
   const pageSize = isReceiver(device) ? 50 : 20;
   const { inquiry, systemNotice } = unreadThreadWhere(device);
   // 一覧の取得前に、画面外でも既読にできる候補を確定する。
+  // 画面外の未読も人向けだけ(保守向けは未読として見せないので、「すべて既読」の対象にも出さない)。
   const unread = await prisma.kioskInquiryThread.findMany({
-    where: { OR: systemNotice ? [inquiry, systemNotice] : [inquiry] },
+    where: { OR: systemNotice ? [inquiry, { AND: [systemNotice, peopleNoticeWhere] }] : [inquiry] },
     orderBy: { lastMessageAt: 'desc' },
     take: pageSize + READ_ALL_UNLISTED_LIMIT,
     select: { id: true, lastMessageAt: true }
