@@ -139,7 +139,7 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
   const now = new Date();
   const clientTime = input.placedAt ? new Date(input.placedAt) : now;
   const age = now.getTime() - clientTime.getTime();
-  const placedAt = Number.isFinite(age) && age >= -5 * 60_000 && age <= 7 * 24 * 60 * 60_000 ? clientTime : now;
+  const placedAt = Number.isFinite(age) && age > -5 * 60_000 && age <= 7 * 24 * 60 * 60_000 ? clientTime : now;
 
   const shelfStored = input.shelfCodeRaw.trim();
 

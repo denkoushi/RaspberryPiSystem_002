@@ -79,7 +79,7 @@ const edgeScanBodySchema = z.object({
   // The edge agent queues only NTP-synced scans and purges them after seven days.
   scannedAt: z.string().datetime({ offset: true }).refine((value) => {
     const age = Date.now() - Date.parse(value);
-    return age >= -EDGE_SCAN_MAX_FUTURE_MS && age <= EDGE_SCAN_MAX_AGE_MS;
+    return age > -EDGE_SCAN_MAX_FUTURE_MS && age <= EDGE_SCAN_MAX_AGE_MS;
   }, 'scannedAt is outside the accepted range'),
   orderNumber: z.string().max(32),
   branchNo: z.number().int().min(0).max(5)
