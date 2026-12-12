@@ -19,8 +19,7 @@ internal class GrindingVoiceState {
             !covered -> Gesture.IGNORE
             asleep -> Gesture.WAKE
             blocked || wokeAt?.let { now - it < 1_000 } == true -> Gesture.IGNORE
-            phase == Phase.RECORDING -> Gesture.CANCEL
-            busy -> Gesture.IGNORE
+            busy -> Gesture.CANCEL
             else -> Gesture.START
         }
     }
@@ -36,10 +35,11 @@ internal class GrindingVoiceState {
 }
 
 internal fun grindingFirstSentence(reply: String): String {
-    val text = reply.trimStart()
+    val marker = Regex("^\\s*(#+|-|\\d+\\.)\\s+")
+    val text = reply.lines().joinToString("\n") { it.replace(marker, "") }
+        .replace("*", "").replace("`", "").trimStart()
     val end = text.indexOfFirst { it in "。！？!?\r\n" }
-    val sentence = if (end >= 0) text.substring(0, end) else text
-    return sentence.trimEnd().let { it.substring(0, it.offsetByCodePoints(0, minOf(60, it.codePointCount(0, it.length)))) }
+    return (if (end >= 0) text.substring(0, end) else text).trim()
 }
 
 internal class GrindingSpeechDetector {
@@ -48,6 +48,7 @@ internal class GrindingSpeechDetector {
     private val levels = ArrayList<Float>()
     private var above = 0
     private var quiet = 0
+    private var floor = 0f
     var hasSpeech = false
         private set
 
@@ -55,8 +56,12 @@ internal class GrindingSpeechDetector {
         levels.add(db)
         if (levels.size >= 16) {
             // Skip the first 100 ms and estimate the floor from the 15th percentile.
-            val sorted = levels.subList(5, levels.size).sorted()
-            val voice = db > sorted[sorted.size * 15 / 100] + 10
+            // The floor is fixed once speech is detected, so long speech cannot raise it.
+            if (!hasSpeech) {
+                val sorted = levels.subList(5, levels.size).sorted()
+                floor = sorted[sorted.size * 15 / 100]
+            }
+            val voice = db > floor + 10
             above = if (voice) above + 1 else 0
             quiet = if (voice) 0 else quiet + 1
             if (above >= 3) hasSpeech = true

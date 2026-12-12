@@ -20,7 +20,7 @@ internal class GrindingRecorder(private val done: (Result<ByteArray?>) -> Unit) 
 
     override fun run() {
         val result = runCatching {
-            sleep(250) // Let the opening beep finish before sampling the microphone.
+            sleep(120) // Let the opening beep finish before sampling the microphone.
             if (cancelled) null else record()
         }
         if (!cancelled) done(result)

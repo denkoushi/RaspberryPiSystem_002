@@ -3,6 +3,7 @@ package jp.raspisystem.haizen.shell
 import android.content.Context
 import android.media.AudioAttributes
 import android.os.Handler
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
@@ -16,9 +17,10 @@ internal class GrindingVoiceChat(
     private val finished: () -> Unit
 ) {
     val state = GrindingVoiceState()
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newCachedThreadPool() // A cancelled request must not delay the next question.
     private val messages = mutableListOf<Pair<Boolean, String>>() // true for the worker's question
     private var consultationId: String? = null
+    private var consultationUsedAt = 0L
     private var recorder: GrindingRecorder? = null
     private var attempt = 0
     private var utterance: String? = null
@@ -43,8 +45,10 @@ internal class GrindingVoiceChat(
         }.also { it.start() }
     }
 
-    fun cancelRecording() {
-        if (state.phase != GrindingVoiceState.Phase.RECORDING) return
+    val speaking get() = utterance != null
+
+    fun cancel() {
+        if (!state.busy) return
         ++attempt
         recorder?.cancel()
         recorder = null
@@ -54,6 +58,12 @@ internal class GrindingVoiceChat(
 
     private fun recorded(key: String, result: Result<ByteArray?>) {
         recorder = null
+        if (result.isFailure) {
+            state.recorded(false)
+            beeper.play(GrindingSound.ERROR)
+            end("マイクを使えませんでした")
+            return
+        }
         beeper.play(GrindingSound.VOICE_END)
         val wav = result.getOrNull()
         state.recorded(wav != null)
@@ -72,16 +82,18 @@ internal class GrindingVoiceChat(
     private fun ask(api: GrindingApi, question: String) {
         messages.add(true to question)
         showStatus("調べています")
-        val id = consultationId
+        val id = consultationId?.takeIf { SystemClock.elapsedRealtime() - consultationUsedAt < CONSULTATION_REUSE_MS }
         if (id != null) ask(api, id, question)
         else request(api::createConsultation) { created ->
             consultationId = created
+            consultationUsedAt = SystemClock.elapsedRealtime()
             ask(api, created, question)
         }
     }
 
     private fun ask(api: GrindingApi, id: String, question: String) {
         request({ api.chat(id, question) }) { reply ->
+            consultationUsedAt = SystemClock.elapsedRealtime()
             messages.add(false to reply)
             end("")
             val sentence = grindingFirstSentence(reply)
@@ -128,7 +140,10 @@ internal class GrindingVoiceChat(
         main.post {
             if (id == utterance) {
                 screen.highlightVoice(if (enabled) grindingFirstSentence(messages.last().second) else "")
-                if (!enabled) utterance = null
+                if (!enabled) {
+                    utterance = null
+                    finished()
+                }
             }
         }
     }
@@ -145,7 +160,6 @@ internal class GrindingVoiceChat(
         recorder = null
         state.finish()
         stopSpeech()
-        consultationId = null
         messages.clear()
         screen.hideVoice()
     }
@@ -156,4 +170,6 @@ internal class GrindingVoiceChat(
         tts.shutdown()
         worker.shutdownNow()
     }
+
+    private companion object { const val CONSULTATION_REUSE_MS = 10 * 60 * 1000L }
 }

@@ -41,30 +41,34 @@ class GrindingVoiceTest {
         assertEquals(Gesture.START, cover(500))
     }
 
-    @Test fun sendingIgnoresGesturesAndEmptyAudioOrTextReleasesTheScanner() {
+    @Test fun sendingCancelsOnGestureAndEmptyAudioOrTextReleasesTheScanner() {
         state.start()
         state.recorded(false)
         assertEquals(Phase.READY, state.phase)
         state.start()
         state.recorded(true)
         assertEquals(Phase.TRANSCRIBING, state.phase)
-        assertEquals(Gesture.IGNORE, cover(100))
+        assertEquals(Gesture.CANCEL, cover(100))
         state.transcribed(false)
         assertFalse(state.busy)
         state.start()
         state.recorded(true)
         state.transcribed(true)
         assertEquals(Phase.WAITING, state.phase)
-        assertEquals(Gesture.IGNORE, cover(200))
+        assertEquals(Gesture.CANCEL, cover(200))
         state.finish()
         assertFalse(state.busy)
     }
 
-    @Test fun firstSentenceStopsAtEachDelimiterAndAtSixtyCharacters() {
+    @Test fun firstSentenceStopsAtEachDelimiterAndDropsMarkdown() {
         for (delimiter in "。！？!?\r\n") {
             assertEquals("今日は3件です", grindingFirstSentence(" 今日は3件です${delimiter}次の話です"))
         }
-        assertEquals("研".repeat(59) + "😀", grindingFirstSentence("研".repeat(59) + "😀削"))
+        assertEquals("研".repeat(80), grindingFirstSentence("研".repeat(80)))
+        assertEquals("今日の件数", grindingFirstSentence("## 今日の件数。以上"))
+        assertEquals("要点は3件です", grindingFirstSentence("**要点**は`3件`です。"))
+        assertEquals("一番目", grindingFirstSentence("- 一番目\n- 二番目"))
+        assertEquals("一番目", grindingFirstSentence("1. 一番目\n2. 二番目"))
         assertEquals("", grindingFirstSentence(" "))
     }
 
@@ -81,6 +85,19 @@ class GrindingVoiceTest {
         assertNull(detector.frame(-44f))
         repeat(49) { assertNull(detector.frame(-55f)) }
         assertEquals(End.SILENCE, detector.frame(-55f))
+    }
+
+    @Test fun detectorKeepsTheFloorFixedWhileSpeechContinues() {
+        val detector = GrindingSpeechDetector()
+        repeat(16) { assertNull(detector.frame(-55f)) }
+        repeat(500) { assertNull(detector.frame(-38f)) }
+        assertTrue(detector.hasSpeech)
+    }
+
+    @Test fun detectorHandlesSpeechFromTheStartOfRecording() {
+        val detector = GrindingSpeechDetector()
+        repeat(500) { i -> assertNull(detector.frame(if (i % 5 == 0) -55f else -38f)) }
+        assertTrue(detector.hasSpeech)
     }
 
     @Test fun detectorEndsAtSixSecondsWithoutSpeechAndFifteenWithSpeech() {

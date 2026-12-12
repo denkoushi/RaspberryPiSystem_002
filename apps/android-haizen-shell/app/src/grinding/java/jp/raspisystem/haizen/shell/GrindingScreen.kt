@@ -157,7 +157,6 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
 
     fun showVoice(messages: List<Pair<Boolean, String>>, state: String, recording: Boolean) {
         results.visibility = GONE
-        modes.visibility = GONE
         chatScroll.visibility = VISIBLE
         showMicrophone(recording)
         conversation.removeAllViews()

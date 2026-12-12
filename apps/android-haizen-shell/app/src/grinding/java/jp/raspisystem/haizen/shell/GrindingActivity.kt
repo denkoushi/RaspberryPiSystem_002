@@ -73,7 +73,9 @@ class GrindingActivity : ComponentActivity() {
     private lateinit var sensors: SensorManager
     private val proximity: Sensor? by lazy { sensors.getDefaultSensor(Sensor.TYPE_PROXIMITY) }
     private var askedForMicrophone = false
-    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) screen.hideVoice() else askedForMicrophone = false
+    }
     private val proximityEvents = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             val near = event.values[0] < event.sensor.maximumRange
@@ -81,7 +83,7 @@ class GrindingActivity : ComponentActivity() {
             when (voice.state.proximity(near, now, idle.asleep, choosingOrder != null || editingKey || clientKey.isEmpty())) {
                 GrindingVoiceState.Gesture.WAKE -> wake(now)
                 GrindingVoiceState.Gesture.START -> startVoice()
-                GrindingVoiceState.Gesture.CANCEL -> voice.cancelRecording()
+                GrindingVoiceState.Gesture.CANCEL -> voice.cancel()
                 GrindingVoiceState.Gesture.IGNORE -> Unit
             }
             if (near) idle.active(now)
@@ -226,6 +228,7 @@ class GrindingActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         voice.foreground = true
+        voice.state.woke(SystemClock.elapsedRealtime())
         proximity?.let { sensors.registerListener(proximityEvents, it, SensorManager.SENSOR_DELAY_NORMAL) }
         wake()
         idle.active(SystemClock.elapsedRealtime())
@@ -236,7 +239,7 @@ class GrindingActivity : ComponentActivity() {
     override fun onPause() {
         sensors.unregisterListener(proximityEvents)
         voice.foreground = false
-        voice.cancelRecording()
+        voice.cancel()
         voice.stopSpeech()
         main.removeCallbacks(idleCheck)
         super.onPause()
@@ -251,7 +254,7 @@ class GrindingActivity : ComponentActivity() {
     private fun checkIdle() {
         main.removeCallbacks(idleCheck)
         val now = SystemClock.elapsedRealtime()
-        if (editingKey || voice.state.busy) idle.active(now)
+        if (editingKey || voice.state.busy || voice.speaking) idle.active(now)
         if (idle.sleepIfIdle(now)) {
             voice.clear()
             if (cameraStarted) camera.stop()
@@ -288,7 +291,7 @@ class GrindingActivity : ComponentActivity() {
     }
 
     private fun onBarcode(orders: List<String>) {
-        if (idle.asleep || voice.state.busy) return
+        if (idle.asleep) return
         val now = SystemClock.elapsedRealtime()
         val order = orders.filter { cooldown.accept(it, now) }.firstOrNull() ?: return
         idle.active(now)

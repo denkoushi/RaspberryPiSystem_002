@@ -41,16 +41,16 @@ internal class GrindingApi(private val key: String) {
             "Content-Type: audio/wav\r\n\r\n"
         return request("assembly/procedure-documents/dictation/transcribe",
             header.toByteArray() + wav + "\r\n--$boundary--\r\n".toByteArray(),
-            "multipart/form-data; boundary=$boundary", 90_000).getString("text").trim()
+            "multipart/form-data; boundary=$boundary", 30_000).getString("text").trim()
     }
 
     fun createConsultation(): String =
-        postJson("assembly/business-hermes/consultations", JSONObject(), 90_000)
+        postJson("assembly/business-hermes/consultations", JSONObject().put("title", "研削の声"), 30_000)
             .getJSONObject("consultation").getString("id")
 
     fun chat(id: String, text: String): String {
         val response = postJson("assembly/business-hermes/chat",
-            JSONObject().put("consultationId", id).put("message", text), 90_000)
+            JSONObject().put("consultationId", id).put("message", text), 190_000)
         return sequenceOf("message", "clarificationMessage")
             .mapNotNull { response.opt(it) as? String }.firstOrNull { it.isNotBlank() } ?: throw Rejected()
     }
