@@ -24,6 +24,7 @@ import {
 } from '../serialization.js';
 import { initialSelfInspectionWorkflow } from '../session-workflow-defaults.js';
 import { isTemplateFkojunUsableForSchedule } from '../../template-fkojun-preference.js';
+import { readProductionScheduleRowKeyFields } from '../../../production-schedule/production-schedule-snapshot-fields.js';
 
 export type ResolveOrCreateSelfInspectionSessionInput = {
   templateId: string;
@@ -84,7 +85,7 @@ export async function resolveOrCreateSelfInspectionSession(
     fhincd,
     resourceCd: template.resourceCd
   });
-  const scheduleFkojun = normalizeText(String(scheduleRowData.FKOJUN ?? ''));
+  const scheduleFkojun = normalizeText(String(readProductionScheduleRowKeyFields(scheduleRowData).processOrder ?? ''));
   if (!isTemplateFkojunUsableForSchedule(template.fkojun, scheduleFkojun)) {
     throw new ApiError(400, '自主検査テンプレートの工順が日程行と一致しません');
   }

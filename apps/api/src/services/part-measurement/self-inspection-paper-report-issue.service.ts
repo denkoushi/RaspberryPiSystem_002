@@ -28,6 +28,7 @@ import {
   tryResolveExpectedEntryCount
 } from './self-inspection-config.js';
 import { isTemplateFkojunUsableForSchedule } from './template-fkojun-preference.js';
+import { readProductionScheduleRowKeyFields } from '../production-schedule/production-schedule-snapshot-fields.js';
 
 const paperReportPrintInclude = {
   session: true,
@@ -89,13 +90,14 @@ export class SelfInspectionPaperReportIssueService {
       fseiban,
       fhincd
     });
-    const scheduleResourceCd = typeof scheduleRowData.FSIGENCD === 'string'
-      ? normalizeText(scheduleRowData.FSIGENCD)
+    const scheduleFields = readProductionScheduleRowKeyFields(scheduleRowData);
+    const scheduleResourceCd = typeof scheduleFields.resourceCode === 'string'
+      ? normalizeText(scheduleFields.resourceCode)
       : '';
     if (!scheduleResourceCd) {
       throw new ApiError(400, '日程行の資源CDがありません');
     }
-    const scheduleFkojun = normalizeText(String(scheduleRowData.FKOJUN ?? ''));
+    const scheduleFkojun = normalizeText(String(scheduleFields.processOrder ?? ''));
     if (!isTemplateFkojunUsableForSchedule(template.fkojun, scheduleFkojun)) {
       throw new ApiError(400, '自主検査テンプレートの工順が日程行と一致しません');
     }

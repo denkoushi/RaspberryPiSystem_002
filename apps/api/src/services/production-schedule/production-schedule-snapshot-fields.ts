@@ -1,3 +1,5 @@
+import type { Prisma } from '@prisma/client';
+
 /** rowData から外寸らしき列を探す（環境差に耐える複数キー）。 */
 const OUTSIDE_DIMENSION_ROW_DATA_KEYS = [
   'FGAISUN',
@@ -27,4 +29,28 @@ export function extractOutsideDimensionsDisplay(rowData: Record<string, unknown>
     }
   }
   return null;
+}
+
+/** 日程行の主な列を、正規化せずに元の値のまま返す。列が無ければ null。 */
+export type ProductionScheduleRowKeyFields = {
+  manufacturingOrderNo: Prisma.JsonValue; // ProductNo
+  seiban: Prisma.JsonValue; // FSEIBAN
+  partCode: Prisma.JsonValue; // FHINCD
+  partName: Prisma.JsonValue; // FHINMEI
+  resourceCode: Prisma.JsonValue; // FSIGENCD
+  processOrder: Prisma.JsonValue; // FKOJUN
+};
+
+export function readProductionScheduleRowKeyFields(
+  rowData: Prisma.JsonValue | Record<string, unknown> | null | undefined
+): ProductionScheduleRowKeyFields {
+  const fields = (rowData ?? {}) as Record<string, Prisma.JsonValue | undefined>;
+  return {
+    manufacturingOrderNo: fields.ProductNo ?? null,
+    seiban: fields.FSEIBAN ?? null,
+    partCode: fields.FHINCD ?? null,
+    partName: fields.FHINMEI ?? null,
+    resourceCode: fields.FSIGENCD ?? null,
+    processOrder: fields.FKOJUN ?? null,
+  };
 }

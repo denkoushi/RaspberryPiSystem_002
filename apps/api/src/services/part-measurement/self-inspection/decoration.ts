@@ -21,6 +21,7 @@ import {
 import { loadPendingReviewCountsBySessionIds } from './serialization.js';
 import { confirmedEntriesCountSelect, isConfirmed } from './entry-persistence-status.js';
 import { pickByTemplateFkojunPreference, templateFkojunLookupOrder } from '../template-fkojun-preference.js';
+import { readProductionScheduleRowKeyFields } from '../../production-schedule/production-schedule-snapshot-fields.js';
 
 
 export function pickSessionForScheduleRow<
@@ -143,10 +144,10 @@ export async function ensureSelfInspectionTemplatesForRows(
 ): Promise<void> {
   const missingKeys = new Map<string, { fhincd: string; processGroup: PartMeasurementProcessGroup; resourceCd: string; fkojun: string }>();
   for (const row of rows) {
-    const rowData = (row.rowData ?? {}) as Record<string, unknown>;
-    const resourceCd = normalizeText(String(rowData.FSIGENCD ?? ''));
-    const fhincd = normalizeText(String(rowData.FHINCD ?? ''));
-    const fkojun = normalizeText(String(rowData.FKOJUN ?? ''));
+    const fields = readProductionScheduleRowKeyFields(row.rowData);
+    const resourceCd = normalizeText(String(fields.resourceCode ?? ''));
+    const fhincd = normalizeText(String(fields.partCode ?? ''));
+    const fkojun = normalizeText(String(fields.processOrder ?? ''));
     if (!resourceCd || !fhincd) continue;
     const processGroup = isProductionScheduleGrindingResourceCd(resourceCd, cache.policy) ? 'GRINDING' : 'CUTTING';
     const key = templateKeyForRow(fhincd, processGroup, resourceCd, fkojun);
@@ -394,13 +395,13 @@ export async function buildLeaderboardDecorations(
       return buildLeaderboardDecorationFromSession(row.id, session, plannedQuantity);
     }
 
-    const rowData = (row.rowData ?? {}) as Record<string, unknown>;
-    const resourceCd = normalizeText(String(rowData.FSIGENCD ?? ''));
-    const fhincd = normalizeText(String(rowData.FHINCD ?? ''));
-    const productNo = normalizeText(String(rowData.ProductNo ?? ''));
-    const fhinmei = normalizeText(String(rowData.FHINMEI ?? ''));
-    const fkojun = normalizeText(String(rowData.FKOJUN ?? ''));
-    const fseiban = normalizeText(String(rowData.FSEIBAN ?? ''));
+    const fields = readProductionScheduleRowKeyFields(row.rowData);
+    const resourceCd = normalizeText(String(fields.resourceCode ?? ''));
+    const fhincd = normalizeText(String(fields.partCode ?? ''));
+    const productNo = normalizeText(String(fields.manufacturingOrderNo ?? ''));
+    const fhinmei = normalizeText(String(fields.partName ?? ''));
+    const fkojun = normalizeText(String(fields.processOrder ?? ''));
+    const fseiban = normalizeText(String(fields.seiban ?? ''));
     if (!resourceCd || !fhincd || !productNo || !fhinmei || !fseiban) {
       return emptyLeaderboardSelfInspectionDecoration(row.id);
     }

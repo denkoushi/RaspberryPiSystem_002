@@ -23,6 +23,7 @@ import {
 import { lockSessionRow } from '../mutation-guards.js';
 import { buildSessionBusinessKey, normalizeText } from '../shared.js';
 import { serializeResetNewSession } from '../serialization.js';
+import { readProductionScheduleRowKeyFields } from '../../../production-schedule/production-schedule-snapshot-fields.js';
 
 export async function resetSelfInspectionSession(
   sessionId: string,
@@ -77,7 +78,7 @@ export async function resetSelfInspectionSession(
       fhincd: lockedSession.fhincd,
       resourceCd: lockedSession.scheduleResourceCd || lockedSession.resourceCd
     });
-    const scheduleFkojun = normalizeText(String(scheduleRowData.FKOJUN ?? ''));
+    const scheduleFkojun = normalizeText(String(readProductionScheduleRowKeyFields(scheduleRowData).processOrder ?? ''));
     if (!isTemplateFkojunUsableForSchedule(lockedSession.template.fkojun, scheduleFkojun)) {
       throw new ApiError(400, '自主検査テンプレートの工順が日程行と一致しません');
     }

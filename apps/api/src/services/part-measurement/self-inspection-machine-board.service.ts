@@ -30,14 +30,14 @@ import {
   MAX_SELF_INSPECTION_MACHINE_BOARD_SCHEDULE_ROWS,
   SELF_INSPECTION_MACHINE_BOARD_SCHEDULE_FETCH_PAGE_SIZE,
 } from '../signage/self-inspection-machine-board/layout-contracts.js';
+import { readProductionScheduleRowKeyFields } from '../production-schedule/production-schedule-snapshot-fields.js';
 
 function normalizeText(value: string | null | undefined): string {
   return (value ?? '').trim();
 }
 
-function rowDataField(rowData: unknown, key: string): string {
-  const data = (rowData ?? {}) as Record<string, unknown>;
-  return normalizeText(String(data[key] ?? ''));
+function scheduleFieldText(value: unknown): string {
+  return normalizeText(String(value ?? ''));
 }
 
 type LeaderboardSelfInspectionDecoration = {
@@ -125,13 +125,14 @@ function buildEligibleRowsFromScheduleRows(
       continue;
     }
 
-    const fseiban = rowDataField(row.rowData, 'FSEIBAN');
-    const productNo = rowDataField(row.rowData, 'ProductNo');
-    const fhincd = rowDataField(row.rowData, 'FHINCD');
-    const fhinmei = rowDataField(row.rowData, 'FHINMEI');
+    const fields = readProductionScheduleRowKeyFields(row.rowData);
+    const fseiban = scheduleFieldText(fields.seiban);
+    const productNo = scheduleFieldText(fields.manufacturingOrderNo);
+    const fhincd = scheduleFieldText(fields.partCode);
+    const fhinmei = scheduleFieldText(fields.partName);
     // 旧日程 fixture / 既存データには資源CDが無い行もある。カード自体は
     // 失わず、表示上の未設定資源へ集約する（実資源CDは通常ここへ入る）。
-    const resourceCd = rowDataField(row.rowData, 'FSIGENCD') || '__UNSPECIFIED__';
+    const resourceCd = scheduleFieldText(fields.resourceCode) || '__UNSPECIFIED__';
     if (!fseiban || !productNo || !fhincd) {
       continue;
     }
