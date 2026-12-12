@@ -75,3 +75,13 @@ sudo -u kiosk-display env $E ibus engine mozc-jp
 - 半角/全角はオンとオフを切り替える。入力欄を移ってもオンかオフかは残る。
 - Ctrl+Space は何もしない。端末の設定 `org.freedesktop.ibus.general.hotkey triggers` には `<Control>space` と `Zenkaku_Hankaku` が入っているが、この設定を読んで切り替えるのは ibus のパネル(`/usr/libexec/ibus-ui-gtk3`)だけで、キオスクではパネルを止めて起動している(`--panel=disable`)。Mozc の既定のキー割り当てにも Ctrl+Space は無い。半角/全角が効くのは、Mozc 自身の割り当て(`DirectInput Hankaku/Zenkaku IMEOn`)による。
 - 最初の試験は「半角/全角 → 入力 → 半角/全角 → Ctrl+Space → 入力」の順だった。試験の前からオンだったとすると、起動し直す前の「半角/全角では `nihongo`、Ctrl+Space では `日本語`」は、上の表と同じ動きで説明できる。起動し直すと Mozc はオフから始まるので、起動し直した後の結果とも合う。
+
+## 半角/全角を「日本語にする」専用にした(2026-12-12 反映)
+
+半角/全角を押すたびにオンとオフが入れ替わると、押した回数しだいで英字になる。そこで、Mozc のキー割り当てを変えて、半角/全角はいつ押しても日本語(ひらがな)にし、英字に戻すキーを無変換にした(#3548、届け直しは #3573)。
+
+- 配列: Mozc 2.29.5160.102 の MS-IME 配列から4行だけ変えた全体の表(`infrastructure/ansible/roles/kiosk/files/mozc-kiosk-keymap.tsv`)。入力前・入力中・変換中の Hankaku/Zenkaku を IMEOff から InputModeHiragana に、入力前の Muhenkan を IMEOff に変えた。独自の配列は既定の配列に重ねるのではなく置き換えるので、表は全体を持つ。
+- 配り方: 表を `config1.db`(Mozc の設定。session_keymap=CUSTOM と custom_keymap_table の2項目だけ)にし(`scripts/deploy/build_mozc_config.py`)、標準反映の健康確認の後に各キオスクの `~/.config/mozc/config1.db` へ置く(`roles/kiosk/tasks/mozc-keymap.yml`)。ファイルが変わったときだけ mozc_server を止める。ibus-mozc が次のキー入力で立ち上げ直し、新しい設定を読む。
+- 確かめたこと: robodrill01 で実際のキー入力を送って試した。半角/全角を1回・2回・入力の途中・英数モードから押しても `日本語` になり、無変換で `nihongo`(英字)になり、入力欄を移っても英字のままだった。Enter・Space・BackSpace は従来どおり動いた。2026-12-12 の反映(Pi4 run 20261211-224922-0e9364)の後、キオスク8台すべてで `config1.db` が同じ内容であることを確かめた。
+- 戻し方: 端末の `~/.config/mozc/config1.db` を消して mozc_server を止める。元々このファイルは無く、Mozc の既定(MS-IME 配列)に戻る。
+- 注意: #3548 の後に Pi4 と関係のない PR が先にマージされると、Pi4 の部品が main の先頭の SHA で作られず、Pi4 へ反映できない。そのときは Pi4 に配るファイルに触れる小さな PR を先頭にして届け直す(今回の #3573)。
