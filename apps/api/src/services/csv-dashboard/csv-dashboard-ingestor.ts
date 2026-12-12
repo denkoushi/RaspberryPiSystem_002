@@ -415,7 +415,7 @@ export class CsvDashboardIngestor {
             // 先に run を更新する。資源の非表示化による Mount の解除は、列の版をコミット時にまとめて進める対象に積む。
             // DB更新を省略した行も、今回届いた資源として扱う。
             // 管理画面の手動アップロード(messageId なし)は絞った CSV のこともあるので照合しない。
-            await refreshDroppedProductionScheduleResources(tx, normalizedRows, ingestRun.startedAt);
+            await refreshDroppedProductionScheduleResources(tx, normalizedRows, ingestRun.startedAt, ingestRun.sourceReceivedAt);
           }
 
           if (csvFilePath) {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { encryptBackup, encryptBackupFile, requireBackupEncryptionKey } from './backup-encryption.js';
@@ -11,6 +12,22 @@ export const getDefaultBaseDir = (): string => {
 
 async function ensureDir(dir: string): Promise<void> {
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+}
+
+// 書きかけのファイル名に付ける印。途中で止まって残った分は一覧に出さない。
+const PARTIAL_MARKER = '.partial-';
+
+// 一時ファイルに書き切ってから正式な名前へ移す。途中で失敗したら一時ファイルを消す。
+// 欠けたファイルが一覧と世代数に入り、正常な古い控えが先に消されるのを防ぐ。
+async function writeAtomically(fullPath: string, write: (tmpPath: string) => Promise<void>): Promise<void> {
+  const tmpPath = `${fullPath}${PARTIAL_MARKER}${process.pid}-${randomUUID()}`;
+  try {
+    await write(tmpPath);
+    await fs.rename(tmpPath, fullPath);
+  } catch (error) {
+    await fs.rm(tmpPath, { force: true });
+    throw error;
+  }
 }
 
 export class LocalStorageProvider implements StorageProvider, LargeFileUploadProvider {
@@ -38,7 +55,7 @@ export class LocalStorageProvider implements StorageProvider, LargeFileUploadPro
     await fs.chmod(fullPath, 0o600).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error;
     });
-    await fs.writeFile(fullPath, encryptBackup(key, file), { mode: 0o600 });
+    await writeAtomically(fullPath, (tmpPath) => fs.writeFile(tmpPath, encryptBackup(key, file), { mode: 0o600 }));
   }
 
   async uploadFromFile(filePath: string, targetPath: string): Promise<void> {
@@ -49,7 +66,7 @@ export class LocalStorageProvider implements StorageProvider, LargeFileUploadPro
     await fs.chmod(fullPath, 0o600).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error;
     });
-    await encryptBackupFile(key, filePath, fullPath);
+    await writeAtomically(fullPath, (tmpPath) => encryptBackupFile(key, filePath, tmpPath));
   }
 
   async download(targetPath: string): Promise<Buffer> {
@@ -86,7 +103,7 @@ export class LocalStorageProvider implements StorageProvider, LargeFileUploadPro
         const relPath = path.join(rel, entry.name);
         if (entry.isDirectory()) {
           await walk(abs, relPath);
-        } else if (entry.isFile()) {
+        } else if (entry.isFile() && !entry.name.includes(PARTIAL_MARKER)) {
           const stat = await fs.stat(abs);
           const filePath = path.join(targetPath, relPath);
           results.push({

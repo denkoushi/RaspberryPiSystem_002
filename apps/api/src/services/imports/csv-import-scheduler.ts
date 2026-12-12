@@ -38,7 +38,6 @@ export class CsvImportScheduler {
   private historyService: ImportHistoryService;
   private alertService: ImportAlertService;
   private backupHistoryService: BackupHistoryService;
-  private consecutiveFailures: Map<string, number> = new Map(); // スケジュールID -> 連続失敗回数
   private createExecutionService: () => CsvImportExecutionService;
   private createAutoBackupService: () => CsvImportAutoBackupService;
   private createCsvDashboardRetentionService: () => CsvDashboardRetentionService;
@@ -191,9 +190,11 @@ export class CsvImportScheduler {
         }
       }
 
-      // scheduledのみ: 成功した場合は連続失敗回数をリセット
-      if (!isManual) {
-        this.consecutiveFailures.delete(taskId);
+      try {
+        await this.alertService.notifyRecovered({ scheduleId: taskId, scheduleName: importSchedule.name });
+      } catch (noticeError) {
+        // 知らせの失敗で、成功した取込を失敗扱いにしない
+        logger?.error({ err: noticeError, taskId }, '[CsvImportScheduler] Failed to post CSV import recovery notice');
       }
 
       return summary;
@@ -251,28 +252,16 @@ export class CsvImportScheduler {
         await this.historyService.failHistory(historyId, errorMessage);
       }
 
-      // アラートを生成（manual/scheduled共通）
-      await this.alertService.generateFailureAlert({
-        scheduleId: taskId,
-        scheduleName: importSchedule.name,
-        errorMessage: alertMessage,
-        historyId,
-      });
-
-      // scheduledのみ: 連続失敗回数を更新
+      // scheduledのみ: 失敗が続いたらフローティングチャットへ知らせる（手動は画面にエラーが出る）
       if (!isManual) {
-        const currentFailures = this.consecutiveFailures.get(taskId) || 0;
-        const newFailures = currentFailures + 1;
-        this.consecutiveFailures.set(taskId, newFailures);
-
-        // 3回連続で失敗した場合は追加アラートを生成
-        if (newFailures >= 3) {
-          await this.alertService.generateConsecutiveFailureAlert({
+        try {
+          await this.alertService.notifyFailureIfPersistent({
             scheduleId: taskId,
             scheduleName: importSchedule.name,
-            failureCount: newFailures,
-            lastError: errorMessage,
+            errorMessage: alertMessage,
           });
+        } catch (noticeError) {
+          logger?.error({ err: noticeError, taskId }, '[CsvImportScheduler] Failed to post CSV import failure notice');
         }
       }
 

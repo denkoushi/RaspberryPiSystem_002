@@ -159,7 +159,7 @@ TO0002,ハンマー,04D4E5F6A7B8C9,工具,工具庫,AVAILABLE
 
 **エラー通知**:
 - PowerAutomate側でエラーが発生した場合、通知を送信（メール、Teamsなど）
-- Pi5側では、インポート失敗時にアラートを生成（`ImportAlertService`）
+- Pi5側では、定期実行の失敗が12時間以上続いたらフローティングチャットへ知らせる（`ImportAlertService`、KB-423）
 
 ## Pi5側の設定
 

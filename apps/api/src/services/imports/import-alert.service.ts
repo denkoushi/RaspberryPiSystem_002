@@ -1,113 +1,62 @@
-import { execFile } from 'child_process';
-import { promisify } from 'util';
-import { fileURLToPath } from 'url';
-import { dirname, resolve, join } from 'path';
 import { logger } from '../../lib/logger.js';
+import { prisma } from '../../lib/prisma.js';
+import { deliverSystemNotice } from '../kiosk-inquiry/system-notice.service.js';
 
-const execFileAsync = promisify(execFile);
+// A Gmail hiccup can fail several runs in one night; only a failure that outlasts that reaches the chat.
+export const CSV_IMPORT_FAILURE_MIN_COUNT = 2;
+export const CSV_IMPORT_FAILURE_MIN_SPAN_MS = 12 * 60 * 60 * 1000;
+const LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
+// These FAILED rows are not import failures: a 429 deferral, and a manual Gmail run with no new mail.
+const NOT_A_FAILURE = [/^Gmail API is rate limited; deferred/, /^No matching Gmail message found for CSV dashboard import$/];
+
+type ScheduleRef = { scheduleId: string; scheduleName?: string };
+type FailureRow = { startedAt: Date; errorMessage: string | null };
+
+export const csvImportNoticeKey = (scheduleId: string) => `csv-import:${scheduleId}:failed`;
+const noticeTitle = (ref: ScheduleRef) => `CSV取込 ${ref.scheduleName || ref.scheduleId}`;
 
 /**
- * CSVインポートアラートサービス
+ * CSV取込の失敗をフローティングチャットへ知らせる。
+ * 連続失敗の長さは取込履歴から測るので、API の再起動で数え直しにならない。
  */
 export class ImportAlertService {
-  private projectRoot: string;
+  constructor(private readonly deps: {
+    deliver?: typeof deliverSystemNotice;
+    db?: Pick<typeof prisma, 'csvImportHistory'>;
+  } = {}) {}
 
-  constructor() {
-    // プロジェクトルートを取得（通常は /opt/RaspberryPiSystem_002）
-    // 環境変数から取得、なければ現在のディレクトリから推測
-    const __filename = fileURLToPath(import.meta.url);
-    const __dirname = dirname(__filename);
-    this.projectRoot = process.env.PROJECT_ROOT || 
-      resolve(__dirname, '../../../../..');
+  private get deliver() { return this.deps.deliver ?? deliverSystemNotice; }
+  private get db() { return this.deps.db ?? prisma; }
+
+  /** 定期実行の失敗の後に呼ぶ。失敗の履歴は記録済みであること。 */
+  async notifyFailureIfPersistent(params: ScheduleRef & { errorMessage: string; now?: Date }): Promise<void> {
+    const now = params.now ?? new Date();
+    const lastSuccess = await this.db.csvImportHistory.findFirst({
+      where: { scheduleId: params.scheduleId, status: 'COMPLETED' },
+      orderBy: { startedAt: 'desc' }, select: { startedAt: true }
+    });
+    const since = lastSuccess?.startedAt ?? new Date(now.getTime() - LOOKBACK_MS);
+    const rows: FailureRow[] = await this.db.csvImportHistory.findMany({
+      where: { scheduleId: params.scheduleId, status: 'FAILED', startedAt: { gt: since } },
+      orderBy: { startedAt: 'asc' }, select: { startedAt: true, errorMessage: true }, take: 1000
+    });
+    const failures = rows.filter((row) => !NOT_A_FAILURE.some((pattern) => pattern.test(row.errorMessage ?? '')));
+    if (failures.length < CSV_IMPORT_FAILURE_MIN_COUNT) return;
+    const spanMs = now.getTime() - failures[0].startedAt.getTime();
+    if (spanMs < CSV_IMPORT_FAILURE_MIN_SPAN_MS) return;
+    const name = params.scheduleName || params.scheduleId;
+    const error = params.errorMessage.replace(/\s+/g, ' ').trim().slice(0, 300);
+    await this.deliver({
+      key: csvImportNoticeKey(params.scheduleId), title: noticeTitle(params), state: 'open',
+      body: `「${name}」の取込が ${Math.floor(spanMs / 3_600_000)}時間 失敗し続けています（${failures.length}回）。最後のエラー: ${error}`
+    }, now);
+    logger?.warn({ scheduleId: params.scheduleId, failures: failures.length }, '[ImportAlertService] Persistent CSV import failure notice');
   }
 
-  /**
-   * インポート失敗アラートを生成
-   */
-  async generateFailureAlert(params: {
-    scheduleId: string;
-    scheduleName?: string;
-    errorMessage: string;
-    historyId?: string;
-  }): Promise<void> {
-    const alertType = 'csv-import-failure';
-    const message = `CSVインポートが失敗しました: ${params.scheduleName || params.scheduleId}`;
-    const details = JSON.stringify({
-      scheduleId: params.scheduleId,
-      scheduleName: params.scheduleName,
-      errorMessage: params.errorMessage,
-      historyId: params.historyId
-    }, null, 2);
-
-    try {
-      // generate-alert.shスクリプトを実行
-      const scriptPath = join(this.projectRoot, 'scripts', 'generate-alert.sh');
-
-      logger?.info(
-        { scheduleId: params.scheduleId, historyId: params.historyId },
-        '[ImportAlertService] Generating failure alert'
-      );
-
-      // NOTE: exec(string) + シェルエスケープは、改行や括弧などを含む文字列で壊れやすい。
-      // ここではexecFileで引数配列として渡して、安全にスクリプトを実行する。
-      await execFileAsync('bash', [scriptPath, alertType, message, details], {
-        cwd: this.projectRoot,
-        timeout: 10000 // 10秒のタイムアウト
-      });
-
-      logger?.info(
-        { scheduleId: params.scheduleId },
-        '[ImportAlertService] Failure alert generated'
-      );
-    } catch (error) {
-      // アラート生成の失敗はログに記録するが、例外は投げない（インポート処理を中断しない）
-      logger?.error(
-        { err: error, scheduleId: params.scheduleId },
-        '[ImportAlertService] Failed to generate alert'
-      );
-    }
-  }
-
-  /**
-   * 連続失敗アラートを生成（設定された回数連続で失敗した場合）
-   */
-  async generateConsecutiveFailureAlert(params: {
-    scheduleId: string;
-    scheduleName?: string;
-    failureCount: number;
-    lastError: string;
-  }): Promise<void> {
-    const alertType = 'csv-import-consecutive-failure';
-    const message = `CSVインポートが${params.failureCount}回連続で失敗しました: ${params.scheduleName || params.scheduleId}`;
-    const details = JSON.stringify({
-      scheduleId: params.scheduleId,
-      scheduleName: params.scheduleName,
-      failureCount: params.failureCount,
-      lastError: params.lastError
-    }, null, 2);
-
-    try {
-      const scriptPath = join(this.projectRoot, 'scripts', 'generate-alert.sh');
-
-      logger?.warn(
-        { scheduleId: params.scheduleId, failureCount: params.failureCount },
-        '[ImportAlertService] Generating consecutive failure alert'
-      );
-
-      await execFileAsync('bash', [scriptPath, alertType, message, details], {
-        cwd: this.projectRoot,
-        timeout: 10000
-      });
-
-      logger?.info(
-        { scheduleId: params.scheduleId },
-        '[ImportAlertService] Consecutive failure alert generated'
-      );
-    } catch (error) {
-      logger?.error(
-        { err: error, scheduleId: params.scheduleId },
-        '[ImportAlertService] Failed to generate consecutive failure alert'
-      );
-    }
+  /** 取込が成功したら呼ぶ。開いている知らせが無ければ何もしない。 */
+  async notifyRecovered(params: ScheduleRef & { now?: Date }): Promise<void> {
+    await this.deliver({
+      key: csvImportNoticeKey(params.scheduleId), title: noticeTitle(params), state: 'recovered', body: '復旧しました。'
+    }, params.now ?? new Date());
   }
 }

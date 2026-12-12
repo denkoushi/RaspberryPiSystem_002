@@ -1,18 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Prisma, ProductionScheduleGrindingPlanningBoardOverride as Override } from '@prisma/client';
+import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride as Override } from '@prisma/client';
+import { MAX_ALTERNATE_RANK } from '../grinding-planning-board/shared.js';
 import { buildGrindingPlanningBoardRowItemId, projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
-import { updateGrindingPlanningBoardSeibanOrder, updateGrindingPlanningBoardResourceMove, updateGrindingPlanningBoardResourceOrderBulk, updateGrindingPlanningBoardOverrides, writeOverrideIfChanged } from '../grinding-planning-board/write.js';
+import { updateGrindingPlanningBoardSeibanOrder, updateGrindingPlanningBoardResourceMove, updateGrindingPlanningBoardResourceOrderBulk, updateGrindingPlanningBoardOverrides, updateGrindingPlanningBoardRank, writeOverrideIfChanged } from '../grinding-planning-board/write.js';
 
 const mocks = vi.hoisted(() => ({
   tx: { productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { count: vi.fn().mockResolvedValue(0) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleGrindingPlanningBoardMount: { upsert: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }), deleteMany: vi.fn() } },
   cutting: vi.fn().mockReturnValue(false),
+  reorder: vi.fn().mockResolvedValue({ reordered: true }),
   excluded: vi.fn().mockResolvedValue([]),
   source: { readLaneCandidateKeys: vi.fn().mockResolvedValue([]), readWinnerProgressRows: vi.fn().mockResolvedValue([]), readWinnerRowsByIds: vi.fn(), readWinnerRowsByFseibans: vi.fn(), readWinnerRowsByLogicalKeyFseibans: vi.fn(), readRowDetails: vi.fn(), readRanks: vi.fn(), readOverrides: vi.fn(), readMasterResourceCds: vi.fn() }
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.tx }));
 vi.mock('../grinding-planning-board/source.js', () => mocks.source);
 vi.mock('../grinding-planning-board/schedule-source.js', async (original) => ({ ...await original<typeof import('../grinding-planning-board/schedule-source.js')>(), readScheduleSourceExcludedFseibans: mocks.excluded }));
+vi.mock('../grinding-planning-board/test-bars.js', async (original) => ({ ...await original<typeof import('../grinding-planning-board/test-bars.js')>(), reorderPlanningTestBarLane: mocks.reorder }));
 vi.mock('../grinding-planning-board/state.js', () => ({
   ensurePlanningBoardState: vi.fn(), getOrCreateState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: ['S', 'H'] }), lockState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: ['S', 'H'] }), readState: vi.fn().mockResolvedValue({ seibanOrder: ['S'] }),
   readStateUncheckedFseibans: vi.fn().mockResolvedValue([]), stateUncheckedFseibans: (state: { uncheckedFseibans?: string[] }) => state.uncheckedFseibans ?? [],
@@ -262,6 +265,38 @@ describe('atomic resource move with real item projection', () => {
     await expect(updateGrindingPlanningBoardResourceMove({ siteKey: 'site', sourceRevision: 'board', move,
       items: [move, { ...ref(neighbour), ...(failure === 'neighbourRevision' ? { itemRevision: 'stale' } : {}) }] })).rejects.toMatchObject({ statusCode: 409 });
     expect(overrides).toEqual(before);
+  });
+
+  describe('bulk order write failures', () => {
+    const bulk = () => {
+      const neighbour = project().find((item) => item.itemId === otherKey)!;
+      return { siteKey: 'site', sourceRevision: 'board', resourceCd: '581', items: [ref(neighbour)] };
+    };
+    it('hands a lane with test bars to the test bar reorder without writing overrides', async () => {
+      // The pre-transaction check sees no test bars; the in-transaction check sees one.
+      mocks.tx.productionScheduleGrindingPlanningBoardTestBar.count.mockResolvedValueOnce(0).mockResolvedValue(1);
+      const params = bulk();
+      await expect(updateGrindingPlanningBoardResourceOrderBulk(params)).resolves.toEqual({ reordered: true });
+      expect(mocks.reorder).toHaveBeenCalledExactlyOnceWith(params);
+      expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
+    });
+    it('turns a unique violation into a 409 conflict', async () => {
+      mocks.tx.$transaction.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'test' }));
+      await expect(updateGrindingPlanningBoardResourceOrderBulk(bulk())).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD' });
+    });
+  });
+
+  describe('single rank validation', () => {
+    const rank = (alternateRank: number) => {
+      const current = project().find((item) => item.itemId === itemKey)!;
+      return updateGrindingPlanningBoardRank({ siteKey: 'site', sourceRevision: 'board', ...ref(current), alternateRank });
+    };
+    it.each([0, -1, 1.5, NaN, MAX_ALTERNATE_RANK + 1])('rejects %s', async (value) => {
+      await expect(rank(value)).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_ALTERNATE_RANK' });
+    });
+    it.each([1, MAX_ALTERNATE_RANK])('accepts %s', async (value) => {
+      await expect(rank(value)).resolves.toMatchObject({ alternateRank: value });
+    });
   });
 });
 

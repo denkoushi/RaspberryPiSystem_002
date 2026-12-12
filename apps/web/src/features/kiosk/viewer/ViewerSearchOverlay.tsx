@@ -10,7 +10,7 @@ import type { RegisteredShelfEntryDto } from '../../mobile-placement/registeredS
 import type { ReactElement } from 'react';
 
 /** Drawing every row would make each key press slow on the tablet. */
-const MAX_SHOWN_HITS = 100;
+export const MAX_SHOWN_HITS = 100;
 const BLANK = '\u3000';
 export const keyBase = 'h-[60px] rounded-[10px] border border-inv-line2 bg-inv-s2 p-0 font-extrabold disabled:border-[#141a24] disabled:bg-transparent disabled:text-[#3a4558]';
 const functionKeys = new Set(['゛', '゜', 'ー', '-', 'クリア', '⌫']);
