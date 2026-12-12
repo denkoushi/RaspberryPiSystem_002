@@ -50,9 +50,9 @@ import {
   type ConsultationEvidence,
 } from './business-hermes-evidence.js';
 import { isSignageCanvasLayout } from '../signage/signage-layout.types.js';
-import { businessHermesSourceDefinition, businessHermesSourceDefinitionList } from './business-hermes-source-adapters.js';
+import { businessHermesSourceDefinition, kioskOperationGuideSourceDefinition, businessHermesSourceDefinitionList } from './business-hermes-source-adapters.js';
 
-import { isOperationHowToQuestion, kioskOperationGuide, kioskOperationGuideSourceDefinition, type KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
+import { isOperationHowToQuestion, kioskOperationGuide, type KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
 import { PrismaSubjectResolver, type AsyncSubjectResolver, type GuideFamily } from '../assembly/kiosk-operation-guide-subject.js';
 
 export type { BusinessHermesConsultationCaller, BusinessHermesConsultationActor } from './business-hermes-consultation-owner.js';

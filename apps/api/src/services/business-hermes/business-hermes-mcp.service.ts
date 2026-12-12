@@ -29,11 +29,12 @@ import { WorkInstructionReadService } from '../work-instructions/work-instructio
 import { getWorkInstructionServices } from '../work-instructions/work-instruction-service.factory.js';
 import {
   businessHermesSourceDefinition,
+  kioskOperationGuideSourceDefinition,
   businessHermesSourceDefinitionList,
   type BusinessHermesSourceKind
 } from './business-hermes-source-adapters.js';
 
-import { kioskOperationGuide, kioskOperationGuideSourceDefinition, type KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
+import { kioskOperationGuide, type KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
 
 export const BUSINESS_HERMES_MCP_TOOL_NAMES = [
   'business_hermes_describe_sources',
